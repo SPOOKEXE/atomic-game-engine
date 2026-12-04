@@ -74,10 +74,22 @@ namespace engine::physics {
 	// only records `wanted`. No crossing log: an editor eye holds no authority.
 	core::CFrame RideFreeEye(const ecs::Store &store, scene::FreeEyeRide &ride, const core::CFrame &wanted);
 
-	// The fraction along `from` to `to` where the segment first enters a mouth
-	// this world owns, or empty. Past it the line continues through the throat,
-	// so a straight cast beyond it tests the wrong side of the mouth.
-	std::optional<double> FirstWormholeEntry(const ecs::Store &store, core::Vector3 from, core::Vector3 to);
+	// A straight arm from `from` to `to` carried through the first mouth it
+	// enters, the way `TraverseWormholeCameras` marches a following camera's
+	// arm. Lengths add up to the arm's: Before the mouth, then inside the
+	// throat, then Beyond on the far side from ExitAt along ExitDirection.
+	// Beyond is zero when the arm ends inside the throat (Out false).
+	struct ArmThroughMouth {
+		double Before = 0.0;
+		double Throat = 0.0;
+		double Beyond = 0.0;
+		bool Out = false;
+		core::Vector3 ExitAt;
+		core::Vector3 ExitDirection;
+	};
+
+	// Empty when the arm enters no mouth this world owns.
+	std::optional<ArmThroughMouth> MarchArm(const ecs::Store &store, core::Vector3 from, core::Vector3 to);
 
 	// Installs the three systems above.
 	void RegisterWormholeSystems(ecs::Scheduler &scheduler);

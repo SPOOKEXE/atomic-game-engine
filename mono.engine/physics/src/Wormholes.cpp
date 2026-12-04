@@ -1130,12 +1130,36 @@ namespace engine::physics {
 		return ride.Written;
 	}
 
-	std::optional<double> FirstWormholeEntry(const ecs::Store &store, core::Vector3 from, core::Vector3 to) {
+	std::optional<ArmThroughMouth> MarchArm(const ecs::Store &store, core::Vector3 from, core::Vector3 to) {
 		const std::vector<Pair> pairs = ResolvePairs(store);
 		if (pairs.empty()) return std::nullopt;
 		const Capture capture = FirstCaptureOf(pairs, from, to);
 		if (capture.Into == nullptr) return std::nullopt;
-		return capture.Fraction;
+		const Vector3 arm = to - from;
+		const double length = arm.Magnitude();
+		ArmThroughMouth result;
+		result.Before = length * capture.Fraction;
+		const double rest = length - result.Before;
+		auto started = StartRider(capture, Along(from, to, capture.Fraction), arm, 1.0);
+		if (!started || !(rest > 0.0)) {
+			result.Throat = rest;
+			return result;
+		}
+		wormhole::WormholeRider rider = started->first;
+		wormhole::RiderAxes axes = started->second;
+		rider.Speed = rest;
+		const wormhole::RiderStep step =
+			wormhole::AdvanceOrientedRider(capture.Into->Shape, rider, axes, 1.0, wormhole::RiderSettings(capture.Into->Shape));
+		if (!step.Left) {
+			result.Throat = rest;
+			return result;
+		}
+		result.Out = true;
+		result.Beyond = rest * step.RemainingSeconds;
+		result.Throat = rest - result.Beyond;
+		result.ExitAt = PointFromChart(*capture.Into, step.LeftSide, step.Position);
+		result.ExitDirection = VectorFromChart(*capture.Into, step.LeftSide, step.Velocity).Unit();
+		return result;
 	}
 
 	void RegisterWormholeSystems(ecs::Scheduler &scheduler) {

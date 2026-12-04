@@ -239,7 +239,7 @@ Traversal and network:
 |---|---|
 | Walk through each shape | One authority change; eye frame has no pop (frame-to-frame diff bound) |
 | Jump or fall into a mouth | `physics` character jumping through an 8 stud wall doorway at three take-off points, character dropped into a floor-facing disc (from rest and drifting) | Pass | Pass | Pass | Pass |
-| Camera arm into a mouth | `physics` poppercam: a wall behind the mouth does not pull the arm in, a wall in front still does | Pass | Pass | Pass | Pass |
+| Camera arm into a mouth | `physics` poppercam cast through the throat: a wall behind mouth A does not pull the arm in, one in front does, one past mouth B does by the length along the throat, and an eye parked in the throat behind a wall at B's face follows the wall out as it slides away | Pass | Pass | Pass | Pass |
 | Stop at `w = 0`, turn around | One cancel before Commit, a new crossing after |
 | Fast body through a 1 mm throat | Arrives on side B, mapped velocity matches |
 | Hit the thin frame | Bounces, never becomes a rider |

@@ -32,6 +32,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 TEST_SUITE_ID("engine.physics.characters")
 TEST_TIER("fast")
@@ -352,25 +353,46 @@ TEST_CASE(
 	CHECK(world.Controller().OccludedDistance < 5.0f);
 }
 
-// A doorway mouth 3 m out on the arm: past it the arm is in the throat, so a
-// wall straight behind the mouth does not shorten it and one in front does.
-// The doorway's frame is placed and indexed, and the arm through its opening
-// does not touch it.
-TEST_CASE("an arm into a wormhole mouth is not blocked by what stands behind the mouth", "[physics][characters][wormhole]") {
-	Occludable world;
-	const auto mouth = [&](Vector3 at) {
-		const Entity made = world.World.CreateInstance(engine::ecs::Classes::Find(engine::core::Name("Wormhole")), "Mouth");
-		world.World.Set(made, Transform{CFrame{at}});
-		auto &shape = *world.World.GetMutable<engine::scene::Wormhole>(made);
-		shape.Shape = engine::scene::WormholeShape::Box;
-		shape.Size = Vector3{1.0f, 1.0f, 0.05f};
-		return made;
+namespace {
+	// The poppercam world with a doorway pair: mouth A 3 m out on the arm,
+	// facing along it, mouth B 100 m off, so the 10 m arm leaves B along +Z
+	// with about 7 m to go. The doorway's frames are placed and indexed.
+	struct ArmThroughDoor : Occludable {
+		Entity A;
+		Entity B;
+
+		explicit ArmThroughDoor(float depth = 0.15f) {
+			A = Mouth({0.0f, 0.0f, 3.0f}, depth);
+			B = Mouth({100.0f, 0.0f, 0.0f}, depth);
+			REQUIRE(World.SetProperty(A, engine::core::Name("Destination"), &B, sizeof(B)));
+			REQUIRE(engine::physics::PlaceWormholeFrames(World) > 0);
+			Reindex();
+		}
+
+		Entity Mouth(Vector3 at, float depth) {
+			const Entity made = World.CreateInstance(engine::ecs::Classes::Find(engine::core::Name("Wormhole")), "Mouth");
+			World.Set(made, Transform{CFrame{at}});
+			auto &shape = *World.GetMutable<engine::scene::Wormhole>(made);
+			shape.Shape = engine::scene::WormholeShape::Box;
+			shape.Size = Vector3{1.0f, 1.0f, 0.05f};
+			shape.Depth = depth;
+			return made;
+		}
+
+		// A thin wall across the arm `at` metres past mouth B.
+		Entity FarWall(float at) {
+			const Entity wall = Wall(0.0f);
+			World.GetMutable<Transform>(wall)->Frame = CFrame(Vector3{100.0f, 0.0f, at});
+			Reindex();
+			return wall;
+		}
 	};
-	const Entity a = mouth({0.0f, 0.0f, 3.0f});
-	const Entity b = mouth({100.0f, 0.0f, 0.0f});
-	REQUIRE(world.World.SetProperty(a, engine::core::Name("Destination"), &b, sizeof(b)));
-	REQUIRE(engine::physics::PlaceWormholeFrames(world.World) > 0);
-	world.Reindex();
+}
+
+// Past mouth A the arm is in the throat, so a wall straight behind the mouth
+// does not shorten it and one in front of the mouth does.
+TEST_CASE("an arm into a wormhole mouth is not blocked by what stands behind the mouth", "[physics][characters][wormhole]") {
+	ArmThroughDoor world;
 	const Entity behind = world.Wall(5.0f);
 	CHECK_FALSE(UpdatePoppercam(world.World));
 	CHECK(world.Controller().OccludedDistance < 0.0f);
@@ -378,6 +400,57 @@ TEST_CASE("an arm into a wormhole mouth is not blocked by what stands behind the
 	(void)world.Wall(2.0f);
 	REQUIRE(UpdatePoppercam(world.World));
 	CHECK(world.Controller().OccludedDistance == Catch::Approx(1.75f));
+}
+
+// A wall 1 m past mouth B stops the arm the same margin short of its face,
+// measured along the arm through the throat.
+TEST_CASE("an arm through a wormhole is pulled in by a wall past the far mouth", "[physics][characters][wormhole]") {
+	ArmThroughDoor world;
+	const auto through = engine::physics::MarchArm(world.World, Vector3{}, Vector3{0.0f, 0.0f, 10.0f});
+	REQUIRE(through);
+	REQUIRE(through->Out);
+	CHECK(through->Before == Catch::Approx(3.0).margin(0.2));
+	CHECK(through->Before + through->Throat + through->Beyond == Catch::Approx(10.0).margin(1e-3));
+	const Entity wall = world.FarWall(1.0f);
+	REQUIRE(UpdatePoppercam(world.World));
+	const double face = through->Before + through->Throat + (0.9 - (through->ExitAt.Z - 0.0f));
+	CHECK(world.Controller().OccludedDistance == Catch::Approx(face - 0.15).margin(1e-3));
+	CHECK(LocalTransparencyOf(world.World, wall) == Catch::Approx(0.6f));
+}
+
+// A wall right at mouth B's face leaves the eye parked inside the throat,
+// drawn from there. The wall then slides away and the eye follows it out,
+// never ahead of its face, and ends at the full arm past B.
+TEST_CASE("an eye parks in the throat behind a far wall and comes out as the wall leaves", "[physics][characters][wormhole]") {
+	const int rate = GENERATE(30, 60, 144, 240);
+	CAPTURE(rate);
+	const float step = 1.0f / float(rate);
+	ArmThroughDoor world(0.5f);
+	const Entity wall = world.FarWall(0.15f);
+	bool parked = false;
+	const auto frame = [&] {
+		engine::physics::SyncBroadphase(world.World);
+		engine::physics::BroadPhase(world.World);
+		(void)UpdatePoppercam(world.World);
+		REQUIRE(engine::scene::PlaceCamera(world.World));
+		(void)engine::physics::TraverseWormholeCameras(world.World);
+	};
+	frame();
+	parked = world.World.Has<engine::scene::WormholeRider>(world.Eye);
+	CHECK(parked);
+	// Four metres a second for two seconds: past the arm's end after about 1.7.
+	for (int tick = 1; tick <= 2 * rate; ++tick) {
+		const float at = 0.15f + 4.0f * step * float(tick);
+		world.World.GetMutable<Transform>(wall)->Frame = CFrame(Vector3{100.0f, 0.0f, at});
+		frame();
+		const Vector3 eye = world.World.Get<Transform>(world.Eye)->Frame.Position;
+		if (!world.World.Has<engine::scene::WormholeRider>(world.Eye) && eye.X > 50.0f) CHECK(eye.Z < at - 0.1f);
+	}
+	CHECK(world.Controller().OccludedDistance < 0.0f);
+	CHECK_FALSE(world.World.Has<engine::scene::WormholeRider>(world.Eye));
+	const Vector3 eye = world.World.Get<Transform>(world.Eye)->Frame.Position;
+	CHECK(eye.X > 50.0f);
+	CHECK(eye.Z > 6.0f);
 }
 
 TEST_CASE("clearing the wall restores the setting and un-fades it", "[physics][characters]") {

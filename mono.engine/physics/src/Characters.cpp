@@ -285,15 +285,18 @@ namespace engine::physics {
 		filter.Accept = [](const ecs::Store &reader, ecs::Entity collider) {
 			return !scene::HasTag(reader, collider, PoppercamIgnoreTag());
 		};
-		// An arm that enters a wormhole mouth goes on through its throat, so
-		// only the part before the mouth can be blocked by what stands
-		// straight behind it.
+		// An arm that enters a wormhole mouth goes on through its throat, so it
+		// is cast straight up to the mouth and again on the far side from where
+		// the throat lets it out. A wall there stops the arm short of it, which
+		// can leave the eye inside the throat until the wall goes away.
+		const std::optional<ArmThroughMouth> through = MarchArm(store, head, desired);
 		float reach = wanted;
-		if (const std::optional<double> entry = FirstWormholeEntry(store, head, desired))
-			reach = wanted * float(*entry);
-		const std::optional<ColliderHit> blocking =
-			Raycast(store, core::Ray{head, direction}, reach, filter);
-
+		if (through) reach = float(through->Before);
+		std::optional<ColliderHit> blocking = Raycast(store, core::Ray{head, direction}, reach, filter);
+		if (!blocking && through && through->Out && through->Beyond > 0.0) {
+			blocking = Raycast(store, core::Ray{through->ExitAt, through->ExitDirection}, float(through->Beyond), filter);
+			if (blocking) blocking->Distance += float(through->Before + through->Throat);
+		}
 		if (!blocking.has_value()) {
 			return clear();
 		}
