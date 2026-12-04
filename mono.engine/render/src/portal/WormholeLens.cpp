@@ -398,7 +398,8 @@ namespace engine::render {
 		};
 		const auto near = [&](const scene::DrawInstance &row) {
 			const float radius = radiusOf(row);
-			return radius <= largest && (row.Frame.Position - mouth).Magnitude() <= reach + radius;
+			return row.Rig != 0 && radius <= largest &&
+				   (row.Frame.Position - mouth).Magnitude() <= reach + radius;
 		};
 		const auto rowAt = [&](uint32_t slot) -> const scene::DrawInstance * {
 			if (slot >= order.size() || order[slot] >= instances.size()) return nullptr;
@@ -407,14 +408,12 @@ namespace engine::render {
 		// A rig is one body: any limb near the mouth takes the rest with it.
 		std::vector<uint64_t> rigs;
 		for (uint32_t slot = 0; slot < slots; ++slot)
-			if (const scene::DrawInstance *row = rowAt(slot); row && row->Rig != 0 && near(*row))
-				rigs.push_back(row->Rig);
+			if (const scene::DrawInstance *row = rowAt(slot); row && near(*row)) rigs.push_back(row->Rig);
 		size_t count = 0;
 		for (uint32_t slot = 0; slot < slots; ++slot) {
 			const scene::DrawInstance *row = rowAt(slot);
-			if (!row) continue;
-			const bool rigNear = row->Rig != 0 && std::find(rigs.begin(), rigs.end(), row->Rig) != rigs.end();
-			if (!rigNear && (row->Rig != 0 || !near(*row))) continue;
+			if (!row || row->Rig == 0 || std::find(rigs.begin(), rigs.end(), row->Rig) == rigs.end())
+				continue;
 			if (marked[slot] == 0) ++count;
 			marked[slot] = 1;
 		}

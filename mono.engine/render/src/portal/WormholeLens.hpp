@@ -286,14 +286,16 @@ namespace engine::render {
 	glm::mat4 ThroughDoorway(const scene::WormholeState &pair, size_t from);
 
 	// Marks (sets to 1) the scene slots of the bodies beside mouth `side` of a
-	// doorway pair (`wormhole::IsThinShape`) that its cube must leave out: a
-	// row whose bounding sphere reaches within the lens radius of the mouth
-	// and is no bigger than the doorway (the shape's bounding radius), with
-	// every row of its rig. Seen from the cube's centre such a body covers
-	// most of the cube and hides what stands behind it, so the lens takes it
-	// from a layer drawn through the doorway instead (`ThroughDoorway`). The
-	// floor, walls and anything larger stay in the cube. `marked` is sized to
-	// `slots` first and only ever set, never cleared.
+	// doorway pair (`wormhole::IsThinShape`) that its cube must leave out:
+	// every row of a rig (a character) one of whose rows reaches within the
+	// lens radius of the mouth and is no bigger than the doorway (the shape's
+	// bounding radius). Seen from the cube's centre such a body covers most of
+	// the cube and hides what stands behind it, so the lens takes it from a
+	// layer drawn through the doorway instead (`ThroughDoorway`). Rows that
+	// are no rig's (floors, walls, props) stay in the cube: the cube's
+	// parallax needs the scenery behind and around them, and a wall split
+	// between cube and layer left holes in the cube it then showed. `marked`
+	// is sized to `slots` first and only ever set, never cleared.
 	//
 	// @return How many slots it newly marked; zero for a pair that is not a doorway.
 	size_t MarkDoorwayBodies(

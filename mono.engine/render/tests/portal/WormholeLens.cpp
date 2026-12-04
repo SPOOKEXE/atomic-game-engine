@@ -296,9 +296,10 @@ TEST_CASE("a doorway's cube leaves out the bodies standing in it", "[render][wor
 	// The floor through the doorway is bigger than the doorway: it stays.
 	rows[3].Frame.Position = {-20.0f, -0.5f, 0.0f};
 	rows[3].HalfExtent = {4.0f, 0.5f, 16.0f};
-	// A post far past mouth B stays too.
-	rows[4].Frame.Position = {-20.0f, 3.0f, -30.0f};
-	rows[4].HalfExtent = {0.5f, 3.0f, 0.5f};
+	// So does a wall slab right past mouth B: scenery is no rig's, and the
+	// cube's parallax needs it.
+	rows[4].Frame.Position = {-16.0f, 3.0f, -14.5f};
+	rows[4].HalfExtent = {0.05f, 3.0f, 0.25f};
 	const std::array<uint32_t, 5> order{0, 1, 2, 3, 4};
 	std::vector<uint8_t> marked;
 	CHECK(MarkDoorwayBodies(rows, order, 5, pair, 1, marked) == 3);

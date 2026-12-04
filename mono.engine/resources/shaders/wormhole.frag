@@ -660,6 +660,23 @@ void main() {
 		outColour = EncodeExit(result);
 		return;
 	}
+	// The bodies standing in the other mouth's doorway are not in its cube:
+	// they were drawn from the eye through the opening into their own layer.
+	// A doorway is flat, so a ray whose straight line crosses the mouth plane
+	// inside the opening shows that layer in front of what the cube saw,
+	// whatever the march made of a ray grazing the rim.
+	if (pass.RiderCount.y > 0.5 && mode != 3) {
+		vec3 local = (pass.WorldToMouth * vec4(eye, 1.0)).xyz;
+		vec3 along = normalize(mat3(pass.WorldToMouth) * ray);
+		float meet = abs(along.z) > 1e-6 ? -local.z / along.z : -1.0;
+		if (meet > 0.0 && ShapeDistance(SurfaceOf(), vec3((local + along * meet).xy, 0.0)) < 0.0) {
+			vec4 body = texture(throughBodies, inUv);
+			if (body.a > 0.5) {
+				outColour = vec4(body.rgb, 1.0);
+				return;
+			}
+		}
+	}
 	// A marched ray the throat did not bend (it crossed only the flat sheet
 	// around the shape) leaves on the drawn side the way it came. The scene
 	// under the pixel is exact there and the cube is not, so it shows through:
@@ -689,17 +706,6 @@ void main() {
 	// Where neighbouring rays scatter one ray per pixel is noise, so the four
 	// exits around the pixel are shaded and blended: a filter only where the
 	// picture would otherwise speckle.
-	// The bodies standing in the other mouth's doorway are not in its cube:
-	// they were drawn from the eye through the opening into their own layer,
-	// which a ray that went through shows in front of what the cube saw.
-	if (pass.RiderCount.y > 0.5 && taken != EXITS_SCATTERED && abs(result.Side) > 0.5 &&
-		result.Side * pass.Mode.y < 0.0) {
-		vec4 body = texture(throughBodies, inUv);
-		if (body.a > 0.5) {
-			outColour = vec4(body.rgb, 1.0);
-			return;
-		}
-	}
 	// With the eye in a throat, a pixel whose surrounding exits leave on
 	// different sides or bend apart (the seam between the two worlds, and the
 	// stripes the winding rays compress beside it) is the mean of four rays

@@ -2841,6 +2841,7 @@ TEST_CASE(
 		rows[0].EmissiveStrength = 1.0f;
 		rows[0].CastShadow = false;
 		rows[1].Source = 11;
+		rows[1].Rig = 12;
 		rows[1].Mesh = card;
 		rows[1].Frame = core::CFrame(core::Vector3{x, 0.0f, -0.3f});
 		rows[1].HalfExtent = {0.8f, 1.0f, 0.01f};
