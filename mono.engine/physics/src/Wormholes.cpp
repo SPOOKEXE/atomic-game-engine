@@ -1049,6 +1049,95 @@ namespace engine::physics {
 		return true;
 	}
 
+	core::CFrame RideFreeEye(const ecs::Store &store, FreeEyeRide &ride, const core::CFrame &wanted) {
+		if (!ride.Known) {
+			ride = FreeEyeRide{wanted, std::nullopt, true};
+			return wanted;
+		}
+		const Vector3 move = wanted.Position - ride.Written.Position;
+		const glm::quat turn = wanted.Rotation() * glm::conjugate(ride.Written.Rotation());
+		if (move.Magnitude() > CUT_DISTANCE) {
+			ride = FreeEyeRide{wanted, std::nullopt, true};
+			return wanted;
+		}
+		const std::vector<Pair> pairs = ResolvePairs(store);
+		glm::quat rotation = glm::normalize(turn * ride.Written.Rotation());
+		Vector3 position = ride.Written.Position;
+		double distance = move.Magnitude();
+
+		const Pair *pair = nullptr;
+		wormhole::WormholeRider rider;
+		wormhole::RiderAxes axes;
+		if (ride.Rider) {
+			pair = FindPair(pairs, ride.Rider->MouthA, ride.Rider->MouthB);
+			if (pair == nullptr || !FollowEdits(*ride.Rider, *pair)) {
+				// The pair went away under it: stay where it was drawn.
+				ride.Rider.reset();
+				distance = 0.0;
+			} else {
+				rider = LoadRider(*ride.Rider);
+				axes = LoadAxes(*ride.Rider);
+				const MouthSide entry = SideFromIndex(ride.Rider->EntrySide);
+				if (!wormhole::SteerRider(pair->Shape, rider, wormhole::AlongAxes(axes, VectorToChart(*pair, entry, move))))
+					distance = 0.0;
+			}
+		} else if (distance > 0.0) {
+			const Vector3 to = position + move;
+			const Capture capture = FirstCaptureOf(pairs, position, to);
+			position = capture.Into == nullptr ? to : Along(position, to, capture.Fraction);
+			if (capture.Into != nullptr) {
+				if (auto started = StartRider(capture, position, move, 1.0)) {
+					pair = capture.Into;
+					scene::WormholeRider stored;
+					stored.MouthA = pair->A;
+					stored.MouthB = pair->B;
+					stored.Kind = scene::WormholeRiderKind::Camera;
+					stored.EntrySide = IndexOf(capture.Side);
+					stored.AuthoritySide = stored.EntrySide;
+					stored.Entry = CFrame(position, rotation);
+					StoreShape(stored, *pair);
+					ride.Rider = stored;
+					rider = started->first;
+					axes = started->second;
+					distance *= 1.0 - capture.Fraction;
+				}
+			}
+			if (!ride.Rider) distance = 0.0;
+		}
+
+		if (ride.Rider) {
+			const MouthSide entry = SideFromIndex(ride.Rider->EntrySide);
+			wormhole::RiderStep advanced;
+			if (distance > 0.0) {
+				rider.Speed = distance;
+				advanced = wormhole::AdvanceOrientedRider(pair->Shape, rider, axes, 1.0, wormhole::RiderSettings(pair->Shape));
+			}
+			StoreRider(*ride.Rider, rider, axes);
+			if (advanced.Lost) {
+				position = Projection(*pair, rider);
+				ride.Rider.reset();
+			} else if (advanced.Left) {
+				const glm::quat trip = TripRotation(*pair, entry, advanced.LeftSide, axes);
+				position = PointFromChart(*pair, advanced.LeftSide, advanced.Position) +
+						   VectorFromChart(*pair, advanced.LeftSide, advanced.Velocity) * float(advanced.RemainingSeconds);
+				rotation = glm::normalize(trip * rotation);
+				ride.Rider.reset();
+			} else {
+				position = Projection(*pair, rider);
+			}
+		}
+		ride.Written = CFrame(position, rotation);
+		return ride.Written;
+	}
+
+	std::optional<double> FirstWormholeEntry(const ecs::Store &store, core::Vector3 from, core::Vector3 to) {
+		const std::vector<Pair> pairs = ResolvePairs(store);
+		if (pairs.empty()) return std::nullopt;
+		const Capture capture = FirstCaptureOf(pairs, from, to);
+		if (capture.Into == nullptr) return std::nullopt;
+		return capture.Fraction;
+	}
+
 	void RegisterWormholeSystems(ecs::Scheduler &scheduler) {
 		scheduler.Add("wormhole.frames", ecs::Phase::PreSimulation, [](ecs::Store &store) {
 			(void)PlaceWormholeFrames(store);

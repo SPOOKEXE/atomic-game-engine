@@ -35,10 +35,13 @@
 //
 // @tier L8 · shared
 
+#include <engine/core/types/CFrame.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/scene/portals/WormholeRider.hpp>
 
 #include <cstddef>
+#include <optional>
 
 namespace engine::physics {
 
@@ -62,6 +65,28 @@ namespace engine::physics {
 	//
 	// @return Whether the camera is inside a throat after the call.
 	bool TraverseWormholeCameras(ecs::Store &store);
+
+	// An eye its owner places itself every frame with no entity behind it, such
+	// as Studio's free camera: the pose last handed back and its throat state.
+	struct FreeEyeRide {
+		core::CFrame Written;
+		// Set while the eye is inside a throat (`WormholeRiderKind::Camera`).
+		std::optional<scene::WormholeRider> Rider;
+		bool Known = false;
+	};
+
+	// Moves a free eye by `wanted` read relative to `ride.Written`, through any
+	// mouth the move enters, and returns the pose to draw from: the throat
+	// projection with the entry chart's rotation while riding, the far side's
+	// pose once out. The owner stores the result as its own pose, so its next
+	// move is relative to it. The first call, and a move longer than a cut,
+	// only records `wanted`. No crossing log: an editor eye holds no authority.
+	core::CFrame RideFreeEye(const ecs::Store &store, FreeEyeRide &ride, const core::CFrame &wanted);
+
+	// The fraction along `from` to `to` where the segment first enters a mouth
+	// this world owns, or empty. Past it the line continues through the throat,
+	// so a straight cast beyond it tests the wrong side of the mouth.
+	std::optional<double> FirstWormholeEntry(const ecs::Store &store, core::Vector3 from, core::Vector3 to);
 
 	// Installs the three systems above.
 	void RegisterWormholeSystems(ecs::Scheduler &scheduler);

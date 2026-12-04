@@ -16,6 +16,7 @@
 #include <engine/physics/Characters.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Pipeline.hpp>
+#include <engine/physics/Wormholes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
@@ -26,6 +27,7 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/environment/Gravity.hpp>
+#include <engine/scene/portals/Wormhole.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -348,6 +350,34 @@ TEST_CASE(
 	REQUIRE(UpdatePoppercam(world.World));
 	CHECK(world.Controller().OccludedDistance > 4.0f);
 	CHECK(world.Controller().OccludedDistance < 5.0f);
+}
+
+// A doorway mouth 3 m out on the arm: past it the arm is in the throat, so a
+// wall straight behind the mouth does not shorten it and one in front does.
+// The doorway's frame is placed and indexed, and the arm through its opening
+// does not touch it.
+TEST_CASE("an arm into a wormhole mouth is not blocked by what stands behind the mouth", "[physics][characters][wormhole]") {
+	Occludable world;
+	const auto mouth = [&](Vector3 at) {
+		const Entity made = world.World.CreateInstance(engine::ecs::Classes::Find(engine::core::Name("Wormhole")), "Mouth");
+		world.World.Set(made, Transform{CFrame{at}});
+		auto &shape = *world.World.GetMutable<engine::scene::Wormhole>(made);
+		shape.Shape = engine::scene::WormholeShape::Box;
+		shape.Size = Vector3{1.0f, 1.0f, 0.05f};
+		return made;
+	};
+	const Entity a = mouth({0.0f, 0.0f, 3.0f});
+	const Entity b = mouth({100.0f, 0.0f, 0.0f});
+	REQUIRE(world.World.SetProperty(a, engine::core::Name("Destination"), &b, sizeof(b)));
+	REQUIRE(engine::physics::PlaceWormholeFrames(world.World) > 0);
+	world.Reindex();
+	const Entity behind = world.Wall(5.0f);
+	CHECK_FALSE(UpdatePoppercam(world.World));
+	CHECK(world.Controller().OccludedDistance < 0.0f);
+	CHECK(LocalTransparencyOf(world.World, behind) == 0.0f);
+	(void)world.Wall(2.0f);
+	REQUIRE(UpdatePoppercam(world.World));
+	CHECK(world.Controller().OccludedDistance == Catch::Approx(1.75f));
 }
 
 TEST_CASE("clearing the wall restores the setting and un-fades it", "[physics][characters]") {
