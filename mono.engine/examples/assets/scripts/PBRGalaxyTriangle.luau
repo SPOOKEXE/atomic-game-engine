@@ -44,18 +44,18 @@ graph:SetGraphDocument(GALAXY)
 local SIDE = 12
 local HEIGHT = SIDE * math.sqrt(3) / 2
 local mesh = Instance.new("EditableMesh")
-local corners = {
-	{ Vector3.new(-SIDE / 2, 0, 0), Vector2.new(0, 1) },
-	{ Vector3.new(SIDE / 2, 0, 0), Vector2.new(1, 1) },
-	{ Vector3.new(0, HEIGHT, 0), Vector2.new(0.5, 0) },
+local corners: { { Position: Vector3, UV: Vector2 } } = {
+	{ Position = Vector3.new(-SIDE / 2, 0, 0), UV = Vector2.new(0, 1) },
+	{ Position = Vector3.new(SIDE / 2, 0, 0), UV = Vector2.new(1, 1) },
+	{ Position = Vector3.new(0, HEIGHT, 0), UV = Vector2.new(0.5, 0) },
 }
 -- Each face has its own corners so its normal faces the viewer on that side.
 for _, facing in { 1, -1 } do
 	local ids = {}
 	for index, corner in corners do
-		local id = mesh:AddVertex(corner[1])
+		local id = mesh:AddVertex(corner.Position)
 		assert(id, "AddVertex refused a triangle corner")
-		mesh:SetVertexUV(id, corner[2])
+		mesh:SetVertexUV(id, corner.UV)
 		mesh:SetVertexNormal(id, Vector3.new(0, 0, facing))
 		ids[index] = id :: number
 	end

@@ -32,7 +32,6 @@
 
 local Lighting = game:GetService("Lighting")
 local RunService = game:GetService("RunService")
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 Lighting.Brightness = 1.4
 Lighting.ClockTime = 16
