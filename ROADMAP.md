@@ -82,8 +82,8 @@ CURRENT:
 WORMHOLES TO CHECK (PORTALS AND REPLICATION BUT PORT FOR WORMHOLES):
 - [_] Replication performance (docs/system-plans/replication.md): pose lane with per-client slots and baseline deltas, per-subtree interest invalidation, per-client publish cost.
 - [_] Seamless portals (docs/system-plans/portals.md): fenced handoff, exactly-once input, and passing the product walk visual continuity and acceptance tests.
-- [_] Fix high-FPS portal-crossing failures in `mono.client/tests/PortalWalk.cpp` (one all-black frame at 144 FPS, `adoptedClearSamples` gate failures); next step is producer and consumer readbacks at the failing pose.
-- [_] Ribbons and billboards across a portal seam, using the path `CollectParticleBatches` uses for particles.
+- [x] Fix high-FPS portal-crossing failures in `mono.client/tests/PortalWalk.cpp` (one all-black frame at 144 FPS, `adoptedClearSamples` gate failures); next step is producer and consumer readbacks at the failing pose.
+- [x] Ribbons and billboards across a portal seam, using the path `CollectParticleBatches` uses for particles.
 
 STUDIO:
 - [_] Build out the script editor and polish the workflow around it
