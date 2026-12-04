@@ -106,8 +106,8 @@ namespace engine::scene {
 	}
 
 	uint32_t StepTicksDue(const CharacterFidelity &fidelity, ecs::Entity humanoid, uint64_t tick) {
-		if (fidelity.LastStepTick == 0 || tick <= fidelity.LastStepTick)
-			return fidelity.LastStepTick == 0 ? 1 : 0;
+		if (fidelity.LastStepTick == 0) return 1;
+		if (tick <= fidelity.LastStepTick) return 0;
 		const uint64_t elapsed = tick - fidelity.LastStepTick;
 		const uint32_t interval = std::max(fidelity.Interval, 1u);
 		const bool slot = (tick + FidelityPhase(humanoid, interval)) % interval == 0;

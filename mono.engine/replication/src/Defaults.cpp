@@ -528,10 +528,12 @@ namespace engine::replication {
 				// have no owning entity, so their two values cross as world resources.
 				// `world.ServerClock` is the authority's Unix time, which a replica's
 				// `os.time()` and `Workspace:GetServerTimeNow()` read. `scene.Gravity`
-				// is what a client predicts its own character's fall with.
+				// is what a client predicts its own character's fall with, and
+				// `scene.CharacterFidelitySettings` the distances it picks its pose
+				// cadence by.
 				const bool resource = name == "ecs.AttributeTable" || name == "scene.SurfaceBounces" ||
 									  name == "scene.SurfaceLimit" || name == "world.ServerClock" ||
-									  name == "scene.Gravity";
+									  name == "scene.Gravity" || name == "scene.CharacterFidelitySettings";
 				const bool shared = resource || UnderASharedPrefix(name) || PartOfAnInstance(name) ||
 									PartOfAScript(name) || PartOfWeather(name);
 				if (!shared || LocalToTheClient(name)) {

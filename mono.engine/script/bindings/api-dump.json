@@ -2843,6 +2843,7 @@
 				{"kind":"method","name":"GetFidelity","parameters":[{"name":"character","type":"Model"}],"returns":"{ Interval: number, Reason: string, Tier: string }"},
 				{"kind":"method","name":"GetFidelitySettings","parameters":[],"returns":"{ CoarseDistance: number, DormantDistance: number, Enabled: boolean, Hysteresis: number, PromotionSeconds: number, ReducedDistance: number }"},
 				{"kind":"method","name":"GetOutfits","parameters":[],"returns":"{string}"},
+				{"kind":"method","name":"GetStatistics","parameters":[],"returns":"{ Coarse: number, Dormant: number, Full: number, Reduced: number, StepMicroseconds: number, Stepped: number }"},
 				{"kind":"method","name":"Promote","parameters":[{"name":"character","type":"Model"},{"name":"seconds","type":"number"}],"returns":"()"},
 				{"kind":"method","name":"ReleaseDriver","parameters":[{"name":"character","type":"Model"},{"name":"token","type":"number"}],"returns":"()"},
 				{"kind":"method","name":"SetFidelitySettings","parameters":[{"name":"settings","type":"{ CoarseDistance: number?, DormantDistance: number?, Enabled: boolean?, Hysteresis: number?, PromotionSeconds: number?, ReducedDistance: number? }"}],"returns":"()"},

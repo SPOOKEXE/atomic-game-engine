@@ -3887,6 +3887,7 @@ declare interface CharacterService extends Service {
 	GetFidelity(character: Model): { Tier: string; Reason: string; Interval: number };
 	SetFidelitySettings(settings: { ReducedDistance?: number; CoarseDistance?: number; DormantDistance?: number; Hysteresis?: number; PromotionSeconds?: number; Enabled?: boolean }): void;
 	GetFidelitySettings(): { ReducedDistance: number; CoarseDistance: number; DormantDistance: number; Hysteresis: number; PromotionSeconds: number; Enabled: boolean };
+	GetStatistics(): { Stepped: number; StepMicroseconds: number; Full: number; Reduced: number; Coarse: number; Dormant: number };
 }
 
 declare interface Player extends Instance {

@@ -4222,6 +4222,7 @@ declare extern type CharacterService extends Service with
 	function GetFidelity(self, character: Model): { Tier: string, Reason: string, Interval: number }
 	function SetFidelitySettings(self, settings: { ReducedDistance: number?, CoarseDistance: number?, DormantDistance: number?, Hysteresis: number?, PromotionSeconds: number?, Enabled: boolean? }): ()
 	function GetFidelitySettings(self): { ReducedDistance: number, CoarseDistance: number, DormantDistance: number, Hysteresis: number, PromotionSeconds: number, Enabled: boolean }
+	function GetStatistics(self): { Stepped: number, StepMicroseconds: number, Full: number, Reduced: number, Coarse: number, Dormant: number }
 end
 
 -- One occupant. `LoadCharacter`, `CharacterAdded` and
