@@ -38,7 +38,7 @@ namespace engine::physics {
 		// All collider rows admitted before any physics work. Colliders are
 		// resident data; the broad phase they feed is bounded by `WorkPerTick`.
 		uint64_t Colliders = 262'144;
-		// Combined JointInstance and WeldConstraint rows.
+		// Combined JointInstance, WeldConstraint and Constraint rows.
 		uint64_t Joints = 4'096;
 		// Local bodies carrying copied contact geometry.
 		uint64_t CopiedBodies = 4'096;

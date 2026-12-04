@@ -43,8 +43,7 @@
 // is the same decision already made once.
 //
 // arch-waiver public-header: forward API. The solver that reads these rows is
-// `physics`', and `docs/FUTURE_COMPONENTS.md` says what it has to grow.
-// Decision 16.
+// `physics::SolveConstraintJoints` in `physics/Joints.hpp`. Decision 16.
 //
 // @tier L7 · shared
 

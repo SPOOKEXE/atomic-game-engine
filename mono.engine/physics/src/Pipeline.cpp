@@ -1,3 +1,4 @@
+#include "JointsInternal.hpp"
 #include "ObservationInternal.hpp"
 #include "PipelineInternals.hpp"
 #include "WorkBudgetInternal.hpp"
@@ -13,6 +14,7 @@
 #include <engine/physics/Clock.hpp>
 #include <engine/physics/Continuous.hpp>
 #include <engine/physics/Integrate.hpp>
+#include <engine/physics/Joints.hpp>
 #include <engine/physics/NarrowPhase.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Pipeline.hpp>
@@ -145,6 +147,7 @@ namespace engine::physics {
 		// it registers itself through an entry point rather than on first touch.
 		// See `RegisterCharacterComponents`.
 		RegisterCharacterComponents();
+		RegisterJointComponents();
 		RegisterPhysicsObservations();
 		RegisterPhysicsWorkBudget();
 
@@ -297,6 +300,7 @@ namespace engine::physics {
 			Solve(store);
 			RecordCompletedSolver(store);
 			Publish(store);
+			SolveConstraintJoints(store);
 			SolveRigidJoints(store);
 
 			while (BeginPhysicsStep(store)) {
@@ -312,6 +316,7 @@ namespace engine::physics {
 				Solve(store);
 				RecordCompletedSolver(store);
 				Publish(store);
+				SolveConstraintJoints(store);
 				SolveRigidJoints(store);
 			}
 			FinishPhysicsWorkTick(store);

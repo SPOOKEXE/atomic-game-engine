@@ -315,7 +315,8 @@ namespace engine::physics {
 			store,
 			PhysicsWorkStage::Admission,
 			store.Query<const scene::JointInstance>().Count() +
-				store.Query<const scene::WeldConstraint>().Count(),
+				store.Query<const scene::WeldConstraint>().Count() +
+				store.Query<const scene::Constraint>().Count(),
 			limits.Joints,
 			"joints"
 		);
