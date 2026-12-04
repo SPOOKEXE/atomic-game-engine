@@ -2,12 +2,17 @@
 
 #include "AssetPublication.hpp"
 
+#include <engine/assets/ContentPolicy.hpp>
+#include <engine/assets/Texture.hpp>
+#include <engine/bake/ImageGraph.hpp>
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Paths.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <array>
+#include <assetc/ImageGraph.hpp>
 #include <chrono>
 #include <fstream>
 #include <imgui.h>
@@ -733,5 +738,156 @@ TEST_CASE("the galaxy triangle demo's graph opens and evaluates in the composer"
 		REQUIRE(studio::RefreshImageComposer(state, host));
 		CHECK(state.Preview.Width == 512);
 		CHECK(state.Preview.Height == 512);
+	}
+}
+
+namespace {
+	// Every node kind the composer offers. A kind added to the registry without
+	// a row here fails the coverage check below, so new nodes get exercised.
+	constexpr std::array<std::string_view, 22> EVERY_KIND{
+		"image.source", "image.solid",		  "image.resize", "image.crop",	   "image.transform",
+		"image.flip",	"image.blend",		  "image.noise",  "image.voronoi", "image.gradient",
+		"image.wave",	"image.ramp",		  "image.levels", "image.math",	   "image.channels",
+		"image.invert", "image.blur",		  "image.normal", "image.warp",	   "image.mesh_attribute",
+		"image.lookup", "image.mesh_capsules"
+	};
+	constexpr double SIDE = 16;
+
+	// Adds a node through the composer and shrinks its extent so the sweep stays cheap.
+	std::string Place(studio::ImageComposerState &state, std::string_view kind) {
+		const auto id = studio::AddImageComposerNode(state, std::string(kind));
+		REQUIRE_FALSE(id.empty());
+		const auto def = studio::ImageComposerTypes().FindNode(kind);
+		REQUIRE(def != nullptr);
+		for (const auto &param : def->Params)
+			if ((param.Name == "width" || param.Name == "height") && param.Default.Get<double>() != nullptr)
+				Number(state.Graph, id, param.Name.c_str(), SIDE);
+		if (kind == "image.source")
+			REQUIRE(state.Graph
+						.Apply(engine::ang::edit::SetParam{id, "path", engine::ang::Value("source.atex")})
+						.Ok);
+		return id;
+	}
+
+	// A 16 by 16 source texture with a gradient in red and green, so every
+	// filter has something to move.
+	void WriteSource(const std::filesystem::path &path) {
+		Image image;
+		image.Width = image.Height = static_cast<uint32_t>(SIDE);
+		image.Pixels.resize(image.Width * image.Height * 4);
+		for (uint32_t y = 0; y < image.Height; ++y)
+			for (uint32_t x = 0; x < image.Width; ++x) {
+				const auto at = (y * image.Width + x) * 4;
+				image.Pixels[at] = std::byte(x * 16);
+				image.Pixels[at + 1] = std::byte(y * 16);
+				image.Pixels[at + 2] = std::byte(128);
+				image.Pixels[at + 3] = std::byte(255);
+			}
+		engine::assets::TextureData texture;
+		std::string failure;
+		REQUIRE(engine::bake::ImageGraphTexture(image, texture, failure));
+		engine::core::ByteWriter encoded;
+		REQUIRE(engine::assets::Texture::Write(encoded, texture));
+		std::ofstream file(path, std::ios::binary);
+		file.write(
+			reinterpret_cast<const char *>(encoded.Bytes().data()), std::streamsize(encoded.Bytes().size())
+		);
+		REQUIRE(file.good());
+	}
+
+	// One quad over the whole UV square, with an x attribute running left to right.
+	bool QuadMesh(const MeshAttribute &, MeshAttributeData &out, std::string &) {
+		out.UVs = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+		out.Positions = {{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}};
+		out.Values = {{0, 0, 0, 1}, {1, 0, 0, 1}, {1, 1, 0, 1}, {0, 1, 0, 1}};
+		out.Indices = {0, 1, 2, 0, 2, 3};
+		return true;
+	}
+}
+
+TEST_CASE("every composer node kind is covered by the node sweep", "[studio][imagecomposer]") {
+	std::vector<std::string> offered;
+	for (const auto &type : studio::ImageComposerTypes().Nodes())
+		if (type->Category == "Image Composer") offered.push_back(type->Id);
+	for (const auto &kind : offered) {
+		INFO(kind);
+		CHECK(std::find(EVERY_KIND.begin(), EVERY_KIND.end(), kind) != EVERY_KIND.end());
+	}
+	CHECK(offered.size() == EVERY_KIND.size());
+}
+
+TEST_CASE(
+	"every composer node evaluates, matches the engine and survives save and reopen",
+	"[studio][imagecomposer]"
+) {
+	Directory directory;
+	WriteSource(directory.Path / "source.atex");
+	studio::ImageComposerHost host;
+	host.Meshes = QuadMesh;
+	for (const auto kind : EVERY_KIND) {
+		for (const bool optional : {false, true}) {
+			const std::string label = std::string(kind) + (optional ? " with optional inputs" : "");
+			INFO(label);
+			studio::ImageComposerState state;
+			studio::InitialiseImageComposer(state);
+			state.SourceRoot = directory.Path;
+			const auto def = studio::ImageComposerTypes().FindNode(kind);
+			REQUIRE(def != nullptr);
+			const auto node = Place(state, kind);
+			// Each input gets its own feeder: a varied noise field, or a gradient
+			// for a Vector port so lookups and warps read real coordinates.
+			uint32_t seed = 1;
+			for (const auto &port : def->Inputs) {
+				if (port.Optional && !optional) continue;
+				const bool vector = port.Name == "Vector";
+				const auto feeder = Place(state, vector ? "image.gradient" : "image.noise");
+				if (!vector) Number(state.Graph, feeder, "seed", seed++);
+				Connect(state.Graph, feeder, node, port.Name.c_str());
+			}
+			REQUIRE(studio::SetImageComposerOutput(state, "result", node));
+			if (!studio::RefreshImageComposer(state, host)) FAIL(state.Error);
+			const Image composed = state.Preview;
+			REQUIRE(composed.IsValid());
+			CHECK(composed.Width > 0);
+
+			// The composer must give the engine's own bytes for the saved document.
+			Document document, resolved;
+			Diagnostic diagnostic;
+			REQUIRE(studio::SaveImageComposerDocument(state, document, diagnostic));
+			REQUIRE(ResolveInputs(document, {}, resolved, diagnostic));
+			Plan plan;
+			REQUIRE(Compile(resolved, plan, diagnostic));
+			const TypedSourceResolver sources = [&](const Source &source, Image &out, std::string &failure) {
+				return assetc::ReadImageGraphSourceFileTyped(
+					directory.Path,
+					directory.Path / "unsaved.imagegraph",
+					source,
+					engine::assets::ContentPolicy::Process(engine::assets::ContentVerb::Handle),
+					out,
+					failure
+				);
+			};
+			Image direct;
+			INFO(diagnostic.Message);
+			REQUIRE(EvaluateWith(resolved, plan, "result", {sources, host.Meshes}, direct, diagnostic));
+			CHECK(direct.Pixels == composed.Pixels);
+
+			// A constant result is a node doing nothing; only solid fills and an
+			// empty capsule tile are meant to be flat.
+			if (kind != "image.solid" && kind != "image.mesh_capsules") {
+				bool varied = false;
+				for (size_t at = 4; at < composed.Pixels.size() && !varied; ++at)
+					varied = composed.Pixels[at] != composed.Pixels[at % 4];
+				CHECK(varied);
+			}
+
+			const auto project = directory.Path / "sweep.imagegraph";
+			REQUIRE(studio::SaveImageComposerProject(state, project));
+			studio::ImageComposerState reopened;
+			REQUIRE(studio::OpenImageComposerProject(reopened, project));
+			reopened.SelectedOutput = "result";
+			if (!studio::RefreshImageComposer(reopened, host)) FAIL(reopened.Error);
+			CHECK(reopened.Preview.Pixels == composed.Pixels);
+		}
 	}
 }
