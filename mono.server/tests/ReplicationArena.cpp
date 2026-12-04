@@ -44,6 +44,22 @@ TEST_CASE("Arena Luau validates shots and replicates hits", "[server][replicatio
 
 	shooter.LookAlong(0.0f);
 	shooter.Hold({engine::scene::KeyCode::W}, 120, &victim);
+	// The server spends one held input a tick, so the walk outlasts the hold
+	// (and runs on off the pad); aim from where it ends, not from a pose the
+	// replica showed mid-walk.
+	{
+		engine::core::Vector3 last = shooter.MyPosition();
+		int still = 0;
+		for (int tick = 0; tick < 2000 && still < 60; ++tick) {
+			shooter.Tick();
+			victim.Tick();
+			std::this_thread::sleep_for(std::chrono::milliseconds(2));
+			const engine::core::Vector3 now = shooter.MyPosition();
+			still = (now - last).Magnitude() < 1e-4f ? still + 1 : 0;
+			last = now;
+		}
+		REQUIRE(still >= 60);
+	}
 	const auto *shooterAt = shooter.World.Get<Transform>(shooterRoot);
 	const auto *victimAt = shooter.World.Get<Transform>(victimRoot);
 	REQUIRE(shooterAt != nullptr);
