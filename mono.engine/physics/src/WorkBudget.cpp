@@ -220,6 +220,15 @@ namespace engine::physics {
 		ChargePhysicsWork(store, stage, count);
 	}
 	namespace {
+		struct RegionHash {
+			size_t operator()(const std::array<int64_t, 3> &region) const {
+				uint64_t hash = static_cast<uint64_t>(region[0]) * 0x9E3779B97F4A7C15ull;
+				hash ^= static_cast<uint64_t>(region[1]) * 0xC2B2AE3D27D4EB4Full + (hash << 6) + (hash >> 2);
+				hash ^= static_cast<uint64_t>(region[2]) * 0x165667B19E3779F9ull + (hash << 6) + (hash >> 2);
+				return static_cast<size_t>(hash);
+			}
+		};
+
 		// Chooses this tick's active moving bodies and returns how many. Each
 		// region keeps at most its quota (the smaller of `MovingBodies` and
 		// `RegionQuota`), a run in id order starting at `WindowTurn * quota`
@@ -240,15 +249,19 @@ namespace engine::physics {
 			});
 			std::sort(pinned.begin(), pinned.end());
 
-			struct Placed {
-				std::array<int64_t, 3> Region;
-				uint64_t Id;
-				bool operator<(const Placed &other) const {
-					return Region != other.Region ? Region < other.Region : Id < other.Id;
-				}
-			};
-			static thread_local std::vector<Placed> placed;
-			placed.clear();
+			// Bodies are bucketed by region through a small table rather than
+			// sorted as a whole: a region within its quota keeps every body, so
+			// only the ids of an over-quota region need sorting for its window.
+			// Region order does not matter, `Active` is sorted afterwards.
+			static thread_local std::vector<std::array<int64_t, 3>> regions;
+			static thread_local std::vector<uint32_t> regionOf;
+			static thread_local std::vector<uint64_t> ids;
+			static thread_local std::vector<size_t> starts;
+			static thread_local std::vector<uint64_t> grouped;
+			regions.clear();
+			regionOf.clear();
+			ids.clear();
+			std::unordered_map<std::array<int64_t, 3>, uint32_t, RegionHash> lookup;
 			const float edge = static_cast<float>(std::max<uint64_t>(budget.Limits.RegionMetres, 1));
 			store.Each<const scene::Motion, const scene::Transform>(
 				[&](ecs::Entity entity, const scene::Motion &, const scene::Transform &transform) {
@@ -256,30 +269,48 @@ namespace engine::physics {
 					const auto cell = [edge](float value) {
 						return std::isfinite(value) ? static_cast<int64_t>(std::floor(value / edge)) : 0;
 					};
-					placed.push_back({{cell(at.X), cell(at.Y), cell(at.Z)}, entity.Id});
+					const std::array<int64_t, 3> region{cell(at.X), cell(at.Y), cell(at.Z)};
+					// Neighbouring rows are usually in the same region.
+					if (regionOf.empty() || regions[regionOf.back()] != region) {
+						const auto [found, added] =
+							lookup.try_emplace(region, static_cast<uint32_t>(regions.size()));
+						if (added) regions.push_back(region);
+						regionOf.push_back(found->second);
+					} else {
+						regionOf.push_back(regionOf.back());
+					}
+					ids.push_back(entity.Id);
 				}
 			);
-			std::sort(placed.begin(), placed.end());
+			starts.assign(regions.size() + 1, 0);
+			for (const uint32_t region : regionOf)
+				starts[region + 1]++;
+			for (size_t region = 0; region < regions.size(); region++)
+				starts[region + 1] += starts[region];
+			grouped.resize(ids.size());
+			{
+				std::vector<size_t> cursor(starts.begin(), starts.end() - 1);
+				for (size_t at = 0; at < ids.size(); at++)
+					grouped[cursor[regionOf[at]]++] = ids[at];
+			}
 
-			for (size_t begin = 0; begin < placed.size();) {
-				size_t end = begin + 1;
-				while (end < placed.size() && placed[end].Region == placed[begin].Region)
-					end++;
-				const size_t count = end - begin;
+			for (size_t region = 0; region < regions.size(); region++) {
+				const auto begin = grouped.begin() + static_cast<std::ptrdiff_t>(starts[region]);
+				const auto end = grouped.begin() + static_cast<std::ptrdiff_t>(starts[region + 1]);
+				const size_t count = static_cast<size_t>(end - begin);
 				if (count <= perRegion) {
-					for (size_t at = begin; at < end; at++)
-						budget.Active.push_back(placed[at].Id);
+					budget.Active.insert(budget.Active.end(), begin, end);
 				} else {
 					budget.Windowed = true;
+					std::sort(begin, end);
 					const size_t offset = static_cast<size_t>((budget.WindowTurn * perRegion) % count);
 					for (size_t step = 0; step < perRegion; step++)
-						budget.Active.push_back(placed[begin + (offset + step) % count].Id);
+						budget.Active.push_back(begin[static_cast<std::ptrdiff_t>((offset + step) % count)]);
 				}
-				begin = end;
 			}
 			if (!budget.Windowed) {
 				budget.Active.clear();
-				return placed.size();
+				return ids.size();
 			}
 			budget.Active.insert(budget.Active.end(), pinned.begin(), pinned.end());
 			std::sort(budget.Active.begin(), budget.Active.end());
@@ -361,12 +392,15 @@ namespace engine::physics {
 		// a mesh that is only drawn, and the normals, UVs, colours and alphas
 		// of any mesh, are never collided, so they are not physics work.
 		std::unordered_set<core::Name> collided;
+		// One unit per collider, charged once for the walk.
+		uint64_t colliders = 0;
 		store.Each<const scene::Collider>([&](ecs::Entity, const scene::Collider &collider) {
-			ChargePhysicsWork(store, PhysicsWorkStage::Admission, 1);
+			colliders++;
 			if (collider.Geometry.IsValid() &&
 				(collider.Shape == scene::ShapeKind::Mesh || collider.Shape == scene::ShapeKind::Hull))
 				collided.insert(collider.Geometry);
 		});
+		ChargePhysicsWork(store, PhysicsWorkStage::Admission, colliders);
 		store.Each<const scene::EditableMesh>([&](ecs::Entity owner, const scene::EditableMesh &mesh) {
 			if (!collided.contains(scene::EditableMeshContentName(store, owner))) return;
 			// A split mesh collides through its cells, which are counted as theirs.
