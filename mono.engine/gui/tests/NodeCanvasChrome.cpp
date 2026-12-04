@@ -389,3 +389,37 @@ TEST_CASE("a dropdown near the canvas bottom opens upward", "[gui][nodecanvas][c
 	scene.Click(last.X, last.Y);
 	CHECK(scene.Data.Get<NodeCanvasWidget>(choice)->Text == "c");
 }
+
+TEST_CASE("an image row shows its picture and badge, and a swatch opens a palette", "[gui][nodecanvas][chrome]") {
+	Scene scene;
+	const Entity node = HandMadeNode(scene, "pics", 50.0f, 20.0f);
+	const Entity image = Widget(scene, node, NodeWidgetKind::Image, "preview");
+	NodeCanvasWidget picture = *scene.Data.Get<NodeCanvasWidget>(image);
+	picture.Text = "engine.Checker";
+	picture.Caption = "64²";
+	picture.Value = 70.0;
+	scene.Data.Set(image, picture);
+	const Entity colour = Widget(scene, node, NodeWidgetKind::Color, "tint");
+	scene.Rebuild();
+	CHECK(Where(scene, image).AbsoluteSize.Y == Approx(70.0f));
+	CHECK(CountWhere(scene, [&](const DrawCommand &command) {
+			  return command.Kind == DrawKind::Image && command.Image == Name("engine.Checker");
+		  }) == 1);
+	CHECK(HasText(scene, "64²"));
+
+	// The swatch opens the palette and a press on a cell takes its colour.
+	const engine::core::Rect bounds{
+		Where(scene, colour).AbsolutePosition, Where(scene, colour).AbsolutePosition + Where(scene, colour).AbsoluteSize
+	};
+	const Vector2 swatch = NodeCanvasSwatchRect(bounds).Center();
+	scene.Click(swatch.X, swatch.Y);
+	REQUIRE(scene.Route.NodeMenu().Widget == colour);
+	CHECK(FocusedTextBox(scene.Data) == NULL_ENTITY);
+	const Vector2 cell = NodeCanvasMenuRow(scene.Data, colour, 2).Center();
+	scene.Click(cell.X, cell.Y);
+	CHECK(scene.Data.Get<NodeCanvasWidget>(colour)->Color == NodeCanvasSwatch(2));
+	// The hex beside it is still typed.
+	const engine::core::Rect value = NodeCanvasWidgetValueRect(*scene.Data.Get<NodeCanvasWidget>(colour), bounds);
+	scene.Click(value.Center().X, value.Center().Y);
+	CHECK(FocusedTextBox(scene.Data) == colour);
+}

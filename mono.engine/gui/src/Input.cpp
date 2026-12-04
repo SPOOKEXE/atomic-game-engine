@@ -2249,7 +2249,8 @@ namespace engine::gui {
 			// A node widget is a text box only for the kinds a person types into.
 			const Entry *pressedEntry = store.Get<Entry>(found);
 			const bool typable = pressedEntry != nullptr &&
-								 (store.Get<NodeCanvasWidget>(found) == nullptr || pressedEntry->TextEditable);
+								 (store.Get<NodeCanvasWidget>(found) == nullptr ||
+								  (pressedEntry->TextEditable && (Graph == nullptr || !Graph->TookWidget(found))));
 			const Entity wanted = typable ? found : NULL_ENTITY;
 			if (wanted != had && Focus(store, wanted)) {
 				emit(EventKind::FocusReleased, had);

@@ -105,9 +105,20 @@ namespace engine::gui::detail {
 	// Where a widget's value text goes inside its bounds. Empty for a toggle.
 	core::Rect NodeCanvasWidgetValueRect(const NodeCanvasWidget &widget, const core::Rect &bounds);
 
-	// One option row of a dropdown's open menu: under the widget's box, or
-	// over it when the rows would run past the bottom of what the canvas shows.
+	// One option row of a dropdown's open menu, or one swatch of a colour's
+	// palette: under the widget's box, or over it when the menu would run past
+	// the bottom of what the canvas shows.
 	core::Rect NodeCanvasMenuRow(const ecs::Store &store, ecs::Entity widget, size_t index);
+
+	// How many rows or swatches a widget's menu has: a dropdown's options or
+	// a colour's palette.
+	size_t NodeCanvasMenuCount(const NodeCanvasWidget &widget);
+
+	// The palette colour at `index`.
+	core::Color3 NodeCanvasSwatch(size_t index);
+
+	// Where a colour widget's swatch sits: a press there opens its palette.
+	core::Rect NodeCanvasSwatchRect(const core::Rect &widgetBounds);
 
 	// An open dropdown's options, drawn over everything else on the canvas.
 	void EmitNodeCanvasMenu(

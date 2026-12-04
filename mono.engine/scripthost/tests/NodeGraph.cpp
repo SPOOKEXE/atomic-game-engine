@@ -421,18 +421,21 @@ assert(m:GetCustomSpec(copyId) ~= nil, "custom reloaded")
 custom = m:GetNode(customId)
 assert(custom ~= nil and m:GetValue(custom, "a/gain") == 2, "custom values reloaded")
 
--- Expand puts the pair back, edited values and all, with every wire.
-local made = m:Expand(custom)
+-- Expand puts the pair back, edited values and all, with every wire, even
+-- where the templates the inner nodes came from are not defined.
+local other = NG.Manager.new(canvas, { Palette = false })
+local made = other:Expand(custom)
+assert(made[1].Title == "Op" and other:GetPort(made[1], "in", "Input") ~= nil, "built from its own spec")
 assert(#made == 2, "two inner nodes")
-assert(m:GetValue("a", "gain") == 2 and m:GetValue("b", "gain") == 3, "values back")
-assert(m:GetValue("a", "tint") == Color3.new(1, 0, 0), "colour back")
+assert(other:GetValue("a", "gain") == 2 and other:GetValue("b", "gain") == 3, "values back")
+assert(other:GetValue("a", "tint") == Color3.new(1, 0, 0), "colour back")
 local wires = 0
-for _, link in m:GetLinks() do
+for _, link in other:GetLinks() do
 	if (link.FromNode == "src" and link.ToNode == "a") or (link.FromNode == "a" and link.ToNode == "b") or (link.FromNode == "b" and link.ToNode == "sink") then
 		wires += 1
 	end
 	if link.FromNode == "a" and link.ToNode == "b" then
-		assert(#m:GetWaypoints(link) == 1, "inner waypoint kept")
+		assert(#other:GetWaypoints(link) == 1, "inner waypoint kept")
 	end
 end
 assert(wires == 3, "every wire back: " .. wires)

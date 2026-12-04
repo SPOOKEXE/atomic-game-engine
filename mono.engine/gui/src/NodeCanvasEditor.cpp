@@ -740,13 +740,19 @@ namespace engine::gui::detail {
 			OpenMenu = {};
 			const Resolved *where = store.Get<Resolved>(menu.Widget);
 			if (menu.Canvas == canvas && where != nullptr && store.Get<NodeCanvasWidget>(menu.Widget) != nullptr) {
-				const std::vector<std::string_view> options =
-					NodeCanvasWidgetOptions(*store.Get<NodeCanvasWidget>(menu.Widget));
-				for (size_t index = 0; index < options.size(); index++) {
+				const NodeCanvasWidget &open = *store.Get<NodeCanvasWidget>(menu.Widget);
+				const std::vector<std::string_view> options = NodeCanvasWidgetOptions(open);
+				const size_t count = NodeCanvasMenuCount(open);
+				for (size_t index = 0; index < count; index++) {
 					if (NodeCanvasMenuRow(store, menu.Widget, index).Contains(layout)) {
-						const std::string chosen(options[index]);
+						const bool palette = open.Kind == NodeWidgetKind::Color;
+						const std::string chosen = palette ? std::string{} : std::string(options[index]);
 						NodeCanvasWidget *widget = store.GetMutable<NodeCanvasWidget>(menu.Widget);
-						widget->Text = chosen;
+						if (palette) {
+							widget->Color = NodeCanvasSwatch(index);
+						} else {
+							widget->Text = chosen;
+						}
 						Keyboard = canvas;
 						return true;
 					}
@@ -784,9 +790,19 @@ namespace engine::gui::detail {
 				take(ItemKind::Number, false);
 				Item->StartValue = widget->Value;
 				return true;
+			case NodeWidgetKind::Color: {
+				// The swatch opens the palette; the hex beside it is typed.
+				const Resolved *where = store.Get<Resolved>(found);
+				if (where != nullptr &&
+					NodeCanvasSwatchRect(Rect{where->AbsolutePosition, where->AbsolutePosition + where->AbsoluteSize})
+						.Contains(layout)) {
+					return take(ItemKind::Dropdown, false);
+				}
+				return false;
+			}
 			case NodeWidgetKind::Text:
-			case NodeWidgetKind::Color:
 			case NodeWidgetKind::Step:
+			case NodeWidgetKind::Image:
 				return false;
 			}
 		}
@@ -932,7 +948,7 @@ namespace engine::gui::detail {
 			OpenMenu = {};
 			return;
 		}
-		const size_t count = NodeCanvasWidgetOptions(*widget).size();
+		const size_t count = NodeCanvasMenuCount(*widget);
 		OpenMenu.Hovered = -1;
 		for (size_t index = 0; index < count; index++) {
 			if (NodeCanvasMenuRow(store, OpenMenu.Widget, index).Contains(layout)) {

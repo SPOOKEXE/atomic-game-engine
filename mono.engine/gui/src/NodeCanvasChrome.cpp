@@ -66,6 +66,30 @@ namespace engine::gui::detail {
 			return value.X.Scale == 0.0f && value.Y.Scale == 0.0f;
 		}
 
+		// A widget row's height: its kind's, or an image's own when it sets one.
+		float RowHeightOf(const NodeCanvasWidget &widget) {
+			if (widget.Kind == NodeWidgetKind::Image && widget.Value > 0.0) {
+				return static_cast<float>(std::min(widget.Value, 1024.0));
+			}
+			return NodeCanvasWidgetHeight(widget.Kind);
+		}
+
+		// The colours a colour widget's palette offers.
+		constexpr std::array<Color3, 12> SWATCHES{{
+			{1.0f, 1.0f, 1.0f},
+			{0.55f, 0.58f, 0.62f},
+			{0.95f, 0.33f, 0.35f},
+			{0.98f, 0.55f, 0.24f},
+			{0.96f, 0.72f, 0.24f},
+			{0.92f, 0.86f, 0.30f},
+			{0.29f, 0.87f, 0.50f},
+			{0.18f, 0.78f, 0.70f},
+			{0.13f, 0.83f, 0.93f},
+			{0.38f, 0.65f, 0.98f},
+			{0.65f, 0.50f, 0.98f},
+			{0.93f, 0.45f, 0.75f},
+		}};
+
 		bool Typed(NodeWidgetKind kind) {
 			return kind == NodeWidgetKind::Number || kind == NodeWidgetKind::Text || kind == NodeWidgetKind::Color;
 		}
@@ -486,7 +510,7 @@ namespace engine::gui::detail {
 			}
 			float y = rows.WidgetsTop;
 			for (const Entity widget : widgets) {
-				const float rowHeight = NodeCanvasWidgetHeight(store.Get<NodeCanvasWidget>(widget)->Kind);
+				const float rowHeight = RowHeightOf(*store.Get<NodeCanvasWidget>(widget));
 				const Vector2 size{std::max(width - SIDE * 2.0f, 1.0f), rowHeight};
 				PlaceCentred(store, widget, Vector2{SIDE + size.X * 0.5f, y + rowHeight * 0.5f}, size);
 				y += rowHeight + WIDGET_GAP;
@@ -501,7 +525,10 @@ namespace engine::gui::detail {
 	// --- layout -------------------------------------------------------------
 
 	float NodeCanvasWidgetHeight(NodeWidgetKind kind) {
-		return kind == NodeWidgetKind::Slider ? 36.0f : kind == NodeWidgetKind::Step ? 20.0f : 26.0f;
+		return kind == NodeWidgetKind::Slider ? 36.0f
+			   : kind == NodeWidgetKind::Step ? 20.0f
+			   : kind == NodeWidgetKind::Image ? 120.0f
+											  : 26.0f;
 	}
 
 	NodeRows MeasureNodeRows(const ecs::Store &store, Entity node, Vector2 size) {
@@ -536,7 +563,7 @@ namespace engine::gui::detail {
 					(port->Direction == NodePortDirection::Input ? inputs : outputs)++;
 				}
 			} else if (const NodeCanvasWidget *widget = store.Get<NodeCanvasWidget>(child)) {
-				widgets += NodeCanvasWidgetHeight(widget->Kind) + WIDGET_GAP;
+				widgets += RowHeightOf(*widget) + WIDGET_GAP;
 			}
 		});
 		measured.PortsTop = y;
@@ -949,7 +976,11 @@ namespace engine::gui::detail {
 		}
 		const Rect bounds = ChromeBounds(*where);
 		const Rect box = ValueBox(bounds);
-		const float rows = static_cast<float>(NodeCanvasWidgetOptions(*state).size()) * ROW;
+		const bool palette = state->Kind == NodeWidgetKind::Color;
+		constexpr float CELL = 22.0f;
+		constexpr size_t COLUMNS = 6;
+		const float rows = palette ? static_cast<float>((SWATCHES.size() + COLUMNS - 1) / COLUMNS) * (CELL + 4.0f) + 4.0f
+								   : static_cast<float>(NodeCanvasWidgetOptions(*state).size()) * ROW;
 		// Below the widget, unless that runs past the bottom of what the canvas
 		// shows and above fits better: then above it.
 		float start = bounds.Max.Y + 2.0f;
@@ -970,8 +1001,30 @@ namespace engine::gui::detail {
 				start = std::max(top, bottom - rows);
 			}
 		}
+		if (palette) {
+			const float left = box.Min.X + 4.0f;
+			const Vector2 at{
+				left + static_cast<float>(index % COLUMNS) * (CELL + 4.0f),
+				start + 4.0f + static_cast<float>(index / COLUMNS) * (CELL + 4.0f)
+			};
+			return Rect{at, at + Vector2{CELL, CELL}};
+		}
 		const float top = start + static_cast<float>(index) * ROW;
 		return Rect{Vector2{box.Min.X, top}, Vector2{box.Max.X, top + ROW}};
+	}
+
+	size_t NodeCanvasMenuCount(const NodeCanvasWidget &widget) {
+		return widget.Kind == NodeWidgetKind::Color ? SWATCHES.size() : NodeCanvasWidgetOptions(widget).size();
+	}
+
+	Color3 NodeCanvasSwatch(size_t index) {
+		return SWATCHES[index % SWATCHES.size()];
+	}
+
+	Rect NodeCanvasSwatchRect(const Rect &widgetBounds) {
+		const Rect box = ValueBox(widgetBounds);
+		const float centre = box.Center().Y;
+		return Rect{Vector2{box.Min.X + 6.0f, centre - 7.0f}, Vector2{box.Min.X + 20.0f, centre + 7.0f}};
 	}
 
 	void EmitNodeCanvasMenu(
@@ -983,14 +1036,18 @@ namespace engine::gui::detail {
 			return;
 		}
 		const auto options = NodeCanvasWidgetOptions(*widget);
-		if (options.empty()) {
+		const size_t count = NodeCanvasMenuCount(*widget);
+		if (count == 0) {
 			return;
 		}
 		const bool spatial = store.Get<SpatialCanvas>(collector) != nullptr;
-		const Rect bounds = ChromeBounds(*where);
-		const Rect first = NodeCanvasMenuRow(store, request.Menu.Widget, 0);
-		const Rect last = NodeCanvasMenuRow(store, request.Menu.Widget, options.size() - 1);
-		const Rect panel{first.Min - Vector2{0.0f, 3.0f}, last.Max + Vector2{0.0f, 3.0f}};
+		Rect panel = NodeCanvasMenuRow(store, request.Menu.Widget, 0);
+		for (size_t index = 1; index < count; index++) {
+			const Rect row = NodeCanvasMenuRow(store, request.Menu.Widget, index);
+			panel.Min = Vector2{std::min(panel.Min.X, row.Min.X), std::min(panel.Min.Y, row.Min.Y)};
+			panel.Max = Vector2{std::max(panel.Max.X, row.Max.X), std::max(panel.Max.Y, row.Max.Y)};
+		}
+		panel = Rect{panel.Min - Vector2{4.0f, 4.0f}, panel.Max + Vector2{4.0f, 4.0f}};
 		// Unclipped by the node: a menu hangs off whatever it opened from.
 		constexpr float REACH = 1.0e6f;
 		const Rect open{panel.Center() - Vector2{REACH, REACH}, panel.Center() + Vector2{REACH, REACH}};
@@ -1014,6 +1071,27 @@ namespace engine::gui::detail {
 		layer.Transparency = 0.86f;
 		out.Commands.push_back(layer);
 		const Color3 accent = NodeCanvasAccentOf(store, store.ParentOf(request.Menu.Widget));
+		// A colour's palette: one swatch a cell, the current one ringed.
+		if (widget->Kind == NodeWidgetKind::Color) {
+			for (size_t index = 0; index < count; index++) {
+				const Rect cell = NodeCanvasMenuRow(store, request.Menu.Widget, index);
+				DrawCommand swatch = base;
+				swatch.Bounds = cell;
+				swatch.CornerRadius = 5.0f;
+				swatch.Tint = SWATCHES[index];
+				out.Commands.push_back(swatch);
+				const bool current = SWATCHES[index] == widget->Color;
+				if (current || static_cast<int32_t>(index) == request.Menu.Hovered) {
+					swatch.Kind = DrawKind::Outline;
+					swatch.Bounds = NodeCanvasInflate(cell, 2.0f);
+					swatch.CornerRadius = 7.0f;
+					swatch.Thickness = 1.5f;
+					swatch.Tint = current ? Color3{1.0f, 1.0f, 1.0f} : accent;
+					out.Commands.push_back(swatch);
+				}
+			}
+			return;
+		}
 		const std::string chosen = FormatNodeCanvasWidget(*widget);
 		for (size_t index = 0; index < options.size(); index++) {
 			const Rect row = NodeCanvasMenuRow(store, request.Menu.Widget, index);
@@ -1056,6 +1134,7 @@ namespace engine::gui::detail {
 			return Rect{Vector2{bounds.Min.X + bounds.Width() * 0.5f, bounds.Min.Y}, Vector2{bounds.Max.X, bounds.Min.Y + 18.0f}};
 		case NodeWidgetKind::Toggle:
 		case NodeWidgetKind::Step:
+		case NodeWidgetKind::Image:
 			return Rect{};
 		case NodeWidgetKind::Number:
 		case NodeWidgetKind::Text: {
@@ -1092,6 +1171,43 @@ namespace engine::gui::detail {
 		const Color3 accent = NodeCanvasAccentOf(store, store.ParentOf(entity));
 		const bool editing = widget->Editing || FocusedTextBox(store) == entity;
 		DrawCommand base = NodeCanvasCommand(DrawKind::Rectangle, entity, collector, spatial, resolved.Clip);
+
+		// An image row: the picture, rounded, with its badge in the corner.
+		if (widget->Kind == NodeWidgetKind::Image) {
+			DrawCommand frame = base;
+			frame.Bounds = bounds;
+			frame.CornerRadius = 8.0f;
+			frame.Tint = Color3{0.04f, 0.047f, 0.063f};
+			out.Commands.push_back(frame);
+			if (!widget->Text.empty()) {
+				DrawCommand image = base;
+				image.Kind = DrawKind::Image;
+				image.Bounds = bounds;
+				image.CornerRadius = 8.0f;
+				image.Image = core::Name(widget->Text);
+				image.Scale = ScaleType::Crop;
+				out.Commands.push_back(image);
+			}
+			frame.Kind = DrawKind::Outline;
+			frame.Thickness = 1.0f;
+			frame.Tint = TRACK;
+			frame.Transparency = 0.9f;
+			out.Commands.push_back(frame);
+			if (!widget->Caption.empty()) {
+				const float width = NodeCanvasTextWidth(request, widget->Caption, BADGE_SIZE, FontFace::Code) + 10.0f;
+				const Rect pill{bounds.Max - Vector2{width + 6.0f, 21.0f}, bounds.Max - Vector2{6.0f, 6.0f}};
+				DrawCommand tag = base;
+				tag.Bounds = pill;
+				tag.CornerRadius = 5.0f;
+				tag.Tint = Color3{0.03f, 0.035f, 0.043f};
+				tag.Transparency = 0.28f;
+				out.Commands.push_back(tag);
+				NodeCanvasText(
+					out, request, base, pill, widget->Caption, INK, BADGE_SIZE, FontFace::Code, TextXAlignment::Center, zoom, 0.25f
+				);
+			}
+			return;
+		}
 
 		// A step row: its state dot, its label and its note, nothing to edit.
 		if (widget->Kind == NodeWidgetKind::Step) {
@@ -1234,6 +1350,7 @@ namespace engine::gui::detail {
 			break;
 		}
 		case NodeWidgetKind::Step:
+		case NodeWidgetKind::Image:
 			break;
 		}
 	}
@@ -1260,6 +1377,7 @@ namespace engine::gui::detail {
 		case NodeWidgetKind::Color:
 			return ColourText(widget.Color);
 		case NodeWidgetKind::Step:
+		case NodeWidgetKind::Image:
 			return {};
 		}
 		return {};
@@ -1304,6 +1422,7 @@ namespace engine::gui::detail {
 			return false;
 		case NodeWidgetKind::Toggle:
 		case NodeWidgetKind::Step:
+		case NodeWidgetKind::Image:
 			return false;
 		}
 		return false;

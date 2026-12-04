@@ -2032,6 +2032,7 @@ namespace engine::script {
 				out = ang::Value(now.Color);
 				return true;
 			case gui::NodeWidgetKind::Step:
+			case gui::NodeWidgetKind::Image:
 				return false;
 			}
 			return false;
@@ -2327,16 +2328,21 @@ namespace engine::script {
 														  ? *store.Get<gui::NodeCanvasNodeStatus>(entity)
 														  : gui::NodeCanvasNodeStatus{};
 					shown.State = StateOf(status->Status);
-					if (!status->Note.empty()) {
-						shown.Text = ShortNote(status->Note);
+					// A note is the footer; the timing or a cache hit is the
+					// header badge, as a node editor shows them.
+					shown.Text = status->Note.empty() ? std::string{} : ShortNote(status->Note);
+					store.Set(entity, shown);
+					gui::NodeCanvasNodeStyle badged = *store.Get<gui::NodeCanvasNodeStyle>(entity);
+					if (status->Status == ang::NodeStatus::Cached) {
+						badged.Badge = "cached";
 					} else if (theme.ShowTimings && status->Status != ang::NodeStatus::Idle) {
 						char timing[32];
 						std::snprintf(timing, sizeof(timing), "%.2f ms", status->Milliseconds);
-						shown.Text = timing;
+						badged.Badge = timing;
 					} else {
-						shown.Text.clear();
+						badged.Badge.clear();
 					}
-					store.Set(entity, shown);
+					store.Set(entity, badged);
 				}
 
 				std::unordered_set<std::string> generated;

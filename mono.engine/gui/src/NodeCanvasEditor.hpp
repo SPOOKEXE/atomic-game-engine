@@ -111,6 +111,11 @@ namespace engine::gui::detail {
 		// A new waypoint on `link`, put in route order where the route passes
 		// nearest `point`. Null when `link` is not a wire of `canvas`.
 		ecs::Entity AddWaypoint(ecs::Store &store, ecs::Entity canvas, ecs::Entity link, core::Vector2 point);
+		// Whether the press in hand took `widget` for itself, so the press
+		// must not also give it the keyboard. A number keeps the keyboard.
+		bool TookWidget(ecs::Entity widget) const {
+			return Item.has_value() && Item->Item == widget && Item->Kind != ItemKind::Number;
+		}
 		// Takes a waypoint off its wire as an undoable edit.
 		bool RemoveWaypoint(ecs::Store &store, ecs::Entity canvas, ecs::Entity waypoint);
 		// The open dropdown, for `CompileRequest::Menu`.

@@ -748,8 +748,9 @@ end
 local Manager = {}
 Manager.__index = Manager
 
--- Defined with the custom nodes below; AddNode needs it for saved templates.
+-- Defined with the custom nodes below; AddNode builds through them.
 local buildCustom
+local buildNode
 
 local function newEvent()
 	local handlers = {}
@@ -867,7 +868,7 @@ end
 local function hearWidgets(manager, node)
 	local held = {}
 	for _, child in node:GetChildren() do
-		if child:IsA("NodeCanvasWidget") and child.Kind ~= Enum.NodeWidgetKind.Step then
+		if child:IsA("NodeCanvasWidget") and child.Kind ~= Enum.NodeWidgetKind.Step and child.Kind ~= Enum.NodeWidgetKind.Image then
 			for _, field in WIDGET_FIELDS do
 				table.insert(held, child:GetPropertyChangedSignal(field):Connect(function()
 					-- A widget this script may no longer read says nothing.
@@ -1121,37 +1122,10 @@ function Manager:AddNode(template, position, id)
 	if spec.Subgraph ~= nil then
 		return buildCustom(self, spec, id, position, template)
 	end
-	local nodeId = id or freshId(self, (string.gsub(template, "%W", "_")))
-	if self._nodes[nodeId] ~= nil then
-		error("NodeGraph.Manager: a node " .. nodeId .. " already exists", 2)
+	if id ~= nil and self._nodes[id] ~= nil then
+		error("NodeGraph.Manager: a node " .. id .. " already exists", 2)
 	end
-	local at = position or Vector2.new(0, 0)
-	local node = Instance.new("NodeCanvasNode")
-	node.Name = nodeId
-	node.NodeId = nodeId
-	node.NodeType = template
-	node.Title = spec.Title or template
-	node.Position = UDim2.fromOffset(at.X, at.Y)
-	node.Size = UDim2.fromOffset(spec.Width or 240, 96)
-	if spec.Color ~= nil then
-		node.AccentColor3 = spec.Color
-	end
-	node.Icon = spec.Icon or ""
-	node.Subtitle = spec.Subtitle or ""
-	node.Footer = spec.Footer or ""
-	node.Collapsed = spec.Collapsed == true
-	for _, input in spec.Inputs or {} do
-		makePort(self, node, input, Enum.NodePortDirection.Input)
-	end
-	for _, output in spec.Outputs or {} do
-		makePort(self, node, output, Enum.NodePortDirection.Output)
-	end
-	for _, widget in spec.Widgets or {} do
-		makeWidget(node, widget)
-	end
-	node.Parent = self.Canvas
-	adopt(self, node)
-	return node
+	return buildNode(self, spec, template, id, position)
 end
 
 function Manager:GetNode(id)
@@ -1249,7 +1223,7 @@ end
 function Manager:GetValues(node)
 	local values = {}
 	for _, child in nodeOf(self, node):GetChildren() do
-		if child:IsA("NodeCanvasWidget") and child.Kind ~= Enum.NodeWidgetKind.Step then
+		if child:IsA("NodeCanvasWidget") and child.Kind ~= Enum.NodeWidgetKind.Step and child.Kind ~= Enum.NodeWidgetKind.Image then
 			values[child.Key] = widgetValue(child)
 		end
 	end
@@ -1614,6 +1588,9 @@ local function widgetSpec(widget, key, caption)
 		Key = key,
 		Caption = caption,
 		Value = encodeValue(widgetValue(widget)),
+		Text = widget.Text,
+		Checked = widget.Checked,
+		Color = encodeValue(widget.Color),
 		Min = widget.Minimum,
 		Max = widget.Maximum,
 		Step = widget.Step,
@@ -1625,6 +1602,76 @@ end
 -- Builds a custom node from `spec`: its proxy ports and promoted widgets, with
 -- the subgraph it stands for kept on it as JSON. Shared by Compress, a saved
 -- template and Load.
+-- Builds a node from a spec, a template's or one read back from a custom
+-- node's subgraph, whose colours may be stored as tables.
+buildNode = function(manager, spec, template, id, position)
+	local nodeId = id or freshId(manager, (string.gsub(template or "node", "%W", "_")))
+	local at = position or Vector2.new(0, 0)
+	local node = Instance.new("NodeCanvasNode")
+	node.Name = nodeId
+	node.NodeId = nodeId
+	node.NodeType = template or ""
+	node.Title = spec.Title or template or nodeId
+	node.Position = UDim2.fromOffset(at.X, at.Y)
+	node.Size = UDim2.fromOffset(spec.Width or 240, 96)
+	if spec.Color ~= nil then
+		node.AccentColor3 = decodeValue(spec.Color)
+	end
+	node.Icon = spec.Icon or ""
+	node.Subtitle = spec.Subtitle or ""
+	node.Footer = spec.Footer or ""
+	node.Collapsed = spec.Collapsed == true
+	for _, input in spec.Inputs or {} do
+		local copy = table.clone(input)
+		copy.Color = decodeValue(copy.Color)
+		makePort(manager, node, copy, Enum.NodePortDirection.Input)
+	end
+	for _, output in spec.Outputs or {} do
+		local copy = table.clone(output)
+		copy.Color = decodeValue(copy.Color)
+		makePort(manager, node, copy, Enum.NodePortDirection.Output)
+	end
+	for _, widget in spec.Widgets or {} do
+		local copy = table.clone(widget)
+		copy.Value = decodeValue(copy.Value)
+		copy.Color = decodeValue(copy.Color)
+		makeWidget(node, copy)
+	end
+	node.Parent = manager.Canvas
+	adopt(manager, node)
+	return node
+end
+
+-- A node's whole look, ports and widgets as a spec JSON can hold, so a custom
+-- node rebuilds its inner nodes with no template to hand.
+local function nodeSpec(node)
+	local spec = {
+		Title = node.Title,
+		Icon = node.Icon,
+		Width = node.Size.X.Offset,
+		Color = encodeValue(node.AccentColor3),
+		Inputs = {},
+		Outputs = {},
+		Widgets = {},
+	}
+	for _, child in node:GetChildren() do
+		if child:IsA("NodeCanvasPort") then
+			table.insert(if child.Direction == Enum.NodePortDirection.Input then spec.Inputs else spec.Outputs, {
+				Name = child.PortId,
+				Type = child.ValueType,
+				Label = child.Label,
+				Shape = child.Shape.Name,
+				Edge = child.Edge.Name,
+				MaxConnections = child.MaxConnections,
+				Color = encodeValue(child.BackgroundColor3),
+			})
+		elseif child:IsA("NodeCanvasWidget") and child.Kind ~= Enum.NodeWidgetKind.Step then
+			table.insert(spec.Widgets, widgetSpec(child, child.Key, child.Caption))
+		end
+	end
+	return spec
+end
+
 buildCustom = function(manager, spec, id, position, template)
 	local nodeId = id or freshId(manager, if template ~= nil then (string.gsub(template, "%W", "_")) else "custom")
 	local at = position or Vector2.new(0, 0)
@@ -1653,6 +1700,7 @@ buildCustom = function(manager, spec, id, position, template)
 	for _, widget in spec.Widgets or {} do
 		local copy = table.clone(widget)
 		copy.Value = decodeValue(copy.Value)
+		copy.Color = decodeValue(copy.Color)
 		makeWidget(node, copy)
 	end
 	local stored = table.clone(spec)
@@ -1692,15 +1740,13 @@ end
 -- wire reaches from outside becomes an input `node/port` and each output a wire
 -- leaves becomes an output, typed as the inner port; every widget is promoted
 -- as `node/key`. The inner nodes and wires are kept on the custom node, and
--- outside wires are moved onto its ports. Only template nodes compress.
+-- outside wires are moved onto its ports. Each inner node keeps its own spec,
+--- so any node compresses and expands without its template defined.
 function Manager:Compress(nodes, title, id)
 	local inside = {}
 	local list = {}
 	for _, node in nodes do
 		node = nodeOf(self, node)
-		if self._templates[node.NodeType] == nil and node:GetAttribute(SUBGRAPH) == nil then
-			error("NodeGraph.Manager: only template and custom nodes compress; " .. node.NodeId .. " is neither", 2)
-		end
 		inside[node.NodeId] = node
 		table.insert(list, node)
 	end
@@ -1754,6 +1800,7 @@ function Manager:Compress(nodes, title, id)
 			Id = node.NodeId,
 			Template = node.NodeType,
 			CustomText = node:GetAttribute(SUBGRAPH),
+			Spec = if node:GetAttribute(SUBGRAPH) == nil then nodeSpec(node) else nil,
 			Title = node.Title,
 			X = at.X,
 			Y = at.Y,
@@ -1761,7 +1808,7 @@ function Manager:Compress(nodes, title, id)
 			Values = values,
 		})
 		for _, child in node:GetChildren() do
-			if child:IsA("NodeCanvasWidget") and child.Kind ~= Enum.NodeWidgetKind.Step then
+			if child:IsA("NodeCanvasWidget") and child.Kind ~= Enum.NodeWidgetKind.Step and child.Kind ~= Enum.NodeWidgetKind.Image then
 				table.insert(widgets, widgetSpec(child, node.NodeId .. "/" .. child.Key, `{node.Title} · {child.Caption}`))
 			end
 		end
@@ -1848,6 +1895,7 @@ function Manager:Expand(node)
 		local at = origin + Vector2.new(entry.X, entry.Y) - centre
 		local inner = if entry.CustomText ~= nil
 			then buildCustom(self, specFromText(entry.CustomText), id, at, if self._templates[entry.Template] ~= nil then entry.Template else nil)
+			elseif entry.Spec ~= nil then buildNode(self, entry.Spec, entry.Template, id, at)
 			else self:AddNode(entry.Template, at, id)
 		inner.Title = entry.Title or inner.Title
 		inner.Collapsed = entry.Collapsed == true
@@ -2669,12 +2717,45 @@ return table.freeze({
 			Key: key,
 			Caption: caption,
 			Value: encodeValue(widgetValue(widget)),
+			Text: widget.Text,
+			Checked: widget.Checked,
+			Color: encodeValue(widget.Color),
 			Min: widget.Minimum,
 			Max: widget.Maximum,
 			Step: widget.Step,
 			Precision: widget.Precision,
 			Options: options.length > 0 ? options : undefined,
 		};
+	}
+
+	// A node's whole look, ports and widgets as a spec JSON can hold, so a
+	// custom node rebuilds its inner nodes with no template to hand.
+	function nodeSpec(node) {
+		const spec = {
+			Title: node.Title,
+			Icon: node.Icon,
+			Width: node.Size.X.Offset,
+			Color: encodeValue(node.AccentColor3),
+			Inputs: [],
+			Outputs: [],
+			Widgets: [],
+		};
+		for (const child of node.GetChildren()) {
+			if (child.IsA("NodeCanvasPort")) {
+				(same(child.Direction, Enum.NodePortDirection.Input) ? spec.Inputs : spec.Outputs).push({
+					Name: child.PortId,
+					Type: child.ValueType,
+					Label: child.Label,
+					Shape: child.Shape.Name,
+					Edge: child.Edge.Name,
+					MaxConnections: child.MaxConnections,
+					Color: encodeValue(child.BackgroundColor3),
+				});
+			} else if (child.IsA("NodeCanvasWidget") && !same(child.Kind, Enum.NodeWidgetKind.Step)) {
+				spec.Widgets.push(widgetSpec(child, child.Key, child.Caption));
+			}
+		}
+		return spec;
 	}
 
 	function specFromText(text) {
@@ -2786,7 +2867,7 @@ return table.freeze({
 			this._nodes.set(node.NodeId, node);
 			const held = [];
 			for (const child of node.GetChildren()) {
-				if (!child.IsA("NodeCanvasWidget") || same(child.Kind, Enum.NodeWidgetKind.Step)) continue;
+				if (!child.IsA("NodeCanvasWidget") || same(child.Kind, Enum.NodeWidgetKind.Step) || same(child.Kind, Enum.NodeWidgetKind.Image)) continue;
 				for (const field of WIDGET_FIELDS) {
 					held.push(
 						child.GetPropertyChangedSignal(field).Connect(() => {
@@ -2885,24 +2966,35 @@ return table.freeze({
 			if (!spec) throw new Error("NodeGraph.Manager: no node template " + template);
 			// A template saved from a compressed node builds a fresh copy of it.
 			if (spec.Subgraph) return this._buildCustom(spec, id, position, template);
-			const nodeId = id || this._freshId(template.replace(/\W/g, "_"));
-			if (this._nodes.has(nodeId)) throw new Error("NodeGraph.Manager: a node " + nodeId + " already exists");
+			if (id && this._nodes.has(id)) throw new Error("NodeGraph.Manager: a node " + id + " already exists");
+			return this._buildNode(spec, template, id, position);
+		}
+		// Builds a node from a spec, a template's or one read back from a
+		// custom node's subgraph, whose colours may be stored as objects.
+		_buildNode(spec, template, id, position) {
+			const nodeId = id || this._freshId((template || "node").replace(/\W/g, "_"));
 			const at = position || Vector2.new(0, 0);
 			const node = Instance.new("NodeCanvasNode");
 			node.Name = nodeId;
 			node.NodeId = nodeId;
-			node.NodeType = template;
-			node.Title = spec.Title || template;
+			node.NodeType = template || "";
+			node.Title = spec.Title || template || nodeId;
 			node.Position = UDim2.fromOffset(at.X, at.Y);
 			node.Size = UDim2.fromOffset(spec.Width || 240, 96);
-			if (spec.Color) node.AccentColor3 = spec.Color;
+			if (spec.Color) node.AccentColor3 = decodeValue(spec.Color);
 			node.Icon = spec.Icon || "";
 			node.Subtitle = spec.Subtitle || "";
 			node.Footer = spec.Footer || "";
 			node.Collapsed = spec.Collapsed === true;
-			for (const input of spec.Inputs || []) this._makePort(node, input, Enum.NodePortDirection.Input);
-			for (const output of spec.Outputs || []) this._makePort(node, output, Enum.NodePortDirection.Output);
-			for (const widget of spec.Widgets || []) this._makeWidget(node, widget);
+			for (const input of spec.Inputs || []) {
+				this._makePort(node, Object.assign({}, input, { Color: decodeValue(input.Color) }), Enum.NodePortDirection.Input);
+			}
+			for (const output of spec.Outputs || []) {
+				this._makePort(node, Object.assign({}, output, { Color: decodeValue(output.Color) }), Enum.NodePortDirection.Output);
+			}
+			for (const widget of spec.Widgets || []) {
+				this._makeWidget(node, Object.assign({}, widget, { Value: decodeValue(widget.Value), Color: decodeValue(widget.Color) }));
+			}
 			node.Parent = this.Canvas;
 			this._adopt(node);
 			return node;
@@ -2964,7 +3056,7 @@ return table.freeze({
 		GetValues(node) {
 			const values = {};
 			for (const child of this._nodeOf(node).GetChildren()) {
-				if (child.IsA("NodeCanvasWidget") && !same(child.Kind, Enum.NodeWidgetKind.Step)) {
+				if (child.IsA("NodeCanvasWidget") && !same(child.Kind, Enum.NodeWidgetKind.Step) && !same(child.Kind, Enum.NodeWidgetKind.Image)) {
 					values[child.Key] = widgetValue(child);
 				}
 			}
@@ -3189,7 +3281,7 @@ return table.freeze({
 				this._makePort(node, Object.assign({}, output, { Color: decodeValue(output.Color) }), Enum.NodePortDirection.Output);
 			}
 			for (const widget of spec.Widgets || []) {
-				this._makeWidget(node, Object.assign({}, widget, { Value: decodeValue(widget.Value) }));
+				this._makeWidget(node, Object.assign({}, widget, { Value: decodeValue(widget.Value), Color: decodeValue(widget.Color) }));
 			}
 			const stored = Object.assign({}, spec, { Color: encodeValue(spec.Color) });
 			delete stored.Inputs;
@@ -3212,9 +3304,6 @@ return table.freeze({
 			const list = [];
 			for (let node of nodes) {
 				node = this._nodeOf(node);
-				if (!this._templates.has(node.NodeType) && node.GetAttribute(SUBGRAPH) === undefined) {
-					throw new Error("NodeGraph.Manager: only template and custom nodes compress; " + node.NodeId + " is neither");
-				}
 				inside.set(node.NodeId, node);
 				list.push(node);
 			}
@@ -3265,6 +3354,7 @@ return table.freeze({
 					Id: node.NodeId,
 					Template: node.NodeType,
 					CustomText: node.GetAttribute(SUBGRAPH),
+					Spec: node.GetAttribute(SUBGRAPH) === undefined ? nodeSpec(node) : undefined,
 					Title: node.Title,
 					X: at.X,
 					Y: at.Y,
@@ -3272,7 +3362,7 @@ return table.freeze({
 					Values: values,
 				});
 				for (const child of node.GetChildren()) {
-					if (child.IsA("NodeCanvasWidget") && !same(child.Kind, Enum.NodeWidgetKind.Step)) {
+					if (child.IsA("NodeCanvasWidget") && !same(child.Kind, Enum.NodeWidgetKind.Step) && !same(child.Kind, Enum.NodeWidgetKind.Image)) {
 						widgets.push(widgetSpec(child, node.NodeId + "/" + child.Key, node.Title + " · " + child.Caption));
 					}
 				}
@@ -3328,7 +3418,9 @@ return table.freeze({
 				const at = Vector2.new(origin.X + entry.X - cx, origin.Y + entry.Y - cy);
 				const built = entry.CustomText !== undefined && entry.CustomText !== null
 					? this._buildCustom(specFromText(entry.CustomText), id, at, this._templates.has(entry.Template) ? entry.Template : undefined)
-					: this.AddNode(entry.Template, at, id);
+					: entry.Spec
+						? this._buildNode(entry.Spec, entry.Template, id, at)
+						: this.AddNode(entry.Template, at, id);
 				built.Title = entry.Title || built.Title;
 				built.Collapsed = entry.Collapsed === true;
 				for (const key of Object.keys(entry.Values || {})) {

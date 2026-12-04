@@ -185,7 +185,11 @@ manager:DefineNode({
 	Color = Color3.fromRGB(242, 120, 100),
 	Width = 220,
 	Inputs = { { Name = "notes", Type = "note" } },
-	Widgets = { { Kind = "Text", Key = "file", Caption = "File", Text = "notes.md" } },
+	Widgets = {
+		{ Kind = "Text", Key = "file", Caption = "File", Text = "notes.md" },
+		{ Kind = "Color", Key = "tint", Caption = "Tint", Color = Color3.fromRGB(242, 120, 100) },
+		{ Kind = "Image", Key = "preview", Text = "engine.Checker", Caption = "64²", Value = 64 },
+	},
 })
 
 -- The server built the pipeline on the template canvas; this manager adopts
