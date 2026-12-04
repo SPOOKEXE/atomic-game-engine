@@ -1461,6 +1461,7 @@
 			"constructible": false,
 			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Constraint"],
 			"properties": [
+				{"name": "Active", "type": "bool", "kind": "computed", "bytes": 1, "writable": false, "nullable": false, "reads": ["ecs.Hierarchy", "scene.Constraint"], "writes": []},
 				{"name": "Attachment0", "type": "Instance", "kind": "field", "bytes": 8, "writable": true, "nullable": false, "reads": ["scene.Constraint"], "writes": ["scene.Constraint"]},
 				{"name": "Attachment1", "type": "Instance", "kind": "field", "bytes": 8, "writable": true, "nullable": false, "reads": ["scene.Constraint"], "writes": ["scene.Constraint"]},
 				{"name": "Damping", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.Constraint"], "writes": ["scene.Constraint"]},
@@ -1485,6 +1486,7 @@
 			"constructible": true,
 			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Constraint"],
 			"properties": [
+				{"name": "Active", "type": "bool", "kind": "computed", "bytes": 1, "writable": false, "nullable": false, "reads": ["ecs.Hierarchy", "scene.Constraint"], "writes": []},
 				{"name": "Attachment0", "type": "Instance", "kind": "field", "bytes": 8, "writable": true, "nullable": false, "reads": ["scene.Constraint"], "writes": ["scene.Constraint"]},
 				{"name": "Attachment1", "type": "Instance", "kind": "field", "bytes": 8, "writable": true, "nullable": false, "reads": ["scene.Constraint"], "writes": ["scene.Constraint"]},
 				{"name": "Damping", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.Constraint"], "writes": ["scene.Constraint"]},
@@ -1509,6 +1511,7 @@
 			"constructible": true,
 			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Constraint"],
 			"properties": [
+				{"name": "Active", "type": "bool", "kind": "computed", "bytes": 1, "writable": false, "nullable": false, "reads": ["ecs.Hierarchy", "scene.Constraint"], "writes": []},
 				{"name": "Attachment0", "type": "Instance", "kind": "field", "bytes": 8, "writable": true, "nullable": false, "reads": ["scene.Constraint"], "writes": ["scene.Constraint"]},
 				{"name": "Attachment1", "type": "Instance", "kind": "field", "bytes": 8, "writable": true, "nullable": false, "reads": ["scene.Constraint"], "writes": ["scene.Constraint"]},
 				{"name": "Damping", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.Constraint"], "writes": ["scene.Constraint"]},
@@ -1533,6 +1536,7 @@
 			"constructible": true,
 			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Constraint"],
 			"properties": [
+				{"name": "Active", "type": "bool", "kind": "computed", "bytes": 1, "writable": false, "nullable": false, "reads": ["ecs.Hierarchy", "scene.Constraint"], "writes": []},
 				{"name": "Attachment0", "type": "Instance", "kind": "field", "bytes": 8, "writable": true, "nullable": false, "reads": ["scene.Constraint"], "writes": ["scene.Constraint"]},
 				{"name": "Attachment1", "type": "Instance", "kind": "field", "bytes": 8, "writable": true, "nullable": false, "reads": ["scene.Constraint"], "writes": ["scene.Constraint"]},
 				{"name": "Damping", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.Constraint"], "writes": ["scene.Constraint"]},
@@ -1557,6 +1561,7 @@
 			"constructible": true,
 			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Constraint"],
 			"properties": [
+				{"name": "Active", "type": "bool", "kind": "computed", "bytes": 1, "writable": false, "nullable": false, "reads": ["ecs.Hierarchy", "scene.Constraint"], "writes": []},
 				{"name": "Attachment0", "type": "Instance", "kind": "field", "bytes": 8, "writable": true, "nullable": false, "reads": ["scene.Constraint"], "writes": ["scene.Constraint"]},
 				{"name": "Attachment1", "type": "Instance", "kind": "field", "bytes": 8, "writable": true, "nullable": false, "reads": ["scene.Constraint"], "writes": ["scene.Constraint"]},
 				{"name": "Damping", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.Constraint"], "writes": ["scene.Constraint"]},
@@ -1581,6 +1586,7 @@
 			"constructible": true,
 			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Constraint"],
 			"properties": [
+				{"name": "Active", "type": "bool", "kind": "computed", "bytes": 1, "writable": false, "nullable": false, "reads": ["ecs.Hierarchy", "scene.Constraint"], "writes": []},
 				{"name": "Attachment0", "type": "Instance", "kind": "field", "bytes": 8, "writable": true, "nullable": false, "reads": ["scene.Constraint"], "writes": ["scene.Constraint"]},
 				{"name": "Attachment1", "type": "Instance", "kind": "field", "bytes": 8, "writable": true, "nullable": false, "reads": ["scene.Constraint"], "writes": ["scene.Constraint"]},
 				{"name": "Damping", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.Constraint"], "writes": ["scene.Constraint"]},
@@ -1605,6 +1611,7 @@
 			"constructible": true,
 			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Constraint"],
 			"properties": [
+				{"name": "Active", "type": "bool", "kind": "computed", "bytes": 1, "writable": false, "nullable": false, "reads": ["ecs.Hierarchy", "scene.Constraint"], "writes": []},
 				{"name": "Attachment0", "type": "Instance", "kind": "field", "bytes": 8, "writable": true, "nullable": false, "reads": ["scene.Constraint"], "writes": ["scene.Constraint"]},
 				{"name": "Attachment1", "type": "Instance", "kind": "field", "bytes": 8, "writable": true, "nullable": false, "reads": ["scene.Constraint"], "writes": ["scene.Constraint"]},
 				{"name": "Damping", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.Constraint"], "writes": ["scene.Constraint"]},

@@ -2714,6 +2714,17 @@ namespace engine::scene {
 				}
 			}
 		);
+		// Appended for the same reason. Physics recounts it every scheduled
+		// tick, so a snapshot writes nothing and restores the uncapped default.
+		ecs::Components::Register<JointAdmission>(
+			"scene.JointAdmission",
+			[](core::ByteWriter &, const void *, size_t) {},
+			[](core::ByteReader &, void *destination, size_t count) {
+				auto *admissions = static_cast<JointAdmission *>(destination);
+				for (size_t index = 0; index < count; index++)
+					admissions[index] = {};
+			}
+		);
 	}
 
 	void RegisterSceneClasses() {

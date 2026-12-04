@@ -42,6 +42,8 @@ namespace engine::scene::part_detail {
 		return property;
 	}
 
+	// `Active` on a joint class: enabled, both ends resolved under the
+	// workspace, and inside physics' joint cap (`JointAdmitted`). Read-only.
 	template <class Link> PropertyDescriptor RigidLinkActiveProperty() {
 		PropertyDescriptor property;
 		property.Name = core::Name("Active");
@@ -58,11 +60,46 @@ namespace engine::scene::part_detail {
 				return false;
 			}
 			const ecs::Entity workspace = WorkspaceOf(store);
-			const bool active = link->Enabled && link->Part0 != ecs::NULL_ENTITY &&
-								link->Part1 != ecs::NULL_ENTITY && link->Part0 != link->Part1 &&
-								workspace != ecs::NULL_ENTITY && store.IsDescendantOf(instance, workspace) &&
-								store.IsDescendantOf(link->Part0, workspace) &&
-								store.IsDescendantOf(link->Part1, workspace);
+			const bool active =
+				link->Enabled && link->Part0 != ecs::NULL_ENTITY && link->Part1 != ecs::NULL_ENTITY &&
+				link->Part0 != link->Part1 && workspace != ecs::NULL_ENTITY &&
+				store.IsDescendantOf(instance, workspace) && store.IsDescendantOf(link->Part0, workspace) &&
+				store.IsDescendantOf(link->Part1, workspace) && JointAdmitted(store, instance);
+			*static_cast<bool *>(out) = active;
+			return true;
+		};
+		return property;
+	}
+
+	// `Active` on the `Constraint` family, by the rule `SolveConstraintJoints`
+	// uses: enabled, `Attachment0` on a part, a distinct second part (or none,
+	// pinning it to the world), all under the workspace, and inside the joint
+	// cap. Read-only.
+	PropertyDescriptor ConstraintActiveProperty() {
+		PropertyDescriptor property;
+		property.Name = core::Name("Active");
+		property.Type = PropertyType::Bool;
+		property.Size = sizeof(bool);
+		property.Kind = PropertyKind::Computed;
+		property.Reads = &ecs::ComponentSet::Intern(
+			{ecs::Components::Of<Constraint>(), ecs::Components::Of<ecs::Hierarchy>()}
+		);
+		property.Writes = &ecs::ComponentSet::Intern({});
+		property.Writable = false;
+		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+			const Constraint *joint = store.Get<Constraint>(instance);
+			if (joint == nullptr) {
+				return false;
+			}
+			const ecs::Entity workspace = WorkspaceOf(store);
+			ecs::Entity first;
+			ecs::Entity second;
+			const bool active = joint->Enabled && JointBodies(store, *joint, first, second) &&
+								first != second && workspace != ecs::NULL_ENTITY &&
+								store.IsDescendantOf(instance, workspace) &&
+								store.IsDescendantOf(first, workspace) &&
+								(second == ecs::NULL_ENTITY || store.IsDescendantOf(second, workspace)) &&
+								JointAdmitted(store, instance);
 			*static_cast<bool *>(out) = active;
 			return true;
 		};
@@ -349,6 +386,7 @@ namespace engine::scene::part_detail {
 		ecs::Classes::Computed(constraintClass, LinearLimitProperty(true));
 		ecs::Classes::Computed(constraintClass, AngularLimitProperty(false));
 		ecs::Classes::Computed(constraintClass, AngularLimitProperty(true));
+		ecs::Classes::Computed(constraintClass, ConstraintActiveProperty());
 
 		ecs::Classes::Property<&JointInstance::Part0>(jointInstanceClass, "Part0");
 		ecs::Classes::Property<&JointInstance::Part1>(jointInstanceClass, "Part1");

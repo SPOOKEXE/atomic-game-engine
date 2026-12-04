@@ -13,6 +13,7 @@
 #include <engine/scene/Constraints.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/Services.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -232,4 +233,66 @@ TEST_CASE("a joint crosses a snapshot whole", "[scene][constraints]") {
 	CHECK(back->AngularUpper[0] == 1.0f);
 	CHECK(back->Stiffness == 250.0f);
 	CHECK(back->Target.Position.Y == 3.0f);
+}
+
+TEST_CASE("Active reports each joint class inside the joint cap", "[scene][constraints]") {
+	RegisterSceneClasses();
+	Store store("constraints_test.active");
+	const Entity workspace = engine::scene::InstallServices(store);
+	const auto active = [&store](Entity joint) {
+		for (const auto &property : store.PropertiesOf(joint)) {
+			if (property.Name != Name("Active")) continue;
+			bool value = false;
+			REQUIRE(store.GetProperty(joint, property, &value, sizeof(value)));
+			return value;
+		}
+		FAIL("no Active property");
+		return false;
+	};
+	const auto part = [&](const char *name) {
+		const Entity placed = store.CreateInstance(Classes::Find(Name("Part")), name);
+		store.Set(placed, Transform{});
+		REQUIRE(store.SetParent(placed, workspace));
+		return placed;
+	};
+	const Entity first = part("First");
+	const Entity second = part("Second");
+	const auto anchor = [&](Entity on) {
+		const Entity attachment = store.CreateInstance(AttachmentClass(), "Anchor");
+		REQUIRE(store.SetParent(attachment, on));
+		store.Set(attachment, Attachment{});
+		return attachment;
+	};
+
+	const Entity hinge = store.CreateInstance(Classes::Find(Name("HingeConstraint")), "Hinge");
+	REQUIRE(store.SetParent(hinge, first));
+	store.GetMutable<Constraint>(hinge)->Attachment0 = anchor(first);
+	store.GetMutable<Constraint>(hinge)->Attachment1 = anchor(second);
+	const Entity weld = store.CreateInstance(Classes::Find(Name("WeldConstraint")), "Weld");
+	REQUIRE(store.SetParent(weld, first));
+	store.Set(weld, engine::scene::WeldConstraint{first, second});
+	const Entity legacy = store.CreateInstance(Classes::Find(Name("Weld")), "Legacy");
+	REQUIRE(store.SetParent(legacy, first));
+	JointInstance joint;
+	joint.Part0 = first;
+	joint.Part1 = second;
+	store.Set(legacy, joint);
+
+	// No admission yet: every wired joint is active.
+	CHECK(active(hinge));
+	CHECK(active(weld));
+	CHECK(active(legacy));
+
+	// Physics admitted only the lowest id.
+	REQUIRE(hinge.Id < weld.Id);
+	REQUIRE(weld.Id < legacy.Id);
+	store.SetResource(engine::scene::JointAdmission{3, 2, hinge.Id});
+	CHECK(active(hinge));
+	CHECK_FALSE(active(weld));
+	CHECK_FALSE(active(legacy));
+
+	// Disabled is inactive regardless of the cap.
+	store.SetResource(engine::scene::JointAdmission{});
+	store.GetMutable<Constraint>(hinge)->Enabled = false;
+	CHECK_FALSE(active(hinge));
 }

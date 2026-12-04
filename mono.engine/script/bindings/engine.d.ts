@@ -2501,6 +2501,7 @@ declare interface SkyboxCompute extends Instance {
 }
 
 declare interface Constraint extends Instance {
+	readonly Active: boolean;
 	Attachment0: Instance;
 	Attachment1: Instance;
 	Damping: number;

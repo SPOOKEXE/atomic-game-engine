@@ -53,16 +53,6 @@ namespace engine::physics {
 			return;
 		}
 
-		if (const auto *budget = PhysicsWorkBudgetOf(store))
-			AdmitPhysicsCount(
-				store,
-				PhysicsWorkStage::Welds,
-				store.Query<const scene::JointInstance>().Count() +
-					store.Query<const scene::WeldConstraint>().Count() +
-					store.Query<const scene::Constraint>().Count(),
-				budget->Limits.Joints
-			);
-
 		std::vector<RigidEdge> &edges = PipelineInternals::RigidEdges(*world);
 		std::vector<RigidNode> &nodes = PipelineInternals::RigidNodes(*world);
 		std::vector<WeldPose> &poses = PipelineInternals::WeldPoses(*world);
@@ -74,7 +64,8 @@ namespace engine::physics {
 		const Entity workspace = scene::WorkspaceOf(store);
 		store.Each<const scene::JointInstance>([&](Entity owner, const scene::JointInstance &joint) {
 			ChargePhysicsWork(store, PhysicsWorkStage::Welds, 1);
-			if (!joint.Enabled || !ActiveLink(store, workspace, owner, joint.Part0, joint.Part1)) {
+			if (!joint.Enabled || !PhysicsJointAdmitted(store, owner) ||
+				!ActiveLink(store, workspace, owner, joint.Part0, joint.Part1)) {
 				return;
 			}
 			edges.push_back(RigidEdge{owner, joint.Part0, joint.Part1, joint.C0 * joint.C1.Inverse()});
@@ -99,8 +90,10 @@ namespace engine::physics {
 				const scene::Transform &second = *store.Get<scene::Transform>(joint.Part1);
 				pose = WeldPose{owner, joint.Part0, joint.Part1, first.Frame.ToObjectSpace(second.Frame)};
 			}
+			// A weld past the joint cap keeps its pose, as a disabled one does,
+			// so it snaps back to the same offset once admitted again.
 			nextPoses.push_back(pose);
-			if (joint.Enabled) {
+			if (joint.Enabled && PhysicsJointAdmitted(store, owner)) {
 				edges.push_back(RigidEdge{owner, joint.Part0, joint.Part1, pose.Part0ToPart1});
 			}
 		});

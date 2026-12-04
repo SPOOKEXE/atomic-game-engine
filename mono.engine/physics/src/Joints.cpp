@@ -500,7 +500,8 @@ namespace engine::physics {
 			ChargePhysicsWork(store, PhysicsWorkStage::Welds, 1);
 			Entity part0;
 			Entity part1;
-			if (!joint.Enabled || !scene::JointBodies(store, joint, part0, part1) || part0 == part1 ||
+			if (!joint.Enabled || !PhysicsJointAdmitted(store, owner) ||
+				!scene::JointBodies(store, joint, part0, part1) || part0 == part1 ||
 				!UnderWorkspace(store, owner, workspace) || !UnderWorkspace(store, part0, workspace) ||
 				(part1 != NULL_ENTITY && !UnderWorkspace(store, part1, workspace))) {
 				return;

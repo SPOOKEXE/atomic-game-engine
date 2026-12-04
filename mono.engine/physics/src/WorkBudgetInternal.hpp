@@ -5,6 +5,7 @@
 
 #include <engine/ecs/Entity.hpp>
 #include <engine/physics/WorkBudget.hpp>
+#include <engine/scene/Constraints.hpp>
 #include <engine/spatial/DynamicBvh.hpp>
 #include <engine/spatial/HashGrid.hpp>
 #include <engine/spatial/Query.hpp>
@@ -40,6 +41,12 @@ namespace engine::physics {
 	inline bool PhysicsBodyParked(const PhysicsWorkBudget *budget, ecs::Entity body) {
 		if (budget == nullptr || !budget->InProgress || !budget->Windowed) return false;
 		return !std::binary_search(budget->Active.begin(), budget->Active.end(), body.Id);
+	}
+	// Whether a joint row is solved in the scheduled tick in progress: inside
+	// the cap `BeginPhysicsWorkTick` counted. Always true outside a tick, so
+	// direct stage calls solve every joint.
+	inline bool PhysicsJointAdmitted(const ecs::Store &store, ecs::Entity joint) {
+		return !PhysicsWorkActive(store) || scene::JointAdmitted(store, joint);
 	}
 	spatial::TraversalBudget PhysicsTraversalBudget(ecs::Store &store);
 	size_t RemainingPhysicsGridEntries(ecs::Store &store);

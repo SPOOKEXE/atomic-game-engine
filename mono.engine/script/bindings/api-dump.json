@@ -919,6 +919,7 @@
 			"superclass": "Instance",
 			"tags": ["NotCreatable"],
 			"members": [
+				{"kind":"property","name":"Active","type":"boolean","writable":false,"valueType":"bool","storage":"computed"},
 				{"kind":"property","name":"Attachment0","type":"Instance","writable":true,"valueType":"Instance","storage":"field"},
 				{"kind":"property","name":"Attachment1","type":"Instance","writable":true,"valueType":"Instance","storage":"field"},
 				{"kind":"property","name":"Damping","type":"number","writable":true,"valueType":"float","storage":"field"},

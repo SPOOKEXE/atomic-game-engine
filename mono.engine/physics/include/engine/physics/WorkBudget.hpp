@@ -38,7 +38,10 @@ namespace engine::physics {
 		// All collider rows admitted before any physics work. Colliders are
 		// resident data; the broad phase they feed is bounded by `WorkPerTick`.
 		uint64_t Colliders = 262'144;
-		// Combined JointInstance, WeldConstraint and Constraint rows.
+		// Combined JointInstance, WeldConstraint and Constraint rows solved in
+		// one tick. Past it the lowest entity ids are solved and the rest sit
+		// out as if disabled, recounted every tick; see `scene::JointAdmission`.
+		// Unlike the other counts here it never refuses the tick.
 		uint64_t Joints = 4'096;
 		// Local bodies carrying copied contact geometry.
 		uint64_t CopiedBodies = 4'096;

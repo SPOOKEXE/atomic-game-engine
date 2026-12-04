@@ -2745,6 +2745,7 @@ declare extern type SkyboxCompute extends Instance with
 end
 
 declare extern type Constraint extends Instance with
+	read Active: boolean
 	Attachment0: Instance
 	Attachment1: Instance
 	Damping: number

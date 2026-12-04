@@ -2,6 +2,8 @@
 #include "WorldResource.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/Log.hpp>
+#include <engine/core/Metrics.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
@@ -319,6 +321,61 @@ namespace engine::physics {
 		}
 	}
 
+	namespace {
+		// Counts joint rows and records which are solved this tick in
+		// `scene::JointAdmission`. Over `limit`, the `limit` lowest entity ids
+		// are admitted and the rest sit out as if disabled; nothing latches,
+		// so the next tick under the cap admits every row again. Logs once
+		// each time the number left out changes.
+		void AdmitJoints(ecs::Store &store, uint64_t limit) {
+			const uint64_t count = store.Query<const scene::JointInstance>().Count() +
+								   store.Query<const scene::WeldConstraint>().Count() +
+								   store.Query<const scene::Constraint>().Count();
+			ChargePhysicsWork(store, PhysicsWorkStage::Admission, count);
+			scene::JointAdmission admission{count, 0, std::numeric_limits<uint64_t>::max()};
+			if (count > limit) {
+				static thread_local std::vector<uint64_t> ids;
+				ids.clear();
+				ids.reserve(count);
+				store.Each<const scene::JointInstance>([&](ecs::Entity row, const scene::JointInstance &) {
+					ids.push_back(row.Id);
+				});
+				store.Each<const scene::WeldConstraint>([&](ecs::Entity row, const scene::WeldConstraint &) {
+					ids.push_back(row.Id);
+				});
+				store.Each<const scene::Constraint>([&](ecs::Entity row, const scene::Constraint &) {
+					ids.push_back(row.Id);
+				});
+				// A row may carry two joint components; it is one joint.
+				std::sort(ids.begin(), ids.end());
+				ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+				ChargePhysicsWork(store, PhysicsWorkStage::Admission, ids.size());
+				admission.Joints = ids.size();
+				if (ids.size() > limit) {
+					admission.Inactive = ids.size() - limit;
+					admission.LastAdmitted = limit == 0 ? 0 : ids[limit - 1];
+				}
+			}
+			auto *current = store.ResourceMutable<scene::JointAdmission>();
+			const uint64_t before = current == nullptr ? 0 : current->Inactive;
+			if (current == nullptr && admission.Inactive == 0) return;
+			if (admission.Inactive != before) {
+				if (admission.Inactive > 0)
+					ENGINE_WARN(
+						"joint cap: {} of {} joints inactive past the limit of {}; the lowest entity ids are "
+						"solved",
+						admission.Inactive,
+						admission.Joints,
+						limit
+					);
+				else
+					ENGINE_INFO("joint cap: all {} joints active again", admission.Joints);
+			}
+			core::Metrics::SetGauge("physics.joints.inactive", static_cast<double>(admission.Inactive));
+			store.SetResource(admission);
+		}
+	}
+
 	void BeginPhysicsWorkTick(ecs::Store &store) {
 		auto *budget = EnsureWorkBudget(store);
 		if (budget == nullptr) return;
@@ -342,15 +399,7 @@ namespace engine::physics {
 			limits.Colliders,
 			"colliders"
 		);
-		AdmitPhysicsCount(
-			store,
-			PhysicsWorkStage::Admission,
-			store.Query<const scene::JointInstance>().Count() +
-				store.Query<const scene::WeldConstraint>().Count() +
-				store.Query<const scene::Constraint>().Count(),
-			limits.Joints,
-			"joints"
-		);
+		AdmitJoints(store, limits.Joints);
 		AdmitPhysicsCount(
 			store,
 			PhysicsWorkStage::Admission,
