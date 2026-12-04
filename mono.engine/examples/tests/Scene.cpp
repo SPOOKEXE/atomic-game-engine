@@ -1867,6 +1867,13 @@ TEST_CASE("the magic scene draws the effects its presets author", "[examples][sc
 	CHECK(CountOfClass(store, "Attachment") > 5);
 }
 
+// What the studio's `World -> New Scene from Example` menu is built from.
+//
+// **The menu walks the staged directory rather than naming scenes**, so the
+// thing that can break is the walk: a listing that comes back empty is a menu
+// that says "no staged examples" in a build that staged forty of them, and
+// nothing else in the editor would notice. Checked against scenes this suite
+// already loads by name, so the two cannot disagree about what is shipped.
 TEST_CASE("every staged scene is offered by name, sorted", "[examples][scene]") {
 	const StagedAssets assets;
 
