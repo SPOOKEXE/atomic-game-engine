@@ -10,9 +10,12 @@
 // worlds, which is what a remote observer could ever be shown. The worlds tick
 // inline or on worker lanes.
 
+#include <engine/core/Paths.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/parallel/Jobs.hpp>
+#include <engine/parallel/Process.hpp>
+#include <engine/parallel/ProcessChannel.hpp>
 #include <engine/physics/Characters.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/physics/Wormholes.hpp>
@@ -32,6 +35,7 @@
 #include <engine/script/PortalTransfer.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
+#include <engine/world/HostLink.hpp>
 #include <engine/world/Postbox.hpp>
 #include <engine/world/Universe.hpp>
 
@@ -39,12 +43,16 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <iostream>
 #include <map>
 #include <mutex>
 #include <optional>
 #include <set>
+#include <string>
+#include <thread>
 #include <vector>
 
 TEST_SUITE_ID("engine.script.wormholetransfer")
@@ -66,6 +74,17 @@ namespace {
 		int LossPercent = 0;
 		bool Duplicate = false;
 		bool Reorder = false;
+
+		// Delay for one message, half the round trip plus jitter on alternate ones.
+		double Delay(uint64_t sequence) const {
+			const double oneWay = RoundTripMilliseconds / 2000.0;
+			const double jitter = (sequence & 1) != 0 ? JitterMilliseconds / 1000.0 : 0.0;
+			return oneWay + jitter;
+		}
+
+		bool Lost(uint64_t sequence) const {
+			return LossPercent > 0 && (sequence * 37 + 11) % 100 < static_cast<uint64_t>(LossPercent);
+		}
 	};
 
 	// One message held by the link until it is due.
@@ -131,15 +150,40 @@ namespace {
 			Near = Create("near", framesPerSecond, 101);
 			Far = Create("far", framesPerSecond, 202);
 			AuthorNear();
-			// Far authors its half either way round, so both side orders are covered.
-			Universe.Enter(Far, [&](ecs::Store &store) {
-				const ecs::Entity first = Mouth(store, farStandInFirst ? NEAR_MOUTH : FAR_MOUTH);
-				const ecs::Entity second = Mouth(store, farStandInFirst ? FAR_MOUTH : NEAR_MOUTH);
-				const ecs::Entity real = farStandInFirst ? second : first;
-				const ecs::Entity standIn = farStandInFirst ? first : second;
-				Pair(store, real, standIn, "near", farStandInFirst);
-			});
+			Universe.Enter(Far, [&](ecs::Store &store) { AuthorFar(store, farStandInFirst); });
 			Tick(3);
+		}
+
+		// Everything a world here runs: physics without gravity, wormholes, and
+		// transfers under `incarnation`.
+		static void Install(
+			ecs::Store &store,
+			ecs::Scheduler &scheduler,
+			uint64_t incarnation,
+			script::PortalTransferDurability durability,
+			bool characters
+		) {
+			scene::InstallServices(store);
+			store.SetResource(scene::Gravity{core::Vector3{}});
+			physics::PreparePhysicsWorld(store);
+			REQUIRE(script::ConfigurePortalTransfers(store, incarnation, false, durability));
+			script::RegisterTeleportAdmission(scheduler);
+			scheduler.Add("test.previous", ecs::Phase::PreSimulation, scene::CapturePreviousTransforms);
+			physics::RegisterPhysicsSystems(scheduler);
+			// The character systems install the wormhole systems themselves.
+			if (characters)
+				physics::RegisterCharacterSystems(scheduler);
+			else
+				physics::RegisterWormholeSystems(scheduler);
+		}
+
+		// Far authors its half either way round, so both side orders are covered.
+		static void AuthorFar(ecs::Store &store, bool farStandInFirst) {
+			const ecs::Entity first = Mouth(store, farStandInFirst ? NEAR_MOUTH : FAR_MOUTH);
+			const ecs::Entity second = Mouth(store, farStandInFirst ? FAR_MOUTH : NEAR_MOUTH);
+			const ecs::Entity real = farStandInFirst ? second : first;
+			const ecs::Entity standIn = farStandInFirst ? first : second;
+			Pair(store, real, standIn, "near", farStandInFirst);
 		}
 
 		void AuthorNear() {
@@ -164,18 +208,7 @@ namespace {
 			settings.TickRate = framesPerSecond;
 			const world::WorldId id = Universe.Create(settings);
 			Universe.Enter(id, [&](ecs::Store &store, ecs::Scheduler &scheduler) {
-				scene::InstallServices(store);
-				store.SetResource(scene::Gravity{core::Vector3{}});
-				physics::PreparePhysicsWorld(store);
-				REQUIRE(script::ConfigurePortalTransfers(store, incarnation, false, Durability));
-				script::RegisterTeleportAdmission(scheduler);
-				scheduler.Add("test.previous", ecs::Phase::PreSimulation, scene::CapturePreviousTransforms);
-				physics::RegisterPhysicsSystems(scheduler);
-				// The character systems install the wormhole systems themselves.
-				if (Characters)
-					physics::RegisterCharacterSystems(scheduler);
-				else
-					physics::RegisterWormholeSystems(scheduler);
+				Install(store, scheduler, incarnation, Durability, Characters);
 				scheduler.Add(
 					"test.link",
 					ecs::Phase::Replication,
@@ -219,22 +252,11 @@ namespace {
 			mouth.Softness = 0.05f;
 		}
 
-		// Delay for one message, half the round trip plus jitter on alternate ones.
-		double Delay(uint64_t sequence) const {
-			const double oneWay = Link.RoundTripMilliseconds / 2000.0;
-			const double jitter = (sequence & 1) != 0 ? Link.JitterMilliseconds / 1000.0 : 0.0;
-			return oneWay + jitter;
-		}
-
-		bool Lost(uint64_t sequence) const {
-			return Link.LossPercent > 0 &&
-				   (sequence * 37 + 11) % 100 < static_cast<uint64_t>(Link.LossPercent);
-		}
-
+		// Moves this tick's taken messages onto the link and delivers the due ones.
 		void Carry() {
 			for (const world::Envelope &envelope : Taken) {
 				const uint64_t sequence = Sent++;
-				if (Lost(sequence)) {
+				if (Link.Lost(sequence)) {
 					++Dropped;
 					continue;
 				}
@@ -243,7 +265,7 @@ namespace {
 				delivery.Key = envelope.Key;
 				delivery.From = envelope.From;
 				delivery.Payload = envelope.Payload;
-				Flight.push_back({Seconds + Delay(sequence), sequence, envelope.Target, delivery});
+				Flight.push_back({Seconds + Link.Delay(sequence), sequence, envelope.Target, delivery});
 				if (Link.Duplicate && sequence % 5 == 2) {
 					Flight.push_back(Flight.back());
 					Flight.back().Due += Step;
@@ -854,4 +876,247 @@ TEST_CASE(
 	const auto receipts = worlds.Receipts(worlds.Near);
 	REQUIRE(receipts.size() == 1);
 	CHECK(receipts.front().Stage == script::PortalTransferStage::Committed);
+}
+
+namespace {
+	// The far world's frame rate, handed to the child process.
+	constexpr const char *FAR_RATE = "WORMHOLE_FAR_FPS";
+
+	void SetFarRate(int framesPerSecond) {
+		const std::string value = std::to_string(framesPerSecond);
+#if defined(_WIN32)
+		_putenv_s(FAR_RATE, value.c_str());
+#else
+		setenv(FAR_RATE, value.c_str(), 1);
+#endif
+	}
+
+	bool Await(world::HostLink &link, std::vector<world::HostFrame> &frames) {
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+		while (std::chrono::steady_clock::now() < deadline) {
+			if (link.Receive(frames) != 0) return true;
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		return false;
+	}
+}
+
+// Far's process: it ticks on each heartbeat and, when stopped, checks that the
+// body arrived once and left its real mouth.
+TEST_CASE("wormhole far world process child", "[.wormhole-far-child]") {
+	const char *rate = std::getenv(FAR_RATE);
+	REQUIRE(rate != nullptr);
+	const int framesPerSecond = std::atoi(rate);
+	REQUIRE(framesPerSecond > 0);
+	auto channel = parallel::AdoptInheritedChannel();
+	REQUIRE(channel != nullptr);
+	world::HostLink link(std::move(channel), core::Name("far-host"));
+	world::UniverseSettings settings;
+	settings.Federated = true;
+	world::Universe worlds(settings);
+	scene::RegisterSceneClasses();
+	script::RegisterPortalTransferComponents();
+	const world::WorldId far =
+		worlds.Create({.Name = core::Name("far"), .TickRate = double(framesPerSecond)});
+	worlds.Enter(far, [](ecs::Store &store, ecs::Scheduler &scheduler) {
+		Worlds::Install(store, scheduler, 202, script::PortalTransferDurability::InMemoryOnly, false);
+		Worlds::AuthorFar(store, false);
+	});
+	bool finished = false;
+	while (!finished) {
+		std::vector<world::HostFrame> frames;
+		REQUIRE(Await(link, frames));
+		for (const auto &frame : frames) {
+			if (frame.Signal == world::HostSignal::Stop) {
+				finished = true;
+				break;
+			}
+			if (frame.Signal == world::HostSignal::Deliveries)
+				for (const auto &delivery : frame.Deliveries)
+					REQUIRE(worlds.Deliver(delivery.World, delivery.Message));
+			if (frame.Signal != world::HostSignal::Heartbeat) continue;
+			worlds.Tick(1.0f / static_cast<float>(framesPerSecond));
+			world::HostFrame reply;
+			reply.Signal = world::HostSignal::Traffic;
+			reply.Tick = frame.Tick;
+			reply.Traffic.assign(worlds.LastTraffic().begin(), worlds.LastTraffic().end());
+			REQUIRE(link.Send(reply));
+		}
+	}
+	worlds.Enter(far, [](ecs::Store &store) {
+		std::vector<ecs::Entity> bodies;
+		store.Each<const scene::BodyIdentity>([&](ecs::Entity entity, const scene::BodyIdentity &) {
+			bodies.push_back(entity);
+		});
+		REQUIRE(bodies.size() == 1);
+		CHECK(script::CopyPortalObservations(store).Arrivals.size() == 1);
+		CHECK_FALSE(store.Has<scene::WormholeRider>(bodies.front()));
+		const auto *motion = store.Get<scene::Motion>(bodies.front());
+		REQUIRE(motion != nullptr);
+		CHECK(motion->Linear.Z > 0.99f * 4.0f);
+		CHECK(std::abs(store.Get<scene::Transform>(bodies.front())->Frame.Position.X - FAR_MOUTH.X) < 0.5f);
+	});
+}
+
+TEST_CASE(
+	"a body walks through a cross-world wormhole into another process at every frame rate and link condition",
+	"[script][wormhole][process][slow]"
+) {
+	const int framesPerSecond = GENERATE(30, 60, 144, 240);
+	const int roundTrip = GENERATE(0, 50, 150, 300);
+	const int jitter = GENERATE(0, 30);
+	const int loss = GENERATE(0, 1, 5);
+	const bool disorder = GENERATE(false, true);
+	const Impairment link{roundTrip, jitter, loss, disorder, disorder};
+	INFO(
+		"fps " << framesPerSecond << " rtt " << roundTrip << " jitter " << jitter << " loss " << loss
+			   << " duplicate and reorder " << disorder
+	);
+	scene::RegisterSceneClasses();
+	script::RegisterPortalTransferComponents();
+	SetFarRate(framesPerSecond);
+	auto channels = parallel::MakeProcessChannel();
+	REQUIRE(channels.Valid());
+	parallel::Process child;
+	REQUIRE(child.Start(
+		core::Paths::Base() / core::Paths::Program("test_script"),
+		{"wormhole far world process child"},
+		std::move(channels.Remote)
+	));
+	world::HostLink host(std::move(channels.Local), core::Name("driver"));
+	world::Universe worlds;
+	const double step = 1.0 / framesPerSecond;
+	const world::WorldId near =
+		worlds.Create({.Name = core::Name("near"), .TickRate = double(framesPerSecond)});
+	REQUIRE(worlds
+				.CreateRemote(
+					{.Name = core::Name("far"), .TickRate = double(framesPerSecond)}, core::Name("far-host")
+				)
+				.IsValid());
+	ecs::Entity ball;
+	scene::BodyIdentity identity;
+	worlds.Enter(near, [&](ecs::Store &store, ecs::Scheduler &scheduler) {
+		Worlds::Install(store, scheduler, 101, script::PortalTransferDurability::InMemoryOnly, false);
+		Worlds::Pair(store, Worlds::Mouth(store, NEAR_MOUTH), Worlds::Mouth(store, FAR_MOUTH), "far", false);
+	});
+
+	// Both directions of the link, impaired alike and counted separately.
+	struct Out {
+		double Due;
+		world::HostDelivery Value;
+	};
+	struct In {
+		double Due;
+		world::Envelope Value;
+	};
+	std::vector<Out> outbound;
+	std::vector<In> inbound;
+	uint64_t sent = 0;
+	uint64_t dropped = 0;
+	double seconds = 0.0;
+	uint64_t serial = 0;
+	const auto tick = [&] {
+		worlds.Tick(static_cast<float>(step));
+		seconds += step;
+		for (auto &delivery : worlds.TakeOutbound()) {
+			const uint64_t sequence = sent++;
+			if (link.Lost(sequence)) {
+				++dropped;
+				continue;
+			}
+			outbound.push_back({seconds + link.Delay(sequence), {delivery.World, delivery.Message}});
+			if (link.Duplicate && sequence % 5 == 2)
+				outbound.push_back({outbound.back().Due + step, outbound.back().Value});
+		}
+		std::vector<world::HostDelivery> due;
+		std::erase_if(outbound, [&](Out &message) {
+			if (message.Due > seconds + 1e-9) return false;
+			due.push_back(std::move(message.Value));
+			return true;
+		});
+		if (link.Reorder) std::reverse(due.begin(), due.end());
+		REQUIRE(host.SendDeliveries(due));
+		REQUIRE(host.Heartbeat(serial));
+		bool answered = false;
+		while (!answered) {
+			std::vector<world::HostFrame> frames;
+			REQUIRE(Await(host, frames));
+			for (const auto &frame : frames) {
+				REQUIRE(frame.Signal == world::HostSignal::Traffic);
+				REQUIRE(frame.Tick == serial);
+				for (const auto &message : frame.Traffic) {
+					const uint64_t sequence = sent++;
+					if (link.Lost(sequence)) {
+						++dropped;
+						continue;
+					}
+					inbound.push_back({seconds + link.Delay(sequence), message});
+					if (link.Duplicate && sequence % 5 == 2)
+						inbound.push_back({inbound.back().Due + step, message});
+				}
+				answered = true;
+			}
+		}
+		std::vector<world::Envelope> arrived;
+		std::erase_if(inbound, [&](In &message) {
+			if (message.Due > seconds + 1e-9) return false;
+			arrived.push_back(std::move(message.Value));
+			return true;
+		});
+		if (link.Reorder) std::reverse(arrived.begin(), arrived.end());
+		REQUIRE(worlds.IngestTraffic(core::Name("far-host"), arrived) == arrived.size());
+		++serial;
+	};
+	for (int index = 0; index < 3; ++index)
+		tick();
+	worlds.Enter(near, [&](ecs::Store &store) {
+		scene::PartDesc desc;
+		desc.Frame = core::CFrame{{0.0f, 0.0f, -2.0f}};
+		desc.Size = core::Vector3{0.2f, 0.2f, 0.2f};
+		desc.Shape = scene::ShapeKind::Sphere;
+		desc.Simulated = true;
+		ball = scene::MakePart(store, desc);
+		store.SetParent(ball, scene::WorkspaceOf(store));
+		store.Set(ball, scene::Motion{{0.0f, 0.0f, 4.0f}, {}});
+		REQUIRE(scene::EnsureBodyIdentity(store, ball, identity));
+	});
+	// Run until near has handed the body over, then a second more for far to
+	// carry it out of its mouth and for the link to drain.
+	std::optional<uint64_t> committedAt;
+	for (int index = 0; index < framesPerSecond * 6; ++index) {
+		tick();
+		worlds.Enter(near, [&](ecs::Store &store) {
+			const auto receipts = script::PortalTransferReceipts(store);
+			if (!committedAt && !receipts.empty() &&
+				receipts.back().Stage == script::PortalTransferStage::Committed)
+				committedAt = serial;
+		});
+		if (committedAt && serial >= *committedAt + framesPerSecond && outbound.empty() && inbound.empty())
+			break;
+	}
+	REQUIRE(committedAt);
+	worlds.Enter(near, [&](ecs::Store &store) {
+		CHECK_FALSE(store.Alive(ball));
+		const auto receipts = script::PortalTransferReceipts(store);
+		CHECK(Count(receipts, script::PortalTransferStage::Committed) == 1);
+		CHECK(Count(receipts, script::PortalTransferStage::Refused) == 0);
+	});
+	world::HostFrame stop;
+	stop.Signal = world::HostSignal::Stop;
+	REQUIRE(host.Send(stop));
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+	auto ended = child.Poll();
+	while (ended.Alive() && std::chrono::steady_clock::now() < deadline) {
+		std::vector<world::HostFrame> ignored;
+		host.Receive(ignored);
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		ended = child.Poll();
+	}
+	REQUIRE_FALSE(ended.Alive());
+	CHECK(ended.Reason == parallel::ExitReason::Exited);
+	// The child's own checks: one arrival, out of far's real mouth.
+	CHECK(ended.Code == 0);
+	std::cout << "wormhole process fps=" << framesPerSecond << " rtt_ms=" << roundTrip
+			  << " jitter_ms=" << jitter << " loss=" << loss << " disorder=" << disorder
+			  << " dropped=" << dropped << " committed_at_tick=" << *committedAt << '\n';
 }
