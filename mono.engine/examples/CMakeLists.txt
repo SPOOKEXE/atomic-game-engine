@@ -23,10 +23,10 @@ mono_add_library(examples
 		Engine::ecs
 		Engine::scene
 
-		# L7, `shared`. **The other class tree.** `Interface.luau` is built
-		# entirely out of `ScreenGui` and `Frame`, so `LoadScene` has to be able
-		# to register the 2D tree as well as the 3D one - a loader that knew
-		# only `Part` refused a shipped example with "not a registered class".
+		# L7, `shared`. **The other class tree.** `Interface.luau` builds its HUD
+		# out of `ScreenGui` and `Frame`, so `LoadScene` has to be able to
+		# register the 2D tree as well as the 3D one - a loader that knew only
+		# `Part` refused a shipped example with "not a registered class".
 		Engine::gui
 
 		# L8, `shared`. **The third class tree, for `gui`'s reason exactly.**
@@ -159,9 +159,7 @@ set(scene_libraries
 	MagicTests/MagicTests
 	MagicTests/TerrainCore
 	MagicTests/TerrainRuntime
-	Libraries/MagicCore
-	Libraries/TerrainCore
-	MirrorTriangles/MirrorFacets
+	Mirrors-1-world/MirrorFacets
 	StressMirrors/MirrorFacets)
 
 foreach(pair IN LISTS scene_libraries)
@@ -190,6 +188,36 @@ foreach(pair IN LISTS scene_libraries)
 			VERBATIM)
 		list(APPEND staged_scenes "${library_staged}")
 	endforeach()
+endforeach()
+
+# Retire staged scenes, camera companions and scene module trees whose source
+# is gone, so a pruned demo stops being listed, loaded and captured. Runs at
+# configure time, which the CONFIGURE_DEPENDS globs above trigger on a removal.
+set(staged_scripts_root "${MONO_STAGE_ROOT}/assets/examples/scripts")
+file(GLOB staged_top_level LIST_DIRECTORIES true "${staged_scripts_root}/*")
+set(library_scene_names)
+foreach(pair IN LISTS scene_libraries)
+	string(REPLACE "/" ";" parts "${pair}")
+	list(GET parts 0 scene_name)
+	list(APPEND library_scene_names "${scene_name}")
+endforeach()
+foreach(staged IN LISTS staged_top_level)
+	get_filename_component(staged_name "${staged}" NAME)
+	if(IS_DIRECTORY "${staged}")
+		if(NOT staged_name STREQUAL "client" AND NOT staged_name IN_LIST library_scene_names)
+			file(REMOVE_RECURSE "${staged}")
+		endif()
+	elseif(staged_name MATCHES "\\.luau$" AND
+	       NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/scripts/${staged_name}")
+		file(REMOVE "${staged}")
+	endif()
+endforeach()
+file(GLOB staged_companions "${staged_scripts_root}/client/DemoCameras/*.client.luau")
+foreach(staged IN LISTS staged_companions)
+	get_filename_component(staged_name "${staged}" NAME)
+	if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/scripts/client/DemoCameras/${staged_name}")
+		file(REMOVE "${staged}")
+	endif()
 endforeach()
 
 file(GLOB example_worlds CONFIGURE_DEPENDS

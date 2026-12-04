@@ -157,7 +157,7 @@ namespace engine::examples {
 
 		std::error_code failure;
 		if (!std::filesystem::is_directory(root, failure)) {
-			// Not an error, and it is the ordinary case: three scenes have a
+			// Not an error, and it is the ordinary case: four scenes have a
 			// directory and every other one does not.
 			return 0;
 		}

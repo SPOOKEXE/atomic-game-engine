@@ -3173,7 +3173,7 @@ declare task: {
 				// table and were missing here.** v0.9 added them to the run time
 				// and not to this generator, so every script calling `AddTag`
 				// typechecked as an error against a method the engine answers -
-				// `examples/Meshes.luau` among them. A host member is only
+				// `examples/MeshGrid.luau` among them. A host member is only
 				// declared where it is written down, and there is no test that
 				// would notice one of these tables growing without the other.
 				out << "\tfunction AddTag(self, tag: string): boolean\n";

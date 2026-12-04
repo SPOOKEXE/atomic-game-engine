@@ -355,18 +355,17 @@ namespace studio {
 			{"skygrid",
 			 std::string_view(SKYGRID_WORLD),
 			 "SkyGrid.luau",
-			 "Interface.luau",
-			 "Sparse geometry over empty sky, with the 2D widget example over it. "
-			 "Mostly "
-			 "background, so nothing hides a culling or projection mistake.",
+			 "",
+			 "Sparse geometry over empty sky. Mostly background, so nothing hides a "
+			 "culling or projection mistake.",
 			 false},
 			{"mirrors",
 			 std::string_view(MIRROR_WORLD),
 			 "Mirrors-1-world.luau",
 			 "",
-			 "A surface camera, a texture sampled back and a floor under it. Lays "
-			 "its own "
-			 "floor, so it wants no baseplate.",
+			 "A hall of mirrors: graded walls, a facing-pane corridor, a three-pane "
+			 "chain and a net of triangle facets. Lays its own floor, so it wants no "
+			 "baseplate.",
 			 false},
 			{"assets",
 			 std::string_view(ASSETS_WORLD),
@@ -380,9 +379,9 @@ namespace studio {
 			 std::string_view(SLIDE_WORLD),
 			 "Slide.luau",
 			 "",
-			 "The one that moves. Blocks down a curve and off the end asks for "
-			 "integrate, "
-			 "broad phase, narrow phase and solver at once, and each fails visibly.",
+			 "A physics park. Blocks down a curve and off the end ask for integrate, "
+			 "broad phase, narrow phase and solver at once; welded machines, every 3D "
+			 "adornment and a value-object scoreboard watch them.",
 			 false},
 			{"portals",
 			 std::string_view(PORTAL_WORLD),
@@ -430,11 +429,9 @@ namespace studio {
 			 "Particles",
 			 "Particles.luau",
 			 "",
-			 "One bay per emitter shape, orientation and flipbook mode, behind a "
-			 "grid of "
-			 "102,400 emitters - the roadmap's particle target, on screen rather "
-			 "than in a "
-			 "benchmark. Off by default: the grid is the point and it is not cheap.",
+			 "A night fair: four flipbook fox bays, effect stalls, a beam and a trail "
+			 "in front of a firefly emitter grid. Off by default: the grid is not "
+			 "cheap.",
 			 false},
 			{"magic",
 			 "Magic",

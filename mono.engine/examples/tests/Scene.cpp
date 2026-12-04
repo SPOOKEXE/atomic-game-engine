@@ -1621,11 +1621,11 @@ TEST_CASE("a scene's modules mount under a script nothing loaded", "[examples][s
 	engine::scene::RegisterSceneClasses();
 	engine::scene::InstallServices(store);
 
-	const Entity holder = store.CreateInstance(engine::script::ScriptClass(), std::string("LibrariesScene"));
+	const Entity holder = store.CreateInstance(engine::script::ScriptClass(), std::string("MagicTestsScene"));
 	REQUIRE(holder != engine::ecs::NULL_ENTITY);
 	REQUIRE(store.FindFirstChild(holder, "MagicCore") == engine::ecs::NULL_ENTITY);
 
-	CHECK(engine::examples::MountSceneLibraries(store, holder, "Libraries.luau") == 2);
+	CHECK(engine::examples::MountSceneLibraries(store, holder, "MagicTests.luau") == 4);
 
 	const Entity magic = store.FindFirstChild(holder, "MagicCore");
 	REQUIRE(magic != engine::ecs::NULL_ENTITY);
@@ -1644,7 +1644,7 @@ TEST_CASE("a scene's modules mount under a script nothing loaded", "[examples][s
 	// **Twice is once**, which is what lets a host call it whatever the script's
 	// age: a module is cached per instance, so two trees under one script would
 	// give `require` two copies that share no state.
-	CHECK(engine::examples::MountSceneLibraries(store, holder, "Libraries.luau") == 0);
+	CHECK(engine::examples::MountSceneLibraries(store, holder, "MagicTests.luau") == 0);
 
 	size_t named = 0;
 	store.EachChild(holder, [&](Entity child) {
@@ -1653,7 +1653,7 @@ TEST_CASE("a scene's modules mount under a script nothing loaded", "[examples][s
 	CHECK(named == 1);
 }
 
-// A scene with no modules of its own gets none, which is every scene but three.
+// A scene with no modules of its own gets none, which is every scene but four.
 TEST_CASE("a scene with no modules mounts nothing", "[examples][scene]") {
 	const StagedAssets assets;
 
@@ -1664,44 +1664,6 @@ TEST_CASE("a scene with no modules mounts nothing", "[examples][scene]") {
 	REQUIRE(holder != engine::ecs::NULL_ENTITY);
 
 	CHECK(engine::examples::MountSceneLibraries(store, holder, "Rings.luau") == 0);
-}
-
-TEST_CASE("the shipped Luau libraries mount and run", "[examples][scene]") {
-	const StagedAssets assets;
-
-	Store store("libraries");
-	Scheduler systems;
-
-	std::string error;
-	const bool loaded = LoadScene(store, systems, ExamplePath("Libraries.luau"), error);
-	INFO(error);
-	REQUIRE(loaded);
-
-	// **Mounted under the script that requires them**, which is Rojo's own
-	// arrangement and the contract every `require(script.Parent.X)` inside the
-	// ported libraries was written against.
-	const Entity holder = InScene(store, "Libraries");
-	REQUIRE(holder != engine::ecs::NULL_ENTITY);
-
-	const Entity magic = store.FindFirstChild(holder, "MagicCore");
-	REQUIRE(magic != engine::ecs::NULL_ENTITY);
-	CHECK(store.FindFirstChild(magic, "Compiler") != engine::ecs::NULL_ENTITY);
-	CHECK(store.FindFirstChild(magic, "SpellSolver") != engine::ecs::NULL_ENTITY);
-
-	// `Presets/init.luau` collapsed, so the presets are children of the module
-	// rather than of a folder beside it. Every preset reaches its library
-	// through `script.Parent.Parent`, which only resolves if this is right.
-	const Entity presets = store.FindFirstChild(magic, "Presets");
-	REQUIRE(presets != engine::ecs::NULL_ENTITY);
-	CHECK(store.ClassOf(presets) == engine::script::ModuleScriptClass());
-	CHECK(store.FindFirstChild(presets, "ChainLightning") != engine::ecs::NULL_ENTITY);
-
-	const Entity terrain = store.FindFirstChild(holder, "TerrainCore");
-	REQUIRE(terrain != engine::ecs::NULL_ENTITY);
-	CHECK(store.FindFirstChild(terrain, "Noise") != engine::ecs::NULL_ENTITY);
-
-	// Scene loading reached the generated voxel geometry.
-	CHECK(CountNamed(store, "Voxels") > 0);
 }
 
 TEST_CASE("the ported libraries pass their own test suite", "[examples][scene]") {
@@ -1720,6 +1682,29 @@ TEST_CASE("the ported libraries pass their own test suite", "[examples][scene]")
 
 	CHECK(CountNamed(store, "MagicTestsPassed") == 1);
 	CHECK(CountNamed(store, "MagicTestsFailed") == 0);
+
+	// **Mounted under the script that requires them**, which is Rojo's own
+	// arrangement and the contract every `require(script.Parent.X)` inside the
+	// ported libraries was written against.
+	const Entity holder = InScene(store, "MagicTests");
+	REQUIRE(holder != engine::ecs::NULL_ENTITY);
+
+	const Entity magic = store.FindFirstChild(holder, "MagicCore");
+	REQUIRE(magic != engine::ecs::NULL_ENTITY);
+	CHECK(store.FindFirstChild(magic, "Compiler") != engine::ecs::NULL_ENTITY);
+	CHECK(store.FindFirstChild(magic, "SpellSolver") != engine::ecs::NULL_ENTITY);
+
+	// `Presets/init.luau` collapsed, so the presets are children of the module
+	// rather than of a folder beside it. Every preset reaches its library
+	// through `script.Parent.Parent`, which only resolves if this is right.
+	const Entity presets = store.FindFirstChild(magic, "Presets");
+	REQUIRE(presets != engine::ecs::NULL_ENTITY);
+	CHECK(store.ClassOf(presets) == engine::script::ModuleScriptClass());
+	CHECK(store.FindFirstChild(presets, "ChainLightning") != engine::ecs::NULL_ENTITY);
+
+	const Entity terrain = store.FindFirstChild(holder, "TerrainCore");
+	REQUIRE(terrain != engine::ecs::NULL_ENTITY);
+	CHECK(store.FindFirstChild(terrain, "Noise") != engine::ecs::NULL_ENTITY);
 }
 
 TEST_CASE("the magic scene fires spells that crater terrain", "[examples][scene]") {

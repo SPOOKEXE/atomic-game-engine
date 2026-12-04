@@ -4129,17 +4129,17 @@ TEST_CASE(
 	});
 	const WorldId replica = studio::ViewportCameraProbe::StartPlay(editor);
 	// The hall's procedural maps take a few frames of link budget to reach the
-	// replica, and the companion copy arrives with them.
-	for (int round = 0; round < 8; ++round) {
+	// replica. The companion copy arrives with them and publishes its camera on
+	// a later tick, so play runs until that camera is current.
+	for (int round = 0; round < 12; ++round) {
 		studio::ViewportCameraProbe::TickPlay(editor);
-		bool arrived = false;
+		bool published = false;
 		editor.Universe->Enter(replica, [&](const ecs::Store &store) {
-			const auto *local = store.Resource<scene::LocalPlayer>();
-			if (local == nullptr) return;
-			const auto scripts = store.FindFirstChild(local->Instance, "PlayerScripts");
-			arrived = store.FindFirstChild(scripts, "DemoCamera") != ecs::NULL_ENTITY;
+			const auto camera = studio::RuntimeCameraOf(store);
+			published = camera != ecs::NULL_ENTITY &&
+						store.InstanceNameOf(camera) == core::Name("MaterialsCamera");
 		});
-		if (arrived) break;
+		if (published) break;
 	}
 	const auto &link = *editor.Runs.back().Links.front();
 	editor.Universe->Enter(link.AuthorityWorld(), [&](const ecs::Store &store) {

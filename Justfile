@@ -1448,7 +1448,7 @@ client-exit: (build "client")
 #   just heap-soak 60 8192 15 "Stress"     # one scene, everything spelled out
 [group('integration')]
 [doc("Detect client heap growth.")]
-heap-soak seconds="60" limit="8192" warmup="15" scenes="Rings Particles Meshes Interface StressPhysics": (build "client")
+heap-soak seconds="60" limit="8192" warmup="15" scenes="Rings Particles MeshGrid Interface StressPhysics": (build "client")
     #!/usr/bin/env bash
     set -uo pipefail
     mkdir -p .cache
