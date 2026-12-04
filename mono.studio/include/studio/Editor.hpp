@@ -76,6 +76,7 @@
 #include <engine/scene/content/MeshCatalogue.hpp>
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/content/TextureCatalogue.hpp>
+#include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/script/Debugger.hpp>
 #include <engine/script/Host.hpp>
 #include <engine/script/Language.hpp>
@@ -4914,6 +4915,15 @@ namespace studio {
 		// Indexed by viewport slot: 0 is the main panel, 1.. are the
 		// extras, so a panel index is a subscript rather than a branch.
 		std::vector<ViewerCamera> Viewers;
+
+		// Each panel's free camera ride through wormhole mouths in `World`,
+		// indexed like `Viewers`. Apart from them because a viewer camera is
+		// released and remade while the eye flies on.
+		struct FreeEye {
+			WorldId World;
+			engine::scene::FreeEyeRide Ride;
+		};
+		std::vector<FreeEye> FreeEyes;
 
 		// What each panel handed this frame's overlay pass. Cleared as each
 		// panel draws, so a closed one contributes nothing.

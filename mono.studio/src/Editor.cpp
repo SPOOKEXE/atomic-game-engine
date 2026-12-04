@@ -31,6 +31,7 @@
 #include <engine/physics/Characters.hpp>
 #include <engine/physics/Clock.hpp>
 #include <engine/physics/Pipeline.hpp>
+#include <engine/physics/Wormholes.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/capture/FrameCapture.hpp>
 #include <engine/render/interface/SpatialCanvas.hpp>
@@ -2585,6 +2586,22 @@ namespace studio {
 		float reach = drawingSecond ? extra->Speed : CameraSpeed;
 
 		const Entity follow = drawingSecond ? extra->Follow : FollowCamera;
+
+		// The free camera flies through wormhole mouths: its move this frame is
+		// carried through any throat it enters, and the carried pose becomes the
+		// camera's, so the next move starts from it. While inside, the lighting
+		// below draws the frame from the throat (`WormholeEye`).
+		const bool freeEye =
+			follow == NULL_ENTITY && shown.IsValid() && !IsReplicaWorld(shown) && !Universe->IsRemote(shown);
+		if (FreeEyes.size() <= viewport) FreeEyes.resize(viewport + 1);
+		FreeEye &freeRide = FreeEyes[viewport];
+		if (!freeEye || freeRide.World != shown) freeRide = FreeEye{shown, {}};
+		if (freeEye) {
+			Universe->Enter(shown, [&](const Store &store) {
+				eye = engine::physics::RideFreeEye(store, freeRide.Ride, eye);
+			});
+			(drawingSecond ? extra->Frame : CameraFrame) = eye;
+		}
 		if (!runtimeWorld && follow != NULL_ENTITY && shown.IsValid()) {
 			bool followed = false;
 			Universe->Enter(shown, [&](Store &store) {
@@ -2910,6 +2927,18 @@ namespace studio {
 					// going through client::Client. Resolve it here so editing the
 					// service changes this viewport on the same frame.
 					visualLighting = engine::scene::LightingOf(store);
+					// The panel draws from its free camera, not the world camera, so
+					// the throat state is the free camera's.
+					if (freeEye && visual == shown) visualLighting.WormholeEye = {};
+					if (freeEye && visual == shown && freeRide.Ride.Rider) {
+						(void)engine::scene::WormholeEyeOf(
+							*freeRide.Ride.Rider,
+							std::span<const engine::scene::WormholeState>(
+								visualLighting.Wormholes.data(), visualLighting.WormholeCount
+							),
+							visualLighting.WormholeEye
+						);
+					}
 					Renderer.SetLighting(visualLighting);
 					// sample definitions remain authority-owned; device state never enters
 					// the replica.
