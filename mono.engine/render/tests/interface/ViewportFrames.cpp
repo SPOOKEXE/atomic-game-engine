@@ -244,3 +244,66 @@ TEST_CASE("ViewportFrame copies optional LOD and effect state", "[render][viewpo
 	CHECK(instances[0].Effects.Count == 1);
 	CHECK(instances[0].Effects.Attachments[0].Node == Name("viewport-outline"));
 }
+
+// A part made after the frame first drew, then parented into its WorldModel,
+// draws on the next frame, and moves when it is moved. The frame's own camera
+// looks at the origin; the part is a red card filling the middle.
+TEST_CASE("a part added to a ViewportFrame after it first drew is drawn", "[render][gpu][viewportframe][.]") {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	gui::RegisterGuiClasses();
+	render::test::FixtureDevice fixture;
+	fixture.Initialise();
+	ecs::Store store("viewport.late");
+	const auto viewport = store.CreateInstance(gui::GuiClass("ViewportFrame"), "Preview");
+	const auto world = store.CreateInstance(Classes::Find(Name("WorldModel")), "World");
+	REQUIRE(store.SetParent(world, viewport));
+	const auto camera = store.CreateInstance(Classes::Find(Name("Camera")), "Camera");
+	REQUIRE(store.SetParent(camera, world));
+	store.Set(camera, scene::Transform{core::CFrame::LookAt({0, 0, 6}, {0, 0, 0})});
+	gui::Viewport settings;
+	settings.CurrentCamera = camera;
+	settings.UpdateMode = gui::ViewportUpdateMode::EveryFrame;
+	store.Set(viewport, settings);
+	gui::DrawList commands;
+	gui::DrawCommand command;
+	command.Kind = gui::DrawKind::Viewport;
+	command.Source = viewport;
+	command.Bounds = {{0, 0}, {64, 64}};
+	commands.Commands.push_back(command);
+	render::ViewportFrames frames;
+	// Renders until a new image is presented and returns the centre pixel.
+	const auto centre = [&]() {
+		void *const previous = frames.Resolve(viewport).Texture;
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+		while (std::chrono::steady_clock::now() < deadline) {
+			if (frames.Render(fixture.Render, store, commands, 1, {}) == 1 &&
+				frames.Resolve(viewport).Texture != nullptr && frames.Resolve(viewport).Texture != previous)
+				break;
+			SDL_Delay(1);
+		}
+		const auto image = render::test::CapturePresentationResource(fixture.Render, Name("composed-image"), 1, 64, 64);
+		const size_t at = 32 * image.RowStrideBytes + 32 * 4;
+		return std::array<int, 3>{
+			std::to_integer<int>(image.Bytes[at]), std::to_integer<int>(image.Bytes[at + 1]),
+			std::to_integer<int>(image.Bytes[at + 2])
+		};
+	};
+	const auto empty = centre();
+	CHECK(empty[0] < 200);
+
+	scene::PartDesc desc;
+	desc.Size = {3, 3, 0.1f};
+	desc.Simulated = false;
+	const auto card = scene::MakePart(store, desc);
+	store.GetMutable<scene::Visual>(card)->Tint = {1.0f, 0.0f, 0.0f};
+	REQUIRE(store.SetParent(card, world));
+	const auto drawn = centre();
+	CAPTURE(drawn[0], drawn[1], drawn[2]);
+	CHECK(drawn[0] > 150);
+	CHECK(drawn[1] < 80);
+
+	store.Set(card, scene::Transform{core::CFrame{core::Vector3{20, 0, 0}}});
+	const auto moved = centre();
+	CHECK(moved[0] < 200);
+}
