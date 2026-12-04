@@ -149,6 +149,16 @@ byte-identical; `test_physics`, `test_world`, `test_scene`,
     moves, not on every value write, so a Transform column written every tick
     is not walked again. `Authority::FinishMany` 6.9 to 6.0 ms.
 
+12. **Progressive join** (`replication` `Authority::SetJoinNearness`,
+    `scene::DistanceFromPlayer`, Studio `PlayLink`, server). When a joining
+    client can see more than 4,096 entities, the 4,096 nearest its character
+    (ties by id) go into the preface, which the replica applies as an
+    overlay before the world blob. A StressPhysics client in Studio Play held
+    4,097 parts about 2 s after joining; the full 46 MB world still lands
+    about 100 s later. A world no bigger than the count gets no preface, so
+    small joins are one message as before. `test_replication` checks the
+    nearest rows arrive first and the join still completes.
+
 ## Second round, same machine, A/B (ms per tick, ticks 20 to 300)
 
 Old binary is the tree after change 2; new is after change 7. Two
@@ -173,6 +183,21 @@ world (preferences with `"defaultWorlds": []`) measured 86.7 ms mean,
 
 ## Tried and rejected
 
+- **Wide (SIMD) contact sweep.** Rows of a run packed into four-lane
+  batches with no shared movable body, each body's rows kept in order, and
+  the one-row arithmetic done lane by lane (SSE, no FMA in this build). 200
+  recorded StressPhysics ticks were byte-identical to the one-row sweep. But
+  under paired runs `solve-sweeps` fell only 6.2 to 5.0 and 8.7 to 6.9 ms
+  while packing and unpacking added 3.1 and 4.3 ms, so `physics.solve` rose
+  19.4 to 21.7 and 25.2 to 27.7 ms. The sweep is bound by loading and
+  storing bodies, not by arithmetic; it only pays if contact setup writes
+  the lane layout directly. Reverted.
+- **Incremental dynamic grid.** Measured first: of about 90,000 to 100,000
+  dynamic proxies, 5,000 to 36,000 (5 to 40 percent) change cells every
+  tick, and 300 to 1,700 bodies sleep or wake, which renumbers every proxy
+  after them. The grid is one flat bucket array; moving that many proxies
+  one at a time costs about what rebuilding all of them does (4.8 ms), and
+  the renumbering means stable slots first. Not built.
 - **Parallel bounded grid rebuild.** With a work budget active (always, in a
   prepared physics world) `HashGrid::RebuildGeneratedParallel` falls back to
   the serial bounded build. A route that charged the exact serial cost up
@@ -187,21 +212,16 @@ world (preferences with `"defaultWorlds": []`) measured 86.7 ms mean,
 
 - **`physics.solve`, about 18 ms.** The sweeps already run by island, by
   colour or by spatial group with a serial border, eight dispatches a tick.
-  A struct-of-arrays, SIMD row layout is the next step and a rewrite of
-  `SweepRows`, not attempted here. Serial parts left: `solve-partition`
+  A lane layout only pays if contact setup writes it directly (see the wide
+  sweep above). Serial parts left: `solve-partition`
   1.4 ms, `solve-gather-index` 1.2 ms (an `unordered_map` rebuilt per tick),
   the wake pass 1.3 ms.
-- **`physics.index-dynamic`, about 7 ms.** `HashGrid::Refit` moves a proxy
-  only while it stays in the same cells and refuses otherwise, so an
-  incremental tick needs every one of 22,000 to 40,000 moving bodies to stay
-  in its cells, or the grid needs single-proxy insert and remove. The
-  parallel radix build measured no faster (see above).
+- **`physics.index-dynamic`, about 7 ms.** See the incremental grid above:
+  stable proxy slots and a bucket layout that takes single inserts come
+  before moving only the crossers.
 - **`physics.continuous.gather`, 3.5 to 5 ms**, already parallel; the cost
   is the sweeps the 1 cm pair reach asks for, a behaviour change.
-- **Progressive join.** A joining client of StressPhysics waits about 90 s
-  for a 46 MB world blob, which `Replica` applies only once complete. Sending
-  nearby entities first needs the blob split into overlay slices ordered by
-  distance from the player (the `Preface` overlay path already applies a
-  partial slice) and the join to count as done per slice. Not started.
+- **Join bandwidth.** The nearest 4,096 parts arrive in about 2 s, but the
+  rest of a 100,000 part world still takes about 100 s at the chunk rate.
 - **`PhysicsTickRate`.** Solving below the tick rate lowers the mean, not
   the cost of a solving tick.
