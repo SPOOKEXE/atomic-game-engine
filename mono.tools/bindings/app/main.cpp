@@ -2224,7 +2224,7 @@ end
 -- One chat message as a handler receives it. Status is "Success" for a
 -- delivered message, "Sending" for this host's own queued send, or the reason
 -- the authority refused it.
-export type TextChatMessage = {
+export type ChatMessage = {
 	MessageId: string,
 	Channel: string,
 	Text: string,
@@ -2234,24 +2234,9 @@ export type TextChatMessage = {
 	SenderName: string,
 }
 
-declare extern type TextChatMessageSignal with
-	function Connect(self, handler: (message: TextChatMessage) -> ()): RBXScriptConnection
-	function Once(self, handler: (message: TextChatMessage) -> ()): RBXScriptConnection
-end
-
--- Player text chat. A client sends; the server checks length, rate and
--- channel membership, then delivers to the channel with the sender's
--- DisplayName. Channel management and system messages are server only.
-declare extern type TextChatService with
-	MessageReceived: TextChatMessageSignal
-	SendingMessage: TextChatMessageSignal
-	function SendAsync(self, text: string, channel: string?): string
-	function DisplaySystemMessage(self, text: string, channel: string?): string
-	function CreateChannel(self, name: string): boolean
-	function AddMember(self, channel: string, player: Instance): boolean
-	function RemoveMember(self, channel: string, player: Instance): boolean
-	function GetChannels(self): { string }
-	function GetRecentMessages(self): { TextChatMessage }
+declare extern type ChatMessageSignal with
+	function Connect(self, handler: (message: ChatMessage) -> ()): RBXScriptConnection
+	function Once(self, handler: (message: ChatMessage) -> ()): RBXScriptConnection
 end
 
 export type ProceduralTicket = string
@@ -2699,7 +2684,6 @@ declare Storm: StormService
 declare ComputeService: ComputeService
 declare UpdateCadenceService: UpdateCadenceService
 declare AffordanceService: AffordanceService
-declare TextChatService: TextChatService
 declare NodeGraphService: NodeGraphService
 declare ProceduralService: ProceduralService
 -- One collision group's properties, as `PhysicsService` hands them back. A
@@ -3737,7 +3721,20 @@ declare task: {
 					   "()\n";
 				out << "\tfunction VirtualDragEnd(self, x: number, y: number, dx: number, dy: number): ()\n";
 			}
+			// Player text chat: `ChatService` fires the messages and each
+			// channel sends. See `script/TextChatService.hpp`.
+			if (name == "ChatService") {
+				out << "\tMessageReceived: ChatMessageSignal\n";
+				out << "\tSendingMessage: ChatMessageSignal\n";
+				out << "\tfunction GetRecentMessages(self): { ChatMessage }\n";
+			}
+			if (name == "ChatChannel") {
+				out << "\tfunction SendAsync(self, text: string): string\n";
+				out << "\tfunction DisplaySystemMessage(self, text: string): string\n";
+			}
 			if (name == "TextBox") {
+				out << "\tfunction CaptureFocus(self): ()\n";
+				out << "\tfunction ReleaseFocus(self): ()\n";
 				out << "\tfunction VirtualFocus(self): ()\n";
 				out << "\tfunction VirtualUnfocus(self): ()\n";
 				out << "\tfunction VirtualText(self, text: string): ()\n";
@@ -3881,7 +3878,6 @@ declare task: {
 		out << "\tComputeService: ComputeService,\n";
 		out << "\tUpdateCadenceService: UpdateCadenceService,\n";
 		out << "\tAffordanceService: AffordanceService,\n";
-		out << "\tTextChatService: TextChatService,\n";
 		out << "\tNodeGraphService: NodeGraphService,\n";
 		out << "\tProceduralService: ProceduralService,\n";
 		out << "\tDataSceneService: DataSceneService,\n";
@@ -5517,7 +5513,7 @@ declare interface AffordanceService {
 // One chat message as a handler receives it. Status is "Success" for a
 // delivered message, "Sending" for this host's own queued send, or the reason
 // the authority refused it.
-interface TextChatMessage {
+interface ChatMessage {
 	MessageId: string;
 	Channel: string;
 	Text: string;
@@ -5527,24 +5523,9 @@ interface TextChatMessage {
 	SenderName: string;
 }
 
-declare interface TextChatMessageSignal {
-	Connect(handler: (message: TextChatMessage) => void): RBXScriptConnection;
-	Once(handler: (message: TextChatMessage) => void): RBXScriptConnection;
-}
-
-// Player text chat. A client sends; the server checks length, rate and
-// channel membership, then delivers to the channel with the sender's
-// DisplayName. Channel management and system messages are server only.
-declare interface TextChatService {
-	readonly MessageReceived: TextChatMessageSignal;
-	readonly SendingMessage: TextChatMessageSignal;
-	SendAsync(text: string, channel?: string): string;
-	DisplaySystemMessage(text: string, channel?: string): string;
-	CreateChannel(name: string): boolean;
-	AddMember(channel: string, player: Instance): boolean;
-	RemoveMember(channel: string, player: Instance): boolean;
-	GetChannels(): string[];
-	GetRecentMessages(): TextChatMessage[];
+declare interface ChatMessageSignal {
+	Connect(handler: (message: ChatMessage) => void): RBXScriptConnection;
+	Once(handler: (message: ChatMessage) => void): RBXScriptConnection;
 }
 
 declare const proceduralTicketBrand: unique symbol;
@@ -5895,7 +5876,6 @@ declare const RunService: RunService;
 declare const ComputeService: ComputeService;
 declare const UpdateCadenceService: UpdateCadenceService;
 declare const AffordanceService: AffordanceService;
-declare const TextChatService: TextChatService;
 declare const NodeGraphService: NodeGraphService;
 declare const ProceduralService: ProceduralService;
 declare const DataSceneService: DataSceneService;
@@ -6586,7 +6566,18 @@ declare const task: {
 				out << "\tVirtualDragContinue(x: number, y: number, dx: number, dy: number): void;\n";
 				out << "\tVirtualDragEnd(x: number, y: number, dx: number, dy: number): void;\n";
 			}
+			if (name == "ChatService") {
+				out << "\treadonly MessageReceived: ChatMessageSignal;\n";
+				out << "\treadonly SendingMessage: ChatMessageSignal;\n";
+				out << "\tGetRecentMessages(): ChatMessage[];\n";
+			}
+			if (name == "ChatChannel") {
+				out << "\tSendAsync(text: string): string;\n";
+				out << "\tDisplaySystemMessage(text: string): string;\n";
+			}
 			if (name == "TextBox") {
+				out << "\tCaptureFocus(): void;\n";
+				out << "\tReleaseFocus(): void;\n";
 				out << "\tVirtualFocus(): void;\n";
 				out << "\tVirtualUnfocus(): void;\n";
 				out << "\tVirtualText(text: string): void;\n";
@@ -6770,7 +6761,6 @@ declare const task: {
 		out << "\t\t(service: \"ComputeService\"): ComputeService;\n";
 		out << "\t\t(service: \"UpdateCadenceService\"): UpdateCadenceService;\n";
 		out << "\t\t(service: \"AffordanceService\"): AffordanceService;\n";
-		out << "\t\t(service: \"TextChatService\"): TextChatService;\n";
 		out << "\t\t(service: \"ProceduralService\"): ProceduralService;\n";
 		out << "\t\t(service: \"DataSceneService\"): DataSceneService;\n";
 		out << "\t\t(service: \"MessagingService\"): MessagingService;\n";

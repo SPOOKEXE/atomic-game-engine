@@ -2243,6 +2243,7 @@
 			"superclass": "GuiObject",
 			"tags": [],
 			"members": [
+				{"kind":"method","name":"CaptureFocus","parameters":[],"returns":"()"},
 				{"kind":"property","name":"ClearTextOnFocus","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"ContentText","type":"string","writable":false,"valueType":"String","storage":"computed"},
 				{"kind":"property","name":"CursorPosition","type":"number","writable":true,"valueType":"int32","storage":"field"},
@@ -2255,6 +2256,7 @@
 				{"kind":"property","name":"Password","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"PlaceholderColor3","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
 				{"kind":"property","name":"PlaceholderText","type":"string","writable":true,"valueType":"String","storage":"field"},
+				{"kind":"method","name":"ReleaseFocus","parameters":[],"returns":"()"},
 				{"kind":"property","name":"RichText","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"SelectionStart","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"Text","type":"string","writable":true,"valueType":"String","storage":"field"},
@@ -2767,6 +2769,16 @@
 			"members": []
 		},
 		{
+			"name": "ChatService",
+			"superclass": "Service",
+			"tags": ["NotCreatable","Service"],
+			"members": [
+				{"kind":"method","name":"GetRecentMessages","parameters":[],"returns":"{ChatMessage}"},
+				{"kind":"event","name":"MessageReceived","type":"ChatMessageSignal","parameters":[{"name":"message","type":"ChatMessage"}]},
+				{"kind":"event","name":"SendingMessage","type":"ChatMessageSignal","parameters":[{"name":"message","type":"ChatMessage"}]}
+			]
+		},
+		{
 			"name": "Player",
 			"superclass": "Instance",
 			"tags": [],
@@ -2789,6 +2801,28 @@
 			"tags": [],
 			"members": [
 				{"kind":"property","name":"TeamColor","type":"Color3","writable":true,"valueType":"Color3","storage":"field"}
+			]
+		},
+		{
+			"name": "ChatChannel",
+			"superclass": "Instance",
+			"tags": [],
+			"members": [
+				{"kind":"property","name":"AutoJoin","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"method","name":"DisplaySystemMessage","parameters":[{"name":"text","type":"string"}],"returns":"string"},
+				{"kind":"property","name":"ReadOnly","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"method","name":"SendAsync","parameters":[{"name":"text","type":"string"}],"returns":"string"}
+			]
+		},
+		{
+			"name": "ChatMember",
+			"superclass": "Instance",
+			"tags": [],
+			"members": [
+				{"kind":"property","name":"CanSend","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"Muted","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"Player","type":"Instance","writable":true,"valueType":"Instance","storage":"field"},
+				{"kind":"property","name":"UseDisplayName","type":"boolean","writable":true,"valueType":"bool","storage":"field"}
 			]
 		},
 		{
@@ -2897,6 +2931,14 @@
 			"members": [
 				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(property: string) -> ()"}],"returns":"RBXScriptConnection"},
 				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(property: string) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
+			"name": "ChatMessageSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(message: ChatMessage) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(message: ChatMessage) -> ()"}],"returns":"RBXScriptConnection"}
 			]
 		},
 		{
@@ -3693,29 +3735,6 @@
 			]
 		},
 		{
-			"name": "TextChatMessageSignal",
-			"tags": ["Signal"],
-			"members": [
-				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(message: TextChatMessage) -> ()"}],"returns":"RBXScriptConnection"},
-				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(message: TextChatMessage) -> ()"}],"returns":"RBXScriptConnection"}
-			]
-		},
-		{
-			"name": "TextChatService",
-			"members": [
-				{"kind":"method","name":"AddMember","parameters":[{"name":"channel","type":"string"},{"name":"player","type":"Instance"}],"returns":"boolean"},
-				{"kind":"method","name":"CreateChannel","parameters":[{"name":"name","type":"string"}],"returns":"boolean"},
-				{"kind":"method","name":"DisplaySystemMessage","parameters":[{"name":"text","type":"string"},{"name":"channel","type":"string?"}],"returns":"string"},
-				{"kind":"method","name":"GetChannels","parameters":[],"returns":"{string}"},
-				{"kind":"method","name":"GetRecentMessages","parameters":[],"returns":"{TextChatMessage}"},
-				{"kind":"event","name":"MessageReceived","type":"TextChatMessageSignal","parameters":[{"name":"message","type":"TextChatMessage"}]},
-				{"kind":"method","name":"RemoveMember","parameters":[{"name":"channel","type":"string"},{"name":"player","type":"Instance"}],"returns":"boolean"},
-				{"kind":"method","name":"SendAsync","parameters":[{"name":"text","type":"string"},{"name":"channel","type":"string?"}],"returns":"string"},
-				{"kind":"event","name":"SendingMessage","type":"TextChatMessageSignal","parameters":[{"name":"message","type":"TextChatMessage"}]}
-			],
-			"tags": ["Service"]
-		},
-		{
 			"name": "Tween",
 			"members": [
 				{"kind":"method","name":"Cancel","parameters":[],"returns":"boolean"},
@@ -4250,24 +4269,25 @@
 				{"name":"F10","value":61},
 				{"name":"F11","value":62},
 				{"name":"F12","value":63},
-				{"name":"ButtonA","value":64},
-				{"name":"ButtonB","value":65},
-				{"name":"ButtonX","value":66},
-				{"name":"ButtonY","value":67},
-				{"name":"ButtonL1","value":68},
-				{"name":"ButtonR1","value":69},
-				{"name":"ButtonL2","value":70},
-				{"name":"ButtonR2","value":71},
-				{"name":"ButtonL3","value":72},
-				{"name":"ButtonR3","value":73},
-				{"name":"ButtonStart","value":74},
-				{"name":"ButtonSelect","value":75},
-				{"name":"DPadUp","value":76},
-				{"name":"DPadDown","value":77},
-				{"name":"DPadLeft","value":78},
-				{"name":"DPadRight","value":79},
-				{"name":"Thumbstick1","value":80},
-				{"name":"Thumbstick2","value":81}
+				{"name":"Slash","value":64},
+				{"name":"ButtonA","value":65},
+				{"name":"ButtonB","value":66},
+				{"name":"ButtonX","value":67},
+				{"name":"ButtonY","value":68},
+				{"name":"ButtonL1","value":69},
+				{"name":"ButtonR1","value":70},
+				{"name":"ButtonL2","value":71},
+				{"name":"ButtonR2","value":72},
+				{"name":"ButtonL3","value":73},
+				{"name":"ButtonR3","value":74},
+				{"name":"ButtonStart","value":75},
+				{"name":"ButtonSelect","value":76},
+				{"name":"DPadUp","value":77},
+				{"name":"DPadDown","value":78},
+				{"name":"DPadLeft","value":79},
+				{"name":"DPadRight","value":80},
+				{"name":"Thumbstick1","value":81},
+				{"name":"Thumbstick2","value":82}
 			]
 		},
 		{
@@ -4903,6 +4923,13 @@
 			"languages": ["luau","javascript"]
 		},
 		{
+			"name": "ChatService",
+			"type": "ChatService",
+			"capabilities": [],
+			"availability": "always",
+			"languages": ["luau","javascript"]
+		},
+		{
 			"name": "CollectionService",
 			"type": "CollectionService",
 			"capabilities": ["world"],
@@ -5148,13 +5175,6 @@
 			"languages": ["luau","javascript"]
 		},
 		{
-			"name": "TextChatService",
-			"type": "TextChatService",
-			"capabilities": ["world"],
-			"availability": "always",
-			"languages": ["luau","javascript"]
-		},
-		{
 			"name": "TweenService",
 			"type": "TweenService",
 			"capabilities": ["world"],
@@ -5332,7 +5352,7 @@
 			"name": "Instance",
 			"kind": "library",
 			"functions": [
-				{"name":"new","parameters":[{"name":"className","type":"(\"Accessory\" | \"Animation\" | \"AnimationBuffer\" | \"AnimationTrack\" | \"Animator\" | \"ArcHandles\" | \"Atmosphere\" | \"AtmosphereComponent\" | \"AtmosphereProcedural\" | \"Attachment\" | \"BallSocketConstraint\" | \"Beam\" | \"BillboardGui\" | \"BindableEvent\" | \"BloomEffect\" | \"Bone\" | \"BoolValue\" | \"BoxHandleAdornment\" | \"BreakGroup\" | \"CFrameValue\" | \"Camera\" | \"CanvasGroup\" | \"ClothAnchor\" | \"ClothGroup\" | \"ClothLattice\" | \"ClothPin\" | \"ClothSeam\" | \"CloudCompute\" | \"CloudShadows\" | \"Color3Value\" | \"ConeHandleAdornment\" | \"CylinderHandleAdornment\" | \"CylindricalConstraint\" | \"Decal\" | \"DepthOfFieldEffect\" | \"DockWidgetPluginGui\" | \"EditableImage\" | \"EditableMesh\" | \"FaceInstance\" | \"FogEffect\" | \"Folder\" | \"Frame\" | \"GodRaysEffect\" | \"GpuParticleField\" | \"GravitationalLens\" | \"Handles\" | \"HingeConstraint\" | \"Humanoid\" | \"IKCustomBoneController\" | \"IKHierarchyBoneController\" | \"ImageButton\" | \"ImageGraph\" | \"ImageLabel\" | \"IntValue\" | \"LensShader\" | \"Light\" | \"LightEmitter\" | \"LineHandleAdornment\" | \"LocalScript\" | \"LocalizationTable\" | \"Material\" | \"MaterialGraph\" | \"MaterialLayer\" | \"MeshCloth\" | \"MeshPart\" | \"MeshSoftBody\" | \"MeshTracker\" | \"Model\" | \"ModuleScript\" | \"NodeCanvas\" | \"NodeCanvasGroup\" | \"NodeCanvasLink\" | \"NodeCanvasNode\" | \"NodeCanvasPort\" | \"NodeCanvasWaypoint\" | \"NodeCanvasWidget\" | \"NumberValue\" | \"ObjectValue\" | \"Part\" | \"ParticleEmitter\" | \"PhysicalParticleField\" | \"Player\" | \"PointLight\" | \"PrismaticConstraint\" | \"RemoteEvent\" | \"RenderPass\" | \"RigKeypoint\" | \"RopeConstraint\" | \"ScreenGui\" | \"Script\" | \"ScrollingFrame\" | \"SelectionBox\" | \"SelectionSphere\" | \"ShaderLens\" | \"ShaderModule\" | \"ShaderScript\" | \"SkinnedMeshPart\" | \"SkyboxCompute\" | \"SkyboxTextures\" | \"SoftBody\" | \"SoftBodyLayer\" | \"SoftTissue\" | \"SoftTissueRegion\" | \"Sound\" | \"SoundGroup\" | \"SpawnLocation\" | \"SphereHandleAdornment\" | \"SpotLight\" | \"SpringBoneController\" | \"SpringConstraint\" | \"StarsEffect\" | \"StringValue\" | \"SurfaceCamera\" | \"SurfaceGui\" | \"SurfaceLight\" | \"Team\" | \"TextBox\" | \"TextButton\" | \"TextLabel\" | \"Texture\" | \"Tool\" | \"TrackedTriangle\" | \"TrackedVertex\" | \"Trail\" | \"UIAnimation\" | \"UIAspectRatioConstraint\" | \"UIBinding\" | \"UICorner\" | \"UIDragDetector\" | \"UIFlexItem\" | \"UIGradient\" | \"UIGridLayout\" | \"UIListLayout\" | \"UIMask\" | \"UIModalScope\" | \"UIPadding\" | \"UIPageLayout\" | \"UIScale\" | \"UISizeConstraint\" | \"UIStroke\" | \"UIStyle\" | \"UITableLayout\" | \"UITextSizeConstraint\" | \"UITheme\" | \"UIVirtualCollection\" | \"Vector3Value\" | \"VectorField2D\" | \"VectorField3D\" | \"ViewportFrame\" | \"Volume\" | \"WeatherCompute\" | \"Weld\" | \"WeldConstraint\" | \"WorldModel\" | \"Wormhole\") & T"},{"name":"parent","type":"Instance?"}],"returns":"index<CreatableInstances, T>"}
+				{"name":"new","parameters":[{"name":"className","type":"(\"Accessory\" | \"Animation\" | \"AnimationBuffer\" | \"AnimationTrack\" | \"Animator\" | \"ArcHandles\" | \"Atmosphere\" | \"AtmosphereComponent\" | \"AtmosphereProcedural\" | \"Attachment\" | \"BallSocketConstraint\" | \"Beam\" | \"BillboardGui\" | \"BindableEvent\" | \"BloomEffect\" | \"Bone\" | \"BoolValue\" | \"BoxHandleAdornment\" | \"BreakGroup\" | \"CFrameValue\" | \"Camera\" | \"CanvasGroup\" | \"ChatChannel\" | \"ChatMember\" | \"ClothAnchor\" | \"ClothGroup\" | \"ClothLattice\" | \"ClothPin\" | \"ClothSeam\" | \"CloudCompute\" | \"CloudShadows\" | \"Color3Value\" | \"ConeHandleAdornment\" | \"CylinderHandleAdornment\" | \"CylindricalConstraint\" | \"Decal\" | \"DepthOfFieldEffect\" | \"DockWidgetPluginGui\" | \"EditableImage\" | \"EditableMesh\" | \"FaceInstance\" | \"FogEffect\" | \"Folder\" | \"Frame\" | \"GodRaysEffect\" | \"GpuParticleField\" | \"GravitationalLens\" | \"Handles\" | \"HingeConstraint\" | \"Humanoid\" | \"IKCustomBoneController\" | \"IKHierarchyBoneController\" | \"ImageButton\" | \"ImageGraph\" | \"ImageLabel\" | \"IntValue\" | \"LensShader\" | \"Light\" | \"LightEmitter\" | \"LineHandleAdornment\" | \"LocalScript\" | \"LocalizationTable\" | \"Material\" | \"MaterialGraph\" | \"MaterialLayer\" | \"MeshCloth\" | \"MeshPart\" | \"MeshSoftBody\" | \"MeshTracker\" | \"Model\" | \"ModuleScript\" | \"NodeCanvas\" | \"NodeCanvasGroup\" | \"NodeCanvasLink\" | \"NodeCanvasNode\" | \"NodeCanvasPort\" | \"NodeCanvasWaypoint\" | \"NodeCanvasWidget\" | \"NumberValue\" | \"ObjectValue\" | \"Part\" | \"ParticleEmitter\" | \"PhysicalParticleField\" | \"Player\" | \"PointLight\" | \"PrismaticConstraint\" | \"RemoteEvent\" | \"RenderPass\" | \"RigKeypoint\" | \"RopeConstraint\" | \"ScreenGui\" | \"Script\" | \"ScrollingFrame\" | \"SelectionBox\" | \"SelectionSphere\" | \"ShaderLens\" | \"ShaderModule\" | \"ShaderScript\" | \"SkinnedMeshPart\" | \"SkyboxCompute\" | \"SkyboxTextures\" | \"SoftBody\" | \"SoftBodyLayer\" | \"SoftTissue\" | \"SoftTissueRegion\" | \"Sound\" | \"SoundGroup\" | \"SpawnLocation\" | \"SphereHandleAdornment\" | \"SpotLight\" | \"SpringBoneController\" | \"SpringConstraint\" | \"StarsEffect\" | \"StringValue\" | \"SurfaceCamera\" | \"SurfaceGui\" | \"SurfaceLight\" | \"Team\" | \"TextBox\" | \"TextButton\" | \"TextLabel\" | \"Texture\" | \"Tool\" | \"TrackedTriangle\" | \"TrackedVertex\" | \"Trail\" | \"UIAnimation\" | \"UIAspectRatioConstraint\" | \"UIBinding\" | \"UICorner\" | \"UIDragDetector\" | \"UIFlexItem\" | \"UIGradient\" | \"UIGridLayout\" | \"UIListLayout\" | \"UIMask\" | \"UIModalScope\" | \"UIPadding\" | \"UIPageLayout\" | \"UIScale\" | \"UISizeConstraint\" | \"UIStroke\" | \"UIStyle\" | \"UITableLayout\" | \"UITextSizeConstraint\" | \"UITheme\" | \"UIVirtualCollection\" | \"Vector3Value\" | \"VectorField2D\" | \"VectorField3D\" | \"ViewportFrame\" | \"Volume\" | \"WeatherCompute\" | \"Weld\" | \"WeldConstraint\" | \"WorldModel\" | \"Wormhole\") & T"},{"name":"parent","type":"Instance?"}],"returns":"index<CreatableInstances, T>"}
 			],
 			"values": []
 		},
@@ -5494,11 +5514,6 @@
 			"name": "TeleportService",
 			"kind": "value",
 			"type": "TeleportService"
-		},
-		{
-			"name": "TextChatService",
-			"kind": "value",
-			"type": "TextChatService"
 		},
 		{
 			"name": "Triangle",
@@ -5671,6 +5686,18 @@
 			"type": "\"Conflict\" | \"NoSuchChannel\" | \"NoSuchWorld\" | \"NotFound\" | \"Ok\" | \"OverBudget\" | \"Overflow\" | \"TooManyChannels\" | \"Unknown\" | \"Unsupported\" | \"WorldNotReady\""
 		},
 		{
+			"name": "ChatMessage",
+			"fields": [
+				{"name":"Channel","type":"string"},
+				{"name":"MessageId","type":"string"},
+				{"name":"SenderName","type":"string"},
+				{"name":"SenderUserId","type":"number"},
+				{"name":"Status","type":"string"},
+				{"name":"Text","type":"string"},
+				{"name":"Timestamp","type":"number"}
+			]
+		},
+		{
 			"name": "CollisionGroup",
 			"fields": [
 				{"name":"CollidesWith","type":"{string}"},
@@ -5813,6 +5840,8 @@
 				{"name":"CFrameValue","type":"CFrameValue"},
 				{"name":"Camera","type":"Camera"},
 				{"name":"CanvasGroup","type":"CanvasGroup"},
+				{"name":"ChatChannel","type":"ChatChannel"},
+				{"name":"ChatMember","type":"ChatMember"},
 				{"name":"ClothAnchor","type":"ClothAnchor"},
 				{"name":"ClothGroup","type":"ClothGroup"},
 				{"name":"ClothLattice","type":"ClothLattice"},
@@ -5951,7 +5980,7 @@
 		{
 			"name": "DataModel",
 			"fields": [
-				{"name":"GetService","type":"<T>(self: DataModel, service: (\"AffordanceService\" | \"ChangeHistoryService\" | \"CollectionService\" | \"ComputeService\" | \"ContentService\" | \"ContextActionService\" | \"CrossWorldService\" | \"DataSceneService\" | \"DataStoreService\" | \"Debris\" | \"GeometryService\" | \"GltfService\" | \"HttpService\" | \"KinematicsService\" | \"Lighting\" | \"MemoryStoreService\" | \"MessagingService\" | \"NodeGraphService\" | \"PhysicsService\" | \"Players\" | \"ProceduralService\" | \"RenderPipelineService\" | \"ReplicatedFirst\" | \"ReplicatedStorage\" | \"RunService\" | \"Selection\" | \"ServerScriptService\" | \"ServerStorage\" | \"SettingsService\" | \"SoundService\" | \"StarterCharacterScripts\" | \"StarterGui\" | \"StarterPack\" | \"StarterPlayer\" | \"StarterPlayerScripts\" | \"Teams\" | \"TeleportService\" | \"TextChatService\" | \"TweenService\" | \"UpdateCadenceService\" | \"UserInputService\" | \"Workspace\") & T) -> index<Services, T>"},
+				{"name":"GetService","type":"<T>(self: DataModel, service: (\"AffordanceService\" | \"ChangeHistoryService\" | \"ChatService\" | \"CollectionService\" | \"ComputeService\" | \"ContentService\" | \"ContextActionService\" | \"CrossWorldService\" | \"DataSceneService\" | \"DataStoreService\" | \"Debris\" | \"GeometryService\" | \"GltfService\" | \"HttpService\" | \"KinematicsService\" | \"Lighting\" | \"MemoryStoreService\" | \"MessagingService\" | \"NodeGraphService\" | \"PhysicsService\" | \"Players\" | \"ProceduralService\" | \"RenderPipelineService\" | \"ReplicatedFirst\" | \"ReplicatedStorage\" | \"RunService\" | \"Selection\" | \"ServerScriptService\" | \"ServerStorage\" | \"SettingsService\" | \"SoundService\" | \"StarterCharacterScripts\" | \"StarterGui\" | \"StarterPack\" | \"StarterPlayer\" | \"StarterPlayerScripts\" | \"Teams\" | \"TeleportService\" | \"TweenService\" | \"UpdateCadenceService\" | \"UserInputService\" | \"Workspace\") & T) -> index<Services, T>"},
 				{"name":"JobId","type":"string"},
 				{"name":"Workspace","type":"Workspace"}
 			]
@@ -6486,6 +6515,7 @@
 			"fields": [
 				{"name":"AffordanceService","type":"AffordanceService"},
 				{"name":"ChangeHistoryService","type":"ChangeHistoryService"},
+				{"name":"ChatService","type":"ChatService"},
 				{"name":"CollectionService","type":"CollectionService"},
 				{"name":"ComputeService","type":"ComputeService"},
 				{"name":"ContentService","type":"ContentService"},
@@ -6521,23 +6551,10 @@
 				{"name":"StarterPlayerScripts","type":"StarterPlayerScripts"},
 				{"name":"Teams","type":"Teams"},
 				{"name":"TeleportService","type":"TeleportService"},
-				{"name":"TextChatService","type":"TextChatService"},
 				{"name":"TweenService","type":"TweenService"},
 				{"name":"UpdateCadenceService","type":"UpdateCadenceService"},
 				{"name":"UserInputService","type":"UserInputServiceType"},
 				{"name":"Workspace","type":"Workspace"}
-			]
-		},
-		{
-			"name": "TextChatMessage",
-			"fields": [
-				{"name":"Channel","type":"string"},
-				{"name":"MessageId","type":"string"},
-				{"name":"SenderName","type":"string"},
-				{"name":"SenderUserId","type":"number"},
-				{"name":"Status","type":"string"},
-				{"name":"Text","type":"string"},
-				{"name":"Timestamp","type":"number"}
 			]
 		},
 		{

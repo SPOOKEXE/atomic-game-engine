@@ -837,6 +837,7 @@ declare namespace Enum {
 		readonly F10: KeyCode;
 		readonly F11: KeyCode;
 		readonly F12: KeyCode;
+		readonly Slash: KeyCode;
 		readonly ButtonA: KeyCode;
 		readonly ButtonB: KeyCode;
 		readonly ButtonX: KeyCode;
@@ -3463,6 +3464,8 @@ declare interface TextBox extends GuiObject {
 	TextWrapped: boolean;
 	TextXAlignment: Enum.TextXAlignment;
 	TextYAlignment: Enum.TextYAlignment;
+	CaptureFocus(): void;
+	ReleaseFocus(): void;
 	VirtualFocus(): void;
 	VirtualUnfocus(): void;
 	VirtualText(text: string): void;
@@ -3787,6 +3790,12 @@ declare interface Players extends Service {
 declare interface Teams extends Service {
 }
 
+declare interface ChatService extends Service {
+	readonly MessageReceived: ChatMessageSignal;
+	readonly SendingMessage: ChatMessageSignal;
+	GetRecentMessages(): ChatMessage[];
+}
+
 declare interface Player extends Instance {
 	readonly Backpack: Instance;
 	Character: Instance;
@@ -3802,6 +3811,20 @@ declare interface Player extends Instance {
 
 declare interface Team extends Instance {
 	TeamColor: Color3;
+}
+
+declare interface ChatChannel extends Instance {
+	AutoJoin: boolean;
+	ReadOnly: boolean;
+	SendAsync(text: string): string;
+	DisplaySystemMessage(text: string): string;
+}
+
+declare interface ChatMember extends Instance {
+	CanSend: boolean;
+	Muted: boolean;
+	Player: Instance;
+	UseDisplayName: boolean;
 }
 
 declare interface Terrain extends Instance {
@@ -4370,7 +4393,7 @@ declare interface AffordanceService {
 // One chat message as a handler receives it. Status is "Success" for a
 // delivered message, "Sending" for this host's own queued send, or the reason
 // the authority refused it.
-interface TextChatMessage {
+interface ChatMessage {
 	MessageId: string;
 	Channel: string;
 	Text: string;
@@ -4380,24 +4403,9 @@ interface TextChatMessage {
 	SenderName: string;
 }
 
-declare interface TextChatMessageSignal {
-	Connect(handler: (message: TextChatMessage) => void): RBXScriptConnection;
-	Once(handler: (message: TextChatMessage) => void): RBXScriptConnection;
-}
-
-// Player text chat. A client sends; the server checks length, rate and
-// channel membership, then delivers to the channel with the sender's
-// DisplayName. Channel management and system messages are server only.
-declare interface TextChatService {
-	readonly MessageReceived: TextChatMessageSignal;
-	readonly SendingMessage: TextChatMessageSignal;
-	SendAsync(text: string, channel?: string): string;
-	DisplaySystemMessage(text: string, channel?: string): string;
-	CreateChannel(name: string): boolean;
-	AddMember(channel: string, player: Instance): boolean;
-	RemoveMember(channel: string, player: Instance): boolean;
-	GetChannels(): string[];
-	GetRecentMessages(): TextChatMessage[];
+declare interface ChatMessageSignal {
+	Connect(handler: (message: ChatMessage) => void): RBXScriptConnection;
+	Once(handler: (message: ChatMessage) => void): RBXScriptConnection;
 }
 
 declare const proceduralTicketBrand: unique symbol;
@@ -4746,7 +4754,6 @@ declare const RunService: RunService;
 declare const ComputeService: ComputeService;
 declare const UpdateCadenceService: UpdateCadenceService;
 declare const AffordanceService: AffordanceService;
-declare const TextChatService: TextChatService;
 declare const NodeGraphService: NodeGraphService;
 declare const ProceduralService: ProceduralService;
 declare const DataSceneService: DataSceneService;
@@ -4991,11 +4998,11 @@ declare const game: {
 		(service: "StarterCharacterScripts"): StarterCharacterScripts;
 		(service: "Players"): Players;
 		(service: "Teams"): Teams;
+		(service: "ChatService"): ChatService;
 		(service: "RunService"): RunService;
 		(service: "ComputeService"): ComputeService;
 		(service: "UpdateCadenceService"): UpdateCadenceService;
 		(service: "AffordanceService"): AffordanceService;
-		(service: "TextChatService"): TextChatService;
 		(service: "ProceduralService"): ProceduralService;
 		(service: "DataSceneService"): DataSceneService;
 		(service: "MessagingService"): MessagingService;
@@ -5177,5 +5184,7 @@ declare const Instance: {
 		(className: "UIVirtualCollection", parent?: Instance): UIVirtualCollection;
 		(className: "Player", parent?: Instance): Player;
 		(className: "Team", parent?: Instance): Team;
+		(className: "ChatChannel", parent?: Instance): ChatChannel;
+		(className: "ChatMember", parent?: Instance): ChatMember;
 	};
 };

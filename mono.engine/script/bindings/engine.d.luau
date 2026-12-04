@@ -1095,6 +1095,7 @@ declare Enum: {
 		F10: Enum_KeyCode,
 		F11: Enum_KeyCode,
 		F12: Enum_KeyCode,
+		Slash: Enum_KeyCode,
 		ButtonA: Enum_KeyCode,
 		ButtonB: Enum_KeyCode,
 		ButtonX: Enum_KeyCode,
@@ -3728,6 +3729,8 @@ declare extern type TextBox extends GuiObject with
 	TextWrapped: boolean
 	TextXAlignment: Enum_TextXAlignment
 	TextYAlignment: Enum_TextYAlignment
+	function CaptureFocus(self): ()
+	function ReleaseFocus(self): ()
 	function VirtualFocus(self): ()
 	function VirtualUnfocus(self): ()
 	function VirtualText(self, text: string): ()
@@ -4072,6 +4075,12 @@ end
 declare extern type Teams extends Service with
 end
 
+declare extern type ChatService extends Service with
+	MessageReceived: ChatMessageSignal
+	SendingMessage: ChatMessageSignal
+	function GetRecentMessages(self): { ChatMessage }
+end
+
 -- One occupant. `LoadCharacter`, `CharacterAdded` and
 -- `CharacterRemoving` are inherited from `Instance` and are about
 -- this one: the first destroys the old body and spawns a new one at
@@ -4095,6 +4104,20 @@ end
 
 declare extern type Team extends Instance with
 	TeamColor: Color3
+end
+
+declare extern type ChatChannel extends Instance with
+	AutoJoin: boolean
+	ReadOnly: boolean
+	function SendAsync(self, text: string): string
+	function DisplaySystemMessage(self, text: string): string
+end
+
+declare extern type ChatMember extends Instance with
+	CanSend: boolean
+	Muted: boolean
+	Player: Instance
+	UseDisplayName: boolean
 end
 
 declare extern type Terrain extends Instance with
@@ -4691,7 +4714,7 @@ end
 -- One chat message as a handler receives it. Status is "Success" for a
 -- delivered message, "Sending" for this host's own queued send, or the reason
 -- the authority refused it.
-export type TextChatMessage = {
+export type ChatMessage = {
 	MessageId: string,
 	Channel: string,
 	Text: string,
@@ -4701,24 +4724,9 @@ export type TextChatMessage = {
 	SenderName: string,
 }
 
-declare extern type TextChatMessageSignal with
-	function Connect(self, handler: (message: TextChatMessage) -> ()): RBXScriptConnection
-	function Once(self, handler: (message: TextChatMessage) -> ()): RBXScriptConnection
-end
-
--- Player text chat. A client sends; the server checks length, rate and
--- channel membership, then delivers to the channel with the sender's
--- DisplayName. Channel management and system messages are server only.
-declare extern type TextChatService with
-	MessageReceived: TextChatMessageSignal
-	SendingMessage: TextChatMessageSignal
-	function SendAsync(self, text: string, channel: string?): string
-	function DisplaySystemMessage(self, text: string, channel: string?): string
-	function CreateChannel(self, name: string): boolean
-	function AddMember(self, channel: string, player: Instance): boolean
-	function RemoveMember(self, channel: string, player: Instance): boolean
-	function GetChannels(self): { string }
-	function GetRecentMessages(self): { TextChatMessage }
+declare extern type ChatMessageSignal with
+	function Connect(self, handler: (message: ChatMessage) -> ()): RBXScriptConnection
+	function Once(self, handler: (message: ChatMessage) -> ()): RBXScriptConnection
 end
 
 export type ProceduralTicket = string
@@ -5164,7 +5172,6 @@ declare Storm: StormService
 declare ComputeService: ComputeService
 declare UpdateCadenceService: UpdateCadenceService
 declare AffordanceService: AffordanceService
-declare TextChatService: TextChatService
 declare NodeGraphService: NodeGraphService
 declare ProceduralService: ProceduralService
 -- One collision group's properties, as `PhysicsService` hands them back. A
@@ -5437,6 +5444,7 @@ type Services = {
 	StarterCharacterScripts: StarterCharacterScripts,
 	Players: Players,
 	Teams: Teams,
+	ChatService: ChatService,
 	RunService: RunService,
 	MessagingService: MessagingService,
 	TeleportService: TeleportService,
@@ -5444,7 +5452,6 @@ type Services = {
 	ComputeService: ComputeService,
 	UpdateCadenceService: UpdateCadenceService,
 	AffordanceService: AffordanceService,
-	TextChatService: TextChatService,
 	NodeGraphService: NodeGraphService,
 	ProceduralService: ProceduralService,
 	DataSceneService: DataSceneService,
@@ -5623,6 +5630,8 @@ type CreatableInstances = {
 	UIVirtualCollection: UIVirtualCollection,
 	Player: Player,
 	Team: Team,
+	ChatChannel: ChatChannel,
+	ChatMember: ChatMember,
 }
 
 type DataModel = {
