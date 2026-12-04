@@ -266,7 +266,7 @@ TEST_CASE("data factory image labels stay aligned with identified snapshots", "[
 	REQUIRE(definition != nullptr);
 	REQUIRE(baked != nullptr);
 	CHECK(definition->Buffer == buffer);
-	CHECK(baked->Data.size() == 84);
+	CHECK(baked->Data.size() == 92);
 	const engine::script::RigExportResult rigExport =
 		engine::script::GetRigExport(store, "data-factory-demo/rig-export", {"data-factory-demo/rig"});
 	REQUIRE(rigExport.Status == std::string_view("ok"));
