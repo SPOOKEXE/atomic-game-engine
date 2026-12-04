@@ -477,7 +477,7 @@ namespace engine::physics {
 
 		// The static geometry a walk is clipped against, gathered once per call.
 		struct WalkIndex {
-			const spatial::HashGrid *Index = nullptr;
+			const PhysicsWorld *World = nullptr;
 			const std::vector<ColliderRecord> *Records = nullptr;
 			std::vector<uint64_t> *Candidates = nullptr;
 			const scene::CollisionShapes *Baked = nullptr;
@@ -511,7 +511,7 @@ namespace engine::physics {
 			// script-built heightfield clipped nothing at all, and a walk into a
 			// mountainside went into the mountainside.
 			return WalkIndex{
-				&PipelineInternals::StaticIndex(*world),
+				world,
 				&records,
 				&candidates,
 				scene::CollisionShapesOf(store)
@@ -534,7 +534,7 @@ namespace engine::physics {
 			core::Vector3 &linear
 		) {
 			const ecs::Store &reader = store;
-			const spatial::HashGrid &index = *geometry.Index;
+			const PhysicsWorld &world = *geometry.World;
 			const std::vector<ColliderRecord> &records = *geometry.Records;
 			std::vector<uint64_t> &candidates = *geometry.Candidates;
 			const scene::CollisionShapes *baked = geometry.Baked;
@@ -824,8 +824,11 @@ namespace engine::physics {
 				const core::AABB envelope =
 					ShapeWorldBounds(collider, from).Union(ShapeWorldBounds(collider, ahead));
 
-				const spatial::QueryResult found =
-					spatial::OverlapBox(index, envelope, collider.Mask, candidates);
+				const spatial::QueryResult found = QueryStatic(
+					world, candidates, [&](const spatial::HashGrid &grid, std::span<uint64_t> into) {
+						return spatial::OverlapBox(grid, envelope, collider.Mask, into);
+					}
+				);
 				if (found.Written == 0) {
 					break;
 				}

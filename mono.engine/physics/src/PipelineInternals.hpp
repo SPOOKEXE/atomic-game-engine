@@ -13,8 +13,10 @@
 #include <engine/physics/Contacts.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/spatial/HashGrid.hpp>
+#include <engine/spatial/Query.hpp>
 
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace engine::physics {
@@ -357,6 +359,37 @@ namespace engine::physics {
 			return world.StaticSlots;
 		}
 
+		// The kinematic grid and its bookkeeping; see `PhysicsWorld::KinematicIndex`.
+		//@{
+		static spatial::HashGrid &KinematicIndex(PhysicsWorld &world) {
+			return world.KinematicIndex;
+		}
+		static const spatial::HashGrid &KinematicIndex(const PhysicsWorld &world) {
+			return world.KinematicIndex;
+		}
+		static std::vector<uint8_t> &StaticMoving(PhysicsWorld &world) {
+			return world.StaticMoving;
+		}
+		static const std::vector<uint8_t> &StaticMoving(const PhysicsWorld &world) {
+			return world.StaticMoving;
+		}
+		static std::vector<spatial::Proxy> &KinematicProxies(PhysicsWorld &world) {
+			return world.KinematicProxies;
+		}
+		static std::vector<uint32_t> &KinematicAt(PhysicsWorld &world) {
+			return world.KinematicAt;
+		}
+		static std::vector<uint64_t> &StaticMovedAt(PhysicsWorld &world) {
+			return world.StaticMovedAt;
+		}
+		static uint64_t &StaticSyncs(PhysicsWorld &world) {
+			return world.StaticSyncs;
+		}
+		static uint64_t &KinematicRebuildCount(PhysicsWorld &world) {
+			return world.KinematicRebuildCount;
+		}
+		//@}
+
 		// How many times the static index was patched in place.
 		static uint64_t &StaticPatchCount(PhysicsWorld &world) {
 			return world.StaticPatchCount;
@@ -528,4 +561,30 @@ namespace engine::physics {
 		}
 		//@}
 	};
+
+	// Static colliders found by `query`, across the static grid and the
+	// kinematic grid. `query(grid, found)` runs one spatial query into `found`.
+	// Static-grid hits on slots that moved to the kinematic grid are dropped,
+	// then the kinematic grid writes after what is left.
+	template <class Query>
+	spatial::QueryResult QueryStatic(const PhysicsWorld &world, std::span<uint64_t> found, Query &&query) {
+		spatial::QueryResult result = query(PipelineInternals::StaticIndex(world), found);
+		if (PipelineInternals::KinematicIndex(world).ProxyCount() == 0 || result.BudgetExhausted) return result;
+		const std::vector<uint8_t> &moving = PipelineInternals::StaticMoving(world);
+		size_t kept = 0;
+		for (size_t at = 0; at < result.Written; at++)
+			if (found[at] >= moving.size() || moving[found[at]] == 0) found[kept++] = found[at];
+		const spatial::QueryResult more = query(PipelineInternals::KinematicIndex(world), found.subspan(kept));
+		result.Written = kept + more.Written;
+		result.Overflowed = result.Overflowed || more.Overflowed;
+		result.BudgetExhausted = more.BudgetExhausted;
+		return result;
+	}
+
+	// Whether a static-grid proxy stands for a slot that moved to the
+	// kinematic grid, so a ray walk over the static grid skips it.
+	inline bool StaleStatic(const PhysicsWorld &world, uint64_t slot) {
+		const std::vector<uint8_t> &moving = PipelineInternals::StaticMoving(world);
+		return slot < moving.size() && moving[slot] != 0;
+	}
 }

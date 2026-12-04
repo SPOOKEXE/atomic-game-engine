@@ -1067,6 +1067,19 @@ namespace engine::physics {
 			return StaticPatchCount;
 		}
 
+		// How many anchored colliders are in the kinematic grid: moved out of
+		// their static cells and not yet still long enough to return.
+		size_t KinematicColliders() const {
+			return KinematicProxies.size();
+		}
+
+		// How many times the kinematic grid was rebuilt for a move.
+		//
+		// @return A counter that only increases.
+		uint64_t KinematicRebuilds() const {
+			return KinematicRebuildCount;
+		}
+
 		// How many contact rows the last solve built.
 		//
 		// **The length of `Rows()`, which is not `Rows().size()`.** The row
@@ -1202,6 +1215,22 @@ namespace engine::physics {
 		spatial::DynamicBvh DynamicTree;
 		spatial::HashGrid StaticIndex;
 		spatial::HashGrid ContinuousIndex;
+
+		// Anchored colliders that moved out of the cells the static grid holds
+		// them in, in a small grid of their own so a move does not rebuild every
+		// static collider. A mover keeps its static slot, its record and its
+		// stale entry in `StaticIndex`; `StaticMoving` marks the slot so static
+		// queries skip that entry, and `KinematicIndex` holds its current
+		// bounds with `Proxy::Id` the same slot. Movers return to the static
+		// grid by a rebuild once enough of them have been still for
+		// `KINEMATIC_QUIET_SYNCS` syncs, and every full rebuild returns them.
+		spatial::HashGrid KinematicIndex;
+		std::vector<uint8_t> StaticMoving;
+		std::vector<spatial::Proxy> KinematicProxies;
+		std::vector<uint32_t> KinematicAt;
+		std::vector<uint64_t> StaticMovedAt;
+		uint64_t StaticSyncs = 0;
+		uint64_t KinematicRebuildCount = 0;
 		bool DynamicTreeActive = false;
 		size_t DynamicTreeSettledFrames = 0;
 

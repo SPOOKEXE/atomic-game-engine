@@ -95,7 +95,6 @@ namespace engine::physics {
 			const spatial::HashGrid &dynamicIndex,
 			const spatial::DynamicBvh &dynamicTree,
 			bool dynamicTreeActive,
-			const spatial::HashGrid &staticIndex,
 			size_t begin,
 			size_t end,
 			std::span<uint64_t> candidates,
@@ -153,8 +152,10 @@ namespace engine::physics {
 				}
 
 				const spatial::QueryResult anchored =
-					budget ? spatial::OverlapBox(staticIndex, box, a.Mask, candidates, *budget)
-						   : spatial::OverlapBox(staticIndex, box, a.Mask, candidates);
+					QueryStatic(world, candidates, [&](const spatial::HashGrid &grid, std::span<uint64_t> into) {
+						return budget ? spatial::OverlapBox(grid, box, a.Mask, into, *budget)
+									  : spatial::OverlapBox(grid, box, a.Mask, into);
+					});
 				if (anchored.BudgetExhausted) return Collection::Aborted;
 				if (anchored.Overflowed) {
 					output.clear();
@@ -207,7 +208,6 @@ namespace engine::physics {
 		const spatial::HashGrid &dynamicIndex = PipelineInternals::DynamicIndex(*world);
 		const spatial::DynamicBvh &dynamicTree = PipelineInternals::DynamicTree(*world);
 		const bool dynamicTreeActive = PipelineInternals::DynamicTreeActive(*world);
-		const spatial::HashGrid &staticIndex = PipelineInternals::StaticIndex(*world);
 		const float deltaSeconds = PhysicsStepSeconds(store);
 		const PhysicsWorkBudget *window = PhysicsWorkBudgetOf(store);
 
@@ -301,7 +301,6 @@ namespace engine::physics {
 							dynamicIndex,
 							dynamicTree,
 							dynamicTreeActive,
-							staticIndex,
 							begin,
 							end,
 							localCandidates,
@@ -345,7 +344,6 @@ namespace engine::physics {
 					dynamicIndex,
 					dynamicTree,
 					dynamicTreeActive,
-					staticIndex,
 					begin,
 					end,
 					candidates,

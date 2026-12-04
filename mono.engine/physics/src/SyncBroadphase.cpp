@@ -100,6 +100,14 @@ namespace engine::physics {
 		// the `EachParallel` crossover was measured against.
 		constexpr size_t DYNAMIC_FILL_GRAIN = 1024;
 
+		// Syncs an anchored mover must stay still before it may return to the
+		// static grid. A second at 60 Hz: a door or a lift that pauses briefly
+		// stays kinematic, while geometry that has settled returns.
+		constexpr uint64_t KINEMATIC_QUIET_SYNCS = 60;
+
+		// `PhysicsWorld::KinematicAt` for a slot with no kinematic entry.
+		constexpr uint32_t KINEMATIC_NOWHERE = UINT32_MAX;
+
 		// Writes one collider's proxy and its record: in place when the tables
 		// already hold `index`, appended otherwise.
 		//
@@ -643,28 +651,48 @@ namespace engine::physics {
 		const size_t staticCount = colliders - dynamicRecords.size();
 
 		static thread_local std::vector<ecs::Entity> moved;
-		const StaticChange change = StaticSetChanged(store, *world, staticCount, admitted, moved);
-		if (change == StaticChange::None) {
-			return;
-		}
+		StaticChange change = StaticSetChanged(store, *world, staticCount, admitted, moved);
 
 		std::vector<ColliderRecord> &staticRecords = PipelineInternals::StaticRecords(*world);
 		std::vector<PlacedCollider> &staticShapes = PipelineInternals::StaticShapes(*world);
 		std::unordered_map<uint64_t, uint32_t> &staticSlots = PipelineInternals::StaticSlots(*world);
 		spatial::HashGrid &staticIndex = PipelineInternals::StaticIndex(*world);
+		spatial::HashGrid &kinematicIndex = PipelineInternals::KinematicIndex(*world);
+		std::vector<uint8_t> &staticMoving = PipelineInternals::StaticMoving(*world);
+		std::vector<spatial::Proxy> &kinematic = PipelineInternals::KinematicProxies(*world);
+		std::vector<uint32_t> &kinematicAt = PipelineInternals::KinematicAt(*world);
+		std::vector<uint64_t> &movedAt = PipelineInternals::StaticMovedAt(*world);
+		const uint64_t sync = ++PipelineInternals::StaticSyncs(*world);
 
-		// **A few anchored parts moved: patch them, not every static collider.**
-		// A moving door in a large map used to rebuild the whole static index
-		// every tick it moved. Each moved row is rewritten in its own slot and
-		// refitted in the grid, which answers as a rebuild would while it
-		// covers the same cells. Anything else - a part crossing into new
-		// cells, or a large share of the set moving at once - rebuilds as
-		// before, which is also what keeps the record order a rebuild's.
-		if (change == StaticChange::Moved && moved.size() * 4 <= staticRecords.size()) {
+		// **Movers that have gone still return to the static grid**, by the
+		// rebuild below, once a quarter of the kinematic grid has been still for
+		// `KINEMATIC_QUIET_SYNCS`. One rebuild returns the whole quiet batch.
+		if (change != StaticChange::Rebuild && !kinematic.empty()) {
+			size_t quiet = 0;
+			for (const spatial::Proxy &proxy : kinematic)
+				if (sync - movedAt[proxy.Id] > KINEMATIC_QUIET_SYNCS) quiet++;
+			if (quiet * 4 >= kinematic.size()) change = StaticChange::Rebuild;
+		}
+		if (change == StaticChange::None) {
+			return;
+		}
+
+		// **Moved anchored parts: patch or move to the kinematic grid, never
+		// rebuild every static collider.** Each moved row is rewritten in its
+		// own slot. Within the cells the static grid holds it in, it is refitted
+		// there; otherwise it moves to the kinematic grid, which is small and
+		// refitted or rebuilt alone. The static grid keeps the slot's old entry,
+		// which `StaticMoving` hides from queries.
+		if (change == StaticChange::Moved) {
 			ENGINE_PROFILE_CAT("physics.patch-static", core::ProfileCategory::Physics);
 			static thread_local std::vector<ColliderRecord> record;
 			static thread_local std::vector<PlacedCollider> shape;
+			staticMoving.resize(staticRecords.size(), 0);
+			kinematicAt.resize(staticRecords.size(), KINEMATIC_NOWHERE);
+			movedAt.resize(staticRecords.size(), 0);
 			bool patched = true;
+			bool kinematicChanged = false;
+			bool kinematicRefits = true;
 			for (const ecs::Entity entity : moved) {
 				const auto slot = staticSlots.find(entity.Id);
 				const auto *transform = store.Get<scene::Transform>(entity);
@@ -673,25 +701,45 @@ namespace engine::physics {
 					patched = false;
 					break;
 				}
+				const uint32_t at = slot->second;
 				record.clear();
 				shape.clear();
 				spatial::Proxy proxy;
-				(void)WriteEntry(
-					proxy, slot->second, record, shape, baked, entity, *transform, *collider, nullptr, 0.0f
-				);
-				if (!staticIndex.Refit(slot->second, proxy.Bounds)) {
-					patched = false;
-					break;
+				(void)WriteEntry(proxy, at, record, shape, baked, entity, *transform, *collider, nullptr, 0.0f);
+				staticRecords[at] = record.front();
+				staticShapes[at] = shape.front();
+				movedAt[at] = sync;
+				if (staticMoving[at] != 0) {
+					kinematic[kinematicAt[at]] = proxy;
+					kinematicRefits = kinematicRefits && kinematicIndex.Refit(kinematicAt[at], proxy.Bounds);
+					kinematicChanged = true;
+				} else if (!staticIndex.Refit(at, proxy.Bounds)) {
+					staticMoving[at] = 1;
+					kinematicAt[at] = static_cast<uint32_t>(kinematic.size());
+					kinematic.push_back(proxy);
+					kinematicChanged = true;
+					kinematicRefits = false;
 				}
-				staticRecords[slot->second] = record.front();
-				staticShapes[slot->second] = shape.front();
 			}
 			if (patched) {
+				if (kinematicChanged && !kinematicRefits) {
+					ENGINE_PROFILE_CAT("physics.index-kinematic", core::ProfileCategory::Physics);
+					if (world->CellSizeMeasured()) kinematicIndex.SetCellSize(spatial::SuggestCellSize(kinematic));
+					RebuildPhysicsGrid(store, kinematicIndex, std::span<const spatial::Proxy>(kinematic));
+					PipelineInternals::KinematicRebuildCount(*world)++;
+				}
 				PipelineInternals::StaticPatchCount(*world)++;
 				PipelineInternals::StaticChangeVersion(*world) = store.ChangeVersion();
 				return;
 			}
 		}
+
+		// A rebuild returns every mover to the static grid.
+		staticMoving.clear();
+		kinematic.clear();
+		kinematicAt.clear();
+		movedAt.clear();
+		kinematicIndex.Clear();
 
 		staticRecords.clear();
 		staticShapes.clear();

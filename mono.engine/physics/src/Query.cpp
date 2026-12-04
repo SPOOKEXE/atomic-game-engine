@@ -44,16 +44,25 @@ namespace engine::physics {
 	namespace {
 		// One index and the records beside it, so the two halves of a world
 		// are one loop rather than two copies of it.
+		// `Statics` is set on the static half only, which also walks the
+		// kinematic grid: see `QueryStatic`.
 		struct Index {
 			const spatial::HashGrid *Grid = nullptr;
 			const spatial::DynamicBvh *Tree = nullptr;
 			bool TreeActive = false;
 			const std::vector<ColliderRecord> *Records = nullptr;
+			const PhysicsWorld *Statics = nullptr;
 		};
 
 		spatial::QueryResult QueryOverlap(
 			const Index &index, const core::AABB &box, spatial::LayerMask mask, std::span<uint64_t> candidates
 		) {
+			if (index.Statics != nullptr)
+				return QueryStatic(
+					*index.Statics, candidates, [&](const spatial::HashGrid &grid, std::span<uint64_t> into) {
+						return spatial::OverlapBox(grid, box, mask, into);
+					}
+				);
 			return index.TreeActive ? spatial::OverlapBox(*index.Tree, box, mask, candidates)
 									: spatial::OverlapBox(*index.Grid, box, mask, candidates);
 		}
@@ -67,6 +76,12 @@ namespace engine::physics {
 		) {
 			if (index.TreeActive) {
 				spatial::CastRay(*index.Tree, ray, maxDistance, mask, visit);
+			} else if (index.Statics != nullptr) {
+				const PhysicsWorld &world = *index.Statics;
+				spatial::CastRay(*index.Grid, ray, maxDistance, mask, [&](const spatial::Proxy &proxy, float entry, float reach) {
+					return StaleStatic(world, proxy.Id) ? reach : visit(proxy, entry, reach);
+				});
+				spatial::CastRay(PipelineInternals::KinematicIndex(world), ray, maxDistance, mask, visit);
 			} else {
 				spatial::CastRay(*index.Grid, ray, maxDistance, mask, visit);
 			}
@@ -79,6 +94,12 @@ namespace engine::physics {
 			spatial::LayerMask mask,
 			std::span<uint64_t> candidates
 		) {
+			if (index.Statics != nullptr)
+				return QueryStatic(
+					*index.Statics, candidates, [&](const spatial::HashGrid &grid, std::span<uint64_t> into) {
+						return spatial::ShapeCast(grid, box, motion, mask, into);
+					}
+				);
 			return index.TreeActive ? spatial::ShapeCast(*index.Tree, box, motion, mask, candidates)
 									: spatial::ShapeCast(*index.Grid, box, motion, mask, candidates);
 		}
@@ -366,7 +387,8 @@ namespace engine::physics {
 						&PipelineInternals::StaticIndex(*world),
 						nullptr,
 						false,
-						&PipelineInternals::StaticRecords(*world)
+						&PipelineInternals::StaticRecords(*world),
+						world
 					},
 				},
 				true,

@@ -243,7 +243,6 @@ namespace engine::physics {
 		if (dynamicSweep) {
 			RebuildPhysicsGridParallel(store, movingIndex, proxies, GRID_DISPATCHER);
 		}
-		const spatial::HashGrid &staticIndex = PipelineInternals::StaticIndex(*world);
 		std::vector<uint64_t> &candidates = PipelineInternals::CandidateBuffer(*world);
 		const size_t widest = std::max(bodyCount, staticRecords.size());
 		if (candidates.size() < widest) {
@@ -380,8 +379,12 @@ namespace engine::physics {
 				for (size_t first = begin; first < end; first++) {
 					const PlacedCollider &moving = shapes[first];
 					if (staticSweep && reaches[first] > thresholds[first]) {
-						const spatial::QueryResult hits =
-							overlap(staticIndex, proxies[first].Bounds, records[first].Mask);
+						const spatial::QueryResult hits = QueryStatic(
+							*world, found, [&](const spatial::HashGrid &grid, std::span<uint64_t> into) {
+								return limited ? spatial::OverlapBox(grid, proxies[first].Bounds, records[first].Mask, into, budget)
+											   : spatial::OverlapBox(grid, proxies[first].Bounds, records[first].Mask, into);
+							}
+						);
 						if (hits.BudgetExhausted) {
 							out.Exhausted = true;
 							return;
