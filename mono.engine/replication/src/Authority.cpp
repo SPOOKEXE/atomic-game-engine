@@ -763,7 +763,15 @@ namespace engine::replication {
 				}
 				if (current) break;
 			}
-			const uint64_t membership = store.ComponentMutationVersion(crossing.Id);
+			// Carriers change only with membership. An observed component has a
+			// membership epoch that value writes leave still, so a column written
+			// every tick (a moving Transform) is not walked again; otherwise the
+			// mutation epoch, which also moves on writes, is the safe key. The top
+			// bit keeps the two counters from ever comparing equal.
+			const uint64_t membershipEpoch = store.ComponentMembershipVersion(crossing.Id);
+			const uint64_t membership = membershipEpoch != 0
+											? (membershipEpoch | (uint64_t{1} << 63))
+											: (store.ComponentMutationVersion(crossing.Id) & ~(uint64_t{1} << 63));
 			if (crossing.CarrierStoreIdentity != store.Identity() || crossing.CarrierVersion != membership) {
 				std::vector<uint64_t> carriers;
 				if (current)
