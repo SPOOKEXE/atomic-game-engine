@@ -16,7 +16,8 @@ namespace engine::script {
 
 		std::string NameplateText(const Store &store, Entity player, const scene::PlayerIdentity &identity) {
 			const std::string_view display = identity.DisplayName.Text();
-			return std::string(display.empty() ? store.NameOf(player) : display);
+			// The instance name, not NameOf: that reads the store's lookup-name table.
+			return std::string(display.empty() ? store.InstanceNameOf(player).Text() : display);
 		}
 
 		// The part a nameplate hangs over: the rig's Head, else its root.
