@@ -19,7 +19,7 @@ StarterPlayer
 |       |   |-- States               [ModuleScript]
 |       |   `-- Animate              [ModuleScript]
 |       |-- AnimationGraph           [ModuleScript]
-|       `-- Animations               [Folder of Animation instances]
+|       `-- Animations               [ModuleScript: builds the default clips]
 `-- StarterCharacterScripts          [empty by default]
 ```
 

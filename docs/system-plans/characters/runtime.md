@@ -39,7 +39,7 @@ described in [player-scripts.md](player-scripts.md); animation playback is in
 | `scene::PlayerCharacter` | One `Player.Character` reference | Replaced by the `PlayerCharacters` roster on the `Player`; `Player.Character` reads its active entry |
 | `scene::Humanoid` | Movement tuning, health, ground facts, `Height`, `GroundTolerance` | Tuning, health and committed ground facts; `Height` is derived from the collider |
 | `scene::MakeCharacter` | Player-aware block character | Player-free factory with outfit presets and a real capsule |
-| `scene::CharacterLimb` | Rigid limbs carried from the root | Replaced by `PoseBinding` ([animation.md](animation.md#bones-and-pose-binding)) |
+| `scene::CharacterLimb` | Rigid limbs carried from the root | Gains `Bone`; limbs follow their bone ([animation.md](animation.md#bones-and-pose-binding)) |
 | `scene::StepCharacters` | Writes horizontal velocity and jump speed in C++ | Deleted; `CharacterController.Motor` decides velocity |
 | `physics::GroundCharacters` | Ground ray | Deleted; ground facts come from `MoveCharacter` |
 | `physics::ClipCharacterVelocity` | Stops commanded velocity at walls | Deleted; replaced by the capsule sweep and slide |
@@ -63,7 +63,8 @@ Character [Model, Character, CharacterOutfit]
 |           |-- RightShoulder [Bone]
 |           |-- LeftHip [Bone]
 |           `-- RightHip [Bone]
-|-- Head, Torso, Left Arm, Right Arm, Left Leg, Right Leg [Part, PoseBinding]
+|-- Head, Torso, Left Arm, Right Arm, Left Leg, Right Leg [Part, CharacterLimb with Bone]
+|   (each arm also holds RightGripAttachment or LeftGripAttachment)
 |-- Humanoid [Humanoid, CharacterIntent, CharacterState, CharacterFidelity]
 |   `-- Animator [Animator]
 `-- (StarterCharacterScripts copies, accessories)
@@ -516,8 +517,8 @@ Kept as seams; none ships with the first stack.
 
 `Accessory` owns a non-simulated, non-colliding `Handle`. Attachment resolves by
 stable name: find the `Attachment` under the handle, find the same name under
-the rig, create one derived `PoseBinding` composing handle-attachment inverse
-with the rig attachment frame. No unique match leaves it unattached with a
+the rig, give the handle one derived `CharacterLimb` on that limb's bone,
+composing handle-attachment inverse with the rig attachment frame. No unique match leaves it unattached with a
 diagnostic. Rebuild on accessory, handle, name, rig or ancestry revision, never
 by per-frame scan. Deleting the target attachment leaves the accessory in place.
 Skinned accessories share the character's bone palette.

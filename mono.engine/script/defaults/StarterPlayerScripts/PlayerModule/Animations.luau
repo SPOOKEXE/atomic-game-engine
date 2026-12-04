@@ -1,6 +1,271 @@
 --!strict
--- The default clip for each character state, by state name. Empty until the
--- default rig's clips ship; a game edits this table to swap a clip.
-local Animations: { [string]: string } = {}
+-- The default R6 clips, built procedurally the first time a world asks for
+-- them and shared by every character in that world.
+--
+--   local Animations = require(PlayerModule.Animations)
+--   local clips = Animations.Get()      -- { [name]: Animation }
+--   Animations.Set("Walk", myAnimation) -- swap one clip for this world
+--
+-- Clips: Idle (breathing and arm sway, looped), Walk and Run (looped, one
+-- stride per cycle, "Footstep" markers at a quarter and three quarters),
+-- Jump (arms up, held), Fall (arms up and out, looped), Land (an impact dip,
+-- "Footstep" at the start), Climb (alternating reach, looped, "Footstep" at
+-- a quarter and three quarters). Walk and Run share one phase layout, so a
+-- sync group keeps their feet together.
+--
+-- Each clip is an AnimationBuffer under an Animation with RigId "R6", kept in
+-- ReplicatedStorage.DefaultAnimations so clients that sample the tracks can
+-- read the same buffers. Keys are joint rotations relative to the rest pose,
+-- by palette slot in the engine's R6 order below.
+local Animations = {}
+
+-- Bumped by `Set`, so `Animate` knows to recompile its graph.
+Animations.Revision = 0
+
+-- Palette slots of the engine's R6 rig (`scene::R6_BONE_NAMES`).
+local ROOT, TORSO, HEAD, LEFT_SHOULDER, RIGHT_SHOULDER, LEFT_HIP, RIGHT_HIP = 0, 1, 2, 3, 4, 5, 6
+local JOINTS = { ROOT, TORSO, HEAD, LEFT_SHOULDER, RIGHT_SHOULDER, LEFT_HIP, RIGHT_HIP }
+
+local RIG = "R6"
+local FOLDER = "DefaultAnimations"
+local TAU = 2 * math.pi
+
+-- Joint rotations as XYZ Euler angles (CFrame.Angles order), in radians.
+type Angles = { number }
+type Pose = { [number]: Angles }
+
+type ClipDefinition = {
+	Name: string,
+	Duration: number,
+	Keys: number,
+	Pose: (phase: number, progress: number) -> Pose,
+	Markers: { { Name: string, Time: number } },
+}
+
+-- Quaternion of CFrame.Angles(x, y, z), as x, y, z, w.
+local function quaternion(angles: Angles): (number, number, number, number)
+	local sx, cx = math.sin(angles[1] * 0.5), math.cos(angles[1] * 0.5)
+	local sy, cy = math.sin(angles[2] * 0.5), math.cos(angles[2] * 0.5)
+	local sz, cz = math.sin(angles[3] * 0.5), math.cos(angles[3] * 0.5)
+	-- (qx * qy) * qz
+	local x, y, z, w = sx * cy, cx * sy, sx * sy, cx * cy
+	return x * cz + y * sz, y * cz - x * sz, w * sz + z * cz, w * cz - z * sz
+end
+
+local function smooth(t: number): number
+	t = math.clamp(t, 0, 1)
+	return t * t * (3 - 2 * t)
+end
+
+local ZERO: Angles = { 0, 0, 0 }
+
+local DEFINITIONS: { ClipDefinition } = {
+	{
+		Name = "Idle",
+		Duration = 4,
+		Keys = 17,
+		Markers = {},
+		Pose = function(phase)
+			local breath = math.sin(phase)
+			local sway = 0.05 + 0.025 * math.sin(phase + 0.6)
+			return {
+				[TORSO] = { 0.02 * breath, 0, 0.012 * math.sin(phase * 2) },
+				[HEAD] = { -0.035 * breath, 0.04 * math.sin(phase), 0 },
+				[LEFT_SHOULDER] = { 0.03 * breath, 0, -sway },
+				[RIGHT_SHOULDER] = { 0.03 * breath, 0, sway },
+			}
+		end,
+	},
+	{
+		Name = "Walk",
+		Duration = 1,
+		Keys = 17,
+		Markers = { { Name = "Footstep", Time = 0.25 }, { Name = "Footstep", Time = 0.75 } },
+		Pose = function(phase)
+			local stride = math.sin(phase)
+			return {
+				[TORSO] = { 0, 0.06 * stride, 0 },
+				[HEAD] = { 0.03 * math.cos(phase * 2), -0.05 * stride, 0 },
+				[LEFT_SHOULDER] = { 0.45 * stride, 0, -0.04 },
+				[RIGHT_SHOULDER] = { -0.45 * stride, 0, 0.04 },
+				[LEFT_HIP] = { -0.55 * stride, 0, 0 },
+				[RIGHT_HIP] = { 0.55 * stride, 0, 0 },
+			}
+		end,
+	},
+	{
+		Name = "Run",
+		Duration = 0.7,
+		Keys = 17,
+		Markers = { { Name = "Footstep", Time = 0.175 }, { Name = "Footstep", Time = 0.525 } },
+		Pose = function(phase)
+			local stride = math.sin(phase)
+			return {
+				[TORSO] = { -0.16, 0.1 * stride, 0 },
+				[HEAD] = { 0.12 + 0.04 * math.cos(phase * 2), -0.08 * stride, 0 },
+				[LEFT_SHOULDER] = { 0.85 * stride, 0, -0.12 },
+				[RIGHT_SHOULDER] = { -0.85 * stride, 0, 0.12 },
+				[LEFT_HIP] = { -0.9 * stride, 0, 0 },
+				[RIGHT_HIP] = { 0.9 * stride, 0, 0 },
+			}
+		end,
+	},
+	{
+		Name = "Jump",
+		Duration = 0.35,
+		Keys = 8,
+		Markers = {},
+		Pose = function(_, progress)
+			local lift = smooth(progress)
+			return {
+				[TORSO] = { 0.05 * lift, 0, 0 },
+				[HEAD] = { 0.1 * lift, 0, 0 },
+				[LEFT_SHOULDER] = { 2.9 * lift, 0, -0.15 * lift },
+				[RIGHT_SHOULDER] = { 2.9 * lift, 0, 0.15 * lift },
+				[LEFT_HIP] = { -0.1 * lift, 0, 0 },
+				[RIGHT_HIP] = { 0.3 * lift, 0, 0 },
+			}
+		end,
+	},
+	{
+		Name = "Fall",
+		Duration = 1,
+		Keys = 17,
+		Markers = {},
+		Pose = function(phase)
+			local flutter = 0.12 * math.sin(phase * 2)
+			local kick = 0.22 * math.sin(phase)
+			return {
+				[HEAD] = { 0.12, 0, 0 },
+				[LEFT_SHOULDER] = { 2.5, 0, -0.6 - flutter },
+				[RIGHT_SHOULDER] = { 2.5, 0, 0.6 + flutter },
+				[LEFT_HIP] = { kick, 0, -0.08 },
+				[RIGHT_HIP] = { -kick, 0, 0.08 },
+			}
+		end,
+	},
+	{
+		Name = "Land",
+		Duration = 0.3,
+		Keys = 9,
+		Markers = { { Name = "Footstep", Time = 0 } },
+		Pose = function(_, progress)
+			local dip = math.sin(math.pi * progress)
+			return {
+				[TORSO] = { -0.25 * dip, 0, 0 },
+				[HEAD] = { 0.15 * dip, 0, 0 },
+				[LEFT_SHOULDER] = { 0.4 * dip, 0, -0.35 * dip },
+				[RIGHT_SHOULDER] = { 0.4 * dip, 0, 0.35 * dip },
+				[LEFT_HIP] = { 0.3 * dip, 0, 0 },
+				[RIGHT_HIP] = { 0.3 * dip, 0, 0 },
+			}
+		end,
+	},
+	{
+		Name = "Climb",
+		Duration = 1,
+		Keys = 17,
+		Markers = { { Name = "Footstep", Time = 0.25 }, { Name = "Footstep", Time = 0.75 } },
+		Pose = function(phase)
+			local reach = math.sin(phase)
+			return {
+				[HEAD] = { 0.1, 0, 0 },
+				[LEFT_SHOULDER] = { 2.4 - 0.6 * reach, 0, 0 },
+				[RIGHT_SHOULDER] = { 2.4 + 0.6 * reach, 0, 0 },
+				[LEFT_HIP] = { 0.5 * math.max(reach, 0), 0, 0 },
+				[RIGHT_HIP] = { 0.5 * math.max(-reach, 0), 0, 0 },
+			}
+		end,
+	},
+}
+
+-- Builds one clip's AnimationBuffer under a new Animation.
+local function build(definition: ClipDefinition): Instance
+	local animation = Instance.new("Animation")
+	animation.Name = definition.Name
+	animation.RigId = RIG
+	local clip = Instance.new("AnimationBuffer")
+	clip.Name = definition.Name
+	local size = clip.KeyframeBytes
+	local frames = buffer.create(size * definition.Keys * #JOINTS)
+	local offset = 0
+	for key = 0, definition.Keys - 1 do
+		local progress = key / (definition.Keys - 1)
+		local time = definition.Duration * progress
+		local pose = definition.Pose(TAU * progress, progress)
+		for _, joint in JOINTS do
+			local x, y, z, w = quaternion(pose[joint] or ZERO)
+			buffer.writeu16(frames, offset, joint)
+			buffer.writeu16(frames, offset + 2, 0)
+			buffer.writef32(frames, offset + 4, time)
+			buffer.writef32(frames, offset + 8, 0)
+			buffer.writef32(frames, offset + 12, 0)
+			buffer.writef32(frames, offset + 16, 0)
+			buffer.writef32(frames, offset + 20, x)
+			buffer.writef32(frames, offset + 24, y)
+			buffer.writef32(frames, offset + 28, z)
+			buffer.writef32(frames, offset + 32, w)
+			offset += size
+		end
+	end
+	assert(clip:BakeAnimation(definition.Duration, frames), `Animations: {definition.Name} did not bake`)
+	if #definition.Markers > 0 then
+		assert(clip:SetMarkers(definition.Markers), `Animations: {definition.Name} markers were refused`)
+	end
+	clip.Parent = animation
+	animation.AnimationBuffer = clip
+	return animation
+end
+
+local cache: { [string]: Instance }? = nil
+
+-- The world's default clips by name, built once and reused. A world that
+-- already holds ReplicatedStorage.DefaultAnimations (built earlier, or
+-- authored by the game) uses the Animations found there.
+function Animations.Get(): { [string]: Instance }
+	local found = cache
+	if found ~= nil then
+		return found
+	end
+	local storage = game:GetService("ReplicatedStorage")
+	local folder = storage:FindFirstChild(FOLDER)
+	if folder == nil then
+		local made = Instance.new("Folder")
+		made.Name = FOLDER
+		made.Parent = storage
+		folder = made
+	end
+	assert(folder ~= nil)
+	local clips: { [string]: Instance } = {}
+	for _, definition in DEFINITIONS do
+		local animation = folder:FindFirstChild(definition.Name)
+		if animation == nil then
+			local built = build(definition)
+			built.Parent = folder
+			animation = built
+		end
+		assert(animation ~= nil)
+		clips[definition.Name] = animation
+	end
+	cache = clips
+	return clips
+end
+
+-- Replaces one clip for this world. `Animate` picks the change up on its
+-- next call.
+function Animations.Set(name: string, animation: Instance)
+	local clips = Animations.Get()
+	clips[name] = animation
+	Animations.Revision += 1
+end
+
+-- The clip names this module builds.
+function Animations.Names(): { string }
+	local names = {}
+	for _, definition in DEFINITIONS do
+		table.insert(names, definition.Name)
+	end
+	return names
+end
 
 return Animations

@@ -27,9 +27,9 @@ module tree is in [player-scripts.md](player-scripts.md).
 | `Animator` | `Rig`, `RootMotion`, `RootMotionWeight`, `EvaluationThrottled` | Gains sync group table and marker queue |
 | `AnimationTrack` | `Clip`, `TimePosition`, `Speed`, `Weight`, `WeightTarget`, `FadeTime`, `Priority`, `Looped`, `Playing` | Gains `Mask`, `Blend` (override or additive), `AdditiveReference`, `SyncGroup`, `Generation`, `LoopIndex` |
 | `Animation`, `AnimationClip`, `AnimationBuffer` | Clip references, published clips, procedural clips | `AnimationBuffer` gains markers, curves, source rig, additive reference |
-| `Skeleton`, `Bone` | Inspectable rig and pose | R6 default bone tree; rest pose saved |
+| `Skeleton`, `Bone` | Inspectable rig and pose | R6 default bone tree on every `MakeCharacter` root (done) |
 | `render::EvaluateAnimations` | Samples and blends visible poses | Consumes masks, additive and sync; sampling extracted to a shared module before root motion |
-| `CharacterLimb` | Rigid limbs off the root | Replaced by `PoseBinding` |
+| `CharacterLimb` | Rigid limbs off the root | Gains `Bone`: limbs, tool handles and accessories follow a bone (done) |
 
 `Skeleton`, `Bone`, `AnimationClip`, `Animator` and `AnimationTrack` register
 before `ecs::Components::Seal()`. Deferred registration works in an isolated
@@ -39,15 +39,28 @@ character.
 
 ## Bones and pose binding
 
-The default R6 rig (tree in [runtime.md](runtime.md#default-r6-tree)) has
-`Root`, `Torso`, `Head`, `LeftShoulder`, `RightShoulder`, `LeftHip`,
-`RightHip` under the root part's `Skeleton`. Clips name these joints.
+`MakeCharacter` gives the invisible root part a `Skeleton` (`Rig = "R6"`,
+`JointCount = 7`) and the bone tree `Root > Torso > Head, LeftShoulder,
+RightShoulder, LeftHip, RightHip`, in that palette order
+(`scene::R6_BONE_NAMES`). Pivots, in the root's frame: torso centre (0, 0.5),
+neck (0, 1.5), shoulders (+-1, 1), hips (+-0.5, -0.5). An `Animator` under the
+`Humanoid` names the root as its `Rig`. Clips key joints by these palette
+slots.
 
-`PoseBinding` replaces `CharacterLimb`: a target entity (root `Transform`,
-`Bone` or `Attachment`) and a local offset. One pre-render pass resolves the
-target frame and places the bound part. It serves rigid R6 limbs, tool handles
-on the hand attachment, and (later) accessory handles. The old root-offset path
-stays only as a load migration and is deleted once content is converted.
+`CharacterLimb` carries an optional `Bone`. `scene::CharacterLimbFrame` is the
+one reading of the row: `Rest * Transform` up the bone chain, times `Offset`;
+without a bone it is `Offset` in the root's frame. `PoseCharacters`, the
+portal snap in interpolation and the client's drawn and predicted frames all
+call it, so the six limbs, held tool handles and accessories follow their bone.
+Each arm carries a grip attachment at the hand (`RightGripAttachment`,
+`LeftGripAttachment`); `ToolGrip` is the right arm's row times its grip, so a
+held handle follows the arm bone. The root stays the only simulated body.
+
+Bones are read as their rows hold them. A client samples tracks into
+`Bone::Transform` (`evaluate-animations`, then `scene.ik`) and poses limbs
+after both; a server never samples, so it poses the rest pose and never needs
+a sampled frame. A separate `PoseBinding` row was not needed: the limb row
+already names its root, and one optional bone made it the binding.
 
 `PoseBuffer` is transient per-sample scratch: skeleton-local transforms plus
 validity bits in skeleton order. Sampling, blending, procedural controls, IK
@@ -64,23 +77,21 @@ scripted offsets use these rows. The default R6 character has none active.
 Luau and JavaScript expose the same surface.
 
 ```lua
-local track = animator:LoadAnimation(animation)   -- reuses an existing track for the same Animation
+local track = animator:LoadAnimation(animation)    -- a new track on every call; callers keep and reuse it
 track:Play(fadeTime, weight, speed)
 track:Stop(fadeTime)
 track:AdjustWeight(weight, fadeTime)
 track:AdjustSpeed(speed)
-track.TimePosition, track.Looped, track.Priority
-track.Mask = "UpperBody"                           -- mask name on the rig, or nil for whole body
-track.Blend = Enum.AnimationBlend.Additive
-track.AdditiveReference = 0                        -- time in the clip used as the reference pose
+track:SetMask({ "Torso", "Head" }, includeDescendants)   -- bone names under the rig; nil for the whole body
+track:GetMask()
+track.BlendMode = Enum.AnimationBlendMode.Additive  -- change from the clip's first keyframe
 track.SyncGroup = "Locomotion"
-track:GetMarkerReachedSignal("Footstep"):Connect(function(param) end)
-track.KeyframeReached, track.DidLoop, track.Stopped, track.Ended
-animator:GetPlayingAnimationTracks()
+track:GetMarkerReachedSignal("Footstep"):Connect(function(name) end)
+track.DidLoop, track.Stopped
+track.TimePosition, track.Looped, track.Priority, track.Speed, track.Length
 ```
 
-Priority order is `Core < Idle < Movement < Action < Action2 < Action3 <
-Action4`. Within a priority, weights normalise; a higher priority overrides a
+Priority order is `Core < Idle < Movement < Action < Override`. Within a priority, weights normalise; a higher priority overrides a
 lower one per bone in proportion to its weight. Interrupting a fade starts the
 new fade from the current composite weight, not the previous endpoint.
 
@@ -105,11 +116,12 @@ with replay.
 
 ### Masks
 
-A mask is a named bone set declared on the rig (`Skeleton` child `BoneMask`
-rows: name, bones, optional per-bone weights). R6 ships `UpperBody` (Torso and
-above, both shoulders), `LowerBody` (both hips) and `Head`. Masks validate when
-assigned: an unknown name or an empty set is refused with a named error rather
-than silently covering the whole rig. Compiled masks are cached by rig revision.
+A mask is a list of bone names set on a track with `SetMask`, optionally
+including each bone's descendants. Masks validate when assigned: an unknown
+bone name is refused with a named error rather than silently covering the
+whole rig. Compiled masks are cached by rig revision. The default `Animate`
+uses `{ "Torso", "Head", "LeftShoulder", "RightShoulder" }` for its upper-body
+layer (`Animate.UpperBody`); named rig masks are not built.
 
 ### Additive layers
 
@@ -154,95 +166,104 @@ section policy. Save, CDN, procedural and imported clips pass one validator.
 
 ## `AnimationGraph` library
 
-A Luau module (`PlayerModule.AnimationGraph`) that turns parameters into track
-weights, speeds and sync groups. It owns no playback: every node ends in
-`LoadAnimation`, `AdjustWeight` and `AdjustSpeed` on persistent tracks.
+A strict Luau module (`PlayerModule.AnimationGraph`) that turns parameters into
+track weights, speeds and sync groups. It owns no playback: every clip binding
+ends in one `LoadAnimation` and then `Play`, `Stop`, `AdjustWeight` and
+`AdjustSpeed` on that persistent track. The module's header is its reference.
 
 ```lua
-local AnimationGraph = require(PlayerModule.AnimationGraph)
-local Anims = PlayerModule.Animations
-
-local graph = AnimationGraph.new(animator, {
-    Locomotion = AnimationGraph.StateMachine {
-        Idle  = AnimationGraph.Clip(Anims.Idle, { Looped = true }),
-        Move  = AnimationGraph.BlendSpace1D("Speed", {
-            { 0,  Anims.Idle },
-            { 8,  Anims.Walk, { Speed = "Speed", Reference = 8 } },
-            { 16, Anims.Run,  { Speed = "Speed", Reference = 16 } },
-        }, { SyncGroup = "Locomotion" }),
-        Jump  = AnimationGraph.Clip(Anims.Jump),
-        Fall  = AnimationGraph.Clip(Anims.Fall, { Looped = true }),
-        Land  = AnimationGraph.Clip(Anims.Land),
-        transitions = {
-            { from = "*",    to = "Fall", when = function(p) return p.State == "Freefall" end, fade = 0.2 },
-            { from = "Fall", to = "Land", when = function(p) return p.State == "Landed" end,   fade = 0.1 },
-            -- ...
+local G = require(PlayerModule.AnimationGraph)
+local plan = G.Compile(G.Output({
+    G.StateMachine({
+        Initial = "Idle",
+        States = {
+            Idle = G.Clip("Idle", { Looped = true }),
+            Move = G.BlendSpace1D("Speed", {
+                { Value = 6,  Node = G.Clip("Walk", { Looped = true, SpeedParameter = "Speed", ReferenceSpeed = 8 }) },
+                { Value = 14, Node = G.Clip("Run",  { Looped = true, SpeedParameter = "Speed", ReferenceSpeed = 16 }) },
+            }, { SyncGroup = "Locomotion" }),
+            Fall = G.Clip("Fall", { Looped = true }),
         },
-    },
-    UpperBody = AnimationGraph.Layer {
-        Mask = "UpperBody", Priority = Enum.AnimationPriority.Action,
-        Node = AnimationGraph.Slot("Action"),   -- game scripts play actions here
-    },
-    Aim = AnimationGraph.Additive(Anims.AimOffset, { Weight = "AimWeight" }),
-})
+        Transitions = {
+            { From = "*", To = "Fall", When = { Parameter = "State", Equals = "Freefall" }, Duration = 0.2 },
+            { From = "*", To = "Move", When = { Parameter = "Speed", Above = 0.5 }, Duration = 0.2 },
+        },
+    }),
+    G.Layer({ Child = G.Slot("Action"), Mask = { "Torso", "Head", "LeftShoulder", "RightShoulder" }, Priority = "Action" }),
+}), clips)                                   -- once; clips: { [name]: Animation }
 
-graph:Set("Speed", 12)
-graph:Set("State", "Running")
-graph:Update(dt)      -- applies weights, speeds and sync to tracks
+local runtime = G.New(plan, animator)        -- once per character: loads every track
+G.Update(runtime, { Speed = 12, State = "Running" }, dt)   -- per tick; returns the number of track calls
+G.PlayAction(runtime, "Action", reload, 0.1)
+G.ConnectMarker(runtime, "Footstep", function(clip) end)
+G.Describe(runtime)                          -- { States, Weights, Tracks }
 ```
 
 | Node | Output |
 |---|---|
-| `Clip(animation, opts)` | One track: loop, rate, speed parameter with reference speed |
-| `BlendSpace1D(param, points, opts)` | Weights between neighbouring clips by a scalar |
-| `BlendSpace2D(paramX, paramY, points, opts)` | Barycentric weights over a triangulated point set (strafe sets) |
-| `StateMachine(states)` | One active child with timed crossfades; transitions are ordered, first match wins, `"*"` matches any source |
-| `Layer{ Mask, Priority, Node }` | Child output restricted to a mask at a priority |
-| `Additive(animation, opts)` | Additive track with weight parameter |
-| `Slot(name)` | A named place game scripts play one-shot actions into via `graph:PlayAction(name, animation, fade)` |
-| `Select(param, children)` | Pick a child by a stable-name parameter (weapon type, mood) |
+| `Clip(name, options)` | One track: `Looped`, `Speed`, `SpeedParameter` with `ReferenceSpeed` (rate = parameter / reference, clamped), `SyncGroup`, `Priority` |
+| `BlendSpace1D(param, points, options)` | Linear weights between the two points around the parameter, clamped at the ends, summing to 1; `SyncGroup` applies to every clip under it |
+| `StateMachine{ Initial, States, Transitions }` | One active state; transitions are ordered, first match wins, `"*"` matches any source, at most one per machine per tick; `Duration` is the crossfade; `Interruptible = false` blocks other transitions until its duration passes |
+| `Layer{ Child, Mask, MaskDescendants, Additive, Priority, Weight, WeightParameter }` | Child output on a bone mask at a priority, override or additive |
+| `Slot(name)` | Where game code plays one-shot actions with `PlayAction`, on the enclosing layer's mask and priority |
+| `Empty()` | Nothing; every track under a state that becomes empty fades out |
+| `Output(layers)` | The root: the first layer is the base; a `Tier` parameter of `"Coarse"` evaluates the base only |
+
+Conditions are tables whose present fields must all hold: `Parameter` with
+`Equals`, `NotEquals`, `Above` or `Below`; `AfterTime` (seconds in the source
+state); `And` (more conditions); `Test` (a function of parameters and time in
+state).
 
 Behaviour:
 
-- Parameters are a plain table owned by the graph; `Animate` sets them from
-  `ctx` each call. There is no second engine parameter table.
-- A blend with total weight zero uses its declared fallback child; construction
-  errors without one.
-- Interrupted transitions start from the current composite weights.
-- Tracks are keyed by node identity and loaded once; `Update` only adjusts
-  weights and speeds, so steady state does nothing.
-- `graph:Describe()` returns active states, weights and parameters for
-  inspection; Studio shows it in the character inspector.
-- Graph state (active state, transition progress) is per character and lives in
-  the per-character table the engine hands `Animate`. The graph definition is
-  shared.
-- Marker-driven gameplay (footsteps, hit windows) connects to track signals,
-  which fire from the authoritative clock regardless of graph tier.
+- `Compile` validates clip names, states and point order, numbers every clip
+  binding and freezes the plan. The plan is shared by every character.
+- The per-character `Runtime` is a handful of arrays: tracks, last applied
+  weight and speed, and each machine's current state, time in state and lock.
+- Fades are the engine's: a transition sends `AdjustWeight(target, Duration)`
+  (or `Play`/`Stop`) once, and the track clock interpolates from the current
+  composite weight, so an interrupted crossfade starts where it is.
+- Weight and speed changes below a small threshold are not sent; a steady
+  character makes no calls.
+- Marker-driven gameplay connects to track signals through `ConnectMarker`;
+  they fire from the authoritative clock regardless of graph tier.
 
-Games build their own graphs with the same library, for NPCs with
-`AnimationController` and no `Humanoid`, or for doors and props.
+`BlendSpace2D`, `Select`, a zero-weight fallback child and `graph:Describe()`
+in Studio's character inspector are not built.
+
+Games build their own graphs with the same library, for NPCs with no
+`Humanoid` or for doors and props.
 
 ## Default controllers
 
 `CharacterController.Animate` (see [player-scripts.md](player-scripts.md#animate))
-uses one graph per character:
+compiles one plan per world and keeps one runtime per character, in `ctx.Graph`
+when the engine provides it and otherwise in a weak table keyed by animator.
+Parameters: `State` (`ctx.State`), `Speed` (horizontal speed of
+`ctx.Velocity`), `ClimbSpeed`, `VerticalSpeed`, `Grounded`, `Tier`.
 
 | `CharacterState` | Graph state | Clip |
 |---|---|---|
-| `Idle` | `Idle` | `Animations.Idle` (looped, with a rare `Idle2` variant on a seeded timer) |
-| `Running` | `Move` | blend of `Walk` and `Run` by horizontal speed, speed-matched, sync group `Locomotion` |
+| `Idle`, or `Running` below 0.5 studs/s | `Idle` | `Idle` (looped) |
+| `Running` | `Move` | `Walk` and `Run` blended by speed (6 to 14), speed-matched, sync group `Locomotion` |
 | `Jumping` | `Jump` | `Jump` |
 | `Freefall` | `Fall` | `Fall` (looped) |
-| `Landed` | `Land` | `Land`, then back to `Idle` or `Move` |
-| `Climbing` | `Climb` | `Climb`, speed from vertical velocity (when climbing exists) |
-| `Seated` | `Sit` | `Sit` |
-| `Dead` | none | stop locomotion tracks; a death clip if present |
+| `Landed` | `Land` | `Land`, then `Move` or `Idle` |
+| `Climbing` | `Climb` | `Climb`, rate from vertical speed |
+| `Dead` | `Dead` | none; every track fades out |
 
-Plus an `UpperBody` layer with a `Tool` slot (holding pose when a tool is
-equipped) and an `Action` slot, and an `Emote` slot that `Humanoid:PlayEmote`
-uses. `PlayerModule.Animations` holds R6 `Animation` instances pointing at
-built-in clips embedded in the engine; games swap the `AnimationId`s or the
-instances. A world with no `Animations` folder plays nothing and reports it.
+Plus an `UpperBody` layer at `Action` priority holding the empty `Action` slot.
+`Animate.SetGraph(node)` replaces the graph and `Animate.SetClip(name,
+animation)` one clip for every character; `Animate.GetRuntime(character)`
+hands game code the runtime for `PlayAction` and `ConnectMarker`.
+
+`PlayerModule.Animations` builds the clips procedurally in Luau on first use
+(`Idle`, `Walk`, `Run`, `Jump`, `Fall`, `Land`, `Climb`; `Footstep` markers on
+walk, run and climb contacts and at the start of `Land`) and keeps them in
+`ReplicatedStorage.DefaultAnimations`, one `AnimationBuffer` per clip shared by
+every character; a world that already holds that folder uses what is there.
+`Animations.Set(name, animation)` swaps one. An `Idle2` variant, `Sit`, the
+tool-holding pose and the `Emote` slot are not built.
 
 Because `Animate` runs on the authority, tracks replicate and clients only
 sample. A predicting client does not run `Animate`; its local character shows
@@ -268,11 +289,12 @@ palette upload.
 ## Migration
 
 1. Register rig and animation rows before seal; build the R6 bone tree.
-2. Add `PoseBinding`; migrate limbs and tool grips; delete live `CharacterLimb`
-   use.
+2. Give `CharacterLimb` a bone; limbs, tool grips and accessories follow it
+   (done).
 3. Add markers, curves and the AAN version; marker traversal and the queue.
 4. Add masks, additive blending and sync groups to tracks and the sampler.
-5. Ship `AnimationGraph` and the default `Animate` with built-in R6 clips.
+5. Ship `AnimationGraph` and the default `Animate` with built-in R6 clips
+   (done).
 6. Add animation tiers.
 7. Extract shared sampling before enabling authoritative root motion.
 
@@ -338,7 +360,7 @@ never hold a hardware handle or need a `Player`.
   missing confidence or orientation.
 - Solving starts from the blended `PoseBuffer`: direct orientation controls,
   bounded two-bone IK with pole, limits and singularity fallback, then
-  `PoseBinding` and skinning. Competing sources use an explicit selection policy,
+  the limb rows and skinning. Competing sources use an explicit selection policy,
   never averaging.
 - Loss fades only affected constraints after a grace period. Recenter, source
   change and rig replacement invalidate targets.
