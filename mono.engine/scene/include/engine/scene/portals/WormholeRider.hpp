@@ -18,6 +18,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace engine::scene {
@@ -198,6 +199,18 @@ namespace engine::scene {
 		core::CFrame Chart;
 		// Whether the owner writes absolute poses.
 		bool Absolute = false;
+	};
+
+	// An eye its owner places itself every frame with no entity behind it, such
+	// as Studio's free camera: the pose last handed back and its throat state.
+	// `physics::RideFreeEye` steps it.
+	//
+	// @since v0.26
+	struct FreeEyeRide {
+		core::CFrame Written;
+		// Set while the eye is inside a throat (`WormholeRiderKind::Camera`).
+		std::optional<WormholeRider> Rider;
+		bool Known = false;
 	};
 
 	// One step of the authority protocol at a throat's centre, recorded for

@@ -1049,15 +1049,15 @@ namespace engine::physics {
 		return true;
 	}
 
-	core::CFrame RideFreeEye(const ecs::Store &store, FreeEyeRide &ride, const core::CFrame &wanted) {
+	core::CFrame RideFreeEye(const ecs::Store &store, scene::FreeEyeRide &ride, const core::CFrame &wanted) {
 		if (!ride.Known) {
-			ride = FreeEyeRide{wanted, std::nullopt, true};
+			ride = scene::FreeEyeRide{wanted, std::nullopt, true};
 			return wanted;
 		}
 		const Vector3 move = wanted.Position - ride.Written.Position;
 		const glm::quat turn = wanted.Rotation() * glm::conjugate(ride.Written.Rotation());
 		if (move.Magnitude() > CUT_DISTANCE) {
-			ride = FreeEyeRide{wanted, std::nullopt, true};
+			ride = scene::FreeEyeRide{wanted, std::nullopt, true};
 			return wanted;
 		}
 		const std::vector<Pair> pairs = ResolvePairs(store);

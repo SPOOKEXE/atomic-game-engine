@@ -276,6 +276,21 @@ namespace engine::scene {
 		return count;
 	}
 
+	bool WormholeEyeOf(const WormholeRider &rider, std::span<const WormholeState> pairs, WormholeEyeState &eye) {
+		for (size_t index = 0; index < pairs.size(); ++index) {
+			if (pairs[index].EntityA != rider.MouthA.Id || pairs[index].EntityB != rider.MouthB.Id) continue;
+			eye.Inside = true;
+			eye.EntrySide = rider.EntrySide;
+			eye.Pair = static_cast<uint32_t>(index);
+			for (size_t axis = 0; axis < 4; ++axis)
+				eye.Position[axis] = static_cast<float>(rider.Position[axis]);
+			for (size_t axis = 0; axis < 12; ++axis)
+				eye.Axes[axis] = static_cast<float>(rider.Axes[axis]);
+			return true;
+		}
+		return false;
+	}
+
 	size_t ResolveWormholeRiders(
 		const ecs::Store &store,
 		std::span<const WormholeState> pairs,
@@ -297,14 +312,7 @@ namespace engine::scene {
 			const std::optional<uint32_t> pair = pairOf(rider);
 			if (!pair) return;
 			if (rider.Kind == WormholeRiderKind::Camera) {
-				if (entity != camera) return;
-				eye.Inside = true;
-				eye.EntrySide = rider.EntrySide;
-				eye.Pair = *pair;
-				for (size_t index = 0; index < 4; ++index)
-					eye.Position[index] = static_cast<float>(rider.Position[index]);
-				for (size_t index = 0; index < 12; ++index)
-					eye.Axes[index] = static_cast<float>(rider.Axes[index]);
+				if (entity == camera) (void)WormholeEyeOf(rider, pairs, eye);
 				return;
 			}
 			if (count == riders.size()) return;

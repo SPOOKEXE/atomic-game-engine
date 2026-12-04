@@ -238,6 +238,8 @@ Traversal and network:
 | Test | Assertion |
 |---|---|
 | Walk through each shape | One authority change; eye frame has no pop (frame-to-frame diff bound) |
+| Jump or fall into a mouth | `physics` character jumping through an 8 stud wall doorway at three take-off points, character dropped into a floor-facing disc (from rest and drifting) | Pass | Pass | Pass | Pass |
+| Camera arm into a mouth | `physics` poppercam: a wall behind the mouth does not pull the arm in, a wall in front still does | Pass | Pass | Pass | Pass |
 | Stop at `w = 0`, turn around | One cancel before Commit, a new crossing after |
 | Fast body through a 1 mm throat | Arrives on side B, mapped velocity matches |
 | Hit the thin frame | Bounces, never becomes a rider |
@@ -306,7 +308,7 @@ its durations in seconds. Results on 2026-12-04 (dev build, RTX 4090):
 
 | Row | Tests | 30 | 60 | 144 | 240 |
 |---|---|---|---|---|---|
-| Walk through each shape | `physics` straight pass, free camera, character demo doorways; `examples` WormholeDoors and doorway demo rolls; `server` WormholeWalk (Datagram and QUIC) | Pass | Pass | Pass | Pass |
+| Walk through each shape | `physics` straight pass, free camera, Studio editor eye (`RideFreeEye`), character demo doorways; `examples` WormholeDoors and doorway demo rolls; `server` WormholeWalk (Datagram and QUIC) | Pass | Pass | Pass | Pass |
 | Eye no pop (GPU, worst change over neighbours, bound 4) | `render` eye flight, per shape | 0.73 to 1.05 | 0.76 to 1.54 | 0.84 to 1.71 | 0.90 to 2.06 |
 | Eye no pop, sphere | same, sphere only | 0.83 | 0.76 | 0.84 | 0.90 |
 | Stop at `w = 0`, turn around | `physics` character and free camera; `script` turn back, plain and impaired | Pass | Pass | Pass | Pass |

@@ -778,7 +778,7 @@ TEST_CASE("An editor eye flown into each shape rides the throat and leaves mouth
 	for (const Shaped &shape : SHAPES) {
 		INFO(shape.Name);
 		Throat throat(shape, rate);
-		engine::physics::FreeEyeRide ride;
+		engine::scene::FreeEyeRide ride;
 		const Vector3 start{shape.AimX, 0.0f, -2.0f};
 		CFrame eye = engine::physics::RideFreeEye(throat.World, ride, CFrame::LookAt(start, start + Vector3{0, 0, 1}));
 		const Vector3 look = eye.LookVector();
