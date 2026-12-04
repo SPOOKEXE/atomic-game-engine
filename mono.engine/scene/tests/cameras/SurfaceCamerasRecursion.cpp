@@ -575,8 +575,8 @@ TEST_CASE("a measured depth grows by one and stops", "[scene][surfacecameras]") 
 }
 
 TEST_CASE("one mirror settles at one level and a corridor deepens itself", "[scene][surfacecameras]") {
-	// **The two scenes the automatic depth exists to tell apart**, and they are
-	// `examples/MirrorDepth.luau` and `examples/MirrorCorridor.luau` as
+	// **The two scenes the automatic depth exists to tell apart**, a room with
+	// one mirror and the corridor in `examples/Mirrors-1-world.luau`, as
 	// arithmetic. A single number served both until v0.15 and was wrong for
 	// each: two levels bought a room with one mirror in it a pass that could
 	// never show anything, and cut the corridor off one level into the effect.

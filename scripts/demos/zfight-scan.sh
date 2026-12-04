@@ -65,8 +65,7 @@ scenes=("$@")
 if [ ${#scenes[@]} -eq 0 ]; then
 	scenes=(
 		Portals-1-world Tunnels Hallway CrossWorldSeam ImmersivePortals
-		NonEuclidean WormholeDoors WormholeLight MirrorCorridor MirrorDepth
-		Mirrors-1-world StressMirrors
+		NonEuclidean WormholeDoors WormholeLight Mirrors-1-world StressMirrors
 	)
 fi
 

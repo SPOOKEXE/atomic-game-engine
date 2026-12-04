@@ -1268,8 +1268,8 @@ namespace engine::render {
 			// depth could not climb at all in a still scene. It measures one
 			// deeper, nothing else in the frame moves, no surface refreshes, the
 			// deeper level is never drawn, and the next frame measures the same
-			// shallow answer again. Found exactly that way, on
-			// `MirrorCorridor.luau`, which is static on purpose.
+			// shallow answer again. Found exactly that way, on a corridor of
+			// two facing panes in a scene where nothing moved.
 			surfaceSignature = scene::MixSignature(surfaceSignature, surfaceBounces);
 
 			// **And the other worlds, whose whole purpose is to be moving.** A

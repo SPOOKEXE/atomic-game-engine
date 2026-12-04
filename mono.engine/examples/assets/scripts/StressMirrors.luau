@@ -44,7 +44,7 @@ workspace.SurfaceBounces = 1
 -- --- the facets --------------------------------------------------------------
 --
 -- Built by the `MirrorFacets` module this scene shares with
--- `MirrorTriangles.luau`, so the flat net there is made of exactly these cells.
+-- `Mirrors-1-world.luau`, so the flat net there is made the same way as these cells.
 
 local MirrorFacets = require((script :: any).MirrorFacets)
 
