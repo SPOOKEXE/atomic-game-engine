@@ -3,6 +3,7 @@
 #include "../RenderFixture.hpp"
 
 #include <engine/assets/Mesh.hpp>
+#include <engine/render/resources/MeshTable.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/testing/Suite.hpp>
@@ -88,4 +89,56 @@ TEST_CASE(
 	// A mesh with no channels reads zeros through the same shader.
 	const auto plain = draw("channels.plain");
 	CHECK(plain[1] < 32);
+
+	// One arriving after the first upload is sent on its own, through
+	// rewritten rows: a vertex with no row would read zero.
+	REQUIRE(fixture.Render.AddMesh(core::Name("channels.later"), Quad(true)));
+	CHECK(draw("channels.later")[1] > 128);
+	CHECK(draw("channels.carrying")[1] > 128);
+}
+
+TEST_CASE(
+	"a mesh with channels sends its own records, not every resident mesh's",
+	"[render][gpu][editable-attributes][.]"
+) {
+	FixtureDevice fixture;
+	fixture.Initialise();
+	render::MeshTable table;
+	REQUIRE(table.Initialise(static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device)));
+
+	// A strip as large as a character body, then a small mesh beside it.
+	assets::MeshData body;
+	constexpr uint32_t BODY_VERTICES = 60'000;
+	for (uint32_t vertex = 0; vertex < BODY_VERTICES; vertex++)
+		body.Vertices.push_back(
+			{{float(vertex % 2), float(vertex / 2), 0.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 0.0f}}
+		);
+	for (uint32_t vertex = 0; vertex + 2 < BODY_VERTICES; vertex++)
+		body.Indices.insert(body.Indices.end(), {vertex, vertex + 1, vertex + 2});
+	body.Attributes[0].assign(BODY_VERTICES, {1.0f, 2.0f, 3.0f, 4.0f});
+	body.ComputeBounds();
+	REQUIRE(table.Add(core::Name("channels.body"), body));
+	REQUIRE(table.Flush());
+	const size_t afterBody = table.UploadedAttributeBytes();
+	CHECK(afterBody >= size_t(BODY_VERTICES) * 64);
+
+	const assets::MeshData small = Quad(true);
+	REQUIRE(table.Add(core::Name("channels.small"), small));
+	REQUIRE(table.Flush());
+	const size_t smallBytes = table.UploadedAttributeBytes() - afterBody;
+	// Its records and the rows: two rows of four words after the count and
+	// the value start.
+	CHECK(smallBytes == small.Vertices.size() * 64 + (2 + 2 * 4) * 4);
+
+	// A patch sends the patched records alone.
+	const std::array<float, 4> value{0.5f, 0.5f, 0.5f, 1.0f};
+	render::MeshVertexPatch patch;
+	patch.First = 1;
+	patch.Count = 1;
+	patch.Attributes[2] = value;
+	REQUIRE(table.Patch(core::Name("channels.small"), patch));
+	const size_t beforePatch = table.UploadedAttributeBytes();
+	REQUIRE(table.Flush());
+	CHECK(table.UploadedAttributeBytes() - beforePatch == 64);
+	table.Shutdown();
 }

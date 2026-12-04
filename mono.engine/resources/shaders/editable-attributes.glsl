@@ -1,9 +1,10 @@
 // Free float4 shader channels of an editable mesh, read by vertex id.
 //
-// `render::MeshTable::Attributes` lays the words out: a range count, one
-// `{first vertex, vertex count, first value, mask}` row per mesh with channels,
-// sorted by first vertex, then sixteen floats per vertex. A vertex outside
-// every range, or a channel its mask leaves out, reads as zero.
+// `render::MeshTable::Attributes` lays the words out: a range count, the word
+// the values start at, one `{first vertex, vertex count, first record, mask}`
+// row per mesh with channels, sorted by first vertex, then sixteen floats per
+// record. A vertex outside every range, or a channel its mask leaves out,
+// reads as zero.
 layout(set = 0, binding = 4, std430) readonly buffer EditableAttributeWords {
 	uint words[];
 }
@@ -16,7 +17,7 @@ void LoadEditableAttributes(uint vertex, out vec4 channels[4]) {
 	uint high = editableAttributes.words[0];
 	while (low < high) {
 		uint middle = (low + high) / 2u;
-		uint row = 1u + middle * 4u;
+		uint row = 2u + middle * 4u;
 		uint first = editableAttributes.words[row];
 		if (vertex < first) {
 			high = middle;
@@ -28,7 +29,7 @@ void LoadEditableAttributes(uint vertex, out vec4 channels[4]) {
 			continue;
 		}
 		uint mask = editableAttributes.words[row + 3u];
-		uint base = 1u + editableAttributes.words[0] * 4u + (editableAttributes.words[row + 2u] + local) * 16u;
+		uint base = editableAttributes.words[1] + (editableAttributes.words[row + 2u] + local) * 16u;
 		for (uint channel = 0u; channel < 4u; channel++) {
 			if ((mask & (1u << channel)) == 0u) continue;
 			uint at = base + channel * 4u;

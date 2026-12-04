@@ -444,20 +444,45 @@ TEST_CASE("only meshes with shader channels enter the attribute table", "[render
 	const auto words = table.BuildAttributeWords();
 	const MeshEntry &entry = table.Resolve(Name("carrying"));
 	REQUIRE(words[0] == 1);
-	CHECK(words[1] == static_cast<uint32_t>(entry.Whole.VertexOffset));
-	CHECK(words[2] == carrying.Vertices.size());
-	CHECK(words[3] == 0);
-	CHECK(words[4] == 0b10);
+	REQUIRE(words[1] == 6);
+	CHECK(words[2] == static_cast<uint32_t>(entry.Whole.VertexOffset));
+	CHECK(words[3] == carrying.Vertices.size());
+	CHECK(words[4] == 0);
+	CHECK(words[5] == 0b10);
 	// Vertex 0, channel 1: the four values after channel 0's zeros.
-	CHECK(std::bit_cast<float>(words[5 + 4]) == 1.0f);
-	CHECK(std::bit_cast<float>(words[5 + 7]) == 4.0f);
-	CHECK(words.size() == 5 + carrying.Vertices.size() * 16);
+	CHECK(std::bit_cast<float>(words[6 + 4]) == 1.0f);
+	CHECK(std::bit_cast<float>(words[6 + 7]) == 4.0f);
+	CHECK(words.size() == 6 + carrying.Vertices.size() * 16);
+	CHECK(table.PendingAttributeRecordCount() == carrying.Vertices.size());
 
 	MeshData bad = carrying;
 	bad.Attributes[1].pop_back();
 	CHECK_FALSE(table.Add(Name("bad"), bad));
 	REQUIRE(table.Drop(Name("carrying"), {}));
-	CHECK(table.BuildAttributeWords() == std::vector<uint32_t>{0});
+	CHECK(table.BuildAttributeWords()[0] == 0);
+}
+
+TEST_CASE("channel records are reused once no frame can still read them", "[render][meshtable]") {
+	MeshTable table;
+	MeshData carrying = MakeBuiltin(BuiltinMesh::Cube);
+	carrying.Attributes[0].assign(carrying.Vertices.size(), {1, 2, 3, 4});
+	REQUIRE(table.Add(Name("carrying"), carrying));
+	const uint32_t first = table.Resolve(Name("carrying")).AttributeFirst;
+	REQUIRE(table.Add(Name("carrying"), carrying));
+	CHECK(table.Resolve(Name("carrying")).AttributeFirst != first);
+	for (size_t frame = 0; frame < MeshTable::DEFERRED_FRAMES; frame++)
+		table.Flush();
+
+	// The reused run is cleared of the old values for a channel it lacks.
+	MeshData other = MakeBuiltin(BuiltinMesh::Cube);
+	other.Attributes[1].assign(other.Vertices.size(), {5, 6, 7, 8});
+	REQUIRE(table.Add(Name("carrying"), other));
+	const MeshEntry &entry = table.Resolve(Name("carrying"));
+	CHECK(entry.AttributeFirst == first);
+	const auto values = table.AttributeValuesOf(entry);
+	REQUIRE(values.size() == other.Vertices.size() * 16);
+	CHECK(values[0] == 0.0f);
+	CHECK(values[4] == 5.0f);
 }
 
 TEST_CASE("a vertex patch rewrites resident vertices in place and follows bounds", "[render][meshtable]") {
@@ -488,8 +513,8 @@ TEST_CASE("a vertex patch rewrites resident vertices in place and follows bounds
 	CHECK(after.Revision > before.Revision);
 	CHECK(after.Extent.X > before.Extent.X);
 	CHECK(after.Clusters[0].Extent.X > before.Clusters[0].Extent.X);
-	CHECK(after.AttributeValues[2 * 16 + 4] == 5.0f);
-	CHECK(after.AttributeValues[1 * 16 + 4] == 1.0f);
+	CHECK(table.AttributeValuesOf(after)[2 * 16 + 4] == 5.0f);
+	CHECK(table.AttributeValuesOf(after)[1 * 16 + 4] == 1.0f);
 
 	MeshData copied;
 	REQUIRE(table.Copy(name, copied, 1024, 1024) == MeshCopyStatus::Copied);
