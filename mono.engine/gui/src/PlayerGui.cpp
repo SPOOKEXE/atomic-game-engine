@@ -8,6 +8,7 @@
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/gui/Components.hpp>
+#include <engine/gui/Layout.hpp>
 #include <engine/gui/PlayerGui.hpp>
 
 #include <algorithm>
@@ -456,6 +457,17 @@ namespace engine::gui {
 		for (Entity current = instance; current != ecs::NULL_ENTITY; current = store.ParentOf(current)) {
 			const auto *source = store.Get<PlayerGuiSource>(current);
 			if (source != nullptr && source->Active) return true;
+		}
+		return false;
+	}
+
+	bool IsUnprojectedPlayerGuiRow(const Store &store, Entity instance) {
+		static const core::Name playerGui(PLAYER_GUI);
+		for (Entity current = instance; current != ecs::NULL_ENTITY; current = store.ParentOf(current)) {
+			if (store.Has<ecs::ClientLocal>(current)) return false;
+			if (const auto *copy = store.Get<PlayerGuiCopy>(current); copy != nullptr && copy->Active) return false;
+			const Entity parent = store.ParentOf(current);
+			if (parent != ecs::NULL_ENTITY && store.InstanceNameOf(parent) == playerGui) return true;
 		}
 		return false;
 	}

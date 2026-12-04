@@ -72,8 +72,11 @@ namespace engine::script {
 
 	bool InstanceVisibleToScript(const ecs::Store &store, ecs::Entity instance, bool clientExecution) {
 		if (!store.Alive(instance)) return false;
-		return clientExecution || store.AdoptOnly() ? !gui::IsPlayerGuiSource(store, instance)
-													: ServerVisible(store, instance);
+		// A client sees its own copies, never the server rows they come from,
+		// including a row whose copy the projection has not made yet.
+		return clientExecution || store.AdoptOnly()
+				   ? !gui::IsPlayerGuiSource(store, instance) && !gui::IsUnprojectedPlayerGuiRow(store, instance)
+				   : ServerVisible(store, instance);
 	}
 
 	ecs::Entity InstanceForScriptRead(const ecs::Store &store, ecs::Entity instance, bool clientExecution) {

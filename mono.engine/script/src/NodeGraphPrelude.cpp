@@ -867,7 +867,13 @@ local function hearWidgets(manager, node)
 		if child:IsA("NodeCanvasWidget") then
 			for _, field in WIDGET_FIELDS do
 				table.insert(held, child:GetPropertyChangedSignal(field):Connect(function()
-					manager._fire.ValueChanged(node, child.Key, widgetValue(child))
+					-- A widget this script may no longer read says nothing.
+					local readable, key, value = pcall(function()
+						return child.Key, widgetValue(child)
+					end)
+					if readable then
+						manager._fire.ValueChanged(node, key, value)
+					end
 				end))
 			end
 		end
@@ -903,7 +909,10 @@ local function dropLink(manager, link)
 end
 
 local function adopt(manager, node)
-	if node.NodeId == "" or manager._nodes[node.NodeId] == node then
+	local readable, id = pcall(function()
+		return node.NodeId
+	end)
+	if not readable or id == "" or manager._nodes[id] == node then
 		return
 	end
 	manager._nodes[node.NodeId] = node
@@ -2216,16 +2225,30 @@ return table.freeze({
 			return node;
 		}
 		_adopt(node) {
-			if (node.NodeId === "" || this._nodes.get(node.NodeId) === node) return;
+			let id;
+			try {
+				id = node.NodeId;
+			} catch (error) {
+				return;
+			}
+			if (id === "" || this._nodes.get(id) === node) return;
 			this._nodes.set(node.NodeId, node);
 			const held = [];
 			for (const child of node.GetChildren()) {
 				if (!child.IsA("NodeCanvasWidget")) continue;
 				for (const field of WIDGET_FIELDS) {
 					held.push(
-						child.GetPropertyChangedSignal(field).Connect(() =>
-							this._fire.ValueChanged(node, child.Key, widgetValue(child))
-						)
+						child.GetPropertyChangedSignal(field).Connect(() => {
+							// A widget this script may no longer read says nothing.
+							let key, value;
+							try {
+								key = child.Key;
+								value = widgetValue(child);
+							} catch (error) {
+								return;
+							}
+							this._fire.ValueChanged(node, key, value);
+						})
 					);
 				}
 			}
