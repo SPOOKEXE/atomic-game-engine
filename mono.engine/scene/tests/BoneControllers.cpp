@@ -1,13 +1,16 @@
 // IK bone controllers over a three-bone arm: each solver brings the tip to a
 // target in reach, a custom chain solves the same way, Weight 0 leaves the
 // pose, and every solve records each bone before and after. A spring chain
-// trails, settles and dual-quaternion skins a SkinMesh onto its bones.
+// trails, settles and dual-quaternion skins a SkinMesh onto its bones; the
+// SkinMesh's vertices only rig bones move land where the renderer skins the
+// rig's own, also under an editor's animation preview.
 
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/deform/BoneControllers.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
@@ -179,20 +182,15 @@ namespace {
 			for (const ecs::Entity bone : Bones)
 				Store.GetMutable<scene::Bone>(bone)->InverseBind = scene::ResolveBone(Store, bone).Inverse();
 			Mesh = Store.CreateInstance(ecs::Classes::Find(core::Name("EditableMesh")));
-			scene::EditableMeshGeometry geometry;
-			geometry.Positions = Rest;
-			geometry.Normals.assign(6, Vector3(0, 0, 1));
-			geometry.UVs.assign(6, core::Vector2());
-			geometry.Colours.assign(6, core::Color3(1, 1, 1));
-			geometry.Alphas.assign(6, 1.0f);
-			geometry.Indices = {0, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4};
-			geometry.Joints = {
-				{0, 0, 0, 0}, {0, 0, 0, 0}, {0, 1, 0, 0}, {0, 1, 0, 0}, {2, 0, 0, 0}, {2, 0, 0, 0}
-			};
-			geometry.Weights = {
-				{1, 0, 0, 0}, {1, 0, 0, 0}, {0.5f, 0.5f, 0, 0}, {0.5f, 0.5f, 0, 0}, {1, 0, 0, 0}, {1, 0, 0, 0}
-			};
-			REQUIRE(scene::ReplaceEditableMesh(Store, Mesh, geometry) == scene::EditableMeshCommit::Applied);
+			Weigh(
+				{{0, 0, 0, 0}, {0, 0, 0, 0}, {0, 1, 0, 0}, {0, 1, 0, 0}, {2, 0, 0, 0}, {2, 0, 0, 0}},
+				{{1, 0, 0, 0},
+				 {1, 0, 0, 0},
+				 {0.5f, 0.5f, 0, 0},
+				 {0.5f, 0.5f, 0, 0},
+				 {1, 0, 0, 0},
+				 {1, 0, 0, 0}}
+			);
 			Part = Store.CreateInstance(ecs::Classes::Find(core::Name("MeshPart")));
 			Store.GetMutable<scene::Visual>(Part)->Mesh = scene::EditableMeshContentName(Store, Mesh);
 			Store.GetMutable<scene::Bounds>(Part)->HalfExtent = Vector3(0.1f, 1, 0.5f);
@@ -202,6 +200,37 @@ namespace {
 			row->Gravity = Vector3();
 			row->Stiffness = 1.0f;
 			row->SkinMesh = Part;
+		}
+
+		// Rebuilds the column with these joints and weights, before the first step.
+		void Weigh(std::vector<scene::EditableJoints> joints, std::vector<scene::EditableWeights> weights) {
+			scene::EditableMeshGeometry geometry;
+			geometry.Positions = Rest;
+			geometry.Normals.assign(6, Vector3(0, 0, 1));
+			geometry.UVs.assign(6, core::Vector2());
+			geometry.Colours.assign(6, core::Color3(1, 1, 1));
+			geometry.Alphas.assign(6, 1.0f);
+			geometry.Indices = {0, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4};
+			geometry.Joints = std::move(joints);
+			geometry.Weights = std::move(weights);
+			REQUIRE(scene::ReplaceEditableMesh(Store, Mesh, geometry) == scene::EditableMeshCommit::Applied);
+		}
+
+		// Where the renderer draws rest vertex `v` with `joints` and `weights`
+		// on this rig: `ApplySkin`'s linear blend over the skinning frames.
+		Vector3
+		RigSkinned(size_t v, const scene::EditableJoints &joints, const scene::EditableWeights &weights) {
+			Vector3 sum;
+			float total = 0.0f;
+			for (size_t k = 0; k < 4; ++k) {
+				total += weights[k];
+				if (weights[k] <= 0.0f) continue;
+				const auto *bone = Store.Get<scene::Bone>(Bones[joints[k]]);
+				sum = sum + (scene::ResolveBone(Store, Bones[joints[k]]) * bone->InverseBind)
+									.PointToWorldSpace(Rest[v]) *
+								weights[k];
+			}
+			return sum / total;
 		}
 
 		const std::vector<Vector3> &Positions() {
@@ -263,4 +292,61 @@ TEST_CASE("a SkinMesh vertex weighted to a bone outside the chain follows that b
 	// The seam vertices (weighted to bone 0) move with bone 0.
 	CHECK(Distance(arm.Positions()[0], arm.Rest[0] + Vector3(0.5f, 0, 0)) < 1e-4f);
 	CHECK(Distance(arm.Positions()[1], arm.Rest[1] + Vector3(0.5f, 0, 0)) < 1e-4f);
+}
+
+TEST_CASE("a SkinMesh vertex that only rig bones move is skinned as the renderer skins the rig", "[ik]") {
+	SkinnedArm arm;
+	// A fourth bone past the tip, so the chain is bones 2 and 3 and bones 0
+	// and 1 are the body's.
+	const ecs::Entity extra = arm.Store.CreateInstance(scene::BoneClass());
+	arm.Store.SetParent(extra, arm.Bones[2]);
+	arm.Store.GetMutable<scene::Bone>(extra)->Rest = CFrame(Vector3(0, 1, 0));
+	arm.Store.GetMutable<scene::Bone>(extra)->Joint = 3;
+	arm.Store.GetMutable<scene::Bone>(extra)->InverseBind = scene::ResolveBone(arm.Store, extra).Inverse();
+	arm.Store.GetMutable<scene::Skeleton>(arm.Rig)->JointCount = 4;
+	arm.Store.GetMutable<scene::IKHierarchyChain>(arm.Spring)->RootBone = arm.Bones[2];
+	// A seam between the two body bones, the second vertex's weights short of
+	// 1 as the renderer renormalizes them.
+	const std::vector<scene::EditableJoints> joints{
+		{0, 0, 0, 0}, {0, 0, 0, 0}, {0, 1, 0, 0}, {0, 1, 0, 0}, {2, 0, 0, 0}, {2, 0, 0, 0}
+	};
+	const std::vector<scene::EditableWeights> weights{
+		{1, 0, 0, 0}, {1, 0, 0, 0}, {0.5f, 0.5f, 0, 0}, {0.3f, 0.3f, 0, 0}, {1, 0, 0, 0}, {1, 0, 0, 0}
+	};
+	arm.Weigh(joints, weights);
+	arm.Store.GetMutable<scene::Bone>(arm.Bones[1])->Transform =
+		CFrame(Vector3(), glm::angleAxis(3.14159265f / 2.0f, glm::vec3(0, 0, 1)));
+	scene::StepSpringBones(arm.Store, 1.0f / 60.0f);
+	for (size_t v = 0; v < 4; ++v)
+		CHECK(Distance(arm.Positions()[v], arm.RigSkinned(v, joints[v], weights[v])) < 1e-5f);
+	// The linear blend pulls the seam in, where the chain's blend would not.
+	const Vector3 joint = scene::ResolveBone(arm.Store, arm.Bones[1]).Position;
+	CHECK(Distance(arm.Positions()[2], joint) == Approx(0.1f * std::cos(3.14159265f / 4.0f)).margin(1e-4));
+}
+
+TEST_CASE("a spring chain and its SkinMesh follow an editor's animation preview, not the rows", "[ik]") {
+	SkinnedArm arm;
+	REQUIRE(scene::BindSkeletonBones(arm.Store, arm.Rig, arm.Bones).empty());
+	arm.Store.GetMutable<scene::IKHierarchyChain>(arm.Spring)->RootBone = arm.Bones[1];
+	// As `EvaluateAnimations` previews a rig: every bone's pose in `Poses`,
+	// the body bone and the chain's root turned, the rows left authored.
+	scene::AnimationPreview preview;
+	preview.Poses[arm.Bones[0]] = CFrame(Vector3(0.2f, 0, 0), glm::angleAxis(0.5f, glm::vec3(0, 0, 1)));
+	preview.Poses[arm.Bones[1]] = CFrame(Vector3(), glm::angleAxis(-0.3f, glm::vec3(0, 0, 1)));
+	preview.Poses[arm.Bones[2]] = CFrame();
+	arm.Store.SetResource(preview);
+	scene::StepSpringBones(arm.Store, 1.0f / 60.0f);
+	for (const ecs::Entity bone : arm.Bones) {
+		const CFrame &row = arm.Store.Get<scene::Bone>(bone)->Transform;
+		CHECK(Distance(row.PointToWorldSpace(Vector3(1, 2, 3)), Vector3(1, 2, 3)) < 1e-6f);
+	}
+	// Where the renderer skins the previewed rig: one-bone vertices, the seam
+	// on the body bone and the tip on the chain's last bone.
+	scene::ResolveBones(arm.Store);
+	const auto *posed = arm.Store.Resource<scene::AnimationPreview>();
+	for (const auto &[v, bone] : {std::pair{0, 0}, {1, 0}, {4, 2}, {5, 2}}) {
+		const CFrame skin =
+			posed->WorldFrames.at(arm.Bones[bone]) * arm.Store.Get<scene::Bone>(arm.Bones[bone])->InverseBind;
+		CHECK(Distance(arm.Positions()[v], skin.PointToWorldSpace(arm.Rest[v])) < 1e-4f);
+	}
 }

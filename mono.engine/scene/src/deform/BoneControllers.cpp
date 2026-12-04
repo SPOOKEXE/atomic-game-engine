@@ -15,6 +15,7 @@
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/deform/BoneControllers.hpp>
 #include <engine/scene/deform/MeshTracker.hpp>
@@ -182,6 +183,51 @@ namespace engine::scene {
 	}
 
 	namespace {
+		// An editor's `AnimationPreview` poses rigs that do not tick: their
+		// `Bone::Transform` rows stay authored and the pose the palette skins
+		// is in `Poses`. A spring reads and writes a bone's pose through these,
+		// so it hangs from, and swings, what is drawn, and never moves a row
+		// while a preview poses it.
+		const CFrame &PoseOf(const ecs::Store &store, const AnimationPreview *preview, ecs::Entity bone) {
+			if (preview != nullptr) {
+				const auto posed = preview->Poses.find(bone);
+				if (posed != preview->Poses.end()) return posed->second;
+			}
+			return store.Get<Bone>(bone)->Transform;
+		}
+
+		void SetPose(ecs::Store &store, AnimationPreview *preview, ecs::Entity bone, const CFrame &pose) {
+			if (preview != nullptr) {
+				const auto posed = preview->Poses.find(bone);
+				if (posed != preview->Poses.end()) {
+					posed->second = pose;
+					return;
+				}
+			}
+			store.GetMutable<Bone>(bone)->Transform = pose;
+		}
+
+		// `ResolveBone` with each pose read through `PoseOf`, so a previewed rig
+		// resolves as `ResolveBones` composes it for the palette.
+		CFrame PosedWorld(const ecs::Store &store, const AnimationPreview *preview, ecs::Entity bone) {
+			if (preview == nullptr || preview->Poses.empty()) return ResolveBone(store, bone);
+			const Bone *row = store.Get<Bone>(bone);
+			if (row == nullptr) return CFrame();
+			CFrame frame = row->Rest * PoseOf(store, preview, bone);
+			for (ecs::Entity walk = store.ParentOf(bone); walk != ecs::NULL_ENTITY;
+				 walk = store.ParentOf(walk)) {
+				if (const Bone *parent = store.Get<Bone>(walk)) {
+					frame = parent->Rest * PoseOf(store, preview, walk) * frame;
+					continue;
+				}
+				if (store.Get<Skeleton>(walk) != nullptr) {
+					const Transform *placement = store.Get<Transform>(walk);
+					return (placement ? placement->Frame : CFrame()) * frame;
+				}
+			}
+			return frame;
+		}
+
 		// A spring chain's simulated joints, and the animated pose it last
 		// started from and wrote, by (world, controller).
 		struct SpringState {
@@ -241,13 +287,29 @@ namespace engine::scene {
 			return {q, (t * q) * 0.5f};
 		}
 
-		// Dual-quaternion skins the SkinMesh's captured shape onto the chain's
-		// current bones (Kavan et al. 2007). Each joint's skin transform is
-		// the palette entry the renderer would build: the part's frame
-		// inverted, times the bone's world frame and InverseBind, its
-		// position divided by the skeleton's PoseScale.
+		// One palette slot: the frame the renderer would build, and it as a
+		// dual quaternion, for a chain bone or another bone of the skeleton.
+		struct SkinJoint {
+			CFrame Frame;
+			DualQuat Dual;
+			bool Chain = false;
+		};
+
+		// Skins the SkinMesh's captured shape onto the current bones. Each
+		// joint's skin transform is the palette entry the renderer would
+		// build: the part's frame inverted, times the bone's posed world frame
+		// and InverseBind, its position divided by the skeleton's PoseScale. A
+		// vertex any chain bone moves is dual-quaternion skinned (Kavan et al.
+		// 2007), so a folded soft part keeps its volume; one only the
+		// skeleton's other bones move is linear-blend skinned exactly as the
+		// renderer skins the rig (`ApplySkin` in instance.glsl), so a seam
+		// shared with the rig's own mesh stays closed.
 		void SkinOnChain(
-			ecs::Store &store, ecs::Entity skin, const std::vector<ecs::Entity> &chain, SpringState &state
+			ecs::Store &store,
+			const AnimationPreview *preview,
+			ecs::Entity skin,
+			const std::vector<ecs::Entity> &chain,
+			SpringState &state
 		) {
 			if (state.Skin != skin) RestoreSkin(store, state);
 			const bool live = skin != ecs::NULL_ENTITY && store.Alive(skin) && MeshIsEditable(store, skin);
@@ -290,22 +352,21 @@ namespace engine::scene {
 			}
 			const Transform *transform = store.Get<Transform>(skin);
 			const CFrame partInverse = (transform ? transform->Frame : CFrame()).Inverse();
-			std::map<uint16_t, DualQuat> palette;
-			for (const ecs::Entity e : chain) {
+			std::map<uint16_t, SkinJoint> palette;
+			auto place = [&](ecs::Entity e, bool onChain) {
 				const Bone *bone = store.Get<Bone>(e);
-				CFrame frame = partInverse * (ResolveBone(store, e) * bone->InverseBind);
+				CFrame frame = partInverse * (PosedWorld(store, preview, e) * bone->InverseBind);
 				frame.Position = frame.Position * (1.0f / std::max(poseScale, 1e-6f));
-				palette[bone->Joint] = ToDual(frame);
-			}
+				palette[bone->Joint] = {frame, ToDual(frame), onChain};
+			};
+			for (const ecs::Entity e : chain)
+				place(e, true);
 			// The skeleton's other bones too, so a vertex weighted to the body
 			// bone the chain hangs from (its seam) follows the body.
 			if (skeleton != ecs::NULL_ENTITY)
 				store.EachDescendant(skeleton, [&](ecs::Entity e) {
 					const Bone *bone = store.Get<Bone>(e);
-					if (bone == nullptr || palette.contains(bone->Joint)) return;
-					CFrame frame = partInverse * (ResolveBone(store, e) * bone->InverseBind);
-					frame.Position = frame.Position * (1.0f / std::max(poseScale, 1e-6f));
-					palette[bone->Joint] = ToDual(frame);
+					if (bone != nullptr && !palette.contains(bone->Joint)) place(e, false);
 				});
 
 			if (!state.SkinWritten && store.Get<EditableMeshFit>(editable) == nullptr) {
@@ -327,6 +388,28 @@ namespace engine::scene {
 			for (size_t v = 0; v < n && skinned; ++v) {
 				const EditableJoints &joints = mesh->Joints[v];
 				const EditableWeights &weights = mesh->Weights[v];
+				const Vector3 &p = state.Captured.Local[v];
+				bool onChain = false;
+				for (size_t k = 0; k < 4; ++k) {
+					const auto found = weights[k] > 0.0f ? palette.find(joints[k]) : palette.end();
+					onChain = onChain || (found != palette.end() && found->second.Chain);
+				}
+				if (!onChain) {
+					// The renderer's linear blend, term for term: the weighted
+					// sum over positive weights divided by the weights' sum.
+					const float sum = weights[0] + weights[1] + weights[2] + weights[3];
+					if (!(sum > 0.0f)) continue;
+					Vector3 blended;
+					for (size_t k = 0; k < 4; ++k) {
+						if (!(weights[k] > 0.0f)) continue;
+						const auto found = palette.find(joints[k]);
+						blended = blended +
+								  (found == palette.end() ? p : found->second.Frame.PointToWorldSpace(p)) *
+									  weights[k];
+					}
+					posed[v] = blended / sum;
+					continue;
+				}
 				float total = 0.0f;
 				for (const float w : weights)
 					total += std::max(w, 0.0f);
@@ -350,7 +433,7 @@ namespace engine::scene {
 					const float w = std::max(weights[k], 0.0f) * norm;
 					if (w <= 0.0f) continue;
 					const auto found = palette.find(joints[k]);
-					add(found == palette.end() ? identity : found->second, w);
+					add(found == palette.end() ? identity : found->second.Dual, w);
 					used += w;
 				}
 				if (used < 1.0f) add(identity, 1.0f - used);
@@ -358,7 +441,6 @@ namespace engine::scene {
 				if (!(length > 1e-9f)) continue;
 				const glm::quat real = sum.Real / length, dual = sum.Dual / length;
 				const glm::quat t = (dual * 2.0f) * glm::conjugate(real);
-				const Vector3 &p = state.Captured.Local[v];
 				const glm::vec3 turned = real * glm::vec3(p.X, p.Y, p.Z);
 				posed[v] = Vector3(turned.x + t.x, turned.y + t.y, turned.z + t.z);
 			}
@@ -408,17 +490,19 @@ namespace engine::scene {
 				state->Base.assign(n, CFrame());
 				state->Written.assign(n, CFrame());
 			}
+			// Fetched per chain, as the last chain's skinning changed the store.
+			AnimationPreview *preview = store.ResourceMutable<AnimationPreview>();
 			// The animated pose: what animation wrote this tick, or the base
 			// this chain started from when nothing rewrote the bone.
 			for (size_t i = 0; i < n; ++i) {
-				Bone *bone = store.GetMutable<Bone>(chain[i]);
-				if (fresh || !Same(bone->Transform, state->Written[i])) state->Base[i] = bone->Transform;
-				bone->Transform = state->Base[i];
+				const CFrame &pose = PoseOf(store, preview, chain[i]);
+				if (fresh || !Same(pose, state->Written[i])) state->Base[i] = pose;
+				SetPose(store, preview, chain[i], state->Base[i]);
 			}
 			std::vector<CFrame> worlds(n);
 			std::vector<Vector3> animated(n);
 			for (size_t i = 0; i < n; ++i) {
-				worlds[i] = ResolveBone(store, chain[i]);
+				worlds[i] = PosedWorld(store, preview, chain[i]);
 				animated[i] = worlds[i].Position;
 			}
 			if (fresh || state->Position.size() != n) {
@@ -461,14 +545,14 @@ namespace engine::scene {
 			// The bones turned onto the simulated joints, blended by Weight.
 			const std::vector<CFrame> solved = kin::Aim(worlds, p);
 			for (size_t i = 0; i < n; ++i) {
-				Bone *bone = store.GetMutable<Bone>(chain[i]);
-				const CFrame local = bone->Rest * bone->Transform;
-				const CFrame parent = ResolveBone(store, chain[i]) * local.Inverse();
-				const CFrame wanted = bone->Rest.Inverse() * parent.Inverse() * solved[i];
-				bone->Transform = Blend(bone->Transform, wanted, row.Weight);
-				state->Written[i] = bone->Transform;
+				const CFrame rest = store.Get<Bone>(chain[i])->Rest;
+				const CFrame pose = PoseOf(store, preview, chain[i]);
+				const CFrame parent = PosedWorld(store, preview, chain[i]) * (rest * pose).Inverse();
+				const CFrame wanted = rest.Inverse() * parent.Inverse() * solved[i];
+				state->Written[i] = Blend(pose, wanted, row.Weight);
+				SetPose(store, preview, chain[i], state->Written[i]);
 			}
-			if (row.SkinMesh != ecs::NULL_ENTITY) SkinOnChain(store, row.SkinMesh, chain, *state);
+			if (row.SkinMesh != ecs::NULL_ENTITY) SkinOnChain(store, preview, row.SkinMesh, chain, *state);
 			++stepped;
 		}
 		return stepped;
