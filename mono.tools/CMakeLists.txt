@@ -87,6 +87,10 @@ add_subdirectory(smellscan)
 # Unconditional, like `sourcecheck`: it reads files and links no device.
 add_subdirectory(deadcode)
 
+# Which hashed input changed when ccache missed an object it had stored before.
+# Unconditional, like `deadcode`: it reads text files and links no device.
+add_subdirectory(cachemiss)
+
 # Asset compiler; shared-tier and device-free.
 add_subdirectory(assetc)
 

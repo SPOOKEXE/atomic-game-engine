@@ -38,6 +38,7 @@ These are critical to AI operations.
 
 Build ccache note:
 1. "The plugin agent cleared 8.4 GB of ccache entries because the cache was full and the build stopped." this is likely a cache miss bug. If it is NOT a cache miss bug, increase until satisfied and see the difference. If it consumes gigabytes, it is likely a cache miss bug and will need to be debugged and fixes.
+2. Found one: GCC writes different `.gch` bytes on every compile, so each PCH rebuild re-stored every object in its target. GCC + ccache now builds without PCH (see `CMakeLists.txt` launcher block). To find the next one, use `just cachemiss` (`mono.tools/cachemiss`).
 
 ---
 

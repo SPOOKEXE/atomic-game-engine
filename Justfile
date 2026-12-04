@@ -1896,6 +1896,16 @@ schema-dump: (build "schemadump")
 smellscan *args: (build "smellscan")
     @./{{build}}/tools/smellscan {{args}}
 
+# Which input changed when ccache missed an object it had already stored.
+#
+# Build twice with `CCACHE_DEBUG=1 CCACHE_DEBUGDIR=<dir>` (clean the target in
+# between, change nothing), then `just cachemiss <dir>`. A changed key with no
+# real change is a cache-miss bug; the top cause in the report is the one to fix.
+[group('build-check')]
+[doc("Name the hashed input behind repeated ccache misses.")]
+cachemiss *args: (build "cachemiss")
+    @./{{build}}/tools/cachemiss {{args}}
+
 # How much of the repository is code, comment and blank, as markdown.
 #
 # `just linecount` walks everything except mono.vendor and the dot-directories;

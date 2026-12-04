@@ -246,6 +246,7 @@ set(MONO_UNITY_BATCH "8" CACHE STRING "Source files per concatenated translation
 #
 # ccache handles a PCH compile only where `sloppiness` permits it, which the
 # launcher below already sets for the two vendored targets that carry one.
+# Under GCC with ccache, the launcher block turns every PCH off; it says why.
 option(MONO_PCH "Precompile the standard headers, where there is no unity build" ON)
 
 set(MONO_DEBUG_INFO "full" CACHE STRING "Debug information in first-party objects: full or line-tables")
@@ -509,6 +510,17 @@ if(MONO_CCACHE)
 						-Xclang -fno-pch-timestamp)
 				endif()
 			endforeach()
+			# **No precompiled headers under GCC, because GCC's PCH defeats the cache.**
+			# Two identical compiles of one `.gch` differ in content (ASLR or not), and
+			# every source using it hashes those bytes. Each time a PCH is compiled
+			# rather than restored, every object in its target misses and is stored again,
+			# about 90 MB of `.gch` per target included. PCH entries are only touched when
+			# the PCH itself rebuilds, so LRU evicts them first and the next rebuild misses:
+			# the cache fills itself. `mono.tools/cachemiss` shows it as `pch_hash`.
+			# Set before the vendor tree, so glslang's and SDL's own PCHs go too.
+			if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+				set(CMAKE_DISABLE_PRECOMPILE_HEADERS ON)
+			endif()
 		else()
 			set(MONO_CACHE_LAUNCHER "${MONO_COMPILER_CACHE}")
 		endif()
@@ -749,6 +761,8 @@ endif()
 message(STATUS "  debuginfo  ${MONO_DEBUG_INFO}")
 if(MONO_UNITY_BUILD)
 	message(STATUS "  headers    unity build, ${MONO_UNITY_BATCH} sources per unit")
+elseif(MONO_PCH AND CMAKE_DISABLE_PRECOMPILE_HEADERS)
+	message(STATUS "  headers    once per source file (GCC PCH defeats ccache)")
 elseif(MONO_PCH)
 	message(STATUS "  headers    precompiled")
 else()
