@@ -1363,9 +1363,9 @@ TEST_CASE("the panels render a real tick's data", "[demo]") {
 	// physics and again at the end of the tick. Wormhole frames precede
 	// simulation, riders follow physics and the eye follows the camera; cloth
 	// and soft bodies step with simulation. Scripts get RenderStepped before
-	// the camera is placed. Root motion and terrain streaming precede
-	// simulation.
-	REQUIRE(timings.size() == 46);
+	// the camera is placed. Clip timelines, root motion and terrain streaming
+	// precede simulation.
+	REQUIRE(timings.size() == 47);
 	const auto hasTiming = [&timings](const std::string_view name) {
 		return std::ranges::any_of(timings, [name](const auto &timing) { return timing.Name == name; });
 	};
@@ -1376,6 +1376,7 @@ TEST_CASE("the panels render a real tick's data", "[demo]") {
 	CHECK(hasTiming("scene.world-membership"));
 	CHECK(hasTiming("scene.world-membership.late"));
 	CHECK(hasTiming("script-render-stepped"));
+	CHECK(hasTiming("animation.clip-timelines"));
 	CHECK(hasTiming("animation.root-motion"));
 	CHECK(hasTiming("scene.terrain"));
 	for (const auto name :
