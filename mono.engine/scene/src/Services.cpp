@@ -20,6 +20,7 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/content/Terrain.hpp>
+#include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 
 #include <algorithm>
@@ -981,6 +982,21 @@ namespace engine::scene {
 			Classes::Computed(terrain, TerrainExtentProperty<&Terrain::VerticalExtent>("VerticalExtent"));
 			Classes::Computed(terrain, TerrainExtentProperty<&Terrain::ViewDistance>("ViewDistance"));
 			Classes::Computed(terrain, TerrainChunkResolutionProperty());
+
+			// One streamed chunk of generated ground. Runtime-local so each host
+			// mints its own and none is saved or sent; see `TerrainGeneration.hpp`.
+			const ClassId terrainChunk = Classes::Register(
+				"TerrainChunk",
+				Classes::Find(core::Name("MeshPart")),
+				std::array{
+					ecs::Components::Of<EditableMesh>(),
+					ecs::Components::Of<EditableMeshFit>(),
+					ecs::Components::Of<TerrainChunk>()
+				}
+			);
+			Classes::SetCreatable(terrainChunk, false);
+			Classes::SetStudioVisible(terrainChunk, false);
+			Classes::SetRuntimeLocal(terrainChunk, true);
 
 			const ClassId players = Classes::Find(core::Name("Players"));
 			Classes::Computed(players, LocalPlayerProperty());

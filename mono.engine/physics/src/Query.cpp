@@ -24,6 +24,7 @@
 #include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/WorldMembership.hpp>
+#include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/spatial/DynamicBvh.hpp>
 #include <engine/spatial/HashGrid.hpp>
 #include <engine/spatial/LayerMask.hpp>
@@ -154,7 +155,10 @@ namespace engine::physics {
 			}
 
 			const ecs::Entity owner = records[at].Owner;
-			if (!store.AdoptOnly() && ecs::IsClientLocalInstance(store, owner)) return QueryCandidate{};
+			// Terrain chunks are local rows every host derives alike; see `SyncBroadphase`.
+			if (!store.AdoptOnly() && !store.Has<scene::TerrainChunk>(owner) &&
+				ecs::IsClientLocalInstance(store, owner))
+				return QueryCandidate{};
 			const scene::Transform *transform = store.Get<scene::Transform>(owner);
 			const scene::Collider *collider = store.Get<scene::Collider>(owner);
 			if (transform == nullptr || collider == nullptr) {

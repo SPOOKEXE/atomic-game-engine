@@ -18,6 +18,7 @@
 #include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/WorldMembership.hpp>
+#include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/spatial/HashGrid.hpp>
 
 #include <cmath>
@@ -38,6 +39,9 @@ namespace engine::physics {
 			// ECS already caps this locality kernel's ancestry depth. Preserve its
 			// marker and RuntimeLocal rules rather than copying them here.
 			ChargePhysicsWork(store, PhysicsWorkStage::BroadphaseSync, 1);
+			// A terrain chunk is runtime-local, but every host builds the same one
+			// from the replicated recipe, so it collides as world geometry.
+			if (store.Has<scene::TerrainChunk>(entity)) return false;
 			return ecs::IsClientLocalInstance(store, entity);
 		}
 
@@ -47,7 +51,7 @@ namespace engine::physics {
 			const auto count = [&](ecs::Entity entity) {
 				ChargePhysicsWork(store, PhysicsWorkStage::BroadphaseSync, 1);
 				if (!store.Has<scene::Transform>(entity) || !store.Has<scene::Collider>(entity) ||
-					store.Has<scene::OutsideWorld>(entity))
+					store.Has<scene::OutsideWorld>(entity) || store.Has<scene::TerrainChunk>(entity))
 					return;
 				counts.Total++;
 				counts.Dynamic += store.Has<scene::Motion>(entity);

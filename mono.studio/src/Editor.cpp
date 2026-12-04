@@ -51,6 +51,7 @@
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
 #include <engine/scene/content/Shaders.hpp>
+#include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/content/TextureCatalogue.hpp>
 #include <engine/scene/deform/BoneControllers.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
@@ -3905,6 +3906,7 @@ namespace studio {
 		engine::physics::PreparePhysicsWorld(store);
 		engine::physics::RegisterPhysicsSystems(systems);
 		engine::weather::RegisterWeatherClockSystem(systems);
+		engine::scene::RegisterTerrainSystem(systems);
 		engine::game::RegisterWeatherGroundSystem(systems);
 		engine::game::RegisterPhysicalParticleSystem(systems);
 

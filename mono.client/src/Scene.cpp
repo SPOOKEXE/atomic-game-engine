@@ -49,6 +49,7 @@
 #include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/content/Materials.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
+#include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/deform/BoneControllers.hpp>
 #include <engine/scene/environment/GpuParticleField.hpp>
 #include <engine/scene/environment/Gravity.hpp>
@@ -843,6 +844,7 @@ namespace client {
 		engine::weather::RegisterWeatherClockSystem(scheduler);
 		engine::game::RegisterWeatherGroundSystem(scheduler);
 		engine::game::RegisterPhysicalParticleSystem(scheduler);
+		engine::scene::RegisterTerrainSystem(scheduler);
 
 		// The script has now finished authoring `StarterGui`. Clone that completed
 		// template rather than the empty service that existed before it ran. An

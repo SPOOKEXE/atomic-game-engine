@@ -41,6 +41,7 @@
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/content/SurfaceTable.hpp>
 #include <engine/scene/content/Terrain.hpp>
+#include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/content/TextureCatalogue.hpp>
 #include <engine/scene/deform/BoneControllers.hpp>
 #include <engine/scene/deform/Cloth.hpp>
@@ -1043,6 +1044,16 @@ namespace engine::scene {
 			auto *values = static_cast<EditableMeshFit *>(destination);
 			for (size_t index = 0; index < count; index++)
 				values[index] = EditableMeshFit{};
+		}
+
+		// A chunk record is the writing machine's own; a restored one reads as
+		// stale, so `StreamTerrain` rebuilds it from the recipe.
+		void WriteTerrainChunks(core::ByteWriter &, const void *, size_t) {}
+
+		void ReadTerrainChunks(core::ByteReader &, void *destination, size_t count) {
+			auto *values = static_cast<TerrainChunk *>(destination);
+			for (size_t index = 0; index < count; index++)
+				values[index] = TerrainChunk{};
 		}
 
 		void WriteLocalTransparencies(core::ByteWriter &, const void *, size_t) {}
@@ -2555,6 +2566,8 @@ namespace engine::scene {
 		RegisterBoneControllerComponents();
 		// Appended for the same reason: wormhole mouths.
 		RegisterWormholeComponents();
+		// Appended for the same reason: streamed terrain chunk records.
+		ecs::Components::Register<TerrainChunk>("scene.TerrainChunk", WriteTerrainChunks, ReadTerrainChunks);
 		// Appended for the same reason. Runtime affordance state, never saved.
 		ecs::Components::Register<ClimbingAffordance>("scene.ClimbingAffordance", nullptr, nullptr);
 		ecs::Components::Register<AffordanceInteractionLog>("scene.AffordanceInteractionLog", nullptr, nullptr);

@@ -9,6 +9,7 @@
 #include <engine/physics/Clock.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/scene/Ownership.hpp>
+#include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/weather/Clock.hpp>
 
@@ -31,6 +32,7 @@ namespace client {
 		engine::deform::RegisterClothSystem(systems, true);
 		engine::deform::RegisterSoftBodySystem(systems, true);
 		engine::scene::RegisterOwnershipSystem(systems);
+		engine::scene::RegisterTerrainSystem(systems);
 		engine::weather::RegisterWeatherClockSystem(systems);
 		engine::game::RegisterWeatherGroundSystem(systems);
 		engine::game::RegisterPhysicalParticleSystem(systems);

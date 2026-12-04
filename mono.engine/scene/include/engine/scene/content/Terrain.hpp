@@ -11,12 +11,13 @@
 // world resources into its component, and protects it from deletion or reparenting.
 // Scripts and tools reach it through `Workspace.Terrain`.
 //
-// Generation belongs to the graph and runtime layers. This module owns only
-// the authored settings and never stores generated chunks.
+// `TerrainGeneration.hpp` builds the ground from this recipe at run time; the
+// chunks it makes are runtime-local instances that are never saved or sent.
 
 // @tier L7 · shared
 
 #include <engine/core/Name.hpp>
+#include <engine/ecs/Entity.hpp>
 
 #include <cstdint>
 
@@ -53,11 +54,12 @@ namespace engine::scene {
 		// somebody types is the one number a game hands to its players.
 		uint64_t Seed = 0;
 
-		// Which node graph produces the ground.
+		// Which height function produces the ground, by the name
+		// `RegisterTerrainGenerator` gave it (`Flat`, `Hills` and `Ridges` are
+		// built in).
 		//
-		// A `core::Name` for rule 4's reason: it crosses a save file and a wire,
-		// and `graph::NodeCatalogue` already keys its documents by name. An
-		// invalid name is a world with no terrain, which is every world today.
+		// A `core::Name` for rule 4's reason: it crosses a save file and a wire.
+		// An invalid or unregistered name is a world with no terrain.
 		core::Name Generator;
 
 		// How wide one chunk is, in metres.
@@ -100,6 +102,13 @@ namespace engine::scene {
 		// Explicit padding, for the reason `Components.hpp` opens with.
 		uint8_t Reserved[5] = {};
 	};
+
+	// This world's generated Terrain instance, or a null entity before
+	// `InstallServices` has made one. Never creates it.
+	//
+	// @param store The world.
+	// @return The singleton `Workspace.Terrain`.
+	ecs::Entity TerrainInstanceOf(const ecs::Store &store);
 
 	// The recipe on this world's generated Terrain instance, creating the world
 	// fixtures first when necessary.

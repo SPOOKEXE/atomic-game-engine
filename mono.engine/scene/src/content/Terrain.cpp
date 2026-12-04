@@ -25,21 +25,22 @@ namespace engine::scene {
 			return terrain;
 		}
 
-		ecs::Entity TerrainInstance(const ecs::Store &store) {
-			const ecs::Entity workspace = WorkspaceOf(store);
-			const ecs::ClassId terrainClass = ecs::Classes::Find(core::Name("Terrain"));
-			if (workspace == ecs::NULL_ENTITY || !terrainClass.IsValid()) {
-				return ecs::NULL_ENTITY;
-			}
-			return store.FindFirstChildWhichIsA(workspace, terrainClass);
+	}
+
+	ecs::Entity TerrainInstanceOf(const ecs::Store &store) {
+		const ecs::Entity workspace = WorkspaceOf(store);
+		const ecs::ClassId terrainClass = ecs::Classes::Find(core::Name("Terrain"));
+		if (workspace == ecs::NULL_ENTITY || !terrainClass.IsValid()) {
+			return ecs::NULL_ENTITY;
 		}
+		return store.FindFirstChildWhichIsA(workspace, terrainClass);
 	}
 
 	Terrain &TerrainOf(ecs::Store &store) {
-		ecs::Entity terrain = TerrainInstance(store);
+		ecs::Entity terrain = TerrainInstanceOf(store);
 		if (terrain == ecs::NULL_ENTITY && !store.AdoptOnly()) {
 			InstallServices(store);
-			terrain = TerrainInstance(store);
+			terrain = TerrainInstanceOf(store);
 		}
 		if (terrain != ecs::NULL_ENTITY) {
 			if (Terrain *recipe = store.GetMutable<Terrain>(terrain)) {
@@ -50,7 +51,7 @@ namespace engine::scene {
 	}
 
 	Terrain TerrainSettings(const ecs::Store &store) {
-		if (const ecs::Entity instance = TerrainInstance(store); instance != ecs::NULL_ENTITY) {
+		if (const ecs::Entity instance = TerrainInstanceOf(store); instance != ecs::NULL_ENTITY) {
 			if (const Terrain *existing = store.Get<Terrain>(instance)) {
 				return Clamped(*existing);
 			}
