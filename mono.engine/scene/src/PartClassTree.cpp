@@ -393,8 +393,8 @@ namespace engine::scene {
 			// Roblox's arrangement exactly: the humanoid is a sibling of the parts
 			// it drives rather than a component on one of them. That is what lets
 			// a character be a model of several parts with one thing steering it,
-			// and it is why `StepCharacters` walks `<Humanoid, Motion>` rather
-			// than looking for a humanoid on a part.
+			// and it is why the character step walks humanoids and follows
+			// `RootPart` rather than looking for a humanoid on a part.
 			const std::array body{ecs::Components::Of<Humanoid>()};
 			const ecs::ClassId humanoidClass = ecs::Classes::Register("Humanoid", instance, body);
 

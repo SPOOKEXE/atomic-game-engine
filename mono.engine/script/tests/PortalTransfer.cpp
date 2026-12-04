@@ -1,3 +1,5 @@
+#include "WalkCharacters.hpp"
+
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/parallel/Jobs.hpp>
@@ -435,6 +437,10 @@ TEST_CASE(
 	Pair pair;
 	pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
 		physics::PreparePhysicsWorld(store);
+		// A character's own root is kinematic and never sleeps; a dynamic root
+		// is the body this case is about.
+		store.GetMutable<scene::RigidBody>(pair.Root)->Kind = scene::BodyKind::Dynamic;
+		store.Remove<scene::CharacterRoot>(pair.Root);
 		REQUIRE(physics::SetSleeping(store, pair.Root, true));
 		REQUIRE(physics::Sleeping(store, pair.Root));
 		REQUIRE_FALSE(store.Has<scene::Motion>(pair.Root));
@@ -1324,6 +1330,7 @@ TEST_CASE(
 	pair.Worlds.Enter(pair.Destination, [&](ecs::Store &store, ecs::Scheduler &scheduler) {
 		physics::PreparePhysicsWorld(store);
 		physics::RegisterPhysicsSystems(scheduler);
+		scheduler.Add("test.walk", ecs::Phase::PreSimulation, script_test::WalkCharacters);
 		scheduler.Add(
 			"test.completed-pose",
 			ecs::Phase::Replication,

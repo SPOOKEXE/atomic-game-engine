@@ -2,8 +2,21 @@
 -- The default character controller. The engine binds the module that
 -- `StarterPlayer.CharacterController` names: it calls `Step(ctx)` once per
 -- character every fixed tick on the authority and on the predicting client,
--- and `Animate(ctx)` after the step's commit. A replacement module returns
--- the same two functions.
+-- and `Animate(ctx)` on the authority after the step's commit. A replacement
+-- module returns the same two functions. With the property nil, characters
+-- do not move.
+--
+-- `ctx` during Step (read-only; methods stage, the engine commits after):
+--   CFrame, Velocity, Grounded, GroundNormal  pose and motion, updated by Move
+--   ExternalVelocity   knockback, already decayed
+--   Intent             { MoveDirection, FacingDirection, Jump }
+--   State, Previous, StateElapsed, Requests (array), Disabled (set)
+--   Humanoid           tuning: WalkSpeed, JumpPower, JumpHeight, UseJumpPower,
+--                      AutoRotate, StepHeight, MaxSlopeAngle,
+--                      GroundSnapDistance, HipHeight, Health, MaxHealth
+--   DeltaTime, Predicting, Tier, Gravity, RootMotion, RootMotionYaw
+--   ctx:Move(velocity) -> hits   ctx:SetState(name)   ctx:Face(direction)
+-- Step must be a pure function of ctx: it is replayed for prediction.
 local Motor = require(script.Motor)
 local States = require(script.States)
 local Animate = require(script.Animate)
@@ -11,8 +24,8 @@ local Animate = require(script.Animate)
 return {
 	-- Movement, then the state that follows from it.
 	Step = function(ctx: any)
-		Motor.Step(ctx)
-		States.Step(ctx)
+		local jumped, climbing = Motor.Step(ctx)
+		States.Step(ctx, jumped, climbing)
 	end,
 
 	-- Track weights and speeds from the committed state.

@@ -28,6 +28,7 @@
 #include <engine/scene/characters/Accessories.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/CharacterOutfits.hpp>
+#include <engine/scene/characters/CharacterState.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
@@ -986,6 +987,48 @@ namespace engine::scene {
 			auto *outfits = static_cast<CharacterOutfit *>(destination);
 			for (size_t index = 0; index < count; index++) {
 				outfits[index].Preset = reader.ReadName();
+			}
+		}
+
+		// Names as text, counts bounded on read so a hostile row cannot index
+		// past either array.
+		void WriteCharacterStates(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *states = static_cast<const CharacterState *>(source);
+			for (size_t index = 0; index < count; index++) {
+				const CharacterState &state = states[index];
+				writer.WriteName(state.Name);
+				writer.WriteName(state.Previous);
+				writer.WriteFloat(state.Elapsed);
+				writer.WriteUInt32(state.Revision);
+				writer.WriteUInt8(state.RequestCount);
+				for (size_t at = 0; at < state.RequestCount; at++)
+					writer.WriteName(state.Requests[at]);
+				writer.WriteUInt8(state.DisabledCount);
+				for (size_t at = 0; at < state.DisabledCount; at++)
+					writer.WriteName(state.Disabled[at]);
+			}
+		}
+
+		void ReadCharacterStates(core::ByteReader &reader, void *destination, size_t count) {
+			auto *states = static_cast<CharacterState *>(destination);
+			for (size_t index = 0; index < count; index++) {
+				CharacterState state;
+				state.Name = reader.ReadName();
+				state.Previous = reader.ReadName();
+				state.Elapsed = reader.ReadFloat();
+				state.Revision = reader.ReadUInt32();
+				const uint8_t requests = reader.ReadUInt8();
+				for (size_t at = 0; at < requests; at++) {
+					const core::Name name = reader.ReadName();
+					if (at < MAXIMUM_STATE_REQUESTS) state.Requests[state.RequestCount++] = name;
+				}
+				const uint8_t disabled = reader.ReadUInt8();
+				for (size_t at = 0; at < disabled; at++) {
+					const core::Name name = reader.ReadName();
+					if (at < MAXIMUM_DISABLED_STATES) state.Disabled[state.DisabledCount++] = name;
+				}
+				if (!std::isfinite(state.Elapsed) || state.Elapsed < 0.0f) state.Elapsed = 0.0f;
+				states[index] = state;
 			}
 		}
 
@@ -2723,6 +2766,23 @@ namespace engine::scene {
 				auto *admissions = static_cast<JointAdmission *>(destination);
 				for (size_t index = 0; index < count; index++)
 					admissions[index] = {};
+			}
+		);
+		// Appended for the same reason: a character's committed state, a written
+		// pair because every field is a name, and the step's per-tick change
+		// log, which a snapshot never carries.
+		ecs::Components::Register<CharacterState>(
+			"scene.CharacterState", WriteCharacterStates, ReadCharacterStates
+		);
+		ecs::Components::Register<CharacterRoot>("scene.CharacterRoot");
+		ecs::Components::Register<CharacterStateEvents>(
+			"scene.CharacterStateEvents",
+			[](core::ByteWriter &, const void *, size_t) {},
+			[](core::ByteReader &, void *destination, size_t count) {
+				auto *events = static_cast<CharacterStateEvents *>(destination);
+				for (size_t index = 0; index < count; index++) {
+					events[index].Log.clear();
+				}
 			}
 		);
 	}

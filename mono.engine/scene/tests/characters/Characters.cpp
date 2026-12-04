@@ -1,10 +1,9 @@
 // The blocky character: what it is made of, and who is allowed to drive it.
 //
 // **The rig's numbers have to add up or nothing else works**, which is the
-// first case: `GroundCharacters` finds the feet by taking half of
-// `Humanoid::Height`, so a rig whose parts sum to something else casts its
-// ground ray from inside its own shins and can never jump. The height, the
-// limb layout and the feet-not-centre convention are one arithmetic fact
+// first case: the capsule's extent says where the feet are, so a rig whose
+// parts sum to something else stands in or above its own floor. The height,
+// the limb layout and the feet-not-centre convention are one arithmetic fact
 // checked from three directions.
 //
 // The rest is the multiplayer case that has no other check: two players in one
@@ -42,12 +41,15 @@ using engine::ecs::Entity;
 using engine::ecs::NULL_ENTITY;
 using engine::ecs::Store;
 using engine::scene::AddPlayer;
+using engine::scene::BodyKind;
 using engine::scene::Bounds;
 using engine::scene::Character;
 using engine::scene::CHARACTER_HEIGHT;
 using engine::scene::CharacterDesc;
 using engine::scene::CharacterLimb;
 using engine::scene::CharacterOf;
+using engine::scene::CharacterRoot;
+using engine::scene::Collider;
 using engine::scene::FindSpawn;
 using engine::scene::Humanoid;
 using engine::scene::InputState;
@@ -61,8 +63,12 @@ using engine::scene::Motion;
 using engine::scene::NetworkOwnerOf;
 using engine::scene::PartDesc;
 using engine::scene::PoseCharacters;
+using engine::scene::R6_CAPSULE_HALF_SEGMENT;
+using engine::scene::R6_CAPSULE_RADIUS;
 using engine::scene::RemoveCharacter;
+using engine::scene::RigidBody;
 using engine::scene::SetPlayerCharacter;
+using engine::scene::ShapeKind;
 using engine::scene::TakeDamage;
 using engine::scene::Transform;
 
@@ -136,15 +142,22 @@ TEST_CASE("a character's parts add up to its stated height", "[scene][characters
 	CHECK(root->Frame.Position.X == Approx(10.0f));
 
 	// The collider is the whole capsule, which is what makes the character one
-	// body rather than six.
+	// body rather than six: radius and half segment in its extent, reaching
+	// the feet, and the part's bounds its full size.
+	const Collider *capsule = store.Get<Collider>(character->Root);
+	REQUIRE(capsule != nullptr);
+	CHECK(capsule->Shape == ShapeKind::Capsule);
+	CHECK(capsule->Extent.X == Approx(R6_CAPSULE_RADIUS));
+	CHECK(capsule->Extent.Y == Approx(R6_CAPSULE_HALF_SEGMENT));
+	CHECK(capsule->Extent.X + capsule->Extent.Y == Approx(CHARACTER_HEIGHT * 0.5f));
 	const Bounds *bounds = store.Get<Bounds>(character->Root);
 	REQUIRE(bounds != nullptr);
 	CHECK(bounds->HalfExtent.Y == Approx(CHARACTER_HEIGHT * 0.5f));
+	CHECK(bounds->HalfExtent.X == Approx(R6_CAPSULE_RADIUS));
 
 	// Crown to sole, from the limbs themselves. **This is the check that keeps
-	// the rig honest**: `physics::GroundCharacters` finds the feet by taking
-	// half of `Humanoid::Height` from the root, so the parts have to reach
-	// exactly that far or the ground ray starts in the wrong place.
+	// the rig honest**: the capsule's extent says where the feet are, so the
+	// parts have to reach exactly that far.
 	const Entity head = Limb(store, model, "Head");
 	const Entity leg = Limb(store, model, "Left Leg");
 	REQUIRE(head != NULL_ENTITY);
@@ -162,9 +175,12 @@ TEST_CASE("a character's parts add up to its stated height", "[scene][characters
 	CHECK(humanoid->RootPart == character->Root);
 	CHECK(humanoid->Height == Approx(CHARACTER_HEIGHT));
 
-	// One dynamic body and five passengers. A limb with a `Motion` would be
-	// integrated and fight the pose pass every tick.
+	// One kinematic body the controller step moves, and five passengers. A
+	// limb with a `Motion` would be integrated and fight the pose pass every
+	// tick.
 	CHECK(store.Get<Motion>(character->Root) != nullptr);
+	CHECK(store.Get<RigidBody>(character->Root)->Kind == BodyKind::Kinematic);
+	CHECK(store.Has<CharacterRoot>(character->Root));
 	CHECK(store.Get<Motion>(leg) == nullptr);
 }
 
@@ -366,9 +382,9 @@ TEST_CASE("Player.Character is the one hook a game needs", "[scene][characters]"
 	CHECK_FALSE(engine::scene::ApplyLocalIntent(store));
 
 	// **The assignment, and it resolves the rig by itself.** `Humanoid::
-	// RootPart` was never set by the script; without it `StepCharacters` would
-	// look for a `Motion` on the humanoid instance, which has no place in the
-	// world at all.
+	// RootPart` was never set by the script; without it the character step
+	// would look for a collider on the humanoid instance, which has no place in
+	// the world at all.
 	REQUIRE(SetPlayerCharacter(store, player, model));
 	CHECK(CharacterOf(store, player) == model);
 	CHECK(store.Get<Character>(model)->Root == root);
@@ -873,7 +889,7 @@ TEST_CASE("health and its ceiling are clamped against each other", "[scene][char
 
 TEST_CASE("engine health writes stay inside the ceiling", "[scene][characters]") {
 	// A row written past the property doors (a replicated delta, a loaded file,
-	// a raw `Store::Set`) is pulled back by the next damage or character step.
+	// a raw `Store::Set`) is pulled back by the next damage or clamp.
 	World world;
 	Store &store = world.Store_;
 
@@ -886,11 +902,11 @@ TEST_CASE("engine health writes stay inside the ceiling", "[scene][characters]")
 
 	store.GetMutable<Humanoid>(humanoid)->Health = 500.0f;
 	store.GetMutable<Humanoid>(humanoid)->MaxHealth = 60.0f;
-	(void)engine::scene::StepCharacters(store, 1.0f / 60.0f);
+	CHECK(engine::scene::ClampHealth(*store.GetMutable<Humanoid>(humanoid)));
 	CHECK(store.Get<Humanoid>(humanoid)->Health == Approx(60.0f));
 
 	store.GetMutable<Humanoid>(humanoid)->MaxHealth = -4.0f;
-	(void)engine::scene::StepCharacters(store, 1.0f / 60.0f);
+	CHECK(engine::scene::ClampHealth(*store.GetMutable<Humanoid>(humanoid)));
 	CHECK(store.Get<Humanoid>(humanoid)->MaxHealth == 0.0f);
 	CHECK(engine::scene::IsDead(*store.Get<Humanoid>(humanoid)));
 }

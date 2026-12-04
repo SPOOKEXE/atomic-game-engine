@@ -130,8 +130,4 @@ TEST_CASE("root motion drives a character through its humanoid", "[game][animati
 	REQUIRE(drives != nullptr);
 	REQUIRE(drives->Bodies.contains(body));
 	CHECK(drives->Bodies.at(body).Linear.Z == Catch::Approx(-2).margin(1e-3));
-
-	REQUIRE(scene::StepCharacters(store, 1.0f / 60.0f) == 1);
-	CHECK(store.Get<scene::Motion>(body)->Linear.Z == Catch::Approx(-2).margin(1e-3));
-	CHECK(store.Get<scene::Motion>(body)->Linear.X == Catch::Approx(0).margin(1e-4));
 }

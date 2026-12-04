@@ -874,7 +874,7 @@ namespace engine::physics {
 				// chart the camera still uses, carried onto the surface. No input
 				// stands still; reversed input turns round.
 				// The authority steers by the intent and commits it, as
-				// `StepCharacters` does for a body it moves; a replica predicts
+				// the character step does for a body it moves; a replica predicts
 				// from the committed direction it was sent.
 				ecs::Entity row = ecs::NULL_ENTITY;
 				if (const scene::Humanoid *humanoid = HumanoidOf(store, entity, &row)) {

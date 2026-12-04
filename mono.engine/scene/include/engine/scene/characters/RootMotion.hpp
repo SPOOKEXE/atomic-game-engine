@@ -94,7 +94,7 @@ namespace engine::scene {
 	};
 
 	// This tick's drives by body entity. Rebuilt every tick by
-	// `game::ApplyRootMotion`, read by `StepCharacters` and the character wake.
+	// `game::ApplyRootMotion`, handed to the controller as `ctx.RootMotion`.
 	struct RootMotionDrives {
 		std::unordered_map<ecs::Entity, RootMotionDrive> Bodies;
 	};

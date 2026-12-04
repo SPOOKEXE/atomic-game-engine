@@ -79,6 +79,7 @@
 #include <engine/replication/Protocol.hpp>
 #include <engine/replication/SnapshotBuffer.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/characters/CharacterState.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/script/Runtime.hpp>
@@ -110,8 +111,11 @@ namespace client {
 		engine::core::Vector3 Linear;
 		// Angular velocity associated with this record.
 		engine::core::Vector3 Angular;
-		// Humanoid state associated with this record.
+		// Humanoid tuning and ground facts associated with this record.
 		engine::scene::Humanoid Humanoid;
+		// The predicted `CharacterState`, replayed by the bound controller's
+		// state policy.
+		engine::scene::CharacterState State;
 		// Latest authoritative tick represented by this state.
 		uint64_t AuthorityTick = 0;
 		// Keeps fractional input time continuous when adoption changes local clocks.

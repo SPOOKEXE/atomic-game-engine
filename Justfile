@@ -1708,6 +1708,13 @@ lighting-stress-scene frames="720": (build "client")
 joint-chain-stress frames="600": (build "client")
     ./{{build}}/client/client --headless --script mono.engine/examples/assets/scripts/JointChainStress.luau --frames {{frames}} --stats
 
+# The bound Luau controller's step with 300 characters walking on a floor:
+# prints microseconds per character per tick for the preset it ran on.
+[group('stress')]
+[doc("Measure the character controller step per character with 300 walkers.")]
+character-step-cost: (build "test_game")
+    ./{{build}}/tests/test_game "character step cost with 300 walkers"
+
 # Repeatedly activate and remove the real capture tool provider around a
 # synthetic 64 KiB pending ticket, then report live-byte slope and ownership.
 [group('stress')]

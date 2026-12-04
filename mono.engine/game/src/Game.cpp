@@ -25,6 +25,7 @@
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/script/BakedProceduralReference.hpp>
+#include <engine/script/CharacterController.hpp>
 #include <engine/script/Clock.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Instances.hpp>
@@ -2014,6 +2015,9 @@ namespace engine::game {
 		if (clockStart == ScriptClockStart::Reset) {
 			script::SetScriptTickRate(store, scriptTickRate);
 		}
+		// The character step binds `StarterPlayer.CharacterController` in this
+		// world's Luau runtime; a replica uses the binding only to predict.
+		script::InstallCharacterController(store, scheduler, runtime);
 		if (!runtime->LastError().empty()) {
 			error = runtime->LastError();
 		}

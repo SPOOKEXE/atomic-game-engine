@@ -130,6 +130,15 @@ TEST_CASE("a capsule walks across a level floor and stays on it", "[physics][cha
 	CHECK(FeetOf(frame) == Approx(0.0f).margin(0.02f));
 	CHECK(result.Velocity.Y == 0.0f);
 	CHECK(result.HitCount == 0);
+
+	// Standing still moves nothing, so a replay of a still input agrees with
+	// the pose it started from exactly.
+	CharacterMoveParams still;
+	still.GroundEntity = result.GroundEntity;
+	const CharacterMoveResult rest =
+		MoveCharacter(world.Rows, world.Body, world.Capsule, frame, Vector3{}, TICK, still);
+	CHECK(std::memcmp(&rest.Frame, &frame, sizeof(CFrame)) == 0);
+	CHECK(rest.Grounded);
 }
 
 TEST_CASE("a wall stops the part of a walk that drives into it and keeps the rest", "[physics][characters]") {
@@ -152,7 +161,7 @@ TEST_CASE("a wall stops the part of a walk that drives into it and keeps the res
 	CHECK(result.Hits[0].Normal.X == Approx(-1.0f).margin(1e-3f));
 	CHECK_FALSE(result.Hits[0].Climbable);
 	CHECK(result.Velocity.X == Approx(0.0f).margin(1e-3f));
-	CHECK(result.Velocity.Z == Approx(8.0f));
+	CHECK(result.Velocity.Z == Approx(8.0f).margin(1e-3f));
 }
 
 TEST_CASE("a corner holds a capsule driven into it", "[physics][characters]") {

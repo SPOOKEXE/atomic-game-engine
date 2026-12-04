@@ -17,6 +17,7 @@
 #include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/WorldMembership.hpp>
+#include <engine/scene/characters/Characters.hpp>
 #include <engine/spatial/HashGrid.hpp>
 #include <engine/spatial/Query.hpp>
 
@@ -95,13 +96,15 @@ namespace engine::physics {
 		std::vector<float> &angularLinearSpeeds = PipelineInternals::ContinuousAngularLinearSpeeds(*world);
 		// A parked body (see `PhysicsWorkBudget::WindowTurn`) did not move this
 		// tick, so it has nothing to sweep and is left out; the narrow phase
-		// still resolves an active body that reaches it.
+		// still resolves an active body that reaches it. A character root
+		// (`scene::CharacterRoot`) was swept by its own step and is left out
+		// too: rewinding it here would undo a move this pass never made.
 		const PhysicsWorkBudget *budget = PhysicsWorkBudgetOf(store);
 		const bool windowed = budget != nullptr && budget->InProgress && budget->Windowed;
 		const size_t rowCount =
 			store.Query<const scene::Transform, const scene::Motion, const scene::Collider>()
 				.With<scene::Simulated>()
-				.Without<scene::OutsideWorld>()
+				.Without<scene::OutsideWorld, scene::CharacterRoot>()
 				.Count();
 
 		// Each row's packed slot, or `PARKED`. Bodies keep row order, so the
@@ -113,7 +116,7 @@ namespace engine::physics {
 		if (windowed) {
 			store.Query<const scene::Transform, const scene::Motion, const scene::Collider>()
 				.With<scene::Simulated>()
-				.Without<scene::OutsideWorld>()
+				.Without<scene::OutsideWorld, scene::CharacterRoot>()
 				.EachBatchEntitiesParallel(
 					[&](size_t first,
 						size_t rows,
@@ -148,7 +151,7 @@ namespace engine::physics {
 
 		store.Query<const scene::Transform, const scene::Motion, const scene::Collider>()
 			.With<scene::Simulated>()
-			.Without<scene::OutsideWorld>()
+			.Without<scene::OutsideWorld, scene::CharacterRoot>()
 			.EachBatchEntitiesParallel(
 				[&](size_t first,
 					size_t rows,
@@ -794,7 +797,7 @@ namespace engine::physics {
 			swept += fractions[body] < 1.0f ? 1 : 0;
 		store.Query<scene::Transform, const scene::Motion, const scene::Collider>()
 			.With<scene::Simulated>()
-			.Without<scene::OutsideWorld>()
+			.Without<scene::OutsideWorld, scene::CharacterRoot>()
 			.EachBatchEntitiesParallel(
 				[&](size_t first,
 					size_t rows,

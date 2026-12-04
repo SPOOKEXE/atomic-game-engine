@@ -33,8 +33,8 @@ replication, track playback, pose blending, skinning) stays in the engine.
 | Fidelity | `SimulationTier` per character, tick-multiple scheduling | Motor and graph read the tier and skip optional work |
 
 There is no C++ fallback for any policy row. A world whose `StarterPlayer`
-names no character controller module has characters that stand under gravity
-and nothing else, which is a visible and explainable state rather than a
+names no character controller module has characters that do not move at all,
+not even under gravity, which is a visible and explainable state rather than a
 second, hidden controller.
 
 ## How the pieces connect
@@ -97,10 +97,14 @@ second, hidden controller.
 ```text
 fixed tick (authority)
   apply validated inputs -> CharacterIntent (expired intent reads as neutral)
-  character.tier          assign SimulationTier, decide who steps this tick
-  character.step          CharacterController.Step per due character
-                          (Motor + States, MoveCharacter sweeps, commit)
-  character.animate       CharacterController.Animate per due character
+  character.link          rig links (PreSimulation)
+  character-control       local player's request -> intent (authority-hosted client)
+  animation.root-motion   root motion drives -> ctx.RootMotion
+  character.step          CharacterController.Step per character
+                          (Motor + States, MoveCharacter sweeps, commit;
+                          the roots are skipped by IntegrateMotion and CCD)
+  character.animate       CharacterController.Animate per character
+  physics.simulation      integrate other bodies, solve (the root is kinematic)
   animation.clock         advance tracks, fades, sync groups, collect markers
   script-heartbeat        RunService.Heartbeat, marker and state signals fire
   publish replication
@@ -154,10 +158,10 @@ input otherwise.
 |---|---|
 | Intent, leases, roster, possession | planned for v0.26.2 |
 | Player-free factory, `CharacterService`, outfits | planned for v0.26.2 |
-| Capsule sweep with step height and slope limit | planned for v0.26.2 |
+| Capsule sweep with step height and slope limit | built in v0.26.2 |
 | `PlayerModule` defaults, install on new worlds | planned for v0.26.2 |
 | Luau camera and controls, `BindToRenderStep`, local move request | built in v0.26.2 |
-| Luau motor, states | planned for v0.26.2 |
+| Luau motor, states, `Step`/`Animate` binding, prediction replay | built in v0.26.2 |
 | R6 bones, track API, markers, masks, additive, sync | planned for v0.26.2 |
 | Luau animation graphs and default controllers | planned for v0.26.2 |
 | Simulation and animation LOD tiers | planned for v0.26.2 |

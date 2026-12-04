@@ -63,6 +63,8 @@ namespace engine::script {
 	class ProceduralEndpoint;
 	class DataScriptPackageContext;
 	struct DataScriptPackageRunResult;
+	struct CharacterStepFrame;
+	struct CharacterAnimateFrame;
 
 	// Where a script is standing.
 	//
@@ -1020,6 +1022,46 @@ namespace engine::script {
 			(void)callback;
 		}
 
+		// --- the character controller (`CharacterController.hpp`) -------------
+
+		// Requires `module` and caches the `Step` and `Animate` it returns.
+		// Modules in `reload` are dropped from the require cache first, so an
+		// edited source is required again. The default refuses: only a Luau
+		// runtime binds a controller.
+		//
+		// @return Whether a `Step` function is bound, with `error` filled when not.
+		virtual bool
+		BindCharacterController(ecs::Entity module, std::span<const ecs::Entity> reload, std::string &error) {
+			(void)module;
+			(void)reload;
+			error = "this runtime cannot run a character controller";
+			return false;
+		}
+
+		// Drops the bound `Step` and `Animate`.
+		virtual void UnbindCharacterController() {}
+
+		// Runs the bound `Step` with `frame` as `ctx`. A raise or a yield
+		// fails it, with `error` filled.
+		virtual bool StepCharacter(CharacterStepFrame &frame, std::string &error) {
+			(void)frame;
+			error = "this runtime cannot run a character controller";
+			return false;
+		}
+
+		// Runs the bound `Animate`, when the module returned one, with the
+		// character's persistent `ctx.Graph` table.
+		virtual bool AnimateCharacter(const CharacterAnimateFrame &frame, std::string &error) {
+			(void)frame;
+			(void)error;
+			return true;
+		}
+
+		// Releases what this runtime keeps for one character (its `ctx.Graph`).
+		virtual void ReleaseCharacter(ecs::Entity humanoid) {
+			(void)humanoid;
+		}
+
 		// How many VM steps this runtime has spent since it was made.
 		//
 		// **Steps rather than seconds, for the reason the budget is counted in
@@ -1222,6 +1264,9 @@ namespace engine::script {
 		// The next `scene::AnimationEvents` sequence this runtime has not
 		// delivered. The log holds one tick, so a new runtime sees at most that.
 		uint64_t AnimationEventCursor = 0;
+		// The next `scene::CharacterStateEvents` sequence this runtime has not
+		// delivered. The log holds one tick, as the animation log does.
+		uint64_t CharacterStateCursor = 0;
 		// True until a world swap makes this runtime's state non-discardable.
 		bool WorldSwapDiscardable = true;
 

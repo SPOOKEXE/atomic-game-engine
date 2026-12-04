@@ -145,9 +145,9 @@ namespace engine::scene {
 		//
 		// **Both arrangements this engine allows, resolved in one place.** A
 		// character rig puts the humanoid beside the parts and names one of them;
-		// a scripted NPC puts the humanoid on the part itself. `StepCharacters`
-		// and `GroundCharacters` both branch on `Humanoid::RootPart` for exactly
-		// this, and the whole point of resolving it here is that they never have
+		// a scripted NPC puts the humanoid on the part itself. The character
+		// step branches on `Humanoid::RootPart` for exactly this, and the whole
+		// point of resolving it here is that they never have
 		// to guess again - `BindRig` writes the field back.
 		bool
 		ResolveRig(const ecs::Store &store, ecs::Entity model, ecs::Entity &root, ecs::Entity &humanoid) {
@@ -181,7 +181,7 @@ namespace engine::scene {
 		// Resolves a model's rig and writes it back: the `Character` row, the
 		// humanoid's `RootPart`, and on the authority the root's body identity.
 		// A humanoid that *is* the body keeps a null `RootPart` - that is how
-		// `StepCharacters` spells "the row itself".
+		// the character step spells "the row itself".
 		bool BindRig(ecs::Store &store, ecs::Entity model) {
 			ecs::Entity root = ecs::NULL_ENTITY;
 			ecs::Entity humanoid = ecs::NULL_ENTITY;
@@ -370,8 +370,8 @@ namespace engine::scene {
 			return false;
 		}
 
-		// **The committed walk goes with the life.** `StepCharacters` already
-		// refuses to drive a dead humanoid, so this changes no motion - what it
+		// **The committed walk goes with the life.** The default state policy
+		// holds a dead humanoid still, so this changes no motion - what it
 		// stops is a corpse replicating a `MoveDirection` its owner was
 		// holding, which is a body that looks like it is still trying to walk.
 		steering->MoveDirection = Vector3{};
@@ -404,13 +404,16 @@ namespace engine::scene {
 		store.SetParent(model, workspace);
 		store.Set(model, Transform{centre});
 
-		// The whole capsule as one box. **Not a capsule shape**: the ground
-		// query is a downward ray and the walls a character meets are boxes, so
-		// a box collider is what the solver already does well and a rounded one
-		// would buy a slide over a step edge that nothing here asks for.
+		// The whole character as one upright capsule. The part's `Size` is the
+		// capsule's bounds, for selection and Studio handles; `Collider::Extent`
+		// is the capsule itself (radius in X, half segment in Y), which every
+		// reader derives the feet and head from. Kinematic: the bound
+		// controller's step moves it (`CharacterRoot`), and the solver sees a
+		// body that pushes and is not pushed.
 		PartDesc rootDesc;
 		rootDesc.Frame = centre;
-		rootDesc.Size = Vector3{2.0f, CHARACTER_HEIGHT, 1.0f};
+		rootDesc.Size = Vector3{2.0f * R6_CAPSULE_RADIUS, CHARACTER_HEIGHT, 2.0f * R6_CAPSULE_RADIUS};
+		rootDesc.Shape = ShapeKind::Capsule;
 		rootDesc.Simulated = true;
 
 		const ecs::Entity root = MakePart(store, rootDesc);
@@ -420,6 +423,13 @@ namespace engine::scene {
 			store.DestroyInstance(model);
 			return ecs::NULL_ENTITY;
 		}
+		if (Collider *collider = store.GetMutable<Collider>(root)) {
+			collider->Extent = Vector3{R6_CAPSULE_RADIUS, R6_CAPSULE_HALF_SEGMENT, R6_CAPSULE_RADIUS};
+		}
+		if (RigidBody *body = store.GetMutable<RigidBody>(root)) {
+			body->Kind = BodyKind::Kinematic;
+		}
+		store.Set(root, CharacterRoot{});
 		store.SetInstanceName(root, "HumanoidRootPart");
 		store.SetParent(root, model);
 
@@ -482,9 +492,9 @@ namespace engine::scene {
 		steering.Height = CHARACTER_HEIGHT;
 
 		// **What makes the humanoid steer a part it is not on.** `Humanoid::
-		// RootPart` carries the argument; without it `StepCharacters` would look
-		// for a `Motion` on the humanoid instance, which has no place in the
-		// world at all.
+		// RootPart` carries the argument; without it the character step would
+		// look for a collider on the humanoid instance, which has no place in
+		// the world at all.
 		steering.RootPart = root;
 		ClampHealth(steering);
 		store.Set(humanoid, steering);

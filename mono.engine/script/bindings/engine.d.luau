@@ -502,6 +502,30 @@ declare extern type AnimationTrackSignal with
 	function Once(self, handler: () -> ()): RBXScriptConnection
 end
 
+-- `humanoid.StateChanged`, called with the state left and the state entered.
+declare extern type StateChangedSignal with
+	function Connect(self, handler: (old: string, new: string) -> ()): RBXScriptConnection
+	function Once(self, handler: (old: string, new: string) -> ()): RBXScriptConnection
+end
+
+-- `humanoid.Jumping` and `FreeFalling`, called with whether the state began.
+declare extern type StateActiveSignal with
+	function Connect(self, handler: (active: boolean) -> ()): RBXScriptConnection
+	function Once(self, handler: (active: boolean) -> ()): RBXScriptConnection
+end
+
+-- `humanoid.Died`, which takes no arguments.
+declare extern type DiedSignal with
+	function Connect(self, handler: () -> ()): RBXScriptConnection
+	function Once(self, handler: () -> ()): RBXScriptConnection
+end
+
+-- `humanoid.Running`, called with the horizontal speed.
+declare extern type RunningSignal with
+	function Connect(self, handler: (speed: number) -> ()): RBXScriptConnection
+	function Once(self, handler: (speed: number) -> ()): RBXScriptConnection
+end
+
 -- `track:GetMarkerReachedSignal(name)`, called with the marker's name.
 declare extern type MarkerReachedSignal with
 	function Connect(self, handler: (name: string) -> ()): RBXScriptConnection
@@ -2485,17 +2509,31 @@ end
 declare extern type Humanoid extends Instance with
 	AutoRotate: boolean
 	Enabled: boolean
+	read ExternalVelocity: Vector3
+	read GroundNormal: Vector3
+	GroundSnapDistance: number
 	read Grounded: boolean
 	Health: number
 	HipHeight: number
 	Jump: boolean
 	JumpPower: number
 	MaxHealth: number
+	MaxSlopeAngle: number
 	read MoveDirection: Vector3
 	RootPart: Instance
+	StepHeight: number
 	WalkSpeed: number
 	-- Steers through a script lease taken when nothing else drives it. relativeToCamera is ignored where there is no camera (a dedicated server).
 	function Move(self, direction: Vector3, relativeToCamera: boolean?): ()
+	function GetState(self): string
+	function ChangeState(self, state: string): boolean
+	function SetStateEnabled(self, state: string, enabled: boolean): ()
+	function GetStateEnabled(self, state: string): boolean
+	StateChanged: StateChangedSignal
+	Died: DiedSignal
+	Jumping: StateActiveSignal
+	FreeFalling: StateActiveSignal
+	Running: RunningSignal
 end
 
 declare extern type Light extends Instance with

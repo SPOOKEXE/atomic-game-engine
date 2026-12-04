@@ -1,0 +1,121 @@
+#include <engine/ecs/Store.hpp>
+#include <engine/scene/characters/CharacterState.hpp>
+#include <engine/scene/characters/Controls.hpp>
+
+#include <algorithm>
+#include <cmath>
+
+namespace engine::scene {
+
+	namespace {
+		// The humanoid's row, added on first use. Null for anything that is not
+		// a humanoid.
+		CharacterState *StateRow(ecs::Store &store, ecs::Entity humanoid) {
+			if (!store.Has<Humanoid>(humanoid)) return nullptr;
+			if (!store.Has<CharacterState>(humanoid)) store.Set(humanoid, CharacterState{});
+			return store.GetMutable<CharacterState>(humanoid);
+		}
+	}
+
+	core::Name CharacterStateOf(const ecs::Store &store, ecs::Entity humanoid) {
+		const CharacterState *row = store.Get<CharacterState>(humanoid);
+		return row != nullptr ? row->Name : core::Name(INITIAL_CHARACTER_STATE);
+	}
+
+	bool RequestCharacterState(ecs::Store &store, ecs::Entity humanoid, core::Name state) {
+		if (!state.IsValid()) return false;
+		CharacterState *row = StateRow(store, humanoid);
+		if (row == nullptr || row->RequestCount >= MAXIMUM_STATE_REQUESTS) return false;
+		const auto end = row->Requests + row->RequestCount;
+		if (std::find(row->Requests, end, state) != end) return false;
+		CharacterState next = *row;
+		next.Requests[next.RequestCount++] = state;
+		store.Set(humanoid, next);
+		return true;
+	}
+
+	bool SetCharacterStateEnabled(ecs::Store &store, ecs::Entity humanoid, core::Name state, bool enabled) {
+		if (!state.IsValid()) return false;
+		CharacterState *row = StateRow(store, humanoid);
+		if (row == nullptr) return false;
+		CharacterState next = *row;
+		core::Name *end = next.Disabled + next.DisabledCount;
+		core::Name *found = std::find(next.Disabled, end, state);
+		if (enabled) {
+			if (found == end) return true;
+			std::move(found + 1, end, found);
+			next.Disabled[--next.DisabledCount] = core::Name{};
+		} else {
+			if (found != end) return true;
+			if (next.DisabledCount >= MAXIMUM_DISABLED_STATES) return false;
+			next.Disabled[next.DisabledCount++] = state;
+		}
+		store.Set(humanoid, next);
+		return true;
+	}
+
+	bool CharacterStateEnabled(const ecs::Store &store, ecs::Entity humanoid, core::Name state) {
+		const CharacterState *row = store.Get<CharacterState>(humanoid);
+		if (row == nullptr) return true;
+		const auto end = row->Disabled + row->DisabledCount;
+		return std::find(row->Disabled, end, state) == end;
+	}
+
+	void CommitCharacterState(
+		ecs::Store &store,
+		ecs::Entity humanoid,
+		core::Name next,
+		float seconds,
+		size_t consumedRequests,
+		float speed
+	) {
+		CharacterState *row = StateRow(store, humanoid);
+		if (row == nullptr) return;
+		CharacterState committed = *row;
+		const size_t consumed = std::min<size_t>(consumedRequests, committed.RequestCount);
+		if (consumed > 0) {
+			std::move(
+				committed.Requests + consumed, committed.Requests + committed.RequestCount, committed.Requests
+			);
+			committed.RequestCount = static_cast<uint8_t>(committed.RequestCount - consumed);
+			std::fill(
+				committed.Requests + committed.RequestCount,
+				committed.Requests + MAXIMUM_STATE_REQUESTS,
+				core::Name{}
+			);
+		}
+		const float elapsed = std::isfinite(seconds) && seconds > 0.0f ? seconds : 0.0f;
+		const bool changed = next.IsValid() && next != committed.Name;
+		if (changed) {
+			committed.Previous = committed.Name;
+			committed.Name = next;
+			committed.Elapsed = 0.0f;
+			committed.Revision++;
+			if (!store.HasResource<CharacterStateEvents>()) store.SetResource(CharacterStateEvents{});
+			CharacterStateEvents &events = *store.ResourceMutable<CharacterStateEvents>();
+			if (events.Log.size() < CharacterStateEvents::MAXIMUM_PER_TICK)
+				events.Log.push_back({events.NextSequence++, humanoid, committed.Previous, next, speed});
+			else
+				events.Dropped++;
+		} else {
+			committed.Elapsed += elapsed;
+		}
+		// Through `Set` every tick, because `Elapsed` moves every tick and a
+		// predicting client replays the policy from the replicated row.
+		store.Set(humanoid, committed);
+	}
+
+	void BeginCharacterStateTick(ecs::Store &store) {
+		if (CharacterStateEvents *events = store.ResourceMutable<CharacterStateEvents>()) events->Log.clear();
+	}
+
+	std::vector<CharacterStateEvent> TakeCharacterStateEvents(const ecs::Store &store, uint64_t &cursor) {
+		std::vector<CharacterStateEvent> out;
+		const CharacterStateEvents *events = store.Resource<CharacterStateEvents>();
+		if (events == nullptr) return out;
+		for (const CharacterStateEvent &event : events->Log)
+			if (event.Sequence >= cursor) out.push_back(event);
+		cursor = events->NextSequence;
+		return out;
+	}
+}

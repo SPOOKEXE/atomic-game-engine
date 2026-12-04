@@ -5,6 +5,7 @@
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/game/Game.hpp>
 #include <engine/game/Play.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/physics/Broadphase.hpp>
@@ -24,12 +25,17 @@
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/CameraContinuation.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
+#include <engine/scene/characters/CharacterState.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/content/Materials.hpp>
 #include <engine/scene/environment/Gravity.hpp>
+#include <engine/script/CharacterController.hpp>
+#include <engine/script/DefaultPlayerScripts.hpp>
+#include <engine/script/SourceCache.hpp>
+#include <engine/scripthost/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -42,6 +48,8 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <memory>
+#include <string>
 #include <vector>
 
 TEST_SUITE_ID("client.replicated")
@@ -52,7 +60,8 @@ TEST_DEPENDS("engine.scene.components")
 TEST_DEPENDS("engine.scene.drawinstance")
 TEST_DEPENDS("engine.scene.attachments")
 TEST_DEPENDS("engine.scene.materials")
-TEST_DEPENDS("engine.physics.characters")
+TEST_DEPENDS("engine.physics.movecharacter")
+TEST_DEPENDS("engine.game.charactercontroller")
 TEST_TIER("fast")
 
 using Catch::Approx;
@@ -164,11 +173,44 @@ namespace {
 			return World.Resource<DrawList>()->Instances[index].Frame.Position.X;
 		}
 
+		// The default controller bound for prediction, and a floor whose top is
+		// `feet` minus the 5 mm a grounded capsule rests above walkable ground
+		// (feet of a root at the origin by default), so `PredictLocalPlayerMove`
+		// runs the same Luau `Step` a client does without the snap moving the
+		// body. Nothing here is drawn, and no system steps.
+		void BindController(float feet = -0.5f * engine::scene::CHARACTER_HEIGHT) {
+			const float floorTop = feet - 0.005f;
+			if (Controller != nullptr) return;
+			engine::scene::InstallServices(World);
+			World.SetResource(engine::script::SourceCache{});
+			REQUIRE(engine::script::InstallDefaultPlayerScripts(World) != engine::ecs::NULL_ENTITY);
+			engine::physics::PreparePhysicsWorld(World);
+			const Entity floor = World.Create();
+			World.Set(floor, Transform{CFrame(Vector3{0.0f, floorTop - 1.0f, 0.0f})});
+			engine::scene::Collider ground;
+			ground.Extent = Vector3{1000.0f, 1.0f, 1000.0f};
+			World.Set(floor, ground);
+			engine::physics::SyncBroadphase(World);
+			engine::script::RuntimeLimits limits;
+			limits.Role = engine::script::HostRole::OfClient();
+			Controller = engine::script::MakeRuntime(World, engine::script::Language::Luau, limits);
+			Binding = engine::script::PublishCharacterController(World, Controller);
+		}
+
 		Entity SpawnLocalCharacter() {
+			BindController();
 			const Entity player = World.Create();
 			const Entity character = World.Create();
 			const Entity root = Spawn();
 			const Entity humanoid = World.Create();
+			engine::scene::Collider capsule;
+			capsule.Shape = engine::scene::ShapeKind::Capsule;
+			capsule.Extent = Vector3{
+				engine::scene::R6_CAPSULE_RADIUS,
+				engine::scene::R6_CAPSULE_HALF_SEGMENT,
+				engine::scene::R6_CAPSULE_RADIUS
+			};
+			World.Set(root, capsule);
 
 			engine::scene::Humanoid control;
 			control.RootPart = root;
@@ -183,6 +225,8 @@ namespace {
 
 		Store World{"client.replica.test"};
 		Scheduler Systems;
+		std::shared_ptr<engine::script::Runtime> Controller;
+		std::shared_ptr<engine::script::CharacterControllerBinding> Binding;
 	};
 }
 
@@ -1088,10 +1132,12 @@ TEST_CASE(
 	namespace scene = engine::scene;
 	Replica replica;
 	auto &store = replica.World;
-	scene::InstallServices(store);
+	replica.BindController(0.0f);
 	const auto player = scene::AddPlayer(store, "viewer", false, 91);
 	const auto model = scene::LoadCharacter(store, player);
 	const auto rig = *store.Get<scene::Character>(model);
+	// Standing, as the authority's first step would have committed.
+	store.GetMutable<scene::Humanoid>(rig.Humanoid)->Grounded = true;
 	const auto camera = store.CreatePredictedInstance(scene::CameraClass(), "local camera");
 	store.Set(camera, scene::CameraSubject{.Target = rig.Humanoid, .Automatic = false});
 	store.SetResource(scene::ActiveCamera{camera});
@@ -1211,12 +1257,13 @@ TEST_CASE(
 	motion.WalkSpeed = 32;
 	motion.JumpSpeed = 14;
 	motion.Grounded = true;
+	motion.Linear = {8, 2, -4};
 	REQUIRE(client::ReconcilePortalInputHistory(store, claim, motion));
 	const auto &replayed = *store.Resource<client::LocalPlayerPrediction>();
-	const auto x = through.Rotate({1, 0, 0});
-	const auto z = through.Rotate({0, 0, -1});
-	const auto expected = motion.Frame.Position + Vector3{x.X, 0, x.Z} * .32f + Vector3{z.X, 0, z.Z} * .96f +
-						  Vector3{0, .56f, 0};
+	// Replayed in the destination's coordinates over the source's geometry,
+	// so the controller is not run: the pose carries on at the acknowledged
+	// velocity for the two inputs' submitted durations.
+	const auto expected = motion.Frame.Position + motion.Linear * .04f;
 	const auto mapped = through.Place(replayed.Frame);
 	CHECK(mapped.Position.X == Approx(expected.X));
 	CHECK(mapped.Position.Y == Approx(expected.Y));
@@ -1225,7 +1272,7 @@ TEST_CASE(
 	CHECK(replayed.Humanoid.JumpSpeed == Approx(7));
 	CHECK(replayed.Humanoid.MoveDirection.X == Approx(0).margin(.00001));
 	CHECK(replayed.Humanoid.MoveDirection.Z == Approx(-1));
-	CHECK_FALSE(replayed.Humanoid.Grounded);
+	CHECK(replayed.Humanoid.Grounded);
 	CHECK(store.Get<Transform>(held.Root)->Frame.Position == prediction.Frame.Position);
 	CHECK_FALSE(client::ReconcilePortalInputHistory(store, claim, motion));
 	CHECK(store.Resource<client::PortalInputHistory>()->Count == 2);
@@ -1267,10 +1314,10 @@ TEST_CASE(
 	REQUIRE(continuation);
 	CHECK(continuation->Motion.Frame.Position.X == Approx(mapped.Position.X));
 	CHECK(continuation->Motion.WalkSpeed == Approx(32));
-	CHECK(continuation->MoveDirection.X == Approx(z.X));
+	CHECK(continuation->MoveDirection.X == Approx(through.Rotate({0, 0, -1}).X));
 	Replica destination;
 	auto &arrived = destination.World;
-	scene::InstallServices(arrived);
+	destination.BindController();
 	const auto arrivedPlayer = scene::AddPlayer(arrived, "arrived", false, 92);
 	const auto arrivedModel = scene::LoadCharacter(arrived, arrivedPlayer);
 	const auto arrivedRig = *arrived.Get<scene::Character>(arrivedModel);
@@ -1318,7 +1365,9 @@ TEST_CASE(
 	engine::game::PlayerMotion native{arrivedPlayer, arrivedRig.Root, continuation->Motion};
 	native.Motion.DestinationTick = 53;
 	native.Motion.InputTick = 2;
-	native.Motion.Frame = CFrame(Vector3{40, 20, 10});
+	// Standing on the destination's floor, so the controller walks at once.
+	native.Motion.Frame = CFrame(Vector3{40, 0, 10});
+	native.Motion.Grounded = true;
 	native.Motion.WalkSpeed = 16;
 	CHECK_FALSE(client::AcceptNativePlayerMotion(arrived, native, 1));
 	REQUIRE(client::AcceptNativePlayerMotion(arrived, native, 3));
@@ -1665,6 +1714,14 @@ TEST_CASE(
 	engine::physics::RegisterPhysicsSystems(systems);
 	engine::physics::RegisterCharacterSystems(systems);
 	const auto authorityRig = *authority.Get<engine::scene::Character>(BuildLedge(authority));
+	authority.SetResource(engine::script::SourceCache{});
+	REQUIRE(engine::script::InstallDefaultPlayerScripts(authority) != engine::ecs::NULL_ENTITY);
+	engine::script::RuntimeLimits limits;
+	limits.Role = engine::script::HostRole::OfServer();
+	std::string error;
+	const auto scripts = engine::game::StartWorldScripts(authority, systems, limits, error);
+	INFO(error);
+	REQUIRE(scripts != nullptr);
 
 	// What each tick left: the pose, the velocity and the humanoid a snapshot
 	// of that tick would carry. A walk off the edge, a fall, a landing, and a
@@ -1676,6 +1733,7 @@ TEST_CASE(
 		CFrame Frame;
 		engine::scene::Motion Motion;
 		engine::scene::Humanoid Humanoid;
+		engine::scene::CharacterState State;
 	};
 	std::vector<engine::game::MoveInput> moves(TICKS + 1);
 	std::vector<Sample> states(TICKS + 1);
@@ -1686,6 +1744,7 @@ TEST_CASE(
 			authority.Get<Transform>(authorityRig.Root)->Frame,
 			motion != nullptr ? *motion : engine::scene::Motion{},
 			*authority.Get<engine::scene::Humanoid>(authorityRig.Humanoid),
+			*authority.Get<engine::scene::CharacterState>(authorityRig.Humanoid),
 		};
 	};
 	for (int settle = 0; settle < 30; ++settle) {
@@ -1711,6 +1770,7 @@ TEST_CASE(
 	// The client: each snapshot is `LATENCY` ticks behind the moves it has
 	// sent, and the prediction replays them over it. Its answer for the newest
 	// move has to be where the authority will put the body on that tick.
+	replica.BindController();
 	const Entity model = BuildLedge(replica.World);
 	const auto rig = *replica.World.Get<engine::scene::Character>(model);
 	const Entity player = replica.World.Create();
@@ -1730,6 +1790,7 @@ TEST_CASE(
 		engine::scene::Humanoid humanoid = received.Humanoid;
 		humanoid.RootPart = rig.Root;
 		replica.World.Set(rig.Humanoid, humanoid);
+		replica.World.Set(rig.Humanoid, received.State);
 
 		std::vector<engine::replication::Input> pending;
 		for (int tick = snapshot + 1; tick <= snapshot + LATENCY; ++tick) {
@@ -1750,10 +1811,8 @@ TEST_CASE(
 		}
 	}
 
-	// The two run the same tick, so what separates them is the contact
-	// solver, which the prediction does without: a tenth of a stud at the
-	// landing. Leaving gravity out of the prediction alone puts a fall a
-	// fifth of a stud behind by its twelfth tick.
+	// The two run the same `Step` over the same geometry, so the replay lands
+	// where the authority did.
 	INFO("worst prediction error " << worst << " on tick " << worstTick);
 	CHECK(worst < 0.1f);
 }

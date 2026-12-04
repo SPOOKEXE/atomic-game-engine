@@ -168,7 +168,8 @@ return {
 }
 ```
 
-The default composes its children:
+The default composes its children; `Motor.Step` returns whether it jumped and
+whether it is climbing, which `States.Step` reads:
 
 ```lua
 local Motor = require(script.Motor)
@@ -177,8 +178,8 @@ local Animate = require(script.Animate)
 
 return {
     Step = function(ctx)
-        Motor.Step(ctx)
-        States.Step(ctx)
+        local jumped, climbing = Motor.Step(ctx)
+        States.Step(ctx, jumped, climbing)
     end,
     Animate = Animate.Step,
 }
@@ -186,98 +187,122 @@ return {
 
 ### Binding
 
-The engine requires the module named by `StarterPlayer.CharacterController`
-and caches its `Step` and `Animate`:
+`game::StartWorldScripts` installs `script::InstallCharacterController` beside
+every world's runtime. The binding requires the module named by
+`StarterPlayer.CharacterController` in the world's Luau runtime
+(`Runtime::Luau()`: the main runtime, or the Luau companion of a JavaScript
+world) and caches its `Step` and `Animate`:
 
-- **Authority** (server, Studio play, offline host): in its own script context,
-  at `character.step` for every due character, and at `character.animate`.
-- **Predicting client**: in the client's script context, `Step` only, for the
-  local active character during prediction and replay.
+- **Authority** (server, Studio play, offline host): `character.step`
+  (PreSimulation, after `character.link`, `character-control` and
+  `animation.root-motion`, before the physics step) runs `Step` for every
+  enabled humanoid whose root has a collider and is simulated (a root parked
+  in a wormhole throat is the throat's), then commits. `character.animate`
+  follows it and runs `Animate`. A replica runs neither.
+- **Predicting client**: `script::PredictCharacter` calls `Step` for the local
+  active character during prediction and replay, through the replica world's
+  own binding.
 
 Both sides require the same replicated `ModuleScript`, so editing it changes
-both. Rebinding happens when the property changes or the module's source
-revision changes; the new functions take effect at the next tick boundary.
-If the property is nil, the module errors on require, or it returns no `Step`,
-characters stand under gravity and the error is reported once per revision.
-A runtime error in `Step` leaves that character's committed rows unchanged for
-the tick and is reported once per character per revision.
+both. The binding fingerprints the controller and every `ModuleScript` under
+its parent (`PlayerModule`, which holds `AnimationGraph` and `Animations`) by
+source key each tick; when the property or any of those sources changes, it
+drops those modules from the require cache and binds again, taking effect on
+that tick. If the property is nil nothing moves. If the module errors on
+require or returns no `Step`, nothing moves and the error is logged once per
+binding revision (`CharacterControllerBinding::LastError` keeps it). A
+runtime error in `Step` (including a write to the read-only `ctx`, or a
+yield) leaves that character's rows unchanged for the tick and is logged once
+per revision.
 
 ### The `Step` contract
 
-`ctx` is a fresh view built by the engine for one character and one tick.
+`ctx` is one reused, read-only table per runtime, refilled for each character
+and tick.
 
 | Field | Type | Meaning |
 |---|---|---|
 | `CFrame` | `CFrame` | Root pose at tick start (or after the last `ctx:Move`) |
-| `Velocity` | `Vector3` | Committed velocity |
+| `Velocity` | `Vector3` | Committed velocity, relative to the support |
 | `Grounded` | `boolean` | Walkable support |
 | `GroundNormal` | `Vector3` | Support normal, up when airborne |
 | `ExternalVelocity` | `Vector3` | Knockback and impulses, already decayed |
 | `Intent` | table | `MoveDirection`, `FacingDirection`, `Jump` |
-| `State` | `string` | Current `CharacterState.Name` |
-| `StateElapsed` | `number` | Seconds in it |
-| `Requests` | table | Pending `ChangeState` requests and disabled states |
-| `DeltaTime` | `number` | Fixed step times tier interval |
+| `State`, `Previous` | `string` | Current and previous `CharacterState` names |
+| `StateElapsed` | `number` | Seconds in the state |
+| `Requests` | array | Pending `ChangeState` names, oldest first |
+| `Disabled` | set | `Disabled[name]` is true for a disabled state |
+| `DeltaTime` | `number` | The fixed step |
 | `Predicting` | `boolean` | True on the client, during prediction and replay |
-| `Tier` | `string` | `Full`, `Reduced`, `Coarse` |
-| `Humanoid` | table | Read-only tuning: `WalkSpeed`, `JumpPower`, `JumpHeight`, `UseJumpPower`, `AutoRotate`, `StepHeight`, `MaxSlopeAngle`, `HipHeight`, `Health`, `MaxHealth` |
+| `Tier` | `string` | `"Full"` (the LOD stage will fill `Reduced` and `Coarse`) |
+| `Gravity` | `Vector3` | `workspace.Gravity` as an acceleration |
+| `RootMotion`, `RootMotionYaw` | `Vector3`, `number` | This tick's root-motion velocity and turn rate |
+| `Humanoid` | table | `WalkSpeed`, `JumpPower`, `JumpHeight`, `UseJumpPower`, `AutoRotate`, `StepHeight`, `MaxSlopeAngle`, `GroundSnapDistance`, `HipHeight`, `Health`, `MaxHealth` |
 
 | Method | Effect |
 |---|---|
-| `ctx:Move(velocity)` | Sweeps the capsule by `velocity * DeltaTime` through `MoveCharacter` (slide, step, snap, slope); updates `ctx.CFrame`, `Velocity`, `Grounded`, `GroundNormal`; returns the hit list |
-| `ctx:SetState(name)` | Stages one state change; the last call wins |
-| `ctx:Face(direction)` | Stages root yaw toward a horizontal direction |
+| `ctx:Move(velocity)` | Sweeps the capsule by `velocity * DeltaTime` through `MoveCharacter` (slide, step, snap, slope); updates `CFrame`, `Velocity`, `Grounded`, `GroundNormal`; returns `{ { Instance, Normal, Climbable } }` |
+| `ctx:SetState(name)` | Stages one state; the last call wins |
+| `ctx:Face(direction)` | Stages the root's yaw toward a level direction |
 
 Nothing is written until `Step` returns; the engine then commits root,
-velocity, ground facts, facing and state together.
+velocity, ground facts, facing and state together, consumes the jump and
+every request `ctx.Requests` showed, keeps `ClimbingAffordance` on the root
+while the committed state is `Climbing`, and pushes dynamic bodies the last
+move hit.
 
 **`Step` must be a pure function of `ctx`.** Prediction replays it many times
 for one input, so it:
 
 - writes no instances, attributes or globals and fires no events
-- keeps no state in upvalues between calls (anything persistent is a row field
-  that arrives in `ctx`)
-- reads no clock, random source without an explicit seed from `ctx`, or other
-  characters
+- keeps no state in upvalues between calls
+- reads no clock, random source without an explicit seed, or other characters
 - yields never; a yield is an error
 
-A debug build checks this by running `Step` twice on the same `ctx` copy and
-comparing staged output. Side effects belong in `Animate`, in event handlers
-for `StateChanged`, or in ordinary server scripts.
+The read-only `ctx` refuses writes. `CharacterControllerBinding::CheckPurity`
+runs each authority `Step` twice on copies of one frame and reports a
+difference in staged output; it is off by default. Side effects belong in
+`Animate`, in `StateChanged` handlers, or in ordinary server scripts.
 
 ### `Motor`
 
-Default movement, Roblox-feeling and short enough to read:
+Default movement (`CharacterController/Motor.luau`), tuned from the top of the
+file:
 
 - target horizontal velocity = `Intent.MoveDirection * WalkSpeed`
-- ground: accelerate toward target quickly (Roblox-style near-instant),
-  brake to zero with no input
-- air: same target with reduced control
-- jump: when `Intent.Jump` and `Grounded` and the state allows, set vertical
-  speed from `JumpPower` or `JumpHeight`
-- gravity: `workspace.Gravity` passed through `ctx`, applied when not grounded
-- add `ExternalVelocity`, then `ctx:Move(velocity)` once
-- facing: `Intent.FacingDirection` when set (shift lock, first person),
-  otherwise the move direction when `AutoRotate`, otherwise unchanged
-- `Tier ~= "Full"`: skip turn smoothing
+- ground: reach it at `GroundAcceleration` and brake at
+  `GroundDeceleration`, both immediate by default as Roblox's walk is
+- air: `AirAcceleration` (30 m/s2) toward the same target
+- jump: when `Intent.Jump`, `Grounded`, not `Dead` or `Physics` and `Jumping`
+  not disabled, vertical speed is `JumpPower`
+- gravity: `ctx.Gravity` while airborne and not climbing
+- add `ExternalVelocity` and `RootMotion`, then `ctx:Move` once
+- climbing: when a hit is `Climbable` and the walk pushes into it, a second
+  `ctx:Move` rises at the pushing speed and `Climbing` follows
+- facing: `Intent.FacingDirection` when set, otherwise the walk when
+  `AutoRotate`, turned at most `TurnSpeed` (18 rad/s) per second while
+  `Tier` is `Full`, plus `RootMotionYaw`
+- `Dead`, `Physics` or no health: no walk, no jump, no turn
 
 `StepHeight`, slope and ground snap are geometric and live in `MoveCharacter`,
 so a forked motor keeps them for free.
 
 ### `States`
 
-The ordered policy in [runtime.md](runtime.md#default-state-policy), as a list
-of `{ name, test, residence, cooldown }` entries evaluated after the motor.
-Games add entries, reorder them or replace the file.
+The ordered policy in [runtime.md](runtime.md#default-state-policy), as
+`States.List` entries `{ Name, Test(ctx, jumped, climbing), Residence?,
+Cooldown? }` evaluated after the motor. Games add entries, reorder them or
+replace the file.
 
 ### `Animate`
 
-Runs on the authority after commit, never during prediction. `ctx` here adds
-`Animator` (the character's `Animator`) and `Graph` (a per-character table the
-engine keeps for `Animate`, unlike `Step`). The default builds one
-`AnimationGraph` per character on first call from `PlayerModule.Animations`
-and drives it from `State`, horizontal speed and `Tier`. Details in
-[animation.md](animation.md#default-controllers).
+Runs on the authority after commit, never during prediction. Its `ctx` is a
+fresh table: `Character`, `Animator` (under the `Humanoid`), `Graph` (a
+per-character table the runtime keeps until the humanoid is gone), `State`,
+`StateElapsed`, `Velocity`, `Grounded`, `DeltaTime` and `Tier`. The default
+builds one `AnimationGraph` runtime per character on first call from
+`PlayerModule.Animations` and drives it from `State`, horizontal speed and
+`Tier`. Details in [animation.md](animation.md#default-controllers).
 
 ## `StarterCharacterScripts`
 
@@ -321,22 +346,24 @@ folder can install them.
 A world whose scripts are JavaScript still uses the Luau defaults. The engine
 runs them in a companion Luau runtime in the same world: it sees the same
 instances, `UserInputService`, `RunService` and `workspace.CurrentCamera`, and
-the binding calls its `Step` and `Animate`. JavaScript scripts may replace any
-of it by pointing `StarterPlayer.CharacterController` at a JavaScript module
-exporting `Step` and `Animate` with the same contract, or by setting the camera
-to `Scriptable` and disabling controls. The companion runtime starts only when
+the binding calls its `Step` and `Animate`. A JavaScript controller module is
+not bound yet: the binding runs Luau only, so a JavaScript world replaces the
+controller with another Luau module, or sets the camera to `Scriptable` and
+disables controls. The companion runtime starts only when
 a Luau default is present.
 
 ## Tests
 
 - New world: tree installed once; reload does not duplicate; flag false
   installs nothing; edited module survives save and load.
-- Binding: nil property, require error, missing `Step`, runtime error in `Step`
-  each produce the documented fallback and one report.
-- Purity: the debug double-run catches an upvalue counter and an instance
-  write.
-- Prediction: an edited `Motor` (doubled `WalkSpeed` multiplier) changes
-  server and predicted client alike, with no correction beyond tolerance.
+- Binding (`engine.game.charactercontroller`): walking along intent, jump and
+  land with `StateChanged` in order, `AutoRotate` and an intent's facing, a
+  dead character, requests and disabled states, a nil property, an error in
+  `Step`, an edited `Motor` taking effect on the next tick, a JavaScript
+  world through its companion, two characters, a `Climbable` wall, and a
+  replay of a scripted input run landing where the authority did.
+- Not built: tests for a require error, a missing `Step` and the purity
+  check's upvalue and instance-write cases.
 - Camera (`engine.game.playermodule`): orbit and pitch clamp, zoom to first
   person, shift lock facing reaches intent, `Scriptable` left alone, occlusion
   pulls the eye in and eases back out.

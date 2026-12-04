@@ -10,6 +10,8 @@
 // worlds, which is what a remote observer could ever be shown. The worlds tick
 // inline or on worker lanes.
 
+#include "WalkCharacters.hpp"
+
 #include <engine/core/Paths.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
@@ -171,9 +173,15 @@ namespace {
 			scheduler.Add("test.previous", ecs::Phase::PreSimulation, scene::CapturePreviousTransforms);
 			physics::RegisterPhysicsSystems(scheduler);
 			// The character systems install the wormhole systems themselves.
-			if (characters)
+			if (characters) {
 				physics::RegisterCharacterSystems(scheduler);
-			else
+				scheduler.Add(
+					"test.walk",
+					ecs::Phase::PreSimulation,
+					script_test::WalkCharacters,
+					ecs::SystemOrder{{}, {}, {}, {"character.link"}}
+				);
+			} else
 				physics::RegisterWormholeSystems(scheduler);
 		}
 

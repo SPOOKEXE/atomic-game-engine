@@ -101,11 +101,11 @@ namespace server {
 		// went to. `script::RegisterTeleportAdmission` carries the argument.
 		engine::script::RegisterTeleportAdmission(scheduler);
 
-		// **A server grounds, steps and poses its own characters.** Until this
-		// the three lived in `mono.client` alone, so a character on a dedicated
-		// server walked and could never jump - `Humanoid::Grounded` had no
-		// writer. The input half stays out: a server has no keyboard, and what
-		// moves a client-owned character here is its submitted `Motion`.
+		// **A server links and poses its own characters.** Their movement is the
+		// bound controller's step, installed with the world's runtime by
+		// `game::StartWorldScripts`. The input half stays out: a server has no
+		// keyboard, and what moves a player's character here is its submitted
+		// move input.
 		engine::physics::RegisterCharacterSystems(scheduler);
 		engine::scene::RegisterAnimationClockSystem(scheduler);
 		// Root motion moves bodies here, so clients receive it as movement.

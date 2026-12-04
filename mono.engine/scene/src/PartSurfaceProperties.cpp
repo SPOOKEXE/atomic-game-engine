@@ -711,6 +711,36 @@ namespace engine::scene::part_detail {
 		return property;
 	}
 
+	// A read-only `Vector3` the step commits on the humanoid: `GroundNormal`,
+	// `ExternalVelocity`. Written by the step and by impulses, never by a
+	// script property write.
+	PropertyDescriptor HumanoidCommittedVector(std::string_view name, core::Vector3 Humanoid::*field) {
+		PropertyDescriptor property;
+		property.Name = core::Name(name);
+		property.Type = PropertyType::Vector3;
+		property.Size = sizeof(core::Vector3);
+		property.Kind = PropertyKind::Computed;
+		property.Writable = false;
+		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Humanoid>()});
+		property.Writes = &ecs::ComponentSet::Intern({});
+		if (field == &Humanoid::GroundNormal) {
+			property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+				const Humanoid *humanoid = store.Get<Humanoid>(instance);
+				if (humanoid == nullptr) return false;
+				*static_cast<core::Vector3 *>(out) = humanoid->GroundNormal;
+				return true;
+			};
+		} else {
+			property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+				const Humanoid *humanoid = store.Get<Humanoid>(instance);
+				if (humanoid == nullptr) return false;
+				*static_cast<core::Vector3 *>(out) = humanoid->ExternalVelocity;
+				return true;
+			};
+		}
+		return property;
+	}
+
 	// `Humanoid.MoveDirection`: the direction the last step walked.
 	//
 	// Read-only, which is Roblox's: it is what the step committed, and a write

@@ -1120,6 +1120,30 @@ declare extern type AnimationTrackSignal with
 	function Once(self, handler: () -> ()): RBXScriptConnection
 end
 
+-- `humanoid.StateChanged`, called with the state left and the state entered.
+declare extern type StateChangedSignal with
+	function Connect(self, handler: (old: string, new: string) -> ()): RBXScriptConnection
+	function Once(self, handler: (old: string, new: string) -> ()): RBXScriptConnection
+end
+
+-- `humanoid.Jumping` and `FreeFalling`, called with whether the state began.
+declare extern type StateActiveSignal with
+	function Connect(self, handler: (active: boolean) -> ()): RBXScriptConnection
+	function Once(self, handler: (active: boolean) -> ()): RBXScriptConnection
+end
+
+-- `humanoid.Died`, which takes no arguments.
+declare extern type DiedSignal with
+	function Connect(self, handler: () -> ()): RBXScriptConnection
+	function Once(self, handler: () -> ()): RBXScriptConnection
+end
+
+-- `humanoid.Running`, called with the horizontal speed.
+declare extern type RunningSignal with
+	function Connect(self, handler: (speed: number) -> ()): RBXScriptConnection
+	function Once(self, handler: (speed: number) -> ()): RBXScriptConnection
+end
+
 -- `track:GetMarkerReachedSignal(name)`, called with the marker's name.
 declare extern type MarkerReachedSignal with
 	function Connect(self, handler: (name: string) -> ()): RBXScriptConnection
@@ -3779,6 +3803,16 @@ declare task: {
 				out << "\t-- Steers through a script lease taken when nothing else drives it. "
 					   "relativeToCamera is ignored where there is no camera (a dedicated server).\n";
 				out << "\tfunction Move(self, direction: Vector3, relativeToCamera: boolean?): ()\n";
+				// The state row and its signals. See `script/CharacterController.hpp`.
+				out << "\tfunction GetState(self): string\n";
+				out << "\tfunction ChangeState(self, state: string): boolean\n";
+				out << "\tfunction SetStateEnabled(self, state: string, enabled: boolean): ()\n";
+				out << "\tfunction GetStateEnabled(self, state: string): boolean\n";
+				out << "\tStateChanged: StateChangedSignal\n";
+				out << "\tDied: DiedSignal\n";
+				out << "\tJumping: StateActiveSignal\n";
+				out << "\tFreeFalling: StateActiveSignal\n";
+				out << "\tRunning: RunningSignal\n";
 			}
 			if (name == "Player") {
 				out << "\tCharacterRosterChanged: RosterSignal\n";
@@ -5921,6 +5955,27 @@ declare interface AnimationTrackSignal {
 	Once(handler: () => void): RBXScriptConnection;
 }
 
+// A humanoid's state signals, matching the Luau half.
+declare interface StateChangedSignal {
+	Connect(handler: (old: string, next: string) => void): RBXScriptConnection;
+	Once(handler: (old: string, next: string) => void): RBXScriptConnection;
+}
+
+declare interface StateActiveSignal {
+	Connect(handler: (active: boolean) => void): RBXScriptConnection;
+	Once(handler: (active: boolean) => void): RBXScriptConnection;
+}
+
+declare interface DiedSignal {
+	Connect(handler: () => void): RBXScriptConnection;
+	Once(handler: () => void): RBXScriptConnection;
+}
+
+declare interface RunningSignal {
+	Connect(handler: (speed: number) => void): RBXScriptConnection;
+	Once(handler: (speed: number) => void): RBXScriptConnection;
+}
+
 // `track.GetMarkerReachedSignal(name)`, called with the marker's name.
 declare interface MarkerReachedSignal {
 	Connect(handler: (name: string) => void): RBXScriptConnection;
@@ -6686,6 +6741,15 @@ declare const task: {
 			// The character surface, matching the Luau half.
 			if (name == "Humanoid") {
 				out << "\tMove(direction: Vector3, relativeToCamera?: boolean): void;\n";
+				out << "\tGetState(): string;\n";
+				out << "\tChangeState(state: string): boolean;\n";
+				out << "\tSetStateEnabled(state: string, enabled: boolean): void;\n";
+				out << "\tGetStateEnabled(state: string): boolean;\n";
+				out << "\treadonly StateChanged: StateChangedSignal;\n";
+				out << "\treadonly Died: DiedSignal;\n";
+				out << "\treadonly Jumping: StateActiveSignal;\n";
+				out << "\treadonly FreeFalling: StateActiveSignal;\n";
+				out << "\treadonly Running: RunningSignal;\n";
 			}
 			if (name == "Player") {
 				out << "\treadonly CharacterRosterChanged: RosterSignal;\n";

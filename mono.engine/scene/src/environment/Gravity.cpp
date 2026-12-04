@@ -48,7 +48,7 @@ namespace engine::scene {
 					}
 				);
 			},
-			ecs::SystemOrder{{}, {}, {}, {"character.control"}}
+			ecs::SystemOrder{{}, {}, {}, {"character.step"}}
 		);
 	}
 

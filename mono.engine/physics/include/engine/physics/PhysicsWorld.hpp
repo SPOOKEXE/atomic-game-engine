@@ -962,9 +962,9 @@ namespace engine::physics {
 		// an awake neighbour touches it. That is the whole of the mechanism, and
 		// it cannot express "this body has been told to move": a character
 		// standing still settles, loses its `scene::Motion` to the archetype
-		// move in `Publish`, and from then on has nothing for `scene::
-		// StepCharacters` to write a velocity into. It stands there for ever
-		// with a perfectly good move direction on it.
+		// move in `Publish`, and from then on has no velocity for anything to
+		// write into. It stands there for ever with a perfectly good move
+		// direction on it.
 		//
 		// **It clears the whole resting record rather than only the flag**, so
 		// the body starts accumulating rest again from zero. Clearing the flag

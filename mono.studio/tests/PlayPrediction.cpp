@@ -8,6 +8,7 @@
 // authority only corrects it.
 
 #include <engine/ecs/Store.hpp>
+#include <engine/game/Game.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
@@ -21,6 +22,8 @@
 #include <engine/scene/characters/Input.hpp>
 #include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/environment/Gravity.hpp>
+#include <engine/script/DefaultPlayerScripts.hpp>
+#include <engine/script/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/Universe.hpp>
 
@@ -30,6 +33,7 @@
 #include <client/Replicated.hpp>
 #include <client/Scene.hpp>
 #include <cmath>
+#include <memory>
 #include <optional>
 #include <studio/PlayLink.hpp>
 
@@ -47,6 +51,19 @@ using engine::world::WorldId;
 using engine::world::WorldSettings;
 
 namespace {
+	// `Humanoid.GroundSnapDistance`'s default: how far one tick may carry a
+	// walking capsule down onto the ground, as it rolls off a ledge's edge.
+	constexpr float GROUND_SNAP = 0.5f;
+
+	// Removes the default `PlayerScriptsLoader` so the client runs no camera or
+	// control script; `PlayerModule` stays for the character controller.
+	void DropPlayerScriptsLoader(Store &store, Entity playerModule) {
+		REQUIRE(playerModule != engine::ecs::NULL_ENTITY);
+		const Entity loader =
+			store.FindFirstChild(store.ParentOf(playerModule), "PlayerScriptsLoader", false);
+		if (loader != engine::ecs::NULL_ENTITY) store.DestroyInstance(loader);
+	}
+
 	constexpr double TICK_RATE = 60.0;
 	constexpr float FRAME_SECONDS = 1.0f / static_cast<float>(TICK_RATE);
 
@@ -59,6 +76,9 @@ namespace {
 		WorldId Authority;
 		studio::PlayLink Link;
 		Entity Root;
+		// The authority's runtime, which binds the character controller as
+		// `Editor::BeginRun`'s `StartWorldScripts` does.
+		std::shared_ptr<engine::script::Runtime> Scripts;
 
 		explicit Session(float ledge = 0.0f, std::optional<float> gravity = std::nullopt) {
 			engine::parallel::Jobs::Start(1);
@@ -69,9 +89,13 @@ namespace {
 			settings.Name = Name("Scene");
 			settings.TickRate = TICK_RATE;
 			Authority = Worlds.Create(settings);
-			Worlds.Enter(Authority, [ledge](Store &store, engine::ecs::Scheduler &systems) {
+			Worlds.Enter(Authority, [this, ledge](Store &store, engine::ecs::Scheduler &systems) {
 				client::InstallPresentation(store, systems, 256);
 				engine::scene::InstallServices(store);
+				// The engine's default player scripts, as `Editor::PrepareWorld` installs
+				// them, for the character controller the run binds. Without the loader:
+				// this case aims the eye and holds the move itself.
+				DropPlayerScriptsLoader(store, engine::script::InstallDefaultPlayerScripts(store));
 				engine::physics::PreparePhysicsWorld(store);
 				engine::physics::RegisterPhysicsSystems(systems);
 				engine::scene::PrepareGravity(store);
@@ -94,6 +118,13 @@ namespace {
 					store.SetParent(spawn, engine::scene::WorkspaceOf(store));
 				}
 				store.SetInstanceName(spawn, "SpawnLocation");
+
+				engine::script::RuntimeLimits limits;
+				limits.Role = engine::script::HostRole::OfServer();
+				std::string failure;
+				Scripts = engine::game::StartWorldScripts(store, systems, limits, failure);
+				INFO(failure);
+				REQUIRE(Scripts != nullptr);
 			});
 
 			if (gravity.has_value()) {
@@ -276,8 +307,9 @@ TEST_CASE(
 TEST_CASE(
 	"a play client falls off a ledge, lands and jumps with the authority", "[studio][playlink][prediction]"
 ) {
-	// One tick of the fastest motion here: a walk plus a four stud fall.
-	const float tick = Vector3{16.0f, 9.0f, 0.0f}.Magnitude() * FRAME_SECONDS;
+	// One tick of the fastest motion here: a walk plus a four stud fall, and
+	// the ground snap that carries a rounded base down over the edge.
+	const float tick = Vector3{16.0f, 9.0f, 0.0f}.Magnitude() * FRAME_SECONDS + GROUND_SNAP;
 
 	Session session(4.0f);
 	for (int frame = 0; frame < 45; frame++) {
@@ -355,7 +387,8 @@ TEST_CASE(
 	CHECK(session.GravityIn(session.Link.ReplicaWorld()) == 20.0f);
 
 	// The fall off the ledge under it stays within a tick of the authority.
-	const float tick = Vector3{16.0f, std::sqrt(2.0f * 20.0f * 4.0f), 0.0f}.Magnitude() * FRAME_SECONDS;
+	const float tick =
+		Vector3{16.0f, std::sqrt(2.0f * 20.0f * 4.0f), 0.0f}.Magnitude() * FRAME_SECONDS + GROUND_SNAP;
 	const Vector3 authorityStart = session.AuthorityRoot();
 	const Vector3 drawnStart = *session.DrawnLimb();
 	session.Hold(true);

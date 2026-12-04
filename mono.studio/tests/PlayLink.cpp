@@ -42,6 +42,7 @@
 #include <engine/scene/Wire.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
+#include <engine/scene/characters/CharacterState.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
@@ -100,6 +101,15 @@ using engine::world::WorldSettings;
 using studio::PlayLink;
 
 namespace {
+	// Removes the default `PlayerScriptsLoader` so the client runs no camera or
+	// control script; `PlayerModule` stays for the character controller.
+	void DropPlayerScriptsLoader(Store &store, Entity playerModule) {
+		REQUIRE(playerModule != engine::ecs::NULL_ENTITY);
+		const Entity loader =
+			store.FindFirstChild(store.ParentOf(playerModule), "PlayerScriptsLoader", false);
+		if (loader != engine::ecs::NULL_ENTITY) store.DestroyInstance(loader);
+	}
+
 	constexpr double TICK_RATE = 60.0;
 	constexpr float FRAME_SECONDS = 1.0f / static_cast<float>(TICK_RATE);
 
@@ -1650,6 +1660,9 @@ TEST_CASE("a played character walks where the keyboard points it", "[studio][pla
 		client::InstallPresentation(store, systems, 256);
 
 		engine::scene::InstallServices(store);
+		// The engine's default player scripts, as `Editor::PrepareWorld` installs
+		// them: the character controller the Play run binds moves the walker.
+		(void)engine::script::InstallDefaultPlayerScripts(store);
 
 		engine::physics::PreparePhysicsWorld(store);
 		engine::physics::RegisterPhysicsSystems(systems);
@@ -1670,6 +1683,13 @@ TEST_CASE("a played character walks where the keyboard points it", "[studio][pla
 		const Entity ground = engine::scene::MakePart(store, floor);
 		store.SetInstanceName(ground, "SpawnLocation");
 		store.SetParent(ground, engine::scene::WorkspaceOf(store));
+
+		// The authority's scripts, as `Editor::BeginRun` starts them: what binds
+		// the character controller that walks the body.
+		engine::script::RuntimeLimits limits;
+		limits.Role = engine::script::HostRole::OfServer();
+		std::string failure;
+		REQUIRE(engine::game::StartWorldScripts(store, systems, limits, failure) != nullptr);
 	});
 
 	PlayLink link;
@@ -1702,11 +1722,8 @@ TEST_CASE("a played character walks where the keyboard points it", "[studio][pla
 		REQUIRE(body != nullptr);
 
 		// **Standing on the floor, and this is not a formality.** `Grounded` is
-		// the whole of what gates a jump, and `physics::GroundCharacters` gets it
-		// from a ray that starts inside the character's own collider - so a
-		// version of that function which rejects the caster by comparing the
-		// result rather than by excluding it from the query answers "falling"
-		// while the character rests perfectly still on a plate.
+		// the whole of what gates a jump, and the controller's step commits it
+		// from a capsule sweep that must not count the character's own collider.
 		CHECK(body->Grounded);
 	});
 
@@ -1754,24 +1771,21 @@ TEST_CASE("a played character walks where the keyboard points it", "[studio][pla
 	// query is invisible to every check above and is the whole of the bug to
 	// somebody holding the space bar.
 	//
-	// **From a standstill, and the wait is the point.** A character that has
-	// just walked is awake, and a jump off an awake body proves nothing about
-	// the commonest case there is: somebody stands still, the solver rests the
-	// body and `physics::Publish` takes its `scene::Motion` away, and *then*
-	// they press space. Jumping is the only input that has to wake a body it did
-	// not already move.
+	// **From a standstill**, the commonest case there is: somebody stands
+	// still and then presses space. The character's root is a kinematic body
+	// its controller moves, so it never sleeps; standing is a grounded,
+	// still `CharacterState`.
 	fixture.Worlds.Enter(link.ReplicaWorld(), [](Store &store) {
 		REQUIRE(engine::scene::SetLocalMove(store, Vector3{}, false));
 	});
 
 	fixture.Step(link, 180);
 
-	bool slept = false;
 	fixture.Worlds.Enter(fixture.Authority, [&](Store &store) {
-		slept = !store.Has<engine::scene::Motion>(root);
+		const auto *rig = store.Get<engine::scene::Character>(engine::scene::CharacterOf(store, player));
+		REQUIRE(rig != nullptr);
+		CHECK(engine::scene::CharacterStateOf(store, rig->Humanoid) == Name("Idle"));
 	});
-	INFO("the body never came to rest, so this case is not testing what it says");
-	CHECK(slept);
 
 	// Space, as the `ControlModule` turns it into `Humanoid.Jump = true`.
 	fixture.Worlds.Enter(link.ReplicaWorld(), [](Store &store) {
@@ -2823,6 +2837,10 @@ WalkTunnelsPortal(bool gpu, bool authorityVisual = false, bool diagonal = true, 
 		// Studio stores the authored script, then BeginRun starts it once.
 		client::InstallPresentation(store, systems, 256);
 		engine::scene::InstallServices(store);
+		// The engine's default player scripts, as `Editor::PrepareWorld` installs
+		// them, for the character controller the run binds. Without the loader:
+		// this case aims the eye and holds the move itself.
+		DropPlayerScriptsLoader(store, engine::script::InstallDefaultPlayerScripts(store));
 		engine::physics::PreparePhysicsWorld(store);
 		engine::physics::RegisterPhysicsSystems(systems);
 		engine::scene::PrepareGravity(store);

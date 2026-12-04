@@ -396,6 +396,35 @@ namespace engine::script {
 		//
 		// @since v0.26
 		CharacterRosterChanged,
+
+		// `humanoid.StateChanged(old, new)` - the character step committed a
+		// new `CharacterState`. Fired on the `Humanoid` at the barrier from
+		// `scene::CharacterStateEvents`, with the two state names.
+		//
+		// @since v0.26
+		HumanoidStateChanged,
+
+		// `humanoid.Died` - the committed state became `Dead`. No arguments.
+		//
+		// @since v0.26
+		HumanoidDied,
+
+		// `humanoid.Jumping(active)` - `Jumping` was entered (true) or left
+		// (false).
+		//
+		// @since v0.26
+		HumanoidJumping,
+
+		// `humanoid.FreeFalling(active)` - `Freefall` was entered or left.
+		//
+		// @since v0.26
+		HumanoidFreeFalling,
+
+		// `humanoid.Running(speed)` - `Running` was entered, with the
+		// horizontal speed, or `Idle` was entered from it, with zero.
+		//
+		// @since v0.26
+		HumanoidRunning,
 	};
 
 	// Whether a tree change is a player arriving in or leaving the `Players`

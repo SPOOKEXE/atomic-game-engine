@@ -62,6 +62,21 @@ namespace engine::script {
 	// a stale token does nothing.
 	void CharacterServiceReleaseDriver(ScriptCall &call);
 
+	// `humanoid:GetState()` -> string, the committed `CharacterState` name.
+	void HumanoidGetState(ScriptCall &call);
+
+	// `humanoid:ChangeState(name)` -> boolean. Queues a request the state
+	// policy reads on the next step; false when the queue is full or already
+	// holds it. The authority's.
+	void HumanoidChangeState(ScriptCall &call);
+
+	// `humanoid:SetStateEnabled(name, enabled)`. The policy skips a disabled
+	// state. The authority's.
+	void HumanoidSetStateEnabled(ScriptCall &call);
+
+	// `humanoid:GetStateEnabled(name)` -> boolean.
+	void HumanoidGetStateEnabled(ScriptCall &call);
+
 	// `CharacterService:GetDriver(character)` -> string, the lease kind's name.
 	// "None" on a client, which never holds the intent row.
 	void CharacterServiceGetDriver(ScriptCall &call);

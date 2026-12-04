@@ -57,6 +57,16 @@ namespace engine::script {
 		bool FireHostEvent(ecs::Entity subject, std::string_view event, HostArguments arguments) override;
 		void Release(HostCallback callback) override;
 
+		// --- the character controller (`LuauCharacterController.cpp`) -------
+
+		bool BindCharacterController(
+			ecs::Entity module, std::span<const ecs::Entity> reload, std::string &error
+		) override;
+		void UnbindCharacterController() override;
+		bool StepCharacter(CharacterStepFrame &frame, std::string &error) override;
+		bool AnimateCharacter(const CharacterAnimateFrame &frame, std::string &error) override;
+		void ReleaseCharacter(ecs::Entity humanoid) override;
+
 	  private:
 		// Both `Invoke`s; a null `result` lets the handler run as a coroutine.
 		bool InvokeCallback(HostCallback callback, HostArguments arguments, HostValue *result);

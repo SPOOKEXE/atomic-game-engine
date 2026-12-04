@@ -4,6 +4,7 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/script/CharacterController.hpp>
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/RemoteEvent.hpp>
 #include <engine/script/SourceCache.hpp>
@@ -218,15 +219,18 @@ namespace engine::script {
 			{"DescendantAdded", SignalKind::DescendantAdded},
 			{"DescendantRemoving", SignalKind::DescendantRemoving},
 			{"DidLoop", SignalKind::AnimationDidLoop},
+			{"Died", SignalKind::HumanoidDied},
 			{"DragContinue", SignalKind::GuiDragContinue},
 			{"DragEnd", SignalKind::GuiDragEnded},
 			{"DragStart", SignalKind::GuiDragBegan},
 			{"FocusLost", SignalKind::GuiFocusLost},
 			{"Focused", SignalKind::GuiFocused},
+			{"FreeFalling", SignalKind::HumanoidFreeFalling},
 			{"InputBegan", SignalKind::GuiInputBegan},
 			{"InputEnded", SignalKind::GuiInputEnded},
 			{"InsertRequested", SignalKind::GuiNodeInsertRequested},
 			{"Interacted", SignalKind::AffordanceInteracted},
+			{"Jumping", SignalKind::HumanoidJumping},
 			{"MessageReceived", SignalKind::TextChatMessageReceived},
 			{"MouseButton1Click", SignalKind::GuiActivated},
 			{"MouseButton1Down", SignalKind::GuiMouseButton1Down},
@@ -246,7 +250,9 @@ namespace engine::script {
 			{"OnParticleCollision", SignalKind::ParticleCollision},
 			{"PlayerAdded", SignalKind::PlayerAdded},
 			{"PlayerRemoving", SignalKind::PlayerRemoving},
+			{"Running", SignalKind::HumanoidRunning},
 			{"SendingMessage", SignalKind::TextChatSendingMessage},
+			{"StateChanged", SignalKind::HumanoidStateChanged},
 			{"Stopped", SignalKind::AnimationStopped},
 		};
 
@@ -1082,6 +1088,43 @@ namespace engine::script {
 			}
 			if (firstError.empty() && !failed.empty()) {
 				firstError = std::move(failed);
+			}
+		}
+		return firstError;
+	}
+
+	std::string PumpCharacterStates(lua_State *state, uint64_t &cursor) {
+		LuauContext &context = ContextOf(state);
+		const std::vector<scene::CharacterStateEvent> events =
+			scene::TakeCharacterStateEvents(*context.World, cursor);
+
+		std::string firstError;
+		const auto note = [&](std::string failed) {
+			if (firstError.empty() && !failed.empty()) firstError = std::move(failed);
+		};
+		const auto pushName = [&](core::Name name) {
+			const std::string_view text = name.IsValid() ? name.Text() : std::string_view("");
+			lua_pushlstring(state, text.data(), text.size());
+		};
+		const auto toggle = [&](SignalKind kind, ecs::Entity subject, bool active) {
+			lua_pushboolean(state, active);
+			note(FireSignal(state, kind, subject, 1));
+		};
+		for (const scene::CharacterStateEvent &event : events) {
+			// A handler earlier in this loop may have destroyed the humanoid.
+			if (!InstanceAlive(*context.World, event.Humanoid)) continue;
+			const CharacterStateSignals signals = CharacterStateSignalsOf(event);
+			pushName(event.From);
+			pushName(event.To);
+			note(FireSignal(state, SignalKind::HumanoidStateChanged, event.Humanoid, 2));
+			if (signals.LeftJumping) toggle(SignalKind::HumanoidJumping, event.Humanoid, false);
+			if (signals.LeftFreefall) toggle(SignalKind::HumanoidFreeFalling, event.Humanoid, false);
+			if (signals.Died) note(FireSignal(state, SignalKind::HumanoidDied, event.Humanoid, 0));
+			if (signals.EnteredJumping) toggle(SignalKind::HumanoidJumping, event.Humanoid, true);
+			if (signals.EnteredFreefall) toggle(SignalKind::HumanoidFreeFalling, event.Humanoid, true);
+			if (signals.Running) {
+				lua_pushnumber(state, signals.RunningSpeed);
+				note(FireSignal(state, SignalKind::HumanoidRunning, event.Humanoid, 1));
 			}
 		}
 		return firstError;

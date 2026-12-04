@@ -1,0 +1,273 @@
+#pragma once
+
+// The binding between the engine's characters and the Luau module
+// `StarterPlayer.CharacterController` names.
+//
+// **The engine owns the tick and the rows; the module owns the policy.** Every
+// fixed tick the authority builds one step frame per character (pose,
+// velocity, ground facts, intent, state, tuning), calls the module's
+// `Step(ctx)` through the world's Luau runtime, and commits what it staged:
+// transform, velocity, ground facts, facing and state, together. `ctx:Move`
+// is `physics::MoveCharacter`. After the commit `Animate(ctx)` runs. A
+// predicting client calls the same `Step` on a copy of its own character, with
+// `Predicting` set and nothing committed. There is no C++ fallback: with no
+// module bound, characters do not move.
+//
+// This file is VM-neutral. The Luau half (`ctx` as a table, the cached module
+// functions) is `scriptluau`'s `LuauCharacterController.cpp`.
+//
+// @tier L9 · shared
+// @since v0.26
+
+#include <engine/core/Name.hpp>
+#include <engine/core/types/CFrame.hpp>
+#include <engine/core/types/Vector3.hpp>
+#include <engine/ecs/Entity.hpp>
+#include <engine/ecs/StoreFwd.hpp>
+#include <engine/physics/MoveCharacter.hpp>
+#include <engine/scene/characters/CharacterState.hpp>
+#include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/characters/Intent.hpp>
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace engine::ecs {
+	class Scheduler;
+}
+
+namespace engine::scene {
+	struct Collider;
+}
+
+namespace engine::script {
+	class Runtime;
+
+	// How much `Humanoid.ExternalVelocity` keeps per second: a knock fades to a
+	// tenth of itself in a second.
+	inline constexpr float EXTERNAL_VELOCITY_DECAY = 0.1f;
+
+	// Unacknowledged inputs a predicting client replays after an authoritative
+	// update. Past this it snaps to the authority instead.
+	inline constexpr size_t PREDICTION_REPLAY_WINDOW = 32;
+
+	// One character's step: what `ctx` shows the module, and what the module
+	// staged through it. Built by the engine, read and written by the VM's
+	// `ctx` methods, committed (or, when predicting, copied back) after.
+	struct CharacterStepFrame {
+		ecs::Store *World = nullptr;
+		ecs::Entity Humanoid;
+		ecs::Entity Root;
+		ecs::Entity Model;
+		const scene::Collider *Collider = nullptr;
+
+		// `ctx.CFrame`, `Velocity`, `Grounded`, `GroundNormal`: the start of
+		// the tick, then the last `ctx:Move`'s answer.
+		core::CFrame Frame;
+		core::Vector3 Velocity;
+		core::Vector3 GroundNormal{0.0f, 1.0f, 0.0f};
+		ecs::Entity GroundEntity;
+		bool Grounded = false;
+
+		core::Vector3 ExternalVelocity;
+		scene::IntentCommand Intent;
+		scene::CharacterState State;
+		scene::Humanoid Tuning;
+		core::Vector3 Gravity{0.0f, -9.81f, 0.0f};
+		core::Vector3 RootMotion;
+		float RootMotionYaw = 0.0f;
+		float DeltaTime = 0.0f;
+		bool Predicting = false;
+
+		// What the module staged. `StagedState` invalid keeps the state.
+		core::Name StagedState;
+		std::optional<core::Vector3> StagedFacing;
+
+		// The Climbable surface the last move pushed into, for the commit.
+		ecs::Entity Climbed;
+
+		// How many `ctx:Move` calls the step made, and the last one's answer.
+		uint32_t Moves = 0;
+		physics::CharacterMoveResult Last;
+
+		// The velocity the last `ctx:Move` asked for, before it was resolved:
+		// what pushes a dynamic body it walked into.
+		core::Vector3 LastRequested;
+
+		// Sweeps the capsule by `velocity * DeltaTime` from the current pose
+		// and adopts the result. What `ctx:Move` calls.
+		const physics::CharacterMoveResult &Move(const core::Vector3 &velocity);
+
+		// Stages `direction`'s level heading as the facing; a zero direction
+		// is ignored. What `ctx:Face` calls.
+		void Face(const core::Vector3 &direction);
+	};
+
+	// What `Animate(ctx)` reads, after the commit.
+	struct CharacterAnimateFrame {
+		ecs::Entity Humanoid;
+		ecs::Entity Model;
+		ecs::Entity Animator;
+		core::Name State;
+		float StateElapsed = 0.0f;
+		core::Vector3 Velocity;
+		bool Grounded = false;
+		float DeltaTime = 0.0f;
+	};
+
+	// One world's binding state: which module is bound, against which
+	// sources, and which errors were already reported. Shared by the step
+	// systems and the client's prediction through `CharacterControllerOf`.
+	class CharacterControllerBinding {
+	  public:
+		explicit CharacterControllerBinding(std::shared_ptr<Runtime> runtime);
+
+		// The world's Luau runtime, or null once it is gone.
+		Runtime *Luau() const;
+
+		// Binds the module `StarterPlayer.CharacterController` names when it,
+		// or the source of any module under its `PlayerModule`, changed since
+		// the last call. Cheap when nothing did.
+		//
+		// @return Whether a `Step` is bound.
+		bool Refresh(ecs::Store &store);
+
+		// Runs the bound `Step` on `frame`. A failure leaves `frame`'s staged
+		// output meaningless and is reported once per binding revision.
+		//
+		// @return Whether `Step` returned normally.
+		bool Step(CharacterStepFrame &frame);
+
+		// Runs the bound `Animate`, when there is one.
+		void Animate(const CharacterAnimateFrame &frame);
+
+		// Drops what the runtime keeps for characters no longer stepped.
+		void Forget(ecs::Store &store);
+
+		// Turns on the double-run purity check: every authority `Step` runs
+		// twice on copies of one frame and a difference in staged output is
+		// reported once per revision. Off by default; costs a second `Step`.
+		bool CheckPurity = false;
+
+		// Moves on every rebind, so errors are reported once per revision.
+		uint32_t Revision() const {
+			return BoundRevision;
+		}
+
+		// The last binding or step error, for tests and panels.
+		const std::string &LastError() const {
+			return Error;
+		}
+
+	  private:
+		void Report(const std::string &message);
+
+		std::weak_ptr<Runtime> Owner;
+		ecs::Entity Module;
+		uint64_t Fingerprint = 0;
+		uint64_t CheckedChangeVersion = 0;
+		uint32_t BoundRevision = 0;
+		uint32_t ReportedRevision = 0;
+		bool Bound = false;
+		bool Checked = false;
+		std::string Error;
+		// Source key per module under the bound `PlayerModule`, as bound.
+		std::unordered_map<uint64_t, uint32_t> Sources;
+		// Humanoids `Animate` has seen, to release their graph tables.
+		std::vector<ecs::Entity> Animated;
+	};
+
+	// Makes a binding over `runtime` and publishes it for `store`, which is all
+	// `PredictCharacter` needs, and returns it. The caller keeps it alive; a
+	// host that predicts but never steps (a client's replica in a test) holds
+	// it itself.
+	//
+	// **Published beside the world, not in it.** The binding holds a VM, which
+	// no snapshot can carry or restore, so it is a process-local table keyed by
+	// the store rather than a resource: a replica that restores a joining
+	// snapshot keeps predicting.
+	std::shared_ptr<CharacterControllerBinding>
+	PublishCharacterController(ecs::Store &store, const std::shared_ptr<Runtime> &runtime);
+
+	// The binding published for `store`, or null.
+	std::shared_ptr<CharacterControllerBinding> CharacterControllerOf(const ecs::Store &store);
+
+	// Installs `character.step` and `character.animate` for `runtime`'s world
+	// and publishes the binding they share.
+	//
+	// `character.step` (PreSimulation, after intent is applied and before the
+	// physics step) runs on a world that owns its rows; a replica leaves
+	// stepping to its authority and only predicts. `character.animate` follows
+	// it and never runs while predicting.
+	//
+	// @param store     The world.
+	// @param scheduler Its systems.
+	// @param runtime   The runtime `game::StartWorldScripts` made; its
+	//                  `Luau()` runs the module.
+	void InstallCharacterController(
+		ecs::Store &store, ecs::Scheduler &scheduler, const std::shared_ptr<Runtime> &runtime
+	);
+
+	// One authority step for every character: build, `Step`, commit. What
+	// `character.step` runs.
+	//
+	// @return How many characters stepped.
+	size_t StepCharacters(ecs::Store &store, CharacterControllerBinding &binding);
+
+	// `Animate` for every character stepped this tick. What `character.animate`
+	// runs.
+	size_t AnimateCharacters(ecs::Store &store, CharacterControllerBinding &binding);
+
+	// Which of `Humanoid`'s per-state signals one committed change fires,
+	// beside `StateChanged`. Decided once here so both VMs' pumps agree.
+	struct CharacterStateSignals {
+		bool Died = false;
+		bool EnteredJumping = false;
+		bool LeftJumping = false;
+		bool EnteredFreefall = false;
+		bool LeftFreefall = false;
+		bool Running = false;
+		float RunningSpeed = 0.0f;
+	};
+
+	// The signals `event` fires: `Died` entering `Dead`, `Jumping` and
+	// `FreeFalling` with true entering and false leaving their state, and
+	// `Running` with the speed entering `Running` or with zero entering `Idle`
+	// from it.
+	CharacterStateSignals CharacterStateSignalsOf(const scene::CharacterStateEvent &event);
+
+	// A predicted copy of one character: what a client carries between its
+	// own inputs.
+	struct PredictedCharacter {
+		core::CFrame Frame;
+		core::Vector3 Velocity;
+		core::Vector3 Angular;
+		scene::Humanoid Humanoid;
+		scene::CharacterState State;
+	};
+
+	// Advances `character` by one input with the bound `Step`, `Predicting`
+	// set, against this world's colliders. Nothing in the store is written.
+	//
+	// @param store     The replica.
+	// @param root      The character's root, never its own obstacle. A root with
+	//                  no collider (one held for the camera) moves as the R6
+	//                  capsule.
+	// @param character The predicted copy, advanced.
+	// @param intent    The input, as the authority's intent row will hold it.
+	// @param seconds   The input's step.
+	// @return False when nothing is bound or `Step` failed; `character` is then
+	//         unchanged.
+	bool PredictCharacter(
+		ecs::Store &store,
+		ecs::Entity root,
+		PredictedCharacter &character,
+		const scene::IntentCommand &intent,
+		float seconds
+	);
+}

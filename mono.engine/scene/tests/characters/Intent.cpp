@@ -89,11 +89,6 @@ TEST_CASE("a world with no Players runs a character through a script lease", "[s
 	// Longer than one is clamped to one, so a script cannot outrun WalkSpeed.
 	CHECK(CommandOf(store, humanoid).Move.Magnitude() == Approx(1.0f));
 
-	REQUIRE(StepCharacters(store, TICK) == 1);
-	const Humanoid *steering = store.Get<Humanoid>(humanoid);
-	CHECK(steering->MoveDirection.X == Approx(1.0f));
-	CHECK(store.Get<Motion>(RootOf(store, model))->Linear.X == Approx(steering->WalkSpeed));
-
 	// A script's intent does not lapse: it holds until the script changes it.
 	for (int tick = 0; tick < 120; tick++)
 		store.AdvanceTick(TICK);
@@ -107,7 +102,7 @@ TEST_CASE("a world with no Players runs a character through a script lease", "[s
 	CHECK_FALSE(ReleaseDriver(store, humanoid, token));
 }
 
-TEST_CASE("a non-finite intent is refused and the jump latches until a step", "[scene][intent]") {
+TEST_CASE("a non-finite intent is refused and the jump latches until consumed", "[scene][intent]") {
 	Hosted world;
 	Store &store = world.Store_;
 	const Entity model = MakeCharacter(store, CharacterDesc{});
@@ -122,7 +117,7 @@ TEST_CASE("a non-finite intent is refused and the jump latches until a step", "[
 	// A later write that does not jump keeps the latched press.
 	REQUIRE(WriteIntent(store, humanoid, token, Vector3{0.0f, 0.0f, -1.0f}, false));
 	CHECK(CommandOf(store, humanoid).Jump);
-	(void)StepCharacters(store, TICK);
+	ConsumeJump(store, humanoid);
 	CHECK_FALSE(CommandOf(store, humanoid).Jump);
 }
 

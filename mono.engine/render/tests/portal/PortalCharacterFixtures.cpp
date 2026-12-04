@@ -12,6 +12,7 @@
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/physics/Characters.hpp>
+#include <engine/physics/MoveCharacter.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/render/portal/PortalImageImport.hpp>
@@ -39,11 +40,13 @@
 #include <cmath>
 #include <iostream>
 #include <sstream>
+#include <utility>
+#include <vector>
 
 TEST_SUITE_ID("engine.render.portalcharacterfixtures")
 TEST_DEPENDS("engine.scene.cameracontinuation")
 TEST_DEPENDS("engine.scene.surfacecameras")
-TEST_DEPENDS("engine.physics.characters")
+TEST_DEPENDS("engine.physics.movecharacter")
 TEST_DEPENDS("engine.render.worldpresentation")
 
 namespace {
@@ -57,6 +60,43 @@ namespace {
 	const core::Name PIPELINE("character.fixture.pbr");
 	const core::Name CUBE("character.fixture.cube");
 	const core::Name WHITE("character.fixture.white");
+
+	// A stand-in for the bound Luau controller, which a render suite does not
+	// run: the walk at the intent times `WalkSpeed`, gravity while airborne,
+	// through `physics::MoveCharacter`, committed as the step commits.
+	void WalkCharacters(ecs::Store &store) {
+		std::vector<std::pair<ecs::Entity, ecs::Entity>> walkers;
+		store.Each<const scene::Humanoid>([&](ecs::Entity row, const scene::Humanoid &humanoid) {
+			const ecs::Entity root = humanoid.RootPart == ecs::NULL_ENTITY ? row : humanoid.RootPart;
+			if (store.Has<scene::CharacterRoot>(root) && store.Has<scene::Simulated>(root))
+				walkers.emplace_back(row, root);
+		});
+		const float delta = static_cast<float>(store.Time().Delta);
+		for (const auto &[row, root] : walkers) {
+			scene::Humanoid humanoid = *store.Get<scene::Humanoid>(row);
+			const scene::IntentCommand intent = scene::CommandOf(store, row);
+			Vector3 velocity = intent.Move * humanoid.WalkSpeed;
+			const scene::Motion *motion = store.Get<scene::Motion>(root);
+			velocity.Y = humanoid.Grounded ? 0.0f : (motion ? motion->Linear.Y : 0.0f) - 9.81f * delta;
+			physics::CharacterMoveParams params;
+			params.GroundEntity = humanoid.Grounded ? humanoid.GroundEntity : ecs::NULL_ENTITY;
+			const physics::CharacterMoveResult moved = physics::MoveCharacter(
+				store,
+				root,
+				*store.Get<scene::Collider>(root),
+				store.Get<scene::Transform>(root)->Frame,
+				velocity,
+				delta,
+				params
+			);
+			store.GetMutable<scene::Transform>(root)->Frame = moved.Frame;
+			store.Set(root, scene::Motion{moved.Velocity, {}});
+			humanoid.Grounded = moved.Grounded;
+			humanoid.GroundEntity = moved.GroundEntity;
+			humanoid.MoveDirection = intent.Move;
+			store.Set(row, humanoid);
+		}
+	}
 
 	struct Walk {
 		ecs::Store World{"character.fixture"};
@@ -99,6 +139,12 @@ namespace {
 			scene::PrepareGravity(World);
 			physics::RegisterPhysicsSystems(Scheduler);
 			physics::RegisterCharacterSystems(Scheduler);
+			Scheduler.Add(
+				"test.walk",
+				ecs::Phase::PreSimulation,
+				WalkCharacters,
+				ecs::SystemOrder{{}, {}, {}, {"character.link"}}
+			);
 			scene::RegisterGravitySystem(Scheduler);
 			Scheduler.Add("capture-previous", ecs::Phase::PreSimulation, scene::CapturePreviousTransforms);
 			Box(CFrame(Vector3{0, -.5f, 8}), {32, 1, 16}, {.3f, .3f, .3f});

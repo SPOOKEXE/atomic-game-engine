@@ -387,7 +387,26 @@ namespace engine::script {
 		// recording depends on, so there is one implementation and each binding
 		// supplies only the resume. See `ChildWaiters.hpp`.
 		ChildWaiters Waiters;
+
+		// The bound character controller: registry refs to its functions and
+		// to the reused `ctx` tables, and the step frame `ctx`'s methods act on
+		// while a `Step` runs. See `LuauCharacterController.cpp`.
+		struct CharacterController {
+			int Step = LUA_NOREF;
+			int Animate = LUA_NOREF;
+			int Context = LUA_NOREF;
+			int Intent = LUA_NOREF;
+			int Tuning = LUA_NOREF;
+			int Requests = LUA_NOREF;
+			int Disabled = LUA_NOREF;
+			int Graphs = LUA_NOREF;
+			CharacterStepFrame *Frame = nullptr;
+		} Character;
 	};
+
+	// Grants a host entry its own step budget: moves the mark, as `Run`,
+	// `Heartbeat` and `Invoke` do.
+	void GrantHostEntryBudget(lua_State *state);
 
 	// Reports whether a thread has a scheduled resume.
 	//
@@ -1120,6 +1139,10 @@ namespace engine::script {
 	// @param cursor The runtime's position in the event sequence.
 	// @return The first error a handler raised, or empty.
 	std::string PumpAnimationEvents(lua_State *state, uint64_t &cursor);
+
+	// Fires `Humanoid.StateChanged` and the per-state signals beside it for
+	// the character step's committed changes since `cursor`.
+	std::string PumpCharacterStates(lua_State *state, uint64_t &cursor);
 
 	// Delivers what a pointer did to the 2D tree since the last beat.
 	//

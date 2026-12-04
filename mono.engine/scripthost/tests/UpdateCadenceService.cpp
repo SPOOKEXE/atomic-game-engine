@@ -12,6 +12,8 @@
 #include <engine/scene/UpdateCadence.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/script/CharacterController.hpp>
+#include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/UpdateCadenceService.hpp>
 #include <engine/scripthost/Runtime.hpp>
@@ -24,6 +26,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -155,8 +158,13 @@ namespace {
 		effects::RegisterEffectClasses();
 		Store store("town_cadence_same_world_crowd");
 		physics::PreparePhysicsWorld(store);
-		const auto runtime = script::MakeRuntime(store, language);
+		// The citizens walk by the default character controller, run in a Luau
+		// runtime beside a JavaScript town as a world's companion runs it.
+		scene::InstallServices(store);
+		REQUIRE(script::InstallDefaultPlayerScripts(store) != ecs::NULL_ENTITY);
+		const std::shared_ptr<script::Runtime> runtime = script::MakeRuntime(store, language);
 		REQUIRE(runtime != nullptr);
+		if (language != Language::Luau) runtime->SetCompanion(script::MakeRuntime(store, Language::Luau));
 		const Entity workspace = scene::WorkspaceOf(store);
 		REQUIRE(workspace != ecs::NULL_ENTITY);
 		ecs::AttributeValue population;
@@ -222,6 +230,7 @@ namespace {
 		ecs::Scheduler scheduler;
 		physics::RegisterPhysicsSystems(scheduler);
 		physics::RegisterCharacterSystems(scheduler);
+		script::InstallCharacterController(store, scheduler, runtime);
 
 		struct BeforeTick {
 			std::array<uint64_t, 2> Generations{};

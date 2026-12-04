@@ -7,6 +7,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/CharacterOutfits.hpp>
+#include <engine/scene/characters/CharacterState.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Intent.hpp>
@@ -257,6 +258,47 @@ namespace engine::script {
 		RequireAuthority(call, "CharacterService:ReleaseDriver");
 		const Entity humanoid = CharacterHumanoid(call, 0, "ReleaseDriver");
 		(void)scene::ReleaseDriver(call.World(), humanoid, ReadToken(call, 1, "ReleaseDriver"));
+	}
+
+	namespace {
+		// The longest state name a script may name, so a request cannot intern
+		// an arbitrarily long string.
+		constexpr size_t MAXIMUM_STATE_NAME = 64;
+
+		// A state name argument: a non-empty string.
+		core::Name ReadState(ScriptCall &call, size_t index, const char *method) {
+			const std::string name = call.AsString(index);
+			if (name.empty() || name.size() > MAXIMUM_STATE_NAME)
+				call.Raise((std::string(method) + " needs a state name of 1 to 64 characters").c_str());
+			return core::Name(name);
+		}
+	}
+
+	void HumanoidGetState(ScriptCall &call) {
+		RequireClass(call, "Humanoid", "GetState");
+		call.ReturnString(scene::CharacterStateOf(call.World(), call.Subject()).Text());
+	}
+
+	void HumanoidChangeState(ScriptCall &call) {
+		RequireClass(call, "Humanoid", "ChangeState");
+		RequireAuthority(call, "Humanoid:ChangeState");
+		const core::Name state = ReadState(call, 0, "Humanoid:ChangeState");
+		call.ReturnBoolean(scene::RequestCharacterState(call.World(), call.Subject(), state));
+	}
+
+	void HumanoidSetStateEnabled(ScriptCall &call) {
+		RequireClass(call, "Humanoid", "SetStateEnabled");
+		RequireAuthority(call, "Humanoid:SetStateEnabled");
+		const core::Name state = ReadState(call, 0, "Humanoid:SetStateEnabled");
+		const bool enabled = call.OptionalBoolean(1, true);
+		if (!scene::SetCharacterStateEnabled(call.World(), call.Subject(), state, enabled))
+			call.Raise("Humanoid:SetStateEnabled: too many states are disabled");
+	}
+
+	void HumanoidGetStateEnabled(ScriptCall &call) {
+		RequireClass(call, "Humanoid", "GetStateEnabled");
+		const core::Name state = ReadState(call, 0, "Humanoid:GetStateEnabled");
+		call.ReturnBoolean(scene::CharacterStateEnabled(call.World(), call.Subject(), state));
 	}
 
 	void CharacterServiceGetDriver(ScriptCall &call) {

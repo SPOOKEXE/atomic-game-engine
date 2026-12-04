@@ -15,6 +15,7 @@
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/Characters.hpp>
+#include <engine/physics/MoveCharacter.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/physics/Wormholes.hpp>
 #include <engine/scene/Components.hpp>
@@ -54,6 +55,50 @@ namespace {
 		const uint32_t lease = engine::scene::ImplicitScriptDriver(store, humanoid);
 		REQUIRE(lease != 0);
 		REQUIRE(engine::scene::WriteIntent(store, humanoid, lease, move, jump));
+	}
+}
+
+namespace {
+	// A stand-in for the bound Luau controller, which this module cannot run:
+	// each character walks at its intent times `WalkSpeed`, jumps when told
+	// to on the ground, falls under gravity, and moves through
+	// `physics::MoveCharacter` with the result committed as the step does.
+	void WalkCharacters(engine::ecs::Store &store) {
+		using engine::scene::Humanoid;
+		std::vector<std::pair<engine::ecs::Entity, engine::ecs::Entity>> walkers;
+		store.Each<const Humanoid>([&](engine::ecs::Entity row, const Humanoid &humanoid) {
+			const engine::ecs::Entity root =
+				humanoid.RootPart == engine::ecs::NULL_ENTITY ? row : humanoid.RootPart;
+			if (store.Has<engine::scene::CharacterRoot>(root) && store.Has<engine::scene::Simulated>(root))
+				walkers.emplace_back(row, root);
+		});
+		const float delta = static_cast<float>(store.Time().Delta);
+		for (const auto &[row, root] : walkers) {
+			Humanoid humanoid = *store.Get<Humanoid>(row);
+			const engine::scene::IntentCommand intent = engine::scene::CommandOf(store, row);
+			engine::core::Vector3 velocity = intent.Move * humanoid.WalkSpeed;
+			const engine::scene::Motion *motion = store.Get<engine::scene::Motion>(root);
+			velocity.Y = humanoid.Grounded ? 0.0f : (motion ? motion->Linear.Y : 0.0f) - 9.81f * delta;
+			if (intent.Jump && humanoid.Grounded) velocity.Y = humanoid.JumpSpeed;
+			engine::physics::CharacterMoveParams params;
+			params.GroundEntity = humanoid.Grounded ? humanoid.GroundEntity : engine::ecs::NULL_ENTITY;
+			const engine::physics::CharacterMoveResult moved = engine::physics::MoveCharacter(
+				store,
+				root,
+				*store.Get<engine::scene::Collider>(root),
+				store.Get<engine::scene::Transform>(root)->Frame,
+				velocity,
+				delta,
+				params
+			);
+			store.GetMutable<engine::scene::Transform>(root)->Frame = moved.Frame;
+			store.Set(root, engine::scene::Motion{moved.Velocity, {}});
+			humanoid.Grounded = moved.Grounded;
+			humanoid.GroundEntity = moved.GroundEntity;
+			humanoid.MoveDirection = intent.Move;
+			store.Set(row, humanoid);
+			engine::scene::ConsumeJump(store, row);
+		}
 	}
 }
 
@@ -127,10 +172,17 @@ namespace {
 			if (walkers) engine::scene::RegisterGravitySystem(Ticks);
 			engine::physics::RegisterPhysicsSystems(Ticks);
 			// The character systems register the wormhole systems too.
-			if (walkers)
+			if (walkers) {
 				engine::physics::RegisterCharacterSystems(Ticks);
-			else
+				Ticks.Add(
+					"test.walk",
+					Phase::PreSimulation,
+					WalkCharacters,
+					engine::ecs::SystemOrder{{}, {}, {}, {"character.link"}}
+				);
+			} else {
 				engine::physics::RegisterWormholeSystems(Ticks);
+			}
 		}
 
 		Entity Mouth(Vector3 position) {

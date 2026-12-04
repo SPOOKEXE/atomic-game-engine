@@ -623,6 +623,10 @@ namespace engine::script {
 		return BoundsOf(state).Context;
 	}
 
+	void GrantHostEntryBudget(lua_State *state) {
+		BoundsOf(state).StepsBase = BoundsOf(state).StepsTaken;
+	}
+
 	HostRole ExecutionRole(lua_State *state) {
 		LuauContext &context = ContextOf(state);
 		lua_Debug frame{};
@@ -1656,6 +1660,12 @@ namespace engine::script {
 			// after the tree so a handler finds the world those signals agreed on.
 			ENGINE_PROFILE_CAT("script animation", core::ProfileCategory::Script);
 			note(PumpAnimationEvents(State, AnimationEventCursor));
+		}
+		{
+			// The character step's state changes, beside the animation reports
+			// they usually explain.
+			ENGINE_PROFILE_CAT("script character states", core::ProfileCategory::Script);
+			note(PumpCharacterStates(State, CharacterStateCursor));
 		}
 		{
 			// **Still inside step 2 - "what the previous barrier recorded" -

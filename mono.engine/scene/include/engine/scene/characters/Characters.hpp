@@ -3,8 +3,8 @@
 // The blocky thing a player drives, and how it is put together.
 //
 // **One body and five passengers.** A character looks like six parts and is
-// simulated as one: `HumanoidRootPart` is the whole capsule - a box the full
-// height of the character - and the head, torso, arms and legs are anchored
+// simulated as one: `HumanoidRootPart` is the whole capsule - an upright
+// capsule the full height of the character - and the head, torso, arms and legs are anchored
 // parts carried along by `PoseCharacters`. Roblox welds six colliders together
 // with `Motor6D`s and lets the solver hold them in formation; that needs joints,
 // a constraint solver that respects them, and a mass distribution nobody
@@ -95,6 +95,16 @@ namespace engine::scene {
 		uint32_t Count = 0;
 	};
 
+	// Marks a character's root part: the bound controller's step moves it
+	// through `physics::MoveCharacter` and commits its transform, so
+	// `physics::IntegrateMotion` leaves it alone. The root stays a kinematic
+	// body with a `Motion`, so the solver pushes what it walks into and sees
+	// its velocity. `MakeCharacter` adds it, and the step adds it to any other
+	// root it moves.
+	//
+	// @since v0.26
+	struct CharacterRoot {};
+
 	// Marks a model some player's roster holds, so `ReclaimOrphanedCharacters`
 	// can tell a character whose player left from an NPC that never had one.
 	// Says nothing about which player: that is `PlayerOf`.
@@ -169,14 +179,17 @@ namespace engine::scene {
 		std::string_view Outfit;
 	};
 
-	// How tall a character is, in metres, from its feet to the top of its head.
-	//
-	// **Stated once here and read by everything that has to agree with it.**
-	// `Humanoid::Height` defaults to the same figure and `GroundCharacters`
-	// takes half of it to find the feet - a rig whose parts added up to
-	// something else would cast its ground ray from inside its own shins, which
-	// is a character that can never jump and gives no clue why.
-	inline constexpr float CHARACTER_HEIGHT = 5.0f;
+	// The R6 root capsule's radius, in metres: `Collider::Extent.X`.
+	inline constexpr float R6_CAPSULE_RADIUS = 1.0f;
+
+	// Half the distance between the R6 capsule's hemisphere centres, in metres:
+	// `Collider::Extent.Y`.
+	inline constexpr float R6_CAPSULE_HALF_SEGMENT = 1.5f;
+
+	// How tall a character is, in metres, from its feet to the top of its head:
+	// the capsule's full height. The rig's parts add up to it, and the root
+	// part's `Size` is the capsule's bounds.
+	inline constexpr float CHARACTER_HEIGHT = 2.0f * (R6_CAPSULE_RADIUS + R6_CAPSULE_HALF_SEGMENT);
 
 	// What the limb a character holds things with is called.
 	//
@@ -312,7 +325,7 @@ namespace engine::scene {
 	// it, and a caller wanting the *transition* cannot derive it from a number.
 	//
 	// What happens at zero is `UpdateRespawns`', not this function's: the body
-	// stays where it fell, `StepCharacters` stops driving it, and the respawn
+	// stays where it fell, the state policy holds it in `Dead`, and the respawn
 	// clock starts. Destroying it here would be the old rule - a character dying
 	// by being destroyed - wearing a new name.
 	//
@@ -359,7 +372,7 @@ namespace engine::scene {
 	//
 	// **So the corpse stays for the delay and is then replaced**, which is the
 	// visible half of the change and the whole of what Roblox does: a body at
-	// zero health is left where it fell, `StepCharacters` stops driving it, and
+	// zero health is left where it fell, the state policy holds it in `Dead`, and
 	// `LoadCharacter` destroys it at the deadline on its way to building the next
 	// one. Nothing had to be added to do the destroying - that function has
 	// removed the old body since v0.14.

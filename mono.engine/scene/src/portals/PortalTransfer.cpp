@@ -14,6 +14,7 @@
 #include <engine/scene/characters/Accessories.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/CharacterOutfits.hpp>
+#include <engine/scene/characters/CharacterState.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Intent.hpp>
@@ -96,6 +97,8 @@ namespace engine::scene {
 			CharacterLimb,
 			CharacterOutfit,
 			CharacterIntent,
+			CharacterState,
+			CharacterRoot,
 			Humanoid,
 			NetworkOwner,
 			PlayerIdentity,
@@ -171,8 +174,10 @@ namespace engine::scene {
 					   static_cast<uint8_t>(value.Kind) <= static_cast<uint8_t>(DriverKind::Replay);
 			else if constexpr (std::is_same_v<T, Humanoid>)
 				return Finite(value.MoveDirection) && Finite(value.WalkSpeed) && Finite(value.JumpSpeed) &&
-					   Finite(value.Height) && Finite(value.GroundTolerance) && Finite(value.Health) &&
-					   Finite(value.MaxHealth) && value.Height > 0;
+					   Finite(value.Height) && Finite(value.GroundSnapDistance) && Finite(value.StepHeight) &&
+					   Finite(value.MaxSlopeAngle) && Finite(value.GroundNormal) &&
+					   Finite(value.ExternalVelocity) && Finite(value.Health) && Finite(value.MaxHealth) &&
+					   value.Height > 0;
 			else if constexpr (std::is_same_v<T, PhysicsProperties>)
 				return Finite(value.Density) && Finite(value.Friction) && Finite(value.Elasticity);
 			else if constexpr (std::is_same_v<T, Visual>)
@@ -659,6 +664,8 @@ namespace engine::scene {
 							if (!valid) return;
 							value = *source;
 						}
+						// The support is the source world's; the destination finds its own.
+						if constexpr (std::is_same_v<T, Humanoid>) value.GroundEntity = NULL_ENTITY;
 						References(value, [&](Entity &reference) {
 							const std::string target =
 								reference == NULL_ENTITY ? std::string() : key(reference);
@@ -978,7 +985,10 @@ namespace engine::scene {
 						value.WalkSpeed *= through.Scale;
 						value.JumpSpeed *= through.Scale;
 						value.Height *= through.Scale;
-						value.GroundTolerance *= through.Scale;
+						value.GroundSnapDistance *= through.Scale;
+						value.StepHeight *= through.Scale;
+						value.ExternalVelocity = through.Rotate(value.ExternalVelocity) * through.Scale;
+						value.GroundNormal = through.Rotate(value.GroundNormal);
 					}
 					const auto &descriptor = ecs::Components::Describe(ecs::Components::Assigned<T>());
 					ByteWriter writer;

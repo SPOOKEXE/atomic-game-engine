@@ -27,10 +27,9 @@ namespace engine::scene {
 
 	// What makes a part a character somebody drives.
 	//
-	// **Deliberately small.** `ROADMAP.md` says "basic character controls" and the
-	// instruction beside it says to spend the time on the particles instead, so
-	// this is a capsule, a speed, a jump, a life and whether the ground is under
-	// it - and not a state machine, an animator, a ladder or a swim.
+	// Tuning the bound Luau controller reads (`ctx.Humanoid`), the life, and
+	// the ground facts the step commits. Movement policy is the controller's
+	// (`CharacterController.Motor`); the state is `CharacterState` beside this.
 	//
 	// **The life arrived at v0.15 and it is what "dead" means.** Until then a
 	// character died by being destroyed and `UpdateRespawns` measured the delay
@@ -55,14 +54,28 @@ namespace engine::scene {
 		// no padding between this and the vector below it.
 		ecs::Entity RootPart;
 
+		// What the last step stood on, or null while airborne. Committed by the
+		// step from `physics::MoveCharacter`; the next step rides it.
+		ecs::Entity GroundEntity;
+
 		// Which way the character walked on the last step, in world space.
 		//
-		// **The committed output, not the input.** `StepCharacters` writes it
+		// **The committed output, not the input.** The character step writes it
 		// from the `CharacterIntent` it acted on, which is Roblox's
 		// `MoveDirection`: read-only to scripts, which steer through
 		// `Humanoid:Move` or a driver lease instead. A direction and not a
 		// velocity: how fast it goes is `WalkSpeed`.
 		core::Vector3 MoveDirection;
+
+		// The walkable ground's normal as of the last step, straight up while
+		// airborne. Read-only to scripts.
+		core::Vector3 GroundNormal{0.0f, 1.0f, 0.0f};
+
+		// Knockback and impulses on the character, in metres per second.
+		// `BasePart:ApplyImpulse` on the root adds to it, each step decays it
+		// (`EXTERNAL_VELOCITY_DECAY`) and the motor adds what is left. Read-only
+		// to scripts.
+		core::Vector3 ExternalVelocity;
 
 		// How fast it walks, in metres per second.
 		//
@@ -94,27 +107,30 @@ namespace engine::scene {
 		// h = 2.5 m gives 7.
 		float JumpSpeed = 7.0f;
 
-		// How tall the capsule is, in metres.
-		//
-		// **The one capsule dimension that lives here, and the width
-		// deliberately does not.** A `Radius` sat beside this from v0.10 to
-		// v0.19 with two writers and no reader anywhere in the tree - the
-		// physics sweep takes the width from `Collider::Extent`, which is the
-		// row the broad phase and the narrow phase both already read, and a
-		// second answer to how wide a character is is the duplication root
-		// `AGENTS.md` rule 2 opens by refusing. This one is different: the
-		// ground ray's origin is `Position - Height/2` and there is no collider
-		// field that says where the feet are.
+		// How tall the character is, in metres: `Humanoid.HipHeight` to
+		// scripts. Movement does not read it; the capsule's size is
+		// `Collider::Extent` on the root, the one source of radius and half
+		// segment.
 		float Height = 5.0f;
 
-		// How far below the feet counts as standing on something.
+		// How far below the feet walkable ground is still stood on, in metres.
+		// `physics::MoveCharacter` snaps a walking body down onto it, which is
+		// what keeps a character on the ground walking down stairs and slopes.
+		// Never applied while rising, so a jump leaves the ground.
+		float GroundSnapDistance = 0.5f;
+
+		// The tallest ledge the character walks up without jumping, in metres.
 		//
-		// **Not zero, and this is the number that decides whether walking down a
-		// slope feels right.** A ray exactly to the feet loses the ground for a
-		// frame every time the character steps off a lip, so it falls and lands
-		// repeatedly on a surface it never actually left. A tenth of a metre of
-		// tolerance is what turns that into walking.
-		float GroundTolerance = 0.15f;
+		// A fifth of the R6 height, about a real step. Roblox's 2 studs is
+		// about 0.6 m; a metre here lets the 1 m radius capsule climb a kerb
+		// as tall as its own rounded base.
+		float StepHeight = 1.0f;
+
+		// The steepest ground it stands on, in degrees from level. Steeper is a
+		// wall going up and a slide coming down. 53.13 is a surface normal with
+		// an up component of 0.6, the engine's walkable limit before this was
+		// a per-humanoid figure.
+		float MaxSlopeAngle = 53.13f;
 
 		// How much life is left. Zero is dead.
 		//
@@ -144,7 +160,7 @@ namespace engine::scene {
 		// **Roblox's field, and Roblox's default.** A humanoid with no facing
 		// logic at all is not "facing forward" - it is frozen at whatever
 		// orientation it spawned with, because nothing but this flag decides
-		// what `StepCharacters` does with `Motion::Angular.Y`. Off is a real
+		// what the motor does with the facing. Off is a real
 		// case: a vehicle seat or a turret drives its own facing and would
 		// otherwise fight this every tick.
 		//
@@ -152,7 +168,7 @@ namespace engine::scene {
 		bool AutoRotate = true;
 
 		// Explicit padding. An `ecs::Entity` aligns to eight, so this object
-		// rounds up to a multiple of eight: 8 + 12 + 24 + 3 + 1 is 48.
+		// rounds up to a multiple of eight: 16 + 36 + 32 + 3 + 1 is 88.
 		// `engine.scene.controls` measures the size against the sum of the
 		// members, so a field added in the middle fails there rather than
 		// writing uninitialised bytes into a snapshot.
@@ -162,7 +178,7 @@ namespace engine::scene {
 	// Whether a humanoid has run out of life.
 	//
 	// **One spelling of the comparison, because three passes ask it.**
-	// `StepCharacters` refuses to drive a dead body, `UpdateRespawns` starts the
+	// the state policy's `Dead`, `UpdateRespawns` starts the
 	// respawn clock from it and `TakeDamage` uses it to make a death happen once
 	// - and `<= 0` written out three times is three chances for one of them to
 	// become `< 0` and quietly stop agreeing with the other two.
@@ -175,7 +191,7 @@ namespace engine::scene {
 	// Holds a humanoid's life inside its ceiling: `MaxHealth` at least zero and
 	// `Health` in [0, MaxHealth], a NaN of either reading as zero. Every engine
 	// write to either field goes through this: `TakeDamage`, the script
-	// properties, spawn, portal arrival, and `StepCharacters` for rows that
+	// properties, spawn, portal arrival, and the character step for rows that
 	// arrived another way (a replicated delta, a loaded snapshot, a raw
 	// `Store::Set`).
 	//
@@ -192,65 +208,11 @@ namespace engine::scene {
 	// Missing or destroyed targets return NULL_ENTITY and leave the camera free.
 	ecs::Entity CameraSubjectRoot(const ecs::Store &store, ecs::Entity camera);
 
-	// Applies each humanoid's `CharacterIntent` to its body, plus any
-	// `RootMotionDrive` recorded for that body this tick, and commits
-	// `Humanoid::MoveDirection`. A latched jump is consumed whether or not the
-	// body was on the ground to take it.
-	//
-	// **In the simulation and against the fixed tick**, because it writes a
-	// `Motion` the physics step integrates. Whatever writes the intent may run
-	// in either phase, but this must not.
-	//
-	// **A dead humanoid is skipped, which is what makes a body stay where it
-	// fell.** Roblox leaves the corpse for `Player.RespawnTime` and then replaces
-	// it; the gate is here rather than on the intent because this is the half
-	// that reaches a `Motion` - a dead character keeps whatever momentum killed
-	// it and then falls, instead of walking on with the last direction its owner
-	// pressed.
-	//
-	// **Ground detection is a downward ray and the query is the caller's.** This
-	// module may not link `physics`, so `Grounded` is read rather than computed:
-	// whoever installs these systems runs the raycast and writes the flag, exactly
-	// as `replication::DistancePriority::Blocked` takes its occlusion from
-	// outside. `client::InstallControls` is that caller.
-	//
-	// @param store The world.
-	// @param delta The tick's own delta, in seconds.
-	// @return How many humanoids moved.
-	size_t StepCharacters(ecs::Store &store, float delta);
-
-	// The facing a step turns toward: the intent's when it names one, otherwise
-	// nothing (face the walk).
-	std::optional<core::Vector3> FacingOf(const IntentCommand &command);
-
-	// Drives one humanoid's body for a tick: the walk replaces the horizontal
-	// velocity, a jump on the ground sets the vertical, and the body turns
-	// toward `facing`, or its walk, at the character turn rate. Commits
-	// `command.Move` as `Humanoid::MoveDirection`.
-	//
-	// `StepCharacters` runs it for every humanoid. A client runs it for the
-	// character it predicts, so the two drive a body the same way.
-	//
-	// @param humanoid The humanoid; its committed direction is written.
-	// @param command  What the intent asks for this tick.
-	// @param motion   The body's velocity, written.
-	// @param frame    The body's pose, for the facing turn.
-	// @param facing   What `FacingOf` answered.
-	// @param delta    The tick's length, in seconds.
-	void DriveHumanoid(
-		Humanoid &humanoid,
-		const IntentCommand &command,
-		Motion &motion,
-		const core::CFrame &frame,
-		const std::optional<core::Vector3> &facing,
-		float delta
-	);
-
 	// The `Humanoid` class id, registering the scene tree on first call.
 	//
 	// The third of the tree's class accessors, beside `scene::PartClass` and
 	// `scene::CameraClass` - it lives here rather than in `Part.hpp` because a
-	// humanoid is the thing this file steers, and `StepCharacters` is the
+	// humanoid is the thing this file describes, and the character step is the
 	// reason the class exists at all.
 	//
 	// @return The class id.

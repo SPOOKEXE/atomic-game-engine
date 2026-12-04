@@ -43,6 +43,7 @@
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/script/Capabilities.hpp>
+#include <engine/script/CharacterController.hpp>
 #include <engine/script/Datatypes.hpp>
 #include <engine/script/DateTime.hpp>
 #include <engine/script/InstanceShim.hpp>
@@ -1528,6 +1529,46 @@ namespace engine::script {
 		return firstError;
 	}
 
+	std::string PumpJsCharacterStates(JSContext *context, uint64_t &cursor) {
+		JsContext &bound = JsOf(context);
+		const std::vector<scene::CharacterStateEvent> events =
+			scene::TakeCharacterStateEvents(*bound.World, cursor);
+
+		std::string firstError;
+		const auto note = [&](std::string failed) {
+			if (firstError.empty() && !failed.empty()) firstError = std::move(failed);
+		};
+		const auto fire = [&](SignalKind kind, ecs::Entity subject, JSValue argument) {
+			note(FireJsSignal(context, kind, subject, 1, &argument));
+			JS_FreeValue(context, argument);
+		};
+		for (const scene::CharacterStateEvent &event : events) {
+			// The Luau pump's rule: a handler may have destroyed the humanoid.
+			if (!InstanceAlive(*bound.World, event.Humanoid)) continue;
+			const CharacterStateSignals signals = CharacterStateSignalsOf(event);
+			const std::string_view from = event.From.IsValid() ? event.From.Text() : std::string_view("");
+			const std::string_view to = event.To.Text();
+			JSValue names[2] = {
+				JS_NewStringLen(context, from.data(), from.size()),
+				JS_NewStringLen(context, to.data(), to.size())
+			};
+			note(FireJsSignal(context, SignalKind::HumanoidStateChanged, event.Humanoid, 2, names));
+			JS_FreeValue(context, names[0]);
+			JS_FreeValue(context, names[1]);
+			if (signals.LeftJumping) fire(SignalKind::HumanoidJumping, event.Humanoid, JS_FALSE);
+			if (signals.LeftFreefall) fire(SignalKind::HumanoidFreeFalling, event.Humanoid, JS_FALSE);
+			if (signals.Died)
+				note(FireJsSignal(context, SignalKind::HumanoidDied, event.Humanoid, 0, nullptr));
+			if (signals.EnteredJumping) fire(SignalKind::HumanoidJumping, event.Humanoid, JS_TRUE);
+			if (signals.EnteredFreefall) fire(SignalKind::HumanoidFreeFalling, event.Humanoid, JS_TRUE);
+			if (signals.Running)
+				fire(
+					SignalKind::HumanoidRunning, event.Humanoid, JS_NewFloat64(context, signals.RunningSpeed)
+				);
+		}
+		return firstError;
+	}
+
 	std::string PumpJsGuiEvents(JSContext *context, std::span<const gui::GuiEvent> events) {
 		if (events.empty()) {
 			return {};
@@ -1768,6 +1809,12 @@ namespace engine::script {
 			),
 			JS_CGETSET_DEF("OnParticleCollision", InstanceTreeSignal<SignalKind::ParticleCollision>, nullptr),
 			JS_CGETSET_DEF("Interacted", InstanceTreeSignal<SignalKind::AffordanceInteracted>, nullptr),
+			// A humanoid's state signals, fired by the character-state pump.
+			JS_CGETSET_DEF("StateChanged", InstanceTreeSignal<SignalKind::HumanoidStateChanged>, nullptr),
+			JS_CGETSET_DEF("Died", InstanceTreeSignal<SignalKind::HumanoidDied>, nullptr),
+			JS_CGETSET_DEF("Jumping", InstanceTreeSignal<SignalKind::HumanoidJumping>, nullptr),
+			JS_CGETSET_DEF("FreeFalling", InstanceTreeSignal<SignalKind::HumanoidFreeFalling>, nullptr),
+			JS_CGETSET_DEF("Running", InstanceTreeSignal<SignalKind::HumanoidRunning>, nullptr),
 			// A track's two, fired on the track by the animation pump.
 			JS_CGETSET_DEF("DidLoop", InstanceTreeSignal<SignalKind::AnimationDidLoop>, nullptr),
 			JS_CGETSET_DEF("Stopped", InstanceTreeSignal<SignalKind::AnimationStopped>, nullptr),

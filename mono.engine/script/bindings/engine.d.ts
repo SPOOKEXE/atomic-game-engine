@@ -2255,16 +2255,30 @@ declare interface Material extends Instance {
 declare interface Humanoid extends Instance {
 	AutoRotate: boolean;
 	Enabled: boolean;
+	readonly ExternalVelocity: Vector3;
+	readonly GroundNormal: Vector3;
+	GroundSnapDistance: number;
 	readonly Grounded: boolean;
 	Health: number;
 	HipHeight: number;
 	Jump: boolean;
 	JumpPower: number;
 	MaxHealth: number;
+	MaxSlopeAngle: number;
 	readonly MoveDirection: Vector3;
 	RootPart: Instance;
+	StepHeight: number;
 	WalkSpeed: number;
 	Move(direction: Vector3, relativeToCamera?: boolean): void;
+	GetState(): string;
+	ChangeState(state: string): boolean;
+	SetStateEnabled(state: string, enabled: boolean): void;
+	GetStateEnabled(state: string): boolean;
+	readonly StateChanged: StateChangedSignal;
+	readonly Died: DiedSignal;
+	readonly Jumping: StateActiveSignal;
+	readonly FreeFalling: StateActiveSignal;
+	readonly Running: RunningSignal;
 }
 
 declare interface Light extends Instance {
@@ -4801,6 +4815,27 @@ declare interface TweenCompletedSignal {
 declare interface AnimationTrackSignal {
 	Connect(handler: () => void): RBXScriptConnection;
 	Once(handler: () => void): RBXScriptConnection;
+}
+
+// A humanoid's state signals, matching the Luau half.
+declare interface StateChangedSignal {
+	Connect(handler: (old: string, next: string) => void): RBXScriptConnection;
+	Once(handler: (old: string, next: string) => void): RBXScriptConnection;
+}
+
+declare interface StateActiveSignal {
+	Connect(handler: (active: boolean) => void): RBXScriptConnection;
+	Once(handler: (active: boolean) => void): RBXScriptConnection;
+}
+
+declare interface DiedSignal {
+	Connect(handler: () => void): RBXScriptConnection;
+	Once(handler: () => void): RBXScriptConnection;
+}
+
+declare interface RunningSignal {
+	Connect(handler: (speed: number) => void): RBXScriptConnection;
+	Once(handler: (speed: number) => void): RBXScriptConnection;
 }
 
 // `track.GetMarkerReachedSignal(name)`, called with the marker's name.

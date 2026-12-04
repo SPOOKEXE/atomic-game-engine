@@ -1033,6 +1033,9 @@ namespace engine::script {
 		// The track clock's reports, where the Luau side delivers them.
 		note(PumpJsAnimationEvents(Context, AnimationEventCursor));
 
+		// The character step's state changes, where the Luau side delivers them.
+		note(PumpJsCharacterStates(Context, CharacterStateCursor));
+
 		// Last within step 2 and before the tasks, exactly as the Luau side
 		// orders it - see `LuauRuntime::Heartbeat`, which also gives the reason
 		// the queue is moved out before the walk rather than drained in place.

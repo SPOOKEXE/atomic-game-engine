@@ -303,7 +303,7 @@ namespace engine::game {
 				if (store.AdoptOnly()) return;
 				(void)ApplyRootMotion(store);
 			},
-			ecs::SystemOrder{{}, {}, {"character.control"}, {"character.link"}}
+			ecs::SystemOrder{{}, {}, {"character.step"}, {"character.link"}}
 		);
 	}
 }

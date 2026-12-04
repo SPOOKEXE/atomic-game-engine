@@ -896,7 +896,7 @@ namespace engine::physics {
 		const float norm = rotation.x * rotation.x + rotation.y * rotation.y + rotation.z * rotation.z +
 						   rotation.w * rotation.w;
 		if (!finite(from.Position) || !finite(displacement) || !finite(angularDisplacement) ||
-			!std::isfinite(norm) || std::abs(norm - 1) > .001f || collider.Shape >= scene::ShapeKind::Mesh)
+			!std::isfinite(norm) || std::abs(norm - 1) > .001f || collider.Shape == scene::ShapeKind::Mesh)
 			return answer;
 		const Indexes indexes = IndexesOf(store);
 		if (!indexes.Valid) return answer;

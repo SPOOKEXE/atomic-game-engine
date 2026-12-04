@@ -242,6 +242,7 @@ namespace engine::scene::part_detail {
 	PropertyDescriptor LightFaceProperty();
 	PropertyDescriptor GroundedProperty();
 	PropertyDescriptor MoveDirectionProperty();
+	PropertyDescriptor HumanoidCommittedVector(std::string_view name, core::Vector3 Humanoid::*field);
 	PropertyDescriptor JumpProperty();
 	PropertyDescriptor HealthProperty();
 	PropertyDescriptor MaxHealthProperty();

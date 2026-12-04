@@ -662,13 +662,9 @@ namespace client {
 			}
 		}
 
-		// The character systems and the local player's input.
-		//
-		// **The ground check is the client's rather than `scene`'s**, and that is
-		// the tier doing its job: `scene` may not link `physics`, so
-		// `StepCharacters` reads `Humanoid::Grounded` and this is what writes it.
-		// The same split `replication::DistancePriority::Blocked` already has -
-		// the arithmetic there, the query here.
+		// The character systems and the local player's input. Movement is the
+		// bound controller's step, which `game::StartWorldScripts` installs
+		// beside the world's runtime.
 		//
 		// **No camera here.** The default `PlayerModule`'s `CameraController`
 		// places the camera from `RunService:BindToRenderStep`, and a world with
@@ -690,12 +686,8 @@ namespace client {
 				}
 			});
 
-			// **The other three are `physics`', because grounding needs a
-			// query.** They used to be a static `GroundCharacters` in this file
-			// plus two lambdas beside it, which meant a dedicated server hosting
-			// the same world had no grounding at all and its characters could
-			// never jump. `physics::RegisterCharacterSystems` is the one
-			// installation, and a client, a server and the studio share it.
+			// Linking, wormhole riding and posing: one installation a client, a
+			// server and the studio share.
 			engine::physics::RegisterCharacterSystems(scheduler);
 		}
 

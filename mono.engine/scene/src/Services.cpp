@@ -1297,7 +1297,7 @@ namespace engine::scene {
 	}
 
 	namespace {
-		std::array<ClassId, 12> ClientVisibleServiceClasses() {
+		std::array<ClassId, 13> ClientVisibleServiceClasses() {
 			return {
 				Classes::Find(core::Name("Workspace")),
 				Classes::Find(core::Name("Lighting")),
@@ -1308,6 +1308,9 @@ namespace engine::scene {
 				Classes::Find(core::Name("Players")),
 				Classes::Find(core::Name("Teams")),
 				Classes::Find(core::Name("ChatService")),
+				// Roblox replicates it, and its `CharacterController` is the module
+				// a predicting client binds.
+				Classes::Find(core::Name("StarterPlayer")),
 				Classes::Find(core::Name("StarterPlayerScripts")),
 				Classes::Find(core::Name("StarterCharacterScripts")),
 				Classes::Find(core::Name("GuiService")),
@@ -1315,7 +1318,7 @@ namespace engine::scene {
 		}
 
 		bool
-		ServiceVisibleToClients(const Store &store, Entity service, const std::array<ClassId, 12> &allowed) {
+		ServiceVisibleToClients(const Store &store, Entity service, const std::array<ClassId, 13> &allowed) {
 			if (std::find(allowed.begin(), allowed.end(), store.ClassOf(service)) == allowed.end())
 				return false;
 
@@ -1353,7 +1356,7 @@ namespace engine::scene {
 			Entity instance,
 			Entity parent,
 			bool parentReplicated,
-			const std::array<ClassId, 12> &allowed
+			const std::array<ClassId, 13> &allowed
 		) {
 			const ClassId klass = store.ClassOf(instance);
 			const ecs::ClassInfo &described = Classes::Describe(klass);

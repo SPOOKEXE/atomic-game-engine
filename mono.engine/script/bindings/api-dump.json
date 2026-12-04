@@ -547,16 +547,30 @@
 			"tags": [],
 			"members": [
 				{"kind":"property","name":"AutoRotate","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"method","name":"ChangeState","parameters":[{"name":"state","type":"string"}],"returns":"boolean"},
+				{"kind":"event","name":"Died","type":"DiedSignal","parameters":[]},
 				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"ExternalVelocity","type":"Vector3","writable":false,"valueType":"Vector3","storage":"computed"},
+				{"kind":"event","name":"FreeFalling","type":"StateActiveSignal","parameters":[{"name":"active","type":"boolean"}]},
+				{"kind":"method","name":"GetState","parameters":[],"returns":"string"},
+				{"kind":"method","name":"GetStateEnabled","parameters":[{"name":"state","type":"string"}],"returns":"boolean"},
+				{"kind":"property","name":"GroundNormal","type":"Vector3","writable":false,"valueType":"Vector3","storage":"computed"},
+				{"kind":"property","name":"GroundSnapDistance","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Grounded","type":"boolean","writable":false,"valueType":"bool","storage":"computed"},
 				{"kind":"property","name":"Health","type":"number","writable":true,"valueType":"float","storage":"computed"},
 				{"kind":"property","name":"HipHeight","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Jump","type":"boolean","writable":true,"valueType":"bool","storage":"structural"},
 				{"kind":"property","name":"JumpPower","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"event","name":"Jumping","type":"StateActiveSignal","parameters":[{"name":"active","type":"boolean"}]},
 				{"kind":"property","name":"MaxHealth","type":"number","writable":true,"valueType":"float","storage":"computed"},
+				{"kind":"property","name":"MaxSlopeAngle","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"method","name":"Move","parameters":[{"name":"direction","type":"Vector3"},{"name":"relativeToCamera","type":"boolean?"}],"returns":"()"},
 				{"kind":"property","name":"MoveDirection","type":"Vector3","writable":false,"valueType":"Vector3","storage":"computed"},
 				{"kind":"property","name":"RootPart","type":"Instance","writable":true,"valueType":"Instance","storage":"computed"},
+				{"kind":"event","name":"Running","type":"RunningSignal","parameters":[{"name":"speed","type":"number"}]},
+				{"kind":"method","name":"SetStateEnabled","parameters":[{"name":"state","type":"string"},{"name":"enabled","type":"boolean"}],"returns":"()"},
+				{"kind":"event","name":"StateChanged","type":"StateChangedSignal","parameters":[{"name":"old","type":"string"},{"name":"new","type":"string"}]},
+				{"kind":"property","name":"StepHeight","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"WalkSpeed","type":"number","writable":true,"valueType":"float","storage":"field"}
 			]
 		},
@@ -3201,6 +3215,14 @@
 			"tags": ["Service"]
 		},
 		{
+			"name": "DiedSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"() -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"() -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
 			"name": "DragSignal",
 			"tags": ["Signal"],
 			"members": [
@@ -3668,6 +3690,14 @@
 			"tags": ["Service"]
 		},
 		{
+			"name": "RunningSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(speed: number) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(speed: number) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
 			"name": "Scope",
 			"members": [
 				{"kind":"method","name":"Add","parameters":[{"name":"resource","type":"any"}],"returns":"Scope"},
@@ -3743,6 +3773,22 @@
 				{"name":"new","parameters":[{"name":"points","type":"{Vector3}"},{"name":"kind","type":"(\"BSpline\" | \"Bezier\" | \"CatmullRom\" | \"Linear\" | EnumItem)?"},{"name":"closed","type":"boolean?"}],"returns":"Spline"}
 			],
 			"constants": []
+		},
+		{
+			"name": "StateActiveSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(active: boolean) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(active: boolean) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
+			"name": "StateChangedSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(old: string, new: string) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(old: string, new: string) -> ()"}],"returns":"RBXScriptConnection"}
+			]
 		},
 		{
 			"name": "StormDamage",

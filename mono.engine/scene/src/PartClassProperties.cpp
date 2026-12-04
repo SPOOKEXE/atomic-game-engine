@@ -1138,6 +1138,21 @@ namespace engine::scene::part_detail {
 		ecs::Classes::Property<&Humanoid::Enabled>(humanoidClass, "Enabled");
 		ecs::Classes::Property<&Humanoid::AutoRotate>(humanoidClass, "AutoRotate");
 
+		// The three geometric limits `physics::MoveCharacter` applies, so a
+		// forked motor keeps them. A step no taller than the capsule and a
+		// slope short of a wall are the meaningful ranges.
+		ecs::Classes::ClampedProperty<&Humanoid::StepHeight, 0.0f, 100.0f>(humanoidClass, "StepHeight");
+		ecs::Classes::ClampedProperty<&Humanoid::MaxSlopeAngle, 0.0f, 89.0f>(humanoidClass, "MaxSlopeAngle");
+		ecs::Classes::ClampedProperty<&Humanoid::GroundSnapDistance, 0.0f, 100.0f>(
+			humanoidClass, "GroundSnapDistance"
+		);
+		ecs::Classes::Computed(
+			humanoidClass, HumanoidCommittedVector("GroundNormal", &Humanoid::GroundNormal)
+		);
+		ecs::Classes::Computed(
+			humanoidClass, HumanoidCommittedVector("ExternalVelocity", &Humanoid::ExternalVelocity)
+		);
+
 		// **The two that decide whether a character is alive**, and both are
 		// written conversions because each is clamped against the other. See
 		// `HealthProperty` for why they are writable at all - the replica

@@ -19,6 +19,7 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
+#include <engine/script/CharacterController.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/PlayerGui.hpp>
@@ -389,6 +390,10 @@ namespace engine::examples {
 		scheduler.Add("snap-portal-transit", Phase::PreRender, [](Store &world) {
 			(void)scene::SnapPortalTransit(world);
 		});
+
+		// Characters move by `StarterPlayer.CharacterController` in this
+		// runtime when it is Luau, as `game::StartWorldScripts` installs it.
+		script::InstallCharacterController(store, scheduler, runtime);
 
 		scheduler.Add(
 			"script-heartbeat",

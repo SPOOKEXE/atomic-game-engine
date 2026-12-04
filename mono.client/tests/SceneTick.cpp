@@ -1367,8 +1367,9 @@ TEST_CASE("the panels render a real tick's data", "[demo]") {
 	// simulation, riders follow physics and the eye follows the camera; cloth
 	// and soft bodies step with simulation. Scripts get RenderStepped, where
 	// the camera script places the eye. Clip timelines, root motion and terrain
-	// streaming precede simulation.
-	REQUIRE(timings.size() == 46);
+	// streaming precede simulation, and the character controller's step and
+	// animate run beside the script runtime.
+	REQUIRE(timings.size() == 47);
 	const auto hasTiming = [&timings](const std::string_view name) {
 		return std::ranges::any_of(timings, [name](const auto &timing) { return timing.Name == name; });
 	};

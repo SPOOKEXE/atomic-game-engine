@@ -55,6 +55,10 @@ namespace engine::physics {
 		constexpr float EDGE_PROBE_HEIGHT = 0.05f;
 		constexpr float EDGE_PROBE_INSET = 0.03f;
 
+		// How far from `GROUND_CONTACT_OFFSET` a resting capsule may sit before
+		// the snap moves it, in metres.
+		constexpr float SETTLE_TOLERANCE = 1e-4f;
+
 		// Travel shorter than this is no travel, in metres.
 		constexpr float MOVE_EPSILON = 1e-5f;
 
@@ -94,6 +98,8 @@ namespace engine::physics {
 			float Distance = 0.0f;
 			Vector3 Normal;
 			ecs::Entity Owner;
+			// Which gathered shape was hit.
+			size_t Shape = 0;
 		};
 
 		Vector3 Horizontal(const Vector3 &value) {
@@ -113,15 +119,28 @@ namespace engine::physics {
 				};
 			}
 
+			// The sphere that rounds the capsule's base, for a capsule at
+			// `position`. What stands on the ground, and what a downward sweep
+			// asks about.
+			ShapeInstance Base(const Vector3 &position) const {
+				return ShapeInstance{
+					CFrame(position - Vector3{0.0f, Shape.HalfSegment, 0.0f}),
+					Vector3{Shape.Radius, Shape.Radius, Shape.Radius},
+					scene::ShapeKind::Sphere
+				};
+			}
+
 			// The first surface the capsule meets moving from `position` by
 			// `motion`. A surface the capsule starts touching only counts when
 			// the motion drives into it, so a body resting against a wall can
-			// still walk away from it or along it.
-			SweepHit Sweep(const Vector3 &position, const Vector3 &motion) const {
+			// still walk away from it or along it. `base` sweeps only the
+			// sphere at the bottom: a drop onto the ground, where a sweep of
+			// the whole capsule past a ledge's edge can miss the edge.
+			SweepHit Sweep(const Vector3 &position, const Vector3 &motion, bool base = false) const {
 				SweepHit answer;
 				const float length = motion.Magnitude();
 				if (!(length > MOVE_EPSILON)) return answer;
-				const ShapeInstance moving = At(position);
+				const ShapeInstance moving = base ? Base(position) : At(position);
 				const core::AABB from = ShapeReach(moving);
 				const core::AABB to{from.Minimum + motion, from.Maximum + motion};
 				const core::AABB envelope = from.Union(to);
@@ -146,7 +165,7 @@ namespace engine::physics {
 					// Shapes are in entity order, so a strict compare keeps the
 					// lower id on a tie.
 					if (answer.Hit && !(distance < answer.Distance)) continue;
-					answer = SweepHit{true, distance, normal, solid.Owner};
+					answer = SweepHit{true, distance, normal, solid.Owner, index};
 				}
 				return answer;
 			}
@@ -218,6 +237,17 @@ namespace engine::physics {
 				return found.Y > normal.Y ? found : normal;
 			}
 
+			// The exact gap between a capsule at `position` and the shape a sweep
+			// hit, or `fallback` when the shapes touch or it is a mesh. A sweep
+			// stops anywhere inside its skin of the surface; this is what lets
+			// a resting capsule settle to the same height every tick.
+			float Gap(const Vector3 &position, const SweepHit &hit, float fallback) const {
+				const SolidShape &solid = World.Shapes[hit.Shape];
+				if (solid.Shape.Shape == scene::ShapeKind::Mesh) return fallback;
+				const ConvexSeparation apart = ClosestPoints(Base(position), solid.Shape);
+				return apart.Overlapping ? fallback : apart.Distance;
+			}
+
 			// Pushes the capsule out of anything it starts inside, which a
 			// support or a neighbour moving into it can cause. Meshes have no
 			// depth to measure and are left to the sweeps.
@@ -228,6 +258,24 @@ namespace engine::physics {
 						const SolidShape &solid = World.Shapes[index];
 						if (solid.Shape.Shape == scene::ShapeKind::Mesh) continue;
 						if (!ShapeReach(At(position)).Overlaps(World.Bounds[index])) continue;
+						// Measured from the core segment, a radius inside the
+						// surface: a clean distance whenever the capsule is only
+						// shallowly in, which is the case this is for.
+						const ShapeInstance core{
+							CFrame(position),
+							Vector3{CORE_RADIUS, Shape.HalfSegment, CORE_RADIUS},
+							scene::ShapeKind::Capsule
+						};
+						const ConvexSeparation apart = ClosestPoints(core, solid.Shape);
+						if (!apart.Overlapping) {
+							const float depth = Shape.Radius + CORE_RADIUS - apart.Distance;
+							if (!(depth > GROUND_CONTACT_OFFSET) || !(apart.Distance > MOVE_EPSILON))
+								continue;
+							const Vector3 out = (apart.OnFirst - apart.OnSecond) * (1.0f / apart.Distance);
+							position = position + out * (depth + GROUND_CONTACT_OFFSET);
+							moved = true;
+							continue;
+						}
 						const ConvexPenetration overlap = PenetrationBetween(At(position), solid.Shape);
 						if (!overlap.Overlapping || !(overlap.Depth > GROUND_CONTACT_OFFSET)) continue;
 						position = position - overlap.Normal * (overlap.Depth + GROUND_CONTACT_OFFSET);
@@ -353,10 +401,13 @@ namespace engine::physics {
 
 			// A steep face met while on the ground is a wall: try to climb it as
 			// a step first, and otherwise slide along it level so the walk does
-			// not ride up it.
+			// not ride up it. A walkable contact that stops the capsule dead is
+			// tried as a step too: that is a rounded base resting on a ledge's
+			// edge, which a slide along the contact never gets over.
 			const bool steep = !walkable(hit.Normal);
+			const bool stuck = moved <= MOVE_EPSILON;
 			Vector3 plane = hit.Normal;
-			if (steep && hit.Normal.Y >= 0.0f && wasGrounded && !rising) {
+			if ((steep || stuck) && hit.Normal.Y >= 0.0f && wasGrounded && !rising) {
 				const Vector3 level = Horizontal(travel);
 				if (stepHeight > 0.0f && level.Magnitude() > MOVE_EPSILON) {
 					const float lift = stepHeight + skin;
@@ -368,12 +419,18 @@ namespace engine::physics {
 						ahead.Hit ? std::max(0.0f, ahead.Distance - skin) : level.Magnitude();
 					const Vector3 across = top + level.Unit() * forward;
 					const float drop = raised + skin;
-					const SweepHit down = mover.Sweep(across, Vector3{0.0f, -drop, 0.0f});
+					const SweepHit down = mover.Sweep(across, Vector3{0.0f, -drop, 0.0f}, true);
 					const float rise = raised - (down.Hit ? down.Distance : drop) + GROUND_CONTACT_OFFSET;
 					const Vector3 landed =
 						across - Vector3{0.0f, std::max(0.0f, down.Distance - GROUND_CONTACT_OFFSET), 0.0f};
+					// A landing no higher than where it started is not a step, and
+					// neither is one whose contact is higher than a step: a rounded
+					// base resting on the edge of a taller ledge sits lower than
+					// the edge, and would ride up it on the next tick.
+					const float feetBefore = position.Y - capsule.FeetOffset();
+					const float contact = landed.Y - capsule.HalfSegment - down.Normal.Y * capsule.Radius;
 					if (forward > skin && down.Hit && walkable(mover.StoodOn(landed, down.Normal)) &&
-						rise <= stepHeight + STEP_TOLERANCE) {
+						rise > STEP_TOLERANCE && contact - feetBefore <= stepHeight + STEP_TOLERANCE) {
 						position = landed;
 						travel = {};
 						result.Stepped = true;
@@ -381,7 +438,7 @@ namespace engine::physics {
 					}
 				}
 				const Vector3 flat = Horizontal(hit.Normal);
-				if (flat.Magnitude() > MOVE_EPSILON) plane = flat.Unit();
+				if (steep && flat.Magnitude() > MOVE_EPSILON) plane = flat.Unit();
 			}
 
 			// Walking up a walkable slope keeps its pace; anything else slides at
@@ -406,13 +463,16 @@ namespace engine::physics {
 		result.GroundNormal = Vector3{0.0f, 1.0f, 0.0f};
 		if (!rising && !(resolved.Y > RISING_SPEED)) {
 			const float reach = skin + (wasGrounded ? snapDistance : skin);
-			const SweepHit ground = mover.Sweep(position, Vector3{0.0f, -reach, 0.0f});
+			const SweepHit ground = mover.Sweep(position, Vector3{0.0f, -reach, 0.0f}, true);
 			const Vector3 rest{position.X, position.Y - ground.Distance, position.Z};
 			const Vector3 stood = ground.Hit ? mover.StoodOn(rest, ground.Normal) : Vector3{};
 			if (ground.Hit && walkable(stood)) {
 				// Settles onto the contact offset from either side, so a capsule
-				// left touching the floor is lifted clear of it again.
-				position.Y -= ground.Distance - GROUND_CONTACT_OFFSET;
+				// left touching the floor is lifted clear of it again; one already
+				// resting there is not moved at all.
+				const float height = ground.Distance + mover.Gap(rest, ground, 0.0f);
+				if (std::abs(height - GROUND_CONTACT_OFFSET) > SETTLE_TOLERANCE)
+					position.Y -= height - GROUND_CONTACT_OFFSET;
 				result.Grounded = true;
 				result.GroundNormal = stood;
 				result.GroundEntity = ground.Owner;

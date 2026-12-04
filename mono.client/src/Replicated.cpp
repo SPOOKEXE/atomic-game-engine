@@ -14,7 +14,6 @@
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/physics/Broadphase.hpp>
-#include <engine/physics/Characters.hpp>
 #include <engine/physics/Integrate.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/render/presentation/Animation.hpp>
@@ -36,6 +35,7 @@
 #include <engine/scene/deform/BoneControllers.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
+#include <engine/script/CharacterController.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/Runtime.hpp>
@@ -115,54 +115,41 @@ namespace client {
 
 		// Advances the local prediction by one move.
 		//
-		// **With a store, through `physics::StepCharacterAlone`**, which is the
-		// authority's own tick for one body: gravity, the ground test, the
-		// walk, jump and turn, the ground, kerb and wall clipping, and the
-		// integration, against the geometry the replica indexes for its camera.
-		// So the drawn character falls off a ledge, lands, jumps and stops at a
-		// wall on the tick the authority does, and the authority's snapshots
-		// only correct what the replica could not know.
+		// **With a store, through the bound controller's `Step`** - the same Luau
+		// function the authority runs - with `ctx.Predicting` set, against the
+		// geometry the replica indexes. So the drawn character walks, falls,
+		// lands, jumps and stops at walls the way the authority will, and an
+		// edit to the module changes both sides at once.
 		//
-		// Without one - the portal replays, whose poses are in another world's
-		// coordinates - only the walk and the jump are applied.
+		// Without one (the portal replays, whose poses are in another world's
+		// coordinates), or with no controller bound, the pose carries on at its
+		// velocity: there is no second movement policy here.
 		void AdvanceLocalPlayerPrediction(
 			LocalPlayerPrediction &prediction,
 			const engine::game::MoveInput &move,
 			float delta,
 			Store *store = nullptr
 		) {
-			// The move as the authority's intent row will hold it, so the step
-			// below is the one `StepCharacters` runs there.
+			// The move as the authority's intent row will hold it.
 			const engine::scene::IntentCommand command{move.Direction, move.FacingDirection, move.Jump};
 			prediction.Humanoid.MoveDirection = move.Direction;
-			const auto *collider =
-				store != nullptr ? store->Get<engine::scene::Collider>(prediction.Root) : nullptr;
-			if (collider != nullptr) {
-				engine::scene::Motion motion{prediction.Linear, prediction.Angular};
-				engine::physics::StepCharacterAlone(
-					*store,
-					prediction.Root,
-					*collider,
-					prediction.Humanoid,
-					command,
-					engine::scene::FacingOf(command),
-					delta,
+			if (store != nullptr) {
+				engine::script::PredictedCharacter character{
 					prediction.Frame,
-					motion
-				);
-				prediction.Linear = motion.Linear;
-				prediction.Angular = motion.Angular;
-				return;
+					prediction.Linear,
+					prediction.Angular,
+					prediction.Humanoid,
+					prediction.State
+				};
+				if (engine::script::PredictCharacter(*store, prediction.Root, character, command, delta)) {
+					prediction.Frame = character.Frame;
+					prediction.Linear = character.Velocity;
+					prediction.Angular = character.Angular;
+					prediction.Humanoid = character.Humanoid;
+					prediction.State = character.State;
+					return;
+				}
 			}
-
-			prediction.Linear.X = move.Direction.X * prediction.Humanoid.WalkSpeed;
-			prediction.Linear.Z = move.Direction.Z * prediction.Humanoid.WalkSpeed;
-
-			if (move.Jump && prediction.Humanoid.Grounded) {
-				prediction.Linear.Y = prediction.Humanoid.JumpSpeed;
-				prediction.Humanoid.Grounded = false;
-			}
-
 			prediction.Frame =
 				engine::physics::Advanced(prediction.Frame, prediction.Linear, prediction.Angular, delta);
 		}
@@ -212,13 +199,17 @@ namespace client {
 		}
 
 		void ReplayTimedInput(
-			LocalPlayerPrediction &prediction, engine::game::MoveInput move, float delta, double &skip
+			LocalPlayerPrediction &prediction,
+			engine::game::MoveInput move,
+			float delta,
+			double &skip,
+			Store *store = nullptr
 		) {
 			const double skipped = std::min(skip, static_cast<double>(delta));
 			skip -= skipped;
 			// Unacknowledged control edges still apply when their elapsed interval
 			// overlaps the completed pose. Only the integration time is skipped.
-			AdvanceLocalPlayerPrediction(prediction, move, static_cast<float>(delta - skipped));
+			AdvanceLocalPlayerPrediction(prediction, move, static_cast<float>(delta - skipped), store);
 		}
 
 		// The longest blend a correction gets, two studs at the default walk.
@@ -1004,6 +995,8 @@ namespace client {
 		prediction.Root = rig->Root;
 		prediction.Frame = frame->Frame;
 		prediction.Humanoid = *humanoid;
+		if (const auto *state = store.Get<engine::scene::CharacterState>(rig->Humanoid))
+			prediction.State = *state;
 		prediction.AuthorityTick = tick;
 		prediction.Active = true;
 		if (const auto *motion = store.Get<engine::scene::Motion>(rig->Root); motion != nullptr) {
@@ -1015,6 +1008,12 @@ namespace client {
 			buffer->Predict(prediction.Root);
 		}
 
+		// Past the replay window the client takes the authority's pose rather
+		// than replaying a long run of inputs in one frame.
+		if (unconfirmed.size() > engine::script::PREDICTION_REPLAY_WINDOW) {
+			RetainPositionCorrection(previousPrediction, prediction);
+			return;
+		}
 		const float delta = store.Time().Delta;
 		for (const engine::replication::Input &input : unconfirmed) {
 			engine::game::MoveInput move;
@@ -1299,6 +1298,8 @@ namespace client {
 		prediction.Humanoid.WalkSpeed = sample.Motion.WalkSpeed;
 		prediction.Humanoid.JumpSpeed = sample.Motion.JumpSpeed;
 		prediction.Humanoid.Grounded = sample.Motion.Grounded;
+		if (const auto *state = store.Get<engine::scene::CharacterState>(rig->Humanoid))
+			prediction.State = *state;
 		prediction.AuthorityTick = sample.Motion.DestinationTick;
 		prediction.Active = true;
 		double acknowledgedSeconds = 0;
@@ -1321,7 +1322,7 @@ namespace client {
 			if (move.StepSeconds > std::numeric_limits<float>::max()) return refused("duration");
 			const float delta =
 				move.StepSeconds > 0 ? static_cast<float>(move.StepSeconds) : store.Time().Delta;
-			ReplayTimedInput(prediction, move, delta, skip);
+			ReplayTimedInput(prediction, move, delta, skip, &store);
 		}
 		// A slow client can remain behind authority indefinitely. Rebase the
 		// uncovered time onto this completed pose after preserving pending controls.

@@ -876,18 +876,23 @@
 			"properties": [
 				{"name": "AutoRotate", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.Humanoid"], "writes": ["scene.Humanoid"]},
 				{"name": "Enabled", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.Humanoid"], "writes": ["scene.Humanoid"]},
+				{"name": "ExternalVelocity", "type": "Vector3", "kind": "computed", "bytes": 12, "writable": false, "nullable": false, "reads": ["scene.Humanoid"], "writes": []},
+				{"name": "GroundNormal", "type": "Vector3", "kind": "computed", "bytes": 12, "writable": false, "nullable": false, "reads": ["scene.Humanoid"], "writes": []},
+				{"name": "GroundSnapDistance", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.Humanoid"], "writes": ["scene.Humanoid"]},
 				{"name": "Grounded", "type": "bool", "kind": "computed", "bytes": 1, "writable": false, "nullable": false, "reads": ["scene.Humanoid"], "writes": []},
 				{"name": "Health", "type": "float", "kind": "computed", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.Humanoid"], "writes": ["scene.Humanoid"]},
 				{"name": "HipHeight", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.Humanoid"], "writes": ["scene.Humanoid"]},
 				{"name": "Jump", "type": "bool", "kind": "structural", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.CharacterIntent"], "writes": ["scene.CharacterIntent"]},
 				{"name": "JumpPower", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.Humanoid"], "writes": ["scene.Humanoid"]},
 				{"name": "MaxHealth", "type": "float", "kind": "computed", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.Humanoid"], "writes": ["scene.Humanoid"]},
+				{"name": "MaxSlopeAngle", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.Humanoid"], "writes": ["scene.Humanoid"]},
 				{"name": "MoveDirection", "type": "Vector3", "kind": "computed", "bytes": 12, "writable": false, "nullable": false, "reads": ["scene.Humanoid"], "writes": []},
 				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
 				{"name": "Parent", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["ecs.Hierarchy"], "writes": ["ecs.Hierarchy"]},
 				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
 				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
 				{"name": "RootPart", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["scene.Humanoid"], "writes": ["scene.Humanoid"]},
+				{"name": "StepHeight", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.Humanoid"], "writes": ["scene.Humanoid"]},
 				{"name": "WalkSpeed", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.Humanoid"], "writes": ["scene.Humanoid"]}
 			]
 		},

@@ -19,8 +19,8 @@ described in [player-scripts.md](player-scripts.md); animation playback is in
 4. C++ holds mechanism only: storage, validation, the capsule sweep,
    prediction and reconciliation, replication, track playback, skinning. There
    is no C++ movement, state or animation-selection policy and no hidden
-   fallback controller. A character with no bound controller module stands
-   under gravity.
+   fallback controller. A character with no bound controller module does not
+   move.
 5. The authority commits movement and state on the fixed tick. Presentation may
    interpolate or throttle poses but never changes gameplay.
 6. A state is a semantic fact (`Running`, `Freefall`). How a body moves in that
@@ -40,16 +40,17 @@ described in [player-scripts.md](player-scripts.md); animation playback is in
 | `scene::Humanoid` | Movement tuning, health, ground facts, `Height`, `GroundTolerance` | Tuning, health and committed ground facts; `Height` is derived from the collider |
 | `scene::MakeCharacter` | Player-aware block character | Player-free factory with outfit presets and a real capsule |
 | `scene::CharacterLimb` | Rigid limbs carried from the root | Gains `Bone`; limbs follow their bone ([animation.md](animation.md#bones-and-pose-binding)) |
-| `scene::StepCharacters` | Writes horizontal velocity and jump speed in C++ | Deleted; `CharacterController.Motor` decides velocity |
-| `physics::GroundCharacters` | Ground ray | Deleted; ground facts come from `MoveCharacter` |
-| `physics::ClipCharacterVelocity` | Stops commanded velocity at walls | Deleted; replaced by the capsule sweep and slide |
+| `scene::StepCharacters` | Deleted | `CharacterController.Motor` decides velocity |
+| `physics::GroundCharacters` | Deleted | Ground facts come from `MoveCharacter` |
+| `physics::ClipCharacterVelocity` | Deleted | The capsule sweep and slide |
 | `scene::CameraController`, `CameraMode` | C++ camera policy resource | Deleted; `CameraController` is a Luau module |
-| `game::MoveInput`, client prediction | Direction, jump edge, replay of unacknowledged moves | Gains facing, sequence and possession revision; replay calls Luau `Step` |
+| `game::MoveInput`, client prediction | Direction, jump, facing, possession revision; replay calls the bound Luau `Step` | Sequence numbers |
 | `Animator`, `AnimationTrack`, `AnimationBuffer` | Playback, rig binding, procedural clips | Kept; extended in [animation.md](animation.md) |
 
-The default root is described as a capsule but uses a box. That is the first
-mismatch to remove; `ShapeKind::Capsule` already exists in scene, queries,
-narrow phase, solver and Studio collider drawing.
+The default root is an upright capsule (`ShapeKind::Capsule`), a kinematic
+body tagged `CharacterRoot`: `physics::IntegrateMotion` and the continuous
+sweep skip it because the controller's step moves it, and the solver still
+sees it as a body that pushes and is not pushed.
 
 ## Default R6 tree
 
@@ -86,10 +87,13 @@ total height              2 * (radius + half segment) = 5.0 m
 skin width                0.1 m (10% of radius)
 ```
 
-The capsule stays upright. `Collider::Extent` is the single source of radius and
-half segment; feet, head and `Humanoid.Height` derive from it. The root part is
-invisible and its `Part` size is the capsule's full bounds for selection and
-Studio handles. The six visible parts are non-simulated and non-colliding.
+The constants are `R6_CAPSULE_RADIUS`, `R6_CAPSULE_HALF_SEGMENT` and
+`CHARACTER_HEIGHT` in `scene/characters/Characters.hpp`; the skin is
+`physics::CHARACTER_SKIN_FRACTION` of the radius. The capsule stays upright.
+`Collider::Extent` is the single source of radius and half segment, and
+`MoveCharacter` finds the feet from it. The root part is invisible and its
+`Part` size is the capsule's full bounds for selection and Studio handles. The
+six visible parts are non-simulated and non-colliding.
 
 ## Character intent
 
@@ -239,144 +243,160 @@ into the new model (see [player-scripts.md](player-scripts.md#startercharactersc
 
 ## Humanoid tuning and output
 
-`Humanoid` keeps Roblox names and holds tuning plus committed facts. The Luau
-motor reads tuning through `ctx.Humanoid`; nothing in C++ interprets it except
+`Humanoid` keeps Roblox names and holds tuning plus committed facts. Units are
+this engine's metres and `workspace.Gravity` of 9.81, not studs. The Luau motor
+reads tuning through `ctx.Humanoid`; nothing in C++ interprets it except
 `MoveCharacter`'s geometric limits.
 
 | Property | Default | Read by |
 |---|---|---|
-| `WalkSpeed` | 16 | Motor |
-| `JumpPower` | 50 (`UseJumpPower`) or `JumpHeight` 7.2 | Motor |
+| `WalkSpeed` | 16 m/s | Motor |
+| `JumpPower` | 7 m/s (the `JumpSpeed` field; a 2.5 m apex) | Motor; `ctx.Humanoid.JumpHeight` is derived from it |
 | `AutoRotate` | true | Motor |
-| `StepHeight` | 2.0 | `MoveCharacter` |
-| `MaxSlopeAngle` | 89 degrees | `MoveCharacter` walkable test |
-| `GroundSnapDistance` | 0.5 | `MoveCharacter` |
-| `HipHeight` | root-to-ground offset | Factory and `MoveCharacter` |
+| `StepHeight` | 1.0 m | `MoveCharacter` |
+| `MaxSlopeAngle` | 53.13 degrees (a normal with 0.6 up) | `MoveCharacter` walkable test |
+| `GroundSnapDistance` | 0.5 m | `MoveCharacter` |
+| `HipHeight` | 5 (the `Height` field) | scripts only |
 | `Health`, `MaxHealth` | 100 | State policy, `Players` |
-| `MoveDirection` | read-only | committed horizontal direction |
-| `FloorMaterial` | read-only | resolved from the ground entity |
+| `MoveDirection` | read-only | committed intent direction |
+| `Grounded`, `GroundNormal`, `ExternalVelocity` | read-only | committed by the step |
 
-Committed output on the authority, read-only to scripts: `Grounded`,
-`GroundNormal`, `GroundEntity`, `Velocity` (on `Motion`), `ExternalVelocity`.
-`HipHeight` means Roblox's root-to-ground offset; legacy full-height values are
-converted on load.
+`GroundEntity` (the support the next step rides) is a committed field with no
+script property. `FloorMaterial` is not built. `BasePart:ApplyImpulse` on a
+character's root adds `impulse / mass` to `ExternalVelocity`; each step
+decays it to a tenth per second (`script::EXTERNAL_VELOCITY_DECAY`) and the
+motor adds what is left.
 
-Every Roblox `Humanoid` member is classified in a checked-in compatibility
-manifest as implemented, forwarded to another instance, deprecated alias or
-unsupported with a reason. `bindings-check` fails when an entry lacks its Luau
-and JavaScript surface. Tools stay on `Tool`, `Backpack` and the grip path;
-`Humanoid:LoadAnimation` forwards to `Animator`.
+Every Roblox `Humanoid` member is meant to be classified in a checked-in
+compatibility manifest; that manifest is not built yet. Tools stay on `Tool`,
+`Backpack` and the grip path; `Humanoid:LoadAnimation` forwards to `Animator`.
 
-`Humanoid:ChangeState(name)` and `SetStateEnabled` write requests and flags that
-the `States` module reads; they do not commit state themselves.
+`Humanoid:ChangeState(name)` and `SetStateEnabled(name, enabled)` write
+requests and flags that the `States` module reads; they do not commit state
+themselves. States are names (`"Running"`); `Enum.HumanoidStateType` is not
+accepted yet.
 
 ## `MoveCharacter`
 
-`physics::MoveCharacter` is the one movement primitive. It is called by
-`ctx:Move(velocity)` from Luau and never decides how fast to go.
+`physics::MoveCharacter` (`physics/MoveCharacter.hpp`) is the one movement
+primitive. `ctx:Move(velocity)` calls it, and it never decides how fast to go.
+It reads the store and writes nothing, so the authority, a predicting client
+and a test get the same answer.
 
-Input: the character's capsule, current root, the requested velocity, `dt`,
-`StepHeight`, `MaxSlopeAngle`, `GroundSnapDistance`, skin width, a snap flag
-(off on the tick a jump starts). Output: new root position, resolved velocity,
-`Grounded`, `GroundNormal`, `GroundEntity`, hit list.
+Input: the capsule's collider and root, the pose, the requested velocity, the
+step's seconds, and `StepHeight`, `MaxSlopeAngle`, `GroundSnapDistance` and the
+support the last step stood on. Output: the new pose, the resolved velocity
+(relative to the support), the support's velocity, `Grounded`,
+`GroundNormal`, `GroundEntity`, up to eight hits (entity, normal, `Climbable`),
+the slide count and whether the move stepped.
 
-1. Add support displacement: `v_support = v_linear + w x r_contact` of the
-   current ground entity. Standing on a platform rides it.
-2. Sweep the capsule along the displacement and stop at skin width before the
-   first solid hit.
-3. Project the remainder onto the hit plane and repeat, at most three slides.
-4. Grounded and blocked by a low obstacle: try up by `StepHeight`, forward,
-   down, with headroom checks. Accept if the landing is walkable.
-5. Grounded, not jumping: snap down within `GroundSnapDistance` onto a
-   walkable surface.
-6. Classify ground: walkable when the normal is within `MaxSlopeAngle` of up.
-   A steep surface is a wall for ascent and a slide surface downward.
-7. Return results; nothing is written until the commit.
+1. Gather the solid colliders of both indexes in one box around the whole move
+   (travel, a step's lift and the ground probe), sorted by entity id, and push
+   the capsule out of anything it starts inside.
+2. Add the support's carry: `v_linear + w x r` of the ground entity at the
+   feet, and its yaw. A support that is gone carries nothing.
+3. Sweep along the displacement and stop a skin (a tenth of the radius) short
+   of the first solid hit, measured along the motion. Normals are measured
+   again from the capsule's core segment, which stays a radius inside.
+4. A steep face met while grounded and not rising, or any contact that stops
+   the capsule dead (a rounded base on a ledge's edge): try up by
+   `StepHeight` (headroom), forward, then drop the base sphere. Accept when
+   the landing is walkable, higher than the start, and its contact no higher
+   than `StepHeight` above the old feet; a probe dropped just inside a
+   ledge's edge reads the face the rounded base rests on. Otherwise slide
+   along a steep face level.
+5. Slide: project the remainder onto the hit plane and repeat, at most three
+   slides. Walking up a walkable slope keeps its pace; walkable ground only
+   removes a fall from the velocity.
+6. Not rising: sweep the base sphere down a skin plus `GroundSnapDistance`
+   (a skin when the move started airborne) and settle 5 mm above walkable
+   ground, measuring the last gap exactly so a resting capsule does not move.
+   Rising never snaps, so a jump leaves the ground.
 
-Several `ctx:Move` calls in one `Step` chain from the previous result (a motor
-may move horizontally, then vertically). The commit after `Step` writes
-`Transform`, `Motion`, ground facts and `CharacterState` together.
+Several `ctx:Move` calls in one `Step` chain from the previous result; only the
+first rides the support. The commit after `Step` writes `Transform`, `Motion`,
+ground facts and `CharacterState` together.
 
-Tuning validation at the property boundary: no negative values, `StepHeight`
-not above total capsule height, nothing non-finite. Defaults are named
-constants tuned against the R6 physics cases.
+Dynamic bodies: `physics::PushCharacterContacts` gives each dynamic body the
+last move hit a speed change along the part of the requested velocity that
+drove into it, at most `MAXIMUM_CHARACTER_PUSH_SPEED` (4 m/s) and shared by
+mass against a 10 kg character, once per body per step, authority only. The
+root stays a kinematic body in the broad phase for queries, triggers and
+other bodies. Two characters moving into each other in one tick resolve by
+step order (entity order).
 
-Dynamic bodies: a character hit applies a bounded push impulse to a dynamic
-body; an impulse on the character adds to `ExternalVelocity`, which decays
-under a named policy and is passed to the motor as `ctx.ExternalVelocity`.
-Both are authority-only and deterministic; conflicting character moves break
-ties by entity id. The collider stays in the broad phase for queries, triggers
-and other bodies; the sweep owns its displacement.
-
-The old `GroundCharacters`, `StepCharacters` and `ClipCharacterVelocity` path
-is deleted in the same change that lands the sweep. Two live paths would let
-registration order decide movement.
+Tuning is clamped at the property boundary: `StepHeight` and
+`GroundSnapDistance` 0 to 100, `MaxSlopeAngle` 0 to 89.
 
 ## Prediction and reconciliation
 
-The predicting client runs the same bound module that the authority runs.
+The predicting client runs the same bound module the authority runs.
 
-- Each input the client sends is kept with its sequence.
-- On a new input the client builds `ctx` from its predicted copy of the local
-  character (root, velocity, ground facts, state, elapsed) and calls `Step`,
-  with `ctx.Predicting = true`. `ctx:Move` sweeps against replica colliders.
-- On an authoritative update it resets the copy to the acknowledged rows and
-  replays `Step` for every unacknowledged input.
+- `client::PredictLocalPlayerMove` advances the predicted copy
+  (`LocalPlayerPrediction`: pose, velocity, humanoid, `CharacterState`) by
+  one input with `script::PredictCharacter`, which builds `ctx` from the copy
+  with `Predicting = true` and calls `Step`. `ctx:Move` sweeps against the
+  replica's colliders; nothing in the store is written.
+- On an authoritative update `client::ReconcileLocalPlayerPrediction` resets
+  the copy to the acknowledged rows and replays `Step` for every
+  unacknowledged input. More than `script::PREDICTION_REPLAY_WINDOW` (32)
+  unacknowledged inputs snap to the authority instead.
 - The visible root is the predicted root plus a decaying visual correction.
-- Reconciliation compares root, velocity, ground facts and state name. It never
-  compares bone poses or track times.
+- A portal or wormhole crossing keeps its replay clock: inputs replayed in
+  this world use `Step`; replays in another world's coordinates, or with no
+  controller bound, carry the pose on at its velocity.
 
-`Step` must therefore be a pure function of `ctx` ([player-scripts.md](player-scripts.md#the-step-contract)).
-Reproducible fixed ticks do not prove bitwise determinism across machines;
-correction size and replay cost are measured, not assumed zero. Replays are
-bounded by the input window (default 32 inputs); beyond it the client snaps.
+`Step` must be a pure function of `ctx` ([player-scripts.md](player-scripts.md#the-step-contract)).
+Replays are bounded by the input window; beyond it the client snaps.
 
 Only the local active character is predicted. Other characters interpolate
 replicated rows.
 
 ## Character state
 
-`CharacterState` on the `Humanoid`:
+`CharacterState` on the `Humanoid` (`scene/characters/CharacterState.hpp`):
 
 | Field | Meaning |
 |---|---|
-| `Name` | Stable `core::Name`; built-ins map to `HumanoidStateType` at the compatibility boundary |
+| `Name` | Stable `core::Name`, `"Idle"` before the first step |
 | `Previous` | Previous name |
 | `Elapsed` | Seconds in the current state (fixed-tick accumulated) |
 | `Revision` | Increments on every change |
-| `Requests` | Bounded queue of `ChangeState` requests (name, source, sequence, expiry) |
-| `Disabled` | Bounded set of names disabled by `SetStateEnabled(name, false)` |
+| `Requests` | Up to 4 `ChangeState` names, oldest first; every request a step saw is consumed |
+| `Disabled` | Up to 8 names disabled by `SetStateEnabled(name, false)` |
 
-Unknown custom names round-trip through save, replication and import intact. The
-engine stores and replicates the row; `ctx:SetState(name)` from the `States`
-module is the only writer. At most one state change commits per character per
-tick. Each change appends to the bounded `CharacterStateChanges` resource; after
-the mutation barrier the script layer drains it and fires
-`Humanoid.StateChanged(old, new)` and the specific Roblox events (`Jumping`,
-`FreeFalling`, `Died`, `Running`).
+Unknown custom names round-trip through save, replication and portal transfer
+as text. The engine stores and replicates the row; `ctx:SetState(name)` is the
+only writer of `Name`, and the last call in a step wins. At most one state
+change commits per character per tick. Each change appends to the bounded
+`CharacterStateEvents` resource (cleared each step); after the barrier each
+script runtime reads it with a cursor and fires `Humanoid.StateChanged(old,
+new)`, then `Jumping(false)` / `FreeFalling(false)` when leaving those states,
+`Died()` entering `Dead`, `Jumping(true)` and `FreeFalling(true)` entering
+them, and `Running(speed)` entering `Running` (or `Running(0)` entering `Idle`
+from it), in Luau and JavaScript alike. `Humanoid:GetState()` returns the
+name.
 
 ### Default state policy
 
-The default `CharacterController.States` module evaluates an ordered list and
-commits the first match:
+The default `CharacterController.States` module evaluates `States.List` in
+order and commits the first match:
 
-1. `Dead` when `Health <= 0` (safety, not interruptible, ignores requests).
-2. `Physics` while requested; disables automatic locomotion until another
-   request.
-3. An accepted request from `ChangeState` for an enabled state.
-4. `Jumping` on the tick a grounded jump is accepted.
-5. `Freefall` with no walkable support.
-6. `Landed` for one tick after airborne to grounded.
-7. `Running` when grounded horizontal speed is above 0.1.
-8. `Idle` otherwise.
+1. `Dead` when `Health <= 0` (never disabled, ignores requests).
+2. `Physics` while requested, and held until another request. The motor stops
+   driving a `Dead` or `Physics` body.
+3. A request from `ChangeState` for an enabled state.
+4. `Climbing` while the motor pushes into a `Climbable` surface.
+5. `Jumping` on the tick a grounded jump is accepted.
+6. `Freefall` with no walkable support.
+7. `Landed` for one tick after `Freefall`, `Jumping` or `Climbing`.
+8. `Running` when grounded horizontal speed is above 0.1.
+9. `Idle` otherwise.
 
-Each entry may declare minimum residence, cooldown and re-entry; ties are
-resolved by list order, never by iteration order. Requests that lose are
-consumed or retained by their declared policy. `Seated`, `Climbing` and
-`Swimming` slot in above `Jumping` when their motors exist. A game edits the
-list, adds states, or replaces the module; parallel regions (locomotion plus
-upper body) are a Luau composition in the same module, with the row holding the
-locomotion region and extra regions in module-declared attributes.
+An entry may declare `Residence` (seconds held once entered; only entries
+above it may take over sooner) and `Cooldown` (seconds after leaving it,
+measured from when the next state began). A disabled state is skipped. Ties are
+list order. A game edits the list, adds states, or replaces the module.
 
 Gameplay state and animation state stay separate: `Animate` may crossfade
 freely without changing `CharacterState`, and animation completion can only
@@ -432,7 +452,7 @@ character's tier and reason.
 | `CharacterIntent` | no | input message | lease holder through the engine |
 | `Transform`, `Motion`, ground facts | snapshot | yes | commit after `Step` |
 | `CharacterState` (name, previous, elapsed, revision) | snapshot | yes | `States` via `ctx:SetState` |
-| State requests, disabled set | snapshot | no | authority scripts |
+| State requests, disabled set | snapshot | yes (the predicting policy reads them) | authority scripts |
 | `PlayerCharacters` roster and possession | runtime snapshot | yes | `Players` transactions |
 | `CharacterOutfit`, outfit presets | yes | yes | spawn policy, scripts |
 | `CharacterFidelity` | no | no | `character.tier` |
@@ -453,12 +473,13 @@ the new form.
    bindings. Add the roster. Delete `Owner`.
 3. Split `MakeCharacter` into the player-free factory plus `LoadCharacter`;
    add `CharacterService` and outfit presets. Route bots and tests through it.
-4. Make the R6 root a capsule while keeping current movement.
+4. Make the R6 root a capsule. Done with step 5.
 5. Add `MoveCharacter`, `CharacterState`, the `Step`/`Animate` binding and the
    default `PlayerModule` in one change; delete `StepCharacters`,
    `GroundCharacters`, `ClipCharacterVelocity` and the C++ camera policy in the
-   same change once parity passes.
-6. Switch client prediction to replay the bound `Step`.
+   same change once parity passes. Done: `DriveHumanoid`, `StepCharacterAlone`
+   and `WakeMovingCharacters` went with them.
+6. Switch client prediction to replay the bound `Step`. Done.
 7. Add `CharacterFidelity` and tiered scheduling.
 8. Animation steps in [animation.md](animation.md#migration).
 

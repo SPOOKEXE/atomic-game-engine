@@ -1,9 +1,10 @@
-// The production character grounding caller, including its writes.
+// The character ground probe: `physics::MoveCharacter` standing still, which
+// sweeps the capsule down onto whatever is under it.
 #include <engine/core/HeapProfile.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/Broadphase.hpp>
-#include <engine/physics/Characters.hpp>
+#include <engine/physics/MoveCharacter.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/scene/Part.hpp>
@@ -26,7 +27,7 @@
 #include <vector>
 
 TEST_SUITE_ID("engine.physics.bench.characterqueries")
-TEST_DEPENDS("engine.physics.characters")
+TEST_DEPENDS("engine.physics.movecharacter")
 TEST_DEPENDS("engine.physics.query")
 
 namespace {
@@ -87,7 +88,6 @@ namespace {
 			auto humanoid = *Store.Get<scene::Humanoid>(Humanoid);
 			humanoid.RootPart = Subject;
 			humanoid.Height = 2;
-			humanoid.GroundTolerance = .2f;
 			humanoid.Enabled = true;
 			Store.Set(Humanoid, humanoid);
 			if (kind != Kind::GroundMiss) {
@@ -200,7 +200,16 @@ namespace {
 		std::array<size_t, CALLS> tested{};
 		const auto call = [&] {
 			for (size_t index = 0; index < CALLS; ++index)
-				tested[index] = physics::GroundCharacters(fixture.Store);
+				tested[index] = physics::MoveCharacter(
+									fixture.Store,
+									fixture.Subject,
+									*fixture.Store.Get<scene::Collider>(fixture.Subject),
+									fixture.Store.Get<scene::Transform>(fixture.Subject)->Frame,
+									{},
+									1.0f / 60.0f,
+									{}
+				)
+									.Complete;
 		};
 		fixture.Reset();
 		call();

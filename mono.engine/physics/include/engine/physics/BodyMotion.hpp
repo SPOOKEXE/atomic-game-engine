@@ -48,7 +48,9 @@ namespace engine::physics {
 	bool SetAngularVelocity(ecs::Store &store, ecs::Entity body, const core::Vector3 &velocity);
 
 	// Changes a dynamic body's linear velocity by impulse divided by its physical
-	// mass, and wakes it. Kinematic and static bodies are refused.
+	// mass, and wakes it. On a character's root (`scene::CharacterRoot`) the
+	// change goes to its humanoid's `ExternalVelocity` instead, which its
+	// controller adds to the walk. Other kinematic and static bodies are refused.
 	bool ApplyImpulse(ecs::Store &store, ecs::Entity body, const core::Vector3 &impulse);
 
 	// Replaces a dynamic body's persistent world-space force in newtons. A
