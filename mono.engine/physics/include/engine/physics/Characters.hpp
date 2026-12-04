@@ -144,7 +144,9 @@ namespace engine::physics {
 	void RegisterCharacterComponents();
 
 	// Removes the part of a character's commanded velocity that points into
-	// something solid.
+	// something solid. Pushing into a part with an enabled Climbable affordance
+	// turns that push into upward speed and marks the body with
+	// `scene::ClimbingAffordance` while it climbs.
 	//
 	// **Composed into `character.control` after `scene::StepCharacters`**, which
 	// is where it has to be: that pass writes the walk as an intent rather than

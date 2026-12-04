@@ -17,6 +17,7 @@
 #include <engine/physics/Query.hpp>
 #include <engine/physics/Shapes.hpp>
 #include <engine/physics/Wormholes.hpp>
+#include <engine/scene/AuthoredAffordance.hpp>
 #include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
@@ -28,6 +29,7 @@
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/spatial/LayerMask.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <optional>
 #include <vector>
@@ -518,11 +520,19 @@ namespace engine::physics {
 			};
 		}
 
+		// What one clipped walk did.
+		struct WalkClip {
+			// A wall took part of the walk.
+			bool Touched = false;
+			// The Climbable part the walk is climbing, or a null entity.
+			ecs::Entity Climbed;
+		};
+
 		// One body's walk against `walk`: put on the ground or kerb under it,
-		// turned along that ground, and slid along any wall ahead. Writes the
-		// pose and the velocity it was given; returns whether a wall took part
-		// of the walk.
-		bool ClipWalk(
+		// turned along that ground, slid along any wall ahead, and lifted up a
+		// wall that carries an enabled Climbable affordance. Writes the pose and
+		// the velocity it was given.
+		WalkClip ClipWalk(
 			ecs::Store &store,
 			const WalkIndex &geometry,
 			ecs::Entity body,
@@ -539,6 +549,7 @@ namespace engine::physics {
 			std::vector<uint64_t> &candidates = *geometry.Candidates;
 			const scene::CollisionShapes *baked = geometry.Baked;
 			bool stepped = false;
+			ecs::Entity climbed;
 
 			// **The walk is turned along the ground before it is swept against
 			// anything**, and its absence is why a character could not climb a
@@ -785,6 +796,19 @@ namespace engine::physics {
 						const core::Vector3 across = walk - ahead->Normal * walk.Dot(ahead->Normal);
 						linear.X = across.X;
 						linear.Z = across.Z;
+
+						// **A Climbable wall turns the push into a climb.** The
+						// part of the walk pressing into the face becomes the
+						// vertical, so a character climbs at the pace it walks
+						// into the wall and falls again the tick it lets go.
+						// Rising faster already (a jump) is left alone.
+						const float pressing = -walk.Dot(ahead->Normal);
+						if (pressing > 1e-4f &&
+							scene::ActiveAffordance(reader, ahead->Owner, scene::AuthoredAffordanceKind::Climbable) !=
+								nullptr) {
+							linear.Y = std::max(linear.Y, pressing);
+							climbed = ahead->Owner;
+						}
 					}
 				}
 			}
@@ -954,9 +978,33 @@ namespace engine::physics {
 				linear.X = slid.X;
 				linear.Z = slid.Z;
 				touched = true;
+
+				// The sweep's half of the climb above: a body whose box meets a
+				// Climbable before its knee ray does climbs from here.
+				if (scene::ActiveAffordance(reader, against, scene::AuthoredAffordanceKind::Climbable) !=
+					nullptr) {
+					linear.Y = std::max(linear.Y, -into);
+					climbed = against;
+				}
 			}
 
-			return touched;
+			return {touched, climbed};
+		}
+	}
+
+	namespace {
+		// Keeps `scene::ClimbingAffordance` on `body` matching what it climbed
+		// this tick, writing only on a change.
+		void SetClimbing(ecs::Store &store, ecs::Entity body, ecs::Entity surface) {
+			const scene::ClimbingAffordance *current = store.Get<scene::ClimbingAffordance>(body);
+			if (surface == ecs::NULL_ENTITY) {
+				if (current != nullptr) store.Remove<scene::ClimbingAffordance>(body);
+				return;
+			}
+			const scene::AuthoredAffordance *affordance = store.Get<scene::AuthoredAffordance>(surface);
+			const scene::ClimbingAffordance next{surface, affordance->Id};
+			if (current == nullptr || current->Surface != surface || current->Id != next.Id)
+				store.Set<scene::ClimbingAffordance>(body, next);
 		}
 	}
 
@@ -1005,7 +1053,7 @@ namespace engine::physics {
 
 	// Removes the part of a character's commanded velocity that points into
 	// something solid, so the walk slides along a wall instead of pressing
-	// through it.
+	// through it, or climbs it when the wall is an enabled Climbable.
 	//
 	// **The bug this exists for.** `scene::StepCharacters` hard-assigns
 	// `Motion::Linear.X/Z` from `MoveDirection * WalkSpeed` every
@@ -1109,11 +1157,12 @@ namespace engine::physics {
 
 			const core::CFrame before = placement->Frame;
 			core::CFrame frame = before;
-			if (ClipWalk(
-					store, *geometry, body, *collider, height, tolerance, delta, frame, motion->Linear
-				)) {
+			const WalkClip walk =
+				ClipWalk(store, *geometry, body, *collider, height, tolerance, delta, frame, motion->Linear);
+			if (walk.Touched) {
 				clipped++;
 			}
+			SetClimbing(store, body, walk.Climbed);
 			if (frame.Position != before.Position) {
 				if (scene::Transform *moved = store.GetMutable<scene::Transform>(body)) {
 					moved->Frame.Position = frame.Position;

@@ -2555,6 +2555,9 @@ namespace engine::scene {
 		RegisterBoneControllerComponents();
 		// Appended for the same reason: wormhole mouths.
 		RegisterWormholeComponents();
+		// Appended for the same reason. Runtime affordance state, never saved.
+		ecs::Components::Register<ClimbingAffordance>("scene.ClimbingAffordance", nullptr, nullptr);
+		ecs::Components::Register<AffordanceInteractionLog>("scene.AffordanceInteractionLog", nullptr, nullptr);
 	}
 
 	void RegisterSceneClasses() {

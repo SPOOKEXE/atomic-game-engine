@@ -17,6 +17,7 @@
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/physics/Wormholes.hpp>
+#include <engine/scene/AuthoredAffordance.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
@@ -33,6 +34,8 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+
+#include <optional>
 
 TEST_SUITE_ID("engine.physics.characters")
 TEST_TIER("fast")
@@ -595,4 +598,45 @@ TEST_CASE(
 	const Vector3 blocked = WalkAtLedge(1.3f);
 	CHECK(blocked.Z < 2.0f);
 	CHECK(blocked.Y == Catch::Approx(feet).margin(0.05f));
+}
+
+TEST_CASE("walking into a Climbable wall climbs it and names the affordance", "[physics][characters]") {
+	using engine::scene::AuthoredAffordance;
+	using engine::scene::AuthoredAffordanceKind;
+	using engine::scene::ClimbingAffordance;
+
+	// The same wall three ways: plain, Climbable, and Climbable but disabled.
+	auto walk = [](std::optional<AuthoredAffordance> affordance, Vector3 &velocity) {
+		Standing world;
+		PartDesc slab;
+		slab.Frame = CFrame(Vector3{0.0f, 5.0f, 1.5f});
+		slab.Size = Vector3{10.0f, 10.0f, 0.5f};
+		slab.Simulated = false;
+		const Entity wall = MakePart(world.World, slab);
+		world.World.SetParent(wall, engine::scene::WorkspaceOf(world.World));
+		if (affordance.has_value()) world.World.Set<AuthoredAffordance>(wall, *affordance);
+		engine::physics::SyncBroadphase(world.World);
+		engine::physics::BroadPhase(world.World);
+		world.World.AdvanceTick(1.0f / 60.0f);
+		Motion *motion = world.World.GetMutable<Motion>(world.Root);
+		REQUIRE(motion != nullptr);
+		motion->Linear = Vector3{0.0f, 0.0f, 16.0f};
+		(void)ClipCharacterVelocity(world.World);
+		velocity = motion->Linear;
+		const ClimbingAffordance *climbing = world.World.Get<ClimbingAffordance>(world.Root);
+		return climbing == nullptr ? engine::core::Name() : climbing->Id;
+	};
+
+	const engine::core::Name ladder("wall/ladder");
+	Vector3 velocity;
+	CHECK_FALSE(walk(std::nullopt, velocity).IsValid());
+	CHECK(velocity.Y <= 0.0f);
+	CHECK(velocity.Z == Catch::Approx(0.0f).margin(1e-4));
+
+	CHECK(walk(AuthoredAffordance{ladder, AuthoredAffordanceKind::Climbable, true}, velocity) == ladder);
+	CHECK(velocity.Y == Catch::Approx(16.0f));
+	CHECK(velocity.Z == Catch::Approx(0.0f).margin(1e-4));
+
+	CHECK_FALSE(walk(AuthoredAffordance{ladder, AuthoredAffordanceKind::Climbable, false}, velocity).IsValid());
+	CHECK(velocity.Y <= 0.0f);
 }
