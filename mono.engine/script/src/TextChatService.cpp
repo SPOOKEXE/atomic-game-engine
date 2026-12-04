@@ -104,6 +104,13 @@ namespace engine::script {
 			return sends.size() < state.MessagesPerWindow;
 		}
 
+		// Forgets fan-out entries nobody collected in time.
+		void ExpireOutgoing(TextChatState &state, double now) {
+			std::erase_if(state.Outgoing, [&](const TextChatDelivery &delivery) {
+				return now - delivery.Message.Timestamp > TEXT_CHAT_DELIVERY_SECONDS;
+			});
+		}
+
 		// Logs and queues one accepted message for everybody on its channel.
 		TextChatStatus Deliver(
 			ecs::Store &store, TextChatState &state, const TextChatChannel &channel, TextChatMessage message
@@ -112,6 +119,7 @@ namespace engine::script {
 			message.Timestamp = store.Time().Elapsed;
 			message.Status = TextChatStatus::Success;
 			if (state.Fanout) {
+				ExpireOutgoing(state, message.Timestamp);
 				state.Outgoing.push_back({message, RecipientsOf(store, channel)});
 			}
 			Log(state, std::move(message));
@@ -137,6 +145,7 @@ namespace engine::script {
 				message.SenderName = SenderNameOf(store, player);
 			}
 			if (state.Fanout) {
+				ExpireOutgoing(state, message.Timestamp);
 				if (IsPlayer(store, player)) state.Outgoing.push_back({std::move(message), {player}});
 			} else {
 				Log(state, std::move(message));
@@ -463,6 +472,20 @@ namespace engine::script {
 		auto *state = store.ResourceMutable<TextChatState>();
 		if (state == nullptr) return {};
 		return std::exchange(state->Outgoing, {});
+	}
+
+	void DeliverTextChat(
+		ecs::Store &store, ecs::Entity player, const std::function<bool(const TextChatMessage &)> &send
+	) {
+		auto *state = store.ResourceMutable<TextChatState>();
+		if (state == nullptr) return;
+		for (TextChatDelivery &delivery : state->Outgoing) {
+			const auto found = std::ranges::find(delivery.Recipients, player);
+			if (found == delivery.Recipients.end()) continue;
+			if (!send(delivery.Message)) break;
+			delivery.Recipients.erase(found);
+		}
+		std::erase_if(state->Outgoing, [](const TextChatDelivery &delivery) { return delivery.Recipients.empty(); });
 	}
 
 	void AcceptTextChatMessage(ecs::Store &store, TextChatMessage message) {

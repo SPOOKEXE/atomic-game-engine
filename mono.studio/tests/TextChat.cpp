@@ -1,0 +1,89 @@
+#include <engine/game/Game.hpp>
+#include <engine/parallel/Jobs.hpp>
+#include <engine/scene/Registration.hpp>
+#include <engine/scene/Services.hpp>
+#include <engine/script/Instances.hpp>
+#include <engine/script/Runtime.hpp>
+#include <engine/script/SourceCache.hpp>
+#include <engine/script/TextChatService.hpp>
+#include <engine/testing/Suite.hpp>
+#include <engine/world/Universe.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <array>
+#include <memory>
+#include <string>
+#include <studio/PlayLink.hpp>
+
+TEST_SUITE_ID("studio.textchat")
+TEST_DEPENDS("engine.script.textchat")
+
+using namespace engine;
+
+TEST_CASE("Studio play carries chat from each client to every client", "[studio][textchat]") {
+	parallel::Jobs::Start(1);
+	scene::RegisterSceneClasses();
+	(void)script::ScriptClass();
+	world::Universe worlds;
+	world::WorldSettings settings;
+	settings.Name = core::Name("textchat.studio");
+	settings.TickRate = 60;
+	const world::WorldId authority = worlds.Create(settings);
+	std::shared_ptr<script::Runtime> runtime;
+	worlds.Enter(authority, [&](ecs::Store &store, ecs::Scheduler &systems) {
+		scene::InstallServices(store);
+		const auto client = script::MakeScript(store, "studio-chat-client.luau", "Chatter", true);
+		REQUIRE(store.SetParent(client, store.FindFirstRoot("ReplicatedFirst")));
+		script::SourceCache sources;
+		sources.Set(
+			core::Name("studio-chat-client.luau"),
+			"local chat = game:GetService('TextChatService')\n"
+			"assert(chat:SendAsync('hello from ' .. game:GetService('Players').LocalPlayer.Name) == "
+			"'Sending')\n"
+		);
+		store.SetResource(sources);
+		script::SourceMirror mirror;
+		script::MirrorSourcePrograms(store, mirror);
+		script::RuntimeLimits limits;
+		limits.Role = {.Server = true, .Client = false, .Studio = true};
+		std::string failure;
+		runtime = game::StartWorldScripts(store, systems, limits, failure);
+		INFO(failure);
+		REQUIRE(runtime != nullptr);
+	});
+
+	std::array<studio::PlayLink, 2> links;
+	for (size_t index = 0; index < links.size(); ++index) {
+		std::string failure;
+		REQUIRE(links[index].Start(worlds, authority, 60, failure, index == 0 ? "first" : "second"));
+	}
+	std::array<studio::PlayLink *, 2> stepped{&links[0], &links[1]};
+	for (int tick = 0; tick < 40; ++tick) {
+		studio::PlayLink::StepMany(worlds, stepped, [&](world::WorldId world) {
+			return world == authority ? runtime.get() : nullptr;
+		});
+		worlds.Tick(1.0f / 60.0f);
+	}
+
+	const auto delivered = [](const ecs::Store &store) {
+		std::vector<std::string> lines;
+		for (const auto &message : script::TextChatLogOf(store)) {
+			if (message.Status == script::TextChatStatus::Success)
+				lines.push_back(message.SenderName + ": " + message.Text);
+		}
+		std::ranges::sort(lines);
+		return lines;
+	};
+	const std::vector<std::string> expected{"first: hello from first", "second: hello from second"};
+	worlds.Enter(authority, [&](ecs::Store &store) { CHECK(delivered(store) == expected); });
+	for (studio::PlayLink &link : links) {
+		worlds.Enter(link.ReplicaWorld(), [&](ecs::Store &store) { CHECK(delivered(store) == expected); });
+	}
+
+	for (auto &link : links)
+		link.Stop(worlds);
+	worlds.Enter(authority, [&](ecs::Store &) { runtime.reset(); });
+	(void)worlds.Destroy(authority);
+	parallel::Jobs::Stop();
+}

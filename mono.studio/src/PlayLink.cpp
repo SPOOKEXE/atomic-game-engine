@@ -18,6 +18,7 @@
 #include <engine/script/PlayerGui.hpp>
 #include <engine/script/RemoteEvent.hpp>
 #include <engine/script/Runtime.hpp>
+#include <engine/script/TextChatService.hpp>
 #include <engine/weather/Clock.hpp>
 #include <engine/world/Postbox.hpp>
 #include <engine/world/Universe.hpp>
@@ -599,6 +600,8 @@ namespace studio {
 				if (link->Player_ != engine::ecs::NULL_ENTITY) {
 					engine::game::MoveInput wanted;
 					universe.Enter(link->Replica_, [&wanted, &arrived, &hasInput, link](Store &store) {
+						for (auto &send : engine::script::TakeTextChatOutbox(store))
+							link->ChatSends_.push_back(std::move(send));
 						const uint64_t tick = store.Time().Tick;
 						if (tick == link->MoveReadTick_) return;
 						link->MoveReadTick_ = tick;
@@ -677,6 +680,18 @@ namespace studio {
 						}
 						link->RemoteEvents_.clear();
 						link->RemoteEventBytes_ = 0;
+						// Chat as the server host carries it: the sender is this
+						// link's player, and only messages addressed to it come back.
+						engine::script::ReachTextChat(store).Fanout = true;
+						for (const auto &send : link->ChatSends_)
+							(void)engine::script::SubmitTextChat(store, link->Player_, send.Channel, send.Text);
+						link->ChatSends_.clear();
+						engine::script::DeliverTextChat(
+							store, link->Player_, [link](const engine::script::TextChatMessage &message) {
+								link->ChatInbox_.push_back(message);
+								return true;
+							}
+						);
 						if (hasInput) {
 							(void)engine::game::ApplyMoveInput(store, link->Player_, arrived);
 							link->MovesApplied_.push_back({link->MoveSequence_, store.Time().Tick});
@@ -740,6 +755,9 @@ namespace studio {
 						step.Report.LargestMessage = std::max(step.Report.LargestMessage, message.size());
 						link.Client.Receive(store, message);
 					}
+					for (auto &message : link.ChatInbox_)
+						engine::script::AcceptTextChatMessage(store, std::move(message));
+					link.ChatInbox_.clear();
 					// Out of view on the authority, so out of this world too.
 					client::ForgetReplicatedRows(store, link.Client.Forgotten());
 					link.Client.ClearForgotten();
@@ -869,5 +887,7 @@ namespace studio {
 		Handle = engine::replication::ClientId{};
 		RemoteEvents_.clear();
 		RemoteEventBytes_ = 0;
+		ChatSends_.clear();
+		ChatInbox_.clear();
 	}
 }

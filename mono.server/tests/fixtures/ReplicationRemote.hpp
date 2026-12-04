@@ -16,6 +16,7 @@
 #include <engine/examples/Scene.hpp>
 #include <engine/game/Play.hpp>
 #include <engine/game/PortalSession.hpp>
+#include <engine/game/TextChat.hpp>
 #include <engine/gui/Components.hpp>
 #include <engine/gui/PlayerGui.hpp>
 #include <engine/gui/Registration.hpp>
@@ -165,6 +166,8 @@ namespace server_replication_test {
 		// as a per-client message, which is the whole point of `game/Play.hpp`.
 		Entity Mine;
 		std::optional<engine::game::PlayerMotion> NativeMotion;
+		// Chat messages the server addressed to this client, in arrival order.
+		std::vector<engine::script::TextChatMessage> Chat;
 		bool AutomaticFreshAdmission = true;
 		bool FreshAdmissionSent = false;
 
@@ -261,6 +264,11 @@ namespace server_replication_test {
 				engine::game::PlayerMotion motion;
 				if (engine::game::DecodePlayerMotion(message, motion)) {
 					NativeMotion = motion;
+					return;
+				}
+				engine::script::TextChatMessage chat;
+				if (engine::game::DecodeTextChatMessage(message, chat)) {
+					Chat.push_back(std::move(chat));
 					return;
 				}
 				engine::game::PortalSessionMessage admission;

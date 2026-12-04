@@ -59,6 +59,7 @@
 #include <engine/scene/cameras/CameraContinuation.hpp>
 #include <engine/script/ComputeBridgeFwd.hpp>
 #include <engine/script/PortalTransfer.hpp>
+#include <engine/script/TextChatService.hpp>
 #include <engine/world/World.hpp>
 
 #include <cstdint>
@@ -372,6 +373,12 @@ namespace studio {
 		};
 		std::vector<PendingRemoteEvent> RemoteEvents_;
 		size_t RemoteEventBytes_ = 0;
+
+		// Chat crossing this link: the replica's queued sends, submitted at the
+		// authority as `Player_`, and the messages addressed to `Player_`,
+		// accepted into the replica. Copies, never handles.
+		std::vector<engine::script::TextChatSendRequest> ChatSends_;
+		std::vector<engine::script::TextChatMessage> ChatInbox_;
 
 		// The player this client was given, in the authority's world.
 		engine::ecs::Entity Player_;

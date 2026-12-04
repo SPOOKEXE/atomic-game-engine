@@ -27,6 +27,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -87,6 +88,10 @@ namespace engine::script {
 	inline constexpr size_t MAXIMUM_TEXT_CHAT_OUTBOX = 16;
 	// Channels one authority may hold, General and System included.
 	inline constexpr size_t MAXIMUM_TEXT_CHAT_CHANNELS = 32;
+	// World seconds an undelivered fan-out entry is kept. A recipient with no
+	// connection to send through, such as a player a script added, would
+	// otherwise hold it for ever.
+	inline constexpr double TEXT_CHAT_DELIVERY_SECONDS = 10.0;
 
 	// One chat message as a log entry and as it crosses the wire.
 	struct TextChatMessage {
@@ -191,6 +196,14 @@ namespace engine::script {
 
 	// Moves out the queued authority deliveries.
 	std::vector<TextChatDelivery> TakeTextChatOutgoing(ecs::Store &store);
+
+	// Hands each queued delivery addressed to `player` to `send`, oldest first.
+	// A delivery `send` accepts stops naming the player and is dropped once it
+	// names nobody; the first refusal stops the walk so order is kept for the
+	// next try. This is how a host with several connections fans out.
+	void DeliverTextChat(
+		ecs::Store &store, ecs::Entity player, const std::function<bool(const TextChatMessage &)> &send
+	);
 
 	// Logs one message the authority delivered to this client.
 	void AcceptTextChatMessage(ecs::Store &store, TextChatMessage message);

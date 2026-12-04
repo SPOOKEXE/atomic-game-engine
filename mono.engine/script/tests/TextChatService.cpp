@@ -188,3 +188,38 @@ TEST_CASE("the log keeps the most recent messages", "[script][textchat]") {
 	REQUIRE(log.size() == TEXT_CHAT_LOG_CAPACITY);
 	CHECK(log.front().Text == "5");
 }
+
+TEST_CASE("a host fans out per player, keeps order on a refusal and expires leftovers", "[script][textchat]") {
+	Room room;
+	REQUIRE(SubmitTextChat(room.World, room.Alice, TEXT_CHAT_GENERAL, "one") == TextChatStatus::Success);
+	REQUIRE(SubmitTextChat(room.World, room.Alice, TEXT_CHAT_GENERAL, "two") == TextChatStatus::Success);
+
+	std::vector<std::string> alice;
+	DeliverTextChat(room.World, room.Alice, [&](const TextChatMessage &message) {
+		alice.push_back(message.Text);
+		return true;
+	});
+	CHECK(alice == std::vector<std::string>{"one", "two"});
+
+	// Bob's link is full after the first message; the second waits for the next try.
+	std::vector<std::string> bob;
+	DeliverTextChat(room.World, room.Bob, [&](const TextChatMessage &message) {
+		if (!bob.empty()) return false;
+		bob.push_back(message.Text);
+		return true;
+	});
+	CHECK(bob == std::vector<std::string>{"one"});
+	DeliverTextChat(room.World, room.Bob, [&](const TextChatMessage &message) {
+		bob.push_back(message.Text);
+		return true;
+	});
+	CHECK(bob == std::vector<std::string>{"one", "two"});
+	CHECK(ReachTextChat(room.World).Outgoing.empty());
+
+	// Nobody collects this one, and a later send drops it once it is stale.
+	REQUIRE(SubmitTextChat(room.World, room.Alice, TEXT_CHAT_GENERAL, "stale") == TextChatStatus::Success);
+	for (double elapsed = 0.0; elapsed <= TEXT_CHAT_DELIVERY_SECONDS + 1.0; elapsed += 0.5) room.World.AdvanceTick(0.5f);
+	REQUIRE(SubmitTextChat(room.World, room.Bob, TEXT_CHAT_GENERAL, "fresh") == TextChatStatus::Success);
+	REQUIRE(ReachTextChat(room.World).Outgoing.size() == 1);
+	CHECK(ReachTextChat(room.World).Outgoing[0].Message.Text == "fresh");
+}

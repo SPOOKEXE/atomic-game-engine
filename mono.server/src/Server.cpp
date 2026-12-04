@@ -31,6 +31,7 @@
 #include <engine/game/PortalSession.hpp>
 #include <engine/game/Project.hpp>
 #include <engine/game/RootMotion.hpp>
+#include <engine/game/TextChat.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/net/Endpoint.hpp>
@@ -62,6 +63,7 @@
 #include <engine/script/PortalObservation.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/TeleportRequest.hpp>
+#include <engine/script/TextChatService.hpp>
 #include <engine/scripthost/Runtime.hpp>
 #include <engine/weather/Clock.hpp>
 #include <engine/world/DataStore.hpp>
@@ -2283,6 +2285,19 @@ namespace server {
 					}
 					return;
 				}
+				engine::script::TextChatSendRequest chat;
+				if (engine::game::DecodeTextChatSend(payload, chat)) {
+					// The sender is the player this connection owns, never a name
+					// in the payload. Fan-out happens with the motion samples.
+					const auto assigned = Players.find(client.Index);
+					if (assigned == Players.end() || assigned->second.Generation != client.Generation) return;
+					const engine::ecs::Entity sender = assigned->second.Instance;
+					Worlds().Enter(PrimaryWorld, [sender, &chat](engine::ecs::Store &store) {
+						engine::script::ReachTextChat(store).Fanout = true;
+						(void)engine::script::SubmitTextChat(store, sender, chat.Channel, chat.Text);
+					});
+					return;
+				}
 				engine::game::TeleportClaim claim;
 				if (engine::game::DecodeTeleportClaim(payload, claim)) {
 					ClaimTeleport(client, claim);
@@ -3845,6 +3860,21 @@ namespace server {
 					if (!Replication->SendTo(client, bytes, nowSeconds)) continue;
 					occupant.MotionSentTick = store.Time().Tick;
 					engine::core::Metrics::Count("server.player.motion.bytes", bytes.size());
+				}
+				// Chat for each connected player, after this tick's delta so a
+				// message never outruns the world it was said in. A link with no
+				// room keeps the rest for the next tick, in order.
+				engine::script::ReachTextChat(store).Fanout = true;
+				for (const auto &[index, occupant] : Players) {
+					const engine::replication::ClientId client{index, occupant.Generation};
+					engine::script::DeliverTextChat(
+						store,
+						occupant.Instance,
+						[this, client, nowSeconds](const engine::script::TextChatMessage &message) {
+							const std::vector<std::byte> bytes = engine::game::EncodeTextChatMessage(message);
+							return bytes.empty() || Replication->SendTo(client, bytes, nowSeconds);
+						}
+					);
 				}
 			}
 		);
