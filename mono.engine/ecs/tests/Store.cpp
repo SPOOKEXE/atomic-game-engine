@@ -684,3 +684,46 @@ TEST_CASE("immediate mutable access records the write without escaping the type"
 	(void)store.GetMutable<Velocity>(entity);
 	CHECK(store.ComponentMutationEscaped(id));
 }
+
+TEST_CASE("MarkChangedWhere marks what MarkChanged on each kept row marks", "[ecs][store]") {
+	const auto build = [](Store &store) {
+		std::vector<Entity> entities;
+		for (int index = 0; index < 12; index++) {
+			const Entity entity = store.Create();
+			store.Set(entity, Position{static_cast<float>(index), 0});
+			if (index % 2 == 0) store.Set(entity, Velocity{1, 0});
+			if (index % 3 == 0) store.Set(entity, Tag{index});
+			entities.push_back(entity);
+		}
+		store.Observe<Position>();
+		store.ClearChanges();
+		return entities;
+	};
+	const auto keep = [](Entity entity) { return entity.Id % 5 != 0; };
+	const auto positionId = engine::ecs::Components::Of<Position>();
+
+	Store single("mark single");
+	const std::vector<Entity> singleEntities = build(single);
+	const uint64_t singleBefore = single.ComponentMutationVersion(positionId);
+	single.Query<const Velocity>().Without<Tag>().Each([&](Entity entity, const Velocity &) {
+		if (keep(entity)) single.MarkChanged<Position>(entity);
+	});
+
+	Store batched("mark batched");
+	const std::vector<Entity> batchedEntities = build(batched);
+	const uint64_t batchedBefore = batched.ComponentMutationVersion(positionId);
+	batched.MarkChangedWhere<Position, Velocity, Tag>(keep);
+
+	for (size_t index = 0; index < singleEntities.size(); index++)
+		CHECK(single.Changed<Position>(singleEntities[index]) ==
+			  batched.Changed<Position>(batchedEntities[index]));
+	const auto singleChanged = single.ChangedEntitiesOf<Position>();
+	const auto batchedChanged = batched.ChangedEntitiesOf<Position>();
+	CHECK(std::vector<Entity>(singleChanged.begin(), singleChanged.end()) ==
+		  std::vector<Entity>(batchedChanged.begin(), batchedChanged.end()));
+	CHECK(
+		single.ComponentMutationVersion(positionId) - singleBefore ==
+		batched.ComponentMutationVersion(positionId) - batchedBefore
+	);
+	CHECK(single.ChangeVersion() == batched.ChangeVersion());
+}

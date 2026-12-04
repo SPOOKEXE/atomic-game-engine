@@ -233,10 +233,8 @@ namespace engine::physics {
 			ENGINE_PROFILE_CAT("physics.publish-structural", core::ProfileCategory::Physics);
 			// A parked body was not integrated, so its transform did not move.
 			const PhysicsWorkBudget *window = PhysicsWorkBudgetOf(store);
-			store.Query<const scene::Motion>().Without<scene::OutsideWorld>().Each(
-				[&store, window](ecs::Entity entity, const scene::Motion &) {
-					if (!PhysicsBodyParked(window, entity)) store.MarkChanged<scene::Transform>(entity);
-				}
+			store.MarkChangedWhere<scene::Transform, scene::Motion, scene::OutsideWorld>(
+				[window](ecs::Entity entity) { return !PhysicsBodyParked(window, entity); }
 			);
 		}
 

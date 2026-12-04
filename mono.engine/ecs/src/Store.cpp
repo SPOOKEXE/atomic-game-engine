@@ -1699,6 +1699,47 @@ namespace engine::ecs {
 		(void)engine::ecs::GetComponentMutable(*State, entity, component);
 	}
 
+	void Store::MarkChangedWhereRaw(
+		ComponentId component, ComponentId with, ComponentId without, bool (*keep)(void *, Entity), void *context
+	) {
+		RequireOwningThread("MarkChangedWhere");
+		if (!component.IsValid()) return;
+		if (State->ComponentMutations.size() <= component.Index) {
+			State->ComponentMutations.resize(static_cast<size_t>(component.Index) + 1);
+		}
+		const ComponentId bitsId = Components::Of<DirtyBits>();
+		const bool observed =
+			component.Index < State->ComponentChanges.size() && State->ComponentChanges[component.Index] != 0;
+
+		for (Archetype &table : State->Tables) {
+			if (table.Rows() == 0) continue;
+			const std::span<const ComponentId> ids = table.Set().Ids();
+			const auto at = std::lower_bound(ids.begin(), ids.end(), component);
+			if (at == ids.end() || *at != component) continue;
+			if (with.IsValid() && !std::binary_search(ids.begin(), ids.end(), with)) continue;
+			if (without.IsValid() && std::binary_search(ids.begin(), ids.end(), without)) continue;
+
+			// What `MarkWritten` does per row, with the table resolved once.
+			Column *bits = State->Watched.empty() ? nullptr : table.Find(bitsId);
+			const auto position = static_cast<size_t>(at - ids.begin());
+			const std::span<const Entity> entities = table.Entities();
+			for (size_t row = 0; row < table.Rows(); row++) {
+				const Entity entity = entities[row];
+				if (!keep(context, entity)) continue;
+				State->ComponentMutations[component.Index].Version++;
+				if (bits == nullptr) continue;
+				if (observed) {
+					auto *dirty = static_cast<DirtyBits *>(bits->At(row));
+					const bool firstWrite = !dirty->Test(position);
+					dirty->Mark(position);
+					State->ComponentChanges[component.Index]++;
+					if (firstWrite) ListChanged(*State, component, entity);
+				}
+				State->Changes++;
+			}
+		}
+	}
+
 	void Store::MarkAllChangedRaw(ComponentId component) {
 		RequireOwningThread("MarkAllChanged");
 		if (component.IsValid()) {

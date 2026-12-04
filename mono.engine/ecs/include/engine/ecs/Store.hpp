@@ -1977,6 +1977,34 @@ namespace engine::ecs {
 		// @param component The component.
 		void MarkChangedRaw(Entity entity, ComponentId component);
 
+		// `MarkChanged<T>` for every row that carries `T` and `With`, lacks
+		// `Without`, and passes `keep(entity)`, in table order. The same marks,
+		// counters and changed-entity order as calling `MarkChanged<T>` on each
+		// such row, with one table lookup per table instead of a directory and
+		// table lookup per row. `physics` publishes every moved body this way.
+		//
+		// @param keep `bool(Entity)`, called once per candidate row.
+		template <class T, class With, class Without, class Keep> void MarkChangedWhere(Keep &&keep) {
+			RequireOwningThread("MarkChangedWhere");
+			using Callable = std::remove_reference_t<Keep>;
+			MarkChangedWhereRaw(
+				Components::Of<T>(),
+				Components::Of<With>(),
+				Components::Of<Without>(),
+				[](void *context, Entity entity) { return (*static_cast<Callable *>(context))(entity); },
+				const_cast<void *>(static_cast<const void *>(&keep))
+			);
+		}
+
+		// `MarkChangedWhere`, for components named at run time.
+		void MarkChangedWhereRaw(
+			ComponentId component,
+			ComponentId with,
+			ComponentId without,
+			bool (*keep)(void *, Entity),
+			void *context
+		);
+
 		// Records that every entity carrying `T` has just been written.
 		//
 		// **The whole column, and it is the expensive one.** A replica joining
