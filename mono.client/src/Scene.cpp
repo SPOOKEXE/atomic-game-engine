@@ -813,11 +813,9 @@ namespace client {
 			ENGINE_ERROR("script '{}' failed:\n{}", path, error);
 			return false;
 		}
-		// The default chat window joins a Luau world; its script starts with the
-		// next `UpdateScripts`.
-		if (runtime != nullptr && *runtime != nullptr &&
-			(*runtime)->Which() == engine::script::Language::Luau)
-			(void)InstallDefaultChat(store);
+		// The default chat window, in the world's language; its script starts
+		// with the next `UpdateScripts`.
+		if (runtime != nullptr && *runtime != nullptr) (void)InstallDefaultChat(store, (*runtime)->Which());
 		if (const auto *active = store.Resource<ActiveCamera>();
 			startupFallback != engine::ecs::NULL_ENTITY && active != nullptr &&
 			active->Entity != engine::ecs::NULL_ENTITY && active->Entity != startupFallback &&

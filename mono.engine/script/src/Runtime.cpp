@@ -532,6 +532,12 @@ namespace engine::script {
 
 		for (const ecs::Entity instance : wanted) {
 			MarkWorldSwapUsed();
+			// A host-installed client-local script in the other language waits
+			// for the runtime of its language rather than failing in this one.
+			if (Store.Has<ecs::ClientLocal>(instance) && ActiveSourceOf(Store, instance).IsValid() &&
+				ActiveLanguageOf(Store, instance) != Which()) {
+				continue;
+			}
 			if (!RememberStarted(instance)) {
 				continue;
 			}

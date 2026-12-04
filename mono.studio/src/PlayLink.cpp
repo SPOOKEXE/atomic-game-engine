@@ -1,6 +1,7 @@
 #include <engine/core/Clock.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/Play.hpp>
 #include <engine/gui/Services.hpp>
@@ -18,6 +19,7 @@
 #include <engine/script/PlayerGui.hpp>
 #include <engine/script/RemoteEvent.hpp>
 #include <engine/script/Runtime.hpp>
+#include <engine/script/SourceCache.hpp>
 #include <engine/script/TextChatService.hpp>
 #include <engine/weather/Clock.hpp>
 #include <engine/world/Postbox.hpp>
@@ -126,10 +128,24 @@ namespace studio {
 		// The replica starts empty; its client runtime must speak the language the
 		// authority's scripts will arrive in.
 		universe.Enter(authority, [&](Store &store) {
+			bool found = false;
 			for (const engine::ecs::Entity script : engine::script::ScriptsIn(store, true, true)) {
 				if (!engine::script::ActiveSourceOf(store, script).IsValid()) continue;
 				limits.EmptyLanguage = engine::script::ActiveLanguageOf(store, script);
+				found = true;
 				break;
+			}
+			// A game whose only scripts are player templates (StarterPlayerScripts,
+			// StarterGui) still names its language through them.
+			if (!found) {
+				store.Each<const engine::ecs::InstanceClass>([&](engine::ecs::Entity instance,
+																 const engine::ecs::InstanceClass &) {
+					if (found || !engine::script::IsSourceContainer(store, instance) ||
+						!engine::script::ActiveSourceOf(store, instance).IsValid())
+						return;
+					limits.EmptyLanguage = engine::script::ActiveLanguageOf(store, instance);
+					found = true;
+				});
 			}
 		});
 		limits.Compute = ComputeHost ? ComputeHost(std::string(settings.Name.Text()))
@@ -684,7 +700,9 @@ namespace studio {
 						// link's player, and only messages addressed to it come back.
 						engine::script::ReachTextChat(store).Fanout = true;
 						for (const auto &send : link->ChatSends_)
-							(void)engine::script::SubmitTextChat(store, link->Player_, send.Channel, send.Text);
+							(void)engine::script::SubmitTextChat(
+								store, link->Player_, send.Channel, send.Text
+							);
 						link->ChatSends_.clear();
 						engine::script::DeliverTextChat(
 							store, link->Player_, [link](const engine::script::TextChatMessage &message) {

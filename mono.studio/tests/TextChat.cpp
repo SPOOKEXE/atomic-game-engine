@@ -24,95 +24,113 @@ TEST_DEPENDS("engine.script.textchat")
 
 using namespace engine;
 
-TEST_CASE("Studio play carries chat from each client to every client", "[studio][textchat]") {
-	parallel::Jobs::Start(1);
-	scene::RegisterSceneClasses();
-	gui::RegisterGuiClasses();
-	(void)script::ScriptClass();
-	world::Universe worlds;
-	world::WorldSettings settings;
-	settings.Name = core::Name("textchat.studio");
-	settings.TickRate = 60;
-	const world::WorldId authority = worlds.Create(settings);
-	std::shared_ptr<script::Runtime> runtime;
-	worlds.Enter(authority, [&](ecs::Store &store, ecs::Scheduler &systems) {
-		scene::InstallServices(store);
-		const auto client = script::MakeScript(store, "studio-chat-client.luau", "Chatter", true);
-		// Copied into each player's own scripts, so it runs once that player's
-		// replica has joined and ChatService has arrived.
-		const ecs::Entity starter =
-			store.FindFirstChild(store.FindFirstRoot("StarterPlayer"), "StarterPlayerScripts");
-		REQUIRE(store.SetParent(client, starter));
-		script::SourceCache sources;
-		sources.Set(
-			core::Name("studio-chat-client.luau"),
-			"local chat = game:GetService('ChatService')\n"
-			"assert(chat.General:SendAsync('Hello from ' .. game:GetService('Players').LocalPlayer.Name) == "
-			"'Sending')\n"
-		);
-		store.SetResource(sources);
-		script::SourceMirror mirror;
-		script::MirrorSourcePrograms(store, mirror);
-		script::RuntimeLimits limits;
-		limits.Role = {.Server = true, .Client = false, .Studio = true};
-		std::string failure;
-		runtime = game::StartWorldScripts(store, systems, limits, failure);
-		INFO(failure);
-		REQUIRE(runtime != nullptr);
-	});
-
-	std::array<studio::PlayLink, 2> links;
-	for (size_t index = 0; index < links.size(); ++index) {
-		std::string failure;
-		REQUIRE(links[index].Start(worlds, authority, 60, failure, index == 0 ? "first" : "second"));
-	}
-	std::array<studio::PlayLink *, 2> stepped{&links[0], &links[1]};
-	for (int tick = 0; tick < 80; ++tick) {
-		studio::PlayLink::StepMany(worlds, stepped, [&](world::WorldId world) {
-			return world == authority ? runtime.get() : nullptr;
+namespace {
+	// Two Play clients in a world whose scripts are `language`. Each client's
+	// script sends one line, and each replica's default chat window shows both.
+	void PlayChat(script::Language language) {
+		const bool javascript = language == script::Language::JavaScript;
+		const std::string path = javascript ? "studio-chat-client.js" : "studio-chat-client.luau";
+		parallel::Jobs::Start(1);
+		scene::RegisterSceneClasses();
+		gui::RegisterGuiClasses();
+		(void)script::ScriptClass();
+		world::Universe worlds;
+		world::WorldSettings settings;
+		settings.Name = core::Name("textchat.studio");
+		settings.TickRate = 60;
+		const world::WorldId authority = worlds.Create(settings);
+		std::shared_ptr<script::Runtime> runtime;
+		worlds.Enter(authority, [&](ecs::Store &store, ecs::Scheduler &systems) {
+			scene::InstallServices(store);
+			const auto client = script::MakeScript(store, path, "Chatter", true);
+			// Copied into each player's own scripts, so it runs once that player's
+			// replica has joined and ChatService has arrived.
+			const ecs::Entity starter =
+				store.FindFirstChild(store.FindFirstRoot("StarterPlayer"), "StarterPlayerScripts");
+			REQUIRE(store.SetParent(client, starter));
+			script::SourceCache sources;
+			sources.Set(
+				core::Name(path),
+				javascript ? "const general = game.GetService('ChatService').FindFirstChild('General');\n"
+							 "if (general.SendAsync('Hello from ' + "
+							 "game.GetService('Players').LocalPlayer.Name) !== "
+							 "'Sending') throw new Error('send');\n"
+						   : "local chat = game:GetService('ChatService')\n"
+							 "assert(chat.General:SendAsync('Hello from ' .. "
+							 "game:GetService('Players').LocalPlayer.Name) == 'Sending')\n"
+			);
+			store.SetResource(sources);
+			script::SourceMirror mirror;
+			script::MirrorSourcePrograms(store, mirror);
+			script::RuntimeLimits limits;
+			limits.Role = {.Server = true, .Client = false, .Studio = true};
+			std::string failure;
+			runtime = game::StartWorldScripts(store, systems, limits, failure);
+			INFO(failure);
+			REQUIRE(runtime != nullptr);
 		});
-		worlds.Tick(1.0f / 60.0f);
-	}
 
-	const auto delivered = [](const ecs::Store &store) {
-		std::vector<std::string> lines;
-		for (const auto &message : script::TextChatLogOf(store)) {
-			if (message.Status == script::TextChatStatus::Success)
-				lines.push_back(message.SenderName + ": " + message.Text);
+		std::array<studio::PlayLink, 2> links;
+		for (size_t index = 0; index < links.size(); ++index) {
+			std::string failure;
+			REQUIRE(links[index].Start(worlds, authority, 60, failure, index == 0 ? "first" : "second"));
 		}
-		std::ranges::sort(lines);
-		return lines;
-	};
-	const std::vector<std::string> expected{"first: Hello from first", "second: Hello from second"};
-	worlds.Enter(authority, [&](ecs::Store &store) { CHECK(delivered(store) == expected); });
-	for (studio::PlayLink &link : links) {
-		worlds.Enter(link.ReplicaWorld(), [&](ecs::Store &store) {
-			CHECK(delivered(store) == expected);
+		std::array<studio::PlayLink *, 2> stepped{&links[0], &links[1]};
+		for (int tick = 0; tick < 80; ++tick) {
+			studio::PlayLink::StepMany(worlds, stepped, [&](world::WorldId world) {
+				return world == authority ? runtime.get() : nullptr;
+			});
+			worlds.Tick(1.0f / 60.0f);
+		}
 
-			// The play viewport compiles this replica's PlayerGui, where the
-			// default chat window shows both lines as text.
-			gui::CompileRequest request;
-			request.Display.Width = 800.0f;
-			request.Display.Height = 600.0f;
-			request.ScreenGuis = gui::ScreenGuiSource::PlayerGui;
-			request.Viewer = store.Resource<scene::LocalPlayer>()->Instance;
-			gui::Layout(store, request.Display);
-			gui::Compiled list;
-			list.Rebuild(store, request);
-			std::vector<std::string> shown;
-			for (const gui::DrawCommand &command : list.Commands().Commands) {
-				if (command.Kind == gui::DrawKind::Text &&
-					command.Text.find(": Hello from ") != std::string::npos)
-					shown.push_back(command.Text);
+		const auto delivered = [](const ecs::Store &store) {
+			std::vector<std::string> lines;
+			for (const auto &message : script::TextChatLogOf(store)) {
+				if (message.Status == script::TextChatStatus::Success)
+					lines.push_back(message.SenderName + ": " + message.Text);
 			}
-			std::ranges::sort(shown);
-			CHECK(shown == expected);
-		});
-	}
+			std::ranges::sort(lines);
+			return lines;
+		};
+		const std::vector<std::string> expected{"first: Hello from first", "second: Hello from second"};
+		worlds.Enter(authority, [&](ecs::Store &store) { CHECK(delivered(store) == expected); });
+		for (studio::PlayLink &link : links) {
+			worlds.Enter(link.ReplicaWorld(), [&](ecs::Store &store) {
+				CHECK(delivered(store) == expected);
 
-	for (auto &link : links)
-		link.Stop(worlds);
-	worlds.Enter(authority, [&](ecs::Store &) { runtime.reset(); });
-	(void)worlds.Destroy(authority);
-	parallel::Jobs::Stop();
+				// The play viewport compiles this replica's PlayerGui, where the
+				// default chat window shows both lines as text.
+				gui::CompileRequest request;
+				request.Display.Width = 800.0f;
+				request.Display.Height = 600.0f;
+				request.ScreenGuis = gui::ScreenGuiSource::PlayerGui;
+				request.Viewer = store.Resource<scene::LocalPlayer>()->Instance;
+				gui::Layout(store, request.Display);
+				gui::Compiled list;
+				list.Rebuild(store, request);
+				std::vector<std::string> shown;
+				for (const gui::DrawCommand &command : list.Commands().Commands) {
+					if (command.Kind == gui::DrawKind::Text &&
+						command.Text.find(": Hello from ") != std::string::npos)
+						shown.push_back(command.Text);
+				}
+				std::ranges::sort(shown);
+				CHECK(shown == expected);
+			});
+		}
+
+		for (auto &link : links)
+			link.Stop(worlds);
+		worlds.Enter(authority, [&](ecs::Store &) { runtime.reset(); });
+		(void)worlds.Destroy(authority);
+		parallel::Jobs::Stop();
+	}
+}
+
+TEST_CASE("Studio play carries chat from each client to every client", "[studio][textchat]") {
+	PlayChat(script::Language::Luau);
+}
+
+TEST_CASE("Studio play shows the JavaScript chat window in a JavaScript world", "[studio][textchat]") {
+	PlayChat(script::Language::JavaScript);
 }

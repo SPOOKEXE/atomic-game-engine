@@ -791,7 +791,7 @@ namespace client {
 				if (replica == nullptr || !replica->Joined ||
 					world.Resource<engine::scene::LocalPlayer>() == nullptr)
 					return;
-				installed = InstallDefaultChat(world);
+				installed = InstallDefaultChat(world, DefaultChatLanguage(world));
 			},
 			{},
 			engine::ecs::SystemLifetime::WorldBound
@@ -821,8 +821,9 @@ namespace client {
 		});
 		if (language == current.Which() || anyCurrent) return nullptr;
 
-		// The default chat window is Luau, and one world runs one language.
-		if (language != engine::script::Language::Luau) RemoveDefaultChat(store);
+		// One world runs one language: a window in the other one goes, and the
+		// install system puts back one in this language on the next tick.
+		RemoveDefaultChat(store, language);
 
 		engine::script::RuntimeLimits limits = runtimeLimits;
 		limits.Role = engine::script::HostRole::OfClient();

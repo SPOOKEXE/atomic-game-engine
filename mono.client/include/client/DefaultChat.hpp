@@ -6,14 +6,15 @@
 // text path as any game interface. "/" opens the entry, Enter sends to the
 // selected channel, Escape closes it, and nothing opens while
 // `GuiService.MenuIsOpen`. Channel tabs come from the replicated
-// `ChatService` tree. The client and Studio Play install the same script.
-//
-// A world whose scripts are JavaScript gets no default window, because one
-// world runs one language.
+// `ChatService` tree. The client and Studio Play install the same script, in
+// Luau or in JavaScript to match the world, because one world runs one
+// language.
 // @tier L13 · client
 
 #include <engine/ecs/Entity.hpp>
+#include <engine/script/Language.hpp>
 
+#include <optional>
 #include <string_view>
 
 namespace engine::ecs {
@@ -25,18 +26,22 @@ namespace client {
 	// The installed script's instance name, under `ReplicatedFirst`.
 	inline constexpr std::string_view DEFAULT_CHAT_NAME = "DefaultChat";
 
-	// The window's Luau source.
-	std::string_view DefaultChatSource();
+	// The window's program in `language`.
+	std::string_view DefaultChatSource(engine::script::Language language);
+
+	// The language the window should be in: JavaScript when a client script
+	// other than the window is JavaScript, Luau otherwise.
+	engine::script::Language DefaultChatLanguage(engine::ecs::Store &store);
 
 	// Whether `instance` is the script `InstallDefaultChat` made.
 	bool IsDefaultChat(const engine::ecs::Store &store, engine::ecs::Entity instance);
 
-	// Adds the default chat `LocalScript` under `ReplicatedFirst` as a
-	// client-local instance, so it is never saved or sent. Answers the existing
-	// one when it is already there, and null when the world has no
-	// `ReplicatedFirst` yet or a client script in another language is present.
-	engine::ecs::Entity InstallDefaultChat(engine::ecs::Store &store);
+	// Adds the default chat `LocalScript` in `language` under `ReplicatedFirst`
+	// as a client-local instance, so it is never saved or sent. Replaces one in
+	// the other language and answers the existing one when it already matches.
+	// Null when the world has no `ReplicatedFirst` yet.
+	engine::ecs::Entity InstallDefaultChat(engine::ecs::Store &store, engine::script::Language language);
 
-	// Removes the default chat script, as a replica switching to JavaScript does.
-	void RemoveDefaultChat(engine::ecs::Store &store);
+	// Removes the default chat script, or only one not in `keep`.
+	void RemoveDefaultChat(engine::ecs::Store &store, std::optional<engine::script::Language> keep = {});
 }

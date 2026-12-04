@@ -7,6 +7,7 @@
 #include <engine/script/SourceCache.hpp>
 
 #include <client/DefaultChat.hpp>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -15,7 +16,7 @@ namespace client {
 	namespace {
 		// The window. Built from gui instances in PlayerGui; reads the log
 		// through ChatService.MessageReceived and channels from the tree.
-		constexpr std::string_view SOURCE =
+		constexpr std::string_view LUAU_SOURCE =
 			R"LUAU(-- The engine's default chat window. See client/DefaultChat.hpp.
 local Players = game:GetService('Players')
 local UserInputService = game:GetService('UserInputService')
@@ -35,6 +36,9 @@ while not player do
 	player = Players.LocalPlayer
 end
 local playerGui = player:WaitForChild('PlayerGui')
+-- A window from a runtime this world replaced goes first.
+local stale = playerGui:FindFirstChild('Chat')
+if stale then stale:Destroy() end
 
 local screen = Instance.new('ScreenGui')
 screen.Name = 'Chat'
@@ -234,13 +238,231 @@ redraw()
 screen.Parent = playerGui
 )LUAU";
 
-		bool IsLuauScript(const engine::ecs::Store &store, engine::ecs::Entity instance) {
-			return engine::script::ActiveLanguageOf(store, instance) == engine::script::Language::Luau;
+		// The same window for a JavaScript world, line for line where the two
+		// languages allow it.
+		constexpr std::string_view JAVASCRIPT_SOURCE =
+			R"JS(// The engine's default chat window. See client/DefaultChat.hpp.
+const Players = game.GetService('Players');
+const UserInputService = game.GetService('UserInputService');
+const ChatService = game.GetService('ChatService');
+// Absent in a world that never installed the gui services.
+let GuiService = null;
+try { GuiService = game.GetService('GuiService'); } catch (error) { GuiService = null; }
+
+const VISIBLE_LINES = 8;
+const KEPT_LINES = 100;
+const LINE_HEIGHT = 20;
+const WIDTH = 480;
+
+const player = Players.LocalPlayer;
+const playerGui = player.FindFirstChild('PlayerGui');
+// A window from a runtime this world replaced goes first.
+const stale = playerGui.FindFirstChild('Chat');
+if (stale) stale.Destroy();
+
+const screen = Instance.new('ScreenGui');
+screen.Name = 'Chat';
+screen.ResetOnSpawn = false;
+screen.DisplayOrder = 100;
+
+const window = Instance.new('Frame');
+window.Name = 'Window';
+window.Position = UDim2.new(0, 12, 1, -(VISIBLE_LINES + 2) * LINE_HEIGHT - 84);
+window.Size = UDim2.new(0, WIDTH, 0, (VISIBLE_LINES + 2) * LINE_HEIGHT + 12);
+window.BackgroundColor3 = Color3.new(0, 0, 0);
+window.BackgroundTransparency = 1;
+window.BorderSizePixel = 0;
+window.Parent = screen;
+
+const tabs = Instance.new('Frame');
+tabs.Name = 'Channels';
+tabs.Size = UDim2.new(1, 0, 0, LINE_HEIGHT);
+tabs.BackgroundTransparency = 1;
+tabs.Parent = window;
+const tabLayout = Instance.new('UIListLayout');
+tabLayout.FillDirection = Enum.FillDirection.Horizontal;
+tabLayout.SortOrder = Enum.SortOrder.LayoutOrder;
+tabLayout.Padding = UDim.new(0, 4);
+tabLayout.Parent = tabs;
+
+const log = Instance.new('Frame');
+log.Name = 'Log';
+log.Position = UDim2.new(0, 0, 0, LINE_HEIGHT + 4);
+log.Size = UDim2.new(1, 0, 0, VISIBLE_LINES * LINE_HEIGHT);
+log.BackgroundTransparency = 1;
+log.Parent = window;
+
+const labels = [];
+for (let index = 1; index <= VISIBLE_LINES; index++) {
+	const label = Instance.new('TextLabel');
+	label.Name = 'Line' + index;
+	label.Position = UDim2.new(0, 6, 0, (index - 1) * LINE_HEIGHT);
+	label.Size = UDim2.new(1, -12, 0, LINE_HEIGHT);
+	label.BackgroundTransparency = 1;
+	label.TextColor3 = Color3.new(1, 1, 1);
+	label.TextStrokeTransparency = 0.5;
+	label.TextSize = 16;
+	label.TextXAlignment = Enum.TextXAlignment.Left;
+	label.Text = '';
+	label.Parent = log;
+	labels.push(label);
+}
+
+const entry = Instance.new('TextBox');
+entry.Name = 'Entry';
+entry.Position = UDim2.new(0, 0, 0, (VISIBLE_LINES + 1) * LINE_HEIGHT + 8);
+entry.Size = UDim2.new(1, 0, 0, LINE_HEIGHT);
+entry.BackgroundColor3 = Color3.new(0.1, 0.1, 0.1);
+entry.BackgroundTransparency = 0.2;
+entry.BorderSizePixel = 0;
+entry.TextColor3 = Color3.new(1, 1, 1);
+entry.TextSize = 16;
+entry.TextXAlignment = Enum.TextXAlignment.Left;
+entry.ClearTextOnFocus = true;
+entry.PlaceholderText = 'To chat click here or press "/"';
+entry.Text = '';
+entry.Visible = false;
+entry.Parent = window;
+
+// Every channel's recent lines, and which channel the entry sends to.
+const history = {};
+let current = 'General';
+
+function linesOf(channel) {
+	if (!history[channel]) history[channel] = [];
+	return history[channel];
+}
+
+// The current channel's lines merged with System's, newest last.
+function redraw() {
+	const shown = linesOf(current).slice();
+	if (current !== 'System') shown.push(...linesOf('System'));
+	shown.sort((a, b) => a.Order - b.Order);
+	const first = Math.max(0, shown.length - VISIBLE_LINES);
+	for (let index = 0; index < VISIBLE_LINES; index++) {
+		const line = shown[first + index];
+		labels[index].Text = line ? line.Text : '';
+		labels[index].TextColor3 = line && line.Notice ? Color3.new(0.67, 0.67, 0.67) : Color3.new(1, 1, 1);
+	}
+	window.BackgroundTransparency = shown.length > 0 || entry.Visible ? 0.6 : 1;
+}
+
+let order = 0;
+function push(channel, text, notice) {
+	order += 1;
+	const lines = linesOf(channel);
+	lines.push({ Text: text, Notice: notice, Order: order });
+	if (lines.length > KEPT_LINES) lines.shift();
+	redraw();
+}
+
+// A channel the local player may switch to: one with their ChatMember row.
+function isMine(channel) {
+	if (!channel.IsA('ChatChannel')) return false;
+	return channel.GetChildren().some((member) => member.IsA('ChatMember') && member.Player && member.Player.Equals(player));
+}
+
+function rebuildTabs() {
+	for (const child of tabs.GetChildren()) {
+		if (child.IsA('TextButton')) child.Destroy();
+	}
+	const channels = ChatService.GetChildren().filter(isMine);
+	if (channels.length < 2) return;
+	channels.forEach((channel, index) => {
+		const tab = Instance.new('TextButton');
+		tab.Name = channel.Name;
+		tab.LayoutOrder = index + 1;
+		tab.Size = UDim2.new(0, 80, 1, 0);
+		tab.BackgroundColor3 = Color3.new(0, 0, 0);
+		tab.BackgroundTransparency = channel.Name === current ? 0.3 : 0.7;
+		tab.BorderSizePixel = 0;
+		tab.TextColor3 = Color3.new(1, 1, 1);
+		tab.TextSize = 14;
+		tab.Text = channel.Name;
+		tab.Parent = tabs;
+		tab.Activated.Connect(() => {
+			current = channel.Name;
+			rebuildTabs();
+			redraw();
+		});
+	});
+}
+
+function open() {
+	if (GuiService && GuiService.MenuIsOpen) return;
+	const channel = ChatService.FindFirstChild(current);
+	if (channel && channel.ReadOnly) current = 'General';
+	entry.Visible = true;
+	entry.CaptureFocus();
+	redraw();
+}
+
+function close() {
+	if (entry.Visible) {
+		entry.Visible = false;
+		entry.ReleaseFocus();
+		entry.Text = '';
+		redraw();
+	}
+}
+
+UserInputService.InputBegan.Connect((input) => {
+	if (input.KeyCode.Name === 'Slash' && !entry.Visible) open();
+});
+
+entry.FocusLost.Connect((entered) => {
+	const text = entry.Text;
+	close();
+	if (!entered || text === '') return;
+	const channel = ChatService.FindFirstChild(current);
+	if (channel) channel.SendAsync(text);
+});
+
+if (GuiService) {
+	GuiService.GetPropertyChangedSignal('MenuIsOpen').Connect(() => {
+		if (GuiService.MenuIsOpen) close();
+	});
+}
+
+function lineOf(message) {
+	return message.Status === 'Success'
+		? message.SenderName + ': ' + message.Text
+		: 'Not sent (' + message.Status + '): ' + message.Text;
+}
+
+ChatService.MessageReceived.Connect((message) => push(message.Channel, lineOf(message), message.Status !== 'Success'));
+ChatService.DescendantAdded.Connect(rebuildTabs);
+ChatService.DescendantRemoving.Connect(() => task.defer(rebuildTabs));
+
+for (const message of ChatService.GetRecentMessages()) {
+	if (message.Status === 'Success') push(message.Channel, lineOf(message), false);
+}
+rebuildTabs();
+redraw();
+screen.Parent = playerGui;
+)JS";
+
+		// The cache key each language's program is stored under. Its extension
+		// is what `ActiveLanguageOf` reads.
+		engine::core::Name SourceKey(engine::script::Language language) {
+			return engine::core::Name(
+				language == engine::script::Language::JavaScript ? "engine/DefaultChat.js"
+																 : "engine/DefaultChat.luau"
+			);
 		}
 	}
 
-	std::string_view DefaultChatSource() {
-		return SOURCE;
+	std::string_view DefaultChatSource(engine::script::Language language) {
+		return language == engine::script::Language::JavaScript ? JAVASCRIPT_SOURCE : LUAU_SOURCE;
+	}
+
+	engine::script::Language DefaultChatLanguage(engine::ecs::Store &store) {
+		for (const engine::ecs::Entity script : engine::script::ClientScriptsIn(store)) {
+			if (!IsDefaultChat(store, script) && engine::script::ActiveSourceOf(store, script).IsValid() &&
+				engine::script::ActiveLanguageOf(store, script) == engine::script::Language::JavaScript)
+				return engine::script::Language::JavaScript;
+		}
+		return engine::script::Language::Luau;
 	}
 
 	bool IsDefaultChat(const engine::ecs::Store &store, engine::ecs::Entity instance) {
@@ -250,22 +472,17 @@ screen.Parent = playerGui
 			   store.IsA(instance, engine::script::LocalScriptClass());
 	}
 
-	engine::ecs::Entity InstallDefaultChat(engine::ecs::Store &store) {
+	engine::ecs::Entity InstallDefaultChat(engine::ecs::Store &store, engine::script::Language language) {
 		const engine::ecs::Entity first = engine::scene::ServiceOf(
 			store, engine::ecs::Classes::Find(engine::core::Name("ReplicatedFirst"))
 		);
 		if (first == engine::ecs::NULL_ENTITY) return engine::ecs::NULL_ENTITY;
+		RemoveDefaultChat(store, language);
 		engine::ecs::Entity existing = engine::ecs::NULL_ENTITY;
 		store.EachChild(first, [&](engine::ecs::Entity child) {
 			if (IsDefaultChat(store, child)) existing = child;
 		});
 		if (existing != engine::ecs::NULL_ENTITY) return existing;
-
-		// One world runs one language, so a JavaScript game keeps its own.
-		for (const engine::ecs::Entity script : engine::script::ClientScriptsIn(store)) {
-			if (engine::script::ActiveSourceOf(store, script).IsValid() && !IsLuauScript(store, script))
-				return engine::ecs::NULL_ENTITY;
-		}
 
 		const engine::ecs::Entity script = engine::script::MakeScript(
 			store,
@@ -277,20 +494,27 @@ screen.Parent = playerGui
 		);
 		if (script == engine::ecs::NULL_ENTITY) return script;
 		store.Set(script, engine::ecs::ClientLocal{});
-		std::string error;
-		if (!engine::script::WriteScriptSourceText(store, script, SOURCE, error) ||
-			!store.SetParent(script, first)) {
+		// The program lives in this world's cache, which a replica never
+		// receives from its authority, so nothing overwrites it.
+		if (store.Resource<engine::script::SourceCache>() == nullptr)
+			store.SetResource(engine::script::SourceCache{});
+		const engine::core::Name key = SourceKey(language);
+		store.ResourceMutable<engine::script::SourceCache>()->Set(key, DefaultChatSource(language));
+		engine::script::SetSourcePath(store, script, key);
+		if (!store.SetParent(script, first)) {
 			store.DestroyInstance(script);
 			return engine::ecs::NULL_ENTITY;
 		}
 		return script;
 	}
 
-	void RemoveDefaultChat(engine::ecs::Store &store) {
+	void RemoveDefaultChat(engine::ecs::Store &store, std::optional<engine::script::Language> keep) {
 		std::vector<engine::ecs::Entity> found;
 		store.Each<const engine::ecs::ClientLocal>([&](engine::ecs::Entity instance,
 													   const engine::ecs::ClientLocal &) {
-			if (IsDefaultChat(store, instance)) found.push_back(instance);
+			if (IsDefaultChat(store, instance) &&
+				(!keep || engine::script::ActiveLanguageOf(store, instance) != *keep))
+				found.push_back(instance);
 		});
 		for (const engine::ecs::Entity instance : found)
 			store.DestroyInstance(instance);
