@@ -1,5 +1,6 @@
 #include "CompletionChoice.hpp"
 #include "ExternalEditor.hpp"
+#include "ScriptEditing.hpp"
 #include "ScriptFieldWindow.hpp"
 
 #include <engine/control/Surface.hpp>
@@ -229,6 +230,25 @@ namespace studio {
 					ImGui::SameLine();
 					DrawZoomControl(ScriptZoom, "code");
 
+					// Where the caret is, which is what a line number in an
+					// error or a breakpoint is checked against.
+					{
+						const LineColumn at =
+							LineColumnOf(tab.Text, static_cast<size_t>(std::max(tab.Edit.Caret, 0)));
+						ImGui::SameLine();
+						ImGui::PushStyleColor(ImGuiCol_Text, engine::ui::MutedColour());
+						ImGui::Text(
+							"Ln %d, Col %d  %d lines  %s",
+							at.Line,
+							at.Column,
+							LineCountOf(tab.Text),
+							tab.Shader		 ? "GLSL"
+							: tab.JavaScript ? "JavaScript"
+											 : "Luau"
+						);
+						ImGui::PopStyleColor();
+					}
+
 					ImGui::SameLine();
 					if (ImGui::SmallButton(ShowFind ? "Hide Find" : "Find")) {
 						ShowFind = !ShowFind;
@@ -236,55 +256,107 @@ namespace studio {
 
 					ImGui::Separator();
 
-					// **Find and Replace All, and deliberately not Find
-					// Next.** Jumping the caret to a match means setting the
-					// selection inside `InputTextMultiline`, which imgui
-					// does not expose - reaching into `ImGuiInputTextState`
-					// to do it would tie the script editor to a private
-					// layout that changes between imgui releases. A match
-					// count and a whole-file replace are the two thirds of
-					// this that can be built honestly.
+					// The selection as an ordered range, from the last frame
+					// the field reported it.
+					const size_t selectionLow = static_cast<size_t>(
+						std::max(std::min(tab.Edit.SelectionStart, tab.Edit.SelectionEnd), 0)
+					);
+					const size_t selectionHigh = static_cast<size_t>(
+						std::max(std::max(tab.Edit.SelectionStart, tab.Edit.SelectionEnd), 0)
+					);
+
+					// Selects the next or previous match. Focus moves to the code,
+					// because imgui only draws a selection in the active field.
+					const auto jumpToMatch = [&](const std::string_view text,
+												 const size_t low,
+												 const size_t high,
+												 const bool forward) {
+						const TextSpan match =
+							FindInText(text, FindText, forward ? high : low, forward, FindMatchCase);
+						if (!match.Found()) return;
+						tab.Edit.MoveCaretTo = static_cast<int>(match.End);
+						tab.Edit.SelectFrom = static_cast<int>(match.Start);
+					};
+
+					const bool windowFocused = ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows);
+					if (windowFocused && !FindText.empty() && ImGui::IsKeyPressed(ImGuiKey_F3, false)) {
+						jumpToMatch(tab.Text, selectionLow, selectionHigh, !ImGui::GetIO().KeyShift);
+					}
+					if (windowFocused && ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_G)) {
+						ShowGoToLine = true;
+						FocusGoToLine = true;
+						GoToLineText.clear();
+					}
+
 					bool focusReplacedField = false;
 					if (ShowFind) {
 						ImGui::SetNextItemWidth(180.0f * Settings.Scale);
 						if (FocusFind) {
+							// A short selection on one line is what somebody
+							// pressing Ctrl+F over a name wants to find.
+							if (selectionHigh > selectionLow && selectionHigh <= tab.Text.size() &&
+								selectionHigh - selectionLow <= 256 &&
+								tab.Text.find('\n', selectionLow) >= selectionHigh) {
+								FindText = tab.Text.substr(selectionLow, selectionHigh - selectionLow);
+							}
 							ImGui::SetKeyboardFocusHere();
 							FocusFind = false;
 						}
 						TextField("##find", FindText, "find");
+						if (ImGui::IsItemFocused()) {
+							if (ImGui::IsKeyPressed(ImGuiKey_Enter) ||
+								ImGui::IsKeyPressed(ImGuiKey_KeypadEnter)) {
+								jumpToMatch(tab.Text, selectionLow, selectionHigh, !ImGui::GetIO().KeyShift);
+							}
+							if (ImGui::IsKeyPressed(ImGuiKey_Escape)) ShowFind = false;
+						}
 
 						ImGui::SameLine();
 						ImGui::SetNextItemWidth(180.0f * Settings.Scale);
 						TextField("##replace", ReplaceText, "replace with");
 
-						size_t matches = 0;
-						if (!FindText.empty()) {
-							for (size_t at = tab.Text.find(FindText); at != std::string::npos;
-								 at = tab.Text.find(FindText, at + FindText.size())) {
-								matches++;
-							}
-						}
+						const size_t matches = CountInText(tab.Text, FindText, FindMatchCase);
+
+						ImGui::SameLine();
+						ImGui::Checkbox("Aa", &FindMatchCase);
+						if (ImGui::IsItemHovered()) ImGui::SetTooltip("Match case");
 
 						ImGui::SameLine();
 						ImGui::BeginDisabled(matches == 0);
-						if (ImGui::SmallButton("Replace All")) {
-							std::string rebuilt;
-							rebuilt.reserve(tab.Text.size());
-
-							// Built once into a new string rather than
-							// replaced in place: replacing in place while
-							// scanning re-finds the replacement when it
-							// contains the needle, which is an editor that
-							// hangs on "a" -> "aa".
-							size_t at = 0;
-							for (size_t found = tab.Text.find(FindText, at); found != std::string::npos;
-								 found = tab.Text.find(FindText, at)) {
-								rebuilt.append(tab.Text, at, found - at);
-								rebuilt.append(ReplaceText);
-								at = found + FindText.size();
+						if (ImGui::SmallButton("Previous"))
+							jumpToMatch(tab.Text, selectionLow, selectionHigh, false);
+						ImGui::SameLine();
+						if (ImGui::SmallButton("Next"))
+							jumpToMatch(tab.Text, selectionLow, selectionHigh, true);
+						ImGui::SameLine();
+						if (ImGui::SmallButton("Replace")) {
+							// Replaces the selected match, or selects the first
+							// one when the selection is not a match.
+							const std::string_view selected =
+								selectionHigh <= tab.Text.size()
+									? std::string_view(tab.Text).substr(
+										  selectionLow, selectionHigh - selectionLow
+									  )
+									: std::string_view{};
+							if (!selected.empty() && CountInText(selected, FindText, FindMatchCase) == 1 &&
+								selected.size() == FindText.size()) {
+								std::string after = tab.Text;
+								after.replace(selectionLow, selectionHigh - selectionLow, ReplaceText);
+								tab.Edit.Insert = ReplaceText;
+								tab.Edit.ReplaceFrom = static_cast<int>(selectionLow);
+								tab.Edit.ReplaceTo = static_cast<int>(selectionHigh);
+								tab.Edit.ReplaceExpected = tab.Text;
+								const size_t resume = selectionLow + ReplaceText.size();
+								jumpToMatch(after, resume, resume, true);
+								if (tab.Edit.MoveCaretTo < 0) focusReplacedField = true;
+							} else {
+								jumpToMatch(tab.Text, selectionLow, selectionHigh, true);
 							}
-							rebuilt.append(tab.Text, at, std::string::npos);
-
+						}
+						ImGui::SameLine();
+						if (ImGui::SmallButton("Replace All")) {
+							std::string rebuilt =
+								ReplaceAllInText(tab.Text, FindText, ReplaceText, FindMatchCase);
 							if (rebuilt != tab.Text) {
 								tab.Edit.Insert = std::move(rebuilt);
 								tab.Edit.ReplaceFrom = 0;
@@ -298,12 +370,44 @@ namespace studio {
 						ImGui::SameLine();
 						ImGui::PushStyleColor(ImGuiCol_Text, engine::ui::MutedColour());
 						if (FindText.empty()) {
-							ImGui::TextUnformatted("type something to find");
+							ImGui::TextUnformatted("Enter next, Shift+Enter previous, F3 from the code");
 						} else {
 							ImGui::Text("%zu match(es)", matches);
 						}
 						ImGui::PopStyleColor();
 
+						ImGui::Separator();
+					}
+
+					if (ShowGoToLine) {
+						const int lines = LineCountOf(tab.Text);
+						const std::string hint = "line, 1 to " + std::to_string(lines);
+						ImGui::SetNextItemWidth(120.0f * Settings.Scale);
+						if (FocusGoToLine) {
+							ImGui::SetKeyboardFocusHere();
+							FocusGoToLine = false;
+						}
+						TextField("##goto", GoToLineText, hint.c_str());
+						if (ImGui::IsItemFocused()) {
+							if (ImGui::IsKeyPressed(ImGuiKey_Enter) ||
+								ImGui::IsKeyPressed(ImGuiKey_KeypadEnter)) {
+								int line = 0;
+								for (const char digit : GoToLineText) {
+									if (digit < '0' || digit > '9') {
+										line = 0;
+										break;
+									}
+									line = std::min(line * 10 + (digit - '0'), lines);
+								}
+								if (line > 0) {
+									tab.Edit.MoveCaretTo = static_cast<int>(LineStartOf(tab.Text, line));
+									ShowGoToLine = false;
+								}
+							}
+							if (ImGui::IsKeyPressed(ImGuiKey_Escape)) ShowGoToLine = false;
+						}
+						ImGui::SameLine();
+						if (ImGui::SmallButton("Close##goto")) ShowGoToLine = false;
 						ImGui::Separator();
 					}
 
@@ -410,8 +514,48 @@ namespace studio {
 					// keeps Tab out of the indentation, and Tab accepts
 					// exactly while the popup is up.
 					const ImGuiID popupId = ImGui::GetID("##completion");
-					if (ScriptPopupOpen && ScriptPopupWorld == tab.World &&
-						ScriptPopupInstance == tab.Instance && ImGui::GetActiveID() == fieldId) {
+					const bool popupOwnsKeys = ScriptPopupOpen && ScriptPopupWorld == tab.World &&
+											   ScriptPopupInstance == tab.Instance;
+					const bool fieldActive = ImGui::GetActiveID() == fieldId;
+					const ImGuiIO &io = ImGui::GetIO();
+
+					// Enter keeps the line's indentation, and adds a level after
+					// a line that opens a block. Claimed before the field sees
+					// the key, the same way the completion popup claims it, and
+					// applied through the field's own edit so undo sees one step.
+					const bool plainEnter =
+						(ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter)) &&
+						!io.KeyCtrl && !io.KeyAlt && !io.KeyShift && !io.KeySuper;
+					if (fieldActive && !popupOwnsKeys && plainEnter && selectionHigh <= tab.Text.size() &&
+						tab.Edit.ReplaceFrom < 0) {
+						const bool luau = !tab.Shader && !tab.JavaScript;
+						tab.Edit.Insert = "\n" + IndentForNewLine(tab.Text, selectionLow, luau);
+						tab.Edit.ReplaceFrom = static_cast<int>(selectionLow);
+						tab.Edit.ReplaceTo = static_cast<int>(selectionHigh);
+						tab.Edit.ReplaceExpected = tab.Text;
+						const ImGuiID indentOwner = ImGui::GetID("##indent");
+						ImGui::SetKeyOwner(ImGuiKey_Enter, indentOwner, ImGuiInputFlags_LockThisFrame);
+						ImGui::SetKeyOwner(ImGuiKey_KeypadEnter, indentOwner, ImGuiInputFlags_LockThisFrame);
+					}
+
+					// Ctrl+/ comments or uncomments the lines the selection touches.
+					if (fieldActive && ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Slash) &&
+						selectionHigh <= tab.Text.size() && tab.Edit.ReplaceFrom < 0) {
+						const std::string_view marker = tab.Shader || tab.JavaScript ? "//" : "--";
+						LineEdit toggled = ToggleLineComment(tab.Text, selectionLow, selectionHigh, marker);
+						if (toggled.Text != tab.Text) {
+							tab.Edit.Insert = std::move(toggled.Text);
+							tab.Edit.ReplaceFrom = 0;
+							tab.Edit.ReplaceTo = static_cast<int>(tab.Text.size());
+							tab.Edit.ReplaceExpected = tab.Text;
+							tab.Edit.MoveCaretTo = static_cast<int>(toggled.SelectionEnd);
+							tab.Edit.SelectFrom = toggled.SelectionStart == toggled.SelectionEnd
+													  ? -1
+													  : static_cast<int>(toggled.SelectionStart);
+						}
+					}
+
+					if (popupOwnsKeys && fieldActive) {
 						for (const ImGuiKey key :
 							 {ImGuiKey_UpArrow,
 							  ImGuiKey_DownArrow,

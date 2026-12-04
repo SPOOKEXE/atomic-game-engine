@@ -5631,6 +5631,16 @@ namespace studio {
 		std::string FindText;
 		std::string ReplaceText;
 		bool FocusFind = false;
+		bool FindMatchCase = false;
+		//@}
+
+		// The script editor's go-to-line field, opened with Ctrl+G.
+		//@{
+		bool ShowGoToLine = false;
+		bool FocusGoToLine = false;
+		std::string GoToLineText;
+		//@}
+		//@{
 		std::string ComponentFilter;
 		std::string CollectionTagDraft;
 		engine::core::Name CollectionTagOriginal;

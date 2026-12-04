@@ -89,7 +89,9 @@ namespace studio {
 			if (edit.MoveCaretTo >= 0) {
 				data->CursorPos = std::min(edit.MoveCaretTo, data->BufTextLen);
 				data->SelectionStart = data->SelectionEnd = data->CursorPos;
+				if (edit.SelectFrom >= 0) data->SelectionStart = std::min(edit.SelectFrom, data->BufTextLen);
 				edit.MoveCaretTo = -1;
+				edit.SelectFrom = -1;
 			}
 
 			edit.Caret = data->CursorPos;
