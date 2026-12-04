@@ -979,11 +979,16 @@ namespace engine::physics {
 				controller != nullptr && controller->Mode == scene::CameraMode::Scriptable
 			);
 
-		// A following eye: the arm from the subject to the placed eye, marched
-		// from wherever the subject is. Stateless, so it cannot drift from the body.
+		// A following eye: the arm from the subject's head to the placed eye,
+		// the same arm poppercam casts (`MarchArm`), so a wall it finds past a
+		// mouth is where this march ends. A subject riding a throat itself
+		// marches from its own throat point. Stateless, so it cannot drift from
+		// the body.
 		store.Remove<scene::WormholeTraveller>(camera);
 		const CFrame intended = placed->Frame;
-		const Vector3 root = subjectPlaced->Frame.Position;
+		const Vector3 root = store.Has<scene::WormholeRider>(subject)
+								 ? subjectPlaced->Frame.Position
+								 : subjectPlaced->Frame.Position + controller->Basis.UpVector() * controller->HeadHeight;
 		const Vector3 arm = intended.Position - root;
 		const double length = arm.Magnitude();
 		std::optional<wormhole::WormholeRider> rider;

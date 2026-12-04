@@ -421,11 +421,17 @@ TEST_CASE("an arm through a wormhole is pulled in by a wall past the far mouth",
 // A wall right at mouth B's face leaves the eye parked inside the throat,
 // drawn from there. The wall then slides away and the eye follows it out,
 // never ahead of its face, and ends at the full arm past B.
+// It runs with the eye's arm from the subject's root and from a head 1.5 m
+// up, with the subject and doorway lowered to match, so the throat march and
+// the poppercam cast must start from the same point.
 TEST_CASE("an eye parks in the throat behind a far wall and comes out as the wall leaves", "[physics][characters][wormhole]") {
 	const int rate = GENERATE(30, 60, 144, 240);
-	CAPTURE(rate);
+	const float head = GENERATE(0.0f, 1.5f);
+	CAPTURE(rate, head);
 	const float step = 1.0f / float(rate);
 	ArmThroughDoor world(0.5f);
+	world.World.ResourceMutable<CameraController>()->HeadHeight = head;
+	world.World.GetMutable<Transform>(world.Subject)->Frame = CFrame(Vector3{0.0f, -head, 0.0f});
 	const Entity wall = world.FarWall(0.15f);
 	bool parked = false;
 	const auto frame = [&] {
