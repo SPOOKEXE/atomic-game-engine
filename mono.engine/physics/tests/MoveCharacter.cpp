@@ -350,3 +350,20 @@ TEST_CASE("the same move twice gives the same bytes", "[physics][characters]") {
 	CHECK(a.GroundEntity == b.GroundEntity);
 	CHECK(a.HitCount == b.HitCount);
 }
+
+TEST_CASE("walking off a pad taller than the snap falls to the floor below", "[physics][characters]") {
+	World world;
+	world.Floor();
+	// A 1 m pad, twice the default GroundSnapDistance.
+	world.Box(Vector3{14.0f, 1.0f, 14.0f}, Vector3{0.0f, 0.5f, 0.0f});
+	world.Index();
+
+	CFrame frame = World::Standing(Vector3{0.0f, 1.0f, 0.0f});
+	CharacterMoveParams params;
+	params.GroundSnapDistance = 0.5f;
+	const CharacterMoveResult result = Walk(world, frame, Vector3{0.0f, 0.0f, -8.0f}, 120, params);
+
+	CHECK(frame.Position.Z < -12.0f);
+	CHECK(FeetOf(frame) == Approx(0.0f).margin(0.02f));
+	CHECK(result.Grounded);
+}

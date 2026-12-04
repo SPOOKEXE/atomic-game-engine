@@ -237,15 +237,35 @@ namespace engine::physics {
 				return found.Y > normal.Y ? found : normal;
 			}
 
-			// The exact gap between a capsule at `position` and the shape a sweep
-			// hit, or `fallback` when the shapes touch or it is a mesh. A sweep
-			// stops anywhere inside its skin of the surface; this is what lets
-			// a resting capsule settle to the same height every tick.
-			float Gap(const Vector3 &position, const SweepHit &hit, float fallback) const {
+			// The exact height of a capsule at `position` above the shape a
+			// sweep `hit` from there, or `fallback` when it cannot be measured
+			// (the shapes touch, or it is a mesh). A sweep stops anywhere inside
+			// its skin of the surface, and over a large shape a little past it;
+			// this is what lets a resting capsule settle to the same height
+			// every tick.
+			//
+			// A box is measured in closed form from `position` itself: GJK
+			// over a floor a kilometre wide carries that size into its
+			// rounding, tenths of a millimetre that moved a resting body every
+			// tick.
+			float Height(const Vector3 &position, const SweepHit &hit, float fallback) const {
 				const SolidShape &solid = World.Shapes[hit.Shape];
 				if (solid.Shape.Shape == scene::ShapeKind::Mesh) return fallback;
-				const ConvexSeparation apart = ClosestPoints(Base(position), solid.Shape);
-				return apart.Overlapping ? fallback : apart.Distance;
+				const ShapeInstance base = Base(position);
+				if (solid.Shape.Shape == scene::ShapeKind::Box) {
+					const Vector3 local = solid.Shape.Frame.PointToObjectSpace(base.Frame.Position);
+					const Vector3 &half = solid.Shape.Extent;
+					const Vector3 clamped{
+						std::clamp(local.X, -half.X, half.X),
+						std::clamp(local.Y, -half.Y, half.Y),
+						std::clamp(local.Z, -half.Z, half.Z)
+					};
+					const float distance = (local - clamped).Magnitude() - Shape.Radius;
+					return distance > 0.0f ? distance : fallback;
+				}
+				const Vector3 rest{position.X, position.Y - hit.Distance, position.Z};
+				const ConvexSeparation apart = ClosestPoints(Base(rest), solid.Shape);
+				return apart.Overlapping ? fallback : hit.Distance + apart.Distance;
 			}
 
 			// Pushes the capsule out of anything it starts inside, which a
@@ -470,7 +490,7 @@ namespace engine::physics {
 				// Settles onto the contact offset from either side, so a capsule
 				// left touching the floor is lifted clear of it again; one already
 				// resting there is not moved at all.
-				const float height = ground.Distance + mover.Gap(rest, ground, 0.0f);
+				const float height = mover.Height(position, ground, ground.Distance);
 				if (std::abs(height - GROUND_CONTACT_OFFSET) > SETTLE_TOLERANCE)
 					position.Y -= height - GROUND_CONTACT_OFFSET;
 				result.Grounded = true;
