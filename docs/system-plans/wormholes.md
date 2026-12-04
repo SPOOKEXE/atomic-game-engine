@@ -161,9 +161,10 @@ the far cube's low mip, which replaces the seam light and beam shadow work.
 
 ## What is kept
 
-- Transfer protocol, incarnation fencing, `BodyKey`, open work items 1 to 4 of
-  `portals.md` (fenced handoff, journal, exact-once input, interest). Interest
-  now uses a sphere around each mouth instead of an aperture frustum.
+- Transfer protocol, incarnation fencing, `BodyKey`, and the fenced handoff,
+  journal recovery, exact-once input and per-client render readiness of
+  `portals.md`. Interest uses a sphere around each mouth instead of an
+  aperture frustum.
 - Cross-world capture transport, image runtime, readiness and prewarm.
 - Mirrors. They still use the planar surface path.
 
@@ -245,7 +246,7 @@ Traversal and network:
 | Fast body through a 1 mm throat | Arrives on side B, mapped velocity matches |
 | Hit the thin frame | Bounces, never becomes a rider |
 | Observer watches a rider | One drawn copy, never two |
-| Cross-world at 30, 60, 144, 240 FPS; 0 to 300 ms RTT; loss and reorder | Same fences as `portals.md` |
+| Cross-world at 30, 60, 144, 240 FPS; 0 to 300 ms RTT; loss and reorder | Same fences as `portals.md`; pass (`script/tests/WormholeTransfer.cpp`) |
 
 Cost: release build at 4K with 4 visible mouths of mixed shape, record march
 steps per pixel, lens pass time and cube update time. A gate, not a smoke test.

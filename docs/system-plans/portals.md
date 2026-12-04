@@ -27,23 +27,51 @@ skipped and the log names it (`game/src/Game.cpp`, tested in
   (`mono.server/tests/WormholeWalk.cpp`).
 - Cross-world image transport: exchange, capture trees (one level), import,
   readiness (`render/src/portal/PortalImage*`, `PortalExchange`).
-
-## Open work
-
-1. **Fenced handoff.** Add a `Prepared` phase and versioned `PrepareRevision`
-   and `SealBaseline` before Commit. `H` names clock domain, step and both
-   ticks; source owns `t <= H`, destination `t > H`. The baseline carries
-   identity, epoch, transforms, velocities, animation, sleep and contact keys,
-   consumed input sequence and a complete component baseline. Deltas name epoch
-   and baseline ID; stale tombstones cannot remove a newer incarnation.
-2. **Decision journal recovery.** Recovery freezes the body until the outcome
-   is known and the destination activates exactly once.
-3. **Exact-once input.** Bounded ordered per-tick input segments with a
-   consumed-through acknowledgement and reject-through fence.
-4. **Render readiness per client**, never delaying server transfer.
+- Fenced handoff. Stages Preparing, Prepared, Committing, Committed with a
+  versioned fence (`PortalTransferFence`: topology revision, authority epoch,
+  `PrepareRevision`, `BaselineId`, baseline hash, and `H` naming the clock
+  domain and both ticks). The source owns the body through `H` and seals it
+  there (`SealBaseline`); the destination owns it after. The baseline is the
+  complete component copy of the body: identity, transforms, velocities,
+  animation rows, the sleep flag, the consumed input tick and, for a throat
+  rider, its mouth-local carry. A rider is parked out of physics, so it has no
+  contacts to carry. Each arrival bumps the body's identity generation, so a
+  stale record of an earlier incarnation cannot name it.
+- Decision journal recovery. A restored decision freezes its body and replays
+  the journalled baseline, never a new capture. A destination that already
+  committed it answers Done and the frozen copy is retired; one that did not
+  completes it or refuses it, and a refusal unfreezes the body. A replay from a
+  retired or earlier incarnation is answered (Done or refused) and cannot
+  retire the current incarnation.
+- Exact-once input. Forwarded rows are ordered, bounded per message and
+  acknowledged through the consumed sequence (`MoveAck`). New rows go out once,
+  unacknowledged rows are resent every few ticks, and rows that arrive before
+  Commit wait for it so the baseline decides which are skipped. The source is
+  frozen for input from the capture of `H`. After native input starts, late
+  forwarded rows from before its first tick still count for one second; that
+  second is the reject-through fence. The forwarded queue holds four seconds
+  and the native queue one second of 240 Hz input.
+- Render readiness per client. A client proceeds once it has joined the
+  destination; its presentation and successor eye never hold the source body
+  sealed. The retained image stays selected until the destination's sealed
+  readiness fence (`mono.client/src/PortalReadiness.hpp`).
 
 ## Acceptance
 
 Cross-world wormhole riders pass the fences above at 30, 60, 144 and 240 FPS;
-0, 50, 150 and 300 ms RTT; 0 and 30 ms jitter; 0, 1 and 5 percent loss plus
-duplicate and reorder, in threaded and process-separated worlds.
+0, 50, 150 and 300 ms RTT; 0 and 30 ms jitter; 0, 1 and 5 percent loss, each
+with and without duplicate and reorder, in threaded and process-separated
+worlds. `mono.engine/script/tests/WormholeTransfer.cpp`:
+
+| Case | Cells | Result |
+|---|--:|---|
+| Ball rider, inline and threaded worlds: one live copy per tick, sealed `w` continued, exit velocity kept | 384 | Pass |
+| Walking player, inline and threaded: every input tick applied exactly once across both worlds | 384 | Pass |
+| Ball rider into a far world in a separate process over an impaired host link | 192 | Pass |
+| Source restart before and after commit, and with a newer incarnation first | 3 | Pass |
+
+Also passing: the product-server walk through a doorway and back at all four
+rates over datagram and QUIC (`mono.server/tests/WormholeWalk.cpp`), the
+generic process transfer under the same link matrix
+(`mono.engine/script/tests/PortalTransferProcess.cpp`) and the client
+successor GPU cases (`mono.client/tests/PortalSession.cpp`).
