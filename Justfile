@@ -1700,6 +1700,14 @@ volume-light-stress frames="120":
 lighting-stress-scene frames="720": (build "client")
     ./{{build}}/client/client --headless --script mono.engine/examples/assets/scripts/LightingStress.luau --frames {{frames}} --stats --graph --uncapped
 
+# Runs 4,200 hinge, ball socket and weld chain joints against the 4,096 joint
+# cap. The joints past it sit out; the scene prints the active and inactive
+# counts and the end-of-run statistics print to the terminal.
+[group('stress')]
+[doc("Run the joint and weld chains past the 4,096 joint cap.")]
+joint-chain-stress frames="600": (build "client")
+    ./{{build}}/client/client --headless --script mono.engine/examples/assets/scripts/JointChainStress.luau --frames {{frames}} --stats
+
 # Repeatedly activate and remove the real capture tool provider around a
 # synthetic 64 KiB pending ticket, then report live-byte slope and ownership.
 [group('stress')]

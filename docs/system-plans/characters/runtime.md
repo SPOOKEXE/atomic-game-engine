@@ -480,11 +480,16 @@ the new form.
   skin palettes, tracks, capsule movement and tiers together. Record `Step`
   time per tier, sweeps and slides, tracks sampled, palettes uploaded,
   allocations per tick.
-- **Joint chains.** Long joint and weld chains against the 4,096 joint cap. The
-  cap must degrade, not fault: joints past the cap are refused at creation with
-  a counted, script-visible error (`Instance.new` or `Parent` assignment fails
-  with a named reason), existing joints keep solving, and Studio shows the
-  count against the cap.
+- **Joint chains.** Long joint and weld chains against the 4,096 joint cap
+  (`JointChainStress.luau`, `just joint-chain-stress`). The cap degrades, not
+  faults: each scheduled tick physics counts `JointInstance`, `WeldConstraint`
+  and `Constraint` rows, solves the 4,096 lowest entity ids and leaves the rest
+  out as if disabled (`scene::JointAdmission`). Older joints keep solving,
+  removing joints admits the next ones on the next tick, a warning names the
+  inactive count each time it changes, the `physics.joints.inactive` gauge
+  holds it, and the read-only `Active` property on every joint class reports
+  it to Luau and JavaScript. Creation is not refused, so a saved place past
+  the cap still loads. Studio does not yet show the count against the cap.
 
 Both run headless as release-preset profiles and as visible demos.
 
