@@ -251,7 +251,10 @@ namespace engine::scene {
 				clear &= reference == NULL_ENTITY;
 				++count;
 			});
-			return clear && count == copy.References.size();
+			if (!clear || count != copy.References.size()) return false;
+			// The sender's health is held to its ceiling like any other write.
+			if constexpr (std::is_same_v<T, Humanoid>) ClampHealth(value);
+			return true;
 		}
 
 		template <class Callback, size_t... Index>

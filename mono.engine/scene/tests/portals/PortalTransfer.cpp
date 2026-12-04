@@ -473,3 +473,27 @@ TEST_CASE("portal body carries authored attachment frames", "[scene][portal-tran
 		(destination.Get<Transform>(arrival.Root)->Frame * CFrame({2, 4, 6})).Position
 	);
 }
+
+TEST_CASE("a portal body arrives with health inside its ceiling", "[scene][portal-transfer]") {
+	RegisterSceneClasses();
+	engine::ecs::Store source("source"), destination("destination");
+	InstallServices(source);
+	InstallServices(destination);
+	const auto player = AddPlayer(source, "overfull", false, 7);
+	const Character rig = *source.Get<Character>(LoadCharacter(source, player));
+	source.GetMutable<Humanoid>(rig.Humanoid)->Health = 500;
+	PortalBodyCopy body;
+	std::string failure;
+	REQUIRE(CapturePortalBody(source, player, body, failure));
+	engine::core::ByteWriter writer;
+	REQUIRE(WritePortalBody(writer, body));
+	engine::core::ByteReader reader(writer.Bytes());
+	PortalBodyCopy decoded;
+	REQUIRE(ReadPortalBody(reader, decoded));
+	REQUIRE(MapPortalBody(decoded, PortalTransform{}, failure));
+	PortalBodyArrival arrived;
+	const bool admitted = AdmitPortalBody(destination, decoded, arrived, failure);
+	INFO(failure);
+	REQUIRE(admitted);
+	CHECK(destination.Get<Humanoid>(arrived.Humanoid)->Health == 100);
+}

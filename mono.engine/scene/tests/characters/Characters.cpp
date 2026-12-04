@@ -824,6 +824,30 @@ TEST_CASE("health and its ceiling are clamped against each other", "[scene][char
 	CHECK(engine::scene::IsDead(*store.Get<Humanoid>(humanoid)));
 }
 
+TEST_CASE("engine health writes stay inside the ceiling", "[scene][characters]") {
+	// A row written past the property doors (a replicated delta, a loaded file,
+	// a raw `Store::Set`) is pulled back by the next damage or character step.
+	World world;
+	Store &store = world.Store_;
+
+	const Entity model = MakeCharacter(store, CharacterDesc{});
+	const Entity humanoid = store.Get<Character>(model)->Humanoid;
+
+	store.GetMutable<Humanoid>(humanoid)->Health = 500.0f;
+	CHECK_FALSE(TakeDamage(store, humanoid, 10.0f));
+	CHECK(store.Get<Humanoid>(humanoid)->Health == Approx(100.0f));
+
+	store.GetMutable<Humanoid>(humanoid)->Health = 500.0f;
+	store.GetMutable<Humanoid>(humanoid)->MaxHealth = 60.0f;
+	(void)engine::scene::StepCharacters(store, 1.0f / 60.0f);
+	CHECK(store.Get<Humanoid>(humanoid)->Health == Approx(60.0f));
+
+	store.GetMutable<Humanoid>(humanoid)->MaxHealth = -4.0f;
+	(void)engine::scene::StepCharacters(store, 1.0f / 60.0f);
+	CHECK(store.Get<Humanoid>(humanoid)->MaxHealth == 0.0f);
+	CHECK(engine::scene::IsDead(*store.Get<Humanoid>(humanoid)));
+}
+
 TEST_CASE("a wounded character comes back wounded from a file", "[scene][characters]") {
 	// **Health is on `scene.Humanoid`, which is registered with the generated
 	// serialiser** - so this is not a check that somebody wrote a field into a

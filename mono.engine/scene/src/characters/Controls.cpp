@@ -636,6 +636,8 @@ namespace engine::scene {
 
 		size_t moved = 0;
 		store.Each<Humanoid>([&](ecs::Entity entity, Humanoid &humanoid) {
+			ClampHealth(humanoid);
+
 			// **Dead is checked beside disabled, because they mean the same thing
 			// to this pass and nothing else.** A disabled humanoid is one a game
 			// took the controls off; a dead one is one the world took them off.
@@ -683,6 +685,15 @@ namespace engine::scene {
 		// everything and the character is immortal, which is the one failure
 		// nothing downstream could explain.
 		return !(humanoid.Health > 0.0f);
+	}
+
+	bool ClampHealth(Humanoid &humanoid) {
+		const float ceiling = humanoid.MaxHealth > 0.0f ? humanoid.MaxHealth : 0.0f;
+		const float health = humanoid.Health > 0.0f ? std::min(humanoid.Health, ceiling) : 0.0f;
+		const bool changed = !(ceiling == humanoid.MaxHealth) || !(health == humanoid.Health);
+		humanoid.MaxHealth = ceiling;
+		humanoid.Health = health;
+		return changed;
 	}
 
 	ecs::ClassId HumanoidClass() {

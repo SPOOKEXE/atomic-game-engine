@@ -752,7 +752,8 @@ namespace engine::scene::part_detail {
 			// argument: a health bar driven off a falling number overshoots
 			// at the bottom, and refusing the write would leave a character
 			// alive on the frame the game meant to kill them.
-			humanoid->Health = std::clamp(*static_cast<const float *>(value), 0.0f, humanoid->MaxHealth);
+			humanoid->Health = *static_cast<const float *>(value);
+			ClampHealth(*humanoid);
 			return true;
 		};
 
@@ -797,8 +798,8 @@ namespace engine::scene::part_detail {
 			// which follows from the clamp below rather than being a second
 			// rule: `MaxHealth = 0` is how Roblox spells "cannot be alive",
 			// and `IsDead` reads the health it produces.
-			humanoid->MaxHealth = std::max(*static_cast<const float *>(value), 0.0f);
-			humanoid->Health = std::min(humanoid->Health, humanoid->MaxHealth);
+			humanoid->MaxHealth = *static_cast<const float *>(value);
+			ClampHealth(*humanoid);
 			return true;
 		};
 

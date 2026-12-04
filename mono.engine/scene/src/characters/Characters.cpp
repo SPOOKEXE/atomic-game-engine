@@ -252,7 +252,8 @@ namespace engine::scene {
 			return false;
 		}
 
-		steering->Health = std::max(steering->Health - amount, 0.0f);
+		steering->Health -= amount;
+		ClampHealth(*steering);
 		if (!IsDead(*steering)) {
 			return false;
 		}
@@ -356,6 +357,7 @@ namespace engine::scene {
 		// for a `Motion` on the humanoid instance, which has no place in the
 		// world at all.
 		steering.RootPart = root;
+		ClampHealth(steering);
 		store.Set(humanoid, steering);
 
 		store.Set(model, Character{root, humanoid, ecs::NULL_ENTITY});

@@ -353,6 +353,16 @@ namespace engine::scene {
 	// @since v0.15
 	bool IsDead(const Humanoid &humanoid);
 
+	// Holds a humanoid's life inside its ceiling: `MaxHealth` at least zero and
+	// `Health` in [0, MaxHealth], a NaN of either reading as zero. Every engine
+	// write to either field goes through this: `TakeDamage`, the script
+	// properties, spawn, portal arrival, and `StepCharacters` for rows that
+	// arrived another way (a replicated delta, a loaded snapshot, a raw
+	// `Store::Set`).
+	//
+	// @return `true` when either field changed.
+	bool ClampHealth(Humanoid &humanoid);
+
 	// Sets a discrete camera shot without sweeping or interpolating from its old pose.
 	// Leaves subject and follow mode intact. Ordinary Transform writes remain motion.
 	// Returns false for an incomplete camera or a non-finite/non-unit pose, without edits.
