@@ -130,7 +130,7 @@ TEST_CASE("the tunnels are shorter and longer inside than out", "[examples][worm
 	SECTION("the short tunnel opens into its long interior") {
 		Demo demo("Tunnels.luau");
 		// The east box's doorway at z = 1 comes out of the interior's at z = 13.
-		demo.Check({{20, 3, 6}, {0, 0, -8}, 1.5f, {53, 0, 4}, {55, 0, 8}});
+		demo.Check({{20, 3, 6}, {0, 0, -8}, 1.5f, {-1, 0, 4}, {1, 0, 8}});
 	}
 }
 

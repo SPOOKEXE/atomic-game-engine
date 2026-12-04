@@ -714,6 +714,8 @@ TEST_CASE("the tunnels scene leaves its walk paths clear", "[examples][scene]") 
 	struct Corridor {
 		const char *What;
 		float X;
+		// Ground level of the space; the channel's floor and ceiling sit above it.
+		float Y;
 		float FromZ;
 		float ToZ;
 	};
@@ -722,9 +724,9 @@ TEST_CASE("the tunnels scene leaves its walk paths clear", "[examples][scene]") 
 	// of plain either side of each mouth - a prop parked outside a doorway
 	// blocks the approach as surely as one inside it.
 	const std::array<Corridor, 3> corridors{
-		Corridor{"the west tunnel", -20.0f, -22.0f, 22.0f},
-		Corridor{"the east tunnel", 20.0f, -8.0f, 8.0f},
-		Corridor{"the isolated interior", 256.0f, -13.0f, 13.0f},
+		Corridor{"the west tunnel", -20.0f, 0.0f, -22.0f, 22.0f},
+		Corridor{"the east tunnel", 20.0f, 0.0f, -8.0f, 8.0f},
+		Corridor{"the isolated interior", 0.0f, -40.0f, -13.0f, 13.0f},
 	};
 
 	size_t measured = 0;
@@ -756,7 +758,8 @@ TEST_CASE("the tunnels scene leaves its walk paths clear", "[examples][scene]") 
 
 			for (const Corridor &corridor : corridors) {
 				const bool acrossX = std::abs(at.X - corridor.X) < CHANNEL_HALF_WIDTH + reach.X;
-				const bool throughY = at.Y + reach.Y > CHANNEL_FLOOR && at.Y - reach.Y < CHANNEL_CEILING;
+				const bool throughY = at.Y + reach.Y > corridor.Y + CHANNEL_FLOOR &&
+									  at.Y - reach.Y < corridor.Y + CHANNEL_CEILING;
 				const bool alongZ = at.Z + reach.Z > corridor.FromZ && at.Z - reach.Z < corridor.ToZ;
 
 				if (acrossX && throughY && alongZ) {
@@ -775,6 +778,27 @@ TEST_CASE("the tunnels scene leaves its walk paths clear", "[examples][scene]") 
 	// ceilings, walls, stripes, lamps, posts and drifters are forty-odd parts;
 	// this only has to be more than none.
 	CHECK(measured > 20);
+
+	// The isolated interior is seen only through its doorways: every part of it
+	// lies under the ground slab (top face y = 0.01, 90 studs square), so no view
+	// from the plain shows the room itself.
+	size_t buried = 0;
+	store.Each<const engine::scene::Transform, const engine::scene::Bounds>(
+		[&](Entity part, const engine::scene::Transform &placement, const engine::scene::Bounds &bounds) {
+			if (!store.InstanceNameOf(part).Text().starts_with("ShortInterior")) return;
+			const engine::core::Vector3 at = placement.Frame.Position;
+			const engine::core::Vector3 half = bounds.HalfExtent;
+			INFO(
+				"'" << store.InstanceNameOf(part).Text() << "' at (" << at.X << ", " << at.Y << ", " << at.Z
+					<< ")"
+			);
+			CHECK(at.Y + half.Y < -1.0f);
+			CHECK(std::abs(at.X) + half.X < 45.0f);
+			CHECK(std::abs(at.Z) + half.Z < 45.0f);
+			buried++;
+		}
+	);
+	CHECK(buried > 4);
 
 	// And the props are still there rather than deleted, which is the other way
 	// to make the channels clear and is not the fix.

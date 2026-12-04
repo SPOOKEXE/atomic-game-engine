@@ -2880,7 +2880,7 @@ WalkTunnelsPortal(bool gpu, bool authorityVisual = false, bool diagonal = true, 
 			// through the pane before the player body crossed.
 			engine::scene::PartDesc marker;
 			marker.Mesh = Name("walk-marker");
-			marker.Frame = CFrame(shortTunnel ? Vector3{54.0f, 3.0f, 10.0f} : Vector3{-20.0f, 3.0f, -15.5f});
+			marker.Frame = CFrame(shortTunnel ? Vector3{0.0f, -37.0f, 10.0f} : Vector3{-20.0f, 3.0f, -15.5f});
 			marker.Size = {8.0f, 6.0f, .01f};
 			const Entity panel = engine::scene::MakePart(store, marker);
 			store.SetParent(panel, engine::scene::WorkspaceOf(store));
@@ -2983,8 +2983,8 @@ WalkTunnelsPortal(bool gpu, bool authorityVisual = false, bool diagonal = true, 
 
 	CHECK(crossed);
 	if (shortTunnel) {
-		CHECK(crossingPosition.X > 53.9f);
-		CHECK(crossingPosition.X < 54.1f);
+		CHECK(crossingPosition.X > -0.1f);
+		CHECK(crossingPosition.X < 0.1f);
 		CHECK(crossingPosition.Z < 13.0f);
 		CHECK(crossingPosition.Z > 12.0f);
 	} else {
@@ -2993,7 +2993,8 @@ WalkTunnelsPortal(bool gpu, bool authorityVisual = false, bool diagonal = true, 
 		CHECK(crossingPosition.Z < -13.9f);
 		CHECK(crossingPosition.Z > -14.5f);
 	}
-	CHECK(lowestY > 1.0f);
+	// The east tunnel's interior is buried with its floor at y = -40.
+	CHECK(lowestY > (shortTunnel ? -39.0f : 1.0f));
 	if (images) CHECK(images->DestinationFrames > 3);
 }
 

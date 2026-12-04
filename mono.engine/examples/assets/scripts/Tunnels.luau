@@ -21,7 +21,7 @@
 --
 -- ## The trick lives in an isolated subspace
 --
--- **The east tunnel's long inside is a separate room far outside the playable
+-- **The east tunnel's long inside is a separate room buried under the playable
 -- plain.** Its doorways own that room and the west tunnel's doorways own only
 -- their skip. A traveller can therefore stand inside either illusion without entering
 -- the other illusion's physical or rendered space.
@@ -80,12 +80,12 @@ local ENTRY = 1
 local LONG_X = -20
 local SHORT_X = 20
 
--- The isolated interior starts five studs beyond the playable plain. That is
--- enough separation for its shell to have no physical contact with the plain,
--- while keeping every authored position inside the 64-stud replicated world
--- range. Its floor stays at the world's ordinary ground level, so mouth-local
--- vertical measures agree at the entrance and destination.
-local SUBSPACE_X = 54
+-- The isolated interior sits under the middle of the plain, its ceiling well
+-- below the ground slab, so no view from the plain or either tunnel can see it
+-- and nothing on the plain touches it. Only its doorways show it. Each pair is
+-- a pure translation, so mouth-local heights still agree at both ends.
+local SUBSPACE_X = 0
+local SUBSPACE_Y = -40
 
 -- How far short of a doorway a drifting block's leg ends, so its centre never
 -- enters the throat and its next leg's part takes over on the far side.
@@ -138,43 +138,43 @@ block("Ground", Vector3.new(90, 1, 90), Vector3.new(0, -0.5 + GROUND_LIFT, 0), D
 -- open - both tunnels are walked *into*, not through a hole in a wall - but the
 -- shell is still the right build, because the doorways inside have to fill the
 -- cross-section exactly and a lipped section would leave a crack round each.
-local function tunnel(name: string, x: number, half: number, supportedByPlain: boolean)
+local function tunnel(name: string, x: number, y: number, half: number, supportedByPlain: boolean)
 	local span = half * 2
 
 	local floor = block(
 		name .. "Floor",
 		Vector3.new(WIDTH + WALL * 2, WALL, span),
-		Vector3.new(x, -WALL / 2 + INSIDE, 0),
+		Vector3.new(x, y - WALL / 2 + INSIDE, 0),
 		FLOOR
 	)
 	-- The visible tunnels already have the plain under them. Their floor is a
 	-- colour layer lifted by 0.01 to avoid a depth tie, and colliding with that
 	-- layer turns the box's front face into a wall at each mouth. The isolated
-	-- interior has no plain beneath it and remains the real supporting floor.
+	-- interior is buried below the plain and remains the real supporting floor.
 	floor.CanCollide = not supportedByPlain
 	block(
 		name .. "Ceiling",
 		Vector3.new(WIDTH + WALL * 2, WALL, span),
-		Vector3.new(x, HEIGHT + WALL / 2 + INSIDE, 0),
+		Vector3.new(x, y + HEIGHT + WALL / 2 + INSIDE, 0),
 		SHELL
 	)
 	block(
 		name .. "WestWall",
 		Vector3.new(WALL, HEIGHT, span),
-		Vector3.new(x - WIDTH / 2 - WALL / 2, HEIGHT / 2 + INSIDE, 0),
+		Vector3.new(x - WIDTH / 2 - WALL / 2, y + HEIGHT / 2 + INSIDE, 0),
 		SHELL
 	)
 	block(
 		name .. "EastWall",
 		Vector3.new(WALL, HEIGHT, span),
-		Vector3.new(x + WIDTH / 2 + WALL / 2, HEIGHT / 2 + INSIDE, 0),
+		Vector3.new(x + WIDTH / 2 + WALL / 2, y + HEIGHT / 2 + INSIDE, 0),
 		SHELL
 	)
 end
 
-tunnel("Long", LONG_X, LONG / 2, true)
-tunnel("Short", SHORT_X, SHORT / 2, true)
-tunnel("ShortInterior", SUBSPACE_X, SPLICE, false)
+tunnel("Long", LONG_X, 0, LONG / 2, true)
+tunnel("Short", SHORT_X, 0, SHORT / 2, true)
+tunnel("ShortInterior", SUBSPACE_X, SUBSPACE_Y, SPLICE, false)
 
 -- --- the doorways ---------------------------------------------------------
 
@@ -183,8 +183,8 @@ tunnel("ShortInterior", SUBSPACE_X, SPLICE, false)
 -- so the frame below it is no step to trip on.
 -- `turned` is the whole aim: an unrotated doorway's front faces -Z and a
 -- doorway turned half a lap faces +Z.
-local function pane(x: number, z: number, turned: boolean): CFrame
-	local frame = CFrame.new(x, (HEIGHT + INSIDE) / 2, z)
+local function pane(x: number, y: number, z: number, turned: boolean): CFrame
+	local frame = CFrame.new(x, y + (HEIGHT + INSIDE) / 2, z)
 	return if turned then frame * CFrame.Angles(0, math.pi, 0) else frame
 end
 
@@ -192,19 +192,19 @@ end
 -- north one faces the north stub, because that is where a southbound traveller
 -- comes from; the south one faces the south stub, because that is where they
 -- should arrive. Twenty-eight studs of building pass underneath the step.
-local skipNorth = pane(LONG_X, SKIP, true)
-local skipSouth = pane(LONG_X, -SKIP, false)
+local skipNorth = pane(LONG_X, 0, SKIP, true)
+local skipSouth = pane(LONG_X, 0, -SKIP, false)
 
 -- **The isolated interior's own ends**, facing inwards because this room is
 -- where a traveller out of the east tunnel arrives.
-local interiorNorth = pane(SUBSPACE_X, SPLICE, false)
-local interiorSouth = pane(SUBSPACE_X, -SPLICE, true)
+local interiorNorth = pane(SUBSPACE_X, SUBSPACE_Y, SPLICE, false)
+local interiorSouth = pane(SUBSPACE_X, SUBSPACE_Y, -SPLICE, true)
 
 -- **And the east tunnel's pair**, facing outwards at its two mouths, because
 -- that is where its travellers come from. Between them is one stud of box and
 -- twenty-six studs of somewhere else.
-local entryNorth = pane(SHORT_X, ENTRY, true)
-local entrySouth = pane(SHORT_X, -ENTRY, false)
+local entryNorth = pane(SHORT_X, 0, ENTRY, true)
+local entrySouth = pane(SHORT_X, 0, -ENTRY, false)
 
 -- One square wormhole doorway filling the cross-section, with a 1 mm throat.
 -- Mouth A stands at `from`; mouth B at `to` turned half a lap, so whatever
@@ -236,24 +236,24 @@ link(entrySouth, interiorSouth, "ShortSouth")
 -- to the east tunnel, so its stripes continue the east tunnel's blue. A walker
 -- who steps into a four-stud box and finds twenty-six studs of blue floor sees
 -- one continuous tunnel even though the physical room is elsewhere.
-local function stripe(name: string, x: number, z: number, colour: Color3)
-	local marking = block(name, Vector3.new(WIDTH, 0.3, 0.6), Vector3.new(x, 0.2, z), colour)
+local function stripe(name: string, x: number, y: number, z: number, colour: Color3)
+	local marking = block(name, Vector3.new(WIDTH, 0.3, 0.6), Vector3.new(x, y + 0.2, z), colour)
 	marking.CanCollide = false
 end
 
 -- The west tunnel's two stubs, which are all of it anybody walks.
-stripe("LongNorthStripe", LONG_X, SKIP + 1, LONG_MARK)
-stripe("LongSouthStripe", LONG_X, -SKIP - 1, LONG_MARK)
+stripe("LongNorthStripe", LONG_X, 0, SKIP + 1, LONG_MARK)
+stripe("LongSouthStripe", LONG_X, 0, -SKIP - 1, LONG_MARK)
 
 -- The east tunnel's isolated interior.
 for index = 0, 6 do
 	local z = -SPLICE + 2 + index * ((SPLICE - 2) * 2 / 6)
-	stripe("ShortInteriorStripe" .. index, SUBSPACE_X, z, SHORT_MARK)
+	stripe("ShortInteriorStripe" .. index, SUBSPACE_X, SUBSPACE_Y, z, SHORT_MARK)
 end
 
 -- And the east box's own stud at either end.
-stripe("ShortNorthStripe", SHORT_X, ENTRY + 0.5, SHORT_MARK)
-stripe("ShortSouthStripe", SHORT_X, -ENTRY - 0.5, SHORT_MARK)
+stripe("ShortNorthStripe", SHORT_X, 0, ENTRY + 0.5, SHORT_MARK)
+stripe("ShortSouthStripe", SHORT_X, 0, -ENTRY - 0.5, SHORT_MARK)
 
 -- Posts outside each tunnel, so the two buildings can be told apart from the
 -- plain before you walk into either.
@@ -286,7 +286,7 @@ for index = 0, 2 do
 	local z = -SPLICE + 3 + index * ((SPLICE - 3) * 2 / 2)
 	-- Three overlapping pools cover the interior without reaching the east
 	-- tunnel on the plain.
-	lamp("ShortInteriorLamp" .. index, Vector3.new(SUBSPACE_X, HEIGHT - 0.5, z), 24)
+	lamp("ShortInteriorLamp" .. index, Vector3.new(SUBSPACE_X, SUBSPACE_Y + HEIGHT - 0.5, z), 24)
 end
 
 lamp("ShortLamp", Vector3.new(SHORT_X, HEIGHT - 0.5, 0), 40)
@@ -463,8 +463,8 @@ drifter("ShortDrifter", SHORT_MARK, {
 		Vector3.new(SHORT_X + DRIFT_SIDE, DRIFT_Y, ENTRY + PANE_FACE)
 	),
 	leg(
-		Vector3.new(SUBSPACE_X + DRIFT_SIDE, DRIFT_Y, SPLICE - PANE_FACE),
-		Vector3.new(SUBSPACE_X + DRIFT_SIDE, DRIFT_Y, -SPLICE + PANE_FACE)
+		Vector3.new(SUBSPACE_X + DRIFT_SIDE, SUBSPACE_Y + DRIFT_Y, SPLICE - PANE_FACE),
+		Vector3.new(SUBSPACE_X + DRIFT_SIDE, SUBSPACE_Y + DRIFT_Y, -SPLICE + PANE_FACE)
 	),
 	leg(
 		Vector3.new(SHORT_X + DRIFT_SIDE, DRIFT_Y, -ENTRY - PANE_FACE),
@@ -504,8 +504,8 @@ drifter("ShortLantern", SHORT_MARK, {
 		Vector3.new(SHORT_X + LANTERN_SIDE, DRIFT_Y, -ENTRY - PANE_FACE)
 	),
 	leg(
-		Vector3.new(SUBSPACE_X + LANTERN_SIDE, DRIFT_Y, -SPLICE + PANE_FACE),
-		Vector3.new(SUBSPACE_X + LANTERN_SIDE, DRIFT_Y, SPLICE - PANE_FACE)
+		Vector3.new(SUBSPACE_X + LANTERN_SIDE, SUBSPACE_Y + DRIFT_Y, -SPLICE + PANE_FACE),
+		Vector3.new(SUBSPACE_X + LANTERN_SIDE, SUBSPACE_Y + DRIFT_Y, SPLICE - PANE_FACE)
 	),
 	leg(
 		Vector3.new(SHORT_X + LANTERN_SIDE, DRIFT_Y, ENTRY + PANE_FACE),
