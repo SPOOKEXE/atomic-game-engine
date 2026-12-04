@@ -201,7 +201,7 @@ namespace engine::scene {
 
 	// Who one occupant is, held on the `Player`.
 	//
-	// **Separate from `PlayerCharacter` because the two have different
+	// **Separate from `PlayerCharacters` because the two have different
 	// lifetimes.** Who somebody is lasts as long as they are connected; what
 	// body they are driving is gone and remade on every respawn, and a component
 	// holding both would be written on every spawn for the sake of two fields

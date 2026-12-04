@@ -326,8 +326,8 @@ keeps and which one it possesses; nothing on the model names a player, and
 `PlayerOf` scans rosters. `CharacterIntent` on the `Humanoid` is the one input
 the step reads, written only under the current lease generation. Refuse:
 
-- **A back-reference from a character to its player.** It is the second copy
-  `Character::Owner` was, and the two disagree the first time a roster changes.
+- **A back-reference from a character to its player.** It is a second record
+  of who keeps the model, and the two disagree the first time a roster changes.
   `RosterMember` is a tag and names nobody.
 - **A write to `Humanoid::MoveDirection` as input.** It is the step's output.
 - **A `Player` lease from anywhere but `SetActiveCharacter`.** Possession
