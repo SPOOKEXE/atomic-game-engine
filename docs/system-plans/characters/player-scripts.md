@@ -214,7 +214,9 @@ both. The binding fingerprints the controller and every `ModuleScript` under
 its parent (`PlayerModule`, which holds `AnimationGraph` and `Animations`) by
 source key each tick; when the property or any of those sources changes, it
 drops those modules from the require cache and binds again, taking effect on
-that tick. If the property is nil, or the module errors on require or
+that tick. A replica binds once every one of those modules has its program
+row, so a join that delivers the instances first binds quietly on arrival
+instead of reporting a missing file. If the property is nil, or the module errors on require or
 returns no `Step`, characters only fall: level velocity is dropped, gravity
 carries them down through `MoveCharacter`, ground facts commit and the state
 never changes. A load error is logged once per binding revision

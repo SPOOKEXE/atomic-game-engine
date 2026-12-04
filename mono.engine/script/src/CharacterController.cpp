@@ -21,11 +21,13 @@
 #include <engine/script/CharacterController.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/Runtime.hpp>
+#include <engine/script/SourceCache.hpp>
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -261,6 +263,18 @@ namespace engine::script {
 		if (module == ecs::NULL_ENTITY) {
 			runtime->UnbindCharacterController();
 			return false;
+		}
+		// A replica binds once every module's program can be read, as
+		// `RunNewScripts` waits for a script's row; its arrival changes the
+		// fingerprint and rebinds.
+		if (store.AdoptOnly()) {
+			core::Name path;
+			std::string text, unread;
+			for (const ecs::Entity instance : modules) {
+				if (ReadProgram(store, instance, path, text, unread)) continue;
+				runtime->UnbindCharacterController();
+				return false;
+			}
 		}
 		std::string error;
 		// A rebind requires the edited sources again rather than handing back

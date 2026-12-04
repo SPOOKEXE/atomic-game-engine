@@ -766,7 +766,10 @@ namespace client {
 		content.Pending.insert(content.Pending.end(), content.Issued.begin(), content.Issued.end());
 		content.Issued.clear();
 
-		if (content.Requested && content.Pending.empty() && !content.Reported) {
+		// Once the replicated world is here too: a catalogue that is ready
+		// before the join has had nothing named yet, and would report zero.
+		const bool worldHere = Connection == nullptr || Connection->Joined();
+		if (content.Requested && content.Pending.empty() && !content.Reported && worldHere) {
 			content.Reported = true;
 			ENGINE_INFO(
 				"content: {} mesh(es), {} texture(s), {} material(s), {} animation(s) and {} sound(s) "
