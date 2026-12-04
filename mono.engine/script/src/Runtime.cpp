@@ -563,8 +563,12 @@ namespace engine::script {
 			// A replica can receive the script instance before the observed
 			// `Program` row that carries its source. Do not turn that temporary
 			// gap into a permanent disabled tag; the next arrival pass must retry
-			// the instance once the row is present.
-			if (Store.AdoptOnly() && Store.Get<Program>(instance) == nullptr) {
+			// the instance once the row is present. A program that could be read
+			// and then failed is a real error, reported below.
+			core::Name missingPath;
+			std::string missingText;
+			std::string missingError;
+			if (Store.AdoptOnly() && !ReadProgram(Store, instance, missingPath, missingText, missingError)) {
 				const auto found = std::find_if(
 					StartedScripts.begin(), StartedScripts.end(), [instance](ecs::Entity started) {
 						return started.Id == instance.Id;
