@@ -728,6 +728,7 @@ namespace studio {
 				PlayLink &link = *step.Link;
 				const std::span<const std::vector<std::byte>> messages = link.Server.Outgoing(link.Handle);
 				step.Report.Messages = messages.size();
+				step.Report.Deferred = link.Server.Stats().Deferred;
 				step.Report.SignedRows = link.Server.Stats().SignedRows;
 				step.Report.SignedBytes = link.Server.Stats().SignedBytes;
 

@@ -120,6 +120,9 @@ namespace studio {
 		// What those messages weighed, in bytes.
 		size_t Bytes = 0;
 
+		// Rows the last publish held back because the tick's byte budget was spent.
+		size_t Deferred = 0;
+
 		// Component rows hashed for this link's last publication round.
 		size_t SignedRows = 0;
 
