@@ -12,6 +12,7 @@
 // (`Part`, `Vector3`); a library global is `@` plus its name (`@Vector3` holds
 // `new` and `zero`, `@task` holds `wait`); `@Enum` is the enum table and
 // `@Enum.Material` one set; `Enum.Material` is an item of that set.
+#include <cstdint>
 
 #include <map>
 #include <optional>
