@@ -62,7 +62,7 @@ namespace engine::gui::detail {
 			return Rect{resolved.AbsolutePosition, resolved.AbsolutePosition + resolved.AbsoluteSize};
 		}
 
-		bool OffsetOnly(const core::UDim2 &value) {
+		bool RowsOffsetOnly(const core::UDim2 &value) {
 			return value.X.Scale == 0.0f && value.Y.Scale == 0.0f;
 		}
 
@@ -139,7 +139,7 @@ namespace engine::gui::detail {
 			return true;
 		}
 
-		bool ReadColour(std::string_view text, Color3 &out) {
+		bool ReadColourText(std::string_view text, Color3 &out) {
 			text = Trimmed(text);
 			if (!text.empty() && text.front() == '#') {
 				text.remove_prefix(1);
@@ -188,11 +188,11 @@ namespace engine::gui::detail {
 			bool Dot = false;
 		};
 
-		IconStroke Line(std::initializer_list<Vector2> points) {
+		IconStroke IconLine(std::initializer_list<Vector2> points) {
 			return IconStroke{std::vector<Vector2>(points)};
 		}
 
-		IconStroke Circle(Vector2 centre, float radius) {
+		IconStroke IconRing(Vector2 centre, float radius) {
 			IconStroke stroke{{}};
 			stroke.Ring = true;
 			stroke.Centre = centre;
@@ -200,7 +200,7 @@ namespace engine::gui::detail {
 			return stroke;
 		}
 
-		IconStroke Spot(Vector2 centre, float radius) {
+		IconStroke IconSpot(Vector2 centre, float radius) {
 			IconStroke stroke{{}};
 			stroke.Dot = true;
 			stroke.Centre = centre;
@@ -211,29 +211,29 @@ namespace engine::gui::detail {
 		// The built-in icons, drawn in a 1 by 1 box.
 		std::vector<IconStroke> IconStrokes(std::string_view name) {
 			if (name == "dot") {
-				return {Spot({0.5f, 0.5f}, 0.2f)};
+				return {IconSpot({0.5f, 0.5f}, 0.2f)};
 			}
 			if (name == "robot") {
 				return {
-					Line({{0.2f, 0.35f}, {0.8f, 0.35f}, {0.8f, 0.85f}, {0.2f, 0.85f}, {0.2f, 0.35f}}),
-					Line({{0.5f, 0.35f}, {0.5f, 0.18f}}),
-					Spot({0.5f, 0.14f}, 0.06f),
-					Spot({0.37f, 0.58f}, 0.07f),
-					Spot({0.63f, 0.58f}, 0.07f),
-					Line({{0.38f, 0.73f}, {0.62f, 0.73f}}),
-					Line({{0.08f, 0.55f}, {0.2f, 0.55f}}),
-					Line({{0.8f, 0.55f}, {0.92f, 0.55f}}),
+					IconLine({{0.2f, 0.35f}, {0.8f, 0.35f}, {0.8f, 0.85f}, {0.2f, 0.85f}, {0.2f, 0.35f}}),
+					IconLine({{0.5f, 0.35f}, {0.5f, 0.18f}}),
+					IconSpot({0.5f, 0.14f}, 0.06f),
+					IconSpot({0.37f, 0.58f}, 0.07f),
+					IconSpot({0.63f, 0.58f}, 0.07f),
+					IconLine({{0.38f, 0.73f}, {0.62f, 0.73f}}),
+					IconLine({{0.08f, 0.55f}, {0.2f, 0.55f}}),
+					IconLine({{0.8f, 0.55f}, {0.92f, 0.55f}}),
 				};
 			}
 			if (name == "eye") {
 				return {
-					Line({{0.06f, 0.5f}, {0.28f, 0.28f}, {0.5f, 0.22f}, {0.72f, 0.28f}, {0.94f, 0.5f}}),
-					Line({{0.06f, 0.5f}, {0.28f, 0.72f}, {0.5f, 0.78f}, {0.72f, 0.72f}, {0.94f, 0.5f}}),
-					Circle({0.5f, 0.5f}, 0.14f),
+					IconLine({{0.06f, 0.5f}, {0.28f, 0.28f}, {0.5f, 0.22f}, {0.72f, 0.28f}, {0.94f, 0.5f}}),
+					IconLine({{0.06f, 0.5f}, {0.28f, 0.72f}, {0.5f, 0.78f}, {0.72f, 0.72f}, {0.94f, 0.5f}}),
+					IconRing({0.5f, 0.5f}, 0.14f),
 				};
 			}
 			if (name == "wave") {
-				return {Line(
+				return {IconLine(
 					{{0.05f, 0.5f},
 					 {0.17f, 0.25f},
 					 {0.3f, 0.5f},
@@ -245,28 +245,28 @@ namespace engine::gui::detail {
 				)};
 			}
 			if (name == "math") {
-				return {Line({{0.78f, 0.15f}, {0.22f, 0.15f}, {0.55f, 0.5f}, {0.22f, 0.85f}, {0.78f, 0.85f}})};
+				return {IconLine({{0.78f, 0.15f}, {0.22f, 0.15f}, {0.55f, 0.5f}, {0.22f, 0.85f}, {0.78f, 0.85f}})};
 			}
 			if (name == "number") {
 				return {
-					Line({{0.38f, 0.12f}, {0.3f, 0.88f}}),
-					Line({{0.7f, 0.12f}, {0.62f, 0.88f}}),
-					Line({{0.15f, 0.36f}, {0.88f, 0.36f}}),
-					Line({{0.12f, 0.64f}, {0.85f, 0.64f}}),
+					IconLine({{0.38f, 0.12f}, {0.3f, 0.88f}}),
+					IconLine({{0.7f, 0.12f}, {0.62f, 0.88f}}),
+					IconLine({{0.15f, 0.36f}, {0.88f, 0.36f}}),
+					IconLine({{0.12f, 0.64f}, {0.85f, 0.64f}}),
 				};
 			}
 			if (name == "text") {
-				return {Line({{0.18f, 0.18f}, {0.82f, 0.18f}}), Line({{0.5f, 0.18f}, {0.5f, 0.86f}})};
+				return {IconLine({{0.18f, 0.18f}, {0.82f, 0.18f}}), IconLine({{0.5f, 0.18f}, {0.5f, 0.86f}})};
 			}
 			if (name == "image") {
 				return {
-					Line({{0.12f, 0.18f}, {0.88f, 0.18f}, {0.88f, 0.82f}, {0.12f, 0.82f}, {0.12f, 0.18f}}),
-					Line({{0.12f, 0.72f}, {0.38f, 0.45f}, {0.58f, 0.65f}, {0.7f, 0.54f}, {0.88f, 0.72f}}),
-					Spot({0.66f, 0.36f}, 0.07f),
+					IconLine({{0.12f, 0.18f}, {0.88f, 0.18f}, {0.88f, 0.82f}, {0.12f, 0.82f}, {0.12f, 0.18f}}),
+					IconLine({{0.12f, 0.72f}, {0.38f, 0.45f}, {0.58f, 0.65f}, {0.7f, 0.54f}, {0.88f, 0.72f}}),
+					IconSpot({0.66f, 0.36f}, 0.07f),
 				};
 			}
 			if (name == "gear") {
-				std::vector<IconStroke> strokes{Circle({0.5f, 0.5f}, 0.24f), Spot({0.5f, 0.5f}, 0.07f)};
+				std::vector<IconStroke> strokes{IconRing({0.5f, 0.5f}, 0.24f), IconSpot({0.5f, 0.5f}, 0.07f)};
 				static const std::array<std::array<Vector2, 2>, 6> spokes = [] {
 					std::array<std::array<Vector2, 2>, 6> made{};
 					for (size_t index = 0; index < made.size(); index++) {
@@ -277,67 +277,67 @@ namespace engine::gui::detail {
 					return made;
 				}();
 				for (const auto &spoke : spokes) {
-					strokes.push_back(Line({spoke[0], spoke[1]}));
+					strokes.push_back(IconLine({spoke[0], spoke[1]}));
 				}
 				return strokes;
 			}
 			if (name == "play") {
-				return {Line({{0.28f, 0.16f}, {0.82f, 0.5f}, {0.28f, 0.84f}, {0.28f, 0.16f}})};
+				return {IconLine({{0.28f, 0.16f}, {0.82f, 0.5f}, {0.28f, 0.84f}, {0.28f, 0.16f}})};
 			}
 			if (name == "clock") {
-				return {Circle({0.5f, 0.5f}, 0.38f), Line({{0.5f, 0.24f}, {0.5f, 0.5f}, {0.68f, 0.62f}})};
+				return {IconRing({0.5f, 0.5f}, 0.38f), IconLine({{0.5f, 0.24f}, {0.5f, 0.5f}, {0.68f, 0.62f}})};
 			}
 			if (name == "bolt") {
-				return {Line({{0.6f, 0.08f}, {0.25f, 0.55f}, {0.5f, 0.55f}, {0.4f, 0.92f}, {0.75f, 0.42f}, {0.5f, 0.42f}, {0.6f, 0.08f}})};
+				return {IconLine({{0.6f, 0.08f}, {0.25f, 0.55f}, {0.5f, 0.55f}, {0.4f, 0.92f}, {0.75f, 0.42f}, {0.5f, 0.42f}, {0.6f, 0.08f}})};
 			}
 			if (name == "box") {
 				return {
-					Line({{0.5f, 0.1f}, {0.88f, 0.3f}, {0.88f, 0.72f}, {0.5f, 0.92f}, {0.12f, 0.72f}, {0.12f, 0.3f}, {0.5f, 0.1f}}),
-					Line({{0.12f, 0.3f}, {0.5f, 0.5f}, {0.88f, 0.3f}}),
-					Line({{0.5f, 0.5f}, {0.5f, 0.92f}}),
+					IconLine({{0.5f, 0.1f}, {0.88f, 0.3f}, {0.88f, 0.72f}, {0.5f, 0.92f}, {0.12f, 0.72f}, {0.12f, 0.3f}, {0.5f, 0.1f}}),
+					IconLine({{0.12f, 0.3f}, {0.5f, 0.5f}, {0.88f, 0.3f}}),
+					IconLine({{0.5f, 0.5f}, {0.5f, 0.92f}}),
 				};
 			}
 			if (name == "code") {
 				return {
-					Line({{0.32f, 0.25f}, {0.08f, 0.5f}, {0.32f, 0.75f}}),
-					Line({{0.68f, 0.25f}, {0.92f, 0.5f}, {0.68f, 0.75f}}),
-					Line({{0.58f, 0.15f}, {0.42f, 0.85f}}),
+					IconLine({{0.32f, 0.25f}, {0.08f, 0.5f}, {0.32f, 0.75f}}),
+					IconLine({{0.68f, 0.25f}, {0.92f, 0.5f}, {0.68f, 0.75f}}),
+					IconLine({{0.58f, 0.15f}, {0.42f, 0.85f}}),
 				};
 			}
 			if (name == "check") {
-				return {Line({{0.15f, 0.52f}, {0.4f, 0.76f}, {0.86f, 0.26f}})};
+				return {IconLine({{0.15f, 0.52f}, {0.4f, 0.76f}, {0.86f, 0.26f}})};
 			}
 			if (name == "filter") {
-				return {Line({{0.1f, 0.18f}, {0.9f, 0.18f}, {0.58f, 0.55f}, {0.58f, 0.86f}, {0.42f, 0.78f}, {0.42f, 0.55f}, {0.1f, 0.18f}})};
+				return {IconLine({{0.1f, 0.18f}, {0.9f, 0.18f}, {0.58f, 0.55f}, {0.58f, 0.86f}, {0.42f, 0.78f}, {0.42f, 0.55f}, {0.1f, 0.18f}})};
 			}
 			if (name == "branch") {
 				return {
-					Circle({0.28f, 0.2f}, 0.1f),
-					Circle({0.28f, 0.8f}, 0.1f),
-					Circle({0.74f, 0.36f}, 0.1f),
-					Line({{0.28f, 0.3f}, {0.28f, 0.7f}}),
-					Line({{0.74f, 0.46f}, {0.74f, 0.52f}, {0.32f, 0.7f}}),
+					IconRing({0.28f, 0.2f}, 0.1f),
+					IconRing({0.28f, 0.8f}, 0.1f),
+					IconRing({0.74f, 0.36f}, 0.1f),
+					IconLine({{0.28f, 0.3f}, {0.28f, 0.7f}}),
+					IconLine({{0.74f, 0.46f}, {0.74f, 0.52f}, {0.32f, 0.7f}}),
 				};
 			}
 			if (name == "globe") {
 				return {
-					Circle({0.5f, 0.5f}, 0.38f),
-					Line({{0.12f, 0.5f}, {0.88f, 0.5f}}),
-					Line({{0.5f, 0.12f}, {0.36f, 0.3f}, {0.32f, 0.5f}, {0.36f, 0.7f}, {0.5f, 0.88f}}),
-					Line({{0.5f, 0.12f}, {0.64f, 0.3f}, {0.68f, 0.5f}, {0.64f, 0.7f}, {0.5f, 0.88f}}),
+					IconRing({0.5f, 0.5f}, 0.38f),
+					IconLine({{0.12f, 0.5f}, {0.88f, 0.5f}}),
+					IconLine({{0.5f, 0.12f}, {0.36f, 0.3f}, {0.32f, 0.5f}, {0.36f, 0.7f}, {0.5f, 0.88f}}),
+					IconLine({{0.5f, 0.12f}, {0.64f, 0.3f}, {0.68f, 0.5f}, {0.64f, 0.7f}, {0.5f, 0.88f}}),
 				};
 			}
 			if (name == "layers") {
 				return {
-					Line({{0.5f, 0.14f}, {0.9f, 0.34f}, {0.5f, 0.54f}, {0.1f, 0.34f}, {0.5f, 0.14f}}),
-					Line({{0.1f, 0.52f}, {0.5f, 0.72f}, {0.9f, 0.52f}}),
-					Line({{0.1f, 0.7f}, {0.5f, 0.9f}, {0.9f, 0.7f}}),
+					IconLine({{0.5f, 0.14f}, {0.9f, 0.34f}, {0.5f, 0.54f}, {0.1f, 0.34f}, {0.5f, 0.14f}}),
+					IconLine({{0.1f, 0.52f}, {0.5f, 0.72f}, {0.9f, 0.52f}}),
+					IconLine({{0.1f, 0.7f}, {0.5f, 0.9f}, {0.9f, 0.7f}}),
 				};
 			}
 			if (name == "flag") {
 				return {
-					Line({{0.22f, 0.9f}, {0.22f, 0.1f}}),
-					Line({{0.22f, 0.14f}, {0.82f, 0.14f}, {0.68f, 0.33f}, {0.82f, 0.52f}, {0.22f, 0.52f}}),
+					IconLine({{0.22f, 0.9f}, {0.22f, 0.1f}}),
+					IconLine({{0.22f, 0.14f}, {0.82f, 0.14f}, {0.68f, 0.33f}, {0.82f, 0.52f}, {0.22f, 0.52f}}),
 				};
 			}
 			return {};
@@ -434,7 +434,7 @@ namespace engine::gui::detail {
 		void ArrangeNode(ecs::Store &store, Entity node) {
 			const Element *element = store.Get<Element>(node);
 			const NodeCanvasNode *state = store.Get<NodeCanvasNode>(node);
-			if (element == nullptr || state == nullptr || !OffsetOnly(element->Size)) {
+			if (element == nullptr || state == nullptr || !RowsOffsetOnly(element->Size)) {
 				return;
 			}
 			const float width = element->Size.X.Offset;
@@ -466,7 +466,7 @@ namespace engine::gui::detail {
 
 			const auto sizeOf = [&](Entity entity) {
 				const Element *placed = store.Get<Element>(entity);
-				if (placed == nullptr || !OffsetOnly(placed->Size)) {
+				if (placed == nullptr || !RowsOffsetOnly(placed->Size)) {
 					return Vector2{10.0f, 10.0f};
 				}
 				return Vector2{placed->Size.X.Offset, placed->Size.Y.Offset};
@@ -1216,7 +1216,7 @@ namespace engine::gui::detail {
 			widget.Text = std::string(text);
 			return true;
 		case NodeWidgetKind::Color:
-			return ReadColour(text, widget.Color);
+			return ReadColourText(text, widget.Color);
 		case NodeWidgetKind::Dropdown:
 			for (const std::string_view option : NodeCanvasWidgetOptions(widget)) {
 				if (option == Trimmed(text)) {

@@ -152,7 +152,7 @@ namespace engine::gui::detail {
 		}
 
 		// The point `fraction` of the way along a polyline, by length.
-		Vector2 Along(const std::vector<Vector2> &points, const std::vector<float> &lengths, float fraction) {
+		Vector2 AlongWire(const std::vector<Vector2> &points, const std::vector<float> &lengths, float fraction) {
 			const float target = lengths.back() * std::clamp(fraction, 0.0f, 1.0f);
 			const auto upper = std::lower_bound(lengths.begin(), lengths.end(), target);
 			const size_t index = static_cast<size_t>(std::max<ptrdiff_t>(upper - lengths.begin(), 1));
@@ -748,7 +748,7 @@ namespace engine::gui::detail {
 			const bool insertable =
 				style != nullptr && style->ShowInsertButton && total >= INSERT_ROOM;
 			if (showValue && valueAt.empty()) {
-				valueAt.push_back(Along(points, lengths, insertable ? 0.72f : 0.5f));
+				valueAt.push_back(AlongWire(points, lengths, insertable ? 0.72f : 0.5f));
 			}
 			DrawCommand base = NodeCanvasCommand(DrawKind::Rectangle, linkEntity, collector, spatial, open);
 			for (const Vector2 &at : valueAt) {
@@ -780,7 +780,7 @@ namespace engine::gui::detail {
 						middle = (stops[index] + stops[index - 1]) * 0.5f;
 					}
 				}
-				InsertButton(out, base, Along(points, lengths, total > 0.0f ? middle / total : 0.5f), view.Zoom);
+				InsertButton(out, base, AlongWire(points, lengths, total > 0.0f ? middle / total : 0.5f), view.Zoom);
 			}
 		});
 	}
