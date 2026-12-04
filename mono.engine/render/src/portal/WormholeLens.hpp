@@ -199,8 +199,9 @@ namespace engine::render {
 		// x how many Riders are set; y 1 when the lens draw has a doorway body
 		// layer bound (sampler 8).
 		glm::vec4 RiderCount{0.0f};
-		// The rotations from the drawn mouth's and the other mouth's cube axes
-		// to the world, for the environment where a cube saw only sky.
+		// The drawn mouth's and the other mouth's cube axes to the world
+		// (`CubeToWorld`): the rotation for the environment where a cube saw
+		// only sky, the whole transform for a point it saw.
 		glm::mat4 OwnToWorld{1.0f};
 		glm::mat4 OtherToWorld{1.0f};
 		// x 1 when the environment image is bound.
@@ -231,7 +232,9 @@ namespace engine::render {
 	// A pair with no mouth on screen keeps small cubes for its light while one
 	// of its mouths is within this many of its lens radii of a drawn mouth.
 	inline constexpr float WORMHOLE_LIGHT_REACH = 64.0f;
-	// Parallax correction applies to what a cube saw within this many lens radii.
+	// Parallax correction applies to what a cube saw within this many lens
+	// radii (eight times as many with the eye inside the lens or a throat:
+	// `PARALLAX_REACH_INSIDE` in wormhole.frag).
 	inline constexpr float WORMHOLE_PARALLAX_REACH = 6.0f;
 
 	// Rider spheres the lens pass reads (`WormholeUniforms::Riders`).
@@ -264,6 +267,11 @@ namespace engine::render {
 	// inverted and reflected by `wormhole::ChartReflection` (see
 	// `scene::WormholeRider`).
 	glm::mat4 WorldToChart(const core::CFrame &mouth, bool sideB, wormhole::ShapeKind kind);
+
+	// Mouth `side`'s (0 A, 1 B) cube axes to the world. A stand-in for a
+	// mouth in another world has w 0 in its last column: what its cube saw is
+	// not in this world, so the lens never looks for it in the view's frame.
+	glm::mat4 CubeToWorld(const scene::WormholeState &pair, size_t side);
 
 	// Fills the shape and march members of `uniforms` for one mouth.
 	void FillShapeUniforms(

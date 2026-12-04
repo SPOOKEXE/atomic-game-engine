@@ -102,8 +102,10 @@ cube A or cube B, the 4D velocity maps back to a 3D direction.
 - Same integrator in a CPU library (doubles) for tests and for riders.
 - Cost scales with mouth screen area. Budget the step cap with the mouth count.
 - Rays march at half resolution. A pixel blends its four exits where they
-  agree within 0.25 degrees, blends four shaded exits where any is scattered
-  (lost or past a third of the cap), and marches its own ray elsewhere.
+  agree within 0.25 degrees (however many steps they took), blends four
+  shaded exits where any is scattered (lost or past a third of the cap), and
+  marches its own ray elsewhere: four rays across the pixel with the eye in
+  a throat, so the seam between the worlds is not stepped.
 
 
 1. Capture an environment cube at each mouth centre, per side: cube A sees
@@ -115,19 +117,26 @@ cube A or cube B, the 4D velocity maps back to a 3D direction.
    off when the eye is inside `R`. The fragment shader builds the eye ray,
    reads the lens table, rotates the exit direction back into 3D, and samples
    cube A or cube B. Far field (`theta` small enough to miss the lens) is
-   identity, so the proxy edge blends to nothing. A sphere exit on the drawn
-   side fades to the scene under the pixel between 4 and 0.5 degrees of
-   bend, eased in from the rider release radius to `R`, so neither the lens
-   edge nor the eye leaving `R` shows a step from cube to scene.
+   identity, so the proxy edge blends to nothing. An exit whose parallax
+   point (step 4) the lit frame shows, on screen at the frame's depth there,
+   shows the frame at that point instead of the cube, so the lens bends the
+   scene the eye sees and no second image of it, seen from the mouth centre,
+   is blended in. A sphere exit on the drawn side fades to the scene under
+   the pixel between 4 and 0.5 degrees of bend, eased in from the rider
+   release radius to `R`, by reading the frame between that point and the
+   pixel, so neither the lens edge nor the eye leaving `R` shows a step.
 3. Depth: write the proxy depth only where the ray exits on the far side; the
    near side keeps scene depth so objects in front of the mouth still occlude.
 4. Parallax: a cube is exact only for things far from the mouth. A depth cube
    and a search along each exit line (Illinois regula falsi, up to ten depth
-   reads) find what the line meets within a few `R`. A wall seen edge-on from
-   the mouth centre needs about ten; four left it bent into arcs. Where the
-   cube's depth steps around the result (a silhouette, behind which the cube
-   saw nothing), the sample moves to the side that saw farthest, so the
-   hidden background is not filled with the object's smeared edge.
+   reads) find what the line meets within 6 `R`, or 48 `R` with the eye
+   inside the lens or a throat, where the cube fills the view from up to `R`
+   off its centre and a nearer limit misplaces the room's far walls. A wall
+   seen edge-on from the mouth centre needs about ten; four left it bent
+   into arcs. Where the cube's depth steps around the result (a silhouette,
+   behind which the cube saw nothing), the sample moves to the side that saw
+   farthest, so the hidden background is not filled with the object's
+   smeared edge.
 5. Budget: cube face size from the view's angular resolution (a doorway shows
    its cube at one screen pixel per pixel angle), capped at 512 and by the
    mouth's screen extent; update rate by distance; a cap on live mouths. Past

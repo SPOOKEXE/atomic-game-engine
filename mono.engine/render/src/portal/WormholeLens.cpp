@@ -284,6 +284,14 @@ namespace engine::render {
 			   inverse;
 	}
 
+	glm::mat4 CubeToWorld(const scene::WormholeState &pair, size_t side) {
+		const core::CFrame &mouth = side == 0 ? pair.FrameA : pair.FrameB;
+		glm::mat4 toWorld = glm::mat4_cast(mouth.Rotation());
+		toWorld[3] = glm::vec4(mouth.Position.X, mouth.Position.Y, mouth.Position.Z, 1.0f);
+		if (pair.RemoteSide == side) toWorld[3].w = 0.0f;
+		return toWorld;
+	}
+
 	void FillShapeUniforms(
 		WormholeUniforms &uniforms, const wormhole::WormholeShape &shape, double lensRadius, bool sideB
 	) {

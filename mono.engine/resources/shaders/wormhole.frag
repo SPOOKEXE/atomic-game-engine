@@ -79,6 +79,19 @@ const float UNBENT = 0.999999;
 // 0.5 degrees, fully the cube past 4 degrees.
 const float SPHERE_UNBENT = 0.99996192;
 const float SPHERE_BENT = 0.99756405;
+// How much farther parallax reaches with the eye inside the lens or a
+// throat. The cube then fills the view in every direction from up to a lens
+// radius off its centre, so a wall a few reaches away is misplaced by degrees
+// without it.
+const float PARALLAX_REACH_INSIDE = 8.0;
+// The relative depth difference within which the lit frame counts as
+// showing an exit's world point, and the share of the image toward each edge
+// over which the frame fades out for the cube.
+const float SCENE_MATCH = 0.015;
+const float SCREEN_MARGIN = 0.04;
+// Sub-pixel offsets of the four rays an eye-in-throat pixel marches where
+// the half-resolution exits around it do not blend.
+const vec2 SEAM_SAMPLES[4] = vec2[4](vec2(-0.25, -0.25), vec2(0.25, -0.25), vec2(-0.25, 0.25), vec2(0.25, 0.25));
 // What a pixel whose ray misses the lens writes in the exit and step outputs.
 const vec4 NOT_LENSED = vec4(-16.0);
 
@@ -294,9 +307,12 @@ MarchResult exitCorners[4];
 float exitWeights[4];
 
 // EXITS_BLENDED with the blend in `result` when all four left on one side
-// within EXIT_AGREEMENT of their mean; EXITS_SCATTERED when all are lensed
-// and any is scattered; EXITS_MARCH otherwise (the rims).
-int ReadExits(out MarchResult result) {
+// within EXIT_AGREEMENT of their mean; otherwise EXITS_SCATTERED when all
+// are lensed and any is scattered, and EXITS_MARCH else (the rims).
+// `diverged` is set when all four are lensed but do not blend.
+int ReadExits(out MarchResult result, out bool diverged) {
+	diverged = false;
+	bool split = false;
 	vec2 size = vec2(textureSize(lensTable, 0));
 	vec2 at = inUv * size - 0.5;
 	ivec2 base = ivec2(floor(at));
@@ -317,23 +333,23 @@ int ReadExits(out MarchResult result) {
 		exitWeights[corner] = ((corner & 1) == 0 ? 1.0 - f.x : f.x) * ((corner >> 1) == 0 ? 1.0 - f.y : f.y);
 		scattered = scattered || cornerScattered;
 	}
-	if (scattered) {
-		return EXITS_SCATTERED;
-	}
 	vec3 mean = vec3(0.0);
 	vec3 blended = vec3(0.0);
+	bool agree = true;
 	for (int corner = 0; corner < 4; ++corner) {
-		if (exitCorners[corner].Side != exitCorners[0].Side) {
-			return EXITS_MARCH;
-		}
+		split = split || exitCorners[corner].Side != exitCorners[0].Side;
 		mean += exitCorners[corner].Direction;
 		blended += exitCorners[corner].Direction * exitWeights[corner];
 	}
 	mean = normalize(mean);
 	for (int corner = 0; corner < 4; ++corner) {
-		if (dot(exitCorners[corner].Direction, mean) < EXIT_AGREEMENT) {
-			return EXITS_MARCH;
-		}
+		agree = agree && dot(exitCorners[corner].Direction, mean) >= EXIT_AGREEMENT;
+	}
+	// Agreeing exits blend even when they took many steps: a long throat
+	// carries a coherent view a long way.
+	if (split || !agree) {
+		diverged = true;
+		return scattered ? EXITS_SCATTERED : EXITS_MARCH;
 	}
 	result = exitCorners[0];
 	result.Direction = normalize(blended);
@@ -382,7 +398,11 @@ MarchResult Trace(int mode, vec3 eye, vec3 ray) {
 // The colour a library exit shows. Side A is mouth A's chart; side B's chart
 // is mouth B's frame reflected (Texel.z on X and Y, always on Z), so its cube
 // is read at the reflected direction. Lost rays show where they were heading.
-vec3 ExitColour(MarchResult result, vec3 momentum) {
+// `hit` is the world point the parallax search found, and `found` how much it
+// is trusted (0 without one).
+vec3 ExitColour(MarchResult result, vec3 momentum, out vec3 hit, out float found) {
+	hit = vec3(0.0);
+	found = 0.0;
 	float side = abs(result.Side) < 0.5 ? result.LastSide : result.Side;
 	vec3 direction = abs(result.Side) < 0.5 ? result.LastDirection : result.Direction;
 	float drawn = pass.Mode.y;
@@ -405,7 +425,9 @@ vec3 ExitColour(MarchResult result, vec3 momentum) {
 		vec3 line = local;
 		vec3 start = cross(line, axial);
 		float seen = own ? CubeStripDistance(ownDepth, line) : CubeStripDistance(otherDepth, line);
-		float reach = pass.Ambient.w * lens;
+		bool eyeInside = int(pass.Mode.z + 0.5) == 3 ||
+			length((pass.WorldToMouth * vec4(pass.Eye.xyz, 1.0)).xyz) < lens;
+		float reach = pass.Ambient.w * lens * (eyeInside ? PARALLAX_REACH_INSIDE : 1.0);
 		float weight = 1.0 - smoothstep(0.5 * reach, reach, seen);
 		float discriminant = seen * seen - dot(start, start);
 		if (weight > 0.0 && discriminant > 0.0) {
@@ -464,7 +486,11 @@ vec3 ExitColour(MarchResult result, vec3 momentum) {
 			// cube's depth steps around the sample, it moves to the side that
 			// saw farthest, so the hidden part shows the background beside
 			// the silhouette instead.
-			vec3 corrected = normalize(start + line * along);
+			vec4 point = vec4(start + line * along, 1.0);
+			mat4 toWorld = own ? pass.OwnToWorld : pass.OtherToWorld;
+			hit = (toWorld * point).xyz;
+			found = toWorld[3].w > 0.5 ? weight : 0.0;
+			vec3 corrected = normalize(point.xyz);
 			vec3 farthest;
 			float edge = smoothstep(EDGE_LOW, EDGE_HIGH, CubeDepthEdge(own, corrected, farthest));
 			corrected = normalize(mix(corrected, farthest, edge));
@@ -480,6 +506,55 @@ vec3 ExitColour(MarchResult result, vec3 momentum) {
 	vec2 uv = vec2(atan(world.x, world.z) / (2.0 * PI) + 0.5, asin(clamp(world.y, -1.0, 1.0)) / -PI + 0.5);
 	vec3 sky = texture(environmentImage, uv).rgb;
 	return mix(sky, texel.rgb, clamp(texel.a * 2.0, 0.0, 1.0));
+}
+
+// How surely the lit frame shows the world point `hit` (0 to 1), and where:
+// in front of the eye, on screen (fading over SCREEN_MARGIN of the image
+// toward its edges) and at the depth the frame has there, short of its far
+// plane (Parallax.w, the view's). Where it does, an exit shows the frame at
+// `uv` instead of the cube, so the lens bends the scene the eye sees rather
+// than blending in a second image of it seen from the mouth centre.
+float SceneSees(vec3 hit, out vec2 uv) {
+	uv = inUv;
+	vec4 clip = inverse(pass.InverseViewProjection) * vec4(hit, 1.0);
+	if (!(clip.w > 1e-6)) {
+		return 0.0;
+	}
+	vec2 ndc = clip.xy / clip.w;
+	uv = vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+	vec2 inside = min(uv, 1.0 - uv);
+	float onScreen = smoothstep(0.0, SCREEN_MARGIN, min(inside.x, inside.y));
+	if (!(onScreen > 0.0)) {
+		return 0.0;
+	}
+	// The frame's far plane (sky) shows no point.
+	float frameDepth = textureLod(linearDepth, uv, 0.0).r;
+	if (!(frameDepth < 0.99 * pass.Parallax.w)) {
+		return 0.0;
+	}
+	float depth = dot(pass.CameraDepth, vec4(hit, 1.0));
+	float gap = abs(frameDepth - depth) / max(depth, 1e-3);
+	return onScreen * (1.0 - smoothstep(SCENE_MATCH, 2.0 * SCENE_MATCH, gap));
+}
+
+// One exit's colour: the cube's, or the lit frame where it shows the same
+// point (SceneSees). `sceneWeight` eases a barely bent exit to the frame
+// under the pixel: the frame is read between the point and the pixel, and
+// the cube is blended only where the frame does not show the point.
+vec3 ShadeExit(MarchResult result, vec3 momentum, float sceneWeight) {
+	vec3 hit;
+	float found;
+	vec3 colour = ExitColour(result, momentum, hit, found);
+	vec3 under = texture(sceneColour, inUv).rgb;
+	colour = mix(colour, under, sceneWeight);
+	if (found > 0.0 && abs(result.Side) > 0.5) {
+		vec2 uv;
+		float seen = found * SceneSees(hit, uv);
+		if (seen > 0.0) {
+			colour = mix(colour, textureLod(sceneColour, mix(uv, inUv, sceneWeight), 0.0).rgb, seen);
+		}
+	}
+	return colour;
 }
 
 // Whether the scene point this pixel shows is a throat rider, which the main
@@ -557,7 +632,8 @@ void main() {
 		discard;
 	}
 	MarchResult result;
-	int taken = pass.Table.z > 0.5 ? ReadExits(result) : EXITS_MARCH;
+	bool diverged = false;
+	int taken = pass.Table.z > 0.5 ? ReadExits(result, diverged) : EXITS_MARCH;
 	// The exit and step outputs report this pixel's own ray.
 	if (taken == EXITS_SCATTERED && pass.Mode.w > 0.5) {
 		taken = EXITS_MARCH;
@@ -624,16 +700,26 @@ void main() {
 			return;
 		}
 	}
+	// With the eye in a throat, a pixel whose surrounding exits leave on
+	// different sides or bend apart (the seam between the two worlds, and the
+	// stripes the winding rays compress beside it) is the mean of four rays
+	// across it, so edges there are smooth rather than stepped.
 	vec3 colour = vec3(0.0);
 	if (taken == EXITS_SCATTERED) {
 		for (int corner = 0; corner < 4; ++corner) {
-			colour += ExitColour(exitCorners[corner], momentum) * exitWeights[corner];
+			colour += ShadeExit(exitCorners[corner], momentum, sceneWeight) * exitWeights[corner];
+		}
+	} else if (taken == EXITS_MARCH && mode == 3 && diverged) {
+		for (int index = 0; index < 4; ++index) {
+			vec3 sampleEye;
+			vec3 sampleRay;
+			if (!RayAt(inUv + SEAM_SAMPLES[index] * pass.Texel.xy, sampleEye, sampleRay)) {
+				sampleRay = ray;
+			}
+			colour += 0.25 * ShadeExit(Trace(mode, eye, sampleRay), momentum, sceneWeight);
 		}
 	} else {
-		colour = ExitColour(result, momentum);
-	}
-	if (sceneWeight > 0.0) {
-		colour = mix(colour, texture(sceneColour, inUv).rgb, sceneWeight);
+		colour = ShadeExit(result, momentum, sceneWeight);
 	}
 	outColour = vec4(colour, 1.0);
 }

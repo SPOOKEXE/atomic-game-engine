@@ -1120,8 +1120,8 @@ namespace engine::render {
 				uniforms.Table =
 					glm::vec4(float(table->Table->LengthSamples), float(table->Table->AngleSamples), 0, 0);
 			}
-			uniforms.OwnToWorld = glm::mat4_cast(mouthFrame.Rotation());
-			uniforms.OtherToWorld = glm::mat4_cast((sideB ? pair.FrameA : pair.FrameB).Rotation());
+			uniforms.OwnToWorld = CubeToWorld(pair, draw.Mouth);
+			uniforms.OtherToWorld = CubeToWorld(pair, 1 - draw.Mouth);
 			const WormholeCube *own = cubes[planIndex][draw.Mouth];
 			const WormholeCube *other = cubes[planIndex][1 - draw.Mouth];
 			bindings[2].texture = own ? own->Colour : fallback;
@@ -1206,8 +1206,8 @@ namespace engine::render {
 						eyeState.Axes[4 * axis + 3]
 					);
 				uniforms.RayToSurface = axes * toChart;
-				uniforms.OwnToWorld = glm::mat4_cast(pair.FrameA.Rotation());
-				uniforms.OtherToWorld = glm::mat4_cast(pair.FrameB.Rotation());
+				uniforms.OwnToWorld = CubeToWorld(pair, 0);
+				uniforms.OtherToWorld = CubeToWorld(pair, 1);
 				const WormholeCube *cubeA = cubes[planIndex][0];
 				const WormholeCube *cubeB = cubes[planIndex][1];
 				bindings[2].texture = cubeA ? cubeA->Colour : fallback;
