@@ -1,4 +1,10 @@
-# Fails the build when ccache is nearly full.
+# Evicts stale ccache entries, then fails the build when ccache is nearly full.
+#
+# A hit refreshes an entry's timestamp, so an entry no build has read for
+# MAX_AGE belongs to a deleted file, an old branch or a dropped preset. Those are
+# evicted at most once a day (the walk touches every cache file), tracked by a
+# stamp in the build directory, before the size check so they never count
+# against it.
 #
 # A full ccache evicts entries to admit new ones, so builds slow down with no
 # message: the cache that ran at 5 GiB here cleaned up 7011 times and hit 64% of
@@ -10,6 +16,22 @@
 if(CMAKE_ARGC LESS 4)
 	message(FATAL_ERROR "CompilerCacheGuard.cmake expects: <ccache>")
 endif()
+
+set(MAX_AGE "14d")
+set(stamp "${CMAKE_BINARY_DIR}/ccache-evicted.stamp")
+string(TIMESTAMP now "%s" UTC)
+set(last 0)
+if(EXISTS "${stamp}")
+	file(READ "${stamp}" last)
+	string(STRIP "${last}" last)
+endif()
+math(EXPR age "${now} - ${last}")
+if(age GREATER_EQUAL 86400)
+	execute_process(COMMAND "${CMAKE_ARGV3}" --evict-older-than ${MAX_AGE}
+		OUTPUT_QUIET ERROR_QUIET)
+	file(WRITE "${stamp}" "${now}\n")
+endif()
+
 if("$ENV{MONO_CCACHE_FULL_OK}" STREQUAL "1")
 	return()
 endif()
