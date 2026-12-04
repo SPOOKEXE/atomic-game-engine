@@ -307,7 +307,7 @@ TEST_CASE("studio play carries procedural PBR content into its replica", "[studi
 	engine::core::Paths::SetAssetsOverride(engine::core::Paths::Base());
 	Fixture fixture;
 	engine::core::Paths::SetAssetsOverride(engine::core::Paths::Base().parent_path() / "assets");
-	StartStudioAuthorityDemo(fixture, "PbrShaderMaterialDemo.luau");
+	StartStudioAuthorityDemo(fixture, "Materials.luau");
 
 	PlayLink link;
 	std::string error;

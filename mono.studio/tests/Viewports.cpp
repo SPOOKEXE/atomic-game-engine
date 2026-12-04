@@ -4109,7 +4109,7 @@ TEST_CASE(
 	using namespace engine;
 	studio::Editor editor;
 	REQUIRE(studio::ViewportCameraProbe::Initialise(editor, 1));
-	const auto demo = examples::DemosLoader().Find(examples::DemoKind::Script, "Shaders.luau");
+	const auto demo = examples::DemosLoader().Find(examples::DemoKind::Script, "Materials.luau");
 	REQUIRE(demo.has_value());
 	REQUIRE(studio::ViewportCameraProbe::AddDemo(editor, *demo));
 	editor.Universe->Enter(editor.Active, [&](const ecs::Store &store) {
@@ -4119,7 +4119,7 @@ TEST_CASE(
 		REQUIRE(companion != ecs::NULL_ENTITY);
 		CHECK(store.ClassOf(companion) == script::LocalScriptClass());
 		CHECK_FALSE(ecs::Store::IsPredicted(companion));
-		const core::Name source("examples/scripts/client/DemoCameras/Shaders.client.luau");
+		const core::Name source("examples/scripts/client/DemoCameras/Materials.client.luau");
 		CHECK(script::ActiveSourceOf(store, companion) == source);
 		const auto *cache = store.Resource<script::SourceCache>();
 		REQUIRE(cache != nullptr);
@@ -4128,7 +4128,19 @@ TEST_CASE(
 		CHECK(text->find("PublishedCamera") != std::string::npos);
 	});
 	const WorldId replica = studio::ViewportCameraProbe::StartPlay(editor);
-	studio::ViewportCameraProbe::TickPlay(editor);
+	// The hall's procedural maps take a few frames of link budget to reach the
+	// replica, and the companion copy arrives with them.
+	for (int round = 0; round < 8; ++round) {
+		studio::ViewportCameraProbe::TickPlay(editor);
+		bool arrived = false;
+		editor.Universe->Enter(replica, [&](const ecs::Store &store) {
+			const auto *local = store.Resource<scene::LocalPlayer>();
+			if (local == nullptr) return;
+			const auto scripts = store.FindFirstChild(local->Instance, "PlayerScripts");
+			arrived = store.FindFirstChild(scripts, "DemoCamera") != ecs::NULL_ENTITY;
+		});
+		if (arrived) break;
+	}
 	const auto &link = *editor.Runs.back().Links.front();
 	editor.Universe->Enter(link.AuthorityWorld(), [&](const ecs::Store &store) {
 		const auto starter = store.FindFirstRoot("StarterPlayer");
@@ -4141,7 +4153,7 @@ TEST_CASE(
 			ecs::AttributeValue name;
 			REQUIRE(ecs::GetAttribute(store, companion, core::Name("Name"), name));
 			CHECK(name.Type == ecs::PropertyType::String);
-			CHECK(name.String == "ShaderCamera");
+			CHECK(name.String == "MaterialsCamera");
 			ecs::AttributeValue pose;
 			REQUIRE(ecs::GetAttribute(store, companion, core::Name("CFrame"), pose));
 			CHECK(pose.Type == ecs::PropertyType::CFrame);
@@ -4156,13 +4168,13 @@ TEST_CASE(
 		ecs::AttributeValue name;
 		REQUIRE(ecs::GetAttribute(store, companion, core::Name("Name"), name));
 		CHECK(name.Type == ecs::PropertyType::String);
-		CHECK(name.String == "ShaderCamera");
+		CHECK(name.String == "MaterialsCamera");
 		ecs::AttributeValue pose;
 		REQUIRE(ecs::GetAttribute(store, companion, core::Name("CFrame"), pose));
 		CHECK(pose.Type == ecs::PropertyType::CFrame);
 		const auto camera = studio::RuntimeCameraOf(store);
 		REQUIRE(camera != ecs::NULL_ENTITY);
-		CHECK(store.InstanceNameOf(camera) == core::Name("ShaderCamera"));
+		CHECK(store.InstanceNameOf(camera) == core::Name("MaterialsCamera"));
 		CHECK(ecs::Store::IsPredicted(camera));
 		CHECK(ecs::IsClientLocalInstance(store, camera));
 		CHECK(store.ParentOf(camera) == scene::WorkspaceOf(store));

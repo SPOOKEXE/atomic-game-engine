@@ -713,19 +713,21 @@ TEST_CASE("a PBR set bakes each output named after a slot into that slot", "[stu
 	CHECK_FALSE(studio::ApplyImageComposerSet(state, host));
 }
 
-TEST_CASE("the galaxy triangle demo's graph opens and evaluates in the composer", "[studio][imagecomposer]") {
-	const auto script =
-		engine::core::Paths::Base().parent_path() / "assets/examples/scripts/PBRGalaxyTriangle.luau";
+TEST_CASE("the materials hall's galaxy graph opens and evaluates in the composer", "[studio][imagecomposer]") {
+	const auto script = engine::core::Paths::Base().parent_path() / "assets/examples/scripts/Materials.luau";
 	std::ifstream file(script);
 	REQUIRE(file.good());
 	const std::string text{std::istreambuf_iterator<char>(file), {}};
-	const auto begin = text.find("[==[");
-	const auto end = text.find("]==]", begin);
+	const std::string_view opening = "local GALAXY = [==[";
+	const auto begin = text.find(opening);
 	REQUIRE(begin != std::string::npos);
+	const auto end = text.find("]==]", begin);
 	REQUIRE(end != std::string::npos);
 	Document document;
 	engine::imagegraph::Diagnostic diagnostic;
-	REQUIRE(engine::imagegraph::Read(text.substr(begin + 4, end - begin - 4), document, diagnostic));
+	REQUIRE(engine::imagegraph::Read(
+		text.substr(begin + opening.size(), end - begin - opening.size()), document, diagnostic
+	));
 	studio::ImageComposerState state;
 	studio::InitialiseImageComposer(state);
 	INFO(diagnostic.Message);
@@ -894,19 +896,21 @@ TEST_CASE(
 }
 
 TEST_CASE(
-	"the rune tablet demo uses every node kind and evaluates in the composer", "[studio][imagecomposer]"
+	"the materials hall's rune tablet uses every node kind and evaluates in the composer",
+	"[studio][imagecomposer]"
 ) {
-	const auto script = engine::core::Paths::Base().parent_path() / "assets/examples/scripts/RuneTablet.luau";
+	const auto script = engine::core::Paths::Base().parent_path() / "assets/examples/scripts/Materials.luau";
 	std::ifstream file(script);
 	REQUIRE(file.good());
 	std::string text{std::istreambuf_iterator<char>(file), {}};
-	const auto begin = text.find("[==[");
-	const auto end = text.find("]==]", begin);
+	const std::string_view opening = "local RUNE_TABLET = [==[";
+	const auto begin = text.find(opening);
 	REQUIRE(begin != std::string::npos);
+	const auto end = text.find("]==]", begin);
 	REQUIRE(end != std::string::npos);
 	// The script fills in its world's rune image and tablet mesh; here a file
 	// and the quad resolver stand in for them.
-	std::string encoded = text.substr(begin + 4, end - begin - 4);
+	std::string encoded = text.substr(begin + opening.size(), end - begin - opening.size());
 	for (const auto &[placeholder, value] :
 		 {std::pair<std::string, std::string>{"@RUNE@", "rune.atex"}, {"@MESH@", "editable-mesh://1"}})
 		for (auto at = encoded.find(placeholder); at != std::string::npos; at = encoded.find(placeholder))

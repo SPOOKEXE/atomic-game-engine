@@ -1,4 +1,4 @@
-// Automatic LOD build latency for the topology used by PbrShaderMaterialDemo.
+// Automatic LOD build latency for the relief orb topology used by the Materials demo.
 
 #include <engine/assets/MeshDecimate.hpp>
 #include <engine/testing/Bench.hpp>

@@ -4,7 +4,7 @@ status: implemented on 2026-12-04. The gaps below were found with a probe script
 
 ## what scripts can do now
 
-- `ImageGraph:SetGraphDocument(json)` takes a whole graph as JSON. `GetGraphDocument`, `SetInput`, `GetInput`, `GetImage` and `ReadImage` work. The PBRGalaxyTriangle and RuneTablet demos use this path.
+- `ImageGraph:SetGraphDocument(json)` takes a whole graph as JSON. `GetGraphDocument`, `SetInput`, `GetInput`, `GetImage` and `ReadImage` work. The Materials demo's galaxy triangle and rune tablet use this path.
 - `NodeGraph.Graph.fromImageGraph(instance)` opens the instance's document as a node graph. `AddNode`, `Link`, `SetParam`, `RemoveNode`, `GetNodes` and `Commit` work.
 
 ## gaps
@@ -54,7 +54,7 @@ All new calls go on the `NodeGraph` prelude, in both Luau and JS, over new `Node
 
 ## tests
 
-- Scripthost: build the RuneTablet graph with `newImage`, `AddNode`, `Link`, `SetOutput`, `SetParameter` and `Bind`. Then check its `ToImageDocument` evaluates to the same bytes as the demo's JSON.
+- Scripthost: build the Materials demo's rune tablet graph with `newImage`, `AddNode`, `Link`, `SetOutput`, `SetParameter` and `Bind`. Then check its `ToImageDocument` evaluates to the same bytes as the demo's JSON.
 - Scripthost: each refusal (unknown output node, bad bind, wrong parameter type, unknown precision) raises and leaves the graph unchanged.
 - Scripthost: `ImageKinds()` lists every kind the composer registry offers.
 - Client GPU (item 6): a graph that reads another instance's output draws it. A two-instance cycle is refused with a warning, and the last good image stays.
