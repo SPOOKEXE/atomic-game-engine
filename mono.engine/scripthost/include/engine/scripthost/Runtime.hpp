@@ -18,8 +18,10 @@
 #include <engine/script/DataScriptExecutor.hpp>
 #include <engine/script/Language.hpp>
 #include <engine/script/Runtime.hpp>
+#include <engine/script/SourceDiagnostic.hpp>
 
 #include <memory>
+#include <vector>
 
 namespace engine::ecs {
 	class Store;
@@ -50,4 +52,9 @@ namespace engine::script {
 	bool CheckDataScriptPackageSource(
 		Language language, std::string_view source, std::string_view entry, std::string &error
 	);
+
+	// What an editor underlines in a script while it is being written: syntax
+	// errors, and names that do not exist. Empty for a language with no static
+	// checker, which today is JavaScript.
+	std::vector<SourceDiagnostic> LintSource(Language language, std::string_view source);
 }
