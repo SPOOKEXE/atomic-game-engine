@@ -514,18 +514,37 @@ namespace studio {
 					// keeps Tab out of the indentation, and Tab accepts
 					// exactly while the popup is up.
 					const ImGuiID popupId = ImGui::GetID("##completion");
-					const bool popupOwnsKeys = ScriptPopupOpen && ScriptPopupWorld == tab.World &&
-											   ScriptPopupInstance == tab.Instance;
 					const bool fieldActive = ImGui::GetActiveID() == fieldId;
 					const ImGuiIO &io = ImGui::GetIO();
+					const bool plainEnter =
+						(ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter)) &&
+						!io.KeyCtrl && !io.KeyAlt && !io.KeyShift && !io.KeySuper;
+
+					// A popup offering exactly the word already typed has nothing
+					// to add, so Enter is a new line rather than an accept that
+					// changes nothing. Without this, `if ready then` and Enter
+					// never reached a new line.
+					if (plainEnter && fieldActive && ScriptPopupOpen && ScriptPopupWorld == tab.World &&
+						ScriptPopupInstance == tab.Instance && ScriptPopupChoice >= 0 &&
+						ScriptPopupChoice < static_cast<int>(ScriptCompletions.size()) &&
+						ScriptPopupAnchor >= 0 && ScriptPopupAnchor <= tab.Edit.Caret &&
+						tab.Edit.Caret <= static_cast<int>(tab.Text.size())) {
+						const std::string_view typed = std::string_view(tab.Text).substr(
+							static_cast<size_t>(ScriptPopupAnchor),
+							static_cast<size_t>(tab.Edit.Caret - ScriptPopupAnchor)
+						);
+						if (typed == ScriptCompletions[static_cast<size_t>(ScriptPopupChoice)].Text) {
+							ScriptPopupOpen = false;
+							ScriptCompletions.clear();
+						}
+					}
+					const bool popupOwnsKeys = ScriptPopupOpen && ScriptPopupWorld == tab.World &&
+											   ScriptPopupInstance == tab.Instance;
 
 					// Enter keeps the line's indentation, and adds a level after
 					// a line that opens a block. Claimed before the field sees
 					// the key, the same way the completion popup claims it, and
 					// applied through the field's own edit so undo sees one step.
-					const bool plainEnter =
-						(ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter)) &&
-						!io.KeyCtrl && !io.KeyAlt && !io.KeyShift && !io.KeySuper;
 					if (fieldActive && !popupOwnsKeys && plainEnter && selectionHigh <= tab.Text.size() &&
 						tab.Edit.ReplaceFrom < 0) {
 						const bool luau = !tab.Shader && !tab.JavaScript;
