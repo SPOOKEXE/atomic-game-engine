@@ -27,7 +27,13 @@ namespace engine::script::procedural_scene_detail {
 		ProceduralSceneRegion Region{};
 		core::CFrame Frame{};
 		core::Vector3 HalfExtent{};
+		bool Unchanged = false; // The mesh already shows this artifact; commit keeps its geometry.
 	};
+	// True when the target mesh already shows `digest` for the target's scope and
+	// nothing has edited the mesh since that view was committed.
+	bool ShowsArtifact(const ecs::Store &, const ProceduralSceneTarget &, const procedural::Digest &);
+	// Stages a row that keeps the current geometry, frame and identity table.
+	StagedRegion UnchangedRegion(const ProceduralSceneTarget &, const procedural::Digest &);
 	// Installs the derived marker before nonthrowing part scalar normalization.
 	bool ProvisionTarget(ecs::Store &, ProceduralSceneTarget &, procedural::Diagnostic &);
 	bool CapturedTargetValid(const ecs::Store &, const ProceduralSceneTarget &);

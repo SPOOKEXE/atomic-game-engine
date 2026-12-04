@@ -21,12 +21,29 @@ namespace engine::script {
 		uint16_t Material = 0;	 // Artifact material choice.
 		uint16_t Variant = 0;	 // Artifact variant choice.
 	};
+	// How one publication's identity table differs from the previous one, matched by Id.
+	struct ProceduralObjectChanges {
+		uint32_t Kept = 0;	  // Same Id, Kind, Material, Variant and index count.
+		uint32_t Changed = 0; // Same Id with a different kind, choice or geometry size.
+		uint32_t Added = 0;	  // Id absent from the previous table.
+		uint32_t Removed = 0; // Previous Id absent from the new table.
+	};
 	// Derived regional view on the EditableMesh row. Cleared when loaded.
+	// Scope fences the mesh to one region: a mesh showing one region refuses
+	// another region's publication. Scope, ArtifactDigest and MeshRevision
+	// together let a republication of the same canonical artifact skip decoding
+	// and the mesh edit; baked installs always restage. Objects is the identity table the next publication diffs against.
 	struct ProceduralSceneRegion {
 		procedural::RegionScope Scope{};			  // Region owned by this materialization.
 		procedural::Digest ArtifactDigest{};		  // Exact canonical artifact backing this view.
-		std::vector<ProceduralObjectRange> Objects{}; // Stable identity table in aggregate order.
+		std::vector<ProceduralObjectRange> Objects{}; // Stable identity table in aggregate order, unique Ids.
+		uint32_t MeshRevision = 0;					  // EditableMesh revision this view committed.
+		ProceduralObjectChanges Changes{};			  // Last publication against the previous table.
 	};
+	// Matches two identity tables by Id. Both tables must hold unique Ids.
+	ProceduralObjectChanges CompareProceduralObjects(
+		std::span<const ProceduralObjectRange> previous, std::span<const ProceduralObjectRange> next
+	);
 	// Owner-local binding captured before generation or baked content admission.
 	// Never serialized or sent
 	// between worlds. Any intervening target edit refuses publication.
