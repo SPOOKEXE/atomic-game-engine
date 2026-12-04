@@ -49,11 +49,13 @@ and where it lives here:
 | Typed ports, colour per type, refused drop shown in red | `NodeCanvasPort`, `NodeCanvasPortStyle`, the pull overlay |
 | On-node slider, number, text, toggle, select, colour | `NodeCanvasWidget` (number also drags) |
 | Per-step sub-state rows | `NodeWidgetKind::Step`, `Manager:SetSteps` |
+| Thumbnail rows with a resolution badge | `NodeWidgetKind::Image` |
+| Colour picker | A palette under a colour widget's swatch; the hex can be typed |
 | Badges (resolution, `cached`, timing) | `NodeCanvasNodeStyle::Badge` |
 | `+` on every wire to insert inline | `NodeCanvasLinkStyle::ShowInsertButton`, `InsertRequested` with the link, `Manager:Splice` |
 | Port dragged to empty space opens a filtered palette | `InsertRequested` with the port, the manager and view palettes |
 | Groups that move their members | `NodeCanvasGroup`, `Manager:Group` and `Ungroup` |
-| Compress a selection into a custom node, expand it, save as a type | `Manager:Compress`, `Expand`, `SaveAsTemplate` |
+| Compress a selection into a custom node, expand it, save as a type | `Manager:Compress`, `Expand`, `SaveAsTemplate`; each inner node keeps its spec, so a client without the templates can expand it |
 | Undo, redo, copy, paste, duplicate, delete, fit | The canvas editor; wires keep their look and waypoints |
 | Save and load | `Manager:Serialize` and `Load`, `Graph:Save` and `Load` |
 | Dot grid, zoom to cursor, pan, marquee select | `NodeCanvasStyle`, the canvas router |
