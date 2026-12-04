@@ -340,6 +340,7 @@ ENGINE+TOOLS:
 - [_] setup a studio permissions system for: microphone, camera, etc
 - [_] studio plugin for mocap with camera point track (use camera permissions)
 - [_] improve physics to real-time (look at arxiv papers?)
+- [_] Physics stress rewrites (docs/system-plans/physics-performance.md): contact setup that writes the SIMD lane layout directly so the wide solver sweep pays off (rejected attempt saved in that doc's table), and a dynamic grid with stable proxy slots and single-proxy insert and remove so only bodies that change cells move.
 - [_] terrain diffusion as a noise generation option
 
 MISC:
