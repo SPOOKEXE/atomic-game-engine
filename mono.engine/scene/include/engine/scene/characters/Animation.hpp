@@ -428,8 +428,10 @@ namespace engine::scene {
 	// to `TimePosition` between ticks moves the head without reporting what it
 	// skipped. Tracks sharing a sync group under one animator follow the
 	// playing track with the highest weight (ties to the lower entity), taking
-	// its normalised phase. A track whose clip content is unknown advances
-	// without wrapping, as the sampler wraps it.
+	// its normalised phase: a follower is placed at the leader's phase
+	// silently and reports only what the leader's step crossed, so joining a
+	// group or a change of leader reports nothing. A track whose clip content
+	// is unknown advances without wrapping, as the sampler wraps it.
 	// @return The number of track rows changed.
 	size_t AdvanceAnimationTracks(ecs::Store &store);
 

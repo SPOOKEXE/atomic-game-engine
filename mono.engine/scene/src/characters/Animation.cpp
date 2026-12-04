@@ -472,27 +472,26 @@ namespace engine::scene {
 			const float leaderFrom = NormalisedTrackTime(leader->Track, leaderLength);
 			const float leaderTo =
 				leaderFrom + (std::isfinite(leader->Track.Speed) ? delta * leader->Track.Speed : 0.0f);
-			const bool forward = leaderTo >= leaderFrom;
-			// The leader's head in cycles, which every follower takes in its own clip.
-			const float cycles = leader->Track.Looped
-									 ? leaderTo / leaderLength
-									 : std::clamp(leaderTo, 0.0f, leaderLength) / leaderLength;
+			// The leader's head before and after the step in cycles, which every
+			// follower takes in its own clip.
+			const auto inCycles = [&](float time) {
+				return leader->Track.Looped ? time / leaderLength
+											: std::clamp(time, 0.0f, leaderLength) / leaderLength;
+			};
+			const float start = inCycles(leaderFrom);
+			const float cycles = inCycles(leaderTo);
 			for (const SyncGroupMember &member : members) {
 				AnimationTrack next = member.Track;
 				const float length = member.Timeline->Duration;
-				const float from = NormalisedTrackTime(member.Track, length);
+				const bool leads = &member == &*leader;
+				// A follower is placed at the leader's phase without reports (a
+				// phase correction, a track joining the group, a new leader),
+				// then travels the leader's step, so the group reports exactly
+				// the occurrences its phase crossed, each at the matched time.
+				const float from = leads ? NormalisedTrackTime(member.Track, length) : start * length;
 				next.TimePosition = from;
-				const float target = &member == &*leader ? leaderTo : cycles * length;
-				// A follower target behind the direction of travel is a phase
-				// correction, which moves the head and reports nothing.
-				if (forward ? target >= from : target <= from) {
-					TravelTrack(next, member.Entity, *member.Timeline, from, target, events);
-				} else if (next.Looped) {
-					const float wrapped = target - std::floor(target / length) * length;
-					next.TimePosition = wrapped >= length || !std::isfinite(wrapped) ? 0.0f : wrapped;
-				} else {
-					next.TimePosition = std::clamp(target, 0.0f, length);
-				}
+				const float target = leads ? leaderTo : cycles * length;
+				TravelTrack(next, member.Entity, *member.Timeline, from, target, events);
 				FadeTrack(next, member.Entity, delta, &events);
 				commit(member.Entity, member.Track, next);
 			}
