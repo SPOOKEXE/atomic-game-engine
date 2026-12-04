@@ -140,7 +140,7 @@ namespace engine::scene {
 
 		// The `Bone` under the root's `Skeleton` this follows, or null to hang
 		// off the root directly.
-		ecs::Entity Bone;
+		ecs::Entity Bone{};
 
 		// The rest pose, in the bone's frame, or in the root's when there is no
 		// bone.
@@ -176,7 +176,7 @@ namespace engine::scene {
 
 		// A preset from `CharacterOutfits.hpp`, which replaces the three colours
 		// above and may add an accessory. Empty builds with the colours as given.
-		std::string_view Outfit;
+		std::string_view Outfit{};
 	};
 
 	// The R6 root capsule's radius, in metres: `Collider::Extent.X`.

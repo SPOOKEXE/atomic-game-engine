@@ -69,6 +69,8 @@ namespace engine::script {
 		ecs::Entity Humanoid;
 		ecs::Entity Root;
 		ecs::Entity Model;
+		// arch-waiver ecs-copy: the root's collider for this step's sweeps, read
+		// from the store when the frame is built and never kept past it.
 		const scene::Collider *Collider = nullptr;
 
 		// `ctx.CFrame`, `Velocity`, `Grounded`, `GroundNormal`: the start of
@@ -81,7 +83,11 @@ namespace engine::script {
 
 		core::Vector3 ExternalVelocity;
 		scene::IntentCommand Intent;
+		// arch-waiver ecs-copy: the step's working copy of the state row; the
+		// engine commits it on the authority or copies it back when predicting.
 		scene::CharacterState State;
+		// arch-waiver ecs-copy: the tuning `ctx` shows, copied per step so the
+		// module reads one consistent value set; nothing writes it back.
 		scene::Humanoid Tuning;
 		core::Vector3 Gravity{0.0f, -9.81f, 0.0f};
 		core::Vector3 RootMotion;
@@ -90,6 +96,8 @@ namespace engine::script {
 		float DeltaTime = 0.0f;
 		bool Predicting = false;
 		// `ctx.Tier`. Prediction always steps at Full.
+		// arch-waiver ecs-copy: the tier `CharacterFidelity` held when the frame
+		// was built, shown to the module for this step only.
 		scene::SimulationTier Tier = scene::SimulationTier::Full;
 
 		// What the module staged. `StagedState` invalid keeps the state.

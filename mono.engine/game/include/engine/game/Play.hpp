@@ -232,7 +232,7 @@ namespace engine::game {
 		// Which way the sender wants the body to face, zero for "face the walk".
 		// The camera script's shift lock and first person send its heading here,
 		// so the authority turns the body the way the sender's view does.
-		core::Vector3 FacingDirection;
+		core::Vector3 FacingDirection{};
 
 		// The sender's `scene::PlayerCharacters::Revision` when it read this
 		// input. The host refuses a move whose revision is not the player's

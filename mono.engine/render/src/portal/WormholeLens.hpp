@@ -113,7 +113,7 @@ namespace engine::render {
 		// Index into the snapshot.
 		size_t Pair = 0;
 		// A and B, in that order.
-		std::array<MouthFootprint, 2> Mouths;
+		std::array<MouthFootprint, 2> Mouths{};
 		// Face side of both cubes.
 		uint32_t Face = MIN_WORMHOLE_FACE;
 		// Frames between cube refreshes: 1 near, 2 at middle distance, 4 far.

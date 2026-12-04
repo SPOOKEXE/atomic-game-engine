@@ -1222,6 +1222,8 @@ namespace server {
 		// `ContentShapes` for the same reason and merged into each world by
 		// `InstallCollisionShapes`, so root motion moves bodies on this host.
 		// Null without a `--content-store`.
+		// arch-waiver ecs-copy: baked once for the host like `ContentShapes`
+		// and merged into each world's resource.
 		std::unique_ptr<engine::scene::RootMotionClips> ContentRootMotion;
 
 		// One VM per world, while a game file is being hosted.
