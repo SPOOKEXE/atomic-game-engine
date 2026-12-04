@@ -3348,6 +3348,8 @@ declare interface ImageLabel extends GuiLabel {
 	ImageColor3: Color3;
 	ImageRectOffset: Vector2;
 	ImageRectSize: Vector2;
+	Modal: boolean;
+	Selected: boolean;
 	ImageTransparency: number;
 	ResampleMode: Enum.ResamplerMode;
 	ScaleType: Enum.ScaleType;
@@ -4143,6 +4145,7 @@ declare interface NodeGraphService {
 	CreateRegistry(): NodeGraphHandle;
 	DefineType(registry: NodeGraphHandle, id: string, spec?: any): void;
 	DefineNode(registry: NodeGraphHandle, spec: any, evaluate?: any): void;
+	SetDisabled(node: string, disabled: boolean): void;
 	CreateGraph(registry: NodeGraphHandle): NodeGraphHandle;
 	AddNode(graph: NodeGraphHandle, def: string, params?: any, x?: number, y?: number, id?: string): string;
 	RemoveNode(graph: NodeGraphHandle, node: string): boolean;
@@ -4237,6 +4240,7 @@ interface ForestVillageConfiguration {
 }
 interface ProceduralSpline { Name: string; EntranceName: string; ControlX: number; ControlZ: number; }
 type ProceduralOverride = { TargetId: string; Action: "Delete" } | {
+	SetDisabled(graph: NodeGraphHandle, node: string, disabled?: boolean): void;
 	TargetId: string;
 	Action: "Replace";
 	X: number;

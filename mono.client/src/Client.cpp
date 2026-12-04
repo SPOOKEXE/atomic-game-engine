@@ -3144,6 +3144,18 @@ namespace client {
 			PresentationInvalidated = true;
 		}
 
+		// Scripts see the menu through `GuiService.MenuIsOpen`. Written when the
+		// menu or the interface world changes, so each open and close is one
+		// property change.
+		if (menuWorld.IsValid() && (MenuOpenWorld != menuWorld || MenuOpenApplied != Menu.IsOpen())) {
+			const bool open = Menu.IsOpen();
+			Universe_->Enter(menuWorld, [open](engine::ecs::Store &store) {
+				(void)engine::gui::SetMenuOpen(store, open);
+			});
+			MenuOpenWorld = menuWorld;
+			MenuOpenApplied = open;
+		}
+
 		// A settings key is a host command, not game input. Releasing the raw
 		// state also prevents a key held before opening the menu from continuing
 		// to drive a character behind it.

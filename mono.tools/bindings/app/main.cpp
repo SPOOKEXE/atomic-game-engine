@@ -1986,6 +1986,7 @@ export type NodeGraphGraph = {
 	Save: (self: NodeGraphGraph) -> string,
 	Load: (self: NodeGraphGraph, text: string) -> (),
 	PublishTo: (self: NodeGraphGraph, instance: Instance) -> (),
+	SetDisabled: (self: NodeGraphGraph, node: string, disabled: boolean) -> (),
 	Commit: (self: NodeGraphGraph) -> (),
 	-- Image graphs: export, commit, outputs, named inputs, bindings, precision.
 	ToImageDocument: (self: NodeGraphGraph) -> string,
@@ -2007,7 +2008,7 @@ export type NodeGraphGraph = {
 	ReadImage: (self: NodeGraphGraph, output: string?) -> (buffer, number, number),
 	ReadNode: (self: NodeGraphGraph, node: string) -> (buffer, number, number),
 	ClearCache: (self: NodeGraphGraph) -> (),
-	GetNodes: (self: NodeGraphGraph) -> { { Id: string, Def: string, X: number, Y: number, Bypassed: boolean, Collapsed: boolean, Params: { [string]: any } } },
+	GetNodes: (self: NodeGraphGraph) -> { { Id: string, Def: string, X: number, Y: number, Bypassed: boolean, Disabled: boolean, Collapsed: boolean, Params: { [string]: any } } },
 	GetLinks: (self: NodeGraphGraph) -> { { From: string, FromPort: string, To: string, ToPort: string } },
 	Validate: (self: NodeGraphGraph, domain: string?) -> { { Code: string, Message: string, Node: string, Port: string } },
 	Destroy: (self: NodeGraphGraph) -> (),
@@ -2085,6 +2086,7 @@ declare extern type NodeGraphService with
 	function Save(self, graph: NodeGraphHandle): string
 	function Load(self, graph: NodeGraphHandle, text: string): ()
 	function OpenImageGraph(self, document: string): { Graph: NodeGraphHandle, Registry: NodeGraphHandle }
+	function SetDisabled(self, graph: NodeGraphHandle, node: string, disabled: boolean?): ()
 	function WriteImageGraph(self, graph: NodeGraphHandle): string
 	function NewImageGraph(self): { Graph: NodeGraphHandle, Registry: NodeGraphHandle }
 	function ImageOutputs(self, graph: NodeGraphHandle): any
@@ -5191,6 +5193,7 @@ declare class NodeGraphGraph {
 	GetPrecision(): string;
 	BeginImage(output?: string): NodeGraphImageRun;
 	BeginImageNode(node: string): NodeGraphImageRun;
+	SetDisabled(node: string, disabled: boolean): void;
 	ReadImage(output?: string): NodeGraphImage;
 	ReadNode(node: string): NodeGraphImage;
 	ClearCache(): void;
@@ -5285,6 +5288,7 @@ declare interface NodeGraphService {
 	ImageKinds(): any[];
 	BeginImageRun(graph: NodeGraphHandle, target?: string, node?: boolean): NodeGraphHandle;
 	StepImageRun(run: NodeGraphHandle, count?: number): any;
+	SetDisabled(graph: NodeGraphHandle, node: string, disabled?: boolean): void;
 	ImageRunProgress(run: NodeGraphHandle): any;
 	ReadImageRun(run: NodeGraphHandle, node?: string): ArrayBuffer;
 	OpenProcedural(): { Graph: NodeGraphHandle; Registry: NodeGraphHandle };

@@ -3604,6 +3604,8 @@ declare extern type ImageLabel extends GuiLabel with
 	ImageTransparency: number
 	ResampleMode: Enum_ResamplerMode
 	ScaleType: Enum_ScaleType
+	Modal: boolean
+	Selected: boolean
 	read Shader: string
 	write Shader: string?
 	SliceCenter: Rect
@@ -4387,7 +4389,7 @@ export type NodeGraphGraph = {
 	ReadImage: (self: NodeGraphGraph, output: string?) -> (buffer, number, number),
 	ReadNode: (self: NodeGraphGraph, node: string) -> (buffer, number, number),
 	ClearCache: (self: NodeGraphGraph) -> (),
-	GetNodes: (self: NodeGraphGraph) -> { { Id: string, Def: string, X: number, Y: number, Bypassed: boolean, Collapsed: boolean, Params: { [string]: any } } },
+	GetNodes: (self: NodeGraphGraph) -> { { Id: string, Def: string, X: number, Y: number, Bypassed: boolean, Disabled: boolean, Collapsed: boolean, Params: { [string]: any } } },
 	GetLinks: (self: NodeGraphGraph) -> { { From: string, FromPort: string, To: string, ToPort: string } },
 	Validate: (self: NodeGraphGraph, domain: string?) -> { { Code: string, Message: string, Node: string, Port: string } },
 	Destroy: (self: NodeGraphGraph) -> (),
@@ -4458,6 +4460,7 @@ declare extern type NodeGraphService with
 	function RemoveNode(self, graph: NodeGraphHandle, node: string): boolean
 	function Link(self, graph: NodeGraphHandle, from: string, fromPort: string, to: string, toPort: string): ()
 	function Unlink(self, graph: NodeGraphHandle, from: string, fromPort: string, to: string, toPort: string): boolean
+	SetDisabled: (self: NodeGraphGraph, node: string, disabled: boolean) -> (),
 	function SetParam(self, graph: NodeGraphHandle, node: string, name: string, value: any): ()
 	function MoveNode(self, graph: NodeGraphHandle, node: string, x: number, y: number): ()
 	function SetBypass(self, graph: NodeGraphHandle, node: string, bypassed: boolean?): ()
@@ -4557,6 +4560,7 @@ export type ProceduralOverride = { TargetId: string, Action: "Delete" } | {
 	Material: number,
 	SourceName: string,
 }
+	function SetDisabled(self, graph: NodeGraphHandle, node: string, disabled: boolean?): ()
 export type ProceduralProgress = {
 	Status: "Pending" | "Ready" | "Canceled" | "Failed" | "Published",
 	CandidateCells: number,

@@ -992,3 +992,35 @@ TEST_CASE("virtual page getters cannot invalidate or overwrite collections", "[s
 		CHECK(unchanged->Page.Records.empty());
 	}
 }
+
+TEST_CASE("the host menu opening and closing fires MenuIsOpen's signal", "[scripting][guisurface]") {
+	for (const Language language : LANGUAGES) {
+		Interface world("guisurface.menu_is_open");
+		const auto runtime = MakeRuntime(world.Data, language);
+		REQUIRE(runtime != nullptr);
+
+		const std::string source =
+			Note(language) + (language == Language::Luau
+								  ? "local service = game:GetService('GuiService')\n"
+									"service:GetPropertyChangedSignal('MenuIsOpen'):Connect(function()\n"
+									"	note(tostring(service.MenuIsOpen) .. ';')\n"
+									"end)\n"
+								  : "let service = game.GetService('GuiService')\n"
+									"service.GetPropertyChangedSignal('MenuIsOpen').Connect(() => {\n"
+									"	note(String(service.MenuIsOpen) + ';')\n"
+									"})\n");
+		INFO(source);
+		REQUIRE(runtime->Run(source.c_str()));
+
+		CHECK(engine::gui::SetMenuOpen(world.Data, true));
+		CHECK_FALSE(engine::gui::SetMenuOpen(world.Data, true));
+		world.Data.FlushSignals();
+		REQUIRE(runtime->Heartbeat(1.0f / 60.0f));
+		CHECK(world.Log() == "true;");
+
+		CHECK(engine::gui::SetMenuOpen(world.Data, false));
+		world.Data.FlushSignals();
+		REQUIRE(runtime->Heartbeat(1.0f / 60.0f));
+		CHECK(world.Log() == "true;false;");
+	}
+}

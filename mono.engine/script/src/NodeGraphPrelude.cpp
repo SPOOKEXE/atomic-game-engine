@@ -417,6 +417,11 @@ function Graph:SetCollapsed(node, collapsed)
 	changed(self)
 end
 
+function Graph:SetDisabled(node, disabled)
+	Service:SetDisabled(self._handle, node, disabled)
+	changed(self)
+end
+
 function Graph:GetNodes()
 	return Service:GetNodes(self._handle)
 end
@@ -928,6 +933,10 @@ return table.freeze({
 		}
 		SetCollapsed(node, collapsed) {
 			Service.SetCollapsed(this._handle, node, collapsed);
+			this._changed();
+		}
+		SetDisabled(node, disabled) {
+			Service.SetDisabled(this._handle, node, disabled);
 			this._changed();
 		}
 		AddNode(def, params, position, id) {

@@ -234,6 +234,27 @@ assert(run:Output(seven, "value") == 7 and run:Output(nine, "value") == 9, "para
 )");
 }
 
+TEST_CASE("a canvas node's Enabled and bypass reach the graph's run", "[scripthost][nodegraph]") {
+	Store store("nodegraph_luau_canvas_policy");
+	const auto runtime = Make(store, Language::Luau);
+	MustRun(*runtime, std::string(LUAU_SETUP) + R"(
+local g = NG.Graph.new(reg)
+local a = g:AddNode("math.add", nil, Vector2.new(0, 0))
+local view = NG.View.new(g)
+local canvas = Instance.new("NodeCanvas")
+view.Parent = canvas
+local node = canvas:FindFirstChild(a)
+assert(node.Enabled, "drawn enabled")
+node.Enabled = false
+local report = NG.Runner.new(g):Run({ [a] = { a = 1, b = 2 } })
+assert(g:GetNodes()[1].Disabled, "pulled disabled")
+assert(report.Nodes[a].Status == "skipped", report.Nodes[a].Status)
+g:SetDisabled(a, false)
+report = NG.Runner.new(g):Run({ [a] = { a = 1, b = 2 } })
+assert(report.Nodes[a].Status == "ran", report.Nodes[a].Status)
+)");
+}
+
 TEST_CASE("JavaScript builds, runs, hooks and refuses", "[scripthost][nodegraph]") {
 	Store store("nodegraph_js");
 	const auto runtime = Make(store, Language::JavaScript);

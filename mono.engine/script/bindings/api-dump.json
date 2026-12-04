@@ -2136,6 +2136,8 @@
 		{
 			"name": "GuiLabel",
 			"superclass": "GuiObject",
+				{"kind":"property","name":"Modal","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"Selected","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 			"tags": ["NotCreatable","Abstract","NotBrowsable"],
 			"members": []
 		},
@@ -3310,6 +3312,7 @@
 		{
 			"name": "PointerSignal",
 			"tags": ["Signal"],
+				{"kind":"method","name":"SetDisabled","parameters":[{"name":"graph","type":"number"},{"name":"node","type":"string"},{"name":"disabled","type":"boolean?"}],"returns":"()"},
 			"members": [
 				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(x: number, y: number) -> ()"}],"returns":"RBXScriptConnection"},
 				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(x: number, y: number) -> ()"}],"returns":"RBXScriptConnection"}
@@ -5929,7 +5932,7 @@
 				{"name":"Destroy","type":"(self: NodeGraphGraph) -> ()"},
 				{"name":"GetBindings","type":"(self: NodeGraphGraph) -> {{ Input: string, Node: string, Property: string }}"},
 				{"name":"GetLinks","type":"(self: NodeGraphGraph) -> {{ From: string, FromPort: string, To: string, ToPort: string }}"},
-				{"name":"GetNodes","type":"(self: NodeGraphGraph) -> {{ Bypassed: boolean, Collapsed: boolean, Def: string, Id: string, Params: { [string]: any }, X: number, Y: number }}"},
+				{"name":"GetNodes","type":"(self: NodeGraphGraph) -> {{ Bypassed: boolean, Collapsed: boolean, Def: string, Disabled: boolean, Id: string, Params: { [string]: any }, X: number, Y: number }}"},
 				{"name":"GetOutputs","type":"(self: NodeGraphGraph) -> {{ Format: string, Name: string, Node: string, Space: string }}"},
 				{"name":"GetParameters","type":"(self: NodeGraphGraph) -> {{ Default: Color3 | boolean | number | string, Name: string }}"},
 				{"name":"GetPrecision","type":"(self: NodeGraphGraph) -> string"},
@@ -6084,6 +6087,7 @@
 				{"name":"Domain","type":"string"},
 				{"name":"Graph","type":"NodeGraphGraph"},
 				{"name":"Output","type":"(self: NodeGraphRunner, node: string, port: string) -> any"},
+				{"name":"SetDisabled","type":"(self: NodeGraphGraph, node: string, disabled: boolean) -> ()"},
 				{"name":"PostCompute","type":"NodeGraphSignal"},
 				{"name":"PostNode","type":"NodeGraphSignal"},
 				{"name":"PostRun","type":"NodeGraphSignal"},

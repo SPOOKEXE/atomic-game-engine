@@ -318,6 +318,8 @@ namespace engine::script {
 			ecs::Entity Canvas;
 			std::unordered_map<std::string, core::Vector2> RenderedPositions;
 			std::vector<ang::Link> RenderedLinks;
+			// Enabled and bypass as the last render wrote them, per node id.
+			std::unordered_map<std::string, std::pair<bool, bool>> RenderedPolicy;
 		};
 
 		// A stepped CPU evaluation of an image graph: images of every finished node.
@@ -846,6 +848,16 @@ namespace engine::script {
 			);
 		}
 
+		// A disabled node is skipped by every run until it is enabled again.
+		void SetDisabled(ScriptCall &call) {
+			auto graph = Find<GraphObject>(call, 0, "graph");
+			Edit(
+				call,
+				*graph,
+				ang::edit::SetDisabled{call.AsBoundedString(1, 128), call.OptionalBoolean(2, true)}
+			);
+		}
+
 		void GetNodes(ScriptCall &call) {
 			auto graph = Find<GraphObject>(call, 0, "graph");
 			ScriptValue nodes(ValueTag::Array);
@@ -858,6 +870,7 @@ namespace engine::script {
 					{"Bypassed", Boolean(node.Bypassed)},
 					{"Collapsed", Boolean(node.Collapsed)},
 					{"Def", Text(node.Def)},
+					{"Disabled", Boolean(node.Disabled)},
 					{"Id", Text(node.Id)},
 					{"Params", std::move(params)},
 					{"X", Number(node.Position.X)},
@@ -1900,6 +1913,25 @@ namespace engine::script {
 					(rendered->second.X != now.X || rendered->second.Y != now.Y)) {
 					document.Apply(ang::edit::MoveNode{id, now});
 				}
+				// Enabled and bypass are canvas policy the graph runs by. A bypass
+				// whose ports no longer form a valid input to output route is
+				// refused, because the run would forward nothing.
+				// Only a value that moved since the render is a canvas edit.
+				const auto policy = view.RenderedPolicy.find(id);
+				if (policy == view.RenderedPolicy.end()) {
+					return;
+				}
+				const ang::NodeInstance *held = document.FindNode(id);
+				if (held != nullptr && policy->second.first != node->Enabled &&
+					held->Disabled == node->Enabled) {
+					document.Apply(ang::edit::SetDisabled{id, !node->Enabled});
+				}
+				const bool bypass = node->BypassMode == gui::NodeBypassMode::Bypass;
+				if (held != nullptr && policy->second.second != bypass && held->Bypassed != bypass &&
+					(!bypass ||
+					 gui::ValidateNodeCanvasBypass(store, child) == gui::NodeBypassResult::Valid)) {
+					document.Apply(ang::edit::SetBypass{id, bypass});
+				}
 			});
 			for (const auto &[id, position] : view.RenderedPositions) {
 				if (!onCanvasNodes.contains(id) && document.FindNode(id) != nullptr) {
@@ -2011,6 +2043,7 @@ namespace engine::script {
 			Fill(store, view.Canvas, theme.Background, theme.Background, 0);
 			std::unordered_set<std::string> nodes;
 			view.RenderedPositions.clear();
+			view.RenderedPolicy.clear();
 			for (const angview::NodeLayout &node : layout.Nodes()) {
 				nodes.insert(node.Id);
 				const ang::NodeInstance *instance = document.FindNode(node.Id);
@@ -2028,6 +2061,17 @@ namespace engine::script {
 				state.Title = node.Title;
 				if (instance != nullptr) {
 					state.Type = core::Name(instance->Def);
+					state.Enabled = !instance->Disabled;
+					state.BypassMode =
+						instance->Bypassed ? gui::NodeBypassMode::Bypass : gui::NodeBypassMode::None;
+					const auto definition = view.Source->Types->Types.FindNode(instance->Def);
+					const bool routed = definition != nullptr && !definition->Bypass.empty();
+					state.BypassInput = routed ? core::Name(definition->Bypass.front().Input) : core::Name{};
+					view.RenderedPolicy[node.Id] = {
+						state.Enabled, state.BypassMode == gui::NodeBypassMode::Bypass
+					};
+					state.BypassOutput =
+						routed ? core::Name(definition->Bypass.front().Output) : core::Name{};
 				}
 				state.MinimumSize = size;
 				state.Resizable = false;
@@ -2251,6 +2295,7 @@ namespace engine::script {
 			if (view->Canvas != canvas) {
 				view->RenderedPositions.clear();
 				view->RenderedLinks.clear();
+				view->RenderedPolicy.clear();
 				view->Canvas = canvas;
 			} else {
 				Pull(*view, store);
@@ -2396,7 +2441,7 @@ namespace engine::script {
 			call.ReturnNumber(static_cast<double>(StateOf(call).Objects.size()));
 		}
 
-		constexpr std::array<ServiceMethod, 56> METHODS{{
+		constexpr std::array<ServiceMethod, 57> METHODS{{
 			{"CreateRegistry", CreateRegistry},
 			{"DefineType", DefineType},
 			{"DefineNode", DefineNode},
@@ -2409,6 +2454,7 @@ namespace engine::script {
 			{"MoveNode", MoveNode},
 			{"SetBypass", SetBypass},
 			{"SetCollapsed", SetCollapsed},
+			{"SetDisabled", SetDisabled},
 			{"Save", Save},
 			{"Load", Load},
 			{"OpenImageGraph", OpenImageGraph},

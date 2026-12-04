@@ -655,6 +655,9 @@ namespace client {
 		client::SettingsMenu Menu;
 		std::vector<engine::gui::SettingsMenuAction> MenuActions;
 		bool SettingsMenuDrawn = false;
+		// The interface world and value last written to `GuiService.MenuIsOpen`.
+		engine::world::WorldId MenuOpenWorld;
+		bool MenuOpenApplied = false;
 
 		// This frame's raw input, before any world has been told about it.
 		//
