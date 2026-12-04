@@ -86,9 +86,9 @@ WORMHOLES TO CHECK (PORTALS AND REPLICATION BUT PORT FOR WORMHOLES):
 - [x] Ribbons and billboards across a portal seam, using the path `CollectParticleBatches` uses for particles.
 
 STUDIO:
+- [x] Newly created ui instances on client-side do not show up in the user inteface (weather demo, appended a ImageButton under the frame / inner screengui and neither made it show up)
 - [_] Build out the script editor and polish the workflow around it
 - [_] Add preference options for external editors for the game - temporary two way sync in filesystem?
-- [_] Newly created ui instances on client-side do not show up in the user inteface (weather demo, appended a ImageButton under the frame / inner screengui and neither made it show up)
 - [_] Scan over all components and check the properties actually apply to compute (i.e. fixed now but half of clouds properties did not actually do anything to the clouds).
 
 FRAME GRAPH:
@@ -128,7 +128,7 @@ PLUGIN ENGINE INSTANCES (built-in, per-item engine features for what the charact
 - [x] Codecs: PNG and glTF reachable from content (an EditableImage or EditableMesh from bytes, and back) as well as from `Png` and `GltfService`.
 
 DEMOS:
-- [_] Remake all the demos, prune non-required ones, make each demo meaningful and display many features at once for automated tests.
+- [_] Remaster all the demos, prune non-required ones, make each demo meaningful and display many features at once for automated tests.
 
 CHARACTER:
 - [_] ```const char *CameraModeName(scene::CameraMode mode) {
