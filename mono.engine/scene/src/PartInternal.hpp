@@ -97,6 +97,31 @@ namespace engine::scene::part_detail {
 		return name;
 	}
 
+	// `Enum.Material` and `Enum.PartType`, interned for `NormalIdEnum`'s reason.
+	inline const core::Name &MaterialEnum() {
+		static const core::Name name("Material");
+		return name;
+	}
+
+	inline const core::Name &PartTypeEnum() {
+		static const core::Name name("PartType");
+		return name;
+	}
+
+	// Roblox's material names in Roblox's order. The first is a part's
+	// material when its surface names none.
+	inline constexpr std::array<std::string_view, 45> ROBLOX_MATERIALS{
+		"Plastic", "SmoothPlastic", "Neon", "Wood", "WoodPlanks", "Marble", "Slate", "Concrete", "Granite",
+		"Brick", "Pebble", "Cobblestone", "CorrodedMetal", "DiamondPlate", "Foil", "Metal", "Grass",
+		"LeafyGrass", "Sand", "Fabric", "Snow", "Mud", "Ground", "Asphalt", "Salt", "Ice", "Glacier",
+		"Glass", "ForceField", "Air", "Water", "Rock", "Sandstone", "Basalt", "CrackedLava", "Limestone",
+		"Pavement", "Plaster", "Leather", "Cardboard", "Carpet", "CeramicTiles", "ClayRoofTiles",
+		"RoofShingles", "Rubber",
+	};
+
+	// Roblox's part shapes in Roblox's order.
+	inline constexpr std::array<std::string_view, 5> PART_TYPES{"Ball", "Block", "Cylinder", "Wedge", "CornerWedge"};
+
 	// The surface effect's enum name, interned for `NormalIdEnum`'s reason.
 	inline const core::Name &SurfaceEffectEnum() {
 		static const core::Name name("SurfaceEffect");
@@ -204,6 +229,9 @@ namespace engine::scene::part_detail {
 	PropertyDescriptor WorldCFrameProperty();
 	PropertyDescriptor WorldPositionProperty();
 	PropertyDescriptor CollisionShapeProperty();
+	// `Part.Shape` (`Enum.PartType`) and `BasePart.Material` (`Enum.Material`).
+	PropertyDescriptor PartShapeProperty();
+	PropertyDescriptor MaterialProperty();
 	PropertyDescriptor CollisionGeometryProperty();
 	PropertyDescriptor LightFaceProperty();
 	PropertyDescriptor GroundedProperty();

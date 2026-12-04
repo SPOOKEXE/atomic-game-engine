@@ -2530,6 +2530,14 @@ namespace engine::script {
 		return failure;
 	}
 
+	std::string PumpJsRenderStepped(JSContext *context, float delta) {
+		JSValue argument = JS_NewFloat64(context, delta);
+		const std::string failure =
+			FireJsSignal(context, SignalKind::RenderStepped, ecs::NULL_ENTITY, 1, &argument);
+		JS_FreeValue(context, argument);
+		return failure;
+	}
+
 	std::string PumpJsDeliveries(JSContext *context, ecs::Store &store) {
 		auto *bound = static_cast<JsContext *>(JS_GetContextOpaque(context));
 		if (bound == nullptr) {

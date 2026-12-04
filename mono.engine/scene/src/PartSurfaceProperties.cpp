@@ -495,6 +495,101 @@ namespace engine::scene::part_detail {
 		return property;
 	}
 
+	namespace {
+		// A part shape's built-in mesh and collider. Block draws the default
+		// cube (an invalid mesh name). Wedges collide as their box: a hull
+		// needs baked geometry a built-in mesh does not carry.
+		struct PartTypeRow {
+			std::string_view Name;
+			std::string_view Mesh;
+			ShapeKind Collider;
+		};
+		constexpr std::array<PartTypeRow, 5> PART_TYPE_ROWS{{
+			{"Ball", "engine.Sphere", ShapeKind::Sphere},
+			{"Block", "", ShapeKind::Box},
+			{"Cylinder", "engine.Cylinder", ShapeKind::Cylinder},
+			{"Wedge", "engine.Wedge", ShapeKind::Box},
+			{"CornerWedge", "engine.CornerWedge", ShapeKind::Box},
+		}};
+	}
+
+	// `Part.Shape`: Roblox's `PartType`, read from the drawn mesh and written
+	// as the mesh plus the matching collider. Any mesh that is not one of the
+	// four built-ins reads as Block. The box is left as it is (`Visual::Fitted`
+	// is set to the new mesh), as Roblox leaves `Size` alone.
+	PropertyDescriptor PartShapeProperty() {
+		PropertyDescriptor property;
+		property.Name = core::Name("Shape");
+		property.Type = PropertyType::Enum;
+		property.EnumName = PartTypeEnum();
+		property.Size = sizeof(core::Name);
+		property.Kind = PropertyKind::Computed;
+		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Visual>(), ecs::Components::Of<Collider>()});
+		property.Writes = property.Reads;
+
+		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+			const Visual *visual = store.Get<Visual>(instance);
+			if (visual == nullptr) return false;
+			std::string_view shape = "Block";
+			for (const PartTypeRow &row : PART_TYPE_ROWS)
+				if (!row.Mesh.empty() && visual->Mesh == core::Name(row.Mesh)) shape = row.Name;
+			*static_cast<core::Name *>(out) = core::Name(shape);
+			return true;
+		};
+
+		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
+			const core::Name wanted = *static_cast<const core::Name *>(value);
+			for (const PartTypeRow &row : PART_TYPE_ROWS) {
+				if (wanted != core::Name(row.Name)) continue;
+				Visual *visual = store.GetMutable<Visual>(instance);
+				if (visual == nullptr) return false;
+				visual->Mesh = row.Mesh.empty() ? core::Name{} : core::Name(row.Mesh);
+				visual->Fitted = visual->Mesh;
+				if (Collider *collider = store.GetMutable<Collider>(instance)) collider->Shape = row.Collider;
+				return true;
+			}
+			return false;
+		};
+
+		return property;
+	}
+
+	// `BasePart.Material`: Roblox's material name, stored as the part's
+	// surface row (`Surface::Material`). A surface naming nothing, or a name
+	// outside the enum, reads as Plastic.
+	PropertyDescriptor MaterialProperty() {
+		PropertyDescriptor property;
+		property.Name = core::Name("Material");
+		property.Type = PropertyType::Enum;
+		property.EnumName = MaterialEnum();
+		property.Size = sizeof(core::Name);
+		property.Kind = PropertyKind::Computed;
+		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Surface>()});
+		property.Writes = property.Reads;
+
+		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+			const Surface *surface = store.Get<Surface>(instance);
+			if (surface == nullptr) return false;
+			size_t ordinal = 0;
+			const bool known = surface->Material.IsValid() &&
+							   ecs::EnumTable::OrdinalOf(MaterialEnum(), surface->Material, ordinal);
+			*static_cast<core::Name *>(out) = known ? surface->Material : core::Name(ROBLOX_MATERIALS[0]);
+			return true;
+		};
+
+		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
+			const core::Name wanted = *static_cast<const core::Name *>(value);
+			size_t ordinal = 0;
+			if (!ecs::EnumTable::OrdinalOf(MaterialEnum(), wanted, ordinal)) return false;
+			Surface *surface = store.GetMutable<Surface>(instance);
+			if (surface == nullptr) return false;
+			surface->Material = wanted;
+			return true;
+		};
+
+		return property;
+	}
+
 	// `BasePart.CollisionGeometry`: which baked shape the collider names.
 	//
 	// **A name, and the same name a `Visual::Mesh` is.** Whoever loads

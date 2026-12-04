@@ -1681,6 +1681,18 @@ namespace engine::script {
 		return Error.empty();
 	}
 
+	bool LuauRuntime::RenderStepped(float delta) {
+		Runtime::StackGuard guard(*this);
+		if (!guard) {
+			return false;
+		}
+		// Its own budget: a frame's handlers are not the tick's.
+		BoundsOf(State).StepsBase = BoundsOf(State).StepsTaken;
+		ENGINE_PROFILE_CAT("script render stepped", core::ProfileCategory::Script);
+		Error = PumpRenderStepped(State, delta);
+		return Error.empty();
+	}
+
 	void LuauRuntime::SetHost(HostSurface *host) {
 		if (host != nullptr && !Can(ScriptCapabilities::PluginHost)) {
 			Error = "script runtime lacks the 'plugin-host' capability";

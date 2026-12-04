@@ -2452,6 +2452,8 @@ end
 
 declare extern type RunService with
 	Heartbeat: HeartbeatSignal
+	-- Once per presented frame on a client, with the frame's seconds.
+	RenderStepped: HeartbeatSignal
 	function IsServer(self): boolean
 	function IsClient(self): boolean
 	function IsStudio(self): boolean
@@ -4790,8 +4792,8 @@ declare const Png: {
 
 	// The TypeScript globals, emitted after the class tree they reach.
 	//
-	// **`RunService` carries `Heartbeat` and nothing else here, and that is not
-	// an omission in this file.** `JsBindings.cpp` builds the service out of one
+	// **`RunService` carries `Heartbeat` and `RenderStepped` here, and that is
+	// not an omission in this file.** `JsBindings.cpp` builds the service out of one
 	// property; `IsServer`, `IsClient`, `IsStudio` and `IsReplica` exist on the
 	// Luau side only. Declaring them anyway would turn a missing binding into a
 	// run-time `undefined is not a function` instead of a red squiggle.
@@ -4893,6 +4895,8 @@ declare interface WeatherSample {
 
 declare interface RunService {
 	readonly Heartbeat: HeartbeatSignal;
+	/** Once per presented frame on a client, with the frame's seconds. */
+	readonly RenderStepped: HeartbeatSignal;
 	IsServer(): boolean;
 	IsClient(): boolean;
 	IsStudio(): boolean;

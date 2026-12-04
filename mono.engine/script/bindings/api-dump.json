@@ -302,6 +302,7 @@
 				{"kind":"property","name":"Lod2Distance","type":"number","writable":true,"valueType":"float","storage":"structural"},
 				{"kind":"property","name":"Lod3Distance","type":"number","writable":true,"valueType":"float","storage":"structural"},
 				{"kind":"property","name":"Mass","type":"number","writable":false,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Material","type":"Enum.Material","writable":true,"valueType":"Enum.Material","storage":"computed"},
 				{"kind":"property","name":"PostProcessEffectNode","type":"string","writable":true,"valueType":"Name","storage":"structural"},
 				{"kind":"property","name":"RenderFeatureDisableMask","type":"number","writable":true,"valueType":"int32","storage":"computed"},
 				{"kind":"property","name":"RenderFeatureEnableMask","type":"number","writable":true,"valueType":"int32","storage":"computed"},
@@ -316,7 +317,9 @@
 			"name": "Part",
 			"superclass": "BasePart",
 			"tags": [],
-			"members": []
+			"members": [
+				{"kind":"property","name":"Shape","type":"Enum.PartType","writable":true,"valueType":"Enum.PartType","storage":"computed"}
+			]
 		},
 		{
 			"name": "SpawnLocation",
@@ -3437,7 +3440,8 @@
 				{"kind":"method","name":"IsClient","parameters":[],"returns":"boolean"},
 				{"kind":"method","name":"IsReplica","parameters":[],"returns":"boolean"},
 				{"kind":"method","name":"IsServer","parameters":[],"returns":"boolean"},
-				{"kind":"method","name":"IsStudio","parameters":[],"returns":"boolean"}
+				{"kind":"method","name":"IsStudio","parameters":[],"returns":"boolean"},
+				{"kind":"event","name":"RenderStepped","type":"HeartbeatSignal","parameters":[{"name":"deltaTime","type":"number"}]}
 			],
 			"tags": ["Service"]
 		},
@@ -4203,6 +4207,56 @@
 			]
 		},
 		{
+			"name": "Material",
+			"items": [
+				{"name":"Plastic","value":0},
+				{"name":"SmoothPlastic","value":1},
+				{"name":"Neon","value":2},
+				{"name":"Wood","value":3},
+				{"name":"WoodPlanks","value":4},
+				{"name":"Marble","value":5},
+				{"name":"Slate","value":6},
+				{"name":"Concrete","value":7},
+				{"name":"Granite","value":8},
+				{"name":"Brick","value":9},
+				{"name":"Pebble","value":10},
+				{"name":"Cobblestone","value":11},
+				{"name":"CorrodedMetal","value":12},
+				{"name":"DiamondPlate","value":13},
+				{"name":"Foil","value":14},
+				{"name":"Metal","value":15},
+				{"name":"Grass","value":16},
+				{"name":"LeafyGrass","value":17},
+				{"name":"Sand","value":18},
+				{"name":"Fabric","value":19},
+				{"name":"Snow","value":20},
+				{"name":"Mud","value":21},
+				{"name":"Ground","value":22},
+				{"name":"Asphalt","value":23},
+				{"name":"Salt","value":24},
+				{"name":"Ice","value":25},
+				{"name":"Glacier","value":26},
+				{"name":"Glass","value":27},
+				{"name":"ForceField","value":28},
+				{"name":"Air","value":29},
+				{"name":"Water","value":30},
+				{"name":"Rock","value":31},
+				{"name":"Sandstone","value":32},
+				{"name":"Basalt","value":33},
+				{"name":"CrackedLava","value":34},
+				{"name":"Limestone","value":35},
+				{"name":"Pavement","value":36},
+				{"name":"Plaster","value":37},
+				{"name":"Leather","value":38},
+				{"name":"Cardboard","value":39},
+				{"name":"Carpet","value":40},
+				{"name":"CeramicTiles","value":41},
+				{"name":"ClayRoofTiles","value":42},
+				{"name":"RoofShingles","value":43},
+				{"name":"Rubber","value":44}
+			]
+		},
+		{
 			"name": "MouseBehavior",
 			"items": [
 				{"name":"Default","value":0},
@@ -4260,6 +4314,16 @@
 				{"name":"Left","value":3},
 				{"name":"Bottom","value":4},
 				{"name":"Front","value":5}
+			]
+		},
+		{
+			"name": "PartType",
+			"items": [
+				{"name":"Ball","value":0},
+				{"name":"Block","value":1},
+				{"name":"Cylinder","value":2},
+				{"name":"Wedge","value":3},
+				{"name":"CornerWedge","value":4}
 			]
 		},
 		{

@@ -540,6 +540,7 @@ declare namespace Enum {
 	interface LineJoinMode extends EnumItem { readonly __enum: "LineJoinMode"; }
 	interface ListenerType extends EnumItem { readonly __enum: "ListenerType"; }
 	interface LocalizedArgumentType extends EnumItem { readonly __enum: "LocalizedArgumentType"; }
+	interface Material extends EnumItem { readonly __enum: "Material"; }
 	interface MouseBehavior extends EnumItem { readonly __enum: "MouseBehavior"; }
 	interface NodeBypassMode extends EnumItem { readonly __enum: "NodeBypassMode"; }
 	interface NodeGroupLayout extends EnumItem { readonly __enum: "NodeGroupLayout"; }
@@ -547,6 +548,7 @@ declare namespace Enum {
 	interface NodePortEdge extends EnumItem { readonly __enum: "NodePortEdge"; }
 	interface NodeState extends EnumItem { readonly __enum: "NodeState"; }
 	interface NormalId extends EnumItem { readonly __enum: "NormalId"; }
+	interface PartType extends EnumItem { readonly __enum: "PartType"; }
 	interface ParticleChannel extends EnumItem { readonly __enum: "ParticleChannel"; }
 	interface ParticleEmitterShape extends EnumItem { readonly __enum: "ParticleEmitterShape"; }
 	interface ParticleEmitterShapeInOut extends EnumItem { readonly __enum: "ParticleEmitterShapeInOut"; }
@@ -877,6 +879,53 @@ declare namespace Enum {
 		readonly Number: LocalizedArgumentType;
 		readonly Date: LocalizedArgumentType;
 	};
+	const Material: {
+		readonly Plastic: Material;
+		readonly SmoothPlastic: Material;
+		readonly Neon: Material;
+		readonly Wood: Material;
+		readonly WoodPlanks: Material;
+		readonly Marble: Material;
+		readonly Slate: Material;
+		readonly Concrete: Material;
+		readonly Granite: Material;
+		readonly Brick: Material;
+		readonly Pebble: Material;
+		readonly Cobblestone: Material;
+		readonly CorrodedMetal: Material;
+		readonly DiamondPlate: Material;
+		readonly Foil: Material;
+		readonly Metal: Material;
+		readonly Grass: Material;
+		readonly LeafyGrass: Material;
+		readonly Sand: Material;
+		readonly Fabric: Material;
+		readonly Snow: Material;
+		readonly Mud: Material;
+		readonly Ground: Material;
+		readonly Asphalt: Material;
+		readonly Salt: Material;
+		readonly Ice: Material;
+		readonly Glacier: Material;
+		readonly Glass: Material;
+		readonly ForceField: Material;
+		readonly Air: Material;
+		readonly Water: Material;
+		readonly Rock: Material;
+		readonly Sandstone: Material;
+		readonly Basalt: Material;
+		readonly CrackedLava: Material;
+		readonly Limestone: Material;
+		readonly Pavement: Material;
+		readonly Plaster: Material;
+		readonly Leather: Material;
+		readonly Cardboard: Material;
+		readonly Carpet: Material;
+		readonly CeramicTiles: Material;
+		readonly ClayRoofTiles: Material;
+		readonly RoofShingles: Material;
+		readonly Rubber: Material;
+	};
 	const MouseBehavior: {
 		readonly Default: MouseBehavior;
 		readonly LockCenter: MouseBehavior;
@@ -915,6 +964,13 @@ declare namespace Enum {
 		readonly Left: NormalId;
 		readonly Bottom: NormalId;
 		readonly Front: NormalId;
+	};
+	const PartType: {
+		readonly Ball: PartType;
+		readonly Block: PartType;
+		readonly Cylinder: PartType;
+		readonly Wedge: PartType;
+		readonly CornerWedge: PartType;
 	};
 	const ParticleChannel: {
 		readonly Rain: ParticleChannel;
@@ -1960,6 +2016,7 @@ declare interface BasePart extends PVInstance {
 	Lod2Distance: number;
 	Lod3Distance: number;
 	readonly Mass: number;
+	Material: Enum.Material;
 	PostProcessEffectNode: string;
 	RenderFeatureDisableMask: number;
 	RenderFeatureEnableMask: number;
@@ -1971,6 +2028,7 @@ declare interface BasePart extends PVInstance {
 }
 
 declare interface Part extends BasePart {
+	Shape: Enum.PartType;
 }
 
 declare interface SpawnLocation extends Part {
@@ -3789,6 +3847,8 @@ declare interface WeatherSample {
 
 declare interface RunService {
 	readonly Heartbeat: HeartbeatSignal;
+	/** Once per presented frame on a client, with the frame's seconds. */
+	readonly RenderStepped: HeartbeatSignal;
 	IsServer(): boolean;
 	IsClient(): boolean;
 	IsStudio(): boolean;

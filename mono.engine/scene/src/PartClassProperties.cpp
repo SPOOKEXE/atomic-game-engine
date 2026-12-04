@@ -735,6 +735,8 @@ namespace engine::scene::part_detail {
 		// the properties panel at all - a box was the only collider a part
 		// could ever have without a C++ call.
 		ecs::Classes::Computed(basePart, CollisionShapeProperty());
+		ecs::Classes::Computed(basePart, MaterialProperty());
+		ecs::Classes::Computed(classes.part, PartShapeProperty());
 		ecs::Classes::Computed(basePart, CollisionGeometryProperty());
 
 		ecs::Classes::Property<&PhysicsProperties::Custom>(basePart, "CustomPhysicalProperties");

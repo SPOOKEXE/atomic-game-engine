@@ -677,6 +677,9 @@ end
 declare extern type Enum_LocalizedArgumentType extends EnumItem with
 end
 
+declare extern type Enum_Material extends EnumItem with
+end
+
 declare extern type Enum_MouseBehavior extends EnumItem with
 end
 
@@ -696,6 +699,9 @@ declare extern type Enum_NodeState extends EnumItem with
 end
 
 declare extern type Enum_NormalId extends EnumItem with
+end
+
+declare extern type Enum_PartType extends EnumItem with
 end
 
 declare extern type Enum_ParticleChannel extends EnumItem with
@@ -1122,6 +1128,53 @@ declare Enum: {
 		Number: Enum_LocalizedArgumentType,
 		Date: Enum_LocalizedArgumentType,
 	},
+	Material: {
+		Plastic: Enum_Material,
+		SmoothPlastic: Enum_Material,
+		Neon: Enum_Material,
+		Wood: Enum_Material,
+		WoodPlanks: Enum_Material,
+		Marble: Enum_Material,
+		Slate: Enum_Material,
+		Concrete: Enum_Material,
+		Granite: Enum_Material,
+		Brick: Enum_Material,
+		Pebble: Enum_Material,
+		Cobblestone: Enum_Material,
+		CorrodedMetal: Enum_Material,
+		DiamondPlate: Enum_Material,
+		Foil: Enum_Material,
+		Metal: Enum_Material,
+		Grass: Enum_Material,
+		LeafyGrass: Enum_Material,
+		Sand: Enum_Material,
+		Fabric: Enum_Material,
+		Snow: Enum_Material,
+		Mud: Enum_Material,
+		Ground: Enum_Material,
+		Asphalt: Enum_Material,
+		Salt: Enum_Material,
+		Ice: Enum_Material,
+		Glacier: Enum_Material,
+		Glass: Enum_Material,
+		ForceField: Enum_Material,
+		Air: Enum_Material,
+		Water: Enum_Material,
+		Rock: Enum_Material,
+		Sandstone: Enum_Material,
+		Basalt: Enum_Material,
+		CrackedLava: Enum_Material,
+		Limestone: Enum_Material,
+		Pavement: Enum_Material,
+		Plaster: Enum_Material,
+		Leather: Enum_Material,
+		Cardboard: Enum_Material,
+		Carpet: Enum_Material,
+		CeramicTiles: Enum_Material,
+		ClayRoofTiles: Enum_Material,
+		RoofShingles: Enum_Material,
+		Rubber: Enum_Material,
+	},
 	MouseBehavior: {
 		Default: Enum_MouseBehavior,
 		LockCenter: Enum_MouseBehavior,
@@ -1160,6 +1213,13 @@ declare Enum: {
 		Left: Enum_NormalId,
 		Bottom: Enum_NormalId,
 		Front: Enum_NormalId,
+	},
+	PartType: {
+		Ball: Enum_PartType,
+		Block: Enum_PartType,
+		Cylinder: Enum_PartType,
+		Wedge: Enum_PartType,
+		CornerWedge: Enum_PartType,
 	},
 	ParticleChannel: {
 		Rain: Enum_ParticleChannel,
@@ -2125,6 +2185,7 @@ declare extern type BasePart extends PVInstance with
 	Lod2Distance: number
 	Lod3Distance: number
 	read Mass: number
+	Material: Enum_Material
 	read PostProcessEffectNode: string
 	write PostProcessEffectNode: string?
 	RenderFeatureDisableMask: number
@@ -2137,6 +2198,7 @@ declare extern type BasePart extends PVInstance with
 end
 
 declare extern type Part extends BasePart with
+	Shape: Enum_PartType
 end
 
 declare extern type SpawnLocation extends Part with
@@ -4765,6 +4827,8 @@ end
 
 declare extern type RunService with
 	Heartbeat: HeartbeatSignal
+	-- Once per presented frame on a client, with the frame's seconds.
+	RenderStepped: HeartbeatSignal
 	function IsServer(self): boolean
 	function IsClient(self): boolean
 	function IsStudio(self): boolean

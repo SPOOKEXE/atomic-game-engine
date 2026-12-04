@@ -26,6 +26,7 @@ namespace engine::script {
 		void StopScript(ecs::Entity instance) override;
 
 		bool Heartbeat(float delta) override;
+		bool RenderStepped(float delta) override;
 		bool DeliverRemoteEvent(std::span<const std::byte> message, ecs::Entity sender) override;
 
 		Language Which() const override {

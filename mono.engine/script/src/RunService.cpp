@@ -75,13 +75,17 @@ namespace engine::script {
 		// omit. It is a *field* rather than a method, which is why
 		// `ServiceSurface` carries two lists.
 		//
-		// **No `RenderStepped`, `PreSimulation` or `PostSimulation`.** Each is a
-		// different point in a frame, this engine's barrier has one, and a signal
-		// that exists and fires at the wrong moment is worse than one an author
-		// has to notice is missing - `CollectionService.cpp` argues the general
-		// case at length.
-		constexpr std::array<ServiceSignal, 1> SIGNALS{{
+		// `RenderStepped` fires once per presented frame on a client world, with
+		// the frame's wall seconds (`Runtime::RenderStepped`). A server world
+		// presents nothing, so a connection there never fires.
+		//
+		// **No `PreSimulation` or `PostSimulation`.** Each is a different point
+		// in a tick, this engine's barrier has one, and a signal that exists and
+		// fires at the wrong moment is worse than one an author has to notice is
+		// missing - `CollectionService.cpp` argues the general case at length.
+		constexpr std::array<ServiceSignal, 2> SIGNALS{{
 			{"Heartbeat", SignalKind::Heartbeat},
+			{"RenderStepped", SignalKind::RenderStepped},
 		}};
 	}
 

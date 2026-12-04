@@ -125,6 +125,9 @@ namespace engine::script {
 	// Calls every connected Heartbeat function with `delta`.
 	std::string PumpJsHeartbeat(JSContext *context, float delta);
 
+	// Calls every connected RenderStepped function with the frame's seconds.
+	std::string PumpJsRenderStepped(JSContext *context, float delta);
+
 	// Dispatches this tick's deliveries, and resolves the promises waiting on
 	// replies.
 	std::string PumpJsDeliveries(JSContext *context, ecs::Store &store);

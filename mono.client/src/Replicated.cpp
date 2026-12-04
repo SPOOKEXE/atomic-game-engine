@@ -817,7 +817,12 @@ namespace client {
 			scheduler.SystemRevision("script-heartbeat") + 1,
 			engine::game::WorldScriptHeartbeat(fresh, true)
 		);
-		if (!beat) {
+		const bool frame = scheduler.Replace(
+			"script-render-stepped",
+			scheduler.SystemRevision("script-render-stepped") + 1,
+			engine::game::WorldScriptRenderStepped(fresh)
+		);
+		if (!beat || !frame) {
 			ENGINE_ERROR("replica '{}': could not switch its scripts to the server's language", store.Name());
 			return nullptr;
 		}

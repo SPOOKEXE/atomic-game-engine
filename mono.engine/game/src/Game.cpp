@@ -1998,6 +1998,16 @@ namespace engine::game {
 			{},
 			ecs::SystemLifetime::WorldBound
 		);
+		// A client world's frame: `RunService.RenderStepped` with the frame's
+		// wall seconds, before the camera is placed.
+		if (limits.Role.Client)
+			scheduler.Add(
+				"script-render-stepped",
+				ecs::Phase::PreRender,
+				WorldScriptRenderStepped(runtime),
+				ecs::SystemOrder{{}, {}, {"camera-control"}},
+				ecs::SystemLifetime::WorldBound
+			);
 
 		if (ran > 0) {
 			ENGINE_INFO("world '{}': {} script(s) started", store.Name(), ran);
@@ -2034,6 +2044,13 @@ namespace engine::game {
 				}
 				delta = script::TakeScriptUpdate(world);
 			}
+		};
+	}
+
+	ecs::Scheduler::System WorldScriptRenderStepped(std::shared_ptr<script::Runtime> runtime) {
+		return [runtime = std::move(runtime)](Store &world) {
+			if (!runtime->RenderStepped(world.Time().FrameDelta))
+				ENGINE_ERROR("render stepped: {}", runtime->LastError());
 		};
 	}
 

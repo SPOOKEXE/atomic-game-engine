@@ -18,15 +18,17 @@ namespace engine::scene {
 		ecs::ClassId RegisterTree() {
 			RegisterSceneComponents();
 
-			// **`Material` is not registered as an enum, and its absence is the
-			// point.** It held seventeen names - `Plastic`, `Wood`, `Metal` -
-			// and the membership check was the only thing it did: no renderer
-			// sampled anything different because a part said `Wood`. A material
-			// is content now, named by a `Material` instance and resolved
-			// against what a publisher published - `scene/Materials.hpp`. A game
-			// that wants its own named set still registers one with
-			// `ecs::EnumTable::Register`; the engine no longer ships one that
-			// promises something it cannot draw.
+			// Roblox's `Material` names, for `BasePart.Material`. They name the
+			// part's surface row (`scene::Surface`, what it feels like), not
+			// what it is drawn with: a drawn material is content, named by a
+			// `Material` instance and resolved against what a publisher
+			// published (`scene/Materials.hpp`). Registered so a script written
+			// against Roblox sets and reads the names it expects.
+			ecs::EnumTable::Register(MaterialEnum().Text(), ROBLOX_MATERIALS);
+
+			// Roblox's `PartType`, for `Part.Shape`: which built-in mesh the
+			// part draws and the collider that matches it.
+			ecs::EnumTable::Register(PartTypeEnum().Text(), PART_TYPES);
 
 			// The faces of a box, for `SurfaceCamera::Face`.
 			//

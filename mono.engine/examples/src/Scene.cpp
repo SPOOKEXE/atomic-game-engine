@@ -413,6 +413,18 @@ namespace engine::examples {
 			{},
 			ecs::SystemLifetime::WorldBound
 		);
+		if (runtime->Role().Client)
+			scheduler.Add(
+				"script-render-stepped",
+				Phase::PreRender,
+				[runtime](Store &world) {
+					// The frame's wall seconds, as `game::WorldScriptRenderStepped` passes.
+					if (!runtime->RenderStepped(world.Time().FrameDelta))
+						ENGINE_ERROR("render stepped: {}", runtime->LastError());
+				},
+				ecs::SystemOrder{{}, {}, {"camera-control"}},
+				ecs::SystemLifetime::WorldBound
+			);
 
 		// **Handed back only on success**, so a caller cannot be given a VM for
 		// a world this function has just emptied.

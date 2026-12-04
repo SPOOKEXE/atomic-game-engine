@@ -195,4 +195,9 @@ namespace engine::script {
 		lua_pushnumber(state, delta);
 		return FireSignal(state, SignalKind::Heartbeat, ecs::NULL_ENTITY, 1);
 	}
+
+	std::string PumpRenderStepped(lua_State *state, float delta) {
+		lua_pushnumber(state, delta);
+		return FireSignal(state, SignalKind::RenderStepped, ecs::NULL_ENTITY, 1);
+	}
 }

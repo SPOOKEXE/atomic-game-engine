@@ -648,6 +648,19 @@ namespace engine::script {
 		//         filled in. Remaining connections still run.
 		virtual bool Heartbeat(float delta) = 0;
 
+		// Calls everything connected to `RunService.RenderStepped`, once per
+		// presented frame of a client world, with the frame's wall seconds.
+		// Presentation only: what a handler writes is drawn this frame and is
+		// not part of the simulation. A runtime without the signal does nothing.
+		//
+		// @param delta Wall seconds the frame took.
+		// @return `false` when a connected function raised, with `LastError`
+		//         filled in. Remaining connections still run.
+		virtual bool RenderStepped(float delta) {
+			(void)delta;
+			return true;
+		}
+
 		// Delivers one copied RemoteEvent envelope at the authority's script
 		// barrier. The host resolves the sender from its admitted connection,
 		// never from the envelope. Local delivery without a player supplies nil.

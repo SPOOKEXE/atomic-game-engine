@@ -443,6 +443,7 @@ namespace engine::scene::part_detail {
 			  "CollisionGroup",
 			  "CollisionShape",
 			  "CollisionGeometry",
+			  "Material",
 			  "Mass",
 			  "CustomPhysicalProperties",
 			  "Density",
@@ -476,6 +477,7 @@ namespace engine::scene::part_detail {
 			TagProperty(meshPart, property, "PBR");
 		for (const std::string_view property : {"MaterialTexture0", "MaterialTexture1", "MaterialParameters"})
 			TagProperty(meshPart, property, "Material");
+		TagProperty(part, "Shape", "Geometry");
 		for (const std::string_view property : {"MeshId", "TrianglesCount"})
 			TagProperty(meshPart, property, "Geometry");
 		for (const std::string_view property :

@@ -527,6 +527,11 @@ namespace engine::game {
 	// the local player's PlayerGui projection first.
 	ecs::Scheduler::System WorldScriptHeartbeat(std::shared_ptr<script::Runtime> runtime, bool client);
 
+	// The "script-render-stepped" system `StartWorldScripts` installs on a
+	// client world: `script::Runtime::RenderStepped` each presented frame with
+	// the frame's wall seconds. A host replacing the runtime replaces this too.
+	ecs::Scheduler::System WorldScriptRenderStepped(std::shared_ptr<script::Runtime> runtime);
+
 	// --- the whole game ----------------------------------------------------
 
 	// Writes a universe and every local world in it.

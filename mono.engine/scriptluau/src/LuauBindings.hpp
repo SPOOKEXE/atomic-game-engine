@@ -1167,6 +1167,8 @@ namespace engine::script {
 	//
 	// @return An error message when one raised, or empty.
 	std::string PumpHeartbeat(lua_State *state, float delta);
+	// Fires `RunService.RenderStepped` with the frame's seconds.
+	std::string PumpRenderStepped(lua_State *state, float delta);
 
 	// Pushes an instance userdata onto the stack.
 	//

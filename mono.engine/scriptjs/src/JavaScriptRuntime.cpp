@@ -771,6 +771,23 @@ namespace engine::script {
 		if (instance != ecs::NULL_ENTITY) ReapJsScripts(Context, instance);
 	}
 
+	bool JavaScriptRuntime::RenderStepped(float delta) {
+		EntryGuard guard(*this);
+		if (!guard) {
+			return false;
+		}
+		// Its own budget: a frame's handlers are not the tick's.
+		if (auto *budget = static_cast<Budget *>(JS_GetRuntimeOpaque(Vm)); budget != nullptr) {
+			budget->Base = budget->Taken;
+		}
+		Error = PumpJsRenderStepped(Context, delta);
+		// A handler may have queued promise reactions; settled now, not a frame late.
+		if (!DrainJobs()) {
+			return false;
+		}
+		return Error.empty();
+	}
+
 	bool JavaScriptRuntime::Heartbeat(float delta) {
 		EntryGuard guard(*this);
 		if (!guard) {

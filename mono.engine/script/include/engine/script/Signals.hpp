@@ -339,6 +339,14 @@ namespace engine::script {
 		//
 		// @since v0.26
 		HostEvent,
+
+		// `RunService.RenderStepped`. One per world, no subject, called with the
+		// frame's wall seconds. Fired once per presented frame on a client
+		// world, before the camera is placed, so a script can move what the
+		// frame draws at frame rate rather than tick rate.
+		//
+		// @since v0.26
+		RenderStepped,
 	};
 
 	// Whether a tree change is a player arriving in or leaving the `Players`
