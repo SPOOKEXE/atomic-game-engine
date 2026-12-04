@@ -101,10 +101,11 @@ fixed tick (authority)
   character.link          rig links (PreSimulation)
   character-control       local player's request -> intent (authority-hosted client)
   animation.root-motion   root motion drives -> ctx.RootMotion
-  character.step          CharacterController.Step per character
+  character.tier          CharacterFidelity: tier, reason, interval
+  character.step          CharacterController.Step per due character
                           (Motor + States, MoveCharacter sweeps, commit;
                           the roots are skipped by IntegrateMotion and CCD)
-  character.animate       CharacterController.Animate per character
+  character.animate       CharacterController.Animate per stepped character
   physics.simulation      integrate other bodies, solve (the root is kinematic)
   animation.clock         advance tracks, fades, sync groups, collect markers
   script-heartbeat        RunService.Heartbeat, marker and state signals fire
@@ -165,6 +166,6 @@ input otherwise.
 | Luau motor, states, `Step`/`Animate` binding, prediction replay | built in v0.26.2 |
 | R6 bones, track API, markers, masks, additive, sync | planned for v0.26.2 |
 | Luau animation graphs and default controllers | planned for v0.26.2 |
-| Simulation and animation LOD tiers | planned for v0.26.2 |
-| Crowd and joint-chain stress demos | planned for v0.26.2 |
+| Simulation and animation LOD tiers | built in v0.26.2 |
+| Crowd and joint-chain stress demos | built in v0.26.2 |
 | Accessories, layered clothing, ragdoll, tracked poses, retargeting | later, see [runtime.md](runtime.md) and [animation.md](animation.md) |

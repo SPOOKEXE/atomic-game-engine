@@ -476,10 +476,10 @@ TEST_CASE("character step cost with 300 walkers", "[game][charactercontroller][.
 	for (int tick = 0; tick < TICKS; ++tick) {
 		for (const Walker &walker : walkers)
 			walker.Steer(world, world.Store.Get<scene::Humanoid>(walker.Humanoid)->MoveDirection);
-		const auto start = std::chrono::steady_clock::now();
-		(void)script::StepCharacters(world.Store, world.Binding());
-		step += std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count();
+		// The tick's own `character.step`, as its gauge times it: calling the
+		// step again here would find every character already stepped this tick.
 		world.Tick();
+		step += core::Metrics::GetGauge("character.step.microseconds")->Value;
 	}
 	std::cout << "character.step " << walkers.size()
 			  << " characters: " << step / TICKS / static_cast<double>(walkers.size())

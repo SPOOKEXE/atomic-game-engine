@@ -404,45 +404,84 @@ enqueue a request for the next tick.
 
 ## Simulation LOD
 
-Each character carries `CharacterFidelity` on the `Humanoid` (not saved, not
-replicated):
+Each character carries `CharacterFidelity` on the `Humanoid`
+(`scene/characters/Fidelity.hpp`). It is runtime state: a snapshot keeps it,
+as it keeps `CharacterIntent`, so a restored world schedules the same ticks;
+the wire never carries it (`LastStepTick` moves every step) and a portal
+transfer leaves it for the destination to derive.
 
 | Field | Meaning |
 |---|---|
 | `Tier` | `Full`, `Reduced`, `Coarse` or `Dormant` |
-| `Reason` | Why: `Possessed`, `Combat`, `Near`, `Visible`, `Distance`, `Forced` |
-| `Interval` | Tick multiple between `Step` calls (1, 2, 4, none) |
-| `Phase` | Stable offset so due characters spread evenly across ticks |
-| `PromotedAt` | Tick of the last promotion |
+| `Reason` | `Possessed`, `Important`, `Promoted`, `Near`, `Far`, `Unobserved` or `Disabled` |
+| `Interval` | Ticks between steps: 1, 2, 4 or 8 |
+| `LastStepTick`, `StepTicks` | The tick of the last step and how many ticks it covered |
+| `PromotedUntilTick` | Full is held through this tick |
+| `Important` | Set by `CharacterService:SetImportant` |
+| `LastHealth`, `StateRevision` | What the last pass saw, to notice damage and a state change |
 
-`character.tier` runs first in the fixed tick. Inputs are distance to the
-nearest interested viewer (player cameras and replication interest), possession,
-recent damage or attack, an explicit `CharacterService:SetFidelityFloor(character,
-tier)` and a per-world budget. Distance alone never demotes a possessed
-character, a combatant inside its combat window, or anything a script has
-floored.
+`character.tier` runs on the authority before `character.step`
+(`scene::UpdateCharacterFidelity`). For each enabled humanoid, in order:
 
-| Tier | `Step` | `MoveCharacter` | `Animate` | Track clock | Presentation |
-|---|---|---|---|---|---|
-| `Full` | every tick | full sweep and step | every tick | every tick | every frame |
-| `Reduced` | every 2nd tick | full sweep | every 2nd tick, motor skips optional work | every tick | throttled by distance |
-| `Coarse` | every 4th tick | single sweep, no step-up | every 4th tick, base locomotion only | every tick | low rate or culled |
-| `Dormant` | no | no; held unless pushed | no | paused, markers suppressed | culled |
+1. `CharacterFidelitySettings.Enabled` off: `Full`, `Disabled`.
+2. A `Player` lease (possessed): `Full`, `Possessed`.
+3. `Important`: `Full`, `Important`.
+4. Promoted: `Full`, `Promoted`. Health lower than last tick, or a state change
+   into `Dead` or `Physics`, holds Full for `PromotionSeconds` (default 2);
+   `CharacterService:Promote(character, seconds)` does the same explicitly.
+5. No viewer: `Full`, `Unobserved`. Viewers are possessed characters' roots,
+   plus the active camera where the world has a local player (a dedicated
+   server's camera watches nothing).
+6. Otherwise by distance to the nearest viewer: `Full` below
+   `ReducedDistance` (25 m), `Reduced` below `CoarseDistance` (50 m), `Coarse`
+   below `DormantDistance` (100 m), `Dormant` past it. A tier changes only once
+   the distance is `Hysteresis` (3 m) past the boundary. Reason `Near` for
+   Full, `Far` otherwise.
 
-`ctx.DeltaTime` is the interval times the fixed step, so a tiered character
-covers the same distance. `ctx.Tier` lets the motor and graph skip optional
-work. Scheduling is by tick multiple and stable phase, never wall clock.
-Promotion happens at the start of a tick and runs one catch-up `Step` with the
-accumulated `DeltaTime`, capped at 4 fixed steps; a promotion budget per tick
-spreads bursts. A `Dormant` character wakes on intent, damage or contact.
+`CharacterService:SetFidelitySettings({ReducedDistance, CoarseDistance,
+DormantDistance, Hysteresis, PromotionSeconds, Enabled})` writes the world's
+`CharacterFidelitySettings` resource (distances must ascend);
+`GetFidelitySettings()` reads it back. `CharacterService:GetFidelity(character)`
+returns `{Tier, Reason, Interval}` and `Humanoid.SimulationTier` is the tier
+name, both readable from Luau and JavaScript; a humanoid with no row (a
+replica, or one not yet ticked) reads `Full`.
 
-Track time and gameplay markers advance every tick for every non-dormant
-character, so hit windows and footsteps stay correct while pose sampling is
-throttled; animation LOD is in [animation.md](animation.md#animation-lod).
+| Tier | `Step` | `Animate` | Track clock and markers | Presentation |
+|---|---|---|---|---|
+| `Full` | every tick | every tick | every tick | every frame |
+| `Reduced` | every 2nd tick | on its step ticks | every tick | every 2nd tick |
+| `Coarse` | every 4th tick | on its step ticks, base layer only | every tick | every 4th tick |
+| `Dormant` | none; falls and lands every 8th tick | none, graph frozen | every tick | every 8th tick |
 
-Maximum staleness per subsystem is declared and checked: movement 4 ticks,
-animation graph 4 ticks, presentation pose 250 ms. Studio shows each
-character's tier and reason.
+**Scheduling is by fixed tick only.** A character of interval `n` is due when
+`(tick + phase) % n == 0`, the phase coming from its entity id, or when `n`
+ticks have passed since its last step, so no character is ever staler than its
+interval and every due character steps once per interval
+(`scene::StepTicksDue`). `ctx.DeltaTime` is the ticks since its last step
+times the fixed delta, at most `MAXIMUM_STEP_TICKS` (8), so a tiered
+character covers the same ground and a promoted one catches up in one step.
+`ctx.Tier` is filled; the default motor skips turn smoothing below `Full`.
+Prediction always steps at `Full`.
+
+A `Dormant` character does not run `Step`: it takes the same fall the engine
+gives a world with no controller bound (level velocity dropped, gravity
+through `MoveCharacter`, ground facts committed, no state change). It keeps
+its intent, so it walks again once promoted or once a viewer comes near.
+
+**Combat authority never waits for a tier.** `TakeDamage`, health and death
+are written when they happen; the damage itself promotes the character on the
+next `character.tier`, so the `Dead` state is decided by a Full step.
+
+Metrics (`core::Metrics`, process-wide: with several worlds the last one ticked
+wins): gauges `character.tier.full`, `.reduced`, `.coarse`, `.dormant`,
+`character.step.stepped`, `character.step.microseconds` (wall time of the last
+`character.step`) and `character.step.staleness_ticks` (the most ticks any step
+that tick covered), and the counter `character.tier.promotions`.
+`CharacterService:GetStatistics()` returns the gauges to a script, for display
+only.
+
+Not built: a per-world tier budget, a promotion budget per tick, waking on
+contact, and Studio showing each character's tier.
 
 ## Save, replication and authority
 
@@ -480,7 +519,7 @@ the new form.
    same change once parity passes. Done: `DriveHumanoid`, `StepCharacterAlone`
    and `WakeMovingCharacters` went with them.
 6. Switch client prediction to replay the bound `Step`. Done.
-7. Add `CharacterFidelity` and tiered scheduling.
+7. Add `CharacterFidelity` and tiered scheduling. Done.
 8. Animation steps in [animation.md](animation.md#migration).
 
 ## Phases and gates
@@ -497,10 +536,32 @@ the new form.
 
 ## Stress demos
 
-- **Crowd.** A few hundred animated, skinned R6 characters under bot leases:
-  skin palettes, tracks, capsule movement and tiers together. Record `Step`
-  time per tier, sweeps and slides, tracks sampled, palettes uploaded,
-  allocations per tick.
+- **Crowd.** `CrowdStress.luau` (`just crowd-stress`): a 200 m plaza with
+  `CrowdCount` characters (default 300) from `CharacterService:CreateCharacter`
+  across every outfit preset, each under a `Bot` lease walking between
+  waypoints with simple separation, animated by the default `Animate`,
+  colliding as capsules. Every second character wears a skinned body: one
+  `EditableMesh` built by the script, skinned to the seven R6 bones (shoulders
+  and hips blend half and half with the torso), on a `SkinnedMeshPart` worn as
+  an accessory on the root. The script moves the R6 bone tree under that part
+  and names it the `Animator`'s rig, so the one skeleton the tracks pose is the
+  one the GPU palette reads, and hides the rigid limbs. Tiers are measured from
+  the camera (or a player who joins at the south edge spawn); the scene shows
+  and prints the character count, each tier's count, characters stepped and
+  the last `character.step` time. `just crowd-tick-cost` runs the authority
+  tick with 300 walkers, tiers off then on (`just preset=release-tests
+  crowd-tick-cost` for optimised numbers). Measured on `release-tests`,
+  headless, 240 ticks after 10 to settle, one possessed viewer at the south
+  edge, tier distances 40, 70 and 120 m (63 Full, 83 Reduced, 94 Coarse, 60
+  Dormant with tiers on):
+
+  | Tiers | Whole tick | `character.step` |
+  |---|---|---|
+  | off | 16.1 to 16.7 ms | 5.8 to 5.9 ms (19.4 us per character) |
+  | on | 7.5 to 7.6 ms | 2.7 ms |
+
+  The whole tick includes physics, `Animate` and the track clock; it does not
+  include presentation sampling or skinning, which only a drawing host runs.
 - **Joint chains.** Long joint and weld chains against the 4,096 joint cap
   (`JointChainStress.luau`, `just joint-chain-stress`). The cap degrades, not
   faults: each scheduled tick physics counts `JointInstance`, `WeldConstraint`

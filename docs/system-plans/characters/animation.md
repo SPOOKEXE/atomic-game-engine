@@ -311,18 +311,36 @@ the replicated tracks over the predicted root.
 
 Tier comes from `CharacterFidelity` ([runtime.md](runtime.md#simulation-lod)).
 
-| Tier | `Animate` | Clock and markers | Presentation |
+| Tier | `Animate` (authority) | Clock and markers (authority) | Pose sampling (presentation) |
 |---|---|---|---|
-| `Full` | every tick | every tick | sample every frame, all layers, procedural controls |
-| `Reduced` | every 2nd tick | every tick | sample at half rate, skip additive layers under a weight threshold |
-| `Coarse` | every 4th tick, base locomotion only | every tick | sample at 10 Hz or when visible, no procedural controls |
-| `Dormant` | no | paused, no markers | culled |
+| `Full` | every tick | every tick | every frame |
+| `Reduced` | on its step ticks (every 2nd), `DeltaTime` covering them | every tick | every 2nd tick |
+| `Coarse` | every 4th tick; the graph evaluates its base layer only | every tick | every 4th tick |
+| `Dormant` | never; the graph keeps its last weights | every tick | every 8th tick |
 
-Independently of tier, presentation throttles by screen size and visibility
-(`Animator.EvaluationThrottled`). When sampling resumes it samples the current
-time once; it never replays skipped frames. Throttling never delays track time,
-markers, sync or root motion. Bones outside the view frustum skip skinning
-palette upload.
+`Animate` reads `ctx.Tier`; the `AnimationGraph` `Output` node evaluates only
+its first child when the tier is `Coarse`. The track clock
+(`animation.clock`) is not tiered at all: track time, fades, sync groups and
+markers advance every tick for every character, so footsteps and hit windows
+fire at the same ticks whatever the tier.
+
+**Pose sampling goes through the one `UpdateCadence` admission.** An animator
+with an authored `UpdateCadence` (on itself or an ancestor of its rig) keeps
+it. An animator under a character's `Humanoid` with none gets one from
+`scene::CharacterPoseCadence`: the `VisualPose` interval of its tier, phased by
+the model's name. The tier is the `CharacterFidelity` row where this world
+decides tiers (an authority that draws); on a replica, which has no rows, it
+is the tier of the distance from the active camera under the replicated
+`CharacterFidelitySettings` (no hysteresis). A player's own character is
+critical and samples every frame, and so is an animator with
+`EvaluationThrottled` off or root motion on. When sampling resumes it samples
+the current time once; it never replays skipped frames, and a tier change
+counts as a policy change, so the first sample after it is immediate.
+
+Not built: screen-size throttling, skipping additive layers under a weight
+threshold, frustum culling of palette uploads, and pausing the clock for
+`Dormant` characters (it keeps running, which costs a little and keeps markers
+exact).
 
 ## Migration
 
@@ -333,7 +351,7 @@ palette upload.
 4. Add masks, additive blending and sync groups to tracks and the sampler.
 5. Ship `AnimationGraph` and the default `Animate` with built-in R6 clips
    (done).
-6. Add animation tiers.
+6. Add animation tiers. Done.
 7. Extract shared sampling before enabling authoritative root motion.
 
 ## Phases and gates

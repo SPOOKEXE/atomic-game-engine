@@ -1708,6 +1708,22 @@ lighting-stress-scene frames="720": (build "client")
 joint-chain-stress frames="600": (build "client")
     ./{{build}}/client/client --headless --script mono.engine/examples/assets/scripts/JointChainStress.luau --frames {{frames}} --stats
 
+# A plaza of 300 R6 characters under bot leases, half in a skinned body,
+# tiered by distance from the camera. The scene prints the characters, each
+# tier's count and the last `character.step` time every two seconds.
+[group('stress')]
+[doc("Run the 300 character crowd with simulation and animation LOD.")]
+crowd-stress frames="600": (build "client")
+    ./{{build}}/client/client --headless --script mono.engine/examples/assets/scripts/CrowdStress.luau --frames {{frames}} --stats
+
+# The crowd's authority tick with 300 walkers and tiers off, then on: prints
+# the tick and `character.step` per tick and the tier counts for the preset it
+# ran on. Use the release preset for numbers worth quoting.
+[group('stress')]
+[doc("Measure the 300 character crowd tick with and without simulation LOD.")]
+crowd-tick-cost: (build "test_game")
+    ./{{build}}/tests/test_game "crowd tick cost with and without simulation LOD"
+
 # The bound Luau controller's step with 300 characters walking on a floor:
 # prints microseconds per character per tick for the preset it ran on.
 [group('stress')]
