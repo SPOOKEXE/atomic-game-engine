@@ -153,37 +153,14 @@ COMPONENTS:
 - [x] WeatherCompute VapourMixingRatio, TemperatureVariation, PressureVariation, Turbulence, Shear, Lift, FeatureCells and GrowthRate each have one read, so trace them to the shader and prove they change the output.
 
 CHARACTER:
-- [_] ```const char *CameraModeName(scene::CameraMode mode) {
-	switch (mode) {
-	case scene::CameraMode::Classic:
-		return "classic";
-	case scene::CameraMode::LockFirstPerson:
-		return "lock_first_person";
-	case scene::CameraMode::ShiftLock:
-		return "shift_lock";
-	case scene::CameraMode::Scriptable:
-		return "scriptable";
-	}
-	return "unknown";
-}``` move all camera and character management code to a "PlayerModule" script called CameraController / ControlModule.
-Same with movement system, needs to be server authoritive but pure-lua so it can be changed.
-When you create a new world/scene, it auto appends the scripts in.
-- [_] character spawning & preset outfits built into engine
-- [_] proper character & camera controller luau modules (instead of C++ unreachable code)
-- [_] proper character movement & AutoRotate & StepHeight
-- [_] character intent item in document
-- [_] Define player-independent characters, player roster and possession ownership,
-  and neutral driver leases for players, AI, scripts, and replay. See the
-  [character system plan](docs/system-plans/character-system.md) and the
-  [navigation and AI action seam](docs/system-plans/navigation-ai-system.md).
-- [_] Stress demos to build once the character and constraint work above lands: a crowd of a few hundred animated, skinned characters (skin palettes, animation tracks, humanoid physics) and long joint and weld chains against the 4,096 joint cap, which still faults on count.
-- [_] animation graphs & event
-- [_] default animation controllers and graphs
-- [_] G08 (animation graphs, masks, synchronise, and event markers)
-- [_] C02 (Simulation and animation levels of detail)
-- [_] Define character state-machine policy, animation graph composition and
-  blending, and how animation follows committed character state. See the
-  [character system plan](docs/system-plans/character-system.md).
+- [_] `PlayerModule` camera and controls in Luau (`CameraController`, `ControlModule`), with the C++ camera and input policy (`CameraMode`, `scene::CameraController`) deleted and the defaults installed on every new world. See [player scripts](docs/system-plans/characters/player-scripts.md).
+- [_] Server-authoritative Luau movement (`CharacterController.Motor`) with client prediction replaying the same module, a real R6 capsule, `MoveCharacter` with `StepHeight`, slope limit and ground snap, and `AutoRotate`. See [runtime](docs/system-plans/characters/runtime.md#movecharacter) and [player scripts](docs/system-plans/characters/player-scripts.md#the-step-contract).
+- [_] `CharacterIntent`, driver leases for players, bots, scripts and replay, and the `Players` roster with possession swaps. See [runtime](docs/system-plans/characters/runtime.md#character-intent).
+- [_] Player-free character spawning, `CharacterService` and outfit presets. See [runtime](docs/system-plans/characters/runtime.md#spawning-outfits-and-characterservice).
+- [_] Character state-machine policy: the `CharacterState` row and the Luau `States` module. See [runtime](docs/system-plans/characters/runtime.md#character-state).
+- [_] G08: track markers, masks, additive layers, sync groups and the track API, plus Luau `AnimationGraph` and the default `Animate` controller. See [animation](docs/system-plans/characters/animation.md).
+- [_] C02: simulation and animation LOD tiers. See [runtime](docs/system-plans/characters/runtime.md#simulation-lod) and [animation](docs/system-plans/characters/animation.md#animation-lod).
+- [_] Stress demos: a crowd of a few hundred animated, skinned characters, and long joint and weld chains where the 4,096 joint cap degrades instead of faulting. See [runtime](docs/system-plans/characters/runtime.md#stress-demos).
 
 ### v0.26.3
 
@@ -258,7 +235,7 @@ DEMO:
 - [_] docs/system-plans/terrain-system.md
 - [_] Player-independent characters, controller state, animation graphs, and
   player roster/possession, plus calibrated body/hand tracking mapped to rig
-  bones, in the [character system plan](docs/system-plans/character-system.md).
+  bones, in the [character plans](docs/system-plans/characters/README.md).
 - [_] docs/system-plans/vfx-system.md
 
 ### FUTURE

@@ -116,7 +116,7 @@ specific game, follow the genre table later in this document instead.
 
 ### G01. Character intent, shared movement, and prediction parity
 
-P1. Extension and planned. Owners: [character system](character-system.md)
+P1. Extension and planned. Owners: [character runtime](../system-plans/characters/runtime.md)
 and [input system](input-system.md).
 
 The character plan also defines player-independent NPC characters, player roster
@@ -244,23 +244,8 @@ provide useful references for state inspection and candidate scoring.
 
 ### G08. Animation graphs, masks, synchronisation, and event markers
 
-P1. Extension and planned in the [character system plan](character-system.md).
-Clips and weighted tracks already play; adding another clip player would
-duplicate existing work. AI requests named character actions through the
-[navigation and AI plan](navigation-ai-system.md), which does not
-own animation state or bones.
-
-Add locomotion blend spaces, state transitions, upper/lower-body masks,
-additive aim/recoil, sync groups, and event markers. Define looping, reverse
-playback, interruptions, and event deduplication. Root-motion properties already
-exist, but authority-side movement consumption needs a real controller contract.
-Gameplay hit windows must be available headlessly instead of depending on a
-client-only pose evaluator.
-
-First useful slice: run and strafe while reloading, then interrupt with a stun.
-Footstep and weapon events must remain correct across blends and reconciliation.
-Godot's [AnimationTree](https://docs.godotengine.org/en/stable/tutorials/animation/animation_tree.html)
-shows the relevant blend-tree and state-machine workflows.
+Planned in [characters/animation.md](../system-plans/characters/animation.md):
+markers, masks, additive layers, sync groups, Luau animation graphs and the default controllers.
 
 ### G09. Retargeting, procedural rig controls, and avatar deformation
 
@@ -564,19 +549,8 @@ is a useful API reference and explicitly warns about immediate synchronisation.
 
 ### C02. Simulation and animation levels of detail
 
-P2 for MMOs, MOBAs, and battle scenes. Extension; a complete coordinated policy
-was not found. Mesh LOD and an animator throttling property already exist.
-
-Introduce explicit update tiers for perception, behaviour, animation, and
-non-critical effects, with ownership and maximum staleness per subsystem.
-Distance alone is insufficient: a far-away projectile, combatant, or player-owned
-object may still require full gameplay fidelity. Lower-frequency simulation
-must run at defined tick multiples with deterministic scheduling.
-
-First useful slice: a populated town with a few active combatants. Inspect why
-each agent is in its tier, then provoke combat during promotion. Measure tick
-cost, promotion spikes, and stale decisions. Keep combat authority and gameplay
-animation events separate from visual pose throttling.
+Planned in [characters/runtime.md](../system-plans/characters/runtime.md#simulation-lod)
+and [characters/animation.md](../system-plans/characters/animation.md#animation-lod).
 
 ### C03. Reusable graph assets, versioning, and live replacement
 

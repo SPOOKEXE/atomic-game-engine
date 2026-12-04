@@ -536,7 +536,7 @@ duplicate its semantic joint-to-bone and rest-pose map. Character
 `TrackingBinding` consumes neutral semantic targets through that planned pose
 pipeline and has no input-provider or physical-device dependency. Input
 provides samples and assignments; it never solves character IK or retargeting.
-See the [VR system plan](vr-system.md) and [tracked character poses](character-system.md#tracked-character-poses).
+See the [VR system plan](vr-system.md) and [tracked character poses](characters/animation.md#tracked-character-poses).
 
 ## Named and typed actions
 
