@@ -1393,6 +1393,20 @@ namespace studio {
 					end = std::max(end, span.StartMilliseconds + span.Milliseconds);
 					sum += span.Milliseconds;
 				}
+				// One root over the device frame, the passes beneath it, so the
+				// flame lays them out on a timeline the way the CPU tree is.
+				if (GpuFrameSpans.size() > 1) {
+					for (FrameSpan &span : GpuFrameSpans) {
+						span.Depth = 1;
+						span.Parent = 0;
+					}
+					FrameSpan root;
+					root.Name = "gpu frame";
+					root.Milliseconds = end;
+					root.SelfMilliseconds = std::max(end - sum, 0.0f);
+					root.Category = ProfileCategory::Render;
+					GpuFrameSpans.insert(GpuFrameSpans.begin(), root);
+				}
 				reading.Frame = end;
 				reading.Unmarked = std::max(end - sum, 0.0f);
 				reading.Dropped = GpuSample.Dropped;
