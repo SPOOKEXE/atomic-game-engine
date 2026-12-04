@@ -36,12 +36,15 @@ namespace engine::render {
 		std::unordered_map<ecs::Entity, BufferedClip> Buffers;
 	};
 
-	// Registers decoded clip data under a stable animation name.
+	// Registers decoded clip data under a stable animation name, and its joint 0
+	// channel as the world's `scene::RootMotionClips` entry for that name.
 	bool RecordAnimation(ecs::Store &store, const core::Name &name, const assets::AnimationData &clip);
 	// Finds a registered clip by name, or null when absent.
 	const assets::AnimationData *FindAnimation(const ecs::Store &store, const core::Name &name);
 
 	// Samples due rigs at current track time and retains bones between evaluations.
+	// An animator with `RootMotion` on has `RootMotionWeight` of joint 0's planar
+	// movement removed, since the simulation moved the body by it.
 	// A track listed in a `scene::AnimationPreview` resource is sampled from there.
 	// Returns the number of Bone rows whose Transform changed.
 	size_t EvaluateAnimations(ecs::Store &store);

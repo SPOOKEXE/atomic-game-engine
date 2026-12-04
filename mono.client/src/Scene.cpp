@@ -18,6 +18,7 @@
 #include <engine/examples/Scene.hpp>
 #include <engine/game/CollisionContent.hpp>
 #include <engine/game/PhysicalParticles.hpp>
+#include <engine/game/RootMotion.hpp>
 #include <engine/game/WeatherGround.hpp>
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/PipelineGraph.hpp>
@@ -913,6 +914,7 @@ namespace client {
 		InstallEffectsPresentation(store, scheduler);
 		InstallControls(store, scheduler);
 		engine::scene::RegisterAnimationClockSystem(scheduler);
+		engine::game::RegisterRootMotionSystem(scheduler);
 		engine::render::RegisterAnimationPresentationSystems(scheduler);
 		engine::scene::RegisterBoneControllerSystem(scheduler);
 
@@ -1193,6 +1195,7 @@ namespace client {
 		InstallEffectsPresentation(store, scheduler);
 		InstallControls(store, scheduler);
 		engine::scene::RegisterAnimationClockSystem(scheduler);
+		engine::game::RegisterRootMotionSystem(scheduler);
 		engine::render::RegisterAnimationPresentationSystems(scheduler);
 		engine::scene::RegisterBoneControllerSystem(scheduler);
 

@@ -517,7 +517,8 @@ namespace engine::scene {
 	// @return How many humanoids were driven.
 	size_t UpdateCharacterControl(ecs::Store &store);
 
-	// Applies each humanoid's move direction and jump to its body.
+	// Applies each humanoid's move direction and jump to its body, plus any
+	// `RootMotionDrive` recorded for that body this tick.
 	//
 	// **In the simulation and against the fixed tick**, because it writes a
 	// `Motion` the physics step integrates. `UpdateCharacterControl` may run in

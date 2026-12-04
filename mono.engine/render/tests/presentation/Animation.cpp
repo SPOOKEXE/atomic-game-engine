@@ -408,3 +408,22 @@ TEST_CASE(
 	(void)render::EvaluateAnimations(store);
 	CHECK(store.Resource<scene::PoseCadenceHistory>()->Poses.empty());
 }
+
+TEST_CASE("root motion takes the weighted planar movement out of the root joint", "[render][animation]") {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	render::RegisterPresentationComponents();
+	ecs::Store store("animation.root-motion-pose");
+	const auto rig = MakeCadencedRig(store);
+	store.GetMutable<scene::AnimationTrack>(rig.Track)->TimePosition = 8;
+	const auto poseAt = [&](bool rootMotion, float weight) {
+		auto *driver = store.GetMutable<scene::Animator>(rig.Animator);
+		driver->RootMotion = rootMotion;
+		driver->RootMotionWeight = weight;
+		(void)render::EvaluateAnimations(store);
+		return store.Get<scene::Bone>(rig.Bone)->Transform.Position.X;
+	};
+	CHECK(poseAt(false, 1) == Catch::Approx(32));
+	CHECK(poseAt(true, 1) == Catch::Approx(0).margin(1e-4));
+	CHECK(poseAt(true, 0.5f) == Catch::Approx(16));
+}

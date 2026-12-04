@@ -5,6 +5,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/Registration.hpp>
 #include <engine/game/PhysicalParticles.hpp>
+#include <engine/game/RootMotion.hpp>
 #include <engine/game/WeatherGround.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/physics/Characters.hpp>
@@ -107,6 +108,8 @@ namespace server {
 		// moves a client-owned character here is its submitted `Motion`.
 		engine::physics::RegisterCharacterSystems(scheduler);
 		engine::scene::RegisterAnimationClockSystem(scheduler);
+		// Root motion moves bodies here, so clients receive it as movement.
+		engine::game::RegisterRootMotionSystem(scheduler);
 
 		// **The respawn loop, and it is here rather than in `physics` because
 		// half of it is `gui`'s.** A spawn is two things: a new body, which is

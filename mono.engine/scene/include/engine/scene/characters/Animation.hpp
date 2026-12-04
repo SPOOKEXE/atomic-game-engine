@@ -21,7 +21,8 @@
 // the rows plus their fixed-tick play-head advance, exactly as it holds a
 // `Sound` without a mixer. `render::EvaluateAnimations` owns the client-side
 // content catalogue, samples clips and writes `Bone::Transform` before the
-// palette is collected.
+// palette is collected. The one exception is joint 0's planar root motion,
+// which `RootMotion.hpp` samples so the simulation can move the body.
 //
 // arch-waiver public-header: scene-side API for the animation handler.
 // `docs/FUTURE_COMPONENTS.md` says what reads these and in what order. Decision
@@ -146,7 +147,9 @@ namespace engine::scene {
 		//
 		// Roblox's `Animator.RootMotionWeight`. Zero is animation in place, which
 		// is what a character driven by a controller wants; one is animation that
-		// drives the body, which is what a cutscene wants.
+		// drives the body, which is what a cutscene wants. The same fraction is
+		// taken out of the root joint's pose, so the rig ends up where the clip
+		// put it. See `RootMotion.hpp`.
 		float RootMotionWeight = 0.0f;
 
 		// Whether the root channel moves the rig at all.

@@ -5,6 +5,7 @@
 #include <engine/scene/UpdateCadence.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/RootMotion.hpp>
 #include <engine/scene/characters/Skinning.hpp>
 
 #include <glm/geometric.hpp>
@@ -113,7 +114,10 @@ namespace engine::render {
 			layer.Weight += weight;
 		}
 
-		core::CFrame PoseOf(uint16_t joint, const std::vector<PlayingTrack> &tracks) {
+		// Blends one joint's channel across the playing tracks. On joint 0,
+		// `rootMotion` of each sample's planar movement since the clip's start is
+		// removed, because `game::ApplyRootMotion` moved the body by that much.
+		core::CFrame PoseOf(uint16_t joint, const std::vector<PlayingTrack> &tracks, float rootMotion) {
 			std::array<Layer, PRIORITIES> layers{};
 			for (const PlayingTrack &playing : tracks) {
 				const assets::AnimationChannel *channel = ChannelFor(*playing.Clip, joint);
@@ -121,11 +125,11 @@ namespace engine::render {
 				if (channel == nullptr || weight <= 0.0f) {
 					continue;
 				}
-				Accumulate(
-					layers[static_cast<size_t>(playing.State->Priority)],
-					Sample(*channel, ClipTime(*playing.State, *playing.Clip)),
-					weight
-				);
+				core::CFrame sample = Sample(*channel, ClipTime(*playing.State, *playing.Clip));
+				if (joint == 0 && rootMotion > 0.0f) {
+					sample = scene::RemoveRootMotion(sample, Sample(*channel, 0.0f), rootMotion);
+				}
+				Accumulate(layers[static_cast<size_t>(playing.State->Priority)], sample, weight);
 			}
 
 			core::CFrame pose;
@@ -178,6 +182,14 @@ namespace engine::render {
 			store.SetResource(AnimationCatalogue{});
 		}
 		store.ResourceMutable<AnimationCatalogue>()->Clips[name.Id()] = clip;
+		// The simulation samples joint 0 for root motion and cannot see this catalogue.
+		scene::RootMotionCurve root;
+		for (const assets::AnimationChannel &channel : clip.Channels) {
+			if (channel.Joint == 0) {
+				root = scene::RootMotionCurveOf(clip.Duration, channel.Keys);
+			}
+		}
+		scene::RecordRootMotion(store, name, std::move(root));
 		return true;
 	}
 
@@ -299,12 +311,14 @@ namespace engine::render {
 				return;
 			}
 
+			const float rootMotion =
+				driver.RootMotion ? std::clamp(driver.RootMotionWeight, 0.0f, 1.0f) : 0.0f;
 			store.EachDescendant(rig, [&](ecs::Entity entity) {
 				const scene::Bone *bone = store.Get<scene::Bone>(entity);
 				if (bone == nullptr || bone->Joint >= skeleton->JointCount) {
 					return;
 				}
-				core::CFrame pose = PoseOf(bone->Joint, tracks);
+				core::CFrame pose = PoseOf(bone->Joint, tracks, rootMotion);
 				pose.Position = pose.Position * skeleton->PoseScale;
 				if (previewed) {
 					preview->Poses.insert_or_assign(entity, pose);

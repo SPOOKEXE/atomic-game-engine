@@ -30,6 +30,7 @@
 #include <engine/game/Play.hpp>
 #include <engine/game/PortalSession.hpp>
 #include <engine/game/Project.hpp>
+#include <engine/game/RootMotion.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/net/Endpoint.hpp>
@@ -390,6 +391,7 @@ namespace server {
 		PlayerPresentations.clear();
 		StopPresentationProducer();
 		ContentShapes.reset();
+		ContentRootMotion.reset();
 		ContentLink.reset();
 		ContentService.reset();
 		ContentOrigin.reset();
@@ -415,6 +417,9 @@ namespace server {
 		engine::game::RecordBuiltinCollisionShapes(store);
 		if (ContentShapes) {
 			engine::game::MergeCollisionShapes(store, *ContentShapes);
+		}
+		if (ContentRootMotion) {
+			engine::game::MergeRootMotionClips(store, *ContentRootMotion);
 		}
 	}
 
@@ -495,6 +500,11 @@ namespace server {
 		if (shapes != 0) {
 			ENGINE_INFO("server: baked collision geometry for {} mesh(es)", shapes);
 		}
+		ContentRootMotion = std::make_unique<engine::scene::RootMotionClips>();
+		const size_t roots = engine::game::AddRootMotionClipsFrom(*ContentRootMotion, *store, *manifest);
+		if (roots != 0) {
+			ENGINE_INFO("server: read root motion for {} animation(s)", roots);
+		}
 		if (!ContentOrigin->Publish(
 				std::make_shared<const cdn::Publication>(*mounted, std::move(*manifest))
 			)) {
@@ -521,6 +531,7 @@ namespace server {
 			}
 			Worlds().Enter(id, [this](engine::ecs::Store &store) {
 				engine::game::MergeCollisionShapes(store, *ContentShapes);
+				engine::game::MergeRootMotionClips(store, *ContentRootMotion);
 			});
 		}
 

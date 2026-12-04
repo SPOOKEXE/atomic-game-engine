@@ -29,6 +29,7 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
+#include <engine/scene/characters/RootMotion.hpp>
 #include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/characters/Tools.hpp>
 #include <engine/scene/content/ContentEffect.hpp>
@@ -2594,6 +2595,30 @@ namespace engine::scene {
 		RegisterWormholeComponents();
 		// Appended for the same reason: streamed terrain chunk records.
 		ecs::Components::Register<TerrainChunk>("scene.TerrainChunk", WriteTerrainChunks, ReadTerrainChunks);
+		// Appended for the same reason: root motion curves and this tick's
+		// drives. Derived from content and tracks, so a restored world starts
+		// empty and its host records the curves again.
+		ecs::Components::Register<RootMotionClips>(
+			"scene.RootMotionClips",
+			[](core::ByteWriter &, const void *, size_t) {},
+			[](core::ByteReader &, void *destination, size_t count) {
+				auto *tables = static_cast<RootMotionClips *>(destination);
+				for (size_t index = 0; index < count; index++) {
+					tables[index].Clips.clear();
+					tables[index].Buffers.clear();
+				}
+			}
+		);
+		ecs::Components::Register<RootMotionDrives>(
+			"scene.RootMotionDrives",
+			[](core::ByteWriter &, const void *, size_t) {},
+			[](core::ByteReader &, void *destination, size_t count) {
+				auto *drives = static_cast<RootMotionDrives *>(destination);
+				for (size_t index = 0; index < count; index++) {
+					drives[index].Bodies.clear();
+				}
+			}
+		);
 		// Appended for the same reason. Runtime affordance state, never saved.
 		ecs::Components::Register<ClimbingAffordance>("scene.ClimbingAffordance", nullptr, nullptr);
 		ecs::Components::Register<AffordanceInteractionLog>("scene.AffordanceInteractionLog", nullptr, nullptr);

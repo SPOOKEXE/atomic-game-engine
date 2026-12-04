@@ -1,0 +1,253 @@
+#include <engine/assets/Animation.hpp>
+#include <engine/assets/ChunkStore.hpp>
+#include <engine/assets/ContentForm.hpp>
+#include <engine/assets/Manifest.hpp>
+#include <engine/core/Bytes.hpp>
+#include <engine/core/Log.hpp>
+#include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Scheduler.hpp>
+#include <engine/ecs/Store.hpp>
+#include <engine/game/RootMotion.hpp>
+#include <engine/scene/Components.hpp>
+#include <engine/scene/characters/Animation.hpp>
+#include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/characters/Skinning.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
+namespace engine::game {
+	namespace {
+		// One animator's movement this tick, in its rig entity's space.
+		struct RigMove {
+			ecs::Entity Rig;
+			core::CFrame Local;
+		};
+
+		const scene::RootMotionCurve *
+		BufferedCurve(ecs::Store &store, scene::RootMotionClips &clips, ecs::Entity buffer) {
+			const scene::AnimationBuffer *source = store.Get<scene::AnimationBuffer>(buffer);
+			if (source == nullptr || source->Data.empty()) {
+				return nullptr;
+			}
+			scene::RootMotionClips::BufferedCurve &cached = clips.Buffers[buffer];
+			if (!cached.Loaded || cached.Revision != source->Revision) {
+				cached.Revision = source->Revision;
+				cached.Loaded = true;
+				cached.Curve.reset();
+				core::ByteReader reader(source->Data);
+				assets::AnimationData decoded;
+				if (assets::Animation::Read(reader, decoded) && reader.AtEnd()) {
+					cached.Curve = RootMotionCurveFrom(decoded);
+				}
+			}
+			return cached.Curve.has_value() ? &*cached.Curve : nullptr;
+		}
+
+		const scene::RootMotionCurve *
+		CurveFor(ecs::Store &store, scene::RootMotionClips &clips, const scene::AnimationClip &clip) {
+			if (clip.Buffer != ecs::NULL_ENTITY) {
+				return BufferedCurve(store, clips, clip.Buffer);
+			}
+			if (!clip.Asset.IsValid()) {
+				return nullptr;
+			}
+			const auto found = clips.Clips.find(clip.Asset.Id());
+			return found == clips.Clips.end() ? nullptr : &found->second;
+		}
+
+		// The live humanoid's body when the rig sits in a character, else null.
+		ecs::Entity CharacterBody(const ecs::Store &store, ecs::Entity rig) {
+			for (ecs::Entity walk = rig; walk != ecs::NULL_ENTITY; walk = store.ParentOf(walk)) {
+				const scene::Character *character = store.Get<scene::Character>(walk);
+				if (character == nullptr) {
+					continue;
+				}
+				const scene::Humanoid *humanoid = store.Get<scene::Humanoid>(character->Humanoid);
+				if (humanoid == nullptr || !humanoid->Enabled || scene::IsDead(*humanoid)) {
+					return ecs::NULL_ENTITY;
+				}
+				return humanoid->RootPart == ecs::NULL_ENTITY ? character->Humanoid : humanoid->RootPart;
+			}
+			return ecs::NULL_ENTITY;
+		}
+
+		// The nearest model at or above the rig, or the rig itself.
+		ecs::Entity MovedRoot(const ecs::Store &store, ecs::Entity rig) {
+			const ecs::ClassId model = scene::ModelClass();
+			for (ecs::Entity walk = rig; walk != ecs::NULL_ENTITY; walk = store.ParentOf(walk)) {
+				if (ecs::Classes::IsA(store.ClassOf(walk), model) && store.Has<scene::Transform>(walk)) {
+					return walk;
+				}
+			}
+			return rig;
+		}
+
+		void MoveRigidly(ecs::Store &store, ecs::Entity root, const core::CFrame &world) {
+			const auto move = [&](ecs::Entity entity) {
+				if (scene::Transform *placed = store.GetMutable<scene::Transform>(entity)) {
+					placed->Frame = world * placed->Frame;
+				}
+			};
+			move(root);
+			store.EachDescendant(root, move);
+		}
+	}
+
+	std::optional<scene::RootMotionCurve> RootMotionCurveFrom(const assets::AnimationData &clip) {
+		for (const assets::AnimationChannel &channel : clip.Channels) {
+			if (channel.Joint == 0 && !channel.Keys.empty() && clip.Duration > 0.0f) {
+				return scene::RootMotionCurveOf(clip.Duration, channel.Keys);
+			}
+		}
+		return std::nullopt;
+	}
+
+	size_t AddRootMotionClipsFrom(
+		scene::RootMotionClips &into, const assets::ChunkStore &chunks, const assets::Manifest &manifest
+	) {
+		size_t added = 0;
+		for (const assets::AssetEntry &entry : manifest.Assets()) {
+			// Texture sequences share the animation kind and carry no joints.
+			if (entry.Kind != assets::AssetKind::Animation ||
+				assets::FormOfName(entry.Name) == assets::ContentForm::ASeq) {
+				continue;
+			}
+			const core::Name name(entry.Name);
+			if (!name.IsValid()) {
+				continue;
+			}
+			const std::optional<std::vector<std::byte>> bytes = chunks.ReadAsset(entry);
+			if (!bytes) {
+				ENGINE_WARN("root motion: {} is in the manifest and not in the store", entry.Name);
+				continue;
+			}
+			core::ByteReader reader(*bytes);
+			assets::AnimationData clip;
+			if (!assets::Animation::Read(reader, clip)) {
+				ENGINE_WARN("root motion: {} is not an animation this engine reads", entry.Name);
+				continue;
+			}
+			if (std::optional<scene::RootMotionCurve> curve = RootMotionCurveFrom(clip)) {
+				into.Clips.insert_or_assign(name.Id(), std::move(*curve));
+				added++;
+			}
+		}
+		return added;
+	}
+
+	void MergeRootMotionClips(ecs::Store &store, const scene::RootMotionClips &clips) {
+		if (store.Resource<scene::RootMotionClips>() == nullptr) {
+			store.SetResource(scene::RootMotionClips{});
+		}
+		auto &held = store.ResourceMutable<scene::RootMotionClips>()->Clips;
+		for (const auto &[name, curve] : clips.Clips) {
+			held.insert_or_assign(name, curve);
+		}
+	}
+
+	size_t ApplyRootMotion(ecs::Store &store) {
+		if (store.Resource<scene::RootMotionDrives>() == nullptr) {
+			store.SetResource(scene::RootMotionDrives{});
+		}
+		store.ResourceMutable<scene::RootMotionDrives>()->Bodies.clear();
+
+		const float delta = static_cast<float>(store.Time().Delta);
+		if (!(delta > 0.0f) || !std::isfinite(delta)) {
+			return 0;
+		}
+		if (store.Resource<scene::RootMotionClips>() == nullptr) {
+			store.SetResource(scene::RootMotionClips{});
+		}
+		scene::RootMotionClips &clips = *store.ResourceMutable<scene::RootMotionClips>();
+
+		// Gathered first and applied after, so no placement changes under the walk.
+		std::vector<RigMove> moves;
+		store.Each<const scene::Animator>([&](ecs::Entity animator, const scene::Animator &driver) {
+			if (!driver.RootMotion || !(driver.RootMotionWeight > 0.0f)) {
+				return;
+			}
+			const ecs::Entity rig = scene::RigFor(store, animator);
+			const scene::Skeleton *skeleton = store.Get<scene::Skeleton>(rig);
+			if (skeleton == nullptr || !std::isfinite(skeleton->PoseScale) || skeleton->PoseScale <= 0) {
+				return;
+			}
+
+			// Tracks blend by weight, normalised once their weights pass one, the
+			// way a single layer of the pose evaluator blends them.
+			core::Vector3 translation;
+			float yaw = 0.0f;
+			float total = 0.0f;
+			store.EachDescendant(animator, [&](ecs::Entity entity) {
+				const scene::AnimationTrack *track = store.Get<scene::AnimationTrack>(entity);
+				if (track == nullptr || !track->Playing || track->Clip == ecs::NULL_ENTITY) {
+					return;
+				}
+				const float weight = std::clamp(track->Weight, 0.0f, 1.0f);
+				const scene::AnimationClip *reference = store.Get<scene::AnimationClip>(track->Clip);
+				if (!(weight > 0.0f) || reference == nullptr || !scene::ClipFitsRig(*reference, *skeleton)) {
+					return;
+				}
+				const scene::RootMotionCurve *curve = CurveFor(store, clips, *reference);
+				if (curve == nullptr) {
+					return;
+				}
+				const scene::AnimationTrack next = scene::AdvancedAnimationTrack(*track, delta);
+				const core::CFrame moved =
+					scene::RootMotionBetween(*curve, track->Looped, track->TimePosition, next.TimePosition);
+				translation = translation + moved.Position * weight;
+				yaw += scene::RootMotionYaw(moved) * weight;
+				total += weight;
+			});
+			if (!(total > 0.0f)) {
+				return;
+			}
+			const float scale = std::clamp(driver.RootMotionWeight, 0.0f, 1.0f) / std::max(total, 1.0f);
+			core::CFrame local = core::CFrame::FromAxisAngle(core::Vector3::YAxis, yaw * scale);
+			local.Position = translation * (scale * skeleton->PoseScale);
+			moves.push_back(RigMove{rig, local});
+		});
+
+		auto &drives = store.ResourceMutable<scene::RootMotionDrives>()->Bodies;
+		for (const RigMove &move : moves) {
+			const ecs::Entity body = CharacterBody(store, move.Rig);
+			const scene::Transform *bodyPlaced = store.Get<scene::Transform>(body);
+			if (body != ecs::NULL_ENTITY && bodyPlaced != nullptr) {
+				// Through the controller: the movement becomes this tick's velocity.
+				const scene::Transform *rigPlaced = store.Get<scene::Transform>(move.Rig);
+				const core::CFrame rigWorld = rigPlaced != nullptr ? rigPlaced->Frame : bodyPlaced->Frame;
+				const core::Vector3 world = rigWorld.VectorToWorldSpace(move.Local.Position);
+				scene::RootMotionDrive &drive = drives[body];
+				drive.Linear.X += world.X / delta;
+				drive.Linear.Z += world.Z / delta;
+				drive.YawRadiansPerSecond += scene::RootMotionYaw(move.Local) / delta;
+				continue;
+			}
+
+			const ecs::Entity root = MovedRoot(store, move.Rig);
+			const scene::Transform *rigPlaced = store.Get<scene::Transform>(move.Rig);
+			const scene::Transform *rootPlaced = store.Get<scene::Transform>(root);
+			if (rootPlaced == nullptr) {
+				continue;
+			}
+			const core::CFrame rigWorld = rigPlaced != nullptr ? rigPlaced->Frame : rootPlaced->Frame;
+			MoveRigidly(store, root, rigWorld * move.Local * rigWorld.Inverse());
+		}
+		return moves.size();
+	}
+
+	void RegisterRootMotionSystem(ecs::Scheduler &scheduler) {
+		if (scheduler.HasSystem("animation.root-motion", ecs::Phase::PreSimulation)) return;
+		scheduler.Add(
+			"animation.root-motion",
+			ecs::Phase::PreSimulation,
+			[](ecs::Store &store) {
+				if (store.AdoptOnly()) return;
+				(void)ApplyRootMotion(store);
+			},
+			ecs::SystemOrder{{}, {}, {"character.control"}, {"character.link"}}
+		);
+	}
+}

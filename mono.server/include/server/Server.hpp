@@ -60,6 +60,7 @@ namespace engine::assets {
 namespace engine::scene {
 	struct ClientVisibilitySurvey;
 	struct CollisionShapes;
+	struct RootMotionClips;
 }
 
 namespace engine::game {
@@ -948,7 +949,8 @@ namespace server {
 		// one before any content exists, and `ContentShapes` when the store has
 		// been read. Called beside `PrepareSimulation`, so every world this
 		// process simulates gets it and the default Luau benchmark scene - which
-		// has no physics at all - does not.
+		// has no physics at all - does not. The store's root motion curves come
+		// with it.
 		void InstallCollisionShapes(engine::ecs::Store &store);
 
 		// Installs the systems and services used by a factory candidate world.
@@ -1215,6 +1217,12 @@ namespace server {
 		// of eight worlds would otherwise run quickhull eight times over the same
 		// meshes to produce eight identical tables.
 		std::unique_ptr<engine::scene::CollisionShapes> ContentShapes;
+
+		// Root channels of the store's animations, read once beside
+		// `ContentShapes` for the same reason and merged into each world by
+		// `InstallCollisionShapes`, so root motion moves bodies on this host.
+		// Null without a `--content-store`.
+		std::unique_ptr<engine::scene::RootMotionClips> ContentRootMotion;
 
 		// One VM per world, while a game file is being hosted.
 		//

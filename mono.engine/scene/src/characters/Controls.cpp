@@ -10,6 +10,7 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
+#include <engine/scene/characters/RootMotion.hpp>
 #include <engine/scene/portals/PortalTransform.hpp>
 
 #include <algorithm>
@@ -634,6 +635,8 @@ namespace engine::scene {
 		const ecs::Entity cameraRoot =
 			active == nullptr ? ecs::NULL_ENTITY : CameraSubjectRoot(store, active->Entity);
 
+		const RootMotionDrives *drives = store.Resource<RootMotionDrives>();
+
 		size_t moved = 0;
 		store.Each<Humanoid>([&](ecs::Entity entity, Humanoid &humanoid) {
 			ClampHealth(humanoid);
@@ -669,6 +672,15 @@ namespace engine::scene {
 				// A body with no pose has no facing to turn from.
 				placed != nullptr ? delta : 0.0f
 			);
+			// Root motion rides on top of the walk, so the clip moves the body
+			// through the same velocity the solver and the wall clip see.
+			if (drives != nullptr) {
+				if (const auto drive = drives->Bodies.find(body); drive != drives->Bodies.end()) {
+					found->Linear.X += drive->second.Linear.X;
+					found->Linear.Z += drive->second.Linear.Z;
+					found->Angular.Y += drive->second.YawRadiansPerSecond;
+				}
+			}
 			moved++;
 		});
 
