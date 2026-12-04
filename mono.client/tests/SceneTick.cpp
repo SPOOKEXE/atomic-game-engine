@@ -1357,8 +1357,9 @@ TEST_CASE("the panels render a real tick's data", "[demo]") {
 	// of the tick and once before collection. World membership syncs before
 	// physics and again at the end of the tick. Wormhole frames precede
 	// simulation, riders follow physics and the eye follows the camera; cloth
-	// and soft bodies step with simulation.
-	REQUIRE(timings.size() == 43);
+	// and soft bodies step with simulation. Scripts get RenderStepped before
+	// the camera is placed.
+	REQUIRE(timings.size() == 44);
 	const auto hasTiming = [&timings](const std::string_view name) {
 		return std::ranges::any_of(timings, [name](const auto &timing) { return timing.Name == name; });
 	};
@@ -1368,6 +1369,7 @@ TEST_CASE("the panels render a real tick's data", "[demo]") {
 	CHECK(hasTiming("sync-rendered-tick"));
 	CHECK(hasTiming("scene.world-membership"));
 	CHECK(hasTiming("scene.world-membership.late"));
+	CHECK(hasTiming("script-render-stepped"));
 	for (const auto name :
 		 {"wormhole.frames", "wormhole.ride", "wormhole.camera", "deform.cloth", "deform.softbody"}) {
 		CAPTURE(name);

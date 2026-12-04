@@ -1119,6 +1119,13 @@ namespace engine::physics {
 			return wanted;
 		}
 		const std::vector<Pair> pairs = ResolvePairs(store);
+		// Outside every throat and entering none, the owner's pose is handed
+		// back exactly, so an eye that only moves in flat space never drifts by
+		// rounding and never looks moved when it is not.
+		if (!ride.Rider && FirstCaptureOf(pairs, ride.Written.Position, wanted.Position).Into == nullptr) {
+			ride.Written = wanted;
+			return wanted;
+		}
 		glm::quat rotation = glm::normalize(turn * ride.Written.Rotation());
 		Vector3 position = ride.Written.Position;
 		double distance = move.Magnitude();
