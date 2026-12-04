@@ -22,6 +22,7 @@
 
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/gui/Services.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Characters.hpp>
@@ -136,6 +137,9 @@ namespace studio {
 			// a quick tap still reaches the world once.
 			for (const KeyCode key : PlayedInput->Translator.PendingPresentation().KeyPresses)
 				input->Down.Set(key, true);
+			// While a TextBox has the keyboard, keys are typing: nobody moves
+			// and no `InputBegan` fires for them, as in the client.
+			if (engine::gui::FocusedTextBox(store) != engine::ecs::NULL_ENTITY) input->Down = {};
 			if (input->Down.Any()) input->LastSource = engine::scene::InputSource::Keyboard;
 
 			// Turning needs the right button held, which is `scene::

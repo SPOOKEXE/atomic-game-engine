@@ -31,9 +31,9 @@
 #include <engine/examples/DemosLoader.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/game/Play.hpp>
-#include <engine/game/TextChat.hpp>
 #include <engine/game/PortalSession.hpp>
 #include <engine/game/Project.hpp>
+#include <engine/game/TextChat.hpp>
 #include <engine/gui/Compile.hpp>
 #include <engine/gui/Components.hpp>
 #include <engine/gui/Layout.hpp>
@@ -2445,6 +2445,10 @@ namespace client {
 		const uint8_t buttonTaps = state->PressedButtons;
 
 		*state = Input.State();
+		// While a TextBox has the keyboard, keys are typing: nobody moves and
+		// no `InputBegan` fires for them. Escape and Return still reach the
+		// box through the gui router.
+		if (TextInputActive) state->Down = {};
 		state->Behaviour = wanted;
 		state->MouseIconEnabled = wantedIcon;
 		state->Pressed = taps;
@@ -2774,95 +2778,19 @@ namespace client {
 		if (Connection == nullptr || !ReportedJoin) return;
 
 		Universe_->Enter(Replicated, [this, nowSeconds](engine::ecs::Store &store) {
-			std::vector<engine::script::TextChatSendRequest> sends = engine::script::TakeTextChatOutbox(store);
+			std::vector<engine::script::TextChatSendRequest> sends =
+				engine::script::TakeTextChatOutbox(store);
 			for (size_t index = 0; index < sends.size(); index++) {
 				const std::vector<std::byte> message = engine::game::EncodeTextChatSend(sends[index]);
 				if (message.empty() || Connection->SendUser(message, nowSeconds)) continue;
 				// No room on the link: the rest wait, in order, for the next frame.
 				auto &outbox = engine::script::ReachTextChat(store).Outbox;
-				outbox.insert(outbox.begin(), sends.begin() + static_cast<std::ptrdiff_t>(index), sends.end());
+				outbox.insert(
+					outbox.begin(), sends.begin() + static_cast<std::ptrdiff_t>(index), sends.end()
+				);
 				return;
 			}
 		});
-	}
-
-	engine::world::WorldId Client::ChatWorld() const {
-		if (Connection != nullptr && ReportedJoin && Replicated.IsValid()) return Replicated;
-		return Rendered;
-	}
-
-	bool Client::HandleChatEvent(const SDL_Event &event) {
-		const bool blocked = Menu.IsOpen();
-		if (event.type == SDL_EVENT_TEXT_INPUT) {
-			if (!Chat.IsOpen() || blocked || event.text.text == nullptr) return false;
-			Chat.Type(event.text.text);
-			PresentationInvalidated = true;
-			return true;
-		}
-		if (event.type == SDL_EVENT_KEY_UP) return Chat.IsOpen() && !blocked;
-		if (event.type != SDL_EVENT_KEY_DOWN) return false;
-
-		engine::gui::ChatKey key;
-		switch (event.key.key) {
-		case SDLK_SLASH:
-			// A focused game TextBox owns the keyboard, so "/" is its character.
-			if (!Chat.IsOpen() && TextInputActive) return false;
-			key = engine::gui::ChatKey::Slash;
-			break;
-		case SDLK_RETURN:
-		case SDLK_KP_ENTER:
-			key = engine::gui::ChatKey::Enter;
-			break;
-		case SDLK_ESCAPE:
-			key = engine::gui::ChatKey::Escape;
-			break;
-		case SDLK_BACKSPACE:
-			key = engine::gui::ChatKey::Backspace;
-			break;
-		default:
-			// Every other key is typing while the entry is open.
-			return Chat.IsOpen() && !blocked;
-		}
-		engine::gui::ChatKeyResult result = Chat.Key(key, blocked);
-		if (!result.Send.empty()) ChatToSend = std::move(result.Send);
-		if (result.Consumed) PresentationInvalidated = true;
-		return result.Consumed;
-	}
-
-	void Client::PumpChat() {
-		// An ESC menu opened by something other than a key still closes the entry.
-		if (Menu.IsOpen() && Chat.IsOpen()) Chat.Close();
-
-		const engine::world::WorldId world = ChatWorld();
-		if (!world.IsValid()) return;
-		if (world != ChatLogWorld) {
-			ChatLogWorld = world;
-			ChatCursor = 1;
-		}
-		std::string text = std::move(ChatToSend);
-		ChatToSend.clear();
-		const bool remote = world == Replicated && Connection != nullptr;
-		Universe_->Enter(world, [this, remote, &text](engine::ecs::Store &store) {
-			if (!text.empty()) {
-				if (remote) {
-					(void)engine::script::QueueTextChat(store, engine::script::TEXT_CHAT_GENERAL, text);
-				} else {
-					// A local scene is its own authority, speaking as its local player.
-					const auto *local = store.Resource<engine::scene::LocalPlayer>();
-					(void)engine::script::SubmitTextChat(
-						store,
-						local == nullptr ? engine::ecs::NULL_ENTITY : local->Instance,
-						engine::script::TEXT_CHAT_GENERAL,
-						text
-					);
-				}
-			}
-			for (const engine::script::TextChatMessage &message :
-				 engine::script::TakeTextChatRecords(store, ChatCursor)) {
-				if (const auto line = client::ChatLineOf(message)) Chat.Push(line->Text, line->Notice);
-			}
-		});
-		if (Chat.Revision() != ChatDrawn) PresentationInvalidated = true;
 	}
 
 	void Client::PumpEvents() {
@@ -3139,9 +3067,13 @@ namespace client {
 				// typing in its filters) before the game sees it.
 				if (Debug.ProcessEvent(event)) debugPanelConsumedEvent = true;
 
-				// The chat entry, while open, owns the keyboard: Esc closes it
-				// rather than opening the menu, and typing moves nobody.
-				if (!debugPanelConsumedEvent && HandleChatEvent(event)) continue;
+				// A focused TextBox owns Escape: it releases the box, through the
+				// gui router, rather than opening the menu.
+				if (!debugPanelConsumedEvent && TextInputActive && event.type == SDL_EVENT_KEY_DOWN &&
+					event.key.key == SDLK_ESCAPE && !Menu.IsOpen()) {
+					Input.HandleEvent(event);
+					continue;
+				}
 
 				Actions.HandleEvent(event);
 
@@ -3270,11 +3202,6 @@ namespace client {
 		// state also prevents a key held before opening the menu from continuing
 		// to drive a character behind it.
 		if (Menu.IsOpen()) {
-			Input.ReleaseAll();
-		}
-
-		PumpChat();
-		if (Chat.IsOpen()) {
 			Input.ReleaseAll();
 		}
 
@@ -4347,8 +4274,7 @@ namespace client {
 				PanelsShown != (Settings.ShowStatistics || Settings.ShowNetwork || Settings.ShowFrameGraph) ||
 				SettingsMenuDrawn != Menu.IsOpen() || PanelTab != Settings.Tab ||
 				PanelScroll != ProfilerScroll || PanelDepth != ProfilerDepth || PanelWidth != pixelWidth ||
-				PanelHeight != pixelHeight || ScreenshotToastDrawn != (Clock.Now() < ScreenshotToastUntil) ||
-				ChatDrawn != Chat.Revision();
+				PanelHeight != pixelHeight || ScreenshotToastDrawn != (Clock.Now() < ScreenshotToastUntil);
 
 			const bool redraw =
 				Menu.IsOpen() || settingsChanged || Clock.Now() - PanelsDrawn >= PANEL_UPDATE_SECONDS;
@@ -4363,7 +4289,6 @@ namespace client {
 				PanelWidth = pixelWidth;
 				PanelHeight = pixelHeight;
 				ScreenshotToastDrawn = Clock.Now() < ScreenshotToastUntil;
-				ChatDrawn = Chat.Revision();
 			}
 
 			if (!redraw) {
@@ -4372,7 +4297,7 @@ namespace client {
 				// next panel shows several frames added together.
 				Metrics::Clear();
 			} else if (Settings.ShowStatistics || Settings.ShowNetwork || Settings.ShowFrameGraph ||
-					   Menu.IsOpen() || !Chat.Lines().empty() || Chat.IsOpen()) {
+					   Menu.IsOpen()) {
 				SystemTimings.clear();
 				Universe_->Enter(Rendered, [this](engine::ecs::Store &, engine::ecs::Scheduler &systems) {
 					for (const auto &timing : systems.Timings()) {
@@ -4452,7 +4377,6 @@ namespace client {
 
 				Overlay.Resize(pixelWidth, pixelHeight);
 				engine::render::DrawDebugPanels(Overlay, panels);
-				DrawChatWindow(Overlay, Chat, !Menu.IsOpen());
 				if (Menu.IsOpen()) {
 					DrawSettingsMenu(Overlay, Settings, Menu, MenuActions);
 				}
@@ -5016,7 +4940,7 @@ namespace client {
 				// changed it.** A click that lands on a box has to reach the
 				// window on the frame it happened, or the first character somebody
 				// types is the one SDL was never asked for.
-				wantsTextInput = engine::gui::FocusedTextBox(store) != engine::ecs::NULL_ENTITY || Chat.IsOpen();
+				wantsTextInput = engine::gui::FocusedTextBox(store) != engine::ecs::NULL_ENTITY;
 
 				const bool hasInterfaceCommands = !InterfaceList.Commands().Commands.empty();
 				// The compiler signature includes its store, so a world switch always

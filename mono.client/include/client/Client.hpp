@@ -69,7 +69,6 @@
 #include <client/Options.hpp>
 #include <client/ProceduralContent.hpp>
 #include <client/Scene.hpp>
-#include <client/ChatWindow.hpp>
 #include <client/SettingsMenu.hpp>
 #include <client/Sounds.hpp>
 #include <client/WeatherSounds.hpp>
@@ -219,16 +218,8 @@ namespace client {
 		// @param world The world going away.
 		void ForgetWorldPipeline(engine::world::WorldId world);
 		void SubmitTeleportRequests(double nowSeconds);
-		// Sends the replica's queued `TextChatService` sends to the server.
+		// Sends the replica's queued `ChatChannel:SendAsync` sends to the server.
 		void SubmitTextChat(double nowSeconds);
-		// The world whose chat log the window shows and sends into: the
-		// replica once joined, otherwise the local scene.
-		engine::world::WorldId ChatWorld() const;
-		// Feeds one window event to the chat window. True when the window
-		// took it, so neither the action layer nor game input sees it.
-		bool HandleChatEvent(const SDL_Event &event);
-		// Copies new log entries into the window and sends what it typed.
-		void PumpChat();
 		// Exit code for a run whose heap kept climbing, and for one that was
 		// asked to check and could not.
 		//
@@ -666,14 +657,6 @@ namespace client {
 		client::SettingsMenu Menu;
 		std::vector<engine::gui::SettingsMenuAction> MenuActions;
 		bool SettingsMenuDrawn = false;
-		// The default chat window. Presentation state, like the menu: the log it
-		// shows is `TextChatService`'s, read through `ChatCursor`.
-		engine::gui::ChatWindow Chat;
-		engine::world::WorldId ChatLogWorld;
-		uint64_t ChatCursor = 1;
-		size_t ChatDrawn = 0;
-		// What Enter handed back this frame, sent by `PumpChat`.
-		std::string ChatToSend;
 		// The interface world and value last written to `GuiService.MenuIsOpen`.
 		engine::world::WorldId MenuOpenWorld;
 		bool MenuOpenApplied = false;

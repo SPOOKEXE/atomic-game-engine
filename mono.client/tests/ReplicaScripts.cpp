@@ -15,6 +15,7 @@
 // populated the world before `BuildReplicatedWorld` would be testing
 // `RunWorldScripts`, which is the host path and not this one.
 
+#include <engine/core/Paths.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Scheduler.hpp>
@@ -29,15 +30,20 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/characters/Input.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/SourceCache.hpp>
+#include <engine/script/TextChatService.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/Postbox.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <client/DefaultChat.hpp>
 #include <client/Replicated.hpp>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -568,4 +574,102 @@ end)
 		drawn++;
 	});
 	CHECK(drawn == 3);
+}
+
+TEST_CASE(
+	"the default chat window draws mixed-case lines as interface text and sends what is typed",
+	"[client][replication][scripting][chat]"
+) {
+	Replica replica;
+	replica.Arrive();
+	engine::world::Replica marker;
+	marker.Joined = true;
+	replica.World.SetResource(marker);
+	replica.Adopt();
+
+	// The window installs once joined and starts on the following tick.
+	replica.Tick();
+	replica.Tick();
+	INFO(replica.Scripts->LastError());
+	const Entity playerGui = replica.ContainerOf(replica.Local, engine::gui::PLAYER_GUI);
+	const Entity screen = replica.World.FindFirstChild(playerGui, "Chat");
+	REQUIRE(screen != NULL_ENTITY);
+	CHECK(
+		client::IsDefaultChat(
+			replica.World,
+			replica.World.FindFirstChild(
+				engine::scene::ServiceOf(replica.World, engine::ecs::Classes::Find(Name("ReplicatedFirst"))),
+				client::DEFAULT_CHAT_NAME
+			)
+		)
+	);
+
+	engine::script::TextChatMessage message;
+	message.Channel = "General";
+	message.SenderName = "Alice";
+	message.Text = "Aa caf\xC3\xA9";
+	engine::script::AcceptTextChatMessage(replica.World, message);
+	replica.Tick();
+
+	// The line reaches the compiled list as text shaped with the interface
+	// fonts, where "A" and "a" are two glyphs.
+	const std::filesystem::path previous = engine::core::Paths::Assets();
+	engine::core::Paths::SetAssetsOverride(engine::core::Paths::Base());
+	std::ifstream file(engine::core::Paths::Fonts() / "Inter.ttf", std::ios::binary);
+	engine::core::Paths::SetAssetsOverride(previous);
+	REQUIRE(file);
+	const std::string raw{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+	engine::gui::FontPackage fonts;
+	REQUIRE(fonts.Add(
+		Name("fonts/Inter.ttf"),
+		engine::gui::FontFace::Regular,
+		{reinterpret_cast<const std::byte *>(raw.data()), raw.size()}
+	));
+
+	engine::gui::CompileRequest request;
+	request.Display.Width = 800.0f;
+	request.Display.Height = 600.0f;
+	request.ScreenGuis = engine::gui::ScreenGuiSource::PlayerGui;
+	request.Fonts = &fonts;
+	request.Viewer = replica.Local;
+	engine::gui::Layout(replica.World, request.Display);
+	engine::gui::Compiled list;
+	list.Rebuild(replica.World, request);
+	const engine::gui::DrawCommand *line = nullptr;
+	for (const engine::gui::DrawCommand &command : list.Commands().Commands) {
+		if (command.Kind == engine::gui::DrawKind::Text && command.Text == "Alice: Aa caf\xC3\xA9")
+			line = &command;
+	}
+	REQUIRE(line != nullptr);
+	REQUIRE(line->Shaping.Status == engine::gui::TextShapeStatus::Ok);
+	const auto glyphAt = [&](uint32_t source) {
+		for (const auto &glyph : line->Shaping.Glyphs)
+			if (glyph.SourceByte == source) return glyph.Index;
+		return UINT32_MAX;
+	};
+	CHECK(glyphAt(7) != UINT32_MAX);
+	CHECK(glyphAt(8) != UINT32_MAX);
+	CHECK(glyphAt(7) != glyphAt(8));
+
+	// "/" focuses the entry; what is typed and submitted is queued for the host.
+	auto *input = replica.World.ResourceMutable<engine::scene::InputState>();
+	REQUIRE(input != nullptr);
+	input->Down.Set(engine::scene::KeyCode::Slash, true);
+	replica.Tick();
+	input = replica.World.ResourceMutable<engine::scene::InputState>();
+	input->Down = {};
+	const Entity entry = replica.World.FindFirstChild(screen, "Entry", true);
+	REQUIRE(entry != NULL_ENTITY);
+	CHECK(engine::gui::FocusedTextBox(replica.World) == entry);
+	REQUIRE(replica.Scripts->Run(
+		"local entry = game:GetService('Players').LocalPlayer.PlayerGui.Chat.Window.Entry\n"
+		"entry:VirtualText('Hello There')\n"
+		"entry:VirtualSubmit()\n",
+		"type"
+	));
+	const auto sends = engine::script::TakeTextChatOutbox(replica.World);
+	REQUIRE(sends.size() == 1);
+	CHECK(sends[0].Channel == "General");
+	CHECK(sends[0].Text == "Hello There");
+	CHECK(engine::gui::FocusedTextBox(replica.World) == NULL_ENTITY);
 }

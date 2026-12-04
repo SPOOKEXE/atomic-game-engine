@@ -38,8 +38,10 @@
 #include <engine/script/Instances.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/weather/Clock.hpp>
+#include <engine/world/Postbox.hpp>
 
 #include <algorithm>
+#include <client/DefaultChat.hpp>
 #include <client/Replicated.hpp>
 #include <client/Scene.hpp>
 #include <cstdlib>
@@ -777,6 +779,24 @@ namespace client {
 			engine::ecs::SystemLifetime::WorldBound
 		);
 
+		// The default chat window, once the join has built `ReplicatedFirst`
+		// and named the local player. Its script starts with the next
+		// `UpdateScripts`, like one that arrived over the wire.
+		scheduler.Add(
+			"replica-default-chat",
+			Phase::PreSimulation,
+			[installed = engine::ecs::NULL_ENTITY](Store &world) mutable {
+				if (IsDefaultChat(world, installed)) return;
+				const auto *replica = world.Resource<engine::world::Replica>();
+				if (replica == nullptr || !replica->Joined ||
+					world.Resource<engine::scene::LocalPlayer>() == nullptr)
+					return;
+				installed = InstallDefaultChat(world);
+			},
+			{},
+			engine::ecs::SystemLifetime::WorldBound
+		);
+
 		return runtime;
 	}
 
@@ -789,7 +809,7 @@ namespace client {
 	) {
 		std::vector<Entity> arrived = engine::script::ClientScriptsIn(store);
 		std::erase_if(arrived, [&](Entity script) {
-			return !engine::script::ActiveSourceOf(store, script).IsValid();
+			return !engine::script::ActiveSourceOf(store, script).IsValid() || IsDefaultChat(store, script);
 		});
 		if (arrived.empty()) return nullptr;
 		settled = true;
@@ -800,6 +820,9 @@ namespace client {
 			return engine::script::ActiveLanguageOf(store, script) == current.Which();
 		});
 		if (language == current.Which() || anyCurrent) return nullptr;
+
+		// The default chat window is Luau, and one world runs one language.
+		if (language != engine::script::Language::Luau) RemoveDefaultChat(store);
 
 		engine::script::RuntimeLimits limits = runtimeLimits;
 		limits.Role = engine::script::HostRole::OfClient();
