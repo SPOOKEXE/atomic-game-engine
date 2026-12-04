@@ -403,17 +403,16 @@ namespace studio {
 			 std::string_view(PLAYGROUND_WORLD),
 			 "Playground.luau",
 			 "PlaygroundPad.luau",
-			 "Half of the teleport pair - walk onto a pad and arrive in the arena. "
-			 "The pad is "
-			 "its own script because a scene naming a destination only works in a "
-			 "universe "
-			 "that has one.",
+			 "A morning meadow with a spiral stair, stepping stones and a beam to "
+			 "climb, and half of the teleport pair: walk onto a pad and arrive in the "
+			 "arena. The pad is its own script because a scene naming a destination "
+			 "only works in a universe that has one.",
 			 false},
 			{"arena",
 			 std::string_view(ARENA_WORLD),
 			 "Arena.luau",
 			 "ArenaPad.luau",
-			 "The other half of the teleport pair.",
+			 "A torchlit arena at dusk, and the other half of the teleport pair.",
 			 false},
 			{"immersive-one",
 			 std::string_view(IMMERSIVE_ONE),
@@ -437,7 +436,7 @@ namespace studio {
 			 "Magic",
 			 "Magic.luau",
 			 "",
-			 "Spells fired at generated terrain, which they dig holes in. The whole "
+			 "Spells fired at a snowy highland, which they dig holes in. The whole "
 			 "stack from "
 			 "a spell graph to a crater, through Luau modules ported from a Rojo "
 			 "project without "

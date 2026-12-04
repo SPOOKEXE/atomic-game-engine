@@ -878,8 +878,7 @@ Three things hold it up, and two of them are only obvious once broken:
 - **The depth is part of a surface's signature.** A surface whose signature has not moved is not
   redrawn - so without this the measurement says "one deeper", nothing refreshes, the deeper level is
   never drawn, and the next frame measures the same shallow answer. The facing-pane corridor in
-  `Mirrors-1-world.luau` sat at one
-  level for ever. Found by running it.
+  `Mirrors-1-world.luau` sat at one level for ever. Found by running it.
 - **The probe is written back only where the pass actually ran.** Writing on a skipped frame says
   "nothing resolved" and throws away what the drawing frames worked out.
 - **"Would one more level render" and not "is a pane visible".** An edge-on pane is visible and draws
