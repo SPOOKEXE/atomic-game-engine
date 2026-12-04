@@ -982,8 +982,18 @@ namespace engine::physics {
 		// the store is what makes the claim above short enough to check.
 		{
 			ENGINE_PROFILE_CAT("physics.solve-wake", core::ProfileCategory::Physics);
-			for (SolverBody &body : bodies) {
-				body.Asleep = body.Movable && world->Sleeping(body.Owner);
+			// Bodies and the resting list are both sorted by owner, so one merge
+			// answers `PhysicsWorld::Sleeping` for every body.
+			{
+				const std::vector<RestingBody> &resting = PipelineInternals::Resting(*world);
+				size_t cursor = 0;
+				for (SolverBody &body : bodies) {
+					while (cursor < resting.size() && resting[cursor].Owner.Id < body.Owner.Id)
+						cursor++;
+					const bool listed = cursor < resting.size() && resting[cursor].Owner == body.Owner &&
+										resting[cursor].Asleep;
+					body.Asleep = body.Movable && listed;
+				}
 			}
 
 			// --- wake ------------------------------------------------------------
