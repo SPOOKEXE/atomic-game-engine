@@ -26,6 +26,15 @@ Make replication scale with moving parts and clients.
   score (`mono.server`'s eye-distance falloff), waiting time and the
   starvation deadline order them and `Pack` stops at the byte budget. The
   reachable-row bound counts a pose row without a handle.
+- **Kinematic grid (step 7).** An anchored part that moves out of the cells
+  the static grid holds it in moves to a small grid of its own
+  (`PhysicsWorld::KinematicIndex`) instead of rebuilding every static
+  collider. It keeps its static slot, record and shape, so pair encoding,
+  `NarrowPhase` and the solver are unchanged; `QueryStatic` drops its stale
+  static entry and walks the kinematic grid too, in `BroadPhase`,
+  `Continuous`, `Characters` and `Query`. Movers return by one static rebuild
+  once a quarter of them have been still for 60 syncs. Adding or removing a
+  static collider still rebuilds.
 - **Per-subtree interest invalidation.** `scene::ClientVisibilityCache`
   reselects a row whose own `Replicate` changed and the subtree of a row with
   children whose parent, name, class or `Replicate` changed. Only a clear that
@@ -51,6 +60,43 @@ budget-bound: its bytes stay flat and the gain is in rows delivered.
 | | `play links.deliver` | 24.2 to 24.6 ms | 30.7 to 34.5 ms |
 | 60 instances replaced a tick (churn) | `Authority::Interest` | 3.70 ms | 0.53 ms |
 | | `Authority::Publish` | 7.87 ms | 4.4 to 4.8 ms |
+
+Step 7 against the same build without it (bench preset, `play links.deliver`
+holds the replica's index upkeep):
+
+| Scene | Measure | Before (`d82f55a04`) | After (`029f042a0`) |
+|---|---|---|---|
+| 20,000 moving, 1 client | `physics.sync-broadphase` | 3.4 ms | 1.5 to 1.7 ms |
+| | `play links.deliver` | 7.5 to 7.6 ms | 5.3 to 5.6 ms |
+| 200 of 20,000 moving | `physics.sync-broadphase` | 2.8 to 3.1 ms | 0.1 ms |
+| | `play links.deliver` | 5.1 to 6.2 ms | 2.2 to 2.5 ms |
+| 20,000 moving, 4 clients | `physics.sync-broadphase` | 14.6 to 16.1 ms | 6.2 to 6.3 ms |
+| | `play links.deliver` | 30.8 to 34.5 ms | 21.7 ms |
+| churn | `physics.sync-broadphase` | 2.9 ms | 2.9 ms (adds and removes still rebuild) |
+
+Real Studio Play, `studio --headless --frames 400 --demo
+ReplicationStress.luau --run play --play-clients N` (dev build, so every
+figure is unoptimised; means over the last five seconds), the same build with
+and without step 7:
+
+| Clients | Measure | Before | After |
+|---|---|---|---|
+| 1 | frame | 193.6 ms | 175.4 ms |
+| | `play links.deliver` | 41.7 ms | 32.4 ms |
+| | `physics.sync-broadphase` | 25.5 ms | 16.3 ms |
+| | `replica.record-tick` | 33.2 ms | 24.0 ms |
+| | `collect-replicated` | 8.9 ms | 6.8 ms |
+| | `Authority::PublishMany` | 32.9 ms | 32.2 ms |
+| 4 | frame | 584.5 ms | 557.9 ms |
+| | `play links.deliver` | 161.0 ms | 127.0 ms |
+| | `physics.sync-broadphase` | 25.9 ms | 17.1 ms |
+| | `collect-replicated` | 14.0 ms | 15.2 ms |
+| | `Authority::PublishMany` | 91.1 ms | 93.8 ms |
+
+In Play every part moves every tick, so after step 7 the cost left in
+`physics.sync-broadphase` is `physics.patch-static` (11.7 ms debug), the
+per-row rewrite of each moved record and shape, plus a 4.4 ms kinematic grid
+rebuild. `collect-replicated` is render-side and the same within noise.
 
 Deliver and `replica.delta` grow because five times as many rows are applied a
 tick. Churn bytes and deferred rows are identical before and after, which is
@@ -97,14 +143,37 @@ Each records profile, hypothesis, candidate, measurement, parity and decision.
    suppressed. It also fails the parity rule by construction: the client
    shows an extrapolation, not the received transform. Rejected.
 
+6. **Step 7, kinematic grid.** Profile: `physics.index-static` 2.2 to 2.4 ms
+   a tick on every replica in every bench scene, including 200 of 20,000
+   moving, because a part that leaves its cells rebuilds the whole static
+   grid. Hypothesis: indexing only the movers makes upkeep scale with movers.
+   Candidate: as built. Measured as in the tables above. Parity:
+   `physics/tests/Broadphase.cpp` runs one world with the kinematic grid and
+   one forced to rebuild its static grid every tick and requires the same
+   pairs every tick for 150 ticks of movers leaving and returning; a ray finds
+   a moved wall where it is and not where the static grid last put it, before
+   and after it returns. All physics tests pass, `[slow]` included, as do
+   scene, game, wormhole, server, script, client, studio and examples. Kept.
+7. **Step 7 alternative, refitted tree for movers.** Hypothesis: a dynamic
+   BVH (`spatial::DynamicBvh`, octree-equivalent) that refits only the
+   affected leaves beats rebuilding the small mover grid. Candidate: the same
+   design with the kinematic grid replaced by the tree, synced in place when
+   the mover set is unchanged. Measured (bench preset, matched build):
+   `engine.physics.bench.anchored-movers` (sync, broadphase and 500 rays over
+   20,000 anchored parts) 0.32 to 0.46 ms for 200 moving but 45.7 to 49.2 ms
+   for all moving, because a quarter-metre swing escapes the tree's fat
+   margin every tick and every leaf is reinserted; replica
+   `physics.sync-broadphase` 2.6 ms all moving and 9.9 ms over four clients
+   against 1.5 and 6.1 ms for the grid. Parity: the same pair test passes.
+   Rejected; the grid is kept. The grid and plain-rebuild rows of the physics
+   bench could not be rebuilt while this was written: another change in the
+   shared tree (`physics/src/Joints.cpp`) did not compile.
+
 ## Open
 
-- **Step 7, kinematic index.** Still demanded by measurement: the replica's
-  static index rebuilds every tick in every bench scene
-  (`physics.index-static` 2.2 to 2.4 ms, 9.6 ms over four replicas), even with
-  200 of 20,000 parts moving, and `StressChurn` rebuilds on every added or
-  removed pillar. Needs the pair encoding and `BroadPhase`, `NarrowPhase`,
-  `Continuous`, `Characters` and `Query` to accept a third index.
+- Adding or removing an anchored collider still rebuilds the static grid, so
+  `StressChurn` pillars keep `physics.index-static` at about 2.3 ms.
+- All-moving scenes pay `physics.patch-static`, the per-row record rewrite.
 - `replica.record-tick` walks every live transform each received tick (see
   experiment 4).
 
