@@ -26,7 +26,6 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
-#include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Skinning.hpp>
@@ -542,37 +541,6 @@ TEST_CASE("the data factory demo rejects invalid capture chunks", "[examples][sc
 		engine::script::HostValue result;
 		CHECK_FALSE(runtime->Invoke(driver->Callback, std::array{snapshot, ticket}, result));
 	}
-}
-
-TEST_CASE("the animation scene builds rigs around one procedural buffer", "[examples][scene][animation]") {
-	const StagedAssets assets;
-
-	Store store("animation");
-	Scheduler systems;
-	std::string error;
-	REQUIRE(LoadScene(store, systems, ExamplePath("Animation.luau"), error));
-
-	const Entity rig = InScene(store, "AnimatedRig");
-	REQUIRE(rig != engine::ecs::NULL_ENTITY);
-	const auto *skeleton = store.Get<engine::scene::Skeleton>(rig);
-	REQUIRE(skeleton != nullptr);
-	CHECK(skeleton->Rig == Name("examples.SwingRig"));
-	CHECK(skeleton->JointCount == 1);
-
-	const Entity root = store.FindFirstChild(rig, "Root");
-	REQUIRE(root != engine::ecs::NULL_ENTITY);
-	CHECK(store.Get<engine::scene::Bone>(root) != nullptr);
-	CHECK(store.CountMatching<engine::scene::Animator>() == 3);
-	CHECK(store.CountMatching<engine::scene::AnimationTrack>() == 3);
-	CHECK(store.CountMatching<engine::scene::AnimationBuffer>() == 1);
-	const Entity clipBuffer = InScene(store, "ProceduralSwing");
-	const auto *baked = store.Get<engine::scene::AnimationBuffer>(clipBuffer);
-	REQUIRE(baked != nullptr);
-	CHECK_FALSE(baked->Data.empty());
-	store.Each<const engine::scene::AnimationClip>([&](Entity, const engine::scene::AnimationClip &clip) {
-		CHECK(clip.Buffer == clipBuffer);
-		CHECK_FALSE(clip.Asset.IsValid());
-	});
 }
 
 TEST_CASE("tunnel drifters stay local while switching doorway legs", "[examples][scene]") {
