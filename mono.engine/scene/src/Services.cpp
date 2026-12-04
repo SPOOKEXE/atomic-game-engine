@@ -515,7 +515,7 @@ namespace engine::scene {
 
 			// **`Shared`: player-free characters and their drivers.** The
 			// authority builds and drives them; a client may list the outfits
-			// and read who drives a body. See `script::CharacterServiceMethods`.
+			// and read who drives a body. See `script/src/CharacterMethods.hpp`.
 			{"CharacterService", ServiceScope::Shared, {}},
 		}};
 
