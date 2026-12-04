@@ -391,8 +391,16 @@ namespace engine::examples {
 			(void)scene::SnapPortalTransit(world);
 		});
 
-		// Characters move by `StarterPlayer.CharacterController` in this
-		// runtime when it is Luau, as `game::StartWorldScripts` installs it.
+		// Characters move by `StarterPlayer.CharacterController`, as
+		// `game::StartWorldScripts` installs it. A JavaScript scene binds it in
+		// a Luau companion that runs no scripts of its own here.
+		if (runtime->Which() == script::Language::JavaScript && runtime->Companion() == nullptr) {
+			std::shared_ptr<script::Runtime> companion =
+				limits != nullptr ? script::MakeRuntime(store, script::Language::Luau, *limits)
+								  : script::MakeRuntime(store, script::Language::Luau);
+			companion->SelectEngineDefaultsOnly();
+			runtime->SetCompanion(std::move(companion));
+		}
 		script::InstallCharacterController(store, scheduler, runtime);
 
 		scheduler.Add(
