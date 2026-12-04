@@ -11,7 +11,7 @@ module tree is in [player-scripts.md](player-scripts.md).
 1. One playback path: `Animator` plus persistent `AnimationTrack` rows. No
    second clip player, no graph-owned tracks.
 2. Track time, fades, markers and sync advance on the authority's fixed tick
-   (`animation.clock`). Pose sampling, blending, masks, bones and skinning are
+   (`advance-animation-tracks`). Pose sampling, blending, masks, bones and skinning are
    presentation and may be throttled; they never change gameplay.
 3. Gameplay state and animation state stay separate. Animation reads committed
    `CharacterState`; it may only enqueue a state request for the next tick.
@@ -20,16 +20,19 @@ module tree is in [player-scripts.md](player-scripts.md).
 5. Every saved fact is a row: tracks, clips, markers, masks. Compiled masks,
    sampled poses and resolved bone frames are local caches.
 
-## Existing foundation
+## Rows
 
-| Piece | Today | Change |
-|---|---|---|
-| `Animator` | `Rig`, `RootMotion`, `RootMotionWeight`, `EvaluationThrottled` | Gains sync group table and marker queue |
-| `AnimationTrack` | `Clip`, `TimePosition`, `Speed`, `Weight`, `WeightTarget`, `FadeTime`, `Priority`, `Looped`, `Playing` | Gains `Mask`, `Blend` (override or additive), `AdditiveReference`, `SyncGroup`, `Generation`, `LoopIndex` |
-| `Animation`, `AnimationClip`, `AnimationBuffer` | Clip references, published clips, procedural clips | `AnimationBuffer` gains markers, curves, source rig, additive reference |
-| `Skeleton`, `Bone` | Inspectable rig and pose | R6 default bone tree on every `MakeCharacter` root (done) |
-| `render::EvaluateAnimations` | Samples and blends visible poses | Consumes masks, additive and sync; sampling extracted to a shared module before root motion |
-| `CharacterLimb` | Rigid limbs off the root | Gains `Bone`: limbs, tool handles and accessories follow a bone (done) |
+| Row | Fields |
+|---|---|
+| `Animator` | `Rig`, `RootMotion`, `RootMotionWeight`, `EvaluationThrottled` |
+| `AnimationTrack` | `Clip`, `TimePosition`, `Speed`, `Weight`, `WeightTarget`, `FadeTime`, `LoopCount`, `Priority`, `Looped`, `Playing`, `BlendMode` (override or additive), `Stopping` |
+| `AnimationTrackLayer` | `SyncGroup`, `Mask` (bone names), `MaskDescendants`, `MaskRevision`; only on tracks that use a mask or group |
+| `Animation`, `AnimationClip`, `AnimationBuffer` | Clip reference, rig name, world-owned clip bytes (AAN version 2: channels, markers, curves) |
+| `Skeleton`, `Bone` | Inspectable rig and pose; the R6 bone tree on every `MakeCharacter` root |
+| `CharacterLimb` | Optional `Bone`: limbs, tool handles and accessories follow it |
+
+Clock reports (marker crossings, loops, stops) go to the `AnimationEvents`
+world resource, at most 4,096 per tick with the rest counted in `Dropped`.
 
 `Skeleton`, `Bone`, `AnimationClip`, `Animator` and `AnimationTrack` register
 before `ecs::Components::Seal()`. Deferred registration works in an isolated
@@ -59,18 +62,16 @@ held handle follows the arm bone. The root stays the only simulated body.
 Bones are read as their rows hold them. A client samples tracks into
 `Bone::Transform` (`evaluate-animations`, then `scene.ik`) and poses limbs
 after both; a server never samples, so it poses the rest pose and never needs
-a sampled frame. A separate `PoseBinding` row was not needed: the limb row
-already names its root, and one optional bone made it the binding.
+a sampled frame. The limb row names its root and optional bone, so it is the
+pose binding.
 
-`PoseBuffer` is transient per-sample scratch: skeleton-local transforms plus
-validity bits in skeleton order. Sampling, blending, procedural controls, IK
-and skinning share it. It is never an instance, never saved, never replicated,
-and no track points at one.
-
-`BoneController` (on the `Skeleton` root) applies child `BoneControl` rows after
-blending and before bone resolution: target `Bone`, mode (additive or
-override), local frame, weight, priority, enabled. Look, aim, recoil and
-scripted offsets use these rows. The default R6 character has none active.
+IK bone controllers (`scene/deform/BoneControllers.hpp`) run on top of the
+sampled pose: `IKHierarchyBoneController` (a chain from `RootBone` down first
+children) and `IKCustomBoneController` (a chain built with `SetChain` or
+`AddBone`) reach for a target with `TwoBone`, `Fabrik` or `Ccd` and blend each
+bone's `Transform` toward the result by weight. `AutoTick` controllers solve
+every presented frame between `evaluate-animations` and `resolve-bones`;
+others solve when a script calls `Solve`. The default R6 character has none.
 
 ## Tracks
 
@@ -88,7 +89,8 @@ track.BlendMode = Enum.AnimationBlendMode.Additive  -- change from the clip's fi
 track.SyncGroup = "Locomotion"
 track:GetMarkerReachedSignal("Footstep"):Connect(function(name) end)
 track.DidLoop, track.Stopped
-track.TimePosition, track.Looped, track.Priority, track.Speed, track.Length
+track.TimePosition, track.Looped, track.Priority, track.Speed, track.Length,
+track.IsPlaying, track.WeightCurrent, track.WeightTarget, track.FadeTime
 ```
 
 Priority order is `Core < Idle < Movement < Action < Override`. Within a priority, weights normalise; a higher priority overrides a
@@ -97,19 +99,20 @@ new fade from the current composite weight, not the previous endpoint.
 
 ### Markers
 
-Markers and typed curves live in `AnimationBuffer`. `animation.clock`
-traverses each playing track over the tick:
+Markers and scalar curves live in the clip's AAN data; `AnimationBuffer`
+`SetMarkers` and `GetMarkers` author markers from a script.
+`advance-animation-tracks` traverses each playing track over the tick:
 
 - forward, reverse, looping and multi-loop steps each define exactly which
-  occurrences were crossed
-- each crossed occurrence fires once, tagged with track generation and loop
-  index; a marker at the loop boundary fires once per loop
-- seeking (`TimePosition =`) is silent unless the seek opts into emission
-- markers on tracks with weight zero still fire unless the track sets
-  `MarkersRequireWeight`
+  occurrences were crossed: `(from, to]` going forward, `[to, from)` going back
+- each crossed occurrence is reported once with its loop index; a marker at the
+  loop boundary fires once per loop
+- a seek (`TimePosition =`) is silent
+- markers on tracks with weight zero still fire
 
-Occurrences go to a bounded queue on the `Animator`. After the mutation barrier
-the script layer drains it into `GetMarkerReachedSignal` and `KeyframeReached`.
+Reports go to the `AnimationEvents` world resource. After the mutation barrier
+each script runtime reads it with a cursor and fires `GetMarkerReachedSignal`,
+`DidLoop` and `Stopped`, once per runtime, in Luau and JavaScript alike.
 Gameplay never receives a callback from inside the sampler. Because the clock
 is authoritative, hit windows and footsteps are available headlessly and agree
 with replay.
@@ -121,15 +124,15 @@ including each bone's descendants. Masks validate when assigned: an unknown
 bone name is refused with a named error rather than silently covering the
 whole rig. Compiled masks are cached by rig revision. The default `Animate`
 uses `{ "Torso", "Head", "LeftShoulder", "RightShoulder" }` for its upper-body
-layer (`Animate.UpperBody`) and no mask for its full-body layer; named rig
-masks are not built.
+layer (`Animate.UpperBody`) and no mask for its full-body layer. Named rig
+masks are later.
 
 ### Additive layers
 
-An additive track samples `pose(t) - pose(AdditiveReference)` per bone and adds
-it after override layers of equal or lower priority, scaled by weight and mask.
-Aim offsets and recoil are additive tracks. The reference is a clip time or a
-separate clip; reference poses compile once per clip revision.
+An additive track samples the clip's change from its first keyframe per bone
+and adds it after the blended override result, scaled by weight and mask. Aim
+offsets and recoil are additive tracks. A separate additive reference (another
+clip time or clip) is later.
 
 ### Sync groups
 
@@ -143,28 +146,27 @@ with feet aligned.
 
 ### Root motion
 
-`Animator.RootMotion` exists. Before it moves an authoritative character, the
-sampler moves out of render into a shared engine animation module (linking
-`assets` and `scene`), the authority samples root displacement at the fixed
-tick, and the displacement reaches `ctx` as `ctx.RootMotion` so the motor can
-pass it through `ctx:Move`. A render-only pose never moves the root. Root
-motion is off on the default R6 character.
+An `Animator` with `RootMotion` on hands the planar part of joint 0's channel
+(X/Z translation and yaw) to the body, scaled by `RootMotionWeight`
+(`scene/characters/RootMotion.hpp`). `animation.clip-timelines` decodes each
+world-owned clip once per buffer revision; `animation.root-motion`
+(`game::ApplyRootMotion`, PreSimulation, before `character.step`) sums the
+weighted per-tick motion of the animator's playing tracks. For a character it
+becomes `ctx.RootMotion` and `ctx.RootMotionYaw` (a velocity and a turn rate)
+that the motor passes through `ctx:Move`; any other rig is moved directly. The
+pose evaluator removes the same fraction from the root joint, so nothing is
+counted twice. Root motion is off on the default R6 character.
 
 ## `AnimationBuffer` authoring
 
-Scriptable in Luau and JavaScript: clear a draft, declare duration and source
-rig, set or remove a joint channel, append or replace keys, set curves and
-markers, validate, bake. Bulk channel input uses the engine buffer type. Edits
-build a private draft and atomically replace the component with a new revision
-after validation; a playing track sees either the old or new complete clip.
-Limits cover duration, joints, channels, keys, markers, curve samples and bytes.
-Times and transforms must be finite; keys sort with a stable same-time rule;
-bad joint names return a named error without touching the active revision.
-
-Markers, curves, source rig and additive reference need a versioned extension
-of the AAN format. The reader accepts the current version with empty defaults,
-the writer emits only the new version, and unknown sections follow an explicit
-section policy. Save, CDN, procedural and imported clips pass one validator.
+Scriptable in Luau and JavaScript: `BakeAnimation(duration, keyframes)` from a
+packed keyframe buffer, `SetAnimationData` and `GetAnimationData` for whole AAN
+payloads, `ClearAnimationData`, and `SetMarkers` and `GetMarkers`. A write
+replaces the buffer's bytes and advances its revision, so a playing track sees
+either the old or the new complete clip. AAN version 2 appends markers and
+curves after the channels; version 1 still reads with none, and a refused
+payload names why. Script authoring of curves, per-channel edits and a source
+rig inside the clip are later.
 
 ## `AnimationGraph` library
 
@@ -244,7 +246,7 @@ Behaviour:
   their priority; none from an action after it was stopped, replaced or
   cancelled, even while it fades out.
 
-`graph:Describe()` in Studio's character inspector is not built.
+Showing `Describe` in a Studio character inspector is later.
 
 Games build their own graphs with the same library, for NPCs with no
 `Humanoid` or for doors and props.
@@ -263,7 +265,7 @@ person) strafes or backpedals.
 
 | `CharacterState` | Graph state | Clip |
 |---|---|---|
-| `Idle`, or `Running` below 0.5 studs/s | `Idle` | `Idle` (looped) |
+| `Idle`, or `Running` below 0.5 m/s | `Idle` | `Idle` (looped) |
 | `Running` | `Move` | `BlendSpace2D` over `MoveX`, `MoveZ`: `Walk` (0, 6), `Run` (0, 14), `WalkBackward` (0, -6), `StrafeLeft` (-6, 0), `StrafeRight` (6, 0); speed-matched, sync group `Locomotion` |
 | `Jumping` | `Jump` | `Jump` |
 | `Freefall` | `Fall` | `Fall` (looped) |
@@ -301,7 +303,7 @@ and three quarters of every locomotion and climb cycle and at the start of
 `ReplicatedStorage.DefaultAnimations`, one `AnimationBuffer` per clip shared by
 every character; a world that already holds that folder uses what is there.
 `Animations.Set(name, animation)` swaps one. An `Idle2` variant, `Sit`, the
-tool-holding pose and the `Emote` slot are not built.
+tool-holding pose and the `Emote` slot are later.
 
 Because `Animate` runs on the authority, tracks replicate and clients only
 sample. A predicting client does not run `Animate`; its local character shows
@@ -320,7 +322,7 @@ Tier comes from `CharacterFidelity` ([runtime.md](runtime.md#simulation-lod)).
 
 `Animate` reads `ctx.Tier`; the `AnimationGraph` `Output` node evaluates only
 its first child when the tier is `Coarse`. The track clock
-(`animation.clock`) is not tiered at all: track time, fades, sync groups and
+(`advance-animation-tracks`) is not tiered at all: track time, fades, sync groups and
 markers advance every tick for every character, so footsteps and hit windows
 fire at the same ticks whatever the tier.
 
@@ -337,34 +339,12 @@ critical and samples every frame, and so is an animator with
 the current time once; it never replays skipped frames, and a tier change
 counts as a policy change, so the first sample after it is immediate.
 
-Not built: screen-size throttling, skipping additive layers under a weight
-threshold, frustum culling of palette uploads, and pausing the clock for
-`Dormant` characters (it keeps running, which costs a little and keeps markers
-exact).
+Screen-size throttling, skipping additive layers under a weight threshold,
+frustum culling of palette uploads, and pausing the clock for `Dormant`
+characters are later (the clock keeps running, which costs a little and keeps
+markers exact).
 
-## Migration
-
-1. Register rig and animation rows before seal; build the R6 bone tree.
-2. Give `CharacterLimb` a bone; limbs, tool grips and accessories follow it
-   (done).
-3. Add markers, curves and the AAN version; marker traversal and the queue.
-4. Add masks, additive blending and sync groups to tracks and the sampler.
-5. Ship `AnimationGraph` and the default `Animate` with built-in R6 clips
-   (done).
-6. Add animation tiers. Done.
-7. Extract shared sampling before enabling authoritative root motion.
-
-## Phases and gates
-
-| Phase | Gate |
-|---|---|
-| Bones and binding | Tool grips follow animated attachments; invalid targets fail safely; the root stays the only simulated body |
-| Track features | A headless state sequence produces expected track reuse, weights, fades, speeds, marker occurrences (loop boundary, reverse, seek), masked blends and bone transforms, identical in Luau and JavaScript |
-| Graphs and defaults | Run and strafe while reloading (upper-body action over locomotion), interrupted by a stun; footsteps and reload markers stay correct across blends and reconciliation; zero-weight fallback and interrupted crossfade tested |
-| LOD | Throttled characters fire markers at the same ticks as full ones; promotion does not replay frames |
-| Root motion | Server, client and replay produce the same root displacement for one clip, including collision and portals |
-
-## Tests and profiling
+## Tests
 
 Suites: `engine.scene.animation` (tracks, markers, masks, sync, buffer
 authoring), `engine.render.animation` (sampling, additive, palettes),
@@ -373,18 +353,17 @@ fallback, transitions, slot actions, facing, track reuse) and
 `engine.game.animate` (the run, strafe, reload and stun slice through
 `RefreshClipTimelines`, `AdvanceAnimationTracks` and the signal barrier:
 footsteps never closer than a stride or further than one apart, none under the
-stun, a cancelled reload's later marker never fires). Error cases: invalid mask, empty mask, unknown marker
-name, clip with bad joint names, sync group with mismatched loop flags.
+stun, a cancelled reload's later marker never fires).
 
-Profile: tracks sampled per frame and per tier, `Animate` time per character,
-graph updates that changed no weight (should be all of them in steady state),
-marker events, throttled samples, palette uploads, allocations per tick.
+A release profile of tracks sampled per frame and per tier, `Animate` time per
+character, graph updates that changed no weight, marker events, throttled
+samples, palette uploads and allocations per tick is later.
 
 ## Later
 
 ### Procedural animation and baking
 
-Procedural nodes read parameters and write a `PoseBuffer`; randomised nodes need
+Procedural nodes read parameters and write a transient pose buffer; randomised nodes need
 an explicit saved seed; every node is bounded and evaluation does not allocate.
 `AnimationRecorder` bakes: evaluate at a declared rate, capture local transforms
 and curves, keep markers and root-motion policy, simplify keys against declared
@@ -418,7 +397,7 @@ never hold a hardware handle or need a `Player`.
 - Targets carry slot name, tick, sequence, origin generation and profile
   revision; position and orientation validity are independent; nothing invents
   missing confidence or orientation.
-- Solving starts from the blended `PoseBuffer`: direct orientation controls,
+- Solving starts from the blended pose: direct orientation controls,
   bounded two-bone IK with pole, limits and singularity fallback, then
   the limb rows and skinning. Competing sources use an explicit selection policy,
   never averaging.

@@ -153,14 +153,14 @@ COMPONENTS:
 - [x] WeatherCompute VapourMixingRatio, TemperatureVariation, PressureVariation, Turbulence, Shear, Lift, FeatureCells and GrowthRate each have one read, so trace them to the shader and prove they change the output.
 
 CHARACTER:
-- [_] `PlayerModule` camera and controls in Luau (`CameraController`, `ControlModule`), with the C++ camera and input policy (`CameraMode`, `scene::CameraController`) deleted and the defaults installed on every new world. See [player scripts](docs/system-plans/characters/player-scripts.md).
-- [_] Server-authoritative Luau movement (`CharacterController.Motor`) with client prediction replaying the same module, a real R6 capsule, `MoveCharacter` with `StepHeight`, slope limit and ground snap, and `AutoRotate`. See [runtime](docs/system-plans/characters/runtime.md#movecharacter) and [player scripts](docs/system-plans/characters/player-scripts.md#the-step-contract).
-- [_] `CharacterIntent`, driver leases for players, bots, scripts and replay, and the `Players` roster with possession swaps. See [runtime](docs/system-plans/characters/runtime.md#character-intent).
-- [_] Player-free character spawning, `CharacterService` and outfit presets. See [runtime](docs/system-plans/characters/runtime.md#spawning-outfits-and-characterservice).
-- [_] Character state-machine policy: the `CharacterState` row and the Luau `States` module. See [runtime](docs/system-plans/characters/runtime.md#character-state).
-- [_] G08: track markers, masks, additive layers, sync groups and the track API, plus Luau `AnimationGraph` and the default `Animate` controller. See [animation](docs/system-plans/characters/animation.md).
-- [_] C02: simulation and animation LOD tiers. See [runtime](docs/system-plans/characters/runtime.md#simulation-lod) and [animation](docs/system-plans/characters/animation.md#animation-lod).
-- [_] Stress demos: a crowd of a few hundred animated, skinned characters, and long joint and weld chains where the 4,096 joint cap degrades instead of faulting. See [runtime](docs/system-plans/characters/runtime.md#stress-demos).
+- [x] `PlayerModule` camera and controls in Luau (`CameraController`, `ControlModule`), with the C++ camera and input policy (`CameraMode`, `scene::CameraController`) deleted and the defaults installed on every new world. See [player scripts](docs/system-plans/characters/player-scripts.md).
+- [x] Server-authoritative Luau movement (`CharacterController.Motor`) with client prediction replaying the same module, a real R6 capsule, `MoveCharacter` with `StepHeight`, slope limit and ground snap, and `AutoRotate`. See [runtime](docs/system-plans/characters/runtime.md#movecharacter) and [player scripts](docs/system-plans/characters/player-scripts.md#the-step-contract).
+- [x] `CharacterIntent`, driver leases for players, bots, scripts and replay, and the `Players` roster with possession swaps. See [runtime](docs/system-plans/characters/runtime.md#character-intent).
+- [x] Player-free character spawning, `CharacterService` and outfit presets. See [runtime](docs/system-plans/characters/runtime.md#spawning-outfits-and-characterservice).
+- [x] Character state-machine policy: the `CharacterState` row and the Luau `States` module. See [runtime](docs/system-plans/characters/runtime.md#character-state).
+- [x] G08: track markers, masks, additive layers, sync groups and the track API, plus Luau `AnimationGraph` and the default `Animate` controller. See [animation](docs/system-plans/characters/animation.md).
+- [x] C02: simulation and animation LOD tiers. See [runtime](docs/system-plans/characters/runtime.md#simulation-lod) and [animation](docs/system-plans/characters/animation.md#animation-lod).
+- [x] Stress demos: a crowd of a few hundred animated, skinned characters, and long joint and weld chains where the 4,096 joint cap degrades instead of faulting. See [runtime](docs/system-plans/characters/runtime.md#stress-demos).
 
 ### v0.26.3
 

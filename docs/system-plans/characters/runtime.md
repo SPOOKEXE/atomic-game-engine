@@ -19,8 +19,8 @@ described in [player-scripts.md](player-scripts.md); animation playback is in
 4. C++ holds mechanism only: storage, validation, the capsule sweep,
    prediction and reconciliation, replication, track playback, skinning. There
    is no C++ movement, state or animation-selection policy and no hidden
-   fallback controller. A character with no bound controller module does not
-   move.
+   fallback controller. A character with no bound controller module only
+   falls (see [player-scripts.md](player-scripts.md#binding)).
 5. The authority commits movement and state on the fixed tick. Presentation may
    interpolate or throttle poses but never changes gameplay.
 6. A state is a semantic fact (`Running`, `Freefall`). How a body moves in that
@@ -31,26 +31,21 @@ described in [player-scripts.md](player-scripts.md); animation playback is in
 8. References cross files and the wire as stable names or entity references.
    Declaration-order numbers stay process-local.
 
-## Existing foundation
+## Engine pieces
 
-| Piece | Today | Target |
-|---|---|---|
-| `scene::Character` | Links model, root, humanoid and `Owner` | Drop `Owner`; links character-owned rows only |
-| `scene::PlayerCharacter` | One `Player.Character` reference | Replaced by the `PlayerCharacters` roster on the `Player`; `Player.Character` reads its active entry |
-| `scene::Humanoid` | Movement tuning, health, ground facts, `Height`, `GroundTolerance` | Tuning, health and committed ground facts; `Height` is derived from the collider |
-| `scene::MakeCharacter` | Player-aware block character | Player-free factory with outfit presets and a real capsule |
-| `scene::CharacterLimb` | Rigid limbs carried from the root | Gains `Bone`; limbs follow their bone ([animation.md](animation.md#bones-and-pose-binding)) |
-| `scene::StepCharacters` | Deleted | `CharacterController.Motor` decides velocity |
-| `physics::GroundCharacters` | Deleted | Ground facts come from `MoveCharacter` |
-| `physics::ClipCharacterVelocity` | Deleted | The capsule sweep and slide |
-| `scene::CameraController`, `CameraMode` | C++ camera policy resource | Deleted; `CameraController` is a Luau module |
-| `game::MoveInput`, client prediction | Direction, jump, facing, possession revision; replay calls the bound Luau `Step` | Sequence numbers |
-| `Animator`, `AnimationTrack`, `AnimationBuffer` | Playback, rig binding, procedural clips | Kept; extended in [animation.md](animation.md) |
+| Piece | What it is |
+|---|---|
+| `scene::Character` | On the model: links `Root` and `Humanoid`; names no player |
+| `scene::PlayerCharacters` | On the `Player`: roster, active possession, revision |
+| `scene::Humanoid` | Movement tuning, health, committed ground facts (`Controls.hpp`) |
+| `scene::MakeCharacter` | Player-free R6 factory with an outfit preset and a capsule root |
+| `scene::CharacterLimb` | Limb carried by the root through an optional `Bone` ([animation.md](animation.md#bones-and-pose-binding)) |
+| `physics::MoveCharacter` | The capsule sweep; ground facts come from it |
+| `game::MoveInput` | Direction, jump, facing, possession revision, sent once per input tick; prediction replays the bound Luau `Step` |
+| `Animator`, `AnimationTrack`, `AnimationBuffer` | Playback, rig binding, procedural clips ([animation.md](animation.md)) |
 
-The default root is an upright capsule (`ShapeKind::Capsule`), a kinematic
-body tagged `CharacterRoot`: `physics::IntegrateMotion` and the continuous
-sweep skip it because the controller's step moves it, and the solver still
-sees it as a body that pushes and is not pushed.
+Camera policy is the Luau `CameraController`; no C++ camera controller or
+`CameraMode` resource exists.
 
 ## Default R6 tree
 
@@ -97,149 +92,155 @@ six visible parts are non-simulated and non-colliding.
 
 ## Character intent
 
-`CharacterIntent` is the only gameplay input a character consumes. It is a row
-on the `Humanoid`, not saved and not replicated (clients send input messages).
+`CharacterIntent` (`scene/characters/Intent.hpp`) is the only gameplay input a
+character consumes. It is a row on the `Humanoid`, kept by a snapshot and never
+replicated (clients send `game::MoveInput`).
 
 | Field | Meaning |
 |---|---|
 | `MoveDirection` | Desired world-space direction, length at most 1 |
 | `FacingDirection` | Desired facing, zero for "motor decides" (`AutoRotate`) |
-| `Jump` | Press edge, consumed by the tick that reads it |
-| `Look` | Optional aim direction |
-| `Actions` | Bounded named action requests (id, name, source tick, driver token, lease generation) |
-| `Sequence`, `SourceTick` | Monotonic per driver; stale or reordered writes are refused |
-| `Expiry` | Tick after which the row reads as neutral |
-| `Lease` | Current driver kind (`Player`, `Bot`, `Script`, `Replay`), token and generation |
+| `Jump` | Latched until the step consumes it; writing `false` does not clear a pending jump |
+| `Kind` | Current driver: `None`, `Player`, `Script`, `Bot` or `Replay` |
+| `Holder` | The `Player` for a player lease, null otherwise |
+| `Generation` | Moves on every acquire and release; the token is this number |
+| `Sequence` | Writes under the current lease; a player write carries its input tick |
+| `WrittenTick` | Tick of the last write, for player expiry |
 
-The row holds no pointer or player id. Missing or expired intent is neutral,
-never the last movement repeated forever. The tick reads one committed snapshot,
-so intent cannot change halfway through `Step`. Directions are normalised at
-the boundary; zero is allowed, NaN and infinity are refused.
+The row holds no player id beyond the lease holder. A player's intent lapses
+to neutral `PLAYER_INTENT_EXPIRY_SECONDS` (0.25 s) after its last input, never
+repeating the last movement forever; script, bot and replay intent stands until
+rewritten or released. The tick reads one committed snapshot, so intent cannot
+change halfway through `Step`. A move longer than one is normalised; NaN and
+infinity are refused.
 
 ### Driver leases
 
-Exactly one driver holds a character's lease. A lease is `(kind, token,
-generation)`; writes carrying an old generation are refused and counted.
+Exactly one driver holds a character's lease. Writes carrying an old
+generation are refused.
 
 | Operation | Effect |
 |---|---|
-| `CharacterService:AcquireDriver(character, kind)` | Grants a token if the character has no driver or the caller outranks it by policy; bumps the generation |
-| `CharacterService:SetIntent(token, move, jump, facing)` | Writes intent while the token is current |
-| `CharacterService:ReleaseDriver(token)` | Writes neutral intent and clears the lease in one mutation |
+| `CharacterService:AcquireDriver(character, kind)` | `kind` is `"Script"`, `"Bot"` or `"Replay"`. Grants a token when nobody holds the lease or the same kind and holder do (the old token goes stale); returns nil when another driver holds it. Writes neutral intent |
+| `CharacterService:SetIntent(character, token, move, jump, facing?)` | Writes intent while the token is current; returns false otherwise |
+| `CharacterService:ReleaseDriver(character, token)` | Writes neutral intent and clears the lease in one mutation |
+| `CharacterService:GetDriver(character)` | The current kind as text |
 | `Humanoid:Move(dir)`, `Humanoid.Jump` (authority) | Take a `Script` lease implicitly when no other driver holds one |
-| Possession | `Players` revokes any lease and grants a `Player` lease atomically |
+| Possession | `SetActiveCharacter` revokes the old character's `Player` lease and grants one on the new character in one transaction; only possession grants a `Player` lease |
 
-Shared control needs an explicit mixer that resolves one intent before the tick;
-two writers never race on the row. Bots run on the server and emit
-deterministic intent with explicit seeds; replays emit recorded intent. Neither
-needs a fake `Player` or a different movement path.
+Two writers never race on the row: a second driver is refused until the first
+releases. Bots run on the server and write intent through a `Bot` lease;
+replays write through a `Replay` lease. Neither needs a fake `Player` or a
+different movement path.
 
-### Actions and the AI seam
+### The AI seam
 
 The [navigation and AI plan](../navigation-ai-system.md) owns behaviour,
-navigation and the `BotController`. `BotController` holds a `Bot` lease and
-writes one intent row per tick, with named actions in `Actions`. The character
-side answers each request id with `Accepted`, `Refused`, `Running`,
-`Completed`, `Cancelled` or `Failed`, a bounded reason and the source tick.
-Acknowledgements for unknown ids, stale agent generations or old lease
-generations are discarded. AI reads committed position, velocity, ground facts,
-`CharacterState` and action results; it never writes transform, state, tracks
-or bones. A lease change routes future intent only: it does not reset state,
-cancel state work or restart animation.
+navigation and the `BotController`, which holds a `Bot` lease and writes intent.
+AI reads committed position, velocity, ground facts and `CharacterState`; it
+never writes transform, state, tracks or bones. A lease change routes future
+intent only: it does not reset state or restart animation.
 
 | Case | Roster | Driver |
 |---|---|---|
-| NPC in an AI-only world | none; no `Players` service needed | `Bot` via `BotController` |
+| NPC in an AI-only world | none; no `Players` service needed | `Bot` |
 | Player's active character | in roster, active | `Player` |
 | Player's idle roster character driven by a bot | in roster, not active | `Bot` |
 | Cutscene or test | any | `Script` or `Replay` |
 
+Named action requests on the intent row, their acknowledgements (`Accepted`,
+`Refused`, `Running`, `Completed`, `Cancelled`, `Failed`) and a shared-control
+mixer are [later](#later).
+
 ## Roster and possession
 
-`Players` owns one relation table, the `PlayerCharacters` row on each `Player`:
+`Players` owns one relation, the `PlayerCharacters` row on each `Player`
+(`scene/characters/Characters.hpp`):
 
-- an ordered, bounded roster of live character models
+- an ordered roster of up to `MAXIMUM_ROSTER_CHARACTERS` (8) live models
 - the active possessed character, or none
-- the possession revision
-- the player's spawn and respawn policy
+- the possession revision, moved on every change of the active character
 
-Script surface: `Player:GetCharacters()`, `AddCharacter(character)`,
-`RemoveCharacter(character)`, `SetActiveCharacter(character)`, and the events
-`CharacterAdded`, `CharacterRemoving` (roster) and `ActiveCharacterChanged`
-(control). `Player.Character` reads the active entry; assigning it runs the
-same transaction.
+Script surface (Luau and JavaScript): `Player:GetCharacters()`,
+`AddCharacter(character)`, `RemoveCharacter(character)`,
+`SetActiveCharacter(character)`, the `CharacterRosterChanged` signal (roster),
+and `CharacterAdded` and `CharacterRemoving` (the active character arriving and
+going). `Player.Character` reads the active entry; assigning it adds the model
+to the roster when needed and possesses it in one transaction.
 
-A possession swap commits at the store mutation barrier:
+`SetActiveCharacter` commits in order:
 
-1. Validate that the target is live, in the caller's roster, not possessed by
-   another player, and that the caller has authority.
-2. Release the old character's `Player` lease and write neutral intent.
-3. Change the active relation and increment the revision.
-4. Grant the new `Player` lease; the camera subject follows on the client
-   because `CameraController` reads the active character.
-5. Replicate the relation before accepting intent for the new revision.
+1. Validate: authority world, live `Player`, target null or a live roster
+   entry.
+2. Revoke the old character's `Player` lease (neutral intent) and record its
+   `CharacterRemoving`.
+3. Set the active entry and move the revision.
+4. Grant the `Player` lease on the new character, hand its root to the player
+   and record `CharacterAdded`. The camera follows on the client because
+   `CameraController` reads the active character.
 
 The old character stays alive: it may idle, take a bot lease or be possessed
-again. A character belongs to at most one roster and is possessed by at most
-one player. Removing the active character revokes and selects no replacement
-unless the player's policy does.
+again. A character belongs to at most one roster. Removing the active
+character deactivates first and selects no replacement.
 
-Client move messages carry the possession revision and sequence. The server
-resolves the sender through `Players` and refuses intent whose revision is not
-the sender's active possession. A client-supplied entity is never authority.
+Client move messages carry the possession revision. The host resolves the
+sender through `Players` and refuses a move whose revision is not the sender's
+current possession. A client-supplied entity is never authority.
 
-Health and death are character facts. `Players` observes the death of an active
-character and applies that player's respawn policy. Anything else respawns only
-when its own spawner or script asks.
+Health and death are character facts. `scene::UpdateRespawns` watches each
+player's active character: when it is dead or gone and
+`Players.CharacterAutoLoads` is set, the player gets a new character through
+`LoadCharacter` after `Player.RespawnTime`. Anything else respawns only when
+its own spawner or script asks.
 
 ## Spawning, outfits and `CharacterService`
 
-The factory takes a description and a transform. It never takes a player, names
-a model after one, or applies respawn policy. `Players`, bot spawners, scripts,
-tests and authored worlds all call it.
+The factory (`scene::MakeCharacter`) takes a description and a transform. It
+never takes a player, names a model after one, or applies respawn policy.
+`Players`, bot spawners, scripts, tests and authored worlds all call it.
 
 ```lua
 local CharacterService = game:GetService("CharacterService")
 
 local npc = CharacterService:CreateCharacter({
-    Outfit = "Default",            -- preset name or a CharacterOutfit table
-    CFrame = CFrame.new(0, 3, 0),
+    Outfit = "Medic",              -- a name from GetOutfits(); default "Default"
+    CFrame = CFrame.new(0, 0, 0),  -- the feet
     Name = "Guard",
     Parent = workspace,            -- default workspace
 })
-local token = CharacterService:AcquireDriver(npc, Enum.DriverKind.Script)
-CharacterService:SetIntent(token, Vector3.new(1, 0, 0), false, Vector3.zero)
+local token = CharacterService:AcquireDriver(npc, "Script")
+CharacterService:SetIntent(npc, token, Vector3.new(1, 0, 0), false)
 ```
 
 | Call | Purpose |
 |---|---|
-| `CreateCharacter(desc)` | Build an R6 character from a preset or outfit; returns the model |
-| `GetOutfitPresets()` | Names of built-in and registered presets |
-| `RegisterOutfitPreset(name, outfit)` | Add a game preset (authority) |
-| `ApplyOutfit(character, outfit)` | Transactional appearance change |
+| `CreateCharacter(options)` | Build an R6 character from a preset (authority); unknown options or presets raise |
+| `GetOutfits()` | Names of the built-in presets |
 | `AcquireDriver`, `SetIntent`, `ReleaseDriver`, `GetDriver` | Lease API above |
-| `Player:LoadCharacter()` | Player spawn policy: create from `StarterPlayer` settings or a `StarterCharacter` model, add to roster, possess |
+| `SetImportant`, `Promote`, `GetFidelity`, `SetFidelitySettings`, `GetFidelitySettings`, `GetStatistics` | [Simulation LOD](#simulation-lod) |
+| `Player:LoadCharacter()` | Player spawn policy: destroy the possessed body, build from `StarterPlayer.CharacterOutfit`, add to the roster and possess, clone `StarterCharacterScripts`, refill `Backpack` from `StarterGear` |
 
-`CharacterOutfit` on the model is the saved, replicated appearance:
+A preset (`scene/characters/CharacterOutfits.hpp`) is four body colours (head,
+torso, arms, legs) and at most one single-part accessory (`Cap`, `Helmet`,
+`Backpack`, `Visor`, `Scarf`) attached through `EquipAccessory`. The table is
+compiled in: `Default`, `Explorer`, `Engineer`, `Medic`, `Ranger`, `Courier`,
+`Pilot`, `Gardener`. `CharacterOutfit` on the model holds the preset name,
+saved and replicated as text. `StarterPlayer.CharacterOutfit` names the preset
+`LoadCharacter` uses.
 
-- body colours per part
-- classic shirt, pants and t-shirt texture references
-- face texture
-- body scale (uniform first, per-axis later)
-- an ordered list of accessory references (attachment is Later)
+On spawn `LoadCharacter` copies each child of
+`StarterPlayer.StarterCharacterScripts` into the new model (see
+[player-scripts.md](player-scripts.md#startercharacterscripts)).
 
-Built-in presets (`Default`, `Blocky`, a few colour variants) ship as embedded
-data, not files. `StarterPlayer.DefaultOutfit` names the preset
-`LoadCharacter` uses; a `StarterCharacter` model under `StarterPlayer`
-overrides it, as in Roblox.
+### Accessories
 
-Applying an outfit is an authority transaction: validate every reference first,
-then change parts at one mutation barrier. A failed asset leaves the previous
-outfit. The outfit revision invalidates attachment and skinning caches without
-scanning unchanged characters.
-
-On spawn the factory copies each child of `StarterPlayer.StarterCharacterScripts`
-into the new model (see [player-scripts.md](player-scripts.md#startercharacterscripts)).
+`Accessory` is a `Model` with a `Handle` part. `Humanoid:AddAccessory` and
+`scene::EquipAccessory` match one uniquely named `Attachment` under the handle
+to the same name on the character's root or a direct limb, and carry the
+handle by a `CharacterLimb` that follows that limb's bone. An ambiguous match
+is refused, as is a replica write. `UpdateAccessoryAttachments` rebuilds the
+carried offsets before `PoseCharacters`, script reparents included; a dead
+reference releases the handle at its last pose.
 
 ## Humanoid tuning and output
 
@@ -260,21 +261,19 @@ reads tuning through `ctx.Humanoid`; nothing in C++ interprets it except
 | `Health`, `MaxHealth` | 100 | State policy, `Players` |
 | `MoveDirection` | read-only | committed intent direction |
 | `Grounded`, `GroundNormal`, `ExternalVelocity` | read-only | committed by the step |
+| `SimulationTier` | read-only | `"Full"`, `"Reduced"`, `"Coarse"` or `"Dormant"` |
 
 `GroundEntity` (the support the next step rides) is a committed field with no
-script property. `FloorMaterial` is not built. `BasePart:ApplyImpulse` on a
-character's root adds `impulse / mass` to `ExternalVelocity`; each step
-decays it to a tenth per second (`script::EXTERNAL_VELOCITY_DECAY`) and the
-motor adds what is left.
+script property. `BasePart:ApplyImpulse` on a character's root adds
+`impulse / mass` to `ExternalVelocity`; each step decays it to a tenth per
+second (`script::EXTERNAL_VELOCITY_DECAY`) and the motor adds what is left.
 
-Every Roblox `Humanoid` member is meant to be classified in a checked-in
-compatibility manifest; that manifest is not built yet. Tools stay on `Tool`,
-`Backpack` and the grip path; `Humanoid:LoadAnimation` forwards to `Animator`.
+Tools stay on `Tool`, `Backpack` and the grip path. Animations load through
+`Animator:LoadAnimation`.
 
 `Humanoid:ChangeState(name)` and `SetStateEnabled(name, enabled)` write
 requests and flags that the `States` module reads; they do not commit state
-themselves. States are names (`"Running"`); `Enum.HumanoidStateType` is not
-accepted yet.
+themselves. States are names (`"Running"`).
 
 ## `MoveCharacter`
 
@@ -343,8 +342,9 @@ The predicting client runs the same bound module the authority runs.
   unacknowledged inputs snap to the authority instead.
 - The visible root is the predicted root plus a decaying visual correction.
 - A portal or wormhole crossing keeps its replay clock: inputs replayed in
-  this world use `Step`; replays in another world's coordinates, or with no
-  controller bound, carry the pose on at its velocity.
+  this world use `Step` through the adopted world's own binding; replays in
+  another world's coordinates carry the pose on at its velocity. With no
+  controller bound, a replayed input falls as the authority does.
 
 `Step` must be a pure function of `ctx` ([player-scripts.md](player-scripts.md#the-step-contract)).
 Replays are bounded by the input window; beyond it the client snaps.
@@ -480,59 +480,26 @@ that tick covered), and the counter `character.tier.promotions`.
 `CharacterService:GetStatistics()` returns the gauges to a script, for display
 only.
 
-Not built: a per-world tier budget, a promotion budget per tick, waking on
-contact, and Studio showing each character's tier.
+A per-world tier budget, a promotion budget per tick, waking on contact and
+Studio showing each character's tier are [later](#later).
 
 ## Save, replication and authority
 
 | Data | Save | Replicate | Writer |
 |---|---|---|---|
 | `Humanoid` tuning, health | yes | yes | authority scripts |
-| `CharacterIntent` | no | input message | lease holder through the engine |
+| `CharacterIntent` | snapshot | no (input message) | lease holder through the engine |
 | `Transform`, `Motion`, ground facts | snapshot | yes | commit after `Step` |
 | `CharacterState` (name, previous, elapsed, revision) | snapshot | yes | `States` via `ctx:SetState` |
 | State requests, disabled set | snapshot | yes (the predicting policy reads them) | authority scripts |
 | `PlayerCharacters` roster and possession | runtime snapshot | yes | `Players` transactions |
-| `CharacterOutfit`, outfit presets | yes | yes | spawn policy, scripts |
-| `CharacterFidelity` | no | no | `character.tier` |
+| `CharacterOutfit` preset name | yes | yes | `MakeCharacter` |
+| `CharacterFidelity` | snapshot | no | `character.tier` |
+| `CharacterFidelitySettings` | snapshot | yes | `CharacterService:SetFidelitySettings` |
 | Prediction buffer | no | no | local client |
 
 Character replication carries no player owner. `Players` replicates rosters
 separately, so AI-only worlds omit `Players` and keep the full stack.
-
-## Migration
-
-Each step leaves one active path. Readers may accept old data; writers emit only
-the new form.
-
-1. Add `CharacterIntent` and leases; route existing local and remote movement
-   through them before changing movement.
-2. Move `Character::Owner`, `PlayerCharacter`, player spawn and respawn, camera
-   follow, input permission and network ownership into `Players` and client
-   bindings. Add the roster. Delete `Owner`.
-3. Split `MakeCharacter` into the player-free factory plus `LoadCharacter`;
-   add `CharacterService` and outfit presets. Route bots and tests through it.
-4. Make the R6 root a capsule. Done with step 5.
-5. Add `MoveCharacter`, `CharacterState`, the `Step`/`Animate` binding and the
-   default `PlayerModule` in one change; delete `StepCharacters`,
-   `GroundCharacters`, `ClipCharacterVelocity` and the C++ camera policy in the
-   same change once parity passes. Done: `DriveHumanoid`, `StepCharacterAlone`
-   and `WakeMovingCharacters` went with them.
-6. Switch client prediction to replay the bound `Step`. Done.
-7. Add `CharacterFidelity` and tiered scheduling. Done.
-8. Animation steps in [animation.md](animation.md#migration).
-
-## Phases and gates
-
-| Phase | Work | Gate |
-|---|---|---|
-| 0 Isolation | Intent, leases, roster, possession, player-free factory | Characters run with no `Players`; one player swaps between several characters atomically; a bot takes the released one; stale intent for the old revision is refused |
-| 1 Capsule | R6 constants, capsule root, matching bounds | Character, physics, replication, replay and determinism suites pass with a capsule; spawn height, slopes, walls, portals, Studio collider checked headlessly |
-| 2 Sweep and states | `MoveCharacter`, `CharacterState`, Luau `Step` binding, default modules | Idle, run, brake, jump, fall, land, death, disabled states, forced physics, wall slide, corners, stairs at and above `StepHeight`, slopes either side of `MaxSlopeAngle`, ceilings, moving platforms, vanishing supports, knockback, two characters, portals |
-| 3 Prediction | Client replay of `Step` | Two clients under loss and variable latency on stairs and a moving platform; correction size and replay cost reported; an edited `Motor` changes both sides |
-| 4 Spawning | `CharacterService`, outfits, presets, `StarterCharacterScripts` | Presets save, replicate and apply transactionally; a bad asset keeps the previous outfit |
-| 5 LOD | Tiers, scheduling, promotion | A populated town with a few combatants: tier reasons inspectable, combat promotes without spikes over budget, no stale decision beyond declared staleness |
-| 6 Stress | Crowd and joint-chain demos | See below |
 
 ## Stress demos
 
@@ -571,44 +538,43 @@ the new form.
   inactive count each time it changes, the `physics.joints.inactive` gauge
   holds it, and the read-only `Active` property on every joint class reports
   it to Luau and JavaScript. Creation is not refused, so a saved place past
-  the cap still loads. Studio does not yet show the count against the cap.
+  the cap still loads. Studio showing the count against the cap is later.
 
-Both run headless as release-preset profiles and as visible demos.
+Both run headless and as visible demos; the examples suite loads a 64
+character crowd and checks it walks, wears the skinned body and fills every
+tier, and loads the joint-chain scene under physics.
 
-## Tests and profiling
+## Tests
 
-Suites: `engine.scene.characters` (factory, tree, outfits, state row, save),
-the `Players` suites (roster, swaps, respawn, `Player.Character`),
-`engine.physics.characters` (`MoveCharacter`), `server.replication` (intent,
-revision, authority, state, outfit), `client.scene.tick` (prediction replay,
-camera follow on swap), and both script runtimes for the same surface.
-
-One focused case per error branch: missing root, unbound controller module,
-`Step` error (character holds position, error reported once per revision),
-disabled or unknown custom state, stale possession revision, duplicate
-possession, bot handoff, stale action acknowledgement after a lease change,
-invalid capsule dimensions, a same-tick landing state with exactly one movement
-integration, a replica write.
-
-Release profile with idle, moving and outfit-heavy crowds: `Step` time per
-character and tier, `ctx:Move` calls and slide iterations, state transitions,
-replay inputs per correction, possession swaps and refused intents, promotions
-per tick, allocations per tick. A steady idle character does no allocation, no
-track creation and no outfit scan.
+Suites: `engine.scene.characters` (factory, tree, outfits, intent, leases,
+roster, state row, save), `engine.physics.movecharacter` (`MoveCharacter`),
+`engine.scripthost.characterservice` (`CharacterService` and the roster in
+Luau and JavaScript), `engine.game.charactercontroller` (the binding),
+`server.replication` (intent, revision, authority, state, outfit) and
+`client.scene.tick` (prediction replay, camera follow on swap).
 
 ## Later
 
-Kept as seams; none ships with the first stack.
-
-### Accessories
-
-`Accessory` owns a non-simulated, non-colliding `Handle`. Attachment resolves by
-stable name: find the `Attachment` under the handle, find the same name under
-the rig, give the handle one derived `CharacterLimb` on that limb's bone,
-composing handle-attachment inverse with the rig attachment frame. No unique match leaves it unattached with a
-diagnostic. Rebuild on accessory, handle, name, rig or ancestry revision, never
-by per-frame scan. Deleting the target attachment leaves the accessory in place.
-Skinned accessories share the character's bone palette.
+- **Intent actions.** Bounded named action requests on `CharacterIntent` (id,
+  name, source tick, driver token, lease generation), answered with
+  `Accepted`, `Refused`, `Running`, `Completed`, `Cancelled` or `Failed`;
+  acknowledgements for unknown ids or old lease generations discarded. An
+  optional `Look` aim direction.
+- **Shared control.** An explicit mixer that resolves several drivers into one
+  intent before the tick.
+- **Outfit editing.** `CharacterService:ApplyOutfit` as an authority
+  transaction (validate every reference, then change parts at one barrier),
+  `RegisterOutfitPreset`, classic shirt, pants, t-shirt and face textures, body
+  scale, an accessory list on the outfit, and a `StarterCharacter` model under
+  `StarterPlayer` overriding the preset.
+- **Humanoid compatibility.** A checked-in manifest classifying every Roblox
+  `Humanoid` member, `Humanoid:LoadAnimation`, `FloorMaterial`, and
+  `Enum.HumanoidStateType` accepted beside state names.
+- **Tier budgets.** A per-world tier budget, a promotion budget per tick,
+  waking on contact, and Studio showing each character's tier.
+- **Profiling.** A release profile reporting `Step` time per tier, `ctx:Move`
+  calls and slides, replay inputs per correction, refused intents and
+  allocations per tick.
 
 ### Layered clothing
 
@@ -629,11 +595,13 @@ capsule pose (overlap and support check), copies root velocity, disables the
 bodies and resumes `Step`; with no safe pose the character stays ragdolled.
 Place files save configuration, not a collapsed pose.
 
-### Climb, swim and seat
+### Swim and seat
 
-Each is a motor path in `CharacterController.Motor` plus a state, and an engine
-query primitive where needed (`QueryClimbSurface`, water volume lookup,
-seat attachment). The primitives return facts into `ctx`; policy stays in Luau.
+Climbing is built: a `Climbable` hit from `MoveCharacter` lets the motor rise
+and the `Climbing` state follow. Swim and seat each become a motor path in
+`CharacterController.Motor` plus a state, with an engine query where needed
+(water volume lookup, seat attachment) returning facts into `ctx`; policy
+stays in Luau.
 
 ### Authored state graphs
 

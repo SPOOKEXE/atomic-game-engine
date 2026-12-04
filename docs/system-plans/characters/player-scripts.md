@@ -29,18 +29,20 @@ StarterPlayer
 |---|---|---|
 | `CharacterController` | `PlayerModule.CharacterController` | `ModuleScript` reference the engine binds for `Step` and `Animate` |
 | `LoadDefaultPlayerScripts` | true | Install `PlayerModule` into a world that lacks one |
-| `DefaultOutfit` | `"Default"` | Outfit preset for `LoadCharacter` |
+| `CharacterOutfit` | `"Default"` | Outfit preset for `LoadCharacter` |
 | `CameraMaxZoomDistance`, `CameraMinZoomDistance`, `CameraMode`, `DevEnableMouseLock` | 400, 0.5, `Classic`, true | Copied to each `Player` on join; the player's copy is read by `CameraController` |
-| `DevComputerMovementMode`, `DevTouchMovementMode` | `UserChoice` | Read by `ControlModule` |
 
-`PlayerScriptsLoader` is three lines: `require(script.Parent.PlayerModule)`.
-Each player's `PlayerScripts` receives a copy of `StarterPlayerScripts` on join;
-the loader runs on that client and starts the camera and controls.
+Each player's `PlayerScripts` receives a copy of `StarterPlayerScripts` on join.
+`PlayerScriptsLoader` runs on that client: it requires `PlayerModule`
+(retrying for up to 300 frames while a networked client's module source
+arrives) and calls `PlayerModule:Start()`, which enables the camera and
+controls once.
 
 ## `PlayerModule`
 
 ```lua
 local PlayerModule = require(player.PlayerScripts.PlayerModule)
+PlayerModule:Start()        -- the loader's call; later calls do nothing
 PlayerModule:GetCameras()   -- CameraController
 PlayerModule:GetControls()  -- ControlModule
 ```
@@ -80,8 +82,7 @@ Inside the orbit:
   `CanCollide` off (stepping out of each part's box, at most 16 casts). A wall
   pulls the eye in front of it at once and is faded with
   `SetLocalTransparency(0.6)`; when it clears, the eye eases back out. The arm
-  is not carried through a wormhole mouth (the C++ poppercam's `MarchArm` is
-  deleted with it).
+  is not carried through a wormhole mouth.
 - **Subject.** While `CameraSubjectAutomatic` is true the module sets
   `CameraSubject` to the local player's active character's `Humanoid` (and puts
   the flag back), so respawns, possession swaps and characters that arrive over
@@ -99,9 +100,7 @@ Inside the orbit:
 Module API: `Enable`, `Disable`, `SetEnabled(on)`, `IsEnabled()`, `GetMode()`
 and `SetMode("Classic" | "FirstPerson" | "ShiftLock")`, `GetZoomLimits()`.
 
-The C++ `scene::CameraController` resource, `CameraMode`, `PlaceCamera`,
-`UpdateCameraControl`, `FollowPortalTransit`, `FollowOwnCharacter` and
-`physics::UpdatePoppercam` are deleted. The engine keeps the `Camera` row
+Camera policy lives only here. The engine holds the `Camera` row
 (`CameraType` is a stored property on it), `CameraSubject`, `CutCamera`,
 `CameraContinuation` (pose, lens and subject only) and the portal transit facts.
 
@@ -144,8 +143,8 @@ tick (`scene::ApplyLocalIntent`, the `character-control` system). A world with
 `LoadDefaultPlayerScripts = false` has no `PlayerModule`, so nothing writes the
 request and nothing places the camera.
 
-Touch and click-to-move are not built: there is no touch input in the engine
-yet, and `DevComputerMovementMode` is not read.
+Touch controls, click-to-move and the `DevComputerMovementMode` and
+`DevTouchMovementMode` settings are later; the engine has no touch input.
 
 ### `RunService:BindToRenderStep`
 
@@ -220,8 +219,7 @@ returns no `Step`, characters only fall: level velocity is dropped, gravity
 carries them down through `MoveCharacter`, ground facts commit and the state
 never changes. A load error is logged once per binding revision
 (`CharacterControllerBinding::LastError` keeps it); prediction falls the same
-way. A
-runtime error in `Step` (including a write to the read-only `ctx`, or a
+way. A runtime error in `Step` (including a write to the read-only `ctx`, or a
 yield) leaves that character's rows unchanged for the tick and is logged once
 per revision.
 
@@ -343,49 +341,58 @@ player.CharacterAdded:Connect(onCharacter)
 Sources are embedded in the engine as Luau strings, so a binary with no assets
 folder can install them.
 
-- **New world.** Creating a world (Studio new place, `World.new`, a server with
-  no place file) inserts the tree above when `StarterPlayer.LoadDefaultPlayerScripts`
-  is true. The inserted instances are ordinary and save with the place.
+`script::InstallDefaultPlayerScripts` adds the tree when
+`StarterPlayer.LoadDefaultPlayerScripts` is true, writes each source into
+`SourceCache` under an `engine/PlayerModule/` key unless the place carries that
+key, and points a nil `StarterPlayer.CharacterController` at the installed
+`PlayerModule.CharacterController`. It is idempotent and does nothing in a
+replica. Studio, the server, the offline client and `examples::LoadScene` call
+it on every world they create or load.
+
+- **New world.** The inserted instances are ordinary and save with the place.
 - **Loaded world.** A place that already has `StarterPlayerScripts.PlayerModule`
   is untouched; an edited copy stays edited. A place without one, with the flag
   true, gets the defaults inserted at load (not saved unless the place is
   saved).
 - **Opt out.** `LoadDefaultPlayerScripts = false` installs nothing.
   `CharacterController` may still point at any module.
-- **Updates.** Engine updates never overwrite a saved `PlayerModule`. Studio
-  offers "Reset PlayerModule to engine default" as an explicit action.
+- **Updates.** Engine updates never overwrite a saved `PlayerModule`. A Studio
+  "Reset PlayerModule to engine default" action is later.
 
 ### JavaScript worlds
 
-A world whose scripts are JavaScript still uses the Luau defaults. The engine
-runs them in a companion Luau runtime in the same world: it sees the same
-instances, `UserInputService`, `RunService` and `workspace.CurrentCamera`, and
-the binding calls its `Step` and `Animate`. A JavaScript controller module is
-not bound yet: the binding runs Luau only, so a JavaScript world replaces the
-controller with another Luau module, or sets the camera to `Scriptable` and
-disables controls. The companion runtime starts only when
-a Luau default is present. An example scene loaded by `examples::LoadScene`
-gets a companion that runs no scripts and only holds the controller binding.
+A world whose scripts are JavaScript uses the Luau defaults. Engine default
+scripts (source keys under `engine/`) are left out of the one-language check,
+and the main JavaScript runtime owns and steps a companion Luau runtime that
+runs them: it sees the same instances, `UserInputService`, `RunService` and
+`workspace.CurrentCamera`, and the binding calls its `Step` and `Animate`
+(`Runtime::Luau()` finds it). The binding runs Luau only, so a JavaScript world
+replaces the controller with another Luau module, or sets the camera to
+`Scriptable` and disables controls; binding a JavaScript controller module is
+later. The companion runtime starts only when a Luau default is present. A
+JavaScript example scene loaded by `examples::LoadScene` gets a companion that
+runs no scripts and only holds the controller binding, so its characters walk.
 With `LoadDefaultPlayerScripts = false` the characters only fall (see
 [Binding](#binding)).
 
 ## Tests
 
-- New world: tree installed once; reload does not duplicate; flag false
-  installs nothing; edited module survives save and load.
 - Binding (`engine.game.charactercontroller`): walking along intent, jump and
   land with `StateChanged` in order, `AutoRotate` and an intent's facing, a
   dead character, requests and disabled states, a nil property, an error in
   `Step`, an edited `Motor` taking effect on the next tick, a JavaScript
   world through its companion, two characters, a `Climbable` wall, and a
   replay of a scripted input run landing where the authority did.
-- Not built: tests for a require error, a missing `Step` and the purity
-  check's upvalue and instance-write cases.
+- Later: tests for a require error, a missing `Step` and the purity check's
+  upvalue and instance-write cases.
 - Camera (`engine.game.playermodule`): orbit and pitch clamp, zoom to first
   person, shift lock facing reaches intent, `Scriptable` left alone, occlusion
   pulls the eye in and eases back out.
 - Controls (`engine.game.playermodule`): WASD relative to the camera reaches
   the authority's intent through the move-input codec, focus loss stops
   movement, `Player:Move` on the server steers the active character.
-- JavaScript world: defaults run in the companion runtime; a JavaScript
-  controller module replaces them.
+- Defaults (`[script][defaults]` and `engine.game.defaultplayerscripts`):
+  installed once with the `CharacterController` reference, the flag off
+  installs nothing, a place's own `PlayerModule` is left alone, an edited copy
+  survives save and load, and a JavaScript world runs them in the companion
+  runtime.
