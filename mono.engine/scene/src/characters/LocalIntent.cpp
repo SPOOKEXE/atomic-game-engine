@@ -15,7 +15,7 @@ namespace engine::scene {
 		using core::CFrame;
 		using core::Vector3;
 
-		bool Finite(const Vector3 &value) {
+		bool FiniteDirection(const Vector3 &value) {
 			return std::isfinite(value.X) && std::isfinite(value.Y) && std::isfinite(value.Z);
 		}
 
@@ -51,7 +51,7 @@ namespace engine::scene {
 	}
 
 	bool SetLocalMove(ecs::Store &store, const Vector3 &direction, bool relativeToCamera) {
-		if (!Finite(direction)) return false;
+		if (!FiniteDirection(direction)) return false;
 		LocalMoveIntent *intent = LocalIntentOf(store);
 		if (intent == nullptr) return false;
 		Vector3 world = relativeToCamera ? CameraRelative(store, direction) : direction;
@@ -69,7 +69,7 @@ namespace engine::scene {
 	}
 
 	bool SetLocalFacing(ecs::Store &store, const Vector3 &direction) {
-		if (!Finite(direction)) return false;
+		if (!FiniteDirection(direction)) return false;
 		LocalMoveIntent *intent = LocalIntentOf(store);
 		if (intent == nullptr) return false;
 		const float length = direction.Magnitude();
