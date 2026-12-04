@@ -104,7 +104,7 @@ TEST_CASE("a script tab and its staged file follow each other", "[studio][extern
 	CHECK(tab.Text == "print('studio side')");
 	CHECK(ReadAll(staged) == "print('editor side')");
 
-	// Closing the tab removes its staged slot.
+	// Closing the tab removes its staged file, and the world's folder it was alone in.
 	const std::filesystem::path slot = staged.parent_path();
 	editor.CloseScriptTab(0);
 	CHECK_FALSE(std::filesystem::exists(staged));

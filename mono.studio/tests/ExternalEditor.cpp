@@ -61,9 +61,13 @@ TEST_CASE("external editor choices have stable readable spellings", "[studio][ex
 
 TEST_CASE("external document paths contain no authored traversal", "[studio][external-editor]") {
 	const std::filesystem::path path =
-		studio::ExternalDocumentPath("root", "../World", 42, "../../Shader", "glsl");
+		studio::ExternalDocumentPath("root", "../World", "../../Shader", "glsl");
 	CHECK(path.parent_path() == std::filesystem::path("root") / "___World");
-	CHECK(path.filename() == "42-______Shader.glsl");
+	CHECK(path.filename() == "______Shader.glsl");
+	CHECK(
+		studio::ExternalDocumentPath("root", "Rings", "Door", "luau") ==
+		std::filesystem::path("root/Rings/Door.luau")
+	);
 }
 
 #if defined(__linux__)
@@ -130,8 +134,8 @@ TEST_CASE("external document rejects a read error", "[studio][external-editor]")
 
 TEST_CASE("external documents do not overwrite other drafts", "[studio][external-editor]") {
 	Scratch scratch;
-	const auto first = studio::ExternalDocumentPath(scratch.Root, "World A", 42, "Script", "luau");
-	const auto second = studio::ExternalDocumentPath(scratch.Root, "World_A", 42, "Script", "luau");
+	const auto first = studio::ExternalDocumentPath(scratch.Root, "World A", "Script", "luau");
+	const auto second = studio::ExternalDocumentPath(scratch.Root, "World_A", "Script", "luau");
 	std::filesystem::create_directories(first.parent_path());
 	Overwrite(first, "existing user file");
 	studio::ExternalDocument a;
@@ -143,6 +147,11 @@ TEST_CASE("external documents do not overwrite other drafts", "[studio][external
 	REQUIRE(studio::StageExternalDocument(first, "detached draft", detached, error));
 	CHECK(a.Path != b.Path);
 	CHECK(a.Path != detached.Path);
+	// A taken name is numbered rather than truncated. Both world names reduce
+	// to one folder, so the second world's draft takes the next number.
+	CHECK(a.Path.filename() == "Script-2.luau");
+	CHECK(b.Path.filename() == "Script-3.luau");
+	CHECK(detached.Path.filename() == "Script-4.luau");
 	std::string text;
 	REQUIRE(studio::AcceptExternalDocument(a, text, error));
 	CHECK(text == "first draft");
@@ -166,7 +175,7 @@ TEST_CASE("external documents do not overwrite other drafts", "[studio][external
 
 	const auto emptyName = scratch.Root / "missing-name" / "";
 	CHECK_FALSE(studio::StageExternalDocument(emptyName, "ignored", failed, error));
-	CHECK(std::filesystem::is_empty(emptyName.parent_path()));
+	CHECK_FALSE(std::filesystem::exists(emptyName.parent_path()));
 }
 
 TEST_CASE("external documents accept empty and multi-buffer content", "[studio][external-editor]") {
@@ -183,15 +192,11 @@ TEST_CASE("external documents accept empty and multi-buffer content", "[studio][
 	CHECK(document.Baseline == contents);
 }
 
-TEST_CASE("external document reservations are atomic", "[studio][external-editor]") {
+TEST_CASE("external document names are claimed atomically", "[studio][external-editor]") {
 	Scratch scratch;
 	const auto world = scratch.Root / "World";
 	std::filesystem::create_directories(world);
-	for (size_t index = 0; index < 32; ++index) {
-		const auto slot = world / ("document-" + std::to_string(index));
-		std::filesystem::create_directory(slot);
-		Overwrite(slot / "sentinel", "keep");
-	}
+	Overwrite(world / "source.luau", "keep");
 	constexpr size_t COUNT = 8;
 	std::array<studio::ExternalDocument, COUNT> documents;
 	std::array<std::string, COUNT> errors;
@@ -214,12 +219,10 @@ TEST_CASE("external document reservations are atomic", "[studio][external-editor
 		REQUIRE(studio::AcceptExternalDocument(documents[index], text, errors[index]));
 		CHECK(text == std::to_string(index));
 	}
-	for (size_t index = 0; index < 32; ++index) {
-		std::ifstream sentinel(world / ("document-" + std::to_string(index)) / "sentinel");
-		std::string text;
-		std::getline(sentinel, text);
-		CHECK(text == "keep");
-	}
+	std::ifstream sentinel(world / "source.luau");
+	std::string text;
+	std::getline(sentinel, text);
+	CHECK(text == "keep");
 }
 
 TEST_CASE("external writes reload until both editors diverge", "[studio][external-editor]") {
@@ -402,8 +405,12 @@ TEST_CASE("external editor commands open at the caret", "[studio][external-edito
 
 	settings.Kind = studio::ExternalEditorKind::VisualStudioCode;
 	CHECK(
-		studio::ExternalEditorCommand(settings, file, 12, 5) ==
-		std::vector<std::string>{"code", "--reuse-window", "--goto", at}
+		studio::ExternalEditorCommand(settings, file, 12, 5) == std::vector<std::string>{"code", "--goto", at}
+	);
+	// With a folder it opens as the workspace, and the file inside it.
+	CHECK(
+		studio::ExternalEditorCommand(settings, file, 12, 5, "workspace") ==
+		std::vector<std::string>{"code", "workspace", "--goto", at}
 	);
 
 	settings.Kind = studio::ExternalEditorKind::Zed;
@@ -421,6 +428,12 @@ TEST_CASE("external editor commands open at the caret", "[studio][external-edito
 		std::vector<std::string>{"nvim-qt", "--", "+call cursor(12, 5)", file.string()}
 	);
 
+	settings.Arguments = "--folder={folder} {file}";
+	CHECK(
+		studio::ExternalEditorCommand(settings, file, 1, 1, "workspace") ==
+		std::vector<std::string>{"nvim-qt", "--folder=workspace", file.string()}
+	);
+
 	// Lines below one are clamped rather than handed to the editor.
 	settings.Arguments = "{file}:{line}";
 	CHECK(
@@ -432,17 +445,18 @@ TEST_CASE("external editor commands open at the caret", "[studio][external-edito
 	CHECK(studio::ExternalEditorCommand(settings, file, 1, 1).empty());
 }
 
-TEST_CASE("releasing an external document removes its slot", "[studio][external-editor]") {
+TEST_CASE("releasing an external document removes its file", "[studio][external-editor]") {
 	Scratch scratch;
 	studio::ExternalDocument document;
 	std::string error;
-	const auto path = studio::ExternalDocumentPath(scratch.Root, "World", 7, "Script", "luau");
+	const auto path = studio::ExternalDocumentPath(scratch.Root, "World", "Script", "luau");
 	REQUIRE(studio::StageExternalDocument(path, "print(1)", document, error));
-	const std::filesystem::path slot = document.Path.parent_path();
+	const std::filesystem::path world = document.Path.parent_path();
 	REQUIRE(std::filesystem::exists(document.Path));
 
 	studio::ReleaseExternalDocument(document);
 	CHECK_FALSE(document.Active());
-	CHECK_FALSE(std::filesystem::exists(slot));
-	CHECK(std::filesystem::exists(slot.parent_path()));
+	// The world's folder held nothing else, so it goes as well; the root stays.
+	CHECK_FALSE(std::filesystem::exists(world));
+	CHECK(std::filesystem::exists(world.parent_path()));
 }

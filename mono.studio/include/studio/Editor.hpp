@@ -3652,8 +3652,8 @@ namespace studio {
 		// `line`, or at the tab's caret when `line` is 0.
 		void OpenScriptExternally(OpenScript &tab, int line = 0);
 
-		// Where staged external documents live: the preference, or
-		// `external-editor` under the config folder.
+		// Where staged external documents live: the preference, or `workspace`
+		// beside the config folder.
 		std::filesystem::path ExternalStagingRoot() const;
 
 		// Keeps a tab and its staged file in step. A non-conflicting external

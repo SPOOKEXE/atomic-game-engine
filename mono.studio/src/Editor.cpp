@@ -7641,8 +7641,11 @@ namespace studio {
 	}
 
 	std::filesystem::path Editor::ExternalStagingRoot() const {
-		return Prefs.SourceEditor.StagingFolder.empty() ? ConfigPath("external-editor")
-														: std::filesystem::path(Prefs.SourceEditor.StagingFolder);
+		// Beside the editor's own folder rather than inside it, so the folder an
+		// external editor opens holds scripts and nothing else.
+		return Prefs.SourceEditor.StagingFolder.empty()
+				   ? ConfigRoot().parent_path() / "workspace"
+				   : std::filesystem::path(Prefs.SourceEditor.StagingFolder);
 	}
 
 	void Editor::OpenScriptExternally(OpenScript &tab, int line) {
@@ -7670,7 +7673,6 @@ namespace studio {
 			const std::filesystem::path staged = ExternalDocumentPath(
 				ExternalStagingRoot(),
 				worldName.IsValid() ? worldName.Text() : std::string_view("World"),
-				tab.Instance.Id,
 				documentName,
 				extension
 			);
@@ -7689,7 +7691,9 @@ namespace studio {
 			line = 1 + static_cast<int>(std::count(before.begin(), before.end(), '\n'));
 			column = 1 + caret - (lineStart == std::string_view::npos ? 0 : static_cast<int>(lineStart) + 1);
 		}
-		if (!LaunchExternalEditor(Prefs.SourceEditor, tab.External.Path, error, line, column)) {
+		if (!LaunchExternalEditor(
+				Prefs.SourceEditor, tab.External.Path, error, line, column, ExternalStagingRoot()
+			)) {
 			Say("external editor: " + error, LogLevel::Warning);
 			return;
 		}
@@ -7736,7 +7740,8 @@ namespace studio {
 	}
 
 	void Editor::ClearScriptTabs() {
-		for (OpenScript &tab : Scripts) ReleaseExternalDocument(tab.External);
+		for (OpenScript &tab : Scripts)
+			ReleaseExternalDocument(tab.External);
 		Scripts.clear();
 		ActiveScript = -1;
 		ScriptPopupOpen = false;

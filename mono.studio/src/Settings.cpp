@@ -433,8 +433,9 @@ namespace studio {
 
 		// The command a launch would run, so a template can be checked
 		// without opening a script.
-		const std::vector<std::string> preview =
-			ExternalEditorCommand(Prefs.SourceEditor, std::filesystem::path("Script.luau"), 12, 5);
+		const std::vector<std::string> preview = ExternalEditorCommand(
+			Prefs.SourceEditor, ExternalStagingRoot() / "World" / "Script.luau", 12, 5, ExternalStagingRoot()
+		);
 		std::string command;
 		for (const std::string &word : preview) {
 			if (!command.empty()) command.push_back(' ');
@@ -444,8 +445,8 @@ namespace studio {
 		ImGui::TextWrapped(
 			"%s",
 			kind == ExternalEditorKind::System ? "runs: the platform's handler for the file type"
-			: command.empty()					? "runs: nothing, set an executable"
-												: ("runs: " + command).c_str()
+			: command.empty()				   ? "runs: nothing, set an executable"
+											   : ("runs: " + command).c_str()
 		);
 		ImGui::PopStyleColor();
 
@@ -459,12 +460,13 @@ namespace studio {
 			size_t removed = 0;
 			for (const auto &world : std::filesystem::directory_iterator(ExternalStagingRoot(), failure)) {
 				std::error_code ignored;
-				for (const auto &slot : std::filesystem::directory_iterator(world.path(), ignored)) {
+				for (const auto &entry : std::filesystem::directory_iterator(world.path(), ignored)) {
 					const bool open = std::any_of(Scripts.begin(), Scripts.end(), [&](const OpenScript &tab) {
-						return tab.External.Active() && tab.External.Path.parent_path() == slot.path();
+						return tab.External.Active() && tab.External.Path == entry.path();
 					});
-					if (!open) removed += std::filesystem::remove_all(slot.path(), ignored) > 0 ? 1 : 0;
+					if (!open) removed += std::filesystem::remove_all(entry.path(), ignored) > 0 ? 1 : 0;
 				}
+				std::filesystem::remove(world.path(), ignored);
 			}
 			Say("removed " + std::to_string(removed) + " staged document(s)");
 		}

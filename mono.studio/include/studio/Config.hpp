@@ -97,15 +97,16 @@ namespace studio {
 	// into it, so both editors stay on the same text until one of them
 	// changes it differently, which is a conflict the tab asks about.
 	struct ExternalEditorSettings {
-		// Which launch convention to use.
-		ExternalEditorKind Kind = ExternalEditorKind::System;
+		// Which launch convention to use. VS Code by default, opened on the
+		// staging folder so every synced script is in its explorer.
+		ExternalEditorKind Kind = ExternalEditorKind::VisualStudioCode;
 		// An executable path or command. Empty uses the selected preset's default.
 		std::string Executable;
 		// The Custom editor's arguments. `{file}`, `{line}` and `{column}` are
 		// replaced, and double quotes keep a word with spaces together.
 		std::string Arguments = "{file}";
-		// Where staged documents live. Empty uses `external-editor` under the
-		// config folder.
+		// Where staged documents live. Empty uses `workspace` beside the config
+		// folder, `~/Documents/atomic-game-engine/workspace`.
 		std::string StagingFolder;
 		// Whether opening a script tab also opens it in the external editor.
 		bool OpenOnOpen = false;
