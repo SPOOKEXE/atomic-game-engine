@@ -237,7 +237,12 @@ namespace engine::script {
 		double stepSeconds = 0
 	);
 	// Native destination input takes over permanently from the previous host.
-	void ClosePortalPlayerMoveForwarding(ecs::Store &store, ecs::Entity destinationPlayer);
+	// With the native input's tick, forwarded rows from before that tick still
+	// count for one second (they can arrive after native input does), and rows at
+	// or after it are dropped; zero closes forwarding at once.
+	void ClosePortalPlayerMoveForwarding(
+		ecs::Store &store, ecs::Entity destinationPlayer, uint64_t nativeInputTick = 0
+	);
 	// Records that the source applied this player's input tick to its still-live
 	// body, so the sealed baseline tells the destination not to replay it.
 	void NotePortalPlayerInputApplied(ecs::Store &store, ecs::Entity sourcePlayer, uint64_t inputTick);
@@ -250,9 +255,10 @@ namespace engine::script {
 	// A portal input disposition value.
 	enum class PortalInputDisposition : uint8_t { Immediate, Queued, Refused };
 	// Queues timed native input against the last forwarded physics assignment.
-	// Forwarding from the previous host stays open until the first queued move
-	// is applied, so input sent there before takeover still fills that time.
-	// Untimed local control cancels pending input and applies immediately.
+	// Forwarding from the previous host drives the body until the first queued
+	// move is applied; after that late forwarded rows from before it still count
+	// (`ClosePortalPlayerMoveForwarding`). Untimed local control cancels pending
+	// input and applies immediately.
 	PortalInputDisposition SchedulePortalPlayerMove(
 		ecs::Store &store,
 		ecs::Entity player,

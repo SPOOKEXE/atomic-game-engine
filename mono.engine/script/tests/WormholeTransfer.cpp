@@ -7,10 +7,13 @@
 // hands off at the authority band, and leaves far's mouth. A test link carries
 // the transfer channel with a round trip, jitter, loss, duplicates and reorder,
 // all deterministic. Every tick counts the live copies of the body across both
-// worlds, which is what a remote observer could ever be shown.
+// worlds, which is what a remote observer could ever be shown. The worlds tick
+// inline or on worker lanes.
 
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/parallel/Jobs.hpp>
+#include <engine/physics/Characters.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/physics/Wormholes.hpp>
 #include <engine/scene/Components.hpp>
@@ -18,11 +21,14 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/portals/BodyIdentity.hpp>
 #include <engine/scene/portals/PortalTransfer.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
+#include <engine/script/PortalObservation.hpp>
 #include <engine/script/PortalTransfer.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
@@ -35,7 +41,10 @@
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <map>
+#include <mutex>
 #include <optional>
+#include <set>
 #include <vector>
 
 TEST_SUITE_ID("engine.script.wormholetransfer")
@@ -68,12 +77,33 @@ namespace {
 	};
 
 	// The two worlds, their mouths, and the link between them.
+	// Worker lanes for a threaded run; none for an inline one.
+	struct Lanes {
+		bool Started = false;
+		explicit Lanes(bool threaded) : Started(threaded) {
+			if (Started) parallel::Jobs::Start(2);
+		}
+		~Lanes() {
+			if (Started) parallel::Jobs::Stop();
+		}
+	};
+
+	world::UniverseSettings Threading(bool threaded) {
+		world::UniverseSettings settings;
+		if (!threaded) settings.Mode = world::ExecutionMode::WorldSerial;
+		// Every batch goes to the lanes, however small the worlds.
+		settings.WorldParallelFloorMilliseconds = 0;
+		return settings;
+	}
+
 	struct Worlds {
 		world::Universe Universe;
 		world::WorldId Near;
 		world::WorldId Far;
 		Impairment Link;
 		script::PortalTransferDurability Durability;
+		// Character controllers step humanoids, for a walking player.
+		bool Characters = false;
 		double Seconds = 0.0;
 		double Step = 1.0 / 60.0;
 		uint64_t Sent = 0;
@@ -81,26 +111,26 @@ namespace {
 		uint64_t Duplicated = 0;
 		uint64_t Reordered = 0;
 		std::vector<InFlight> Flight;
-		// Taken from each world's outbox in its Replication phase.
+		// Taken from each world's outbox in its Replication phase, which may run
+		// on a worker lane.
+		std::mutex TakenLock;
 		std::vector<world::Envelope> Taken;
 
 		Worlds(
 			int framesPerSecond,
 			Impairment link,
 			bool farStandInFirst,
-			script::PortalTransferDurability durability = script::PortalTransferDurability::InMemoryOnly
+			script::PortalTransferDurability durability = script::PortalTransferDurability::InMemoryOnly,
+			const world::UniverseSettings &settings = Threading(false),
+			bool characters = false
 		)
-			: Link(link), Durability(durability) {
+			: Universe(settings), Link(link), Durability(durability), Characters(characters) {
 			scene::RegisterSceneClasses();
 			script::RegisterPortalTransferComponents();
 			Step = 1.0 / framesPerSecond;
 			Near = Create("near", framesPerSecond, 101);
 			Far = Create("far", framesPerSecond, 202);
-			Universe.Enter(Near, [&](ecs::Store &store) {
-				const ecs::Entity real = Mouth(store, NEAR_MOUTH);
-				const ecs::Entity standIn = Mouth(store, FAR_MOUTH);
-				Pair(store, real, standIn, "far", false);
-			});
+			AuthorNear();
 			// Far authors its half either way round, so both side orders are covered.
 			Universe.Enter(Far, [&](ecs::Store &store) {
 				const ecs::Entity first = Mouth(store, farStandInFirst ? NEAR_MOUTH : FAR_MOUTH);
@@ -110,6 +140,22 @@ namespace {
 				Pair(store, real, standIn, "near", farStandInFirst);
 			});
 			Tick(3);
+		}
+
+		void AuthorNear() {
+			Universe.Enter(Near, [&](ecs::Store &store) {
+				const ecs::Entity real = Mouth(store, NEAR_MOUTH);
+				const ecs::Entity standIn = Mouth(store, FAR_MOUTH);
+				Pair(store, real, standIn, "far", false);
+			});
+		}
+
+		// Near's process restarts: a fresh world from the authored scene, with a
+		// new transfer incarnation.
+		void RestartNear(uint64_t incarnation) {
+			REQUIRE(Universe.Destroy(Near) == world::WorldStatus::Ok);
+			Near = Create("near", static_cast<int>(std::lround(1.0 / Step)), incarnation);
+			AuthorNear();
 		}
 
 		world::WorldId Create(const char *name, int framesPerSecond, uint64_t incarnation) {
@@ -125,7 +171,11 @@ namespace {
 				script::RegisterTeleportAdmission(scheduler);
 				scheduler.Add("test.previous", ecs::Phase::PreSimulation, scene::CapturePreviousTransforms);
 				physics::RegisterPhysicsSystems(scheduler);
-				physics::RegisterWormholeSystems(scheduler);
+				// The character systems install the wormhole systems themselves.
+				if (Characters)
+					physics::RegisterCharacterSystems(scheduler);
+				else
+					physics::RegisterWormholeSystems(scheduler);
 				scheduler.Add(
 					"test.link",
 					ecs::Phase::Replication,
@@ -135,6 +185,7 @@ namespace {
 							if (envelope.Bus != world::BusKind::Channel || envelope.Key.Text() != CHANNEL ||
 								!envelope.Target.IsValid())
 								return false;
+							const std::lock_guard lock(TakenLock);
 							Taken.push_back(envelope);
 							// The universe stamps the sender at its barrier, which this skips.
 							Taken.back().From = core::Name(world.Name());
@@ -316,19 +367,31 @@ namespace {
 }
 
 TEST_CASE(
-	"a body walks through a cross-world wormhole at every frame rate and link condition", "[script][wormhole]"
+	"a body walks through a cross-world wormhole at every frame rate and link condition",
+	"[script][wormhole][slow]"
 ) {
 	const int framesPerSecond = GENERATE(30, 60, 144, 240);
 	const int roundTrip = GENERATE(0, 50, 150, 300);
-	const bool impaired = GENERATE(false, true);
-	const bool farStandInFirst = GENERATE(false, true);
-	Impairment link{roundTrip, 0, 0, false, false};
-	if (impaired) link = {roundTrip, 30, 5, true, true};
+	const int jitter = GENERATE(0, 30);
+	const int loss = GENERATE(0, 1, 5);
+	const bool disorder = GENERATE(false, true);
+	const bool threaded = GENERATE(false, true);
+	// Far's half authored either way round; alternated, not crossed, with the link.
+	const bool farStandInFirst = ((roundTrip / 50 + loss + jitter) & 1) != 0;
+	const Impairment link{roundTrip, jitter, loss, disorder, disorder};
 	INFO(
-		"fps " << framesPerSecond << " rtt " << roundTrip << " impaired " << impaired
-			   << " far stand-in first " << farStandInFirst
+		"fps " << framesPerSecond << " rtt " << roundTrip << " jitter " << jitter << " loss " << loss
+			   << " duplicate and reorder " << disorder << " threaded " << threaded << " far stand-in first "
+			   << farStandInFirst
 	);
-	Worlds worlds(framesPerSecond, link, farStandInFirst);
+	const Lanes lanes(threaded);
+	Worlds worlds(
+		framesPerSecond,
+		link,
+		farStandInFirst,
+		script::PortalTransferDurability::InMemoryOnly,
+		Threading(threaded)
+	);
 	const core::Vector3 velocity{0.0f, 0.0f, 4.0f};
 	const ecs::Entity ball = worlds.Ball({0.0f, 0.0f, -2.0f}, velocity);
 	const scene::BodyIdentity identity = worlds.IdentityOf(ball);
@@ -390,7 +453,8 @@ TEST_CASE(
 		if (receipt.Stage == script::PortalTransferStage::Refused)
 			std::cout << "refused: " << receipt.Diagnostic << '\n';
 	std::cout << "wormhole cross-world fps=" << framesPerSecond << " rtt_ms=" << roundTrip
-			  << " impaired=" << impaired << " far_stand_in_first=" << farStandInFirst
+			  << " jitter_ms=" << jitter << " loss=" << loss << " disorder=" << disorder
+			  << " threaded=" << threaded << " far_stand_in_first=" << farStandInFirst
 			  << " offer_to_arrival_ms=" << int(1000.0 * (*arrivedAt - *offeredAt))
 			  << " sealed_w=" << *sealedW << " dropped=" << worlds.Dropped
 			  << " duplicated=" << worlds.Duplicated << " reordered=" << worlds.Reordered
@@ -548,4 +612,246 @@ TEST_CASE(
 	copies = worlds.Copies(identity);
 	REQUIRE(copies.size() == 1);
 	CHECK(copies.front().World == worlds.Far);
+}
+
+namespace {
+	// A player walked by a client that sends one stamped input per world step,
+	// routed the way `game::ApplyMoveInput` routes it on a host.
+	struct Walker {
+		struct Input {
+			double Due = 0.0;
+			uint64_t Tick = 0;
+		};
+		Worlds &Pair;
+		const core::Vector3 Direction{0.0f, 0.0f, 1.0f};
+		ecs::Entity Player;
+		scene::BodyIdentity Identity;
+		uint64_t NextTick = 1;
+		std::vector<Input> Unsent;
+		// Where the client sends input: near until it has joined far.
+		bool OnFar = false;
+		ecs::Entity FarPlayer;
+		std::optional<double> JoinAt;
+		// Ticks the near body applied while it was live, and every route far took.
+		std::set<uint64_t> AppliedNear;
+		std::map<uint64_t, std::vector<script::PortalInputRoute>> RoutesFar;
+		uint64_t SeenFar = 0;
+		uint64_t Lost = 0;
+
+		explicit Walker(Worlds &pair) : Pair(pair) {
+			pair.Universe.Enter(pair.Near, [&](ecs::Store &store) {
+				Player = scene::AddPlayer(store, "walker", false, 71);
+				const auto rig = *store.Get<scene::Character>(scene::LoadCharacter(store, Player));
+				store.Set(rig.Root, scene::Transform{core::CFrame{{0.0f, 0.0f, -4.0f}}});
+				store.Set(rig.Root, scene::PreviousTransform{core::CFrame{{0.0f, 0.0f, -4.0f}}});
+				REQUIRE(scene::EnsureBodyIdentity(store, rig.Root, Identity));
+			});
+			for (const world::WorldId world : {pair.Near, pair.Far})
+				pair.Universe.Enter(world, [](ecs::Store &store) {
+					store.Each<scene::Wormhole>([](ecs::Entity, scene::Wormhole &mouth) {
+						mouth.Size = {3.0f, 3.0f, 3.0f};
+					});
+				});
+		}
+
+		// Applies one input to the host holding `player`, as a server does.
+		bool Apply(ecs::Store &store, ecs::Entity player, uint64_t tick) {
+			const bool forwarded =
+				script::ForwardPortalPlayerMove(store, player, Direction, false, tick, Pair.Step);
+			const auto *rig = store.Get<scene::Character>(scene::CharacterOf(store, player));
+			if (rig == nullptr) return forwarded;
+			const auto disposition =
+				script::SchedulePortalPlayerMove(store, player, Direction, false, tick, Pair.Step);
+			if (disposition != script::PortalInputDisposition::Immediate)
+				return disposition == script::PortalInputDisposition::Queued;
+			script::ClosePortalPlayerMoveForwarding(store, player, tick);
+			const bool live = !script::FrozenPortalPlayerInput(store, player);
+			store.GetMutable<scene::Humanoid>(rig->Humanoid)->MoveDirection = Direction;
+			if (forwarded) script::NotePortalPlayerInputApplied(store, player, tick);
+			script::ObservePortalNativeInput(store, player, tick, Direction);
+			if (live && !OnFar) AppliedNear.insert(tick);
+			return true;
+		}
+
+		// One client step: stamp an input, deliver what is due, then tick.
+		void Step(int roundTrip) {
+			Unsent.push_back({Pair.Seconds + roundTrip / 2000.0, NextTick++});
+			std::erase_if(Unsent, [&](const Input &input) {
+				if (input.Due > Pair.Seconds + 1e-9) return false;
+				bool accepted = false;
+				Pair.Universe.Enter(OnFar ? Pair.Far : Pair.Near, [&](ecs::Store &store) {
+					accepted = Apply(store, OnFar ? FarPlayer : Player, input.Tick);
+				});
+				Lost += accepted ? 0 : 1;
+				return true;
+			});
+			Pair.Tick();
+			// The client joins far a round trip after far admitted the body.
+			if (!OnFar && FarPlayer == ecs::NULL_ENTITY)
+				Pair.Universe.Enter(Pair.Far, [&](ecs::Store &store) {
+					store.Each<const scene::Character>([&](ecs::Entity, const scene::Character &rig) {
+						if (rig.Owner != ecs::NULL_ENTITY) FarPlayer = rig.Owner;
+					});
+				});
+			if (!OnFar && FarPlayer != ecs::NULL_ENTITY && !JoinAt)
+				JoinAt = Pair.Seconds + roundTrip / 1000.0;
+			if (JoinAt && Pair.Seconds >= *JoinAt) OnFar = true;
+			Pair.Universe.Enter(Pair.Far, [&](ecs::Store &store) {
+				for (const auto &record : script::CopyPortalObservations(store).Inputs) {
+					if (record.Stamp.Sequence <= SeenFar) continue;
+					SeenFar = record.Stamp.Sequence;
+					RoutesFar[record.InputTick].push_back(record.Route);
+				}
+			});
+		}
+	};
+}
+
+TEST_CASE(
+	"a player walks through a cross-world wormhole and each input tick is applied once",
+	"[script][wormhole][slow]"
+) {
+	const int framesPerSecond = GENERATE(30, 60, 144, 240);
+	const int roundTrip = GENERATE(0, 50, 150, 300);
+	const int jitter = GENERATE(0, 30);
+	const int loss = GENERATE(0, 1, 5);
+	const bool disorder = GENERATE(false, true);
+	const bool threaded = GENERATE(false, true);
+	INFO(
+		"fps " << framesPerSecond << " rtt " << roundTrip << " jitter " << jitter << " loss " << loss
+			   << " duplicate and reorder " << disorder << " threaded " << threaded
+	);
+	const Lanes lanes(threaded);
+	Worlds worlds(
+		framesPerSecond,
+		{roundTrip, jitter, loss, disorder, disorder},
+		false,
+		script::PortalTransferDurability::InMemoryOnly,
+		Threading(threaded),
+		true
+	);
+	Walker walker(worlds);
+	bool through = false;
+	for (int tick = 0; tick < framesPerSecond * 8 && !through; ++tick) {
+		walker.Step(roundTrip);
+		const auto copies = worlds.Copies(walker.Identity);
+		REQUIRE(copies.size() <= 1);
+		// Through once the client walks on far and far's body has left its mouth.
+		if (walker.OnFar && copies.size() == 1 && copies.front().World == worlds.Far)
+			through = !Look(worlds, copies.front()).Riding;
+	}
+	REQUIRE(through);
+	// The client walks on for two seconds, so every input sent until now lands.
+	const uint64_t lastSent = walker.NextTick - 1;
+	for (int tick = 0; tick < framesPerSecond * 2; ++tick)
+		walker.Step(roundTrip);
+	CHECK(walker.Lost == 0);
+	size_t near = 0;
+	size_t far = 0;
+	size_t included = 0;
+	for (uint64_t tick = 1; tick <= lastSent; ++tick) {
+		std::string routes;
+		for (const auto route : walker.RoutesFar[tick])
+			routes += std::string(script::Describe(route)) + " ";
+		INFO("input tick " << tick << " near " << walker.AppliedNear.count(tick) << " far " << routes);
+		size_t applied = walker.AppliedNear.count(tick);
+		near += applied;
+		for (const auto route : walker.RoutesFar[tick]) {
+			if (route == script::PortalInputRoute::Included) {
+				// Skipped by far because the sealed baseline already holds it.
+				CHECK(walker.AppliedNear.count(tick) == 1);
+				++included;
+				continue;
+			}
+			++applied;
+			++far;
+		}
+		CHECK(applied == 1);
+	}
+	CHECK(near > 0);
+	CHECK(far > 0);
+	std::cout << "wormhole player fps=" << framesPerSecond << " rtt_ms=" << roundTrip
+			  << " jitter_ms=" << jitter << " loss=" << loss << " disorder=" << disorder
+			  << " threaded=" << threaded << " inputs=" << lastSent << " near=" << near << " far=" << far
+			  << " included=" << included << '\n';
+}
+
+TEST_CASE(
+	"a restarted source learns the outcome of its journalled wormhole handoff and the body arrives once",
+	"[script][wormhole]"
+) {
+	// Whether far committed the handoff before near's process went down.
+	const bool committedBeforeRestart = GENERATE(false, true);
+	CAPTURE(committedBeforeRestart);
+	Worlds worlds(60, {}, false, script::PortalTransferDurability::RequirePrepareCommit);
+	const core::CFrame start{{0.0f, 0.0f, -2.0f}};
+	const ecs::Entity ball = worlds.Ball(start.Position, {0.0f, 0.0f, 4.0f});
+	const scene::BodyIdentity identity = worlds.IdentityOf(ball);
+	std::vector<script::PortalTransferDecision> pending;
+	for (int tick = 0; tick < 240 && pending.empty(); ++tick) {
+		worlds.Tick();
+		worlds.Universe.Enter(worlds.Near, [&](ecs::Store &store) {
+			pending = script::PortalTransferPendingDecisions(store);
+		});
+	}
+	REQUIRE(pending.size() == 1);
+	if (committedBeforeRestart) {
+		worlds.Universe.Enter(worlds.Near, [&](ecs::Store &store) {
+			REQUIRE(
+				script::MarkPortalTransferDurable(
+					store, pending.front().Receipt.Id, pending.front().Receipt.Fence.BaselineHash
+				)
+			);
+		});
+		const auto arrived = [&] {
+			const auto copies = worlds.Copies(identity);
+			return copies.size() == 1 && copies.front().World == worlds.Far;
+		};
+		for (int tick = 0; tick < 60 && !arrived(); ++tick)
+			worlds.Tick();
+		REQUIRE(arrived());
+	}
+
+	// Near comes back from its authored scene, the ball where it was placed,
+	// and replays the journal before its first tick.
+	worlds.RestartNear(303);
+	worlds.Universe.Enter(worlds.Near, [&](ecs::Store &store) {
+		scene::PartDesc desc;
+		desc.Frame = start;
+		desc.Size = core::Vector3{0.2f, 0.2f, 0.2f};
+		desc.Shape = scene::ShapeKind::Sphere;
+		desc.Simulated = true;
+		const ecs::Entity again = scene::MakePart(store, desc);
+		store.SetParent(again, scene::WorkspaceOf(store));
+		store.Set(again, scene::Motion{{0.0f, 0.0f, 4.0f}, {}});
+		REQUIRE(scene::AssignBodyIdentity(store, again, identity));
+		REQUIRE(script::RestorePortalTransferDecision(store, pending.front()));
+		REQUIRE(
+			script::MarkPortalTransferDurable(
+				store, pending.front().Receipt.Id, pending.front().Receipt.Fence.BaselineHash
+			)
+		);
+	});
+	for (int tick = 0; tick < 240; ++tick) {
+		worlds.Tick();
+		// Never two bodies that move: near's copy stays frozen until it is retired.
+		size_t moving = 0;
+		for (const auto &copy : worlds.Copies(identity))
+			worlds.Universe.Enter(copy.World, [&](ecs::Store &store) {
+				const auto *rider = store.Get<scene::WormholeRider>(copy.Entity);
+				moving += store.Has<scene::Simulated>(copy.Entity) || (rider != nullptr && !rider->Sealed);
+			});
+		REQUIRE(moving <= 1);
+	}
+	const auto copies = worlds.Copies(identity);
+	REQUIRE(copies.size() == 1);
+	CHECK(copies.front().World == worlds.Far);
+	worlds.Universe.Enter(worlds.Far, [&](ecs::Store &store) {
+		// One admission, and the arrival is a new incarnation of the body.
+		CHECK(script::CopyPortalObservations(store).Arrivals.size() == 1);
+		CHECK(store.Get<scene::BodyIdentity>(copies.front().Entity)->Generation == identity.Generation + 1);
+	});
+	const auto receipts = worlds.Receipts(worlds.Near);
+	REQUIRE(receipts.size() == 1);
+	CHECK(receipts.front().Stage == script::PortalTransferStage::Committed);
 }

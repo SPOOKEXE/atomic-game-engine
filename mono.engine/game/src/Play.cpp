@@ -217,7 +217,7 @@ namespace engine::game {
 		);
 		if (disposition != script::PortalInputDisposition::Immediate)
 			return disposition == script::PortalInputDisposition::Queued;
-		script::ClosePortalPlayerMoveForwarding(store, player);
+		script::ClosePortalPlayerMoveForwarding(store, player, inputTick);
 		const auto previousDirection = humanoid->MoveDirection;
 		humanoid->MoveDirection = move.Direction;
 		// Turn a direction read before the sender's view followed the latest

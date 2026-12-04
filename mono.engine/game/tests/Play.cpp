@@ -377,9 +377,12 @@ TEST_CASE(
 		const auto *rig = store.Get<scene::Character>(scene::CharacterOf(store, player));
 		store.GetMutable<scene::Humanoid>(rig->Humanoid)->JumpRequested = false;
 		if (worldRate == 120) {
-			for (uint64_t input = 109; input <= 172; ++input)
-				REQUIRE(game::ApplyMoveInput(store, player, {{1, 0, 0}, input == 109, inputStep}, input));
-			CHECK_FALSE(game::ApplyMoveInput(store, player, {{1, 0, 0}, true, inputStep}, 173));
+			// Queued input reaches at most one second ahead of the input clock.
+			uint64_t input = 109;
+			while (input < 1000 &&
+				   game::ApplyMoveInput(store, player, {{1, 0, 0}, input == 109, inputStep}, input))
+				++input;
+			CHECK(input - 109 == 120);
 			CHECK(script::AppliedPortalPlayerInput(store, player) == 108);
 		} else {
 			REQUIRE(game::ApplyMoveInput(store, player, {{1, 0, 0}, true, inputStep}, 112));
