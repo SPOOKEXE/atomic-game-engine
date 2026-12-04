@@ -129,7 +129,7 @@ scene.Character | On a character `Model`: handles to its root part and its `Huma
 scene.CharacterChanges | Resource: the ordered queue of possession and roster changes since the last drain, emptied into the `CharacterAdded`, `CharacterRemoving` and `CharacterRosterChanged` script signals.
 scene.CharacterIntent | On a `Humanoid`: what its driver asks for (move, facing, latched jump) and the driver lease (kind, holder, generation). The step consumes it; runtime only and never replicated.
 scene.CharacterOutfit | On a character `Model`, or `StarterPlayer` for new spawns: the name of the built-in outfit preset it wears. Saved and replicated as text.
-scene.CharacterLimb | On a rig limb or an equipped tool's handle: which root part it hangs off and its rest pose in that root's own frame, posed every tick.
+scene.CharacterLimb | On a rig limb, an equipped tool's handle or a worn accessory's handle: which root part it hangs off, the optional bone it follows, and its rest pose in that bone's (or root's) frame, posed every frame.
 scene.Collider | The collision shape: kind, extent or baked geometry name, layer and mask, and whether contacts are only reported rather than solved. Read by both physics phases every tick.
 scene.CollisionShapes | Resource: the world's table of baked convex hulls and triangle meshes, looked up by the name a `Collider::Geometry` field carries.
 scene.ControllerState | Resource: this host's mapped gamepad and raw joystick state for up to eight local devices, including connection changes and sticky button edges consumed by gameplay and scripts.

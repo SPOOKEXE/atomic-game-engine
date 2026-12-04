@@ -18,8 +18,8 @@
 // moving a part, and `Attachments.hpp` says in as many words that a caller
 // wanting a weld is asking for something that pass does not promise. What this
 // engine already has instead is the thing a character rig is made of - a
-// `CharacterLimb` is an anchored part carried along by a root at a fixed
-// offset, resolved in one flat `CFrame` product by `PoseCharacters`. That is
+// `CharacterLimb` is an anchored part carried along by a root, through one of
+// its bones, at a fixed offset, resolved by `PoseCharacters`. That is
 // the joint substitute `Characters.hpp` chose over `Motor6D` for the whole
 // body, and a held object is one more part in the same formation. So a tool
 // needs no constraint solver, no new pass and no new component: it needs the
@@ -53,6 +53,7 @@ namespace engine::ecs {
 }
 
 namespace engine::scene {
+	struct CharacterLimb;
 
 	// What a `Tool` instance is: where its handle sits in the hand.
 	//
@@ -125,20 +126,20 @@ namespace engine::scene {
 	// @since v0.15
 	ecs::Entity EquippedTool(const ecs::Store &store, ecs::Entity character);
 
-	// Where a handle sits, in the character root's own frame.
+	// Where a handle sits, as the limb row that carries it.
 	//
 	// **Read off the rig rather than written down as a constant**, so a
 	// character built with different proportions holds its tools in its own
-	// hand: the answer is the `Right Arm` limb's rest offset dropped by that
-	// part's half-height, which is the bottom face of the arm and is where
-	// Roblox's `RightGrip` attachment is.
+	// hand: the answer is the `Right Arm` limb's row (root, bone and offset)
+	// times its `RightGripAttachment`, or, on an arm without one, the bottom
+	// face of the arm. A held handle therefore follows the arm's bone.
 	//
 	// @param store     The world.
 	// @param character The character `Model`.
-	// @return The grip frame, or the identity for anything that is not a
-	//         character or has no right arm - which puts a handle at the root.
+	// @return The grip row, or one at the identity with no root for anything
+	//         that is not a character or has no right arm limb.
 	// @since v0.15
-	core::CFrame ToolGrip(const ecs::Store &store, ecs::Entity character);
+	CharacterLimb ToolGrip(const ecs::Store &store, ecs::Entity character);
 
 	// Puts a tool in a character's hand.
 	//

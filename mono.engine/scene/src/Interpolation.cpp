@@ -75,7 +75,7 @@ namespace engine::scene {
 					for (const auto &[entity, serial] : snapped) {
 						if (entity != limb.Root) continue;
 						if (const Transform *root = store.Get<Transform>(entity))
-							previous.Frame = root->Frame * limb.Offset;
+							previous.Frame = root->Frame * CharacterLimbFrame(store, limb);
 						return;
 					}
 				}

@@ -656,11 +656,10 @@ TEST_CASE(
 	playing.Looped = true;
 	playing.Reserved[0] = 7;
 	pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
-		store.Set(pair.Root, scene::Skeleton{});
-		animator = store.CreateInstance(scene::AnimatorClass(), "animator");
-		store.SetParent(animator, pair.Root);
-		scene::Animator driver;
-		driver.Rig = pair.Root;
+		// The character's own R6 rig and animator.
+		animator = scene::AnimatorFor(store, pair.Root);
+		REQUIRE(animator != ecs::NULL_ENTITY);
+		scene::Animator driver = *store.Get<scene::Animator>(animator);
 		driver.Reserved[0] = 9;
 		store.Set(animator, driver);
 		track = store.CreateInstance(ecs::Classes::Find(core::Name("AnimationTrack")), "playing");

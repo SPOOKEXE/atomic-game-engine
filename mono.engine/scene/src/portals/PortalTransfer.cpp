@@ -123,9 +123,10 @@ namespace engine::scene {
 			if constexpr (std::is_same_v<T, Character>) {
 				visit(value.Root);
 				visit(value.Humanoid);
-			} else if constexpr (std::is_same_v<T, CharacterLimb>)
+			} else if constexpr (std::is_same_v<T, CharacterLimb>) {
 				visit(value.Root);
-			else if constexpr (std::is_same_v<T, Humanoid>)
+				visit(value.Bone);
+			} else if constexpr (std::is_same_v<T, Humanoid>)
 				visit(value.RootPart);
 			else if constexpr (std::is_same_v<T, CharacterIntent>)
 				visit(value.Holder);
@@ -484,7 +485,7 @@ namespace engine::scene {
 				if (node.Key != body.Humanoid && Component(node, "scene.Humanoid") != nullptr) return false;
 				if (node.Key != body.Character && Component(node, "scene.Character") != nullptr) return false;
 				if (const auto *limb = Component(node, "scene.CharacterLimb");
-					limb && limb->References != std::vector<std::string>{body.Root})
+					limb && (limb->References.size() != 2 || limb->References[0] != body.Root))
 					return false;
 				if (const auto *owner = Component(node, "scene.NetworkOwner");
 					owner && owner->References != std::vector<std::string>{body.Player})

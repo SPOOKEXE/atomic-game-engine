@@ -2,6 +2,7 @@
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/scene/Attachments.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
@@ -30,8 +31,10 @@ namespace engine::scene {
 
 		// What the handle's limb row should be, for a tool held by `character`.
 		CharacterLimb WantedLimb(const ecs::Store &store, ecs::Entity character, const Tool &held) {
-			const Character *rig = store.Get<Character>(character);
-			return CharacterLimb{rig->Root, ToolGrip(store, character) * held.Grip, 0};
+			CharacterLimb wanted = ToolGrip(store, character);
+			wanted.Root = store.Get<Character>(character)->Root;
+			wanted.Offset = wanted.Offset * held.Grip;
+			return wanted;
 		}
 
 		// Whether a handle already carries exactly the row it should.
@@ -112,7 +115,7 @@ namespace engine::scene {
 		return store.FindFirstChildWhichIsA(character, ToolClass());
 	}
 
-	CFrame ToolGrip(const ecs::Store &store, ecs::Entity character) {
+	CharacterLimb ToolGrip(const ecs::Store &store, ecs::Entity character) {
 		const Character *rig = store.Get<Character>(character);
 		if (rig == nullptr) {
 			return {};
@@ -128,12 +131,18 @@ namespace engine::scene {
 			return {};
 		}
 
-		// The bottom face of the arm, which is the hand. A limb with no `Bounds`
-		// is a bare point and is taken as it is - the same reading `FindSpawn`
-		// gives a spawn pad with no bounds.
+		// The arm's grip attachment, or else the bottom face of the arm, which
+		// is the hand. A limb with no `Bounds` is a bare point and is taken as
+		// it is - the same reading `FindSpawn` gives a spawn pad with no bounds.
+		CharacterLimb grip = *limb;
+		if (const Attachment *point = store.Get<Attachment>(store.FindFirstChild(arm, RIGHT_GRIP_NAME))) {
+			grip.Offset = limb->Offset * point->Frame;
+			return grip;
+		}
 		const Bounds *bounds = store.Get<Bounds>(arm);
 		const float drop = bounds == nullptr ? 0.0f : bounds->HalfExtent.Y;
-		return limb->Offset * CFrame(Vector3{0.0f, -drop, 0.0f});
+		grip.Offset = limb->Offset * CFrame(Vector3{0.0f, -drop, 0.0f});
+		return grip;
 	}
 
 	bool EquipTool(ecs::Store &store, ecs::Entity character, ecs::Entity tool) {

@@ -214,12 +214,9 @@ TEST_CASE(
 
 		store.GetMutable<scene::Humanoid>(rig.Humanoid)->Health = 57;
 		store.Set(rig.Root, scene::Motion{{3, 4, -8}, {1, 2, 3}});
-		store.Set(rig.Root, scene::Skeleton{});
-		const auto animator = store.CreateInstance(scene::AnimatorClass(), "animator");
-		store.SetParent(animator, rig.Root);
-		scene::Animator driver;
-		driver.Rig = rig.Root;
-		store.Set(animator, driver);
+		// The character's own R6 rig and animator.
+		const auto animator = scene::AnimatorFor(store, rig.Root);
+		REQUIRE(animator != ecs::NULL_ENTITY);
 		sharedClip = store.CreateInstance(ecs::Classes::Find(core::Name("Animation")), "shared clip");
 		sharedBuffer =
 			store.CreateInstance(ecs::Classes::Find(core::Name("AnimationBuffer")), "shared buffer");

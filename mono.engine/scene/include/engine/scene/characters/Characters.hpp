@@ -11,10 +11,12 @@
 // authored. None of it changes what a player feels, and all of it is a way for
 // a character to fall apart on a slope.
 //
-// So the limbs are `CharacterLimb` rows: a root and a rest offset, resolved in
-// one flat pass. That is `Attachments.hpp`'s design and its argument applies
-// unchanged - a limb's parent is a part, a part's transform is already world
-// space, so a limb's world frame is one `CFrame` product with no chain to walk.
+// So the limbs are `CharacterLimb` rows: a root, an optional bone and an offset,
+// resolved in one flat pass. The root part carries the R6 `Skeleton` (`Root >
+// Torso > Head, LeftShoulder, RightShoulder, LeftHip, RightHip`), an `Animator`
+// under the `Humanoid` poses it, and each limb hangs off its joint: its world
+// frame is the root's, times the bone's frame in the root, times the offset.
+// The chain is at most three bones deep, so the pass stays flat.
 //
 // **The pass runs wherever the character is drawn, not only where it is
 // simulated.** A client receives the root's transform through interpolation and
@@ -100,13 +102,16 @@ namespace engine::scene {
 	// @since v0.26
 	struct RosterMember {};
 
-	// A part carried by a character's root.
+	// A part carried by a character's root, optionally through one of its bones.
 	//
 	// **The character's own `Model` carries one too, with an identity offset.**
 	// A model's `Transform` is what `PivotTo` and a camera subject read, so a
 	// model left where it spawned would be a character whose handle stayed
 	// behind - and giving it a limb row rather than a special case in the pass
 	// is one rule instead of two.
+	//
+	// `CharacterLimbFrame` is the one reading of the row: the bone's frame in
+	// the root times `Offset`, or `Offset` alone when `Bone` is null or gone.
 	//
 	// @since v0.14
 	struct CharacterLimb {
@@ -123,7 +128,12 @@ namespace engine::scene {
 		// watching two byte-identical limbs disagree.
 		ecs::Entity Root;
 
-		// The rest pose, in the root's own frame.
+		// The `Bone` under the root's `Skeleton` this follows, or null to hang
+		// off the root directly.
+		ecs::Entity Bone;
+
+		// The rest pose, in the bone's frame, or in the root's when there is no
+		// bone.
 		core::CFrame Offset;
 
 		// Explicit padding, so the object representation a snapshot writes
@@ -178,6 +188,34 @@ namespace engine::scene {
 	//
 	// @since v0.15
 	inline constexpr std::string_view RIGHT_ARM_NAME = "Right Arm";
+
+	// What the default rig's skeleton is called, and therefore the `RigId` the
+	// default clips are authored against.
+	//
+	// @since v0.26
+	inline constexpr std::string_view R6_RIG_NAME = "R6";
+
+	// The default rig's bones in palette order. A clip's joint index is the
+	// position in this list, so the order is part of the clip format.
+	//
+	// @since v0.26
+	inline constexpr std::string_view R6_BONE_NAMES[] = {
+		"Root",
+		"Torso",
+		"Head",
+		"LeftShoulder",
+		"RightShoulder",
+		"LeftHip",
+		"RightHip",
+	};
+
+	// The attachments on each arm where a hand holds things. `ToolGrip` reads
+	// the right one; both follow their arm, so a game can hang anything off
+	// either hand.
+	//
+	// @since v0.26
+	inline constexpr std::string_view RIGHT_GRIP_NAME = "RightGripAttachment";
+	inline constexpr std::string_view LEFT_GRIP_NAME = "LeftGripAttachment";
 
 	// What a `CharacterChange` records.
 	//
@@ -340,9 +378,12 @@ namespace engine::scene {
 
 	// Builds a character and parents it to the world's `Workspace`.
 	//
-	// The model holds a `HumanoidRootPart`, a `Humanoid`, and five limbs named
+	// The model holds a `HumanoidRootPart`, a `Humanoid`, and six limbs named
 	// as Roblox names them, so a script written against `Head` or
-	// `HumanoidRootPart` finds them.
+	// `HumanoidRootPart` finds them. The root carries the R6 `Skeleton` and its
+	// `Bone`s (`R6_BONE_NAMES`, pivots at the neck, shoulders and hips), the
+	// humanoid an `Animator` whose `Rig` is the root, each limb follows its bone,
+	// and each arm carries a grip attachment at the hand.
 	//
 	// **Player-free.** It takes no player, names nothing after one and applies
 	// no respawn policy: `LoadCharacter` is the player spawn policy on top of it,
@@ -610,11 +651,28 @@ namespace engine::scene {
 	// @return `true` when the subject changed.
 	bool FollowOwnCharacter(ecs::Store &store);
 
-	// Puts every limb where its root says it should be.
+	// Where a limb sits in its root's frame: the bone's current frame in the
+	// root (`Rest * Transform` up the bone chain) times `Offset`, or `Offset`
+	// alone when the row names no live bone.
+	//
+	// Every place that places a limb from a root frame calls this, so the pose
+	// pass, interpolation and a client's drawn frame cannot disagree. Reads only,
+	// so it is safe on workers.
+	//
+	// @param store The world.
+	// @param limb  The limb row.
+	// @return The limb's frame relative to `limb.Root`.
+	// @since v0.26
+	core::CFrame CharacterLimbFrame(const ecs::Store &store, const CharacterLimb &limb);
+
+	// Puts every limb where its root and bone say it should be.
 	//
 	// **One flat pass over one component type**, for `ResolveAttachments`'
 	// reason: a limb's root is a part whose transform is already world space, so
-	// this is a product and never a walk. A limb whose root is gone is left
+	// this is a product and a short bone walk and never a tree walk. Bones are
+	// read as their rows hold them, so a server that never samples a clip poses
+	// the rest pose and a client poses whatever its sampler wrote this frame;
+	// hosts that sample order this pass after it. A limb whose root is gone is left
 	// alone rather than moved to the origin - a dead root is a character being
 	// torn down, and a pile of limbs at the origin is a worse picture than a
 	// pile where it died.

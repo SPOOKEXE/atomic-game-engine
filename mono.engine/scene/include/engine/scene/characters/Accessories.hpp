@@ -11,7 +11,8 @@ namespace engine::ecs {
 
 namespace engine::scene {
 	// The matched points of a single-handle accessory. The hierarchy records
-	// whether it is equipped; the handle is carried by CharacterLimb, not a joint.
+	// whether it is equipped; the handle is carried by a CharacterLimb that
+	// follows the bone of the limb it is attached to.
 	struct Accessory {
 		// Attachment beneath the accessory's Handle part.
 		ecs::Entity HandleAttachment = ecs::NULL_ENTITY;

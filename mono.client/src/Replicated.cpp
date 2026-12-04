@@ -292,7 +292,7 @@ namespace client {
 			}
 			const auto *limb = store.Get<engine::scene::CharacterLimb>(entity);
 			if (limb != nullptr && limb->Root == prediction->Root) {
-				return presented * limb->Offset;
+				return presented * engine::scene::CharacterLimbFrame(store, *limb);
 			}
 			return std::nullopt;
 		}
@@ -496,7 +496,7 @@ namespace client {
 					if (limb != nullptr) {
 						interpolated = buffer->Sample(limb->Root);
 						if (interpolated.has_value()) {
-							interpolated = *interpolated * limb->Offset;
+							interpolated = *interpolated * engine::scene::CharacterLimbFrame(store, *limb);
 						}
 					} else {
 						interpolated = buffer->Sample(entity);
@@ -697,9 +697,13 @@ namespace client {
 		// root the *server* moved and this machine interpolated, so the product
 		// that places them has to run wherever the picture is made. The step and
 		// the ground query deliberately do not: this world simulates nothing.
-		scheduler.Add("pose-characters", Phase::PreRender, [](Store &store) {
-			(void)engine::scene::PoseCharacters(store);
-		});
+		// After the sampler and IK, so limbs follow this frame's bones.
+		scheduler.Add(
+			"pose-characters",
+			Phase::PreRender,
+			[](Store &store) { (void)engine::scene::PoseCharacters(store); },
+			SystemOrder{{}, {}, {}, {"evaluate-animations", "scene.ik"}}
+		);
 
 		scheduler.Add(
 			"aim-surface-cameras",

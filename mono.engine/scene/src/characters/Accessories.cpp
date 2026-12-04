@@ -24,21 +24,23 @@ namespace engine::scene {
 			const Entity handle = store.FindFirstChild(accessory, "Handle");
 			return store.IsA(handle, ecs::Classes::Find(core::Name("BasePart"))) ? handle : NULL_ENTITY;
 		}
-		bool TargetOffset(const ecs::Store &store, Entity character, Entity point, core::CFrame &offset) {
+		// The limb row a character attachment sits at: on the root itself, or on
+		// a limb's part, following that limb's bone.
+		bool TargetOffset(const ecs::Store &store, Entity character, Entity point, CharacterLimb &target) {
 			const auto *rig = store.Get<Character>(character);
 			const auto *attachment = store.Get<Attachment>(point);
 			if (!rig || !attachment || !Valid(attachment->Frame) || !store.Has<Transform>(rig->Root))
 				return false;
 			const Entity parent = store.ParentOf(point);
 			if (parent == rig->Root) {
-				offset = attachment->Frame;
+				target = CharacterLimb{rig->Root, NULL_ENTITY, attachment->Frame, 0};
 				return true;
 			}
 			const auto *limb = store.Get<CharacterLimb>(parent);
 			if (store.ParentOf(parent) != character || !limb || limb->Root != rig->Root ||
 				!Valid(limb->Offset))
 				return false;
-			offset = limb->Offset * attachment->Frame;
+			target = CharacterLimb{rig->Root, limb->Bone, limb->Offset * attachment->Frame, 0};
 			return true;
 		}
 		bool Bound(
@@ -50,13 +52,14 @@ namespace engine::scene {
 		) {
 			const Entity handle = Handle(store, accessory);
 			const auto *point = store.Get<Attachment>(points.HandleAttachment);
-			core::CFrame target;
+			CharacterLimb target;
 			if (handle == NULL_ENTITY || store.ParentOf(points.HandleAttachment) != handle || !point ||
 				!Valid(point->Frame) || !TargetOffset(store, character, points.CharacterAttachment, target) ||
 				store.InstanceNameOf(points.HandleAttachment) !=
 					store.InstanceNameOf(points.CharacterAttachment))
 				return false;
-			limb = CharacterLimb{store.Get<Character>(character)->Root, target * point->Frame.Inverse(), 0};
+			limb = target;
+			limb.Offset = target.Offset * point->Frame.Inverse();
 			return Valid(limb.Offset);
 		}
 		bool Match(

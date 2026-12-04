@@ -4,6 +4,7 @@
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/scene/Attachments.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Ownership.hpp>
 #include <engine/scene/Part.hpp>
@@ -11,10 +12,12 @@
 #include <engine/scene/Teams.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/characters/Accessories.hpp>
+#include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/CharacterOutfits.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Intent.hpp>
+#include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/characters/Tools.hpp>
 #include <engine/scene/portals/BodyIdentity.hpp>
 
@@ -35,31 +38,81 @@ namespace engine::scene {
 		using core::Color3;
 		using core::Vector3;
 
-		// One limb of the rig: what it is called, how big it is, where it sits
-		// relative to the root, and which of the three colours it takes.
+		// One joint of the R6 rig: its parent's palette slot and where its pivot
+		// sits in the parent joint's frame. Slots follow `R6_BONE_NAMES`.
+		struct BoneDesc {
+			uint16_t Parent;
+			Vector3 Rest;
+		};
+
+		// Root at the root part's centre, the torso joint at the torso's centre,
+		// then the neck, shoulders and hips at the faces the R6 limbs meet.
+		// In the root's frame: neck (0, 1.5), shoulders (+-1, 1), hips (+-0.5, -0.5).
+		constexpr std::array<BoneDesc, 7> BONES{{
+			{NO_JOINT, {0.0f, 0.0f, 0.0f}},
+			{0, {0.0f, 0.5f, 0.0f}},
+			{1, {0.0f, 1.0f, 0.0f}},
+			{1, {-1.0f, 0.5f, 0.0f}},
+			{1, {1.0f, 0.5f, 0.0f}},
+			{1, {-0.5f, -1.0f, 0.0f}},
+			{1, {0.5f, -1.0f, 0.0f}},
+		}};
+		static_assert(BONES.size() == std::size(R6_BONE_NAMES));
+
+		// One limb of the rig: what it is called, how big it is, which bone it
+		// follows, where it sits in that bone's frame, and which of the three
+		// colours it takes.
 		//
 		// **A table rather than six blocks of code**, because every number here
 		// has to add up to `CHARACTER_HEIGHT` and a reader has to be able to
-		// check that by looking. The offsets are from the *centre* of the
-		// character, which is where the root part sits.
+		// check that by looking. Each offset plus its bone's pivot is the limb's
+		// centre in the root's frame, given in the trailing comment.
 		enum class Palette : uint8_t { Skin, Shirt, Trousers };
 
 		struct LimbDesc {
 			std::string_view Name;
 			Vector3 Size;
+			uint16_t Bone;
 			Vector3 Offset;
 			Palette Colour;
 		};
 
 		// Feet at -2.5, head crown at +2.5. Legs 2 tall, torso 2, head 1.
 		constexpr std::array<LimbDesc, 6> LIMBS{{
-			{"Head", {1.5f, 1.0f, 1.5f}, {0.0f, 2.0f, 0.0f}, Palette::Skin},
-			{"Torso", {2.0f, 2.0f, 1.0f}, {0.0f, 0.5f, 0.0f}, Palette::Shirt},
-			{"Left Arm", {1.0f, 2.0f, 1.0f}, {-1.5f, 0.5f, 0.0f}, Palette::Skin},
-			{RIGHT_ARM_NAME, {1.0f, 2.0f, 1.0f}, {1.5f, 0.5f, 0.0f}, Palette::Skin},
-			{"Left Leg", {1.0f, 2.0f, 1.0f}, {-0.5f, -1.5f, 0.0f}, Palette::Trousers},
-			{"Right Leg", {1.0f, 2.0f, 1.0f}, {0.5f, -1.5f, 0.0f}, Palette::Trousers},
+			{"Head", {1.5f, 1.0f, 1.5f}, 2, {0.0f, 0.5f, 0.0f}, Palette::Skin},			  // (0, 2)
+			{"Torso", {2.0f, 2.0f, 1.0f}, 1, {0.0f, 0.0f, 0.0f}, Palette::Shirt},		  // (0, 0.5)
+			{"Left Arm", {1.0f, 2.0f, 1.0f}, 3, {-0.5f, -0.5f, 0.0f}, Palette::Skin},	  // (-1.5, 0.5)
+			{RIGHT_ARM_NAME, {1.0f, 2.0f, 1.0f}, 4, {0.5f, -0.5f, 0.0f}, Palette::Skin},  // (1.5, 0.5)
+			{"Left Leg", {1.0f, 2.0f, 1.0f}, 5, {0.0f, -1.0f, 0.0f}, Palette::Trousers},  // (-0.5, -1.5)
+			{"Right Leg", {1.0f, 2.0f, 1.0f}, 6, {0.0f, -1.0f, 0.0f}, Palette::Trousers}, // (0.5, -1.5)
 		}};
+
+		// Where a hand holds things: the bottom face of an arm, in the arm's frame.
+		constexpr Vector3 GRIP_OFFSET{0.0f, -1.0f, 0.0f};
+
+		// Gives `root` the R6 skeleton and returns its bones in palette order.
+		std::array<ecs::Entity, BONES.size()> BuildSkeleton(ecs::Store &store, ecs::Entity root) {
+			std::array<ecs::Entity, BONES.size()> bones{};
+			std::array<CFrame, BONES.size()> rested{};
+			for (uint16_t slot = 0; slot < BONES.size(); ++slot) {
+				const BoneDesc &joint = BONES[slot];
+				const bool top = joint.Parent == NO_JOINT;
+				rested[slot] = (top ? CFrame() : rested[joint.Parent]) * CFrame(joint.Rest);
+				bones[slot] = store.CreateInstance(BoneClass(), R6_BONE_NAMES[slot]);
+				store.SetParent(bones[slot], top ? root : bones[joint.Parent]);
+				Bone bone;
+				bone.Rest = CFrame(joint.Rest);
+				bone.InverseBind = rested[slot].Inverse();
+				bone.Joint = slot;
+				bone.ParentJoint = joint.Parent;
+				store.Set(bones[slot], bone);
+			}
+			Skeleton skeleton;
+			skeleton.Rig = core::Name(R6_RIG_NAME);
+			skeleton.JointCount = static_cast<uint16_t>(BONES.size());
+			store.Set(root, skeleton);
+			return bones;
+		}
 
 		Color3 ColourOf(const CharacterDesc &desc, Palette which) {
 			switch (which) {
@@ -377,9 +430,12 @@ namespace engine::scene {
 			visual->Visible = false;
 		}
 
+		const std::array<ecs::Entity, BONES.size()> bones = BuildSkeleton(store, root);
+
 		for (const LimbDesc &limb : LIMBS) {
+			const CharacterLimb row{root, bones[limb.Bone], CFrame(limb.Offset), 0};
 			PartDesc part;
-			part.Frame = centre * CFrame(limb.Offset);
+			part.Frame = centre * CharacterLimbFrame(store, row);
 			part.Size = limb.Size;
 
 			// **Not simulated, so they carry no `Motion`.** They are placed by
@@ -401,13 +457,21 @@ namespace engine::scene {
 			}
 
 			MakeIntangible(store, entity);
-			store.Set(entity, CharacterLimb{root, CFrame(limb.Offset), 0});
+			store.Set(entity, row);
+
+			const bool left = limb.Name == "Left Arm";
+			if (left || limb.Name == RIGHT_ARM_NAME) {
+				const ecs::Entity grip =
+					store.CreateInstance(AttachmentClass(), left ? LEFT_GRIP_NAME : RIGHT_GRIP_NAME);
+				store.SetParent(grip, entity);
+				store.Set(grip, Attachment{CFrame(GRIP_OFFSET), {}});
+			}
 		}
 
 		// The model follows the root like everything else does - see
 		// `CharacterLimb` for why it is a row here rather than a case in the
 		// pass.
-		store.Set(model, CharacterLimb{root, CFrame(), 0});
+		store.Set(model, CharacterLimb{root, ecs::NULL_ENTITY, CFrame(), 0});
 
 		// **A sibling of the parts, which is Roblox's arrangement and the one
 		// `Part.cpp` registered the class for.** A humanoid on the root part
@@ -425,6 +489,14 @@ namespace engine::scene {
 		steering.RootPart = root;
 		ClampHealth(steering);
 		store.Set(humanoid, steering);
+
+		// Roblox's place for it, under the humanoid. `Rig` names the root
+		// because the skeleton is beside the humanoid rather than above it.
+		const ecs::Entity animator = store.CreateInstance(AnimatorClass(), "Animator");
+		store.SetParent(animator, humanoid);
+		Animator driver;
+		driver.Rig = root;
+		store.Set(animator, driver);
 
 		store.Set(model, Character{root, humanoid});
 
@@ -1072,6 +1144,17 @@ namespace engine::scene {
 		constexpr size_t LIMB_POSE_GRAIN = 1024;
 	}
 
+	CFrame CharacterLimbFrame(const ecs::Store &store, const CharacterLimb &limb) {
+		// Up the bone chain until the skeleton's holder, which is the root.
+		CFrame frame = limb.Offset;
+		for (ecs::Entity walk = limb.Bone; walk != ecs::NULL_ENTITY; walk = store.ParentOf(walk)) {
+			const Bone *bone = store.Get<Bone>(walk);
+			if (bone == nullptr) break;
+			frame = bone->Rest * bone->Transform * frame;
+		}
+		return frame;
+	}
+
 	size_t PoseCharacters(ecs::Store &store) {
 		// **Before the walk, because it decides what the walk will find.** A
 		// tool equipped this tick has a handle that is not yet a limb, and one
@@ -1081,8 +1164,8 @@ namespace engine::scene {
 		(void)UpdateToolGrips(store);
 		(void)UpdateAccessoryAttachments(store);
 
-		// Each limb writes only its own Transform and reads its root's, and a
-		// root is never a limb, so limbs pose on workers.
+		// Each limb writes only its own Transform and reads its root's and its
+		// bones', and neither a root nor a bone is a limb, so limbs pose on workers.
 		std::atomic<size_t> placed{0};
 		const ecs::Store &reader = store;
 		store.EachParallel<const CharacterLimb, Transform>(
@@ -1094,7 +1177,7 @@ namespace engine::scene {
 					return;
 				}
 
-				placement.Frame = root->Frame * limb.Offset;
+				placement.Frame = root->Frame * CharacterLimbFrame(reader, limb);
 				placed.fetch_add(1, std::memory_order_relaxed);
 			},
 			LIMB_POSE_GRAIN

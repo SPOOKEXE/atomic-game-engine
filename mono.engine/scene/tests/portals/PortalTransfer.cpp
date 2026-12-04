@@ -311,19 +311,12 @@ TEST_CASE(
 	const auto player = AddPlayer(source, "animated");
 	const auto character = LoadCharacter(source, player);
 	const auto rig = *source.Get<Character>(character);
-	source.Set(rig.Root, Skeleton{engine::core::Name("transfer.rig"), 1, {}});
-	const auto bone = source.CreateInstance(BoneClass(), "joint");
-	source.SetParent(bone, rig.Root);
-	Bone joint;
-	joint.Rest.Position = {0, 1, 0};
-	joint.Transform.Position = {0, 2, 0};
-	joint.InverseBind.Position = {0, -1, 0};
-	source.Set(bone, joint);
-	const auto animator = source.CreateInstance(AnimatorClass(), "animator");
-	source.SetParent(animator, rig.Humanoid);
-	Animator controller;
-	controller.Rig = rig.Root;
-	source.Set(animator, controller);
+	// The character's own R6 skeleton and animator, under a rig name of its own.
+	Skeleton renamed = *source.Get<Skeleton>(rig.Root);
+	renamed.Rig = engine::core::Name("transfer.rig");
+	source.Set(rig.Root, renamed);
+	const auto animator = AnimatorFor(source, rig.Root);
+	REQUIRE(animator != engine::ecs::NULL_ENTITY);
 	const auto clip =
 		source.CreateInstance(engine::ecs::Classes::Find(engine::core::Name("Animation")), "shared clip");
 	const auto buffer = source.CreateInstance(

@@ -211,7 +211,7 @@ state until v0.19.
 | `scene.Character` | 16 | 8 | yes | yes | . | . | On a character `Model`: handles to its root part and its `Humanoid`. Controls, tools and camera code all start here; which player keeps it is the `Player`'s roster. |
 | `scene.CharacterChanges` | 24 | 8 | yes | . | . | . | Resource: the ordered queue of possession and roster changes since the last drain, emptied into the `CharacterAdded`, `CharacterRemoving` and `CharacterRosterChanged` script signals. |
 | `scene.CharacterIntent` | 56 | 8 | yes | yes | . | . | On a `Humanoid`: what its driver asks for (move, facing, latched jump) and the driver lease (kind, holder, generation). The step consumes it; runtime only and never replicated. |
-| `scene.CharacterLimb` | 40 | 8 | yes | yes | . | . | On a rig limb or an equipped tool's handle: which root part it hangs off and its rest pose in that root's own frame, posed every tick. |
+| `scene.CharacterLimb` | 48 | 8 | yes | yes | . | . | On a rig limb, an equipped tool's handle or a worn accessory's handle: which root part it hangs off, the optional bone it follows, and its rest pose in that bone's (or root's) frame, posed every frame. |
 | `scene.CharacterOutfit` | 4 | 4 | yes | . | . | . | On a character `Model`, or `StarterPlayer` for new spawns: the name of the built-in outfit preset it wears. Saved and replicated as text. |
 | `scene.ChatChannel` | 2 | 1 | yes | yes | . | . | On a `ChatChannel` under `ChatService`: whether every player joins it and whether only the server may post. Its instance name is the channel name. |
 | `scene.ChatMember` | 16 | 8 | yes | yes | . | . | On a `ChatMember` under a channel: the `Player` it admits, whether they may send, whether they are muted, and whether the sender is named by `DisplayName`. |

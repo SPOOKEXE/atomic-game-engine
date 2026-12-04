@@ -19,9 +19,11 @@
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
+#include <engine/scene/characters/Skinning.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -176,7 +178,7 @@ TEST_CASE("limbs follow the root and nothing else does", "[scene][characters]") 
 	REQUIRE(character != nullptr);
 
 	const Entity head = Limb(store, model, "Head");
-	const CFrame rest = store.Get<CharacterLimb>(head)->Offset;
+	const CFrame rest = engine::scene::CharacterLimbFrame(store, *store.Get<CharacterLimb>(head));
 
 	// Move the body, as the solver would.
 	store.Set(character->Root, Transform{CFrame(Vector3{100.0f, 20.0f, -3.0f})});
@@ -196,6 +198,55 @@ TEST_CASE("limbs follow the root and nothing else does", "[scene][characters]") 
 	store.DestroyInstance(character->Root);
 	CHECK(PoseCharacters(store) == 0);
 	CHECK(store.Get<Transform>(head)->Frame.Position.X == Approx(100.0f + rest.Position.X));
+}
+
+TEST_CASE("a limb follows its bone and the root stays the only body", "[scene][characters]") {
+	World world;
+	Store &store = world.Store_;
+
+	const Entity model = MakeCharacter(store, CharacterDesc{});
+	const Character *character = store.Get<Character>(model);
+	REQUIRE(character != nullptr);
+
+	// The R6 rig is on the root and the animator under the humanoid poses it.
+	const auto *skeleton = store.Get<engine::scene::Skeleton>(character->Root);
+	REQUIRE(skeleton != nullptr);
+	CHECK(skeleton->JointCount == 7);
+	CHECK(engine::scene::AnimatorFor(store, character->Root) != NULL_ENTITY);
+	CHECK(
+		engine::scene::RigFor(store, engine::scene::AnimatorFor(store, character->Root)) == character->Root
+	);
+
+	const Entity arm = Limb(store, model, "Right Arm");
+	const Entity leg = Limb(store, model, "Left Leg");
+	const CharacterLimb *row = store.Get<CharacterLimb>(arm);
+	REQUIRE(row != nullptr);
+	REQUIRE(row->Bone != NULL_ENTITY);
+	CHECK(store.InstanceNameOf(row->Bone) == engine::core::Name("RightShoulder"));
+	const CFrame legRest = store.Get<Transform>(leg)->Frame;
+
+	// Swing the shoulder forward a quarter turn about the joint, as a sampled
+	// clip would. The arm's centre sits (0.5, -0.5, 0) from the shoulder pivot
+	// at (1, 1, 0) in the root, so it swings up to pivot height and forward (-Z).
+	store.Set(character->Root, Transform{CFrame(Vector3{10.0f, 2.5f, 0.0f})});
+	engine::scene::Bone bone = *store.Get<engine::scene::Bone>(row->Bone);
+	bone.Transform = CFrame::Angles(1.5707963f, 0.0f, 0.0f);
+	store.Set(row->Bone, bone);
+	CHECK(PoseCharacters(store) == 7);
+
+	const Vector3 centre = store.Get<Transform>(arm)->Frame.Position;
+	CHECK(centre.X == Approx(10.0f + 1.5f));
+	CHECK(centre.Y == Approx(2.5f + 1.0f));
+	CHECK(centre.Z == Approx(-0.5f).margin(1e-4));
+
+	// The other limbs keep their rest pose, and only the root simulates.
+	CHECK(store.Get<Transform>(leg)->Frame.Position.X == Approx(legRest.Position.X + 10.0f));
+	size_t simulated = 0;
+	store.EachDescendant(model, [&](Entity entity) {
+		if (store.Get<Motion>(entity) != nullptr) simulated++;
+	});
+	CHECK(simulated == 1);
+	CHECK(store.Get<Motion>(character->Root) != nullptr);
 }
 
 TEST_CASE("a spawn part puts a character on top of itself", "[scene][characters]") {

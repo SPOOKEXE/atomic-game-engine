@@ -1260,10 +1260,16 @@ namespace engine::physics {
 		// tick on a server and that interpolation moved this *frame* on a
 		// client - posing in the simulation would leave a client's limbs a frame
 		// behind their own body, which reads as a character sliding out of its
-		// own arms.
-		scheduler.Add("character.pose", ecs::Phase::PreRender, [](ecs::Store &store) {
-			if (IsPhysicsPaused(store)) return;
-			(void)scene::PoseCharacters(store);
-		});
+		// own arms. After the sampler and IK where a host draws, so limbs follow
+		// this frame's bones; a server without them poses the rest pose.
+		scheduler.Add(
+			"character.pose",
+			ecs::Phase::PreRender,
+			[](ecs::Store &store) {
+				if (IsPhysicsPaused(store)) return;
+				(void)scene::PoseCharacters(store);
+			},
+			ecs::SystemOrder{{}, {}, {}, {"evaluate-animations", "scene.ik"}}
+		);
 	}
 }

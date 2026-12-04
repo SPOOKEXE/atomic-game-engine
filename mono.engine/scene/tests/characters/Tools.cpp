@@ -23,6 +23,7 @@
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/characters/Tools.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -48,10 +49,12 @@ using engine::scene::BACKPACK_NAME;
 using engine::scene::Bounds;
 using engine::scene::Character;
 using engine::scene::CharacterLimb;
+using engine::scene::CharacterLimbFrame;
 using engine::scene::CharacterOf;
 using engine::scene::EquippedTool;
 using engine::scene::EquipTool;
 using engine::scene::InstallServices;
+using engine::scene::LEFT_GRIP_NAME;
 using engine::scene::LoadCharacter;
 using engine::scene::MakePart;
 using engine::scene::Motion;
@@ -61,6 +64,7 @@ using engine::scene::PoseCharacters;
 using engine::scene::ReclaimOrphanedCharacters;
 using engine::scene::RegisterSceneClasses;
 using engine::scene::RIGHT_ARM_NAME;
+using engine::scene::RIGHT_GRIP_NAME;
 using engine::scene::STARTER_GEAR_NAME;
 using engine::scene::TakeDamage;
 using engine::scene::Tool;
@@ -200,11 +204,46 @@ TEST_CASE("equipping hangs the handle off the hand and the pose places it", "[sc
 	world.Store_.Set(rig->Root, moved);
 	(void)PoseCharacters(world.Store_);
 
-	const CFrame expected = RootOf(world.Store_, character) * worn->Offset;
+	const CFrame expected = RootOf(world.Store_, character) * CharacterLimbFrame(world.Store_, *worn);
 	const Vector3 landed = world.Store_.Get<Transform>(handle)->Frame.Position;
 	CHECK(landed.X == Approx(expected.Position.X));
 	CHECK(landed.Y == Approx(expected.Position.Y));
 	CHECK(landed.Z == Approx(expected.Position.Z));
+}
+
+TEST_CASE("a held handle follows the right arm's bone", "[scene][tools]") {
+	World world;
+	const Entity player = world.Join();
+	const Entity character = CharacterOf(world.Store_, player);
+	const Entity tool = Gear(world.Store_, "Sword");
+	world.Store_.SetParent(tool, world.Backpack(player));
+	REQUIRE(EquipTool(world.Store_, character, tool));
+
+	const Entity arm = world.Store_.FindFirstChild(character, RIGHT_ARM_NAME);
+	const CharacterLimb *armRow = world.Store_.Get<CharacterLimb>(arm);
+	const CharacterLimb *worn = world.Store_.Get<CharacterLimb>(ToolHandle(world.Store_, tool));
+	REQUIRE(armRow != nullptr);
+	REQUIRE(worn != nullptr);
+	CHECK(worn->Bone == armRow->Bone);
+	CHECK(world.Store_.FindFirstChild(arm, RIGHT_GRIP_NAME) != NULL_ENTITY);
+	CHECK(
+		world.Store_.FindFirstChild(world.Store_.FindFirstChild(character, "Left Arm"), LEFT_GRIP_NAME) !=
+		NULL_ENTITY
+	);
+
+	// Raise the arm straight forward. The hand (the arm's bottom face) was 2
+	// below the shoulder pivot at (1, 1, 0) and ends 2 in front of it.
+	engine::scene::Bone bone = *world.Store_.Get<engine::scene::Bone>(armRow->Bone);
+	bone.Transform = CFrame::Angles(1.5707963f, 0.0f, 0.0f);
+	world.Store_.Set(armRow->Bone, bone);
+	(void)PoseCharacters(world.Store_);
+
+	const CFrame root = RootOf(world.Store_, character);
+	const Vector3 handle =
+		(root.Inverse() * world.Store_.Get<Transform>(ToolHandle(world.Store_, tool))->Frame).Position;
+	CHECK(handle.X == Approx(1.5f));
+	CHECK(handle.Y == Approx(1.0f).margin(1e-4));
+	CHECK(handle.Z == Approx(-1.5f));
 }
 
 TEST_CASE("Tool.Grip moves the handle and nothing else", "[scene][tools]") {
@@ -223,7 +262,7 @@ TEST_CASE("Tool.Grip moves the handle and nothing else", "[scene][tools]") {
 	const CharacterLimb *worn = world.Store_.Get<CharacterLimb>(ToolHandle(world.Store_, tool));
 	REQUIRE(worn != nullptr);
 
-	const CFrame grip = ToolGrip(world.Store_, character);
+	const CFrame grip = ToolGrip(world.Store_, character).Offset;
 	CHECK(worn->Offset.Position.Z == Approx(grip.Position.Z - 1.5f));
 
 	// Changed after the fact, which is the case that proves `UpdateToolGrips`

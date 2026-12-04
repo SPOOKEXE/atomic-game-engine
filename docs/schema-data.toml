@@ -1595,7 +1595,7 @@ described = false
 ["components"."scene.CharacterLimb"]
 name = "scene.CharacterLimb"
 kind = "Data"
-size = 40
+size = 48
 alignment = 8
 trivial = true
 serialisable = true
