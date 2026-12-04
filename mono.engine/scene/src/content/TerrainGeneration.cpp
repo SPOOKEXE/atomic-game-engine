@@ -146,8 +146,8 @@ namespace engine::scene {
 					viewers.emplace_back(transform->Frame.Position.X, transform->Frame.Position.Z);
 			};
 			if (const ActiveCamera *camera = store.Resource<ActiveCamera>()) place(camera->Entity);
-			store.Each<const Character>([&](ecs::Entity, const Character &character) {
-				if (character.Owner != ecs::NULL_ENTITY) place(character.Root);
+			store.Each<const Character>([&](ecs::Entity model, const Character &character) {
+				if (store.Has<RosterMember>(model)) place(character.Root);
 			});
 			return viewers;
 		}

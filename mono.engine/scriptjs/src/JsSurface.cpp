@@ -1458,7 +1458,16 @@ namespace engine::script {
 			// **A model that has gone is not reported here**, which is the Luau
 			// pump's rule and the reason the two halves are disjoint: a
 			// destroyed body already fired `CharacterRemoving` synchronously
-			// with the instance still readable.
+			// with the instance still readable. A roster change carries no model
+			// to its handler and fires either way.
+			if (change.Kind == scene::CharacterChangeKind::Roster) {
+				const std::string failed =
+					FireJsSignal(context, SignalKind::CharacterRosterChanged, change.Player, 0, nullptr);
+				if (firstError.empty() && !failed.empty()) {
+					firstError = failed;
+				}
+				continue;
+			}
 			if (!InstanceAlive(*bound.World, change.Character)) {
 				continue;
 			}
@@ -1469,7 +1478,8 @@ namespace engine::script {
 			JSValue value = MakeJsInstance(context, change.Character);
 			const std::string failed = FireJsSignal(
 				context,
-				change.Added ? SignalKind::CharacterAdded : SignalKind::CharacterRemoving,
+				change.Kind == scene::CharacterChangeKind::Added ? SignalKind::CharacterAdded
+																 : SignalKind::CharacterRemoving,
 				change.Player,
 				1,
 				&value
@@ -1753,6 +1763,9 @@ namespace engine::script {
 			JS_CGETSET_DEF("PlayerRemoving", InstanceTreeSignal<SignalKind::PlayerRemoving>, nullptr),
 			JS_CGETSET_DEF("CharacterAdded", InstanceTreeSignal<SignalKind::CharacterAdded>, nullptr),
 			JS_CGETSET_DEF("CharacterRemoving", InstanceTreeSignal<SignalKind::CharacterRemoving>, nullptr),
+			JS_CGETSET_DEF(
+				"CharacterRosterChanged", InstanceTreeSignal<SignalKind::CharacterRosterChanged>, nullptr
+			),
 			JS_CGETSET_DEF("OnParticleCollision", InstanceTreeSignal<SignalKind::ParticleCollision>, nullptr),
 			JS_CGETSET_DEF("Interacted", InstanceTreeSignal<SignalKind::AffordanceInteracted>, nullptr),
 			// A track's two, fired on the track by the animation pump.

@@ -1,3 +1,6 @@
+#include "CharacterDressing.hpp"
+#include "IntentLease.hpp"
+
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
@@ -8,8 +11,10 @@
 #include <engine/scene/Teams.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/characters/Accessories.hpp>
+#include <engine/scene/characters/CharacterOutfits.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/characters/Intent.hpp>
 #include <engine/scene/characters/Tools.hpp>
 #include <engine/scene/portals/BodyIdentity.hpp>
 
@@ -91,7 +96,7 @@ namespace engine::scene {
 		// a scripted NPC puts the humanoid on the part itself. `StepCharacters`
 		// and `GroundCharacters` both branch on `Humanoid::RootPart` for exactly
 		// this, and the whole point of resolving it here is that they never have
-		// to guess again - `SetPlayerCharacter` writes the field back.
+		// to guess again - `BindRig` writes the field back.
 		bool
 		ResolveRig(const ecs::Store &store, ecs::Entity model, ecs::Entity &root, ecs::Entity &humanoid) {
 			humanoid = store.Has<Humanoid>(model)
@@ -121,13 +126,48 @@ namespace engine::scene {
 			return root != ecs::NULL_ENTITY;
 		}
 
-		// Writes down that a player gained or lost a body.
+		// Resolves a model's rig and writes it back: the `Character` row, the
+		// humanoid's `RootPart`, and on the authority the root's body identity.
+		// A humanoid that *is* the body keeps a null `RootPart` - that is how
+		// `StepCharacters` spells "the row itself".
+		bool BindRig(ecs::Store &store, ecs::Entity model) {
+			ecs::Entity root = ecs::NULL_ENTITY;
+			ecs::Entity humanoid = ecs::NULL_ENTITY;
+			if (!store.Alive(model) || !ResolveRig(store, model, root, humanoid)) {
+				return false;
+			}
+			if (!store.AdoptOnly()) {
+				BodyIdentity identity;
+				if (!EnsureBodyIdentity(store, root, identity)) return false;
+			}
+			if (Humanoid *steering = store.GetMutable<Humanoid>(humanoid); steering != nullptr) {
+				steering->RootPart = root == humanoid ? ecs::NULL_ENTITY : root;
+			}
+			const Character *held = store.Get<Character>(model);
+			if (held == nullptr || held->Root != root || held->Humanoid != humanoid) {
+				store.Set(model, Character{root, humanoid});
+			}
+			return true;
+		}
+
+		// Where `model` sits in a roster, or `MAXIMUM_ROSTER_CHARACTERS`.
+		uint32_t RosterIndex(const PlayerCharacters &held, ecs::Entity model) {
+			for (uint32_t index = 0; index < held.Count && index < MAXIMUM_ROSTER_CHARACTERS; index++) {
+				if (held.Roster[index] == model) return index;
+			}
+			return MAXIMUM_ROSTER_CHARACTERS;
+		}
+
+		bool IsLivePlayer(const ecs::Store &store, ecs::Entity player) {
+			return store.Alive(player) && store.IsA(player, PlayerClass());
+		}
+
+		// Writes down that a player's possession or roster changed.
 		//
-		// **One place, because `SetPlayerCharacter` is one door.** Every path
-		// that binds or releases a character goes through that function -
-		// `LoadCharacter`, `RemoveCharacter`, `LinkPlayerCharacters` and the
-		// `Player.Character` setter - so recording here is recording once. A
-		// second record beside it would be the copy that disagreed.
+		// **One place, because the roster functions are the one door.** Every
+		// path that adds, removes or possesses a character goes through them, so
+		// recording here is recording once.
+		//
 		// The most a world will hold before it starts dropping the oldest.
 		//
 		// **A bound, because nothing guarantees a drain.** A world with no
@@ -141,12 +181,14 @@ namespace engine::scene {
 		// world nothing drains, which is far past any real barrier interval.
 		constexpr size_t MAXIMUM_PENDING_CHANGES = 128;
 
-		void RecordCharacterChange(ecs::Store &store, ecs::Entity player, ecs::Entity model, bool added) {
+		void RecordCharacterChange(
+			ecs::Store &store, ecs::Entity player, ecs::Entity model, CharacterChangeKind kind
+		) {
 			CharacterChanges changes;
 			if (const CharacterChanges *held = store.Resource<CharacterChanges>()) {
 				changes = *held;
 			}
-			changes.Pending.push_back(CharacterChange{player, model, added, {}});
+			changes.Pending.push_back(CharacterChange{player, model, kind, {}});
 
 			if (changes.Pending.size() > MAXIMUM_PENDING_CHANGES) {
 				changes.Pending.erase(changes.Pending.begin());
@@ -169,12 +211,6 @@ namespace engine::scene {
 			return ticks < 1.0 ? 1 : static_cast<uint64_t>(ticks);
 		}
 
-		// Takes the intent off a body that is no longer anybody's.
-		//
-		// Without this a character released mid-stride keeps its last
-		// `MoveDirection` for ever: `UpdateCharacterControl` only writes the
-		// humanoid it is allowed to drive, so once there is no owner there is
-		// nothing left to write a zero.
 		// Whether one instance is somewhere a character may be put.
 		//
 		// **Two answers, and the second is a bridge rather than a fallback.**
@@ -195,16 +231,39 @@ namespace engine::scene {
 			return store.IsA(instance, SpawnLocationClass()) || store.InstanceNameOf(instance) == legacy;
 		}
 
-		void StopCharacter(ecs::Store &store, ecs::Entity model) {
+		// Takes `player`'s lease off a body they no longer possess.
+		//
+		// Revoking writes neutral intent, so a character released mid-stride
+		// stops rather than walking on with the last direction its player held.
+		// The committed `MoveDirection` is zeroed too, so the body reads as
+		// stopped before the next step runs.
+		void StopCharacter(ecs::Store &store, ecs::Entity model, ecs::Entity player) {
 			const Character *rig = model == ecs::NULL_ENTITY ? nullptr : store.Get<Character>(model);
 			if (rig == nullptr) {
 				return;
 			}
 
+			RevokePlayerDriver(store, rig->Humanoid, player);
 			if (Humanoid *humanoid = store.GetMutable<Humanoid>(rig->Humanoid); humanoid != nullptr) {
 				humanoid->MoveDirection = Vector3{};
-				humanoid->JumpRequested = false;
 			}
+		}
+
+		// The preset `LoadCharacter` dresses a player's body in:
+		// `StarterPlayer.CharacterOutfit`, or `Default` when that names nothing.
+		const OutfitPreset &StarterOutfit(const ecs::Store &store) {
+			const ecs::Entity starterPlayer =
+				ServiceOf(store, ecs::Classes::Find(core::Name("StarterPlayer")));
+			const CharacterOutfit *chosen = store.Get<CharacterOutfit>(starterPlayer);
+			if (chosen != nullptr && chosen->Preset.IsValid()) {
+				if (const OutfitPreset *preset = FindOutfit(chosen->Preset.Text())) return *preset;
+				ENGINE_WARN_EVERY(
+					5.0,
+					"StarterPlayer.CharacterOutfit names no preset '{}'; using Default",
+					chosen->Preset.Text()
+				);
+			}
+			return *FindOutfit(DEFAULT_OUTFIT);
 		}
 
 		// Whether the body a player is standing in has run out of life.
@@ -259,18 +318,24 @@ namespace engine::scene {
 			return false;
 		}
 
-		// **The intent goes with the life.** `StepCharacters` already refuses to
-		// drive a dead humanoid, so this changes no motion - what it stops is a
-		// corpse replicating a `MoveDirection` its owner was holding, which is a
-		// body that looks like it is still trying to walk.
+		// **The committed walk goes with the life.** `StepCharacters` already
+		// refuses to drive a dead humanoid, so this changes no motion - what it
+		// stops is a corpse replicating a `MoveDirection` its owner was
+		// holding, which is a body that looks like it is still trying to walk.
 		steering->MoveDirection = Vector3{};
-		steering->JumpRequested = false;
+		ConsumeJump(store, humanoid);
 		return true;
 	}
 
 	ecs::Entity MakeCharacter(ecs::Store &store, const CharacterDesc &desc) {
 		const ecs::Entity workspace = WorkspaceOf(store);
 		if (workspace == ecs::NULL_ENTITY) {
+			return ecs::NULL_ENTITY;
+		}
+
+		// Checked before anything is built, so a misspelt preset makes nothing.
+		const OutfitPreset *outfit = desc.Outfit.empty() ? nullptr : FindOutfit(desc.Outfit);
+		if (!desc.Outfit.empty() && outfit == nullptr) {
 			return ecs::NULL_ENTITY;
 		}
 
@@ -361,7 +426,13 @@ namespace engine::scene {
 		ClampHealth(steering);
 		store.Set(humanoid, steering);
 
-		store.Set(model, Character{root, humanoid, ecs::NULL_ENTITY});
+		store.Set(model, Character{root, humanoid});
+
+		// After the `Character` row, which is what the accessory is matched
+		// against.
+		if (outfit != nullptr) {
+			DressCharacter(store, model, *outfit);
+		}
 		return model;
 	}
 
@@ -374,6 +445,7 @@ namespace engine::scene {
 
 		CharacterDesc desc;
 		desc.Frame = frame;
+		desc.Outfit = StarterOutfit(store).Name;
 
 		// **Named after the player**, so `workspace:FindFirstChild(player.Name)`
 		// is the lookup a game script already knows how to write.
@@ -386,19 +458,18 @@ namespace engine::scene {
 			return ecs::NULL_ENTITY;
 		}
 
-		// **Through the same door a script uses**, which is the whole reason
-		// `SetPlayerCharacter` exists: ownership, the `Character::Owner` back
-		// reference and the `PlayerCharacter` row are one decision, and a second
-		// copy of it here is the copy that would drift.
+		// **Through the same door a script uses**: the roster entry, the lease
+		// and the ownership grant are one transaction, and a second copy of it
+		// here is the copy that would drift. A full roster refuses, and the body
+		// it would have been goes with the refusal.
 		if (!SetPlayerCharacter(store, player, model)) {
+			store.DestroyInstance(model);
 			return ecs::NULL_ENTITY;
 		}
 
 		// **Steps four and five of the spawn, and they are here rather than in
-		// `SetPlayerCharacter` on purpose.** That function is also what a client
-		// runs when a `PlayerCharacter` arrives over the wire, and a client
-		// clearing its own `Backpack` would be fighting the replication that
-		// fills it. This is the authority's call and only the authority's.
+		// the possession transaction on purpose.** A script possessing a body it
+		// already has is not a spawn, and must not empty a `Backpack`.
 		const ecs::Entity starterPlayer = ServiceOf(store, ecs::Classes::Find(core::Name("StarterPlayer")));
 		(void)CloneChildrenInto(
 			store,
@@ -429,104 +500,189 @@ namespace engine::scene {
 			return false;
 		}
 
-		// **Stopped, then destroyed, then released - and the order was reversed
-		// until v0.17.** The release used to come first so that it could read
-		// the rig it was stopping; `StopCharacter` on its own does that, and
-		// doing it here rather than through the release is what lets the destroy
-		// happen while the model is still *somebody's*.
-		//
-		// That is what `Player.CharacterRemoving` rides:
-		// `Store::OnDescendantRemoving` announces the model before a single link
-		// moves, and the filter is `Character::Owner` - so releasing first meant
-		// the signal fired for nobody, on every respawn, for ever. The queued
-		// half then reports it with a handle nothing can read.
-		StopCharacter(store, model);
+		// **Stopped, then destroyed, then released.** `Player.CharacterRemoving`
+		// rides `Store::OnDescendantRemoving` and asks whether the model leaving
+		// is a player's active character, so the destroy has to happen while it
+		// still is - releasing first fired the signal for nobody.
+		StopCharacter(store, model, player);
 
 		// **The model, which takes its children with it.** Destroying the root
-		// alone would leave five limbs following an entity that is not alive -
-		// which `PoseCharacters` handles by leaving them where they fell, and
-		// which is still a pile of limbs nobody asked for.
+		// alone would leave five limbs following an entity that is not alive.
 		store.DestroyInstance(model);
 
-		(void)SetPlayerCharacter(store, player, ecs::NULL_ENTITY);
+		(void)RemoveRosterCharacter(store, player, model);
 		return true;
 	}
 
-	bool SetPlayerCharacter(ecs::Store &store, ecs::Entity player, ecs::Entity model) {
-		if (!store.Alive(player) || !store.IsA(player, PlayerClass())) {
+	bool AddRosterCharacter(ecs::Store &store, ecs::Entity player, ecs::Entity model) {
+		if (store.AdoptOnly() || !IsLivePlayer(store, player) || !store.Alive(model)) {
 			return false;
 		}
 
-		const ecs::Entity previous = CharacterOf(store, player);
+		PlayerCharacters held;
+		if (const PlayerCharacters *row = store.Get<PlayerCharacters>(player)) held = *row;
+		if (RosterIndex(held, model) != MAXIMUM_ROSTER_CHARACTERS) {
+			return true;
+		}
 
-		if (model == ecs::NULL_ENTITY) {
-			StopCharacter(store, previous);
-			if (Character *rig = store.GetMutable<Character>(previous); rig != nullptr) {
-				rig->Owner = ecs::NULL_ENTITY;
+		// Every check before any write, so a refusal leaves nothing behind.
+		const ecs::Entity keeper = PlayerOf(store, model);
+		if (keeper != ecs::NULL_ENTITY && keeper != player) {
+			return false;
+		}
+		uint32_t live = 0;
+		for (uint32_t index = 0; index < held.Count; index++) {
+			if (store.Alive(held.Roster[index])) live++;
+		}
+		ecs::Entity root = ecs::NULL_ENTITY;
+		ecs::Entity humanoid = ecs::NULL_ENTITY;
+		if (live >= MAXIMUM_ROSTER_CHARACTERS || !ResolveRig(store, model, root, humanoid)) {
+			return false;
+		}
+
+		// A full roster of which some are dead makes room by dropping the dead,
+		// which `LinkPlayerCharacters` would do on the next tick anyway.
+		if (held.Count >= MAXIMUM_ROSTER_CHARACTERS) {
+			PlayerCharacters kept = held;
+			kept.Count = 0;
+			for (uint32_t index = 0; index < held.Count; index++) {
+				if (store.Alive(held.Roster[index])) kept.Roster[kept.Count++] = held.Roster[index];
 			}
-			store.Set(player, PlayerCharacter{ecs::NULL_ENTITY});
+			for (uint32_t index = kept.Count; index < MAXIMUM_ROSTER_CHARACTERS; index++) {
+				kept.Roster[index] = ecs::NULL_ENTITY;
+			}
+			held = kept;
+		}
 
-			// **Only when there was something to lose.** A release against a
-			// player who already had no body is what `LinkPlayerCharacters`
-			// does to tidy up a failed assignment, and a `CharacterRemoving`
-			// for a character that never existed is a signal a game cannot act
-			// on.
-			if (previous != ecs::NULL_ENTITY) {
-				RecordCharacterChange(store, player, previous, false);
+		if (!BindRig(store, model)) {
+			return false;
+		}
+		held.Roster[held.Count++] = model;
+		store.Set(player, held);
+		store.Set(model, RosterMember{});
+		RecordCharacterChange(store, player, model, CharacterChangeKind::Roster);
+		return true;
+	}
+
+	bool RemoveRosterCharacter(ecs::Store &store, ecs::Entity player, ecs::Entity model) {
+		if (store.AdoptOnly() || model == ecs::NULL_ENTITY) {
+			return false;
+		}
+		const PlayerCharacters *row = store.Get<PlayerCharacters>(player);
+		if (row == nullptr || RosterIndex(*row, model) == MAXIMUM_ROSTER_CHARACTERS) {
+			return false;
+		}
+
+		// Removing the active one deactivates and picks no replacement.
+		if (row->Active == model) {
+			(void)SetActiveCharacter(store, player, ecs::NULL_ENTITY);
+		}
+
+		PlayerCharacters held = *store.Get<PlayerCharacters>(player);
+		const uint32_t at = RosterIndex(held, model);
+		for (uint32_t index = at; index + 1 < held.Count; index++) {
+			held.Roster[index] = held.Roster[index + 1];
+		}
+		held.Count--;
+		held.Roster[held.Count] = ecs::NULL_ENTITY;
+		store.Set(player, held);
+
+		// The body stays and is the server's again. A dead one has nothing to
+		// untag.
+		if (store.Alive(model)) {
+			store.Remove<RosterMember>(model);
+			if (const Character *rig = store.Get<Character>(model)) {
+				(void)SetNetworkOwner(store, rig->Root, ecs::NULL_ENTITY);
+			}
+		}
+		RecordCharacterChange(store, player, model, CharacterChangeKind::Roster);
+		return true;
+	}
+
+	bool SetActiveCharacter(ecs::Store &store, ecs::Entity player, ecs::Entity model) {
+		if (store.AdoptOnly() || !IsLivePlayer(store, player)) {
+			return false;
+		}
+
+		PlayerCharacters held;
+		if (const PlayerCharacters *row = store.Get<PlayerCharacters>(player)) held = *row;
+
+		// 1. Validate: a live roster entry with a rig, or nothing.
+		const Character *rig = nullptr;
+		if (model != ecs::NULL_ENTITY) {
+			if (!store.Alive(model) || RosterIndex(held, model) == MAXIMUM_ROSTER_CHARACTERS) {
+				return false;
+			}
+			if (!BindRig(store, model)) {
+				return false;
+			}
+			rig = store.Get<Character>(model);
+		}
+
+		const ecs::Entity previous = held.Active;
+		if (previous == model) {
+			// Possessing the active one again changes nothing, but a lease lost
+			// on the way (a body admitted from another world arrives without
+			// one) is granted back.
+			if (rig != nullptr && PlayerDriverOf(store, rig->Humanoid, player) == 0) {
+				GrantPlayerDriver(store, rig->Humanoid, player);
 			}
 			return true;
 		}
 
-		if (!store.Alive(model)) {
-			return false;
+		// 2. Revoke the old lease, which writes neutral intent.
+		const bool previousAlive = previous != ecs::NULL_ENTITY && store.Alive(previous);
+		if (previousAlive) {
+			StopCharacter(store, previous, player);
 		}
 
-		ecs::Entity root = ecs::NULL_ENTITY;
-		ecs::Entity humanoid = ecs::NULL_ENTITY;
-		if (!ResolveRig(store, model, root, humanoid)) {
-			return false;
-		}
-		if (!store.AdoptOnly()) {
-			BodyIdentity identity;
-			if (!EnsureBodyIdentity(store, root, identity)) return false;
-		}
+		// 3. The relation and its revision.
+		held.Active = model;
+		held.Revision++;
+		store.Set(player, held);
 
-		// **The old body is released before the new one is taken**, so a respawn
-		// does not leave the previous character walking. Skipped when the model
-		// is the one already held, which is what makes re-assignment idempotent
-		// and `LinkPlayerCharacters` cheap to run every tick.
-		if (previous != ecs::NULL_ENTITY && previous != model) {
-			StopCharacter(store, previous);
-			if (Character *rig = store.GetMutable<Character>(previous); rig != nullptr) {
-				rig->Owner = ecs::NULL_ENTITY;
-			}
-			RecordCharacterChange(store, player, previous, false);
+		// Removal before arrival, so a handler sees the order it happened in.
+		// Only a body that is still there is reported: a destroyed one already
+		// fired `CharacterRemoving` from the store's removal hook.
+		if (previousAlive) {
+			RecordCharacterChange(store, player, previous, CharacterChangeKind::Removing);
 		}
 
-		// **Written back, so every later pass resolves the body this did.** A
-		// humanoid that *is* the body keeps a null field - that is how
-		// `StepCharacters` spells "the row itself", and setting it to the row
-		// would be a second spelling of one arrangement.
-		if (Humanoid *steering = store.GetMutable<Humanoid>(humanoid); steering != nullptr) {
-			steering->RootPart = root == humanoid ? ecs::NULL_ENTITY : root;
+		// 4. The new lease, and the body is the player's to simulate.
+		if (model != ecs::NULL_ENTITY) {
+			const Character placed = *store.Get<Character>(model);
+			GrantPlayerDriver(store, placed.Humanoid, player);
+			(void)SetNetworkOwner(store, placed.Root, player);
+			RecordCharacterChange(store, player, model, CharacterChangeKind::Added);
 		}
-
-		store.Set(model, Character{root, humanoid, player});
-		store.Set(player, PlayerCharacter{model});
-
-		// **Only a body that was not already theirs is an arrival.** Reassigning
-		// the model a player already holds is what makes `LinkPlayerCharacters`
-		// cheap to run every tick, and firing `CharacterAdded` for it would fire
-		// one per tick for the life of the world.
-		if (previous != model) {
-			RecordCharacterChange(store, player, model, true);
-		}
-
-		// **The client may move its own body and nobody else's**, which is the
-		// whole of what ownership buys a character. The limbs are anchored and
-		// have nothing to own.
-		(void)SetNetworkOwner(store, root, player);
 		return true;
+	}
+
+	bool SetPlayerCharacter(ecs::Store &store, ecs::Entity player, ecs::Entity model) {
+		if (model == ecs::NULL_ENTITY) {
+			return SetActiveCharacter(store, player, ecs::NULL_ENTITY);
+		}
+		const PlayerCharacters *row = store.Get<PlayerCharacters>(player);
+		const bool kept = row != nullptr && RosterIndex(*row, model) != MAXIMUM_ROSTER_CHARACTERS;
+		if (!kept && !AddRosterCharacter(store, player, model)) {
+			return false;
+		}
+		return SetActiveCharacter(store, player, model);
+	}
+
+	std::vector<ecs::Entity> RosterOf(const ecs::Store &store, ecs::Entity player) {
+		std::vector<ecs::Entity> roster;
+		if (const PlayerCharacters *held = store.Get<PlayerCharacters>(player)) {
+			for (uint32_t index = 0; index < held->Count && index < MAXIMUM_ROSTER_CHARACTERS; index++) {
+				if (store.Alive(held->Roster[index])) roster.push_back(held->Roster[index]);
+			}
+		}
+		return roster;
+	}
+
+	uint32_t PossessionRevisionOf(const ecs::Store &store, ecs::Entity player) {
+		const PlayerCharacters *held = store.Get<PlayerCharacters>(player);
+		return held == nullptr ? 0 : held->Revision;
 	}
 
 	void TakeCharacterChanges(ecs::Store &store, std::vector<CharacterChange> &out) {
@@ -640,26 +796,32 @@ namespace engine::scene {
 	}
 
 	size_t ReclaimOrphanedCharacters(ecs::Store &store) {
-		// **Gathered before anything is destroyed**, for the reason
-		// `LinkPlayerCharacters` gives about its own list: `DestroyInstance`
-		// walks the model's children and removes rows, and doing that under an
-		// `Each` is the iteration invalidating itself. On a settled world the
-		// vector stays empty, which is every tick but the one somebody left on.
-		std::vector<ecs::Entity> orphaned;
+		// A replica waits for the authority's delete.
+		if (store.AdoptOnly()) {
+			return 0;
+		}
 
-		store.Each<const Character>([&](ecs::Entity model, const Character &rig) {
-			// An owner that is null is an NPC and never had a player to lose.
-			if (rig.Owner == ecs::NULL_ENTITY || store.Alive(rig.Owner)) {
-				return;
+		// Every model some live roster holds, gathered once rather than a roster
+		// scan per character.
+		std::vector<ecs::Entity> kept;
+		store.Each<const PlayerCharacters>([&](ecs::Entity, const PlayerCharacters &held) {
+			for (uint32_t index = 0; index < held.Count && index < MAXIMUM_ROSTER_CHARACTERS; index++) {
+				kept.push_back(held.Roster[index]);
 			}
-			orphaned.push_back(model);
+		});
+
+		// **Gathered before anything is destroyed**: `DestroyInstance` removes
+		// rows, and doing that under an `Each` is the iteration invalidating
+		// itself. Empty on a settled world.
+		std::vector<ecs::Entity> orphaned;
+		store.Each<const Character>([&](ecs::Entity model, const Character &) {
+			if (store.Has<RosterMember>(model) && std::find(kept.begin(), kept.end(), model) == kept.end()) {
+				orphaned.push_back(model);
+			}
 		});
 
 		size_t removed = 0;
 		for (const ecs::Entity model : orphaned) {
-			// Alive again on the way out: two `Character` rows naming one dead
-			// owner is not a shape this builds, but a destroy that took a
-			// second model with it as a child would make the handle stale here.
 			if (!store.Alive(model)) {
 				continue;
 			}
@@ -671,60 +833,54 @@ namespace engine::scene {
 	}
 
 	size_t LinkPlayerCharacters(ecs::Store &store) {
-		// **Gathered before anything is written.** `SetPlayerCharacter` adds a
-		// `Character` to a model that had none, and an archetype move under an
-		// `Each` is the iteration invalidating itself. The vector holds only the
-		// players whose link is *wrong*, which on a settled world is none of
-		// them - the allocation is the respawn frame's and no other.
-		std::vector<std::pair<ecs::Entity, ecs::Entity>> pending;
+		// **Gathered before anything is written**: pruning and rebinding add
+		// and remove components, and an archetype move under an `Each` is the
+		// iteration invalidating itself. Empty on a settled world.
+		const bool authority = !store.AdoptOnly();
+		std::vector<std::pair<ecs::Entity, ecs::Entity>> dead;
+		std::vector<ecs::Entity> unbound;
 
-		store.Each<const PlayerCharacter>([&](ecs::Entity player, const PlayerCharacter &held) {
-			// A model destroyed under its player releases the player rather than
-			// leaving the reference dangling. `CharacterOf` already answers null
-			// for it; this is what stops the body it left behind.
-			if (held.Model != ecs::NULL_ENTITY && !store.Alive(held.Model)) {
-				pending.emplace_back(player, ecs::NULL_ENTITY);
+		store.Each<const PlayerCharacters>([&](ecs::Entity player, const PlayerCharacters &held) {
+			if (authority) {
+				for (uint32_t index = 0; index < held.Count && index < MAXIMUM_ROSTER_CHARACTERS; index++) {
+					if (!store.Alive(held.Roster[index])) dead.emplace_back(player, held.Roster[index]);
+				}
+			}
+			if (held.Active == ecs::NULL_ENTITY || !store.Alive(held.Active)) {
 				return;
 			}
-
-			if (held.Model == ecs::NULL_ENTITY) {
-				return;
+			const Character *rig = store.Get<Character>(held.Active);
+			if (rig == nullptr || !store.Alive(rig->Humanoid)) {
+				unbound.push_back(player);
 			}
-
-			// The link is already good when the model names this player back and
-			// the humanoid it names is still there. That is the every-tick case
-			// and it costs two component reads.
-			const Character *rig = store.Get<Character>(held.Model);
-			if (rig != nullptr && rig->Owner == player && store.Alive(rig->Humanoid)) {
-				return;
-			}
-
-			pending.emplace_back(player, held.Model);
 		});
 
 		size_t linked = 0;
-		for (const auto &[player, model] : pending) {
-			if (SetPlayerCharacter(store, player, model)) {
+		for (const auto &[player, model] : dead) {
+			if (RemoveRosterCharacter(store, player, model)) linked++;
+		}
+		for (const ecs::Entity player : unbound) {
+			const ecs::Entity model = CharacterOf(store, player);
+			if (BindRig(store, model)) {
 				linked++;
 				continue;
 			}
-
-			// **A model that cannot be a character releases the player.** An
-			// assignment that never resolved is a scene mistake, and a player
-			// stuck pointing at a model nothing can drive would retry it every
-			// tick for the life of the world.
-			(void)SetPlayerCharacter(store, player, ecs::NULL_ENTITY);
+			// **A model that cannot be a character is released.** A player stuck
+			// possessing a model nothing can drive would retry it every tick.
+			if (authority) {
+				(void)SetActiveCharacter(store, player, ecs::NULL_ENTITY);
+				linked++;
+			}
 		}
-
 		return linked;
 	}
 
 	ecs::Entity CharacterOf(const ecs::Store &store, ecs::Entity player) {
-		const PlayerCharacter *held = store.Get<PlayerCharacter>(player);
-		if (held == nullptr || !store.Alive(held->Model)) {
+		const PlayerCharacters *held = store.Get<PlayerCharacters>(player);
+		if (held == nullptr || !store.Alive(held->Active)) {
 			return ecs::NULL_ENTITY;
 		}
-		return held->Model;
+		return held->Active;
 	}
 
 	float DistanceFromPlayer(const ecs::Store &store, ecs::Entity player, ecs::Entity entity) {
@@ -737,16 +893,38 @@ namespace engine::scene {
 	}
 
 	ecs::Entity PlayerOf(const ecs::Store &store, ecs::Entity character) {
-		const Character *body = store.Get<Character>(character);
-		if (body == nullptr || !store.Alive(body->Owner)) {
-			// **The liveness check is the half worth having**, and it is the same
-			// one `CharacterOf` makes for the same reason: a model outliving its
-			// player by a frame is an ordinary state during a disconnect, and
-			// handing back a dead handle would be a script holding something it
-			// can index and cannot use.
+		if (character == ecs::NULL_ENTITY) {
 			return ecs::NULL_ENTITY;
 		}
-		return body->Owner;
+		// Read-only: the walk visits roster rows and writes nothing, the same
+		// shape `ServiceOf` uses to scan through a const store.
+		ecs::Entity keeper = ecs::NULL_ENTITY;
+		auto &walk = const_cast<ecs::Store &>(store);
+		walk.Each<const PlayerCharacters>([&](ecs::Entity player, const PlayerCharacters &held) {
+			if (keeper == ecs::NULL_ENTITY && RosterIndex(held, character) != MAXIMUM_ROSTER_CHARACTERS) {
+				keeper = player;
+			}
+		});
+		return keeper;
+	}
+
+	ecs::Entity HumanoidOfCharacter(const ecs::Store &store, ecs::Entity model) {
+		if (!store.Alive(model)) {
+			return ecs::NULL_ENTITY;
+		}
+		if (const Character *rig = store.Get<Character>(model);
+			rig != nullptr && store.Alive(rig->Humanoid)) {
+			return rig->Humanoid;
+		}
+		ecs::Entity root = ecs::NULL_ENTITY;
+		ecs::Entity humanoid = ecs::NULL_ENTITY;
+		return ResolveRig(store, model, root, humanoid) ? humanoid : ecs::NULL_ENTITY;
+	}
+
+	ecs::Entity PossessorOf(const ecs::Store &store, ecs::Entity character) {
+		const ecs::Entity keeper = PlayerOf(store, character);
+		return keeper != ecs::NULL_ENTITY && CharacterOf(store, keeper) == character ? keeper
+																					 : ecs::NULL_ENTITY;
 	}
 
 	CFrame FindSpawn(const ecs::Store &store) {

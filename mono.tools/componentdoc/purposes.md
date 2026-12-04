@@ -125,8 +125,10 @@ scene.Constraint | A generic six-degree-of-freedom joint between two attachments
 scene.JointInstance | The two parts, local C0 and C1 frames, and enabled state shared by legacy rigid joints such as Weld.
 scene.WeldConstraint | A direct rigid link between two parts whose initial relative frame is captured by the physics world.
 scene.CameraController | Resource: how this viewer's own eye is driven - orbit angles and distance, zoom and sensitivity limits, camera mode, the poppercam distance override, and the resolved subject's observed portal transit.
-scene.Character | On a character `Model`: handles to its root part, its `Humanoid` and the owning `Player`, null for an NPC. Controls, tools and camera code all start here.
-scene.CharacterChanges | Resource: the ordered queue of character arrivals and departures since the last drain, emptied into the `CharacterAdded` and `CharacterRemoving` script signals.
+scene.Character | On a character `Model`: handles to its root part and its `Humanoid`. Controls, tools and camera code all start here; which player keeps it is the `Player`'s roster.
+scene.CharacterChanges | Resource: the ordered queue of possession and roster changes since the last drain, emptied into the `CharacterAdded`, `CharacterRemoving` and `CharacterRosterChanged` script signals.
+scene.CharacterIntent | On a `Humanoid`: what its driver asks for (move, facing, latched jump) and the driver lease (kind, holder, generation). The step consumes it; runtime only and never replicated.
+scene.CharacterOutfit | On a character `Model`, or `StarterPlayer` for new spawns: the name of the built-in outfit preset it wears. Saved and replicated as text.
 scene.CharacterLimb | On a rig limb or an equipped tool's handle: which root part it hangs off and its rest pose in that root's own frame, posed every tick.
 scene.Collider | The collision shape: kind, extent or baked geometry name, layer and mask, and whether contacts are only reported rather than solved. Read by both physics phases every tick.
 scene.CollisionShapes | Resource: the world's table of baked convex hulls and triangle meshes, looked up by the name a `Collider::Geometry` field carries.
@@ -171,12 +173,14 @@ scene.Motion | Linear and angular velocity in world space. Physics integrates it
 scene.NetworkOwner | Which `Player` simulates this body; a null handle means the server does. `ReclaimAbandonedOwnership` scans it every tick and clears owners that have gone.
 scene.PhysicsProperties | Per-part density, friction and elasticity overrides, used by the narrow phase and by the mass computation only when the `Custom` flag is set.
 scene.Pivot | The handle an instance is posed about, stored in its own frame and composed as `Transform::Frame * Offset`. `PivotOf`, `PivotTo` and the editor gizmo read it.
-scene.PlayerCharacter | On a `Player`: the character `Model` it currently owns, or null between death and respawn. It backs the `Player.Character` property.
+scene.PlayerCharacters | On a `Player`: the bounded roster of character models it keeps, the active one it possesses and the possession revision moves are stamped with. It backs `Player.Character` and the roster methods.
 scene.PlayerIdentity | On a `Player`: the stable `UserId` a game keys saved data by, the display name shown instead of the instance name, and this player's own respawn delay.
 scene.PlayerNetworkComponent | On a `Player`: extra artificial one-way latency in milliseconds, so a host can test under a worse connection than the one it actually has.
 scene.PlayerRespawn | Present only between losing a character and gaining the next, and holds the tick `UpdateRespawns` will spawn the replacement on.
+scene.RosterMember | Tag on a character `Model` some player's roster holds, so `ReclaimOrphanedCharacters` can tell a character whose player left from an NPC.
 scene.PlayerTeam | On a `Player`: which `Team` instance it belongs to. A player on no team simply has no row.
 scene.PlayersService | On the single `Players` service instance: the admission cap, the next auto-assigned user id, the default respawn delay, and whether characters load automatically.
+scene.StarterPlayer | On the `StarterPlayer` service: whether a world without a `PlayerModule` gets the engine defaults, and the `ModuleScript` that drives characters.
 scene.PortalTransit | How many times a body has been through a wormhole and the cumulative map the crossings applied. The wormhole ride writes it and it travels with the body.
 scene.PortalTransitSeen | Which `PortalTransit::Serial` this viewer has already snapped its interpolation for, so one crossing is corrected once and never twice.
 scene.Wormhole | One wormhole mouth: the other mouth it pairs with (this one is side A), the far world's name (which makes the other mouth a stand-in for that world's), the mouth shape and size, and the throat's depth, squash, rim softness and lens radius. Resolved into a bounded pair snapshot the renderer lenses and captures from.

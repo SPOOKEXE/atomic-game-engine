@@ -72,6 +72,15 @@ using engine::scene::Transform;
 using engine::scene::Visual;
 
 namespace {
+	// The roster row a replica receives for a player possessing `model`.
+	engine::scene::PlayerCharacters Possessing(Entity model) {
+		engine::scene::PlayerCharacters possessed;
+		possessed.Active = model;
+		possessed.Roster[0] = model;
+		possessed.Count = 1;
+		return possessed;
+	}
+
 	constexpr double TICK_RATE = 60.0;
 	constexpr int FRAMES_PER_TICK = 4;
 	constexpr float FRAME_SECONDS = 1.0f / static_cast<float>(TICK_RATE * FRAMES_PER_TICK);
@@ -163,8 +172,8 @@ namespace {
 			engine::scene::Humanoid control;
 			control.RootPart = root;
 			control.Grounded = true;
-			World.Set(player, engine::scene::PlayerCharacter{character});
-			World.Set(character, engine::scene::Character{root, humanoid, player});
+			World.Set(player, Possessing(character));
+			World.Set(character, engine::scene::Character{root, humanoid});
 			World.Set(humanoid, control);
 			World.Set(root, engine::scene::Motion{});
 			World.SetResource(engine::scene::LocalPlayer{player});
@@ -1716,9 +1725,10 @@ TEST_CASE(
 		move.Direction = tick < 60 ? Vector3{0, 0, -1} : Vector3{};
 		move.Jump = tick == JUMP_TICK;
 		move.StepSeconds = STEP;
-		auto *humanoid = authority.GetMutable<engine::scene::Humanoid>(authorityRig.Humanoid);
-		humanoid->MoveDirection = move.Direction;
-		humanoid->JumpRequested = move.Jump;
+		const uint32_t lease = engine::scene::ImplicitScriptDriver(authority, authorityRig.Humanoid);
+		REQUIRE(
+			engine::scene::WriteIntent(authority, authorityRig.Humanoid, lease, move.Direction, move.Jump)
+		);
 		systems.Tick(authority, STEP);
 		sample(tick);
 	}
@@ -1732,7 +1742,7 @@ TEST_CASE(
 	const Entity model = BuildLedge(replica.World);
 	const auto rig = *replica.World.Get<engine::scene::Character>(model);
 	const Entity player = replica.World.Create();
-	replica.World.Set(player, engine::scene::PlayerCharacter{model});
+	replica.World.Set(player, Possessing(model));
 	replica.World.SetResource(engine::scene::LocalPlayer{player});
 	replica.World.SetFrame(STEP, 0.0f);
 	// What replication delivers: the authority's gravity resource.

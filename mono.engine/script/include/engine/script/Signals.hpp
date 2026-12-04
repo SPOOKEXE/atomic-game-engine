@@ -119,12 +119,12 @@ namespace engine::script {
 		// a reparent, so `PlayerAdded` is `ChildAdded` with a filter; a character
 		// is a `Model` under `Workspace` and the link to its player is a
 		// component, so nothing in the tree changes shape when somebody
-		// respawns. What records it is `scene::SetPlayerCharacter` - the one
-		// door every assignment goes through - and `scene::TakeCharacterChanges`
-		// is what both pumps drain.
+		// respawns. What records it is `scene::SetActiveCharacter` - the one
+		// door every possession goes through - and `scene::TakeCharacterChanges`
+		// is what both pumps drain. Both fire for the *active* character only.
 		//
 		// **Two different mechanisms, matching the pair above them.**
-		// `CharacterAdded` is recorded by `scene::SetPlayerCharacter` and
+		// `CharacterAdded` is recorded by `scene::SetActiveCharacter` and
 		// delivered at the barrier like every other arrival. `CharacterRemoving`
 		// rides `Store::OnDescendantRemoving` instead, for the reason
 		// `PlayerRemoving` does: dying in this engine *is* the model being
@@ -388,6 +388,14 @@ namespace engine::script {
 		//
 		// @since v0.26
 		AnimationStopped,
+
+		// `player.CharacterRosterChanged` - the player's roster gained or lost a
+		// character. The subject is the `Player`; no arguments, a handler reads
+		// `GetCharacters()`. Recorded by the roster functions and drained with
+		// `CharacterAdded` at the barrier.
+		//
+		// @since v0.26
+		CharacterRosterChanged,
 	};
 
 	// Whether a tree change is a player arriving in or leaving the `Players`

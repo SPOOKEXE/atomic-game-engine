@@ -79,11 +79,11 @@ namespace engine::render {
 		ENGINE_PROFILE_CAT("eye body resolve", core::ProfileCategory::Render);
 		const auto *held = store.Resource<scene::CameraCharacterHold>();
 		bool ambiguous = false;
-		store.Each<const scene::PlayerIdentity, const scene::PlayerCharacter>(
-			[&](ecs::Entity player, const scene::PlayerIdentity &identity, const scene::PlayerCharacter &) {
+		store.Each<const scene::PlayerIdentity, const scene::PlayerCharacters>(
+			[&](ecs::Entity player, const scene::PlayerIdentity &identity, const scene::PlayerCharacters &) {
 				if (identity.UserId != *view.EyePlayer || (held && player == held->Player)) return;
 				const auto *rig = store.Get<scene::Character>(scene::CharacterOf(store, player));
-				if (!rig || rig->Owner != player || !store.Alive(rig->Root)) return;
+				if (!rig || !store.Alive(rig->Root)) return;
 				ambiguous = ambiguous || view.EyeRig != 0;
 				view.EyeRig = rig->Root.Id;
 			}

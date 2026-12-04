@@ -1124,15 +1124,14 @@ namespace engine::scene::part_detail {
 		// half-extent or an angle in the wrong unit, so there is no conversion
 		// to write and no place for one to be wrong in one direction.
 		//
-		// **`MoveDirection` is writable, which is what makes a scripted
-		// character possible.** A game driving an NPC writes it directly and
-		// never installs `UpdateCharacterControl`; a player's character has
-		// that system writing it every frame instead. One field, two writers,
-		// and only one of them installed per character - which is the same
-		// shape `MoveCamera` and a scripted camera already have.
+		// **`MoveDirection` is the step's output and `Jump` is intent.** A
+		// script steers through `Humanoid:Move` and `Humanoid.Jump`, which write
+		// `CharacterIntent` under a lease, so a player's input and a script
+		// never both write one field.
 		// The root reference makes sibling humanoid rigs portable and cloneable.
 		ecs::Classes::Computed(humanoidClass, HumanoidRootPartProperty());
-		ecs::Classes::Property<&Humanoid::MoveDirection>(humanoidClass, "MoveDirection");
+		ecs::Classes::Computed(humanoidClass, MoveDirectionProperty());
+		ecs::Classes::Computed(humanoidClass, JumpProperty());
 		ecs::Classes::ClampedProperty<&Humanoid::WalkSpeed, 0.0f, 1000.0f>(humanoidClass, "WalkSpeed");
 		ecs::Classes::ClampedProperty<&Humanoid::JumpSpeed, 0.0f, 1000.0f>(humanoidClass, "JumpPower");
 		ecs::Classes::ClampedProperty<&Humanoid::Height, 0.1f, 100.0f>(humanoidClass, "HipHeight");

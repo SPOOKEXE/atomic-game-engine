@@ -318,10 +318,18 @@ namespace engine::replication {
 		// **`scene.CharacterChanges` is a *queue*, and the whole of it is
 		// per-machine.** Each side records its own transitions and drains them
 		// into its own VM - a client learns it has a character by receiving
-		// `PlayerCharacter` and rebuilding the link locally - so shipping the
+		// `PlayerCharacters` and rebuilding the link locally - so shipping the
 		// authority's list would fire every client's `CharacterAdded` twice, once
 		// for its own record and once for a copy of somebody else's.
 		if (component == "scene.PlayerRespawn" || component == "scene.CharacterChanges") {
+			return true;
+		}
+
+		// **Intent is input, and input travels as a message.** A client sends
+		// `game::MoveInput` and the authority writes the row under the player's
+		// lease, so a replicated row would be a second, later copy of what the
+		// client already said - and the lease inside it is the authority's.
+		if (component == "scene.CharacterIntent") {
 			return true;
 		}
 

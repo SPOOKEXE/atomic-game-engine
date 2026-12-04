@@ -51,7 +51,7 @@
 -- `Wormhole` (`link` below): a square doorway with a 1 mm throat.
 
 local WORLD = workspace
-local Players = game:GetService("Players")
+local CharacterService = game:GetService("CharacterService")
 local RunService = game:GetService("RunService")
 
 -- --- the shape ------------------------------------------------------------
@@ -524,11 +524,9 @@ block("SpawnLocation", Vector3.new(8, 1, 8), Vector3.new(0, 0.5, 30), FLOOR)
 -- A controller-driven character repeatedly crosses the west tunnel's skip.
 -- Its root is an ordinary throat rider, so watching it enter,
 -- straddle and leave exercises the path an interactive player uses.
-local walker = Instance.new("Player")
-walker.Name = "TunnelWalker"
-walker.Parent = Players
-
-local character = walker:LoadCharacter()
+-- Player-free: the script drives it through `Humanoid:Move`, which takes a
+-- script lease, so no `Player` stands in for somebody at a keyboard.
+local character = CharacterService:CreateCharacter({ Name = "TunnelWalker" })
 if character ~= nil then
 	local root = character:FindFirstChild("HumanoidRootPart") :: BasePart?
 	local humanoid = character:FindFirstChild("Humanoid") :: Humanoid?
@@ -547,7 +545,7 @@ if character ~= nil then
 			elseif movingRoot.Position.Z >= LONG / 2 + 6 then
 				heading = -1
 			end
-			movingHumanoid.MoveDirection = Vector3.new(0, 0, heading)
+			movingHumanoid:Move(Vector3.new(0, 0, heading))
 		end)
 	end
 end

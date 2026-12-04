@@ -462,79 +462,43 @@ namespace engine::scene {
 		}
 
 		const MoveIntent intent = ReadMoveIntent(store);
-		const Vector3 direction = intent.Direction;
-		const bool jump = intent.Jump;
 
-		// **Which humanoid this keyboard is allowed to move**, and getting this
-		// wrong is not cosmetic: with two clients in one world, a `Each` over
-		// every humanoid means each machine walks *both* characters and the two
-		// fight over one body every tick.
-		//
-		// **A world with no `LocalPlayer` drives all of them**, which is not a
-		// second behaviour bolted on - it is the case where the question has no
-		// answer. A test world, a single-part scripted character, an examples
-		// scene: none of them has a `Players` service, so "the local player's
-		// character" names nothing and driving what is there is the only useful
-		// reading. The moment a host admits a player it stops applying.
-		const LocalPlayer *local = store.Resource<LocalPlayer>();
-		ecs::Entity mine = ecs::NULL_ENTITY;
-		if (local != nullptr) {
+		// **The local player's own body, through the lease possession granted
+		// it.** With two clients in one world, writing every humanoid would
+		// have each machine walk both characters.
+		if (const LocalPlayer *local = store.Resource<LocalPlayer>(); local != nullptr) {
 			const Character *character = store.Get<Character>(CharacterOf(store, local->Instance));
 			if (character == nullptr) {
 				// A local player between a death and a respawn has no body, and
 				// keys pressed into that gap must not reach somebody else's.
 				return 0;
 			}
-			mine = character->Humanoid;
+			const uint32_t lease = PlayerDriverOf(store, character->Humanoid, local->Instance);
+			return WriteIntent(store, character->Humanoid, lease, intent.Direction, intent.Jump) ? 1 : 0;
 		}
 
-		// **A character somebody owns is never the fallback's to drive**, and
-		// this is the correction that makes a hosted world work at all.
+		// **No `LocalPlayer`: the keyboard steers whatever nobody drives.** A
+		// test world or an example scene has no `Players`, so "the local
+		// player's character" names nothing and driving what is there is the
+		// only useful reading. A character with any lease is its driver's:
+		// a studio or a dedicated server has no `LocalPlayer` either, and its
+		// unfocused keyboard writing zero over a player's input every tick is
+		// the bug that once let a client jump but never walk.
 		//
-		// The fallback above - no `LocalPlayer`, so drive every humanoid - is
-		// right for the worlds it was written for and catastrophic for an
-		// authority. A studio playing both halves, or a dedicated server, has no
-		// `LocalPlayer` and no keyboard: `InputState` sits there unfocused, so
-		// `ReadMoveIntent` returns a zero direction, and the fallback wrote that
-		// zero over the direction a client had just sent through
-		// `game::ApplyMoveInput` - every tick, after the message arrived and
-		// before `StepCharacters` read it. `MoveDirection` was therefore always
-		// zero by the time it mattered and no client could walk.
-		//
-		// **Jump was unaffected, which is what made the bug so hard to place.**
-		// `JumpRequested` below is latched with `||` and survives being written
-		// by a keyboard that is not pressing anything; the direction is assigned
-		// and does not. A character that jumps perfectly and refuses to walk is
-		// the exact signature of this line being missing.
-		//
-		// `Character::Owner` is the test rather than a `Players` lookup: it is
-		// already the field that says "a person at a keyboard somewhere holds
-		// this", and an NPC leaves it null and stays drivable.
-		std::vector<ecs::Entity> spoken;
-		if (local == nullptr) {
-			store.Each<const Character>([&spoken](ecs::Entity, const Character &character) {
-				if (character.Owner != ecs::NULL_ENTITY && character.Humanoid != ecs::NULL_ENTITY) {
-					spoken.push_back(character.Humanoid);
-				}
-			});
-		}
-
-		size_t driven = 0;
-		store.Each<Humanoid>([&](ecs::Entity entity, Humanoid &humanoid) {
-			if (!humanoid.Enabled || (local != nullptr && entity != mine)) {
-				return;
+		// Written into the row without taking a lease, so the keyboard never
+		// holds a character a bot or a script could take.
+		std::vector<ecs::Entity> free;
+		store.Each<const Humanoid>([&](ecs::Entity entity, const Humanoid &humanoid) {
+			if (humanoid.Enabled && DriverOf(store, entity) == DriverKind::None) {
+				free.push_back(entity);
 			}
-			if (local == nullptr && std::find(spoken.begin(), spoken.end(), entity) != spoken.end()) {
-				return;
-			}
-			humanoid.MoveDirection = direction;
-
-			// **Latched rather than assigned**, so a jump pressed between two
-			// simulation ticks is not lost. The step clears it.
-			humanoid.JumpRequested = humanoid.JumpRequested || jump;
-			driven++;
 		});
-
+		size_t driven = 0;
+		for (const ecs::Entity humanoid : free) {
+			if (WriteUndrivenIntent(store, humanoid, intent.Direction, intent.Jump)) {
+				driven++;
+			}
+		}
 		return driven;
 	}
 
@@ -546,13 +510,22 @@ namespace engine::scene {
 		return std::nullopt;
 	}
 
+	std::optional<Vector3> FacingFor(const IntentCommand &command, const std::optional<Vector3> &shiftLock) {
+		if (command.Facing.Magnitude() > 0.0f) {
+			return command.Facing;
+		}
+		return shiftLock;
+	}
+
 	void DriveHumanoid(
 		Humanoid &humanoid,
+		const IntentCommand &command,
 		Motion &motion,
 		const core::CFrame &frame,
 		const std::optional<Vector3> &facing,
 		float delta
 	) {
+		humanoid.MoveDirection = command.Move;
 		const Vector3 wanted = humanoid.MoveDirection * humanoid.WalkSpeed;
 
 		// **The horizontal velocity is replaced and the vertical is kept**,
@@ -563,7 +536,7 @@ namespace engine::scene {
 		motion.Linear.X = wanted.X;
 		motion.Linear.Z = wanted.Z;
 
-		if (humanoid.JumpRequested && humanoid.Grounded) {
+		if (command.Jump && humanoid.Grounded) {
 			motion.Linear.Y = humanoid.JumpSpeed;
 			humanoid.Grounded = false;
 		}
@@ -616,11 +589,6 @@ namespace engine::scene {
 				motion.Angular.Y = std::clamp(turn / delta, -CHARACTER_TURN_SPEED, CHARACTER_TURN_SPEED);
 			}
 		}
-
-		// **Cleared whether or not it was used.** A request that survived
-		// being on the ground would fire the moment the character landed,
-		// which reads as an input that took a second to arrive.
-		humanoid.JumpRequested = false;
 	}
 
 	size_t StepCharacters(ecs::Store &store, float delta) {
@@ -663,14 +631,21 @@ namespace engine::scene {
 				return;
 			}
 			const Transform *placed = store.Get<Transform>(body);
+			const IntentCommand command = CommandOf(store, entity);
 			DriveHumanoid(
 				humanoid,
+				command,
 				*found,
 				placed != nullptr ? placed->Frame : core::CFrame{},
-				ShiftLockFacing(camera, cameraRoot, body),
+				FacingFor(command, ShiftLockFacing(camera, cameraRoot, body)),
 				// A body with no pose has no facing to turn from.
 				placed != nullptr ? delta : 0.0f
 			);
+
+			// **Consumed whether or not it was used.** A request that survived
+			// being in the air would fire the moment the character landed,
+			// which reads as an input that took a second to arrive.
+			ConsumeJump(store, entity);
 			// Root motion rides on top of the walk, so the clip moves the body
 			// through the same velocity the solver and the wall clip see.
 			if (drives != nullptr) {

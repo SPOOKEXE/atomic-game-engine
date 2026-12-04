@@ -53,6 +53,7 @@
 
 #include "AnimationMethods.hpp"
 #include "BoneControllerMethods.hpp"
+#include "CharacterMethods.hpp"
 #include "ClothMethods.hpp"
 #include "ImageGraphReadback.hpp"
 #include "MeshTrackerMethods.hpp"
@@ -361,14 +362,11 @@ namespace engine::script {
 
 		// `Players:GetPlayerFromCharacter(model)`
 		//
-		// **`CharacterOf`'s inverse and a read rather than a search.**
-		// `scene::Character::Owner` already holds the answer - the field exists so
-		// a server admitting a client can find the character it spawned again - so
-		// this never walks every player asking whose model it is. A walk would
-		// also be wrong the moment two rows disagreed.
+		// **The player whose roster keeps the model**, which is `scene::PlayerOf`
+		// and the one record of who keeps what. An idle roster entry answers its
+		// player too.
 		void GetPlayerFromCharacter(ScriptCall &call) {
-			// **Nil for an NPC, which is Roblox's answer too.** Anything that is
-			// not a person at a keyboard leaves `Owner` unset, and a game asking
+			// **Nil for an NPC, which is Roblox's answer too.** A game asking
 			// "whose is this" about a wandering monster wants nil rather than an
 			// error - `if player then` is how the question is written.
 			call.ReturnInstance(scene::PlayerOf(call.World(), call.AsInstance(0)));
@@ -2626,7 +2624,7 @@ namespace engine::script {
 		// catalogue: a method table is a map from a name to a callable and no
 		// entry can be reached before another. Grouped by what they do, so a
 		// reader can see that the four attribute calls arrived together.
-		constexpr std::array<InstanceMethod, 144> SCRIPT_METHODS{{
+		constexpr std::array<InstanceMethod, 155> SCRIPT_METHODS{{
 			{"TrackSurface", TrackerTrackSurface},
 			{"Solve", BoneControllerSolve},
 			{"GetChain", BoneControllerGetChain},
@@ -2752,6 +2750,17 @@ namespace engine::script {
 			{"GetPlayerByUserId", GetPlayerByUserId},
 			{"GetPlayerFromCharacter", GetPlayerFromCharacter},
 			{"LoadCharacter", LoadCharacter},
+			{"GetCharacters", PlayerGetCharacters},
+			{"AddCharacter", PlayerAddCharacter},
+			{"RemoveCharacter", PlayerRemoveCharacter},
+			{"SetActiveCharacter", PlayerSetActiveCharacter},
+			{"Move", HumanoidMove},
+			{"CreateCharacter", CharacterServiceCreateCharacter},
+			{"GetOutfits", CharacterServiceGetOutfits},
+			{"AcquireDriver", CharacterServiceAcquireDriver},
+			{"SetIntent", CharacterServiceSetIntent},
+			{"ReleaseDriver", CharacterServiceReleaseDriver},
+			{"GetDriver", CharacterServiceGetDriver},
 			{"AddAccessory", AddAccessory},
 			{"CutTo", CutTo},
 

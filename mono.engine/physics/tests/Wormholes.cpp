@@ -43,6 +43,20 @@ TEST_SUITE_ID("engine.physics.wormholes")
 TEST_DEPENDS("engine.wormhole.rider")
 TEST_DEPENDS("engine.scene.wormhole")
 
+namespace {
+	// Steers a humanoid as a script does: through a `Script` lease.
+	void Steer(
+		engine::ecs::Store &store,
+		engine::ecs::Entity humanoid,
+		const engine::core::Vector3 &move,
+		bool jump = false
+	) {
+		const uint32_t lease = engine::scene::ImplicitScriptDriver(store, humanoid);
+		REQUIRE(lease != 0);
+		REQUIRE(engine::scene::WriteIntent(store, humanoid, lease, move, jump));
+	}
+}
+
 using engine::core::CFrame;
 using engine::core::Name;
 using engine::core::Vector3;
@@ -241,9 +255,9 @@ TEST_CASE("A character stopped at w = 0 turns round, and walks through after", "
 	Throat throat(SHAPES[1], rate, 0.3f, 0.05f);
 	const Entity body = throat.Ball({0.0f, 0.0f, -1.0f}, {0.0f, 0.0f, 4.0f});
 	engine::scene::Humanoid humanoid;
-	humanoid.MoveDirection = {0.0f, 0.0f, 1.0f};
 	humanoid.WalkSpeed = 4.0f;
 	throat.World.Set(body, humanoid);
+	Steer(throat.World, body, {0.0f, 0.0f, 1.0f});
 	const double band = 0.25 * 0.3;
 	// Walk in, slow to a creep once riding, and stop on the first tick past
 	// w = 0. A 4 stud a second walk moves 0.13 along w in a 30 Hz tick, past
@@ -256,13 +270,13 @@ TEST_CASE("A character stopped at w = 0 turns round, and walks through after", "
 	}
 	REQUIRE(throat.World.Has<WormholeRider>(body));
 	CHECK(throat.Count(WormholeCrossingKind::Commit) == 0);
-	throat.World.GetMutable<engine::scene::Humanoid>(body)->MoveDirection = {};
+	Steer(throat.World, body, engine::core::Vector3{});
 	throat.Run(1.0 / 3.0);
 	REQUIRE(throat.World.Has<WormholeRider>(body));
 	const double stopped = throat.World.Get<WormholeRider>(body)->Position[3];
 	CHECK(std::abs(stopped) < band);
 	// Back the way it came: whatever was offered is withdrawn, never committed.
-	throat.World.GetMutable<engine::scene::Humanoid>(body)->MoveDirection = {0.0f, 0.0f, -1.0f};
+	Steer(throat.World, body, engine::core::Vector3{0.0f, 0.0f, -1.0f});
 	throat.World.GetMutable<engine::scene::Humanoid>(body)->WalkSpeed = 4.0f;
 	throat.Run(1.0);
 	CHECK_FALSE(throat.World.Has<WormholeRider>(body));
@@ -271,7 +285,7 @@ TEST_CASE("A character stopped at w = 0 turns round, and walks through after", "
 	CHECK(throat.Count(WormholeCrossingKind::Commit) == 0);
 	CHECK(throat.Count(WormholeCrossingKind::Offer) == throat.Count(WormholeCrossingKind::Cancel));
 	// And forward again: a new crossing, committed once.
-	throat.World.GetMutable<engine::scene::Humanoid>(body)->MoveDirection = {0.0f, 0.0f, 1.0f};
+	Steer(throat.World, body, engine::core::Vector3{0.0f, 0.0f, 1.0f});
 	if (auto *motion = throat.World.GetMutable<engine::scene::Motion>(body))
 		motion->Linear = {0.0f, 0.0f, 4.0f};
 	throat.Run(2.0);
@@ -696,9 +710,7 @@ TEST_CASE("A character walks through each demo doorway on a flush floor", "[phys
 			const Entity steering = rig->Humanoid;
 			float furthest = -10.0f;
 			for (int tick = 0; tick < throat.TicksIn(4.0) && throat.At(root).X < 50.0f; ++tick) {
-				throat.World.GetMutable<engine::scene::Humanoid>(steering)->MoveDirection = {
-					0.0f, 0.0f, 1.0f
-				};
+				Steer(throat.World, steering, engine::core::Vector3{0.0f, 0.0f, 1.0f});
 				throat.Tick();
 				furthest = std::max(furthest, throat.At(root).Z);
 			}
@@ -706,7 +718,7 @@ TEST_CASE("A character walks through each demo doorway on a flush floor", "[phys
 			CHECK(throat.At(root).X > 50.0f);
 			CHECK(throat.Count(WormholeCrossingKind::Commit) == 1);
 			// It keeps walking on the floor beyond mouth B.
-			throat.World.GetMutable<engine::scene::Humanoid>(steering)->MoveDirection = {0.0f, 0.0f, 1.0f};
+			Steer(throat.World, steering, engine::core::Vector3{0.0f, 0.0f, 1.0f});
 			throat.Run(0.5);
 			CHECK(throat.At(root).Z > 1.0f);
 			CHECK(std::abs(throat.At(root).Y - 0.5f * engine::scene::CHARACTER_HEIGHT) < 0.1f);
@@ -761,12 +773,9 @@ TEST_CASE(
 	bool jumped = false;
 	bool airborneOnEntry = false;
 	for (int tick = 0; tick < throat.TicksIn(4.0) && throat.At(walker.Root).X < 50.0f; ++tick) {
-		auto *humanoid = throat.World.GetMutable<engine::scene::Humanoid>(walker.Humanoid);
-		humanoid->MoveDirection = {0.0f, 0.0f, 1.0f};
-		if (!jumped && throat.At(walker.Root).Z > jumpAt) {
-			humanoid->JumpRequested = true;
-			jumped = true;
-		}
+		const bool jump = !jumped && throat.At(walker.Root).Z > jumpAt;
+		Steer(throat.World, walker.Humanoid, {0.0f, 0.0f, 1.0f}, jump);
+		jumped = jumped || jump;
 		throat.Tick();
 		// The tick it came out of mouth B, it is still in the air.
 		if (throat.At(walker.Root).X > 50.0f)

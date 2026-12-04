@@ -902,7 +902,7 @@ TEST_CASE("workspace is an instance in the world", "[script]") {
 	REQUIRE(runtime->Run("assert(game.Workspace == workspace)"));
 	REQUIRE(runtime->Run("assert(game:GetService('Workspace') == workspace)"));
 
-	// The part, the Workspace, its Terrain and camera, the fourteen other
+	// The part, the Workspace, its Terrain and camera, the fifteen other
 	// services `InstallServices` puts in every world, and `ChatService`'s
 	// General and System channels. A phantom row
 	// standing for the world is exactly what there is still none of -
@@ -915,7 +915,7 @@ TEST_CASE("workspace is an instance in the world", "[script]") {
 	store.Each<const engine::ecs::InstanceClass>([&](Entity, const engine::ecs::InstanceClass &) {
 		instances++;
 	});
-	CHECK(instances == 20);
+	CHECK(instances == 21);
 	const Entity terrain = store.FindFirstChild(engine::scene::WorkspaceOf(store), "Terrain");
 	REQUIRE(terrain != engine::ecs::NULL_ENTITY);
 	CHECK(store.ClassOf(terrain) == engine::ecs::Classes::Find(engine::core::Name("Terrain")));

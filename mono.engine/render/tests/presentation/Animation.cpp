@@ -352,8 +352,9 @@ TEST_CASE(
 			store.Set(rig.Rig, scene::NetworkOwner{owner});
 		}
 		if (requirement == 1) {
-			const auto owner = store.CreateInstance(ecs::Classes::Find(Name("Player")), "Owner");
-			store.Set(rig.Rig, scene::Character{rig.Rig, {}, owner});
+			// A model some player's roster keeps.
+			store.Set(rig.Rig, scene::Character{rig.Rig, {}});
+			store.Set(rig.Rig, scene::RosterMember{});
 		}
 		if (requirement == 2) store.GetMutable<scene::Animator>(rig.Animator)->EvaluationThrottled = false;
 		if (requirement == 3) store.GetMutable<scene::Animator>(rig.Animator)->RootMotion = true;

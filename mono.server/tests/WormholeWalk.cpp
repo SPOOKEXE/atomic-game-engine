@@ -175,7 +175,13 @@ mouth.Parent = workspace
 		store.GetMutable<scene::Humanoid>(rig->Humanoid)->Health = 23;
 	}));
 	game::PortalSessionMessage offer;
-	const auto walk = game::EncodeMoveInput({{0, 0, -1}, false});
+	// Stamped with the possession the authority granted at the join, as the
+	// client's replica would stamp it.
+	game::MoveInput walking{{0, 0, -1}, false};
+	REQUIRE(host.Enter([&](ecs::Store &store) {
+		walking.PossessionRevision = scene::PossessionRevisionOf(store, joined.Player);
+	}));
+	const auto walk = game::EncodeMoveInput(walking);
 	for (int tick = 0; tick < walkTicks && offer.Kind != game::PortalSessionKind::Transfer; ++tick) {
 		(void)source.Link->Submit(source.Link->Applied(), walk, now);
 		pump();
@@ -259,7 +265,9 @@ mouth.Parent = workspace
 	CHECK(committed.Player == ready.Player);
 	CHECK(scene::PlayerCount(destination.Replica) == 1);
 	game::PortalSessionMessage returnOffer;
-	const auto returnWalk = game::EncodeMoveInput({{0, 0, 1}, false});
+	game::MoveInput returning{{0, 0, 1}, false};
+	returning.PossessionRevision = scene::PossessionRevisionOf(destination.Replica, committed.Player);
+	const auto returnWalk = game::EncodeMoveInput(returning);
 	for (int tick = 0; tick < walkTicks && returnOffer.Kind != game::PortalSessionKind::Transfer; ++tick) {
 		(void)destination.Link->Submit(destination.Link->Applied(), returnWalk, now);
 		pump();

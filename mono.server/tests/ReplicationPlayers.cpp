@@ -121,7 +121,9 @@ TEST_CASE("a client is told which player is theirs, and can walk it", "[server][
 	CHECK(first.NativeMotion->Motion.DestinationTick != 0);
 	CHECK(first.NativeMotion->Motion.Frame.Position.X > before.X + 1.0f);
 	CHECK_FALSE(second.NativeMotion);
-	REQUIRE(first.Link->Submit(900000, engine::game::EncodeMoveInput({}), first.Now));
+	engine::game::MoveInput still;
+	still.PossessionRevision = engine::scene::PossessionRevisionOf(first.World, first.Mine);
+	REQUIRE(first.Link->Submit(900000, engine::game::EncodeMoveInput(still), first.Now));
 	for (int tick = 0; tick < 300 && first.NativeMotion->Motion.InputTick != 900000; ++tick) {
 		first.Tick();
 		second.Tick();

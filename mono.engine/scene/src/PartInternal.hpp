@@ -239,6 +239,8 @@ namespace engine::scene::part_detail {
 	PropertyDescriptor CollisionGeometryProperty();
 	PropertyDescriptor LightFaceProperty();
 	PropertyDescriptor GroundedProperty();
+	PropertyDescriptor MoveDirectionProperty();
+	PropertyDescriptor JumpProperty();
 	PropertyDescriptor HealthProperty();
 	PropertyDescriptor MaxHealthProperty();
 	PropertyDescriptor TrianglesCountProperty();

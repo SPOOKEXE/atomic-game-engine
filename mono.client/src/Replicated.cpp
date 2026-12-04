@@ -130,6 +130,9 @@ namespace client {
 			float delta,
 			Store *store = nullptr
 		) {
+			// The move as the authority's intent row will hold it, so the step
+			// below is the one `StepCharacters` runs there.
+			const engine::scene::IntentCommand command{move.Direction, move.FacingDirection, move.Jump};
 			prediction.Humanoid.MoveDirection = move.Direction;
 			const auto *collider =
 				store != nullptr ? store->Get<engine::scene::Collider>(prediction.Root) : nullptr;
@@ -139,14 +142,16 @@ namespace client {
 				const Entity followed = active != nullptr
 											? engine::scene::CameraSubjectRoot(*store, active->Entity)
 											: engine::ecs::NULL_ENTITY;
-				prediction.Humanoid.JumpRequested = move.Jump;
 				engine::scene::Motion motion{prediction.Linear, prediction.Angular};
 				engine::physics::StepCharacterAlone(
 					*store,
 					prediction.Root,
 					*collider,
 					prediction.Humanoid,
-					engine::scene::ShiftLockFacing(camera, followed, prediction.Root),
+					command,
+					engine::scene::FacingFor(
+						command, engine::scene::ShiftLockFacing(camera, followed, prediction.Root)
+					),
 					delta,
 					prediction.Frame,
 					motion

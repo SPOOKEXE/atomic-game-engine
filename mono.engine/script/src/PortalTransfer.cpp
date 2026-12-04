@@ -20,6 +20,7 @@
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/characters/Intent.hpp>
 #include <engine/scene/portals/BodyIdentity.hpp>
 #include <engine/scene/portals/PortalTransfer.hpp>
 #include <engine/script/PortalTransfer.hpp>
@@ -34,6 +35,20 @@
 
 namespace engine::script {
 	namespace {
+		// Writes a carried move as the player's intent, under the `Player` lease
+		// this world's possession granted. A body the player does not possess
+		// here takes nothing.
+		void WritePlayerMove(
+			ecs::Store &store,
+			ecs::Entity player,
+			ecs::Entity humanoid,
+			const core::Vector3 &direction,
+			bool jump
+		) {
+			const uint32_t lease = scene::PlayerDriverOf(store, humanoid, player);
+			(void)scene::WriteIntent(store, humanoid, lease, direction, jump);
+		}
+
 		using core::ByteReader;
 		using core::ByteWriter;
 		using ecs::Entity;
@@ -646,12 +661,16 @@ namespace engine::script {
 			}
 			record.HeldPrepared.reset();
 			if (store.Alive(record.Humanoid)) {
-				auto humanoid = record.OriginalHumanoid;
+				store.Set(record.Humanoid, record.OriginalHumanoid);
 				if (record.Move.Sequence != 0) {
-					humanoid.MoveDirection = record.Move.Direction;
-					humanoid.JumpRequested |= record.Move.JumpSequence != 0;
+					WritePlayerMove(
+						store,
+						record.Subject,
+						record.Humanoid,
+						record.Move.Direction,
+						record.Move.JumpSequence != 0
+					);
 				}
-				store.Set(record.Humanoid, humanoid);
 			}
 			for (const auto &held : record.Animation) {
 				if (!store.Alive(held.Owner)) continue;
@@ -921,25 +940,21 @@ namespace engine::script {
 			if (record.Move.Sequence <= record.AppliedMove) return;
 			const auto *rig = store.Get<scene::Character>(scene::CharacterOf(store, record.Subject));
 			if (!rig) return;
-			auto *humanoid = store.GetMutable<scene::Humanoid>(rig->Humanoid);
-			if (!humanoid) return;
-			humanoid->MoveDirection = record.Through.Rotate(record.Move.Direction);
-			humanoid->JumpRequested |= record.Move.JumpSequence > record.AppliedJump;
+			if (!store.Has<scene::Humanoid>(rig->Humanoid)) return;
+			const core::Vector3 direction = record.Through.Rotate(record.Move.Direction);
+			WritePlayerMove(
+				store, record.Subject, rig->Humanoid, direction, record.Move.JumpSequence > record.AppliedJump
+			);
 			record.AppliedMove = record.Move.Sequence;
 			record.AppliedJump = record.Move.JumpSequence;
 			record.AppliedInputTick = record.Move.InputTick;
 			AnchorForwardClock(store, record, *rig);
 			portal_observation::Input(
-				store,
-				record.Subject,
-				PortalInputRoute::Forwarded,
-				record.Move.InputTick,
-				humanoid->MoveDirection
+				store, record.Subject, PortalInputRoute::Forwarded, record.Move.InputTick, direction
 			);
 			static const core::LogCategory controlTrace("portal-input");
 			if (controlTrace.Enabled(core::LogLevel::Trace)) {
 				const auto *root = store.Get<scene::Transform>(rig->Root);
-				const auto &direction = humanoid->MoveDirection;
 				ENGINE_LOG(
 					core::LogLevel::Trace,
 					"portal-input",
@@ -1032,9 +1047,13 @@ namespace engine::script {
 			if (overdue == 0 || !MoveThroughRows(store, record, overdue)) return false;
 			const auto *rig = store.Get<scene::Character>(scene::CharacterOf(store, record.Subject));
 			const auto &last = record.PendingMoves[overdue - 1];
-			auto *humanoid = store.GetMutable<scene::Humanoid>(rig->Humanoid);
-			humanoid->MoveDirection = record.Through.Rotate(last.Direction);
-			humanoid->JumpRequested |= last.JumpSequence > record.AppliedJump;
+			WritePlayerMove(
+				store,
+				record.Subject,
+				rig->Humanoid,
+				record.Through.Rotate(last.Direction),
+				last.JumpSequence > record.AppliedJump
+			);
 			record.Move = last;
 			record.AppliedMove = last.Sequence;
 			record.AppliedJump = last.JumpSequence;
@@ -1738,19 +1757,17 @@ namespace engine::script {
 					clock = {};
 					return;
 				}
-				auto *humanoid = store.GetMutable<scene::Humanoid>(clock.Humanoid);
-				if (!humanoid) return;
+				if (!store.Has<scene::Humanoid>(clock.Humanoid)) return;
 				while (clock.Count != 0) {
 					const auto &move = clock.Pending[clock.Begin];
 					if (move.PhysicsTick > store.Time().Tick) break;
-					const auto previousDirection = humanoid->MoveDirection;
-					humanoid->MoveDirection = move.Direction;
-					humanoid->JumpRequested |= move.Jump;
+					const auto previousDirection = scene::CommandOf(store, clock.Humanoid).Move;
+					WritePlayerMove(store, player, clock.Humanoid, move.Direction, move.Jump);
 					clock.AppliedInputTick = move.InputTick;
 					observed.push_back({player, move.InputTick, move.Direction});
 					clock.Begin = (clock.Begin + 1) % MAXIMUM_NATIVE_INPUTS;
 					--clock.Count;
-					if (previousDirection != core::Vector3{} && humanoid->MoveDirection == core::Vector3{}) {
+					if (previousDirection != core::Vector3{} && move.Direction == core::Vector3{}) {
 						ENGINE_LOG(
 							core::LogLevel::Trace,
 							"portal-input-stop",
@@ -1775,9 +1792,9 @@ namespace engine::script {
 						store.Time().Delta,
 						clock.InputStep,
 						clock.Humanoid.Id,
-						humanoid->MoveDirection.X,
-						humanoid->MoveDirection.Y,
-						humanoid->MoveDirection.Z
+						move.Direction.X,
+						move.Direction.Y,
+						move.Direction.Z
 					);
 					core::Metrics::Count("world.portal.native.applied", 1);
 				}
@@ -2240,9 +2257,9 @@ namespace engine::script {
 				record.Root = entity;
 		});
 		if (record.Receipt.Kind == scene::PortalBodyKind::Player && record.Root != NULL_ENTITY)
-			store.Each<const scene::Character>([&](Entity, const scene::Character &rig) {
+			store.Each<const scene::Character>([&](Entity model, const scene::Character &rig) {
 				if (rig.Root == record.Root) {
-					record.Subject = rig.Owner;
+					record.Subject = scene::PossessorOf(store, model);
 					record.Humanoid = rig.Humanoid;
 				}
 			});
@@ -2544,11 +2561,12 @@ namespace engine::script {
 		WormholeSubject(const ecs::Store &store, Entity body) {
 			std::optional<std::pair<Entity, scene::PortalBodyKind>> subject;
 			auto &mutableStore = const_cast<ecs::Store &>(store);
-			mutableStore.Each<const scene::Character>([&](Entity, const scene::Character &rig) {
-				if (rig.Root == body)
-					subject = rig.Owner != NULL_ENTITY
-								  ? std::optional(std::pair{rig.Owner, scene::PortalBodyKind::Player})
-								  : std::nullopt;
+			mutableStore.Each<const scene::Character>([&](Entity model, const scene::Character &rig) {
+				if (rig.Root != body) return;
+				const Entity possessor = scene::PossessorOf(store, model);
+				subject = possessor != NULL_ENTITY
+							  ? std::optional(std::pair{possessor, scene::PortalBodyKind::Player})
+							  : std::nullopt;
 			});
 			if (subject || store.Has<scene::Humanoid>(body) || store.Has<scene::CharacterLimb>(body))
 				return subject;

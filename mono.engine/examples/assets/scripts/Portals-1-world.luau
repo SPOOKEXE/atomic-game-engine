@@ -59,7 +59,7 @@
 -- `SkyGrid.luau` and it gives every surface something to slide against.
 
 local RunService = game:GetService("RunService")
-local Players = game:GetService("Players")
+local CharacterService = game:GetService("CharacterService")
 
 -- ## One grid, and everything measured off it
 --
@@ -447,11 +447,9 @@ view:SetAttribute("CFrame", CFrame.lookAt(Vector3.new(-OUTER - 30, EYE, -HALF), 
 view:SetAttribute("Half", HALF)
 view:SetAttribute("Pace", PACE)
 
-local walker = Instance.new("Player")
-walker.Name = "PortalWalker"
-walker.Parent = Players
-
-local character = walker:LoadCharacter()
+-- Player-free: the script drives it through `Humanoid:Move`, which takes a
+-- script lease, so no `Player` stands in for somebody at a keyboard.
+local character = CharacterService:CreateCharacter({ Name = "PortalWalker" })
 local root: BasePart? = nil
 local humanoid: Humanoid? = nil
 if character ~= nil then
@@ -474,7 +472,7 @@ RunService.Heartbeat:Connect(function(deltaTime: number)
 	end
 
 	if root ~= nil and humanoid ~= nil then
-		humanoid.MoveDirection = heading(characterRoute, root.Position)
+		humanoid:Move(heading(characterRoute, root.Position))
 	end
 end)
 

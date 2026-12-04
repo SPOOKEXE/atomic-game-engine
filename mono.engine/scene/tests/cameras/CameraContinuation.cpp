@@ -395,7 +395,7 @@ TEST_CASE(
 		if (retirement == 0) replica.DestroyInstance(source.Root);
 		if (retirement == 1) replica.DestroyInstance(source.Humanoid);
 		if (retirement == 2) replica.DestroyInstance(player);
-		if (retirement == 3) replica.Remove<scene::PlayerCharacter>(player);
+		if (retirement == 3) replica.Remove<scene::PlayerCharacters>(player);
 		if (retirement == 5) replica.DestroyInstance(model);
 		if (retirement == 4) {
 			REQUIRE(scene::RemoveCharacter(authority, player));
@@ -434,7 +434,7 @@ TEST_CASE(
 		CHECK(restored.Resource<scene::CameraBodyPose>()->Rows.empty());
 		CHECK(replica.Resource<scene::LocalPlayer>()->Instance == held.Player);
 		CHECK(scene::CharacterOf(replica, held.Player) == held.Model);
-		CHECK(replica.Get<scene::Character>(held.Model)->Owner == held.Player);
+		CHECK(scene::PlayerOf(replica, held.Model) == held.Player);
 		CHECK(replica.Get<scene::Humanoid>(held.Humanoid)->RootPart == held.Root);
 		CHECK(replica.Get<scene::CameraSubject>(camera)->Target == held.Humanoid);
 		CHECK_FALSE(replica.Get<scene::CameraSubject>(camera)->Automatic);

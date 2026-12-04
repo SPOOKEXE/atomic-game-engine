@@ -1072,6 +1072,13 @@ declare extern type InstanceSignal with
 	function Once(self, handler: (instance: Instance) -> ()): RBXScriptConnection
 end
 
+-- `Player.CharacterRosterChanged`, which takes no arguments: a handler reads
+-- `GetCharacters()`.
+declare extern type RosterSignal with
+	function Connect(self, handler: () -> ()): RBXScriptConnection
+	function Once(self, handler: () -> ()): RBXScriptConnection
+end
+
 -- `AncestryChanged` is the one that takes two: what moved, and where it is now.
 declare extern type AncestrySignal with
 	function Connect(self, handler: (instance: Instance, parent: Instance) -> ()): RBXScriptConnection
@@ -3036,8 +3043,9 @@ declare task: {
 			if (name == "Player") {
 				out << "-- One occupant. `LoadCharacter`, `CharacterAdded` and\n"
 					   "-- `CharacterRemoving` are inherited from `Instance` and are about\n"
-					   "-- this one: the first destroys the old body and spawns a new one at\n"
-					   "-- `SpawnLocation`, and the other two fire when it arrives and goes.\n"
+					   "-- this one: the first destroys the possessed body and spawns a new one\n"
+					   "-- at `SpawnLocation`, and the other two fire when the active character\n"
+					   "-- arrives and goes. The roster methods below keep several characters.\n"
 					   "-- `PlayerGui`, `PlayerScripts`, `Backpack` and `StarterGear` are the\n"
 					   "-- four containers a join makes, and every one of them is private to\n"
 					   "-- this player on the wire.\n";
@@ -3755,6 +3763,31 @@ declare task: {
 				out << "\tSendingMessage: ChatMessageSignal\n";
 				out << "\tfunction GetRecentMessages(self): { ChatMessage }\n";
 			}
+			// Steering, the roster and the character factory. See
+			// `script/CharacterMethods.hpp`; every writer is the server's.
+			if (name == "Humanoid") {
+				out << "\t-- Steers through a script lease taken when nothing else drives it. "
+					   "relativeToCamera is ignored where there is no camera (a dedicated server).\n";
+				out << "\tfunction Move(self, direction: Vector3, relativeToCamera: boolean?): ()\n";
+			}
+			if (name == "Player") {
+				out << "\tCharacterRosterChanged: RosterSignal\n";
+				out << "\tfunction GetCharacters(self): { Model }\n";
+				out << "\tfunction AddCharacter(self, character: Model): boolean\n";
+				out << "\tfunction RemoveCharacter(self, character: Model): boolean\n";
+				out << "\tfunction SetActiveCharacter(self, character: Model?): boolean\n";
+			}
+			if (name == "CharacterService") {
+				out << "\tfunction CreateCharacter(self, options: { Name: string?, CFrame: CFrame?, Outfit: "
+					   "string?, Parent: Instance? }?): Model\n";
+				out << "\tfunction GetOutfits(self): { string }\n";
+				out << "\tfunction AcquireDriver(self, character: Model, kind: \"Script\" | \"Bot\" | "
+					   "\"Replay\"): number?\n";
+				out << "\tfunction SetIntent(self, character: Model, token: number, move: Vector3, jump: "
+					   "boolean, facing: Vector3?): boolean\n";
+				out << "\tfunction ReleaseDriver(self, character: Model, token: number): ()\n";
+				out << "\tfunction GetDriver(self, character: Model): string\n";
+			}
 			if (name == "ChatChannel") {
 				out << "\tfunction SendAsync(self, text: string): string\n";
 				out << "\tfunction DisplaySystemMessage(self, text: string): string\n";
@@ -4190,6 +4223,12 @@ declare interface RemoteEventSignal {
 declare interface InstanceSignal {
 	Connect(handler: (instance: Instance) => void): RBXScriptConnection;
 	Once(handler: (instance: Instance) => void): RBXScriptConnection;
+}
+
+// `Player.CharacterRosterChanged`, matching the Luau half.
+declare interface RosterSignal {
+	Connect(handler: () => void): RBXScriptConnection;
+	Once(handler: () => void): RBXScriptConnection;
 }
 
 declare interface AncestrySignal {
@@ -6623,6 +6662,29 @@ declare const task: {
 				out << "\treadonly MessageReceived: ChatMessageSignal;\n";
 				out << "\treadonly SendingMessage: ChatMessageSignal;\n";
 				out << "\tGetRecentMessages(): ChatMessage[];\n";
+			}
+			// The character surface, matching the Luau half.
+			if (name == "Humanoid") {
+				out << "\tMove(direction: Vector3, relativeToCamera?: boolean): void;\n";
+			}
+			if (name == "Player") {
+				out << "\treadonly CharacterRosterChanged: RosterSignal;\n";
+				out << "\tGetCharacters(): Model[];\n";
+				out << "\tAddCharacter(character: Model): boolean;\n";
+				out << "\tRemoveCharacter(character: Model): boolean;\n";
+				out << "\tSetActiveCharacter(character?: Model | null): boolean;\n";
+			}
+			if (name == "CharacterService") {
+				out << "\tCreateCharacter(options?: { Name?: string; CFrame?: CFrame; Outfit?: string; "
+					   "Parent?: "
+					   "Instance }): Model;\n";
+				out << "\tGetOutfits(): string[];\n";
+				out << "\tAcquireDriver(character: Model, kind: \"Script\" | \"Bot\" | \"Replay\"): number | "
+					   "undefined;\n";
+				out << "\tSetIntent(character: Model, token: number, move: Vector3, jump: boolean, facing?: "
+					   "Vector3): boolean;\n";
+				out << "\tReleaseDriver(character: Model, token: number): void;\n";
+				out << "\tGetDriver(character: Model): string;\n";
 			}
 			if (name == "ChatChannel") {
 				out << "\tSendAsync(text: string): string;\n";

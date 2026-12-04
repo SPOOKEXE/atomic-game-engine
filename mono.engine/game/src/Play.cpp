@@ -2,8 +2,10 @@
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/Play.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/characters/Intent.hpp>
 #include <engine/script/PortalObservation.hpp>
 #include <engine/script/PortalTransfer.hpp>
 
@@ -18,10 +20,12 @@ namespace engine::game {
 				   sample.Player != sample.Root && sample.Motion.InputTick != 0 &&
 				   script::ValidPortalTransferMotion(sample.Motion);
 		}
-		// A tag, three floats, a flag and input step duration. Stated as a constant because
+		// A tag, three floats, a flag, the input step duration, three facing
+		// floats and the possession revision. Stated as a constant because
 		// `DecodeMoveInput` refuses anything else - see the header for why the
 		// length and not the tag alone is what separates this from a shot.
-		constexpr size_t MOVE_BYTES = 1 + 3 * sizeof(float) + 1 + sizeof(double);
+		constexpr size_t MOVE_BYTES =
+			1 + 3 * sizeof(float) + 1 + sizeof(double) + 3 * sizeof(float) + sizeof(uint32_t);
 		// The same, then the sender's followed crossing: a serial and a rotation.
 		constexpr size_t MOVE_TRANSIT_BYTES = MOVE_BYTES + sizeof(uint64_t) + 4 * sizeof(float);
 
@@ -71,6 +75,18 @@ namespace engine::game {
 		return true;
 	}
 
+	core::Vector3 ShiftLockFacingOf(const ecs::Store &store, ecs::Entity player) {
+		const auto *rig = store.Get<scene::Character>(scene::CharacterOf(store, player));
+		const auto *camera = store.Resource<scene::CameraController>();
+		const auto *active = store.Resource<scene::ActiveCamera>();
+		if (rig == nullptr || camera == nullptr || active == nullptr) {
+			return {};
+		}
+		const auto facing =
+			scene::ShiftLockFacing(camera, scene::CameraSubjectRoot(store, active->Entity), rig->Root);
+		return facing.value_or(core::Vector3{});
+	}
+
 	std::vector<std::byte> EncodeMoveInput(const MoveInput &input) {
 		core::ByteWriter writer;
 		writer.WriteUInt8(static_cast<uint8_t>(PlayMessage::Move));
@@ -79,6 +95,10 @@ namespace engine::game {
 		writer.WriteFloat(input.Direction.Z);
 		writer.WriteUInt8(input.Jump ? 1 : 0);
 		writer.WriteDouble(input.StepSeconds);
+		writer.WriteFloat(input.FacingDirection.X);
+		writer.WriteFloat(input.FacingDirection.Y);
+		writer.WriteFloat(input.FacingDirection.Z);
+		writer.WriteUInt32(input.PossessionRevision);
 		if (input.HasTransit) {
 			writer.WriteUInt64(input.TransitSerial);
 			for (const float lane : input.TransitRotation)
@@ -103,6 +123,10 @@ namespace engine::game {
 		input.Direction.Z = reader.ReadFloat();
 		input.Jump = reader.ReadUInt8() != 0;
 		input.StepSeconds = reader.ReadDouble();
+		input.FacingDirection.X = reader.ReadFloat();
+		input.FacingDirection.Y = reader.ReadFloat();
+		input.FacingDirection.Z = reader.ReadFloat();
+		input.PossessionRevision = reader.ReadUInt32();
 		if (bytes.size() == MOVE_TRANSIT_BYTES) {
 			input.HasTransit = true;
 			input.TransitSerial = reader.ReadUInt64();
@@ -119,7 +143,9 @@ namespace engine::game {
 		// arrives from a peer is checked here rather than where it is used,
 		// because there is one decoder and several readers.
 		if (!std::isfinite(input.Direction.X) || !std::isfinite(input.Direction.Y) ||
-			!std::isfinite(input.Direction.Z) || !std::isfinite(input.StepSeconds) || input.StepSeconds < 0) {
+			!std::isfinite(input.Direction.Z) || !std::isfinite(input.StepSeconds) || input.StepSeconds < 0 ||
+			!std::isfinite(input.FacingDirection.X) || !std::isfinite(input.FacingDirection.Y) ||
+			!std::isfinite(input.FacingDirection.Z)) {
 			return false;
 		}
 		if (input.HasTransit) {
@@ -136,6 +162,8 @@ namespace engine::game {
 		// fast, which is the oldest cheat there is.
 		const float length = input.Direction.Magnitude();
 		input.Direction = length > 0.0f ? input.Direction * (1.0f / length) : core::Vector3{};
+		const float facing = input.FacingDirection.Magnitude();
+		input.FacingDirection = facing > 0.0f ? input.FacingDirection * (1.0f / facing) : core::Vector3{};
 		out = input;
 		return true;
 	}
@@ -207,8 +235,12 @@ namespace engine::game {
 			return forwarded;
 		}
 
-		auto *humanoid = store.GetMutable<scene::Humanoid>(rig->Humanoid);
-		if (humanoid == nullptr) {
+		if (!store.Has<scene::Humanoid>(rig->Humanoid)) {
+			return forwarded;
+		}
+
+		// Read against a body the player no longer possesses.
+		if (move.PossessionRevision != scene::PossessionRevisionOf(store, player)) {
 			return forwarded;
 		}
 
@@ -218,12 +250,13 @@ namespace engine::game {
 		if (disposition != script::PortalInputDisposition::Immediate)
 			return disposition == script::PortalInputDisposition::Queued;
 		script::ClosePortalPlayerMoveForwarding(store, player, inputTick);
-		const auto previousDirection = humanoid->MoveDirection;
-		humanoid->MoveDirection = move.Direction;
+		const core::Vector3 previousDirection = scene::CommandOf(store, rig->Humanoid).Move;
+		core::Vector3 direction = move.Direction;
+		core::Vector3 facing = move.FacingDirection;
 		// Turn a direction read before the sender's view followed the latest
 		// crossing by the crossings it has not seen, as `scene::
 		// FollowPortalTransit` turns that view when they arrive.
-		if (move.HasTransit && move.Direction != core::Vector3{})
+		if (move.HasTransit && (move.Direction != core::Vector3{} || move.FacingDirection != core::Vector3{}))
 			if (const auto *went = store.Get<scene::PortalTransit>(rig->Root);
 				went != nullptr && went->Serial > move.TransitSerial) {
 				const glm::quat seen = glm::normalize(
@@ -237,12 +270,19 @@ namespace engine::game {
 				const glm::quat unseen = glm::normalize(went->Frame.Rotation() * glm::conjugate(seen));
 				const glm::vec3 turned =
 					unseen * glm::vec3(move.Direction.X, move.Direction.Y, move.Direction.Z);
-				humanoid->MoveDirection = core::Vector3{turned.x, turned.y, turned.z};
+				const glm::vec3 faced =
+					unseen *
+					glm::vec3(move.FacingDirection.X, move.FacingDirection.Y, move.FacingDirection.Z);
+				direction = core::Vector3{turned.x, turned.y, turned.z};
+				facing = core::Vector3{faced.x, faced.y, faced.z};
 			}
-		humanoid->JumpRequested = humanoid->JumpRequested || move.Jump;
+		const uint32_t lease = scene::PlayerDriverOf(store, rig->Humanoid, player);
+		if (!scene::WriteIntent(store, rig->Humanoid, lease, direction, move.Jump, facing)) {
+			return forwarded;
+		}
 		if (forwarded) script::NotePortalPlayerInputApplied(store, player, inputTick);
 		script::ObservePortalNativeInput(store, player, inputTick, move.Direction);
-		if (previousDirection != core::Vector3{} && humanoid->MoveDirection == core::Vector3{}) {
+		if (previousDirection != core::Vector3{} && direction == core::Vector3{}) {
 			ENGINE_LOG(
 				core::LogLevel::Trace,
 				"portal-input-stop",
@@ -276,9 +316,9 @@ namespace engine::game {
 				root ? root->Frame.Position.Y : 0,
 				root ? root->Frame.Position.Z : 0,
 				rig->Humanoid.Id,
-				humanoid->MoveDirection.X,
-				humanoid->MoveDirection.Y,
-				humanoid->MoveDirection.Z
+				direction.X,
+				direction.Y,
+				direction.Z
 			);
 		}
 		return true;

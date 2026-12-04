@@ -53,6 +53,13 @@ using engine::scene::UpdateCameraControl;
 using engine::scene::UpdateCharacterControl;
 
 namespace {
+	// Writes intent the way a script does: through a `Script` lease.
+	void Steer(Store &store, Entity humanoid, const Vector3 &move, bool jump = false) {
+		const uint32_t lease = engine::scene::ImplicitScriptDriver(store, humanoid);
+		REQUIRE(lease != 0);
+		REQUIRE(engine::scene::WriteIntent(store, humanoid, lease, move, jump));
+	}
+
 	// A world with the scene classes registered and the control resources
 	// present, which is the state `client::InstallControls` leaves behind.
 	struct World {
@@ -491,11 +498,11 @@ TEST_CASE("a diagonal is not faster than a straight line", "[scene][controls]") 
 
 	world.Input().Down.Set(KeyCode::W, true);
 	REQUIRE(UpdateCharacterControl(world.Store_) == 1);
-	const float straight = world.Store_.Get<Humanoid>(character)->MoveDirection.Magnitude();
+	const float straight = engine::scene::CommandOf(world.Store_, character).Move.Magnitude();
 
 	world.Input().Down.Set(KeyCode::D, true);
 	REQUIRE(UpdateCharacterControl(world.Store_) == 1);
-	const float diagonal = world.Store_.Get<Humanoid>(character)->MoveDirection.Magnitude();
+	const float diagonal = engine::scene::CommandOf(world.Store_, character).Move.Magnitude();
 
 	CHECK(straight == Approx(1.0f));
 	CHECK(diagonal == Approx(1.0f));
@@ -512,7 +519,7 @@ TEST_CASE("opposed keys cancel to a standstill rather than a NaN", "[scene][cont
 	world.Input().Down.Set(KeyCode::S, true);
 	REQUIRE(UpdateCharacterControl(world.Store_) == 1);
 
-	const Vector3 direction = world.Store_.Get<Humanoid>(character)->MoveDirection;
+	const Vector3 direction = engine::scene::CommandOf(world.Store_, character).Move;
 	CHECK(direction.X == Approx(0.0f));
 	CHECK(direction.Y == Approx(0.0f));
 	CHECK(direction.Z == Approx(0.0f));
@@ -530,11 +537,11 @@ TEST_CASE("an unfocused window walks nobody", "[scene][controls]") {
 	world.Input().Down.Set(KeyCode::W, true);
 	world.Input().Focused = false;
 	REQUIRE(UpdateCharacterControl(world.Store_) == 1);
-	CHECK(world.Store_.Get<Humanoid>(character)->MoveDirection.Magnitude() == Approx(0.0f));
+	CHECK(engine::scene::CommandOf(world.Store_, character).Move.Magnitude() == Approx(0.0f));
 
 	world.Input().Down.Set(KeyCode::Space, true);
 	UpdateCharacterControl(world.Store_);
-	CHECK_FALSE(world.Store_.Get<Humanoid>(character)->JumpRequested);
+	CHECK_FALSE(engine::scene::CommandOf(world.Store_, character).Jump);
 }
 
 TEST_CASE("a disabled humanoid is not driven", "[scene][controls]") {
@@ -546,7 +553,7 @@ TEST_CASE("a disabled humanoid is not driven", "[scene][controls]") {
 
 	world.Input().Down.Set(KeyCode::W, true);
 	CHECK(UpdateCharacterControl(world.Store_) == 0);
-	CHECK(world.Store_.Get<Humanoid>(character)->MoveDirection.Magnitude() == Approx(0.0f));
+	CHECK(engine::scene::CommandOf(world.Store_, character).Move.Magnitude() == Approx(0.0f));
 }
 
 TEST_CASE("a dead humanoid keeps its momentum and is driven no further", "[scene][controls]") {
@@ -560,9 +567,9 @@ TEST_CASE("a dead humanoid keeps its momentum and is driven no further", "[scene
 	const Entity character = world.Store_.CreateInstance(engine::scene::PartClass(), "Character");
 
 	Humanoid humanoid;
-	humanoid.MoveDirection = Vector3{1.0f, 0.0f, 0.0f};
 	humanoid.WalkSpeed = 16.0f;
 	world.Store_.Set(character, humanoid);
+	Steer(world.Store_, character, Vector3{1.0f, 0.0f, 0.0f});
 	world.Store_.Set(character, Motion{Vector3{3.0f, -25.0f, 0.0f}, Vector3{}});
 
 	// Alive, so the step drives it - the control against which the next half
@@ -600,9 +607,9 @@ TEST_CASE("the step replaces horizontal velocity and keeps vertical", "[scene][c
 	World world;
 	const Entity character = world.Store_.CreateInstance(engine::scene::PartClass(), "Character");
 	Humanoid humanoid;
-	humanoid.MoveDirection = Vector3{1.0f, 0.0f, 0.0f};
 	humanoid.WalkSpeed = 16.0f;
 	world.Store_.Set(character, humanoid);
+	Steer(world.Store_, character, Vector3{1.0f, 0.0f, 0.0f});
 	world.Store_.Set(character, Motion{Vector3{-99.0f, -25.0f, -99.0f}, Vector3{}});
 
 	REQUIRE(StepCharacters(world.Store_, 1.0f / 60.0f) == 1);
@@ -616,8 +623,8 @@ TEST_CASE("auto-rotate turns a character to face its own movement", "[scene][con
 	World world;
 	const Entity character = world.Store_.CreateInstance(engine::scene::PartClass(), "Character");
 	Humanoid humanoid;
-	humanoid.MoveDirection = Vector3{1.0f, 0.0f, 0.0f};
 	world.Store_.Set(character, humanoid);
+	Steer(world.Store_, character, Vector3{1.0f, 0.0f, 0.0f});
 	world.Store_.Set(character, Motion{});
 
 	// Starts facing -Z, the identity `CFrame`'s own facing, and is asked to
@@ -645,9 +652,9 @@ TEST_CASE("a character with AutoRotate off never turns", "[scene][controls]") {
 	World world;
 	const Entity character = world.Store_.CreateInstance(engine::scene::PartClass(), "Character");
 	Humanoid humanoid;
-	humanoid.MoveDirection = Vector3{1.0f, 0.0f, 0.0f};
 	humanoid.AutoRotate = false;
 	world.Store_.Set(character, humanoid);
+	Steer(world.Store_, character, Vector3{1.0f, 0.0f, 0.0f});
 	world.Store_.Set(character, Motion{});
 
 	REQUIRE(StepCharacters(world.Store_, 1.0f / 60.0f) == 1);
@@ -663,8 +670,8 @@ TEST_CASE("a shift-locked viewer's own body faces the camera, not its stride", "
 	// to face the direction it is sliding rather than the direction the
 	// camera - and therefore the player - is looking.
 	Humanoid humanoid;
-	humanoid.MoveDirection = Vector3{1.0f, 0.0f, 0.0f};
 	world.Store_.Set(character, humanoid);
+	Steer(world.Store_, character, Vector3{1.0f, 0.0f, 0.0f});
 	world.Store_.Set(character, Motion{});
 
 	CameraController camera;
@@ -695,26 +702,26 @@ TEST_CASE("a jump needs the ground and is spent once", "[scene][controls]") {
 	const Entity character = world.Store_.CreateInstance(engine::scene::PartClass(), "Character");
 	Humanoid humanoid;
 	humanoid.JumpSpeed = 50.0f;
-	humanoid.JumpRequested = true;
 	humanoid.Grounded = false;
 	world.Store_.Set(character, humanoid);
 	world.Store_.Set(character, Motion{});
+	Steer(world.Store_, character, Vector3{}, true);
 
 	// Airborne: the request is cleared rather than held, so it does not fire
 	// the moment the character lands - which reads as input arriving late.
 	REQUIRE(StepCharacters(world.Store_, 1.0f / 60.0f) == 1);
 	CHECK(world.Store_.Get<Motion>(character)->Linear.Y == Approx(0.0f));
-	CHECK_FALSE(world.Store_.Get<Humanoid>(character)->JumpRequested);
+	CHECK_FALSE(engine::scene::CommandOf(world.Store_, character).Jump);
 
 	// Grounded: it launches, and leaving the ground is part of the same step so
 	// a second tick cannot jump again from the same contact.
 	Humanoid *live = world.Store_.GetMutable<Humanoid>(character);
 	live->Grounded = true;
-	live->JumpRequested = true;
+	Steer(world.Store_, character, Vector3{}, true);
 	REQUIRE(StepCharacters(world.Store_, 1.0f / 60.0f) == 1);
 	CHECK(world.Store_.Get<Motion>(character)->Linear.Y == Approx(50.0f));
 	CHECK_FALSE(world.Store_.Get<Humanoid>(character)->Grounded);
-	CHECK_FALSE(world.Store_.Get<Humanoid>(character)->JumpRequested);
+	CHECK_FALSE(engine::scene::CommandOf(world.Store_, character).Jump);
 }
 
 TEST_CASE("a jump pressed between two ticks is latched, not lost", "[scene][controls]") {
@@ -730,14 +737,14 @@ TEST_CASE("a jump pressed between two ticks is latched, not lost", "[scene][cont
 	world.Input().Down.Set(KeyCode::Space, true);
 	world.Input().LatchPresses();
 	REQUIRE(UpdateCharacterControl(world.Store_) == 1);
-	CHECK(world.Store_.Get<Humanoid>(character)->JumpRequested);
+	CHECK(engine::scene::CommandOf(world.Store_, character).Jump);
 
 	// The key goes up before the step runs, and the latch still holds.
 	world.Input().Previous = world.Input().Down;
 	world.Input().Down.Set(KeyCode::Space, false);
 	world.Input().LatchPresses();
 	UpdateCharacterControl(world.Store_);
-	CHECK(world.Store_.Get<Humanoid>(character)->JumpRequested);
+	CHECK(engine::scene::CommandOf(world.Store_, character).Jump);
 }
 
 TEST_CASE("an aim is the live camera's ray and the click is a latched edge", "[scene][controls][aim]") {
@@ -847,12 +854,13 @@ TEST_CASE("the button latch keeps InputState the size a save file expects", "[sc
 // that from `mono.server` with no clue which type is at fault; this reports it
 // by name.
 //
-// It carries no `Reserved` run, and that is the measurement rather than an
-// omission: `RootPart` aligns the object to eight, the four bools land exactly
-// on a boundary, and the named run this used to have existed only to swallow a
-// round-up that `Radius`'s removal took away with it.
+// `RootPart` aligns the object to eight, so the three bools and the one named
+// `Reserved` byte land exactly on a boundary.
 TEST_CASE("a humanoid carries no unnamed padding", "[scene][controls]") {
-	CHECK(sizeof(Humanoid) == sizeof(Entity) + sizeof(Vector3) + 6 * sizeof(float) + 4 * sizeof(bool));
+	CHECK(
+		sizeof(Humanoid) ==
+		sizeof(Entity) + sizeof(Vector3) + 6 * sizeof(float) + 3 * sizeof(bool) + sizeof(uint8_t)
+	);
 	CHECK(sizeof(Humanoid) % alignof(Humanoid) == 0);
 }
 

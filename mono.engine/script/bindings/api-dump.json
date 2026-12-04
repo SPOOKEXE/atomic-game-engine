@@ -549,9 +549,11 @@
 				{"kind":"property","name":"Grounded","type":"boolean","writable":false,"valueType":"bool","storage":"computed"},
 				{"kind":"property","name":"Health","type":"number","writable":true,"valueType":"float","storage":"computed"},
 				{"kind":"property","name":"HipHeight","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Jump","type":"boolean","writable":true,"valueType":"bool","storage":"structural"},
 				{"kind":"property","name":"JumpPower","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"MaxHealth","type":"number","writable":true,"valueType":"float","storage":"computed"},
-				{"kind":"property","name":"MoveDirection","type":"Vector3","writable":true,"valueType":"Vector3","storage":"field"},
+				{"kind":"method","name":"Move","parameters":[{"name":"direction","type":"Vector3"},{"name":"relativeToCamera","type":"boolean?"}],"returns":"()"},
+				{"kind":"property","name":"MoveDirection","type":"Vector3","writable":false,"valueType":"Vector3","storage":"computed"},
 				{"kind":"property","name":"RootPart","type":"Instance","writable":true,"valueType":"Instance","storage":"computed"},
 				{"kind":"property","name":"WalkSpeed","type":"number","writable":true,"valueType":"float","storage":"field"}
 			]
@@ -2764,6 +2766,7 @@
 			"tags": ["NotCreatable","Service"],
 			"members": [
 				{"kind":"property","name":"CharacterController","type":"Instance","writable":true,"valueType":"Instance","storage":"field"},
+				{"kind":"property","name":"CharacterOutfit","type":"string","writable":true,"valueType":"Name","storage":"structural"},
 				{"kind":"property","name":"LoadDefaultPlayerScripts","type":"boolean","writable":true,"valueType":"bool","storage":"field"}
 			]
 		},
@@ -2808,17 +2811,35 @@
 			]
 		},
 		{
+			"name": "CharacterService",
+			"superclass": "Service",
+			"tags": ["NotCreatable","Service"],
+			"members": [
+				{"kind":"method","name":"AcquireDriver","parameters":[{"name":"character","type":"Model"},{"name":"kind","type":"\"Bot\" | \"Replay\" | \"Script\""}],"returns":"number?"},
+				{"kind":"method","name":"CreateCharacter","parameters":[{"name":"options","type":"{ CFrame: CFrame?, Name: string?, Outfit: string?, Parent: Instance? }?"}],"returns":"Model"},
+				{"kind":"method","name":"GetDriver","parameters":[{"name":"character","type":"Model"}],"returns":"string"},
+				{"kind":"method","name":"GetOutfits","parameters":[],"returns":"{string}"},
+				{"kind":"method","name":"ReleaseDriver","parameters":[{"name":"character","type":"Model"},{"name":"token","type":"number"}],"returns":"()"},
+				{"kind":"method","name":"SetIntent","parameters":[{"name":"character","type":"Model"},{"name":"token","type":"number"},{"name":"move","type":"Vector3"},{"name":"jump","type":"boolean"},{"name":"facing","type":"Vector3?"}],"returns":"boolean"}
+			]
+		},
+		{
 			"name": "Player",
 			"superclass": "Instance",
 			"tags": [],
 			"members": [
+				{"kind":"method","name":"AddCharacter","parameters":[{"name":"character","type":"Model"}],"returns":"boolean"},
 				{"kind":"property","name":"Backpack","type":"Instance","writable":false,"valueType":"Instance","storage":"computed"},
 				{"kind":"property","name":"Character","type":"Instance","writable":true,"valueType":"Instance","storage":"computed"},
+				{"kind":"event","name":"CharacterRosterChanged","type":"RosterSignal","parameters":[]},
 				{"kind":"property","name":"DisplayName","type":"string","writable":true,"valueType":"Name","storage":"field"},
+				{"kind":"method","name":"GetCharacters","parameters":[],"returns":"{Model}"},
 				{"kind":"property","name":"LocalSimulatedNetworkLatency","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"PlayerGui","type":"Instance","writable":false,"valueType":"Instance","storage":"computed"},
 				{"kind":"property","name":"PlayerScripts","type":"Instance","writable":false,"valueType":"Instance","storage":"computed"},
+				{"kind":"method","name":"RemoveCharacter","parameters":[{"name":"character","type":"Model"}],"returns":"boolean"},
 				{"kind":"property","name":"RespawnTime","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"method","name":"SetActiveCharacter","parameters":[{"name":"character","type":"Model?"}],"returns":"boolean"},
 				{"kind":"property","name":"StarterGear","type":"Instance","writable":false,"valueType":"Instance","storage":"computed"},
 				{"kind":"property","name":"Team","type":"Instance","writable":true,"valueType":"Instance","storage":"computed"},
 				{"kind":"property","name":"UserId","type":"number","writable":false,"valueType":"int64","storage":"computed"}
@@ -3610,6 +3631,14 @@
 				{"kind":"method","name":"WhatIsLost","parameters":[{"name":"from","type":"string"},{"name":"to","type":"string"}],"returns":"string?"}
 			],
 			"tags": ["Service"]
+		},
+		{
+			"name": "RosterSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"() -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"() -> ()"}],"returns":"RBXScriptConnection"}
+			]
 		},
 		{
 			"name": "RunService",
@@ -4981,6 +5010,13 @@
 			"languages": ["luau","javascript"]
 		},
 		{
+			"name": "CharacterService",
+			"type": "CharacterService",
+			"capabilities": [],
+			"availability": "always",
+			"languages": ["luau","javascript"]
+		},
+		{
 			"name": "ChatService",
 			"type": "ChatService",
 			"capabilities": [],
@@ -6038,7 +6074,7 @@
 		{
 			"name": "DataModel",
 			"fields": [
-				{"name":"GetService","type":"<T>(self: DataModel, service: (\"AffordanceService\" | \"ChangeHistoryService\" | \"ChatService\" | \"CollectionService\" | \"ComputeService\" | \"ContentService\" | \"ContextActionService\" | \"CrossWorldService\" | \"DataSceneService\" | \"DataStoreService\" | \"Debris\" | \"GeometryService\" | \"GltfService\" | \"HttpService\" | \"KinematicsService\" | \"Lighting\" | \"MemoryStoreService\" | \"MessagingService\" | \"NodeGraphService\" | \"PhysicsService\" | \"Players\" | \"ProceduralService\" | \"RenderPipelineService\" | \"ReplicatedFirst\" | \"ReplicatedStorage\" | \"RunService\" | \"Selection\" | \"ServerScriptService\" | \"ServerStorage\" | \"SettingsService\" | \"SoundService\" | \"StarterCharacterScripts\" | \"StarterGui\" | \"StarterPack\" | \"StarterPlayer\" | \"StarterPlayerScripts\" | \"Teams\" | \"TeleportService\" | \"TweenService\" | \"UpdateCadenceService\" | \"UserInputService\" | \"Workspace\") & T) -> index<Services, T>"},
+				{"name":"GetService","type":"<T>(self: DataModel, service: (\"AffordanceService\" | \"ChangeHistoryService\" | \"CharacterService\" | \"ChatService\" | \"CollectionService\" | \"ComputeService\" | \"ContentService\" | \"ContextActionService\" | \"CrossWorldService\" | \"DataSceneService\" | \"DataStoreService\" | \"Debris\" | \"GeometryService\" | \"GltfService\" | \"HttpService\" | \"KinematicsService\" | \"Lighting\" | \"MemoryStoreService\" | \"MessagingService\" | \"NodeGraphService\" | \"PhysicsService\" | \"Players\" | \"ProceduralService\" | \"RenderPipelineService\" | \"ReplicatedFirst\" | \"ReplicatedStorage\" | \"RunService\" | \"Selection\" | \"ServerScriptService\" | \"ServerStorage\" | \"SettingsService\" | \"SoundService\" | \"StarterCharacterScripts\" | \"StarterGui\" | \"StarterPack\" | \"StarterPlayer\" | \"StarterPlayerScripts\" | \"Teams\" | \"TeleportService\" | \"TweenService\" | \"UpdateCadenceService\" | \"UserInputService\" | \"Workspace\") & T) -> index<Services, T>"},
 				{"name":"JobId","type":"string"},
 				{"name":"Workspace","type":"Workspace"}
 			]
@@ -6573,6 +6609,7 @@
 			"fields": [
 				{"name":"AffordanceService","type":"AffordanceService"},
 				{"name":"ChangeHistoryService","type":"ChangeHistoryService"},
+				{"name":"CharacterService","type":"CharacterService"},
 				{"name":"ChatService","type":"ChatService"},
 				{"name":"CollectionService","type":"CollectionService"},
 				{"name":"ComputeService","type":"ComputeService"},

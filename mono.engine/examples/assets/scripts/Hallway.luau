@@ -38,7 +38,7 @@
 -- throat carries - and the hole shows the empty plain behind the far mouth
 -- instead of the corridor.
 
-local Players = game:GetService("Players")
+local CharacterService = game:GetService("CharacterService")
 local RunService = game:GetService("RunService")
 local WORLD = workspace
 
@@ -303,11 +303,9 @@ cameraScript:SetAttribute("CameraSpeed", 9)
 -- An actual controller-driven character takes the same route a few metres in
 -- front of the camera. The wormhole carries its root and movement intent;
 -- the camera crosses independently, so this one scene exercises both paths.
-local walker = Instance.new("Player")
-walker.Name = "HallwayWalker"
-walker.Parent = Players
-
-local character = walker:LoadCharacter()
+-- Player-free: the script drives it through `Humanoid:Move`, which takes a
+-- script lease, so no `Player` stands in for somebody at a keyboard.
+local character = CharacterService:CreateCharacter({ Name = "HallwayWalker" })
 if character ~= nil then
 	local root = character:FindFirstChild("HumanoidRootPart") :: BasePart?
 	local humanoid = character:FindFirstChild("Humanoid") :: Humanoid?
@@ -320,14 +318,14 @@ if character ~= nil then
 		)
 		movingHumanoid.WalkSpeed = 9
 		local heading = -1
-		movingHumanoid.MoveDirection = Vector3.new(0, 0, heading)
+		movingHumanoid:Move(Vector3.new(0, 0, heading))
 		RunService.Heartbeat:Connect(function(_deltaTime: number)
 			if movingRoot.Position.Z <= -(LONG / 2 + 8) then
 				heading = 1
 			elseif movingRoot.Position.Z >= LONG / 2 + 8 then
 				heading = -1
 			end
-			movingHumanoid.MoveDirection = Vector3.new(0, 0, heading)
+			movingHumanoid:Move(Vector3.new(0, 0, heading))
 		end)
 	end
 end

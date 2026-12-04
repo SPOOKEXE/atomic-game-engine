@@ -349,7 +349,7 @@ namespace engine::physics {
 			// The first is the intent, and it is the intent rather than a key
 			// press on purpose: a server applying a `game::MoveInput` has no
 			// keyboard, and neither does a scripted NPC. Both write
-			// `MoveDirection`, so both wake.
+			// `scene::CharacterIntent`, so both wake.
 			//
 			// The second is the case that has no other answer. A sleeping body
 			// carries no `scene::Motion` and is therefore never integrated, so a
@@ -365,7 +365,8 @@ namespace engine::physics {
 			// what players spend most of a session doing. Sleeping exists for
 			// exactly that body. These two conditions are what it costs to keep
 			// it.
-			if (humanoid.MoveDirection.Magnitude() <= 0.0f && !humanoid.JumpRequested && humanoid.Grounded) {
+			const scene::IntentCommand command = scene::CommandOf(store, row);
+			if (command.Move.Magnitude() <= 0.0f && !command.Jump && humanoid.Grounded) {
 				return;
 			}
 
@@ -1009,6 +1010,7 @@ namespace engine::physics {
 		ecs::Entity body,
 		const scene::Collider &collider,
 		scene::Humanoid &humanoid,
+		const scene::IntentCommand &command,
 		const std::optional<core::Vector3> &facing,
 		float delta,
 		core::CFrame &frame,
@@ -1028,7 +1030,7 @@ namespace engine::physics {
 		// no solver.
 		const std::optional<WalkIndex> geometry = IndexForWalk(store);
 		humanoid.Grounded = geometry.has_value() && GroundedAt(store, body, frame, humanoid);
-		scene::DriveHumanoid(humanoid, motion, frame, facing, delta);
+		scene::DriveHumanoid(humanoid, command, motion, frame, facing, delta);
 		if (geometry.has_value() && !collider.Trigger) {
 			(void)ClipWalk(
 				store,
@@ -1052,7 +1054,7 @@ namespace engine::physics {
 	// through it, or climbs it when the wall is an enabled Climbable.
 	//
 	// **The bug this exists for.** `scene::StepCharacters` hard-assigns
-	// `Motion::Linear.X/Z` from `MoveDirection * WalkSpeed` every
+	// `Motion::Linear.X/Z` from the intent's move times `WalkSpeed` every
 	// `PreSimulation`, and its comment defends that at length: replacing rather
 	// than adding is what makes a character controller a controller, and it is
 	// right about responsiveness. What it also does is throw away the contact
@@ -1183,7 +1185,7 @@ namespace engine::physics {
 		// game writes; on the machine that ran it the setter has already done
 		// the work and this costs two reads, and on a machine that only
 		// *received* the assignment over the wire this is what builds the same
-		// rig locally. Without it a client holds a `PlayerCharacter` naming a
+		// rig locally. Without it a client holds a `PlayerCharacters` naming a
 		// model with no `Character` on it, and `client::SubmitMove` refuses to
 		// send a single key press because it cannot find one.
 		scheduler.Add("character.link", ecs::Phase::PreSimulation, [](ecs::Store &store) {

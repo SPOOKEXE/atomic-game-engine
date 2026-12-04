@@ -75,10 +75,12 @@ TEST_CASE("NPC cadence commits complete perception and movement at the fixed tic
 	CHECK(engine::script::NpcMoveDirection(store, actor) == Vector3{});
 	REQUIRE(CommitNpcBehaviour(store, 17, actor, behaviour.Token, 1, {0, 0, 1}, true));
 	CHECK(engine::script::NpcMoveDirection(store, actor) == Vector3{0, 0, 1});
-	CHECK(store.Get<engine::scene::Humanoid>(actor)->MoveDirection == Vector3{0, 0, 1});
+	CHECK(engine::scene::DriverOf(store, actor) == engine::scene::DriverKind::Bot);
 	CHECK_FALSE(NpcCombatReady(store, actor, 1));
-	// The Humanoid is the only store of the direction: a later steer is what the NPC reports.
-	store.GetMutable<engine::scene::Humanoid>(actor)->MoveDirection = Vector3{1, 0, 0};
+	// The intent row is the only store of the direction: a later steer under the
+	// same lease is what the NPC reports.
+	const uint32_t lease = store.Get<engine::scene::CharacterIntent>(actor)->Generation;
+	REQUIRE(engine::scene::WriteIntent(store, actor, lease, Vector3{1, 0, 0}, false));
 	CHECK(engine::script::NpcMoveDirection(store, actor) == Vector3{1, 0, 0});
 }
 

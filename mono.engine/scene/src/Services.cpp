@@ -18,6 +18,7 @@
 #include <engine/scene/Teams.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
+#include <engine/scene/characters/CharacterOutfits.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/content/Terrain.hpp>
@@ -272,10 +273,11 @@ namespace engine::scene {
 		// binding a model to a player is three rows and an ownership grant
 		// rather than one entity handle.
 		//
-		// **Computed rather than a field**, because a `Player` is registered
-		// with an empty component set: `PlayerCharacter` is added to the row
-		// when the first character is assigned and is absent before that, which
-		// a generated field property has no way to answer nil for.
+		// **Computed rather than a field**, because the possession is a
+		// transaction and not a handle write, and because `PlayerCharacters` is
+		// added to the row when the first character is assigned and is absent
+		// before that, which a generated field property has no way to answer
+		// nil for.
 		PropertyDescriptor CharacterProperty() {
 			PropertyDescriptor property;
 			property.Name = core::Name("Character");
@@ -286,7 +288,7 @@ namespace engine::scene {
 			// Names the row the answer comes from, so a `.Changed` listener
 			// fires when a player is given or loses a body. `CurrentCamera` says
 			// why naming the nearest component beats naming nothing.
-			property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<PlayerCharacter>()});
+			property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<PlayerCharacters>()});
 			property.Writes = property.Reads;
 
 			property.Get = [](const Store &store, Entity instance, void *out) -> bool {
@@ -301,6 +303,36 @@ namespace engine::scene {
 				return SetPlayerCharacter(store, instance, *static_cast<const Entity *>(value));
 			};
 
+			return property;
+		}
+
+		// `StarterPlayer.CharacterOutfit`: the preset name `LoadCharacter` uses.
+		//
+		// Stored as a `CharacterOutfit` row on the service, added on the first
+		// write, so a world that never sets it stores nothing and reads
+		// `Default`. Any name is accepted; `LoadCharacter` falls back to
+		// `Default` for one that names no preset.
+		PropertyDescriptor StarterOutfitProperty() {
+			PropertyDescriptor property;
+			property.Name = core::Name("CharacterOutfit");
+			property.Type = PropertyType::Name;
+			property.Size = sizeof(core::Name);
+			property.Kind = PropertyKind::Structural;
+			property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<CharacterOutfit>()});
+			property.Writes = property.Reads;
+
+			property.Get = [](const Store &store, Entity instance, void *out) -> bool {
+				const CharacterOutfit *chosen = store.Get<CharacterOutfit>(instance);
+				*static_cast<core::Name *>(out) = chosen != nullptr && chosen->Preset.IsValid()
+													  ? chosen->Preset
+													  : core::Name(DEFAULT_OUTFIT);
+				return true;
+			};
+
+			property.Set = [](Store &store, Entity instance, const void *value) -> bool {
+				store.Set(instance, CharacterOutfit{*static_cast<const core::Name *>(value)});
+				return true;
+			};
 			return property;
 		}
 
@@ -417,7 +449,7 @@ namespace engine::scene {
 			std::string_view Parent;
 		};
 
-		constexpr std::array<ServiceDesc, 15> SERVICES{{
+		constexpr std::array<ServiceDesc, 16> SERVICES{{
 			// **Workspace first, and the order matters.** These are created in
 			// this order and the explorer draws roots in creation order, so
 			// this is the order an author sees - Workspace at the top, exactly
@@ -480,6 +512,11 @@ namespace engine::scene {
 			// client lists the channels it may switch between from the same
 			// rows. See `Chat.hpp`.
 			{"ChatService", ServiceScope::Shared, {}},
+
+			// **`Shared`: player-free characters and their drivers.** The
+			// authority builds and drives them; a client may list the outfits
+			// and read who drives a body. See `script::CharacterServiceMethods`.
+			{"CharacterService", ServiceScope::Shared, {}},
 		}};
 
 		// `workspace.CurrentCamera`: a reference over the `ActiveCamera` resource.
@@ -981,6 +1018,9 @@ namespace engine::scene {
 			// workspace - see `Teams.hpp` - which is what keeps a team from
 			// being a coloured label.
 			Classes::Computed(player, TeamProperty());
+
+			// The preset `LoadCharacter` dresses a player's new body in.
+			Classes::Computed(Classes::Find(core::Name("StarterPlayer")), StarterOutfitProperty());
 
 			// **`TeamColor` and not `Colour`**, which is the spelling rule this
 			// codebase keeps: a script written against Roblox says

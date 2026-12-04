@@ -640,6 +640,9 @@ namespace studio {
 						wanted.Direction = intent.Direction;
 						wanted.Jump = intent.Jump;
 						wanted.StepSeconds = store.Time().Delta;
+						wanted.FacingDirection = engine::game::ShiftLockFacingOf(store, link->Player_);
+						// The possession this replica holds, as a client stamps it.
+						wanted.PossessionRevision = engine::scene::PossessionRevisionOf(store, link->Player_);
 						// The crossing this view has followed, so the authority can
 						// turn a direction read before the view learned of a newer one.
 						if (const auto *view = store.Resource<engine::scene::CameraController>()) {

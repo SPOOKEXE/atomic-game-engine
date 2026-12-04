@@ -180,8 +180,12 @@ namespace engine::scene {
 		held->SourceSubject = sourceSubject.Target;
 		held->Automatic = sourceSubject.Automatic;
 		store.Set(held->Player, sourceIdentity);
-		store.Set(held->Player, PlayerCharacter{held->Model});
-		store.Set(held->Model, Character{held->Root, held->Humanoid, held->Player});
+		PlayerCharacters possessed;
+		possessed.Active = held->Model;
+		possessed.Roster[0] = held->Model;
+		possessed.Count = 1;
+		store.Set(held->Player, possessed);
+		store.Set(held->Model, Character{held->Root, held->Humanoid});
 		store.Set(held->Model, Transform{presentedRoot});
 		store.Set(held->Root, Transform{presentedRoot});
 		auto retainedHumanoid = sourceHumanoid;

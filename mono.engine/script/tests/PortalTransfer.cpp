@@ -28,6 +28,14 @@
 TEST_SUITE_ID("engine.script.portaltransfer")
 TEST_DEPENDS("engine.scene.portaltransfer")
 
+namespace {
+	// The intent row a carried or applied move wrote, as the step reads it.
+	engine::scene::CharacterIntent &IntentOf(engine::ecs::Store &store, engine::ecs::Entity humanoid) {
+		REQUIRE(store.Has<engine::scene::CharacterIntent>(humanoid));
+		return *store.GetMutable<engine::scene::CharacterIntent>(humanoid);
+	}
+}
+
 using namespace engine;
 using namespace engine::script;
 
@@ -946,12 +954,12 @@ TEST_CASE(
 		player = PortalTransferPlayer(store, id);
 		REQUIRE(player != ecs::NULL_ENTITY);
 		humanoid = store.Get<scene::Character>(scene::CharacterOf(store, player))->Humanoid;
-		auto *state = store.GetMutable<scene::Humanoid>(humanoid);
+		auto *state = &IntentOf(store, humanoid);
 		REQUIRE(state->MoveDirection == through.Rotate({1, 0, 0}));
 		REQUIRE(state->MoveDirection.Magnitude() == Catch::Approx(1));
-		REQUIRE(state->WalkSpeed == Catch::Approx(32));
-		REQUIRE(state->JumpRequested);
-		state->JumpRequested = false;
+		REQUIRE(store.Get<scene::Humanoid>(humanoid)->WalkSpeed == Catch::Approx(32));
+		REQUIRE(state->Jump);
+		state->Jump = false;
 	});
 	pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
 		REQUIRE_FALSE(store.Alive(pair.Player));
@@ -963,9 +971,9 @@ TEST_CASE(
 	});
 	pair.Tick(8);
 	pair.Worlds.Enter(pair.Destination, [&](ecs::Store &store) {
-		auto *state = store.GetMutable<scene::Humanoid>(humanoid);
+		auto *state = &IntentOf(store, humanoid);
 		REQUIRE(state->MoveDirection == core::Vector3{});
-		REQUIRE_FALSE(state->JumpRequested);
+		REQUIRE_FALSE(state->Jump);
 		ClosePortalPlayerMoveForwarding(store, player);
 		state->MoveDirection = {0, 0, 1};
 	});
@@ -974,9 +982,9 @@ TEST_CASE(
 	});
 	pair.Tick(8);
 	pair.Worlds.Enter(pair.Destination, [&](ecs::Store &store) {
-		const auto *state = store.Get<scene::Humanoid>(humanoid);
+		const auto *state = &IntentOf(store, humanoid);
 		REQUIRE(state->MoveDirection == core::Vector3{0, 0, 1});
-		REQUIRE_FALSE(state->JumpRequested);
+		REQUIRE_FALSE(state->Jump);
 	});
 	pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
 		REQUIRE_FALSE(ForwardPortalPlayerMove(store, pair.Player, {}, false));
@@ -997,7 +1005,7 @@ TEST_CASE(
 		const auto player = PortalTransferPlayer(store, id);
 		REQUIRE(player != ecs::NULL_ENTITY);
 		const auto rig = *store.Get<scene::Character>(scene::CharacterOf(store, player));
-		REQUIRE(store.Get<scene::Humanoid>(rig.Humanoid)->MoveDirection == core::Vector3{0, 0, -1});
+		REQUIRE(IntentOf(store, rig.Humanoid).MoveDirection == core::Vector3{0, 0, -1});
 		CHECK(
 			SchedulePortalPlayerMove(store, player, {0, 0, 1}, false, 119, 1.0 / 30) ==
 			PortalInputDisposition::Refused
@@ -1015,7 +1023,7 @@ TEST_CASE(
 	pair.Worlds.Enter(pair.Destination, [&](ecs::Store &store) {
 		const auto player = PortalTransferPlayer(store, id);
 		const auto rig = *store.Get<scene::Character>(scene::CharacterOf(store, player));
-		CHECK(store.Get<scene::Humanoid>(rig.Humanoid)->MoveDirection == core::Vector3{0, 0, 1});
+		CHECK(IntentOf(store, rig.Humanoid).MoveDirection == core::Vector3{0, 0, 1});
 	});
 }
 
@@ -1093,10 +1101,10 @@ TEST_CASE(
 		pair.Worlds.Enter(pair.Destination, [&](ecs::Store &store) {
 			const auto player = PortalTransferPlayer(store, id);
 			humanoid = store.Get<scene::Character>(scene::CharacterOf(store, player))->Humanoid;
-			auto *state = store.GetMutable<scene::Humanoid>(humanoid);
-			if (sawJump) REQUIRE_FALSE(state->JumpRequested);
-			if (state->JumpRequested) sawJump = true;
-			state->JumpRequested = false;
+			auto *state = &IntentOf(store, humanoid);
+			if (sawJump) REQUIRE_FALSE(state->Jump);
+			if (state->Jump) sawJump = true;
+			state->Jump = false;
 			store.ResourceMutable<world::Outbox>()->Pending.clear();
 		});
 	}
@@ -1113,9 +1121,9 @@ TEST_CASE(
 	REQUIRE(pair.Worlds.Deliver(core::Name("destination"), delayed));
 	pair.Tick(4);
 	pair.Worlds.Enter(pair.Destination, [&](ecs::Store &store) {
-		const auto *state = store.Get<scene::Humanoid>(humanoid);
+		const auto *state = &IntentOf(store, humanoid);
 		REQUIRE(state->MoveDirection == core::Vector3{});
-		REQUIRE_FALSE(state->JumpRequested);
+		REQUIRE_FALSE(state->Jump);
 	});
 	pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
 		auto &pending = store.ResourceMutable<world::Outbox>()->Pending;
@@ -1165,9 +1173,9 @@ TEST_CASE(
 	pair.Worlds.Enter(pair.Destination, [&](ecs::Store &store) {
 		const auto player = PortalTransferPlayer(store, id);
 		const auto rig = *store.Get<scene::Character>(scene::CharacterOf(store, player));
-		const auto *humanoid = store.Get<scene::Humanoid>(rig.Humanoid);
+		const auto *humanoid = &IntentOf(store, rig.Humanoid);
 		CHECK(humanoid->MoveDirection == core::Vector3{});
-		CHECK_FALSE(humanoid->JumpRequested);
+		CHECK_FALSE(humanoid->Jump);
 	});
 	delivery.Payload = segment.Payload;
 	REQUIRE(pair.Worlds.Deliver(core::Name("destination"), delivery));
@@ -1175,12 +1183,11 @@ TEST_CASE(
 		pair.Tick();
 		pair.Worlds.Enter(pair.Destination, [&](ecs::Store &store) {
 			const auto player = PortalTransferPlayer(store, id);
-			auto *humanoid = store.GetMutable<scene::Humanoid>(
-				store.Get<scene::Character>(scene::CharacterOf(store, player))->Humanoid
-			);
+			auto *humanoid =
+				&IntentOf(store, store.Get<scene::Character>(scene::CharacterOf(store, player))->Humanoid);
 			directions.push_back(humanoid->MoveDirection);
-			jumped |= humanoid->JumpRequested;
-			humanoid->JumpRequested = false;
+			jumped |= humanoid->Jump;
+			humanoid->Jump = false;
 		});
 	}
 	CHECK(directions == std::vector<core::Vector3>{{1, 0, 0}, {0, 0, 1}, {}});
@@ -1191,7 +1198,7 @@ TEST_CASE(
 	pair.Worlds.Enter(pair.Destination, [&](ecs::Store &store) {
 		const auto player = PortalTransferPlayer(store, id);
 		const auto rig = *store.Get<scene::Character>(scene::CharacterOf(store, player));
-		CHECK_FALSE(store.Get<scene::Humanoid>(rig.Humanoid)->JumpRequested);
+		CHECK_FALSE(IntentOf(store, rig.Humanoid).Jump);
 	});
 }
 
@@ -1207,10 +1214,10 @@ TEST_CASE(
 	pair.Tick(4);
 	pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
 		REQUIRE(PortalTransferOfPlayer(store, pair.Player)->Stage == PortalTransferStage::Refused);
-		const auto *humanoid = store.Get<scene::Humanoid>(pair.Humanoid);
-		REQUIRE(humanoid->Enabled);
+		REQUIRE(store.Get<scene::Humanoid>(pair.Humanoid)->Enabled);
+		const auto *humanoid = &IntentOf(store, pair.Humanoid);
 		REQUIRE(humanoid->MoveDirection == core::Vector3{0, 0, 1});
-		REQUIRE(humanoid->JumpRequested);
+		REQUIRE(humanoid->Jump);
 		REQUIRE_FALSE(ForwardPortalPlayerMove(store, pair.Player, {}, false));
 	});
 }
@@ -1254,7 +1261,7 @@ TEST_CASE(
 		const auto player = PortalTransferPlayer(store, first);
 		REQUIRE(player != ecs::NULL_ENTITY);
 		const auto *rig = store.Get<scene::Character>(scene::CharacterOf(store, player));
-		REQUIRE(store.Get<scene::Humanoid>(rig->Humanoid)->MoveDirection == core::Vector3{1, 0, 0});
+		REQUIRE(IntentOf(store, rig->Humanoid).MoveDirection == core::Vector3{1, 0, 0});
 		ClosePortalPlayerMoveForwarding(store, player);
 	});
 	pair.Tick(4);

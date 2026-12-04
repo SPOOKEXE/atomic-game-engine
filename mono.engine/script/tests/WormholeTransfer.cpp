@@ -688,7 +688,9 @@ namespace {
 				return disposition == script::PortalInputDisposition::Queued;
 			script::ClosePortalPlayerMoveForwarding(store, player, tick);
 			const bool live = !script::FrozenPortalPlayerInput(store, player);
-			store.GetMutable<scene::Humanoid>(rig->Humanoid)->MoveDirection = Direction;
+			(void)scene::WriteIntent(
+				store, rig->Humanoid, scene::PlayerDriverOf(store, rig->Humanoid, player), Direction, false
+			);
 			if (forwarded) script::NotePortalPlayerInputApplied(store, player, tick);
 			script::ObservePortalNativeInput(store, player, tick, Direction);
 			if (live && !OnFar) AppliedNear.insert(tick);
@@ -711,8 +713,10 @@ namespace {
 			// The client joins far a round trip after far admitted the body.
 			if (!OnFar && FarPlayer == ecs::NULL_ENTITY)
 				Pair.Universe.Enter(Pair.Far, [&](ecs::Store &store) {
-					store.Each<const scene::Character>([&](ecs::Entity, const scene::Character &rig) {
-						if (rig.Owner != ecs::NULL_ENTITY) FarPlayer = rig.Owner;
+					store.Each<const scene::Character>([&](ecs::Entity model, const scene::Character &) {
+						if (const ecs::Entity keeper = scene::PlayerOf(store, model);
+							keeper != ecs::NULL_ENTITY)
+							FarPlayer = keeper;
 					});
 				});
 			if (!OnFar && FarPlayer != ecs::NULL_ENTITY && !JoinAt)

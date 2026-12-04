@@ -27,9 +27,11 @@
 #include <engine/scene/cameras/Visibility.hpp>
 #include <engine/scene/characters/Accessories.hpp>
 #include <engine/scene/characters/Animation.hpp>
+#include <engine/scene/characters/CharacterOutfits.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
+#include <engine/scene/characters/Intent.hpp>
 #include <engine/scene/characters/RootMotion.hpp>
 #include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/characters/Tools.hpp>
@@ -968,6 +970,21 @@ namespace engine::scene {
 			auto *changes = static_cast<CharacterChanges *>(destination);
 			for (size_t index = 0; index < count; index++) {
 				changes[index] = CharacterChanges{};
+			}
+		}
+
+		// A preset name crosses as text, never as its process-local id.
+		void WriteCharacterOutfits(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *outfits = static_cast<const CharacterOutfit *>(source);
+			for (size_t index = 0; index < count; index++) {
+				writer.WriteName(outfits[index].Preset);
+			}
+		}
+
+		void ReadCharacterOutfits(core::ByteReader &reader, void *destination, size_t count) {
+			auto *outfits = static_cast<CharacterOutfit *>(destination);
+			for (size_t index = 0; index < count; index++) {
+				outfits[index].Preset = reader.ReadName();
 			}
 		}
 
@@ -2276,7 +2293,7 @@ namespace engine::scene {
 		// whose transform is derived.
 		ecs::Components::Register<Character>("scene.Character");
 		ecs::Components::Register<CharacterLimb>("scene.CharacterLimb");
-		ecs::Components::Register<PlayerCharacter>("scene.PlayerCharacter");
+		ecs::Components::Register<PlayerCharacters>("scene.PlayerCharacters");
 
 		// **It crosses, and it exists in order to cross.** A body goes through a
 		// portal on the authority and the eye that follows it belongs to a
@@ -2358,7 +2375,7 @@ namespace engine::scene {
 		// All three are the generated form. A `Team` is three floats, a
 		// `SpawnLocation` is three floats and two flags, and a `PlayerTeam` is
 		// an `Entity` - a directory index a snapshot and a replica both restore
-		// exactly, which is the argument `scene.PlayerCharacter` already makes.
+		// exactly, which is the argument `scene.PlayerCharacters` already makes.
 		// No `core::Name` anywhere in them, so there is nothing to hand-write.
 		//
 		// **`scene.SpawnLocation` has to cross, and that is not obvious.** A
@@ -2447,7 +2464,7 @@ namespace engine::scene {
 		// handle, a float and two flags; an `AnimationTrack` is a handle, five
 		// floats, an enum and two flags. An `ecs::Entity` is a directory index a
 		// snapshot and a replica both restore exactly, which is the argument
-		// `scene.PlayerCharacter` already makes.
+		// `scene.PlayerCharacters` already makes.
 		//
 		// **Both cross, and the play head crossing is the decision worth
 		// stating.** `AnimationTrack::TimePosition` is advanced by whoever owns
@@ -2668,6 +2685,15 @@ namespace engine::scene {
 		// form; both cross so a client lists its chat channels.
 		ecs::Components::Register<ChatChannel>("scene.ChatChannel");
 		ecs::Components::Register<ChatMember>("scene.ChatMember");
+		// Appended for the same reason. The intent row is runtime state a
+		// snapshot keeps and the wire never carries (`replication::Defaults`
+		// keeps it local); the outfit is a name, so a written pair; the roster
+		// tag is a tag.
+		ecs::Components::Register<CharacterIntent>("scene.CharacterIntent");
+		ecs::Components::Register<CharacterOutfit>(
+			"scene.CharacterOutfit", WriteCharacterOutfits, ReadCharacterOutfits
+		);
+		ecs::Components::Register<RosterMember>("scene.RosterMember");
 		// `StarterPlayer`'s defaults switch and character controller. Appended,
 		// for this list's standing reason.
 		ecs::Components::Register<StarterPlayerComponent>("scene.StarterPlayer");

@@ -293,7 +293,7 @@ TEST_CASE(
 					CHECK(state->Domains[domain].Generation > 0);
 					CHECK(state->Domains[domain].LastCommittedTick == 0);
 				}
-				CHECK(store.Get<engine::scene::Humanoid>(humanoid)->MoveDirection.Magnitude() > 0.9f);
+				CHECK(engine::scene::CommandOf(store, humanoid).Move.Magnitude() > 0.9f);
 				const auto position = store.Get<Transform>(root)->Frame.Position;
 				const auto direction = (observed->TargetPosition - position).Unit();
 				const auto hit = engine::physics::Raycast(

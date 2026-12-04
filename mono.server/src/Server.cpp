@@ -2462,7 +2462,11 @@ namespace server {
 			ForgetClientViewpoint(client);
 
 			Worlds().Enter(PrimaryWorld, [player](engine::ecs::Store &store) {
-				(void)engine::game::ApplyMoveInput(store, player, {});
+				// A neutral move under the current possession, which also stops
+				// any portal forwarding this player still had open.
+				engine::game::MoveInput stop;
+				stop.PossessionRevision = engine::scene::PossessionRevisionOf(store, player);
+				(void)engine::game::ApplyMoveInput(store, player, stop);
 				(void)engine::scene::RemoveCharacter(store, player);
 				store.DestroyInstance(player);
 			});

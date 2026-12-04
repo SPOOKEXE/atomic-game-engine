@@ -42,6 +42,20 @@ TEST_TIER("fast")
 // The ray that finds the floor, and the ignore that makes it find the floor
 // rather than the character.
 TEST_DEPENDS("engine.physics.query")
+
+namespace {
+	// Steers a humanoid as a script does: through a `Script` lease.
+	void Steer(
+		engine::ecs::Store &store,
+		engine::ecs::Entity humanoid,
+		const engine::core::Vector3 &move,
+		bool jump = false
+	) {
+		const uint32_t lease = engine::scene::ImplicitScriptDriver(store, humanoid);
+		REQUIRE(lease != 0);
+		REQUIRE(engine::scene::WriteIntent(store, humanoid, lease, move, jump));
+	}
+}
 // The rig whose numbers this asks about, and `Humanoid::RootPart`.
 TEST_DEPENDS("engine.scene.characters")
 
@@ -158,7 +172,7 @@ TEST_CASE("a sleeping character is woken by intent and by falling", "[physics][c
 
 	// Told to walk. The intent and not a key press, so a server applying a
 	// `game::MoveInput` and a scripted NPC wake by the same rule.
-	world.World.GetMutable<Humanoid>(world.Steering)->MoveDirection = Vector3{1.0f, 0.0f, 0.0f};
+	Steer(world.World, world.Steering, Vector3{1.0f, 0.0f, 0.0f});
 	(void)WakeMovingCharacters(world.World);
 	CHECK(world.World.Get<Motion>(world.Root) != nullptr);
 
@@ -166,7 +180,7 @@ TEST_CASE("a sleeping character is woken by intent and by falling", "[physics][c
 	// body is never integrated, and `physics`' own wake pass fires on a
 	// *contact* - there is no contact when the support simply stops existing, so
 	// without this the character hangs in the air for ever.
-	world.World.GetMutable<Humanoid>(world.Steering)->MoveDirection = Vector3{};
+	Steer(world.World, world.Steering, Vector3{});
 	world.World.Remove<Motion>(world.Root);
 	world.World.DestroyInstance(world.Floor);
 	engine::physics::SyncBroadphase(world.World);
@@ -577,7 +591,7 @@ namespace {
 		world.World.SetParent(MakePart(world.World, ledge), engine::scene::WorkspaceOf(world.World));
 
 		for (int tick = 0; tick < 90; tick++) {
-			world.World.GetMutable<Humanoid>(world.Steering)->MoveDirection = Vector3{0.0f, 0.0f, 1.0f};
+			Steer(world.World, world.Steering, Vector3{0.0f, 0.0f, 1.0f});
 			systems.Tick(world.World, 1.0f / 60.0f);
 		}
 		return world.World.Get<Transform>(world.Root)->Frame.Position;

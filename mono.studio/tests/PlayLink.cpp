@@ -1600,7 +1600,9 @@ TEST_CASE("a play link admits a player and gives it a body", "[studio][playlink]
 		// **Non-zero and normalised**, which is the two halves of the contract:
 		// the intent crossed at all, and the host normalised it rather than
 		// trusting whatever length arrived.
-		CHECK_THAT(body->MoveDirection.Magnitude(), Catch::Matchers::WithinAbs(1.0, 0.001));
+		CHECK_THAT(
+			engine::scene::CommandOf(store, humanoid).Move.Magnitude(), Catch::Matchers::WithinAbs(1.0, 0.001)
+		);
 	});
 
 	// Stopping takes the player with it, or a body is owned for ever by

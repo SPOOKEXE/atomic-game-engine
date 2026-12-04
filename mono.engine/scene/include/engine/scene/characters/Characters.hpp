@@ -55,6 +55,9 @@ namespace engine::scene {
 	// name lookup per frame is how `FindFirstChild("Humanoid")` becomes a
 	// profile entry.
 	//
+	// It names no player. Which player keeps a character is the `Player`'s
+	// `PlayerCharacters` roster, and `PlayerOf` is the one answer.
+	//
 	// @since v0.14
 	struct Character {
 		// The one part physics moves. Everything else follows it.
@@ -62,27 +65,40 @@ namespace engine::scene {
 
 		// The `Humanoid` instance steering it.
 		ecs::Entity Humanoid;
-
-		// The `Player` this belongs to, or a null entity for an NPC.
-		//
-		// **A character with no owner is the ordinary case for anything that is
-		// not a person at a keyboard**, and the field exists so that a server
-		// admitting a client can find the character it spawned again without a
-		// second table beside the store.
-		ecs::Entity Owner;
 	};
 
-	// Which character a player is driving, held on the `Player`.
+	// How many characters one player's roster holds.
+	inline constexpr uint32_t MAXIMUM_ROSTER_CHARACTERS = 8;
+
+	// The characters a player keeps, and the one they possess. Held on the `Player`.
 	//
-	// **Roblox's `Player.Character`.** A component rather than a lookup by name
-	// under `Workspace`, because the name is an author's to change and a
-	// character renamed mid-game would silently stop being anybody's.
+	// The `Players` relation: an ordered, bounded roster and the active entry,
+	// changed only through `AddRosterCharacter`, `RemoveRosterCharacter` and
+	// `SetActiveCharacter`. Replicated, so a client stamps its moves with
+	// `Revision` and follows `Active` with its camera.
 	//
-	// @since v0.14
-	struct PlayerCharacter {
-		// The `Model`, or a null entity between a death and a respawn.
-		ecs::Entity Model;
+	// @since v0.26
+	struct PlayerCharacters {
+		// The possessed `Model`, or null between a death and a respawn.
+		ecs::Entity Active;
+
+		// The roster, oldest first. Entries past `Count` are null.
+		ecs::Entity Roster[MAXIMUM_ROSTER_CHARACTERS] = {};
+
+		// Moves on every change of `Active`. A move input carrying another
+		// revision is refused.
+		uint32_t Revision = 0;
+
+		// How many entries of `Roster` are in use.
+		uint32_t Count = 0;
 	};
+
+	// Marks a model some player's roster holds, so `ReclaimOrphanedCharacters`
+	// can tell a character whose player left from an NPC that never had one.
+	// Says nothing about which player: that is `PlayerOf`.
+	//
+	// @since v0.26
+	struct RosterMember {};
 
 	// A part carried by a character's root.
 	//
@@ -137,6 +153,10 @@ namespace engine::scene {
 
 		// The skin.
 		core::Color3 SkinColour{0.96f, 0.80f, 0.19f};
+
+		// A preset from `CharacterOutfits.hpp`, which replaces the three colours
+		// above and may add an accessory. Empty builds with the colours as given.
+		std::string_view Outfit;
 	};
 
 	// How tall a character is, in metres, from its feet to the top of its head.
@@ -158,6 +178,18 @@ namespace engine::scene {
 	//
 	// @since v0.15
 	inline constexpr std::string_view RIGHT_ARM_NAME = "Right Arm";
+
+	// What a `CharacterChange` records.
+	//
+	// @since v0.26
+	enum class CharacterChangeKind : uint8_t {
+		// The player's active character became `Character`.
+		Added = 0,
+		// `Character` stopped being the player's active character.
+		Removing = 1,
+		// The player's roster gained or lost `Character`.
+		Roster = 2,
+	};
 
 	// One player gaining or losing a body.
 	//
@@ -186,8 +218,8 @@ namespace engine::scene {
 		// would take.
 		ecs::Entity Character;
 
-		// True for an arrival, false for a departure.
-		bool Added = false;
+		// Which change this is.
+		CharacterChangeKind Kind = CharacterChangeKind::Added;
 
 		// Explicit padding, so the object representation a snapshot writes holds
 		// no uninitialised bytes.
@@ -312,29 +344,28 @@ namespace engine::scene {
 	// as Roblox names them, so a script written against `Head` or
 	// `HumanoidRootPart` finds them.
 	//
+	// **Player-free.** It takes no player, names nothing after one and applies
+	// no respawn policy: `LoadCharacter` is the player spawn policy on top of it,
+	// and `CharacterService:CreateCharacter`, bot spawners and tests call it
+	// directly. A character it builds has no driver until something acquires one.
+	//
 	// @param store The world.
 	// @param desc  What it looks like and where it stands.
 	// @return The `Model` instance, or `ecs::NULL_ENTITY` when the world has no
-	//         `Workspace` to put it in.
+	//         `Workspace` to put it in or `desc.Outfit` names no preset.
 	ecs::Entity MakeCharacter(ecs::Store &store, const CharacterDesc &desc);
 
-	// Gives a player a character, replacing whatever they had.
+	// Gives a player a new active character, destroying the one they possessed.
 	//
-	// **Roblox's `Player:LoadCharacter()`, and it destroys the old one first**
-	// - a player holding two characters is two things a camera could follow and
-	// two humanoids the controls would drive at once.
+	// **Roblox's `Player:LoadCharacter()`, and the player spawn policy on top of
+	// `MakeCharacter`.** The steps, in order:
 	//
-	// The character is named after the player, which is what makes
-	// `workspace:FindFirstChild(player.Name)` the lookup a game script expects.
-	// Network ownership of the root goes to the player, so a client may move
-	// its own body and no one else's.
-	//
-	// ## What a spawn does, in order
-	//
-	//   1. The old body, if any, is destroyed.
-	//   2. The rig is built and parented into `Workspace`.
-	//   3. `Player.Character` is pointed at it, which is `SetPlayerCharacter` and
-	//      is what records the `CharacterAdded` this drain will report.
+	//   1. The possessed body, if any, is destroyed. Other roster entries stay.
+	//   2. The rig is built from `StarterPlayer.CharacterOutfit` (the `Default`
+	//      preset when that names nothing), named after the player.
+	//   3. It joins the player's roster and becomes active, which is the
+	//      possession transaction: the `Player` lease and the `CharacterAdded`
+	//      this drain will report.
 	//   4. Every child of `StarterPlayer.StarterCharacterScripts` is cloned into
 	//      the model. **Every spawn**, because what it holds is a script about a
 	//      body and the body is new each time - the opposite of
@@ -350,16 +381,16 @@ namespace engine::scene {
 	// from the other side.
 	//
 	// **This is the authority's call and never a replica's.** A client learns it
-	// has a character by receiving `PlayerCharacter` and rebuilding the link in
-	// `LinkPlayerCharacters`; running the pipeline there would have a client
-	// clearing a `Backpack` whose contents are replicated into it.
+	// has a character by receiving `PlayerCharacters`; running the pipeline there
+	// would have a client clearing a `Backpack` whose contents are replicated
+	// into it.
 	//
 	// @param store  The world.
 	// @param player The `Player` instance.
 	// @param frame  Where to stand them, feet first. Defaults to whatever
 	//        `FindSpawn` offers.
 	// @return The new `Model`, or `ecs::NULL_ENTITY` when `player` is not a
-	//         live `Player` or the world has no `Workspace`.
+	//         live `Player`, the world has no `Workspace` or the roster is full.
 	ecs::Entity LoadCharacter(ecs::Store &store, ecs::Entity player, const core::CFrame &frame);
 
 	// The same, standing them wherever `FindSpawn` says for *them*.
@@ -372,93 +403,105 @@ namespace engine::scene {
 	// @return The new `Model`, or `ecs::NULL_ENTITY`.
 	ecs::Entity LoadCharacter(ecs::Store &store, ecs::Entity player);
 
-	// Destroys a player's character, if they have one.
+	// Destroys a player's active character, if they have one.
 	//
 	// @param store  The world.
 	// @param player The `Player` instance.
 	// @return `true` when there was one to remove.
 	bool RemoveCharacter(ecs::Store &store, ecs::Entity player);
 
-	// Binds a model to a player, which is what `Player.Character = model` does.
+	// Puts `model` in `player`'s roster without possessing it.
 	//
-	// **The one hook a game needs, and everything downstream keys off it.** A
-	// client submits a move only once `CharacterOf` answers and the model
-	// carries a `Character`; a host applies one under the same two conditions;
-	// `FollowOwnCharacter` aims the camera at the rig's root. All three read the
-	// pair this writes, so a game that assigns `Player.Character` gets controls,
-	// a camera and server-side movement with nothing else to remember.
+	// Validates before writing: an authority world, a live `Player`, a live
+	// model with a humanoid in it (the rig is resolved and written back as
+	// `SetActiveCharacter` needs it), not in another player's roster, and room
+	// in this one. Already in this roster is success with nothing changed.
+	// Records a `Roster` change.
+	//
+	// @return `false` when any check fails, with nothing written.
+	// @since v0.26
+	bool AddRosterCharacter(ecs::Store &store, ecs::Entity player, ecs::Entity model);
+
+	// Takes `model` out of `player`'s roster. Removing the active one
+	// deactivates first and picks no replacement. The body stays where it is
+	// and returns to the server's ownership.
+	//
+	// @return `false` when it was not in the roster or this is a replica.
+	// @since v0.26
+	bool RemoveRosterCharacter(ecs::Store &store, ecs::Entity player, ecs::Entity model);
+
+	// The possession transaction: makes `model` the player's active character.
+	//
+	// In order: validate (authority, live `Player`, `model` null or a live
+	// roster entry); revoke the old character's `Player` lease, which writes
+	// neutral intent, and record its `CharacterRemoving`; set `Active` and move
+	// `Revision`; grant the `Player` lease on the new one, hand its root to the
+	// player and record `CharacterAdded`. Choosing the active one again changes
+	// nothing.
+	//
+	// @param model The roster entry to possess, or null to possess nothing.
+	// @return `false` when validation fails, with nothing written.
+	// @since v0.26
+	bool SetActiveCharacter(ecs::Store &store, ecs::Entity player, ecs::Entity model);
+
+	// `Player.Character = model`: adds `model` to the roster when it is not in
+	// it and possesses it, or deactivates for null. One transaction, so it fails
+	// whole when either half would.
 	//
 	// **The rig is resolved from the model rather than supplied**, so a character
 	// a *script* built works exactly as one `MakeCharacter` built. The humanoid
 	// is the model itself when it carries one, and otherwise the first descendant
 	// that does; the root is `Humanoid::RootPart`, or a descendant named
-	// `HumanoidRootPart`, or the model. `Humanoid::RootPart` is written back so
-	// `StepCharacters` and `GroundCharacters` resolve the same body this did.
-	//
-	// **A model with no `Humanoid` is refused**, for `Portal.Destination`'s
-	// reason: a mistake refused where it was made beats one discovered by
-	// pressing W and watching nothing happen.
-	//
-	// **Clearing is allowed and it stops the body.** `player.Character = nil`
-	// zeroes the old humanoid's `MoveDirection` and drops its latched jump -
-	// without that a character released mid-stride keeps walking for ever,
-	// because the pass that would have cleared it no longer has an owner to
-	// clear it for.
+	// `HumanoidRootPart`, or the model.
 	//
 	// @param store  The world.
 	// @param player The `Player` instance.
 	// @param model  The `Model` to drive, or `ecs::NULL_ENTITY` to release.
-	// @return `false` when `player` is not a live `Player`, or when `model` is
-	//         neither null nor a live model with a humanoid in it.
+	// @return `false` when `player` is not a live `Player`, when `model` is
+	//         neither null nor a live model with a humanoid in it, or when it
+	//         belongs to another roster.
 	bool SetPlayerCharacter(ecs::Store &store, ecs::Entity player, ecs::Entity model);
 
-	// Keeps every player's rig in step with the model they were assigned.
+	// The live characters in `player`'s roster, oldest first.
 	//
-	// **The polling half of `SetPlayerCharacter`, and it exists because the
-	// assignment is not always local.** A client never runs the setter: it
-	// receives `PlayerCharacter` over the wire and has to build the same link
-	// from its own store. A model destroyed under a player is the other case -
-	// the reference dangles, and a humanoid still holding a `MoveDirection` is a
-	// corpse that walks.
+	// @since v0.26
+	std::vector<ecs::Entity> RosterOf(const ecs::Store &store, ecs::Entity player);
+
+	// The possession revision a move from `player` must carry, zero when they
+	// have never possessed anything.
 	//
-	// Idempotent and cheap: a player whose model already carries a `Character`
-	// naming them costs one component read.
+	// @since v0.26
+	uint32_t PossessionRevisionOf(const ecs::Store &store, ecs::Entity player);
+
+	// Keeps every roster in step with the models it names.
+	//
+	// On the authority a destroyed roster entry is dropped, and a destroyed
+	// active one is deactivated first, so a corpse that is gone stops being
+	// anybody's. Everywhere a live active model without a `Character` row (one a
+	// replica received before its rig, or one a script rebuilt) gets its rig
+	// resolved again. Cheap on a settled world: one component read per player.
 	//
 	// @param store The world.
-	// @return How many players were re-linked or released.
+	// @return How many players were changed.
 	size_t LinkPlayerCharacters(ecs::Store &store);
 
-	// Destroys characters whose owner is no longer alive.
+	// Destroys characters whose player is no longer alive.
 	//
-	// **The other direction of `LinkPlayerCharacters`, and the one nothing was
-	// doing.** That function handles a model destroyed under a player. This is a
-	// player destroyed under a model - and a `Character` is not a child of the
-	// `Player`, it is a `Model` under Workspace, so nothing takes it along.
+	// **The other direction of `LinkPlayerCharacters`.** That function handles
+	// a model destroyed under a player; this is a player destroyed under a
+	// model - and a character is not a child of the `Player`, it is a `Model`
+	// under Workspace, so nothing takes it along. Every way a player can stop
+	// existing (a script's `player:Destroy()`, an explorer delete, a dropped
+	// client) is caught here rather than at each caller.
 	//
-	// **A rule rather than a line in each caller, because there were only ever
-	// two callers and both had to remember.** `studio::PlayLink::Stop` and
-	// `TeleportService:Teleport` each call `RemoveCharacter` by hand before
-	// destroying the instance, and the comment in the first says why it must:
-	// *"`RemoveCharacter` is what `DestroyInstance` on a `Player` cannot do for
-	// itself"*. Every other way a player can stop existing - a script calling
-	// `player:Destroy()`, an author deleting one in the explorer, a host
-	// dropping a client that timed out - left a rig standing on the spawn with
-	// a `Humanoid` nobody drives, a root part the solver keeps awake and six
-	// limbs `PoseCharacters` follows for the rest of the session.
-	//
-	// The two hand-written calls stay: releasing the body in the same breath as
-	// the player is tidier than leaving it for the next tick, and this is the
-	// backstop for everything that does not.
-	//
-	// **`Character::Owner` is the test**, which is the same field
-	// `UpdateCharacterControl` reads to decide whose keyboard drives what - an
-	// NPC leaves it null and is never collected.
+	// The test is a `RosterMember` model that no live roster holds; an NPC never
+	// carries the tag and is never collected.
 	//
 	// @param store The world.
 	// @return How many characters were destroyed.
 	size_t ReclaimOrphanedCharacters(ecs::Store &store);
 
-	// The model a player is driving, or a null entity.
+	// The model a player possesses, or a null entity.
 	//
 	// @param store  The world.
 	// @param player The `Player` instance.
@@ -475,18 +518,13 @@ namespace engine::scene {
 	// default chunk rate, where a 100,000 part world takes about 90.
 	inline constexpr size_t JOIN_NEARBY_ENTITIES = 4096;
 
-	// The player driving a model, or a null entity.
+	// The player whose roster holds a model, or a null entity.
 	//
-	// **`CharacterOf`'s inverse, and it is a read rather than a search.**
-	// `Character::Owner` already holds the answer - the field exists so a server
-	// admitting a client can find the character it spawned again - so this is one
-	// component read and never a walk over every player asking whose model this
-	// is. A walk would also be wrong the moment two rows disagreed, which is
-	// exactly what a second table beside the store would eventually do.
+	// **A scan of the rosters**, because the roster on the `Player` is the one
+	// record of who keeps what and a back-reference on the model would be a
+	// second one to disagree with it. Bounded by the player count.
 	//
 	// **Null for an NPC, and that is the ordinary case rather than a failure.**
-	// Anything that is not a person at a keyboard leaves `Owner` unset, which is
-	// what `ReclaimOrphanedCharacters` reads to decide what never gets collected.
 	// `Players:GetPlayerFromCharacter` returns nil there, which is Roblox's
 	// answer too.
 	//
@@ -495,6 +533,19 @@ namespace engine::scene {
 	// @return The `Player` instance, or `ecs::NULL_ENTITY`.
 	// @since v0.15
 	ecs::Entity PlayerOf(const ecs::Store &store, ecs::Entity character);
+
+	// The `Humanoid` steering a character model: its `Character` row's, else
+	// the model itself when it carries one, else the first descendant that
+	// does. Null when there is none.
+	//
+	// @since v0.26
+	ecs::Entity HumanoidOfCharacter(const ecs::Store &store, ecs::Entity model);
+
+	// The player whose active character a model is, or a null entity. Narrower
+	// than `PlayerOf`: an idle roster entry has a keeper and no possessor.
+	//
+	// @since v0.26
+	ecs::Entity PossessorOf(const ecs::Store &store, ecs::Entity character);
 
 	// Where a character should be put when nobody has said.
 	//

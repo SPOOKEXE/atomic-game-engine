@@ -164,7 +164,7 @@ namespace engine::scene {
 		// **A hand that cannot be emptied refuses the swap**, rather than ending
 		// up with two tools in it. That happens for a character with no owner to
 		// have a `Backpack` - see `UnequipTool` - and refusing it here is the
-		// mistake caught where it was made, which is `SetPlayerCharacter`'s rule
+		// mistake caught where it was made, which is `AddRosterCharacter`'s rule
 		// about a model with no humanoid.
 		if (already != ecs::NULL_ENTITY && !UnequipTool(store, already)) {
 			return false;
@@ -192,10 +192,9 @@ namespace engine::scene {
 			return false;
 		}
 
-		const Character *rig = store.Get<Character>(character);
-		const ecs::Entity backpack = rig->Owner == ecs::NULL_ENTITY
-										 ? ecs::NULL_ENTITY
-										 : store.FindFirstChild(rig->Owner, BACKPACK_NAME);
+		const ecs::Entity keeper = PlayerOf(store, character);
+		const ecs::Entity backpack =
+			keeper == ecs::NULL_ENTITY ? ecs::NULL_ENTITY : store.FindFirstChild(keeper, BACKPACK_NAME);
 		if (backpack == ecs::NULL_ENTITY) {
 			// An NPC's tool, or a player built without going through
 			// `AddPlayer`. Left in the hand rather than put somewhere this

@@ -66,8 +66,10 @@ TEST_CASE(
 	REQUIRE(destination.InstanceNameOf(arrived.Humanoid).Text() == "custom steering");
 	REQUIRE(destination.Get<Humanoid>(arrived.Humanoid)->Health == 37);
 	REQUIRE(destination.Get<Humanoid>(arrived.Humanoid)->RootPart == arrived.Root);
-	REQUIRE(destination.Get<Character>(arrived.Character)->Owner == arrived.Player);
-	REQUIRE(destination.Get<PlayerCharacter>(arrived.Player)->Model == arrived.Character);
+	REQUIRE(PlayerOf(destination, arrived.Character) == arrived.Player);
+	REQUIRE(CharacterOf(destination, arrived.Player) == arrived.Character);
+	// The destination's possession granted a fresh lease; none crossed.
+	REQUIRE(DriverOf(destination, arrived.Humanoid) == DriverKind::Player);
 	REQUIRE(NetworkOwnerOf(destination, arrived.Root) == arrived.Player);
 	REQUIRE(
 		(destination.Get<Transform>(arrived.Root)->Frame.Position - through.Place(before).Position)

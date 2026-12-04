@@ -183,8 +183,8 @@ namespace engine::scene {
 	// permanent grant.
 	//
 	// **A tool an NPC is holding has nowhere to go, and is refused rather than
-	// dropped.** `Character::Owner` is null for anything that is not a person at
-	// a keyboard, so there is no backpack to put it in; inventing one - parenting
+	// dropped.** `PlayerOf` is null for anything that is not a person at a
+	// keyboard, so there is no backpack to put it in; inventing one - parenting
 	// it into `Workspace` at the character's feet - would be this module deciding
 	// what dropping a tool looks like, which is a game's rule.
 	//

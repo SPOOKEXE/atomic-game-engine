@@ -64,9 +64,8 @@ namespace engine::render {
 
 		bool PlayerOwned(const ecs::Store &store, ecs::Entity subject) {
 			for (ecs::Entity walk = subject; walk != ecs::NULL_ENTITY; walk = store.ParentOf(walk)) {
-				const auto *character = store.Get<scene::Character>(walk);
 				const auto *owner = store.Get<scene::NetworkOwner>(walk);
-				if ((character != nullptr && character->Owner != ecs::NULL_ENTITY) ||
+				if (store.Has<scene::RosterMember>(walk) ||
 					(owner != nullptr && owner->Player != ecs::NULL_ENTITY))
 					return true;
 			}

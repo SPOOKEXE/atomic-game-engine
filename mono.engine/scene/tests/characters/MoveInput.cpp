@@ -44,7 +44,6 @@ using engine::ecs::Entity;
 using engine::ecs::NULL_ENTITY;
 using engine::ecs::Store;
 using engine::scene::CameraController;
-using engine::scene::Character;
 using engine::scene::ControllerAxis;
 using engine::scene::ControllerButton;
 using engine::scene::ControllerState;
@@ -80,20 +79,26 @@ namespace {
 			return row;
 		}
 
-		// A humanoid that belongs to somebody, which is what a host spawns for
-		// a client that joined. The owner only has to exist; nothing here reads
-		// through it.
+		// A humanoid somebody else drives, which is what a host's player is:
+		// its intent is written under a lease the keyboard must not touch.
 		Entity Owned(const char *name = "Player") {
 			const Entity humanoid = Npc(name);
-			const Entity model = Store_.CreateInstance(engine::scene::PartClass(), "Model");
-			const Entity owner = Store_.CreateInstance(engine::scene::PartClass(), "Owner");
-			Store_.Set(model, Character{model, humanoid, owner});
+			Lease =
+				engine::scene::AcquireDriver(Store_, humanoid, engine::scene::DriverKind::Bot, NULL_ENTITY);
+			REQUIRE(Lease != 0);
 			return humanoid;
 		}
 
-		Vector3 Direction(Entity humanoid) {
-			return Store_.Get<Humanoid>(humanoid)->MoveDirection;
+		// What the driver of `Owned` writes, as a host applies a client's move.
+		void Drive(Entity humanoid, const Vector3 &move, bool jump = false) {
+			REQUIRE(engine::scene::WriteIntent(Store_, humanoid, Lease, move, jump));
 		}
+
+		Vector3 Direction(Entity humanoid) {
+			return engine::scene::CommandOf(Store_, humanoid).Move;
+		}
+
+		uint32_t Lease = 0;
 
 		// One frame of a writer: roll last frame's keys under, set this
 		// frame's, and keep the press edges for whichever tick reads them. The
@@ -256,15 +261,14 @@ TEST_CASE("a keyboardless authority leaves an owned character alone", "[scene][m
 	const Entity mine = world.Owned();
 
 	// What the host just applied on this client's behalf.
-	world.Store_.GetMutable<Humanoid>(mine)->MoveDirection = Vector3{1.0f, 0.0f, 0.0f};
-	world.Store_.GetMutable<Humanoid>(mine)->JumpRequested = true;
+	world.Drive(mine, Vector3{1.0f, 0.0f, 0.0f}, true);
 
 	// The authority's own keyboard, which nobody is touching.
 	REQUIRE(world.Store_.Resource<engine::scene::LocalPlayer>() == nullptr);
 	UpdateCharacterControl(world.Store_);
 
 	CHECK(world.Direction(mine).X == Approx(1.0f));
-	CHECK(world.Store_.Get<Humanoid>(mine)->JumpRequested);
+	CHECK(engine::scene::CommandOf(world.Store_, mine).Jump);
 }
 
 TEST_CASE("a keyboardless world still drives characters nobody owns", "[scene][moveinput]") {
@@ -276,7 +280,7 @@ TEST_CASE("a keyboardless world still drives characters nobody owns", "[scene][m
 	const Entity npc = world.Npc();
 	const Entity mine = world.Owned();
 
-	world.Store_.GetMutable<Humanoid>(mine)->MoveDirection = Vector3{1.0f, 0.0f, 0.0f};
+	world.Drive(mine, Vector3{1.0f, 0.0f, 0.0f});
 	world.Frame({KeyCode::W});
 	UpdateCharacterControl(world.Store_);
 
@@ -284,19 +288,4 @@ TEST_CASE("a keyboardless world still drives characters nobody owns", "[scene][m
 	// sent. One pass, two rules, and the ownership is what separates them.
 	CHECK(world.Direction(npc).Z == Approx(-1.0f));
 	CHECK(world.Direction(mine).X == Approx(1.0f));
-}
-
-TEST_CASE("an owned character with no owner entity is still an NPC", "[scene][moveinput]") {
-	// `Character::Owner` is the test rather than the presence of a `Character`,
-	// because a host spawns the component for scenery characters too. A null
-	// owner means nobody is at a keyboard for it.
-	World world;
-	const Entity humanoid = world.Npc();
-	const Entity model = world.Store_.CreateInstance(engine::scene::PartClass(), "Model");
-	world.Store_.Set(model, Character{model, humanoid, NULL_ENTITY});
-
-	world.Frame({KeyCode::W});
-	UpdateCharacterControl(world.Store_);
-
-	CHECK(world.Direction(humanoid).Z == Approx(-1.0f));
 }

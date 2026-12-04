@@ -179,10 +179,10 @@ ordered lists; what belongs here is what a reviewer should refuse.
 - **`StarterGui` → `PlayerGui` is `gui::ResetPlayerGui`'s and cannot be here.**
   This module may not link `gui`. Whoever spawns calls both, which is why
   `UpdateRespawns` hands back who it spawned instead of finishing the job.
-- **The per-spawn half is the authority's and must not move into
-  `SetPlayerCharacter`.** That function is also what a *client* runs when a
-  `PlayerCharacter` arrives over the wire, and a client clearing its own
-  `Backpack` would be fighting the replication that fills it.
+- **The per-spawn half is the authority's and must not move into the
+  possession transaction.** `SetActiveCharacter` also runs when a script swaps
+  between bodies it already has, which is not a spawn, and a client clearing
+  its own `Backpack` would be fighting the replication that fills it.
 
 **Everything under a `Player` is that player's**, which `PlayerOwning` already
 said and the three new containers inherit for free. A container added beside them
@@ -315,10 +315,23 @@ Two things about the delay are load-bearing:
   `just replay-check` would fail a long way from here.
 - **`RemoveCharacter` stops, then destroys, then releases**, and that order is
   not tidiness. `Player.CharacterRemoving` rides
-  `Store::OnDescendantRemoving` and filters on `Character::Owner`, so releasing
+  `Store::OnDescendantRemoving` and filters on `PossessorOf`, so releasing
   first fired the signal for nobody on every respawn - and the queued half then
-  reports it with a handle nothing can read. `StopCharacter` is called directly
-  so the release no longer has to happen first to do its job.
+  reports it with a handle nothing can read.
+
+## Who keeps a character is the `Player`'s roster, and who drives one is a lease
+
+`PlayerCharacters` on the `Player` is the one record of which models a player
+keeps and which one it possesses; nothing on the model names a player, and
+`PlayerOf` scans rosters. `CharacterIntent` on the `Humanoid` is the one input
+the step reads, written only under the current lease generation. Refuse:
+
+- **A back-reference from a character to its player.** It is the second copy
+  `Character::Owner` was, and the two disagree the first time a roster changes.
+  `RosterMember` is a tag and names nobody.
+- **A write to `Humanoid::MoveDirection` as input.** It is the step's output.
+- **A `Player` lease from anywhere but `SetActiveCharacter`.** Possession
+  outranks every driver, and a second door would let two players steer one body.
 
 ## `Part` is a class, not a component
 

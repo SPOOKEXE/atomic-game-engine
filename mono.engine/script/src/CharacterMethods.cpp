@@ -1,0 +1,227 @@
+// See `CharacterMethods.hpp`.
+
+#include "CharacterMethods.hpp"
+
+#include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Instance.hpp>
+#include <engine/ecs/Store.hpp>
+#include <engine/scene/Services.hpp>
+#include <engine/scene/characters/CharacterOutfits.hpp>
+#include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/characters/Intent.hpp>
+#include <engine/script/ScriptCall.hpp>
+
+#include <cmath>
+#include <limits>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace engine::script {
+
+	namespace {
+		using ecs::Entity;
+
+		// A write on a replica would be overwritten by the next delta, so it
+		// is refused by name instead of half working.
+		void RequireAuthority(ScriptCall &call, const char *method) {
+			if ((call.Role().Client && !call.Role().Server) || call.World().AdoptOnly()) {
+				call.Raise((std::string(method) + " is the server's; a client cannot change it").c_str());
+			}
+		}
+
+		void RequireClass(ScriptCall &call, std::string_view klass, const char *method) {
+			if (!call.World().IsA(call.Subject(), ecs::Classes::Find(core::Name(klass)))) {
+				call.Raise((std::string(method) + " is a " + std::string(klass) + " method").c_str());
+			}
+		}
+
+		core::Vector3 ReadVector3(ScriptCall &call, size_t index, const char *method) {
+			ecs::AttributeValue value;
+			call.ReadAttribute(index, value);
+			if (value.Type != ecs::PropertyType::Vector3 || !std::isfinite(value.Vector3.X) ||
+				!std::isfinite(value.Vector3.Y) || !std::isfinite(value.Vector3.Z)) {
+				call.Raise((std::string(method) + " needs a finite Vector3").c_str());
+			}
+			return value.Vector3;
+		}
+
+		// An optional instance argument: null for absent or nil.
+		Entity OptionalInstance(ScriptCall &call, size_t index) {
+			return call.Arguments() <= index || call.IsNil(index) ? ecs::NULL_ENTITY : call.AsInstance(index);
+		}
+
+		// The humanoid of the character model an argument names. Raises for
+		// anything that is not one.
+		Entity CharacterHumanoid(ScriptCall &call, size_t index, const char *method) {
+			const Entity model = call.AsInstance(index);
+			const Entity humanoid = scene::HumanoidOfCharacter(call.World(), model);
+			if (humanoid == ecs::NULL_ENTITY) {
+				call.Raise((std::string(method) + " needs a character model with a Humanoid").c_str());
+			}
+			return humanoid;
+		}
+
+		// A lease token: a whole number in the generation's range.
+		uint32_t ReadToken(ScriptCall &call, size_t index, const char *method) {
+			const double token = call.AsNumber(index);
+			if (!(token >= 0.0) || token > static_cast<double>(std::numeric_limits<uint32_t>::max()) ||
+				std::floor(token) != token) {
+				call.Raise((std::string(method) + " needs a token from AcquireDriver").c_str());
+			}
+			return static_cast<uint32_t>(token);
+		}
+	}
+
+	void HumanoidMove(ScriptCall &call) {
+		ecs::Store &store = call.World();
+		if (!store.Has<scene::Humanoid>(call.Subject())) {
+			call.Raise("Move is a Humanoid method");
+		}
+		RequireAuthority(call, "Humanoid:Move");
+		core::Vector3 direction = ReadVector3(call, 0, "Humanoid:Move");
+
+		// Roblox turns the direction by the camera's heading. Only a world with
+		// a camera controller has one; a dedicated server ignores the flag.
+		if (call.OptionalBoolean(1, false)) {
+			if (const auto *camera = store.Resource<scene::CameraController>()) {
+				const core::Vector3 forward = scene::CameraHeading(*camera);
+				const core::Vector3 right{-forward.Z, 0.0f, forward.X};
+				direction = right * direction.X + forward * -direction.Z;
+			}
+		}
+
+		const uint32_t lease = scene::ImplicitScriptDriver(store, call.Subject());
+		(void)scene::WriteIntent(store, call.Subject(), lease, direction, false);
+	}
+
+	void PlayerGetCharacters(ScriptCall &call) {
+		RequireClass(call, "Player", "GetCharacters");
+		const std::vector<Entity> roster = scene::RosterOf(call.World(), call.Subject());
+		call.ReturnInstances(roster);
+	}
+
+	void PlayerAddCharacter(ScriptCall &call) {
+		RequireClass(call, "Player", "AddCharacter");
+		RequireAuthority(call, "Player:AddCharacter");
+		call.ReturnBoolean(scene::AddRosterCharacter(call.World(), call.Subject(), call.AsInstance(0)));
+	}
+
+	void PlayerRemoveCharacter(ScriptCall &call) {
+		RequireClass(call, "Player", "RemoveCharacter");
+		RequireAuthority(call, "Player:RemoveCharacter");
+		call.ReturnBoolean(scene::RemoveRosterCharacter(call.World(), call.Subject(), call.AsInstance(0)));
+	}
+
+	void PlayerSetActiveCharacter(ScriptCall &call) {
+		RequireClass(call, "Player", "SetActiveCharacter");
+		RequireAuthority(call, "Player:SetActiveCharacter");
+		call.ReturnBoolean(
+			scene::SetActiveCharacter(call.World(), call.Subject(), OptionalInstance(call, 0))
+		);
+	}
+
+	void CharacterServiceCreateCharacter(ScriptCall &call) {
+		RequireClass(call, "CharacterService", "CreateCharacter");
+		RequireAuthority(call, "CharacterService:CreateCharacter");
+		ecs::Store &store = call.World();
+
+		core::Name name("Character");
+		core::Name outfit(scene::DEFAULT_OUTFIT);
+		core::CFrame frame;
+		Entity parent = ecs::NULL_ENTITY;
+		if (call.Arguments() > 0 && !call.IsNil(0)) {
+			std::vector<std::string> fields;
+			call.ReadFieldNames(0, fields);
+			for (const std::string &field : fields) {
+				bool read = true;
+				if (field == "Name") {
+					read = call.ReadFieldProperty(0, field, ecs::PropertyType::Name, {}, &name);
+				} else if (field == "Outfit") {
+					read = call.ReadFieldProperty(0, field, ecs::PropertyType::Name, {}, &outfit);
+				} else if (field == "CFrame") {
+					read = call.ReadFieldProperty(0, field, ecs::PropertyType::CFrame, {}, &frame);
+				} else if (field == "Parent") {
+					read = call.ReadFieldProperty(0, field, ecs::PropertyType::Reference, {}, &parent);
+				} else {
+					call.Raise(("CreateCharacter: unknown option '" + field + "'").c_str());
+				}
+				if (!read) {
+					call.Raise(("CreateCharacter: option '" + field + "' has the wrong type").c_str());
+				}
+			}
+		}
+		if (!outfit.IsValid() || scene::FindOutfit(outfit.Text()) == nullptr) {
+			call.Raise("CreateCharacter: Outfit names no preset; see GetOutfits");
+		}
+		if (parent != ecs::NULL_ENTITY && !store.Alive(parent)) {
+			call.Raise("CreateCharacter: Parent is not a live instance");
+		}
+
+		scene::CharacterDesc desc;
+		desc.Frame = frame;
+		const std::string label = name.IsValid() ? std::string(name.Text()) : std::string("Character");
+		desc.Name = label;
+		desc.Outfit = outfit.Text();
+		const Entity model = scene::MakeCharacter(store, desc);
+		if (model == ecs::NULL_ENTITY) {
+			call.Raise("CreateCharacter: this world has no Workspace to build in");
+		}
+		if (parent != ecs::NULL_ENTITY) {
+			(void)store.SetParent(model, parent);
+		}
+		call.ReturnInstance(model);
+	}
+
+	void CharacterServiceGetOutfits(ScriptCall &call) {
+		RequireClass(call, "CharacterService", "GetOutfits");
+		std::vector<std::string_view> names;
+		for (const scene::OutfitPreset &preset : scene::OutfitPresets()) {
+			names.push_back(preset.Name);
+		}
+		call.ReturnStrings(names);
+	}
+
+	void CharacterServiceAcquireDriver(ScriptCall &call) {
+		RequireClass(call, "CharacterService", "AcquireDriver");
+		RequireAuthority(call, "CharacterService:AcquireDriver");
+		const Entity humanoid = CharacterHumanoid(call, 0, "AcquireDriver");
+		const std::optional<scene::DriverKind> kind = scene::ParseDriverKind(call.AsString(1));
+		if (!kind || *kind == scene::DriverKind::None || *kind == scene::DriverKind::Player) {
+			call.Raise("AcquireDriver: kind must be \"Script\", \"Bot\" or \"Replay\"");
+		}
+		const uint32_t token = scene::AcquireDriver(call.World(), humanoid, *kind, ecs::NULL_ENTITY);
+		if (token == 0) {
+			call.ReturnNil();
+			return;
+		}
+		call.ReturnNumber(static_cast<double>(token));
+	}
+
+	void CharacterServiceSetIntent(ScriptCall &call) {
+		RequireClass(call, "CharacterService", "SetIntent");
+		RequireAuthority(call, "CharacterService:SetIntent");
+		const Entity humanoid = CharacterHumanoid(call, 0, "SetIntent");
+		const uint32_t token = ReadToken(call, 1, "SetIntent");
+		const core::Vector3 move = ReadVector3(call, 2, "SetIntent");
+		const bool jump = call.OptionalBoolean(3, false);
+		const core::Vector3 facing =
+			call.Arguments() > 4 && !call.IsNil(4) ? ReadVector3(call, 4, "SetIntent") : core::Vector3{};
+		call.ReturnBoolean(scene::WriteIntent(call.World(), humanoid, token, move, jump, facing));
+	}
+
+	void CharacterServiceReleaseDriver(ScriptCall &call) {
+		RequireClass(call, "CharacterService", "ReleaseDriver");
+		RequireAuthority(call, "CharacterService:ReleaseDriver");
+		const Entity humanoid = CharacterHumanoid(call, 0, "ReleaseDriver");
+		(void)scene::ReleaseDriver(call.World(), humanoid, ReadToken(call, 1, "ReleaseDriver"));
+	}
+
+	void CharacterServiceGetDriver(ScriptCall &call) {
+		RequireClass(call, "CharacterService", "GetDriver");
+		const Entity humanoid = CharacterHumanoid(call, 0, "GetDriver");
+		call.ReturnString(scene::DescribeDriverKind(scene::DriverOf(call.World(), humanoid)));
+	}
+}

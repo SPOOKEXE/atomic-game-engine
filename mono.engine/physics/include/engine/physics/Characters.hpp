@@ -31,6 +31,7 @@ namespace engine::ecs {
 namespace engine::scene {
 	struct Collider;
 	struct Humanoid;
+	struct IntentCommand;
 	struct Motion;
 }
 
@@ -175,8 +176,9 @@ namespace engine::physics {
 	// @param store    The world whose static index and `scene::Gravity` are asked.
 	// @param body     The body, never its own obstacle.
 	// @param collider The body's collider.
-	// @param humanoid The humanoid driving it; `Grounded` is written and the jump consumed.
-	// @param facing   What `scene::ShiftLockFacing` answered for this body.
+	// @param humanoid The humanoid driving it; `Grounded` and `MoveDirection` are written.
+	// @param command  The intent this tick acts on, as `scene::CommandOf` gives the authority.
+	// @param facing   What `scene::FacingFor` answered for this body.
 	// @param delta    The tick's length, in seconds.
 	// @param frame    The body's pose, advanced.
 	// @param motion   The body's velocity, advanced.
@@ -185,6 +187,7 @@ namespace engine::physics {
 		ecs::Entity body,
 		const scene::Collider &collider,
 		scene::Humanoid &humanoid,
+		const scene::IntentCommand &command,
 		const std::optional<core::Vector3> &facing,
 		float delta,
 		core::CFrame &frame,

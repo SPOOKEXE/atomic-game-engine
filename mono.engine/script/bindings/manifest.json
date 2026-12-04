@@ -879,9 +879,10 @@
 				{"name": "Grounded", "type": "bool", "kind": "computed", "bytes": 1, "writable": false, "nullable": false, "reads": ["scene.Humanoid"], "writes": []},
 				{"name": "Health", "type": "float", "kind": "computed", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.Humanoid"], "writes": ["scene.Humanoid"]},
 				{"name": "HipHeight", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.Humanoid"], "writes": ["scene.Humanoid"]},
+				{"name": "Jump", "type": "bool", "kind": "structural", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.CharacterIntent"], "writes": ["scene.CharacterIntent"]},
 				{"name": "JumpPower", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.Humanoid"], "writes": ["scene.Humanoid"]},
 				{"name": "MaxHealth", "type": "float", "kind": "computed", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.Humanoid"], "writes": ["scene.Humanoid"]},
-				{"name": "MoveDirection", "type": "Vector3", "kind": "field", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.Humanoid"], "writes": ["scene.Humanoid"]},
+				{"name": "MoveDirection", "type": "Vector3", "kind": "computed", "bytes": 12, "writable": false, "nullable": false, "reads": ["scene.Humanoid"], "writes": []},
 				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
 				{"name": "Parent", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["ecs.Hierarchy"], "writes": ["ecs.Hierarchy"]},
 				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
@@ -4648,6 +4649,7 @@
 			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Service", "scene.StarterPlayer"],
 			"properties": [
 				{"name": "CharacterController", "type": "Instance", "kind": "field", "bytes": 8, "writable": true, "nullable": false, "reads": ["scene.StarterPlayer"], "writes": ["scene.StarterPlayer"]},
+				{"name": "CharacterOutfit", "type": "Name", "kind": "structural", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.CharacterOutfit"], "writes": ["scene.CharacterOutfit"]},
 				{"name": "Fixture", "type": "bool", "kind": "computed", "bytes": 1, "writable": false, "nullable": false, "reads": ["scene.Service"], "writes": []},
 				{"name": "LoadDefaultPlayerScripts", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.StarterPlayer"], "writes": ["scene.StarterPlayer"]},
 				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
@@ -4733,13 +4735,27 @@
 			]
 		},
 		{
+			"name": "CharacterService",
+			"parent": "Service",
+			"constructible": false,
+			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Service"],
+			"properties": [
+				{"name": "Fixture", "type": "bool", "kind": "computed", "bytes": 1, "writable": false, "nullable": false, "reads": ["scene.Service"], "writes": []},
+				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
+				{"name": "Parent", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["ecs.Hierarchy"], "writes": ["ecs.Hierarchy"]},
+				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
+				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
+				{"name": "Scope", "type": "enum", "kind": "computed", "bytes": 4, "writable": true, "nullable": false, "enum": "ServiceScope", "reads": ["scene.Service"], "writes": ["scene.Service"]}
+			]
+		},
+		{
 			"name": "Player",
 			"parent": "Instance",
 			"constructible": true,
 			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.PlayerIdentity", "scene.PlayerNetworkComponent"],
 			"properties": [
 				{"name": "Backpack", "type": "Instance", "kind": "computed", "bytes": 8, "writable": false, "nullable": false, "reads": [], "writes": []},
-				{"name": "Character", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["scene.PlayerCharacter"], "writes": ["scene.PlayerCharacter"]},
+				{"name": "Character", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["scene.PlayerCharacters"], "writes": ["scene.PlayerCharacters"]},
 				{"name": "DisplayName", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.PlayerIdentity"], "writes": ["scene.PlayerIdentity"]},
 				{"name": "LocalSimulatedNetworkLatency", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.PlayerNetworkComponent"], "writes": ["scene.PlayerNetworkComponent"]},
 				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},

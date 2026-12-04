@@ -22,6 +22,7 @@
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/ecs/Instance.hpp>
+#include <engine/scene/characters/Intent.hpp>
 
 #include <cstdint>
 #include <optional>
@@ -227,12 +228,13 @@ namespace engine::scene {
 		// no padding between this and the vector below it.
 		ecs::Entity RootPart;
 
-		// Which way the character has been told to go, in world space.
+		// Which way the character walked on the last step, in world space.
 		//
-		// **A direction and not a velocity**, which is Roblox's `MoveDirection`
-		// and is the right split: how fast it goes is `WalkSpeed`, and a
-		// controller that wrote a velocity would make every speed change a change
-		// to whatever last wrote the direction.
+		// **The committed output, not the input.** `StepCharacters` writes it
+		// from the `CharacterIntent` it acted on, which is Roblox's
+		// `MoveDirection`: read-only to scripts, which steer through
+		// `Humanoid:Move` or a driver lease instead. A direction and not a
+		// velocity: how fast it goes is `WalkSpeed`.
 		core::Vector3 MoveDirection;
 
 		// How fast it walks, in metres per second.
@@ -307,14 +309,6 @@ namespace engine::scene {
 		// Whether something is under it, as of the last step.
 		bool Grounded = false;
 
-		// Whether it has been told to jump. Cleared once the jump is applied.
-		//
-		// **A request rather than an act**, because the tick that reads input and
-		// the tick that moves a body are not the same one - a controller that
-		// applied the impulse where the key was read would apply it outside the
-		// physics step.
-		bool JumpRequested = false;
-
 		// Whether the controller may move it.
 		bool Enabled = true;
 
@@ -330,14 +324,12 @@ namespace engine::scene {
 		// @since v0.18
 		bool AutoRotate = true;
 
-		// **No `Reserved` here, and that is a measured statement rather than an
-		// omission.** An `ecs::Entity` aligns to eight, so this object rounds up
-		// to a multiple of eight whatever is in it, and the four bools land
-		// exactly on a boundary: 8 + 12 + 24 + 4 is 48. The named run this used
-		// to carry existed to swallow the round-up, and deleting `Radius` took
-		// the four bytes it was swallowing. `engine.scene.controls` measures the
-		// size against the sum of the members, so a field added in the middle
-		// fails there rather than writing uninitialised bytes into a snapshot.
+		// Explicit padding. An `ecs::Entity` aligns to eight, so this object
+		// rounds up to a multiple of eight: 8 + 12 + 24 + 3 + 1 is 48.
+		// `engine.scene.controls` measures the size against the sum of the
+		// members, so a field added in the middle fails there rather than
+		// writing uninitialised bytes into a snapshot.
+		uint8_t Reserved = 0;
 	};
 
 	// Whether a humanoid has run out of life.
@@ -506,19 +498,25 @@ namespace engine::scene {
 	//         focused.
 	AimIntent ReadAimIntent(const ecs::Store &store);
 
-	// Turns this frame's input into a `Humanoid::MoveDirection`.
+	// Turns this frame's keyboard into `CharacterIntent`.
 	//
 	// **Relative to the camera's yaw, which is why it is here and not in
 	// `physics`.** W means "away from the camera" and not "along +Z", and the
-	// camera's yaw is `CameraController::Angles`. A controller that did not know
-	// about the camera would make every game write this itself.
+	// camera's yaw is `CameraController::Angles`.
+	//
+	// With a `LocalPlayer`, it writes that player's active character through
+	// the `Player` lease the possession transaction granted. Without one (a
+	// test world, an example scene with no `Players`), it steers every humanoid
+	// no driver holds; a character with any lease is left to its driver.
 	//
 	// @param store The world.
 	// @return How many humanoids were driven.
 	size_t UpdateCharacterControl(ecs::Store &store);
 
-	// Applies each humanoid's move direction and jump to its body, plus any
-	// `RootMotionDrive` recorded for that body this tick.
+	// Applies each humanoid's `CharacterIntent` to its body, plus any
+	// `RootMotionDrive` recorded for that body this tick, and commits
+	// `Humanoid::MoveDirection`. A latched jump is consumed whether or not the
+	// body was on the ground to take it.
 	//
 	// **In the simulation and against the fixed tick**, because it writes a
 	// `Motion` the physics step integrates. `UpdateCharacterControl` may run in
@@ -552,20 +550,28 @@ namespace engine::scene {
 	std::optional<core::Vector3>
 	ShiftLockFacing(const CameraController *camera, ecs::Entity cameraRoot, ecs::Entity body);
 
+	// The facing a step turns toward: the intent's when it names one, otherwise
+	// what shift lock asked for, otherwise nothing (face the walk).
+	std::optional<core::Vector3>
+	FacingFor(const IntentCommand &command, const std::optional<core::Vector3> &shiftLock);
+
 	// Drives one humanoid's body for a tick: the walk replaces the horizontal
-	// velocity, a jump requested on the ground sets the vertical, and the body
-	// turns toward `facing`, or its walk, at the character turn rate.
+	// velocity, a jump on the ground sets the vertical, and the body turns
+	// toward `facing`, or its walk, at the character turn rate. Commits
+	// `command.Move` as `Humanoid::MoveDirection`.
 	//
 	// `StepCharacters` runs it for every humanoid. A client runs it for the
 	// character it predicts, so the two drive a body the same way.
 	//
-	// @param humanoid The humanoid; its jump request is consumed.
+	// @param humanoid The humanoid; its committed direction is written.
+	// @param command  What the intent asks for this tick.
 	// @param motion   The body's velocity, written.
 	// @param frame    The body's pose, for the facing turn.
-	// @param facing   What `ShiftLockFacing` answered.
+	// @param facing   What `FacingFor` answered.
 	// @param delta    The tick's length, in seconds.
 	void DriveHumanoid(
 		Humanoid &humanoid,
+		const IntentCommand &command,
 		Motion &motion,
 		const core::CFrame &frame,
 		const std::optional<core::Vector3> &facing,

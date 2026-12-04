@@ -35,6 +35,14 @@ TEST_SUITE_ID("engine.script.portaltransferprocess")
 TEST_DEPENDS("engine.script.portaltransfer")
 TEST_DEPENDS("engine.world.hostlink")
 
+namespace {
+	// The intent row a carried or applied move wrote, as the step reads it.
+	engine::scene::CharacterIntent &IntentOf(engine::ecs::Store &store, engine::ecs::Entity humanoid) {
+		REQUIRE(store.Has<engine::scene::CharacterIntent>(humanoid));
+		return *store.GetMutable<engine::scene::CharacterIntent>(humanoid);
+	}
+}
+
 using namespace engine;
 
 namespace {
@@ -103,8 +111,8 @@ TEST_CASE("portal transfer process child", "[.portal-transfer-child]") {
 		REQUIRE(scene::PlayerCount(store) == 1);
 		const auto rig = *store.Get<scene::Character>(scene::CharacterOf(store, player));
 		CHECK(store.Get<scene::Humanoid>(rig.Humanoid)->Health == 57);
-		CHECK(store.Get<scene::Humanoid>(rig.Humanoid)->MoveDirection == core::Vector3{0, 0, 1});
-		CHECK(store.Get<scene::Humanoid>(rig.Humanoid)->JumpRequested);
+		CHECK(IntentOf(store, rig.Humanoid).MoveDirection == core::Vector3{0, 0, 1});
+		CHECK(IntentOf(store, rig.Humanoid).Jump);
 		CHECK(store.Get<scene::Motion>(rig.Root)->Linear == core::Vector3{3, 4, -8});
 		CHECK(store.Get<scene::Motion>(rig.Root)->Angular == core::Vector3{1, 2, 3});
 		CHECK(store.Get<scene::Transform>(rig.Root)->Frame.Position == core::Vector3{100, 12.5f, 20});

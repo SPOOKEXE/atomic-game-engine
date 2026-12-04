@@ -454,6 +454,13 @@ declare extern type InstanceSignal with
 	function Once(self, handler: (instance: Instance) -> ()): RBXScriptConnection
 end
 
+-- `Player.CharacterRosterChanged`, which takes no arguments: a handler reads
+-- `GetCharacters()`.
+declare extern type RosterSignal with
+	function Connect(self, handler: () -> ()): RBXScriptConnection
+	function Once(self, handler: () -> ()): RBXScriptConnection
+end
+
 -- `AncestryChanged` is the one that takes two: what moved, and where it is now.
 declare extern type AncestrySignal with
 	function Connect(self, handler: (instance: Instance, parent: Instance) -> ()): RBXScriptConnection
@@ -2460,11 +2467,14 @@ declare extern type Humanoid extends Instance with
 	read Grounded: boolean
 	Health: number
 	HipHeight: number
+	Jump: boolean
 	JumpPower: number
 	MaxHealth: number
-	MoveDirection: Vector3
+	read MoveDirection: Vector3
 	RootPart: Instance
 	WalkSpeed: number
+	-- Steers through a script lease taken when nothing else drives it. relativeToCamera is ignored where there is no camera (a dedicated server).
+	function Move(self, direction: Vector3, relativeToCamera: boolean?): ()
 end
 
 declare extern type Light extends Instance with
@@ -4102,6 +4112,8 @@ end
 
 declare extern type StarterPlayer extends Service with
 	CharacterController: Instance
+	read CharacterOutfit: string
+	write CharacterOutfit: string?
 	LoadDefaultPlayerScripts: boolean
 end
 
@@ -4133,10 +4145,20 @@ declare extern type ChatService extends Service with
 	function GetRecentMessages(self): { ChatMessage }
 end
 
+declare extern type CharacterService extends Service with
+	function CreateCharacter(self, options: { Name: string?, CFrame: CFrame?, Outfit: string?, Parent: Instance? }?): Model
+	function GetOutfits(self): { string }
+	function AcquireDriver(self, character: Model, kind: "Script" | "Bot" | "Replay"): number?
+	function SetIntent(self, character: Model, token: number, move: Vector3, jump: boolean, facing: Vector3?): boolean
+	function ReleaseDriver(self, character: Model, token: number): ()
+	function GetDriver(self, character: Model): string
+end
+
 -- One occupant. `LoadCharacter`, `CharacterAdded` and
 -- `CharacterRemoving` are inherited from `Instance` and are about
--- this one: the first destroys the old body and spawns a new one at
--- `SpawnLocation`, and the other two fire when it arrives and goes.
+-- this one: the first destroys the possessed body and spawns a new one
+-- at `SpawnLocation`, and the other two fire when the active character
+-- arrives and goes. The roster methods below keep several characters.
 -- `PlayerGui`, `PlayerScripts`, `Backpack` and `StarterGear` are the
 -- four containers a join makes, and every one of them is private to
 -- this player on the wire.
@@ -4152,6 +4174,11 @@ declare extern type Player extends Instance with
 	read StarterGear: Instance
 	Team: Instance
 	read UserId: number
+	CharacterRosterChanged: RosterSignal
+	function GetCharacters(self): { Model }
+	function AddCharacter(self, character: Model): boolean
+	function RemoveCharacter(self, character: Model): boolean
+	function SetActiveCharacter(self, character: Model?): boolean
 end
 
 declare extern type Team extends Instance with
@@ -5498,6 +5525,7 @@ type Services = {
 	Players: Players,
 	Teams: Teams,
 	ChatService: ChatService,
+	CharacterService: CharacterService,
 	RunService: RunService,
 	MessagingService: MessagingService,
 	TeleportService: TeleportService,

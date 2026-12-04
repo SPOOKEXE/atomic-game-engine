@@ -322,11 +322,14 @@ namespace engine::physics {
 		}
 
 		// The humanoid driving a root body, if any.
-		const scene::Humanoid *HumanoidOf(ecs::Store &store, ecs::Entity body) {
+		const scene::Humanoid *HumanoidOf(ecs::Store &store, ecs::Entity body, ecs::Entity *row = nullptr) {
 			const scene::Humanoid *found = nullptr;
 			store.Each<const scene::Humanoid>([&](ecs::Entity entity, const scene::Humanoid &humanoid) {
 				const ecs::Entity root = humanoid.RootPart == ecs::NULL_ENTITY ? entity : humanoid.RootPart;
-				if (root == body) found = &humanoid;
+				if (root == body) {
+					found = &humanoid;
+					if (row != nullptr) *row = entity;
+				}
 			});
 			return found;
 		}
@@ -727,9 +730,9 @@ namespace engine::physics {
 			const auto *local = store.Resource<scene::LocalPlayer>();
 			if (local == nullptr || local->Instance == ecs::NULL_ENTITY) return false;
 			if (scene::NetworkOwnerOf(store, body) == local->Instance) return true;
-			const auto *character = store.Get<scene::PlayerCharacter>(local->Instance);
-			return character != nullptr && character->Model != ecs::NULL_ENTITY &&
-				   store.IsDescendantOf(body, character->Model) && HumanoidOf(store, body) != nullptr;
+			const ecs::Entity model = scene::CharacterOf(store, local->Instance);
+			return model != ecs::NULL_ENTITY && store.IsDescendantOf(body, model) &&
+				   HumanoidOf(store, body) != nullptr;
 		}
 
 		// A body this replica predicts that the authority says is riding, and
@@ -870,10 +873,19 @@ namespace engine::physics {
 				// Forward along the throat: the move input, read in the entry
 				// chart the camera still uses, carried onto the surface. No input
 				// stands still; reversed input turns round.
-				if (const scene::Humanoid *humanoid = HumanoidOf(store, entity)) {
-					const Double4 wanted =
-						wormhole::AlongAxes(axes, VectorToChart(*pair, entry, humanoid->MoveDirection));
-					const double input = humanoid->MoveDirection.Magnitude();
+				// The authority steers by the intent and commits it, as
+				// `StepCharacters` does for a body it moves; a replica predicts
+				// from the committed direction it was sent.
+				ecs::Entity row = ecs::NULL_ENTITY;
+				if (const scene::Humanoid *humanoid = HumanoidOf(store, entity, &row)) {
+					core::Vector3 move = humanoid->MoveDirection;
+					if (!store.AdoptOnly()) {
+						move = scene::CommandOf(store, row).Move;
+						store.GetMutable<scene::Humanoid>(row)->MoveDirection = move;
+						humanoid = store.Get<scene::Humanoid>(row);
+					}
+					const Double4 wanted = wormhole::AlongAxes(axes, VectorToChart(*pair, entry, move));
+					const double input = move.Magnitude();
 					if (input > 0.0 && wormhole::SteerRider(pair->Shape, rider, wanted))
 						rider.Speed = input * humanoid->WalkSpeed;
 					else

@@ -207,6 +207,12 @@ declare interface InstanceSignal {
 	Once(handler: (instance: Instance) => void): RBXScriptConnection;
 }
 
+// `Player.CharacterRosterChanged`, matching the Luau half.
+declare interface RosterSignal {
+	Connect(handler: () => void): RBXScriptConnection;
+	Once(handler: () => void): RBXScriptConnection;
+}
+
 declare interface AncestrySignal {
 	Connect(handler: (instance: Instance, parent: Instance) => void): RBXScriptConnection;
 	Once(handler: (instance: Instance, parent: Instance) => void): RBXScriptConnection;
@@ -2235,11 +2241,13 @@ declare interface Humanoid extends Instance {
 	readonly Grounded: boolean;
 	Health: number;
 	HipHeight: number;
+	Jump: boolean;
 	JumpPower: number;
 	MaxHealth: number;
-	MoveDirection: Vector3;
+	readonly MoveDirection: Vector3;
 	RootPart: Instance;
 	WalkSpeed: number;
+	Move(direction: Vector3, relativeToCamera?: boolean): void;
 }
 
 declare interface Light extends Instance {
@@ -3803,6 +3811,7 @@ declare interface StarterPack extends Service {
 
 declare interface StarterPlayer extends Service {
 	CharacterController: Instance;
+	CharacterOutfit: string;
 	LoadDefaultPlayerScripts: boolean;
 }
 
@@ -3829,6 +3838,15 @@ declare interface ChatService extends Service {
 	GetRecentMessages(): ChatMessage[];
 }
 
+declare interface CharacterService extends Service {
+	CreateCharacter(options?: { Name?: string; CFrame?: CFrame; Outfit?: string; Parent?: Instance }): Model;
+	GetOutfits(): string[];
+	AcquireDriver(character: Model, kind: "Script" | "Bot" | "Replay"): number | undefined;
+	SetIntent(character: Model, token: number, move: Vector3, jump: boolean, facing?: Vector3): boolean;
+	ReleaseDriver(character: Model, token: number): void;
+	GetDriver(character: Model): string;
+}
+
 declare interface Player extends Instance {
 	readonly Backpack: Instance;
 	Character: Instance;
@@ -3840,6 +3858,11 @@ declare interface Player extends Instance {
 	readonly StarterGear: Instance;
 	Team: Instance;
 	readonly UserId: number;
+	readonly CharacterRosterChanged: RosterSignal;
+	GetCharacters(): Model[];
+	AddCharacter(character: Model): boolean;
+	RemoveCharacter(character: Model): boolean;
+	SetActiveCharacter(character?: Model | null): boolean;
 }
 
 declare interface Team extends Instance {
@@ -5045,6 +5068,7 @@ declare const game: {
 		(service: "Players"): Players;
 		(service: "Teams"): Teams;
 		(service: "ChatService"): ChatService;
+		(service: "CharacterService"): CharacterService;
 		(service: "RunService"): RunService;
 		(service: "ComputeService"): ComputeService;
 		(service: "UpdateCadenceService"): UpdateCadenceService;

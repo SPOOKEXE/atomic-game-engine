@@ -323,7 +323,7 @@ namespace cadence_native_bench {
 					"cadence native ray did not observe its target"
 				);
 				Require(
-					Near(Storage.Get<scene::Humanoid>(actor.Humanoid)->MoveDirection, Vector3{0, 0, -1}),
+					Near(scene::CommandOf(Storage, actor.Humanoid).Move, Vector3{0, 0, -1}),
 					"cadence native steering changed"
 				);
 				const bool combat =

@@ -1664,7 +1664,11 @@ TEST_CASE(
 			floor.Size = {100, 2, 100};
 			REQUIRE(store.SetParent(scene::MakePart(store, floor), scene::WorkspaceOf(store)));
 		}));
-		const auto move = game::EncodeMoveInput({{0, 0, 1}, false});
+		game::MoveInput walking{{0, 0, 1}, false};
+		REQUIRE(host.Enter([&](Store &store) {
+			walking.PossessionRevision = scene::PossessionRevisionOf(store, original);
+		}));
+		const auto move = game::EncodeMoveInput(walking);
 		for (int tick = 0; tick < 30; ++tick) {
 			poll();
 			(void)client.Submit(client.Applied(), move, now);

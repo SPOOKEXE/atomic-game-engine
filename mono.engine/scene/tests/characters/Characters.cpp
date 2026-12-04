@@ -57,7 +57,6 @@ using engine::scene::MakePart;
 using engine::scene::Motion;
 using engine::scene::NetworkOwnerOf;
 using engine::scene::PartDesc;
-using engine::scene::PlayerCharacter;
 using engine::scene::PoseCharacters;
 using engine::scene::RemoveCharacter;
 using engine::scene::SetPlayerCharacter;
@@ -66,6 +65,17 @@ using engine::scene::Transform;
 using engine::scene::UpdateCharacterControl;
 
 namespace {
+	// The possession changes since the last drain, without the roster records
+	// that accompany them.
+	std::vector<engine::scene::CharacterChange> Possessions(Store &store) {
+		std::vector<engine::scene::CharacterChange> changes;
+		engine::scene::TakeCharacterChanges(store, changes);
+		std::erase_if(changes, [](const engine::scene::CharacterChange &change) {
+			return change.Kind == engine::scene::CharacterChangeKind::Roster;
+		});
+		return changes;
+	}
+
 	// A furnished world: the classes registered, the services installed, and
 	// the two control resources a client would have left behind.
 	struct World {
@@ -248,9 +258,9 @@ TEST_CASE("a keyboard drives one character and never somebody else's", "[scene][
 	// clients in one world with an unscoped `Each` means each machine walks
 	// both characters, and the two fight over one body every tick.
 	CHECK(UpdateCharacterControl(store) == 1);
-	CHECK(store.Get<Humanoid>(store.Get<Character>(myModel)->Humanoid)->MoveDirection.Magnitude() > 0.5f);
+	CHECK(engine::scene::CommandOf(store, store.Get<Character>(myModel)->Humanoid).Move.Magnitude() > 0.5f);
 	CHECK(
-		store.Get<Humanoid>(store.Get<Character>(theirModel)->Humanoid)->MoveDirection.Magnitude() ==
+		engine::scene::CommandOf(store, store.Get<Character>(theirModel)->Humanoid).Move.Magnitude() ==
 		Approx(0.0f)
 	);
 
@@ -320,7 +330,7 @@ TEST_CASE("Player.Character is the one hook a game needs", "[scene][characters]"
 	CHECK(CharacterOf(store, player) == model);
 	CHECK(store.Get<Character>(model)->Root == root);
 	CHECK(store.Get<Character>(model)->Humanoid == humanoid);
-	CHECK(store.Get<Character>(model)->Owner == player);
+	CHECK(engine::scene::PlayerOf(store, model) == player);
 	CHECK(store.Get<Humanoid>(humanoid)->RootPart == root);
 
 	// Ownership of the body follows the assignment, which is what lets the
@@ -334,16 +344,17 @@ TEST_CASE("Player.Character is the one hook a game needs", "[scene][characters]"
 
 	world.Input().Down.Set(KeyCode::W, true);
 	CHECK(UpdateCharacterControl(store) == 1);
-	CHECK(store.Get<Humanoid>(humanoid)->MoveDirection.Magnitude() > 0.5f);
+	CHECK(engine::scene::CommandOf(store, humanoid).Move.Magnitude() > 0.5f);
 
-	// **Released mid-stride, and the body stops.** Without the clear the
-	// humanoid keeps its last direction for ever: the pass that would zero it
-	// only writes the body its owner is allowed to drive, and there is no
-	// owner any more.
+	// **Released mid-stride, and the body stops.** Revoking the lease writes
+	// neutral intent; without it the humanoid would keep its last direction
+	// for ever, because nobody drives it any more.
 	REQUIRE(SetPlayerCharacter(store, player, NULL_ENTITY));
 	CHECK(CharacterOf(store, player) == NULL_ENTITY);
 	CHECK(store.Get<Humanoid>(humanoid)->MoveDirection.Magnitude() == Approx(0.0f));
-	CHECK(store.Get<Character>(model)->Owner == NULL_ENTITY);
+	CHECK(engine::scene::CommandOf(store, humanoid).Move.Magnitude() == Approx(0.0f));
+	CHECK(engine::scene::PossessorOf(store, model) == NULL_ENTITY);
+	CHECK(engine::scene::PlayerOf(store, model) == player);
 	CHECK(UpdateCharacterControl(store) == 0);
 
 	// The camera lets go of a body nobody drives rather than staying on it.
@@ -368,7 +379,7 @@ TEST_CASE("a replicated assignment builds the same rig", "[scene][characters]") 
 
 	const Entity humanoid = store.Get<Character>(model)->Humanoid;
 
-	// **What a client receives: the `PlayerCharacter` row and nothing else
+	// **What a client receives: the `PlayerCharacters` row and nothing else
 	// resolved.** `Character` crosses the wire too, but the two arrive as
 	// separate component streams and the frame between them is real - and a
 	// client whose `SubmitMove` refuses on that frame sends no keys at all.
@@ -376,7 +387,6 @@ TEST_CASE("a replicated assignment builds the same rig", "[scene][characters]") 
 	CHECK(UpdateCharacterControl(store) == 0);
 
 	CHECK(LinkPlayerCharacters(store) == 1);
-	CHECK(store.Get<Character>(model)->Owner == player);
 	CHECK(store.Get<Character>(model)->Humanoid == humanoid);
 
 	// Settled, it costs two reads and reports nothing.
@@ -390,7 +400,8 @@ TEST_CASE("a replicated assignment builds the same rig", "[scene][characters]") 
 	// tick for the life of the world.
 	store.DestroyInstance(model);
 	CHECK(LinkPlayerCharacters(store) == 1);
-	CHECK(store.Get<PlayerCharacter>(player)->Model == NULL_ENTITY);
+	CHECK(CharacterOf(store, player) == NULL_ENTITY);
+	CHECK(engine::scene::RosterOf(store, player).empty());
 	CHECK(LinkPlayerCharacters(store) == 0);
 }
 
@@ -474,8 +485,8 @@ TEST_CASE("a character does not outlive the player it belongs to", "[scene][char
 }
 
 TEST_CASE("an NPC is never collected, because it never had an owner", "[scene][characters]") {
-	// `Character::Owner` is the test rather than the presence of a `Character`,
-	// and a scripted character leaves it null. Collecting those would empty
+	// Roster membership is the test rather than the presence of a `Character`,
+	// and a scripted character is in no roster. Collecting those would empty
 	// every examples scene in the repository on its first tick.
 	World world;
 	Store &store = world.Store_;
@@ -487,7 +498,7 @@ TEST_CASE("an NPC is never collected, because it never had an owner", "[scene][c
 
 	const Character *rig = store.Get<Character>(npc);
 	REQUIRE(rig != nullptr);
-	REQUIRE(rig->Owner == NULL_ENTITY);
+	REQUIRE(engine::scene::PlayerOf(store, npc) == NULL_ENTITY);
 
 	CHECK(engine::scene::ReclaimOrphanedCharacters(store) == 0);
 	CHECK(store.Alive(npc));
@@ -900,21 +911,21 @@ TEST_CASE("a character arriving and leaving is recorded once, in order", "[scene
 	REQUIRE(player != NULL_ENTITY);
 
 	std::vector<engine::scene::CharacterChange> changes;
-	engine::scene::TakeCharacterChanges(store, changes);
+	changes = Possessions(store);
 	CHECK(changes.empty());
 
 	const Entity firstBody = LoadCharacter(store, player);
 	REQUIRE(firstBody != NULL_ENTITY);
 
-	engine::scene::TakeCharacterChanges(store, changes);
+	changes = Possessions(store);
 	REQUIRE(changes.size() == 1);
-	CHECK(changes[0].Added);
+	CHECK(changes[0].Kind == engine::scene::CharacterChangeKind::Added);
 	CHECK(changes[0].Player == player);
 	CHECK(changes[0].Character == firstBody);
 
 	// **Drained, not read**, so a handler that respawns somebody records into an
 	// empty list rather than appending to the one being walked.
-	engine::scene::TakeCharacterChanges(store, changes);
+	changes = Possessions(store);
 	CHECK(changes.empty());
 
 	// **A release that keeps the body is the one departure this queue carries**,
@@ -923,9 +934,9 @@ TEST_CASE("a character arriving and leaving is recorded once, in order", "[scene
 	REQUIRE(SetPlayerCharacter(store, player, NULL_ENTITY));
 	CHECK(store.Alive(firstBody));
 
-	engine::scene::TakeCharacterChanges(store, changes);
+	changes = Possessions(store);
 	REQUIRE(changes.size() == 1);
-	CHECK_FALSE(changes[0].Added);
+	CHECK(changes[0].Kind == engine::scene::CharacterChangeKind::Removing);
 	CHECK(changes[0].Character == firstBody);
 
 	// **A respawn over a live body records the arrival and nothing else.** The
@@ -937,11 +948,11 @@ TEST_CASE("a character arriving and leaving is recorded once, in order", "[scene
 	REQUIRE(thirdBody != NULL_ENTITY);
 	CHECK_FALSE(store.Alive(secondBody));
 
-	engine::scene::TakeCharacterChanges(store, changes);
+	changes = Possessions(store);
 	REQUIRE(changes.size() == 2);
-	CHECK(changes[0].Added);
+	CHECK(changes[0].Kind == engine::scene::CharacterChangeKind::Added);
 	CHECK(changes[0].Character == secondBody);
-	CHECK(changes[1].Added);
+	CHECK(changes[1].Kind == engine::scene::CharacterChangeKind::Added);
 	CHECK(changes[1].Character == thirdBody);
 
 	// **Re-linking the body a player already holds records nothing**, which is
@@ -949,6 +960,6 @@ TEST_CASE("a character arriving and leaving is recorded once, in order", "[scene
 	// recorded would fire `CharacterAdded` once per tick for ever.
 	CHECK(SetPlayerCharacter(store, player, thirdBody));
 	(void)LinkPlayerCharacters(store);
-	engine::scene::TakeCharacterChanges(store, changes);
+	changes = Possessions(store);
 	CHECK(changes.empty());
 }

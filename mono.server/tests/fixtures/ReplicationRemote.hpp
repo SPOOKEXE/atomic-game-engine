@@ -291,6 +291,7 @@ namespace server_replication_test {
 			engine::game::MoveInput move;
 			move.Direction = direction;
 			move.Jump = jump;
+			move.PossessionRevision = engine::scene::PossessionRevisionOf(World, Mine);
 			Link->Submit(Link->Applied(), engine::game::EncodeMoveInput(move), Now);
 		}
 
@@ -349,6 +350,7 @@ namespace server_replication_test {
 			engine::game::MoveInput move;
 			move.Direction = intent.Direction;
 			move.Jump = intent.Jump;
+			move.PossessionRevision = engine::scene::PossessionRevisionOf(World, Mine);
 			if (Link->Submit(Link->Applied(), engine::game::EncodeMoveInput(move), Now)) {
 				// Once it is on the wire, and not before - the same rule
 				// `Client::SubmitMove` follows, for the same reason: a tap

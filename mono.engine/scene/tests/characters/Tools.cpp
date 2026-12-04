@@ -481,7 +481,7 @@ TEST_CASE("a player who leaves takes both their tools with them", "[scene][tools
 }
 
 TEST_CASE("a tool an NPC is holding has nowhere to be put away", "[scene][tools]") {
-	// **Refused rather than dropped**, because `Character::Owner` is null for
+	// **Refused rather than dropped**, because `PlayerOf` is null for
 	// anything that is not a person at a keyboard and there is no backpack to
 	// use. Inventing one - parenting it into `Workspace` at the character's feet
 	// - would be this module deciding what dropping a tool looks like, which is a

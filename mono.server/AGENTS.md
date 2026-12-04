@@ -303,8 +303,9 @@ this server was started without `--listen`, rather than reporting zeroes.
 
 ## Movement input is intent; the server simulates its own world
 
-The client sends movement direction and jump intent for its player. The server
-applies that intent to the shared `scene::Humanoid` state, then its generic
+The client sends movement direction and jump intent for its player, stamped
+with its possession revision. The server refuses a stale revision and writes
+the rest into `scene::CharacterIntent` under the player's lease, then its generic
 scene and physics systems simulate the world. The input does not supply a
 position or a hit result, and a client replica does not become the authority
 for the server's character state.

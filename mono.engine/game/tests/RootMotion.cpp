@@ -118,7 +118,7 @@ TEST_CASE("root motion drives a character through its humanoid", "[game][animati
 	controls.RootPart = body;
 	controls.AutoRotate = false;
 	store.Set(humanoid, controls);
-	store.Set(rig.Model, scene::Character{body, humanoid, ecs::NULL_ENTITY});
+	store.Set(rig.Model, scene::Character{body, humanoid});
 
 	ecs::Scheduler scheduler;
 	game::RegisterRootMotionSystem(scheduler);

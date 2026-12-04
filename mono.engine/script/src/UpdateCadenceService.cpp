@@ -5,6 +5,7 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/characters/Intent.hpp>
 #include <engine/script/ServiceSurface.hpp>
 #include <engine/script/UpdateCadenceService.hpp>
 
@@ -53,9 +54,8 @@ namespace engine::script {
 
 		bool NpcPlayerOwned(const ecs::Store &store, ecs::Entity actor) {
 			for (ecs::Entity walk = actor; walk != ecs::NULL_ENTITY; walk = store.ParentOf(walk)) {
-				const auto *character = store.Get<scene::Character>(walk);
 				const auto *owner = store.Get<scene::NetworkOwner>(walk);
-				if ((character != nullptr && character->Owner != ecs::NULL_ENTITY) ||
+				if (store.Has<scene::RosterMember>(walk) ||
 					(owner != nullptr && owner->Player != ecs::NULL_ENTITY))
 					return true;
 			}
@@ -364,11 +364,18 @@ namespace engine::script {
 		if (humanoid == ecs::NULL_ENTITY || !store.Has<NpcBehaviour>(actor) ||
 			!store.Has<scene::UpdateCadenceState>(actor) || !store.Has<NpcCadencePending>(actor))
 			return false;
-		auto *steering = store.GetMutable<scene::Humanoid>(humanoid);
+		// Steered through a `Bot` lease: taken when nobody drives the NPC,
+		// kept while this service holds it, refused while another driver does.
+		uint32_t lease = 0;
+		if (const auto *held = store.Get<scene::CharacterIntent>(humanoid);
+			held != nullptr && held->Kind == scene::DriverKind::Bot && held->Holder == ecs::NULL_ENTITY)
+			lease = held->Generation;
+		else
+			lease = scene::AcquireDriver(store, humanoid, scene::DriverKind::Bot, ecs::NULL_ENTITY);
 		auto *state = store.GetMutable<scene::UpdateCadenceState>(actor);
 		auto *pending = store.GetMutable<NpcCadencePending>(actor);
-		if (steering == nullptr || state == nullptr || pending == nullptr) return false;
-		steering->MoveDirection = moveDirection;
+		if (lease == 0 || state == nullptr || pending == nullptr) return false;
+		if (!scene::WriteIntent(store, humanoid, lease, moveDirection, false)) return false;
 		state->Domains[NpcDomainIndex(scene::UpdateDomain::Behaviour)] = candidate;
 		pending->Domains[NpcDomainIndex(scene::UpdateDomain::Behaviour)] = {};
 		return true;
@@ -378,7 +385,7 @@ namespace engine::script {
 		if (!store.Has<NpcBehaviour>(actor)) return std::nullopt;
 		const ecs::Entity humanoid = FindNpcHumanoid(store, actor);
 		if (humanoid == ecs::NULL_ENTITY) return std::nullopt;
-		return store.Get<scene::Humanoid>(humanoid)->MoveDirection;
+		return scene::CommandOf(store, humanoid).Move;
 	}
 
 	bool NpcCombatReady(const ecs::Store &store, ecs::Entity actor, uint64_t sourceRevision) {

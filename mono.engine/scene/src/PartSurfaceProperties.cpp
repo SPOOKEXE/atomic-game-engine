@@ -711,6 +711,77 @@ namespace engine::scene::part_detail {
 		return property;
 	}
 
+	// `Humanoid.MoveDirection`: the direction the last step walked.
+	//
+	// Read-only, which is Roblox's: it is what the step committed, and a write
+	// would be overwritten by the next one. A script steers with
+	// `Humanoid:Move` or a `CharacterService` lease.
+	PropertyDescriptor MoveDirectionProperty() {
+		PropertyDescriptor property;
+		property.Name = core::Name("MoveDirection");
+		property.Type = PropertyType::Vector3;
+		property.Size = sizeof(core::Vector3);
+		property.Kind = PropertyKind::Computed;
+		property.Writable = false;
+		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Humanoid>()});
+		property.Writes = &ecs::ComponentSet::Intern({});
+
+		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+			const Humanoid *humanoid = store.Get<Humanoid>(instance);
+			if (humanoid == nullptr) {
+				return false;
+			}
+			*static_cast<core::Vector3 *>(out) = humanoid->MoveDirection;
+			return true;
+		};
+		return property;
+	}
+
+	// `Humanoid.Jump`: whether a jump is latched for the next step.
+	//
+	// Writing `true` latches one through the script lease `Humanoid:Move`
+	// uses, taken implicitly when no other driver holds the humanoid, and
+	// keeps the move already asked for. Writing `false` drops a latched jump
+	// under that lease. A write while another driver holds it changes nothing,
+	// which is not an error: the driver decides. Structural, because the first
+	// write adds the intent row.
+	PropertyDescriptor JumpProperty() {
+		PropertyDescriptor property;
+		property.Name = core::Name("Jump");
+		property.Type = PropertyType::Bool;
+		property.Size = sizeof(bool);
+		property.Kind = PropertyKind::Structural;
+		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<CharacterIntent>()});
+		property.Writes = property.Reads;
+
+		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+			if (!store.Has<Humanoid>(instance)) {
+				return false;
+			}
+			*static_cast<bool *>(out) = CommandOf(store, instance).Jump;
+			return true;
+		};
+
+		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
+			if (!store.Has<Humanoid>(instance)) {
+				return false;
+			}
+			const uint32_t lease = ImplicitScriptDriver(store, instance);
+			if (lease == 0) {
+				return true;
+			}
+			CharacterIntent *intent = store.GetMutable<CharacterIntent>(instance);
+			if (*static_cast<const bool *>(value)) {
+				return WriteIntent(
+					store, instance, lease, intent->MoveDirection, true, intent->FacingDirection
+				);
+			}
+			intent->Jump = false;
+			return true;
+		};
+		return property;
+	}
+
 	// How much life is left, clamped into the range the humanoid allows.
 	//
 	// **Written rather than a `ClampedProperty`, because the ceiling is

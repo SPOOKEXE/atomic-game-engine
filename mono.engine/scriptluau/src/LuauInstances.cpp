@@ -212,6 +212,7 @@ namespace engine::script {
 			{"AncestryChanged", SignalKind::AncestryChanged},
 			{"CharacterAdded", SignalKind::CharacterAdded},
 			{"CharacterRemoving", SignalKind::CharacterRemoving},
+			{"CharacterRosterChanged", SignalKind::CharacterRosterChanged},
 			{"ChildAdded", SignalKind::ChildAdded},
 			{"ChildRemoved", SignalKind::ChildRemoved},
 			{"DescendantAdded", SignalKind::DescendantAdded},
@@ -1027,18 +1028,26 @@ namespace engine::script {
 			// `OnDescendantRemoving` with the instance still readable, and a body
 			// that arrived and went inside one tick is one no handler could act
 			// on. What is left is the release that did not destroy -
-			// `player.Character = nil` - which the hook cannot see.
-			if (!InstanceAlive(*context.World, change.Character)) {
+			// `player.Character = nil` - which the hook cannot see. A roster
+			// change carries no model to its handler and fires either way.
+			const bool roster = change.Kind == scene::CharacterChangeKind::Roster;
+			if (!roster && !InstanceAlive(*context.World, change.Character)) {
 				continue;
 			}
 
-			PushInstance(state, change.Character);
-			const std::string failed = FireSignal(
-				state,
-				change.Added ? SignalKind::CharacterAdded : SignalKind::CharacterRemoving,
-				change.Player,
-				1
-			);
+			std::string failed;
+			if (change.Kind == scene::CharacterChangeKind::Roster) {
+				failed = FireSignal(state, SignalKind::CharacterRosterChanged, change.Player, 0);
+			} else {
+				PushInstance(state, change.Character);
+				failed = FireSignal(
+					state,
+					change.Kind == scene::CharacterChangeKind::Added ? SignalKind::CharacterAdded
+																	 : SignalKind::CharacterRemoving,
+					change.Player,
+					1
+				);
+			}
 			if (firstError.empty() && !failed.empty()) {
 				firstError = failed;
 			}

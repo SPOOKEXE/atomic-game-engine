@@ -14,6 +14,7 @@
 #include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
+#include <engine/scene/characters/Intent.hpp>
 #include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/content/SurfaceTable.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
@@ -2147,7 +2148,7 @@ namespace engine::script {
 						{"health", Number(humanoid->Health)},
 						{"max_health", Number(humanoid->MaxHealth)},
 						{"grounded", Boolean(humanoid->Grounded)},
-						{"jump_requested", Boolean(humanoid->JumpRequested)},
+						{"jump_requested", Boolean(scene::CommandOf(store, entity).Jump)},
 						{"enabled", Boolean(humanoid->Enabled)},
 						{"auto_rotate", Boolean(humanoid->AutoRotate)},
 						{"units",
