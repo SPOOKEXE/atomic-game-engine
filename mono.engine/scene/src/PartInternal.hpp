@@ -244,6 +244,7 @@ namespace engine::scene::part_detail {
 	PropertyDescriptor MoveDirectionProperty();
 	PropertyDescriptor HumanoidCommittedVector(std::string_view name, core::Vector3 Humanoid::*field);
 	PropertyDescriptor JumpProperty();
+	PropertyDescriptor SimulationTierProperty();
 	PropertyDescriptor HealthProperty();
 	PropertyDescriptor MaxHealthProperty();
 	PropertyDescriptor TrianglesCountProperty();

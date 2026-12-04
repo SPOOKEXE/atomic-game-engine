@@ -33,6 +33,12 @@ namespace engine::script {
 			return *context.Character.Frame;
 		}
 
+		// `ctx.Tier`: the tier's script name.
+		void PushTier(lua_State *state, scene::SimulationTier tier) {
+			const std::string_view name = scene::DescribeTier(tier);
+			lua_pushlstring(state, name.data(), name.size());
+		}
+
 		// A state name, or nil for none.
 		void PushName(lua_State *state, core::Name name) {
 			if (!name.IsValid()) {
@@ -82,7 +88,7 @@ namespace engine::script {
 			SetNumber(state, ctx, "StateElapsed", frame.State.Elapsed);
 			SetNumber(state, ctx, "DeltaTime", frame.DeltaTime);
 			SetBoolean(state, ctx, "Predicting", frame.Predicting);
-			lua_pushliteral(state, "Full");
+			PushTier(state, frame.Tier);
 			lua_setfield(state, ctx, "Tier");
 			SetVector(state, ctx, "Gravity", frame.Gravity);
 			SetVector(state, ctx, "RootMotion", frame.RootMotion);
@@ -366,7 +372,7 @@ namespace engine::script {
 		SetVector(State, ctx, "Velocity", frame.Velocity);
 		SetBoolean(State, ctx, "Grounded", frame.Grounded);
 		SetNumber(State, ctx, "DeltaTime", frame.DeltaTime);
-		lua_pushliteral(State, "Full");
+		PushTier(State, frame.Tier);
 		lua_setfield(State, ctx, "Tier");
 
 		if (lua_pcall(State, 1, 0, 0) != LUA_OK) {

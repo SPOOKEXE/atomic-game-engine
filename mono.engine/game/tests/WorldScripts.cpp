@@ -196,8 +196,8 @@ TEST_CASE(
 			REQUIRE(runtime != nullptr);
 			REQUIRE(fixture.Error.empty());
 			CHECK(runtime->Which() == language);
-			// The heartbeat, and the character step and animate beside it.
-			CHECK(fixture.Scheduler.SystemCount() == 3);
+			// The heartbeat, and the character tier, step and animate beside it.
+			CHECK(fixture.Scheduler.SystemCount() == 4);
 			CHECK(fixture.Number("TopRuns") == 1);
 			ecs::AttributeValue selected;
 			REQUIRE(fixture.Attribute("StartedLanguage", selected));

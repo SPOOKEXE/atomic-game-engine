@@ -127,6 +127,8 @@ scene.WeldConstraint | A direct rigid link between two parts whose initial relat
 scene.Character | On a character `Model`: handles to its root part and its `Humanoid`. Controls, tools and camera code all start here; which player keeps it is the `Player`'s roster.
 scene.CharacterChanges | Resource: the ordered queue of possession and roster changes since the last drain, emptied into the `CharacterAdded`, `CharacterRemoving` and `CharacterRosterChanged` script signals.
 scene.CharacterIntent | On a `Humanoid`: what its driver asks for (move, facing, latched jump) and the driver lease (kind, holder, generation). The step consumes it; runtime only and never replicated.
+scene.CharacterFidelity | On a `Humanoid`: the simulation tier `character.tier` gave it, why, its tick interval, its last step tick and what promotes it (importance, a promotion deadline, last health and state revision). Snapshot only; never replicated or carried through a portal.
+scene.CharacterFidelitySettings | World resource: the viewer distances, hysteresis and promotion time `character.tier` tiers characters by, and whether tiers are on. Written by `CharacterService:SetFidelitySettings`.
 scene.CharacterOutfit | On a character `Model`, or `StarterPlayer` for new spawns: the name of the built-in outfit preset it wears. Saved and replicated as text.
 scene.CharacterRoot | Tag on a character's root part: the bound controller's step owns its transform, so `IntegrateMotion` skips it while the solver still sees it as a kinematic body.
 scene.CharacterState | On a `Humanoid`: the committed state name, the one before it, seconds in it and a revision, plus the bounded `ChangeState` request queue and disabled set the state policy reads. Saved and replicated as text.

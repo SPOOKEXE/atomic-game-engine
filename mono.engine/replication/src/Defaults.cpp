@@ -335,6 +335,14 @@ namespace engine::replication {
 			return true;
 		}
 
+		// **The tier is the authority's scheduling, and it moves every step.**
+		// `LastStepTick` changes on each stepped tick, so a replicated row would
+		// be a delta per character per tick; a client picks its own pose cadence
+		// from its camera (`scene::CharacterPoseCadence`).
+		if (component == "scene.CharacterFidelity") {
+			return true;
+		}
+
 		// **A statement about hosting, not about what the world looks like.**
 		// `scene.AwakeWorld` is how a game tells its host that a world with
 		// nobody in it still has to tick - NPCs, an economy, a round timer. A

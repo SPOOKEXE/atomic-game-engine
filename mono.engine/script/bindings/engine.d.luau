@@ -2521,6 +2521,7 @@ declare extern type Humanoid extends Instance with
 	MaxSlopeAngle: number
 	read MoveDirection: Vector3
 	RootPart: Instance
+	read SimulationTier: string
 	StepHeight: number
 	WalkSpeed: number
 	-- Steers through a script lease taken when nothing else drives it. relativeToCamera is ignored where there is no camera (a dedicated server).
@@ -4216,6 +4217,11 @@ declare extern type CharacterService extends Service with
 	function SetIntent(self, character: Model, token: number, move: Vector3, jump: boolean, facing: Vector3?): boolean
 	function ReleaseDriver(self, character: Model, token: number): ()
 	function GetDriver(self, character: Model): string
+	function SetImportant(self, character: Model, important: boolean): ()
+	function Promote(self, character: Model, seconds: number): ()
+	function GetFidelity(self, character: Model): { Tier: string, Reason: string, Interval: number }
+	function SetFidelitySettings(self, settings: { ReducedDistance: number?, CoarseDistance: number?, DormantDistance: number?, Hysteresis: number?, PromotionSeconds: number?, Enabled: boolean? }): ()
+	function GetFidelitySettings(self): { ReducedDistance: number, CoarseDistance: number, DormantDistance: number, Hysteresis: number, PromotionSeconds: number, Enabled: boolean }
 end
 
 -- One occupant. `LoadCharacter`, `CharacterAdded` and

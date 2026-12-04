@@ -1,6 +1,7 @@
 // See `CharacterController.hpp`.
 
 #include <engine/core/Log.hpp>
+#include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Scheduler.hpp>
@@ -13,6 +14,7 @@
 #include <engine/scene/characters/CharacterState.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/characters/Fidelity.hpp>
 #include <engine/scene/characters/Intent.hpp>
 #include <engine/scene/characters/RootMotion.hpp>
 #include <engine/scene/environment/Gravity.hpp>
@@ -21,6 +23,7 @@
 #include <engine/script/Runtime.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <utility>
@@ -323,13 +326,18 @@ namespace engine::script {
 	size_t StepCharacters(ecs::Store &store, CharacterControllerBinding &binding) {
 		if (store.AdoptOnly()) return 0;
 		ENGINE_PROFILE_CAT("character.step", core::ProfileCategory::Script);
+		// Wall time for the `character.step.microseconds` gauge: reported, never read back here.
+		const auto started = std::chrono::steady_clock::now();
 		scene::BeginCharacterStateTick(store);
 		const bool bound = binding.Refresh(store);
 
 		struct Due {
 			ecs::Entity Humanoid;
 			ecs::Entity Root;
+			uint32_t Ticks = 1;
+			scene::SimulationTier Tier = scene::SimulationTier::Full;
 		};
+		const uint64_t tick = store.Time().Tick;
 		std::vector<Due> due;
 		store.Each<scene::Humanoid>([&](ecs::Entity row, scene::Humanoid &humanoid) {
 			// A row that arrived another way (a delta, a file, a raw `Set`) is
@@ -339,23 +347,39 @@ namespace engine::script {
 			const ecs::Entity root = humanoid.RootPart == ecs::NULL_ENTITY ? row : humanoid.RootPart;
 			// A rider parked in a wormhole throat is moved by the throat.
 			if (!store.Has<scene::Simulated>(root) || !store.Has<scene::Collider>(root)) return;
-			due.push_back({row, root});
+			Due character{row, root};
+			if (const scene::CharacterFidelity *fidelity = scene::FidelityOf(store, row)) {
+				character.Ticks = std::min(scene::StepTicksDue(*fidelity, row, tick), MAXIMUM_STEP_TICKS);
+				if (character.Ticks == 0) return;
+				character.Tier = fidelity->Tier;
+			}
+			due.push_back(character);
 		});
 
-		const float delta = static_cast<float>(store.Time().Delta);
+		const float fixed = static_cast<float>(store.Time().Delta);
 		size_t stepped = 0;
+		uint32_t stalest = 0;
 		for (const Due &character : due) {
 			CharacterStepFrame frame;
 			if (!Build(store, character.Humanoid, character.Root, frame)) continue;
+			const float delta = fixed * static_cast<float>(character.Ticks);
 			frame.DeltaTime = delta;
+			frame.Tier = character.Tier;
 			frame.ExternalVelocity = Decayed(frame.Tuning.ExternalVelocity, delta);
 			const CFrame before = frame.Frame;
-			if (bound) {
+			// A dormant character only falls and lands.
+			if (bound && character.Tier != scene::SimulationTier::Dormant) {
 				if (!binding.Step(frame)) continue;
 			} else {
 				Fall(frame);
 			}
 			stepped++;
+			stalest = std::max(stalest, character.Ticks);
+			if (scene::CharacterFidelity *fidelity =
+					store.GetMutable<scene::CharacterFidelity>(character.Humanoid)) {
+				fidelity->LastStepTick = tick;
+				fidelity->StepTicks = static_cast<uint16_t>(character.Ticks);
+			}
 
 			// The commit: pose, velocity, ground facts, facing and state together.
 			const CFrame ended = EndPose(frame);
@@ -391,6 +415,13 @@ namespace engine::script {
 		for (const Due &character : due)
 			if (!store.Has<scene::CharacterRoot>(character.Root))
 				store.Set(character.Root, scene::CharacterRoot{});
+		// The most ticks any step this tick covered: the movement staleness.
+		core::Metrics::SetGauge("character.step.staleness_ticks", stalest);
+		core::Metrics::SetGauge("character.step.stepped", static_cast<double>(stepped));
+		core::Metrics::SetGauge(
+			"character.step.microseconds",
+			std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - started).count()
+		);
 		return stepped;
 	}
 
@@ -400,16 +431,28 @@ namespace engine::script {
 		binding.Forget(store);
 		if (binding.Luau() == nullptr) return 0;
 		std::vector<CharacterAnimateFrame> frames;
-		const float delta = static_cast<float>(store.Time().Delta);
+		const float fixed = static_cast<float>(store.Time().Delta);
+		const uint64_t tick = store.Time().Tick;
 		const ecs::ClassId animatorClass = scene::AnimatorClass();
 		store.Each<const scene::Humanoid>([&](ecs::Entity row, const scene::Humanoid &humanoid) {
 			if (!humanoid.Enabled) return;
 			CharacterAnimateFrame frame;
+			frame.DeltaTime = fixed;
+			// A Reduced or Coarse character animates on the ticks it stepped,
+			// over the same span; a Full one every tick, as an untiered one does;
+			// a dormant one keeps its graph as it was.
+			if (const scene::CharacterFidelity *fidelity = scene::FidelityOf(store, row)) {
+				const bool steppedNow = fidelity->LastStepTick == tick;
+				if (fidelity->Tier == scene::SimulationTier::Dormant ||
+					(!steppedNow && fidelity->Tier != scene::SimulationTier::Full))
+					return;
+				if (steppedNow) frame.DeltaTime = fixed * static_cast<float>(fidelity->StepTicks);
+				frame.Tier = fidelity->Tier;
+			}
 			frame.Humanoid = row;
 			frame.Model = store.ParentOf(row);
 			frame.Animator = store.FindFirstChildWhichIsA(row, animatorClass, false);
 			frame.Grounded = humanoid.Grounded;
-			frame.DeltaTime = delta;
 			const ecs::Entity root = humanoid.RootPart == ecs::NULL_ENTITY ? row : humanoid.RootPart;
 			if (const scene::Motion *motion = store.Get<scene::Motion>(root)) frame.Velocity = motion->Linear;
 			if (const scene::CharacterState *state = store.Get<scene::CharacterState>(row)) {
@@ -460,6 +503,13 @@ namespace engine::script {
 		// stops stepping rather than keeping a VM alive.
 		const std::weak_ptr<Runtime> owner = runtime;
 		scheduler.Add(
+			"character.tier",
+			ecs::Phase::PreSimulation,
+			[](ecs::Store &world) { (void)scene::UpdateCharacterFidelity(world); },
+			ecs::SystemOrder{{}, {}, {}, {"character.link", "character-control", "animation.root-motion"}},
+			ecs::SystemLifetime::WorldBound
+		);
+		scheduler.Add(
 			"character.step",
 			ecs::Phase::PreSimulation,
 			[owner](ecs::Store &world) {
@@ -467,7 +517,9 @@ namespace engine::script {
 				if (held == nullptr) return;
 				(void)StepCharacters(world, PublishCharacterController(world, held));
 			},
-			ecs::SystemOrder{{}, {}, {}, {"character.link", "character-control", "animation.root-motion"}},
+			ecs::SystemOrder{
+				{}, {"character.tier"}, {}, {"character.link", "character-control", "animation.root-motion"}
+			},
 			ecs::SystemLifetime::WorldBound
 		);
 		scheduler.Add(

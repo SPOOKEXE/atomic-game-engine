@@ -31,6 +31,7 @@
 #include <engine/scene/characters/CharacterState.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/characters/Fidelity.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/scene/characters/Intent.hpp>
 #include <engine/scene/characters/LocalIntent.hpp>
@@ -2785,6 +2786,9 @@ namespace engine::scene {
 				}
 			}
 		);
+		// Appended for the same reason: the tier row a snapshot keeps and the
+		// wire never carries, and the world's tier distances.
+		RegisterFidelityComponents();
 	}
 
 	void RegisterSceneClasses() {

@@ -80,4 +80,31 @@ namespace engine::script {
 	// `CharacterService:GetDriver(character)` -> string, the lease kind's name.
 	// "None" on a client, which never holds the intent row.
 	void CharacterServiceGetDriver(ScriptCall &call);
+
+	// `CharacterService:SetImportant(character, important)`: holds the
+	// character at Full while set. The authority's.
+	void CharacterServiceSetImportant(ScriptCall &call);
+
+	// `CharacterService:Promote(character, seconds)`: holds the character at
+	// Full for `seconds` from this tick. The authority's.
+	void CharacterServicePromote(ScriptCall &call);
+
+	// `CharacterService:GetFidelity(character)` -> `{Tier, Reason, Interval}`.
+	// A character not yet tiered (or any on a client) reads Full, Unobserved, 1.
+	void CharacterServiceGetFidelity(ScriptCall &call);
+
+	// `CharacterService:SetFidelitySettings(settings)`: any of
+	// `ReducedDistance`, `CoarseDistance`, `DormantDistance`, `Hysteresis`,
+	// `PromotionSeconds` (non-negative numbers, distances ascending) and
+	// `Enabled`. The authority's.
+	void CharacterServiceSetFidelitySettings(ScriptCall &call);
+
+	// `CharacterService:GetFidelitySettings()` -> the same fields.
+	void CharacterServiceGetFidelitySettings(ScriptCall &call);
+
+	// `CharacterService:GetStatistics()` -> `{Stepped, StepMicroseconds, Full,
+	// Reduced, Coarse, Dormant}` from the `character.*` metrics gauges: the
+	// last `character.step` and `character.tier` of whichever world ran last
+	// in this process. Wall time, for display only.
+	void CharacterServiceGetStatistics(ScriptCall &call);
 }

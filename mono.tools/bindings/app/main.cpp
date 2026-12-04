@@ -3836,6 +3836,23 @@ declare task: {
 					   "boolean, facing: Vector3?): boolean\n";
 				out << "\tfunction ReleaseDriver(self, character: Model, token: number): ()\n";
 				out << "\tfunction GetDriver(self, character: Model): string\n";
+				out << "\tfunction SetImportant(self, character: Model, important: boolean): ()\n";
+				out << "\tfunction Promote(self, character: Model, seconds: number): ()\n";
+				out << "\tfunction GetFidelity(self, character: Model): { Tier: string, Reason: string, "
+					   "Interval: "
+					   "number }\n";
+				out << "\tfunction SetFidelitySettings(self, settings: { ReducedDistance: number?, "
+					   "CoarseDistance: "
+					   "number?, DormantDistance: number?, Hysteresis: number?, PromotionSeconds: number?, "
+					   "Enabled: "
+					   "boolean? }): ()\n";
+				out << "\tfunction GetFidelitySettings(self): { ReducedDistance: number, CoarseDistance: "
+					   "number, "
+					   "DormantDistance: number, Hysteresis: number, PromotionSeconds: number, Enabled: "
+					   "boolean }\n";
+				out << "\tfunction GetStatistics(self): { Stepped: number, StepMicroseconds: number, Full: "
+					   "number, "
+					   "Reduced: number, Coarse: number, Dormant: number }\n";
 			}
 			if (name == "ChatChannel") {
 				out << "\tfunction SendAsync(self, text: string): string\n";
@@ -6771,6 +6788,20 @@ declare const task: {
 					   "Vector3): boolean;\n";
 				out << "\tReleaseDriver(character: Model, token: number): void;\n";
 				out << "\tGetDriver(character: Model): string;\n";
+				out << "\tSetImportant(character: Model, important: boolean): void;\n";
+				out << "\tPromote(character: Model, seconds: number): void;\n";
+				out << "\tGetFidelity(character: Model): { Tier: string; Reason: string; Interval: number "
+					   "};\n";
+				out << "\tSetFidelitySettings(settings: { ReducedDistance?: number; CoarseDistance?: number; "
+					   "DormantDistance?: number; Hysteresis?: number; PromotionSeconds?: number; Enabled?: "
+					   "boolean "
+					   "}): void;\n";
+				out << "\tGetFidelitySettings(): { ReducedDistance: number; CoarseDistance: number; "
+					   "DormantDistance: "
+					   "number; Hysteresis: number; PromotionSeconds: number; Enabled: boolean };\n";
+				out << "\tGetStatistics(): { Stepped: number; StepMicroseconds: number; Full: number; "
+					   "Reduced: number; "
+					   "Coarse: number; Dormant: number };\n";
 			}
 			if (name == "ChatChannel") {
 				out << "\tSendAsync(text: string): string;\n";

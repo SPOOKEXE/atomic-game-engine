@@ -2,6 +2,7 @@
 
 #include "CharacterMethods.hpp"
 
+#include <engine/core/Metrics.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
@@ -10,10 +11,13 @@
 #include <engine/scene/characters/CharacterState.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/characters/Fidelity.hpp>
 #include <engine/scene/characters/Intent.hpp>
 #include <engine/scene/characters/LocalIntent.hpp>
+#include <engine/script/Codec.hpp>
 #include <engine/script/ScriptCall.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <optional>
@@ -305,5 +309,134 @@ namespace engine::script {
 		RequireClass(call, "CharacterService", "GetDriver");
 		const Entity humanoid = CharacterHumanoid(call, 0, "GetDriver");
 		call.ReturnString(scene::DescribeDriverKind(scene::DriverOf(call.World(), humanoid)));
+	}
+
+	void CharacterServiceSetImportant(ScriptCall &call) {
+		RequireClass(call, "CharacterService", "SetImportant");
+		RequireAuthority(call, "CharacterService:SetImportant");
+		const Entity humanoid = CharacterHumanoid(call, 0, "SetImportant");
+		(void)scene::SetCharacterImportant(call.World(), humanoid, call.OptionalBoolean(1, true));
+	}
+
+	void CharacterServicePromote(ScriptCall &call) {
+		RequireClass(call, "CharacterService", "Promote");
+		RequireAuthority(call, "CharacterService:Promote");
+		const Entity humanoid = CharacterHumanoid(call, 0, "Promote");
+		const double seconds = call.AsNumber(1);
+		// A day of ticks bounds the hold; past it a script wants SetImportant.
+		if (!std::isfinite(seconds) || seconds < 0.0 || seconds > 86400.0)
+			call.Raise("Promote needs seconds from 0 to 86400");
+		(void)scene::PromoteCharacter(call.World(), humanoid, static_cast<float>(seconds));
+	}
+
+	namespace {
+		ScriptValue FidelityText(std::string_view text) {
+			ScriptValue value(ValueTag::String);
+			value.Text = std::string(text);
+			return value;
+		}
+
+		ScriptValue FidelityNumber(double number) {
+			ScriptValue value(ValueTag::Number);
+			value.Number = number;
+			return value;
+		}
+
+		ScriptValue FidelityBoolean(bool on) {
+			ScriptValue value(on ? ValueTag::True : ValueTag::False);
+			value.Boolean = on;
+			return value;
+		}
+
+		// The settings fields scripts name, in one table both methods read.
+		struct FidelityField {
+			std::string_view Name;
+			float scene::CharacterFidelitySettings::*Field;
+		};
+		constexpr FidelityField FIDELITY_FIELDS[] = {
+			{"ReducedDistance", &scene::CharacterFidelitySettings::ReducedDistance},
+			{"CoarseDistance", &scene::CharacterFidelitySettings::CoarseDistance},
+			{"DormantDistance", &scene::CharacterFidelitySettings::DormantDistance},
+			{"Hysteresis", &scene::CharacterFidelitySettings::Hysteresis},
+			{"PromotionSeconds", &scene::CharacterFidelitySettings::PromotionSeconds},
+		};
+	}
+
+	void CharacterServiceGetFidelity(ScriptCall &call) {
+		RequireClass(call, "CharacterService", "GetFidelity");
+		const Entity humanoid = CharacterHumanoid(call, 0, "GetFidelity");
+		const scene::CharacterFidelity *fidelity = scene::FidelityOf(call.World(), humanoid);
+		const scene::CharacterFidelity shown = fidelity != nullptr ? *fidelity : scene::CharacterFidelity{};
+		ScriptValue record(ValueTag::Map);
+		record.Entries = {
+			{"Tier", FidelityText(scene::DescribeTier(shown.Tier))},
+			{"Reason", FidelityText(scene::DescribeReason(shown.Reason))},
+			{"Interval", FidelityNumber(shown.Interval)},
+		};
+		call.ReturnValue(record);
+	}
+
+	void CharacterServiceSetFidelitySettings(ScriptCall &call) {
+		RequireClass(call, "CharacterService", "SetFidelitySettings");
+		RequireAuthority(call, "CharacterService:SetFidelitySettings");
+		ScriptValue given;
+		CodecStatus why = CodecStatus::Ok;
+		if (!call.ReadValue(0, given, why) || given.Tag != ValueTag::Map)
+			call.Raise("SetFidelitySettings needs a table of settings");
+		ecs::Store &store = call.World();
+		const auto *current = store.Resource<scene::CharacterFidelitySettings>();
+		scene::CharacterFidelitySettings settings =
+			current != nullptr ? *current : scene::CharacterFidelitySettings{};
+		for (const auto &[name, value] : given.Entries) {
+			if (name == "Enabled") {
+				if (value.Tag != ValueTag::True && value.Tag != ValueTag::False)
+					call.Raise("SetFidelitySettings: Enabled must be a boolean");
+				settings.Enabled = value.Tag == ValueTag::True;
+				continue;
+			}
+			const auto field = std::ranges::find(FIDELITY_FIELDS, name, &FidelityField::Name);
+			if (field == std::end(FIDELITY_FIELDS))
+				call.Raise(("SetFidelitySettings: unknown setting '" + name + "'").c_str());
+			if (value.Tag != ValueTag::Number || !std::isfinite(value.Number) || value.Number < 0.0 ||
+				value.Number > 1.0e6)
+				call.Raise(("SetFidelitySettings: " + name + " must be a number from 0 to 1e6").c_str());
+			settings.*(field->Field) = static_cast<float>(value.Number);
+		}
+		if (!(settings.ReducedDistance <= settings.CoarseDistance &&
+			  settings.CoarseDistance <= settings.DormantDistance))
+			call.Raise("SetFidelitySettings: distances must ascend Reduced, Coarse, Dormant");
+		store.SetResource(settings);
+	}
+
+	void CharacterServiceGetFidelitySettings(ScriptCall &call) {
+		RequireClass(call, "CharacterService", "GetFidelitySettings");
+		const auto *current = call.World().Resource<scene::CharacterFidelitySettings>();
+		const scene::CharacterFidelitySettings settings =
+			current != nullptr ? *current : scene::CharacterFidelitySettings{};
+		ScriptValue record(ValueTag::Map);
+		for (const FidelityField &field : FIDELITY_FIELDS)
+			record.Entries.emplace_back(std::string(field.Name), FidelityNumber(settings.*(field.Field)));
+		record.Entries.emplace_back("Enabled", FidelityBoolean(settings.Enabled));
+		call.ReturnValue(record);
+	}
+}
+
+namespace engine::script {
+	void CharacterServiceGetStatistics(ScriptCall &call) {
+		RequireClass(call, "CharacterService", "GetStatistics");
+		constexpr std::pair<std::string_view, std::string_view> GAUGES[] = {
+			{"Stepped", "character.step.stepped"},
+			{"StepMicroseconds", "character.step.microseconds"},
+			{"Full", "character.tier.full"},
+			{"Reduced", "character.tier.reduced"},
+			{"Coarse", "character.tier.coarse"},
+			{"Dormant", "character.tier.dormant"},
+		};
+		ScriptValue record(ValueTag::Map);
+		for (const auto &[field, gauge] : GAUGES) {
+			const auto read = core::Metrics::GetGauge(gauge);
+			record.Entries.emplace_back(std::string(field), FidelityNumber(read ? read->Value : 0.0));
+		}
+		call.ReturnValue(record);
 	}
 }

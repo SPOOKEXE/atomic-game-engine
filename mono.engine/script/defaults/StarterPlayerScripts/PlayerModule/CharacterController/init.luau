@@ -1,8 +1,9 @@
 --!strict
 -- The default character controller. The engine binds the module that
 -- `StarterPlayer.CharacterController` names: it calls `Step(ctx)` once per
--- character every fixed tick on the authority and on the predicting client,
--- and `Animate(ctx)` on the authority after the step's commit. A replacement
+-- character on its tier's ticks on the authority (every tick at Full, see
+-- ctx.Tier) and on the predicting client, and `Animate(ctx)` on the authority
+-- after the step's commit. A replacement
 -- module returns the same two functions. With the property nil, characters
 -- do not move.
 --

@@ -4,6 +4,7 @@
 #include "PartInternal.hpp"
 
 #include <engine/scene/SurfaceAppearance.hpp>
+#include <engine/scene/characters/Fidelity.hpp>
 
 namespace engine::scene::part_detail {
 
@@ -825,6 +826,28 @@ namespace engine::scene::part_detail {
 				);
 			}
 			intent->Jump = false;
+			return true;
+		};
+		return property;
+	}
+
+	// `Humanoid.SimulationTier`: the tier `character.tier` gave the character
+	// ("Full", "Reduced", "Coarse" or "Dormant"). Read-only; a humanoid with no
+	// tier row (a replica, or one not yet ticked) reads "Full".
+	PropertyDescriptor SimulationTierProperty() {
+		PropertyDescriptor property;
+		property.Name = core::Name("SimulationTier");
+		property.Type = PropertyType::Name;
+		property.Size = sizeof(core::Name);
+		property.Kind = PropertyKind::Computed;
+		property.Writable = false;
+		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<CharacterFidelity>()});
+		property.Writes = &ecs::ComponentSet::Intern({});
+		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+			if (!store.Has<Humanoid>(instance)) return false;
+			const CharacterFidelity *fidelity = store.Get<CharacterFidelity>(instance);
+			*static_cast<core::Name *>(out) =
+				core::Name(DescribeTier(fidelity != nullptr ? fidelity->Tier : SimulationTier::Full));
 			return true;
 		};
 		return property;

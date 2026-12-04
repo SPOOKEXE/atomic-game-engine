@@ -5,6 +5,7 @@
 #include <engine/scene/UpdateCadence.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/Fidelity.hpp>
 #include <engine/scene/characters/RootMotion.hpp>
 #include <engine/scene/characters/Skinning.hpp>
 
@@ -13,6 +14,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <optional>
 #include <vector>
 
 namespace engine::render {
@@ -294,7 +296,12 @@ namespace engine::render {
 				return;
 			}
 
+			// An authored policy wins; a character without one samples at its
+			// tier's cadence through the same admission.
 			const auto *policy = PolicyFor(store, animator, rig);
+			std::optional<scene::UpdateCadence> tiered;
+			if (policy == nullptr && (tiered = scene::CharacterPoseCadence(store, animator)))
+				policy = &*tiered;
 			scene::DomainCadenceState *cadenceState = nullptr;
 			scene::CadenceDecision admission;
 			if (policy != nullptr && scene::ValidUpdateCadence(*policy)) {

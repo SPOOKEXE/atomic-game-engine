@@ -2267,6 +2267,7 @@ declare interface Humanoid extends Instance {
 	MaxSlopeAngle: number;
 	readonly MoveDirection: Vector3;
 	RootPart: Instance;
+	readonly SimulationTier: string;
 	StepHeight: number;
 	WalkSpeed: number;
 	Move(direction: Vector3, relativeToCamera?: boolean): void;
@@ -3881,6 +3882,11 @@ declare interface CharacterService extends Service {
 	SetIntent(character: Model, token: number, move: Vector3, jump: boolean, facing?: Vector3): boolean;
 	ReleaseDriver(character: Model, token: number): void;
 	GetDriver(character: Model): string;
+	SetImportant(character: Model, important: boolean): void;
+	Promote(character: Model, seconds: number): void;
+	GetFidelity(character: Model): { Tier: string; Reason: string; Interval: number };
+	SetFidelitySettings(settings: { ReducedDistance?: number; CoarseDistance?: number; DormantDistance?: number; Hysteresis?: number; PromotionSeconds?: number; Enabled?: boolean }): void;
+	GetFidelitySettings(): { ReducedDistance: number; CoarseDistance: number; DormantDistance: number; Hysteresis: number; PromotionSeconds: number; Enabled: boolean };
 }
 
 declare interface Player extends Instance {

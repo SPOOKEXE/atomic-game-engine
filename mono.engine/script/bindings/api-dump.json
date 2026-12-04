@@ -569,6 +569,7 @@
 				{"kind":"property","name":"RootPart","type":"Instance","writable":true,"valueType":"Instance","storage":"computed"},
 				{"kind":"event","name":"Running","type":"RunningSignal","parameters":[{"name":"speed","type":"number"}]},
 				{"kind":"method","name":"SetStateEnabled","parameters":[{"name":"state","type":"string"},{"name":"enabled","type":"boolean"}],"returns":"()"},
+				{"kind":"property","name":"SimulationTier","type":"string","writable":false,"valueType":"Name","storage":"computed"},
 				{"kind":"event","name":"StateChanged","type":"StateChangedSignal","parameters":[{"name":"old","type":"string"},{"name":"new","type":"string"}]},
 				{"kind":"property","name":"StepHeight","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"WalkSpeed","type":"number","writable":true,"valueType":"float","storage":"field"}
@@ -2839,8 +2840,13 @@
 				{"kind":"method","name":"AcquireDriver","parameters":[{"name":"character","type":"Model"},{"name":"kind","type":"\"Bot\" | \"Replay\" | \"Script\""}],"returns":"number?"},
 				{"kind":"method","name":"CreateCharacter","parameters":[{"name":"options","type":"{ CFrame: CFrame?, Name: string?, Outfit: string?, Parent: Instance? }?"}],"returns":"Model"},
 				{"kind":"method","name":"GetDriver","parameters":[{"name":"character","type":"Model"}],"returns":"string"},
+				{"kind":"method","name":"GetFidelity","parameters":[{"name":"character","type":"Model"}],"returns":"{ Interval: number, Reason: string, Tier: string }"},
+				{"kind":"method","name":"GetFidelitySettings","parameters":[],"returns":"{ CoarseDistance: number, DormantDistance: number, Enabled: boolean, Hysteresis: number, PromotionSeconds: number, ReducedDistance: number }"},
 				{"kind":"method","name":"GetOutfits","parameters":[],"returns":"{string}"},
+				{"kind":"method","name":"Promote","parameters":[{"name":"character","type":"Model"},{"name":"seconds","type":"number"}],"returns":"()"},
 				{"kind":"method","name":"ReleaseDriver","parameters":[{"name":"character","type":"Model"},{"name":"token","type":"number"}],"returns":"()"},
+				{"kind":"method","name":"SetFidelitySettings","parameters":[{"name":"settings","type":"{ CoarseDistance: number?, DormantDistance: number?, Enabled: boolean?, Hysteresis: number?, PromotionSeconds: number?, ReducedDistance: number? }"}],"returns":"()"},
+				{"kind":"method","name":"SetImportant","parameters":[{"name":"character","type":"Model"},{"name":"important","type":"boolean"}],"returns":"()"},
 				{"kind":"method","name":"SetIntent","parameters":[{"name":"character","type":"Model"},{"name":"token","type":"number"},{"name":"move","type":"Vector3"},{"name":"jump","type":"boolean"},{"name":"facing","type":"Vector3?"}],"returns":"boolean"}
 			]
 		},

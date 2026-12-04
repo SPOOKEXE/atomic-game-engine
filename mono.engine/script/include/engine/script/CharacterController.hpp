@@ -27,6 +27,7 @@
 #include <engine/physics/MoveCharacter.hpp>
 #include <engine/scene/characters/CharacterState.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/characters/Fidelity.hpp>
 #include <engine/scene/characters/Intent.hpp>
 
 #include <cstddef>
@@ -51,6 +52,10 @@ namespace engine::script {
 	// How much `Humanoid.ExternalVelocity` keeps per second: a knock fades to a
 	// tenth of itself in a second.
 	inline constexpr float EXTERNAL_VELOCITY_DECAY = 0.1f;
+
+	// The most ticks one step covers. A character promoted after a long
+	// dormant spell catches up at most this much.
+	inline constexpr uint32_t MAXIMUM_STEP_TICKS = 8;
 
 	// Unacknowledged inputs a predicting client replays after an authoritative
 	// update. Past this it snaps to the authority instead.
@@ -81,8 +86,11 @@ namespace engine::script {
 		core::Vector3 Gravity{0.0f, -9.81f, 0.0f};
 		core::Vector3 RootMotion;
 		float RootMotionYaw = 0.0f;
+		// The ticks since this character's last step times the fixed delta.
 		float DeltaTime = 0.0f;
 		bool Predicting = false;
+		// `ctx.Tier`. Prediction always steps at Full.
+		scene::SimulationTier Tier = scene::SimulationTier::Full;
 
 		// What the module staged. `StagedState` invalid keeps the state.
 		core::Name StagedState;
@@ -117,7 +125,9 @@ namespace engine::script {
 		float StateElapsed = 0.0f;
 		core::Vector3 Velocity;
 		bool Grounded = false;
+		// The ticks the matching step covered times the fixed delta.
 		float DeltaTime = 0.0f;
+		scene::SimulationTier Tier = scene::SimulationTier::Full;
 	};
 
 	// One runtime's binding state: which module is bound, against which
@@ -205,8 +215,11 @@ namespace engine::script {
 	// The runtime `store` names as its character controller, or null.
 	std::shared_ptr<Runtime> CharacterControllerOf(const ecs::Store &store);
 
-	// Installs `character.step` and `character.animate` for `runtime`'s world
-	// over `runtime`'s binding.
+	// Installs `character.tier`, `character.step` and `character.animate` for
+	// `runtime`'s world over `runtime`'s binding.
+	//
+	// `character.tier` (`scene::UpdateCharacterFidelity`) runs first and
+	// decides each character's tier.
 	//
 	// `character.step` (PreSimulation, after intent is applied and before the
 	// physics step) runs on a world that owns its rows; a replica leaves
@@ -221,18 +234,23 @@ namespace engine::script {
 		ecs::Store &store, ecs::Scheduler &scheduler, const std::shared_ptr<Runtime> &runtime
 	);
 
-	// One authority step for every character: build, `Step`, commit. What
+	// One authority step for every due character: build, `Step`, commit. What
 	// `character.step` runs. With no `Step` bound (no module named, or one
 	// that does not load) a character still falls: its level velocity is
 	// dropped and gravity carries it down through the same sweep and commit,
 	// so a world without the default player scripts does not leave bodies
-	// hanging in the air.
+	// hanging in the air. A `Dormant` character falls the same way instead of
+	// stepping.
+	//
+	// A character with a `scene::CharacterFidelity` row steps when
+	// `scene::StepTicksDue` says so, covering the ticks since its last step
+	// (at most `MAXIMUM_STEP_TICKS`); one without steps every tick.
 	//
 	// @return How many characters stepped.
 	size_t StepCharacters(ecs::Store &store, CharacterControllerBinding &binding);
 
-	// `Animate` for every character stepped this tick. What `character.animate`
-	// runs.
+	// `Animate` for every character stepped this tick, never a `Dormant` one,
+	// with the step's `DeltaTime` and tier. What `character.animate` runs.
 	size_t AnimateCharacters(ecs::Store &store, CharacterControllerBinding &binding);
 
 	// Which of `Humanoid`'s per-state signals one committed change fires,

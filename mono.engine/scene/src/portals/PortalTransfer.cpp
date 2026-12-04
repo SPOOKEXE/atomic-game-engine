@@ -17,6 +17,7 @@
 #include <engine/scene/characters/CharacterState.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/characters/Fidelity.hpp>
 #include <engine/scene/characters/Intent.hpp>
 #include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/characters/Tools.hpp>
@@ -323,7 +324,9 @@ namespace engine::scene {
 				   // is added to its roster there, which grants a fresh lease. The
 				   // intent row crosses so the move in flight carries on.
 				   id == ecs::Components::Assigned<PlayerCharacters>() ||
-				   id == ecs::Components::Assigned<RosterMember>();
+				   id == ecs::Components::Assigned<RosterMember>() ||
+				   // The tier is the destination's to decide from its own viewers.
+				   id == ecs::Components::Assigned<CharacterFidelity>();
 		}
 
 		const PortalNodeCopy *Find(const PortalBodyCopy &body, std::string_view key) {

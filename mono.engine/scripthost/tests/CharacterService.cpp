@@ -9,6 +9,7 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/CharacterOutfits.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/Fidelity.hpp>
 #include <engine/scene/characters/Intent.hpp>
 #include <engine/scripthost/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
@@ -185,4 +186,85 @@ if (!ada.RemoveCharacter(spare) || ada.GetCharacters().length !== 1) throw new E
 	);
 	CHECK(rosters.Double == Catch::Approx(3.0));
 	CHECK(engine::scene::RosterOf(store, ada).size() == 1);
+}
+
+TEST_CASE(
+	"a character's simulation tier is visible and steerable in both languages", "[scripting][characters]"
+) {
+	const Language language = GENERATE(Language::Luau, Language::JavaScript);
+	INFO(static_cast<int>(language));
+	engine::scene::RegisterSceneClasses();
+	Store store("characterservice.fidelity");
+	engine::scene::InstallServices(store);
+	const auto runtime = engine::script::MakeRuntime(store, language);
+	REQUIRE(runtime != nullptr);
+
+	// The script sets the policy, then the tier pass runs before it reads back.
+	const std::string setup = language == Language::Luau ? R"(
+local characters = game:GetService('CharacterService')
+local far = characters:CreateCharacter({Name = 'Far', CFrame = CFrame.new(70, 0, 0)})
+characters:CreateCharacter({Name = 'Kept', CFrame = CFrame.new(400, 0, 0)})
+assert(far.Humanoid.SimulationTier == 'Full', 'untiered reads Full')
+local fidelity = characters:GetFidelity(far)
+assert(fidelity.Tier == 'Full' and fidelity.Interval == 1, 'untiered reads Full at 1')
+characters:SetFidelitySettings({ReducedDistance = 20, CoarseDistance = 40, DormantDistance = 80})
+local settings = characters:GetFidelitySettings()
+assert(settings.CoarseDistance == 40 and settings.Enabled == true, 'settings read back')
+assert(not pcall(function() characters:SetFidelitySettings({CoarseDistance = 1}) end), 'distances ascend')
+assert(not pcall(function() characters:SetFidelitySettings({Nearby = 1}) end), 'unknown names are refused')
+characters:SetImportant(workspace.Kept, true)
+assert(not pcall(function() far.Humanoid.SimulationTier = 'Full' end), 'read-only')
+)"
+														 : R"(
+const characters = game.GetService('CharacterService');
+const far = characters.CreateCharacter({Name: 'Far', CFrame: CFrame.new(70, 0, 0)});
+characters.CreateCharacter({Name: 'Kept', CFrame: CFrame.new(400, 0, 0)});
+if (far.FindFirstChild('Humanoid').SimulationTier !== 'Full') throw new Error('untiered reads Full');
+const fidelity = characters.GetFidelity(far);
+if (fidelity.Tier !== 'Full' || fidelity.Interval !== 1) throw new Error('untiered reads Full at 1');
+characters.SetFidelitySettings({ReducedDistance: 20, CoarseDistance: 40, DormantDistance: 80});
+const settings = characters.GetFidelitySettings();
+if (settings.CoarseDistance !== 40 || settings.Enabled !== true) throw new Error('settings read back');
+let refused = false;
+try { characters.SetFidelitySettings({CoarseDistance: 1}); } catch (e) { refused = true; }
+if (!refused) throw new Error('distances ascend');
+characters.SetImportant(workspace.FindFirstChild('Kept'), true);
+)";
+	MustRun(*runtime, setup);
+
+	// A viewer at the origin, as a possessed character.
+	const Entity ada = engine::scene::AddPlayer(store, "Ada");
+	const Entity body = engine::scene::MakeCharacter(store, engine::scene::CharacterDesc{});
+	REQUIRE(engine::scene::AddRosterCharacter(store, ada, body));
+	REQUIRE(engine::scene::SetActiveCharacter(store, ada, body));
+	store.AdvanceTick(1.0f / 60.0f);
+	(void)engine::scene::UpdateCharacterFidelity(store);
+
+	const std::string check = language == Language::Luau ? R"(
+local characters = game:GetService('CharacterService')
+local far = workspace.Far
+assert(far.Humanoid.SimulationTier == 'Coarse', far.Humanoid.SimulationTier)
+local fidelity = characters:GetFidelity(far)
+assert(fidelity.Tier == 'Coarse' and fidelity.Reason == 'Far' and fidelity.Interval == 4, fidelity.Reason)
+assert(characters:GetFidelity(workspace.Kept).Reason == 'Important', 'important beats distance')
+characters:Promote(far, 1)
+)"
+														 : R"({
+// A block: the setup's names are still in scope.
+const service = game.GetService('CharacterService');
+const far = workspace.FindFirstChild('Far');
+if (far.FindFirstChild('Humanoid').SimulationTier !== 'Coarse') throw new Error('coarse');
+const tier = service.GetFidelity(far);
+if (tier.Tier !== 'Coarse' || tier.Reason !== 'Far' || tier.Interval !== 4) throw new Error(tier.Reason);
+if (service.GetFidelity(workspace.FindFirstChild('Kept')).Reason !== 'Important') throw new Error('important');
+service.Promote(far, 1);
+})";
+	MustRun(*runtime, check);
+	store.AdvanceTick(1.0f / 60.0f);
+	(void)engine::scene::UpdateCharacterFidelity(store);
+	const Entity far = Named(store, "Far");
+	CHECK(
+		engine::scene::FidelityOf(store, store.Get<engine::scene::Character>(far)->Humanoid)->Reason ==
+		engine::scene::FidelityReason::Promoted
+	);
 }

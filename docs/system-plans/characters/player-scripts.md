@@ -198,12 +198,14 @@ functions it holds; the world names that runtime in the
 tick and a snapshot restores empty, and prediction finds the binding through
 it:
 
-- **Authority** (server, Studio play, offline host): `character.step`
-  (PreSimulation, after `character.link`, `character-control` and
-  `animation.root-motion`, before the physics step) runs `Step` for every
-  enabled humanoid whose root has a collider and is simulated (a root parked
-  in a wormhole throat is the throat's), then commits. `character.animate`
-  follows it and runs `Animate`. A replica runs neither.
+- **Authority** (server, Studio play, offline host): `character.tier` decides
+  each character's tier, then `character.step` (PreSimulation, after
+  `character.link`, `character-control` and `animation.root-motion`, before
+  the physics step) runs `Step` for every due, enabled humanoid whose root has
+  a collider and is simulated (a root parked in a wormhole throat is the
+  throat's), then commits. `character.animate` follows it and runs `Animate`
+  for every `Full` character and every other one that stepped this tick. A
+  replica runs none of them.
 - **Predicting client**: `script::PredictCharacter` calls `Step` for the local
   active character during prediction and replay, through the replica world's
   own binding.
@@ -240,9 +242,9 @@ and tick.
 | `StateElapsed` | `number` | Seconds in the state |
 | `Requests` | array | Pending `ChangeState` names, oldest first |
 | `Disabled` | set | `Disabled[name]` is true for a disabled state |
-| `DeltaTime` | `number` | The fixed step |
+| `DeltaTime` | `number` | The ticks since this character's last step times the fixed step: one fixed step at `Full` and while predicting, more for a tiered character |
 | `Predicting` | `boolean` | True on the client, during prediction and replay |
-| `Tier` | `string` | `"Full"` (the LOD stage will fill `Reduced` and `Coarse`) |
+| `Tier` | `string` | `"Full"`, `"Reduced"` or `"Coarse"` from `character.tier` ([runtime.md](runtime.md#simulation-lod)); always `"Full"` while predicting. A `Dormant` character is not stepped |
 | `Gravity` | `Vector3` | `workspace.Gravity` as an acceleration |
 | `RootMotion`, `RootMotionYaw` | `Vector3`, `number` | This tick's root-motion velocity and turn rate |
 | `Humanoid` | table | `WalkSpeed`, `JumpPower`, `JumpHeight`, `UseJumpPower`, `AutoRotate`, `StepHeight`, `MaxSlopeAngle`, `GroundSnapDistance`, `HipHeight`, `Health`, `MaxHealth` |
@@ -304,10 +306,11 @@ replace the file.
 
 ### `Animate`
 
-Runs on the authority after commit, never during prediction. Its `ctx` is a
-fresh table: `Character`, `Animator` (under the `Humanoid`), `Graph` (a
-per-character table the runtime keeps until the humanoid is gone), `State`,
-`StateElapsed`, `Velocity`, `Grounded`, `DeltaTime` and `Tier`. The default
+Runs on the authority after commit, never during prediction, and never for a
+`Dormant` character. Its `ctx` is a fresh table: `Character`, `Animator`
+(under the `Humanoid`), `Graph` (a per-character table the runtime keeps until
+the humanoid is gone), `State`, `StateElapsed`, `Velocity`, `Grounded`,
+`DeltaTime` (the step's span) and `Tier`. The default
 builds one `AnimationGraph` runtime per character on first call from
 `PlayerModule.Animations` and drives it from `State`, the velocity in the
 character's frame (facing from `CFrame`, `Intent.FacingDirection` or the root
