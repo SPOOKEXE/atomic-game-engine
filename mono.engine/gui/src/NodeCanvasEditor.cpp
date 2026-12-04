@@ -786,6 +786,7 @@ namespace engine::gui::detail {
 				return true;
 			case NodeWidgetKind::Text:
 			case NodeWidgetKind::Color:
+			case NodeWidgetKind::Step:
 				return false;
 			}
 		}

@@ -223,19 +223,47 @@ manager:DefineNode({
 	Widgets = { { Kind = "Text", Key = "file", Caption = "File", Text = "notes.md" } },
 })
 
-local implement = manager:AddNode("agent.implement", Vector2.new(30, 80), "implement")
-local review = manager:AddNode("agent.review", Vector2.new(420, 20), "review")
-local judge = manager:AddNode("agent.judge", Vector2.new(420, 200), "judge")
-local merge = manager:AddNode("agent.merge", Vector2.new(780, 100), "merge")
-local notes = manager:AddNode("agent.notes", Vector2.new(780, 300), "notes")
+manager:DefineNode({
+	Id = "agent.lint",
+	Title = "Lint",
+	Category = "Preflight",
+	Icon = "check",
+	Color = GREEN,
+	Width = 200,
+	Outputs = { { Name = "task", Type = "task" } },
+})
+manager:DefineNode({
+	Id = "agent.scope",
+	Title = "Scope",
+	Category = "Preflight",
+	Icon = "filter",
+	Color = GREEN,
+	Width = 200,
+	Inputs = { { Name = "task", Type = "task" } },
+	Outputs = { { Name = "task", Type = "task" } },
+	Widgets = { { Kind = "Dropdown", Key = "depth", Caption = "Depth", Options = { "quick", "full" }, Value = "full" } },
+})
+
+local lint = manager:AddNode("agent.lint", Vector2.new(20, 90), "lint")
+local scope = manager:AddNode("agent.scope", Vector2.new(20, 250), "scope")
+local implement = manager:AddNode("agent.implement", Vector2.new(330, 130), "implement")
+local review = manager:AddNode("agent.review", Vector2.new(720, 70), "review")
+local judge = manager:AddNode("agent.judge", Vector2.new(720, 250), "judge")
+local merge = manager:AddNode("agent.merge", Vector2.new(1080, 130), "merge")
+local notes = manager:AddNode("agent.notes", Vector2.new(1080, 390), "notes")
+manager:Connect(lint, "task", scope, "task")
+manager:Connect(scope, "task", implement, "task")
 manager:Connect(implement, "diff", review, "diff")
 manager:Connect(implement, "diff", judge, "diff")
 manager:Connect(review, "diff", merge, "a")
 manager:Connect(judge, "diff", merge, "b")
 local log = manager:Connect(implement, "notes", notes, "notes")
 manager:StyleLink(log, { Dashed = true, Color = Color3.fromRGB(242, 120, 100), Route = "Orthogonal" })
-manager:AddWaypoint(log, Vector2.new(160, 340), false)
-manager:AddWaypoint(log, Vector2.new(600, 380), true)
+manager:AddWaypoint(log, Vector2.new(460, 430), false)
+manager:AddWaypoint(log, Vector2.new(900, 470), true)
+-- The two preflight nodes fold into one custom node, and the reviewers share a frame.
+manager:Compress({ lint, scope }, "Preflight", "preflight")
+manager:Group({ review, judge }, "Checks")
 
 
 local controls = Instance.new("TextLabel")
@@ -288,6 +316,13 @@ local function step(stepped: NodeGraphManager, cycle: number)
 			end
 		end
 	end
+	-- Merge lists its own steps, each with its state.
+	local mergeState = if stage > 3 then "Done" elseif stage == 3 then "Running" else "Pending"
+	stepped:SetSteps("merge", {
+		{ Label = "rebase main", State = if stage >= 3 then "Done" else "Pending", Note = if stage >= 3 then "0.4s" else "" },
+		{ Label = "run tests", State = if stage > 3 or (stage == 3 and cycle % 6 >= 3) then "Done" else mergeState, Note = "" },
+		{ Label = "push", State = mergeState, Note = if stage > 3 then "main" else "" },
+	})
 	stepped:SetOutputValue("implement", "diff", if stage > 1 then "diff +468 -0" else nil)
 	stepped:SetOutputValue("implement", "notes", if stage > 1 then "8 files" else nil)
 	stepped:SetOutputValue("review", "diff", if stage > 2 then "2 nits" else nil)

@@ -1416,7 +1416,8 @@ namespace engine::render {
 		SDL_BindGPUVertexBuffers(pass, 0, &vertex, 1);
 		SDL_GPUBufferBinding index{};
 		index.buffer = static_cast<SDL_GPUBuffer *>(CompositeIndexBuffer);
-		SDL_BindGPUIndexBuffer(pass, &index, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+		// The composite quad keeps its own six 16-bit indices.
+		SDL_BindGPUIndexBuffer(pass, &index, SDL_GPU_INDEXELEMENTSIZE_16BIT);
 		const core::Vector2 extent = bounds.Max - bounds.Min;
 		if (extent.X <= 0.0f || extent.Y <= 0.0f) return;
 		const core::Rect destination = targetBounds != nullptr ? *targetBounds : core::Rect{};

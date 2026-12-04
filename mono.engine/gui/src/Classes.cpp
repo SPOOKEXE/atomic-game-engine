@@ -169,7 +169,7 @@ namespace engine::gui {
 		GUI_ENUM_COUNT(NodeState, 6)
 		GUI_ENUM_COUNT(NodePortShape, 3)
 		GUI_ENUM_COUNT(NodeLinkRoute, 3)
-		GUI_ENUM_COUNT(NodeWidgetKind, 6)
+		GUI_ENUM_COUNT(NodeWidgetKind, 7)
 		GUI_ENUM_COUNT(NodeGridStyle, 2)
 		GUI_ENUM_COUNT(StrokeMode, 2)
 		GUI_ENUM_COUNT(LineJoin, 3)

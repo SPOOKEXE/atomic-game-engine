@@ -4448,7 +4448,8 @@
 				{"name":"Toggle","value":2},
 				{"name":"Dropdown","value":3},
 				{"name":"Text","value":4},
-				{"name":"Color","value":5}
+				{"name":"Color","value":5},
+				{"name":"Step","value":6}
 			]
 		},
 		{
@@ -6185,11 +6186,15 @@
 				{"name":"Canvas","type":"NodeCanvas"},
 				{"name":"Clear","type":"(self: NodeGraphManager) -> ()"},
 				{"name":"ClosePalette","type":"(self: NodeGraphManager) -> ()"},
+				{"name":"Compress","type":"(self: NodeGraphManager, nodes: {NodeCanvasNode | string}, title: string?, id: string?) -> NodeCanvasNode"},
 				{"name":"Connect","type":"(self: NodeGraphManager, from: NodeCanvasNode | string, fromPort: string, to: NodeCanvasNode | string, toPort: string) -> NodeCanvasLink"},
 				{"name":"DefineNode","type":"(self: NodeGraphManager, spec: { [string]: any }) -> ()"},
 				{"name":"DefineType","type":"(self: NodeGraphManager, id: string, spec: { [string]: any }?) -> ()"},
 				{"name":"Destroy","type":"(self: NodeGraphManager) -> ()"},
 				{"name":"Disconnect","type":"(self: NodeGraphManager, link: NodeCanvasLink) -> ()"},
+				{"name":"Expand","type":"(self: NodeGraphManager, node: NodeCanvasNode | string) -> {NodeCanvasNode}"},
+				{"name":"GetCustomSpec","type":"(self: NodeGraphManager, node: NodeCanvasNode | string) -> { [string]: any }?"},
+				{"name":"GetGroups","type":"(self: NodeGraphManager) -> {NodeCanvasGroup}"},
 				{"name":"GetLinks","type":"(self: NodeGraphManager) -> {NodeCanvasLink}"},
 				{"name":"GetLinksOf","type":"(self: NodeGraphManager, node: NodeCanvasNode | string) -> {NodeCanvasLink}"},
 				{"name":"GetNode","type":"(self: NodeGraphManager, id: string) -> NodeCanvasNode?"},
@@ -6199,6 +6204,7 @@
 				{"name":"GetValue","type":"(self: NodeGraphManager, node: NodeCanvasNode | string, key: string) -> any"},
 				{"name":"GetValues","type":"(self: NodeGraphManager, node: NodeCanvasNode | string) -> { [string]: any }"},
 				{"name":"GetWaypoints","type":"(self: NodeGraphManager, link: NodeCanvasLink) -> {NodeCanvasWaypoint}"},
+				{"name":"Group","type":"(self: NodeGraphManager, nodes: {NodeCanvasNode | string}, title: string?, color: Color3?) -> NodeCanvasGroup"},
 				{"name":"InsertRequested","type":"NodeGraphEvent<Vector2, NodeCanvasPort?, NodeCanvasLink?>"},
 				{"name":"Linked","type":"NodeGraphEvent<NodeCanvasLink>"},
 				{"name":"Load","type":"(self: NodeGraphManager, data: { [string]: any }) -> ()"},
@@ -6206,14 +6212,17 @@
 				{"name":"NodeRemoved","type":"NodeGraphEvent<string>"},
 				{"name":"OpenPalette","type":"(self: NodeGraphManager, at: Vector2, screen: Vector2, port: NodeCanvasPort?, link: NodeCanvasLink?) -> ()"},
 				{"name":"RemoveNode","type":"(self: NodeGraphManager, node: NodeCanvasNode | string) -> ()"},
+				{"name":"SaveAsTemplate","type":"(self: NodeGraphManager, node: NodeCanvasNode | string, id: string, category: string?) -> { [string]: any }"},
 				{"name":"Serialize","type":"(self: NodeGraphManager) -> { [string]: any }"},
 				{"name":"SetLinkValue","type":"(self: NodeGraphManager, link: NodeCanvasLink, value: any) -> ()"},
 				{"name":"SetOutputValue","type":"(self: NodeGraphManager, node: NodeCanvasNode | string, port: string, value: any) -> ()"},
 				{"name":"SetStatus","type":"(self: NodeGraphManager, node: NodeCanvasNode | string, status: { [string]: any }) -> ()"},
+				{"name":"SetSteps","type":"(self: NodeGraphManager, node: NodeCanvasNode | string, steps: {{ Label: string?, Note: string?, State: string? }}) -> ()"},
 				{"name":"SetValue","type":"(self: NodeGraphManager, node: NodeCanvasNode | string, key: string, value: any) -> ()"},
 				{"name":"Splice","type":"(self: NodeGraphManager, node: NodeCanvasNode | string, link: NodeCanvasLink) -> boolean"},
 				{"name":"StyleLink","type":"(self: NodeGraphManager, link: NodeCanvasLink, style: { [string]: any }) -> ()"},
 				{"name":"StyleNode","type":"(self: NodeGraphManager, node: NodeCanvasNode | string, style: { [string]: any }) -> ()"},
+				{"name":"Ungroup","type":"(self: NodeGraphManager, group: NodeCanvasGroup) -> ()"},
 				{"name":"Unlinked","type":"NodeGraphEvent<string, string, string, string>"},
 				{"name":"ValueChanged","type":"NodeGraphEvent<NodeCanvasNode, string, any>"}
 			]

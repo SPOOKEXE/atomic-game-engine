@@ -93,7 +93,7 @@ TEST_CASE("the collector sets keep Roblox's order", "[gui][enums]") {
 	Expect<NodeState, 6>({"Idle", "Running", "Succeeded", "Warning", "Failed", "Bypassed"});
 	Expect<NodePortShape, 3>({"Circle", "Square", "Diamond"});
 	Expect<NodeLinkRoute, 3>({"Bezier", "Straight", "Orthogonal"});
-	Expect<NodeWidgetKind, 6>({"Slider", "Number", "Toggle", "Dropdown", "Text", "Color"});
+	Expect<NodeWidgetKind, 7>({"Slider", "Number", "Toggle", "Dropdown", "Text", "Color", "Step"});
 	Expect<NodeGridStyle, 2>({"Lines", "Dots"});
 }
 

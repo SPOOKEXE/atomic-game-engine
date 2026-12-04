@@ -295,6 +295,8 @@ namespace engine::gui {
 	//
 	// `Number`, `Text` and `Color` are typed into; `Slider` and `Number` are
 	// also dragged; `Toggle` flips on a click; `Dropdown` opens its options.
+	// `Step` is a read-only row of a node's work: a dot coloured by `Value`
+	// (0 pending, 1 running, 2 done, 3 failed), `Caption` and `Text` as a note.
 	//
 	// @since v0.26
 	enum class NodeWidgetKind : uint8_t {
@@ -304,6 +306,7 @@ namespace engine::gui {
 		Dropdown = 3,
 		Text = 4,
 		Color = 5,
+		Step = 6,
 	};
 
 	// What a node canvas draws as its background grid.

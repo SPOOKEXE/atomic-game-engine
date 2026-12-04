@@ -344,6 +344,8 @@ namespace engine::gui {
 			return "Text";
 		case NodeWidgetKind::Color:
 			return "Color";
+		case NodeWidgetKind::Step:
+			return "Step";
 		}
 		return "Slider";
 	}

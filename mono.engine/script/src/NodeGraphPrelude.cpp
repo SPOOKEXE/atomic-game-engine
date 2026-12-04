@@ -748,6 +748,9 @@ end
 local Manager = {}
 Manager.__index = Manager
 
+-- Defined with the custom nodes below; AddNode needs it for saved templates.
+local buildCustom
+
 local function newEvent()
 	local handlers = {}
 	local event = {}
@@ -864,7 +867,7 @@ end
 local function hearWidgets(manager, node)
 	local held = {}
 	for _, child in node:GetChildren() do
-		if child:IsA("NodeCanvasWidget") then
+		if child:IsA("NodeCanvasWidget") and child.Kind ~= Enum.NodeWidgetKind.Step then
 			for _, field in WIDGET_FIELDS do
 				table.insert(held, child:GetPropertyChangedSignal(field):Connect(function()
 					-- A widget this script may no longer read says nothing.
@@ -973,19 +976,36 @@ function Manager.new(canvas, options)
 			task.defer(adoptLink, manager, child)
 		end
 	end))
+	-- Checked a step later: moving a node into a group leaves and re-enters
+	-- the canvas's descendants, and that is not a removal.
 	table.insert(manager._connections, canvas.DescendantRemoving:Connect(function(child)
 		local readable, isNode = pcall(child.IsA, child, "NodeCanvasNode")
 		if not readable then
 			return
 		end
-		if isNode and manager._nodes[child.NodeId] == child then
-			manager._nodes[child.NodeId] = nil
-			forget(manager, child)
-			manager._fire.NodeRemoved(child.NodeId)
-		elseif child:IsA("NodeCanvasLink") and manager._links[child] ~= nil then
-			manager._links[child] = nil
-			manager._fire.Unlinked(child.FromNode, child.FromPort, child.ToNode, child.ToPort)
+		local id, fromNode, fromPort, toNode, toPort
+		if isNode then
+			id = child.NodeId
+		elseif child:IsA("NodeCanvasLink") then
+			fromNode, fromPort, toNode, toPort = child.FromNode, child.FromPort, child.ToNode, child.ToPort
 		end
+		task.defer(function()
+			-- A destroyed instance reads as gone.
+			local readable, still = pcall(function()
+				return child.Parent ~= nil and child:IsDescendantOf(canvas)
+			end)
+			if readable and still then
+				return
+			end
+			if isNode and manager._nodes[id] == child then
+				manager._nodes[id] = nil
+				forget(manager, child)
+				manager._fire.NodeRemoved(id)
+			elseif fromNode ~= nil and manager._links[child] ~= nil then
+				manager._links[child] = nil
+				manager._fire.Unlinked(fromNode, fromPort, toNode, toPort)
+			end
+		end)
 	end))
 	if game:GetService("RunService"):IsClient() then
 		table.insert(manager._connections, canvas.InsertRequested:Connect(function(x, y, screenX, screenY, port, link)
@@ -1097,11 +1117,15 @@ function Manager:AddNode(template, position, id)
 	if spec == nil then
 		error("NodeGraph.Manager: no node template " .. tostring(template), 2)
 	end
+	-- A template saved from a compressed node builds a fresh copy of it.
+	if spec.Subgraph ~= nil then
+		return buildCustom(self, spec, id, position, template)
+	end
 	local nodeId = id or freshId(self, (string.gsub(template, "%W", "_")))
 	if self._nodes[nodeId] ~= nil then
 		error("NodeGraph.Manager: a node " .. nodeId .. " already exists", 2)
 	end
-	local at = position or Vector2.zero
+	local at = position or Vector2.new(0, 0)
 	local node = Instance.new("NodeCanvasNode")
 	node.Name = nodeId
 	node.NodeId = nodeId
@@ -1225,7 +1249,7 @@ end
 function Manager:GetValues(node)
 	local values = {}
 	for _, child in nodeOf(self, node):GetChildren() do
-		if child:IsA("NodeCanvasWidget") then
+		if child:IsA("NodeCanvasWidget") and child.Kind ~= Enum.NodeWidgetKind.Step then
 			values[child.Key] = widgetValue(child)
 		end
 	end
@@ -1423,35 +1447,484 @@ function Manager:Splice(node, link)
 	return made
 end
 
--- The canvas as plain data: every node with its template, place, values and
--- status, and every wire with its waypoints. `Load` takes it back.
+-- --- step rows ---------------------------------------------------------------
+
+local STEP_STATES = { Pending = 0, Running = 1, Done = 2, Failed = 3 }
+
+-- `SetSteps(node, { { Label, State = "Pending" | "Running" | "Done" | "Failed", Note } })`:
+-- a row per step of a node's work, each with its state dot and a note.
+-- Rows past the list's end go.
+function Manager:SetSteps(node, steps)
+	node = nodeOf(self, node)
+	for index, step in steps do
+		local row = node:FindFirstChild("step:" .. index)
+		if row == nil then
+			row = Instance.new("NodeCanvasWidget")
+			row.Name = "step:" .. index
+			row.Kind = Enum.NodeWidgetKind.Step
+			row.Key = "step:" .. index
+			row.Parent = node
+		end
+		row.Caption = step.Label or ""
+		row.Text = step.Note or ""
+		row.Value = STEP_STATES[step.State or "Pending"] or 0
+	end
+	for _, child in node:GetChildren() do
+		local index = tonumber(string.match(child.Name, "^step:(%d+)$"))
+		if index ~= nil and index > #steps and child:IsA("NodeCanvasWidget") then
+			child:Destroy()
+		end
+	end
+end
+
+-- --- groups ------------------------------------------------------------------
+
+-- Where a node sits in the canvas's node coordinates, inside a group or not.
+local function placeOf(node)
+	local at = Vector2.new(node.Position.X.Offset, node.Position.Y.Offset)
+	local parent = node.Parent
+	if parent ~= nil and parent:IsA("NodeCanvasGroup") then
+		at += Vector2.new(parent.Position.X.Offset, parent.Position.Y.Offset)
+	end
+	return at
+end
+
+local function place(node, at)
+	local parent = node.Parent
+	if parent ~= nil and parent:IsA("NodeCanvasGroup") then
+		at -= Vector2.new(parent.Position.X.Offset, parent.Position.Y.Offset)
+	end
+	node.Position = UDim2.fromOffset(at.X, at.Y)
+end
+
+-- `Group(nodes, title, color)`: a frame around the nodes that moves with them.
+-- It fits them with a margin each time the canvas refreshes its groups.
+function Manager:Group(nodes, title, color)
+	local group = Instance.new("NodeCanvasGroup")
+	self._counter += 1
+	local id = "group_" .. self._counter
+	while self.Canvas:FindFirstChild(id) ~= nil do
+		self._counter += 1
+		id = "group_" .. self._counter
+	end
+	group.Name = id
+	group.GroupId = id
+	group.Title = title or "Group"
+	group.Layout = Enum.NodeGroupLayout.AroundEdge
+	group.Padding = Vector2.new(20, 36)
+	group.BackgroundColor3 = color or Color3.fromRGB(120, 140, 170)
+	group.BackgroundTransparency = 0.92
+	group.BorderSizePixel = 0
+	rounded(group, 14)
+	group.Parent = self.Canvas
+	for _, node in nodes do
+		node = nodeOf(self, node)
+		local at = placeOf(node)
+		node.Parent = group
+		node.Position = UDim2.fromOffset(at.X, at.Y)
+	end
+	self.Canvas:RefreshGroups()
+	return group
+end
+
+-- Takes the nodes out of a group, where they are, and removes the frame.
+function Manager:Ungroup(group)
+	for _, child in group:GetChildren() do
+		if child:IsA("NodeCanvasNode") then
+			local at = placeOf(child)
+			child.Parent = self.Canvas
+			child.Position = UDim2.fromOffset(at.X, at.Y)
+		end
+	end
+	group:Destroy()
+end
+
+function Manager:GetGroups()
+	local list = {}
+	for _, child in self.Canvas:GetChildren() do
+		if child:IsA("NodeCanvasGroup") then
+			table.insert(list, child)
+		end
+	end
+	return list
+end
+
+-- --- custom nodes: compress and expand ----------------------------------------
+
+local SUBGRAPH = "NodeGraphCustom"
+local HttpService = game:GetService("HttpService")
+
+-- Widget and link values as JSON can hold them: colours become tables.
+local function encodeValue(value)
+	if typeof(value) == "Color3" then
+		return { Color = { value.R, value.G, value.B } }
+	end
+	return value
+end
+
+local function decodeValue(value)
+	if type(value) == "table" and value.Color ~= nil then
+		return Color3.new(value.Color[1], value.Color[2], value.Color[3])
+	end
+	return value
+end
+
+local function linkData(manager, link)
+	local waypoints = {}
+	for _, waypoint in manager:GetWaypoints(link) do
+		table.insert(waypoints, { X = waypoint.Position.X, Y = waypoint.Position.Y, ShowValue = waypoint.ShowValue })
+	end
+	local colour = link.LineColor3
+	return {
+		From = link.FromNode,
+		FromPort = link.FromPort,
+		To = link.ToNode,
+		ToPort = link.ToPort,
+		Waypoints = waypoints,
+		Color = { colour.R, colour.G, colour.B },
+		Dashed = link.Dashed,
+		Route = link.Route.Name,
+	}
+end
+
+local function relink(manager, entry, from, fromPort, to, toPort)
+	local link = manager:Connect(from, fromPort, to, toPort)
+	if entry.Color ~= nil then
+		link.LineColor3 = Color3.new(entry.Color[1], entry.Color[2], entry.Color[3])
+	end
+	if entry.Dashed ~= nil then
+		link.Dashed = entry.Dashed
+	end
+	if entry.Route ~= nil then
+		link.Route = enumOf("NodeLinkRoute", entry.Route, Enum.NodeLinkRoute.Bezier)
+	end
+	for _, waypoint in entry.Waypoints or {} do
+		manager:AddWaypoint(link, Vector2.new(waypoint.X, waypoint.Y), waypoint.ShowValue)
+	end
+	return link
+end
+
+local function widgetSpec(widget, key, caption)
+	local options = {}
+	for option in string.gmatch(widget.Options, "[^\n]+") do
+		table.insert(options, option)
+	end
+	return {
+		Kind = widget.Kind.Name,
+		Key = key,
+		Caption = caption,
+		Value = encodeValue(widgetValue(widget)),
+		Min = widget.Minimum,
+		Max = widget.Maximum,
+		Step = widget.Step,
+		Precision = widget.Precision,
+		Options = if #options > 0 then options else nil,
+	}
+end
+
+-- Builds a custom node from `spec`: its proxy ports and promoted widgets, with
+-- the subgraph it stands for kept on it as JSON. Shared by Compress, a saved
+-- template and Load.
+buildCustom = function(manager, spec, id, position, template)
+	local nodeId = id or freshId(manager, if template ~= nil then (string.gsub(template, "%W", "_")) else "custom")
+	local at = position or Vector2.new(0, 0)
+	local node = Instance.new("NodeCanvasNode")
+	node.Name = nodeId
+	node.NodeId = nodeId
+	node.NodeType = template or "manager.custom"
+	node.Title = spec.Title or "Custom"
+	node.Icon = spec.Icon or "layers"
+	node.Subtitle = `{#spec.Subgraph.Nodes} nodes`
+	node.Position = UDim2.fromOffset(at.X, at.Y)
+	node.Size = UDim2.fromOffset(spec.Width or 260, 96)
+	if spec.Color ~= nil then
+		node.AccentColor3 = if typeof(spec.Color) == "Color3" then spec.Color else decodeValue(spec.Color)
+	end
+	for _, input in spec.Inputs or {} do
+		local copy = table.clone(input)
+		copy.Color = decodeValue(copy.Color)
+		makePort(manager, node, copy, Enum.NodePortDirection.Input)
+	end
+	for _, output in spec.Outputs or {} do
+		local copy = table.clone(output)
+		copy.Color = decodeValue(copy.Color)
+		makePort(manager, node, copy, Enum.NodePortDirection.Output)
+	end
+	for _, widget in spec.Widgets or {} do
+		local copy = table.clone(widget)
+		copy.Value = decodeValue(copy.Value)
+		makeWidget(node, copy)
+	end
+	local stored = table.clone(spec)
+	stored.Color = encodeValue(spec.Color)
+	stored.Inputs = nil
+	stored.Outputs = nil
+	stored.Widgets = nil
+	node:SetAttribute(SUBGRAPH, HttpService:JSONEncode({
+		Spec = stored,
+		Inputs = spec.Inputs,
+		Outputs = spec.Outputs,
+		Widgets = spec.Widgets,
+	}))
+	node.Parent = manager.Canvas
+	adopt(manager, node)
+	return node
+end
+
+local function specFromText(text)
+	local held = HttpService:JSONDecode(text)
+	local spec = held.Spec
+	spec.Inputs = held.Inputs
+	spec.Outputs = held.Outputs
+	spec.Widgets = held.Widgets
+	spec.Color = decodeValue(spec.Color)
+	return spec
+end
+
+-- The spec a custom node was built from, or nil for any other node.
+function Manager:GetCustomSpec(node)
+	node = nodeOf(self, node)
+	local text = node:GetAttribute(SUBGRAPH)
+	return if type(text) == "string" then specFromText(text) else nil
+end
+
+-- `Compress(nodes, title)`: the nodes become one custom node. Each input a
+-- wire reaches from outside becomes an input `node/port` and each output a wire
+-- leaves becomes an output, typed as the inner port; every widget is promoted
+-- as `node/key`. The inner nodes and wires are kept on the custom node, and
+-- outside wires are moved onto its ports. Only template nodes compress.
+function Manager:Compress(nodes, title, id)
+	local inside = {}
+	local list = {}
+	for _, node in nodes do
+		node = nodeOf(self, node)
+		if self._templates[node.NodeType] == nil and node:GetAttribute(SUBGRAPH) == nil then
+			error("NodeGraph.Manager: only template and custom nodes compress; " .. node.NodeId .. " is neither", 2)
+		end
+		inside[node.NodeId] = node
+		table.insert(list, node)
+	end
+	if #list == 0 then
+		error("NodeGraph.Manager: Compress takes at least one node", 2)
+	end
+	local internal, inbound, outbound = {}, {}, {}
+	for _, link in self:GetLinks() do
+		local from, to = inside[link.FromNode] ~= nil, inside[link.ToNode] ~= nil
+		if from and to then
+			table.insert(internal, link)
+		elseif to then
+			table.insert(inbound, link)
+		elseif from then
+			table.insert(outbound, link)
+		end
+	end
+	local function proxy(list_, links, direction, nodeOfLink, portOfLink)
+		local seen = {}
+		for _, link in links do
+			local inner = inside[nodeOfLink(link)]
+			local key = inner.NodeId .. "/" .. portOfLink(link)
+			if not seen[key] then
+				seen[key] = true
+				local port = portOf(inner, portOfLink(link), direction)
+				local colour = port.BackgroundColor3
+				table.insert(list_, {
+					Name = key,
+					Type = port.ValueType,
+					Label = `{inner.Title} · {if port.Label ~= "" then port.Label else portOfLink(link)}`,
+					Shape = port.Shape.Name,
+					Color = colour,
+				})
+			end
+		end
+	end
+	local inputs, outputs = {}, {}
+	proxy(inputs, inbound, Enum.NodePortDirection.Input, function(link) return link.ToNode end, function(link) return link.ToPort end)
+	proxy(outputs, outbound, Enum.NodePortDirection.Output, function(link) return link.FromNode end, function(link) return link.FromPort end)
+	local widgets = {}
+	local data = { Nodes = {}, Links = {} }
+	local centre = Vector2.new(0, 0)
+	for _, node in list do
+		local at = placeOf(node)
+		centre += at
+		local values = {}
+		for key, value in self:GetValues(node) do
+			values[key] = encodeValue(value)
+		end
+		table.insert(data.Nodes, {
+			Id = node.NodeId,
+			Template = node.NodeType,
+			CustomText = node:GetAttribute(SUBGRAPH),
+			Title = node.Title,
+			X = at.X,
+			Y = at.Y,
+			Collapsed = node.Collapsed,
+			Values = values,
+		})
+		for _, child in node:GetChildren() do
+			if child:IsA("NodeCanvasWidget") and child.Kind ~= Enum.NodeWidgetKind.Step then
+				table.insert(widgets, widgetSpec(child, node.NodeId .. "/" .. child.Key, `{node.Title} · {child.Caption}`))
+			end
+		end
+	end
+	centre *= 1 / #list
+	for _, link in internal do
+		table.insert(data.Links, linkData(self, link))
+	end
+	local outside = {}
+	for _, link in inbound do
+		table.insert(outside, { Data = linkData(self, link), Inbound = true })
+	end
+	for _, link in outbound do
+		table.insert(outside, { Data = linkData(self, link), Inbound = false })
+	end
+	for _, link in self:GetLinks() do
+		if inside[link.FromNode] ~= nil or inside[link.ToNode] ~= nil then
+			dropLink(self, link)
+			link:Destroy()
+		end
+	end
+	for _, node in list do
+		dropNode(self, node)
+		node:Destroy()
+	end
+	for _, port in inputs do
+		port.Color = encodeValue(port.Color)
+	end
+	for _, port in outputs do
+		port.Color = encodeValue(port.Color)
+	end
+	local custom = buildCustom(self, {
+		Title = title or "Custom",
+		Inputs = inputs,
+		Outputs = outputs,
+		Widgets = widgets,
+		Subgraph = data,
+	}, id, centre)
+	for _, entry in outside do
+		local link = entry.Data
+		if entry.Inbound then
+			relink(self, link, link.From, link.FromPort, custom, link.To .. "/" .. link.ToPort)
+		else
+			relink(self, link, custom, link.From .. "/" .. link.FromPort, link.To, link.ToPort)
+		end
+	end
+	return custom
+end
+
+-- Puts a custom node's inner nodes and wires back, with the values its
+-- promoted widgets hold now, and moves its outside wires back onto them.
+-- Inner ids already taken on the canvas get fresh ones.
+function Manager:Expand(node)
+	node = nodeOf(self, node)
+	local spec = self:GetCustomSpec(node)
+	if spec == nil then
+		error("NodeGraph.Manager: " .. node.NodeId .. " is not a custom node", 2)
+	end
+	local promoted = self:GetValues(node)
+	local outside = {}
+	for _, link in self:GetLinksOf(node) do
+		table.insert(outside, linkData(self, link))
+	end
+	local origin = placeOf(node)
+	local customId = node.NodeId
+	for _, link in self:GetLinksOf(node) do
+		dropLink(self, link)
+		link:Destroy()
+	end
+	dropNode(self, node)
+	node:Destroy()
+	local centre = Vector2.new(0, 0)
+	for _, entry in spec.Subgraph.Nodes do
+		centre += Vector2.new(entry.X, entry.Y)
+	end
+	centre *= 1 / math.max(#spec.Subgraph.Nodes, 1)
+	local renamed = {}
+	local made = {}
+	for _, entry in spec.Subgraph.Nodes do
+		local id = if self._nodes[entry.Id] == nil and self.Canvas:FindFirstChild(entry.Id) == nil
+			then entry.Id
+			else freshId(self, entry.Id)
+		renamed[entry.Id] = id
+		local at = origin + Vector2.new(entry.X, entry.Y) - centre
+		local inner = if entry.CustomText ~= nil
+			then buildCustom(self, specFromText(entry.CustomText), id, at, if self._templates[entry.Template] ~= nil then entry.Template else nil)
+			else self:AddNode(entry.Template, at, id)
+		inner.Title = entry.Title or inner.Title
+		inner.Collapsed = entry.Collapsed == true
+		for key, value in entry.Values or {} do
+			local widget = widgetOf(inner, key)
+			if widget ~= nil then
+				local current = promoted[entry.Id .. "/" .. key]
+				setWidgetValue(widget, if current ~= nil then current else decodeValue(value))
+			end
+		end
+		table.insert(made, inner)
+	end
+	for _, entry in spec.Subgraph.Links do
+		relink(self, entry, renamed[entry.From], entry.FromPort, renamed[entry.To], entry.ToPort)
+	end
+	local function split(key)
+		local inner, port = string.match(key, "^(.-)/(.+)$")
+		return renamed[inner] or inner, port
+	end
+	for _, entry in outside do
+		if entry.To == customId then
+			local inner, port = split(entry.ToPort)
+			relink(self, entry, entry.From, entry.FromPort, inner, port)
+		else
+			local inner, port = split(entry.FromPort)
+			relink(self, entry, inner, port, entry.To, entry.ToPort)
+		end
+	end
+	return made
+end
+
+-- Registers a custom node as a template, so AddNode builds fresh copies of it.
+function Manager:SaveAsTemplate(node, id, category)
+	local spec = self:GetCustomSpec(node)
+	if spec == nil then
+		error("NodeGraph.Manager: only a custom node saves as a template", 2)
+	end
+	spec.Id = id
+	spec.Category = category or "Custom"
+	self:DefineNode(spec)
+	return spec
+end
+
+-- --- saving -------------------------------------------------------------------
+
+-- The canvas as plain data: every node with its template or custom spec,
+-- place, values and status, every wire with its look and waypoints, and every
+-- group with its members. `Load` takes it back.
 function Manager:Serialize()
 	local nodes = {}
 	for _, node in self:GetNodes() do
+		local at = placeOf(node)
 		table.insert(nodes, {
 			Id = node.NodeId,
 			Template = node.NodeType,
-			X = node.Position.X.Offset,
-			Y = node.Position.Y.Offset,
+			Custom = self:GetCustomSpec(node),
+			X = at.X,
+			Y = at.Y,
 			Collapsed = node.Collapsed,
 			Values = self:GetValues(node),
 		})
 	end
 	local links = {}
 	for _, link in self:GetLinks() do
-		local waypoints = {}
-		for _, waypoint in self:GetWaypoints(link) do
-			table.insert(waypoints, { X = waypoint.Position.X, Y = waypoint.Position.Y, ShowValue = waypoint.ShowValue })
-		end
-		table.insert(links, {
-			From = link.FromNode,
-			FromPort = link.FromPort,
-			To = link.ToNode,
-			ToPort = link.ToPort,
-			Waypoints = waypoints,
-		})
+		table.insert(links, linkData(self, link))
 	end
-	return { Nodes = nodes, Links = links }
+	local groups = {}
+	for _, group in self:GetGroups() do
+		local members = {}
+		for _, child in group:GetChildren() do
+			if child:IsA("NodeCanvasNode") then
+				table.insert(members, child.NodeId)
+			end
+		end
+		table.insert(groups, { Title = group.Title, Color = group.BackgroundColor3, Nodes = members })
+	end
+	return { Nodes = nodes, Links = links, Groups = groups }
 end
 
 function Manager:Clear()
@@ -1463,12 +1936,18 @@ function Manager:Clear()
 		dropNode(self, node)
 		node:Destroy()
 	end
+	for _, group in self:GetGroups() do
+		group:Destroy()
+	end
 end
 
 function Manager:Load(data)
 	self:Clear()
 	for _, entry in data.Nodes or {} do
-		local node = self:AddNode(entry.Template, Vector2.new(entry.X or 0, entry.Y or 0), entry.Id)
+		local at = Vector2.new(entry.X or 0, entry.Y or 0)
+		local node = if entry.Custom ~= nil
+			then buildCustom(self, entry.Custom, entry.Id, at, if self._templates[entry.Template] ~= nil then entry.Template else nil)
+			else self:AddNode(entry.Template, at, entry.Id)
 		node.Collapsed = entry.Collapsed == true
 		for key, value in entry.Values or {} do
 			local widget = widgetOf(node, key)
@@ -1478,10 +1957,10 @@ function Manager:Load(data)
 		end
 	end
 	for _, entry in data.Links or {} do
-		local link = self:Connect(entry.From, entry.FromPort, entry.To, entry.ToPort)
-		for _, waypoint in entry.Waypoints or {} do
-			self:AddWaypoint(link, Vector2.new(waypoint.X, waypoint.Y), waypoint.ShowValue)
-		end
+		relink(self, entry, entry.From, entry.FromPort, entry.To, entry.ToPort)
+	end
+	for _, entry in data.Groups or {} do
+		self:Group(entry.Nodes, entry.Title, entry.Color)
 	end
 end
 
@@ -2152,6 +2631,62 @@ return table.freeze({
 		else widget.Value = value;
 	}
 
+	const STEP_STATES = { Pending: 0, Running: 1, Done: 2, Failed: 3 };
+	const SUBGRAPH = "NodeGraphCustom";
+
+	// Where a node sits in the canvas's node coordinates, inside a group or not.
+	function placeOf(node) {
+		let x = node.Position.X.Offset;
+		let y = node.Position.Y.Offset;
+		const parent = node.Parent;
+		if (parent && parent.IsA("NodeCanvasGroup")) {
+			x += parent.Position.X.Offset;
+			y += parent.Position.Y.Offset;
+		}
+		return { X: x, Y: y };
+	}
+
+	function isColour(value) {
+		return typeof value === "object" && value !== null && typeof value.R === "number" &&
+			typeof value.G === "number" && typeof value.B === "number" && value.X === undefined;
+	}
+
+	// Widget and link values as JSON can hold them: colours become objects.
+	function encodeValue(value) {
+		return isColour(value) ? { Color: [value.R, value.G, value.B] } : value;
+	}
+
+	function decodeValue(value) {
+		return value && typeof value === "object" && Array.isArray(value.Color)
+			? Color3.new(value.Color[0], value.Color[1], value.Color[2])
+			: value;
+	}
+
+	function widgetSpec(widget, key, caption) {
+		const options = widget.Options.split("\n").filter((option) => option !== "");
+		return {
+			Kind: widget.Kind.Name,
+			Key: key,
+			Caption: caption,
+			Value: encodeValue(widgetValue(widget)),
+			Min: widget.Minimum,
+			Max: widget.Maximum,
+			Step: widget.Step,
+			Precision: widget.Precision,
+			Options: options.length > 0 ? options : undefined,
+		};
+	}
+
+	function specFromText(text) {
+		const held = JSON.parse(text);
+		const spec = held.Spec;
+		spec.Inputs = held.Inputs;
+		spec.Outputs = held.Outputs;
+		spec.Widgets = held.Widgets;
+		spec.Color = decodeValue(spec.Color);
+		return spec;
+	}
+
 	class Manager {
 		constructor(canvas, options) {
 			if (!canvas || !canvas.IsA || !canvas.IsA("NodeCanvas")) {
@@ -2196,14 +2731,30 @@ return table.freeze({
 					} catch (error) {
 						return; // Not this script's to read.
 					}
-					if (isNode && this._nodes.get(child.NodeId) === child) {
-						this._nodes.delete(child.NodeId);
-						this._forget(child);
-						this._fire.NodeRemoved(child.NodeId);
-					} else if (child.IsA("NodeCanvasLink") && this._links.has(child)) {
-						this._links.delete(child);
-						this._fire.Unlinked(child.FromNode, child.FromPort, child.ToNode, child.ToPort);
-					}
+					// Checked a step later: moving a node into a group leaves and
+					// re-enters the canvas's descendants, and that is not a removal.
+					const id = isNode ? child.NodeId : undefined;
+					const wire = !isNode && child.IsA("NodeCanvasLink")
+						? [child.FromNode, child.FromPort, child.ToNode, child.ToPort]
+						: undefined;
+					task.defer(() => {
+						// A destroyed instance reads as gone.
+						let still = false;
+						try {
+							still = !!child.Parent && child.IsDescendantOf(canvas);
+						} catch (error) {
+							still = false;
+						}
+						if (still) return;
+						if (isNode && this._nodes.get(id) === child) {
+							this._nodes.delete(id);
+							this._forget(child);
+							this._fire.NodeRemoved(id);
+						} else if (wire && this._links.has(child)) {
+							this._links.delete(child);
+							this._fire.Unlinked(...wire);
+						}
+					});
 				})
 			);
 			if (game.GetService("RunService").IsClient()) {
@@ -2235,7 +2786,7 @@ return table.freeze({
 			this._nodes.set(node.NodeId, node);
 			const held = [];
 			for (const child of node.GetChildren()) {
-				if (!child.IsA("NodeCanvasWidget")) continue;
+				if (!child.IsA("NodeCanvasWidget") || same(child.Kind, Enum.NodeWidgetKind.Step)) continue;
 				for (const field of WIDGET_FIELDS) {
 					held.push(
 						child.GetPropertyChangedSignal(field).Connect(() => {
@@ -2332,6 +2883,8 @@ return table.freeze({
 		AddNode(template, position, id) {
 			const spec = this._templates.get(template);
 			if (!spec) throw new Error("NodeGraph.Manager: no node template " + template);
+			// A template saved from a compressed node builds a fresh copy of it.
+			if (spec.Subgraph) return this._buildCustom(spec, id, position, template);
 			const nodeId = id || this._freshId(template.replace(/\W/g, "_"));
 			if (this._nodes.has(nodeId)) throw new Error("NodeGraph.Manager: a node " + nodeId + " already exists");
 			const at = position || Vector2.new(0, 0);
@@ -2411,7 +2964,9 @@ return table.freeze({
 		GetValues(node) {
 			const values = {};
 			for (const child of this._nodeOf(node).GetChildren()) {
-				if (child.IsA("NodeCanvasWidget")) values[child.Key] = widgetValue(child);
+				if (child.IsA("NodeCanvasWidget") && !same(child.Kind, Enum.NodeWidgetKind.Step)) {
+					values[child.Key] = widgetValue(child);
+				}
 			}
 			return values;
 		}
@@ -2525,16 +3080,71 @@ return table.freeze({
 			if (!made && output && input) this.Canvas.Connect(output, input);
 			return made;
 		}
-		Serialize() {
-			const nodes = this.GetNodes().map((node) => ({
-				Id: node.NodeId,
-				Template: node.NodeType,
-				X: node.Position.X.Offset,
-				Y: node.Position.Y.Offset,
-				Collapsed: node.Collapsed,
-				Values: this.GetValues(node),
-			}));
-			const links = this.GetLinks().map((link) => ({
+		// --- step rows -----------------------------------------------------
+		SetSteps(node, steps) {
+			node = this._nodeOf(node);
+			steps.forEach((step, at) => {
+				const name = "step:" + (at + 1);
+				let row = node.FindFirstChild(name);
+				if (!row) {
+					row = Instance.new("NodeCanvasWidget");
+					row.Name = name;
+					row.Kind = Enum.NodeWidgetKind.Step;
+					row.Key = name;
+					row.Parent = node;
+				}
+				row.Caption = step.Label || "";
+				row.Text = step.Note || "";
+				row.Value = STEP_STATES[step.State || "Pending"] || 0;
+			});
+			for (const child of node.GetChildren()) {
+				const match = /^step:(\d+)$/.exec(child.Name);
+				if (match && Number(match[1]) > steps.length && child.IsA("NodeCanvasWidget")) child.Destroy();
+			}
+		}
+		// --- groups --------------------------------------------------------
+		Group(nodes, title, color) {
+			const group = Instance.new("NodeCanvasGroup");
+			let id;
+			do {
+				this._counter += 1;
+				id = "group_" + this._counter;
+			} while (this.Canvas.FindFirstChild(id));
+			group.Name = id;
+			group.GroupId = id;
+			group.Title = title || "Group";
+			group.Layout = Enum.NodeGroupLayout.AroundEdge;
+			group.Padding = Vector2.new(20, 36);
+			group.BackgroundColor3 = color || Color3.fromRGB(120, 140, 170);
+			group.BackgroundTransparency = 0.92;
+			group.BorderSizePixel = 0;
+			rounded(group, 14);
+			group.Parent = this.Canvas;
+			for (let node of nodes) {
+				node = this._nodeOf(node);
+				const at = placeOf(node);
+				node.Parent = group;
+				node.Position = UDim2.fromOffset(at.X, at.Y);
+			}
+			this.Canvas.RefreshGroups();
+			return group;
+		}
+		Ungroup(group) {
+			for (const child of group.GetChildren()) {
+				if (!child.IsA("NodeCanvasNode")) continue;
+				const at = placeOf(child);
+				child.Parent = this.Canvas;
+				child.Position = UDim2.fromOffset(at.X, at.Y);
+			}
+			group.Destroy();
+		}
+		GetGroups() {
+			return this.Canvas.GetChildren().filter((child) => child.IsA("NodeCanvasGroup"));
+		}
+		// --- custom nodes ----------------------------------------------------
+		_linkData(link) {
+			const colour = link.LineColor3;
+			return {
 				From: link.FromNode,
 				FromPort: link.FromPort,
 				To: link.ToNode,
@@ -2544,8 +3154,239 @@ return table.freeze({
 					Y: waypoint.Position.Y,
 					ShowValue: waypoint.ShowValue,
 				})),
+				Color: [colour.R, colour.G, colour.B],
+				Dashed: link.Dashed,
+				Route: link.Route.Name,
+			};
+		}
+		_relink(entry, from, fromPort, to, toPort) {
+			const link = this.Connect(from, fromPort, to, toPort);
+			if (entry.Color) link.LineColor3 = Color3.new(entry.Color[0], entry.Color[1], entry.Color[2]);
+			if (entry.Dashed !== undefined) link.Dashed = entry.Dashed;
+			if (entry.Route) link.Route = enumOf("NodeLinkRoute", entry.Route, Enum.NodeLinkRoute.Bezier);
+			for (const waypoint of entry.Waypoints || []) {
+				this.AddWaypoint(link, Vector2.new(waypoint.X, waypoint.Y), waypoint.ShowValue);
+			}
+			return link;
+		}
+		_buildCustom(spec, id, position, template) {
+			const nodeId = id || this._freshId(template ? template.replace(/\W/g, "_") : "custom");
+			const at = position || Vector2.new(0, 0);
+			const node = Instance.new("NodeCanvasNode");
+			node.Name = nodeId;
+			node.NodeId = nodeId;
+			node.NodeType = template || "manager.custom";
+			node.Title = spec.Title || "Custom";
+			node.Icon = spec.Icon || "layers";
+			node.Subtitle = spec.Subgraph.Nodes.length + " nodes";
+			node.Position = UDim2.fromOffset(at.X, at.Y);
+			node.Size = UDim2.fromOffset(spec.Width || 260, 96);
+			if (spec.Color) node.AccentColor3 = decodeValue(spec.Color);
+			for (const input of spec.Inputs || []) {
+				this._makePort(node, Object.assign({}, input, { Color: decodeValue(input.Color) }), Enum.NodePortDirection.Input);
+			}
+			for (const output of spec.Outputs || []) {
+				this._makePort(node, Object.assign({}, output, { Color: decodeValue(output.Color) }), Enum.NodePortDirection.Output);
+			}
+			for (const widget of spec.Widgets || []) {
+				this._makeWidget(node, Object.assign({}, widget, { Value: decodeValue(widget.Value) }));
+			}
+			const stored = Object.assign({}, spec, { Color: encodeValue(spec.Color) });
+			delete stored.Inputs;
+			delete stored.Outputs;
+			delete stored.Widgets;
+			node.SetAttribute(
+				SUBGRAPH,
+				JSON.stringify({ Spec: stored, Inputs: spec.Inputs, Outputs: spec.Outputs, Widgets: spec.Widgets })
+			);
+			node.Parent = this.Canvas;
+			this._adopt(node);
+			return node;
+		}
+		GetCustomSpec(node) {
+			const text = this._nodeOf(node).GetAttribute(SUBGRAPH);
+			return typeof text === "string" ? specFromText(text) : undefined;
+		}
+		Compress(nodes, title, id) {
+			const inside = new Map();
+			const list = [];
+			for (let node of nodes) {
+				node = this._nodeOf(node);
+				if (!this._templates.has(node.NodeType) && node.GetAttribute(SUBGRAPH) === undefined) {
+					throw new Error("NodeGraph.Manager: only template and custom nodes compress; " + node.NodeId + " is neither");
+				}
+				inside.set(node.NodeId, node);
+				list.push(node);
+			}
+			if (list.length === 0) throw new Error("NodeGraph.Manager: Compress takes at least one node");
+			const internal = [];
+			const inbound = [];
+			const outbound = [];
+			for (const link of this.GetLinks()) {
+				const from = inside.has(link.FromNode);
+				const to = inside.has(link.ToNode);
+				if (from && to) internal.push(link);
+				else if (to) inbound.push(link);
+				else if (from) outbound.push(link);
+			}
+			const proxy = (links, direction, nodeOfLink, portOfLink) => {
+				const seen = new Set();
+				const ports = [];
+				for (const link of links) {
+					const inner = inside.get(nodeOfLink(link));
+					const key = inner.NodeId + "/" + portOfLink(link);
+					if (seen.has(key)) continue;
+					seen.add(key);
+					const port = portOf(inner, portOfLink(link), direction);
+					ports.push({
+						Name: key,
+						Type: port.ValueType,
+						Label: inner.Title + " · " + (port.Label !== "" ? port.Label : portOfLink(link)),
+						Shape: port.Shape.Name,
+						Color: encodeValue(port.BackgroundColor3),
+					});
+				}
+				return ports;
+			};
+			const inputs = proxy(inbound, Enum.NodePortDirection.Input, (link) => link.ToNode, (link) => link.ToPort);
+			const outputs = proxy(outbound, Enum.NodePortDirection.Output, (link) => link.FromNode, (link) => link.FromPort);
+			const widgets = [];
+			const data = { Nodes: [], Links: [] };
+			let cx = 0;
+			let cy = 0;
+			for (const node of list) {
+				const at = placeOf(node);
+				cx += at.X;
+				cy += at.Y;
+				const values = {};
+				const held = this.GetValues(node);
+				for (const key of Object.keys(held)) values[key] = encodeValue(held[key]);
+				data.Nodes.push({
+					Id: node.NodeId,
+					Template: node.NodeType,
+					CustomText: node.GetAttribute(SUBGRAPH),
+					Title: node.Title,
+					X: at.X,
+					Y: at.Y,
+					Collapsed: node.Collapsed,
+					Values: values,
+				});
+				for (const child of node.GetChildren()) {
+					if (child.IsA("NodeCanvasWidget") && !same(child.Kind, Enum.NodeWidgetKind.Step)) {
+						widgets.push(widgetSpec(child, node.NodeId + "/" + child.Key, node.Title + " · " + child.Caption));
+					}
+				}
+			}
+			for (const link of internal) data.Links.push(this._linkData(link));
+			const outside = inbound
+				.map((link) => ({ Data: this._linkData(link), Inbound: true }))
+				.concat(outbound.map((link) => ({ Data: this._linkData(link), Inbound: false })));
+			for (const link of this.GetLinks()) {
+				if (inside.has(link.FromNode) || inside.has(link.ToNode)) {
+					this._dropLink(link);
+					link.Destroy();
+				}
+			}
+			for (const node of list) {
+				this._dropNode(node);
+				node.Destroy();
+			}
+			const custom = this._buildCustom(
+				{ Title: title || "Custom", Inputs: inputs, Outputs: outputs, Widgets: widgets, Subgraph: data },
+				id,
+				Vector2.new(cx / list.length, cy / list.length)
+			);
+			for (const entry of outside) {
+				const link = entry.Data;
+				if (entry.Inbound) this._relink(link, link.From, link.FromPort, custom, link.To + "/" + link.ToPort);
+				else this._relink(link, custom, link.From + "/" + link.FromPort, link.To, link.ToPort);
+			}
+			return custom;
+		}
+		Expand(node) {
+			node = this._nodeOf(node);
+			const spec = this.GetCustomSpec(node);
+			if (!spec) throw new Error("NodeGraph.Manager: " + node.NodeId + " is not a custom node");
+			const promoted = this.GetValues(node);
+			const outside = this.GetLinksOf(node).map((link) => this._linkData(link));
+			const origin = placeOf(node);
+			const customId = node.NodeId;
+			for (const link of this.GetLinksOf(node)) {
+				this._dropLink(link);
+				link.Destroy();
+			}
+			this._dropNode(node);
+			node.Destroy();
+			const inner = spec.Subgraph.Nodes;
+			const cx = inner.reduce((sum, entry) => sum + entry.X, 0) / Math.max(inner.length, 1);
+			const cy = inner.reduce((sum, entry) => sum + entry.Y, 0) / Math.max(inner.length, 1);
+			const renamed = {};
+			const made = [];
+			for (const entry of inner) {
+				const id = !this._nodes.has(entry.Id) && !this.Canvas.FindFirstChild(entry.Id) ? entry.Id : this._freshId(entry.Id);
+				renamed[entry.Id] = id;
+				const at = Vector2.new(origin.X + entry.X - cx, origin.Y + entry.Y - cy);
+				const built = entry.CustomText !== undefined && entry.CustomText !== null
+					? this._buildCustom(specFromText(entry.CustomText), id, at, this._templates.has(entry.Template) ? entry.Template : undefined)
+					: this.AddNode(entry.Template, at, id);
+				built.Title = entry.Title || built.Title;
+				built.Collapsed = entry.Collapsed === true;
+				for (const key of Object.keys(entry.Values || {})) {
+					const widget = widgetOf(built, key);
+					if (!widget) continue;
+					const current = promoted[entry.Id + "/" + key];
+					setWidgetValue(widget, current !== undefined ? current : decodeValue(entry.Values[key]));
+				}
+				made.push(built);
+			}
+			for (const entry of spec.Subgraph.Links) {
+				this._relink(entry, renamed[entry.From], entry.FromPort, renamed[entry.To], entry.ToPort);
+			}
+			const split = (key) => {
+				const at = key.indexOf("/");
+				const inner = key.slice(0, at);
+				return [renamed[inner] || inner, key.slice(at + 1)];
+			};
+			for (const entry of outside) {
+				if (entry.To === customId) {
+					const [innerId, port] = split(entry.ToPort);
+					this._relink(entry, entry.From, entry.FromPort, innerId, port);
+				} else {
+					const [innerId, port] = split(entry.FromPort);
+					this._relink(entry, innerId, port, entry.To, entry.ToPort);
+				}
+			}
+			return made;
+		}
+		SaveAsTemplate(node, id, category) {
+			const spec = this.GetCustomSpec(node);
+			if (!spec) throw new Error("NodeGraph.Manager: only a custom node saves as a template");
+			spec.Id = id;
+			spec.Category = category || "Custom";
+			this.DefineNode(spec);
+			return spec;
+		}
+		// --- saving ------------------------------------------------------------
+		Serialize() {
+			const nodes = this.GetNodes().map((node) => {
+				const at = placeOf(node);
+				return {
+					Id: node.NodeId,
+					Template: node.NodeType,
+					Custom: this.GetCustomSpec(node),
+					X: at.X,
+					Y: at.Y,
+					Collapsed: node.Collapsed,
+					Values: this.GetValues(node),
+				};
+			});
+			const links = this.GetLinks().map((link) => this._linkData(link));
+			const groups = this.GetGroups().map((group) => ({
+				Title: group.Title,
+				Color: group.BackgroundColor3,
+				Nodes: group.GetChildren().filter((child) => child.IsA("NodeCanvasNode")).map((child) => child.NodeId),
 			}));
-			return { Nodes: nodes, Links: links };
+			return { Nodes: nodes, Links: links, Groups: groups };
 		}
 		Clear() {
 			for (const link of this.GetLinks()) {
@@ -2556,23 +3397,23 @@ return table.freeze({
 				this._dropNode(node);
 				node.Destroy();
 			}
+			for (const group of this.GetGroups()) group.Destroy();
 		}
 		Load(data) {
 			this.Clear();
 			for (const entry of data.Nodes || []) {
-				const node = this.AddNode(entry.Template, Vector2.new(entry.X || 0, entry.Y || 0), entry.Id);
+				const at = Vector2.new(entry.X || 0, entry.Y || 0);
+				const node = entry.Custom
+					? this._buildCustom(entry.Custom, entry.Id, at, this._templates.has(entry.Template) ? entry.Template : undefined)
+					: this.AddNode(entry.Template, at, entry.Id);
 				node.Collapsed = entry.Collapsed === true;
 				for (const key of Object.keys(entry.Values || {})) {
 					const widget = widgetOf(node, key);
 					if (widget) setWidgetValue(widget, entry.Values[key]);
 				}
 			}
-			for (const entry of data.Links || []) {
-				const link = this.Connect(entry.From, entry.FromPort, entry.To, entry.ToPort);
-				for (const waypoint of entry.Waypoints || []) {
-					this.AddWaypoint(link, Vector2.new(waypoint.X, waypoint.Y), waypoint.ShowValue);
-				}
-			}
+			for (const entry of data.Links || []) this._relink(entry, entry.From, entry.FromPort, entry.To, entry.ToPort);
+			for (const entry of data.Groups || []) this.Group(entry.Nodes, entry.Title, entry.Color);
 		}
 		Destroy() {
 			this.ClosePalette();

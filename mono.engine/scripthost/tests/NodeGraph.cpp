@@ -359,6 +359,86 @@ manager:Destroy()
 )");
 }
 
+TEST_CASE("a manager groups, steps, compresses and expands nodes", "[scripthost][nodegraph]") {
+	Store store("nodegraph_luau_manager_custom");
+	const auto runtime = Make(store, Language::Luau);
+	MustRun(*runtime, R"(
+local NG = NodeGraph
+local canvas = Instance.new("NodeCanvas")
+local m = NG.Manager.new(canvas, { Palette = false })
+m:DefineType("number", { Color = Color3.new(0, 0, 1) })
+m:DefineNode({ Id = "src", Title = "Source", Outputs = { { Name = "out", Type = "number" } } })
+m:DefineNode({
+	Id = "op", Title = "Op",
+	Inputs = { { Name = "in", Type = "number" } }, Outputs = { { Name = "out", Type = "number" } },
+	Widgets = { { Kind = "Slider", Key = "gain", Min = 0, Max = 4, Value = 1 }, { Kind = "Color", Key = "tint", Color = Color3.new(1, 0, 0) } },
+})
+m:DefineNode({ Id = "sink", Title = "Sink", Inputs = { { Name = "in", Type = "number" } } })
+local src = m:AddNode("src", Vector2.new(0, 0), "src")
+local a = m:AddNode("op", Vector2.new(300, 0), "a")
+local b = m:AddNode("op", Vector2.new(600, 0), "b")
+local sink = m:AddNode("sink", Vector2.new(900, 0), "sink")
+m:Connect(src, "out", a, "in")
+local inner = m:Connect(a, "out", b, "in")
+m:AddWaypoint(inner, Vector2.new(450, 100), true)
+m:Connect(b, "out", sink, "in")
+
+-- Step rows: one per step, the extra ones go, and they are not values.
+m:SetSteps(a, { { Label = "read", State = "Done", Note = "1.2s" }, { Label = "write", State = "Running" }, { Label = "check" } })
+assert(a:FindFirstChild("step:3") ~= nil and a["step:2"].Value == 1, "steps")
+m:SetSteps(a, { { Label = "read", State = "Done" } })
+assert(a:FindFirstChild("step:2") == nil, "fewer steps")
+assert(m:GetValues(a)["step:1"] == nil, "a step is not a value")
+
+-- A group holds its nodes where they were.
+local group = m:Group({ a, b }, "Stage")
+assert(a.Parent == group and b.Parent == group, "grouped")
+m:Ungroup(group)
+assert(a.Parent == canvas and a.Position.X.Offset == 300, "ungrouped in place")
+
+-- Compress: one node with proxy ports and promoted widgets, outside wires moved.
+m:SetValue(b, "gain", 3)
+local custom = m:Compress({ a, b }, "Pair")
+assert(m:GetNode("a") == nil and m:GetNode("b") == nil, "inner nodes gone")
+assert(m:GetPort(custom, "a/in", "Input") ~= nil and m:GetPort(custom, "b/out", "Output") ~= nil, "proxy ports")
+assert(m:GetValue(custom, "b/gain") == 3, "promoted value")
+assert(#m:GetLinks() == 2 and #m:GetLinksOf(custom) == 2, "outside wires on the custom node")
+m:SetValue(custom, "a/gain", 2)
+
+-- Saved as a template, it builds fresh copies.
+m:SaveAsTemplate(custom, "pair")
+local copy = m:AddNode("pair", Vector2.new(0, 300))
+assert(m:GetCustomSpec(copy) ~= nil and m:GetPort(copy, "a/in", "Input") ~= nil, "template copy")
+local copyId = copy.NodeId
+
+-- Serialize and Load keep custom nodes and groups.
+local customId = custom.NodeId
+m:Group({ src }, "Inputs")
+local saved = m:Serialize()
+m:Load(saved)
+assert(#m:GetGroups() == 1, "group reloaded")
+assert(m:GetCustomSpec(copyId) ~= nil, "custom reloaded")
+custom = m:GetNode(customId)
+assert(custom ~= nil and m:GetValue(custom, "a/gain") == 2, "custom values reloaded")
+
+-- Expand puts the pair back, edited values and all, with every wire.
+local made = m:Expand(custom)
+assert(#made == 2, "two inner nodes")
+assert(m:GetValue("a", "gain") == 2 and m:GetValue("b", "gain") == 3, "values back")
+assert(m:GetValue("a", "tint") == Color3.new(1, 0, 0), "colour back")
+local wires = 0
+for _, link in m:GetLinks() do
+	if (link.FromNode == "src" and link.ToNode == "a") or (link.FromNode == "a" and link.ToNode == "b") or (link.FromNode == "b" and link.ToNode == "sink") then
+		wires += 1
+	end
+	if link.FromNode == "a" and link.ToNode == "b" then
+		assert(#m:GetWaypoints(link) == 1, "inner waypoint kept")
+	end
+end
+assert(wires == 3, "every wire back: " .. wires)
+)");
+}
+
 TEST_CASE("a JavaScript manager builds and wires canvas nodes like Luau", "[scripthost][nodegraph]") {
 	Store store("nodegraph_js_manager");
 	const auto runtime = Make(store, Language::JavaScript);
@@ -381,6 +461,26 @@ const saved = manager.Serialize();
 manager.Load(saved);
 if (manager.GetNodes().length !== 2 || manager.GetLinks().length !== 1) throw new Error("reload");
 if (NodeGraph.Icons.indexOf("eye") < 0) throw new Error("icons");
+// Steps, groups and a compress and expand round trip, as in Luau.
+manager.DefineNode({ Id: "op", Inputs: [{ Name: "in", Type: "number" }], Outputs: [{ Name: "out", Type: "number" }],
+	Widgets: [{ Kind: "Slider", Key: "gain", Min: 0, Max: 4, Value: 1 }] });
+const op = manager.AddNode("op", Vector2.new(150, 0), "op");
+manager.Disconnect(manager.GetLinks()[0]);
+manager.Connect(manager.GetNode("num_1") || manager.GetNodes().find((n) => n.NodeType === "num"), "out", op, "in");
+manager.Connect(op, "out", "sink", "in");
+manager.SetSteps(op, [{ Label: "read", State: "Done" }, { Label: "write", State: "Running" }]);
+if (!op.FindFirstChild("step:2")) throw new Error("steps");
+const group = manager.Group([op], "Stage");
+if (op.Parent !== group && !op.Parent.Equals(group)) throw new Error("grouped");
+manager.Ungroup(group);
+manager.SetValue(op, "gain", 3);
+const custom = manager.Compress([op], "Wrapped");
+if (manager.GetValue(custom, "op/gain") !== 3) throw new Error("promoted");
+if (manager.GetLinksOf(custom).length !== 2) throw new Error("outside wires moved");
+manager.SetValue(custom, "op/gain", 2);
+const back = manager.Expand(custom);
+if (back.length !== 1 || manager.GetValue("op", "gain") !== 2) throw new Error("expanded");
+if (manager.GetLinksOf("op").length !== 2) throw new Error("wires back");
 manager.Destroy();
 )");
 }

@@ -501,7 +501,7 @@ namespace engine::gui::detail {
 	// --- layout -------------------------------------------------------------
 
 	float NodeCanvasWidgetHeight(NodeWidgetKind kind) {
-		return kind == NodeWidgetKind::Slider ? 36.0f : 26.0f;
+		return kind == NodeWidgetKind::Slider ? 36.0f : kind == NodeWidgetKind::Step ? 20.0f : 26.0f;
 	}
 
 	NodeRows MeasureNodeRows(const ecs::Store &store, Entity node, Vector2 size) {
@@ -1055,6 +1055,7 @@ namespace engine::gui::detail {
 		case NodeWidgetKind::Slider:
 			return Rect{Vector2{bounds.Min.X + bounds.Width() * 0.5f, bounds.Min.Y}, Vector2{bounds.Max.X, bounds.Min.Y + 18.0f}};
 		case NodeWidgetKind::Toggle:
+		case NodeWidgetKind::Step:
 			return Rect{};
 		case NodeWidgetKind::Number:
 		case NodeWidgetKind::Text: {
@@ -1091,6 +1092,51 @@ namespace engine::gui::detail {
 		const Color3 accent = NodeCanvasAccentOf(store, store.ParentOf(entity));
 		const bool editing = widget->Editing || FocusedTextBox(store) == entity;
 		DrawCommand base = NodeCanvasCommand(DrawKind::Rectangle, entity, collector, spatial, resolved.Clip);
+
+		// A step row: its state dot, its label and its note, nothing to edit.
+		if (widget->Kind == NodeWidgetKind::Step) {
+			const int state = static_cast<int>(std::lround(widget->Value));
+			const float centre = bounds.Center().Y;
+			DrawCommand dot = base;
+			const float radius = 3.2f;
+			dot.Bounds = Rect{Vector2{bounds.Min.X + 4.0f - radius, centre - radius}, Vector2{bounds.Min.X + 4.0f + radius, centre + radius}};
+			dot.CornerRadius = radius;
+			dot.Tint = state == 3 ? FAILED : state == 0 ? INK : accent;
+			dot.Transparency = state == 0 ? 0.7f : 0.0f;
+			out.Commands.push_back(dot);
+			if (state == 1) {
+				DrawCommand ring = base;
+				ring.Tint = accent;
+				NodeCanvasArc(out, ring, Vector2{bounds.Min.X + 4.0f, centre}, radius + 2.5f, -CHROME_PI * 0.5f, CHROME_PI * 1.4f, 1.2f);
+			}
+			NodeCanvasText(
+				out,
+				request,
+				base,
+				Rect{Vector2{bounds.Min.X + 16.0f, bounds.Min.Y}, Vector2{bounds.Max.X - bounds.Width() * 0.3f, bounds.Max.Y}},
+				widget->Caption,
+				INK,
+				BODY_SIZE,
+				FontFace::Regular,
+				TextXAlignment::Left,
+				zoom,
+				state == 0 ? 0.58f : 0.22f
+			);
+			NodeCanvasText(
+				out,
+				request,
+				base,
+				Rect{Vector2{bounds.Max.X - bounds.Width() * 0.3f, bounds.Min.Y}, bounds.Max},
+				widget->Text,
+				INK,
+				BADGE_SIZE + 0.5f,
+				FontFace::Code,
+				TextXAlignment::Right,
+				zoom,
+				0.66f
+			);
+			return;
+		}
 
 		// The caption: the top row of a slider, the left of anything else.
 		const Rect caption = widget->Kind == NodeWidgetKind::Slider
@@ -1187,6 +1233,8 @@ namespace engine::gui::detail {
 			}
 			break;
 		}
+		case NodeWidgetKind::Step:
+			break;
 		}
 	}
 
@@ -1211,6 +1259,8 @@ namespace engine::gui::detail {
 			return widget.Text;
 		case NodeWidgetKind::Color:
 			return ColourText(widget.Color);
+		case NodeWidgetKind::Step:
+			return {};
 		}
 		return {};
 	}
@@ -1253,6 +1303,7 @@ namespace engine::gui::detail {
 			}
 			return false;
 		case NodeWidgetKind::Toggle:
+		case NodeWidgetKind::Step:
 			return false;
 		}
 		return false;

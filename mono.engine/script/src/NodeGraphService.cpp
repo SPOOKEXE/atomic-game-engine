@@ -2031,6 +2031,8 @@ namespace engine::script {
 				}
 				out = ang::Value(now.Color);
 				return true;
+			case gui::NodeWidgetKind::Step:
+				return false;
 			}
 			return false;
 		}

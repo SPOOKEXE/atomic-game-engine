@@ -2094,6 +2094,14 @@ export type NodeGraphManager = {
 	OpenPalette: (self: NodeGraphManager, at: Vector2, screen: Vector2, port: NodeCanvasPort?, link: NodeCanvasLink?) -> (),
 	ClosePalette: (self: NodeGraphManager) -> (),
 	Splice: (self: NodeGraphManager, node: string | NodeCanvasNode, link: NodeCanvasLink) -> boolean,
+	SetSteps: (self: NodeGraphManager, node: string | NodeCanvasNode, steps: { { Label: string?, State: string?, Note: string? } }) -> (),
+	Group: (self: NodeGraphManager, nodes: { string | NodeCanvasNode }, title: string?, color: Color3?) -> NodeCanvasGroup,
+	Ungroup: (self: NodeGraphManager, group: NodeCanvasGroup) -> (),
+	GetGroups: (self: NodeGraphManager) -> { NodeCanvasGroup },
+	Compress: (self: NodeGraphManager, nodes: { string | NodeCanvasNode }, title: string?, id: string?) -> NodeCanvasNode,
+	Expand: (self: NodeGraphManager, node: string | NodeCanvasNode) -> { NodeCanvasNode },
+	SaveAsTemplate: (self: NodeGraphManager, node: string | NodeCanvasNode, id: string, category: string?) -> { [string]: any },
+	GetCustomSpec: (self: NodeGraphManager, node: string | NodeCanvasNode) -> { [string]: any }?,
 	Serialize: (self: NodeGraphManager) -> { [string]: any },
 	Load: (self: NodeGraphManager, data: { [string]: any }) -> (),
 	Clear: (self: NodeGraphManager) -> (),
@@ -5390,6 +5398,14 @@ declare class NodeGraphManager {
 	OpenPalette(at: Vector2, screen: Vector2, port?: NodeCanvasPort, link?: NodeCanvasLink): void;
 	ClosePalette(): void;
 	Splice(node: string | NodeCanvasNode, link: NodeCanvasLink): boolean;
+	SetSteps(node: string | NodeCanvasNode, steps: { Label?: string; State?: string; Note?: string }[]): void;
+	Group(nodes: (string | NodeCanvasNode)[], title?: string, color?: Color3): NodeCanvasGroup;
+	Ungroup(group: NodeCanvasGroup): void;
+	GetGroups(): NodeCanvasGroup[];
+	Compress(nodes: (string | NodeCanvasNode)[], title?: string, id?: string): NodeCanvasNode;
+	Expand(node: string | NodeCanvasNode): NodeCanvasNode[];
+	SaveAsTemplate(node: string | NodeCanvasNode, id: string, category?: string): Record<string, any>;
+	GetCustomSpec(node: string | NodeCanvasNode): Record<string, any> | undefined;
 	Serialize(): Record<string, any>;
 	Load(data: Record<string, any>): void;
 	Clear(): void;

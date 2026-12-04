@@ -4803,7 +4803,7 @@
 		{"name": "NodePortEdge", "members": ["Top", "Bottom", "Corner", "Left", "Right"]},
 		{"name": "NodePortShape", "members": ["Circle", "Square", "Diamond"]},
 		{"name": "NodeState", "members": ["Idle", "Running", "Succeeded", "Warning", "Failed", "Bypassed"]},
-		{"name": "NodeWidgetKind", "members": ["Slider", "Number", "Toggle", "Dropdown", "Text", "Color"]},
+		{"name": "NodeWidgetKind", "members": ["Slider", "Number", "Toggle", "Dropdown", "Text", "Color", "Step"]},
 		{"name": "NormalId", "members": ["Right", "Top", "Back", "Left", "Bottom", "Front"]},
 		{"name": "PartType", "members": ["Ball", "Block", "Cylinder", "Wedge", "CornerWedge"]},
 		{"name": "ParticleChannel", "members": ["Rain", "Snow", "Hail", "All"]},
