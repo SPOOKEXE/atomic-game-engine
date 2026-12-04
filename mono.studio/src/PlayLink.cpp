@@ -14,6 +14,7 @@
 #include <engine/scene/characters/Input.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
 #include <engine/script/Instances.hpp>
+#include <engine/script/Nameplates.hpp>
 #include <engine/script/PlayerGui.hpp>
 #include <engine/script/RemoteEvent.hpp>
 #include <engine/script/Runtime.hpp>
@@ -682,12 +683,11 @@ namespace studio {
 						}
 
 						spawned.clear();
-						if (engine::scene::UpdateRespawns(store, spawned) == 0) {
-							return;
-						}
+						(void)engine::scene::UpdateRespawns(store, spawned);
 						for (const engine::ecs::Entity player : spawned) {
 							(void)engine::script::ResetPlayerGui(store, player);
 						}
+						(void)engine::script::SyncNameplates(store);
 					}
 				);
 			}

@@ -18,6 +18,7 @@
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/environment/Gravity.hpp>
+#include <engine/script/Nameplates.hpp>
 #include <engine/script/PlayerGui.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/weather/Clock.hpp>
@@ -135,6 +136,16 @@ namespace server {
 				}
 			},
 			SystemOrder{{}, {"character.link"}}
+		);
+
+		// Default overhead nameplates follow each player's display name. Every
+		// tick, so a rename from a script shows without a respawn; a settled
+		// world only compares one label per player.
+		scheduler.Add(
+			"player.nameplates",
+			Phase::PreSimulation,
+			[](Store &store) { (void)engine::script::SyncNameplates(store); },
+			SystemOrder{{}, {"player.respawn"}}
 		);
 
 		// **The authority derives the derived half of an `Attachment` too**, and
