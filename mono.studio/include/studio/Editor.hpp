@@ -7791,5 +7791,5 @@ namespace studio {
 	// grows by adding a row rather than by editing `Editor::NewGame`. See the
 	// definition in `Editor.cpp` for what a row means and why the keys are
 	// fixed.
-	const std::array<Editor::DefaultWorldEntry, 15> &DefaultWorldCatalogue();
+	const std::array<Editor::DefaultWorldEntry, 19> &DefaultWorldCatalogue();
 } // namespace studio

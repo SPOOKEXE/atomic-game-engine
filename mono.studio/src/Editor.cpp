@@ -311,6 +311,13 @@ namespace studio {
 		// half of "cross-world" is finished and which is the renderer's.
 		constexpr std::string_view IMMERSIVE_ONE = "immersive-portals-demo-1";
 		constexpr std::string_view IMMERSIVE_TWO = "immersive-portals-demo-2";
+
+		// Four worlds joined pairwise by six wormhole doorways, three in each.
+		// `WormholeHub.luau` reads these names to pick its place and its peers.
+		constexpr std::string_view HUB_MEADOW = "hub.meadow";
+		constexpr std::string_view HUB_DUNES = "hub.dunes";
+		constexpr std::string_view HUB_LAGOON = "hub.lagoon";
+		constexpr std::string_view HUB_STARFIELD = "hub.starfield";
 	} // namespace
 
 	// --- the worlds a new game may open with ----------------------------------
@@ -326,8 +333,8 @@ namespace studio {
 	// The keys are what land in `studio.json` and they never change. A row may
 	// be renamed for the interface freely; renaming its key silently unticks it
 	// for everybody who had it on.
-	const std::array<Editor::DefaultWorldEntry, 15> &DefaultWorldCatalogue() {
-		static const std::array<Editor::DefaultWorldEntry, 15> catalogue{{
+	const std::array<Editor::DefaultWorldEntry, 19> &DefaultWorldCatalogue() {
+		static const std::array<Editor::DefaultWorldEntry, 19> catalogue{{
 			{"rings",
 			 "Rings",
 			 "Rings.luau",
@@ -450,6 +457,32 @@ namespace studio {
 			 "The far side of the pair above. Both are held awake so neither is a "
 			 "frozen "
 			 "picture of the other.",
+			 false},
+			{"wormhole-hub-meadow",
+			 std::string_view(HUB_MEADOW),
+			 "WormholeHub.luau",
+			 "",
+			 "Wormhole hub, dawn meadow: three doorways, one to each of the other "
+			 "hub worlds. Tick all four to walk between them.",
+			 false},
+			{"wormhole-hub-dunes",
+			 std::string_view(HUB_DUNES),
+			 "WormholeHub.luau",
+			 "",
+			 "Wormhole hub, noon dunes. Every doorway shows its world live.",
+			 false},
+			{"wormhole-hub-lagoon",
+			 std::string_view(HUB_LAGOON),
+			 "WormholeHub.luau",
+			 "",
+			 "Wormhole hub, dusk lagoon. One script builds all four, branching on "
+			 "the world's name.",
+			 false},
+			{"wormhole-hub-starfield",
+			 std::string_view(HUB_STARFIELD),
+			 "WormholeHub.luau",
+			 "",
+			 "Wormhole hub, night starfield. All four are held awake.",
 			 false},
 		}};
 		return catalogue;
