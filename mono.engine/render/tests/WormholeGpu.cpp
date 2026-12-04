@@ -2500,6 +2500,8 @@ namespace {
 		ecs::Entity Subject;
 		ecs::Entity Eye;
 		float Distance = 0.0f;
+		// Where `TraverseWormholeCameras` starts the arm above a followed root.
+		static constexpr float HEAD = 1.5f;
 
 		Follow(CarriedFlight &place, core::Vector3 at, float distance) : Place(place) {
 			scene::PartDesc desc;
@@ -2515,12 +2517,12 @@ namespace {
 			place.Reindex();
 		}
 
-		// One frame: the subject at `at`, then the camera systems in order.
+		// One frame: the subject's head at `at` (the camera script's head is
+		// 1.5 m above the root), the eye `Distance` behind it, then the march.
 		core::CFrame Frame(core::Vector3 at) {
-			Place.World.Set(Subject, scene::Transform{core::CFrame{at}});
+			Place.World.Set(Subject, scene::Transform{core::CFrame{at - core::Vector3{0.0f, HEAD, 0.0f}}});
 			Place.Reindex();
-			// Behind the head the wormhole march starts from.
-			Place.World.Set(Eye, scene::Transform{core::CFrame{at + core::Vector3{0.0f, 1.5f, Distance}}});
+			Place.World.Set(Eye, scene::Transform{core::CFrame{at + core::Vector3{0.0f, 0.0f, Distance}}});
 			(void)physics::TraverseWormholeCameras(Place.World);
 			return Place.World.Get<scene::Transform>(Eye)->Frame;
 		}
