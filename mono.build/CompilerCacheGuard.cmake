@@ -2,7 +2,7 @@
 #
 # A hit refreshes an entry's timestamp, so an entry no build has read for
 # MAX_AGE belongs to a deleted file, an old branch or a dropped preset. Those are
-# evicted at most once a day (the walk touches every cache file), tracked by a
+# evicted at most once an hour (the walk touches every cache file), tracked by a
 # stamp in the build directory, before the size check so they never count
 # against it.
 #
@@ -17,7 +17,7 @@ if(CMAKE_ARGC LESS 4)
 	message(FATAL_ERROR "CompilerCacheGuard.cmake expects: <ccache>")
 endif()
 
-set(MAX_AGE "14d")
+set(MAX_AGE "8h")
 set(stamp "${CMAKE_BINARY_DIR}/ccache-evicted.stamp")
 string(TIMESTAMP now "%s" UTC)
 set(last 0)
@@ -26,7 +26,7 @@ if(EXISTS "${stamp}")
 	string(STRIP "${last}" last)
 endif()
 math(EXPR age "${now} - ${last}")
-if(age GREATER_EQUAL 86400)
+if(age GREATER_EQUAL 3600)
 	execute_process(COMMAND "${CMAKE_ARGV3}" --evict-older-than ${MAX_AGE}
 		OUTPUT_QUIET ERROR_QUIET)
 	file(WRITE "${stamp}" "${now}\n")
