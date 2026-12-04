@@ -27,6 +27,7 @@
 				{"kind":"method","name":"Clear","parameters":[],"returns":"boolean"},
 				{"kind":"method","name":"ClearAllChildren","parameters":[],"returns":"()"},
 				{"kind":"method","name":"ClearAnimationData","parameters":[],"returns":"boolean"},
+				{"kind":"method","name":"ClearCache","parameters":[],"returns":"()"},
 				{"kind":"method","name":"ClearChain","parameters":[],"returns":"()"},
 				{"kind":"method","name":"Clone","parameters":[],"returns":"Instance"},
 				{"kind":"method","name":"CutTo","parameters":[{"name":"frame","type":"CFrame"}],"returns":"boolean"},
@@ -3194,6 +3195,8 @@
 			"name": "NodeGraphService",
 			"members": [
 				{"kind":"method","name":"AddNode","parameters":[{"name":"graph","type":"number"},{"name":"def","type":"string"},{"name":"params","type":"any?"},{"name":"x","type":"number?"},{"name":"y","type":"number?"},{"name":"id","type":"string?"}],"returns":"string"},
+				{"kind":"method","name":"BeginImageRun","parameters":[{"name":"graph","type":"number"},{"name":"target","type":"string?"},{"name":"node","type":"boolean?"}],"returns":"number"},
+				{"kind":"method","name":"BindImage","parameters":[{"name":"graph","type":"number"},{"name":"node","type":"string"},{"name":"property","type":"string"},{"name":"input","type":"string"}],"returns":"()"},
 				{"kind":"method","name":"CreateGraph","parameters":[{"name":"registry","type":"number"}],"returns":"number"},
 				{"kind":"method","name":"CreateRegistry","parameters":[],"returns":"number"},
 				{"kind":"method","name":"CreateRunner","parameters":[{"name":"graph","type":"number"},{"name":"domain","type":"string?"}],"returns":"number"},
@@ -3206,16 +3209,26 @@
 				{"kind":"method","name":"GetLinks","parameters":[{"name":"graph","type":"number"}],"returns":"any"},
 				{"kind":"method","name":"GetNodes","parameters":[{"name":"graph","type":"number"}],"returns":"any"},
 				{"kind":"method","name":"HostGraphNames","parameters":[],"returns":"{string}"},
+				{"kind":"method","name":"ImageBindings","parameters":[{"name":"graph","type":"number"}],"returns":"any"},
+				{"kind":"method","name":"ImageKinds","parameters":[],"returns":"any"},
+				{"kind":"method","name":"ImageOutputs","parameters":[{"name":"graph","type":"number"}],"returns":"any"},
+				{"kind":"method","name":"ImageParameters","parameters":[{"name":"graph","type":"number"}],"returns":"any"},
+				{"kind":"method","name":"ImagePrecision","parameters":[{"name":"graph","type":"number"}],"returns":"string"},
+				{"kind":"method","name":"ImageRunProgress","parameters":[{"name":"run","type":"number"}],"returns":"any"},
 				{"kind":"method","name":"InsertMatches","parameters":[{"name":"view","type":"number"},{"name":"filter","type":"string?"},{"name":"port","type":"Instance?"}],"returns":"{{ Id: string, Label: string }}"},
 				{"kind":"method","name":"Link","parameters":[{"name":"graph","type":"number"},{"name":"from","type":"string"},{"name":"fromPort","type":"string"},{"name":"to","type":"string"},{"name":"toPort","type":"string"}],"returns":"()"},
 				{"kind":"method","name":"LinkInserted","parameters":[{"name":"view","type":"number"},{"name":"node","type":"string"},{"name":"port","type":"Instance?"}],"returns":"boolean"},
 				{"kind":"method","name":"Load","parameters":[{"name":"graph","type":"number"},{"name":"text","type":"string"}],"returns":"()"},
 				{"kind":"method","name":"MoveNode","parameters":[{"name":"graph","type":"number"},{"name":"node","type":"string"},{"name":"x","type":"number"},{"name":"y","type":"number"}],"returns":"()"},
+				{"kind":"method","name":"NewImageGraph","parameters":[],"returns":"{ Graph: number, Registry: number }"},
 				{"kind":"method","name":"ObjectCount","parameters":[],"returns":"number"},
 				{"kind":"method","name":"OpenHostGraph","parameters":[{"name":"name","type":"string"}],"returns":"{ Graph: number, Registry: number }"},
 				{"kind":"method","name":"OpenImageGraph","parameters":[{"name":"document","type":"string"}],"returns":"{ Graph: number, Registry: number }"},
 				{"kind":"method","name":"OpenProcedural","parameters":[],"returns":"{ Graph: number, Registry: number }"},
 				{"kind":"method","name":"Output","parameters":[{"name":"runner","type":"number"},{"name":"node","type":"string"},{"name":"port","type":"string"}],"returns":"any"},
+				{"kind":"method","name":"ReadImageRun","parameters":[{"name":"run","type":"number"},{"name":"node","type":"string?"}],"returns":"buffer"},
+				{"kind":"method","name":"RemoveImageOutput","parameters":[{"name":"graph","type":"number"},{"name":"name","type":"string"}],"returns":"boolean"},
+				{"kind":"method","name":"RemoveImageParameter","parameters":[{"name":"graph","type":"number"},{"name":"name","type":"string"}],"returns":"boolean"},
 				{"kind":"method","name":"RemoveNode","parameters":[{"name":"graph","type":"number"},{"name":"node","type":"string"}],"returns":"boolean"},
 				{"kind":"method","name":"RenderView","parameters":[{"name":"view","type":"number"},{"name":"canvas","type":"Instance"}],"returns":"NodeCanvas?"},
 				{"kind":"method","name":"ResetView","parameters":[{"name":"view","type":"number"}],"returns":"()"},
@@ -3224,11 +3237,16 @@
 				{"kind":"method","name":"SetBypass","parameters":[{"name":"graph","type":"number"},{"name":"node","type":"string"},{"name":"bypassed","type":"boolean?"}],"returns":"()"},
 				{"kind":"method","name":"SetCollapsed","parameters":[{"name":"graph","type":"number"},{"name":"node","type":"string"},{"name":"collapsed","type":"boolean?"}],"returns":"()"},
 				{"kind":"method","name":"SetHook","parameters":[{"name":"runner","type":"number"},{"name":"name","type":"string"},{"name":"hook","type":"any?"}],"returns":"()"},
+				{"kind":"method","name":"SetImageOutput","parameters":[{"name":"graph","type":"number"},{"name":"name","type":"string"},{"name":"node","type":"string"},{"name":"options","type":"any?"}],"returns":"()"},
+				{"kind":"method","name":"SetImageParameter","parameters":[{"name":"graph","type":"number"},{"name":"name","type":"string"},{"name":"value","type":"any"}],"returns":"()"},
+				{"kind":"method","name":"SetImagePrecision","parameters":[{"name":"graph","type":"number"},{"name":"precision","type":"string"}],"returns":"()"},
 				{"kind":"method","name":"SetParam","parameters":[{"name":"graph","type":"number"},{"name":"node","type":"string"},{"name":"name","type":"string"},{"name":"value","type":"any"}],"returns":"()"},
 				{"kind":"method","name":"SetViewRun","parameters":[{"name":"view","type":"number"},{"name":"runner","type":"number"}],"returns":"()"},
 				{"kind":"method","name":"SetViewTheme","parameters":[{"name":"view","type":"number"},{"name":"options","type":"any"}],"returns":"()"},
+				{"kind":"method","name":"StepImageRun","parameters":[{"name":"run","type":"number"},{"name":"count","type":"number?"}],"returns":"any"},
 				{"kind":"method","name":"SyncView","parameters":[{"name":"view","type":"number"}],"returns":"()"},
 				{"kind":"method","name":"ThemeNames","parameters":[],"returns":"{string}"},
+				{"kind":"method","name":"UnbindImage","parameters":[{"name":"graph","type":"number"},{"name":"node","type":"string"},{"name":"property","type":"string"}],"returns":"boolean"},
 				{"kind":"method","name":"Unlink","parameters":[{"name":"graph","type":"number"},{"name":"from","type":"string"},{"name":"fromPort","type":"string"},{"name":"to","type":"string"},{"name":"toPort","type":"string"}],"returns":"boolean"},
 				{"kind":"method","name":"Validate","parameters":[{"name":"graph","type":"number"},{"name":"domain","type":"string?"}],"returns":"any"},
 				{"kind":"method","name":"WriteImageGraph","parameters":[{"name":"graph","type":"number"}],"returns":"string"}
@@ -5203,10 +5221,12 @@
 		{
 			"name": "NodeGraph",
 			"kind": "library",
-			"functions": [],
+			"functions": [
+				{"name":"ImageKinds","parameters":[],"returns":"{NodeGraphImageKind}"}
+			],
 			"values": [
 				{"name":"Domains","type":"{string}"},
-				{"name":"Graph","type":"{ fromHost: (name: string) -> NodeGraphGraph, fromImageGraph: (instance: ImageGraph) -> NodeGraphGraph, fromProcedural: () -> NodeGraphGraph, hostNames: () -> {string}, load: (registry: NodeGraphRegistry, text: string) -> NodeGraphGraph, new: (registry: NodeGraphRegistry) -> NodeGraphGraph, subscribe: (registry: NodeGraphRegistry, instance: Instance) -> NodeGraphGraph }"},
+				{"name":"Graph","type":"{ fromHost: (name: string) -> NodeGraphGraph, fromImageDocument: (document: string) -> NodeGraphGraph, fromImageGraph: (instance: ImageGraph) -> NodeGraphGraph, fromProcedural: () -> NodeGraphGraph, hostNames: () -> {string}, load: (registry: NodeGraphRegistry, text: string) -> NodeGraphGraph, new: (registry: NodeGraphRegistry) -> NodeGraphGraph, newImage: () -> NodeGraphGraph, subscribe: (registry: NodeGraphRegistry, instance: Instance) -> NodeGraphGraph }"},
 				{"name":"Registry","type":"{ new: () -> NodeGraphRegistry }"},
 				{"name":"Runner","type":"{ new: (graph: NodeGraphGraph, domain: string?) -> NodeGraphRunner }"},
 				{"name":"Themes","type":"{string}"},
@@ -5900,20 +5920,38 @@
 			"name": "NodeGraphGraph",
 			"fields": [
 				{"name":"AddNode","type":"(self: NodeGraphGraph, def: string, params: { [string]: any }?, position: Vector2?, id: string?) -> string"},
+				{"name":"BeginImage","type":"(self: NodeGraphGraph, output: string?) -> NodeGraphImageRun"},
+				{"name":"BeginImageNode","type":"(self: NodeGraphGraph, node: string) -> NodeGraphImageRun"},
+				{"name":"Bind","type":"(self: NodeGraphGraph, node: string, property: string, input: string) -> ()"},
+				{"name":"ClearCache","type":"(self: NodeGraphGraph) -> ()"},
 				{"name":"Commit","type":"(self: NodeGraphGraph) -> ()"},
+				{"name":"CommitTo","type":"(self: NodeGraphGraph, instance: ImageGraph) -> ()"},
 				{"name":"Destroy","type":"(self: NodeGraphGraph) -> ()"},
+				{"name":"GetBindings","type":"(self: NodeGraphGraph) -> {{ Input: string, Node: string, Property: string }}"},
 				{"name":"GetLinks","type":"(self: NodeGraphGraph) -> {{ From: string, FromPort: string, To: string, ToPort: string }}"},
 				{"name":"GetNodes","type":"(self: NodeGraphGraph) -> {{ Bypassed: boolean, Collapsed: boolean, Def: string, Id: string, Params: { [string]: any }, X: number, Y: number }}"},
+				{"name":"GetOutputs","type":"(self: NodeGraphGraph) -> {{ Format: string, Name: string, Node: string, Space: string }}"},
+				{"name":"GetParameters","type":"(self: NodeGraphGraph) -> {{ Default: Color3 | boolean | number | string, Name: string }}"},
+				{"name":"GetPrecision","type":"(self: NodeGraphGraph) -> string"},
 				{"name":"Link","type":"(self: NodeGraphGraph, from: string, fromPort: string, to: string, toPort: string) -> ()"},
 				{"name":"Load","type":"(self: NodeGraphGraph, text: string) -> ()"},
 				{"name":"MoveNode","type":"(self: NodeGraphGraph, node: string, position: Vector2) -> ()"},
 				{"name":"PublishTo","type":"(self: NodeGraphGraph, instance: Instance) -> ()"},
+				{"name":"ReadImage","type":"(self: NodeGraphGraph, output: string?) -> (buffer, number, number)"},
+				{"name":"ReadNode","type":"(self: NodeGraphGraph, node: string) -> (buffer, number, number)"},
 				{"name":"Registry","type":"NodeGraphRegistry"},
 				{"name":"RemoveNode","type":"(self: NodeGraphGraph, node: string) -> boolean"},
+				{"name":"RemoveOutput","type":"(self: NodeGraphGraph, name: string) -> boolean"},
+				{"name":"RemoveParameter","type":"(self: NodeGraphGraph, name: string) -> boolean"},
 				{"name":"Save","type":"(self: NodeGraphGraph) -> string"},
 				{"name":"SetBypass","type":"(self: NodeGraphGraph, node: string, bypassed: boolean) -> ()"},
 				{"name":"SetCollapsed","type":"(self: NodeGraphGraph, node: string, collapsed: boolean) -> ()"},
+				{"name":"SetOutput","type":"(self: NodeGraphGraph, name: string, node: string, options: { Format: (\"r16f\" | \"rgba16f\" | \"rgba8\")?, Space: (\"linear\" | \"srgb\")? }?) -> ()"},
 				{"name":"SetParam","type":"(self: NodeGraphGraph, node: string, name: string, value: any) -> ()"},
+				{"name":"SetParameter","type":"(self: NodeGraphGraph, name: string, default: Color3 | boolean | number | string) -> ()"},
+				{"name":"SetPrecision","type":"(self: NodeGraphGraph, precision: \"byte\" | \"wide\") -> ()"},
+				{"name":"ToImageDocument","type":"(self: NodeGraphGraph) -> string"},
+				{"name":"Unbind","type":"(self: NodeGraphGraph, node: string, property: string) -> boolean"},
 				{"name":"Unlink","type":"(self: NodeGraphGraph, from: string, fromPort: string, to: string, toPort: string) -> boolean"},
 				{"name":"Validate","type":"(self: NodeGraphGraph, domain: string?) -> {{ Code: string, Message: string, Node: string, Port: string }}"}
 			]
@@ -5931,6 +5969,37 @@
 				{"name":"RunNumber","type":"number"},
 				{"name":"Status","type":"string?"},
 				{"name":"Wave","type":"number?"}
+			]
+		},
+		{
+			"name": "NodeGraphImageKind",
+			"fields": [
+				{"name":"Id","type":"string"},
+				{"name":"Inputs","type":"{{ Name: string, Optional: boolean }}"},
+				{"name":"Label","type":"string"},
+				{"name":"Properties","type":"{{ Bindable: boolean, Choices: {string}, Key: string, Kind: string, Maximum: number, Minimum: number }}"}
+			]
+		},
+		{
+			"name": "NodeGraphImageProgress",
+			"fields": [
+				{"name":"Done","type":"number"},
+				{"name":"Finished","type":"boolean"},
+				{"name":"Next","type":"string?"},
+				{"name":"Nodes","type":"{{ Done: boolean, Height: number, Id: string, Kind: string, Milliseconds: number, Width: number }}"},
+				{"name":"Total","type":"number"}
+			]
+		},
+		{
+			"name": "NodeGraphImageRun",
+			"fields": [
+				{"name":"Destroy","type":"(self: NodeGraphImageRun) -> ()"},
+				{"name":"Finish","type":"(self: NodeGraphImageRun) -> NodeGraphImageProgress"},
+				{"name":"Graph","type":"NodeGraphGraph"},
+				{"name":"Progress","type":"(self: NodeGraphImageRun) -> NodeGraphImageProgress"},
+				{"name":"ReadNode","type":"(self: NodeGraphImageRun, node: string) -> (buffer, number, number)"},
+				{"name":"Result","type":"(self: NodeGraphImageRun) -> (buffer, number, number)"},
+				{"name":"Step","type":"(self: NodeGraphImageRun, count: number?) -> NodeGraphImageProgress"}
 			]
 		},
 		{

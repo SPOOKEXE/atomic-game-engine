@@ -25,6 +25,8 @@ namespace client {
 			world::WorldId World{};
 			// Script-authored graph JSON that replaces Asset when present.
 			std::string Document{};
+			// The instance's cache generation; zero for a direct asset reference.
+			uint32_t CacheGeneration = 0;
 		};
 		std::vector<Demand> demands;
 		std::erase_if(content.GraphReferences, [&](const auto &entry) {
@@ -71,7 +73,8 @@ namespace client {
 						{},
 						inputVersion,
 						world,
-						graph.Document
+						graph.Document,
+						graph.CacheGeneration
 					};
 					if (references != content.GraphReferences.end()) {
 						for (const auto uri : references->second) {
@@ -117,6 +120,17 @@ namespace client {
 			applied.Seen = true;
 			applied.Owner = demand.Owner;
 			applied.Name = demand.Name;
+			// ClearCache: forget every cached image and install the graph again.
+			if (applied.CacheGeneration != demand.CacheGeneration) {
+				applied.CacheGeneration = demand.CacheGeneration;
+				VisualResourcesChanged =
+					engine::render::DropImageGraph(Renderer, demand.Owner, demand.Name) ||
+					VisualResourcesChanged;
+				applied.ContentRevision = 0;
+				applied.DocumentHash = 0;
+				applied.Runtime.reset();
+				applied.Outputs.clear();
+			}
 			if (std::count_if(demands.begin(), demands.end(), [&](const Demand &other) {
 					return other.Owner == demand.Owner && other.Name == demand.Name;
 				}) != 1)

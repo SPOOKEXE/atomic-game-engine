@@ -949,3 +949,41 @@ TEST_CASE(
 	REQUIRE(studio::RefreshImageComposer(state, host));
 	CHECK(state.Preview.Pixels != still);
 }
+
+TEST_CASE("the composer imports from and exports to a selected ImageGraph", "[studio][imagecomposer]") {
+	studio::ImageComposerState state;
+	studio::InitialiseImageComposer(state);
+	studio::ImageComposerHost host;
+	CHECK_FALSE(studio::ImportImageComposerSelection(state, host));
+	CHECK_FALSE(studio::ExportImageComposerSelection(state, host));
+
+	// Export writes what the composer would save.
+	std::string exported;
+	host.ExportSelection = [&](std::string document) { exported = std::move(document); };
+	REQUIRE(studio::ExportImageComposerSelection(state, host));
+	Document written;
+	Diagnostic diagnostic;
+	REQUIRE(Read(exported, written, diagnostic));
+	REQUIRE(written.Nodes.size() == state.Graph.Nodes().size());
+
+	// Import replaces the canvas with the instance's document.
+	Document other = Fixture();
+	other.Nodes.erase(other.Nodes.begin(), other.Nodes.begin() + 1);
+	other.Nodes = {other.Nodes.front()};
+	other.Outputs = {{"plain", other.Nodes.front().Id}};
+	std::string encoded;
+	REQUIRE(Write(other, encoded, diagnostic));
+	host.ImportSelection = [&](std::string &document, std::string &) {
+		document = encoded;
+		return true;
+	};
+	REQUIRE(studio::ImportImageComposerSelection(state, host));
+	CHECK(state.Outputs.size() == 1);
+	CHECK(state.Outputs.front().Name == "plain");
+	host.ImportSelection = [](std::string &document, std::string &) {
+		document = "{broken";
+		return true;
+	};
+	CHECK_FALSE(studio::ImportImageComposerSelection(state, host));
+	CHECK(state.Outputs.front().Name == "plain");
+}

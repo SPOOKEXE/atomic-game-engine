@@ -176,6 +176,9 @@ namespace engine::script {
 		}
 	}
 
+	imagegraph::Resolvers WorldResolvers(ecs::Store &store) {
+		return {Sources(store, 0), Meshes(store)};
+	}
 	bool ReadImageGraph(
 		ecs::Store &store,
 		ecs::Entity instance,

@@ -1,6 +1,6 @@
 # image graph scripting plan
 
-status: planned. Checked on 2026-12-04 with a probe script in the client.
+status: implemented on 2026-12-04. The gaps below were found with a probe script in the client; each one now has the binding listed after it, plus stepping, per-node images and `ClearCache`.
 
 ## what scripts can do now
 
@@ -58,3 +58,11 @@ All new calls go on the `NodeGraph` prelude, in both Luau and JS, over new `Node
 - Scripthost: each refusal (unknown output node, bad bind, wrong parameter type, unknown precision) raises and leaves the graph unchanged.
 - Scripthost: `ImageKinds()` lists every kind the composer registry offers.
 - Client GPU (item 6): a graph that reads another instance's output draws it. A two-instance cycle is refused with a warning, and the last good image stays.
+
+## what landed beyond the plan
+
+- **Stepping and progress.** `graph:BeginImage(output?)` and `graph:BeginImageNode(node)` start a CPU run (`imagegraph::Stepper`). `run:Step(count?)`, `run:Finish()` and `run:Progress()` return `{ Done, Total, Finished, Next, Nodes }`, where each node row has `Id`, `Kind`, `Done`, `Milliseconds`, `Width` and `Height`. A script can spread one evaluation over frames and draw a progress bar.
+- **Images from any node.** `run:ReadNode(node)` returns a finished node's RGBA8 pixels with its width and height. `run:Result()` returns the target. `graph:ReadImage(output?)` and `graph:ReadNode(node)` do a whole run at once. In JS these return `{ Pixels, Width, Height }`.
+- **ClearCache.** `graph:ClearCache()` drops the graph's runs and the images they hold. `ImageGraph:ClearCache()` makes the client and Studio drop that instance's GPU images and evaluate it again from scratch, through a local `CacheGeneration` counter that is never saved or sent.
+- **Import and export.** `NodeGraph.Graph.fromImageDocument(json)` imports, `graph:ToImageDocument()` exports and `graph:CommitTo(instance)` writes into an ImageGraph. The JSON is the composer's project format. The Studio composer has Import and Export buttons that read from, and write to with undo, the one selected ImageGraph.
+- **Chaining on the GPU.** The renderer no longer refuses every live graph output as a source. It walks the chain of graphs a source reads and refuses only a chain that leads back to the graph itself.

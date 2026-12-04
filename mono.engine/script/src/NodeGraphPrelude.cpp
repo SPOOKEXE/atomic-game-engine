@@ -158,6 +158,18 @@ function Graph.fromImageGraph(instance)
 	return graph
 end
 
+-- An empty image graph over the composer's node types. Give it outputs with
+-- SetOutput, then CommitTo an ImageGraph or export it with ToImageDocument.
+function Graph.newImage()
+	return opened(Service:NewImageGraph())
+end
+
+-- Imports image graph JSON, such as a saved composer project or another
+-- graph's ToImageDocument, with no instance behind it.
+function Graph.fromImageDocument(document)
+	return opened(Service:OpenImageGraph(document))
+end
+
 function Graph.fromProcedural()
 	return opened(Service:OpenProcedural())
 end
@@ -208,11 +220,154 @@ function Graph:Load(text)
 end
 
 function Graph:Commit()
+	if self._image == nil then
+		error("Commit needs a graph opened from an ImageGraph; use CommitTo", 2)
+	end
+	self:CommitTo(self._image)
+end
+
+-- Exports the graph as image graph JSON: the composer's project format.
+function Graph:ToImageDocument()
 	for view in self._views do
 		Service:SyncView(view._handle)
 	end
-	local document = Service:WriteImageGraph(self._handle)
-	self._image:SetGraphDocument(document)
+	return Service:WriteImageGraph(self._handle)
+end
+
+-- Writes the graph into an ImageGraph, which then draws it live.
+function Graph:CommitTo(instance)
+	instance:SetGraphDocument(self:ToImageDocument())
+end
+
+-- Image outputs, named inputs, bindings and precision. Each refusal raises and
+-- leaves the graph as it was.
+function Graph:GetOutputs()
+	return Service:ImageOutputs(self._handle)
+end
+function Graph:SetOutput(name, node, options)
+	Service:SetImageOutput(self._handle, name, node, options)
+end
+function Graph:RemoveOutput(name)
+	return Service:RemoveImageOutput(self._handle, name)
+end
+function Graph:GetParameters()
+	return Service:ImageParameters(self._handle)
+end
+function Graph:SetParameter(name, default)
+	Service:SetImageParameter(self._handle, name, default)
+end
+function Graph:RemoveParameter(name)
+	return Service:RemoveImageParameter(self._handle, name)
+end
+function Graph:GetBindings()
+	return Service:ImageBindings(self._handle)
+end
+function Graph:Bind(node, property, input)
+	Service:BindImage(self._handle, node, property, input)
+end
+function Graph:Unbind(node, property)
+	return Service:UnbindImage(self._handle, node, property)
+end
+function Graph:SetPrecision(precision)
+	Service:SetImagePrecision(self._handle, precision)
+end
+function Graph:GetPrecision()
+	return Service:ImagePrecision(self._handle)
+end
+
+local ImageRun = {}
+ImageRun.__index = ImageRun
+
+local function newRun(graph, target, node)
+	local run = setmetatable({
+		_handle = Service:BeginImageRun(graph._handle, target, node),
+		Graph = graph,
+	}, ImageRun)
+	graph._runs = graph._runs or {}
+	graph._runs[run] = true
+	return run
+end
+
+local function sized(run, id, pixels)
+	for _, node in Service:ImageRunProgress(run._handle).Nodes do
+		if node.Id == id then
+			return pixels, node.Width, node.Height
+		end
+	end
+	return pixels, 0, 0
+end
+
+-- Starts a CPU evaluation of an output (nil picks the only one) that runs one
+-- node per Step, so a script can spread it over frames and show progress.
+function Graph:BeginImage(output)
+	return newRun(self, output, false)
+end
+
+-- The same for one node's image.
+function Graph:BeginImageNode(node)
+	return newRun(self, node, true)
+end
+
+-- Runs up to count nodes (all when nil) and returns the progress:
+-- { Done, Total, Finished, Next, Nodes = { { Id, Kind, Done, Milliseconds, Width, Height } } }.
+function ImageRun:Step(count)
+	return Service:StepImageRun(self._handle, count)
+end
+
+function ImageRun:Finish()
+	return Service:StepImageRun(self._handle, nil)
+end
+
+function ImageRun:Progress()
+	return Service:ImageRunProgress(self._handle)
+end
+
+-- A finished node's pixels as RGBA8, with its width and height.
+function ImageRun:ReadNode(node)
+	return sized(self, node, Service:ReadImageRun(self._handle, node))
+end
+
+-- The finished target's pixels in its output format, with width and height.
+function ImageRun:Result()
+	local progress = Service:ImageRunProgress(self._handle)
+	local last = progress.Nodes[#progress.Nodes]
+	return Service:ReadImageRun(self._handle, nil), last and last.Width or 0, last and last.Height or 0
+end
+
+function ImageRun:Destroy()
+	if self._handle ~= nil then
+		Service:Destroy(self._handle)
+		self._handle = nil
+	end
+	if self.Graph._runs then
+		self.Graph._runs[self] = nil
+	end
+end
+
+-- Evaluates an output now; returns pixels, width and height.
+function Graph:ReadImage(output)
+	local run = self:BeginImage(output)
+	run:Finish()
+	local pixels, width, height = run:Result()
+	run:Destroy()
+	return pixels, width, height
+end
+
+-- Evaluates one node now; returns its RGBA8 pixels, width and height.
+function Graph:ReadNode(node)
+	local run = self:BeginImageNode(node)
+	run:Finish()
+	local pixels, width, height = run:ReadNode(node)
+	run:Destroy()
+	return pixels, width, height
+end
+
+-- Drops every image run of this graph and the images they hold.
+function Graph:ClearCache()
+	for run in self._runs or {} do
+		run:Destroy()
+	end
+	self._runs = {}
 end
 
 function Graph:AddNode(def, params, position, id)
@@ -275,6 +430,7 @@ function Graph:Validate(domain)
 end
 
 function Graph:Destroy()
+	self:ClearCache()
 	if self._connection ~= nil then
 		self._connection:Disconnect()
 		self._connection = nil
@@ -535,6 +691,10 @@ return table.freeze({
 	View = table.freeze(View),
 	Themes = Service:ThemeNames(),
 	Domains = Service:Domains(),
+	-- Every image node kind with its inputs and properties.
+	ImageKinds = function()
+		return Service:ImageKinds()
+	end,
 })
 )luau";
 	}
@@ -635,6 +795,14 @@ return table.freeze({
 			graph._image = instance;
 			return graph;
 		}
+		// An empty image graph over the composer's node types.
+		static newImage() {
+			return Graph._opened(Service.NewImageGraph());
+		}
+		// Imports image graph JSON with no instance behind it.
+		static fromImageDocument(document) {
+			return Graph._opened(Service.OpenImageGraph(document));
+		}
 		static fromProcedural() {
 			return Graph._opened(Service.OpenProcedural());
 		}
@@ -689,8 +857,74 @@ return table.freeze({
 			this._changed();
 		}
 		Commit() {
+			if (!this._image) throw new Error("Commit needs a graph opened from an ImageGraph; use CommitTo");
+			this.CommitTo(this._image);
+		}
+		// Exports the graph as image graph JSON: the composer's project format.
+		ToImageDocument() {
 			for (const view of this._views) Service.SyncView(view._handle);
-			this._image.SetGraphDocument(Service.WriteImageGraph(this._handle));
+			return Service.WriteImageGraph(this._handle);
+		}
+		CommitTo(instance) {
+			instance.SetGraphDocument(this.ToImageDocument());
+		}
+		GetOutputs() {
+			return Service.ImageOutputs(this._handle);
+		}
+		SetOutput(name, node, options) {
+			Service.SetImageOutput(this._handle, name, node, options);
+		}
+		RemoveOutput(name) {
+			return Service.RemoveImageOutput(this._handle, name);
+		}
+		GetParameters() {
+			return Service.ImageParameters(this._handle);
+		}
+		SetParameter(name, value) {
+			Service.SetImageParameter(this._handle, name, value);
+		}
+		RemoveParameter(name) {
+			return Service.RemoveImageParameter(this._handle, name);
+		}
+		GetBindings() {
+			return Service.ImageBindings(this._handle);
+		}
+		Bind(node, property, input) {
+			Service.BindImage(this._handle, node, property, input);
+		}
+		Unbind(node, property) {
+			return Service.UnbindImage(this._handle, node, property);
+		}
+		SetPrecision(precision) {
+			Service.SetImagePrecision(this._handle, precision);
+		}
+		GetPrecision() {
+			return Service.ImagePrecision(this._handle);
+		}
+		BeginImage(output) {
+			return new ImageRun(this, output, false);
+		}
+		BeginImageNode(node) {
+			return new ImageRun(this, node, true);
+		}
+		ReadImage(output) {
+			const run = this.BeginImage(output);
+			run.Finish();
+			const result = run.Result();
+			run.Destroy();
+			return result;
+		}
+		ReadNode(node) {
+			const run = this.BeginImageNode(node);
+			run.Finish();
+			const result = run.ReadNode(node);
+			run.Destroy();
+			return result;
+		}
+		// Drops every image run of this graph and the images they hold.
+		ClearCache() {
+			for (const run of Array.from(this._runs || [])) run.Destroy();
+			this._runs = new Set();
 		}
 		SetCollapsed(node, collapsed) {
 			Service.SetCollapsed(this._handle, node, collapsed);
@@ -737,10 +971,47 @@ return table.freeze({
 			return Service.Validate(this._handle, domain);
 		}
 		Destroy() {
+			this.ClearCache();
 			if (this._connection) this._connection.Disconnect();
 			this._connection = undefined;
 			this._published = undefined;
 			Service.Destroy(this._handle);
+		}
+	}
+
+	// A CPU evaluation that runs one node per Step. ReadNode and Result return
+	// { Pixels, Width, Height }.
+	class ImageRun {
+		constructor(graph, target, node) {
+			this._handle = Service.BeginImageRun(graph._handle, target, node);
+			this.Graph = graph;
+			if (!graph._runs) graph._runs = new Set();
+			graph._runs.add(this);
+		}
+		Step(count) {
+			return Service.StepImageRun(this._handle, count);
+		}
+		Finish() {
+			return Service.StepImageRun(this._handle, undefined);
+		}
+		Progress() {
+			return Service.ImageRunProgress(this._handle);
+		}
+		_sized(id, pixels) {
+			const nodes = Service.ImageRunProgress(this._handle).Nodes;
+			const node = id === undefined ? nodes[nodes.length - 1] : nodes.find((item) => item.Id === id);
+			return { Pixels: pixels, Width: node ? node.Width : 0, Height: node ? node.Height : 0 };
+		}
+		ReadNode(node) {
+			return this._sized(node, Service.ReadImageRun(this._handle, node));
+		}
+		Result() {
+			return this._sized(undefined, Service.ReadImageRun(this._handle, undefined));
+		}
+		Destroy() {
+			if (this._handle !== undefined) Service.Destroy(this._handle);
+			this._handle = undefined;
+			if (this.Graph._runs) this.Graph._runs.delete(this);
 		}
 	}
 
@@ -936,6 +1207,7 @@ return table.freeze({
 		View,
 		Themes: Service.ThemeNames(),
 		Domains: Service.Domains(),
+		ImageKinds: () => Service.ImageKinds(),
 	});
 })
 )js";

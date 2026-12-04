@@ -1987,11 +1987,44 @@ export type NodeGraphGraph = {
 	Load: (self: NodeGraphGraph, text: string) -> (),
 	PublishTo: (self: NodeGraphGraph, instance: Instance) -> (),
 	Commit: (self: NodeGraphGraph) -> (),
+	-- Image graphs: export, commit, outputs, named inputs, bindings, precision.
+	ToImageDocument: (self: NodeGraphGraph) -> string,
+	CommitTo: (self: NodeGraphGraph, instance: ImageGraph) -> (),
+	GetOutputs: (self: NodeGraphGraph) -> { { Name: string, Node: string, Space: string, Format: string } },
+	SetOutput: (self: NodeGraphGraph, name: string, node: string, options: { Space: ("srgb" | "linear")?, Format: ("rgba8" | "r16f" | "rgba16f")? }?) -> (),
+	RemoveOutput: (self: NodeGraphGraph, name: string) -> boolean,
+	GetParameters: (self: NodeGraphGraph) -> { { Name: string, Default: number | boolean | Color3 | string } },
+	SetParameter: (self: NodeGraphGraph, name: string, default: number | boolean | Color3 | string) -> (),
+	RemoveParameter: (self: NodeGraphGraph, name: string) -> boolean,
+	GetBindings: (self: NodeGraphGraph) -> { { Node: string, Property: string, Input: string } },
+	Bind: (self: NodeGraphGraph, node: string, property: string, input: string) -> (),
+	Unbind: (self: NodeGraphGraph, node: string, property: string) -> boolean,
+	SetPrecision: (self: NodeGraphGraph, precision: "byte" | "wide") -> (),
+	GetPrecision: (self: NodeGraphGraph) -> string,
+	-- CPU evaluation: a stepped run, or the whole image at once.
+	BeginImage: (self: NodeGraphGraph, output: string?) -> NodeGraphImageRun,
+	BeginImageNode: (self: NodeGraphGraph, node: string) -> NodeGraphImageRun,
+	ReadImage: (self: NodeGraphGraph, output: string?) -> (buffer, number, number),
+	ReadNode: (self: NodeGraphGraph, node: string) -> (buffer, number, number),
+	ClearCache: (self: NodeGraphGraph) -> (),
 	GetNodes: (self: NodeGraphGraph) -> { { Id: string, Def: string, X: number, Y: number, Bypassed: boolean, Collapsed: boolean, Params: { [string]: any } } },
 	GetLinks: (self: NodeGraphGraph) -> { { From: string, FromPort: string, To: string, ToPort: string } },
 	Validate: (self: NodeGraphGraph, domain: string?) -> { { Code: string, Message: string, Node: string, Port: string } },
 	Destroy: (self: NodeGraphGraph) -> (),
 }
+export type NodeGraphImageProgress = { Done: number, Total: number, Finished: boolean, Next: string?,
+	Nodes: { { Id: string, Kind: string, Done: boolean, Milliseconds: number, Width: number, Height: number } } }
+export type NodeGraphImageRun = {
+	Graph: NodeGraphGraph,
+	Step: (self: NodeGraphImageRun, count: number?) -> NodeGraphImageProgress,
+	Finish: (self: NodeGraphImageRun) -> NodeGraphImageProgress,
+	Progress: (self: NodeGraphImageRun) -> NodeGraphImageProgress,
+	ReadNode: (self: NodeGraphImageRun, node: string) -> (buffer, number, number),
+	Result: (self: NodeGraphImageRun) -> (buffer, number, number),
+	Destroy: (self: NodeGraphImageRun) -> (),
+}
+export type NodeGraphImageKind = { Id: string, Label: string, Inputs: { { Name: string, Optional: boolean } },
+	Properties: { { Key: string, Kind: string, Minimum: number, Maximum: number, Choices: { string }, Bindable: boolean } } }
 export type NodeGraphRunner = {
 	Graph: NodeGraphGraph,
 	Domain: string,
@@ -2023,6 +2056,8 @@ declare NodeGraph: {
 		load: (registry: NodeGraphRegistry, text: string) -> NodeGraphGraph,
 		subscribe: (registry: NodeGraphRegistry, instance: Instance) -> NodeGraphGraph,
 		fromImageGraph: (instance: ImageGraph) -> NodeGraphGraph,
+		newImage: () -> NodeGraphGraph,
+		fromImageDocument: (document: string) -> NodeGraphGraph,
 		fromProcedural: () -> NodeGraphGraph,
 		hostNames: () -> { string },
 		fromHost: (name: string) -> NodeGraphGraph,
@@ -2031,6 +2066,7 @@ declare NodeGraph: {
 	View: { new: (graph: NodeGraphGraph, options: { [string]: any }?) -> NodeGraphView },
 	Themes: { string },
 	Domains: { string },
+	ImageKinds: () -> { NodeGraphImageKind },
 }
 
 declare extern type NodeGraphService with
@@ -2050,6 +2086,23 @@ declare extern type NodeGraphService with
 	function Load(self, graph: NodeGraphHandle, text: string): ()
 	function OpenImageGraph(self, document: string): { Graph: NodeGraphHandle, Registry: NodeGraphHandle }
 	function WriteImageGraph(self, graph: NodeGraphHandle): string
+	function NewImageGraph(self): { Graph: NodeGraphHandle, Registry: NodeGraphHandle }
+	function ImageOutputs(self, graph: NodeGraphHandle): any
+	function SetImageOutput(self, graph: NodeGraphHandle, name: string, node: string, options: any?): ()
+	function RemoveImageOutput(self, graph: NodeGraphHandle, name: string): boolean
+	function ImageParameters(self, graph: NodeGraphHandle): any
+	function SetImageParameter(self, graph: NodeGraphHandle, name: string, value: any): ()
+	function RemoveImageParameter(self, graph: NodeGraphHandle, name: string): boolean
+	function ImageBindings(self, graph: NodeGraphHandle): any
+	function BindImage(self, graph: NodeGraphHandle, node: string, property: string, input: string): ()
+	function UnbindImage(self, graph: NodeGraphHandle, node: string, property: string): boolean
+	function SetImagePrecision(self, graph: NodeGraphHandle, precision: string): ()
+	function ImagePrecision(self, graph: NodeGraphHandle): string
+	function ImageKinds(self): any
+	function BeginImageRun(self, graph: NodeGraphHandle, target: string?, node: boolean?): NodeGraphHandle
+	function StepImageRun(self, run: NodeGraphHandle, count: number?): any
+	function ImageRunProgress(self, run: NodeGraphHandle): any
+	function ReadImageRun(self, run: NodeGraphHandle, node: string?): buffer
 	function OpenProcedural(self): { Graph: NodeGraphHandle, Registry: NodeGraphHandle }
 	function HostGraphNames(self): { string }
 	function OpenHostGraph(self, name: string): { Graph: NodeGraphHandle, Registry: NodeGraphHandle }
@@ -3399,6 +3452,8 @@ declare task: {
 					   "clears.\n";
 				out << "\tfunction SetGraphDocument(self, document: string?): ()\n";
 				out << "\tfunction GetGraphDocument(self): string\n";
+				out << "\t-- Drops an ImageGraph's cached images; hosts evaluate it again from scratch.\n";
+				out << "\tfunction ClearCache(self): ()\n";
 				out << "\t-- CPU-evaluated texels of an ImageGraph output in its format, or an "
 					   "EditableImage's\n";
 				out << "\t-- RGBA8; nil when a graph source cannot resolve in this world.\n";
@@ -5109,6 +5164,26 @@ declare class NodeGraphGraph {
 	Load(text: string): void;
 	PublishTo(instance: Instance): void;
 	Commit(): void;
+	ToImageDocument(): string;
+	CommitTo(instance: ImageGraph): void;
+	GetOutputs(): { Name: string; Node: string; Space: string; Format: string }[];
+	SetOutput(name: string, node: string, options?: { Space?: "srgb" | "linear"; Format?: "rgba8" | "r16f" | "rgba16f" }): void;
+	RemoveOutput(name: string): boolean;
+	GetParameters(): { Name: string; Default: number | boolean | Color3 | string }[];
+	SetParameter(name: string, value: number | boolean | Color3 | string): void;
+	RemoveParameter(name: string): boolean;
+	GetBindings(): { Node: string; Property: string; Input: string }[];
+	Bind(node: string, property: string, input: string): void;
+	Unbind(node: string, property: string): boolean;
+	SetPrecision(precision: "byte" | "wide"): void;
+	GetPrecision(): string;
+	BeginImage(output?: string): NodeGraphImageRun;
+	BeginImageNode(node: string): NodeGraphImageRun;
+	ReadImage(output?: string): NodeGraphImage;
+	ReadNode(node: string): NodeGraphImage;
+	ClearCache(): void;
+	static newImage(): NodeGraphGraph;
+	static fromImageDocument(document: string): NodeGraphGraph;
 	static load(registry: NodeGraphRegistry, text: string): NodeGraphGraph;
 	static subscribe(registry: NodeGraphRegistry, instance: Instance): NodeGraphGraph;
 	static fromImageGraph(instance: ImageGraph): NodeGraphGraph;
@@ -5120,6 +5195,20 @@ declare class NodeGraphGraph {
 	Validate(domain?: string): any[];
 	Destroy(): void;
 }
+interface NodeGraphImage { Pixels: ArrayBuffer; Width: number; Height: number; }
+interface NodeGraphImageProgress { Done: number; Total: number; Finished: boolean; Next?: string;
+	Nodes: { Id: string; Kind: string; Done: boolean; Milliseconds: number; Width: number; Height: number }[]; }
+interface NodeGraphImageRun {
+	Graph: NodeGraphGraph;
+	Step(count?: number): NodeGraphImageProgress;
+	Finish(): NodeGraphImageProgress;
+	Progress(): NodeGraphImageProgress;
+	ReadNode(node: string): NodeGraphImage;
+	Result(): NodeGraphImage;
+	Destroy(): void;
+}
+interface NodeGraphImageKind { Id: string; Label: string; Inputs: { Name: string; Optional: boolean }[];
+	Properties: { Key: string; Kind: string; Minimum: number; Maximum: number; Choices: string[]; Bindable: boolean }[]; }
 declare class NodeGraphRunner {
 	constructor(graph: NodeGraphGraph, domain?: string);
 	Graph: NodeGraphGraph;
@@ -5150,6 +5239,7 @@ declare const NodeGraph: {
 	View: typeof NodeGraphView;
 	Themes: string[];
 	Domains: string[];
+	ImageKinds(): NodeGraphImageKind[];
 };
 declare interface NodeGraphService {
 	CreateRegistry(): NodeGraphHandle;
@@ -5168,6 +5258,23 @@ declare interface NodeGraphService {
 	Load(graph: NodeGraphHandle, text: string): void;
 	OpenImageGraph(document: string): { Graph: NodeGraphHandle; Registry: NodeGraphHandle };
 	WriteImageGraph(graph: NodeGraphHandle): string;
+	NewImageGraph(): { Graph: NodeGraphHandle; Registry: NodeGraphHandle };
+	ImageOutputs(graph: NodeGraphHandle): any[];
+	SetImageOutput(graph: NodeGraphHandle, name: string, node: string, options?: any): void;
+	RemoveImageOutput(graph: NodeGraphHandle, name: string): boolean;
+	ImageParameters(graph: NodeGraphHandle): any[];
+	SetImageParameter(graph: NodeGraphHandle, name: string, value: any): void;
+	RemoveImageParameter(graph: NodeGraphHandle, name: string): boolean;
+	ImageBindings(graph: NodeGraphHandle): any[];
+	BindImage(graph: NodeGraphHandle, node: string, property: string, input: string): void;
+	UnbindImage(graph: NodeGraphHandle, node: string, property: string): boolean;
+	SetImagePrecision(graph: NodeGraphHandle, precision: string): void;
+	ImagePrecision(graph: NodeGraphHandle): string;
+	ImageKinds(): any[];
+	BeginImageRun(graph: NodeGraphHandle, target?: string, node?: boolean): NodeGraphHandle;
+	StepImageRun(run: NodeGraphHandle, count?: number): any;
+	ImageRunProgress(run: NodeGraphHandle): any;
+	ReadImageRun(run: NodeGraphHandle, node?: string): ArrayBuffer;
 	OpenProcedural(): { Graph: NodeGraphHandle; Registry: NodeGraphHandle };
 	HostGraphNames(): string[];
 	OpenHostGraph(name: string): { Graph: NodeGraphHandle; Registry: NodeGraphHandle };
@@ -6122,6 +6229,8 @@ declare const task: {
 					   "clears. */\n";
 				out << "\tSetGraphDocument(document: string | null): void;\n";
 				out << "\tGetGraphDocument(): string;\n";
+				out << "\t/** Drops an ImageGraph's cached images; hosts evaluate it again from scratch. */\n";
+				out << "\tClearCache(): void;\n";
 				out << "\t/** CPU-evaluated texels of an ImageGraph output in its format, or an "
 					   "EditableImage's "
 					   "RGBA8; null when a graph source cannot resolve in this world. */\n";

@@ -2,6 +2,7 @@
 #include <engine/effects/Particles.hpp>
 #include <engine/effects/Ribbon.hpp>
 #include <engine/gui/Components.hpp>
+#include <engine/imagegraph/Content.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/LevelOfDetail.hpp>
 #include <engine/scene/SurfaceAppearance.hpp>
@@ -95,6 +96,18 @@ namespace client {
 		store.Each<const engine::scene::ImageGraph>(
 			[&out, &seen](engine::ecs::Entity, const engine::scene::ImageGraph &graph) {
 				Want(out, seen, graph.Graph);
+				// A script graph that reads another instance's output demands that
+				// output like an image slot would, so the producer is evaluated.
+				if (graph.Document.empty() ||
+					graph.Document.find("imagegraph-instance://") == std::string::npos)
+					return;
+				engine::imagegraph::Document document;
+				engine::imagegraph::Diagnostic diagnostic;
+				if (!engine::imagegraph::Read(graph.Document, document, diagnostic)) return;
+				for (const auto &node : document.Nodes)
+					if (const auto *source = std::get_if<engine::imagegraph::Source>(&node.Value))
+						if (engine::imagegraph::IsInstanceSource(source->Path))
+							Want(out, seen, engine::core::Name(source->Path));
 			}
 		);
 

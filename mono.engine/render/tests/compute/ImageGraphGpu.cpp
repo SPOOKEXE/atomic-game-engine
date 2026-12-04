@@ -1204,3 +1204,81 @@ TEST_CASE("a banded upload publishes only with its last rows", "[render][gpu][im
 		render::AddTextureBand(fixture.Render, name, image, 128, owner) == render::TextureBandStatus::Refused
 	);
 }
+
+TEST_CASE(
+	"GPU graphs chain through published outputs, follow the producer and refuse cycles",
+	"[render][gpu][imagegraph][.]"
+) {
+	using namespace engine;
+	render::test::FixtureDevice fixture;
+	fixture.Initialise();
+	const core::Name owner("gpu-imagegraph-chain"), producer("producer"), consumer("consumer"),
+		produced("imagegraph-instance://producer#main"), consumed("imagegraph-instance://consumer#main"),
+		source("source.png");
+	REQUIRE(fixture.Render.AddTexture(source, Asymmetric(), owner));
+	imagegraph::Diagnostic diagnostic;
+	INFO(diagnostic.Message);
+	// Producer: the source flipped. Consumer: the producer's output flipped back.
+	const std::array sourceBinding{
+		render::ImageGraphSourceBinding{"source.png", source, owner, imagegraph::SourceInterpretation::Data}
+	};
+	REQUIRE(
+		render::SetImageGraph(
+			fixture.Render, owner, producer, Unary(imagegraph::Flip{true, false}), sourceBinding, diagnostic
+		)
+	);
+	auto chained = Unary(imagegraph::Flip{true, false});
+	std::get<imagegraph::Source>(chained.Nodes[0].Value).Path = std::string(produced.Text());
+	const std::array chainBinding{render::ImageGraphSourceBinding{
+		std::string(produced.Text()), produced, owner, imagegraph::SourceInterpretation::Data
+	}};
+	REQUIRE(render::SetImageGraph(fixture.Render, owner, consumer, chained, chainBinding, diagnostic));
+	// Before the producer publishes, the consumer waits.
+	CHECK(
+		render::EvaluateImageGraph(fixture.Render, owner, consumer, "main", consumed, diagnostic) ==
+		render::ImageGraphEvaluation::Refused
+	);
+	REQUIRE(
+		render::EvaluateImageGraph(fixture.Render, owner, producer, "main", produced, diagnostic) ==
+		render::ImageGraphEvaluation::Updated
+	);
+	REQUIRE(
+		render::EvaluateImageGraph(fixture.Render, owner, consumer, "main", consumed, diagnostic) ==
+		render::ImageGraphEvaluation::Updated
+	);
+	Same(fixture.Render, consumed, owner, Asymmetric());
+	CHECK(
+		render::EvaluateImageGraph(fixture.Render, owner, consumer, "main", consumed, diagnostic) ==
+		render::ImageGraphEvaluation::Reused
+	);
+
+	// A new producer publication re-runs the consumer.
+	REQUIRE(
+		render::SetImageGraph(
+			fixture.Render, owner, producer, Unary(imagegraph::Flip{false, true}), sourceBinding, diagnostic
+		)
+	);
+	REQUIRE(
+		render::EvaluateImageGraph(fixture.Render, owner, producer, "main", produced, diagnostic) ==
+		render::ImageGraphEvaluation::Updated
+	);
+	REQUIRE(
+		render::EvaluateImageGraph(fixture.Render, owner, consumer, "main", consumed, diagnostic) ==
+		render::ImageGraphEvaluation::Updated
+	);
+	Same(fixture.Render, consumed, owner, Pixels(2, 2, {WHITE, BLUE, GREEN, RED}));
+
+	// Producer now reads the consumer: a cycle, refused, and the last good image stays.
+	auto loop = Unary(imagegraph::Invert{});
+	std::get<imagegraph::Source>(loop.Nodes[0].Value).Path = std::string(consumed.Text());
+	const std::array loopBinding{render::ImageGraphSourceBinding{
+		std::string(consumed.Text()), consumed, owner, imagegraph::SourceInterpretation::Data
+	}};
+	REQUIRE(render::SetImageGraph(fixture.Render, owner, producer, loop, loopBinding, diagnostic));
+	CHECK(
+		render::EvaluateImageGraph(fixture.Render, owner, producer, "main", produced, diagnostic) ==
+		render::ImageGraphEvaluation::Refused
+	);
+	CHECK(diagnostic.Message.find("cycle") != std::string::npos);
+	Same(fixture.Render, consumed, owner, Pixels(2, 2, {WHITE, BLUE, GREEN, RED}));
+}

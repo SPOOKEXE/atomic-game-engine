@@ -310,6 +310,12 @@ namespace engine::scene {
 		++graph->Revision;
 		return true;
 	}
+	bool ClearImageGraphCache(ecs::Store &store, ecs::Entity instance) {
+		if (!ImageGraphMutationAllowed(store, instance) || store.Get<ImageGraph>(instance) == nullptr)
+			return false;
+		++store.GetMutable<ImageGraph>(instance)->CacheGeneration;
+		return true;
+	}
 	bool SetImageGraphOutput(ecs::Store &store, ecs::Entity instance, core::Name output) {
 		if (!ImageGraphMutationAllowed(store, instance) || !Token(output.Text())) return false;
 		const auto *held = store.Get<ImageGraph>(instance);

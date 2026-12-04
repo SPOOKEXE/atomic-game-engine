@@ -44,6 +44,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/game/CollisionContent.hpp>
 #include <engine/gui/PlayerGui.hpp>
+#include <engine/imagegraph/Content.hpp>
 #include <engine/imagegraph/Reference.hpp>
 #include <engine/render/compute/ImageGraph.hpp>
 #include <engine/render/presentation/Animation.hpp>
@@ -938,6 +939,8 @@ namespace studio {
 			world::WorldId World{};
 			// Script-authored graph JSON that replaces Asset when present.
 			std::string Document{};
+			// The instance's cache generation; zero for a direct asset reference.
+			uint32_t CacheGeneration = 0;
 		};
 		std::vector<Demand> demands;
 		std::vector<uint32_t> openWorlds;
@@ -988,7 +991,8 @@ namespace studio {
 						{},
 						inputVersion,
 						world,
-						graph.Document
+						graph.Document,
+						graph.CacheGeneration
 					};
 					if (references != ImageGraphReferences.end()) {
 						for (const auto uri : references->second) {
@@ -1037,6 +1041,15 @@ namespace studio {
 			applied.Seen = true;
 			applied.Owner = demand.Owner;
 			applied.Name = demand.Name;
+			// ClearCache: forget every cached image and install the graph again.
+			if (applied.CacheGeneration != demand.CacheGeneration) {
+				applied.CacheGeneration = demand.CacheGeneration;
+				changed = engine::render::DropImageGraph(Renderer, demand.Owner, demand.Name) || changed;
+				applied.ContentRevision = 0;
+				applied.DocumentHash = 0;
+				applied.Runtime.reset();
+				applied.Outputs.clear();
+			}
 			if (std::count_if(demands.begin(), demands.end(), [&](const Demand &other) {
 					return other.Owner == demand.Owner && other.Name == demand.Name;
 				}) != 1)
@@ -1121,8 +1134,10 @@ namespace studio {
 									   binding.Interpretation == source->Interpretation;
 							}))
 							continue;
-						// World-local pixels and lowered mesh tiles live in the owner's namespace.
+						// World-local pixels, other instances' outputs and lowered mesh tiles
+						// live in the owner's namespace.
 						const bool local = imagegraph::IsEditableImageReference(source->Path) ||
+										   imagegraph::IsInstanceSource(source->Path) ||
 										   source->Path.starts_with("imagegraph-mesh-attribute/");
 						bindings.push_back(
 							{source->Path,

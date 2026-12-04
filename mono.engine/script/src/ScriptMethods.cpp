@@ -604,6 +604,14 @@ namespace engine::script {
 			if (call.World().Get<scene::ImageGraph>(call.Subject())->Revision != revision)
 				call.Changes().Record(call.Subject(), Name("GraphDocument"));
 		}
+		// `imageGraph:ClearCache()`: hosts drop every cached image of this graph and
+		// evaluate it again from scratch on their next scan.
+		void ImageGraphClearCache(ScriptCall &call) {
+			RequireOwnedMutation(call, call.Subject());
+			RequireImageGraph(call);
+			if (!scene::ClearImageGraphCache(call.World(), call.Subject()))
+				call.Raise("image graph cache clear refused");
+		}
 		void ImageGraphGetDocument(ScriptCall &call) {
 			RequireImageGraph(call);
 			call.ReturnString(call.World().Get<scene::ImageGraph>(call.Subject())->Document);
@@ -2559,7 +2567,7 @@ namespace engine::script {
 		// catalogue: a method table is a map from a name to a callable and no
 		// entry can be reached before another. Grouped by what they do, so a
 		// reader can see that the four attribute calls arrived together.
-		constexpr std::array<InstanceMethod, 133> SCRIPT_METHODS{{
+		constexpr std::array<InstanceMethod, 134> SCRIPT_METHODS{{
 			{"TrackSurface", TrackerTrackSurface},
 			{"Solve", BoneControllerSolve},
 			{"GetChain", BoneControllerGetChain},
@@ -2601,6 +2609,7 @@ namespace engine::script {
 			{"GetImage", ImageGraphGetImage},
 			{"SetGraphDocument", ImageGraphSetDocument},
 			{"GetGraphDocument", ImageGraphGetDocument},
+			{"ClearCache", ImageGraphClearCache},
 			{"ReadImage", ReadImage},
 			{"SetTileTextures", SetTileTextures},
 			{"SetMaterialParameter", SetMaterialParameter},

@@ -7,6 +7,7 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/editable/ImageGraph.hpp>
 #include <engine/script/NodeGraphService.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/scripthost/Runtime.hpp>
@@ -181,7 +182,9 @@ assert(#g:GetLinks() == 0, "pulled unlink")
 )");
 }
 
-TEST_CASE("a view reads nodes removed and copied on its canvas back into the graph", "[scripthost][nodegraph]") {
+TEST_CASE(
+	"a view reads nodes removed and copied on its canvas back into the graph", "[scripthost][nodegraph]"
+) {
 	Store store("nodegraph_luau_canvas_edits");
 	const auto runtime = Make(store, Language::Luau);
 	MustRun(*runtime, std::string(LUAU_SETUP) + R"(
@@ -547,5 +550,155 @@ GeometryService:ApplyTo(GeometryService:Weld(GeometryService:Mirror(GeometryServ
 assert(built.VertexCount == direct.VertexCount and built.TriangleCount == direct.TriangleCount,
 	`graph {built.VertexCount}/{built.TriangleCount} direct {direct.VertexCount}/{direct.TriangleCount}`)
 assert(built.VertexCount > 0)
+)");
+}
+
+TEST_CASE(
+	"a script builds exports imports steps and reads an image graph", "[scripthost][nodegraph][imagegraph]"
+) {
+	engine::scene::RegisterSceneClasses();
+	Store store("nodegraph_image_build");
+	const auto runtime = Make(store, Language::Luau);
+	MustRun(*runtime, R"(
+local NG = NodeGraph
+-- Catalogue: every kind, with its properties.
+local kinds = NG.ImageKinds()
+assert(#kinds == 22, `kinds {#kinds}`)
+local blur
+for _, kind in kinds do
+	if kind.Id == "image.blur" then blur = kind end
+end
+assert(blur and blur.Inputs[1].Name == "Image" and blur.Properties[1].Key == "radius", "blur described")
+
+-- Build from nothing: noise -> blur -> invert, plus a solid on its own.
+local g = NG.Graph.newImage()
+assert(#g:GetOutputs() == 0)
+local noise = g:AddNode("image.noise", { width = 8, height = 8, seed = 3 })
+local blurred = g:AddNode("image.blur", { radius = 1 })
+local inverted = g:AddNode("image.invert")
+local solid = g:AddNode("image.solid", { width = 4, height = 4 })
+g:Link(noise, "Image", blurred, "Image")
+g:Link(blurred, "Image", inverted, "Image")
+assert(not pcall(function() g:ToImageDocument() end), "no outputs yet")
+g:SetOutput("albedo", inverted)
+g:SetOutput("mask", solid, { Space = "linear" })
+assert(#g:GetOutputs() == 2 and g:GetOutputs()[2].Space == "linear")
+
+-- Named inputs and bindings; refusals leave the graph as it was.
+g:Bind(blurred, "radius", "softness")
+assert(g:GetParameters()[1].Name == "softness" and g:GetParameters()[1].Default == 1, "input made from the property")
+g:SetParameter("softness", 2)
+g:SetParameter("tint", Color3.new(1, 0, 0))
+g:Bind(solid, "colour", "tint")
+assert(#g:GetBindings() == 2)
+assert(not pcall(function() g:SetParameter("tint", 5) end), "bound colour cannot become a number")
+assert(not pcall(function() g:Bind(solid, "nonsense", "x") end), "unknown property")
+assert(not pcall(function() g:Bind(solid, "width", "tint") end), "type mismatch")
+assert(not pcall(function() g:SetOutput("bad name!", solid) end), "output token")
+assert(not pcall(function() g:SetOutput("x", "absent") end), "output node")
+assert(not pcall(function() g:SetPrecision("huge") end), "precision")
+assert(#g:GetBindings() == 2 and #g:GetOutputs() == 2 and #g:GetParameters() == 2, "refusals changed nothing")
+g:SetPrecision("wide")
+assert(g:GetPrecision() == "wide")
+g:SetPrecision("byte")
+assert(not pcall(function() g:Commit() end), "a new graph commits with CommitTo")
+
+-- Export, import, and the import evaluates the same.
+local document = g:ToImageDocument()
+local imported = NG.Graph.fromImageDocument(document)
+assert(imported:ToImageDocument() == document, "import then export is stable")
+local pixels, width, height = g:ReadImage("albedo")
+assert(width == 8 and height == 8 and buffer.len(pixels) == 256)
+local again = imported:ReadImage("albedo")
+assert(buffer.tostring(again) == buffer.tostring(pixels), "imported graph gives the same bytes")
+local red = g:ReadImage("mask")
+assert(buffer.readu8(red, 0) == 255 and buffer.readu8(red, 1) == 0, "bound colour reaches the solid")
+
+-- Step one node at a time and watch progress.
+local run = g:BeginImage("albedo")
+local progress = run:Progress()
+assert(progress.Total == 3 and progress.Done == 0 and progress.Next == noise, "nothing ran yet")
+progress = run:Step(1)
+assert(progress.Done == 1 and progress.Next == blurred and not progress.Finished)
+local noisePixels, noiseWidth = run:ReadNode(noise)
+assert(noiseWidth == 8 and buffer.len(noisePixels) == 256)
+assert(not pcall(function() run:ReadNode(inverted) end), "not run yet")
+assert(not pcall(function() run:Result() end), "not finished")
+progress = run:Finish()
+assert(progress.Finished and progress.Done == 3 and progress.Next == nil)
+assert(progress.Nodes[2].Kind == "image.blur" and progress.Nodes[2].Done)
+assert(buffer.tostring((run:Result())) == buffer.tostring(pixels), "stepped run matches a whole run")
+local blurPixels = g:ReadNode(blurred)
+assert(buffer.tostring(blurPixels) == buffer.tostring((run:ReadNode(blurred))), "node read matches the run")
+
+-- ClearCache drops the runs and their images.
+g:ClearCache()
+assert(not pcall(function() run:Progress() end), "run is gone")
+
+-- Commit into an instance; the instance reads back what the graph read.
+local image = Instance.new("ImageGraph")
+image.InstanceKey = "built"
+image.Parent = workspace
+g:CommitTo(image)
+assert(buffer.tostring(image:ReadImage("albedo")) == buffer.tostring(pixels), "committed graph draws the same")
+image:SetInput("tint", Color3.new(0, 0, 1))
+assert(buffer.readu8(image:ReadImage("mask"), 2) == 255, "instance input reaches the bound solid")
+image:ClearCache()
+
+-- A second instance reads the first one's output as a source.
+local chained = NG.Graph.newImage()
+local source = chained:AddNode("image.source", { path = "imagegraph-instance://built#albedo" })
+local flipped = chained:AddNode("image.flip", { horizontal = true })
+chained:Link(source, "Image", flipped, "Image")
+chained:SetOutput("image", flipped)
+local reader = Instance.new("ImageGraph")
+reader.InstanceKey = "reader"
+reader.Parent = workspace
+chained:CommitTo(reader)
+local flippedPixels = reader:ReadImage("image")
+assert(flippedPixels and buffer.len(flippedPixels) == 256, "chained instance reads the first graph")
+assert(buffer.readu8(flippedPixels, 0) == buffer.readu8(pixels, 7 * 4), "and flips it")
+-- The graph also reads the chain from a script run.
+assert(buffer.tostring((chained:ReadImage("image"))) == buffer.tostring(flippedPixels))
+)");
+	{
+		// ClearCache bumps the counter hosts compare.
+		engine::ecs::Entity built{};
+		store.Each<const engine::scene::ImageGraph>([&](engine::ecs::Entity entity,
+														const engine::scene::ImageGraph &graph) {
+			if (graph.InstanceKey.Text() == "built") built = entity;
+		});
+		REQUIRE(built);
+		CHECK(store.Get<engine::scene::ImageGraph>(built)->CacheGeneration == 1);
+	}
+}
+
+TEST_CASE("JavaScript builds and steps an image graph like Luau", "[scripthost][nodegraph][imagegraph]") {
+	engine::scene::RegisterSceneClasses();
+	Store store("nodegraph_image_js");
+	const auto runtime = Make(store, Language::JavaScript);
+	MustRun(*runtime, R"(
+const g = NodeGraph.Graph.newImage();
+const noise = g.AddNode("image.noise", { width: 4, height: 4 });
+const invert = g.AddNode("image.invert");
+g.Link(noise, "Image", invert, "Image");
+g.SetOutput("image", invert);
+g.Bind(noise, "seed", "seed");
+if (NodeGraph.ImageKinds().length !== 22) throw new Error("kinds");
+const run = g.BeginImage("image");
+let progress = run.Step(1);
+if (progress.Done !== 1 || progress.Finished) throw new Error("one step");
+progress = run.Finish();
+if (!progress.Finished) throw new Error("finished");
+const result = run.Result();
+if (result.Width !== 4 || result.Height !== 4) throw new Error("result size");
+const node = g.ReadNode(noise);
+if (node.Width !== 4) throw new Error("node size");
+const copy = NodeGraph.Graph.fromImageDocument(g.ToImageDocument());
+if (copy.GetBindings().length !== 1 || copy.GetParameters()[0].Name !== "seed") throw new Error("import keeps bindings");
+g.ClearCache();
+let gone = false;
+try { run.Progress(); } catch (error) { gone = true; }
+if (!gone) throw new Error("ClearCache drops runs");
 )");
 }

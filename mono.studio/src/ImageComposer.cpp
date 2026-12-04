@@ -901,6 +901,41 @@ namespace studio {
 		return true;
 	}
 
+	bool ImportImageComposerSelection(ImageComposerState &state, const ImageComposerHost &host) {
+		std::string encoded, failure;
+		if (!host.ImportSelection || !host.ImportSelection(encoded, failure)) {
+			state.Error = failure.empty() ? "select one ImageGraph to import" : failure;
+			return false;
+		}
+		Document document;
+		Diagnostic diagnostic;
+		if (!Read(encoded, document, diagnostic) || !LoadImageComposerDocument(state, document, diagnostic)) {
+			state.Error = ImageComposerDiagnosticMessage(diagnostic);
+			return false;
+		}
+		state.Error.clear();
+		state.Notice = "Imported the selected ImageGraph";
+		return true;
+	}
+	bool ExportImageComposerSelection(ImageComposerState &state, const ImageComposerHost &host) {
+		if (!host.ExportSelection) {
+			state.Error = "select one editable ImageGraph to export to";
+			return false;
+		}
+		Document document;
+		Diagnostic diagnostic;
+		std::string encoded;
+		if (!SaveImageComposerDocument(state, document, diagnostic) ||
+			!Write(document, encoded, diagnostic)) {
+			state.Error = ImageComposerDiagnosticMessage(diagnostic);
+			return false;
+		}
+		host.ExportSelection(std::move(encoded));
+		state.Error.clear();
+		state.Notice = "Exported to the selected ImageGraph";
+		return true;
+	}
+
 	void DrawImageComposer(ImageComposerState &state, bool &open, const ImageComposerHost &host) {
 		if (!open) return;
 		InitialiseImageComposer(state);
@@ -912,7 +947,7 @@ namespace studio {
 			ImGui::PopStyleColor(3);
 			return;
 		}
-		ImGui::SetNextItemWidth(std::max(140.f, ImGui::GetContentRegionAvail().x - 295));
+		ImGui::SetNextItemWidth(std::max(140.f, ImGui::GetContentRegionAvail().x - 420));
 		ImGui::InputText("##project", state.ProjectPath.data(), state.ProjectPath.size());
 		ImGui::SameLine();
 		if (ImGui::Button("Open")) OpenImageComposerProject(state, state.ProjectPath.data());
@@ -924,6 +959,18 @@ namespace studio {
 		if (ImGui::Button("Redo")) RedoImageComposer(state);
 		ImGui::SameLine();
 		if (ImGui::Button("Reload")) ReloadImageComposerSources(state);
+		ImGui::SameLine();
+		ImGui::BeginDisabled(!host.ImportSelection);
+		if (ImGui::Button("Import")) ImportImageComposerSelection(state, host);
+		if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+			ImGui::SetTooltip("replace this graph with the selected ImageGraph's");
+		ImGui::EndDisabled();
+		ImGui::SameLine();
+		ImGui::BeginDisabled(!host.ExportSelection);
+		if (ImGui::Button("Export")) ExportImageComposerSelection(state, host);
+		if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+			ImGui::SetTooltip("write this graph into the selected ImageGraph");
+		ImGui::EndDisabled();
 		ImGui::Separator();
 		const float sidebar = std::min(300.f, ImGui::GetContentRegionAvail().x * .42f);
 		if (ImGui::BeginChild(

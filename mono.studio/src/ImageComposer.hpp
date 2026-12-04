@@ -206,6 +206,10 @@ namespace studio {
 		std::function<bool(const engine::assets::TextureData &, void *&, std::string &)> Upload;
 		// Registers baked texture bytes under the supplied asset name.
 		std::function<void(std::span<const std::byte>, const std::string &)> Register;
+		// Reads the graph document of the one selected ImageGraph, for import.
+		std::function<bool(std::string &document, std::string &failure)> ImportSelection;
+		// Writes a graph document into the one selected ImageGraph, with undo.
+		std::function<void(std::string document)> ExportSelection;
 		// Refreshes the host after published assets change.
 		std::function<void()> Publish;
 		// Directory receiving baked texture assets.
@@ -313,6 +317,10 @@ namespace studio {
 	bool OpenImageComposerProject(ImageComposerState &state, const std::filesystem::path &path);
 	// Writes the current image graph project to disk.
 	bool SaveImageComposerProject(ImageComposerState &state, const std::filesystem::path &path);
+	// Replaces the composer graph with the selected ImageGraph's document.
+	bool ImportImageComposerSelection(ImageComposerState &, const ImageComposerHost &);
+	// Writes the composer graph into the selected ImageGraph, which then draws it live.
+	bool ExportImageComposerSelection(ImageComposerState &, const ImageComposerHost &);
 	// Bakes the selected output to a texture asset and registers it with the host.
 	bool ExportImageComposer(ImageComposerState &state, const ImageComposerHost &host, std::string_view name);
 	// Draws the image graph editor and updates its open state.

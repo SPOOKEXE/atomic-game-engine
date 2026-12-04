@@ -1,3 +1,5 @@
+#include "ImageGraphReadback.hpp"
+
 #include <engine/ang/Document.hpp>
 #include <engine/core/types/UDim.hpp>
 #include <engine/ecs/Attributes.hpp>
@@ -8,6 +10,7 @@
 #include <engine/gui/NodeCanvas.hpp>
 #include <engine/gui/PlayerGui.hpp>
 #include <engine/imagegraph/AngGraph.hpp>
+#include <engine/imagegraph/Reference.hpp>
 #include <engine/procedural/AngGraph.hpp>
 #include <engine/script/NodeGraphService.hpp>
 #include <engine/script/ProceduralJobs.hpp>
@@ -16,10 +19,10 @@
 
 #include <algorithm>
 #include <array>
+#include <optional>
 #include <bit>
 #include <cmath>
 #include <map>
-#include <optional>
 #include <mutex>
 #include <unordered_map>
 #include <unordered_set>
@@ -317,11 +320,17 @@ namespace engine::script {
 			std::vector<ang::Link> RenderedLinks;
 		};
 
+		// A stepped CPU evaluation of an image graph: images of every finished node.
+		struct ImageRunObject {
+			imagegraph::Stepper Run;
+		};
+
 		using Object = std::variant<
 			std::shared_ptr<RegistryObject>,
 			std::shared_ptr<GraphObject>,
 			std::shared_ptr<RunnerObject>,
-			std::shared_ptr<ViewObject>>;
+			std::shared_ptr<ViewObject>,
+			std::shared_ptr<ImageRunObject>>;
 
 		// A host value a script holds a handle to. The runner owns the value.
 		struct BlobHandle {
@@ -931,34 +940,440 @@ namespace engine::script {
 			ReturnOpened(call, imagegraph::GraphTypes(), std::move(graph));
 		}
 
-		// The image graph document the edited graph describes. Bindings to
-		// removed nodes go with them; an output of one is refused.
+		[[noreturn]] void RefuseImage(ScriptCall &call, const imagegraph::Diagnostic &diagnostic) {
+			const std::string message = "NodeGraph: image graph refused: " +
+										(diagnostic.Node.empty() ? std::string() : diagnostic.Node + " ") +
+										diagnostic.Message;
+			call.Raise(message.c_str());
+			std::abort();
+		}
+
+		std::shared_ptr<GraphObject> FindImage(ScriptCall &call) {
+			auto graph = Find<GraphObject>(call, 0, "graph");
+			if (!graph->Image) call.Raise("NodeGraph: only an image graph has image outputs and inputs");
+			return graph;
+		}
+
+		// The image graph document the edited graph describes. Bindings to removed
+		// nodes go with them; an output of one is refused. `extra` adds a private
+		// output so a graph with none can still evaluate one node.
+		bool BuildImageDocument(
+			const GraphObject &graph,
+			imagegraph::Document &out,
+			imagegraph::Diagnostic &diagnostic,
+			const imagegraph::Output *extra = nullptr
+		) {
+			std::vector<imagegraph::Output> outputs = graph.Image->Outputs;
+			if (extra != nullptr) outputs.push_back(*extra);
+			imagegraph::Document document;
+			if (!imagegraph::FromAngGraph(graph.Document, outputs, document, diagnostic)) return false;
+			document.Parameters = graph.Image->Parameters;
+			document.Storage = graph.Image->Storage;
+			for (const imagegraph::Binding &binding : graph.Image->Bindings)
+				if (graph.Document.FindNode(binding.Node) != nullptr) document.Bindings.push_back(binding);
+			out = std::move(document);
+			return true;
+		}
+
 		void WriteImageGraph(ScriptCall &call) {
 			auto graph = Find<GraphObject>(call, 0, "graph");
 			if (!graph->Image) {
-				call.Raise("NodeGraph: only a graph opened from an ImageGraph can be committed");
+				call.Raise("NodeGraph: only an image graph can be written as an image document");
 			}
 			imagegraph::Document document;
 			imagegraph::Diagnostic diagnostic;
 			std::string encoded;
-			if (!imagegraph::FromAngGraph(graph->Document, graph->Image->Outputs, document, diagnostic)) {
-				call.Raise(
-					("NodeGraph: image graph refused: " + diagnostic.Node + " " + diagnostic.Message).c_str()
-				);
-			}
-			document.Parameters = graph->Image->Parameters;
-			document.Storage = graph->Image->Storage;
-			for (const imagegraph::Binding &binding : graph->Image->Bindings) {
-				if (graph->Document.FindNode(binding.Node) != nullptr) {
-					document.Bindings.push_back(binding);
-				}
-			}
-			if (!imagegraph::Write(document, encoded, diagnostic)) {
-				call.Raise(
-					("NodeGraph: image graph refused: " + diagnostic.Node + " " + diagnostic.Message).c_str()
-				);
-			}
+			if (!BuildImageDocument(*graph, document, diagnostic) ||
+				!imagegraph::Write(document, encoded, diagnostic))
+				RefuseImage(call, diagnostic);
 			call.ReturnString(encoded);
+		}
+
+		// An empty image graph over the composer's node types, with no outputs yet.
+		void NewImageGraph(ScriptCall &call) {
+			ReturnOpened(call, imagegraph::GraphTypes(), GraphObject{.Image = imagegraph::Document{}});
+		}
+
+		ScriptValue InputScript(const imagegraph::InputValue &value) {
+			if (const auto *number = std::get_if<double>(&value)) return Number(*number);
+			if (const auto *flag = std::get_if<bool>(&value)) return Boolean(*flag);
+			if (const auto *colour = std::get_if<std::array<uint8_t, 4>>(&value))
+				return Colour({(*colour)[0] / 255.0f, (*colour)[1] / 255.0f, (*colour)[2] / 255.0f});
+			return Text(std::get<std::string>(value));
+		}
+
+		imagegraph::InputValue ReadInput(ScriptCall &call, size_t index) {
+			ScriptValue value;
+			CodecStatus why{};
+			if (!call.ReadValue(index, value, why))
+				call.Raise("NodeGraph: image inputs are a number, boolean, Color3 or string");
+			switch (value.Tag) {
+			case ValueTag::Number:
+				if (!std::isfinite(value.Number)) call.Raise("NodeGraph: image input numbers must be finite");
+				return value.Number;
+			case ValueTag::True:
+			case ValueTag::False:
+				return value.Tag == ValueTag::True;
+			case ValueTag::String:
+				return value.Text;
+			case ValueTag::Color3: {
+				std::array<uint8_t, 4> rgba{0, 0, 0, 255};
+				const std::array channels{value.Colour.R, value.Colour.G, value.Colour.B};
+				for (size_t channel = 0; channel < 3; ++channel) {
+					if (!std::isfinite(channels[channel]) || channels[channel] < 0 || channels[channel] > 1)
+						call.Raise("NodeGraph: image input colours must be within 0..1");
+					rgba[channel] = static_cast<uint8_t>(std::lround(channels[channel] * 255));
+				}
+				return rgba;
+			}
+			default:
+				call.Raise("NodeGraph: image inputs are a number, boolean, Color3 or string");
+			}
+			return 0.0;
+		}
+
+		void ImageOutputs(ScriptCall &call) {
+			auto graph = FindImage(call);
+			ScriptValue list(ValueTag::Array);
+			for (const auto &output : graph->Image->Outputs)
+				list.Items.push_back(MapOf({
+					{"Name", Text(output.Name)},
+					{"Node", Text(output.Node)},
+					{"Space", Text(output.Space == imagegraph::OutputSpace::Linear ? "linear" : "srgb")},
+					{"Format",
+					 Text(
+						 output.Format == imagegraph::OutputFormat::R16F	  ? "r16f"
+						 : output.Format == imagegraph::OutputFormat::RGBA16F ? "rgba16f"
+																			  : "rgba8"
+					 )},
+				}));
+			call.ReturnValue(list);
+		}
+
+		// Adds or moves an output. Runtime outputs are portable tokens.
+		void SetImageOutput(ScriptCall &call) {
+			auto graph = FindImage(call);
+			const std::string name = call.AsBoundedString(1, 128);
+			const std::string node = call.AsBoundedString(2, 128);
+			if (!imagegraph::IsReferenceToken(name))
+				call.Raise("NodeGraph: an image output name is 1 to 128 of A-Z a-z 0-9 _ - .");
+			if (graph->Document.FindNode(node) == nullptr)
+				call.Raise("NodeGraph: the output node does not exist");
+			imagegraph::Output output{name, node};
+			if (!call.IsNil(3)) {
+				ScriptValue options;
+				CodecStatus why{};
+				if (!call.ReadValue(3, options, why) || !IsRecord(options))
+					call.Raise("NodeGraph: output options are { Space = ..., Format = ... }");
+				const std::string space = FieldText(call, options, "Space", "srgb");
+				const std::string format = FieldText(call, options, "Format", "rgba8");
+				if (space != "srgb" && space != "linear")
+					call.Raise("NodeGraph: Space is \"srgb\" or \"linear\"");
+				output.Space =
+					space == "linear" ? imagegraph::OutputSpace::Linear : imagegraph::OutputSpace::SRGB;
+				if (format == "rgba8")
+					output.Format = imagegraph::OutputFormat::RGBA8;
+				else if (format == "r16f")
+					output.Format = imagegraph::OutputFormat::R16F;
+				else if (format == "rgba16f")
+					output.Format = imagegraph::OutputFormat::RGBA16F;
+				else
+					call.Raise("NodeGraph: Format is \"rgba8\", \"r16f\" or \"rgba16f\"");
+			}
+			auto &outputs = graph->Image->Outputs;
+			const auto found = std::find_if(outputs.begin(), outputs.end(), [&](const auto &item) {
+				return item.Name == name;
+			});
+			if (found != outputs.end())
+				*found = std::move(output);
+			else {
+				if (outputs.size() >= imagegraph::Limits::MaximumOutputs)
+					call.Raise("NodeGraph: an image graph has at most 16 outputs");
+				outputs.push_back(std::move(output));
+			}
+		}
+
+		void RemoveImageOutput(ScriptCall &call) {
+			auto graph = FindImage(call);
+			const std::string name = call.AsBoundedString(1, 128);
+			call.ReturnBoolean(std::erase_if(graph->Image->Outputs, [&](const auto &output) {
+								   return output.Name == name;
+							   }) > 0);
+		}
+
+		void ImageParameters(ScriptCall &call) {
+			auto graph = FindImage(call);
+			ScriptValue list(ValueTag::Array);
+			for (const auto &parameter : graph->Image->Parameters)
+				list.Items.push_back(
+					MapOf({{"Name", Text(parameter.Name)}, {"Default", InputScript(parameter.Default)}})
+				);
+			call.ReturnValue(list);
+		}
+
+		// The value type a bound node property takes, or -1 when it cannot be bound.
+		int BoundType(
+			ScriptCall &call, const GraphObject &graph, std::string_view node, std::string_view property
+		) {
+			const auto *placed = graph.Document.FindNode(node);
+			if (placed == nullptr) return -1;
+			imagegraph::Operation operation;
+			imagegraph::Diagnostic diagnostic;
+			if (!imagegraph::ReadGraphOperation(*placed, operation, diagnostic))
+				RefuseImage(call, diagnostic);
+			return imagegraph::PropertyType(operation, property);
+		}
+
+		// Adds a named input or changes its default. A new type must still fit
+		// every property the input is bound to.
+		void SetImageParameter(ScriptCall &call) {
+			auto graph = FindImage(call);
+			const std::string name = call.AsBoundedString(1, 128);
+			if (!imagegraph::IsReferenceToken(name))
+				call.Raise("NodeGraph: an image input name is 1 to 128 of A-Z a-z 0-9 _ - .");
+			imagegraph::InputValue value = ReadInput(call, 2);
+			for (const auto &binding : graph->Image->Bindings)
+				if (binding.Input == name && BoundType(call, *graph, binding.Node, binding.Property) !=
+												 static_cast<int>(value.index()))
+					call.Raise(("NodeGraph: input " + name + " is bound to " + binding.Node + "." +
+								binding.Property + ", which takes another type")
+								   .c_str());
+			auto &parameters = graph->Image->Parameters;
+			const auto found = std::find_if(parameters.begin(), parameters.end(), [&](const auto &item) {
+				return item.Name == name;
+			});
+			if (found != parameters.end())
+				found->Default = std::move(value);
+			else {
+				if (parameters.size() >= imagegraph::Limits::MaximumParameters)
+					call.Raise("NodeGraph: an image graph has at most 64 inputs");
+				parameters.push_back({name, std::move(value)});
+			}
+		}
+
+		void RemoveImageParameter(ScriptCall &call) {
+			auto graph = FindImage(call);
+			const std::string name = call.AsBoundedString(1, 128);
+			std::erase_if(graph->Image->Bindings, [&](const auto &binding) { return binding.Input == name; });
+			call.ReturnBoolean(std::erase_if(graph->Image->Parameters, [&](const auto &parameter) {
+								   return parameter.Name == name;
+							   }) > 0);
+		}
+
+		void ImageBindings(ScriptCall &call) {
+			auto graph = FindImage(call);
+			ScriptValue list(ValueTag::Array);
+			for (const auto &binding : graph->Image->Bindings)
+				list.Items.push_back(MapOf({
+					{"Node", Text(binding.Node)},
+					{"Property", Text(binding.Property)},
+					{"Input", Text(binding.Input)},
+				}));
+			call.ReturnValue(list);
+		}
+
+		// Binds a node property to a named input. A missing input is created from
+		// the property's current value, as the Studio composer does.
+		void BindImage(ScriptCall &call) {
+			auto graph = FindImage(call);
+			const std::string node = call.AsBoundedString(1, 128);
+			const std::string property = call.AsBoundedString(2, 128);
+			const std::string input = call.AsBoundedString(3, 128);
+			if (!imagegraph::IsReferenceToken(input))
+				call.Raise("NodeGraph: an image input name is 1 to 128 of A-Z a-z 0-9 _ - .");
+			const auto *placed = graph->Document.FindNode(node);
+			if (placed == nullptr) call.Raise("NodeGraph: the bound node does not exist");
+			imagegraph::Operation operation;
+			imagegraph::Diagnostic diagnostic;
+			if (!imagegraph::ReadGraphOperation(*placed, operation, diagnostic))
+				RefuseImage(call, diagnostic);
+			const int type = imagegraph::PropertyType(operation, property);
+			if (type < 0) call.Raise(("NodeGraph: " + node + "." + property + " cannot be bound").c_str());
+			auto &parameters = graph->Image->Parameters;
+			const auto found = std::find_if(parameters.begin(), parameters.end(), [&](const auto &item) {
+				return item.Name == input;
+			});
+			if (found != parameters.end() && static_cast<int>(found->Default.index()) != type)
+				call.Raise(
+					("NodeGraph: input " + input + " has another type than " + node + "." + property).c_str()
+				);
+			auto &bindings = graph->Image->Bindings;
+			if (found == parameters.end()) {
+				if (parameters.size() >= imagegraph::Limits::MaximumParameters)
+					call.Raise("NodeGraph: an image graph has at most 64 inputs");
+				imagegraph::InputValue initial;
+				if (!imagegraph::GetProperty(operation, property, initial))
+					call.Raise("NodeGraph: the property has no value to start the input from");
+				parameters.push_back({input, std::move(initial)});
+			}
+			std::erase_if(bindings, [&](const auto &binding) {
+				return binding.Node == node && binding.Property == property;
+			});
+			if (bindings.size() >= imagegraph::Limits::MaximumBindings)
+				call.Raise("NodeGraph: an image graph has at most 256 bindings");
+			bindings.push_back({node, property, input});
+		}
+
+		void UnbindImage(ScriptCall &call) {
+			auto graph = FindImage(call);
+			const std::string node = call.AsBoundedString(1, 128);
+			const std::string property = call.AsBoundedString(2, 128);
+			call.ReturnBoolean(std::erase_if(graph->Image->Bindings, [&](const auto &binding) {
+								   return binding.Node == node && binding.Property == property;
+							   }) > 0);
+		}
+
+		void SetImagePrecision(ScriptCall &call) {
+			auto graph = FindImage(call);
+			const std::string precision = call.AsBoundedString(1, 16);
+			if (precision != "byte" && precision != "wide")
+				call.Raise("NodeGraph: precision is \"byte\" or \"wide\"");
+			graph->Image->Storage =
+				precision == "wide" ? imagegraph::Precision::Wide : imagegraph::Precision::Byte;
+		}
+
+		void ImagePrecision(ScriptCall &call) {
+			call.ReturnString(
+				FindImage(call)->Image->Storage == imagegraph::Precision::Wide ? "wide" : "byte"
+			);
+		}
+
+		std::string_view PropertyKindName(imagegraph::PropertyKind kind) {
+			using enum imagegraph::PropertyKind;
+			switch (kind) {
+			case Dimension:
+				return "dimension";
+			case Count:
+				return "count";
+			case Offset:
+				return "offset";
+			case Number:
+				return "number";
+			case Flag:
+				return "flag";
+			case Choice:
+				return "choice";
+			case Colour:
+				return "colour";
+			case Text:
+				return "text";
+			case Stops:
+				return "stops";
+			case Vector:
+				return "vector";
+			case ChannelSet:
+				return "channels";
+			case Picks:
+				return "picks";
+			case Rows:
+				return "rows";
+			}
+			return "number";
+		}
+
+		// Every image node kind: its ports and its properties, from the same tables
+		// the evaluator and the composer use.
+		void ImageKinds(ScriptCall &call) {
+			ScriptValue kinds(ValueTag::Array);
+			for (const auto &type : imagegraph::GraphTypes().Nodes()) {
+				if (type->Category != "Image Composer") continue;
+				ScriptValue inputs(ValueTag::Array);
+				for (const auto &port : type->Inputs)
+					inputs.Items.push_back(
+						MapOf({{"Name", Text(port.Name)}, {"Optional", Boolean(port.Optional)}})
+					);
+				ScriptValue properties(ValueTag::Array);
+				for (const auto &spec : imagegraph::DescribeKind(type->Id)) {
+					ScriptValue choices(ValueTag::Array);
+					for (const auto &choice : spec.Choices)
+						choices.Items.push_back(Text(choice));
+					properties.Items.push_back(MapOf({
+						{"Key", Text(spec.Key)},
+						{"Kind", Text(PropertyKindName(spec.Kind))},
+						{"Minimum", Number(spec.Minimum)},
+						{"Maximum", Number(spec.Maximum)},
+						{"Choices", choices},
+						{"Bindable", Boolean(spec.Bindable)},
+					}));
+				}
+				kinds.Items.push_back(MapOf({
+					{"Id", Text(type->Id)},
+					{"Label", Text(type->Label)},
+					{"Inputs", inputs},
+					{"Properties", properties},
+				}));
+			}
+			call.ReturnValue(kinds);
+		}
+
+		// Starts a stepped CPU evaluation of an output, or of one node when the
+		// third argument is true. Sources resolve in the calling world.
+		void BeginImageRun(ScriptCall &call) {
+			auto graph = FindImage(call);
+			const std::string target = call.IsNil(1) ? std::string() : call.AsBoundedString(1, 128);
+			ScriptValue flag;
+			CodecStatus why{};
+			const bool node = !call.IsNil(2) && call.ReadValue(2, flag, why) && flag.Tag == ValueTag::True;
+			imagegraph::Document document;
+			imagegraph::Diagnostic diagnostic;
+			const imagegraph::Output probe{"step.probe", target};
+			if (!BuildImageDocument(
+					*graph, document, diagnostic, node && graph->Image->Outputs.empty() ? &probe : nullptr
+				))
+				RefuseImage(call, diagnostic);
+			auto run = std::make_shared<ImageRunObject>();
+			if (!run->Run.Begin(document, target, node, WorldResolvers(call.World()), diagnostic))
+				RefuseImage(call, diagnostic);
+			call.ReturnNumber(Store(call, run));
+		}
+
+		ScriptValue RunProgress(const imagegraph::Stepper &run) {
+			ScriptValue nodes(ValueTag::Array);
+			std::string current;
+			for (const auto &node : run.Nodes()) {
+				if (current.empty() && !node.Done) current = node.Id;
+				nodes.Items.push_back(MapOf({
+					{"Id", Text(node.Id)},
+					{"Kind", Text(node.Kind)},
+					{"Done", Boolean(node.Done)},
+					{"Milliseconds", Number(node.Milliseconds)},
+					{"Width", Number(node.Width)},
+					{"Height", Number(node.Height)},
+				}));
+			}
+			return MapOf({
+				{"Done", Number(static_cast<double>(run.Done()))},
+				{"Total", Number(static_cast<double>(run.Total()))},
+				{"Finished", Boolean(run.Finished())},
+				{"Next", current.empty() ? ScriptValue(ValueTag::Nil) : Text(current)},
+				{"Nodes", nodes},
+			});
+		}
+
+		// Runs up to count nodes (all when nil) and returns the progress.
+		void StepImageRun(ScriptCall &call) {
+			auto run = Find<ImageRunObject>(call, 0, "image run");
+			const size_t count =
+				call.IsNil(1) ? run->Run.Total() : static_cast<size_t>(std::max(0.0, call.AsNumber(1)));
+			imagegraph::Diagnostic diagnostic;
+			if (!run->Run.Step(count, diagnostic)) RefuseImage(call, diagnostic);
+			call.ReturnValue(RunProgress(run->Run));
+		}
+
+		void ImageRunProgress(ScriptCall &call) {
+			call.ReturnValue(RunProgress(Find<ImageRunObject>(call, 0, "image run")->Run));
+		}
+
+		// A finished node's RGBA8 pixels, or the run's result when the id is nil.
+		void ReadImageRun(ScriptCall &call) {
+			auto run = Find<ImageRunObject>(call, 0, "image run");
+			imagegraph::Image image;
+			imagegraph::Diagnostic diagnostic;
+			const bool read = call.IsNil(1)
+								  ? run->Run.Result(image, diagnostic)
+								  : run->Run.NodeImage(call.AsBoundedString(1, 128), image, diagnostic);
+			if (!read) RefuseImage(call, diagnostic);
+			call.ReturnBytes(image.Pixels);
 		}
 
 		void OpenProcedural(ScriptCall &call) {
@@ -1956,7 +2371,7 @@ namespace engine::script {
 			call.ReturnNumber(static_cast<double>(StateOf(call).Objects.size()));
 		}
 
-		constexpr std::array<ServiceMethod, 39> METHODS{{
+		constexpr std::array<ServiceMethod, 56> METHODS{{
 			{"CreateRegistry", CreateRegistry},
 			{"DefineType", DefineType},
 			{"DefineNode", DefineNode},
@@ -1973,6 +2388,23 @@ namespace engine::script {
 			{"Load", Load},
 			{"OpenImageGraph", OpenImageGraph},
 			{"WriteImageGraph", WriteImageGraph},
+			{"NewImageGraph", NewImageGraph},
+			{"ImageOutputs", ImageOutputs},
+			{"SetImageOutput", SetImageOutput},
+			{"RemoveImageOutput", RemoveImageOutput},
+			{"ImageParameters", ImageParameters},
+			{"SetImageParameter", SetImageParameter},
+			{"RemoveImageParameter", RemoveImageParameter},
+			{"ImageBindings", ImageBindings},
+			{"BindImage", BindImage},
+			{"UnbindImage", UnbindImage},
+			{"SetImagePrecision", SetImagePrecision},
+			{"ImagePrecision", ImagePrecision},
+			{"ImageKinds", ImageKinds},
+			{"BeginImageRun", BeginImageRun},
+			{"StepImageRun", StepImageRun},
+			{"ImageRunProgress", ImageRunProgress},
+			{"ReadImageRun", ReadImageRun},
 			{"OpenProcedural", OpenProcedural},
 			{"HostGraphNames", HostGraphNames},
 			{"OpenHostGraph", OpenHostGraph},

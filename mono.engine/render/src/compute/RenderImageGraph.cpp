@@ -980,16 +980,40 @@ namespace engine::render {
 			return refuse({}, "published output count exceeded");
 		if (publication == graph.Publications.end() && State->Textures.Find(publishedTexture, owner))
 			return refuse({}, "output name already contains unrelated content");
-		// Graph-to-graph feedback can bypass document cycle validation. Publications are
-		// terminal images; importing any live graph output as a source is refused.
-		for (const auto &[otherKey, other] : state.Documents) {
-			(void)otherKey;
-			for (const auto &published : other.Publications)
-				for (size_t index : graph.Plan.Order)
-					if (sourceTextures[index] && sourceTextures[index] == published.Texture)
-						return refuse(
-							graph.Document.Nodes[index].Id, "live graph outputs cannot be source feedback"
-						);
+		// One graph may read another's published output as a source (scripts chain
+		// graphs with `imagegraph-instance://key#output`). A chain that leads back to
+		// this graph would be feedback that document cycle checks cannot see, so walk
+		// from each graph this one reads and refuse when the walk reaches this one.
+		const auto publisherOf = [&](core::Name texture,
+									 core::Name textureOwner) -> const ImageGraphGpuDocument * {
+			for (const auto &[otherKey, other] : state.Documents) {
+				(void)otherKey;
+				if (other.Owner != textureOwner) continue;
+				for (const auto &published : other.Publications)
+					if (published.Name == texture) return &other;
+			}
+			return nullptr;
+		};
+		for (size_t index : graph.Plan.Order) {
+			if (!needed[index] || !sourceTextures[index]) continue;
+			const auto *source = std::get_if<imagegraph::Source>(&graph.Document.Nodes[index].Value);
+			const auto *binding = source ? SourceBinding(graph, *source) : nullptr;
+			const ImageGraphGpuDocument *first =
+				binding ? publisherOf(binding->Texture, binding->Owner) : nullptr;
+			if (first == nullptr) continue;
+			std::vector<const ImageGraphGpuDocument *> pending{first}, seen;
+			while (!pending.empty()) {
+				const ImageGraphGpuDocument *current = pending.back();
+				pending.pop_back();
+				if (current == &graph)
+					return refuse(
+						graph.Document.Nodes[index].Id, "graph sources form a cycle through other graphs"
+					);
+				if (std::find(seen.begin(), seen.end(), current) != seen.end()) continue;
+				seen.push_back(current);
+				for (const auto &read : current->Sources)
+					if (const auto *next = publisherOf(read.Texture, read.Owner)) pending.push_back(next);
+			}
 		}
 		auto pending = std::find_if(
 			state.PendingSubmissions.begin(), state.PendingSubmissions.end(), [](const auto &slot) {

@@ -321,6 +321,38 @@ namespace studio {
 			});
 			if (changed) MarkModified();
 		}
+		if (ComposerExport) {
+			const auto request = std::move(*ComposerExport);
+			ComposerExport.reset();
+			if (Universe != nullptr && AuthorityOf(request.World) == EditAuthority::Authoritative) {
+				bool written = false;
+				Universe->Enter(request.World, [&](engine::ecs::Store &store) {
+					if (!store.Alive(request.Instance)) return;
+					for (const auto &field : store.PropertiesOf(request.Instance)) {
+						if (field.Name != engine::core::Name("GraphDocument")) continue;
+						engine::game::PropertyValue before, after;
+						if (!engine::game::ReadProperty(store, request.Instance, field, before)) return;
+						after.Type = engine::ecs::PropertyType::String;
+						after.String = request.Document;
+						if (!engine::game::WriteAuthoredProperty(store, request.Instance, field, after))
+							return;
+						written = true;
+						if (Commands != nullptr)
+							Commands->RecordProperty(
+								request.World,
+								request.Instance,
+								field.Name,
+								before,
+								after,
+								"Export image graph"
+							);
+					}
+				});
+				if (written) MarkModified();
+				if (ImageComposer != nullptr && !written)
+					ImageComposer->Error = "the ImageGraph refused the document";
+			}
+		}
 		if (ComposerApply.Assignments.empty()) return;
 		const auto request = std::move(ComposerApply);
 		ComposerApply = {};

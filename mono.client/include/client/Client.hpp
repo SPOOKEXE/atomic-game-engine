@@ -1075,6 +1075,8 @@ namespace client {
 				uint64_t InputRevision = 0;
 				// Outputs requested from the graph.
 				std::vector<engine::core::Name> Outputs;
+				// ImageGraph::CacheGeneration last seen; a change drops the cached images.
+				uint32_t CacheGeneration = 0;
 				// Hash of the script-authored document last parsed, or zero for an asset.
 				uint64_t DocumentHash = 0;
 				// The admitted script-authored document, when one parsed.

@@ -370,6 +370,35 @@ namespace studio {
 				ComposerApply = {SelectionWorld, Selection, std::move(assignments)};
 			};
 		}
+		// Import and export work on exactly one selected ImageGraph.
+		Entity selectedGraph{};
+		bool graphEditable = false;
+		if (Universe != nullptr && SelectionWorld.IsValid() && Selection.size() == 1)
+			Universe->Enter(SelectionWorld, [&](engine::ecs::Store &store) {
+				if (store.Get<engine::scene::ImageGraph>(Selection.front()) != nullptr)
+					selectedGraph = Selection.front();
+			});
+		graphEditable = selectedGraph && AuthorityOf(SelectionWorld) == EditAuthority::Authoritative;
+		if (selectedGraph) {
+			host.ImportSelection = [this, selectedGraph](std::string &document, std::string &failure) {
+				bool found = false;
+				Universe->Enter(SelectionWorld, [&](engine::ecs::Store &store) {
+					if (const auto *graph = store.Get<engine::scene::ImageGraph>(selectedGraph)) {
+						document = graph->Document;
+						found = true;
+					}
+				});
+				if (!found || document.empty()) {
+					failure = "the selected ImageGraph has no script document";
+					return false;
+				}
+				return true;
+			};
+		}
+		if (graphEditable)
+			host.ExportSelection = [this, selectedGraph](std::string document) {
+				ComposerExport = PendingComposerExport{SelectionWorld, selectedGraph, std::move(document)};
+			};
 		host.Publish = [this] {
 			if (AssetSigningKey[0] != '\0')
 				PublishAssets(AssetSigningKey);

@@ -3186,6 +3186,8 @@ namespace studio {
 			uint64_t InputRevision = 0;
 			// Graph outputs currently requested by the owner.
 			std::vector<engine::core::Name> Outputs;
+			// ImageGraph::CacheGeneration last seen; a change drops the cached images.
+			uint32_t CacheGeneration = 0;
 			// Hash of the script-authored document last parsed, or zero for an asset.
 			uint64_t DocumentHash = 0;
 			// The admitted script-authored document, when one parsed.
@@ -6943,6 +6945,13 @@ namespace studio {
 			std::vector<ImageComposerAssignment> Assignments;
 		};
 		PendingComposerApply ComposerApply;
+		// Composer graph waiting to be written into the selected ImageGraph.
+		struct PendingComposerExport {
+			WorldId World;
+			Entity Instance;
+			std::string Document;
+		};
+		std::optional<PendingComposerExport> ComposerExport;
 		uint64_t ComposerInstanceSerial = 0;
 
 		//@}

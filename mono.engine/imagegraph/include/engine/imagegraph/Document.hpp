@@ -795,8 +795,9 @@ namespace engine::imagegraph {
 	// host can show progress, pause between nodes and read any finished node. Uses the
 	// same kernels as EvaluateWith, so a finished run gives the same bytes. Keeping every
 	// image costs more memory than EvaluateWith; Begin refuses a cone whose images
-	// together exceed Limits::MaximumRetainedBytes. The resolvers must outlive Begin only:
-	// sources and meshes are read there, not while stepping.
+	// together exceed Limits::MaximumRetainedBytes. Sources are decoded by Begin; mesh
+	// nodes read their mesh when they run, so the mesh resolver must stay valid for the
+	// whole run.
 	class Stepper {
 	  public:
 		// Targets a named output, or a node id when node is true (its image is RGBA8 sRGB).

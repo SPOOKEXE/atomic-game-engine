@@ -66,6 +66,9 @@ namespace engine::scene {
 		std::vector<ImageGraphInput> Inputs;
 		// Local write counter; snapshots and replication start it at zero.
 		uint32_t Revision = 0;
+		// Bumped by ClearImageGraphCache. Hosts that see it change drop every cached
+		// image of this graph and evaluate from scratch. Local; never saved or sent.
+		uint32_t CacheGeneration = 0;
 	};
 
 	// Registers the image graph component with the ECS class table.
@@ -92,6 +95,8 @@ namespace engine::scene {
 	// Returns the explicit override, or false when the graph's default is in use.
 	bool
 	GetImageGraphInput(const ecs::Store &store, ecs::Entity instance, core::Name name, ImageGraphInput &out);
+	// Asks hosts to drop this graph's cached images and evaluate it from scratch.
+	bool ClearImageGraphCache(ecs::Store &store, ecs::Entity instance);
 	// Stable `imagegraph-instance://key#output` reference for any ordinary image slot.
 	// A missing asset and document, invalid tokens or duplicate keys return an invalid name.
 	core::Name ImageGraphContentName(const ecs::Store &store, ecs::Entity instance, core::Name output = {});
