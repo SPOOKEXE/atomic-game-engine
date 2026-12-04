@@ -32,10 +32,19 @@ namespace engine::ecs {
 
 namespace engine::game {
 
+	// A clip's length and markers, as the track clock reads them.
+	scene::ClipTimeline ClipTimelineFrom(const assets::AnimationData &clip);
+
+	// Decodes the timeline of every buffered clip a track names whose buffer
+	// revision changed, and forgets destroyed buffers.
+	// @return How many buffers were decoded.
+	size_t RefreshClipTimelines(ecs::Store &store);
+
 	// Joint 0's channel of a clip, or nothing when the clip has none.
 	std::optional<scene::RootMotionCurve> RootMotionCurveFrom(const assets::AnimationData &clip);
 
-	// Records every animation in a content store's manifest into `into`.
+	// Records every animation in a content store's manifest into `into`: its
+	// timeline, and its root curve when it has a joint 0 channel.
 	//
 	// @return How many clips carried a root channel.
 	size_t AddRootMotionClipsFrom(
@@ -52,6 +61,7 @@ namespace engine::game {
 	size_t ApplyRootMotion(ecs::Store &store);
 
 	// Registers "animation.root-motion" in PreSimulation, before the character
-	// controller when it is present. Skipped in an adopt-only store.
+	// controller when it is present and skipped in an adopt-only store, and
+	// "animation.clip-timelines" before it in every store.
 	void RegisterRootMotionSystem(ecs::Scheduler &scheduler);
 }

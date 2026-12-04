@@ -250,6 +250,9 @@ namespace engine::scene::part_detail {
 	PropertyDescriptor AnimationBufferSizeProperty();
 	PropertyDescriptor AnimationBufferKeyframeBytesProperty();
 	PropertyDescriptor TrackPriorityProperty();
+	PropertyDescriptor TrackBlendModeProperty();
+	PropertyDescriptor TrackSyncGroupProperty();
+	PropertyDescriptor TrackLengthProperty();
 	PropertyDescriptor Attachment0Property();
 	PropertyDescriptor Attachment1Property();
 	PropertyDescriptor LinearLimitProperty(bool upper);

@@ -564,6 +564,9 @@ namespace engine::scene {
 				"AnimationPriority",
 				std::array<std::string_view, 5>{"Core", "Idle", "Movement", "Action", "Override"}
 			);
+			ecs::EnumTable::Register(
+				"AnimationBlendMode", std::array<std::string_view, 2>{"Override", "Additive"}
+			);
 
 			std::array<std::string_view, SKYBOX_COMPUTE_SHADER_COUNT> skyShaders{};
 			for (size_t index = 0; index < skyShaders.size(); index++) {

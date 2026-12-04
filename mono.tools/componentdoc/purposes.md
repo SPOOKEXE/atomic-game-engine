@@ -100,7 +100,9 @@ scene.ViewEye | Temporary per-view camera frame used during presentation without
 scene.AnimationBuffer | World-owned canonical animation bytes and the revision presentation uses to decode a procedural clip once per edit.
 scene.AnimationClip | On an `Animation` instance: which asset or `AnimationBuffer` supplies the clip and which `Skeleton::Rig` its channels were authored against, so playing a fox's walk on a dragon is refusable.
 scene.AnimationPreview | Resource: an editor's previewed animation tracks and the bone poses they produce in a world that does not tick. Never saved, replicated or observed.
-scene.AnimationTrack | One clip playing on one animator: its play head, speed, current and target weight, fade time, priority, loop flag and whether it is running. Storage for the v0.24 animation handler.
+scene.AnimationTrack | One clip playing on one animator: its play head, speed, current and target weight, fade time, loop count, priority, loop flag, blend mode, and whether it is running or stopping.
+scene.AnimationTrackLayer | A track's optional bone mask (saved bone names and their revision) and sync group, on tracks that use either.
+scene.AnimationEvents | The track clock's marker, loop and stop reports for the last tick, read by each script runtime with a cursor. Never saved.
 scene.Animator | On an `Animator` instance: which rig it poses, whether the root channel moves the body and by how much, and whether the pose may be evaluated less often at distance.
 scene.UpdateCadence | Per-subject fixed-tick intervals and maximum staleness for each update domain, with stable phase identity, owner, revision and criticality policy.
 scene.UpdateCadenceState | Authority-owned last-commit state for each update domain, including consumed revisions, generation, interval, phase and demotion hold.
@@ -235,7 +237,7 @@ scene.ObjectValue | The entity reference stored by an `ObjectValue` instance.
 scene.Vector3Value | The vector stored by a `Vector3Value` instance.
 scene.Terrain | Component: the authored recipe on the generated Terrain instance under Workspace. It stores the graph, seed, chunk extent and resolution, vertical extent and view distance, while generated ground remains derived.
 scene.TerrainChunk | Which chunk a generated `TerrainChunk` part is and which recipe built it. Local derived state: never saved or replicated, and a stale row is rebuilt.
-scene.RootMotionClips | Per-world root-joint curves the simulation samples for root motion. Not saved: hosts record them again from the content they hold.
+scene.RootMotionClips | Per-world root-joint curves and clip timelines (length and markers) the simulation reads for root motion and the track clock. Not saved: hosts record them again from the content they hold.
 scene.RootMotionDrives | This tick's root-motion velocity and turn rate by body, rebuilt each tick by `ApplyRootMotion` and read by `StepCharacters`.
 scene.ClimbingAffordance | On a body climbing a Climbable part: the part it climbs. Set by the character walk, removed the tick climbing stops, never saved.
 scene.AffordanceInteractionLog | Resource: a bounded log of accepted Interactable interactions (part, character, affordance Id) that each script runtime reads past its own cursor. Never saved.

@@ -62,6 +62,21 @@ namespace engine::scene {
 		clips.insert_or_assign(name.Id(), std::move(curve));
 	}
 
+	void RecordClipTimeline(ecs::Store &store, const core::Name &name, ClipTimeline timeline) {
+		if (!name.IsValid()) {
+			return;
+		}
+		if (store.Resource<RootMotionClips>() == nullptr) {
+			store.SetResource(RootMotionClips{});
+		}
+		auto &timelines = store.ResourceMutable<RootMotionClips>()->Timelines;
+		if (!(timeline.Duration > 0.0f) || !std::isfinite(timeline.Duration)) {
+			timelines.erase(name.Id());
+			return;
+		}
+		timelines.insert_or_assign(name.Id(), std::move(timeline));
+	}
+
 	core::CFrame SampleRootMotion(const RootMotionCurve &curve, float time) {
 		if (curve.Keys.empty()) {
 			return {};

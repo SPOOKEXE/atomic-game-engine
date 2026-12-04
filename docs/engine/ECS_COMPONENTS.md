@@ -185,8 +185,10 @@ state until v0.19.
 | `scene.AmbientOcclusionSettings` | 1 | 1 | yes | yes | . | . | The SSAO quality `Lighting.AmbientOcclusionQuality` selects, Full or Half resolution with depth-aware upsampling, on the Lighting service entity so it reaches Play clients. Presentation only. |
 | `scene.AnimationBuffer` | 32 | 8 | yes | . | . | . | World-owned canonical animation bytes and the revision presentation uses to decode a procedural clip once per edit. |
 | `scene.AnimationClip` | 16 | 8 | yes | . | . | . | On an `Animation` instance: which asset or `AnimationBuffer` supplies the clip and which `Skeleton::Rig` its channels were authored against, so playing a fox's walk on a dragon is refusable. |
+| `scene.AnimationEvents` | 40 | 8 | yes | . | . | . | The track clock's marker, loop and stop reports for the last tick, read by each script runtime with a cursor. Never saved. |
 | `scene.AnimationPreview` | 168 | 8 | . | . | . | . | Resource: an editor's previewed animation tracks and the bone poses they produce in a world that does not tick. Never saved, replicated or observed. |
-| `scene.AnimationTrack` | 32 | 8 | yes | yes | . | . | One clip playing on one animator: its play head, speed, current and target weight, fade time, priority, loop flag and whether it is running. Storage for the v0.24 animation handler. |
+| `scene.AnimationTrack` | 40 | 8 | yes | yes | . | . | One clip playing on one animator: its play head, speed, current and target weight, fade time, loop count, priority, loop flag, blend mode, and whether it is running or stopping. |
+| `scene.AnimationTrackLayer` | 40 | 8 | yes | . | . | . | A track's optional bone mask (saved bone names and their revision) and sync group, on tracks that use either. |
 | `scene.Animator` | 16 | 8 | yes | yes | . | . | On an `Animator` instance: which rig it poses, whether the root channel moves the body and by how much, and whether the pose may be evaluated less often at distance. |
 | `scene.Atmosphere` | 40 | 4 | yes | yes | . | . | Per-world scattering authored on an `Atmosphere` instance under `Lighting`: the air's colour and decay, its density and offset, and the sun's glare and horizon haze. Presentation only. |
 | `scene.AtmosphereProcedural` | 24 | 4 | yes | . | . | . | Extra scattering controls on an `AtmosphereProcedural` instance: planet and atmosphere scale, Rayleigh and Mie strength, and bounded integration quality for the resident environment compute pass. |
@@ -292,7 +294,7 @@ state until v0.19.
 | `scene.RenderedSignature` | 136 | 8 | yes | . | . | . | Resource: a rolling hash of the instance tree `SyncRendered` last ran against, so the walk can early-out on a frame where nothing structural moved. |
 | `scene.RigKeypoint` | 36 | 4 | yes | . | . | . | One authored named semantic point under a skeleton: its joint slot and joint-local frame. The data-rig export derives its current world frame from the named joint pose. |
 | `scene.RigidBody` | 40 | 4 | yes | yes | . | . | Mass, linear and angular damping, and body kind for a physics body. Gravity queries it every tick and the contact solver reads it per contact. |
-| `scene.RootMotionClips` | 112 | 8 | yes | . | . | . | Per-world root-joint curves the simulation samples for root motion. Not saved: hosts record them again from the content they hold. |
+| `scene.RootMotionClips` | 168 | 8 | yes | . | . | . | Per-world root-joint curves and clip timelines (length and markers) the simulation reads for root motion and the track clock. Not saved: hosts record them again from the content they hold. |
 | `scene.RootMotionDrives` | 56 | 8 | yes | . | . | . | This tick's root-motion velocity and turn rate by body, rebuilt each tick by `ApplyRootMotion` and read by `StepCharacters`. |
 | `scene.Service` | 4 | 1 | yes | yes | . | . | On each service instance: who may see its children, and whether an author is allowed to delete or reparent it. Checked at install and at lookup. |
 | `scene.ShaderDiagnostics` | 56 | 8 | yes | . | . | . | Per-world singleton of why each shader script's latest text did not compile, by entity id. Process-local, so its saved form is empty. |
@@ -417,4 +419,4 @@ state until v0.19.
 
 ---
 
-330 components registered by the engine, 0 without a purpose line.
+332 components registered by the engine, 0 without a purpose line.

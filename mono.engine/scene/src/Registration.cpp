@@ -326,6 +326,40 @@ namespace engine::scene {
 			}
 		}
 
+		void WriteAnimationTrackLayers(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *layers = static_cast<const AnimationTrackLayer *>(source);
+			for (size_t index = 0; index < count; index++) {
+				const AnimationTrackLayer &layer = layers[index];
+				writer.WriteName(layer.SyncGroup);
+				writer.WriteUInt32(static_cast<uint32_t>(layer.Mask.size()));
+				for (const core::Name &bone : layer.Mask) {
+					writer.WriteName(bone);
+				}
+				writer.WriteUInt8(layer.MaskDescendants ? 1u : 0u);
+				writer.WriteUInt32(layer.MaskRevision);
+			}
+		}
+
+		void ReadAnimationTrackLayers(core::ByteReader &reader, void *destination, size_t count) {
+			auto *layers = static_cast<AnimationTrackLayer *>(destination);
+			for (size_t index = 0; index < count; index++) {
+				AnimationTrackLayer &layer = layers[index];
+				layer.SyncGroup = reader.ReadName();
+				const uint32_t bones = reader.ReadUInt32();
+				if (bones > AnimationTrackLayer::MAXIMUM_MASK_BONES) {
+					reader.Fail();
+					layer = {};
+					return;
+				}
+				layer.Mask.clear();
+				for (uint32_t bone = 0; bone < bones && !reader.Failed(); bone++) {
+					layer.Mask.push_back(reader.ReadName());
+				}
+				layer.MaskDescendants = reader.ReadUInt8() != 0;
+				layer.MaskRevision = reader.ReadUInt32();
+			}
+		}
+
 		void WriteAutoMeshLods(core::ByteWriter &writer, const void *source, size_t count) {
 			const auto *ladders = static_cast<const LODAuto *>(source);
 			for (size_t index = 0; index < count; index++) {
@@ -2607,6 +2641,7 @@ namespace engine::scene {
 				for (size_t index = 0; index < count; index++) {
 					tables[index].Clips.clear();
 					tables[index].Buffers.clear();
+					tables[index].Timelines.clear();
 				}
 			}
 		);
@@ -2633,6 +2668,21 @@ namespace engine::scene {
 		// form; both cross so a client lists its chat channels.
 		ecs::Components::Register<ChatChannel>("scene.ChatChannel");
 		ecs::Components::Register<ChatMember>("scene.ChatMember");
+		// Appended for the same reason: a track's mask and sync group, and the
+		// clock's per-tick reports, which are rebuilt every tick and never saved.
+		ecs::Components::Register<AnimationTrackLayer>(
+			"scene.AnimationTrackLayer", WriteAnimationTrackLayers, ReadAnimationTrackLayers
+		);
+		ecs::Components::Register<AnimationEvents>(
+			"scene.AnimationEvents",
+			[](core::ByteWriter &, const void *, size_t) {},
+			[](core::ByteReader &, void *destination, size_t count) {
+				auto *events = static_cast<AnimationEvents *>(destination);
+				for (size_t index = 0; index < count; index++) {
+					events[index].Log.clear();
+				}
+			}
+		);
 	}
 
 	void RegisterSceneClasses() {

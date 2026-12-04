@@ -48,15 +48,31 @@ namespace engine::scene {
 		std::vector<RootMotionKey> Keys;
 	};
 
-	// Root channels the simulation can sample, per world. Not saved: hosts
-	// record them again from the content they hold.
+	// One named marker of a clip, as the track clock reads it.
+	struct ClipMarker {
+		core::Name Name;
+		// Clip time in seconds, within [0, Duration].
+		float Time = 0.0f;
+	};
+
+	// The part of a clip the track clock needs: its length and its markers in
+	// time order. Recorded beside the root curve by whoever holds the content.
+	struct ClipTimeline {
+		float Duration = 0.0f;
+		std::vector<ClipMarker> Markers;
+	};
+
+	// Clip content the simulation reads without linking `assets`: root channels
+	// and timelines, per world. Not saved: hosts record them again from the
+	// content they hold.
 	struct RootMotionClips {
-		// A curve decoded from a world-owned `AnimationBuffer`, and the revision
-		// it was decoded from.
+		// A curve and timeline decoded from a world-owned `AnimationBuffer`, and
+		// the revision they were decoded from.
 		struct BufferedCurve {
 			uint32_t Revision = 0;
 			bool Loaded = false;
 			std::optional<RootMotionCurve> Curve;
+			std::optional<ClipTimeline> Timeline;
 		};
 
 		// Published clips by interned name. A clip with no joint 0 channel is
@@ -64,6 +80,8 @@ namespace engine::scene {
 		std::unordered_map<uint32_t, RootMotionCurve> Clips;
 		// Buffered clips by `AnimationBuffer` entity.
 		std::unordered_map<ecs::Entity, BufferedCurve> Buffers;
+		// Published clip timelines by interned name, every clip with a length.
+		std::unordered_map<uint32_t, ClipTimeline> Timelines;
 	};
 
 	// Root motion handed to a humanoid's body for this tick, as velocities the
@@ -96,6 +114,22 @@ namespace engine::scene {
 	// Records a published clip's root curve under its name, replacing any
 	// earlier one. A curve with no keys or no length removes the entry.
 	void RecordRootMotion(ecs::Store &store, const core::Name &name, RootMotionCurve curve);
+
+	// Builds a timeline from any marker range whose elements have `Name` (text)
+	// and `Time`, such as an `assets::AnimationData`'s markers.
+	template <class Markers> ClipTimeline ClipTimelineFromMarkers(float duration, const Markers &markers) {
+		ClipTimeline timeline;
+		timeline.Duration = duration;
+		timeline.Markers.reserve(markers.size());
+		for (const auto &marker : markers) {
+			timeline.Markers.push_back(ClipMarker{core::Name(marker.Name), marker.Time});
+		}
+		return timeline;
+	}
+
+	// Records a published clip's timeline under its name, replacing any earlier
+	// one. A timeline with no length removes the entry.
+	void RecordClipTimeline(ecs::Store &store, const core::Name &name, ClipTimeline timeline);
 
 	// The curve's transform at `time`, interpolated between keys exactly as the
 	// pose evaluator samples a channel. `time` is clamped to the keys.

@@ -26,8 +26,10 @@ namespace engine::game {
 			core::CFrame Local;
 		};
 
-		const scene::RootMotionCurve *
-		BufferedCurve(ecs::Store &store, scene::RootMotionClips &clips, ecs::Entity buffer) {
+		// Decodes a world-owned clip once per revision into its root curve and
+		// timeline, or null when the buffer holds nothing readable.
+		scene::RootMotionClips::BufferedCurve *
+		LoadBuffered(ecs::Store &store, scene::RootMotionClips &clips, ecs::Entity buffer) {
 			const scene::AnimationBuffer *source = store.Get<scene::AnimationBuffer>(buffer);
 			if (source == nullptr || source->Data.empty()) {
 				return nullptr;
@@ -37,13 +39,21 @@ namespace engine::game {
 				cached.Revision = source->Revision;
 				cached.Loaded = true;
 				cached.Curve.reset();
+				cached.Timeline.reset();
 				core::ByteReader reader(source->Data);
 				assets::AnimationData decoded;
 				if (assets::Animation::Read(reader, decoded) && reader.AtEnd()) {
 					cached.Curve = RootMotionCurveFrom(decoded);
+					cached.Timeline = ClipTimelineFrom(decoded);
 				}
 			}
-			return cached.Curve.has_value() ? &*cached.Curve : nullptr;
+			return &cached;
+		}
+
+		const scene::RootMotionCurve *
+		BufferedCurve(ecs::Store &store, scene::RootMotionClips &clips, ecs::Entity buffer) {
+			const scene::RootMotionClips::BufferedCurve *cached = LoadBuffered(store, clips, buffer);
+			return cached != nullptr && cached->Curve.has_value() ? &*cached->Curve : nullptr;
 		}
 
 		const scene::RootMotionCurve *
@@ -96,6 +106,36 @@ namespace engine::game {
 		}
 	}
 
+	scene::ClipTimeline ClipTimelineFrom(const assets::AnimationData &clip) {
+		return scene::ClipTimelineFromMarkers(clip.Duration, clip.Markers);
+	}
+
+	size_t RefreshClipTimelines(ecs::Store &store) {
+		if (store.Resource<scene::RootMotionClips>() == nullptr) {
+			store.SetResource(scene::RootMotionClips{});
+		}
+		scene::RootMotionClips &clips = *store.ResourceMutable<scene::RootMotionClips>();
+		size_t decoded = 0;
+		store.Each<const scene::AnimationTrack>([&](ecs::Entity, const scene::AnimationTrack &track) {
+			const scene::AnimationClip *clip = store.Get<scene::AnimationClip>(track.Clip);
+			if (clip == nullptr || clip->Buffer == ecs::NULL_ENTITY) {
+				return;
+			}
+			const scene::AnimationBuffer *source = store.Get<scene::AnimationBuffer>(clip->Buffer);
+			const auto held = clips.Buffers.find(clip->Buffer);
+			const bool current = source != nullptr && held != clips.Buffers.end() && held->second.Loaded &&
+								 held->second.Revision == source->Revision;
+			if (!current && LoadBuffered(store, clips, clip->Buffer) != nullptr) {
+				decoded++;
+			}
+		});
+		// A destroyed buffer's decode goes with it.
+		std::erase_if(clips.Buffers, [&](const auto &entry) {
+			return store.Get<scene::AnimationBuffer>(entry.first) == nullptr;
+		});
+		return decoded;
+	}
+
 	std::optional<scene::RootMotionCurve> RootMotionCurveFrom(const assets::AnimationData &clip) {
 		for (const assets::AnimationChannel &channel : clip.Channels) {
 			if (channel.Joint == 0 && !channel.Keys.empty() && clip.Duration > 0.0f) {
@@ -130,6 +170,7 @@ namespace engine::game {
 				ENGINE_WARN("root motion: {} is not an animation this engine reads", entry.Name);
 				continue;
 			}
+			into.Timelines.insert_or_assign(name.Id(), ClipTimelineFrom(clip));
 			if (std::optional<scene::RootMotionCurve> curve = RootMotionCurveFrom(clip)) {
 				into.Clips.insert_or_assign(name.Id(), std::move(*curve));
 				added++;
@@ -142,9 +183,12 @@ namespace engine::game {
 		if (store.Resource<scene::RootMotionClips>() == nullptr) {
 			store.SetResource(scene::RootMotionClips{});
 		}
-		auto &held = store.ResourceMutable<scene::RootMotionClips>()->Clips;
+		auto &held = *store.ResourceMutable<scene::RootMotionClips>();
 		for (const auto &[name, curve] : clips.Clips) {
-			held.insert_or_assign(name, curve);
+			held.Clips.insert_or_assign(name, curve);
+		}
+		for (const auto &[name, timeline] : clips.Timelines) {
+			held.Timelines.insert_or_assign(name, timeline);
 		}
 	}
 
@@ -182,7 +226,9 @@ namespace engine::game {
 			float total = 0.0f;
 			store.EachDescendant(animator, [&](ecs::Entity entity) {
 				const scene::AnimationTrack *track = store.Get<scene::AnimationTrack>(entity);
-				if (track == nullptr || !track->Playing || track->Clip == ecs::NULL_ENTITY) {
+				// An additive track offsets a pose and never moves the body.
+				if (track == nullptr || !track->Playing || track->Clip == ecs::NULL_ENTITY ||
+					track->BlendMode == scene::AnimationBlendMode::Additive) {
 					return;
 				}
 				const float weight = std::clamp(track->Weight, 0.0f, 1.0f);
@@ -239,6 +285,16 @@ namespace engine::game {
 	}
 
 	void RegisterRootMotionSystem(ecs::Scheduler &scheduler) {
+		// Every store, a replica included, so `AnimationTrack.Length` reads the
+		// same everywhere. Decoding happens once per buffer revision.
+		if (!scheduler.HasSystem("animation.clip-timelines", ecs::Phase::PreSimulation)) {
+			scheduler.Add(
+				"animation.clip-timelines",
+				ecs::Phase::PreSimulation,
+				[](ecs::Store &store) { (void)RefreshClipTimelines(store); },
+				ecs::SystemOrder{{}, {}, {"animation.root-motion"}, {}}
+			);
+		}
 		if (scheduler.HasSystem("animation.root-motion", ecs::Phase::PreSimulation)) return;
 		scheduler.Add(
 			"animation.root-motion",

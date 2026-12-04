@@ -181,6 +181,9 @@ namespace engine::scene::part_detail {
 		ecs::Classes::Property<&AnimationTrack::Looped>(trackClass, "Looped");
 		ecs::Classes::Property<&AnimationTrack::Playing>(trackClass, "IsPlaying");
 		ecs::Classes::Computed(trackClass, TrackPriorityProperty());
+		ecs::Classes::Computed(trackClass, TrackBlendModeProperty());
+		ecs::Classes::Computed(trackClass, TrackSyncGroupProperty());
+		ecs::Classes::Computed(trackClass, TrackLengthProperty());
 
 		// The sky. **`Color` and not `Colour`**, matching `Light.Color` and
 		// every other colour on this surface: the spelling is Roblox's because

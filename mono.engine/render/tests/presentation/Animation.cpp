@@ -16,6 +16,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <array>
 #include <cstddef>
 #include <vector>
 
@@ -426,4 +427,80 @@ TEST_CASE("root motion takes the weighted planar movement out of the root joint"
 	CHECK(poseAt(false, 1) == Catch::Approx(32));
 	CHECK(poseAt(true, 1) == Catch::Approx(0).margin(1e-4));
 	CHECK(poseAt(true, 0.5f) == Catch::Approx(16));
+}
+
+TEST_CASE(
+	"a masked track poses only its bones and an additive track offsets the blend", "[render][animation]"
+) {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	render::RegisterPresentationComponents();
+	ecs::Store store("animation-layers");
+
+	const ecs::Entity rig = store.CreateInstance(ecs::Classes::Find(Name("MeshPart")), "Rig");
+	store.Set(rig, scene::Skeleton{Name("layers.Rig"), 2, {}});
+	const ecs::Entity root = store.CreateInstance(scene::BoneClass(), "Root");
+	REQUIRE(store.SetParent(root, rig));
+	const ecs::Entity arm = store.CreateInstance(scene::BoneClass(), "Arm");
+	REQUIRE(store.SetParent(arm, root));
+	scene::Bone armBone;
+	armBone.Joint = 1;
+	armBone.ParentJoint = 0;
+	store.Set(arm, armBone);
+	const ecs::Entity animator = store.CreateInstance(scene::AnimatorClass(), "Animator");
+	REQUIRE(store.SetParent(animator, rig));
+
+	// Both joints slide 4 studs along X over one second.
+	const core::CFrame moved(core::Vector3{4, 0, 0});
+	assets::AnimationData slide;
+	slide.Duration = 1.0f;
+	slide.Channels = {{0, {{0.0f, {}}, {1.0f, moved}}}, {1, {{0.0f, {}}, {1.0f, moved}}}};
+	REQUIRE(render::RecordAnimation(store, Name("layers.Slide"), slide));
+	const ecs::Entity clip = store.CreateInstance(ecs::Classes::Find(Name("Animation")), "Slide");
+	store.Set(clip, scene::AnimationClip{Name("layers.Slide"), Name("layers.Rig")});
+
+	const ecs::Entity track = store.CreateInstance(ecs::Classes::Find(Name("AnimationTrack")), "Track");
+	REQUIRE(store.SetParent(track, animator));
+	scene::AnimationTrack playing;
+	playing.Clip = clip;
+	playing.TimePosition = 0.5f;
+	playing.Weight = 1.0f;
+	playing.Playing = true;
+	store.Set(track, playing);
+
+	const std::array mask{Name("Arm")};
+	REQUIRE(scene::SetAnimationTrackMask(store, track, mask, false));
+	(void)render::EvaluateAnimations(store);
+	CHECK(store.Get<scene::Bone>(root)->Transform.Position.X == Catch::Approx(0.0f));
+	CHECK(store.Get<scene::Bone>(arm)->Transform.Position.X == Catch::Approx(2.0f));
+
+	// Listing the root with its descendants reaches the arm as well.
+	const std::array rootOnly{Name("Root")};
+	REQUIRE(scene::SetAnimationTrackMask(store, track, rootOnly, true));
+	(void)render::EvaluateAnimations(store);
+	CHECK(store.Get<scene::Bone>(root)->Transform.Position.X == Catch::Approx(2.0f));
+	CHECK(store.Get<scene::Bone>(arm)->Transform.Position.X == Catch::Approx(2.0f));
+	REQUIRE(scene::SetAnimationTrackMask(store, track, {}, false));
+
+	// An additive clip whose first key is already 10 studs out adds only its
+	// change from that key, scaled by weight, on top of the override pose.
+	assets::AnimationData offset;
+	offset.Duration = 1.0f;
+	offset.Channels = {
+		{0, {{0.0f, core::CFrame(core::Vector3{10, 0, 0})}, {1.0f, core::CFrame(core::Vector3{12, 0, 0})}}}
+	};
+	REQUIRE(render::RecordAnimation(store, Name("layers.Offset"), offset));
+	const ecs::Entity additiveClip = store.CreateInstance(ecs::Classes::Find(Name("Animation")), "Offset");
+	store.Set(additiveClip, scene::AnimationClip{Name("layers.Offset"), Name("layers.Rig")});
+	const ecs::Entity additive = store.CreateInstance(ecs::Classes::Find(Name("AnimationTrack")), "Additive");
+	REQUIRE(store.SetParent(additive, animator));
+	scene::AnimationTrack layered = playing;
+	layered.Clip = additiveClip;
+	layered.TimePosition = 1.0f;
+	layered.Weight = 0.5f;
+	layered.BlendMode = scene::AnimationBlendMode::Additive;
+	store.Set(additive, layered);
+	(void)render::EvaluateAnimations(store);
+	CHECK(store.Get<scene::Bone>(root)->Transform.Position.X == Catch::Approx(3.0f));
+	CHECK(store.Get<scene::Bone>(arm)->Transform.Position.X == Catch::Approx(2.0f));
 }

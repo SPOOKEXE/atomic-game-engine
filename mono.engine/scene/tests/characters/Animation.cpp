@@ -14,10 +14,13 @@
 #include <engine/scene/characters/Skinning.hpp>
 #include <engine/testing/Suite.hpp>
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
 #include <cstddef>
+#include <string>
+#include <tuple>
 #include <vector>
 
 TEST_SUITE_ID("engine.scene.animation")
@@ -288,4 +291,153 @@ TEST_CASE(
 	scheduler.Tick(store, 0.125f);
 	CHECK(store.Get<AnimationTrack>(track)->TimePosition == 0.25f);
 	CHECK(store.Get<AnimationTrack>(track)->Weight == weight);
+}
+
+namespace {
+	using engine::scene::AnimationEvent;
+	using engine::scene::AnimationEventKind;
+
+	// An animator with one clip of `length` seconds and the given markers,
+	// recorded the way a host records published content.
+	struct TimedRig {
+		Entity Animator;
+		Entity Clip;
+	};
+
+	TimedRig MakeTimedRig(
+		Store &store, const char *asset, float length, std::vector<engine::scene::ClipMarker> markers
+	) {
+		TimedRig made;
+		made.Animator = store.CreateInstance(AnimatorClass(), "Animator");
+		made.Clip = store.CreateInstance(Classes::Find(Name("Animation")), asset);
+		store.Set(made.Clip, AnimationClip{Name(asset), {}});
+		engine::scene::RecordClipTimeline(store, Name(asset), {length, std::move(markers)});
+		return made;
+	}
+
+	Entity MakeTrack(Store &store, const TimedRig &rig, bool looped, float speed) {
+		const Entity track = store.CreateInstance(Classes::Find(Name("AnimationTrack")), "Track");
+		REQUIRE(store.SetParent(track, rig.Animator));
+		AnimationTrack state;
+		state.Clip = rig.Clip;
+		state.Looped = looped;
+		store.Set(track, state);
+		REQUIRE(engine::scene::PlayAnimationTrack(store, track, 0.0f, 1.0f, speed));
+		return track;
+	}
+
+	// The (kind, marker, loop) of every event one tick of `delta` reports.
+	std::vector<std::tuple<AnimationEventKind, std::string, uint32_t>> Step(Store &store, float delta) {
+		store.AdvanceTick(delta);
+		(void)engine::scene::AdvanceAnimationTracks(store);
+		uint64_t cursor = 0;
+		std::vector<std::tuple<AnimationEventKind, std::string, uint32_t>> out;
+		for (const AnimationEvent &event : engine::scene::TakeAnimationEvents(store, cursor)) {
+			out.emplace_back(event.Kind, std::string(event.Marker.Text()), event.LoopIndex);
+		}
+		return out;
+	}
+}
+
+TEST_CASE(
+	"the clock reports each marker crossing once, forward, reverse and across loops", "[scene][animation]"
+) {
+	RegisterSceneClasses();
+	Store store("animation_test.markers");
+	const TimedRig rig = MakeTimedRig(
+		store, "animation_test.markers.walk", 1.0f, {{Name("Left"), 0.25f}, {Name("Right"), 0.75f}}
+	);
+	const Entity track = MakeTrack(store, rig, true, 1.0f);
+	using Kind = AnimationEventKind;
+
+	// Forward within one loop: only Left lies in (0, 0.5].
+	CHECK(Step(store, 0.5f) == decltype(Step(store, 0.0f)){{Kind::MarkerReached, "Left", 0}});
+
+	// 2.5 seconds from 0.5 crosses Right, wraps twice and lands on 0.0: each
+	// occurrence once, tagged with the loop it belongs to.
+	CHECK(
+		Step(store, 2.5f) == decltype(Step(store, 0.0f)){
+								 {Kind::MarkerReached, "Right", 0},
+								 {Kind::DidLoop, "", 1},
+								 {Kind::MarkerReached, "Left", 1},
+								 {Kind::MarkerReached, "Right", 1},
+								 {Kind::DidLoop, "", 2},
+								 {Kind::MarkerReached, "Left", 2},
+								 {Kind::MarkerReached, "Right", 2},
+								 {Kind::DidLoop, "", 3},
+							 }
+	);
+	CHECK(store.Get<AnimationTrack>(track)->TimePosition == 0.0f);
+	CHECK(store.Get<AnimationTrack>(track)->LoopCount == 3);
+
+	// Reverse from 0.0 wraps back into the clip and meets Right first.
+	store.GetMutable<AnimationTrack>(track)->Speed = -1.0f;
+	CHECK(
+		Step(store, 0.5f) ==
+		decltype(Step(store, 0.0f)){{Kind::DidLoop, "", 4}, {Kind::MarkerReached, "Right", 4}}
+	);
+	CHECK(store.Get<AnimationTrack>(track)->TimePosition == 0.5f);
+
+	// A seek past both markers reports nothing; travel from there does.
+	store.GetMutable<AnimationTrack>(track)->Speed = 1.0f;
+	store.GetMutable<AnimationTrack>(track)->TimePosition = 0.9f;
+	CHECK(Step(store, 0.0f).empty());
+	CHECK(Step(store, 0.2f) == decltype(Step(store, 0.0f)){{Kind::DidLoop, "", 5}});
+}
+
+TEST_CASE(
+	"an unlooped track stops at its end and a stopped track fades out before Stopped", "[scene][animation]"
+) {
+	RegisterSceneClasses();
+	Store store("animation_test.stopping");
+	const TimedRig rig = MakeTimedRig(store, "animation_test.stopping.wave", 1.0f, {{Name("End"), 1.0f}});
+	using Kind = AnimationEventKind;
+
+	const Entity once = MakeTrack(store, rig, false, 1.0f);
+	CHECK(
+		Step(store, 1.5f) ==
+		decltype(Step(store, 0.0f)){{Kind::MarkerReached, "End", 0}, {Kind::Stopped, "", 0}}
+	);
+	CHECK_FALSE(store.Get<AnimationTrack>(once)->Playing);
+	CHECK(store.Get<AnimationTrack>(once)->TimePosition == 1.0f);
+	CHECK(Step(store, 0.1f).empty());
+
+	const Entity looped = MakeTrack(store, rig, true, 0.0f);
+	CHECK(Step(store, 0.1f).empty());
+	REQUIRE(engine::scene::StopAnimationTrack(store, looped, 0.2f));
+	CHECK(Step(store, 0.1f).empty());
+	CHECK(store.Get<AnimationTrack>(looped)->Playing);
+	CHECK(Step(store, 0.1f) == decltype(Step(store, 0.0f)){{Kind::Stopped, "", 0}});
+	CHECK_FALSE(store.Get<AnimationTrack>(looped)->Playing);
+
+	// A weight adjusted to zero is not a stop.
+	REQUIRE(engine::scene::PlayAnimationTrack(store, looped, 0.0f, 0.0f, 0.0f));
+	CHECK(Step(store, 0.1f).empty());
+	CHECK(store.Get<AnimationTrack>(looped)->Playing);
+}
+
+TEST_CASE("tracks in one sync group follow the heaviest track's phase", "[scene][animation]") {
+	RegisterSceneClasses();
+	Store store("animation_test.sync");
+	TimedRig walk = MakeTimedRig(store, "animation_test.sync.walk", 1.0f, {{Name("Step"), 0.5f}});
+	const Entity run = store.CreateInstance(Classes::Find(Name("Animation")), "Run");
+	store.Set(run, AnimationClip{Name("animation_test.sync.run"), {}});
+	engine::scene::RecordClipTimeline(store, Name("animation_test.sync.run"), {2.0f, {{Name("Step"), 1.0f}}});
+
+	const Entity leader = MakeTrack(store, walk, true, 1.0f);
+	walk.Clip = run;
+	const Entity follower = MakeTrack(store, walk, true, 3.0f);
+	store.GetMutable<AnimationTrack>(follower)->WeightTarget = 0.5f;
+	REQUIRE(engine::scene::SetAnimationTrackSyncGroup(store, leader, Name("Locomotion")));
+	REQUIRE(engine::scene::SetAnimationTrackSyncGroup(store, follower, Name("Locomotion")));
+
+	// The follower's own speed is ignored: it sits at the leader's phase in its
+	// own two-second clip, and its marker fires at the matched time.
+	(void)Step(store, 0.0f);
+	const auto events = Step(store, 0.6f);
+	CHECK(store.Get<AnimationTrack>(leader)->TimePosition == 0.6f);
+	CHECK(store.Get<AnimationTrack>(follower)->TimePosition == 1.2f);
+	CHECK(events.size() == 2);
+	CHECK(Step(store, 0.3f).empty());
+	CHECK(store.Get<AnimationTrack>(follower)->TimePosition == Catch::Approx(1.8f));
 }

@@ -22,7 +22,36 @@ namespace engine::render {
 		struct PlayingTrack {
 			const scene::AnimationTrack *State = nullptr;
 			const assets::AnimationData *Clip = nullptr;
+			// Joints the track reaches, or null for every joint.
+			const scene::AnimationJointMask *Mask = nullptr;
 		};
+
+		// A track's compiled mask against `rig`, rebuilt when the mask's
+		// revision or the rig changes, or null when the track has none.
+		const scene::AnimationJointMask *
+		CompiledTrackMask(ecs::Store &store, ecs::Entity track, ecs::Entity rig) {
+			const scene::AnimationTrackLayer *layer = store.Get<scene::AnimationTrackLayer>(track);
+			if (layer == nullptr || layer->Mask.empty()) {
+				return nullptr;
+			}
+			if (!store.HasResource<AnimationCatalogue>()) {
+				store.SetResource(AnimationCatalogue{});
+			}
+			auto &masks = store.ResourceMutable<AnimationCatalogue>()->Masks;
+			const auto found = masks.find(track);
+			if (found != masks.end() && found->second.Revision == layer->MaskRevision &&
+				found->second.Rig == rig) {
+				return &found->second.Joints;
+			}
+			AnimationCatalogue::CompiledMask &compiled = masks[track];
+			compiled.Revision = layer->MaskRevision;
+			compiled.Rig = rig;
+			// A name that no longer resolves leaves the track reaching nothing,
+			// which is visible, rather than everything, which is not.
+			compiled.Joints = scene::CompileAnimationMask(store, rig, layer->Mask, layer->MaskDescendants)
+								  .value_or(scene::AnimationJointMask{});
+			return &compiled.Joints;
+		}
 
 		const scene::UpdateCadence *
 		PolicyFor(const ecs::Store &store, ecs::Entity animator, ecs::Entity rig) {
@@ -119,10 +148,16 @@ namespace engine::render {
 		// removed, because `game::ApplyRootMotion` moved the body by that much.
 		core::CFrame PoseOf(uint16_t joint, const std::vector<PlayingTrack> &tracks, float rootMotion) {
 			std::array<Layer, PRIORITIES> layers{};
+			bool additive = false;
 			for (const PlayingTrack &playing : tracks) {
 				const assets::AnimationChannel *channel = ChannelFor(*playing.Clip, joint);
 				const float weight = std::clamp(playing.State->Weight, 0.0f, 1.0f);
-				if (channel == nullptr || weight <= 0.0f) {
+				if (channel == nullptr || weight <= 0.0f ||
+					(playing.Mask != nullptr && !playing.Mask->test(joint))) {
+					continue;
+				}
+				if (playing.State->BlendMode == scene::AnimationBlendMode::Additive) {
+					additive = true;
 					continue;
 				}
 				core::CFrame sample = Sample(*channel, ClipTime(*playing.State, *playing.Clip));
@@ -145,6 +180,26 @@ namespace engine::render {
 					glm::quat(rotation.w, rotation.x, rotation.y, rotation.z)
 				);
 				pose = pose.Lerp(blended, std::min(layer.Weight, 1.0f));
+			}
+			if (!additive) {
+				return pose;
+			}
+
+			// Each additive track's change from its channel's first key, in the
+			// joint's own space, scaled by weight and applied in track order.
+			for (const PlayingTrack &playing : tracks) {
+				if (playing.State->BlendMode != scene::AnimationBlendMode::Additive) {
+					continue;
+				}
+				const assets::AnimationChannel *channel = ChannelFor(*playing.Clip, joint);
+				const float weight = std::clamp(playing.State->Weight, 0.0f, 1.0f);
+				if (channel == nullptr || weight <= 0.0f ||
+					(playing.Mask != nullptr && !playing.Mask->test(joint))) {
+					continue;
+				}
+				const core::CFrame sample = Sample(*channel, ClipTime(*playing.State, *playing.Clip));
+				const core::CFrame delta = channel->Keys.front().Transform.Inverse() * sample;
+				pose = pose * core::CFrame().Lerp(delta, weight);
 			}
 			return pose;
 		}
@@ -190,6 +245,8 @@ namespace engine::render {
 			}
 		}
 		scene::RecordRootMotion(store, name, std::move(root));
+		// The track clock reads length and markers, also without this catalogue.
+		scene::RecordClipTimeline(store, name, scene::ClipTimelineFromMarkers(clip.Duration, clip.Markers));
 		return true;
 	}
 
@@ -219,6 +276,11 @@ namespace engine::render {
 		}
 		// An editor's preview play heads stand in for the stored rows they name,
 		// and a previewed rig's pose goes to the preview table, never its rows.
+		if (auto *catalogue = store.ResourceMutable<AnimationCatalogue>(); catalogue != nullptr) {
+			std::erase_if(catalogue->Masks, [&](const auto &entry) {
+				return store.Get<scene::AnimationTrackLayer>(entry.first) == nullptr;
+			});
+		}
 		auto *preview = store.ResourceMutable<scene::AnimationPreview>();
 		if (preview != nullptr) {
 			preview->Poses.clear();
@@ -300,7 +362,7 @@ namespace engine::render {
 														? FindBufferedAnimation(store, reference->Buffer)
 														: FindAnimation(store, reference->Asset);
 				if (clip != nullptr) {
-					tracks.push_back(PlayingTrack{track, clip});
+					tracks.push_back(PlayingTrack{track, clip, CompiledTrackMask(store, entity, rig)});
 				} else {
 					missingClip = true;
 				}
