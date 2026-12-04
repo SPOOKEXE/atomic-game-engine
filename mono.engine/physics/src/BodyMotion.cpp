@@ -214,6 +214,14 @@ namespace engine::physics {
 				if (body.Kind != scene::BodyKind::Dynamic || PhysicsBodyParked(budget, entity)) {
 					return;
 				}
+				// Drag, exponential so the speed lost over a second does not
+				// depend on how many steps the second was cut into.
+				if (body.LinearDamping > 0.0f) {
+					motion.Linear = motion.Linear * std::exp(-body.LinearDamping * delta);
+				}
+				if (body.AngularDamping > 0.0f) {
+					motion.Angular = motion.Angular * std::exp(-body.AngularDamping * delta);
+				}
 				const float mass = scene::MassOf(collider, body, store.Get<scene::PhysicsProperties>(entity));
 				if (!(mass > 0.0f) || !std::isfinite(mass)) {
 					return;

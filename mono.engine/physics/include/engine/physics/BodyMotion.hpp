@@ -61,8 +61,9 @@ namespace engine::physics {
 	// once per completed physics step until changed.
 	bool SetAppliedTorque(ecs::Store &store, ecs::Entity body, const core::Vector3 &torque);
 
-	// Wakes loaded dynamic bodies, then adds their persistent forces and torques
-	// to velocities for one physics step. Pipeline ownership calls this
+	// Wakes loaded dynamic bodies, applies `RigidBody` linear and angular
+	// damping as drag, then adds their persistent forces and torques to
+	// velocities for one physics step. Pipeline ownership calls this
 	// immediately before integration.
 	void ApplyPersistentLoads(ecs::Store &store);
 }

@@ -272,10 +272,12 @@ namespace engine::scene {
 		// it is here rather than on `Motion`.
 		float Mass = 1.0f;
 
-		// Fraction of linear speed shed per second. Zero is a vacuum.
+		// Linear drag rate per second: each physics step scales linear
+		// velocity by exp(-LinearDamping * stepSeconds). Zero is a vacuum.
 		float LinearDamping = 0.0f;
 
-		// Fraction of angular speed shed per second.
+		// Angular drag rate per second, applied the same way as
+		// `LinearDamping`.
 		float AngularDamping = 0.0f;
 
 		// What the solver is allowed to do with this body.
