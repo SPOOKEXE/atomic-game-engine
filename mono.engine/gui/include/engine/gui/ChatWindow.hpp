@@ -5,11 +5,16 @@
 //
 // Host presentation state, like the ESC settings menu, and not a row in any
 // world: the host reads `TextChatService`'s log into `Push`, feeds keys and
-// typed text in, sends what `Key` hands back, and draws `Visible()` and
-// `Draft()`. Nothing here knows the network, a player or a store, so a server
-// with no graphics stack could build one and mean it.
+// typed text in, sends what `Key` hands back, and draws the window with
+// `AppendChatWindow` over its game interface list, so chat uses the same fonts
+// and text path as every `TextLabel`. Nothing here knows the network, a player
+// or a store, so a server with no graphics stack could build one and mean it.
 //
 // @tier L7 · shared
+
+#include <engine/core/types/Vector2.hpp>
+#include <engine/gui/DrawList.hpp>
+#include <engine/gui/ShapedText.hpp>
 
 #include <cstddef>
 #include <span>
@@ -99,4 +104,17 @@ namespace engine::gui {
 		bool Open = false;
 		size_t Changes = 0;
 	};
+
+	// Appends the window's visible lines and, when `entryShown` and the entry
+	// is open, the draft as screen commands over `list`, laid out in the lower
+	// left of `canvas` (canvas pixels). Text is shaped with `fonts` when given,
+	// otherwise the renderer's own atlas draws it. Appends nothing when the
+	// window has nothing to show.
+	void AppendChatWindow(
+		DrawList &list,
+		const ChatWindow &window,
+		core::Vector2 canvas,
+		bool entryShown,
+		const FontPackage *fonts
+	);
 }

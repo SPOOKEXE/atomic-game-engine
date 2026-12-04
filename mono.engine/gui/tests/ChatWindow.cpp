@@ -1,7 +1,11 @@
+#include <engine/core/Paths.hpp>
 #include <engine/gui/ChatWindow.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+
+#include <fstream>
+#include <iterator>
 
 TEST_SUITE_ID("engine.gui.chatwindow")
 
@@ -59,4 +63,55 @@ TEST_CASE("the window keeps recent lines and shows the newest", "[gui][chat]") {
 	CHECK(window.Lines().front().Text == "3");
 	REQUIRE(window.Visible().size() == ChatWindow::VISIBLE_LINES);
 	CHECK(window.Visible().back().Text == std::to_string(ChatWindow::MAXIMUM_LINES + 2));
+}
+
+TEST_CASE("the chat window draws mixed-case text as shaped interface glyphs", "[gui][chat]") {
+	const std::filesystem::path previous = engine::core::Paths::Assets();
+	engine::core::Paths::SetAssetsOverride(engine::core::Paths::Base());
+	std::ifstream file(engine::core::Paths::Fonts() / "Inter.ttf", std::ios::binary);
+	engine::core::Paths::SetAssetsOverride(previous);
+	REQUIRE(file);
+	const std::string raw{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+	const auto *data = reinterpret_cast<const std::byte *>(raw.data());
+	engine::gui::FontPackage fonts;
+	REQUIRE(fonts.Add(engine::core::Name("fonts/Inter.ttf"), engine::gui::FontFace::Regular, {data, raw.size()}));
+
+	ChatWindow window;
+	engine::gui::DrawList list;
+	engine::gui::AppendChatWindow(list, window, {800.0f, 600.0f}, true, &fonts);
+	CHECK(list.Commands.empty());
+
+	window.Push("Alice: Aa caf\xC3\xA9");
+	window.Key(ChatKey::Slash, false);
+	window.Type("Hi");
+	list.CollectorRanges.push_back({});
+	engine::gui::AppendChatWindow(list, window, {800.0f, 600.0f}, true, &fonts);
+
+	std::vector<const engine::gui::DrawCommand *> texts;
+	for (const auto &command : list.Commands)
+		if (command.Kind == engine::gui::DrawKind::Text) texts.push_back(&command);
+	REQUIRE(texts.size() == 2);
+	CHECK(texts[0]->Text == "Alice: Aa caf\xC3\xA9");
+	CHECK(texts[1]->Text == "> Hi_");
+	REQUIRE(list.CollectorRanges.size() == 2);
+	CHECK(list.CollectorRanges.back().Count == list.Commands.size());
+
+	// "A" and "a" reach the glyphs as two different glyphs.
+	const auto glyphAt = [&](uint32_t source) {
+		for (const auto &glyph : texts[0]->Shaping.Glyphs)
+			if (glyph.SourceByte == source) return glyph.Index;
+		return UINT32_MAX;
+	};
+	REQUIRE(texts[0]->Shaping.Status == engine::gui::TextShapeStatus::Ok);
+	const uint32_t upper = glyphAt(7);
+	const uint32_t lower = glyphAt(8);
+	CHECK(upper != UINT32_MAX);
+	CHECK(lower != UINT32_MAX);
+	CHECK(upper != lower);
+
+	// A closed entry leaves only the lines.
+	window.Close();
+	engine::gui::DrawList lines;
+	engine::gui::AppendChatWindow(lines, window, {800.0f, 600.0f}, true, &fonts);
+	CHECK(lines.Commands.size() == 2);
 }
