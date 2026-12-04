@@ -37,8 +37,10 @@
 // 3 the other mouth's strip, 4 the lens table (RG32F: side, exit angle) in
 // mode 1 or the half-resolution exits in modes 2 and 3, 5 the world
 // environment (equirect, the sky pass's image), 6 and 7 the two strips'
-// hardware depth. A cube texel with alpha 0 saw nothing, so the environment
-// shows there in its world direction. Parallax is described at ExitColour.
+// hardware depth, 8 the layer of bodies beside the other mouth drawn through
+// a doorway (RiderCount.y 1 when bound). A cube texel with alpha 0 saw
+// nothing, so the environment shows there in its world direction. Parallax is
+// described at ExitColour.
 
 #include "projection.glsl"
 #include "wormhole-pass.glsl"
@@ -55,6 +57,7 @@ layout(set = 2, binding = 4) uniform sampler2D lensTable;
 layout(set = 2, binding = 5) uniform sampler2D environmentImage;
 layout(set = 2, binding = 6) uniform sampler2D ownDepth;
 layout(set = 2, binding = 7) uniform sampler2D otherDepth;
+layout(set = 2, binding = 8) uniform sampler2D throughBodies;
 
 
 // Cosine of the largest angle a half-resolution exit may lie from the mean
@@ -610,6 +613,17 @@ void main() {
 	// Where neighbouring rays scatter one ray per pixel is noise, so the four
 	// exits around the pixel are shaded and blended: a filter only where the
 	// picture would otherwise speckle.
+	// The bodies standing in the other mouth's doorway are not in its cube:
+	// they were drawn from the eye through the opening into their own layer,
+	// which a ray that went through shows in front of what the cube saw.
+	if (pass.RiderCount.y > 0.5 && taken != EXITS_SCATTERED && abs(result.Side) > 0.5 &&
+		result.Side * pass.Mode.y < 0.0) {
+		vec4 body = texture(throughBodies, inUv);
+		if (body.a > 0.5) {
+			outColour = vec4(body.rgb, 1.0);
+			return;
+		}
+	}
 	vec3 colour = vec3(0.0);
 	if (taken == EXITS_SCATTERED) {
 		for (int corner = 0; corner < 4; ++corner) {

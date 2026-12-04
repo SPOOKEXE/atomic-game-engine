@@ -22,6 +22,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <vector>
 
 namespace engine::render {
 
@@ -195,7 +196,8 @@ namespace engine::render {
 		// (xyz world centre, w radius); a scene pixel inside one is the rider
 		// drawn by the main pass, so the lens leaves it in front.
 		glm::vec4 Riders[8]{};
-		// x how many Riders are set.
+		// x how many Riders are set; y 1 when the lens draw has a doorway body
+		// layer bound (sampler 8).
 		glm::vec4 RiderCount{0.0f};
 		// The rotations from the drawn mouth's and the other mouth's cube axes
 		// to the world, for the environment where a cube saw only sky.
@@ -262,5 +264,32 @@ namespace engine::render {
 	// Fills the shape and march members of `uniforms` for one mouth.
 	void FillShapeUniforms(
 		WormholeUniforms &uniforms, const wormhole::WormholeShape &shape, double lensRadius, bool sideB
+	);
+
+	// Where an eye looking into one mouth of a doorway pair sees what stands
+	// beside the other mouth: a point beside mouth `from` (0 A, 1 B) appears at
+	// `ThroughDoorway(pair, from) * point` beside its partner. A doorway carries
+	// a ray straight across its opening (side B's chart reflection cancels on
+	// the way through), so this is the partner's frame times `from`'s inverse.
+	glm::mat4 ThroughDoorway(const scene::WormholeState &pair, size_t from);
+
+	// Marks (sets to 1) the scene slots of the bodies beside mouth `side` of a
+	// doorway pair (`wormhole::IsThinShape`) that its cube must leave out: a
+	// row whose bounding sphere reaches within the lens radius of the mouth
+	// and is no bigger than the doorway (the shape's bounding radius), with
+	// every row of its rig. Seen from the cube's centre such a body covers
+	// most of the cube and hides what stands behind it, so the lens takes it
+	// from a layer drawn through the doorway instead (`ThroughDoorway`). The
+	// floor, walls and anything larger stay in the cube. `marked` is sized to
+	// `slots` first and only ever set, never cleared.
+	//
+	// @return How many slots it newly marked; zero for a pair that is not a doorway.
+	size_t MarkDoorwayBodies(
+		std::span<const scene::DrawInstance> instances,
+		std::span<const uint32_t> order,
+		uint32_t slots,
+		const scene::WormholeState &pair,
+		size_t side,
+		std::vector<uint8_t> &marked
 	);
 }

@@ -364,4 +364,52 @@ namespace engine::render {
 		}
 		return written;
 	}
+
+	glm::mat4 ThroughDoorway(const scene::WormholeState &pair, size_t from) {
+		const core::CFrame &near = from == 0 ? pair.FrameA : pair.FrameB;
+		const core::CFrame &far = from == 0 ? pair.FrameB : pair.FrameA;
+		return (far * near.Inverse()).ToMatrix();
+	}
+
+	size_t MarkDoorwayBodies(
+		std::span<const scene::DrawInstance> instances,
+		std::span<const uint32_t> order,
+		uint32_t slots,
+		const scene::WormholeState &pair,
+		size_t side,
+		std::vector<uint8_t> &marked
+	) {
+		if (marked.size() < slots) marked.resize(slots, 0);
+		const wormhole::WormholeShape shape = LibraryShape(pair);
+		if (!wormhole::IsThinShape(shape)) return 0;
+		const core::Vector3 mouth = side == 0 ? pair.FrameA.Position : pair.FrameB.Position;
+		const float reach = float(EffectiveLensRadius(pair, shape));
+		const float largest = float(wormhole::BoundingRadius(shape));
+		const auto radiusOf = [](const scene::DrawInstance &row) {
+			return glm::length(glm::vec3(row.HalfExtent.X, row.HalfExtent.Y, row.HalfExtent.Z));
+		};
+		const auto near = [&](const scene::DrawInstance &row) {
+			const float radius = radiusOf(row);
+			return radius <= largest && (row.Frame.Position - mouth).Magnitude() <= reach + radius;
+		};
+		const auto rowAt = [&](uint32_t slot) -> const scene::DrawInstance * {
+			if (slot >= order.size() || order[slot] >= instances.size()) return nullptr;
+			return &instances[order[slot]];
+		};
+		// A rig is one body: any limb near the mouth takes the rest with it.
+		std::vector<uint64_t> rigs;
+		for (uint32_t slot = 0; slot < slots; ++slot)
+			if (const scene::DrawInstance *row = rowAt(slot); row && row->Rig != 0 && near(*row))
+				rigs.push_back(row->Rig);
+		size_t count = 0;
+		for (uint32_t slot = 0; slot < slots; ++slot) {
+			const scene::DrawInstance *row = rowAt(slot);
+			if (!row) continue;
+			const bool rigNear = row->Rig != 0 && std::find(rigs.begin(), rigs.end(), row->Rig) != rigs.end();
+			if (!rigNear && (row->Rig != 0 || !near(*row))) continue;
+			if (marked[slot] == 0) ++count;
+			marked[slot] = 1;
+		}
+		return count;
+	}
 }

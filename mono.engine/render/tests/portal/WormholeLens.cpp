@@ -12,6 +12,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <vector>
 
 TEST_SUITE_ID("engine.render.wormholelens")
 
@@ -252,4 +253,63 @@ TEST_CASE("a rider whose root has no row still takes the limbs that name it", "[
 	CHECK(rows[1].HalfExtent.X == Catch::Approx(0.1f));
 	CHECK(InRiderBody(rows[0], 7, 0));
 	CHECK_FALSE(InRiderBody(rows[0], 0, 0));
+}
+
+namespace {
+	// The Tunnels skip doorway: mouth A at z = 14 facing +Z, mouth B at z = -14
+	// turned so a walk south through A comes out of B still heading south.
+	scene::WormholeState SkipDoorway() {
+		scene::WormholeState pair;
+		const core::CFrame turn = core::CFrame::Angles(0.0f, 3.14159265f, 0.0f);
+		pair.FrameA = core::CFrame{core::Vector3{-20.0f, 4.0f, 14.0f}} * turn;
+		pair.FrameB = core::CFrame{core::Vector3{-20.0f, 4.0f, -14.0f}} * turn;
+		pair.Shape = scene::WormholeShape::Box;
+		pair.Size = {3.0f, 4.0f, 0.05f};
+		pair.Depth = 0.001f;
+		pair.Softness = 0.001f;
+		return pair;
+	}
+}
+
+TEST_CASE("a doorway shows its partner's surroundings straight through", "[render][wormhole]") {
+	const scene::WormholeState pair = SkipDoorway();
+	// A step past mouth B is a step past mouth A, seen from the north.
+	const glm::vec4 seen = ThroughDoorway(pair, 1) * glm::vec4(-20.0f, 3.0f, -15.0f, 1.0f);
+	CHECK(seen.x == Catch::Approx(-20.0f).margin(1e-4));
+	CHECK(seen.y == Catch::Approx(3.0f).margin(1e-4));
+	CHECK(seen.z == Catch::Approx(13.0f).margin(1e-4));
+	const glm::vec4 back = ThroughDoorway(pair, 0) * seen;
+	CHECK(back.z == Catch::Approx(-15.0f).margin(1e-4));
+}
+
+TEST_CASE("a doorway's cube leaves out the bodies standing in it", "[render][wormhole]") {
+	const scene::WormholeState pair = SkipDoorway();
+	std::array<scene::DrawInstance, 5> rows{};
+	// Two limbs of a character a stud past mouth B, and a third limb of it out
+	// of reach that goes with them.
+	rows[0].Rig = 7;
+	rows[0].Frame.Position = {-20.0f, 3.0f, -15.0f};
+	rows[0].HalfExtent = {1.0f, 1.0f, 0.5f};
+	rows[1] = rows[0];
+	rows[2] = rows[0];
+	rows[2].Frame.Position = {-20.0f, 3.0f, -40.0f};
+	// The floor through the doorway is bigger than the doorway: it stays.
+	rows[3].Frame.Position = {-20.0f, -0.5f, 0.0f};
+	rows[3].HalfExtent = {4.0f, 0.5f, 16.0f};
+	// A post far past mouth B stays too.
+	rows[4].Frame.Position = {-20.0f, 3.0f, -30.0f};
+	rows[4].HalfExtent = {0.5f, 3.0f, 0.5f};
+	const std::array<uint32_t, 5> order{0, 1, 2, 3, 4};
+	std::vector<uint8_t> marked;
+	CHECK(MarkDoorwayBodies(rows, order, 5, pair, 1, marked) == 3);
+	CHECK(marked == std::vector<uint8_t>{1, 1, 1, 0, 0});
+	// Nothing of it stands beside mouth A.
+	std::vector<uint8_t> atA;
+	CHECK(MarkDoorwayBodies(rows, order, 5, pair, 0, atA) == 0);
+	// A sphere mouth bends what it shows, so it keeps its cube whole.
+	scene::WormholeState sphere = pair;
+	sphere.Shape = scene::WormholeShape::Sphere;
+	sphere.Size = {3.0f, 3.0f, 3.0f};
+	std::vector<uint8_t> round;
+	CHECK(MarkDoorwayBodies(rows, order, 5, sphere, 1, round) == 0);
 }
