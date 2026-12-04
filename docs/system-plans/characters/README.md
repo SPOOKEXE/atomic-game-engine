@@ -1,0 +1,164 @@
+# Characters
+
+One plan for everything that makes a body walk, look, animate and belong to
+somebody. It replaces the old `character-system.md`, the G08 and C02 entries of
+`docs/future-work/MISSING_ENGINE_FTRES.md`, and the character half of the AI
+driver seam. The navigation and AI plan keeps navigation and behaviour; it
+hands characters intent through the seam described here.
+
+| Document | Owns |
+|---|---|
+| This file | How the pieces connect, the C++/Luau split, tick order, data ownership |
+| [runtime.md](runtime.md) | Characters, intent, driver leases, roster and possession, spawning, outfits, movement, states, simulation LOD |
+| [player-scripts.md](player-scripts.md) | `PlayerModule`: `CameraController`, `ControlModule`, `CharacterController`, how they are installed and bound |
+| [animation.md](animation.md) | Rig and bones, tracks, markers, masks, additive layers, sync groups, Luau animation graphs, default controllers, animation LOD |
+
+## The split
+
+**C++ owns mechanism. Luau owns policy.** Anything a game might want to change
+(how a camera orbits, which key walks, how fast a body accelerates, which state
+it is in, which clip plays) is a Luau module a game can read, fork and edit.
+Anything that must be fast, deterministic across machines or shared by every
+policy (storage, collision sweeps, transport, prediction and reconciliation,
+replication, track playback, pose blending, skinning) stays in the engine.
+
+| Concern | Engine (C++) | Default script (Luau) |
+|---|---|---|
+| Who drives a body | `CharacterIntent` row, driver lease, possession transaction | `ControlModule` writes the local player's intent; bots and scripts write through a lease |
+| Camera | `Camera` row, `CameraSubject`, `CutCamera`, portal transit facts | `CameraController`: classic, first person, shift lock, scriptable, zoom, occlusion |
+| Movement | Capsule `MoveCharacter` sweep (slide, step, snap, slope), prediction buffer and replay | `CharacterController.Motor`: speed, acceleration, gravity use, jump, `AutoRotate`, which tuning applies |
+| State | `CharacterState` row (name, previous, elapsed, revision), change queue | `CharacterController.States`: ordered policy, custom states, requests |
+| Animation | Tracks, fades, markers, masks, additive, sync groups, sampler, skinning | `AnimationGraph` library and `CharacterController.Animate` |
+| Spawning | Player-free factory, outfit presets, `LoadCharacter` spawn policy | Games call `CharacterService:CreateCharacter` or `Player:LoadCharacter` |
+| Fidelity | `SimulationTier` per character, tick-multiple scheduling | Motor and graph read the tier and skip optional work |
+
+There is no C++ fallback for any policy row. A world whose `StarterPlayer`
+names no character controller module has characters that stand under gravity
+and nothing else, which is a visible and explainable state rather than a
+second, hidden controller.
+
+## How the pieces connect
+
+```text
+ client (local player only)                         authority (server, studio play, offline host)
+ --------------------------                         ---------------------------------------------
+ UserInputService ─┐                                 replication input ─┐
+                   v                                                    v
+ ControlModule ── Player:Move(dir) ─> local intent ─> MoveInput{dir, facing, jump, seq, possession rev}
+     │                                    │                             │
+     │                                    v                             v  validated against Players
+     │                     prediction: CharacterController.Step   CharacterIntent row (lease: Player)
+     │                       on the predicted copy (same module)        │      ^       ^
+     v                                    │                             │      │       └ bots, scripts, replay
+ CameraController <── predicted root ─────┘                             v      │         (lease: Bot / Script / Replay)
+   reads Camera.CameraType,                                fixed tick: CharacterController.Step(ctx)
+   writes Camera.CFrame                                       Motor -> ctx:Move(velocity)  ──> physics::MoveCharacter
+                                                              States -> ctx:SetState(name)       (capsule sweep, step, snap)
+                                                                    │
+                                                                    v  commit: Transform, Motion, CharacterState
+                                                           CharacterController.Animate(ctx)
+                                                              AnimationGraph -> track weights, speeds, sync
+                                                                    │
+                                                                    v
+                                                           Animator / AnimationTrack rows ──> clock: time, fades,
+                                                                    │                          markers, sync groups
+                                                                    v  replication
+                                                           client presentation: sample, blend, mask, bones,
+                                                           limbs, skin palettes (render)
+```
+
+1. **Input becomes intent.** On a client, `ControlModule` reads keys and sticks
+   and calls `Player:Move(direction)` and sets `Humanoid.Jump`. The engine turns
+   that into the existing move message, adding the possession revision and a
+   sequence. On the authority the message is validated against `Players` and
+   written into the `CharacterIntent` row under the player's lease.
+2. **Intent becomes movement.** Every fixed tick the authority calls the bound
+   `CharacterController.Step(ctx)` once per character. The motor decides a
+   velocity and facing and asks the engine to move the capsule. The state
+   policy commits one state. The engine commits transform, velocity, ground
+   facts and state together.
+3. **The client predicts with the same module.** The predicting client calls
+   the same `Step` on a copy of its own character's state for each unacknowledged
+   input, using the replica's collision geometry. Reconciliation replays from
+   the authoritative rows. Because both sides run one Luau function over the
+   same rows, editing the module changes both sides at once.
+4. **State becomes animation.** After the commit the authority calls
+   `CharacterController.Animate(ctx)`. The default uses the `AnimationGraph`
+   library to turn committed state and speed into persistent track weights,
+   speeds and sync groups. Tracks replicate; clients only sample and draw.
+5. **The camera follows what is drawn.** `CameraController` runs on
+   `RunService:BindToRenderStep` at camera priority, reads the local player's
+   active character (the predicted root on a networked client) and writes
+   `workspace.CurrentCamera.CFrame`. Shift lock writes `FacingDirection` into
+   the intent, so the authority turns the body.
+
+## Tick and frame order
+
+```text
+fixed tick (authority)
+  apply validated inputs -> CharacterIntent (expired intent reads as neutral)
+  character.tier          assign SimulationTier, decide who steps this tick
+  character.step          CharacterController.Step per due character
+                          (Motor + States, MoveCharacter sweeps, commit)
+  character.animate       CharacterController.Animate per due character
+  animation.clock         advance tracks, fades, sync groups, collect markers
+  script-heartbeat        RunService.Heartbeat, marker and state signals fire
+  publish replication
+
+client frame
+  input, chat, gui
+  render-stepped          RunService.RenderStepped and BindToRenderStep in priority order
+                          (Input 100, Camera 200, Character 300)
+  presentation            sample and blend tracks, masks, bones, limbs, skin palettes
+```
+
+Prediction runs inside the client's input submission, not as a system: one
+`Step` per unacknowledged input after an authoritative update, and one per new
+input otherwise.
+
+## Data ownership
+
+| Data | Row | Saved | Replicated | Writer |
+|---|---|---|---|---|
+| Intent and lease | `CharacterIntent` on the `Humanoid` | no | no (input message) | lease holder, through the engine |
+| Movement tuning | `Humanoid` (`WalkSpeed`, `JumpPower`, `StepHeight`, `MaxSlopeAngle`, `AutoRotate`, ...) | yes | yes | authority scripts |
+| Movement output | `Transform`, `Motion`, `Humanoid` ground facts | snapshot | yes | `CharacterController.Step` on the authority |
+| State | `CharacterState` on the `Humanoid` | snapshot | yes | `States` policy through `ctx:SetState` |
+| Roster and active possession | `PlayerCharacters` on the `Player` | runtime snapshot | yes | `Players` transactions |
+| Outfit | `CharacterOutfit` on the character model | yes | yes | spawn policy or scripts |
+| Simulation tier | `CharacterFidelity` on the `Humanoid` | no | no | `character.tier` |
+| Tracks, markers, masks, sync | `AnimationTrack` rows | yes | yes | `Animate` or game scripts |
+| Camera mode and pose | `Camera` row (`CameraType`, `CFrame`) | type only on authored cameras | no for the player's eye | `CameraController` |
+
+## Customising
+
+- **Edit the module.** The default scripts are ordinary instances saved into
+  the place. Change `PlayerModule.CharacterController.Motor` and the server and
+  the predicting client both run the edited copy.
+- **Replace the module.** Point `StarterPlayer.CharacterController` at another
+  `ModuleScript` that returns `{ Step = ..., Animate = ... }`.
+- **Take the camera.** Set `Camera.CameraType = Enum.CameraType.Scriptable`,
+  or require `PlayerModule` and call `:GetCameras():SetEnabled(false)`.
+- **Take the controls.** `require(PlayerModule):GetControls():Disable()`.
+- **Drive a character from a script or bot.** `CharacterService:AcquireDriver`
+  returns a lease token; `CharacterService:SetIntent(token, move, jump, facing)`
+  writes intent while the token is current. `Humanoid:Move` and `Humanoid.Jump`
+  on the authority take a script lease implicitly when the character has no
+  other driver.
+- **Turn the defaults off.** `StarterPlayer.LoadDefaultPlayerScripts = false`
+  stops the engine adding `PlayerModule` to a world that lacks one.
+
+## Status
+
+| Area | State |
+|---|---|
+| Intent, leases, roster, possession | planned for v0.26.2 |
+| Player-free factory, `CharacterService`, outfits | planned for v0.26.2 |
+| Capsule sweep with step height and slope limit | planned for v0.26.2 |
+| `PlayerModule` defaults, install on new worlds | planned for v0.26.2 |
+| Luau camera, controls, motor, states | planned for v0.26.2 |
+| R6 bones, track API, markers, masks, additive, sync | planned for v0.26.2 |
+| Luau animation graphs and default controllers | planned for v0.26.2 |
+| Simulation and animation LOD tiers | planned for v0.26.2 |
+| Crowd and joint-chain stress demos | planned for v0.26.2 |
+| Accessories, layered clothing, ragdoll, tracked poses, retargeting | later, see [runtime.md](runtime.md) and [animation.md](animation.md) |
