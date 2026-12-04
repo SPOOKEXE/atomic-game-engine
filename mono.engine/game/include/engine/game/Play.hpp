@@ -105,6 +105,17 @@ namespace engine::game {
 
 		// Client to host: claim the player a handoff reserved here.
 		TeleportClaim = 12,
+
+		// Client to host: send this text on a chat channel. `game/TextChat.hpp`.
+		//
+		// @since v0.26
+		TextChatSend = 13,
+
+		// Host to client: one chat message, or the refusal of this client's
+		// own send. `game/TextChat.hpp`.
+		//
+		// @since v0.26
+		TextChatMessage = 14,
 	};
 
 	// Handles belong to this connection's replicated world, never to the previous

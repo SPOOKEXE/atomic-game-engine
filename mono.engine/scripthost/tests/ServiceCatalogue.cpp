@@ -443,6 +443,15 @@ TEST_CASE("every service member is reachable in both languages", "[scripting][se
 		  "InsertMatches",
 		  "LinkInserted"},
 		 {}},
+		{"TextChatService",
+		 {"SendAsync",
+		  "DisplaySystemMessage",
+		  "CreateChannel",
+		  "AddMember",
+		  "RemoveMember",
+		  "GetChannels",
+		  "GetRecentMessages"},
+		 {"MessageReceived", "SendingMessage"}},
 	};
 
 	// **Every `Always` row appears above.** A service added to the catalogue and

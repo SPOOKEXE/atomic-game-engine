@@ -1,0 +1,190 @@
+#include <engine/ecs/Store.hpp>
+#include <engine/scene/Part.hpp>
+#include <engine/scene/Registration.hpp>
+#include <engine/scene/Services.hpp>
+#include <engine/script/SourceCache.hpp>
+#include <engine/script/TextChatService.hpp>
+#include <engine/testing/Suite.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <string>
+
+TEST_SUITE_ID("engine.script.textchat")
+
+using engine::ecs::Entity;
+using engine::ecs::Store;
+using namespace engine::script;
+
+namespace {
+	void Register() {
+		engine::scene::EnsureClassTree();
+		engine::scene::RegisterSceneComponents();
+		RegisterScriptComponents();
+	}
+
+	// A server world with fan-out on and two players.
+	struct Room {
+		Store World{"textchat"};
+		Entity Alice;
+		Entity Bob;
+
+		Room() {
+			Register();
+			engine::scene::InstallServices(World);
+			Alice = engine::scene::AddPlayer(World, "alice", false, 101);
+			Bob = engine::scene::AddPlayer(World, "bob", false, 202);
+			ReachTextChat(World).Fanout = true;
+		}
+	};
+}
+
+TEST_CASE("text is normalized and refused by its checks", "[script][textchat]") {
+	std::string out;
+	CHECK(NormalizeTextChat("  hi\r\nthere\t ", out) == TextChatStatus::Success);
+	CHECK(out == "hi  there");
+	CHECK(NormalizeTextChat("   \n\t", out) == TextChatStatus::Empty);
+	CHECK(NormalizeTextChat("", out) == TextChatStatus::Empty);
+	CHECK(NormalizeTextChat(std::string(MAXIMUM_TEXT_CHAT_SCALARS + 1, 'a'), out) == TextChatStatus::TooLong);
+	CHECK(NormalizeTextChat(std::string(MAXIMUM_TEXT_CHAT_SCALARS, 'a'), out) == TextChatStatus::Success);
+	CHECK(NormalizeTextChat("bell\x07", out) == TextChatStatus::InvalidText);
+	CHECK(NormalizeTextChat("bad \xC3", out) == TextChatStatus::InvalidText);
+	CHECK(NormalizeTextChat("overlong \xC0\xAF", out) == TextChatStatus::InvalidText);
+	CHECK(NormalizeTextChat("caf\xC3\xA9", out) == TextChatStatus::Success);
+	// 200 two-byte scalars fit the scalar cap and the byte cap.
+	std::string wide;
+	for (size_t index = 0; index < MAXIMUM_TEXT_CHAT_SCALARS; index++)
+		wide += "\xC3\xA9";
+	CHECK(NormalizeTextChat(wide, out) == TextChatStatus::Success);
+}
+
+TEST_CASE("the server broadcasts an accepted message to every channel member", "[script][textchat]") {
+	Room room;
+	REQUIRE(SubmitTextChat(room.World, room.Alice, TEXT_CHAT_GENERAL, " hello ") == TextChatStatus::Success);
+
+	const auto outgoing = TakeTextChatOutgoing(room.World);
+	REQUIRE(outgoing.size() == 1);
+	CHECK(outgoing[0].Recipients == std::vector<Entity>{room.Alice, room.Bob});
+	const TextChatMessage &message = outgoing[0].Message;
+	CHECK(message.Text == "hello");
+	CHECK(message.Channel == "General");
+	CHECK(message.SenderUserId == 101);
+	CHECK(message.SenderName == "alice");
+	CHECK(message.Id != 0);
+	REQUIRE(TextChatLogOf(room.World).size() == 1);
+	CHECK(TextChatLogOf(room.World)[0].Text == "hello");
+}
+
+TEST_CASE("the sender name is the DisplayName at the time of sending", "[script][textchat]") {
+	Room room;
+	room.World.GetMutable<engine::scene::PlayerIdentity>(room.Alice)->DisplayName =
+		engine::core::Name("Alice A");
+	REQUIRE(SubmitTextChat(room.World, room.Alice, TEXT_CHAT_GENERAL, "one") == TextChatStatus::Success);
+	room.World.GetMutable<engine::scene::PlayerIdentity>(room.Alice)->DisplayName =
+		engine::core::Name("Renamed");
+	REQUIRE(SubmitTextChat(room.World, room.Alice, TEXT_CHAT_GENERAL, "two") == TextChatStatus::Success);
+	room.World.GetMutable<engine::scene::PlayerIdentity>(room.Alice)->DisplayName = engine::core::Name("");
+	REQUIRE(SubmitTextChat(room.World, room.Alice, TEXT_CHAT_GENERAL, "three") == TextChatStatus::Success);
+
+	const auto log = TextChatLogOf(room.World);
+	REQUIRE(log.size() == 3);
+	CHECK(log[0].SenderName == "Alice A");
+	CHECK(log[1].SenderName == "Renamed");
+	CHECK(log[2].SenderName == "alice");
+}
+
+TEST_CASE("refusals reach only the sender and are not logged", "[script][textchat]") {
+	Room room;
+	CHECK(SubmitTextChat(room.World, room.Bob, TEXT_CHAT_GENERAL, "   ") == TextChatStatus::Empty);
+	CHECK(SubmitTextChat(room.World, room.Bob, TEXT_CHAT_SYSTEM, "spoof") == TextChatStatus::NotMember);
+	CHECK(SubmitTextChat(room.World, room.Bob, "Nowhere", "hi") == TextChatStatus::UnknownChannel);
+	CHECK(
+		SubmitTextChat(
+			room.World, room.Bob, TEXT_CHAT_GENERAL, std::string(MAXIMUM_TEXT_CHAT_SCALARS + 1, 'x')
+		) == TextChatStatus::TooLong
+	);
+	CHECK(SubmitTextChat(room.World, Entity{}, TEXT_CHAT_GENERAL, "ghost") == TextChatStatus::NoSender);
+
+	const auto outgoing = TakeTextChatOutgoing(room.World);
+	REQUIRE(outgoing.size() == 4);
+	for (const TextChatDelivery &delivery : outgoing) {
+		CHECK(delivery.Recipients == std::vector<Entity>{room.Bob});
+		CHECK(delivery.Message.Status != TextChatStatus::Success);
+	}
+	CHECK(TextChatLogOf(room.World).empty());
+}
+
+TEST_CASE("the rate limit throttles a burst and recovers after the window", "[script][textchat]") {
+	Room room;
+	TextChatState &state = ReachTextChat(room.World);
+	for (uint32_t index = 0; index < state.MessagesPerWindow; index++) {
+		REQUIRE(SubmitTextChat(room.World, room.Alice, TEXT_CHAT_GENERAL, "spam") == TextChatStatus::Success);
+	}
+	CHECK(SubmitTextChat(room.World, room.Alice, TEXT_CHAT_GENERAL, "spam") == TextChatStatus::Throttled);
+	// Another player has a budget of their own.
+	CHECK(SubmitTextChat(room.World, room.Bob, TEXT_CHAT_GENERAL, "fine") == TextChatStatus::Success);
+
+	const double window = ReachTextChat(room.World).RateWindowSeconds;
+	for (double elapsed = 0.0; elapsed < window; elapsed += 1.0 / 60.0)
+		room.World.AdvanceTick(1.0f / 60.0f);
+	CHECK(SubmitTextChat(room.World, room.Alice, TEXT_CHAT_GENERAL, "back") == TextChatStatus::Success);
+}
+
+TEST_CASE("custom channels deliver to their members only", "[script][textchat]") {
+	Room room;
+	REQUIRE(CreateTextChatChannel(room.World, "Red"));
+	CHECK_FALSE(CreateTextChatChannel(room.World, "Red"));
+	REQUIRE(AddTextChatMember(room.World, "Red", room.Alice));
+	CHECK_FALSE(AddTextChatMember(room.World, TEXT_CHAT_GENERAL, room.Bob));
+
+	CHECK(SubmitTextChat(room.World, room.Bob, "Red", "let me in") == TextChatStatus::NotMember);
+	CHECK(SubmitTextChat(room.World, room.Alice, "Red", "secret") == TextChatStatus::Success);
+	auto outgoing = TakeTextChatOutgoing(room.World);
+	REQUIRE(outgoing.size() == 2);
+	CHECK(outgoing[1].Recipients == std::vector<Entity>{room.Alice});
+
+	REQUIRE(RemoveTextChatMember(room.World, "Red", room.Alice));
+	CHECK(SubmitTextChat(room.World, room.Alice, "Red", "gone") == TextChatStatus::NotMember);
+	CHECK(TextChatChannelNames(room.World) == std::vector<std::string>{"General", "System", "Red"});
+}
+
+TEST_CASE("system messages reach everybody and a client queues its sends", "[script][textchat]") {
+	Room room;
+	REQUIRE(PostSystemMessage(room.World, TEXT_CHAT_SYSTEM, "server restarting") == TextChatStatus::Success);
+	const auto outgoing = TakeTextChatOutgoing(room.World);
+	REQUIRE(outgoing.size() == 1);
+	CHECK(outgoing[0].Message.SenderName == "System");
+	CHECK(outgoing[0].Message.SenderUserId == 0);
+	CHECK(outgoing[0].Recipients.size() == 2);
+
+	Store client("textchat.client");
+	CHECK(QueueTextChat(client, TEXT_CHAT_GENERAL, "  ") == TextChatStatus::Empty);
+	CHECK(QueueTextChat(client, TEXT_CHAT_GENERAL, " hey ") == TextChatStatus::Sending);
+	const auto sends = TakeTextChatOutbox(client);
+	REQUIRE(sends.size() == 1);
+	CHECK(sends[0].Text == "hey");
+	CHECK(TakeTextChatOutbox(client).empty());
+
+	uint64_t cursor = 1;
+	TextChatMessage delivered = outgoing[0].Message;
+	AcceptTextChatMessage(client, delivered);
+	const auto records = TakeTextChatRecords(client, cursor);
+	REQUIRE(records.size() == 2);
+	CHECK(records[0].Status == TextChatStatus::Sending);
+	CHECK(records[1].Text == "server restarting");
+	CHECK(TakeTextChatRecords(client, cursor).empty());
+}
+
+TEST_CASE("the log keeps the most recent messages", "[script][textchat]") {
+	Register();
+	Store client("textchat.log");
+	for (size_t index = 0; index < TEXT_CHAT_LOG_CAPACITY + 5; index++) {
+		TextChatMessage message;
+		message.Channel = "General";
+		message.Text = std::to_string(index);
+		AcceptTextChatMessage(client, message);
+	}
+	const auto log = TextChatLogOf(client);
+	REQUIRE(log.size() == TEXT_CHAT_LOG_CAPACITY);
+	CHECK(log.front().Text == "5");
+}

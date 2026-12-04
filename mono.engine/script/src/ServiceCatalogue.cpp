@@ -25,6 +25,7 @@
 #include <engine/script/NodeGraphService.hpp>
 #include <engine/script/ProceduralService.hpp>
 #include <engine/script/ServiceCatalogue.hpp>
+#include <engine/script/TextChatService.hpp>
 #include <engine/script/UpdateCadenceService.hpp>
 
 #include <array>
@@ -43,7 +44,7 @@ namespace engine::script {
 		// studio row installs after the debugger pointer is set and before
 		// `luaL_sandbox` freezes the globals - which is why it is walked in a
 		// second pass rather than moved up the list.
-		constexpr std::array<Row, 25> ROWS{{
+		constexpr std::array<Row, 26> ROWS{{
 			// --- the bus, which is the only route out of a world ---------------
 			//
 			// **All four described once since v0.16, and the last of them is what
@@ -214,6 +215,9 @@ namespace engine::script {
 			 ProceduralServiceSurface},
 			{{"NodeGraphService", ServiceAvailability::Always, ServiceLanguages::Both},
 			 NodeGraphServiceSurface},
+			// Player text chat. The send path and its checks are `TextChatService.hpp`.
+			{{"TextChatService", ServiceAvailability::Always, ServiceLanguages::Both},
+			 TextChatServiceSurface},
 
 		}};
 

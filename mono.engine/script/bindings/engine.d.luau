@@ -4678,6 +4678,39 @@ declare extern type AffordanceService with
 	function GetClimbing(self, character: Instance): string?
 end
 
+-- One chat message as a handler receives it. Status is "Success" for a
+-- delivered message, "Sending" for this host's own queued send, or the reason
+-- the authority refused it.
+export type TextChatMessage = {
+	MessageId: string,
+	Channel: string,
+	Text: string,
+	Status: string,
+	Timestamp: number,
+	SenderUserId: number,
+	SenderName: string,
+}
+
+declare extern type TextChatMessageSignal with
+	function Connect(self, handler: (message: TextChatMessage) -> ()): RBXScriptConnection
+	function Once(self, handler: (message: TextChatMessage) -> ()): RBXScriptConnection
+end
+
+-- Player text chat. A client sends; the server checks length, rate and
+-- channel membership, then delivers to the channel with the sender's
+-- DisplayName. Channel management and system messages are server only.
+declare extern type TextChatService with
+	MessageReceived: TextChatMessageSignal
+	SendingMessage: TextChatMessageSignal
+	function SendAsync(self, text: string, channel: string?): string
+	function DisplaySystemMessage(self, text: string, channel: string?): string
+	function CreateChannel(self, name: string): boolean
+	function AddMember(self, channel: string, player: Instance): boolean
+	function RemoveMember(self, channel: string, player: Instance): boolean
+	function GetChannels(self): { string }
+	function GetRecentMessages(self): { TextChatMessage }
+end
+
 export type ProceduralTicket = string
 export type ProceduralRegion = { X: number, Z: number, Cells: number }
 export type ProceduralSourceKey = { Kind: "Village" | "Entrance", Name: string }
@@ -5121,6 +5154,7 @@ declare Storm: StormService
 declare ComputeService: ComputeService
 declare UpdateCadenceService: UpdateCadenceService
 declare AffordanceService: AffordanceService
+declare TextChatService: TextChatService
 declare NodeGraphService: NodeGraphService
 declare ProceduralService: ProceduralService
 -- One collision group's properties, as `PhysicsService` hands them back. A
@@ -5400,6 +5434,7 @@ type Services = {
 	ComputeService: ComputeService,
 	UpdateCadenceService: UpdateCadenceService,
 	AffordanceService: AffordanceService,
+	TextChatService: TextChatService,
 	NodeGraphService: NodeGraphService,
 	ProceduralService: ProceduralService,
 	DataSceneService: DataSceneService,

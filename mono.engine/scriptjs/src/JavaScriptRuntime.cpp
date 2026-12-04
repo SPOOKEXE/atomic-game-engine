@@ -8,6 +8,7 @@
 #include <engine/scene/AuthoredAffordance.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
 #include <engine/script/AffordanceService.hpp>
+#include <engine/script/TextChatService.hpp>
 #include <engine/script/DataScriptExecutor.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/ParticleEvents.hpp>
@@ -894,6 +895,15 @@ namespace engine::script {
 			if (Store.Alive(interaction.Character))
 				JS_SetPropertyStr(Context, payload, "Character", MakeJsInstance(Context, interaction.Character));
 			note(FireJsSignal(Context, SignalKind::AffordanceInteracted, interaction.Part, 1, &payload));
+			JS_FreeValue(Context, payload);
+		}
+
+		// Chat entries, beside the interactions, as the Luau side delivers them.
+		for (const TextChatMessage &message : TakeTextChatRecords(Store, TextChatCursor)) {
+			JSValue payload = FromScriptValue(Context, TextChatMessagePayload(message));
+			const SignalKind kind = message.Status == TextChatStatus::Sending ? SignalKind::TextChatSendingMessage
+																			 : SignalKind::TextChatMessageReceived;
+			note(FireJsSignal(Context, kind, ecs::NULL_ENTITY, 1, &payload));
 			JS_FreeValue(Context, payload);
 		}
 

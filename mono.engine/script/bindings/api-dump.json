@@ -3693,6 +3693,29 @@
 			]
 		},
 		{
+			"name": "TextChatMessageSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(message: TextChatMessage) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(message: TextChatMessage) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
+			"name": "TextChatService",
+			"members": [
+				{"kind":"method","name":"AddMember","parameters":[{"name":"channel","type":"string"},{"name":"player","type":"Instance"}],"returns":"boolean"},
+				{"kind":"method","name":"CreateChannel","parameters":[{"name":"name","type":"string"}],"returns":"boolean"},
+				{"kind":"method","name":"DisplaySystemMessage","parameters":[{"name":"text","type":"string"},{"name":"channel","type":"string?"}],"returns":"string"},
+				{"kind":"method","name":"GetChannels","parameters":[],"returns":"{string}"},
+				{"kind":"method","name":"GetRecentMessages","parameters":[],"returns":"{TextChatMessage}"},
+				{"kind":"event","name":"MessageReceived","type":"TextChatMessageSignal","parameters":[{"name":"message","type":"TextChatMessage"}]},
+				{"kind":"method","name":"RemoveMember","parameters":[{"name":"channel","type":"string"},{"name":"player","type":"Instance"}],"returns":"boolean"},
+				{"kind":"method","name":"SendAsync","parameters":[{"name":"text","type":"string"},{"name":"channel","type":"string?"}],"returns":"string"},
+				{"kind":"event","name":"SendingMessage","type":"TextChatMessageSignal","parameters":[{"name":"message","type":"TextChatMessage"}]}
+			],
+			"tags": ["Service"]
+		},
+		{
 			"name": "Tween",
 			"members": [
 				{"kind":"method","name":"Cancel","parameters":[],"returns":"boolean"},
@@ -5123,6 +5146,13 @@
 			"languages": ["luau","javascript"]
 		},
 		{
+			"name": "TextChatService",
+			"type": "TextChatService",
+			"capabilities": ["world"],
+			"availability": "always",
+			"languages": ["luau","javascript"]
+		},
+		{
 			"name": "TweenService",
 			"type": "TweenService",
 			"capabilities": ["world"],
@@ -5462,6 +5492,11 @@
 			"name": "TeleportService",
 			"kind": "value",
 			"type": "TeleportService"
+		},
+		{
+			"name": "TextChatService",
+			"kind": "value",
+			"type": "TextChatService"
 		},
 		{
 			"name": "Triangle",
@@ -5914,7 +5949,7 @@
 		{
 			"name": "DataModel",
 			"fields": [
-				{"name":"GetService","type":"<T>(self: DataModel, service: (\"AffordanceService\" | \"ChangeHistoryService\" | \"CollectionService\" | \"ComputeService\" | \"ContentService\" | \"ContextActionService\" | \"CrossWorldService\" | \"DataSceneService\" | \"DataStoreService\" | \"Debris\" | \"GeometryService\" | \"GltfService\" | \"HttpService\" | \"KinematicsService\" | \"Lighting\" | \"MemoryStoreService\" | \"MessagingService\" | \"NodeGraphService\" | \"PhysicsService\" | \"Players\" | \"ProceduralService\" | \"RenderPipelineService\" | \"ReplicatedFirst\" | \"ReplicatedStorage\" | \"RunService\" | \"Selection\" | \"ServerScriptService\" | \"ServerStorage\" | \"SettingsService\" | \"SoundService\" | \"StarterCharacterScripts\" | \"StarterGui\" | \"StarterPack\" | \"StarterPlayer\" | \"StarterPlayerScripts\" | \"Teams\" | \"TeleportService\" | \"TweenService\" | \"UpdateCadenceService\" | \"UserInputService\" | \"Workspace\") & T) -> index<Services, T>"},
+				{"name":"GetService","type":"<T>(self: DataModel, service: (\"AffordanceService\" | \"ChangeHistoryService\" | \"CollectionService\" | \"ComputeService\" | \"ContentService\" | \"ContextActionService\" | \"CrossWorldService\" | \"DataSceneService\" | \"DataStoreService\" | \"Debris\" | \"GeometryService\" | \"GltfService\" | \"HttpService\" | \"KinematicsService\" | \"Lighting\" | \"MemoryStoreService\" | \"MessagingService\" | \"NodeGraphService\" | \"PhysicsService\" | \"Players\" | \"ProceduralService\" | \"RenderPipelineService\" | \"ReplicatedFirst\" | \"ReplicatedStorage\" | \"RunService\" | \"Selection\" | \"ServerScriptService\" | \"ServerStorage\" | \"SettingsService\" | \"SoundService\" | \"StarterCharacterScripts\" | \"StarterGui\" | \"StarterPack\" | \"StarterPlayer\" | \"StarterPlayerScripts\" | \"Teams\" | \"TeleportService\" | \"TextChatService\" | \"TweenService\" | \"UpdateCadenceService\" | \"UserInputService\" | \"Workspace\") & T) -> index<Services, T>"},
 				{"name":"JobId","type":"string"},
 				{"name":"Workspace","type":"Workspace"}
 			]
@@ -6476,10 +6511,23 @@
 				{"name":"StarterPlayerScripts","type":"StarterPlayerScripts"},
 				{"name":"Teams","type":"Teams"},
 				{"name":"TeleportService","type":"TeleportService"},
+				{"name":"TextChatService","type":"TextChatService"},
 				{"name":"TweenService","type":"TweenService"},
 				{"name":"UpdateCadenceService","type":"UpdateCadenceService"},
 				{"name":"UserInputService","type":"UserInputServiceType"},
 				{"name":"Workspace","type":"Workspace"}
+			]
+		},
+		{
+			"name": "TextChatMessage",
+			"fields": [
+				{"name":"Channel","type":"string"},
+				{"name":"MessageId","type":"string"},
+				{"name":"SenderName","type":"string"},
+				{"name":"SenderUserId","type":"number"},
+				{"name":"Status","type":"string"},
+				{"name":"Text","type":"string"},
+				{"name":"Timestamp","type":"number"}
 			]
 		},
 		{

@@ -13,6 +13,7 @@
 #include <engine/script/ProceduralJobs.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/script/TeleportRequest.hpp>
+#include <engine/script/TextChatService.hpp>
 #include <engine/script/UpdateCadenceService.hpp>
 
 #include <algorithm>
@@ -289,6 +290,7 @@ namespace engine::script {
 		RegisterUpdateCadenceServiceComponents();
 		RegisterProceduralComponents();
 		ecs::Components::Register<SourceRoot>("script.SourceRoot");
+		RegisterTextChatComponents();
 	}
 
 	void MirrorSourcePrograms(ecs::Store &store, SourceMirror &mirror) {

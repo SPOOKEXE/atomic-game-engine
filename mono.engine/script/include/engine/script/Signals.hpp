@@ -356,6 +356,19 @@ namespace engine::script {
 		//
 		// @since v0.26
 		AffordanceInteracted,
+
+		// `TextChatService.MessageReceived` - a chat message this world logged:
+		// delivered, accepted, or a refusal of this host's own send. One per
+		// world, called with the `TextChatService.hpp` message table.
+		//
+		// @since v0.26
+		TextChatMessageReceived,
+
+		// `TextChatService.SendingMessage` - this host's own `SendAsync` was
+		// queued. Called with the same table, `Status` "Sending".
+		//
+		// @since v0.26
+		TextChatSendingMessage,
 	};
 
 	// Whether a tree change is a player arriving in or leaving the `Players`

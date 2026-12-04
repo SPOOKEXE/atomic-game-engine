@@ -4357,6 +4357,39 @@ declare interface AffordanceService {
 	GetClimbing(character: Instance): string | null;
 }
 
+// One chat message as a handler receives it. Status is "Success" for a
+// delivered message, "Sending" for this host's own queued send, or the reason
+// the authority refused it.
+interface TextChatMessage {
+	MessageId: string;
+	Channel: string;
+	Text: string;
+	Status: string;
+	Timestamp: number;
+	SenderUserId: number;
+	SenderName: string;
+}
+
+declare interface TextChatMessageSignal {
+	Connect(handler: (message: TextChatMessage) => void): RBXScriptConnection;
+	Once(handler: (message: TextChatMessage) => void): RBXScriptConnection;
+}
+
+// Player text chat. A client sends; the server checks length, rate and
+// channel membership, then delivers to the channel with the sender's
+// DisplayName. Channel management and system messages are server only.
+declare interface TextChatService {
+	readonly MessageReceived: TextChatMessageSignal;
+	readonly SendingMessage: TextChatMessageSignal;
+	SendAsync(text: string, channel?: string): string;
+	DisplaySystemMessage(text: string, channel?: string): string;
+	CreateChannel(name: string): boolean;
+	AddMember(channel: string, player: Instance): boolean;
+	RemoveMember(channel: string, player: Instance): boolean;
+	GetChannels(): string[];
+	GetRecentMessages(): TextChatMessage[];
+}
+
 declare const proceduralTicketBrand: unique symbol;
 type ProceduralTicket = string & { readonly [proceduralTicketBrand]: true };
 interface ProceduralRegion { X: number; Z: number; Cells: number; }
@@ -4703,6 +4736,7 @@ declare const RunService: RunService;
 declare const ComputeService: ComputeService;
 declare const UpdateCadenceService: UpdateCadenceService;
 declare const AffordanceService: AffordanceService;
+declare const TextChatService: TextChatService;
 declare const NodeGraphService: NodeGraphService;
 declare const ProceduralService: ProceduralService;
 declare const DataSceneService: DataSceneService;
@@ -4951,6 +4985,7 @@ declare const game: {
 		(service: "ComputeService"): ComputeService;
 		(service: "UpdateCadenceService"): UpdateCadenceService;
 		(service: "AffordanceService"): AffordanceService;
+		(service: "TextChatService"): TextChatService;
 		(service: "ProceduralService"): ProceduralService;
 		(service: "DataSceneService"): DataSceneService;
 		(service: "MessagingService"): MessagingService;

@@ -1180,6 +1180,9 @@ namespace engine::script {
 		// The next `scene::AffordanceInteractionLog` sequence this runtime has
 		// not delivered. Starts at the log's end when the runtime is made.
 		uint64_t AffordanceInteractionCursor = 1;
+		// The next `TextChatState::Log` sequence this runtime has not
+		// delivered. Starts at the log's end when the runtime is made.
+		uint64_t TextChatCursor = 1;
 		// True until a world swap makes this runtime's state non-discardable.
 		bool WorldSwapDiscardable = true;
 

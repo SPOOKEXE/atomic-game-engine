@@ -13,6 +13,7 @@
 #include <engine/script/ProceduralService.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/SourceCache.hpp>
+#include <engine/script/TextChatService.hpp>
 #include <engine/world/Postbox.hpp>
 
 #include <algorithm>
@@ -50,7 +51,8 @@ namespace engine::script {
 		  ScriptOriginValue(limits.Origin), ScriptCapabilitiesValue(limits.EffectiveCapabilities()),
 		  DataCapture(limits.DataCapture), DataLifecycle(limits.DataLifecycle),
 		  Compute(limits.Compute ? limits.Compute(IdentityValue, store.Identity()) : nullptr),
-		  PackageOnly(limits.PackageOnly), AffordanceInteractionCursor(FirstAffordanceInteraction(store)) {}
+		  PackageOnly(limits.PackageOnly), AffordanceInteractionCursor(FirstAffordanceInteraction(store)),
+		  TextChatCursor(FirstTextChatRecord(store)) {}
 
 	Runtime::~Runtime() {
 		if (Compute) Compute->Detach();
