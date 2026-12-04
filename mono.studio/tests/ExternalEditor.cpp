@@ -407,6 +407,9 @@ TEST_CASE("external editor commands open at the caret", "[studio][external-edito
 	);
 
 	settings.Kind = studio::ExternalEditorKind::Zed;
+#if defined(__linux__)
+	CHECK(studio::ExternalEditorCommand(settings, file, 12, 5).front() == "zeditor");
+#endif
 	settings.Executable = "/opt/zed";
 	CHECK(studio::ExternalEditorCommand(settings, file, 12, 5) == std::vector<std::string>{"/opt/zed", at});
 

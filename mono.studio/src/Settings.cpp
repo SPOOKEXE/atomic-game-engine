@@ -421,7 +421,7 @@ namespace studio {
 			Prefs.SourceEditor.Executable,
 			kind == ExternalEditorKind::VisualStudioCode ? "code (or an absolute path)"
 			: kind == ExternalEditorKind::Notepad		 ? "notepad (or an absolute path)"
-			: kind == ExternalEditorKind::Zed			 ? "zed (or an absolute path)"
+			: kind == ExternalEditorKind::Zed			 ? "zed, or zeditor on Linux (or an absolute path)"
 			: kind == ExternalEditorKind::SublimeText	 ? "subl (or an absolute path)"
 														 : "absolute path or command"
 		);

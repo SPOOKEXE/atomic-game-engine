@@ -351,8 +351,16 @@ namespace studio {
 			return {executable.empty() ? "code" : executable, "--reuse-window", "--goto", at};
 		case ExternalEditorKind::Notepad:
 			return {executable.empty() ? "notepad" : executable, file};
-		case ExternalEditorKind::Zed:
-			return {executable.empty() ? "zed" : executable, at};
+		case ExternalEditorKind::Zed: {
+			// Linux packages ship Zed's launcher as `zeditor`; plain `zed` there
+			// is usually the ZFS event daemon, which is not something to start.
+#if defined(__linux__)
+			constexpr const char *ZED = "zeditor";
+#else
+			constexpr const char *ZED = "zed";
+#endif
+			return {executable.empty() ? ZED : executable, at};
+		}
 		case ExternalEditorKind::SublimeText:
 			return {executable.empty() ? "subl" : executable, at};
 		case ExternalEditorKind::Custom:
