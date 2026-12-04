@@ -21,6 +21,7 @@
 #include <engine/gui/Layout.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/Services.hpp>
+#include <engine/gui/VirtualCollection.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -191,6 +192,42 @@ TEST_CASE("the gui inset is the screen's reserved strip", "[gui][services]") {
 	// Zero by default, because this engine has no top bar of its own and a
 	// reserved strip nothing occupies is dead space an author cannot explain.
 	CHECK(GuiInset(engine::gui::Screen{}).Y == Approx(0.0f));
+}
+
+TEST_CASE("Button.Selected and SelectedObject stay one answer", "[gui][services]") {
+	World world("gui_services.button_selected");
+	const Entity first = world.Button("First", 0.0f, 0.0f, 100.0f, 40.0f);
+	const Entity second = world.Button("Second", 0.0f, 60.0f, 100.0f, 40.0f);
+	const Entity locked = world.Button("Locked", 0.0f, 120.0f, 100.0f, 40.0f, false);
+	const auto flag = [&](Entity entity) { return world.Data.Get<engine::gui::Button>(entity)->Selected; };
+
+	// Select writes the flag at once.
+	REQUIRE(Select(world.Data, first));
+	CHECK(flag(first));
+
+	// A script setting the flag selects that button on the next compile.
+	world.Data.GetMutable<engine::gui::Button>(second)->Selected = true;
+	world.Compile();
+	CHECK(world.Selected() == second);
+	CHECK_FALSE(flag(first));
+	CHECK(flag(second));
+
+	// A flag on something that cannot hold the selection is refused and reset.
+	world.Data.GetMutable<engine::gui::Button>(locked)->Selected = true;
+	world.Compile();
+	CHECK(world.Selected() == second);
+	CHECK_FALSE(flag(locked));
+
+	// A raw SelectedObject write moves the flag with it.
+	world.Data.GetMutable<GuiServiceState>(GuiServiceOf(world.Data))->SelectedObject = first;
+	world.Compile();
+	CHECK(flag(first));
+	CHECK_FALSE(flag(second));
+
+	// Clearing the selected button's flag clears the selection.
+	world.Data.GetMutable<engine::gui::Button>(first)->Selected = false;
+	world.Compile();
+	CHECK(world.Selected() == engine::ecs::NULL_ENTITY);
 }
 
 TEST_CASE("selection refuses an element that cannot hold it", "[gui][services]") {
@@ -745,4 +782,53 @@ TEST_CASE("a virtual text focus returns by stable key after its page recycles", 
 	resident.Commands.front().Index = 2;
 	RestoreVirtualFocus(world.Data, resident);
 	CHECK(FocusedTextBox(world.Data) == box);
+}
+
+TEST_CASE(
+	"a removed virtual focus key falls back to the nearest remaining index", "[gui][services][virtual]"
+) {
+	World world("gui_services.virtual_focus_fallback");
+	const Entity box = TextBox(world, "TemplateEntry", "Ada");
+	const Entity collection = world.Data.CreateInstance(GuiClass("UIVirtualCollection"), "Collection");
+	world.Data.SetParent(collection, world.Screen);
+
+	VirtualCollection source;
+	source.ItemCount = 3;
+	for (const char *key : {"a", "b", "c"})
+		source.Page.Records.push_back(VirtualRecord{key, {}, 0.0f});
+	world.Data.Set(collection, source);
+
+	DrawList list;
+	DrawCommand facet;
+	facet.Source = box;
+	facet.Collection = collection;
+	for (uint32_t index = 0; index < 3; ++index) {
+		facet.Key = source.Page.Records[index].Key;
+		facet.Index = index;
+		list.Commands.push_back(facet);
+	}
+
+	REQUIRE(RememberVirtualFocus(world.Data, collection, "c", 2));
+	RestoreVirtualFocus(world.Data, list);
+	CHECK(FocusedTextBox(world.Data) == box);
+
+	// "c" is removed and the source shrinks: focus goes to index 1, "b".
+	source.ItemCount = 2;
+	source.Page.Records.pop_back();
+	world.Data.Set(collection, source);
+	list.Commands.pop_back();
+	(void)Focus(world.Data, engine::ecs::NULL_ENTITY);
+	RestoreVirtualFocus(world.Data, list);
+	CHECK(FocusedTextBox(world.Data) == box);
+	const VirtualFocusState *state = world.Data.Get<VirtualFocusState>(GuiServiceOf(world.Data));
+	REQUIRE(state != nullptr);
+	CHECK(state->Key == "b");
+	CHECK(state->Index == 1);
+
+	// A key that is only off the page is kept for when it scrolls back.
+	REQUIRE(RememberVirtualFocus(world.Data, collection, "z", 40));
+	source.ItemCount = 100;
+	world.Data.Set(collection, source);
+	RestoreVirtualFocus(world.Data, list);
+	CHECK(world.Data.Get<VirtualFocusState>(GuiServiceOf(world.Data))->Key == "z");
 }

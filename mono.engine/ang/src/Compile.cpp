@@ -426,6 +426,7 @@ namespace engine::ang {
 			planned.DefId = work.Source->Def;
 			planned.Def = work.Def;
 			planned.Bypassed = work.Source->Bypassed;
+			planned.Disabled = work.Source->Disabled;
 			auto params = std::make_shared<std::map<std::string, Value>>();
 			if (work.Def != nullptr) {
 				planned.Mode = work.Def->Mode;
@@ -488,6 +489,7 @@ namespace engine::ang {
 			uint64_t hash = HashText(HASH_SEED, planned.DefId);
 			hash = HashMix(hash, planned.Def != nullptr ? planned.Def->Version : 0);
 			hash = HashMix(hash, planned.Bypassed ? 1 : 0);
+			hash = HashMix(hash, planned.Disabled ? 1 : 0);
 			for (const auto &[name, value] : *planned.Params) {
 				hash = HashMix(HashText(hash, name), value.Hash());
 			}

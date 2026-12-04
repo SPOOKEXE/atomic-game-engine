@@ -511,7 +511,9 @@ namespace engine::gui {
 		}
 
 		uint64_t Fold(uint64_t running, const Button &value) {
-			return Fold(running, value.AutoButtonColor);
+			running = Fold(running, value.AutoButtonColor);
+			running = Fold(running, value.Modal);
+			return Fold(running, value.Selected);
 		}
 
 		uint64_t Fold(uint64_t running, const Scrolling &value) {
@@ -552,6 +554,10 @@ namespace engine::gui {
 			running = Fold(running, value.Id);
 			running = Fold(running, value.Type);
 			running = Fold(running, value.Title);
+			running = Fold(running, value.Enabled);
+			running = Fold(running, value.BypassMode);
+			running = Fold(running, value.BypassInput);
+			running = Fold(running, value.BypassOutput);
 			running = Fold(running, value.MinimumSize);
 			running = Fold(running, value.Resizable);
 			return Fold(running, value.InputLayout);
@@ -2614,6 +2620,7 @@ namespace engine::gui {
 		};
 
 		Asked++;
+		SyncButtonSelection(store);
 		if (!ValidCompileRequest(request)) {
 			// A rejected request must not leave a list built for a different
 			// locale or style table visible. Clearing it is bounded and lets the

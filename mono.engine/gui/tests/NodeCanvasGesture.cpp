@@ -70,6 +70,51 @@ TEST_CASE("pulling a wire from an output onto an input links them", "[gui][nodec
 	CHECK(!Scene::Has(over, EventKind::Activated, scene.Output));
 }
 
+TEST_CASE("a disabled node's ports take no wire until it is enabled", "[gui][nodecanvas][gesture]") {
+	Scene scene;
+	scene.Data.GetMutable<NodeCanvasNode>(scene.Sink)->Enabled = false;
+	scene.Drag({145.0f, 75.0f}, {305.0f, 75.0f});
+	CHECK(scene.Links() == 0);
+
+	scene.Data.GetMutable<NodeCanvasNode>(scene.Sink)->Enabled = true;
+	scene.Drag({145.0f, 75.0f}, {305.0f, 75.0f});
+	CHECK(scene.Links() == 1);
+}
+
+TEST_CASE("disabled and bypassed nodes paint their policy", "[gui][nodecanvas][gesture]") {
+	Scene scene;
+	scene.Port(scene.Source, NodePortDirection::Input, "number", 0.0f);
+	scene.Rebuild();
+	const auto count = [&](DrawKind kind) {
+		return std::count_if(
+			scene.List.Commands().Commands.begin(),
+			scene.List.Commands().Commands.end(),
+			[&](const DrawCommand &command) { return command.Source == scene.Source && command.Kind == kind; }
+		);
+	};
+	const auto rectangles = count(DrawKind::Rectangle);
+	const auto outlines = count(DrawKind::Outline);
+
+	scene.Data.GetMutable<NodeCanvasNode>(scene.Source)->Enabled = false;
+	scene.Rebuild();
+	CHECK(count(DrawKind::Rectangle) == rectangles + 1);
+
+	// A valid bypass draws its route; an invalid one is outlined instead.
+	NodeCanvasNode *policy = scene.Data.GetMutable<NodeCanvasNode>(scene.Source);
+	policy->Enabled = true;
+	policy->BypassMode = NodeBypassMode::Bypass;
+	policy->BypassInput = engine::core::Name("value");
+	policy->BypassOutput = engine::core::Name("value");
+	scene.Rebuild();
+	CHECK(count(DrawKind::Rectangle) == rectangles + 1);
+	CHECK(count(DrawKind::Outline) == outlines);
+
+	scene.Data.GetMutable<NodeCanvasNode>(scene.Source)->BypassOutput = engine::core::Name("missing");
+	scene.Rebuild();
+	CHECK(count(DrawKind::Rectangle) == rectangles);
+	CHECK(count(DrawKind::Outline) == outlines + 1);
+}
+
 TEST_CASE("the pending wire is drawn while it is pulled", "[gui][nodecanvas][gesture]") {
 	Scene scene;
 	scene.Send(145.0f, 75.0f, false);

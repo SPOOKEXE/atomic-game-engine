@@ -80,6 +80,8 @@ namespace engine::ang {
 		// Params with definition defaults filled in. Shared so async jobs can hold them.
 		std::shared_ptr<const std::map<std::string, Value>> Params{};
 		bool Bypassed = false;
+		// Copied from NodeInstance::Disabled. The runner skips the node.
+		bool Disabled = false;
 		ExecMode Mode = ExecMode::Sync;
 		uint32_t Wave = 0;
 		std::vector<PlannedInput> Inputs{};
@@ -87,7 +89,7 @@ namespace engine::ang {
 		std::vector<TypeId> OutputTypes{};
 		// DataType::Bytes per output, copied so the plan does not need the registry.
 		std::vector<std::function<size_t(const Value &)>> OutputBytes{};
-		// Def id, version, params, bypass and upstream hashes. No time, no addresses.
+		// Def id, version, params, bypass, disabled and upstream hashes. No time, no addresses.
 		uint64_t Hash = 0;
 	};
 

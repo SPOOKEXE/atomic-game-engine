@@ -1135,6 +1135,8 @@ namespace engine::gui {
 			Classes::Property<&Picture::PressedImage>(imageButton, "PressedImage");
 
 			Classes::Property<&Button::AutoButtonColor>(guiButton, "AutoButtonColor");
+			Classes::Property<&Button::Modal>(guiButton, "Modal");
+			Classes::Property<&Button::Selected>(guiButton, "Selected");
 
 			Classes::Property<&Scrolling::CanvasSize>(scrollingFrame, "CanvasSize");
 			Classes::Property<&Scrolling::CanvasPosition>(scrollingFrame, "CanvasPosition");
@@ -1520,6 +1522,8 @@ namespace engine::gui {
 			}
 			TagProperty(layerCollector, "Theme", "Appearance");
 			TagProperty(guiButton, "AutoButtonColor", "Appearance");
+			TagProperty(guiButton, "Modal", "Behavior");
+			TagProperty(guiButton, "Selected", "Behavior");
 			TagProperty(guiObject, "ZIndex", "Rendering");
 			TagProperty(guiObject, "LayoutOrder", "Layout");
 			TagProperty(guiObject, "ClipsDescendants", "Behavior");

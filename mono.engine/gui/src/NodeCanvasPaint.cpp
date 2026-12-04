@@ -2,6 +2,7 @@
 
 #include "TextShapeCache.hpp"
 
+#include <engine/gui/NodeCanvas.hpp>
 #include <engine/gui/ShapedText.hpp>
 
 #include <algorithm>
@@ -472,6 +473,44 @@ namespace engine::gui::detail {
 		const NodeCanvasNodeStatus *status = store.Get<NodeCanvasNodeStatus>(node);
 		const NodeState state = status != nullptr ? status->State : NodeState::Idle;
 		const Color3 stateColour = NodeStateColour(state);
+		const NodeCanvasNode *policy = store.Get<NodeCanvasNode>(node);
+
+		// A disabled node is veiled so it reads as switched off.
+		if (policy != nullptr && !policy->Enabled) {
+			DrawCommand veil = Command(DrawKind::Rectangle, node, collector, spatial, clip);
+			veil.Bounds = bounds;
+			veil.Tint = Color3{0.0f, 0.0f, 0.0f};
+			veil.Transparency = 0.45f;
+			out.Commands.push_back(veil);
+		}
+
+		// A bypassed node draws its route from the bypass input to the bypass
+		// output; a route that fails validation is outlined as a failure.
+		if (policy != nullptr && policy->BypassMode == NodeBypassMode::Bypass) {
+			if (ValidateNodeCanvasBypass(store, node) == NodeBypassResult::Valid) {
+				const Resolved *from = nullptr;
+				const Resolved *to = nullptr;
+				store.EachChild(node, [&](Entity child) {
+					const NodeCanvasPort *port = store.Get<NodeCanvasPort>(child);
+					if (port == nullptr) return;
+					if (port->Id == policy->BypassInput && port->Direction == NodePortDirection::Input)
+						from = store.Get<Resolved>(child);
+					if (port->Id == policy->BypassOutput && port->Direction == NodePortDirection::Output)
+						to = store.Get<Resolved>(child);
+				});
+				if (from != nullptr && to != nullptr) {
+					DrawCommand route = Command(DrawKind::Rectangle, node, collector, spatial, clip);
+					route.Tint = NodeStateColour(NodeState::Bypassed);
+					Segment(out, route, Centre(*from), Centre(*to), STATE_WIDTH * pixel);
+				}
+			} else {
+				DrawCommand invalid = Command(DrawKind::Outline, node, collector, spatial, clip);
+				invalid.Bounds = Inflate(bounds, 6.0f * pixel);
+				invalid.Thickness = STATE_WIDTH * pixel;
+				invalid.Tint = NodeStateColour(NodeState::Failed);
+				out.Commands.push_back(invalid);
+			}
+		}
 
 		if (state != NodeState::Idle) {
 			DrawCommand outline = Command(DrawKind::Outline, node, collector, spatial, clip);

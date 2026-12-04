@@ -439,14 +439,22 @@ namespace engine::gui {
 		// depend on where the mouse is, which is a script bug nobody could see.
 		bool AutoButtonColor = true;
 
-		// Reserved for mouse-capture policy. It is not exposed as a property until
-		// the input router has a modal route to apply it to.
+		// Makes the button its own modal scope root, exactly as an enabled
+		// `UIModalScope` child would: while it draws, pointer, focus and
+		// selection in its collector stay inside the button's subtree.
 		bool Modal = false;
 
-		// Reserved for a per-button selection cache. `GuiService.SelectedObject`
-		// owns selection today, so exposing a second writable answer would let the
-		// two disagree.
+		// Whether this button is `GuiService.SelectedObject`. The two are kept
+		// equal by `SyncButtonSelection`, which every compile runs first: a
+		// script writing true selects the button, writing false on the selected
+		// button clears the selection, and any other selection change rewrites
+		// the flag to follow `SelectedObject`.
 		bool Selected = false;
+
+		// The `Selected` value the last sync left behind, so a script's write
+		// can be told apart from a selection that moved underneath it. Not a
+		// property.
+		bool SelectedSynced = false;
 	};
 
 	// What makes a scrolling frame scroll.
@@ -2058,10 +2066,9 @@ namespace engine::gui {
 
 		// Whether a platform menu is covering the game.
 		//
-		// Set by a host, read by a script that wants to pause. Nothing in this
-		// engine opens one yet; it is here because a script asking "is the menu
-		// up" during a pause handler is the ordinary use and answering `false`
-		// truthfully is better than not answering.
+		// Set by a host through `SetMenuOpen`, read by a script that wants to
+		// pause. The shipped client writes it into its interface world when its
+		// ESC settings menu opens and closes.
 		bool MenuIsOpen = false;
 
 		// Whether moving the selection is allowed to pick something on its own.

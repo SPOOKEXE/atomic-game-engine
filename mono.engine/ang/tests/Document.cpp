@@ -26,7 +26,7 @@ TEST_CASE("every scalar, link and group survives the text form", "[ang][document
 		{"name", Value(core::Name("thing"))},
 		{"tagged", Value(2.0).WithType("meters")},
 	};
-	node.Bypassed = node.Collapsed = true;
+	node.Bypassed = node.Collapsed = node.Disabled = true;
 	node.Group = "frame";
 	const std::vector<Link> links{{node.Id, "sum", "z", "a"}};
 	REQUIRE(graph
@@ -47,6 +47,9 @@ TEST_CASE("every scalar, link and group survives the text form", "[ang][document
 	REQUIRE(back != nullptr);
 	CHECK(back->Params == node.Params);
 	CHECK((back->Bypassed && back->Collapsed && back->Version == 3 && back->Group == "frame"));
+	CHECK(back->Disabled);
+	// An enabled node writes no disabled flag, so earlier text still reads.
+	CHECK(!read.FindNode("z")->Disabled);
 	CHECK(read.Links()[0] == links[0]);
 	CHECK(read.FindGroup("frame")->Size.Y == 4.0f);
 }

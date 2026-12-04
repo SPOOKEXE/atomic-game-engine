@@ -254,7 +254,8 @@ namespace engine::gui {
 						break;
 					}
 					path[length++] = entity.Id;
-					bool enabled = false;
+					const Button *button = World.Get<Button>(entity);
+					bool enabled = button != nullptr && button->Modal;
 					World.EachChild(entity, [&](Entity child) {
 						const ModalScope *scope = World.Get<ModalScope>(child);
 						enabled = enabled || (scope != nullptr && scope->Enabled);
@@ -280,6 +281,15 @@ namespace engine::gui {
 				return result;
 			}
 		};
+
+		// Whether any enabled scope root can exist: a `UIModalScope` or a
+		// button with `Modal` set. False lets a pass skip every ancestor walk.
+		bool AnyModalScope(Store &store) {
+			if (store.CountMatching<ModalScope>() != 0) return true;
+			bool any = false;
+			store.Each<const Button>([&](Entity, const Button &button) { any = any || button.Modal; });
+			return any;
+		}
 
 		bool PointerAllowsCollector(const Store &store, const Pointer &pointer, Entity collector) {
 			return (pointer.Collector == NULL_ENTITY || pointer.Collector == collector) &&
@@ -1108,7 +1118,7 @@ namespace engine::gui {
 
 	void Router::SyncModals(Store &store, const DrawList &list) {
 		ScopeLookup scopes{store};
-		scopes.Any = store.CountMatching<ModalScope>() != 0;
+		scopes.Any = AnyModalScope(store);
 		const auto inside = [&](Entity entity, Entity scope) {
 			return entity != NULL_ENTITY && (entity == scope || store.IsDescendantOf(entity, scope));
 		};

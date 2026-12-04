@@ -100,8 +100,9 @@ namespace engine::gui::detail {
 		DrawList &out
 	);
 
-	// A node's selection outline, state outline, progress bar, status text,
-	// resize grip and hovered-port ring. Emitted after the node's own children.
+	// A node's disabled veil, bypass route (or invalid-bypass outline),
+	// selection outline, state outline, progress bar, status text, resize grip
+	// and hovered-port ring. Emitted after the node's own children.
 	void EmitNodeCanvasNodeOverlay(
 		const ecs::Store &store,
 		const CompileRequest &request,

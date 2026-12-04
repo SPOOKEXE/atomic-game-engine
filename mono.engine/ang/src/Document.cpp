@@ -172,7 +172,8 @@ namespace engine::ang {
 				if (!text::TakeQuoted(line, node.Id) || !text::TakeQuoted(line, node.Def) ||
 					!text::TakeUnsigned(line, node.Version) || !TakePoint(line, node.Position) ||
 					!text::TakeQuoted(line, node.Group) || !text::TakeFlag(line, node.Bypassed) ||
-					!text::TakeFlag(line, node.Collapsed) || !text::AtEnd(line)) {
+					!text::TakeFlag(line, node.Collapsed) ||
+					(!text::AtEnd(line) && !text::TakeFlag(line, node.Disabled)) || !text::AtEnd(line)) {
 					return false;
 				}
 				nodes.push_back(std::move(node));
@@ -233,6 +234,12 @@ namespace engine::ang {
 			written += text::FlagText(node.Bypassed);
 			written += ' ';
 			written += text::FlagText(node.Collapsed);
+			// Optional trailing flag, written only when set so enabled graphs
+			// keep their earlier text.
+			if (node.Disabled) {
+				written += ' ';
+				written += text::FlagText(node.Disabled);
+			}
 			written += '\n';
 			for (const auto &[name, value] : node.Params) {
 				if (value.Empty()) {

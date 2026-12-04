@@ -35,6 +35,9 @@ namespace engine::ang {
 		core::Vector2 Position{};
 		std::string Group{};
 		bool Bypassed = false;
+		// A disabled node never evaluates or forwards; it reports Skipped and
+		// nodes that need its outputs skip with it.
+		bool Disabled = false;
 		// Drawn as its header alone. A view state: no hash or run depends on it.
 		bool Collapsed = false;
 	};
@@ -78,6 +81,10 @@ namespace engine::ang {
 			std::string Node{};
 			bool Bypassed = false;
 		};
+		struct SetDisabled {
+			std::string Node{};
+			bool Disabled = false;
+		};
 		struct SetCollapsed {
 			std::string Node{};
 			bool Collapsed = false;
@@ -116,6 +123,7 @@ namespace engine::ang {
 		edit::SetParam,
 		edit::SetBypass,
 		edit::SetCollapsed,
+		edit::SetDisabled,
 		edit::SetNodeGroup,
 		edit::AddLink,
 		edit::RemoveLink,

@@ -204,10 +204,15 @@ namespace engine::gui::detail {
 					placed->AbsolutePosition + placed->AbsoluteSize - Origin
 				},
 			};
+			// A disabled node keeps its place and can be selected and moved, but
+			// its ports are left out of the hit shapes, so no wire starts or ends
+			// on it and it cannot be resized until it is enabled again.
+			const NodeCanvasNode *policy = store.Get<NodeCanvasNode>(entity);
+			const bool enabled = policy == nullptr || policy->Enabled;
 			store.EachChild(entity, [&](Entity child) {
 				const NodeCanvasPort *port = store.Get<NodeCanvasPort>(child);
 				const Resolved *where = store.Get<Resolved>(child);
-				if (port == nullptr || where == nullptr || !port->Id.IsValid()) {
+				if (!enabled || port == nullptr || where == nullptr || !port->Id.IsValid()) {
 					return;
 				}
 				angview::PortLayout entry{
@@ -251,8 +256,8 @@ namespace engine::gui::detail {
 			const Element *element = store.Get<Element>(node);
 			const float grip = GRIP / Zoom;
 			const core::Vector2 layoutPoint = (point - Origin) / Zoom + StartPan;
-			if (authored != nullptr && authored->Resizable && placed != nullptr && element != nullptr &&
-				OffsetOnly(element->Size)) {
+			if (authored != nullptr && authored->Enabled && authored->Resizable && placed != nullptr &&
+				element != nullptr && OffsetOnly(element->Size)) {
 				const core::Vector2 corner = placed->AbsolutePosition - Origin + placed->AbsoluteSize;
 				if (layoutPoint.X >= corner.X - grip && layoutPoint.Y >= corner.Y - grip) {
 					Kind = Mode::Resize;

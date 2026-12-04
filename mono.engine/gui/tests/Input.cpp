@@ -310,6 +310,38 @@ TEST_CASE("a modal scope blocks outside pointer and semantic targets", "[gui][in
 	CHECK(world.Data.Get<GuiServiceState>(GuiServiceOf(world.Data))->SelectedObject == outside);
 }
 
+TEST_CASE("a button with Modal set routes as its own modal scope", "[gui][input][modal]") {
+	World world("gui_input.modal_button");
+	const Entity screen = world.Make("ScreenGui");
+	const Entity outside = world.Make("TextButton", screen);
+	const Entity dialog = world.Make("TextButton", screen);
+	world.Box(outside, 0.0f, 0.0f, 80.0f, 40.0f);
+	world.Box(dialog, 100.0f, 0.0f, 80.0f, 40.0f);
+	world.Data.GetMutable<Button>(dialog)->Modal = true;
+	world.Compile();
+
+	Pointer down;
+	down.Position = Vector2{20.0f, 20.0f};
+	down.Down = true;
+	CHECK(world.Route.Update(world.Data, world.List.Commands(), down).empty());
+	CHECK(world.Route.Pressed() == NULL_ENTITY);
+	Pointer up = down;
+	up.Down = false;
+	world.Route.Update(world.Data, world.List.Commands(), up);
+
+	down.Position = Vector2{120.0f, 20.0f};
+	const auto began = world.Route.Update(world.Data, world.List.Commands(), down);
+	CHECK(world.Has(std::vector<GuiEvent>(began.begin(), began.end()), EventKind::InputBegan, dialog));
+	up.Position = down.Position;
+	world.Route.Update(world.Data, world.List.Commands(), up);
+
+	world.Data.GetMutable<Button>(dialog)->Modal = false;
+	world.Compile();
+	down.Position = Vector2{20.0f, 20.0f};
+	const auto freed = world.Route.Update(world.Data, world.List.Commands(), down);
+	CHECK(world.Has(std::vector<GuiEvent>(freed.begin(), freed.end()), EventKind::InputBegan, outside));
+}
+
 TEST_CASE("a modal only constrains its own collector", "[gui][input][modal]") {
 	World world("gui_input.modal_collectors");
 	const Entity screen = world.Make("ScreenGui");
