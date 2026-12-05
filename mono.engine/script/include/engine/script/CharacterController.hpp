@@ -10,8 +10,9 @@
 // transform, velocity, ground facts, facing and state, together. `ctx:Move`
 // is `physics::MoveCharacter`. After the commit `Animate(ctx)` runs. A
 // predicting client calls the same `Step` on a copy of its own character, with
-// `Predicting` set and nothing committed. There is no C++ fallback: with no
-// module bound, characters do not move.
+// `Predicting` set and nothing committed, and then `Animate` once on the newest
+// predicted state, which drives tracks the client loaded itself. There is no
+// C++ fallback: with no module bound, characters do not move.
 //
 // This file is VM-neutral. The Luau half (`ctx` as a table, the cached module
 // functions) is `scriptluau`'s `LuauCharacterController.cpp`.
@@ -124,15 +125,20 @@ namespace engine::script {
 		void Face(const core::Vector3 &direction);
 	};
 
-	// What `Animate(ctx)` reads, after the commit.
+	// What `Animate(ctx)` reads, after the commit or the predicted step.
 	struct CharacterAnimateFrame {
 		ecs::Entity Humanoid;
 		ecs::Entity Model;
 		ecs::Entity Animator;
 		core::Name State;
 		float StateElapsed = 0.0f;
+		// `ctx.CFrame`: the committed root, or the predicted one; absent for
+		// a humanoid with no placed root.
+		std::optional<core::CFrame> Frame;
 		core::Vector3 Velocity;
 		bool Grounded = false;
+		// `ctx.Predicting`: a client animating its predicted copy.
+		bool Predicting = false;
 		// The ticks the matching step covered times the fixed delta.
 		float DeltaTime = 0.0f;
 		scene::SimulationTier Tier = scene::SimulationTier::Full;
@@ -163,8 +169,11 @@ namespace engine::script {
 		// @return Whether `Step` returned normally.
 		bool Step(CharacterStepFrame &frame);
 
-		// Runs the bound `Animate`, when there is one.
-		void Animate(const CharacterAnimateFrame &frame);
+		// Runs the bound `Animate`, when there is one. A failure is reported
+		// once per binding revision.
+		//
+		// @return False when nothing is bound or `Animate` raised.
+		bool Animate(const CharacterAnimateFrame &frame);
 
 		// Drops what the runtime keeps for characters no longer stepped.
 		void Forget(ecs::Store &store);
@@ -232,7 +241,8 @@ namespace engine::script {
 	// `character.step` (PreSimulation, after intent is applied and before the
 	// physics step) runs on a world that owns its rows; a replica leaves
 	// stepping to its authority and only predicts. `character.animate` follows
-	// it and never runs while predicting.
+	// it and never runs in a replica; a predicting client animates through
+	// `AnimatePredictedCharacter` instead.
 	//
 	// @param store     The world.
 	// @param scheduler Its systems.
@@ -307,5 +317,23 @@ namespace engine::script {
 		PredictedCharacter &character,
 		const scene::IntentCommand &intent,
 		float seconds
+	);
+
+	// Runs the bound `Animate` once on a predicted copy, `Predicting` set: what
+	// a client calls after its newest predicted `Step`, never per replayed
+	// input. The graph it drives loads its own tracks there (`LoadAnimation`
+	// on a replica makes client-local rows), so the authority's rows are never
+	// written; the replica's clock advances those tracks and fires their
+	// markers, and the sampler draws them in place of the authority's tracks
+	// of the same clips.
+	//
+	// @param store     The replica.
+	// @param humanoid  The predicted character's `Humanoid`.
+	// @param character The newest predicted copy.
+	// @param seconds   The step that produced it; zero when nothing advanced.
+	// @return False when nothing is bound, the humanoid has no `Animator`, or
+	//         `Animate` failed.
+	bool AnimatePredictedCharacter(
+		ecs::Store &store, ecs::Entity humanoid, const PredictedCharacter &character, float seconds
 	);
 }

@@ -1,6 +1,7 @@
 // Covers the replica presentation seam without a GPU.
 
 #include <engine/core/Bytes.hpp>
+#include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Scheduler.hpp>
@@ -25,6 +26,7 @@
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/CameraContinuation.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
+#include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/CharacterState.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
@@ -1819,4 +1821,162 @@ TEST_CASE(
 	// where the authority did.
 	INFO("worst prediction error " << worst << " on tick " << worstTick);
 	CHECK(worst < 0.1f);
+}
+
+TEST_CASE(
+	"a predicting client walks its own tracks a round trip ahead and hears each footstep once",
+	"[client][replication][prediction][animation]"
+) {
+	Replica replica;
+	replica.BindController();
+	Store &store = replica.World;
+	constexpr float STEP = 1.0f / static_cast<float>(TICK_RATE);
+
+	// The default clips in ReplicatedStorage, where a join delivers them.
+	{
+		const bool built = replica.Controller->Run(R"(
+local PlayerModule = game:GetService('StarterPlayer'):FindFirstChild('StarterPlayerScripts'):FindFirstChild('PlayerModule')
+require(PlayerModule:FindFirstChild('Animations')).Get()
+)");
+		INFO(replica.Controller->LastError());
+		REQUIRE(built);
+	}
+	const Entity storage =
+		engine::scene::ServiceOf(store, engine::ecs::Classes::Find(engine::core::Name("ReplicatedStorage")));
+	const Entity walk = store.FindFirstChild(store.FindFirstChild(storage, "DefaultAnimations"), "Walk");
+	REQUIRE(walk != engine::ecs::NULL_ENTITY);
+
+	// The authority's rows: this client's character, idle as the authority
+	// last saw it, and another player's, walking.
+	const auto animatorOf = [&](Entity model) {
+		const auto &rig = *store.Get<engine::scene::Character>(model);
+		return store.FindFirstChildWhichIsA(rig.Humanoid, engine::scene::AnimatorClass(), false);
+	};
+	const auto authorityTrack = [&](Entity animator, bool playing, float time) {
+		const Entity track =
+			store.CreateInstance(engine::ecs::Classes::Find(engine::core::Name("AnimationTrack")), "Walk");
+		REQUIRE(store.SetParent(track, animator));
+		engine::scene::AnimationTrack row;
+		row.Clip = walk;
+		row.Looped = true;
+		row.Playing = playing;
+		row.Weight = playing ? 1.0f : 0.0f;
+		row.TimePosition = time;
+		store.Set(track, row);
+		return track;
+	};
+	engine::scene::CharacterDesc desc;
+	desc.Frame = CFrame(Vector3{0.0f, -0.5f * engine::scene::CHARACTER_HEIGHT, 0.0f});
+	const Entity own = engine::scene::MakeCharacter(store, desc);
+	desc.Frame = CFrame(Vector3{20.0f, -0.5f * engine::scene::CHARACTER_HEIGHT, 0.0f});
+	desc.Name = "Other";
+	const Entity other = engine::scene::MakeCharacter(store, desc);
+	const Entity ownAnimator = animatorOf(own);
+	const Entity otherAnimator = animatorOf(other);
+	const Entity ownWalk = authorityTrack(ownAnimator, false, 0.0f);
+	const Entity otherWalk = authorityTrack(otherAnimator, true, 0.3f);
+	const engine::scene::AnimationTrack otherBefore = *store.Get<engine::scene::AnimationTrack>(otherWalk);
+	const auto rig = *store.Get<engine::scene::Character>(own);
+	// Standing on the floor at a walk pace, so the blend plays the walk alone.
+	auto *standing = store.GetMutable<engine::scene::Humanoid>(rig.Humanoid);
+	standing->WalkSpeed = 6.0f;
+	standing->Grounded = true;
+	standing->GroundNormal = Vector3{0.0f, 1.0f, 0.0f};
+	const Entity player = store.Create();
+	store.Set(player, Possessing(own));
+	store.SetResource(engine::scene::LocalPlayer{player});
+	engine::physics::SyncBroadphase(store);
+	store.SetAdoptOnly(true);
+
+	// This client's own walk track, once `Animate` has loaded it.
+	const auto localWalk = [&]() {
+		Entity found = engine::ecs::NULL_ENTITY;
+		store.EachChild(ownAnimator, [&](Entity child) {
+			const auto *track = store.Get<engine::scene::AnimationTrack>(child);
+			if (track != nullptr && track->Clip == walk && engine::scene::LocalAnimationTrack(store, child))
+				found = child;
+		});
+		return found;
+	};
+
+	// Inputs go out every tick and come back acknowledged `LATENCY` ticks
+	// later; each acknowledgement lands the authority's pose half a stud off
+	// the prediction, so every one is a correction and a replay.
+	constexpr int LATENCY = 12;
+	constexpr int TICKS = 150;
+	engine::game::MoveInput move;
+	move.Direction = Vector3{0.0f, 0.0f, -1.0f};
+	move.StepSeconds = STEP;
+	std::vector<engine::replication::Input> sent;
+	uint64_t cursor = 0;
+	int footsteps = 0;
+	int authorityEvents = 0;
+	float previousWeight = 0.0f;
+	float weightAtAck = 0.0f;
+	client::ReconcileLocalPlayerPrediction(store, 1, {});
+	for (int tick = 1; tick <= TICKS; ++tick) {
+		store.AdvanceTick(STEP);
+		store.SetFrame(STEP, 0.0f);
+		sent.push_back({static_cast<uint64_t>(tick), engine::game::EncodeMoveInput(move)});
+		client::PredictLocalPlayerMove(store, move, STEP);
+		if (tick > LATENCY) {
+			const auto *prediction = store.Resource<client::LocalPlayerPrediction>();
+			REQUIRE(prediction != nullptr);
+			// The authority's pose a round trip back, and its walk track,
+			// which crosses the same footsteps this client already heard.
+			CFrame behind = prediction->Frame;
+			behind.Position = behind.Position + Vector3{0.5f, 0.0f, 6.0f * STEP * LATENCY};
+			store.GetMutable<Transform>(rig.Root)->Frame = behind;
+			auto *authority = store.GetMutable<engine::scene::AnimationTrack>(ownWalk);
+			authority->Playing = true;
+			authority->Weight = 1.0f;
+			authority->TimePosition = static_cast<float>(tick - LATENCY) * STEP * 0.75f;
+			std::vector<engine::replication::Input> pending(sent.end() - LATENCY, sent.end());
+			client::ReconcileLocalPlayerPrediction(store, static_cast<uint64_t>(tick + 1), pending);
+		}
+		replica.Systems.RunPhases(store, Phase::PreSimulation, Phase::PostSimulation);
+		for (const auto &event : engine::scene::TakeAnimationEvents(store, cursor)) {
+			if (!engine::scene::LocalAnimationTrack(store, event.Track))
+				authorityEvents++;
+			else if (event.Track == localWalk() &&
+					 event.Kind == engine::scene::AnimationEventKind::MarkerReached)
+				footsteps++;
+		}
+
+		const Entity mine = localWalk();
+		REQUIRE(mine != engine::ecs::NULL_ENTITY);
+		if (tick <= LATENCY) {
+			// Before any acknowledgement the client's walk is already fading
+			// in, while the authority's row still says idle.
+			const float weight = store.Get<engine::scene::AnimationTrack>(mine)->Weight;
+			CHECK(weight >= previousWeight);
+			previousWeight = weight;
+			weightAtAck = weight;
+			CHECK(store.Get<engine::scene::AnimationTrack>(ownWalk)->Weight == 0.0f);
+		}
+	}
+	CHECK(weightAtAck > 0.5f);
+
+	// Each footstep the local head crossed fired once, corrections and the
+	// authority's late crossings included: two markers a cycle, at a quarter
+	// and three quarters.
+	const auto &mine = *store.Get<engine::scene::AnimationTrack>(localWalk());
+	const float cycles = static_cast<float>(mine.LoopCount) + mine.TimePosition;
+	int expected = static_cast<int>(mine.LoopCount) * 2;
+	if (mine.TimePosition >= 0.25f) expected++;
+	if (mine.TimePosition >= 0.75f) expected++;
+	CAPTURE(cycles);
+	CHECK(cycles > 1.5f);
+	CHECK(footsteps == expected);
+	CHECK(authorityEvents == 0);
+
+	// Another player's replicated track is exactly what was sent, and nothing
+	// of this client's sits under their animator.
+	const auto &otherAfter = *store.Get<engine::scene::AnimationTrack>(otherWalk);
+	CHECK(otherAfter.TimePosition == otherBefore.TimePosition);
+	CHECK(otherAfter.Weight == otherBefore.Weight);
+	CHECK(otherAfter.Playing == otherBefore.Playing);
+	bool foreign = false;
+	store.EachChild(otherAnimator, [&](Entity child) { foreign = foreign || Store::IsPredicted(child); });
+	CHECK_FALSE(foreign);
 }

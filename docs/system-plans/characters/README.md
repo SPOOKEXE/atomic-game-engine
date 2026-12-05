@@ -86,7 +86,9 @@ change state. There is no second, hidden controller.
 4. **State becomes animation.** After the commit the authority calls
    `CharacterController.Animate(ctx)`. The default uses the `AnimationGraph`
    library to turn committed state and speed into persistent track weights,
-   speeds and sync groups. Tracks replicate; clients only sample and draw.
+   speeds and sync groups. Tracks replicate and clients sample them; the
+   predicting client also runs `Animate` on its newest predicted state, on
+   local tracks drawn in place of the authority's.
 5. **The camera follows what is drawn.** `CameraController` runs on
    `RunService:BindToRenderStep` at camera priority, reads the local player's
    active character (the predicted root on a networked client) and writes
@@ -172,6 +174,7 @@ input otherwise.
 | Luau motor, states, `Step`/`Animate` binding, prediction replay | built in v0.26.2 |
 | R6 bones, track API, markers, masks, additive, sync | built in v0.26.2 |
 | Luau animation graphs and default controllers | built in v0.26.2 |
+| Animation prediction for the local character | built in v0.26.2 |
 | Simulation and animation LOD tiers | built in v0.26.2 |
 | Crowd and joint-chain stress demos | built in v0.26.2 |
 | Studio tier labels, Simulation inspector (tier, animator tracks), joint cap view | built in v0.26.2 |

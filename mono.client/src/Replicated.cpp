@@ -9,6 +9,7 @@
 #include <engine/game/Game.hpp>
 #include <engine/game/PhysicalParticles.hpp>
 #include <engine/game/Play.hpp>
+#include <engine/game/RootMotion.hpp>
 #include <engine/game/WeatherGround.hpp>
 #include <engine/gui/PlayerGui.hpp>
 #include <engine/gui/Registration.hpp>
@@ -27,6 +28,7 @@
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/CameraContinuation.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
+#include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
@@ -124,7 +126,9 @@ namespace client {
 		// Without one (the portal replays, whose poses are in another world's
 		// coordinates), or with no controller bound, the pose carries on at its
 		// velocity: there is no second movement policy here.
-		void AdvanceLocalPlayerPrediction(
+		//
+		// @return Whether the bound `Step` advanced it.
+		bool AdvanceLocalPlayerPrediction(
 			LocalPlayerPrediction &prediction,
 			const engine::game::MoveInput &move,
 			float delta,
@@ -147,11 +151,12 @@ namespace client {
 					prediction.Angular = character.Angular;
 					prediction.Humanoid = character.Humanoid;
 					prediction.State = character.State;
-					return;
+					return true;
 				}
 			}
 			prediction.Frame =
 				engine::physics::Advanced(prediction.Frame, prediction.Linear, prediction.Angular, delta);
+			return false;
 		}
 
 		bool ReplayLocalPlayerInput(
@@ -670,6 +675,11 @@ namespace client {
 		engine::weather::RegisterWeatherClockSystem(scheduler);
 		engine::game::RegisterWeatherGroundSystem(scheduler);
 		engine::game::RegisterPhysicalParticleSystem(scheduler);
+		// Clip timelines for every track, and the clock for this client's own
+		// tracks: the predicted character's locomotion advances and fires its
+		// markers here, while the authority's tracks keep what was sent.
+		engine::game::RegisterRootMotionSystem(scheduler);
+		engine::scene::RegisterAnimationClockSystem(scheduler);
 
 		// **The two resources that make a replica somewhere a player stands
 		// rather than somewhere they watch.** Both are on
@@ -964,11 +974,20 @@ namespace client {
 
 	void ForgetReplicatedRows(Store &store, std::span<const Entity> forgotten) {
 		auto *buffer = store.ResourceMutable<SnapshotBuffer>();
+		std::vector<Entity> local;
 		for (const Entity entity : forgotten) {
 			if (!Store::IsPredicted(entity) && store.Alive(entity)) {
 				if (buffer != nullptr) {
 					buffer->Forget(entity);
 				}
+				// This client's own rows under it (the tracks a predicting
+				// client loaded on its character's animator) go with it.
+				local.clear();
+				store.EachChild(entity, [&](Entity child) {
+					if (Store::IsPredicted(child)) local.push_back(child);
+				});
+				for (const Entity child : local)
+					store.DestroyInstance(child);
 				store.Destroy(entity);
 			}
 		}
@@ -1097,7 +1116,20 @@ namespace client {
 		if (prediction == nullptr || !prediction->Active) {
 			return;
 		}
-		AdvanceLocalPlayerPrediction(*prediction, move, delta, &store);
+		if (!AdvanceLocalPlayerPrediction(*prediction, move, delta, &store)) return;
+		// `Animate` once, on the newest predicted state: replays never animate,
+		// so a correction reaches the tracks as this state's crossfade.
+		const auto *rig =
+			store.Get<engine::scene::Character>(engine::scene::CharacterOf(store, prediction->Player));
+		if (rig == nullptr || rig->Root != prediction->Root) return;
+		const engine::script::PredictedCharacter newest{
+			prediction->Frame,
+			prediction->Linear,
+			prediction->Angular,
+			prediction->Humanoid,
+			prediction->State
+		};
+		(void)engine::script::AnimatePredictedCharacter(store, rig->Humanoid, newest, delta);
 	}
 	bool BeginPortalInputHistory(
 		Store &store,

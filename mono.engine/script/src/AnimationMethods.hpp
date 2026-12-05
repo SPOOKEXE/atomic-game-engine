@@ -8,7 +8,8 @@ namespace engine::script {
 	class ScriptCall;
 
 	// `animator:LoadAnimation(animation)` -> AnimationTrack. Creates a new track
-	// under the animator every call; reusing one is the caller's job.
+	// under the animator every call; reusing one is the caller's job. From a
+	// client, or in a replica, the track is a client-local row on any animator.
 	void AnimatorLoadAnimation(ScriptCall &call);
 
 	// `track:Play(fadeTime: number?, weight: number?, speed: number?)`, with

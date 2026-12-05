@@ -92,7 +92,15 @@ namespace engine::script {
 		if (store.Get<scene::Animator>(animator) == nullptr) {
 			call.Raise("LoadAnimation needs an Animator");
 		}
-		RequireAnimationOwnership(call, animator);
+		// A client loads a track of its own on any animator, its character's
+		// included: the track is a local row the authority never sees, which
+		// is how a predicting client plays its locomotion ahead of the
+		// authority. A server may not load onto a client's local animator.
+		const bool client = call.Role().Client && !call.Role().Server;
+		const bool local = client || store.AdoptOnly() || ecs::IsClientLocalInstance(store, animator);
+		if (!client && !store.AdoptOnly() && ecs::IsClientLocalInstance(store, animator)) {
+			call.Raise("server scripts cannot change client-local instances");
+		}
 		const ecs::Entity animation = call.AsInstance(0);
 		const scene::AnimationClip *clip = store.Get<scene::AnimationClip>(animation);
 		if (clip == nullptr) {
@@ -103,12 +111,14 @@ namespace engine::script {
 			call.Raise("LoadAnimation: the Animation's RigId does not match the animator's rig");
 		}
 
-		const ecs::Entity track = store.CreateInstance(
-			ecs::Classes::Find(core::Name("AnimationTrack")), store.InstanceNameOf(animation).Text()
-		);
+		const ecs::ClassId trackClass = ecs::Classes::Find(core::Name("AnimationTrack"));
+		const std::string_view name = store.InstanceNameOf(animation).Text();
+		const ecs::Entity track =
+			local ? store.CreatePredictedInstance(trackClass, name) : store.CreateInstance(trackClass, name);
 		if (track == ecs::NULL_ENTITY) {
 			call.Raise("LoadAnimation could not create an AnimationTrack in this world");
 		}
+		if (local) store.Set(track, ecs::ClientLocal{});
 		scene::AnimationTrack initial;
 		initial.Clip = animation;
 		store.Set(track, initial);

@@ -207,7 +207,8 @@ it:
   replica runs none of them.
 - **Predicting client**: `script::PredictCharacter` calls `Step` for the local
   active character during prediction and replay, through the replica world's
-  own binding.
+  own binding, and `script::AnimatePredictedCharacter` calls `Animate` once
+  after each new predicted step.
 
 Both sides require the same replicated `ModuleScript`, so editing it changes
 both. The binding fingerprints the controller and every `ModuleScript` under
@@ -306,11 +307,14 @@ replace the file.
 
 ### `Animate`
 
-Runs on the authority after commit, never during prediction, and never for a
-`Dormant` character. Its `ctx` is a fresh table: `Character`, `Animator`
-(under the `Humanoid`), `Graph` (a per-character table the runtime keeps until
-the humanoid is gone), `State`, `StateElapsed`, `Velocity`, `Grounded`,
-`DeltaTime` (the step's span) and `Tier`. The default
+Runs on the authority after commit, never for a `Dormant` character, and on
+the predicting client once after each new predicted step of its own character
+(never per replayed input). Its `ctx` is a fresh table: `Character`,
+`Animator` (under the `Humanoid`), `Graph` (a per-character table the runtime
+keeps until the humanoid is gone), `State`, `StateElapsed`, `CFrame` (the
+committed or predicted root), `Velocity`, `Grounded`, `DeltaTime` (the step's
+span), `Tier` and `Predicting`. While predicting, the tracks it loads are the
+client's own ([animation.md](animation.md#prediction)). The default
 builds one `AnimationGraph` runtime per character on first call from
 `PlayerModule.Animations` and drives it from `State`, the velocity in the
 character's frame (facing from `CFrame`, `Intent.FacingDirection` or the root

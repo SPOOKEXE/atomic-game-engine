@@ -3,7 +3,8 @@
 -- `StarterPlayer.CharacterController` names: it calls `Step(ctx)` once per
 -- character on its tier's ticks on the authority (every tick at Full, see
 -- ctx.Tier) and on the predicting client, and `Animate(ctx)` on the authority
--- after the step's commit. A replacement module returns the same two
+-- after the step's commit and on the predicting client after its newest
+-- predicted step (ctx.Predicting). A replacement module returns the same two
 -- functions. With the property nil, characters only fall: no walking,
 -- jumping, turning or state change.
 --
@@ -29,6 +30,6 @@ return {
 		States.Step(ctx, jumped, climbing)
 	end,
 
-	-- Track weights and speeds from the committed state.
+	-- Track weights and speeds from the committed or predicted state.
 	Animate = Animate.Step,
 }

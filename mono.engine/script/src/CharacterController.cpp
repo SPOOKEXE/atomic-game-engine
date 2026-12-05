@@ -305,13 +305,15 @@ namespace engine::script {
 		return true;
 	}
 
-	void CharacterControllerBinding::Animate(const CharacterAnimateFrame &frame) {
+	bool CharacterControllerBinding::Animate(const CharacterAnimateFrame &frame) {
 		Runtime *runtime = Luau();
-		if (runtime == nullptr || !Bound) return;
+		if (runtime == nullptr || !Bound) return false;
 		if (std::find(Animated.begin(), Animated.end(), frame.Humanoid) == Animated.end())
 			Animated.push_back(frame.Humanoid);
 		std::string error;
-		if (!runtime->AnimateCharacter(frame, error)) Report(error);
+		if (runtime->AnimateCharacter(frame, error)) return true;
+		Report(error);
+		return false;
 	}
 
 	void CharacterControllerBinding::Forget(ecs::Store &store) {
@@ -469,6 +471,8 @@ namespace engine::script {
 			frame.Grounded = humanoid.Grounded;
 			const ecs::Entity root = humanoid.RootPart == ecs::NULL_ENTITY ? row : humanoid.RootPart;
 			if (const scene::Motion *motion = store.Get<scene::Motion>(root)) frame.Velocity = motion->Linear;
+			if (const scene::Transform *placed = store.Get<scene::Transform>(root))
+				frame.Frame = placed->Frame;
 			if (const scene::CharacterState *state = store.Get<scene::CharacterState>(row)) {
 				frame.State = state->Name;
 				frame.StateElapsed = state->Elapsed;
@@ -620,5 +624,29 @@ namespace engine::script {
 			state.Elapsed += seconds;
 		}
 		return true;
+	}
+
+	bool AnimatePredictedCharacter(
+		ecs::Store &store, ecs::Entity humanoid, const PredictedCharacter &character, float seconds
+	) {
+		const std::shared_ptr<Runtime> owner = CharacterControllerOf(store);
+		if (owner == nullptr) return false;
+		CharacterControllerBinding &binding = owner->CharacterController();
+		if (!binding.Refresh(store)) return false;
+		binding.Forget(store);
+		CharacterAnimateFrame frame;
+		frame.Humanoid = humanoid;
+		frame.Model = store.ParentOf(humanoid);
+		frame.Animator = store.FindFirstChildWhichIsA(humanoid, scene::AnimatorClass(), false);
+		if (frame.Animator == ecs::NULL_ENTITY) return false;
+		frame.State = character.State.Name.IsValid() ? character.State.Name
+													 : core::Name(scene::INITIAL_CHARACTER_STATE);
+		frame.StateElapsed = character.State.Elapsed;
+		frame.Frame = character.Frame;
+		frame.Velocity = character.Velocity;
+		frame.Grounded = character.Humanoid.Grounded;
+		frame.Predicting = true;
+		frame.DeltaTime = std::isfinite(seconds) ? std::max(seconds, 0.0f) : 0.0f;
+		return binding.Animate(frame);
 	}
 }

@@ -2,14 +2,21 @@
 -- The default animation controller: committed state and speed in, track
 -- weights and speeds out, through the `AnimationGraph` library and the clips
 -- `Animations` builds. The engine calls `Animate.Step(ctx)` on the authority
--- after each character's step commits; it never runs during prediction.
+-- after each character's step commits, and on a predicting client once after
+-- each new predicted step of its own character (ctx.Predicting), never per
+-- replayed input. There `LoadAnimation` gives the graph client-local tracks:
+-- the client's clock advances them and fires their markers, and they are
+-- drawn in place of the authority's tracks of the same clips. A graph or clip
+-- change made with SetGraph or SetClip must run on both sides (a module both
+-- require), or the client predicts the default graph.
 --
 -- ctx fields read: Character (the model), Animator (optional; found under the
 -- character's Humanoid otherwise), Graph (optional per-character table the
 -- engine keeps; a weak table keyed by animator stands in without it), State,
--- StateElapsed, Velocity, Grounded, DeltaTime, Tier, and for facing CFrame
--- (the committed root), else Intent.FacingDirection, else the Humanoid's
--- RootPart. A plain table with these fields works, which is how tests drive it.
+-- StateElapsed, Velocity, Grounded, DeltaTime, Tier, Predicting, and for
+-- facing CFrame (the committed or predicted root), else
+-- Intent.FacingDirection, else the Humanoid's RootPart. A plain table with
+-- these fields works, which is how tests drive it.
 --
 -- Default graph: a StateMachine over ctx.State with states Idle, Move
 -- (BlendSpace2D over the velocity in the character's frame: Walk and Run
@@ -21,7 +28,8 @@
 -- comes from ctx, so a character facing one way and moving another (shift
 -- lock, first person) strafes or backpedals.
 --
--- Customising, from any server script:
+-- Customising, from any server script (and the same module on the client
+-- for SetGraph and SetClip, see above):
 --   local Animate = require(PlayerModule.CharacterController.Animate)
 --   Animate.SetGraph(myGraph)                -- an AnimationGraph node tree; nil restores the default
 --   Animate.SetClip("Run", myAnimation)      -- swap one clip, keep the graph
@@ -274,10 +282,15 @@ function Animate.Parameters(ctx: any, into: AnimationGraph.Parameters?): Animati
 	return parameters
 end
 
--- Updates one character's tracks from its committed state.
+-- Updates one character's tracks from its committed or predicted state.
 function Animate.Step(ctx: any)
 	local animator = animatorOf(ctx)
 	if animator == nil then
+		return
+	end
+	-- A predicting client plays the authority's clips, so it waits for them
+	-- to arrive rather than building its own.
+	if ctx.Predicting and not Animations.Ready() then
 		return
 	end
 	local current = currentPlan()

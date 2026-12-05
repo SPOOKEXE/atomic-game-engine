@@ -344,6 +344,25 @@ function Animations.Get(): { [string]: Instance }
 	return clips
 end
 
+-- Whether `Get` can answer without building anything: the clips are cached,
+-- or ReplicatedStorage.DefaultAnimations holds every one. A predicting client
+-- waits for the authority's folder rather than building clips of its own.
+function Animations.Ready(): boolean
+	if cache ~= nil then
+		return true
+	end
+	local folder = game:GetService("ReplicatedStorage"):FindFirstChild(FOLDER)
+	if folder == nil then
+		return false
+	end
+	for _, definition in DEFINITIONS do
+		if folder:FindFirstChild(definition.Name) == nil then
+			return false
+		end
+	end
+	return true
+end
+
 -- Replaces one clip for this world. `Animate` picks the change up on its
 -- next call.
 function Animations.Set(name: string, animation: Instance)

@@ -343,7 +343,7 @@ namespace engine::script {
 		const int top = lua_gettop(State);
 		lua_getref(State, context.Character.Animate);
 
-		lua_createtable(State, 0, 10);
+		lua_createtable(State, 0, 12);
 		const int ctx = lua_gettop(State);
 		if (frame.Model != ecs::NULL_ENTITY) {
 			PushInstanceValue(State, frame.Model);
@@ -369,8 +369,13 @@ namespace engine::script {
 		PushName(State, frame.State);
 		lua_setfield(State, ctx, "State");
 		SetNumber(State, ctx, "StateElapsed", frame.StateElapsed);
+		if (frame.Frame) {
+			*PushCFrame(State) = *frame.Frame;
+			lua_setfield(State, ctx, "CFrame");
+		}
 		SetVector(State, ctx, "Velocity", frame.Velocity);
 		SetBoolean(State, ctx, "Grounded", frame.Grounded);
+		SetBoolean(State, ctx, "Predicting", frame.Predicting);
 		SetNumber(State, ctx, "DeltaTime", frame.DeltaTime);
 		PushTier(State, frame.Tier);
 		lua_setfield(State, ctx, "Tier");

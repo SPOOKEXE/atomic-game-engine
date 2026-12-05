@@ -11,8 +11,9 @@ module tree is in [player-scripts.md](player-scripts.md).
 1. One playback path: `Animator` plus persistent `AnimationTrack` rows. No
    second clip player, no graph-owned tracks.
 2. Track time, fades, markers and sync advance on the authority's fixed tick
-   (`advance-animation-tracks`). Pose sampling, blending, masks, bones and skinning are
-   presentation and may be throttled; they never change gameplay.
+   (`advance-animation-tracks`); a replica advances only its own local tracks
+   ([prediction](#prediction)). Pose sampling, blending, masks, bones and
+   skinning are presentation and may be throttled; they never change gameplay.
 3. Gameplay state and animation state stay separate. Animation reads committed
    `CharacterState`; it may only enqueue a state request for the next tick.
 4. Tracks are created once and reused. Steady characters create no tracks and
@@ -269,7 +270,7 @@ person) strafes or backpedals.
 | `CharacterState` | Graph state | Clip |
 |---|---|---|
 | `Idle`, or `Running` below 0.5 m/s | `Idle` | `Idle` (looped) |
-| `Running` | `Move` | `BlendSpace2D` over `MoveX`, `MoveZ`: `Walk` (0, 6), `Run` (0, 14), `WalkBackward` (0, -6), `StrafeLeft` (-6, 0), `StrafeRight` (6, 0); speed-matched, sync group `Locomotion` |
+| `Running` | `Move` | `BlendSpace2D` over `MoveX`, `MoveZ` on two rings: `Walk` (0, 6) and `Run` (0, 14) forward, `WalkBackward` at (0, -6) and (0, -14), `StrafeLeft` at (-6, 0) and (-14, 0), `StrafeRight` at (6, 0) and (14, 0); speed-matched, sync group `Locomotion`. Every direction has a point on the outer ring, so a full-speed strafe or backpedal plays its clip alone |
 | `Jumping` | `Jump` | `Jump` |
 | `Freefall` | `Fall` | `Fall` (looped) |
 | `Landed` | `Land` | `Land`, then `Move` or `Idle` |
@@ -308,9 +309,63 @@ every character; a world that already holds that folder uses what is there.
 `Animations.Set(name, animation)` swaps one. An `Idle2` variant, `Sit`, the
 tool-holding pose and the `Emote` slot are later.
 
-Because `Animate` runs on the authority, tracks replicate and clients only
-sample. A predicting client does not run `Animate`; its local character shows
-the replicated tracks over the predicted root.
+`Animate` runs on the authority, its tracks replicate, and clients sample
+them. The predicting client also runs it for its own character; see
+[Prediction](#prediction).
+
+## Prediction
+
+The predicting client runs `CharacterController.Animate` once after each new
+predicted `Step` (`client::PredictLocalPlayerMove` calls
+`script::AnimatePredictedCharacter`), on the newest predicted state, with
+`ctx.Predicting` true and `ctx.CFrame` the predicted root. Replayed inputs never
+animate. So the local walk, jump pose and footsteps start on the input's tick,
+not a round trip later.
+
+**Predicted tracks are rows, not an overlay.** On a replica,
+`animator:LoadAnimation` makes a client-local `AnimationTrack`
+(`ecs::ClientLocal`, predicted entity range) under any animator, so the
+client's `Animate` graph loads its own tracks under its character's replicated
+`Animator`, as the authority's graph does. Then:
+
+- The clock: in an adopt-only store `advance-animation-tracks` advances only
+  local tracks (`scene::LocalAnimationTrack`) and reports only their markers.
+  The authority's rows keep the received values and fire nothing on the client.
+  The replica registers `animation.clip-timelines` and the clock for this.
+- Presentation: `render::EvaluateAnimations` hides each authority track whose
+  clip a local track under the same animator holds, playing or not. The owned
+  character draws its predicted tracks; an authority track whose clip the
+  client graph does not hold (a server `PlayAction`) still draws over them.
+  Other characters have no local tracks and draw their replicated rows.
+- Markers: `GetMarkerReachedSignal` and `AnimationGraph.ConnectMarker` on the
+  client's runtime (`Animate.GetRuntime(character)`) fire from the local
+  clock.
+
+An overlay keyed by the authority's tracks was rejected. It would need a second
+writer for every track method and property the graph uses, a second clock path,
+and a separate marker source. It would also break when the authority's tracks
+have not arrived yet. With local rows, the graph, the clock, the marker pump and
+the sampler stay one path (rule 1). The cost is a second set of tracks under the
+local character's animator, visible to the client's scripts and dropped with
+the animator (`client::ForgetReplicatedRows` destroys local children).
+
+Reconciliation:
+
+- A correction never writes a local track. The replay changes the newest
+  predicted state; the next `Animate` turns it into the graph's ordinary calls.
+- Same clip: the track keeps its time, and its weight only moves when the
+  target changes.
+- Different clip: the state machine's transition crossfades it.
+- Markers fire once per occurrence. The local clock never rewinds on a
+  correction, and the authority's crossings do not report on the client.
+- A misprediction that stops a looped clip and plays it again restarts that
+  clip, as the same state sequence does on the authority.
+
+The predicting client's `Animate` waits for `ReplicatedStorage.DefaultAnimations`
+(`Animations.Ready`) so its tracks name the authority's clips.
+`Animate.SetGraph` and `SetClip` must run on both sides (a module both
+require). Otherwise the client predicts the default graph, and an authority
+track whose clip it does not hold draws beside it.
 
 ## Animation LOD
 
@@ -356,7 +411,12 @@ fallback, transitions, slot actions, facing, track reuse) and
 `engine.game.animate` (the run, strafe, reload and stun slice through
 `RefreshClipTimelines`, `AdvanceAnimationTracks` and the signal barrier:
 footsteps never closer than a stride or further than one apart, none under the
-stun, a cancelled reload's later marker never fires).
+stun, a cancelled reload's later marker never fires). `client.replicated`
+covers prediction: with acknowledgements twelve ticks late and every one a
+correction, the local walk track fades in before the first acknowledgement
+while the authority's row still says idle, each footstep the local head crosses
+fires once, the authority's crossings fire nothing, and another player's
+replicated track is unchanged.
 
 A release profile of tracks sampled per frame and per tier, `Animate` time per
 character, graph updates that changed no weight, marker events, throttled

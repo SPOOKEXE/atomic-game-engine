@@ -340,6 +340,10 @@ The predicting client runs the same bound module the authority runs.
   the copy to the acknowledged rows and replays `Step` for every
   unacknowledged input. More than `script::PREDICTION_REPLAY_WINDOW` (32)
   unacknowledged inputs snap to the authority instead.
+- After the newest predicted `Step` (never per replayed input) the client
+  runs `Animate` on the predicted state (`script::AnimatePredictedCharacter`),
+  which drives tracks the client loaded itself; see
+  [animation.md](animation.md#prediction).
 - The visible root is the predicted root plus a decaying visual correction.
 - A portal or wormhole crossing keeps its replay clock: inputs replayed in
   this world use `Step` through the adopted world's own binding; replays in
