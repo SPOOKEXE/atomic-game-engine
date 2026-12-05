@@ -2,8 +2,8 @@
 #extension GL_GOOGLE_include_directive : require
 
 // SkinContact, per vertex: where the surface must go. Inside a contactor a
-// vertex is fixed on its surface along the contactor's own gradient, scaled by
-// its softness; within `Falloff x depth` outside it is free for the spread;
+// vertex is fixed on its surface, marched along the contactor's gradient
+// tilted toward the skin's inward normal and scaled by its softness; within `Falloff x depth` outside it is free for the spread;
 // past that it is fixed where it is. With SelfContact a paired vertex is fixed
 // half way to the surface it is inside, and two rings round it go free. The
 // first half of `SolveSkinContact` on the CPU.
@@ -69,7 +69,21 @@ void main() {
 		extent = radius;
 		if (probe.x < 0.0) {
 			float d = -probe.x;
-			u = probe.yzw * (softness * d);
+			// Marched onto the contactor's surface along its gradient tilted
+			// toward the skin's inward normal (`ContactPush` on the CPU).
+			vec3 normal = deformed.rows[vertex * 3u + 1u].xyz;
+			if (dot(normal, normal) < 0.5) {
+				u = probe.yzw * (softness * d);
+			} else {
+				vec3 direction = SafeNormalize(probe.yzw - normal, probe.yzw);
+				float t = d;
+				for (int step = 0; step < 6; ++step) {
+					vec3 gradient;
+					float distance = ContactorDistance(nearest, x + direction * t, gradient);
+					t = clamp(t - distance / max(dot(gradient, direction), 0.25), 0.0, 4.0 * d);
+				}
+				u = direction * (t * softness);
+			}
 			hard = (1.0 - softness) * d + softness * max(0.0, d - deform.A.x);
 			kind = 1.0;
 		} else if (contactDepth > 0.0 && probe.x < radius) {

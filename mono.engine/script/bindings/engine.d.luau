@@ -2228,6 +2228,7 @@ declare extern type Instance with
 	function GetVolumeRatio(self): number?
 	function GetDeformedPositionsAsync(self): { Vector3 }
 	function GetDeformedAttributesAsync(self, channel: number): { number }
+	function GetDeformedReadTime(self): number
 	function GetContacts(self): { { Contactor: string, Point: Vector3, Normal: Vector3, Depth: number, Pressure: number } }
 	function GetContactors(self): { Instance }
 	function TrackVertex(self, vertex: number): Instance

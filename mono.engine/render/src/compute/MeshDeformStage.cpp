@@ -1233,7 +1233,7 @@ namespace engine::render {
 				core::Name sourceName = instance.Mesh;
 				if (row.Wrinkle && row.Wrinkle->Subdivision > 0) {
 					const std::string_view text = sourceName.Text();
-					const size_t mark = text.rfind("#wrinkle");
+					const size_t mark = text.find("#wrinkle");
 					if (mark != std::string_view::npos) sourceName = core::Name(text.substr(0, mark));
 				}
 				const core::Name contentOwner = view.ContentOwnerOf({});

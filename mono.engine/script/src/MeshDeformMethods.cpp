@@ -94,6 +94,19 @@ namespace engine::script {
 		call.ReturnValue(out);
 	}
 
+	void MeshDeformGetReadTime(ScriptCall &call) {
+		// Asking keeps the readback going, as the two calls above do, without
+		// building their arrays.
+		ecs::Store &store = call.World();
+		const ecs::Entity part = call.Subject();
+		if (store.Get<scene::Visual>(part) == nullptr)
+			call.Raise("GetDeformedReadTime needs a part that draws a mesh");
+		if (store.Get<scene::DeformReadback>(part) == nullptr) store.Set(part, scene::DeformReadback{});
+		scene::DeformReadback &readback = *store.GetMutable<scene::DeformReadback>(part);
+		readback.RequestedAt = store.Time().Elapsed;
+		call.ReturnNumber(readback.ReadAt);
+	}
+
 	void SkinContactGetContacts(ScriptCall &call) {
 		const ecs::Store &store = call.World();
 		ScriptValue out(ValueTag::Array);

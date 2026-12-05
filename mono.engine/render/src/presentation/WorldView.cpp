@@ -18,8 +18,8 @@
 #include <engine/scene/content/Materials.hpp>
 #include <engine/scene/content/RenderPasses.hpp>
 #include <engine/scene/content/ShaderLens.hpp>
-#include <engine/scene/deform/MeshDeformers.hpp>
 #include <engine/scene/content/Shaders.hpp>
+#include <engine/scene/deform/MeshDeformers.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/weather/Runtime.hpp>
@@ -397,21 +397,25 @@ namespace engine::render {
 		return true;
 	}
 
-	uint64_t ApplyMeshDeformers(std::vector<scene::DrawInstance> &instances, const scene::MeshDeformRows &rows) {
+	uint64_t
+	ApplyMeshDeformers(std::vector<scene::DrawInstance> &instances, const scene::MeshDeformRows &rows) {
 		uint64_t revision = 1;
 		if (rows.Rows.empty()) return revision;
 		for (scene::DrawInstance &instance : instances) {
 			const auto row = std::lower_bound(
-				rows.Rows.begin(), rows.Rows.end(), instance.Source, [](const scene::MeshDeformRow &r, uint64_t part) {
-					return r.Part < part;
-				}
+				rows.Rows.begin(),
+				rows.Rows.end(),
+				instance.Source,
+				[](const scene::MeshDeformRow &r, uint64_t part) { return r.Part < part; }
 			);
 			if (row == rows.Rows.end() || row->Part != instance.Source) continue;
 			// The stage replaces the drawn vertices, so no lower level may stand in.
 			instance.LodStrategyMode = scene::LodStrategy::None;
 			instance.LodLevels = 1;
 			revision = scene::MixSignature(revision, instance.Source);
-			if (row->Wrinkle && row->Wrinkle->Subdivision > 0 && instance.Mesh.IsValid()) {
+			// Idempotent: a host may apply this to rows a collect already marked.
+			if (row->Wrinkle && row->Wrinkle->Subdivision > 0 && instance.Mesh.IsValid() &&
+				instance.Mesh.Text().find("#wrinkle") == std::string_view::npos) {
 				instance.Mesh = WrinkleMeshName(instance.Mesh, row->Wrinkle->Subdivision);
 				revision = scene::MixSignature(revision, instance.Mesh.Id());
 			}
@@ -420,7 +424,9 @@ namespace engine::render {
 	}
 
 	core::Name WrinkleMeshName(core::Name source, int32_t subdivision) {
-		return core::Name(std::string(source.Text()) + "#wrinkle" + std::to_string(std::clamp(subdivision, 1, 3)));
+		return core::Name(
+			std::string(source.Text()) + "#wrinkle" + std::to_string(std::clamp(subdivision, 1, 3))
+		);
 	}
 
 	void CollectWorldView(ecs::Store &store, core::Name owner, WorldViewFrame &frame) {

@@ -51,7 +51,7 @@ void main() {
 	vec3 x = work.rows[vertex * 3u + 2u].xyz;
 	vec3 normal = deformed.rows[vertex * 3u + 1u].xyz;
 	vec3 target = displacement.rows[vertex].xyz;
-	float volume = sums.rows[0].x, weightSum = sums.rows[0].y;
+	float volume = max(sums.rows[0].x, 0.0), weightSum = sums.rows[0].y;
 	float bulge = deform.A.x, recovery = deform.A.y, overshoot = deform.A.z, memoryTime = deform.A.w;
 	float dt = max(deform.B.x, 0.0), falloff = deform.B.y;
 	if (head.w == 2.0 && weightSum > 0.0 && bulge > 0.0) {

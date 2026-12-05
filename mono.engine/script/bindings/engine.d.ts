@@ -2021,6 +2021,7 @@ declare interface Instance {
 	GetVolumeRatio(): number | undefined;
 	GetDeformedPositionsAsync(): Vector3[];
 	GetDeformedAttributesAsync(channel: number): number[];
+	GetDeformedReadTime(): number;
 	GetContacts(): { Contactor: string; Point: Vector3; Normal: Vector3; Depth: number; Pressure: number }[];
 	GetContactors(): Instance[];
 	TrackVertex(vertex: number): Instance;

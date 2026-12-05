@@ -3656,6 +3656,7 @@ declare task: {
 				// and a SkinContact's contacts, as last read back.
 				out << "\tfunction GetDeformedPositionsAsync(self): { Vector3 }\n";
 				out << "\tfunction GetDeformedAttributesAsync(self, channel: number): { number }\n";
+				out << "\tfunction GetDeformedReadTime(self): number\n";
 				out << "\tfunction GetContacts(self): { { Contactor: string, Point: Vector3, Normal: Vector3, "
 					   "Depth: number, Pressure: number } }\n";
 				out << "\tfunction GetContactors(self): { Instance }\n";
@@ -6760,6 +6761,7 @@ declare const task: {
 				// The post-skin stage, matching the Luau half.
 				out << "\tGetDeformedPositionsAsync(): Vector3[];\n";
 				out << "\tGetDeformedAttributesAsync(channel: number): number[];\n";
+				out << "\tGetDeformedReadTime(): number;\n";
 				out << "\tGetContacts(): { Contactor: string; Point: Vector3; Normal: Vector3; Depth: number; "
 					   "Pressure: number }[];\n";
 				out << "\tGetContactors(): Instance[];\n";

@@ -16,6 +16,12 @@ namespace engine::script {
 	// vertex: the channel as the surface shader reads it after the deformers.
 	void MeshDeformGetAttributes(ScriptCall &call);
 
+	// `part:GetDeformedReadTime()` -> number: the world seconds the values the
+	// two calls above return were drawn at, or -1 while they are the CPU
+	// evaluation. Readback lags the draw by a few frames. Asking keeps the
+	// readback going without building an array.
+	void MeshDeformGetReadTime(ScriptCall &call);
+
 	// `contact:GetContacts()` -> { { Contactor: string, Point: Vector3,
 	// Normal: Vector3, Depth: number, Pressure: number } }, one per contactor in
 	// touch; Contactor is its name and Normal points from the skin toward it.

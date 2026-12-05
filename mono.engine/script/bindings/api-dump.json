@@ -77,6 +77,7 @@
 				{"kind":"method","name":"GetContacts","parameters":[],"returns":"{{ Contactor: string, Depth: number, Normal: Vector3, Point: Vector3, Pressure: number }}"},
 				{"kind":"method","name":"GetDeformedAttributesAsync","parameters":[{"name":"channel","type":"number"}],"returns":"{number}"},
 				{"kind":"method","name":"GetDeformedPositionsAsync","parameters":[],"returns":"{Vector3}"},
+				{"kind":"method","name":"GetDeformedReadTime","parameters":[],"returns":"number"},
 				{"kind":"method","name":"GetDeformedVertices","parameters":[],"returns":"{Vector3}"},
 				{"kind":"method","name":"GetDescendants","parameters":[],"returns":"{Instance}"},
 				{"kind":"method","name":"GetDisplacements","parameters":[],"returns":"{number}"},

@@ -4,7 +4,8 @@
 // WrinkleMesh, one Jacobi sweep: every fine vertex sums the corrections of its
 // distance links (rest length times PreStretch) and its bending links across
 // each edge, averages them, over-relaxes by 1.5, and is projected back within
-// Radius of its attachment, never under it. A: x PreStretch, y Bending.
+// Radius of its attachment, never under it nor under its coarse triangle's
+// plane. A: x PreStretch, y Bending.
 
 layout(local_size_x = 64) in;
 
@@ -21,7 +22,7 @@ layout(set = 1, binding = 0, std430) writeonly buffer Next {
 	vec4 rows[];
 } next;
 
-vec3 Project(vec3 position, vec3 anchor, vec3 normal, float radius) {
+vec3 Project(vec3 position, vec3 anchor, vec3 normal, float radius, vec3 faceNormal, float plane) {
 	vec3 offset = position - anchor;
 	float along = clamp(dot(offset, normal), 0.0, radius);
 	vec3 slide = offset - normal * dot(offset, normal);
@@ -31,7 +32,9 @@ vec3 Project(vec3 position, vec3 anchor, vec3 normal, float radius) {
 	offset = normal * along + slide;
 	float total = length(offset);
 	if (total > radius) offset *= radius / max(total, 1e-20);
-	return anchor + offset;
+	// Never under the coarse triangle's own plane.
+	vec3 projected = anchor + offset;
+	return projected + faceNormal * max(0.0, plane - dot(projected, faceNormal));
 }
 
 void main() {
@@ -64,5 +67,9 @@ void main() {
 		links += bending;
 	}
 	vec3 moved = x + 1.5 * correction / max(links, 1.0);
-	next.rows[vertex] = vec4(Project(moved, anchor.xyz, anchors.rows[vertex * 4u + 1u].xyz, anchor.w), 0.0);
+	vec4 frameU = anchors.rows[vertex * 4u + 2u];
+	vec3 faceNormal = cross(frameU.xyz, anchors.rows[vertex * 4u + 3u].xyz);
+	next.rows[vertex] = vec4(
+		Project(moved, anchor.xyz, anchors.rows[vertex * 4u + 1u].xyz, anchor.w, faceNormal, frameU.w), 0.0
+	);
 }

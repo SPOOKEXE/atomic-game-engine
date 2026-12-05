@@ -2653,7 +2653,7 @@ namespace engine::script {
 		// catalogue: a method table is a map from a name to a callable and no
 		// entry can be reached before another. Grouped by what they do, so a
 		// reader can see that the four attribute calls arrived together.
-		constexpr std::array<InstanceMethod, 172> SCRIPT_METHODS{{
+		constexpr std::array<InstanceMethod, 173> SCRIPT_METHODS{{
 			{"TrackSurface", TrackerTrackSurface},
 			{"Solve", BoneControllerSolve},
 			{"GetChain", BoneControllerGetChain},
@@ -2686,6 +2686,7 @@ namespace engine::script {
 			{"GetVolumeRatio", SoftBodyGetVolumeRatio},
 			{"GetDeformedPositionsAsync", MeshDeformGetPositions},
 			{"GetDeformedAttributesAsync", MeshDeformGetAttributes},
+			{"GetDeformedReadTime", MeshDeformGetReadTime},
 			{"GetContacts", SkinContactGetContacts},
 			{"GetContactors", SkinContactGetContactors},
 			{"GetTornCount", DeformGetTornCount},

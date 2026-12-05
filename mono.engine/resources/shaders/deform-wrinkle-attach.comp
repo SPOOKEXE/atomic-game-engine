@@ -25,7 +25,8 @@ layout(set = 0, binding = 4, std430) readonly buffer CoarseAttributes {
 	vec4 rows[];
 } coarseAttributes;
 
-// Four per fine vertex: [anchor, radius], [anchor normal], [frame u], [frame v].
+// Four per fine vertex: [anchor, radius], [anchor normal], [frame u, base
+// plane offset], [frame v]; the frame's normal is the coarse triangle's.
 layout(set = 1, binding = 0, std430) writeonly buffer Anchors {
 	vec4 rows[];
 } anchors;
@@ -53,7 +54,7 @@ vec3 PnPoint(vec3 p[3], vec3 n[3], vec3 w) {
 }
 
 // The same clamp as `deform-wrinkle-solve.comp`.
-vec3 Project(vec3 position, vec3 anchor, vec3 normal, float radius) {
+vec3 Project(vec3 position, vec3 anchor, vec3 normal, float radius, vec3 faceNormal, float plane) {
 	vec3 offset = position - anchor;
 	float along = clamp(dot(offset, normal), 0.0, radius);
 	vec3 slide = offset - normal * dot(offset, normal);
@@ -63,7 +64,9 @@ vec3 Project(vec3 position, vec3 anchor, vec3 normal, float radius) {
 	offset = normal * along + slide;
 	float total = length(offset);
 	if (total > radius) offset *= radius / max(total, 1e-20);
-	return anchor + offset;
+	// Never under the coarse triangle's own plane.
+	vec3 projected = anchor + offset;
+	return projected + faceNormal * max(0.0, plane - dot(projected, faceNormal));
 }
 
 void main() {
@@ -82,11 +85,14 @@ void main() {
 		TopologyFloat(TOPOLOGY_BARYCENTRIC, vertex * 3u), TopologyFloat(TOPOLOGY_BARYCENTRIC, vertex * 3u + 1u),
 		TopologyFloat(TOPOLOGY_BARYCENTRIC, vertex * 3u + 2u)
 	);
-	vec3 anchor = PnPoint(p, n, w);
 	vec3 anchorNormal = SafeNormalize(n[0] * w.x + n[1] * w.y + n[2] * w.z, vec3(0.0, 1.0, 0.0));
 	vec3 frameU = SafeNormalize(p[1] - p[0], vec3(1.0, 0.0, 0.0));
 	vec3 frameN = SafeNormalize(cross(p[1] - p[0], p[2] - p[0]), anchorNormal);
 	vec3 frameV = cross(frameN, frameU);
+	float plane = dot(p[0] * w.x + p[1] * w.y + p[2] * w.z, frameN);
+	// The PN point, lifted onto the triangle where a concave crease would put it under.
+	vec3 curved = PnPoint(p, n, w);
+	vec3 anchor = curved + frameN * max(0.0, plane - dot(curved, frameN));
 	float scale = 1.0;
 	if (deform.Slots.x != 0xFFFFFFFFu) {
 		uint channel = deform.Slots.x >> 2u, component = deform.Slots.x & 3u;
@@ -107,7 +113,7 @@ void main() {
 	}
 	anchors.rows[vertex * 4u] = vec4(anchor, radius);
 	anchors.rows[vertex * 4u + 1u] = vec4(anchorNormal, 0.0);
-	anchors.rows[vertex * 4u + 2u] = vec4(frameU, 0.0);
+	anchors.rows[vertex * 4u + 2u] = vec4(frameU, plane);
 	anchors.rows[vertex * 4u + 3u] = vec4(frameV, 0.0);
-	guess.rows[vertex] = vec4(Project(position, anchor, anchorNormal, radius), 0.0);
+	guess.rows[vertex] = vec4(Project(position, anchor, anchorNormal, radius, frameN, plane), 0.0);
 }

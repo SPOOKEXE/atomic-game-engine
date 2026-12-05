@@ -134,6 +134,33 @@ namespace engine::scene::meshdeform {
 			int32_t Contactor = -1;
 		};
 
+		// Where a vertex inside a contactor goes, scaled by its softness: onto
+		// the contactor's surface, marched along the contactor's gradient
+		// tilted toward the skin's inward normal. Along the gradient alone,
+		// rays from a ball whose centre is near the skin graze it at the
+		// dent's horizon and cross, folding the dent; the tilt keeps the field
+		// of directions from crossing while a ball that meets the skin head on
+		// still pushes straight along its own axis.
+		glm::vec3 ContactPush(
+			const Contactor &contactor,
+			std::span<const Brick> bricks,
+			const glm::vec3 &x,
+			const glm::vec3 &normal,
+			const Probe &probe,
+			float softness
+		) {
+			const float d = -probe.Distance;
+			if (glm::dot(normal, normal) < 0.5f) return probe.Gradient * (d * softness);
+			const glm::vec3 direction = SafeNormalize(probe.Gradient - normal, probe.Gradient);
+			float t = d;
+			for (int step = 0; step < 6; ++step) {
+				glm::vec3 gradient;
+				const float distance = ContactorDistance(contactor, bricks, x + direction * t, gradient);
+				t = std::clamp(t - distance / std::max(glm::dot(gradient, direction), 0.25f), 0.0f, 4.0f * d);
+			}
+			return direction * (t * softness);
+		}
+
 		Probe
 		Nearest(std::span<const Contactor> contactors, std::span<const Brick> bricks, const glm::vec3 &x) {
 			Probe best;
@@ -873,7 +900,10 @@ namespace engine::scene::meshdeform {
 			patch[vertex] = radius;
 			if (probe.Distance < 0.0f) {
 				const float d = -probe.Distance;
-				u[vertex] = probe.Gradient * (s * d);
+				const glm::vec3 n = vertex < inputs.Normals.size() ? inputs.Normals[vertex] : glm::vec3(0.0f);
+				u[vertex] = ContactPush(
+					contactors[size_t(probe.Contactor)], bricks, inputs.Positions[vertex], n, probe, s
+				);
 				hard[vertex] = (1.0f - s) * d + s * std::max(0.0f, d - settings.Softness);
 			} else if (contactDepth > 0.0f && probe.Distance < radius) {
 				fixed[vertex] = 0;
@@ -927,15 +957,16 @@ namespace engine::scene::meshdeform {
 			u.swap(next);
 		}
 
-		// Rim: the displaced volume goes back along the normal outside the contact.
+		// Rim: the volume the dent and its spread took, net of what the spread
+		// already pushed out, goes back along the normal outside the contact.
 		float volume = 0.0f, weightSum = 0.0f;
 		for (uint32_t vertex = 0; vertex < count; ++vertex) {
 			const glm::vec3 n = vertex < inputs.Normals.size() ? inputs.Normals[vertex] : glm::vec3(0.0f);
-			if (fixed[vertex] && Length(u[vertex]) > 0.0f)
-				volume += topology.VertexArea[vertex] * std::max(0.0f, -glm::dot(u[vertex], n));
-			else if (!fixed[vertex])
+			volume -= topology.VertexArea[vertex] * glm::dot(u[vertex], n);
+			if (!fixed[vertex])
 				weightSum += topology.VertexArea[vertex] * RimProfile(reach[vertex], 0.3f * patch[vertex]);
 		}
+		volume = std::max(volume, 0.0f);
 		out.Target.assign(count, glm::vec3(0.0f));
 		for (uint32_t vertex = 0; vertex < count; ++vertex) {
 			glm::vec3 target = u[vertex];
@@ -1218,6 +1249,9 @@ namespace engine::scene::meshdeform {
 			settings.Wavelength > 0.0f
 				? settings.Wavelength
 				: WrinkleWavelength(settings.FabricStiffness, settings.SubstrateStiffness);
+		// Each fine vertex's base plane: the coarse triangle's own plane, which
+		// it never goes under, even where the PN patch of a concave crease would.
+		std::vector<float> plane(count);
 		const auto project = [&](uint32_t vertex, const glm::vec3 &position) {
 			glm::vec3 offset = position - anchor[vertex];
 			const float r = radius[vertex];
@@ -1230,7 +1264,9 @@ namespace engine::scene::meshdeform {
 			offset = n * along + slide;
 			const float total = Length(offset);
 			if (total > r) offset *= r / std::max(total, 1e-20f);
-			return anchor[vertex] + offset;
+			const glm::vec3 projected = anchor[vertex] + offset;
+			return projected +
+				   frameN[vertex] * std::max(0.0f, plane[vertex] - glm::dot(projected, frameN[vertex]));
 		};
 		for (uint32_t vertex = 0; vertex < count; ++vertex) {
 			const uint32_t *c = &topology.CoarseTriangles[size_t(topology.BaseTriangle[vertex]) * 3];
@@ -1241,11 +1277,16 @@ namespace engine::scene::meshdeform {
 				SafeNormalize(coarseNormals[c[2]], glm::vec3(0, 1, 0)),
 			};
 			const glm::vec3 w = topology.Barycentric[vertex];
-			anchor[vertex] = PnPoint(p, n, w);
 			anchorNormal[vertex] = SafeNormalize(n[0] * w.x + n[1] * w.y + n[2] * w.z, glm::vec3(0, 1, 0));
 			frameU[vertex] = SafeNormalize(p[1] - p[0], glm::vec3(1, 0, 0));
 			frameN[vertex] = SafeNormalize(glm::cross(p[1] - p[0], p[2] - p[0]), anchorNormal[vertex]);
 			frameV[vertex] = glm::cross(frameN[vertex], frameU[vertex]);
+			plane[vertex] = glm::dot(p[0] * w.x + p[1] * w.y + p[2] * w.z, frameN[vertex]);
+			// The PN point hides the facets where it bulges; where a concave
+			// crease would put it under its triangle, it sits on the triangle.
+			const glm::vec3 curved = PnPoint(p, n, w);
+			anchor[vertex] =
+				curved + frameN[vertex] * std::max(0.0f, plane[vertex] - glm::dot(curved, frameN[vertex]));
 			const float scale = radiusScale.empty() ? 1.0f
 													: radiusScale[c[0]] * w.x + radiusScale[c[1]] * w.y +
 														  radiusScale[c[2]] * w.z;

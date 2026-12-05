@@ -181,8 +181,11 @@ namespace engine::render {
 						if (Seen.insert(module).second) {
 							if (Seen.size() > MAX_SHADER_INCLUDES) return Fail(where + "too many includes");
 							if (const auto engine = EngineShaderModule(module)) {
-								// A surface already holds every engine module.
-								if (!Surface) {
+								// engine/wrinkle stands alone and is pasted where it is
+								// named; a surface already holds every other engine module.
+								if (module == "engine/wrinkle") {
+									if (!Append(module, *engine)) return false;
+								} else if (!Surface) {
 									return Fail(
 										where + "'" + module +
 										"' needs a Surface function, not a whole program"
