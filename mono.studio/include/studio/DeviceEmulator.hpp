@@ -73,6 +73,7 @@ namespace studio {
 
 		// Family and the input kinds it offers (`scene::DeviceInput` bits).
 		//@{
+		// arch-waiver ecs-copy: a fixed catalogue entry, not a copy of world state.
 		engine::scene::DeviceFamily Family = engine::scene::DeviceFamily::Desktop;
 		uint8_t Inputs = engine::scene::DESKTOP_INPUTS;
 		//@}
