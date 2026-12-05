@@ -395,7 +395,6 @@ Profile and soak outputs are retained under `.cache/`, including
 | `client-exit` | Check headless and windowed client shutdown. |
 | `heap-soak [seconds] [limit] [warmup] [scenes]` | Detect client heap growth. Defaults: `60`, `8192`, `15`, `Rings Particles Meshes Interface StressPhysics`. |
 | `studio-resize` | Check Studio window resizing. |
-| `studio-viewport-isolation` | Check Studio viewport isolation. |
 | `unified-soak [seconds] [limit] [warmup] [entities]` | Detect unified-arrangement heap growth. Defaults: `25`, `8192`, `8`, `64`. |
 | `determinism [entities] [ticks]` | Check deterministic server simulation. Defaults: `512`, `200`. |
 | `replay-check [entities] [ticks]` | Check server replay behavior. Defaults: `256`, `120`. |

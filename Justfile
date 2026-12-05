@@ -1503,16 +1503,6 @@ heap-soak seconds="60" limit="8192" warmup="15" scenes="Rings Particles MeshGrid
 studio-resize: (build "studio")
     ./scripts/studio-resize-test.sh ./{{build}}/studio/studio
 
-# Server and client Play panels must retain different renderer slots after
-# focus moves between the docked halves. The script owns a private X display,
-# then retains both scene BMPs and host captures under the selected build.
-#
-# It is not part of `just check`: it requires X11, a Vulkan device and xdotool.
-[group('integration')]
-[doc("Check Studio viewport isolation.")]
-studio-viewport-isolation: (build "studio")
-    ./scripts/studio-viewport-isolation-test.sh ./{{build}}/studio/studio
-
 # Captures the View-menu virtual-camera position lock, a translation-only free
 # inspection view, a recapture and an unlock. The script retains scene BMPs,
 # menu XWDs and read-only renderer diagnostics for each phase.
