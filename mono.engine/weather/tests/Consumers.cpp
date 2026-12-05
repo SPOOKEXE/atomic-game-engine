@@ -315,3 +315,17 @@ TEST_CASE(
 	CHECK(sampled->SpawnSamples[0].Velocity == core::Vector3{4, -5, -2});
 	CHECK(sampled->SpawnSamples[1].Lifetime == 2);
 }
+
+TEST_CASE("rain falls along its terminal speed carried by the horizontal wind", "[weather]") {
+	weather::ConsumerSample still;
+	CHECK(weather::RainDirection(still).Y == Approx(-1.0f));
+	weather::ConsumerSample windy;
+	windy.Air.WindMetresPerSecond = {9.0f, 50.0f, 0.0f};
+	const auto direction = weather::RainDirection(windy);
+	// Equal wind and fall speeds tilt it 45 degrees; the updraft does not lift rain.
+	CHECK(direction.X == Approx(std::sqrt(0.5f)));
+	CHECK(direction.Y == Approx(-std::sqrt(0.5f)));
+	CHECK(direction.Z == Approx(0.0f));
+	windy.Air.WindMetresPerSecond = {std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f};
+	CHECK(weather::RainDirection(windy).Y == Approx(-1.0f));
+}

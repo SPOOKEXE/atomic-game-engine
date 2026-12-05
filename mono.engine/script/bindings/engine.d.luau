@@ -874,6 +874,9 @@ end
 declare extern type Enum_ScaleType extends EnumItem with
 end
 
+declare extern type Enum_ScreenSpaceReflectionsQuality extends EnumItem with
+end
+
 declare extern type Enum_ScriptLanguage extends EnumItem with
 end
 
@@ -1504,6 +1507,11 @@ declare Enum: {
 		Tile: Enum_ScaleType,
 		Fit: Enum_ScaleType,
 		Crop: Enum_ScaleType,
+	},
+	ScreenSpaceReflectionsQuality: {
+		Off: Enum_ScreenSpaceReflectionsQuality,
+		Half: Enum_ScreenSpaceReflectionsQuality,
+		Full: Enum_ScreenSpaceReflectionsQuality,
 	},
 	ScriptLanguage: {
 		Luau: Enum_ScriptLanguage,
@@ -2251,6 +2259,10 @@ declare extern type Instance with
 	function GetVertexPosition(self, vertex: number): Vector3?
 	function GetVertexPositions(self): { Vector3 }
 	function GetTriangleVertices(self, triangle: number): { number }?
+	function Splash(self, point: Vector3, radius: number, amount: number?): ()
+	function Wipe(self, point: Vector3, radius: number): ()
+	function SetDrops(self, drops: buffer): ()
+	function GetWetness(self, at: (Vector3 | Vector2)?): { Film: number, Soak: number, Drops: number, Covered: number, Readings: number }
 	function Resize(self, width: number, height: number): boolean
 	function DrawRectangle(self, position: Vector2, size: Vector2, colour: Color3, transparency: number?): boolean
 	function DrawLine(self, from: Vector2, to: Vector2, colour: Color3, transparency: number?): boolean
@@ -3342,6 +3354,17 @@ declare extern type DeformCollider extends Instance with
 	Size: Vector3
 end
 
+declare extern type SurfaceWetness extends Instance with
+	Absorb: number
+	Bead: number
+	DryTime: number
+	Enabled: boolean
+	Porosity: number
+	Resolution: number
+	SoakTime: number
+	Tiles: number
+end
+
 declare extern type ShaderScript extends Instance with
 	read CompileError: string
 	read Revision: number
@@ -4268,6 +4291,7 @@ declare extern type Workspace extends WorldRoot with
 	CurrentCamera: Instance
 	Gravity: number
 	MaxSurfaces: number
+	RainExposureExtent: number
 	SurfaceBounces: number
 	read Terrain: Terrain
 	function OverlapBox(self, centre: Vector3, size: Vector3, params: RaycastParams?): { Instance }
@@ -4275,6 +4299,7 @@ declare extern type Workspace extends WorldRoot with
 	function BlockCast(self, from: CFrame, size: Vector3, motion: Vector3, params: RaycastParams?): { Instance }
 	function SphereCast(self, from: Vector3, radius: number, motion: Vector3, params: RaycastParams?): { Instance }
 	function GetServerTimeNow(self): number
+	function GetRainExposure(self, position: Vector3): number
 	function GetWormholeArm(self, origin: Vector3, direction: Vector3): {
 		EntryDistance: number,
 		Exits: boolean,
@@ -4311,6 +4336,7 @@ declare extern type Lighting extends Service with
 	write PostProcessShader: string?
 	RenderFeatureDisableMask: number
 	RenderFeatureEnableMask: number
+	ScreenSpaceReflections: Enum_ScreenSpaceReflectionsQuality
 end
 
 declare extern type ReplicatedFirst extends Service with
@@ -5933,6 +5959,7 @@ type CreatableInstances = {
 	SpringBoneController: SpringBoneController,
 	Wormhole: Wormhole,
 	DeformCollider: DeformCollider,
+	SurfaceWetness: SurfaceWetness,
 	ShaderScript: ShaderScript,
 	ShaderModule: ShaderModule,
 	MaterialLayer: MaterialLayer,

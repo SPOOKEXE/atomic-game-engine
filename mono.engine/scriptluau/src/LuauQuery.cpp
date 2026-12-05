@@ -4,6 +4,7 @@
 #include <engine/physics/Wormholes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/script/DateTime.hpp>
+#include <engine/script/RainExposure.hpp>
 #include <engine/spatial/CollisionGroups.hpp>
 #include <engine/spatial/Query.hpp>
 
@@ -290,6 +291,16 @@ namespace engine::script {
 			return 1;
 		}
 
+		// `workspace:GetRainExposure(position)` -> number
+		//
+		// 1 when rain falling in this world reaches `position`, 0 under a
+		// roof: one ray up against the fall. See `script::RainExposureAt`.
+		int WorkspaceGetRainExposure(lua_State *state) {
+			LuauContext &context = UpvalueContext(state);
+			lua_pushnumber(state, script::RainExposureAt(*context.World, CheckVector3(state, 2)));
+			return 1;
+		}
+
 		// `workspace:GetWormholeArm(origin, direction)`
 		//
 		// Where a camera arm from `origin` along `direction` (whose length is
@@ -485,6 +496,7 @@ namespace engine::script {
 			{"Raycast", WorkspaceRaycast},
 			{"RaycastThroughPortals", WorkspaceRaycastThroughPortals},
 			{"GetWormholeArm", WorkspaceGetWormholeArm},
+			{"GetRainExposure", WorkspaceGetRainExposure},
 			{"OverlapBox", WorkspaceOverlapBox},
 			{"OverlapSphere", WorkspaceOverlapSphere},
 			{"BlockCast", WorkspaceBlockCast},

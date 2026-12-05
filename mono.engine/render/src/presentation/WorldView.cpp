@@ -21,7 +21,9 @@
 #include <engine/scene/content/ShaderLens.hpp>
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
+#include <engine/scene/environment/SurfaceWetness.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
+#include <engine/weather/Consumers.hpp>
 #include <engine/weather/Runtime.hpp>
 #include <engine/weather/StatefulRuntime.hpp>
 
@@ -384,6 +386,15 @@ namespace engine::render {
 				view.GpuParticles->Field.SpawnSamples.size() * sizeof(scene::GpuParticleSpawnSample)
 			);
 		view.Bakes = frame.Bakes;
+		view.RainExposureExtentMetres = frame.RainExposureExtentMetres;
+		view.RainMillimetresPerHour = 0.0f;
+		view.RainDirection = {0.0f, -1.0f, 0.0f};
+		if (const auto &sample = camera.WeatherEffects.Sample; sample && camera.WeatherEffects.HasLighting) {
+			view.RainMillimetresPerHour = sample->Precipitation.LiquidMillimetresPerHour;
+			view.RainDirection = weather::RainDirection(*sample);
+		}
+		view.RainSeconds =
+			view.RainMillimetresPerHour > 0.0f || frame.HasSurfaceWetness ? frame.Seconds : 0.0;
 		view.EyeImage = 0;
 		view.EyeTransparentImages = {};
 		view.EyeSpatialOverlayImage = 0;
@@ -481,6 +492,13 @@ namespace engine::render {
 			frame.CrossWorld = !routes.empty();
 		}
 		CollectSurfaceBakes(store, frame.Bakes);
+		const auto *rain = store.Resource<scene::RainSettings>();
+		frame.RainExposureExtentMetres =
+			rain != nullptr ? rain->ExposureExtentMetres : scene::RainSettings{}.ExposureExtentMetres;
+		frame.HasSurfaceWetness = false;
+		store.Each<const scene::SurfaceWetness>([&](ecs::Entity, const scene::SurfaceWetness &wetness) {
+			frame.HasSurfaceWetness = frame.HasSurfaceWetness || wetness.Enabled;
+		});
 		CollectParticleBatches(store, frame.Particles);
 		frame.Particles.Detach();
 	}

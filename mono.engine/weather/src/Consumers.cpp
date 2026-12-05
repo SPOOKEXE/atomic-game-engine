@@ -167,6 +167,16 @@ namespace engine::weather {
 		result.HailMillimetresPerHour *= visibility;
 		return result;
 	}
+	core::Vector3 RainDirection(const ConsumerSample &sample) {
+		const auto &wind = sample.Air.WindMetresPerSecond;
+		const core::Vector3 fall{
+			std::isfinite(wind.X) ? wind.X : 0.0f,
+			-TERMINAL_METRES_PER_SECOND[0],
+			std::isfinite(wind.Z) ? wind.Z : 0.0f
+		};
+		return fall / fall.Magnitude();
+	}
+
 	std::optional<scene::GpuParticleField> BuildPrecipitationParticles(
 		const ConsumerSample &sample,
 		core::Vector3 halfExtentMetres,
@@ -234,7 +244,7 @@ namespace engine::weather {
 			}
 		} else {
 			constexpr uint32_t SPAWN_SAMPLES = 96;
-			const std::array<float, 3> terminalSpeeds{9.0f, 1.5f, 18.0f};
+			const std::array<float, 3> &terminalSpeeds = TERMINAL_METRES_PER_SECOND;
 			field.SpawnSamples.reserve(SPAWN_SAMPLES);
 			for (uint32_t index = 0; index < SPAWN_SAMPLES; ++index) {
 				const float quantile = (static_cast<float>(index) + 0.5f) / SPAWN_SAMPLES * total;

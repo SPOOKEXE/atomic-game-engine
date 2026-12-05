@@ -3,6 +3,7 @@
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/render/weather/SurfaceWetness.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/characters/Characters.hpp>
@@ -177,6 +178,7 @@ namespace client {
 				store, owner, Shaders, Renderer, &packet.Interface, Settings.EnablePostProcessing
 			);
 			VisualResourcesChanged = images > 0 || meshes > 0 || shaders || VisualResourcesChanged;
+			render::SyncSurfaceWetness(Renderer, store, owner);
 			render::CollectWorldView(store, Universe_->NameOf(world), packet.Frame);
 			render::View nativeEye;
 			nativeEye.EyePlayer = view.EyePlayer;

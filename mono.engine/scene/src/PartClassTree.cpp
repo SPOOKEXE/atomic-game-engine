@@ -4,6 +4,7 @@
 #include "PartInternal.hpp"
 
 #include <engine/scene/SurfaceAppearance.hpp>
+#include <engine/scene/environment/SurfaceWetness.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 
 namespace engine::scene {
@@ -933,6 +934,8 @@ namespace engine::scene {
 			RegisterWormholeClasses(pvInstance);
 			// Deform colliders. Appended to keep existing class ids.
 			RegisterDeformColliderClasses(instance);
+			// Surface wetness. Appended to keep existing class ids.
+			RegisterSurfaceWetnessClasses(instance);
 
 			return part;
 		}

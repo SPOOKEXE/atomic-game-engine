@@ -3666,6 +3666,13 @@ declare task: {
 				out << "\tfunction GetVertexPosition(self, vertex: number): Vector3?\n";
 				out << "\tfunction GetVertexPositions(self): { Vector3 }\n";
 				out << "\tfunction GetTriangleVertices(self, triangle: number): { number }?\n";
+				// SurfaceWetness: strokes in world metres; drops five float32 each.
+				out << "\tfunction Splash(self, point: Vector3, radius: number, amount: number?): ()\n";
+				out << "\tfunction Wipe(self, point: Vector3, radius: number): ()\n";
+				out << "\tfunction SetDrops(self, drops: buffer): ()\n";
+				out << "\tfunction GetWetness(self, at: (Vector3 | Vector2)?): { Film: number, Soak: number, "
+					   "Drops: "
+					   "number, Covered: number, Readings: number }\n";
 
 				// The `EditableImage` core, declared the same way.
 				out << "\tfunction Resize(self, width: number, height: number): boolean\n";
@@ -4020,6 +4027,9 @@ declare task: {
 					   "params: RaycastParams?): { Instance }\n";
 				// The authority's Unix seconds, which a client reads from replication.
 				out << "\tfunction GetServerTimeNow(self): number\n";
+
+				// 1 where rain reaches a point, 0 under a roof.
+				out << "\tfunction GetRainExposure(self, position: Vector3): number\n";
 
 				// Where a camera arm goes through the first wormhole mouth it
 				// enters, so a camera script can cast the far part in the far
@@ -6764,6 +6774,13 @@ declare const task: {
 				out << "\tGetVertexPosition(vertex: number): Vector3 | undefined;\n";
 				out << "\tGetVertexPositions(): Vector3[];\n";
 				out << "\tGetTriangleVertices(triangle: number): number[] | undefined;\n";
+				// SurfaceWetness, matching the Luau half.
+				out << "\tSplash(point: Vector3, radius: number, amount?: number): void;\n";
+				out << "\tWipe(point: Vector3, radius: number): void;\n";
+				out << "\tSetDrops(drops: ArrayBuffer): void;\n";
+				out << "\tGetWetness(at?: Vector3 | Vector2): { Film: number; Soak: number; Drops: number; "
+					   "Covered: "
+					   "number; Readings: number };\n";
 
 				// The `EditableImage` core, matching the Luau half.
 				out << "\tResize(width: number, height: number): boolean;\n";
@@ -7115,6 +7132,7 @@ declare const task: {
 					   "RaycastResult | null;\n";
 				out << "\tRaycastThroughPortals(origin: Vector3, direction: Vector3, "
 					   "params?: RaycastParams): RaycastResult | null;\n";
+				out << "\tGetRainExposure(position: Vector3): number;\n";
 				out << "\tGetWormholeArm(origin: Vector3, direction: Vector3): { EntryDistance: number; "
 					   "Exits: boolean; ExitPosition?: Vector3; ExitDirection?: Vector3; ExitLength?: "
 					   "number; "

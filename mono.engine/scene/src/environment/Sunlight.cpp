@@ -93,6 +93,8 @@ namespace engine::scene {
 		if (const auto *occlusion = store.Get<AmbientOcclusionSettings>(service)) {
 			lighting.HalfResolutionAmbientOcclusion = occlusion->Quality == AmbientOcclusionQuality::Half;
 		}
+		if (const auto *reflections = store.Get<ScreenSpaceReflectionSettings>(service))
+			lighting.ScreenSpaceReflections = reflections->Quality;
 
 		if (service != ecs::NULL_ENTITY) {
 			const ecs::ClassId bloomClass = ecs::Classes::Find(core::Name("BloomEffect"));

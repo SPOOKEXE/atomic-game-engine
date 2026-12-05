@@ -126,4 +126,14 @@ namespace engine::scene {
 		// Explicit padding retained for the ECS component layout.
 		uint8_t Reserved[7] = {};
 	};
+
+	// How screen-space reflections trace, chosen per world on `Lighting`: not
+	// at all, at half the lit image's resolution, or at full.
+	//
+	// @since v0.26
+	enum class ScreenSpaceReflectionsQuality : uint8_t {
+		Off,
+		Half,
+		Full,
+	};
 }

@@ -11,6 +11,7 @@
 #include "RendererTestHooks.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "presentation/ParticleWork.hpp"
+#include "weather/RainGpu.hpp"
 
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Log.hpp>
@@ -2114,6 +2115,9 @@ namespace engine::render {
 			glm::uvec4 Control, Samples;
 			std::array<glm::vec4, 3> Accelerations;
 			glm::vec4 FieldCentre, FieldRotation, FieldVector, FieldHalf, FieldAxis;
+			// The rain map a weather field's drops land on, and the splash ring.
+			std::array<glm::vec4, 3> RainMap;
+			glm::vec4 RainState, Splash;
 		};
 		const auto turn = source.Frame.Rotation();
 		const auto fieldTurn = source.ForceField.Frame.Rotation();
@@ -2136,17 +2140,50 @@ namespace engine::render {
 			{fieldTurn.x, fieldTurn.y, fieldTurn.z, fieldTurn.w},
 			vector(source.ForceField.Vector, static_cast<float>(flags)),
 			vector(source.ForceField.HalfExtent, source.ForceField.Radial),
-			vector(source.ForceField.Axis, source.ForceField.Tangential)
+			vector(source.ForceField.Axis, source.ForceField.Tangential),
+			{},
+			{},
+			{}
 		};
-		SDL_GPUStorageBufferReadWriteBinding output{};
-		output.buffer = state.States;
+		// Weather rain lands on the world's rain map and splashes there.
+		RainResources &rain = RainState();
+		SDL_GPUBuffer *splashes = rain.EnsureSplashes(command);
+		const RainWorld *rainWorld = nullptr;
+		if (weather)
+			if (const auto found = rain.Worlds.find(view.World);
+				found != rain.Worlds.end() && found->second.Valid)
+				rainWorld = &found->second;
+		if (rainWorld != nullptr && splashes != nullptr) {
+			uniforms.RainMap = rainWorld->Rows;
+			uniforms.RainState =
+				glm::vec4{0.0f, 0.0f, 1.0f / float(RAIN_MAP_RESOLUTION), rainWorld->DepthUnitsPerMetre};
+			// The rain's splashes this step, at its rate over the disc they land in.
+			const float area = 3.14159265f * RAIN_SPLASH_RADIUS_METRES * RAIN_SPLASH_RADIUS_METRES;
+			const float spawned = view.RainMillimetresPerHour / scene::RAIN_REFERENCE_MILLIMETRES_PER_HOUR *
+								  RAIN_SPLASHES_PER_SQUARE_METRE * area * deltaSeconds;
+			uniforms.Splash = glm::vec4{
+				float(RAIN_SPLASH_CAPACITY),
+				RAIN_SPLASH_RADIUS_METRES,
+				float(std::fmod(AnimationSeconds, 1000.0)),
+				std::min(std::floor(spawned), float(std::min(state.ActiveCount, RAIN_SPLASH_CAPACITY / 4)))
+			};
+		}
+		std::array<SDL_GPUStorageBufferReadWriteBinding, 2> outputs{};
+		outputs[0].buffer = state.States;
+		outputs[1].buffer = splashes;
 		static const core::Name name("gpu-particle-field");
 		const uint32_t opened = timingSlot < VulkanTimestamps::SLOTS && PassMarksWanted()
 									? Timestamps.Mark(command)
 									: VulkanTimestamps::MARKS;
-		auto *pass = SDL_BeginGPUComputePass(command, nullptr, 0, &output, 1);
+		if (splashes == nullptr) return {};
+		auto *pass = SDL_BeginGPUComputePass(command, nullptr, 0, outputs.data(), 2);
 		if (pass == nullptr) return {};
 		SDL_BindGPUComputePipeline(pass, GpuParticleFieldStep);
+		const SDL_GPUTextureSamplerBinding rainMap{
+			rainWorld != nullptr && rainWorld->Depth != nullptr ? rainWorld->Depth : FallbackTexture,
+			Textures.Sampler()
+		};
+		SDL_BindGPUComputeSamplers(pass, 0, &rainMap, 1);
 		SDL_BindGPUComputeStorageBuffers(pass, 0, &state.Samples, 1);
 		SDL_PushGPUComputeUniformData(command, 0, &uniforms, sizeof(uniforms));
 		SDL_DispatchGPUCompute(pass, (state.ActiveCount + 255u) / 256u, 1, 1);
@@ -2173,12 +2210,16 @@ namespace engine::render {
 		WorldColourTarget target
 	) {
 		uint32_t draws = 0;
+		bool weather = false;
 		for (const size_t index : ActiveGpuParticleFieldIndices) {
 			ActiveGpuParticleFieldWorld = &GpuParticleFieldWorlds[index];
+			weather = weather || ActiveGpuParticleFieldWorld->Weather;
 			draws += DrawOneGpuParticleField(
 				command, pass, viewProjection, eye, triangles, particlesDrawn, lights, target
 			);
 		}
+		if (weather && Rain && pass != nullptr)
+			draws += DrawRainSplashes(command, pass, viewProjection, eye, target);
 		return draws;
 	}
 
@@ -2475,5 +2516,57 @@ namespace engine::render {
 		}
 
 		return draws;
+	}
+
+	uint32_t Renderer::Impl::DrawRainSplashes(
+		SDL_GPUCommandBuffer *command,
+		SDL_GPURenderPass *pass,
+		const glm::mat4 &viewProjection,
+		const core::CFrame &eye,
+		WorldColourTarget target
+	) {
+		RainResources &rain = *Rain;
+		if (rain.Splashes == nullptr) return 0;
+		const size_t slot = target == WorldColourTarget::Hdr ? 1 : 0;
+		if (!rain.SplashTried[slot]) {
+			rain.SplashTried[slot] = true;
+			SDL_GPUShader *vertex = LoadShader("rain-splash.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 1);
+			SDL_GPUShader *fragment = LoadShader("rain-splash.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1);
+			rain.Splash[slot] = MakeSplashPipeline(
+				Device,
+				vertex,
+				fragment,
+				slot == 1 ? SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT : ColourFormat(),
+				DepthFormat
+			);
+			if (rain.Splash[slot] == nullptr) ENGINE_ERROR("rain splash pipeline: {}", SDL_GetError());
+			if (vertex != nullptr) SDL_ReleaseGPUShader(Device, vertex);
+			if (fragment != nullptr) SDL_ReleaseGPUShader(Device, fragment);
+		}
+		SDL_GPUGraphicsPipeline *pipeline = rain.Splash[slot];
+		if (pipeline == nullptr) return 0;
+		BindPipeline(pass, pipeline, PipelineFamily::Other);
+		SDL_BindGPUVertexStorageBuffers(pass, 0, &rain.Splashes, 1);
+		const auto right = eye.VectorToWorldSpace({1, 0, 0}), up = eye.VectorToWorldSpace({0, 1, 0});
+		struct SplashFrame {
+			glm::mat4 ViewProjection;
+			glm::vec4 CameraRight, CameraUp, Clock;
+		} frame{
+			viewProjection,
+			{right.X, right.Y, right.Z, 0.0f},
+			{up.X, up.Y, up.Z, 0.0f},
+			{float(std::fmod(AnimationSeconds, 1000.0)), float(RAIN_SPLASH_CAPACITY), 0.25f, 0.7f},
+		};
+		SDL_PushGPUVertexUniformData(command, 0, &frame, sizeof(frame));
+		// Water lit by the sky and the sun, as the falling drops are.
+		const glm::vec4 light{
+			Ambient.x + OutdoorAmbient.x * 0.6f + Direct.x * 0.3f,
+			Ambient.y + OutdoorAmbient.y * 0.6f + Direct.y * 0.3f,
+			Ambient.z + OutdoorAmbient.z * 0.6f + Direct.z * 0.3f,
+			0.55f
+		};
+		SDL_PushGPUFragmentUniformData(command, 0, &light, sizeof(light));
+		SDL_DrawGPUPrimitives(pass, 4, RAIN_SPLASH_CAPACITY * 2, 0, 0);
+		return 1;
 	}
 }

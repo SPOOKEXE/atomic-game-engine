@@ -420,7 +420,11 @@ namespace engine::render {
 				std::string_view("delta-upload"),
 				std::string_view("select-lod")
 			};
-			static constexpr std::array shadowKinds{std::string_view("shadow")};
+			static constexpr std::array shadowKinds{
+				std::string_view("shadow"),
+				std::string_view("rain-exposure"),
+				std::string_view("surface-wetness")
+			};
 			static constexpr std::array mirrorKinds{
 				std::string_view("mirror-capture"), std::string_view("mirror-overlay")
 			};
