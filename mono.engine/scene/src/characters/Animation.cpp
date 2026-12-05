@@ -1,4 +1,5 @@
 #include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Part.hpp>
@@ -163,6 +164,10 @@ namespace engine::scene {
 			AnimationTrack Track;
 			const ClipTimeline *Timeline = nullptr;
 		};
+	}
+
+	bool LocalAnimationTrack(const ecs::Store &store, ecs::Entity track) {
+		return ecs::Store::IsPredicted(track) && store.Has<ecs::ClientLocal>(track);
 	}
 
 	ecs::Entity AnimatorOfTrack(const ecs::Store &store, ecs::Entity track) {
@@ -428,7 +433,10 @@ namespace engine::scene {
 		std::map<std::pair<uint64_t, uint32_t>, size_t> groupIndex;
 		std::vector<std::vector<SyncGroupMember>> groups;
 
+		// A replica keeps the authority's received heads and moves only its own.
+		const bool localOnly = store.AdoptOnly();
 		store.Each<const AnimationTrack>([&](ecs::Entity entity, const AnimationTrack &track) {
+			if (localOnly && !LocalAnimationTrack(store, entity)) return;
 			const ClipTimeline *timeline =
 				track.Clip != ecs::NULL_ENTITY ? ClipTimelineOf(store, track.Clip) : nullptr;
 			AnimationTrack next = track;
@@ -517,10 +525,7 @@ namespace engine::scene {
 		scheduler.Add(
 			"advance-animation-tracks",
 			ecs::Phase::Simulation,
-			[](ecs::Store &store) {
-				if (store.AdoptOnly()) return;
-				(void)AdvanceAnimationTracks(store);
-			},
+			[](ecs::Store &store) { (void)AdvanceAnimationTracks(store); },
 			ecs::SystemOrder{{}, {}, {}, {"script-heartbeat"}}
 		);
 	}

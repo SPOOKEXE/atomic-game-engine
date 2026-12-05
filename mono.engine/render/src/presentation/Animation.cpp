@@ -26,6 +26,8 @@ namespace engine::render {
 			const assets::AnimationData *Clip = nullptr;
 			// Joints the track reaches, or null for every joint.
 			const scene::AnimationJointMask *Mask = nullptr;
+			// A track this client loaded itself (`scene::LocalAnimationTrack`).
+			bool Local = false;
 		};
 
 		// A track's compiled mask against `rig`, rebuilt when the mask's
@@ -289,6 +291,8 @@ namespace engine::render {
 		}
 		// Each animator replaces the contents, but can reuse the previous capacity.
 		std::vector<PlayingTrack> tracks;
+		// Clips this client's own tracks hold under the animator being posed.
+		std::vector<ecs::Entity> localClips;
 		store.Each<const scene::Animator>([&](ecs::Entity animator, const scene::Animator &driver) {
 			const ecs::Entity rig = scene::RigFor(store, animator);
 			const scene::Skeleton *skeleton = store.Get<scene::Skeleton>(rig);
@@ -346,6 +350,7 @@ namespace engine::render {
 			}
 
 			tracks.clear();
+			localClips.clear();
 			bool missingClip = false;
 			bool previewed = false;
 			store.EachDescendant(animator, [&](ecs::Entity entity) {
@@ -357,6 +362,10 @@ namespace engine::render {
 						previewed = true;
 					}
 				}
+				const bool local = track != nullptr && scene::LocalAnimationTrack(store, entity);
+				// Stopped or not, a local track holds its clip: the authority's
+				// copy of it stays hidden while this client's has faded out.
+				if (local && track->Clip != ecs::NULL_ENTITY) localClips.push_back(track->Clip);
 				if (track == nullptr || !track->Playing || track->Clip == ecs::NULL_ENTITY) {
 					return;
 				}
@@ -368,11 +377,19 @@ namespace engine::render {
 														? FindBufferedAnimation(store, reference->Buffer)
 														: FindAnimation(store, reference->Asset);
 				if (clip != nullptr) {
-					tracks.push_back(PlayingTrack{track, clip, CompiledTrackMask(store, entity, rig)});
+					tracks.push_back(PlayingTrack{track, clip, CompiledTrackMask(store, entity, rig), local});
 				} else {
 					missingClip = true;
 				}
 			});
+			// A predicting client's own tracks stand in for the authority's
+			// tracks of the same clips, which arrive a round trip late.
+			if (!localClips.empty()) {
+				std::erase_if(tracks, [&](const PlayingTrack &playing) {
+					return !playing.Local &&
+						   std::ranges::find(localClips, playing.State->Clip) != localClips.end();
+				});
+			}
 			// A pending streamed clip cannot turn retained bones into a successful update.
 			if (cadenceState != nullptr && missingClip) {
 				history->Unavailable++;

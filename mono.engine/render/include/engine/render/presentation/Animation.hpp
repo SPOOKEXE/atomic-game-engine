@@ -61,6 +61,9 @@ namespace engine::render {
 	// track reaches only its mask's joints. Additive tracks apply their clip's
 	// change from its first keyframe on top of the blended override layers.
 	// A track listed in a `scene::AnimationPreview` resource is sampled from there.
+	// A `scene::LocalAnimationTrack` hides every other track of its clip under
+	// the same animator, so a predicting client draws its own locomotion
+	// rather than the authority's copy of it.
 	// Returns the number of Bone rows whose Transform changed.
 	size_t EvaluateAnimations(ecs::Store &store);
 

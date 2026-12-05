@@ -5,6 +5,7 @@
 // keeping a back-pointer that could go stale.
 
 #include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
@@ -275,13 +276,20 @@ TEST_CASE(
 	Store store("animation_test.installed");
 	const Entity track = store.CreateInstance(Classes::Find(Name("AnimationTrack")), "Walk");
 	store.GetMutable<AnimationTrack>(track)->FadeTime = 1;
+	// A track this client loaded itself, as `LoadAnimation` makes one on a replica.
+	const Entity local = store.CreatePredictedInstance(Classes::Find(Name("AnimationTrack")), "Walk");
+	store.Set(local, engine::ecs::ClientLocal{});
+	CHECK(engine::scene::LocalAnimationTrack(store, local));
+	CHECK_FALSE(engine::scene::LocalAnimationTrack(store, track));
 	engine::ecs::Scheduler scheduler;
 	engine::scene::RegisterAnimationClockSystem(scheduler);
 	engine::scene::RegisterAnimationClockSystem(scheduler);
-	scheduler.Add("script-heartbeat", engine::ecs::Phase::Simulation, [track](Store &world) {
-		auto *state = world.GetMutable<AnimationTrack>(track);
-		state->Playing = true;
-		state->Speed = 2;
+	scheduler.Add("script-heartbeat", engine::ecs::Phase::Simulation, [track, local](Store &world) {
+		for (const Entity each : {track, local}) {
+			auto *state = world.GetMutable<AnimationTrack>(each);
+			state->Playing = true;
+			state->Speed = 2;
+		}
 	});
 	REQUIRE(scheduler.Validate().Status == engine::ecs::SystemScheduleStatus::Ready);
 	scheduler.Tick(store, 0.125f);
@@ -289,8 +297,10 @@ TEST_CASE(
 	const float weight = store.Get<AnimationTrack>(track)->Weight;
 	store.SetAdoptOnly(true);
 	scheduler.Tick(store, 0.125f);
+	// The authority's row keeps what was sent; the client's own track moves on.
 	CHECK(store.Get<AnimationTrack>(track)->TimePosition == 0.25f);
 	CHECK(store.Get<AnimationTrack>(track)->Weight == weight);
+	CHECK(store.Get<AnimationTrack>(local)->TimePosition == 0.5f);
 }
 
 namespace {

@@ -1,5 +1,6 @@
 #include <engine/assets/Animation.hpp>
 #include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/render/presentation/Animation.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
@@ -87,6 +88,36 @@ TEST_CASE("animation evaluation keeps track lists separate between animators", "
 	REQUIRE(render::EvaluateAnimations(store) == 2);
 	CHECK(store.Get<scene::Bone>(first.Bone)->Transform.Position.X == 0);
 	CHECK(store.Get<scene::Bone>(second.Bone)->Transform.Position.X == 12);
+}
+
+TEST_CASE("a client's own track hides the authority's track of the same clip", "[render][animation]") {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	render::RegisterPresentationComponents();
+	ecs::Store store("animation.local-shadow");
+	const auto own = MakeCadencedRig(store);
+	const auto other = MakeCadencedRig(store);
+	store.GetMutable<scene::AnimationTrack>(own.Track)->TimePosition = 1;
+	store.GetMutable<scene::AnimationTrack>(other.Track)->TimePosition = 2;
+	// What a predicting client's `LoadAnimation` makes: a local row of the
+	// same clip, a round trip ahead of the authority's.
+	const ecs::Entity local =
+		store.CreatePredictedInstance(ecs::Classes::Find(Name("AnimationTrack")), "Track");
+	store.Set(local, ecs::ClientLocal{});
+	REQUIRE(store.SetParent(local, own.Animator));
+	scene::AnimationTrack ahead = *store.Get<scene::AnimationTrack>(own.Track);
+	ahead.TimePosition = 3;
+	store.Set(local, ahead);
+	(void)render::EvaluateAnimations(store);
+	CHECK(store.Get<scene::Bone>(own.Bone)->Transform.Position.X == 12);
+	CHECK(store.Get<scene::Bone>(other.Bone)->Transform.Position.X == 8);
+	// Faded out, it still holds the clip: the authority's copy, still playing
+	// a round trip late, stays hidden.
+	store.GetMutable<scene::AnimationTrack>(local)->Playing = false;
+	(void)render::EvaluateAnimations(store);
+	CHECK(store.Get<scene::Bone>(own.Bone)->Transform.Position.X == 0);
+	CHECK(store.Get<scene::Bone>(other.Bone)->Transform.Position.X == 8);
+	CHECK(store.Get<scene::AnimationTrack>(own.Track)->TimePosition == 1);
 }
 
 TEST_CASE("animation tracks sample clip channels into bone transforms", "[render][animation]") {

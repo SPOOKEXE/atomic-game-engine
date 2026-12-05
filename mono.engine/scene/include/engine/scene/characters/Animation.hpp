@@ -326,6 +326,12 @@ namespace engine::scene {
 	// @return `false` when the entity is not a track.
 	bool StopAnimationTrack(ecs::Store &store, ecs::Entity track, float fadeTime);
 
+	// Whether a track is this client's own: a predicted, client-local row that
+	// a script on this machine loaded (`LoadAnimation` on a replica makes
+	// one). A replica's clock advances only these, and the sampler lets one
+	// shadow the authority's track of the same clip on the same animator.
+	bool LocalAnimationTrack(const ecs::Store &store, ecs::Entity track);
+
 	// The animator a track belongs to: the nearest `Animator` at or above its
 	// parent, or a null entity.
 	ecs::Entity AnimatorOfTrack(const ecs::Store &store, ecs::Entity track);
@@ -419,7 +425,9 @@ namespace engine::scene {
 	bool ClipFitsRig(const AnimationClip &clip, const Skeleton &skeleton);
 
 	// Advances playing track heads and fade weights by the world's fixed tick,
-	// and rebuilds `AnimationEvents`.
+	// and rebuilds `AnimationEvents`. An adopt-only store (a replica) advances
+	// only its `LocalAnimationTrack`s: the authority's rows keep the heads and
+	// weights it sent, and report nothing here.
 	//
 	// A track whose clip timeline is known wraps or ends here: a looped head
 	// stays within [0, Length) and counts each wrap, an unlooped one stops at
@@ -466,7 +474,8 @@ namespace engine::scene {
 	};
 
 	// Installs fixed-tick semantic playback once, after scripts when present.
-	// Adopt-only stores retain the authority's received track time and fade weights.
+	// Adopt-only stores retain the authority's received track time and fade
+	// weights and advance only their own local tracks.
 	void RegisterAnimationClockSystem(ecs::Scheduler &scheduler);
 
 	// The `Animator` class id, registering the scene tree on first call.
