@@ -54,6 +54,7 @@ namespace engine::core::geometry {
 
 	float Area(const core::Vector3 &a, const core::Vector3 &b, const core::Vector3 &c);
 
+	// Where a ray met one triangle: its distance along the ray and the weights there.
 	struct RayHit {
 		float Distance = 0.0f;
 		Barycentric Weights;
@@ -83,6 +84,7 @@ namespace engine::core::geometry {
 
 	uint32_t TreeTriangleCount(ConstBytes tree);
 
+	// The triangle a ray met in a tree, its distance, weights and the point hit.
 	struct TreeHit {
 		uint32_t Triangle = 0;
 		float Distance = 0.0f;

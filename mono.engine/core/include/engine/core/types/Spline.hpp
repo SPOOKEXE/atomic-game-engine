@@ -41,6 +41,7 @@ namespace engine::core {
 
 	std::string_view Describe(SplineKind kind);
 
+	// A curve of one Kind through Count points, with each segment's arc length cached.
 	struct Spline {
 		SplineKind Kind = SplineKind::CatmullRom;
 		// The last point joins back to the first.

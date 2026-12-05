@@ -28,6 +28,7 @@
 
 namespace engine::core::mesh_ops {
 
+	// An indexed triangle mesh: three indices per triangle into Positions.
 	struct Mesh {
 		std::vector<Vector3> Positions;
 		std::vector<uint32_t> Indices;
@@ -48,6 +49,7 @@ namespace engine::core::mesh_ops {
 	// The loop as `count` points evenly spaced along its length.
 	std::vector<Vector3> Resample(std::span<const Vector3> loop, uint32_t count);
 
+	// A point on a mesh's surface: a triangle and the barycentric weights on it.
 	struct SurfacePoint {
 		uint32_t Triangle = 0;
 		geometry::Barycentric Weights;

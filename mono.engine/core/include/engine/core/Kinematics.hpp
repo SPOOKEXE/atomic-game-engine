@@ -34,6 +34,7 @@ namespace engine::core::kinematics {
 	// The locals `Forward` would turn back into `worlds`.
 	std::vector<CFrame> ToLocal(const CFrame &base, std::span<const CFrame> worlds);
 
+	// The solved mid and tip joints of a TwoBone solve.
 	struct TwoBoneResult {
 		Vector3 Mid;
 		Vector3 Tip;
@@ -51,6 +52,7 @@ namespace engine::core::kinematics {
 		const std::optional<Vector3> &pole
 	);
 
+	// Iterations, tolerance, pole and bend limits for Fabrik and Ccd.
 	struct ChainOptions {
 		int Iterations = 16;
 		// Stop when the tip is this close to the target.
@@ -62,6 +64,8 @@ namespace engine::core::kinematics {
 		std::vector<float> MaxBend;
 	};
 
+	// The solved joint positions of a Fabrik solve, how far the tip ended from the
+	// target and the iterations it took.
 	struct FabrikResult {
 		std::vector<Vector3> Joints;
 		float Error = 0.0f;
@@ -72,6 +76,8 @@ namespace engine::core::kinematics {
 	// for `target`, keeping every segment length.
 	FabrikResult Fabrik(std::span<const Vector3> joints, const Vector3 &target, const ChainOptions &options);
 
+	// The solved local frames of a Ccd solve, how far the tip ended from the target
+	// and the iterations it took.
 	struct CcdResult {
 		std::vector<CFrame> Locals;
 		float Error = 0.0f;

@@ -207,6 +207,8 @@ namespace engine::render {
 	// a local cube with, so a far world's renderer can be asked for the same.
 	core::CFrame WormholeCubeFaceFrame(const core::CFrame &mouth, uint8_t face);
 
+	// Everything one Renderer::Render call draws: the camera, the drawn instances,
+	// lights, particles, weather and the target it draws into. Spans are borrowed.
 	struct View {
 		// Borrowed immutable solver checkpoint bytes, owned by the collected world packet.
 		std::span<const std::byte> WeatherCheckpoint;

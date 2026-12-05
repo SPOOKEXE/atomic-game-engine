@@ -170,6 +170,8 @@ namespace engine::render {
 		// Moves resident levels towards what was asked for. Once per frame.
 		void UpdateStreaming();
 
+		// Where one texture's streaming stands: the level asked for and the level
+		// resident, out of Levels.
 		struct StreamState {
 			bool Streamed = false;
 			// The finest level asked for lately, or the level count when none.

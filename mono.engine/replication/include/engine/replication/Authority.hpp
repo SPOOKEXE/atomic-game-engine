@@ -1121,6 +1121,7 @@ namespace engine::replication {
 				uint64_t BaseRevision = 0;
 				PoseCode Base{};
 			};
+			// One pose code sent in a publication not yet acknowledged.
 			struct PoseSent {
 				uint64_t Revision = 0;
 				uint64_t Entity = 0;

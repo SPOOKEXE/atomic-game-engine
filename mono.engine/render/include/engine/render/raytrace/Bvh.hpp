@@ -25,6 +25,7 @@
 #include <vector>
 
 namespace engine::render {
+	// A ray from Origin along Direction, hitting only between Minimum and Maximum.
 	struct Ray {
 		glm::vec3 Origin{0.0f};
 		glm::vec3 Direction{0.0f, 0.0f, -1.0f};
@@ -32,6 +33,7 @@ namespace engine::render {
 		float Maximum = std::numeric_limits<float>::infinity();
 	};
 
+	// The hit a Bvh query found, if Found: its distance, instance, triangle and weights.
 	struct RayHit {
 		bool Found = false;
 		float Distance = std::numeric_limits<float>::infinity();
