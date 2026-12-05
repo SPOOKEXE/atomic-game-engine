@@ -27,6 +27,7 @@
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Instance.hpp>
 #include <engine/effects/Ribbon.hpp>
 #include <engine/examples/DemosLoader.hpp>
 #include <engine/game/Game.hpp>
@@ -316,6 +317,33 @@ namespace client {
 			}
 		}
 
+	}
+
+	namespace {
+		// Whether the interface world has text to shape: a non-empty label or
+		// text box placeholder on an element that it and its ancestors leave
+		// visible. Empty or hidden text, such as the idle default chat window,
+		// lays out the same with or without fonts, so it does not pay for
+		// loading the package. Called each interface frame until fonts load.
+		bool WantsInterfaceFonts(engine::ecs::Store &store) {
+			const auto shown = [&](engine::ecs::Entity entity) {
+				while (entity != engine::ecs::NULL_ENTITY) {
+					const auto *element = store.Get<engine::gui::Element>(entity);
+					if (element != nullptr && !element->Visible) return false;
+					const auto *node = store.Get<engine::ecs::Hierarchy>(entity);
+					entity = node != nullptr ? node->Parent : engine::ecs::NULL_ENTITY;
+				}
+				return true;
+			};
+			bool wanted = false;
+			store.Each<const engine::gui::Label>([&](engine::ecs::Entity entity, const engine::gui::Label &label) {
+				if (wanted) return;
+				const auto *entry = store.Get<engine::gui::Entry>(entity);
+				const bool text = !label.Text.empty() || (entry != nullptr && !entry->PlaceholderText.empty());
+				wanted = text && shown(entity);
+			});
+			return wanted;
+		}
 	}
 
 	Client::~Client() {
@@ -4696,8 +4724,7 @@ namespace client {
 			}
 
 			Universe_->Enter(interfaceWorld, [&](engine::ecs::Store &store) {
-				if (!BundledFontsAttempted && store.CountMatching<engine::gui::Label>() > 0)
-					LoadBundledInterfaceFonts();
+				if (!BundledFontsAttempted && WantsInterfaceFonts(store)) LoadBundledInterfaceFonts();
 				request.Fonts = Interface.FontPackageForCompile();
 				request.Catalogue = InterfaceLocalization.Refresh(store);
 				request.Locale = Settings.Locale;

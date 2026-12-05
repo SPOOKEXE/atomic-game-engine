@@ -131,7 +131,11 @@ local function redraw()
 		labels[index].Text = line and line.Text or ''
 		labels[index].TextColor3 = (line and line.Notice) and Color3.new(0.67, 0.67, 0.67) or Color3.new(1, 1, 1)
 	end
-	window.BackgroundTransparency = (#shown > 0 or entry.Visible) and 0.6 or 1
+	-- Tabs show only while the window is in use, so an idle window draws no
+	-- text and the client does not load fonts for it.
+	local active = #shown > 0 or entry.Visible
+	window.BackgroundTransparency = active and 0.6 or 1
+	tabs.Visible = active
 end
 
 local order = 0
@@ -344,7 +348,11 @@ function redraw() {
 		labels[index].Text = line ? line.Text : '';
 		labels[index].TextColor3 = line && line.Notice ? Color3.new(0.67, 0.67, 0.67) : Color3.new(1, 1, 1);
 	}
-	window.BackgroundTransparency = shown.length > 0 || entry.Visible ? 0.6 : 1;
+	// Tabs show only while the window is in use, so an idle window draws no
+	// text and the client does not load fonts for it.
+	const active = shown.length > 0 || entry.Visible;
+	window.BackgroundTransparency = active ? 0.6 : 1;
+	tabs.Visible = active;
 }
 
 let order = 0;
