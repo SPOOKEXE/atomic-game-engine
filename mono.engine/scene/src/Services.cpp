@@ -856,6 +856,43 @@ namespace engine::scene {
 			return property;
 		}
 
+		constexpr char DEV_COMPUTER_MOVEMENT_MODE[] = "DevComputerMovementMode";
+		constexpr char DEV_TOUCH_MOVEMENT_MODE[] = "DevTouchMovementMode";
+
+		// `DevComputerMovementMode` and `DevTouchMovementMode` on `Player` and
+		// `StarterPlayer`, by member name. The property and its enum share a
+		// name, as Roblox's do, and the enum's ordinals are `Mode`'s.
+		template <auto Field, typename Mode, const char *Spelling> PropertyDescriptor MovementModeProperty() {
+			PropertyDescriptor property;
+			property.Name = core::Name(Spelling);
+			property.Type = PropertyType::Enum;
+			property.EnumName = core::Name(Spelling);
+			property.Size = sizeof(core::Name);
+			property.Kind = PropertyKind::Computed;
+			property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<PlayerCameraSettings>()});
+			property.Writes = property.Reads;
+			property.Get = [](const Store &store, Entity instance, void *out) -> bool {
+				const auto *settings = store.Get<PlayerCameraSettings>(instance);
+				if (settings == nullptr) return false;
+				const core::Name member =
+					ecs::EnumTable::MemberAt(core::Name(Spelling), static_cast<size_t>(settings->*Field));
+				if (!member.IsValid()) return false;
+				*static_cast<core::Name *>(out) = member;
+				return true;
+			};
+			property.Set = [](Store &store, Entity instance, const void *value) -> bool {
+				size_t ordinal = 0;
+				if (!store.Has<PlayerCameraSettings>(instance) ||
+					!ecs::EnumTable::OrdinalOf(
+						core::Name(Spelling), *static_cast<const core::Name *>(value), ordinal
+					))
+					return false;
+				store.GetMutable<PlayerCameraSettings>(instance)->*Field = static_cast<Mode>(ordinal);
+				return true;
+			};
+			return property;
+		}
+
 		constexpr std::array<std::string_view, 2> AMBIENT_OCCLUSION_QUALITIES{"Full", "Half"};
 
 		// `Lighting.AmbientOcclusionQuality`, by member name. Reads `Full` for a
@@ -1127,6 +1164,20 @@ namespace engine::scene {
 				);
 				Classes::Computed(owner, PlayerCameraModeProperty());
 				Classes::Property<&PlayerCameraSettings::DevEnableMouseLock>(owner, "DevEnableMouseLock");
+				Classes::Computed(
+					owner,
+					MovementModeProperty<
+						&PlayerCameraSettings::DevComputerMovementMode,
+						ComputerMovementMode,
+						DEV_COMPUTER_MOVEMENT_MODE>()
+				);
+				Classes::Computed(
+					owner,
+					MovementModeProperty<
+						&PlayerCameraSettings::DevTouchMovementMode,
+						TouchMovementMode,
+						DEV_TOUCH_MOVEMENT_MODE>()
+				);
 			}
 
 			const ClassId lighting = Classes::Find(core::Name("Lighting"));

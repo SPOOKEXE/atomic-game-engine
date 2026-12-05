@@ -870,6 +870,40 @@ declare extern type LastInputTypeSignal with
 	function Once(self, handler: (lastInputType: Enum_UserInputType) -> ()): RBXScriptConnection
 end
 
+-- What `TouchTap` calls a handler with.
+declare extern type TouchTapSignal with
+	function Connect(
+		self, handler: (touchPositions: { Vector2 }, gameProcessedEvent: boolean) -> ()
+	): RBXScriptConnection
+	function Once(
+		self, handler: (touchPositions: { Vector2 }, gameProcessedEvent: boolean) -> ()
+	): RBXScriptConnection
+end
+
+-- What `TouchPinch` calls a handler with.
+declare extern type TouchPinchSignal with
+	function Connect(
+		self,
+		handler: (
+			touchPositions: { Vector2 },
+			scale: number,
+			velocity: number,
+			state: Enum_UserInputState,
+			gameProcessedEvent: boolean
+		) -> ()
+	): RBXScriptConnection
+	function Once(
+		self,
+		handler: (
+			touchPositions: { Vector2 },
+			scale: number,
+			velocity: number,
+			state: Enum_UserInputState,
+			gameProcessedEvent: boolean
+		) -> ()
+	): RBXScriptConnection
+end
+
 -- What the gamepad connection signals call a handler with.
 declare extern type GamepadConnectionSignal with
 	function Connect(self, handler: (gamepad: Enum_UserInputType) -> ()): RBXScriptConnection
@@ -905,8 +939,10 @@ declare extern type UserInputServiceType with
 	-- Live when any mapped gamepad or raw joystick is connected.
 	read GamepadEnabled: boolean
 
-	-- These devices are not implemented, so their capability flags stay false.
+	-- True when the machine has a touch screen or a finger has landed.
 	read TouchEnabled: boolean
+
+	-- These devices are not implemented, so their capability flags stay false.
 	read VREnabled: boolean
 	read AccelerometerEnabled: boolean
 	read GyroscopeEnabled: boolean
@@ -931,6 +967,24 @@ declare extern type UserInputServiceType with
 	-- `GetLastInputType`'s poll**, which is the pair a place needs to swap
 	-- "press E" for "click here" and to know which to draw when a menu opens.
 	read LastInputTypeChanged: LastInputTypeSignal
+
+	-- One finger landing, moving and lifting. The same `InputObject` is
+	-- handed over from `TouchStarted` to `TouchEnded`, with
+	-- `UserInputType.Touch` and the finger's position in window pixels.
+	-- `gameProcessedEvent` is true when the finger landed on a GUI element
+	-- that takes input. `InputBegan`, `InputChanged` and `InputEnded` fire for
+	-- each finger as well.
+	read TouchStarted: InputSignal
+	read TouchMoved: InputSignal
+	read TouchEnded: InputSignal
+
+	-- A finger lifted soon after landing without travelling or pinching.
+	read TouchTap: TouchTapSignal
+
+	-- Two fingers moving apart or together: their positions, their distance
+	-- over the distance when the pinch began, how fast that changes per
+	-- second, and `Begin`, `Change` or `End`.
+	read TouchPinch: TouchPinchSignal
 
 	function IsKeyDown(self, key: Enum_KeyCode): boolean
 
@@ -3940,6 +3994,17 @@ declare task: {
 				// The authority's Unix seconds, which a client reads from replication.
 				out << "\tfunction GetServerTimeNow(self): number\n";
 
+				// Where a camera arm goes through the first wormhole mouth it
+				// enters, so a camera script can cast the far part in the far
+				// mouth's space. The exit fields are present when `Exits` is true.
+				out << "\tfunction GetWormholeArm(self, origin: Vector3, direction: Vector3): {\n";
+				out << "\t\tEntryDistance: number,\n";
+				out << "\t\tExits: boolean,\n";
+				out << "\t\tExitPosition: Vector3?,\n";
+				out << "\t\tExitDirection: Vector3?,\n";
+				out << "\t\tExitLength: number?,\n";
+				out << "\t}?\n";
+
 				// Kept for scripts written against planar portals: the same
 				// straight cast and result shape as `Raycast`, written out
 				// separately because Luau cannot name an anonymous table type once.
@@ -4367,6 +4432,34 @@ declare interface LastInputTypeSignal {
 	Once(handler: (lastInputType: Enum.UserInputType) => void): RBXScriptConnection;
 }
 
+// What `TouchTap` calls a handler with.
+declare interface TouchTapSignal {
+	Connect(handler: (touchPositions: Vector2[], gameProcessedEvent: boolean) => void): RBXScriptConnection;
+	Once(handler: (touchPositions: Vector2[], gameProcessedEvent: boolean) => void): RBXScriptConnection;
+}
+
+// What `TouchPinch` calls a handler with.
+declare interface TouchPinchSignal {
+	Connect(
+		handler: (
+			touchPositions: Vector2[],
+			scale: number,
+			velocity: number,
+			state: Enum.UserInputState,
+			gameProcessedEvent: boolean
+		) => void
+	): RBXScriptConnection;
+	Once(
+		handler: (
+			touchPositions: Vector2[],
+			scale: number,
+			velocity: number,
+			state: Enum.UserInputState,
+			gameProcessedEvent: boolean
+		) => void
+	): RBXScriptConnection;
+}
+
 // What the gamepad connection signals call a handler with.
 declare interface GamepadConnectionSignal {
 	Connect(handler: (gamepad: Enum.UserInputType) => void): RBXScriptConnection;
@@ -4387,8 +4480,10 @@ declare interface UserInputService {
 	// Live when any mapped gamepad or raw joystick is connected.
 	readonly GamepadEnabled: boolean;
 
-	// These devices are not implemented, so their capability flags stay false.
+	// True when the machine has a touch screen or a finger has landed.
 	readonly TouchEnabled: boolean;
+
+	// These devices are not implemented, so their capability flags stay false.
 	readonly VREnabled: boolean;
 	readonly AccelerometerEnabled: boolean;
 	readonly GyroscopeEnabled: boolean;
@@ -4409,6 +4504,21 @@ declare interface UserInputService {
 
 	// Which device the player switched to, beside `GetLastInputType`'s poll.
 	readonly LastInputTypeChanged: LastInputTypeSignal;
+
+	// One finger landing, moving and lifting, as `UserInputType.Touch` in
+	// window pixels. Each event builds its own `InputObject` in this language.
+	// `gameProcessedEvent` is true when the finger landed on a GUI element that
+	// takes input.
+	readonly TouchStarted: InputSignal;
+	readonly TouchMoved: InputSignal;
+	readonly TouchEnded: InputSignal;
+
+	// A finger lifted soon after landing without travelling or pinching.
+	readonly TouchTap: TouchTapSignal;
+
+	// Two fingers' positions, their distance over the distance at the start,
+	// how fast that changes per second, and `Begin`, `Change` or `End`.
+	readonly TouchPinch: TouchPinchSignal;
 
 	IsKeyDown(key: Enum.KeyCode): boolean;
 
@@ -6946,6 +7056,10 @@ declare const task: {
 					   "RaycastResult | null;\n";
 				out << "\tRaycastThroughPortals(origin: Vector3, direction: Vector3, "
 					   "params?: RaycastParams): RaycastResult | null;\n";
+				out << "\tGetWormholeArm(origin: Vector3, direction: Vector3): { EntryDistance: number; "
+					   "Exits: boolean; ExitPosition?: Vector3; ExitDirection?: Vector3; ExitLength?: number "
+					   "} "
+					   "| null;\n";
 				out << "\tOverlapBox(centre: Vector3, size: Vector3, params?: RaycastParams): "
 					   "Instance[];\n";
 				out << "\tOverlapSphere(centre: Vector3, radius: number, params?: RaycastParams): "

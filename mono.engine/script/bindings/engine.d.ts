@@ -281,6 +281,34 @@ declare interface LastInputTypeSignal {
 	Once(handler: (lastInputType: Enum.UserInputType) => void): RBXScriptConnection;
 }
 
+// What `TouchTap` calls a handler with.
+declare interface TouchTapSignal {
+	Connect(handler: (touchPositions: Vector2[], gameProcessedEvent: boolean) => void): RBXScriptConnection;
+	Once(handler: (touchPositions: Vector2[], gameProcessedEvent: boolean) => void): RBXScriptConnection;
+}
+
+// What `TouchPinch` calls a handler with.
+declare interface TouchPinchSignal {
+	Connect(
+		handler: (
+			touchPositions: Vector2[],
+			scale: number,
+			velocity: number,
+			state: Enum.UserInputState,
+			gameProcessedEvent: boolean
+		) => void
+	): RBXScriptConnection;
+	Once(
+		handler: (
+			touchPositions: Vector2[],
+			scale: number,
+			velocity: number,
+			state: Enum.UserInputState,
+			gameProcessedEvent: boolean
+		) => void
+	): RBXScriptConnection;
+}
+
 // What the gamepad connection signals call a handler with.
 declare interface GamepadConnectionSignal {
 	Connect(handler: (gamepad: Enum.UserInputType) => void): RBXScriptConnection;
@@ -301,8 +329,10 @@ declare interface UserInputService {
 	// Live when any mapped gamepad or raw joystick is connected.
 	readonly GamepadEnabled: boolean;
 
-	// These devices are not implemented, so their capability flags stay false.
+	// True when the machine has a touch screen or a finger has landed.
 	readonly TouchEnabled: boolean;
+
+	// These devices are not implemented, so their capability flags stay false.
 	readonly VREnabled: boolean;
 	readonly AccelerometerEnabled: boolean;
 	readonly GyroscopeEnabled: boolean;
@@ -323,6 +353,21 @@ declare interface UserInputService {
 
 	// Which device the player switched to, beside `GetLastInputType`'s poll.
 	readonly LastInputTypeChanged: LastInputTypeSignal;
+
+	// One finger landing, moving and lifting, as `UserInputType.Touch` in
+	// window pixels. Each event builds its own `InputObject` in this language.
+	// `gameProcessedEvent` is true when the finger landed on a GUI element that
+	// takes input.
+	readonly TouchStarted: InputSignal;
+	readonly TouchMoved: InputSignal;
+	readonly TouchEnded: InputSignal;
+
+	// A finger lifted soon after landing without travelling or pinching.
+	readonly TouchTap: TouchTapSignal;
+
+	// Two fingers' positions, their distance over the distance at the start,
+	// how fast that changes per second, and `Begin`, `Change` or `End`.
+	readonly TouchPinch: TouchPinchSignal;
 
 	IsKeyDown(key: Enum.KeyCode): boolean;
 
@@ -529,6 +574,8 @@ declare namespace Enum {
 	interface CollectorScaleMode extends EnumItem { readonly __enum: "CollectorScaleMode"; }
 	interface ConstraintMotion extends EnumItem { readonly __enum: "ConstraintMotion"; }
 	interface ContextActionResult extends EnumItem { readonly __enum: "ContextActionResult"; }
+	interface DevComputerMovementMode extends EnumItem { readonly __enum: "DevComputerMovementMode"; }
+	interface DevTouchMovementMode extends EnumItem { readonly __enum: "DevTouchMovementMode"; }
 	interface DominantAxis extends EnumItem { readonly __enum: "DominantAxis"; }
 	interface EasingDirection extends EnumItem { readonly __enum: "EasingDirection"; }
 	interface EasingStyle extends EnumItem { readonly __enum: "EasingStyle"; }
@@ -718,6 +765,19 @@ declare namespace Enum {
 	const ContextActionResult: {
 		readonly Sink: ContextActionResult;
 		readonly Pass: ContextActionResult;
+	};
+	const DevComputerMovementMode: {
+		readonly UserChoice: DevComputerMovementMode;
+		readonly KeyboardMouse: DevComputerMovementMode;
+		readonly ClickToMove: DevComputerMovementMode;
+		readonly Scriptable: DevComputerMovementMode;
+	};
+	const DevTouchMovementMode: {
+		readonly UserChoice: DevTouchMovementMode;
+		readonly Thumbstick: DevTouchMovementMode;
+		readonly DynamicThumbstick: DevTouchMovementMode;
+		readonly ClickToMove: DevTouchMovementMode;
+		readonly Scriptable: DevTouchMovementMode;
 	};
 	const DominantAxis: {
 		readonly Width: DominantAxis;
@@ -1246,6 +1306,7 @@ declare namespace Enum {
 		readonly Gamepad6: UserInputType;
 		readonly Gamepad7: UserInputType;
 		readonly Gamepad8: UserInputType;
+		readonly Touch: UserInputType;
 	};
 	const VerticalAlignment: {
 		readonly Top: VerticalAlignment;
@@ -3788,6 +3849,7 @@ declare interface Workspace extends WorldRoot {
 	readonly Terrain: Terrain;
 	Raycast(origin: Vector3, direction: Vector3, params?: RaycastParams): RaycastResult | null;
 	RaycastThroughPortals(origin: Vector3, direction: Vector3, params?: RaycastParams): RaycastResult | null;
+	GetWormholeArm(origin: Vector3, direction: Vector3): { EntryDistance: number; Exits: boolean; ExitPosition?: Vector3; ExitDirection?: Vector3; ExitLength?: number } | null;
 	OverlapBox(centre: Vector3, size: Vector3, params?: RaycastParams): Instance[];
 	OverlapSphere(centre: Vector3, radius: number, params?: RaycastParams): Instance[];
 	BlockCast(from: CFrame, size: Vector3, motion: Vector3, params?: RaycastParams): Instance[];
@@ -3848,7 +3910,9 @@ declare interface StarterPlayer extends Service {
 	CameraMode: Enum.CameraMode;
 	CharacterController: Instance;
 	CharacterOutfit: string;
+	DevComputerMovementMode: Enum.DevComputerMovementMode;
 	DevEnableMouseLock: boolean;
+	DevTouchMovementMode: Enum.DevTouchMovementMode;
 	LoadDefaultPlayerScripts: boolean;
 }
 
@@ -3896,7 +3960,9 @@ declare interface Player extends Instance {
 	CameraMinZoomDistance: number;
 	CameraMode: Enum.CameraMode;
 	Character: Instance;
+	DevComputerMovementMode: Enum.DevComputerMovementMode;
 	DevEnableMouseLock: boolean;
+	DevTouchMovementMode: Enum.DevTouchMovementMode;
 	DisplayName: string;
 	LocalSimulatedNetworkLatency: number;
 	readonly PlayerGui: Instance;

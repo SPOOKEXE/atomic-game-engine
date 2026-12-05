@@ -13,8 +13,10 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/game/Play.hpp>
+#include <engine/gui/Layout.hpp>
 #include <engine/physics/Broadphase.hpp>
 #include <engine/physics/Pipeline.hpp>
+#include <engine/physics/Wormholes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
@@ -24,6 +26,7 @@
 #include <engine/scene/characters/Input.hpp>
 #include <engine/scene/characters/Intent.hpp>
 #include <engine/scene/characters/LocalIntent.hpp>
+#include <engine/scene/portals/Wormhole.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/Runtime.hpp>
@@ -58,7 +61,9 @@ namespace game_player_module_test {
 		std::shared_ptr<script::Runtime> Runtime;
 		Entity Player, Model, Root, Humanoid, Camera;
 
-		Client() {
+		// `touch` gives the world a touch screen before the scripts start, as
+		// a client on a phone does.
+		explicit Client(bool touch = false) {
 			game::RegisterGameClasses();
 			scene::InstallServices(Store);
 			Store.SetResource(script::SourceCache{});
@@ -73,6 +78,9 @@ namespace game_player_module_test {
 			Humanoid = Store.Get<scene::Character>(Model)->Humanoid;
 			Store.SetResource(scene::InputState{});
 			Store.SetResource(scene::ControllerState{});
+			scene::TouchState touches;
+			touches.Enabled = touch;
+			Store.SetResource(touches);
 			Camera = Store.Resource<scene::ActiveCamera>()->Entity;
 			physics::SyncBroadphase(Store);
 
@@ -104,6 +112,8 @@ namespace game_player_module_test {
 		void Frames(int count) {
 			for (int frame = 0; frame < count; ++frame) {
 				Store.SetFrame(FRAME, 1.0f);
+				// The host lays the interface out before scripts read it.
+				gui::Layout(Store, gui::Screen{});
 				Systems.Tick(Store, FRAME);
 				INFO(Runtime->LastError());
 				REQUIRE(Runtime->LastError().empty());
@@ -113,6 +123,33 @@ namespace game_player_module_test {
 				input.PreviousFocused = input.Focused;
 				input.MouseDelta = {};
 			}
+		}
+
+		// Appends one finger event, as the client's input translator does.
+		void Touch(
+			scene::TouchEventKind kind,
+			uint32_t contact,
+			core::Vector2 at,
+			core::Vector2 start,
+			core::Vector2 delta = {}
+		) {
+			scene::TouchEvent event;
+			event.Kind = kind;
+			event.Contact = contact;
+			event.Position = at;
+			event.StartPosition = start;
+			event.Delta = delta;
+			Store.ResourceMutable<scene::TouchState>()->Push(event);
+		}
+
+		void Pinch(scene::TouchGesturePhase phase, float scale) {
+			scene::TouchEvent event;
+			event.Kind = scene::TouchEventKind::Pinch;
+			event.Phase = phase;
+			event.Position = {1000.0f, 400.0f};
+			event.Other = {1200.0f, 400.0f};
+			event.Scale = scale;
+			Store.ResourceMutable<scene::TouchState>()->Push(event);
 		}
 
 		CFrame Eye() const {
@@ -228,6 +265,126 @@ TEST_CASE("a wall between the head and the eye pulls the eye in front of it", "[
 	physics::SyncBroadphase(client.Store);
 	client.Frames(120);
 	CHECK((client.Eye().Position - client.Head()).Magnitude() == Approx(clear).margin(0.05f));
+}
+
+TEST_CASE(
+	"an arm through a wormhole is blocked past the far mouth and not behind the near one",
+	"[game][playermodule]"
+) {
+	using namespace game_player_module_test;
+	Client client;
+	const Vector3 back = client.Eye().Position - client.Head();
+	const float clear = back.Magnitude();
+	REQUIRE(clear > 5.0f);
+	const Vector3 along = back.Unit();
+
+	// A round doorway two and a half metres down the arm, facing along it, and its far
+	// mouth a hundred metres away in the same orientation: a straight pass.
+	const CFrame near = CFrame::LookAt(client.Head() + along * 2.5f, client.Head() + along * 3.5f);
+	const CFrame far(near.Position + Vector3{100.0f, 0.0f, 0.0f}, near.Rotation());
+	const auto mouth = [&](const CFrame &frame) {
+		const Entity made = client.Store.CreateInstance(ecs::Classes::Find(core::Name("Wormhole")), "Mouth");
+		client.Store.SetParent(made, scene::WorkspaceOf(client.Store));
+		client.Store.Set(made, scene::Transform{frame});
+		return made;
+	};
+	const Entity a = mouth(near);
+	const Entity b = mouth(far);
+	REQUIRE(client.Store.SetProperty(a, core::Name("Destination"), &b, sizeof(b)));
+	auto &shape = *client.Store.GetMutable<scene::Wormhole>(a);
+	shape.Shape = scene::WormholeShape::Disc;
+	shape.Size = Vector3{3.0f, 3.0f, 0.03f};
+	shape.Depth = 0.05f;
+
+	// A wall two metres past the near mouth in this space is behind the
+	// doorway, so the arm, which goes through, is not pulled in.
+	const Entity behind =
+		client.Part(CFrame::LookAt(near.Position + along * 2.0f, near.Position), Vector3{20.0f, 20.0f, 0.2f});
+	physics::SyncBroadphase(client.Store);
+	client.Frames(120);
+	CHECK((client.Eye().Position - client.Head()).Magnitude() == Approx(clear).margin(0.05f));
+	CHECK(scene::LocalTransparencyOf(client.Store, behind) == 0.0f);
+
+	// A wall past the far mouth is in the way: the arm stops short of it by
+	// the occlusion margin, counting the arm before the doorway and through
+	// the throat.
+	client.Store.DestroyInstance(behind);
+	const Vector3 wall = far.Position + along * 3.0f;
+	const Entity past = client.Part(CFrame::LookAt(wall, far.Position), Vector3{20.0f, 20.0f, 0.2f});
+	physics::SyncBroadphase(client.Store);
+	const auto traced = physics::TraceWormholeArm(client.Store, client.Head(), client.Head() + along * clear);
+	REQUIRE(traced.has_value());
+	REQUIRE(traced->Exits);
+	CHECK(traced->EntryDistance < 2.5f);
+	const float toWall = (wall - traced->ExitPosition).Dot(traced->ExitDirection) - 0.1f;
+	REQUIRE(toWall > 0.0f);
+	client.Frames(2);
+	const float pulled = (client.Eye().Position - client.Head()).Magnitude();
+	CHECK(pulled == Approx(clear - traced->ExitLength + toWall - 0.15f).margin(0.05f));
+	CHECK(pulled < clear - 1.0f);
+	CHECK(scene::LocalTransparencyOf(client.Store, past) > 0.0f);
+}
+
+TEST_CASE("a thumb on the left half walks and the jump button jumps", "[game][playermodule][touch]") {
+	using namespace game_player_module_test;
+	Client client(true);
+
+	// The touch controls were built for a touch screen.
+	const Entity playerGui = client.Store.FindFirstChild(client.Player, "PlayerGui");
+	const Entity touchGui = client.Store.FindFirstChild(playerGui, "TouchGui");
+	REQUIRE(touchGui != ecs::NULL_ENTITY);
+	REQUIRE(client.Store.FindFirstChild(touchGui, "JumpButton") != ecs::NULL_ENTITY);
+
+	// A thumb lands on the left half and pushes up the full stick radius:
+	// forward, away from the camera.
+	client.Touch(scene::TouchEventKind::Started, 1, {200.0f, 600.0f}, {200.0f, 600.0f});
+	client.Touch(scene::TouchEventKind::Moved, 1, {200.0f, 540.0f}, {200.0f, 600.0f}, {0.0f, -60.0f});
+	client.Frames(1);
+	game::MoveInput walking = game::ReadLocalMove(client.Store, client.Player);
+	REQUIRE(game::ApplyMoveInput(client.Store, client.Player, walking));
+	const scene::IntentCommand command = scene::CommandOf(client.Store, client.Humanoid);
+	CHECK(command.Move.Magnitude() == Approx(1.0f).margin(1e-3f));
+	CHECK(command.Move.Dot(Flat(client.Eye().LookVector())) == Approx(1.0f).margin(1e-3f));
+	CHECK_FALSE(walking.Jump);
+
+	// The thumb lifts and the walk stops.
+	client.Touch(scene::TouchEventKind::Ended, 1, {200.0f, 540.0f}, {200.0f, 600.0f});
+	client.Frames(1);
+	CHECK(game::ReadLocalMove(client.Store, client.Player).Direction.Magnitude() == 0.0f);
+
+	// A finger on the jump button, at the bottom right, holds jump.
+	const core::Vector2 jump{1600.0f - 30.0f - 45.0f, 900.0f - 30.0f - 45.0f};
+	client.Touch(scene::TouchEventKind::Started, 2, jump, jump);
+	client.Frames(1);
+	CHECK(game::ReadLocalMove(client.Store, client.Player).Jump);
+	CHECK(game::ReadLocalMove(client.Store, client.Player).Direction.Magnitude() == 0.0f);
+	client.Touch(scene::TouchEventKind::Ended, 2, jump, jump);
+	client.Frames(1);
+	scene::ConsumeLocalJump(client.Store);
+	client.Frames(1);
+	CHECK_FALSE(game::ReadLocalMove(client.Store, client.Player).Jump);
+}
+
+TEST_CASE("a pinch zooms and a drag on the right half turns the camera", "[game][playermodule][touch]") {
+	using namespace game_player_module_test;
+	Client client(true);
+	const float start = (client.Eye().Position - client.Head()).Magnitude();
+	const CFrame facing = client.Eye();
+
+	// Fingers spreading to twice their distance halve the zoom.
+	client.Pinch(scene::TouchGesturePhase::Begin, 1.0f);
+	client.Pinch(scene::TouchGesturePhase::Change, 2.0f);
+	client.Pinch(scene::TouchGesturePhase::End, 2.0f);
+	client.Frames(1);
+	CHECK((client.Eye().Position - client.Head()).Magnitude() == Approx(start / 2.0f).margin(0.05f));
+
+	// One finger dragged across the right half turns the orbit.
+	client.Touch(scene::TouchEventKind::Started, 3, {1200.0f, 400.0f}, {1200.0f, 400.0f});
+	client.Touch(scene::TouchEventKind::Moved, 3, {1300.0f, 400.0f}, {1200.0f, 400.0f}, {100.0f, 0.0f});
+	client.Frames(1);
+	CHECK(Flat(client.Eye().LookVector()).Angle(Flat(facing.LookVector())) == Approx(0.6f).margin(0.01f));
+	client.Touch(scene::TouchEventKind::Ended, 3, {1300.0f, 400.0f}, {1200.0f, 400.0f});
+	client.Frames(1);
 }
 
 TEST_CASE("WASD relative to the camera reaches the server's intent as a move input", "[game][playermodule]") {

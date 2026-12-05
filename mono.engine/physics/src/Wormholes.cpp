@@ -1123,6 +1123,36 @@ namespace engine::physics {
 		return true;
 	}
 
+	std::optional<WormholeArm>
+	TraceWormholeArm(const ecs::Store &store, const Vector3 &from, const Vector3 &to) {
+		const Vector3 arm = to - from;
+		const double length = arm.Magnitude();
+		if (!(length > 0.0)) return std::nullopt;
+		const std::vector<Pair> pairs = ResolvePairs(store);
+		if (pairs.empty()) return std::nullopt;
+		const Capture capture = FirstCaptureOf(pairs, from, to);
+		if (capture.Into == nullptr) return std::nullopt;
+
+		WormholeArm traced;
+		traced.EntryDistance = float(length * capture.Fraction);
+		auto started = StartRider(capture, Along(from, to, capture.Fraction), arm, 1.0);
+		if (!started) return traced;
+		// The rest of the arm is marched for one second, as the camera is.
+		wormhole::WormholeRider rider = started->first;
+		wormhole::RiderAxes axes = started->second;
+		rider.Speed = length * (1.0 - capture.Fraction);
+		if (!(rider.Speed > 0.0)) return traced;
+		const wormhole::RiderStep step = wormhole::AdvanceOrientedRider(
+			capture.Into->Shape, rider, axes, 1.0, wormhole::RiderSettings(capture.Into->Shape)
+		);
+		if (!step.Left || Remote(*capture.Into, step.LeftSide)) return traced;
+		traced.Exits = true;
+		traced.ExitPosition = PointFromChart(*capture.Into, step.LeftSide, step.Position);
+		traced.ExitDirection = VectorFromChart(*capture.Into, step.LeftSide, step.Velocity).Unit();
+		traced.ExitLength = float(step.RemainingSeconds * rider.Speed);
+		return traced;
+	}
+
 	core::CFrame RideFreeEye(const ecs::Store &store, scene::FreeEyeRide &ride, const core::CFrame &wanted) {
 		if (!ride.Known) {
 			ride = scene::FreeEyeRide{wanted, std::nullopt, true};

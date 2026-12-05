@@ -2694,6 +2694,7 @@
 				{"kind":"method","name":"BlockCast","parameters":[{"name":"from","type":"CFrame"},{"name":"size","type":"Vector3"},{"name":"motion","type":"Vector3"},{"name":"params","type":"RaycastParams?"}],"returns":"{Instance}"},
 				{"kind":"property","name":"CurrentCamera","type":"Instance","writable":true,"valueType":"Instance","storage":"resource"},
 				{"kind":"method","name":"GetServerTimeNow","parameters":[],"returns":"number"},
+				{"kind":"method","name":"GetWormholeArm","parameters":[{"name":"origin","type":"Vector3"},{"name":"direction","type":"Vector3"}],"returns":"{ EntryDistance: number, ExitDirection: Vector3?, ExitLength: number?, ExitPosition: Vector3?, Exits: boolean }?"},
 				{"kind":"property","name":"Gravity","type":"number","writable":true,"valueType":"float","storage":"resource"},
 				{"kind":"property","name":"MaxSurfaces","type":"number","writable":true,"valueType":"int32","storage":"resource"},
 				{"kind":"method","name":"OverlapBox","parameters":[{"name":"centre","type":"Vector3"},{"name":"size","type":"Vector3"},{"name":"params","type":"RaycastParams?"}],"returns":"{Instance}"},
@@ -2788,7 +2789,9 @@
 				{"kind":"property","name":"CameraMode","type":"Enum.CameraMode","writable":true,"valueType":"Enum.CameraMode","storage":"computed"},
 				{"kind":"property","name":"CharacterController","type":"Instance","writable":true,"valueType":"Instance","storage":"field"},
 				{"kind":"property","name":"CharacterOutfit","type":"string","writable":true,"valueType":"Name","storage":"structural"},
+				{"kind":"property","name":"DevComputerMovementMode","type":"Enum.DevComputerMovementMode","writable":true,"valueType":"Enum.DevComputerMovementMode","storage":"computed"},
 				{"kind":"property","name":"DevEnableMouseLock","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"DevTouchMovementMode","type":"Enum.DevTouchMovementMode","writable":true,"valueType":"Enum.DevTouchMovementMode","storage":"computed"},
 				{"kind":"property","name":"LoadDefaultPlayerScripts","type":"boolean","writable":true,"valueType":"bool","storage":"field"}
 			]
 		},
@@ -2863,7 +2866,9 @@
 				{"kind":"property","name":"CameraMode","type":"Enum.CameraMode","writable":true,"valueType":"Enum.CameraMode","storage":"computed"},
 				{"kind":"property","name":"Character","type":"Instance","writable":true,"valueType":"Instance","storage":"computed"},
 				{"kind":"event","name":"CharacterRosterChanged","type":"RosterSignal","parameters":[]},
+				{"kind":"property","name":"DevComputerMovementMode","type":"Enum.DevComputerMovementMode","writable":true,"valueType":"Enum.DevComputerMovementMode","storage":"computed"},
 				{"kind":"property","name":"DevEnableMouseLock","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"DevTouchMovementMode","type":"Enum.DevTouchMovementMode","writable":true,"valueType":"Enum.DevTouchMovementMode","storage":"computed"},
 				{"kind":"property","name":"DisplayName","type":"string","writable":true,"valueType":"Name","storage":"field"},
 				{"kind":"method","name":"GetCharacters","parameters":[],"returns":"{Model}"},
 				{"kind":"property","name":"LocalSimulatedNetworkLatency","type":"number","writable":true,"valueType":"float","storage":"field"},
@@ -3883,6 +3888,22 @@
 			]
 		},
 		{
+			"name": "TouchPinchSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(touchPositions: {Vector2}, scale: number, velocity: number, state: Enum.UserInputState, gameProcessedEvent: boolean) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(touchPositions: {Vector2}, scale: number, velocity: number, state: Enum.UserInputState, gameProcessedEvent: boolean) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
+			"name": "TouchTapSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(touchPositions: {Vector2}, gameProcessedEvent: boolean) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(touchPositions: {Vector2}, gameProcessedEvent: boolean) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
 			"name": "Tween",
 			"members": [
 				{"kind":"method","name":"Cancel","parameters":[],"returns":"boolean"},
@@ -3998,6 +4019,11 @@
 				{"kind":"property","name":"MouseEnabled","type":"boolean","writable":false},
 				{"kind":"property","name":"MouseIconEnabled","type":"boolean","writable":true},
 				{"kind":"property","name":"TouchEnabled","type":"boolean","writable":false},
+				{"kind":"event","name":"TouchEnded","type":"InputSignal","parameters":[{"name":"input","type":"InputObject"},{"name":"gameProcessedEvent","type":"boolean"}]},
+				{"kind":"event","name":"TouchMoved","type":"InputSignal","parameters":[{"name":"input","type":"InputObject"},{"name":"gameProcessedEvent","type":"boolean"}]},
+				{"kind":"event","name":"TouchPinch","type":"TouchPinchSignal","parameters":[{"name":"touchPositions","type":"{Vector2}"},{"name":"scale","type":"number"},{"name":"velocity","type":"number"},{"name":"state","type":"Enum.UserInputState"},{"name":"gameProcessedEvent","type":"boolean"}]},
+				{"kind":"event","name":"TouchStarted","type":"InputSignal","parameters":[{"name":"input","type":"InputObject"},{"name":"gameProcessedEvent","type":"boolean"}]},
+				{"kind":"event","name":"TouchTap","type":"TouchTapSignal","parameters":[{"name":"touchPositions","type":"{Vector2}"},{"name":"gameProcessedEvent","type":"boolean"}]},
 				{"kind":"property","name":"VREnabled","type":"boolean","writable":false},
 				{"kind":"event","name":"WindowFocusReleased","type":"PropertyChangedSignal","parameters":[]},
 				{"kind":"event","name":"WindowFocused","type":"PropertyChangedSignal","parameters":[]}
@@ -4256,6 +4282,25 @@
 			"items": [
 				{"name":"Sink","value":0},
 				{"name":"Pass","value":1}
+			]
+		},
+		{
+			"name": "DevComputerMovementMode",
+			"items": [
+				{"name":"UserChoice","value":0},
+				{"name":"KeyboardMouse","value":1},
+				{"name":"ClickToMove","value":2},
+				{"name":"Scriptable","value":3}
+			]
+		},
+		{
+			"name": "DevTouchMovementMode",
+			"items": [
+				{"name":"UserChoice","value":0},
+				{"name":"Thumbstick","value":1},
+				{"name":"DynamicThumbstick","value":2},
+				{"name":"ClickToMove","value":3},
+				{"name":"Scriptable","value":4}
 			]
 		},
 		{
@@ -4990,7 +5035,8 @@
 				{"name":"Gamepad5","value":10},
 				{"name":"Gamepad6","value":11},
 				{"name":"Gamepad7","value":12},
-				{"name":"Gamepad8","value":13}
+				{"name":"Gamepad8","value":13},
+				{"name":"Touch","value":14}
 			]
 		},
 		{

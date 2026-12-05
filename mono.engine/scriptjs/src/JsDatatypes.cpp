@@ -29,6 +29,7 @@
 #include <engine/core/types/Vector2.hpp>
 #include <engine/ecs/EnumTable.hpp>
 #include <engine/physics/Query.hpp>
+#include <engine/physics/Wormholes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/script/DateTime.hpp>
 #include <engine/spatial/CollisionGroups.hpp>
@@ -871,6 +872,30 @@ namespace engine::script {
 			return MakeHit(context, *bound.World, *hit);
 		}
 
+		// `workspace.GetWormholeArm(origin, direction)`
+		//
+		// The JavaScript twin of the Luau method: an object with
+		// `EntryDistance`, `Exits`, and when it exits `ExitPosition`,
+		// `ExitDirection` and `ExitLength`, or null when the arm enters no mouth.
+		JSValue WorkspaceGetWormholeArm(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
+			if (argc < 2) return JS_ThrowTypeError(context, "GetWormholeArm needs an origin and a direction");
+			const core::Vector3 *origin = AsVector3(context, argv[0]);
+			const core::Vector3 *travel = AsVector3(context, argv[1]);
+			if (origin == nullptr || travel == nullptr)
+				return JS_ThrowTypeError(context, "GetWormholeArm needs two Vector3s");
+			const auto arm = physics::TraceWormholeArm(*JsOf(context).World, *origin, *origin + *travel);
+			if (!arm.has_value()) return JS_NULL;
+			JSValue result = JS_NewObject(context);
+			JS_SetPropertyStr(context, result, "EntryDistance", JS_NewFloat64(context, arm->EntryDistance));
+			JS_SetPropertyStr(context, result, "Exits", JS_NewBool(context, arm->Exits));
+			if (arm->Exits) {
+				JS_SetPropertyStr(context, result, "ExitPosition", MakeVector3(context, arm->ExitPosition));
+				JS_SetPropertyStr(context, result, "ExitDirection", MakeVector3(context, arm->ExitDirection));
+				JS_SetPropertyStr(context, result, "ExitLength", JS_NewFloat64(context, arm->ExitLength));
+			}
+			return result;
+		}
+
 		// `workspace.OverlapBox(centre, size, params)`
 		//
 		// Axis-aligned, and it takes a `Vector3` centre where Roblox's
@@ -1177,6 +1202,7 @@ namespace engine::script {
 		} queries[] = {
 			{"Raycast", WorkspaceRaycast, 3},
 			{"RaycastThroughPortals", WorkspacePortalRaycast, 3},
+			{"GetWormholeArm", WorkspaceGetWormholeArm, 2},
 			{"OverlapBox", WorkspaceOverlapBox, 3},
 			{"OverlapSphere", WorkspaceOverlapSphere, 3},
 			{"BlockCast", WorkspaceBlockCast, 4},

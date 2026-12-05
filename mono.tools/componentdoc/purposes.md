@@ -155,6 +155,7 @@ scene.GpuParticleField | Authored configuration for a generic device-local parti
 scene.GpuParticleSource | On a `GpuParticleField`: the `WeatherCompute` whose precipitation it draws. The weather supplies where and how fast rain, snow and hail fall; the field supplies their look, a population cap and a rate scale.
 scene.Humanoid | On a `Humanoid`: the tuning the bound controller reads (walk and jump speed, step height, slope limit, ground snap, auto-rotate), health, and the ground facts, move direction and external velocity the character step commits.
 scene.InputState | Resource: this host's keyboard, mouse and focus state for the current frame, with last-frame copies and sticky press edges. It is a machine's own input, never another's.
+scene.TouchState | Resource: this host's touch screen as a ring of finger and gesture events (start, move, end, tap, pinch) with a write count each script runtime reads up to, plus whether touch is present. It is a machine's own input, never another's.
 scene.ImageGraph | On an `ImageGraph` instance: the signed graph asset, world-unique key, selected output, typed input overrides and local revision the client watches to resolve ordinary image outputs.
 scene.Light | A point, spot or surface light: colour, brightness, range, cone angle, face and enabled flag. The client walks these rows and fills its lighting uniforms.
 scene.LightingService | On the single `Lighting` service instance: ambient and outdoor ambient colour, sun brightness, time of day, geographic latitude and the default render feature policy.

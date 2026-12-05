@@ -31,6 +31,7 @@ StarterPlayer
 | `LoadDefaultPlayerScripts` | true | Install `PlayerModule` into a world that lacks one |
 | `CharacterOutfit` | `"Default"` | Outfit preset for `LoadCharacter` |
 | `CameraMaxZoomDistance`, `CameraMinZoomDistance`, `CameraMode`, `DevEnableMouseLock` | 400, 0.5, `Classic`, true | Copied to each `Player` on join; the player's copy is read by `CameraController` |
+| `DevComputerMovementMode`, `DevTouchMovementMode` | `UserChoice`, `UserChoice` | Copied to each `Player` on join; the player's copy is read by `ControlModule` |
 
 Each player's `PlayerScripts` receives a copy of `StarterPlayerScripts` on join.
 `PlayerScriptsLoader` runs on that client: it requires `PlayerModule`
@@ -62,7 +63,7 @@ Each frame it reads `workspace.CurrentCamera` (`CameraType`, `CameraSubject`,
 
 | `CameraType` | Behaviour |
 |---|---|
-| `Custom`, `Follow` | Orbit the subject's head (1.5 m above the root, times portal scale). Right-drag or a locked pointer turns it (`GetMouseDelta`, 0.0035 rad per pixel), the right stick turns it, the wheel and held `I`/`O` zoom between `Player.CameraMinZoomDistance` and `CameraMaxZoomDistance`. Pitch stops just short of straight up and down |
+| `Custom`, `Follow` | Orbit the subject's head (1.5 m above the root, times portal scale). Right-drag or a locked pointer turns it (`GetMouseDelta`, 0.0035 rad per pixel), a one-finger drag that lands on the right half of the screen turns it (0.006 rad per pixel), the right stick turns it, the wheel, held `I`/`O` and a pinch (distance at the pinch's start over `scale`) zoom between `Player.CameraMinZoomDistance` and `CameraMaxZoomDistance`. Pitch stops just short of straight up and down. The halves split at the middle of `PlayerGui.TouchGui`; with no `TouchGui` any finger not on the GUI turns |
 | `Scriptable`, `Fixed`, `Attach`, `Watch`, `Track` | Hands off: the pose is a script's. The module releases the pointer and the facing it set |
 
 Inside the orbit:
@@ -81,8 +82,15 @@ Inside the orbit:
   looks through the character, parts tagged `IgnorePoppercam` and parts with
   `CanCollide` off (stepping out of each part's box, at most 16 casts). A wall
   pulls the eye in front of it at once and is faded with
-  `SetLocalTransparency(0.6)`; when it clears, the eye eases back out. The arm
-  is not carried through a wormhole mouth.
+  `SetLocalTransparency(0.6)`; when it clears, the eye eases back out.
+- **Wormholes.** `workspace:GetWormholeArm(head, -look * length)`
+  (`physics::TraceWormholeArm`) marches the arm through the first mouth it
+  enters, as `physics::TraverseWormholeCameras` carries the eye. The arm is
+  cast up to `EntryDistance`, then from `ExitPosition` along `ExitDirection`
+  for `ExitLength`; a blocker there sets the arm to `EntryDistance` plus the
+  throat plus the far reach. A wall behind the near mouth does not pull the
+  arm in; one past the far mouth does. An arm that ends inside the throat, or
+  leaves through another world's mouth, is not cast past the entry.
 - **Subject.** While `CameraSubjectAutomatic` is true the module sets
   `CameraSubject` to the local player's active character's `Humanoid` (and puts
   the flag back), so respawns, possession swaps and characters that arrive over
@@ -112,11 +120,13 @@ camera the previous frame placed. Each frame it sums:
 - `W`/`S`/`A`/`D` and the arrows as a camera-space move (X right, Z back),
 - the left stick of the active gamepad (the last one used, else the first
   connected; dead zone 0.2),
+- the touch thumbstick, as a stick of radius 60 pixels,
 - every source added with `AddSource(name, fn)`, where `fn()` returns a
   camera-space move and whether to jump,
 
-clamps it to unit length and calls `Player:Move(move, true)`. Space or the A
-button sets `Humanoid.Jump = true` while held and `false` on release.
+clamps it to unit length and calls `Player:Move(move, true)`. Space, the A
+button or a finger on the touch jump button sets `Humanoid.Jump = true` while
+held and `false` on release.
 `WindowFocusReleased` stops all input until `WindowFocused`, under the hosts'
 own key clearing. `Disable()` sends a zero move and releases the jump once;
 `RemoveSource(name)` drops a source.
@@ -143,8 +153,49 @@ tick (`scene::ApplyLocalIntent`, the `character-control` system). A world with
 `LoadDefaultPlayerScripts = false` has no `PlayerModule`, so nothing writes the
 request and nothing places the camera.
 
-Touch controls, click-to-move and the `DevComputerMovementMode` and
-`DevTouchMovementMode` settings are later; the engine has no touch input.
+### Touch and click-to-move
+
+On a touch screen (`UserInputService.TouchEnabled`), or after the first
+`TouchStarted`, the module builds `PlayerGui.TouchGui`: a `ScreenGui` with
+`ThumbstickBase` and `ThumbstickKnob` frames and a `JumpButton` text button at
+the bottom right. They are plain instances; a game restyles them in place, or
+puts its own `TouchGui` with those names in `PlayerGui` first and the module
+uses it. `LastInputTypeChanged` to `Touch` shows the controls and to the
+keyboard or mouse hides them.
+
+| `Player.DevTouchMovementMode` | Touch control |
+|---|---|
+| `UserChoice`, `DynamicThumbstick` | A finger landing on the left half, not on a GUI element, becomes the stick's centre |
+| `Thumbstick` | The stick stays at the bottom left; a finger within two radii of it takes it |
+| `ClickToMove` | No stick or jump button; a `TouchTap` not on the GUI walks to the tapped point |
+| `Scriptable` | No touch controls and no touch movement |
+
+| `Player.DevComputerMovementMode` | Keyboard and mouse |
+|---|---|
+| `UserChoice`, `KeyboardMouse` | The keys walk |
+| `ClickToMove` | The keys walk, and a left click under 0.3 s not on the GUI walks to the clicked point |
+| `Scriptable` | The keys do not walk or jump |
+
+Click-to-move casts a ray from `CurrentCamera` through the point (its
+`FieldOfView` and the `TouchGui` size) with `workspace:Raycast`, and walks in a
+straight line to the hit with `Player:Move(direction, false)` until within 1 m
+along the ground. It finds no path around obstacles. Any key, stick or thumb
+input cancels it. `ControlModule:MoveTo(point)` sets the same target, and
+`GetTouchGui()` returns the `ScreenGui`.
+
+Touch is engine input, not mouse emulation: `input::Translator` drops SDL's
+`SDL_TOUCH_MOUSEID` mouse events and records each finger in
+`scene::TouchState`, a ring of `Started`, `Moved`, `Ended`, `Tap` and `Pinch`
+events that each script runtime reads up to its own count, so a tap between
+two ticks is not lost. The first finger also drives the 2D interface's primary
+pointer, so a tap presses a GUI button. `UserInputService` fires `TouchStarted`,
+`TouchMoved`, `TouchEnded` (one `InputObject` per finger in Luau, with
+`UserInputType.Touch`), `TouchTap(positions, processed)` and
+`TouchPinch(positions, scale, velocity, state, processed)`, and `InputBegan`,
+`InputChanged` and `InputEnded` for each finger. `gameProcessedEvent` is true
+when the finger landed on a `ScreenGui` element that takes input
+(`gui::ScreenTakesInputAt`). The client's `emulate_touch` control tool injects
+fingers through the same SDL path.
 
 ### `RunService:BindToRenderStep`
 
@@ -396,7 +447,15 @@ With `LoadDefaultPlayerScripts = false` the characters only fall (see
   pulls the eye in and eases back out.
 - Controls (`engine.game.playermodule`): WASD relative to the camera reaches
   the authority's intent through the move-input codec, focus loss stops
-  movement, `Player:Move` on the server steers the active character.
+  movement, `Player:Move` on the server steers the active character, a thumb
+  on the left half walks and the jump button jumps, a pinch zooms and a
+  right-half drag turns the camera, and a wall past a wormhole's far mouth
+  pulls the arm in while one behind the near mouth does not.
+- Touch input (`engine.input.translate`, `engine.scripthost` `[touch]`,
+  `engine.control` input tools): fingers, taps, pinches, focus loss and
+  synthetic cancellation in the translator; the five touch signals in both
+  languages, marked when a finger lands on a button; `emulate_touch`
+  validation.
 - Defaults (`[script][defaults]` and `engine.game.defaultplayerscripts`):
   installed once with the `CharacterController` reference, the flag off
   installs nothing, a place's own `PlayerModule` is left alone, an edited copy

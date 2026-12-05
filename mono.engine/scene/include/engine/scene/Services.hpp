@@ -208,9 +208,37 @@ namespace engine::scene {
 		LockFirstPerson = 1,
 	};
 
-	// The camera settings a game authors on `StarterPlayer` and every `Player`
-	// receives a copy of on join, as Roblox does. The engine only stores them;
-	// the default `CameraController` script reads the local player's copy.
+	// `Player.DevComputerMovementMode`: how a player at a keyboard and mouse
+	// moves. `UserChoice` and `KeyboardMouse` walk with the keys,
+	// `ClickToMove` also walks to a clicked point, and `Scriptable` leaves
+	// movement to the game. Read by the default `ControlModule`.
+	//
+	// @since v0.26
+	enum class ComputerMovementMode : uint8_t {
+		UserChoice = 0,
+		KeyboardMouse = 1,
+		ClickToMove = 2,
+		Scriptable = 3,
+	};
+
+	// `Player.DevTouchMovementMode`: which touch control the default
+	// `ControlModule` draws. `UserChoice` and `DynamicThumbstick` put the stick
+	// where the thumb lands, `Thumbstick` keeps it in one place, `ClickToMove`
+	// walks to a tapped point, and `Scriptable` draws nothing.
+	//
+	// @since v0.26
+	enum class TouchMovementMode : uint8_t {
+		UserChoice = 0,
+		Thumbstick = 1,
+		DynamicThumbstick = 2,
+		ClickToMove = 3,
+		Scriptable = 4,
+	};
+
+	// The camera and movement settings a game authors on `StarterPlayer` and
+	// every `Player` receives a copy of on join, as Roblox does. The engine only
+	// stores them; the default `CameraController` and `ControlModule` scripts
+	// read the local player's copy.
 	//
 	// @since v0.26
 	struct PlayerCameraSettings {
@@ -227,8 +255,11 @@ namespace engine::scene {
 		// Whether the player may toggle shift lock.
 		bool DevEnableMouseLock = true;
 
-		// Explicit padding, so a save and a delta carry no unwritten bytes.
-		uint8_t Reserved[2] = {};
+		// How a keyboard and mouse player moves.
+		ComputerMovementMode DevComputerMovementMode = ComputerMovementMode::UserChoice;
+
+		// Which touch control a touch player gets.
+		TouchMovementMode DevTouchMovementMode = TouchMovementMode::UserChoice;
 	};
 
 	// Who one occupant is, held on the `Player`.

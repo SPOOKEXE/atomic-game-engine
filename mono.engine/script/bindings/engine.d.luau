@@ -265,6 +265,40 @@ declare extern type LastInputTypeSignal with
 	function Once(self, handler: (lastInputType: Enum_UserInputType) -> ()): RBXScriptConnection
 end
 
+-- What `TouchTap` calls a handler with.
+declare extern type TouchTapSignal with
+	function Connect(
+		self, handler: (touchPositions: { Vector2 }, gameProcessedEvent: boolean) -> ()
+	): RBXScriptConnection
+	function Once(
+		self, handler: (touchPositions: { Vector2 }, gameProcessedEvent: boolean) -> ()
+	): RBXScriptConnection
+end
+
+-- What `TouchPinch` calls a handler with.
+declare extern type TouchPinchSignal with
+	function Connect(
+		self,
+		handler: (
+			touchPositions: { Vector2 },
+			scale: number,
+			velocity: number,
+			state: Enum_UserInputState,
+			gameProcessedEvent: boolean
+		) -> ()
+	): RBXScriptConnection
+	function Once(
+		self,
+		handler: (
+			touchPositions: { Vector2 },
+			scale: number,
+			velocity: number,
+			state: Enum_UserInputState,
+			gameProcessedEvent: boolean
+		) -> ()
+	): RBXScriptConnection
+end
+
 -- What the gamepad connection signals call a handler with.
 declare extern type GamepadConnectionSignal with
 	function Connect(self, handler: (gamepad: Enum_UserInputType) -> ()): RBXScriptConnection
@@ -287,8 +321,10 @@ declare extern type UserInputServiceType with
 	-- Live when any mapped gamepad or raw joystick is connected.
 	read GamepadEnabled: boolean
 
-	-- These devices are not implemented, so their capability flags stay false.
+	-- True when the machine has a touch screen or a finger has landed.
 	read TouchEnabled: boolean
+
+	-- These devices are not implemented, so their capability flags stay false.
 	read VREnabled: boolean
 	read AccelerometerEnabled: boolean
 	read GyroscopeEnabled: boolean
@@ -313,6 +349,24 @@ declare extern type UserInputServiceType with
 	-- `GetLastInputType`'s poll**, which is the pair a place needs to swap
 	-- "press E" for "click here" and to know which to draw when a menu opens.
 	read LastInputTypeChanged: LastInputTypeSignal
+
+	-- One finger landing, moving and lifting. The same `InputObject` is
+	-- handed over from `TouchStarted` to `TouchEnded`, with
+	-- `UserInputType.Touch` and the finger's position in window pixels.
+	-- `gameProcessedEvent` is true when the finger landed on a GUI element
+	-- that takes input. `InputBegan`, `InputChanged` and `InputEnded` fire for
+	-- each finger as well.
+	read TouchStarted: InputSignal
+	read TouchMoved: InputSignal
+	read TouchEnded: InputSignal
+
+	-- A finger lifted soon after landing without travelling or pinching.
+	read TouchTap: TouchTapSignal
+
+	-- Two fingers moving apart or together: their positions, their distance
+	-- over the distance when the pinch began, how fast that changes per
+	-- second, and `Begin`, `Change` or `End`.
+	read TouchPinch: TouchPinchSignal
 
 	function IsKeyDown(self, key: Enum_KeyCode): boolean
 
@@ -670,6 +724,12 @@ end
 declare extern type Enum_ContextActionResult extends EnumItem with
 end
 
+declare extern type Enum_DevComputerMovementMode extends EnumItem with
+end
+
+declare extern type Enum_DevTouchMovementMode extends EnumItem with
+end
+
 declare extern type Enum_DominantAxis extends EnumItem with
 end
 
@@ -1019,6 +1079,19 @@ declare Enum: {
 	ContextActionResult: {
 		Sink: Enum_ContextActionResult,
 		Pass: Enum_ContextActionResult,
+	},
+	DevComputerMovementMode: {
+		UserChoice: Enum_DevComputerMovementMode,
+		KeyboardMouse: Enum_DevComputerMovementMode,
+		ClickToMove: Enum_DevComputerMovementMode,
+		Scriptable: Enum_DevComputerMovementMode,
+	},
+	DevTouchMovementMode: {
+		UserChoice: Enum_DevTouchMovementMode,
+		Thumbstick: Enum_DevTouchMovementMode,
+		DynamicThumbstick: Enum_DevTouchMovementMode,
+		ClickToMove: Enum_DevTouchMovementMode,
+		Scriptable: Enum_DevTouchMovementMode,
 	},
 	DominantAxis: {
 		Width: Enum_DominantAxis,
@@ -1547,6 +1620,7 @@ declare Enum: {
 		Gamepad6: Enum_UserInputType,
 		Gamepad7: Enum_UserInputType,
 		Gamepad8: Enum_UserInputType,
+		Touch: Enum_UserInputType,
 	},
 	VerticalAlignment: {
 		Top: Enum_VerticalAlignment,
@@ -4107,6 +4181,13 @@ declare extern type Workspace extends WorldRoot with
 	function BlockCast(self, from: CFrame, size: Vector3, motion: Vector3, params: RaycastParams?): { Instance }
 	function SphereCast(self, from: Vector3, radius: number, motion: Vector3, params: RaycastParams?): { Instance }
 	function GetServerTimeNow(self): number
+	function GetWormholeArm(self, origin: Vector3, direction: Vector3): {
+		EntryDistance: number,
+		Exits: boolean,
+		ExitPosition: Vector3?,
+		ExitDirection: Vector3?,
+		ExitLength: number?,
+	}?
 	function RaycastThroughPortals(self, origin: Vector3, direction: Vector3, params: RaycastParams?): {
 		Instance: Instance,
 		Position: Vector3,
@@ -4178,7 +4259,9 @@ declare extern type StarterPlayer extends Service with
 	CharacterController: Instance
 	read CharacterOutfit: string
 	write CharacterOutfit: string?
+	DevComputerMovementMode: Enum_DevComputerMovementMode
 	DevEnableMouseLock: boolean
+	DevTouchMovementMode: Enum_DevTouchMovementMode
 	LoadDefaultPlayerScripts: boolean
 end
 
@@ -4239,7 +4322,9 @@ declare extern type Player extends Instance with
 	CameraMinZoomDistance: number
 	CameraMode: Enum_CameraMode
 	Character: Instance
+	DevComputerMovementMode: Enum_DevComputerMovementMode
 	DevEnableMouseLock: boolean
+	DevTouchMovementMode: Enum_DevTouchMovementMode
 	read DisplayName: string
 	write DisplayName: string?
 	LocalSimulatedNetworkLatency: number

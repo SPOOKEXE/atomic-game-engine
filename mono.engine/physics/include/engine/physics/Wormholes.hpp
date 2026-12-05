@@ -74,6 +74,38 @@ namespace engine::physics {
 	// only records `wanted`. No crossing log: an editor eye holds no authority.
 	core::CFrame RideFreeEye(const ecs::Store &store, scene::FreeEyeRide &ride, const core::CFrame &wanted);
 
+	// Where a straight camera arm goes once it enters a mouth.
+	//
+	// @since v0.26
+	struct WormholeArm {
+		// How far along the arm it enters the mouth, in metres.
+		float EntryDistance = 0.0f;
+		// Whether the arm comes out of a mouth this world owns. False when the
+		// arm ends inside the throat, or leaves through another world's mouth.
+		bool Exits = false;
+		// Where it comes out.
+		core::Vector3 ExitPosition;
+		// Which way it is heading there, unit length.
+		core::Vector3 ExitDirection;
+		// How much of the arm is left past `ExitPosition`, in metres.
+		float ExitLength = 0.0f;
+	};
+
+	// Follows a camera arm from `from` to `to` through the first mouth it
+	// enters, the way `TraverseWormholeCameras` carries a following eye: the
+	// arm's length past the entry is marched through the throat and what is
+	// left continues from the far mouth. A camera script casts the near part
+	// before `EntryDistance` and the far part from `ExitPosition` along
+	// `ExitDirection`, so a wall behind the entry mouth is not in the way and
+	// one past the exit mouth is. The arm length that reaches a point
+	// `distance` past the exit is `EntryDistance + throat + distance`, where
+	// the throat is the arm's whole length less `EntryDistance` and
+	// `ExitLength`.
+	//
+	// @return Empty when the arm enters no mouth, or when there are none.
+	std::optional<WormholeArm>
+	TraceWormholeArm(const ecs::Store &store, const core::Vector3 &from, const core::Vector3 &to);
+
 	// Installs the three systems above.
 	void RegisterWormholeSystems(ecs::Scheduler &scheduler);
 }

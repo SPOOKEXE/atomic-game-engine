@@ -468,6 +468,19 @@ namespace engine::scene {
 			ecs::EnumTable::Register(
 				"CameraMode", std::array<std::string_view, 2>{"Classic", "LockFirstPerson"}
 			);
+			// `DevComputerMovementMode` and `DevTouchMovementMode`, in
+			// `scene::ComputerMovementMode`'s and `scene::TouchMovementMode`'s
+			// orders.
+			ecs::EnumTable::Register(
+				"DevComputerMovementMode",
+				std::array<std::string_view, 4>{"UserChoice", "KeyboardMouse", "ClickToMove", "Scriptable"}
+			);
+			ecs::EnumTable::Register(
+				"DevTouchMovementMode",
+				std::array<std::string_view, 5>{
+					"UserChoice", "Thumbstick", "DynamicThumbstick", "ClickToMove", "Scriptable"
+				}
+			);
 			// The `RunService:BindToRenderStep` priorities, in ascending order.
 			// Each member's number is `script::RenderPriorityValue`'s.
 			ecs::EnumTable::Register(

@@ -195,7 +195,9 @@ namespace engine::scene {
 				return Finite(value.CameraMinZoomDistance) && Finite(value.CameraMaxZoomDistance) &&
 					   value.CameraMinZoomDistance >= 0 &&
 					   value.CameraMaxZoomDistance >= value.CameraMinZoomDistance &&
-					   value.CameraMode <= PlayerCameraMode::LockFirstPerson;
+					   value.CameraMode <= PlayerCameraMode::LockFirstPerson &&
+					   value.DevComputerMovementMode <= ComputerMovementMode::Scriptable &&
+					   value.DevTouchMovementMode <= TouchMovementMode::Scriptable;
 			else if constexpr (std::is_same_v<T, Skeleton>)
 				return value.JointCount <= MAX_JOINTS && Finite(value.PoseScale) && value.PoseScale > 0;
 			else if constexpr (std::is_same_v<T, Bone>)

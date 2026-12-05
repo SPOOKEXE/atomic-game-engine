@@ -1,6 +1,7 @@
 #include "LuauBindings.hpp"
 
 #include <engine/physics/Query.hpp>
+#include <engine/physics/Wormholes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/script/DateTime.hpp>
 #include <engine/spatial/CollisionGroups.hpp>
@@ -289,6 +290,40 @@ namespace engine::script {
 			return 1;
 		}
 
+		// `workspace:GetWormholeArm(origin, direction)`
+		//
+		// Where a camera arm from `origin` along `direction` (whose length is
+		// the arm's) goes through the first wormhole mouth it enters, or nil
+		// when it enters none. A table with `EntryDistance`, `Exits`, and when
+		// it exits `ExitPosition`, `ExitDirection` and `ExitLength`; see
+		// `physics::TraceWormholeArm`. A camera script casts the arm in two
+		// pieces from it, so occlusion follows the arm the way the eye is
+		// carried.
+		int WorkspaceGetWormholeArm(lua_State *state) {
+			LuauContext &context = UpvalueContext(state);
+			const core::Vector3 origin = CheckVector3(state, 2);
+			const core::Vector3 travel = CheckVector3(state, 3);
+			const auto arm = physics::TraceWormholeArm(*context.World, origin, origin + travel);
+			if (!arm.has_value()) {
+				lua_pushnil(state);
+				return 1;
+			}
+			lua_newtable(state);
+			lua_pushnumber(state, arm->EntryDistance);
+			lua_setfield(state, -2, "EntryDistance");
+			lua_pushboolean(state, arm->Exits);
+			lua_setfield(state, -2, "Exits");
+			if (arm->Exits) {
+				*PushVector3(state) = arm->ExitPosition;
+				lua_setfield(state, -2, "ExitPosition");
+				*PushVector3(state) = arm->ExitDirection;
+				lua_setfield(state, -2, "ExitDirection");
+				lua_pushnumber(state, arm->ExitLength);
+				lua_setfield(state, -2, "ExitLength");
+			}
+			return 1;
+		}
+
 		// `workspace:OverlapBox(centre, size, params)`
 		//
 		// **Axis-aligned, and the signature says so by taking a `Vector3` where
@@ -439,6 +474,7 @@ namespace engine::script {
 		} methods[] = {
 			{"Raycast", WorkspaceRaycast},
 			{"RaycastThroughPortals", WorkspaceRaycastThroughPortals},
+			{"GetWormholeArm", WorkspaceGetWormholeArm},
 			{"OverlapBox", WorkspaceOverlapBox},
 			{"OverlapSphere", WorkspaceOverlapSphere},
 			{"BlockCast", WorkspaceBlockCast},

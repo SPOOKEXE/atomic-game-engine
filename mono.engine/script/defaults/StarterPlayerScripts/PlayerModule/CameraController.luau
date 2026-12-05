@@ -4,10 +4,11 @@
 -- subject. Disabled, it leaves the camera to the game.
 --
 -- Modes, by `Camera.CameraType`:
---   Custom, Follow   orbit the subject: right-drag or a locked pointer turns,
---                    the wheel and I/O zoom between the player's
---                    CameraMinZoomDistance and CameraMaxZoomDistance, the
---                    right stick turns. Zoomed to the minimum, or with
+--   Custom, Follow   orbit the subject: right-drag, a locked pointer, a
+--                    one-finger drag on the right half of a touch screen or
+--                    the right stick turns; the wheel, I/O and a pinch zoom
+--                    between the player's CameraMinZoomDistance and
+--                    CameraMaxZoomDistance. Zoomed to the minimum, or with
 --                    Player.CameraMode = LockFirstPerson, the eye sits at the
 --                    head (first person). Shift toggles shift lock when
 --                    Player.DevEnableMouseLock allows it.
@@ -20,7 +21,10 @@
 -- read where it is drawn (`GetRenderCFrame`), which on a predicting client is the
 -- prediction. A portal crossing (`GetPortalTransit`) turns the orbit with the
 -- body. Walls between the head and the eye pull the eye in and fade the first
--- one; the pull eases back out when they clear.
+-- one; the pull eases back out when they clear. An arm that enters a wormhole
+-- mouth is cast in two pieces (`workspace:GetWormholeArm`): up to the mouth,
+-- then on from the far mouth, which is where the engine carries the eye. A
+-- wall behind the near mouth is not in the way and one past the far mouth is.
 --
 --   local cameras = require(Players.LocalPlayer.PlayerScripts.PlayerModule):GetCameras()
 --   cameras:SetMode("ShiftLock")
@@ -64,6 +68,11 @@ local OCCLUSION_FADE = 0.6
 local OCCLUSION_CASTS = 16
 -- The tag a part wears to be looked straight through.
 local IGNORE_TAG = "IgnorePoppercam"
+-- Radians per pixel of a one-finger touch drag.
+local TOUCH_RADIANS_PER_PIXEL = 0.006
+-- The ScreenGui whose size says where the screen's halves are. The default
+-- ControlModule builds it; the left half belongs to its thumbstick.
+local TOUCH_GUI = "TouchGui"
 
 type Mode = "Classic" | "FirstPerson" | "ShiftLock"
 
@@ -86,6 +95,11 @@ local fadedPart: BasePart? = nil
 local lockedPointer = false
 local sentFacing = false
 local wheelNotches = 0
+-- The finger turning the camera, and the motion it has made since the last frame.
+local turnTouch: InputObject? = nil
+local touchTurn = Vector2.new()
+-- The zoom distance when the current pinch began, or nil when none is.
+local pinchFrom: number? = nil
 
 local function localPlayer(): Player?
 	return Players.LocalPlayer :: Player?
@@ -264,6 +278,44 @@ local function clearReach(from: Vector3, direction: Vector3, length: number, cha
 	return length, nil
 end
 
+-- How far along `direction` from `from` the arm may reach, at most `length`,
+-- and the first blocker, following the arm through a wormhole mouth: the near
+-- piece is cast to the mouth, and the far piece on from the far mouth. The
+-- reach counts the throat, so it is the arm length that puts the eye there.
+local function armReach(from: Vector3, direction: Vector3, length: number, character: Instance?): (number, BasePart?)
+	local arm = workspace:GetWormholeArm(from, direction * length)
+	if arm == nil then
+		return clearReach(from, direction, length, character)
+	end
+	local near, nearBlocker = clearReach(from, direction, arm.EntryDistance, character)
+	if nearBlocker ~= nil then
+		return near, nearBlocker
+	end
+	local exitPosition, exitDirection, exitLength = arm.ExitPosition, arm.ExitDirection, arm.ExitLength
+	if not arm.Exits or exitPosition == nil or exitDirection == nil or exitLength == nil then
+		-- The arm ends inside the throat, where nothing collides.
+		return length, nil
+	end
+	local throat = math.max(length - arm.EntryDistance - exitLength, 0)
+	local far, farBlocker = clearReach(exitPosition, exitDirection, exitLength, character)
+	if farBlocker == nil then
+		return length, nil
+	end
+	return arm.EntryDistance + throat + far, farBlocker
+end
+
+-- Where the screen's halves split, in pixels, or nil before TouchGui is laid out.
+local function touchSplit(): number?
+	local player = localPlayer()
+	local playerGui = if player then player:FindFirstChild("PlayerGui") else nil
+	local gui = if playerGui then playerGui:FindFirstChild(TOUCH_GUI) else nil
+	if gui == nil or not gui:IsA("ScreenGui") then
+		return nil
+	end
+	local width = (gui :: ScreenGui).AbsoluteSize.X
+	return if width > 0 then width / 2 else nil
+end
+
 local function pointerTurn(): Vector2
 	local turning = UserInputService.MouseBehavior ~= Enum.MouseBehavior.Default
 		or UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
@@ -336,6 +388,9 @@ local function step(delta: number)
 	local turn = pointerTurn()
 	yaw -= turn.X * RADIANS_PER_PIXEL
 	pitch -= turn.Y * RADIANS_PER_PIXEL
+	yaw -= touchTurn.X * TOUCH_RADIANS_PER_PIXEL
+	pitch -= touchTurn.Y * TOUCH_RADIANS_PER_PIXEL
+	touchTurn = Vector2.new()
 	local right = stick(Enum.KeyCode.Thumbstick2)
 	yaw -= right.X * STICK_TURN_SPEED * delta
 	pitch -= right.Y * STICK_TURN_SPEED * delta
@@ -367,7 +422,7 @@ local function step(delta: number)
 	else
 		local wanted = distance * scale
 		local character = if subject ~= nil and subject:IsA("Humanoid") then subject.Parent else root
-		local reach, blocker = clearReach(focus, -look, wanted, character)
+		local reach, blocker = armReach(focus, -look, wanted, character)
 		if reach < arm * scale then
 			arm = reach / scale
 		else
@@ -418,6 +473,47 @@ local function onInputChanged(input: InputObject, processed: boolean)
 	end
 end
 
+-- A finger landing on the right half, or anywhere when there is no TouchGui to
+-- split the screen, turns the camera until it lifts.
+local function onTouchStarted(input: InputObject, processed: boolean)
+	if processed or turnTouch ~= nil then
+		return
+	end
+	local split = touchSplit()
+	if split ~= nil and input.Position.X < split then
+		return
+	end
+	turnTouch = input
+end
+
+local function onTouchMoved(input: InputObject, _processed: boolean)
+	if input == turnTouch and pinchFrom == nil then
+		touchTurn += Vector2.new(input.Delta.X, input.Delta.Y)
+	end
+end
+
+local function onTouchEnded(input: InputObject, _processed: boolean)
+	if input == turnTouch then
+		turnTouch = nil
+	end
+end
+
+-- Spreading two fingers zooms in, pinching them zooms out.
+local function onTouchPinch(_positions: { Vector2 }, scale: number, _velocity: number, state: typeof(Enum.UserInputState.Begin), processed: boolean)
+	if state == Enum.UserInputState.Begin then
+		pinchFrom = if processed then nil else distance
+		return
+	end
+	local from = pinchFrom
+	if from ~= nil and scale > 0 then
+		local low, high = settings()
+		distance = math.clamp(from / scale, low, high)
+	end
+	if state == Enum.UserInputState.End then
+		pinchFrom = nil
+	end
+end
+
 -- Starts placing the camera.
 function CameraController:Enable()
 	if enabled then
@@ -428,6 +524,10 @@ function CameraController:Enable()
 	RunService:BindToRenderStep("CameraController", Enum.RenderPriority.Camera, step)
 	table.insert(connections, UserInputService.InputBegan:Connect(onInputBegan))
 	table.insert(connections, UserInputService.InputChanged:Connect(onInputChanged))
+	table.insert(connections, UserInputService.TouchStarted:Connect(onTouchStarted))
+	table.insert(connections, UserInputService.TouchMoved:Connect(onTouchMoved))
+	table.insert(connections, UserInputService.TouchEnded:Connect(onTouchEnded))
+	table.insert(connections, UserInputService.TouchPinch:Connect(onTouchPinch))
 end
 
 -- Stops placing the camera and leaves it where it is.
@@ -441,6 +541,9 @@ function CameraController:Disable()
 		connection:Disconnect()
 	end
 	table.clear(connections)
+	turnTouch = nil
+	touchTurn = Vector2.new()
+	pinchFrom = nil
 	setPointerLocked(false)
 	setFacing(Vector3.zero)
 	clearFade()
