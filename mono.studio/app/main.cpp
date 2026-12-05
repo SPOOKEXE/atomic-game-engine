@@ -72,6 +72,11 @@ int main(int argc, char **argv) {
 	arguments.Value("report-rows", "N", "Rows per section in the --rbxl-to-aworld report (default 25)");
 	arguments.Flag("no-terrain", "Skip terrain for --rbxl-to-aworld");
 	arguments.Value(
+		"roblox-assets",
+		"PATH",
+		"With --rbxl-to-aworld: a `rbxl download-assets` folder; meshes found there are drawn"
+	);
+	arguments.Value(
 		"roblox-place",
 		"PATH",
 		"With --rbxl-to-aworld of a Rojo project: a place imported first, code synced on top"
@@ -203,6 +208,9 @@ int main(int argc, char **argv) {
 		portOptions.ConvertTerrain = !arguments.Has("no-terrain");
 		if (auto place = arguments.Get("roblox-place")) {
 			portOptions.BasePlace = std::filesystem::path(*place);
+		}
+		if (auto assets = arguments.Get("roblox-assets")) {
+			portOptions.RobloxAssets = std::filesystem::path(*assets);
 		}
 		studio::RobloxWorldPortResult report;
 		if (!studio::PortRobloxPlace(

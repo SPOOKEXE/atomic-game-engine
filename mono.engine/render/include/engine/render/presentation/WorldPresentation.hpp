@@ -321,8 +321,9 @@ namespace engine::render {
 
 	// Collects and orders the lights relevant to one camera.
 	//
-	// Lights without a parent transform are skipped, then the result is capped
-	// by distance from their influence volume to visible receiver bounds. Portal
+	// Lights without a parent transform, and lights marked scene::OutsideWorld,
+	// are skipped, then the result is capped by distance from their influence
+	// volume to visible receiver bounds. Portal
 	// transport is captured as a bounded seam light field by the render graph,
 	// keeping a wide local lamp from multiplying into point lights at every mouth.
 	// An empty receiver span falls back to the camera point for callers that do
@@ -385,6 +386,7 @@ namespace engine::render {
 
 	// Copies surface views in entity order. An explicit viewer derives mirror
 	// frames through scene::ReflectCamera without changing the active camera.
+	// A surface camera marked scene::OutsideWorld is skipped.
 	size_t CollectSurfaceViews(
 		ecs::Store &store,
 		std::vector<SurfaceView> &views,

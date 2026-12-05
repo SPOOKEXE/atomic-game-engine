@@ -1,5 +1,6 @@
 #include "ImportedValues.hpp"
 
+#include <engine/bake/RobloxUnion.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -597,6 +598,9 @@ namespace studio {
 		std::string_view ImportedPropertyName(
 			std::string_view sourceClass, engine::ecs::ClassId classId, std::string_view propertyName
 		) {
+			// Roblox's `Content`-typed spellings since release 645.
+			if (propertyName == "MeshContent") return "MeshId";
+			if (propertyName == "TextureContent") return "TextureID";
 			if (sourceClass != "Sky") {
 				return propertyName;
 			}
@@ -614,7 +618,7 @@ namespace studio {
 		}
 
 		std::string_view SurfaceAppearancePropertyName(std::string_view propertyName) {
-			if (propertyName == "ColorMap") return "TextureID";
+			if (propertyName == "ColorMap" || propertyName == "ColorMapContent") return "TextureID";
 			return propertyName == "Color" ? "SurfaceColor" : propertyName;
 		}
 
@@ -803,6 +807,73 @@ namespace studio {
 			}
 		};
 
+		// The meshes of a `RobloxImportOptions::RobloxAssets` folder, each file
+		// read once, and the one EditableMesh each is drawn from, shared by every
+		// part naming it.
+		struct AssetLibrary {
+			std::filesystem::path Folder;
+			// Each `<id>.physics` file's bytes, to the id in its name.
+			std::unordered_map<std::string, uint64_t> ByPhysics;
+			// Each file read so far, by name; empty when it could not be read.
+			std::unordered_map<std::string, std::optional<engine::bake::RobloxMesh>> Files;
+			// The shared EditableMesh for each mesh and colouring, by key.
+			std::unordered_map<std::string, engine::core::Name> Shared;
+			// The Folder the shared meshes live in, made on first use.
+			engine::ecs::Entity Container = engine::ecs::NULL_ENTITY;
+			// Why parts kept their fallback, by reason, for one note each.
+			std::map<std::string, size_t> Unions;
+			std::map<std::string, size_t> Parts;
+		};
+
+		// The numeric asset id in a content string: `rbxassetid://N`, a URL
+		// with `?id=N` or `&id=N`, or a bare number.
+		std::optional<uint64_t> RobloxAssetId(std::string_view content) {
+			const auto number = [](std::string_view digits) -> std::optional<uint64_t> {
+				uint64_t value = 0;
+				size_t used = 0;
+				while (used < digits.size() && std::isdigit(static_cast<unsigned char>(digits[used])) &&
+					   used < 19) {
+					value = value * 10 + static_cast<uint64_t>(digits[used] - '0');
+					++used;
+				}
+				if (used == 0) return std::nullopt;
+				return value;
+			};
+			constexpr std::string_view scheme = "rbxassetid://";
+			if (content.starts_with(scheme)) return number(content.substr(scheme.size()));
+			for (const std::string_view key : {std::string_view("?id="), std::string_view("&id=")}) {
+				const size_t at = content.find(key);
+				if (at != std::string_view::npos) return number(content.substr(at + key.size()));
+			}
+			if (!content.empty() &&
+				std::all_of(content.begin(), content.end(), [](char c) { return std::isdigit(static_cast<unsigned char>(c)); }))
+				return number(content);
+			return std::nullopt;
+		}
+
+		// Reads every `<id>.physics` in the folder. A missing folder is a note,
+		// and every part then keeps its fallback.
+		AssetLibrary LoadAssetLibrary(const std::filesystem::path &folder, std::vector<std::string> &notes) {
+			AssetLibrary library;
+			library.Folder = folder;
+			std::error_code ec;
+			if (!std::filesystem::is_directory(folder, ec)) {
+				notes.push_back("Roblox assets folder does not exist: " + folder.string());
+				return library;
+			}
+			for (const auto &entry : std::filesystem::directory_iterator(folder, ec)) {
+				if (entry.path().extension() != ".physics") continue;
+				const auto id = RobloxAssetId(entry.path().stem().string());
+				std::vector<std::byte> bytes;
+				std::string failure;
+				if (!id || !ReadBytes(entry.path(), bytes, failure) || bytes.empty()) continue;
+				library.ByPhysics.emplace(
+					std::string(reinterpret_cast<const char *>(bytes.data()), bytes.size()), *id
+				);
+			}
+			return library;
+		}
+
 		struct BuildState {
 			engine::ecs::Store &Store;
 			const ReplacementTable &Replacements;
@@ -844,6 +915,8 @@ namespace studio {
 				std::string PropertyName;
 			};
 			std::vector<PendingReference> PendingReferences;
+			// Set when the import was given a Roblox assets folder.
+			AssetLibrary *Assets = nullptr;
 		};
 
 		// `ResolveNode` and `UsesFolderFallback`, remembered per class name for
@@ -1125,6 +1198,206 @@ namespace studio {
 			return true;
 		}
 
+		// A mesh file from the assets folder, decoded once: `<id>.rbxm` is a
+		// union's PartOperationAsset, `<id>.mesh` a part's mesh. Null when it
+		// is missing or unreadable; `reasons` counts why, once per part.
+		const engine::bake::RobloxMesh *
+		LoadAssetMesh(AssetLibrary &library, const std::string &file, std::map<std::string, size_t> &reasons) {
+			auto cached = library.Files.find(file);
+			if (cached != library.Files.end()) {
+				if (!cached->second) reasons[file + " could not be read (see above)"]++;
+				return cached->second ? &*cached->second : nullptr;
+			}
+			std::optional<engine::bake::RobloxMesh> mesh;
+			std::vector<std::byte> bytes;
+			std::string failure;
+			engine::bake::RobloxMesh decoded;
+			if (!ReadBytes(library.Folder / file, bytes, failure)) {
+				reasons["its asset is not in the folder (" + file + ")"]++;
+			} else if (file.ends_with(".mesh")) {
+				if (engine::bake::ReadRobloxMesh(bytes, decoded, failure)) mesh = std::move(decoded);
+				else reasons[file + ": " + failure]++;
+			} else {
+				engine::bake::RobloxModel asset;
+				std::string_view meshData;
+				if (!engine::bake::ReadRobloxFile(bytes, asset, failure) || asset.Roots.empty())
+					reasons[file + " is not a readable model: " + failure]++;
+				else if ((meshData = TextProperty(asset.Roots.front(), "MeshData")).empty())
+					reasons[file + " has no MeshData"]++;
+				else if (!engine::bake::ReadRobloxUnionMesh(
+							 std::as_bytes(std::span(meshData.data(), meshData.size())), decoded, failure
+						 ))
+					reasons[file + ": " + failure]++;
+				else
+					mesh = std::move(decoded);
+			}
+			cached = library.Files.emplace(file, std::move(mesh)).first;
+			return cached->second ? &*cached->second : nullptr;
+		}
+
+		// The content name of the shared EditableMesh for `mesh`, made on
+		// first use in an `ImportedMeshes` Folder under ReplicatedStorage, so a
+		// Play client receives it with the parts. `white` replaces the vertex
+		// colours with white, for a union drawn in its part colour.
+		engine::core::Name SharedMesh(
+			BuildState &state, const std::string &key, const engine::bake::RobloxMesh &mesh, bool white
+		) {
+			AssetLibrary &library = *state.Assets;
+			const std::string fullKey = key + (white ? " white" : "");
+			if (const auto found = library.Shared.find(fullKey); found != library.Shared.end()) return found->second;
+			if (library.Container == engine::ecs::NULL_ENTITY) {
+				library.Container = state.Store.CreateInstance(FolderClass(), "ImportedMeshes");
+				const engine::ecs::Entity storage = state.Store.FindFirstRoot("ReplicatedStorage");
+				if (library.Container != engine::ecs::NULL_ENTITY && storage != engine::ecs::NULL_ENTITY)
+					state.Store.SetParent(library.Container, storage);
+			}
+			engine::scene::EditableMeshGeometry geometry;
+			geometry.Positions = mesh.Positions;
+			geometry.Normals = mesh.Normals;
+			geometry.UVs = mesh.UVs;
+			if (white) {
+				geometry.Colours.assign(mesh.Positions.size(), engine::core::Color3{1.0f, 1.0f, 1.0f});
+				geometry.Alphas.assign(mesh.Positions.size(), 1.0f);
+			} else {
+				geometry.Colours = mesh.Colours;
+				geometry.Alphas = mesh.Alphas;
+			}
+			geometry.Indices = mesh.Indices;
+			const engine::ecs::Entity editable = state.Store.CreateInstance(engine::scene::EditableMeshClass(), fullKey);
+			engine::core::Name name;
+			if (editable != engine::ecs::NULL_ENTITY) {
+				state.Store.SetParent(editable, library.Container);
+				if (engine::scene::ReplaceEditableMesh(state.Store, editable, std::move(geometry)) ==
+					engine::scene::EditableMeshCommit::Applied)
+					name = engine::scene::EditableMeshContentName(state.Store, editable);
+				else
+					state.Report.Notes.push_back(fullKey + ": the engine refused the mesh");
+			}
+			library.Shared.emplace(fullKey, name);
+			return name;
+		}
+
+		// The most vertices a loose part's mesh may have to collide as its hull.
+		// Physics prices a hull at its vertex count squared and refuses one
+		// that cannot fit half a tick's work (`physics/WorkBudget.cpp`), which
+		// faults the world, so a bigger mesh keeps the part's box collision.
+		constexpr size_t MAXIMUM_HULL_POINTS = 2048;
+
+		// Sets how an imported mesh part collides: an anchored part as its
+		// mesh, which costs no hull, a loose one as the mesh's hull when that is
+		// small enough, and otherwise as its box. False when a property was
+		// refused.
+		bool SetMeshCollision(
+			BuildState &state,
+			engine::ecs::Entity part,
+			const engine::game::PropertyValue &content,
+			const engine::bake::RobloxMesh &mesh,
+			bool anchored
+		) {
+			if (!anchored && mesh.Positions.size() > MAXIMUM_HULL_POINTS) {
+				state.Report.BoxCollisions++;
+				return true;
+			}
+			engine::game::PropertyValue shape;
+			shape.Type = engine::ecs::PropertyType::Enum;
+			shape.Name = engine::core::Name(anchored ? "Mesh" : "Hull");
+			return SetEngineProperty(state.Store, part, "CollisionShape", shape) &&
+				   SetEngineProperty(state.Store, part, "CollisionGeometry", content);
+		}
+
+		// The baked mesh for a UnionOperation, found by its AssetId or by its
+		// PhysicalConfigData matching a `.physics` file, with its asset id.
+		// Null when there is none; the reason it stayed a box is counted.
+		const engine::bake::RobloxMesh *
+		UnionMeshFor(BuildState &state, const engine::bake::RobloxInstance &node, uint64_t &assetId) {
+			if (state.Assets == nullptr || node.ClassName != "UnionOperation") return nullptr;
+			AssetLibrary &library = *state.Assets;
+			std::optional<uint64_t> id = RobloxAssetId(TextProperty(node, "AssetId"));
+			if (!id) {
+				const auto found = library.ByPhysics.find(std::string(TextProperty(node, "PhysicalConfigData")));
+				if (found != library.ByPhysics.end()) id = found->second;
+			}
+			if (!id) {
+				library.Unions["no AssetId, and no .physics file matches its PhysicalConfigData"]++;
+				return nullptr;
+			}
+			assetId = *id;
+			return LoadAssetMesh(library, std::to_string(*id) + ".rbxm", library.Unions);
+		}
+
+		// Draws an imported union with its baked mesh, shared with every union
+		// of the same asset. The part fits the mesh to its Size the way Roblox
+		// scales a union by `Size / InitialSize`. With `UsePartColor` off Roblox
+		// draws the children's colours baked into the vertices, so the part's
+		// own colour is set to white, which the renderer multiplies by; with it
+		// on the vertices are white and the part colour shows. Collision follows
+		// `SetMeshCollision`.
+		bool BuildUnionMesh(
+			BuildState &state,
+			const engine::bake::RobloxInstance &node,
+			const std::string &path,
+			engine::ecs::Entity part,
+			const engine::bake::RobloxMesh &union_,
+			uint64_t assetId
+		) {
+			bool usePartColour = false;
+			bool anchored = false;
+			for (const engine::bake::RobloxProperty &property : node.Properties) {
+				if (property.Value.Kind() != RobloxValueKind::Bool) continue;
+				if (property.Name == "UsePartColor") usePartColour = property.Value.As<bool>();
+				if (property.Name == "Anchored") anchored = property.Value.As<bool>();
+			}
+			engine::game::PropertyValue content;
+			content.Type = engine::ecs::PropertyType::Name;
+			content.Name = SharedMesh(state, "Union " + std::to_string(assetId), union_, usePartColour);
+			if (!content.Name.IsValid()) return false;
+			engine::game::PropertyValue white;
+			white.Type = engine::ecs::PropertyType::Color3;
+			white.Color3 = engine::core::Color3{1.0f, 1.0f, 1.0f};
+			if (!SetEngineProperty(state.Store, part, "MeshId", content) ||
+				!SetMeshCollision(state, part, content, union_, anchored) ||
+				(!usePartColour && !SetEngineProperty(state.Store, part, "Color", white))) {
+				state.Report.Notes.push_back(path + ": union mesh could not be attached to its part");
+				return false;
+			}
+			state.Report.UnionMeshes++;
+			state.Report.UnionTriangles += union_.Indices.size() / 3;
+			return true;
+		}
+
+		// Points a MeshPart whose MeshId names a Roblox asset at that asset's
+		// mesh from the assets folder, shared with every part naming it. The
+		// part fits the mesh to its Size, as Roblox does. A collidable part
+		// collides per `SetMeshCollision`. A part whose mesh is not in the folder
+		// keeps its MeshId and draws the engine's fallback.
+		void AttachPartMesh(BuildState &state, const std::string &path, engine::ecs::Entity part) {
+			if (state.Assets == nullptr) return;
+			engine::core::Name meshId;
+			if (!state.Store.GetProperty(part, engine::core::Name("MeshId"), &meshId, sizeof(meshId)) ||
+				!meshId.IsValid())
+				return;
+			const std::optional<uint64_t> id = RobloxAssetId(meshId.Text());
+			if (!id) return;
+			AssetLibrary &library = *state.Assets;
+			const engine::bake::RobloxMesh *mesh =
+				LoadAssetMesh(library, std::to_string(*id) + ".mesh", library.Parts);
+			if (mesh == nullptr) return;
+			engine::game::PropertyValue content;
+			content.Type = engine::ecs::PropertyType::Name;
+			content.Name = SharedMesh(state, "Mesh " + std::to_string(*id), *mesh, false);
+			if (!content.Name.IsValid()) return;
+			bool collides = false;
+			bool anchored = false;
+			(void)state.Store.GetProperty(part, engine::core::Name("CanCollide"), &collides, sizeof(collides));
+			(void)state.Store.GetProperty(part, engine::core::Name("Anchored"), &anchored, sizeof(anchored));
+			if (!SetEngineProperty(state.Store, part, "MeshId", content) ||
+				(collides && !SetMeshCollision(state, part, content, *mesh, anchored))) {
+				state.Report.Notes.push_back(path + ": mesh could not be attached to its part");
+				return;
+			}
+			state.Report.PartMeshes++;
+		}
+
 		// Rebuilds a Roblox terrain as surface meshes in a `TerrainMesh` model
 		// beside the Terrain instance. A malformed grid is a note, not a
 		// failed import.
@@ -1273,6 +1546,19 @@ namespace studio {
 			}
 
 			const PartShape *shape = state.Classes.contains(node.ClassName) ? nullptr : PartShapeOf(node);
+			uint64_t unionAsset = 0;
+			const engine::bake::RobloxMesh *unionMesh = instance == NULL_ENTITY && !state.Classes.contains(node.ClassName)
+															? UnionMeshFor(state, node, unionAsset)
+															: nullptr;
+			if (instance == NULL_ENTITY && unionMesh != nullptr) {
+				instance = state.Store.CreateInstance(
+					engine::ecs::Classes::Find(engine::core::Name("MeshPart")), node.Name
+				);
+				if (instance != NULL_ENTITY)
+					AddSubstitution(
+						state.Substitutions, node.ClassName, "MeshPart", "drawn from its baked union mesh"
+					);
+			}
 			if (instance == NULL_ENTITY) {
 				const auto [resolution, fallback] = ResolveCached(state, node);
 				instance = state.Store.CreateInstance(resolution.Id, node.Name);
@@ -1353,6 +1639,12 @@ namespace studio {
 						}
 					}
 				}
+			}
+			if (unionMesh != nullptr && !BuildUnionMesh(state, node, path, instance, *unionMesh, unionAsset)) {
+				state.Report.UnionBoxes++;
+			}
+			if (unionMesh == nullptr && instanceClass == engine::ecs::Classes::Find(engine::core::Name("MeshPart"))) {
+				AttachPartMesh(state, path, instance);
 			}
 			for (const std::string &tag : node.Tags) {
 				if (engine::scene::AddTag(state.Store, instance, engine::core::Name(tag))) {
@@ -2086,6 +2378,11 @@ namespace studio {
 			{},
 			{}
 		};
+		AssetLibrary assets;
+		if (!options.RobloxAssets.empty()) {
+			assets = LoadAssetLibrary(options.RobloxAssets, candidate.Notes);
+			state.Assets = &assets;
+		}
 		std::vector<std::string_view> skippedRoots;
 		for (const engine::bake::RobloxInstance &root : model.Roots) {
 			const engine::ecs::Entity existing = store.FindFirstRoot(root.Name);
@@ -2110,6 +2407,14 @@ namespace studio {
 			}
 		}
 		ResolveRobloxReferences(state, model);
+		for (const auto &[reason, count] : assets.Unions) {
+			candidate.UnionBoxes += count;
+			candidate.Notes.push_back(std::to_string(count) + " union(s) stayed boxes: " + reason);
+		}
+		for (const auto &[reason, count] : assets.Parts) {
+			candidate.PartMeshesMissing += count;
+			candidate.Notes.push_back(std::to_string(count) + " mesh part(s) kept the fallback mesh: " + reason);
+		}
 		if (!skippedRoots.empty()) {
 			std::string note = std::to_string(skippedRoots.size()) +
 							   " empty Roblox service roots this engine has no class for were skipped:";
@@ -2442,15 +2747,32 @@ namespace studio {
 			);
 		}
 
+		if (import.PartMeshes + import.PartMeshesMissing > 0) {
+			line(
+				"mesh parts: " + std::to_string(import.PartMeshes) + " drawn from their meshes, " +
+				std::to_string(import.PartMeshesMissing) + " kept the fallback, " +
+				std::to_string(import.BoxCollisions) + " loose ones too detailed for a hull collide as boxes"
+			);
+		}
+		if (import.UnionMeshes + import.UnionBoxes > 0) {
+			line(
+				"unions: " + std::to_string(import.UnionMeshes) + " drawn from their baked meshes (" +
+				std::to_string(import.UnionTriangles) + " triangles), " + std::to_string(import.UnionBoxes) +
+				" left as boxes"
+			);
+		}
+
 		section(
 			"missing classes, imported as Folder",
 			analysis.MissingClasses,
 			[](const RobloxClassGap &gap) { return gap.Instances; },
 			[](const RobloxClassGap &gap) { return gap.ClassName; }
 		);
+		// What the import did when it ran, since some depend on its options:
+		// a union is a MeshPart only when its mesh was found.
 		section(
 			"approximated classes",
-			analysis.Substitutions,
+			import.Substitutions.empty() ? analysis.Substitutions : import.Substitutions,
 			[](const RobloxClassSubstitution &entry) { return entry.Instances; },
 			[](const RobloxClassSubstitution &entry) {
 				return entry.SourceClass + " -> " + entry.TargetClass + ": " + entry.Note;
@@ -2712,6 +3034,14 @@ namespace studio {
 		ImGui::Checkbox("Import Roblox scripts disabled", &RobloxImportDisableScripts);
 		ImGui::SameLine();
 		ImGui::Checkbox("Terrain as parts", &RobloxImportConvertTerrain);
+		ImGui::InputTextWithHint(
+			"##roblox-assets",
+			"Roblox assets folder (rbxl download-assets), optional",
+			RobloxAssetsFolder,
+			sizeof(RobloxAssetsFolder)
+		);
+		if (ImGui::IsItemHovered())
+			ImGui::SetTooltip("Mesh parts and unions whose meshes are in this folder import drawing them");
 		ImGui::SameLine();
 		ImGui::BeginDisabled(!mayImport);
 		if (ImGui::Button("Import as new world")) {
@@ -2738,6 +3068,7 @@ namespace studio {
 					RobloxImportOptions options;
 					options.DisableScripts = RobloxImportDisableScripts;
 					options.ConvertTerrain = RobloxImportConvertTerrain;
+					options.RobloxAssets = std::filesystem::path(RobloxAssetsFolder);
 					ImportRobloxPlace(store, model, RobloxMappings, RobloxClassMap, report, error, options);
 				});
 			}

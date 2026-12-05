@@ -18,6 +18,8 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/Services.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/content/TextureCatalogue.hpp>
 #include <engine/scene/environment/VectorField.hpp>
 #include <engine/testing/Suite.hpp>
@@ -242,6 +244,32 @@ TEST_CASE("an activation policy gates blocks and restores resident emission", "[
 	CHECK(system->RuntimeStates[slot].ContinuousRate == Catch::Approx(20.0f));
 	CHECK_FALSE(system->RuntimeStates[slot].DeviceRetiring);
 	CHECK(system->RetiringBlocks.empty());
+}
+
+// Roblox emits nothing from storage. The part moves, not the emitter, so the
+// emitter's own rows never change: only `OutsideWorld` membership says so.
+TEST_CASE("an emitter in storage owns no block until its part enters Workspace", "[effects][activation]") {
+	Store store("effects_test");
+	engine::scene::RegisterSceneClasses();
+	const Entity workspace = engine::scene::InstallServices(store);
+	const Entity storage =
+		engine::scene::ServiceOf(store, engine::ecs::Classes::Find(engine::core::Name("ReplicatedStorage")));
+	REQUIRE(storage != engine::ecs::NULL_ENTITY);
+	const Entity emitter = MakeEmitter(store);
+	const Entity part = store.ParentOf(emitter);
+	REQUIRE(store.SetParent(part, storage));
+	Settings(store, emitter).Rate = 20.0f;
+
+	engine::scene::SyncWorldMembership(store);
+	engine::effects::RefreshEmitters(store);
+	CHECK(store.Get<EmitterSlot>(emitter)->Index == NO_SLOT);
+
+	REQUIRE(store.SetParent(part, workspace));
+	engine::scene::SyncWorldMembership(store);
+	engine::effects::RefreshEmitters(store);
+	const uint32_t slot = store.Get<EmitterSlot>(emitter)->Index;
+	REQUIRE(slot != NO_SLOT);
+	CHECK(store.Resource<ParticleSystem>()->RuntimeStates[slot].ContinuousRate == Catch::Approx(20.0f));
 }
 
 TEST_CASE("a disabled emitter keeps its block until its particles are gone", "[effects]") {

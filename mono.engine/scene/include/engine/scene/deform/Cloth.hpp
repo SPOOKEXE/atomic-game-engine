@@ -47,6 +47,14 @@ namespace engine::scene {
 		All,
 	};
 
+	// What a cloth tests against parts' shapes: each particle, or each
+	// particle and each link between two, so a bar thinner than the spacing
+	// cannot slip between them.
+	enum class ClothCollisionMode : uint8_t {
+		Point,
+		Edge,
+	};
+
 	// The ClothGroup row: one simulation for every ClothLattice under it.
 	struct ClothGroup {
 		core::Vector3 Gravity{0.0f, -196.2f, 0.0f};
@@ -64,7 +72,12 @@ namespace engine::scene {
 		bool SelfCollision = false;
 		// Push cloth out of the parts its lattices pass through.
 		bool CollideWithParts = true;
-		uint8_t Reserved[1] = {};
+		// Draw every particle as a sphere of Thickness, white when free, red
+		// when pinned and yellow while it touches something: what the solver
+		// actually collides, to see where it clips.
+		bool ShowParticles = false;
+		ClothCollisionMode CollisionMode = ClothCollisionMode::Point;
+		uint8_t Reserved[3] = {};
 	};
 
 	// The ClothLattice row: one grid of particles and its cloth material.
@@ -117,6 +130,7 @@ namespace engine::scene {
 	// Enum names, for `EnumTable` and properties.
 	const core::Name &ClothEdgeEnum();
 	const core::Name &ClothAnchorRegionEnum();
+	const core::Name &ClothCollisionModeEnum();
 
 	ecs::ClassId ClothGroupClass();
 	ecs::ClassId ClothLatticeClass();

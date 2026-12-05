@@ -1,6 +1,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Volume.hpp>
+#include <engine/scene/WorldMembership.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -44,7 +45,7 @@ namespace engine::scene {
 	size_t ResolveVolumes(const ecs::Store &store, std::span<VolumeState> out) {
 		size_t count = 0;
 		auto &mutableStore = const_cast<ecs::Store &>(store);
-		mutableStore.Each<const Volume, const Transform>(
+		mutableStore.Query<const Volume, const Transform>().Without<OutsideWorld>().Each(
 			[&](ecs::Entity entity, const Volume &volume, const Transform &transform) {
 				if (count == out.size() || !Valid(volume)) {
 					return;
@@ -78,39 +79,40 @@ namespace engine::scene {
 		selected.clear();
 		if (selected.capacity() < out.size()) selected.reserve(out.size());
 		auto &mutableStore = const_cast<ecs::Store &>(store);
-		mutableStore.Each<const Volume, const Transform>([&](ecs::Entity entity,
-															 const Volume &volume,
-															 const Transform &transform) {
-			if (!Valid(volume)) return;
-			const float radius = std::max({volume.HalfExtent.X, volume.HalfExtent.Y, volume.HalfExtent.Z});
-			Candidate candidate;
-			candidate.State = Resolved(store, entity, volume, transform);
-			candidate.EyeDistance = std::max((transform.Frame.Position - eye).Magnitude() - radius, 0.0f);
-			candidate.ReceiverDistance = candidate.EyeDistance;
-			candidate.ReceiverCentreDistance = candidate.EyeDistance;
-			if (!receivers.empty()) {
-				// Squared distances in the loop and one root after: the root is
-				// monotonic and correctly rounded, so the minimum is the same
-				// number the per-receiver roots gave.
-				const core::Vector3 at = transform.Frame.Position;
-				float nearestSquared = std::numeric_limits<float>::infinity();
-				float centreSquared = std::numeric_limits<float>::infinity();
-				for (const core::AABB &receiver : receivers) {
-					nearestSquared =
-						std::min(nearestSquared, (at - receiver.ClosestPoint(at)).MagnitudeSquared());
-					centreSquared = std::min(centreSquared, (at - receiver.Centre()).MagnitudeSquared());
+		mutableStore.Query<const Volume, const Transform>().Without<OutsideWorld>().Each(
+			[&](ecs::Entity entity, const Volume &volume, const Transform &transform) {
+				if (!Valid(volume)) return;
+				const float radius =
+					std::max({volume.HalfExtent.X, volume.HalfExtent.Y, volume.HalfExtent.Z});
+				Candidate candidate;
+				candidate.State = Resolved(store, entity, volume, transform);
+				candidate.EyeDistance = std::max((transform.Frame.Position - eye).Magnitude() - radius, 0.0f);
+				candidate.ReceiverDistance = candidate.EyeDistance;
+				candidate.ReceiverCentreDistance = candidate.EyeDistance;
+				if (!receivers.empty()) {
+					// Squared distances in the loop and one root after: the root is
+					// monotonic and correctly rounded, so the minimum is the same
+					// number the per-receiver roots gave.
+					const core::Vector3 at = transform.Frame.Position;
+					float nearestSquared = std::numeric_limits<float>::infinity();
+					float centreSquared = std::numeric_limits<float>::infinity();
+					for (const core::AABB &receiver : receivers) {
+						nearestSquared =
+							std::min(nearestSquared, (at - receiver.ClosestPoint(at)).MagnitudeSquared());
+						centreSquared = std::min(centreSquared, (at - receiver.Centre()).MagnitudeSquared());
+					}
+					candidate.ReceiverDistance = std::max(std::sqrt(nearestSquared) - radius, 0.0f);
+					candidate.ReceiverCentreDistance = std::sqrt(centreSquared);
 				}
-				candidate.ReceiverDistance = std::max(std::sqrt(nearestSquared) - radius, 0.0f);
-				candidate.ReceiverCentreDistance = std::sqrt(centreSquared);
+				const auto position =
+					std::find_if(selected.begin(), selected.end(), [&](const Candidate &current) {
+						return before(candidate, current);
+					});
+				if (position == selected.end() && selected.size() == out.size()) return;
+				selected.insert(position, candidate);
+				if (selected.size() > out.size()) selected.pop_back();
 			}
-			const auto position =
-				std::find_if(selected.begin(), selected.end(), [&](const Candidate &current) {
-					return before(candidate, current);
-				});
-			if (position == selected.end() && selected.size() == out.size()) return;
-			selected.insert(position, candidate);
-			if (selected.size() > out.size()) selected.pop_back();
-		});
+		);
 		for (size_t index = 0; index < selected.size(); index++)
 			out[index] = selected[index].State;
 		return selected.size();

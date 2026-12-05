@@ -595,6 +595,7 @@ declare namespace Enum {
 	interface CameraMode extends EnumItem { readonly __enum: "CameraMode"; }
 	interface CameraType extends EnumItem { readonly __enum: "CameraType"; }
 	interface ClothAnchorRegion extends EnumItem { readonly __enum: "ClothAnchorRegion"; }
+	interface ClothCollisionMode extends EnumItem { readonly __enum: "ClothCollisionMode"; }
 	interface ClothEdge extends EnumItem { readonly __enum: "ClothEdge"; }
 	interface CloudComputeShader extends EnumItem { readonly __enum: "CloudComputeShader"; }
 	interface CollectorScaleMode extends EnumItem { readonly __enum: "CollectorScaleMode"; }
@@ -765,6 +766,10 @@ declare namespace Enum {
 		readonly Edge: ClothAnchorRegion;
 		readonly Corner: ClothAnchorRegion;
 		readonly All: ClothAnchorRegion;
+	};
+	const ClothCollisionMode: {
+		readonly Point: ClothCollisionMode;
+		readonly Edge: ClothCollisionMode;
 	};
 	const ClothEdge: {
 		readonly Bottom: ClothEdge;
@@ -2782,12 +2787,14 @@ declare interface LightEmitter extends Instance {
 
 declare interface ClothGroup extends Instance {
 	CollideWithParts: boolean;
+	CollisionMode: Enum.ClothCollisionMode;
 	Damping: number;
 	Enabled: boolean;
 	Friction: number;
 	Gravity: Vector3;
 	Iterations: number;
 	SelfCollision: boolean;
+	ShowParticles: boolean;
 	Substeps: number;
 	Thickness: number;
 	Wind: Vector3;
@@ -2880,6 +2887,7 @@ declare interface SoftBody extends Instance {
 	Pressure: number;
 	PreviewMode: Enum.SoftBodyPreview;
 	ShapeRetention: number;
+	ShowParticles: boolean;
 	Stiffness: number;
 	Substeps: number;
 	TearStretch: number;
@@ -2901,6 +2909,7 @@ declare interface MeshSoftBody extends Instance {
 	Recovery: number;
 	Resolution: number;
 	Rigidity: number;
+	ShowParticles: boolean;
 	Stiffness: number;
 	Substeps: number;
 	TearStretch: number;
@@ -2910,6 +2919,7 @@ declare interface MeshSoftBody extends Instance {
 declare interface MeshCloth extends Instance {
 	Body: Instance;
 	CollideWithParts: boolean;
+	CollisionMode: Enum.ClothCollisionMode;
 	Damping: number;
 	Elasticity: number;
 	Enabled: boolean;
@@ -2917,9 +2927,11 @@ declare interface MeshCloth extends Instance {
 	Gravity: Vector3;
 	Iterations: number;
 	Mass: number;
+	RegionAttribute: number;
 	Resolution: number;
 	Rigidity: number;
 	SelfCollision: boolean;
+	ShowParticles: boolean;
 	Substeps: number;
 	TearStretch: number;
 	Thickness: number;
@@ -2936,6 +2948,7 @@ declare interface SoftTissue extends Instance {
 	Iterations: number;
 	Mass: number;
 	Recovery: number;
+	ShowParticles: boolean;
 	Stiffness: number;
 	Substeps: number;
 	Thickness: number;

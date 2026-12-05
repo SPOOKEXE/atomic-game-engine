@@ -188,6 +188,10 @@ namespace {
 		Entity Mouth(Vector3 position) {
 			const Entity mouth = World.CreateInstance(engine::ecs::Classes::Find(Name("Wormhole")), "Mouth");
 			World.Set(mouth, engine::scene::Transform{CFrame{position}});
+			// A mouth outside Workspace is storage and opens nothing.
+			if (const Entity workspace = engine::scene::WorkspaceOf(World);
+				workspace != engine::ecs::NULL_ENTITY)
+				REQUIRE(World.SetParent(mouth, workspace));
 			return mouth;
 		}
 

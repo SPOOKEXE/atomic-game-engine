@@ -24,6 +24,7 @@
 #include <engine/scene/MakeDrawInstance.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/SurfaceAppearance.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/CameraContinuation.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
@@ -1922,6 +1923,11 @@ namespace engine::render {
 				const scene::Camera &lens,
 				const scene::Transform &placement
 			) {
+				// A surface camera in storage renders nothing; see
+				// `scene/WorldMembership.hpp`.
+				if (store.Has<scene::OutsideWorld>(entity)) {
+					return;
+				}
 				int16_t index = target.Surface;
 				if (viewer != nullptr) {
 					for (const auto &slot : slots) {

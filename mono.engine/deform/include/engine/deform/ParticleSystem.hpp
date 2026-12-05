@@ -4,11 +4,17 @@
 //
 // Particles carry a position, the position one substep ago, and an inverse
 // mass (0 is immovable). Links hold two particles at a rest length with a
-// compliance (0 is rigid; larger gives more). Anchors pull a particle to a
-// target each substep; strength 1 pins it there. Colliders push particles out
-// to `Thickness` from their surface. Volumes keep a tetrahedron's volume, which
-// is what makes a soft body hold its shape; clusters keep a lump's shape, which
-// is what makes soft tissue jiggle as one.
+// compliance (0 is rigid; larger gives more), solved as XPBD with a multiplier
+// accumulated over a substep's iterations, so compliance is a real stiffness
+// and not a per-iteration softening. Tethers are long-range limits from a free
+// particle to the held particle nearest it along the cloth, so a long lattice
+// cannot stretch further than its tether slack however few iterations run.
+// Anchors pull a particle to a target each substep; strength 1 pins it there.
+// Colliders push particles out to `Thickness` from their surface, swept between
+// where the shape began and ended the step, with Coulomb friction relative to
+// the shape's own motion. Volumes keep a tetrahedron's volume, which is what
+// makes a soft body hold its shape; clusters keep a lump's shape, which is what
+// makes soft tissue jiggle as one.
 //
 //     ParticleSystem system;
 //     const uint32_t a = system.AddParticle(p, 1.0f);
@@ -23,6 +29,8 @@
 #include <engine/core/types/Vector3.hpp>
 
 #include <cstdint>
+#include <functional>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -62,6 +70,10 @@ namespace engine::deform {
 		// 1 pins the particle on the target; less pulls it that fraction of the
 		// way each substep.
 		float Strength = 1.0f;
+		// Where the target was when the step began, for a moving target: the
+		// target then moves along the straight line from here over the
+		// substeps, so a fast anchor drags its cloth rather than jumping.
+		std::optional<Vector3> From;
 	};
 
 	// Four particles whose signed volume is held at `Rest`.
@@ -92,10 +104,16 @@ namespace engine::deform {
 	// A shape that pushes particles out of it, passed to ParticleSystem::Step.
 	struct Collider {
 		ColliderShape Shape = ColliderShape::Sphere;
+		// Where the shape is at the end of the step.
 		CFrame Frame;
 		// Box half-extents; for a sphere or capsule, X is the radius and Y the
 		// capsule's half-length along the frame's up vector.
 		Vector3 Size;
+		// Where the shape was when the step began, for a moving shape. Each
+		// substep sees it part of the way between the two, and each particle
+		// is swept against it in its own frame, so a shape faster than its
+		// size a frame still meets what it passes.
+		std::optional<CFrame> From;
 	};
 
 	// Forces, damping, substeps and contact rules for one ParticleSystem::Step.
@@ -110,12 +128,22 @@ namespace engine::deform {
 		int Iterations = 1;
 		// How far particles stay from colliders and from each other.
 		float Thickness = 0.05f;
-		// Tangential velocity a collider removes on contact, 0 to 1.
+		// Coulomb friction against colliders and, with SelfCollision, between
+		// particles: a pressed particle keeps its place on the surface while
+		// its slide is under Friction times the push, and slides on less that
+		// share otherwise. So cloth stays on slopes gentler than atan(Friction).
 		float Friction = 0.3f;
 		// Stretch past which a Stretch or Seam link tears (1.5 is half again
 		// its rest length). 0 never tears.
 		float TearStretch = 0.0f;
 		bool SelfCollision = false;
+		// Also test each Stretch link as a segment against sphere and capsule
+		// colliders, so a bar thinner than the particle spacing cannot slip
+		// between two particles.
+		bool EdgeCollision = false;
+		// A collider that moves further than this in one step is taken to have
+		// jumped there (a teleport) and is not swept.
+		float SweepLimit = 20.0f;
 	};
 
 	// The particles and constraints of one cloth group or soft body, and the solver step.
@@ -128,18 +156,44 @@ namespace engine::deform {
 		// started within two thicknesses plus their link length.
 		std::vector<Vector3> RestPositions;
 		std::vector<Link> Links;
+		// Long-range limits, built by `Tether`: each pulls only when longer
+		// than its rest.
+		std::vector<Link> Tethers;
 		std::vector<Anchor> Anchors;
 		std::vector<Volume> Volumes;
 		std::vector<Cluster> Clusters;
+		// Per particle, whether it touched a collider during the last step;
+		// contact the solver does not own (a body's surface) sets it too.
+		std::vector<uint8_t> Touching;
 
 		uint32_t AddParticle(const Vector3 &position, float inverseMass);
 
 		// Adds a link at the particles' current distance.
 		void Connect(uint32_t a, uint32_t b, float compliance, LinkKind kind);
 
+		// Replaces the tethers: every free particle that `held` reaches through
+		// whole Stretch, Shear and Seam links gets one to the held particle
+		// nearest it along those links (Kim, Chentanez and Muller 2012, "Long
+		// range attachments"). Its rest is the distance between the two where
+		// they were built, along the links when `alongLinks` (a curved or
+		// sewn rest shape) or straight otherwise (one flat sheet), times
+		// `1 + slack`. Rebuilt with the same arguments when links tear, so a
+		// torn-off flap is not held by its old path.
+		void Tether(std::span<const uint32_t> held, float slack, bool alongLinks);
+
+		// Called after each substep with its length and how far through the
+		// step it began and ended (0 to 1), for contact the solver does not
+		// own (a posed body's surface) to act at every substep.
+		using SubstepHook = std::function<void(float h, float from, float to)>;
+
 		// Advances `dt` seconds in `settings.Substeps` substeps. Returns how
 		// many links tore.
-		size_t Step(float dt, const Settings &settings, std::span<const Collider> colliders);
+		size_t Step(
+			float dt,
+			const Settings &settings,
+			std::span<const Collider> colliders,
+			const SubstepHook &after = {}
+		);
 
 		// Moves every particle by `offset` without giving it velocity.
 		void Translate(const Vector3 &offset);
@@ -149,18 +203,46 @@ namespace engine::deform {
 		}
 
 	  private:
-		void Substep(float h, const Settings &settings, std::span<const Collider> colliders);
-		void CollideSelf(float thickness);
+		// One substep of `h`, with moving targets and colliders `from` to `to`
+		// of the way through their motion.
+		void
+		Substep(float h, const Settings &settings, std::span<const Collider> colliders, float from, float to);
+		// `rub` applies friction (the substep's last pass).
+		void Collide(
+			const Settings &settings, std::span<const Collider> colliders, float from, float to, bool rub
+		);
+		void
+		CollideEdges(const Settings &settings, std::span<const Collider> colliders, float from, float to);
+		void CollideSelf(float thickness, float friction);
+		void Retether();
 		// Inverse masses with pinned particles zeroed, for one substep.
 		std::vector<float> Weights;
+		// Each constraint's multiplier, accumulated over one substep's iterations.
+		std::vector<float> LinkLambdas;
+		std::vector<float> TetherLambdas;
+		std::vector<float> VolumeLambdas;
+		// How far shapes pushed each particle out this substep, for friction.
+		std::vector<float> Pushes;
+		// What `Tether` was last given, to rebuild after a tear.
+		std::vector<uint32_t> TetherHeld;
+		float TetherSlack = 0.0f;
+		bool TetherAlongLinks = false;
+		// Self collision's spatial hash: particle indices sorted by bucket.
+		std::vector<uint32_t> BucketStart;
+		std::vector<uint32_t> BucketItems;
 		std::vector<uint32_t> Neighbours;
 		std::vector<uint32_t> NeighbourStart;
 		size_t NeighbourLinks = SIZE_MAX;
 	};
 
-	// The surface point nearest `point` on `collider` and the outward normal
-	// there, with `depth` > 0 when `point` is inside it.
+	// The surface point nearest `point` on `collider` (at its end-of-step
+	// `Frame`) and the outward normal there, with `depth` > 0 when `point` is
+	// inside it.
 	void ClosestOnCollider(
 		const Collider &collider, const Vector3 &point, Vector3 &surface, Vector3 &normal, float &depth
 	);
+
+	// `a` moved `t` of the way to `b`: position along the line, rotation along
+	// the shorter arc.
+	CFrame Between(const CFrame &a, const CFrame &b, float t);
 }

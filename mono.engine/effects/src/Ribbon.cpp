@@ -8,6 +8,7 @@
 #include <engine/effects/Ribbon.hpp>
 #include <engine/scene/Attachments.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/content/ContentEffect.hpp>
 
 #include <algorithm>
@@ -225,7 +226,10 @@ namespace engine::effects {
 		buffer->Vertices.clear();
 		buffer->Runs.clear();
 
-		store.Each<const Beam>([&](ecs::Entity entity, const Beam &beam) {
+		// Beams, trails, decals and textures in storage are not drawn; see
+		// `scene/WorldMembership.hpp`.
+		store.Query<const Beam>().Without<scene::OutsideWorld>().Each([&](ecs::Entity entity,
+																		  const Beam &beam) {
 			if (!beam.Enabled) {
 				return;
 			}
@@ -255,7 +259,8 @@ namespace engine::effects {
 			}
 		});
 
-		store.Each<const Trail>([&](ecs::Entity entity, const Trail &trail) {
+		store.Query<const Trail>().Without<scene::OutsideWorld>().Each([&](ecs::Entity entity,
+																		   const Trail &trail) {
 			const auto first = static_cast<uint32_t>(buffer->Vertices.size());
 			BuildTrail(trail, eye, buffer->Vertices);
 
@@ -281,7 +286,8 @@ namespace engine::effects {
 			}
 		});
 
-		store.Each<const Decal>([&](ecs::Entity entity, const Decal &decal) {
+		store.Query<const Decal>().Without<scene::OutsideWorld>().Each([&](ecs::Entity entity,
+																		   const Decal &decal) {
 			const auto first = static_cast<uint32_t>(buffer->Vertices.size());
 			if (!BuildFaceImage(store, entity, decal, 0.0f, 0.0f, 1.0f, 1.0f, buffer->Vertices)) {
 				return;
@@ -295,7 +301,8 @@ namespace engine::effects {
 			buffer->Runs.push_back(run);
 		});
 
-		store.Each<const Texture>([&](ecs::Entity entity, const Texture &texture) {
+		store.Query<const Texture>().Without<scene::OutsideWorld>().Each([&](ecs::Entity entity,
+																			 const Texture &texture) {
 			const ecs::Entity parent = store.ParentOf(entity);
 			const auto *bounds = store.Get<scene::Bounds>(parent);
 			if (bounds == nullptr) {

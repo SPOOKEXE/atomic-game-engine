@@ -1,6 +1,7 @@
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Instance.hpp>
+#include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/WorldMembership.hpp>
@@ -162,5 +163,19 @@ namespace engine::scene {
 		kept.ClassWrites = store.ComponentChangeVersion<ecs::InstanceClass>();
 		kept.ClassMembership = store.ComponentMembershipVersion<ecs::InstanceClass>();
 		return store.CountMatching<OutsideWorld>();
+	}
+
+	void RegisterPresentedWorldMembership(ecs::Scheduler &scheduler) {
+		scheduler.Add(
+			"scene.world-membership.present",
+			ecs::Phase::PreRender,
+			[](Store &store) { (void)SyncWorldMembership(store); },
+			ecs::SystemOrder{
+				{},
+				{},
+				{"aim-surface-cameras", "build-ribbons", "collect-instances", "collect-replicated"},
+				{"script-render-stepped"}
+			}
+		);
 	}
 }

@@ -581,6 +581,30 @@ namespace engine::scene {
 		return true;
 	}
 
+	bool VertexLabels(const ecs::Store &store, ecs::Entity mesh, int channel, std::vector<uint16_t> &out) {
+		const auto r = Resolve(store, mesh);
+		if (!r) return false;
+		const size_t n = r->Mesh.Vertices();
+		out.assign(n, 0);
+		if (channel >= 0 && channel < int(EDITABLE_ATTRIBUTE_CHANNELS)) {
+			if (r->Mesh.Editable == nullptr) return true;
+			const auto &values = r->Mesh.Editable->Attributes[size_t(channel)];
+			for (size_t v = 0; v < n && v < values.size(); ++v)
+				out[v] = uint16_t(std::clamp(std::lround(values[v][3]), 0L, 65535L));
+			return true;
+		}
+		std::array<uint16_t, 4> joints{};
+		std::array<float, 4> weights{};
+		for (size_t v = 0; v < n; ++v) {
+			if (!r->Mesh.Skin(v, joints, weights)) break;
+			size_t most = 0;
+			for (size_t k = 1; k < 4; ++k)
+				if (weights[k] > weights[most]) most = k;
+			out[v] = joints[most];
+		}
+		return true;
+	}
+
 	bool MeshIsEditable(const ecs::Store &store, ecs::Entity mesh) {
 		const auto r = Resolve(store, mesh);
 		return r && r->Mesh.Editable != nullptr;

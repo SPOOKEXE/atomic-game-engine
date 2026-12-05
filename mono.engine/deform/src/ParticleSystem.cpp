@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <queue>
 
 namespace engine::deform {
 
@@ -16,6 +17,204 @@ namespace engine::deform {
 		float SixVolume(const Vector3 &a, const Vector3 &b, const Vector3 &c, const Vector3 &d) {
 			return (b - a).Cross(c - a).Dot(d - a);
 		}
+
+		Vector3 Lerp(const Vector3 &a, const Vector3 &b, float t) {
+			return a + (b - a) * t;
+		}
+
+		// The nearest surface point of a shape at the origin of its own frame,
+		// as for ClosestOnCollider.
+		void ClosestLocal(
+			ColliderShape shape,
+			const Vector3 &size,
+			const Vector3 &point,
+			Vector3 &surface,
+			Vector3 &normal,
+			float &depth
+		) {
+			switch (shape) {
+			case ColliderShape::Sphere:
+			case ColliderShape::Capsule: {
+				Vector3 centre;
+				if (shape == ColliderShape::Capsule) centre.Y = std::clamp(point.Y, -size.Y, size.Y);
+				const Vector3 offset = point - centre;
+				const float distance = Length(offset);
+				normal = distance > 1e-9f ? offset / distance : Vector3(0, 1, 0);
+				surface = centre + normal * size.X;
+				depth = size.X - distance;
+				return;
+			}
+			case ColliderShape::Plane:
+				normal = Vector3(0, 1, 0);
+				surface = Vector3(point.X, 0, point.Z);
+				depth = -point.Y;
+				return;
+			case ColliderShape::Box: {
+				const Vector3 &h = size;
+				const Vector3 clamped(
+					std::clamp(point.X, -h.X, h.X),
+					std::clamp(point.Y, -h.Y, h.Y),
+					std::clamp(point.Z, -h.Z, h.Z)
+				);
+				if (clamped == point) {
+					// Inside: out through the nearest face.
+					const float faces[3] = {
+						h.X - std::abs(point.X), h.Y - std::abs(point.Y), h.Z - std::abs(point.Z)
+					};
+					const int axis =
+						faces[0] <= faces[1] && faces[0] <= faces[2] ? 0 : (faces[1] <= faces[2] ? 1 : 2);
+					surface = point;
+					if (axis == 0) {
+						normal = Vector3(point.X < 0 ? -1.0f : 1.0f, 0, 0);
+						surface.X = normal.X * h.X;
+					} else if (axis == 1) {
+						normal = Vector3(0, point.Y < 0 ? -1.0f : 1.0f, 0);
+						surface.Y = normal.Y * h.Y;
+					} else {
+						normal = Vector3(0, 0, point.Z < 0 ? -1.0f : 1.0f);
+						surface.Z = normal.Z * h.Z;
+					}
+					depth = faces[axis];
+					return;
+				}
+				const Vector3 offset = point - clamped;
+				const float distance = Length(offset);
+				surface = clamped;
+				normal = offset / distance;
+				depth = -distance;
+				return;
+			}
+			}
+		}
+
+		// The first time in [0, 1] at which the segment from `a` to `b` enters
+		// a sphere of `radius` at `centre`, or a negative number.
+		float EnterSphere(const Vector3 &a, const Vector3 &b, const Vector3 &centre, float radius) {
+			const Vector3 d = b - a, m = a - centre;
+			const float qa = d.Dot(d), qb = m.Dot(d), qc = m.Dot(m) - radius * radius;
+			if (qc <= 0.0f || qa < 1e-18f) return -1.0f;
+			const float disc = qb * qb - qa * qc;
+			if (disc < 0.0f) return -1.0f;
+			const float t = (-qb - std::sqrt(disc)) / qa;
+			return t >= 0.0f && t <= 1.0f ? t : -1.0f;
+		}
+
+		// The first time in [0, 1] at which the segment from `a` to `b` (in a
+		// shape's own frame) enters the shape grown by `grow`, or a negative
+		// number when it does not or starts inside.
+		float
+		Enter(ColliderShape shape, const Vector3 &size, float grow, const Vector3 &a, const Vector3 &b) {
+			switch (shape) {
+			case ColliderShape::Sphere:
+				return EnterSphere(a, b, Vector3(), size.X + grow);
+			case ColliderShape::Capsule: {
+				const float r = size.X + grow, half = size.Y;
+				float best = -1.0f;
+				auto keep = [&](float t) {
+					if (t >= 0.0f && t <= 1.0f && (best < 0.0f || t < best)) best = t;
+				};
+				// The side: a cylinder about Y, between the caps.
+				const float dx = b.X - a.X, dz = b.Z - a.Z;
+				const float qa = dx * dx + dz * dz, qb = a.X * dx + a.Z * dz,
+							qc = a.X * a.X + a.Z * a.Z - r * r;
+				if (qc > 0.0f && qa > 1e-18f) {
+					const float disc = qb * qb - qa * qc;
+					if (disc >= 0.0f) {
+						const float t = (-qb - std::sqrt(disc)) / qa;
+						const float y = a.Y + (b.Y - a.Y) * t;
+						if (y >= -half && y <= half) keep(t);
+					}
+				}
+				keep(EnterSphere(a, b, Vector3(0, half, 0), r));
+				keep(EnterSphere(a, b, Vector3(0, -half, 0), r));
+				return best;
+			}
+			case ColliderShape::Box: {
+				// The box grown by `grow` on every side; its rounded corners are
+				// left to the nearest-point push that follows.
+				const float lo[3] = {-size.X - grow, -size.Y - grow, -size.Z - grow};
+				const float hi[3] = {size.X + grow, size.Y + grow, size.Z + grow};
+				const float pa[3] = {a.X, a.Y, a.Z}, pd[3] = {b.X - a.X, b.Y - a.Y, b.Z - a.Z};
+				bool inside = true;
+				for (int k = 0; k < 3; ++k)
+					inside = inside && pa[k] > lo[k] && pa[k] < hi[k];
+				if (inside) return -1.0f;
+				float enter = 0.0f, leave = 1.0f;
+				for (int k = 0; k < 3; ++k) {
+					if (std::abs(pd[k]) < 1e-12f) {
+						if (pa[k] < lo[k] || pa[k] > hi[k]) return -1.0f;
+						continue;
+					}
+					float t0 = (lo[k] - pa[k]) / pd[k], t1 = (hi[k] - pa[k]) / pd[k];
+					if (t0 > t1) std::swap(t0, t1);
+					enter = std::max(enter, t0);
+					leave = std::min(leave, t1);
+					if (enter > leave) return -1.0f;
+				}
+				return enter;
+			}
+			case ColliderShape::Plane:
+				if (a.Y < grow || b.Y >= grow) return -1.0f;
+				return (a.Y - grow) / (a.Y - b.Y);
+			}
+			return -1.0f;
+		}
+
+		// The closest points between segments p1-q1 and p2-q2, as parameters
+		// along each (Ericson, Real-Time Collision Detection, 5.1.9).
+		void ClosestSegments(
+			const Vector3 &p1, const Vector3 &q1, const Vector3 &p2, const Vector3 &q2, float &s, float &t
+		) {
+			const Vector3 d1 = q1 - p1, d2 = q2 - p2, r = p1 - p2;
+			const float a = d1.Dot(d1), e = d2.Dot(d2), f = d2.Dot(r);
+			if (a <= 1e-12f && e <= 1e-12f) {
+				s = t = 0.0f;
+				return;
+			}
+			if (a <= 1e-12f) {
+				s = 0.0f;
+				t = std::clamp(f / e, 0.0f, 1.0f);
+				return;
+			}
+			const float c = d1.Dot(r);
+			if (e <= 1e-12f) {
+				t = 0.0f;
+				s = std::clamp(-c / a, 0.0f, 1.0f);
+				return;
+			}
+			const float b = d1.Dot(d2), denom = a * e - b * b;
+			s = denom > 1e-12f ? std::clamp((b * f - c * e) / denom, 0.0f, 1.0f) : 0.0f;
+			t = (b * s + f) / e;
+			if (t < 0.0f) {
+				t = 0.0f;
+				s = std::clamp(-c / a, 0.0f, 1.0f);
+			} else if (t > 1.0f) {
+				t = 1.0f;
+				s = std::clamp((b - c) / a, 0.0f, 1.0f);
+			}
+		}
+
+		// Moves `position` back by its slide `s` under Coulomb friction: all
+		// of it while the slide is under `mu` times the push `d` (static), the
+		// share `mu d / |s|` otherwise (kinetic).
+		Vector3 Rub(const Vector3 &position, const Vector3 &s, float push, float mu) {
+			const float slide = Length(s);
+			if (slide < 1e-12f || mu <= 0.0f || push <= 0.0f) return position;
+			return position - s * std::min(mu * push / slide, 1.0f);
+		}
+
+		bool Holds(const Link &link) {
+			return !link.Torn && (link.Kind == LinkKind::Stretch || link.Kind == LinkKind::Shear ||
+								  link.Kind == LinkKind::Seam);
+		}
+	}
+
+	CFrame Between(const CFrame &a, const CFrame &b, float t) {
+		if (t <= 0.0f) return a;
+		if (t >= 1.0f) return b;
+		glm::quat qa = a.Rotation(), qb = b.Rotation();
+		if (glm::dot(qa, qb) < 0.0f) qb = -qb;
+		return CFrame(Lerp(a.Position, b.Position, t), glm::normalize(glm::slerp(qa, qb, t)));
 	}
 
 	uint32_t ParticleSystem::AddParticle(const Vector3 &position, float inverseMass) {
@@ -37,80 +236,104 @@ namespace engine::deform {
 		}
 	}
 
+	void ParticleSystem::Tether(std::span<const uint32_t> held, float slack, bool alongLinks) {
+		TetherHeld.assign(held.begin(), held.end());
+		TetherSlack = std::max(0.0f, slack);
+		TetherAlongLinks = alongLinks;
+		Retether();
+	}
+
+	void ParticleSystem::Retether() {
+		Tethers.clear();
+		TetherLambdas.clear();
+		const size_t n = Positions.size();
+		if (TetherHeld.empty() || n == 0) return;
+
+		// Whole links as an adjacency list, in link order so ties resolve the
+		// same way every build.
+		std::vector<uint32_t> start(n + 1, 0);
+		for (const Link &link : Links)
+			if (Holds(link)) {
+				++start[link.A + 1];
+				++start[link.B + 1];
+			}
+		for (size_t i = 0; i < n; ++i)
+			start[i + 1] += start[i];
+		std::vector<std::pair<uint32_t, float>> edges(start[n]);
+		std::vector<uint32_t> fill(start.begin(), start.end() - 1);
+		for (const Link &link : Links)
+			if (Holds(link)) {
+				edges[fill[link.A]++] = {link.B, link.Rest};
+				edges[fill[link.B]++] = {link.A, link.Rest};
+			}
+
+		// Multi-source Dijkstra from every held particle over rest lengths.
+		std::vector<float> distance(n, INFINITY);
+		std::vector<uint32_t> source(n, UINT32_MAX);
+		using Entry = std::pair<float, uint32_t>;
+		std::priority_queue<Entry, std::vector<Entry>, std::greater<Entry>> open;
+		for (const uint32_t h : TetherHeld) {
+			if (h >= n) continue;
+			distance[h] = 0.0f;
+			source[h] = h;
+			open.push({0.0f, h});
+		}
+		while (!open.empty()) {
+			const auto [d, i] = open.top();
+			open.pop();
+			if (d > distance[i]) continue;
+			for (uint32_t e = start[i]; e < start[i + 1]; ++e) {
+				const auto [j, rest] = edges[e];
+				const float next = d + rest;
+				if (next < distance[j] || (next == distance[j] && source[i] < source[j])) {
+					distance[j] = next;
+					source[j] = source[i];
+					open.push({next, j});
+				}
+			}
+		}
+
+		std::vector<uint8_t> isHeld(n, 0);
+		for (const uint32_t h : TetherHeld)
+			if (h < n) isHeld[h] = 1;
+		for (uint32_t i = 0; i < n; ++i) {
+			if (isHeld[i] || source[i] == UINT32_MAX || InverseMasses[i] == 0.0f) continue;
+			const float rest =
+				TetherAlongLinks ? distance[i] : Length(RestPositions[i] - RestPositions[source[i]]);
+			if (!(rest > 1e-6f)) continue;
+			Tethers.push_back({source[i], i, rest * (1.0f + TetherSlack), 0.0f, LinkKind::Tether});
+		}
+	}
+
 	void ClosestOnCollider(
 		const Collider &collider, const Vector3 &point, Vector3 &surface, Vector3 &normal, float &depth
 	) {
 		const CFrame &frame = collider.Frame;
-		switch (collider.Shape) {
-		case ColliderShape::Sphere:
-		case ColliderShape::Capsule: {
-			Vector3 centre = frame.Position;
-			if (collider.Shape == ColliderShape::Capsule) {
-				const Vector3 axis = frame.UpVector();
-				const float t =
-					std::clamp((point - frame.Position).Dot(axis), -collider.Size.Y, collider.Size.Y);
-				centre = frame.Position + axis * t;
-			}
-			const Vector3 offset = point - centre;
-			const float distance = Length(offset);
-			normal = distance > 1e-9f ? offset / distance : frame.UpVector();
-			surface = centre + normal * collider.Size.X;
-			depth = collider.Size.X - distance;
-			return;
-		}
-		case ColliderShape::Plane: {
-			normal = frame.UpVector();
-			const float height = (point - frame.Position).Dot(normal);
-			surface = point - normal * height;
-			depth = -height;
-			return;
-		}
-		case ColliderShape::Box: {
-			const Vector3 local = frame.PointToObjectSpace(point);
-			const Vector3 &h = collider.Size;
-			const Vector3 clamped(
-				std::clamp(local.X, -h.X, h.X), std::clamp(local.Y, -h.Y, h.Y), std::clamp(local.Z, -h.Z, h.Z)
-			);
-			if (clamped == local) {
-				// Inside: out through the nearest face.
-				const float faces[3] = {
-					h.X - std::abs(local.X), h.Y - std::abs(local.Y), h.Z - std::abs(local.Z)
-				};
-				const int axis =
-					faces[0] <= faces[1] && faces[0] <= faces[2] ? 0 : (faces[1] <= faces[2] ? 1 : 2);
-				Vector3 n, s = local;
-				if (axis == 0) {
-					n = Vector3(local.X < 0 ? -1.0f : 1.0f, 0, 0);
-					s.X = n.X * h.X;
-				} else if (axis == 1) {
-					n = Vector3(0, local.Y < 0 ? -1.0f : 1.0f, 0);
-					s.Y = n.Y * h.Y;
-				} else {
-					n = Vector3(0, 0, local.Z < 0 ? -1.0f : 1.0f);
-					s.Z = n.Z * h.Z;
-				}
-				surface = frame.PointToWorldSpace(s);
-				normal = frame.VectorToWorldSpace(n);
-				depth = faces[axis];
-				return;
-			}
-			const Vector3 offset = local - clamped;
-			const float distance = Length(offset);
-			surface = frame.PointToWorldSpace(clamped);
-			normal = frame.VectorToWorldSpace(offset / distance);
-			depth = -distance;
-			return;
-		}
-		}
+		ClosestLocal(collider.Shape, collider.Size, frame.PointToObjectSpace(point), surface, normal, depth);
+		surface = frame.PointToWorldSpace(surface);
+		normal = frame.VectorToWorldSpace(normal);
 	}
 
-	size_t ParticleSystem::Step(float dt, const Settings &settings, std::span<const Collider> colliders) {
+	size_t ParticleSystem::Step(
+		float dt, const Settings &settings, std::span<const Collider> colliders, const SubstepHook &after
+	) {
 		if (!(dt > 0.0f) || Positions.empty()) return 0;
 		const int substeps = std::clamp(settings.Substeps, 1, 64);
 		const float h = dt / float(substeps);
-		for (int s = 0; s < substeps; ++s)
-			Substep(h, settings, colliders);
-		if (settings.SelfCollision) CollideSelf(settings.Thickness);
+
+		Touching.assign(Positions.size(), 0);
+
+		// A shape that jumped further than the sweep limit is where it landed
+		// for the whole step.
+		std::vector<Collider> moving(colliders.begin(), colliders.end());
+		for (Collider &c : moving)
+			if (c.From && Length(c.Frame.Position - c.From->Position) > settings.SweepLimit) c.From.reset();
+
+		for (int s = 0; s < substeps; ++s) {
+			const float from = float(s) / float(substeps), to = float(s + 1) / float(substeps);
+			Substep(h, settings, moving, from, to);
+			if (after) after(h, from, to);
+		}
 
 		size_t torn = 0;
 		if (settings.TearStretch > 1.0f) {
@@ -122,14 +345,20 @@ namespace engine::deform {
 				}
 			}
 		}
+		if (torn > 0 && !TetherHeld.empty()) Retether();
 		return torn;
 	}
 
-	void ParticleSystem::Substep(float h, const Settings &settings, std::span<const Collider> colliders) {
+	void ParticleSystem::Substep(
+		float h, const Settings &settings, std::span<const Collider> colliders, float from, float to
+	) {
 		const size_t n = Positions.size();
 		const float keep = std::pow(std::clamp(settings.Damping, 0.0f, 1.0f), h);
 		const float drag = 1.0f - std::exp(-std::max(0.0f, settings.WindDrag) * h);
 		const Vector3 gravity = settings.Gravity * (h * h);
+		auto targetAt = [](const Anchor &anchor, float t) {
+			return anchor.From ? Lerp(*anchor.From, anchor.Target, t) : anchor.Target;
+		};
 
 		// Predict.
 		for (size_t i = 0; i < n; ++i) {
@@ -149,13 +378,18 @@ namespace engine::deform {
 		Weights.assign(InverseMasses.begin(), InverseMasses.end());
 		for (const Anchor &anchor : Anchors) {
 			if (anchor.Particle >= n || anchor.Strength < 1.0f) continue;
-			Positions[anchor.Particle] = anchor.Target;
+			Positions[anchor.Particle] = targetAt(anchor, to);
 			Weights[anchor.Particle] = 0.0f;
 		}
 
 		const float h2 = h * h;
+		Pushes.assign(n, 0.0f);
+		LinkLambdas.assign(Links.size(), 0.0f);
+		TetherLambdas.assign(Tethers.size(), 0.0f);
+		VolumeLambdas.assign(Volumes.size(), 0.0f);
 		for (int iteration = 0; iteration < std::clamp(settings.Iterations, 1, 64); ++iteration) {
-			for (const Link &link : Links) {
+			for (size_t l = 0; l < Links.size(); ++l) {
+				const Link &link = Links[l];
 				if (link.Torn) continue;
 				const float wa = Weights[link.A], wb = Weights[link.B];
 				const float w = wa + wb;
@@ -163,13 +397,39 @@ namespace engine::deform {
 				const Vector3 d = Positions[link.B] - Positions[link.A];
 				const float length = Length(d);
 				if (length < 1e-9f) continue;
-				if (link.Kind == LinkKind::Tether && length <= link.Rest) continue;
-				const float lambda = (length - link.Rest) / (w + link.Compliance / h2);
-				const Vector3 correction = d * (lambda / length);
-				Positions[link.A] = Positions[link.A] + correction * wa;
-				Positions[link.B] = Positions[link.B] - correction * wb;
+				const float c = length - link.Rest;
+				const float alpha = link.Compliance / h2;
+				float &lambda = LinkLambdas[l];
+				float dl = (-c - alpha * lambda) / (w + alpha);
+				if (link.Kind == LinkKind::Tether) {
+					// Only pulls: the multiplier never pushes the ends apart.
+					const float total = std::min(lambda + dl, 0.0f);
+					dl = total - lambda;
+				}
+				lambda += dl;
+				const Vector3 correction = d * (dl / length);
+				Positions[link.A] = Positions[link.A] - correction * wa;
+				Positions[link.B] = Positions[link.B] + correction * wb;
 			}
-			for (const Volume &volume : Volumes) {
+			for (size_t l = 0; l < Tethers.size(); ++l) {
+				const Link &tether = Tethers[l];
+				const float wa = Weights[tether.A], wb = Weights[tether.B];
+				const float w = wa + wb;
+				if (w == 0.0f) continue;
+				const Vector3 d = Positions[tether.B] - Positions[tether.A];
+				const float length = Length(d);
+				if (length <= tether.Rest && TetherLambdas[l] == 0.0f) continue;
+				if (length < 1e-9f) continue;
+				float &lambda = TetherLambdas[l];
+				const float total = std::min(lambda + (-(length - tether.Rest)) / w, 0.0f);
+				const float dl = total - lambda;
+				lambda = total;
+				const Vector3 correction = d * (dl / length);
+				Positions[tether.A] = Positions[tether.A] - correction * wa;
+				Positions[tether.B] = Positions[tether.B] + correction * wb;
+			}
+			for (size_t v = 0; v < Volumes.size(); ++v) {
+				const Volume &volume = Volumes[v];
 				Vector3 *p[4];
 				float w[4], wsum = 0.0f;
 				for (int k = 0; k < 4; ++k) {
@@ -187,9 +447,12 @@ namespace engine::deform {
 					wsum += w[k] * g[k].MagnitudeSquared();
 				if (wsum < 1e-12f) continue;
 				const float c = SixVolume(*p[0], *p[1], *p[2], *p[3]) - volume.Rest * 6.0f;
-				const float lambda = -c / (wsum + volume.Compliance / h2);
+				const float alpha = volume.Compliance / h2;
+				float &lambda = VolumeLambdas[v];
+				const float dl = (-c - alpha * lambda) / (wsum + alpha);
+				lambda += dl;
 				for (int k = 0; k < 4; ++k)
-					*p[k] = *p[k] + g[k] * (lambda * w[k]);
+					*p[k] = *p[k] + g[k] * (dl * w[k]);
 			}
 			for (const Cluster &cluster : Clusters) {
 				if (cluster.Members.empty() || cluster.Shape.size() != cluster.Members.size()) continue;
@@ -204,37 +467,179 @@ namespace engine::deform {
 					Positions[m] = Positions[m] + (centre + cluster.Shape[k] - Positions[m]) * share;
 				}
 			}
+			// Contact with shapes inside each iteration, so links and the
+			// friction that holds cloth on a bar settle together instead of the
+			// last pass undoing the other. Links against shapes first, so the
+			// particles' own test has the last word.
+			if (settings.EdgeCollision) CollideEdges(settings, colliders, from, to);
+			Collide(settings, colliders, from, to, iteration + 1 == std::clamp(settings.Iterations, 1, 64));
 		}
 
 		// Anchors after links too: a partial pull acts on the solved position,
-		// and a pin ends the substep exactly on its target.
+		// and a pin ends the substep exactly on its target, having come from
+		// where its target was at the substep's start (so a released pin keeps
+		// its target's speed and no other).
 		for (const Anchor &anchor : Anchors) {
 			if (anchor.Particle >= n) continue;
 			const float strength = std::clamp(anchor.Strength, 0.0f, 1.0f);
 			Vector3 &p = Positions[anchor.Particle];
-			p = p + (anchor.Target - p) * strength;
-			if (strength >= 1.0f) Previous[anchor.Particle] = p;
+			p = p + (targetAt(anchor, to) - p) * strength;
+			if (strength >= 1.0f) Previous[anchor.Particle] = targetAt(anchor, from);
 		}
 
-		// Colliders, with friction on the sliding part of the motion. A pinned
+		// A partial pull may have drawn a particle into a shape.
+		if (std::any_of(Anchors.begin(), Anchors.end(), [](const Anchor &a) { return a.Strength < 1.0f; }))
+			Collide(settings, colliders, from, to, true);
+		if (settings.SelfCollision) CollideSelf(settings.Thickness, settings.Friction);
+	}
+
+	void ParticleSystem::Collide(
+		const Settings &settings, std::span<const Collider> colliders, float from, float to, bool rub
+	) {
+		// Each particle is taken into the shape's own frame: where it began
+		// the substep through where the shape was then, where it is now
+		// through where the shape is now. There the shape is still, so a
+		// moving shape is a still one met by the particle's relative motion,
+		// and the slide friction acts on is relative to the shape. A pinned
 		// particle stays where its pin put it.
+		const size_t n = Positions.size();
+		const float grow = settings.Thickness;
+		const float mu = std::max(0.0f, settings.Friction);
 		for (const Collider &collider : colliders) {
+			const CFrame end = collider.From ? Between(*collider.From, collider.Frame, to) : collider.Frame;
+			const CFrame start =
+				collider.From ? Between(*collider.From, collider.Frame, from) : collider.Frame;
 			for (size_t i = 0; i < n; ++i) {
 				if (InverseMasses[i] == 0.0f || Weights[i] == 0.0f) continue;
+				const Vector3 a = start.PointToObjectSpace(Previous[i]);
+				const Vector3 b = end.PointToObjectSpace(Positions[i]);
 				Vector3 surface, normal;
 				float depth = 0.0f;
-				ClosestOnCollider(collider, Positions[i], surface, normal, depth);
-				const float push = depth + settings.Thickness;
-				if (push <= 0.0f) continue;
-				Positions[i] = Positions[i] + normal * push;
-				const Vector3 motion = Positions[i] - Previous[i];
-				const Vector3 tangential = motion - normal * motion.Dot(normal);
-				Previous[i] = Previous[i] + tangential * std::clamp(settings.Friction, 0.0f, 1.0f);
+				ClosestLocal(collider.Shape, collider.Size, a, surface, normal, depth);
+				Vector3 placed = b;
+				// Where the particle must stay outside of: the tangent plane of the
+				// shape grown by the thickness, where it touched or entered.
+				// Every shape is convex, so that plane's outside is outside the
+				// grown shape too, and a particle on the far side of the plane is
+				// put back on the side it came from, never pushed through.
+				auto keepOutside = [&](const Vector3 &point, const Vector3 &n) {
+					const float under = (b - point).Dot(n);
+					if (under < 0.0f) placed = b - n * under;
+				};
+				if (depth > 0.0f) {
+					// Began inside the shape itself (it was placed or jumped
+					// there): out the nearest way from where it is now.
+					ClosestLocal(collider.Shape, collider.Size, b, surface, normal, depth);
+					if (depth + grow <= 0.0f) continue;
+					placed = b + normal * (depth + grow);
+				} else if (depth + grow >= 0.0f) {
+					// Began touching: stays on that side.
+					keepOutside(surface + normal * grow, normal);
+				} else {
+					const float t = Enter(collider.Shape, collider.Size, grow, a, b);
+					if (t < 0.0f) {
+						// Missed by rounding at a grazing touch: the nearest way out.
+						ClosestLocal(collider.Shape, collider.Size, b, surface, normal, depth);
+						if (depth + grow <= 0.0f) continue;
+						placed = b + normal * (depth + grow);
+					} else {
+						// Came in from outside: back onto the plane where it entered,
+						// keeping its sliding.
+						const Vector3 hit = Lerp(a, b, t);
+						ClosestLocal(collider.Shape, collider.Size, hit, surface, normal, depth);
+						keepOutside(hit, normal);
+					}
+				}
+				// Untouched this pass: nothing to do, unless an earlier pass of
+				// this substep pushed it and this one rubs.
+				if (placed == b && (!rub || Pushes[i] == 0.0f)) continue;
+				const Vector3 pushed = placed - b;
+				const float push = Length(pushed);
+				Pushes[i] += push;
+				// Friction once a substep, on the last pass, against everything
+				// the shape pushed this substep: rubbing on every pass would
+				// hold the cloth several times harder than Coulomb says.
+				if (rub) {
+					const Vector3 n0 = push > 1e-12f ? pushed / push : normal;
+					const Vector3 motion = placed - a;
+					const Vector3 slide = motion - n0 * motion.Dot(n0);
+					placed = Rub(placed, slide, Pushes[i], mu);
+				}
+				Positions[i] = end.PointToWorldSpace(placed);
+				Touching[i] = 1;
 			}
 		}
 	}
 
-	void ParticleSystem::CollideSelf(float thickness) {
+	void ParticleSystem::CollideEdges(
+		const Settings &settings, std::span<const Collider> colliders, float from, float to
+	) {
+		// A Stretch link is a thin capsule: where it passes closer to a sphere's
+		// centre or a capsule's core than the radius plus the thickness, both
+		// ends move out by their weights, the nearer end more. Out means back to
+		// the side of the core the link was on when the substep began, so a link
+		// pulled across the core is put back, not pushed on through.
+		for (const Collider &collider : colliders) {
+			if (collider.Shape != ColliderShape::Sphere && collider.Shape != ColliderShape::Capsule) continue;
+			const CFrame end = collider.From ? Between(*collider.From, collider.Frame, to) : collider.Frame;
+			const CFrame start =
+				collider.From ? Between(*collider.From, collider.Frame, from) : collider.Frame;
+			const float reach = collider.Size.X + settings.Thickness;
+			const Vector3 top(0, collider.Shape == ColliderShape::Capsule ? collider.Size.Y : 0.0f, 0);
+			const Vector3 bottom = top * -1.0f;
+			for (const Link &link : Links) {
+				if (link.Torn || link.Kind != LinkKind::Stretch) continue;
+				const float wa = Weights[link.A], wb = Weights[link.B];
+				if (wa + wb == 0.0f) continue;
+				const Vector3 a = end.PointToObjectSpace(Positions[link.A]);
+				const Vector3 b = end.PointToObjectSpace(Positions[link.B]);
+				float s = 0.0f, u = 0.0f;
+				ClosestSegments(a, b, bottom, top, s, u);
+				// The ends are tested as particles already.
+				if (s <= 0.0f || s >= 1.0f) continue;
+				const Vector3 offset = Lerp(a, b, s) - Lerp(bottom, top, u);
+				if (offset.MagnitudeSquared() >= reach * reach) continue;
+				// Only a shape between two particles that both stand clear of it:
+				// where an end touches, the particles' own test (with its
+				// friction) holds the cloth, and lifting the end here would
+				// leave it nothing to rub against.
+				auto clear = [&](const Vector3 &end) {
+					float ps = 0.0f, pu = 0.0f;
+					ClosestSegments(end, end, bottom, top, ps, pu);
+					return (end - Lerp(bottom, top, pu)).MagnitudeSquared() > reach * reach * 1.0001f;
+				};
+				if (!clear(a) || !clear(b)) continue;
+				// The side the link was on at the substep's start.
+				const Vector3 pa = start.PointToObjectSpace(Previous[link.A]);
+				const Vector3 pb = start.PointToObjectSpace(Previous[link.B]);
+				float ps = 0.0f, pu = 0.0f;
+				ClosestSegments(pa, pb, bottom, top, ps, pu);
+				Vector3 side = Lerp(pa, pb, ps) - Lerp(bottom, top, pu);
+				float sideLength = Length(side);
+				if (sideLength < 1e-6f) {
+					side = offset;
+					sideLength = Length(side);
+					if (sideLength < 1e-9f) continue;
+				}
+				const Vector3 normal = side / sideLength;
+				// A chord between two ends resting at the reach dips inside it by
+				// its sagitta; only a link deeper than that is pushed, so cloth
+				// lying on a bar keeps its particles in contact (and friction).
+				const float half = Length(b - a) * 0.5f;
+				const float chord = std::sqrt(std::max(reach * reach - half * half, 0.0f));
+				const float gap = chord - offset.Dot(normal);
+				if (gap <= 0.0f) continue;
+				const Vector3 push = normal * gap;
+				const float scale = 1.0f / (wa * (1.0f - s) * (1.0f - s) + wb * s * s);
+				const Vector3 da = push * (wa * (1.0f - s) * scale), db = push * (wb * s * scale);
+				Positions[link.A] = end.PointToWorldSpace(a + da);
+				Positions[link.B] = end.PointToWorldSpace(b + db);
+				Touching[link.A] = Touching[link.B] = 1;
+			}
+		}
+	}
+
+	void ParticleSystem::CollideSelf(float thickness, float friction) {
 		const size_t n = Positions.size();
 		if (n < 2 || !(thickness > 0.0f)) return;
 
@@ -261,47 +666,87 @@ namespace engine::deform {
 			);
 		};
 
-		// A sorted cell list, so the visiting order does not depend on hashing.
-		const float cell = thickness * 2.0f;
-		auto key = [&](const Vector3 &p) {
-			const int64_t x = int64_t(std::floor(p.X / cell)), y = int64_t(std::floor(p.Y / cell)),
-						  z = int64_t(std::floor(p.Z / cell));
-			return (uint64_t(x & 0x1FFFFF) << 42) | (uint64_t(y & 0x1FFFFF) << 21) | uint64_t(z & 0x1FFFFF);
-		};
-		std::vector<std::pair<uint64_t, uint32_t>> cells(n);
-		for (uint32_t i = 0; i < n; ++i)
-			cells[i] = {key(Positions[i]), i};
-		std::sort(cells.begin(), cells.end());
+		// A spatial hash filled by counting sort in particle order, so the
+		// visiting order never depends on memory layout.
 		const float minimum = thickness * 2.0f;
+		const float cell = minimum;
+		const uint32_t buckets = uint32_t(std::max<size_t>(64, n * 2));
+		auto bucketOf = [&](int64_t x, int64_t y, int64_t z) {
+			const uint64_t h =
+				uint64_t(x) * 73856093ull ^ uint64_t(y) * 19349663ull ^ uint64_t(z) * 83492791ull;
+			return uint32_t(h % buckets);
+		};
+		auto cellOf = [&](const Vector3 &p, int64_t &x, int64_t &y, int64_t &z) {
+			x = int64_t(std::floor(p.X / cell));
+			y = int64_t(std::floor(p.Y / cell));
+			z = int64_t(std::floor(p.Z / cell));
+		};
+		BucketStart.assign(buckets + 1, 0);
+		BucketItems.resize(n);
+		std::vector<uint32_t> bucket(n);
 		for (uint32_t i = 0; i < n; ++i) {
-			const Vector3 p = Positions[i];
-			const int64_t cx = int64_t(std::floor(p.X / cell)), cy = int64_t(std::floor(p.Y / cell)),
-						  cz = int64_t(std::floor(p.Z / cell));
-			for (int64_t dx = -1; dx <= 1; ++dx) {
-				for (int64_t dy = -1; dy <= 1; ++dy) {
+			int64_t x, y, z;
+			cellOf(Positions[i], x, y, z);
+			bucket[i] = bucketOf(x, y, z);
+			++BucketStart[bucket[i] + 1];
+		}
+		for (uint32_t b = 0; b < buckets; ++b)
+			BucketStart[b + 1] += BucketStart[b];
+		{
+			std::vector<uint32_t> fill(BucketStart.begin(), BucketStart.end() - 1);
+			for (uint32_t i = 0; i < n; ++i)
+				BucketItems[fill[bucket[i]]++] = i;
+		}
+
+		const float mu = std::max(0.0f, friction);
+		for (uint32_t i = 0; i < n; ++i) {
+			int64_t cx, cy, cz;
+			cellOf(Positions[i], cx, cy, cz);
+			uint32_t seen[27];
+			int seenCount = 0;
+			for (int64_t dx = -1; dx <= 1; ++dx)
+				for (int64_t dy = -1; dy <= 1; ++dy)
 					for (int64_t dz = -1; dz <= 1; ++dz) {
-						const uint64_t k = (uint64_t((cx + dx) & 0x1FFFFF) << 42) |
-										   (uint64_t((cy + dy) & 0x1FFFFF) << 21) |
-										   uint64_t((cz + dz) & 0x1FFFFF);
-						auto it =
-							std::lower_bound(cells.begin(), cells.end(), std::pair<uint64_t, uint32_t>{k, 0});
-						for (; it != cells.end() && it->first == k; ++it) {
-							const uint32_t j = it->second;
+						const uint32_t b = bucketOf(cx + dx, cy + dy, cz + dz);
+						// Two neighbouring cells can share a bucket; visit it once.
+						if (std::find(seen, seen + seenCount, b) != seen + seenCount) continue;
+						seen[seenCount++] = b;
+						for (uint32_t k = BucketStart[b]; k < BucketStart[b + 1]; ++k) {
+							const uint32_t j = BucketItems[k];
 							if (j <= i || linked(i, j)) continue;
 							// Pairs built close together are a surface's own neighbours.
 							if (Length(RestPositions[j] - RestPositions[i]) < minimum) continue;
-							const float wi = InverseMasses[i], wj = InverseMasses[j];
+							const float wi = Weights[i], wj = Weights[j];
 							if (wi + wj == 0.0f) continue;
 							const Vector3 d = Positions[j] - Positions[i];
 							const float distance = Length(d);
 							if (distance >= minimum || distance < 1e-9f) continue;
-							const Vector3 correction = d * ((minimum - distance) / (distance * (wi + wj)));
+							const Vector3 normal = d / distance;
+							const float overlap = minimum - distance;
+							const Vector3 correction = normal * (overlap / (wi + wj));
 							Positions[i] = Positions[i] - correction * wi;
 							Positions[j] = Positions[j] + correction * wj;
+							// Overlap they already had when the substep began is
+							// put right without becoming speed.
+							const float before = minimum - Length(Previous[j] - Previous[i]);
+							if (before > 0.0f) {
+								const Vector3 carried = normal * (std::min(before, overlap) / (wi + wj));
+								Previous[i] = Previous[i] - carried * wi;
+								Previous[j] = Previous[j] + carried * wj;
+							}
+							// Friction on their relative slide.
+							const Vector3 relative =
+								(Positions[j] - Previous[j]) - (Positions[i] - Previous[i]);
+							const Vector3 slide = relative - normal * relative.Dot(normal);
+							const float length = Length(slide);
+							if (length > 1e-12f && mu > 0.0f) {
+								const Vector3 hold =
+									slide * (std::min(mu * overlap / length, 1.0f) / (wi + wj));
+								Positions[i] = Positions[i] + hold * wi;
+								Positions[j] = Positions[j] - hold * wj;
+							}
 						}
 					}
-				}
-			}
 		}
 	}
 }

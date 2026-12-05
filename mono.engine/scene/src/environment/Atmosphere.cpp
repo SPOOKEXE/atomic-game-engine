@@ -1,3 +1,5 @@
+#include "LightingProviders.hpp"
+
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Part.hpp>
@@ -160,8 +162,11 @@ namespace engine::scene {
 
 		// A `WeatherCompute` that another cloud draws through `CloudSource` is
 		// not a drawing provider itself; that cloud draws its field instead.
+		//
+		// Parts, models and rigs under Lighting are storage and are not
+		// entered; see `EachLightingProvider`.
 		std::vector<ecs::Entity> drawnWeather;
-		store.EachDescendant(lighting, [&](ecs::Entity descendant) {
+		EachLightingProvider(store, lighting, [&](ecs::Entity descendant) {
 			const CloudSource *link = store.Get<CloudSource>(descendant);
 			if (link != nullptr && link->Source != descendant && store.Alive(link->Source) &&
 				store.Get<WeatherCompute>(link->Source) != nullptr)
@@ -174,7 +179,7 @@ namespace engine::scene {
 		// One tree walk resolves all three independent categories. The first row
 		// carrying a category wins even when disabled, so turning a provider off
 		// cannot expose a lower sibling unexpectedly.
-		store.EachDescendant(lighting, [&](ecs::Entity descendant) {
+		EachLightingProvider(store, lighting, [&](ecs::Entity descendant) {
 			if (environment.Skybox == SkyboxSource::None) {
 				if (const SkyboxTextures *textures = store.Get<SkyboxTextures>(descendant)) {
 					environment.Textures = *textures;

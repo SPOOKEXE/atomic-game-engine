@@ -23,6 +23,7 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/Wire.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/CameraContinuation.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
@@ -804,17 +805,10 @@ TEST_CASE("a replica draws the surface appearance and tags it was sent", "[clien
 	CHECK(drawn.TagMask == 0b101);
 }
 
-// **`Visible` is the one half of the render gate a replica can honour**, and it
-// has to honour it here rather than through `scene::Rendered`.
-//
-// The gate proper is an ancestry test, and ancestry is what the wire does not
-// carry - `Server.cpp` replicates `Transform`, `Motion`, `Bounds` and `Visual`,
-// and `Hierarchy` holds entity handles that mean nothing until they are remapped
-// between two processes' directories. So a replica has no tree to test and the
-// authority's decision about what is in the scene arrives as *what it sent*.
-//
 // `Visible` rides inside `Visual`, so this process genuinely was told, and a
-// hidden part must not be drawn.
+// hidden part must not be drawn. A replica does not use `scene::Rendered`; it
+// honours `Visible` here and leaves storage out through `scene::OutsideWorld`
+// (the case below).
 TEST_CASE("a replica does not draw a part it was told is invisible", "[client][replication]") {
 	Replica replica;
 
@@ -826,6 +820,36 @@ TEST_CASE("a replica does not draw a part it was told is invisible", "[client][r
 
 	replica.Draw();
 	CHECK(replica.Instances().size() == 1);
+}
+
+// The authority sends shared storage too, and a Roblox game keeps template rigs
+// and models in `ReplicatedStorage` and `Lighting`. Only Workspace is drawn.
+TEST_CASE("a replica draws only what is under Workspace", "[client][replication]") {
+	Replica replica;
+	Store &world = replica.World;
+	const Entity workspace = engine::scene::InstallServices(world);
+	REQUIRE(workspace != engine::ecs::NULL_ENTITY);
+
+	const Entity drawn = engine::scene::MakePart(world, engine::scene::PartDesc{});
+	REQUIRE(world.SetParent(drawn, workspace));
+	std::vector<Entity> stored;
+	for (const char *name : {"ReplicatedStorage", "Lighting"}) {
+		const Entity service =
+			engine::scene::ServiceOf(world, engine::ecs::Classes::Find(engine::core::Name(name)));
+		REQUIRE(service != engine::ecs::NULL_ENTITY);
+		const Entity part = engine::scene::MakePart(world, engine::scene::PartDesc{});
+		REQUIRE(world.SetParent(part, service));
+		stored.push_back(part);
+	}
+
+	replica.Draw();
+	REQUIRE(replica.Instances().size() == 1);
+	CHECK(replica.Instances()[0].Source == drawn.Id);
+
+	// A template parented into Workspace is drawn on the next frame.
+	REQUIRE(world.SetParent(stored[0], workspace));
+	replica.Draw();
+	CHECK(replica.Instances().size() == 2);
 }
 
 TEST_CASE("a replica does not publish fully transparent parts", "[client][replication]") {
@@ -1346,6 +1370,11 @@ TEST_CASE(
 	const auto drawnRoot = [](Replica &replica, Entity root, float alpha) {
 		replica.World.Set(root, Bounds{Vector3{.5f, .5f, .5f}});
 		replica.World.Set(root, Visual{});
+		// The held stand-in and an unspawned character sit outside Workspace.
+		// Only Workspace is drawn, so probe their presented frame from there.
+		(void)engine::scene::SyncWorldMembership(replica.World);
+		if (replica.World.Has<engine::scene::OutsideWorld>(root))
+			REQUIRE(replica.World.SetParent(replica.World.ParentOf(root), scene::WorkspaceOf(replica.World)));
 		replica.World.SetFrame(0, alpha);
 		replica.Systems.RunPhases(replica.World, Phase::PreRender, Phase::PreRender);
 		const auto &instances = replica.Instances();
@@ -1621,6 +1650,7 @@ TEST_CASE(
 ) {
 	Replica replica;
 	const auto part = replica.World.CreateInstance(engine::scene::PartClass(), "Floor");
+	REQUIRE(replica.World.SetParent(part, engine::scene::InstallServices(replica.World)));
 	const auto material = replica.World.CreateInstance(engine::scene::MaterialClass(), "Material");
 	REQUIRE(replica.World.SetParent(material, part));
 	const engine::core::Name shader("RoomShader");

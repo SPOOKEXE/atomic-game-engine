@@ -19,6 +19,7 @@
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/SurfaceAppearance.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/CameraContinuation.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
@@ -547,6 +548,64 @@ TEST_CASE(
 	CHECK(world.LodMeshes[0] == Name("presentation.parity.custom-half"));
 	CHECK(world.LodMeshes[1] == Name("presentation.parity.auto-quarter"));
 	CHECK(world.Effects.Attachments[0].Node == Name("presentation.parity.outline"));
+}
+
+// Roblox draws Workspace and the contents of a ViewportFrame. A game's template
+// parts and lights kept in storage services are drawn by neither path.
+TEST_CASE(
+	"a part or light in storage is not drawn and the same one in Workspace or a ViewportFrame is",
+	"[render][presentation][viewportframe]"
+) {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	gui::RegisterGuiClasses();
+	render::RegisterPresentationComponents();
+	ecs::Store store("presentation-storage");
+	store.SetResource(render::DrawList{});
+	const ecs::Entity workspace = scene::InstallServices(store);
+	const ecs::Entity viewport = store.CreateInstance(gui::GuiClass("ViewportFrame"), "Preview");
+	const ecs::ClassId pointLight = ecs::Classes::Find(Name("PointLight"));
+
+	// One part per storage service, each holding a lit point light.
+	std::vector<ecs::Entity> parts;
+	for (const char *service : {"ReplicatedStorage", "ServerStorage", "Lighting"}) {
+		const ecs::Entity parent = scene::ServiceOf(store, ecs::Classes::Find(Name(service)));
+		REQUIRE(parent != ecs::NULL_ENTITY);
+		const ecs::Entity part = scene::MakePart(store, scene::PartDesc{});
+		REQUIRE(store.SetParent(part, parent));
+		const ecs::Entity light = store.CreateInstance(pointLight, "Lamp");
+		REQUIRE(store.SetParent(light, part));
+		scene::Light lit;
+		lit.Brightness = 1.0f;
+		lit.Range = 8.0f;
+		store.Set(light, lit);
+		parts.push_back(part);
+	}
+
+	const auto collect = [&] {
+		(void)scene::SyncWorldMembership(store);
+		(void)scene::SyncRendered(store);
+		render::CollectInstances(store, render::DrawCollectionTime::CurrentTick);
+		return store.Resource<render::DrawList>()->Instances;
+	};
+	std::vector<render::SceneLight> lights;
+	CHECK(collect().empty());
+	CHECK(render::CollectLights(store, {}, {}, lights) == 0);
+
+	REQUIRE(store.SetParent(parts[0], workspace));
+	const std::vector<scene::DrawInstance> drawn = collect();
+	REQUIRE(drawn.size() == 1);
+	CHECK(drawn.front().Source == parts[0].Id);
+	CHECK(render::CollectLights(store, {}, {}, lights) == 1);
+
+	// A ViewportFrame draws its own contents and the world does not.
+	REQUIRE(store.SetParent(parts[1], viewport));
+	CHECK(collect().size() == 1);
+	std::vector<scene::DrawInstance> miniature;
+	render::CollectViewportInstances(store, viewport, miniature);
+	REQUIRE(miniature.size() == 1);
+	CHECK(miniature.front().Source == parts[1].Id);
+	CHECK(render::CollectLights(store, {}, {}, lights) == 1);
 }
 
 TEST_CASE("a container's LOD and hide rows reach drawn descendants", "[render][presentation][lod]") {

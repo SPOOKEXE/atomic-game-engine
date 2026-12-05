@@ -45,6 +45,7 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/Teams.hpp>
 #include <engine/scene/Volume.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/scene/cameras/ViewEye.hpp>
@@ -3031,8 +3032,9 @@ namespace studio {
 					// sample definitions remain authority-owned; device state never enters
 					// the replica.
 					store.Observe<engine::scene::GpuParticleField>();
-					store.Each<const engine::scene::GpuParticleField, const engine::scene::Transform>(
-						[&](Entity instance, const auto &field, const auto &transform) {
+					store.Query<const engine::scene::GpuParticleField, const engine::scene::Transform>()
+						.Without<engine::scene::OutsideWorld>()
+						.Each([&](Entity instance, const auto &field, const auto &transform) {
 							if (particlesEnabled && !gpuParticles && field.Enabled &&
 								!field.SpawnSamples.empty() && engine::scene::ValidGpuParticleField(field))
 								gpuParticles = engine::render::GpuParticleFieldView{
@@ -3043,8 +3045,7 @@ namespace studio {
 									store.ComponentChangeVersion<engine::scene::GpuParticleField>() + 1,
 									store.Time().Elapsed
 								};
-						}
-					);
+						});
 
 					if (const auto *list = store.Resource<engine::render::DrawList>()) {
 						// Copied out rather than borrowed. The renderer's call
@@ -3372,8 +3373,12 @@ namespace studio {
 							DrawnParticles = &frame;
 							store.Observe<engine::scene::GpuParticleField>();
 							bool localFieldCollected = false;
-							store.Each<const engine::scene::GpuParticleField, const engine::scene::Transform>(
-								[&](Entity instance, const auto &field, const auto &transform) {
+							store
+								.Query<
+									const engine::scene::GpuParticleField,
+									const engine::scene::Transform>()
+								.Without<engine::scene::OutsideWorld>()
+								.Each([&](Entity instance, const auto &field, const auto &transform) {
 									if (particlesEnabled && !localFieldCollected && field.Enabled &&
 										!field.SpawnSamples.empty() &&
 										engine::scene::ValidGpuParticleField(field)) {
@@ -3388,8 +3393,7 @@ namespace studio {
 										};
 										localFieldCollected = true;
 									}
-								}
-							);
+								});
 							const auto vertices = engine::effects::RibbonStream(store);
 							RibbonVertices.assign(vertices.begin(), vertices.end());
 							const auto runs = engine::effects::RibbonRuns(store);

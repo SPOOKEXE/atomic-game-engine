@@ -170,6 +170,10 @@ namespace engine::scene {
 	// `GeographicLatitude` supplies the noon elevation; a date is deliberately
 	// not invented when the service carries none.
 	//
+	// Post effects (bloom, depth of field, god rays, stars, fog) are the first
+	// of each kind beneath `Lighting`, as `EnvironmentOf` finds its providers.
+	// Parts, models and rigs there are storage and are not entered.
+	//
 	// @param store The world.
 	// @return Its resolved lighting, or the legacy defaults when it has no
 	//         `Lighting` service.

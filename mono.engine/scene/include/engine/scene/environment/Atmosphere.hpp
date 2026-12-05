@@ -391,7 +391,8 @@ namespace engine::scene {
 	Clouds CloudsOf(const ecs::Store &store);
 
 	// Resolves the first skybox, atmosphere and cloud provider beneath
-	// `Lighting`. Each category is independent and follows tree order.
+	// `Lighting`. Each category is independent and follows tree order. Parts,
+	// models and rigs under `Lighting` are storage and are not entered.
 	//
 	// @param store The world.
 	// @return The selected authored environment.

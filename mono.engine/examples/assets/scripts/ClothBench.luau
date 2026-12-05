@@ -22,11 +22,18 @@
 --   soft ball a soft ball (MeshSoftBody) in a cloth cover sewn at its poles,
 --             thrown up with a spin every ten seconds; it bounces, the soft
 --             body wobbles and the cover flaps and settles round it
+--   spinner   eight thin strips round a ball's middle, each with a heavy
+--             patch sewn to its end, hang still, then the ball spins up to
+--             two turns a second and they fly out, and it slows again: seen
+--             from above, how far the strips stretch when flung
 --
 -- Run with `client --script examples/scripts/ClothBench.luau`. `VIEW` picks
--- the camera: "overview" or a station's name.
+-- the camera: "overview" or a station's name. `SHOW_PARTICLES` draws every
+-- simulated particle as a sphere of the size it collides at (white free, red
+-- pinned, yellow touching), so clipping between them shows.
 
 local VIEW = "overview"
+local SHOW_PARTICLES = true
 
 local Lighting = game:GetService("Lighting")
 local RunService = game:GetService("RunService")
@@ -78,6 +85,9 @@ end
 local function Group(name: string): ClothGroup
 	local group = Instance.new("ClothGroup")
 	group.Name = name
+	-- Links as well as particles meet the bars and balls.
+	group.CollisionMode = Enum.ClothCollisionMode.Edge
+	group.ShowParticles = SHOW_PARTICLES
 	group.Parent = workspace
 	return group
 end
@@ -199,9 +209,10 @@ for side = -1, 1, 2 do
 	Block(`RubLeg{side}`, RUB + Vector3.new(side * 3.2, 4.5, 0), Vector3.new(0.3, 9, 0.3), IRON)
 end
 local rubGroup = Group("Rubbing")
-rubGroup.Substeps = 8
-rubGroup.Iterations = 4
+rubGroup.Substeps = 16
+rubGroup.Iterations = 2
 rubGroup.Thickness = 0.06
+rubGroup.CollisionMode = Enum.ClothCollisionMode.Point
 -- Laid flat over the bar, across it (its length along Z).
 local RUB_LENGTH = 14
 local rub = Lattice(rubGroup, "RubStrip", CFrame.new(RUB_BAR + Vector3.new(0, RUB_RADIUS + 0.2, 0)) * FLAT, Vector2.new(2.5, RUB_LENGTH), Vector2.new(10, 56), Color3.fromRGB(230, 150, 60))
@@ -256,7 +267,7 @@ local shot = Ball("Shot", NET_CENTRE + Vector3.new(0, 0, SHOT_FROM), 1.6, Color3
 
 -- Metal and silk: the same sheet, heavy and stiff to stretch, then light.
 local METAL = Vector3.new(32, 0, 0)
-local function Drape(name: string, at: Vector3, color: Color3, mass: number, rigidity: number, material: Enum.Material): MeshCloth
+local function Drape(name: string, at: Vector3, color: Color3, mass: number, rigidity: number, material: Enum.Material): (MeshCloth, MeshPart)
 	local ball = Ball(`{name}Ball`, at + Vector3.new(0, 2.5, 0), 4, Color3.fromRGB(200, 40, 50))
 	local plane = Instance.new("MeshPart")
 	plane.Name = name
@@ -280,11 +291,13 @@ local function Drape(name: string, at: Vector3, color: Color3, mass: number, rig
 	cloth.SelfCollision = true
 	cloth.Substeps = 8
 	cloth.Iterations = 4
+	cloth.CollisionMode = Enum.ClothCollisionMode.Edge
+	cloth.ShowParticles = SHOW_PARTICLES
 	cloth.Parent = plane
-	return cloth
+	return cloth, ball
 end
-Drape("Metal", METAL + Vector3.new(-4.5, 0, 0), Color3.fromRGB(200, 200, 205), 6, 0.04, Enum.Material.Metal)
-Drape("Silk", METAL + Vector3.new(4.5, 0, 0), Color3.fromRGB(230, 90, 150), 0.3, 0.02, Enum.Material.SmoothPlastic)
+local metalCloth, metalBall = Drape("Metal", METAL + Vector3.new(-4.5, 0, 0), Color3.fromRGB(200, 200, 205), 6, 0.04, Enum.Material.Metal)
+local silkCloth, silkBall = Drape("Silk", METAL + Vector3.new(4.5, 0, 0), Color3.fromRGB(230, 90, 150), 0.3, 0.02, Enum.Material.SmoothPlastic)
 
 -- Soft ball: a ball that is soft and loose (it falls and bounces), in a
 -- cover a little larger than it, sewn to it at its poles.
@@ -321,6 +334,7 @@ coverCloth.Thickness = 0.05
 coverCloth.Friction = 0.5
 coverCloth.SelfCollision = true
 coverCloth.Substeps = 8
+coverCloth.ShowParticles = SHOW_PARTICLES
 coverCloth.Parent = cover
 for k, pole in { 1, -1 } do
 	local pin = Instance.new("ClothPin")
@@ -331,9 +345,132 @@ for k, pole in { 1, -1 } do
 end
 local THROW_PERIOD = 10
 
+-- Spinner: a ball on a post, eight strips round its middle with weights.
+local SPIN = Vector3.new(-20, 0, 13)
+local SPIN_CENTRE = SPIN + Vector3.new(0, 8, 0)
+local SPIN_RADIUS, STRIP_LENGTH, STRIP_WIDTH = 1, 4, 0.5
+Block("SpinPost", SPIN + Vector3.new(0, 3.5, 0), Vector3.new(0.4, 7, 0.4), IRON)
+local spinBall = Ball("SpinBall", SPIN_CENTRE, SPIN_RADIUS * 2, Color3.fromRGB(90, 200, 160))
+local spinGroup = Group("Spinner")
+spinGroup.Substeps = 10
+spinGroup.Iterations = 2
+spinGroup.Thickness = 0.04
+local strips: { ClothLattice } = {}
+for k = 0, 7 do
+	local turn = CFrame.Angles(0, k * math.pi / 4, 0)
+	local out = turn:VectorToWorldSpace(Vector3.new(0, 0, -1))
+	-- Built flat and pointing out: its rows run from the ball outward.
+	local strip = Lattice(spinGroup, `Strip{k}`, CFrame.new(SPIN_CENTRE + out * (SPIN_RADIUS + STRIP_LENGTH / 2)) * turn * FLAT, Vector2.new(STRIP_WIDTH, STRIP_LENGTH), Vector2.new(3, 20), Color3.fromRGB(110, 220, 240))
+	strip.Mass = 0.08
+	strip.Elasticity = 0.05
+	strip.Rigidity = 0.05
+	Edge(strip, Enum.ClothEdge.Bottom, spinBall)
+	local weight = Lattice(spinGroup, `Weight{k}`, CFrame.new(SPIN_CENTRE + out * (SPIN_RADIUS + STRIP_LENGTH + 0.35)) * turn * FLAT, Vector2.new(STRIP_WIDTH, 0.6), Vector2.new(3, 3), Color3.fromRGB(220, 50, 50))
+	weight.Mass = 0.6
+	weight.Elasticity = 0
+	local seam = Instance.new("ClothSeam")
+	seam.LatticeA = strip
+	seam.EdgeA = Enum.ClothEdge.Top
+	seam.LatticeB = weight
+	seam.EdgeB = Enum.ClothEdge.Bottom
+	seam.CloseGap = true
+	seam.Parent = spinGroup
+	table.insert(strips, strip)
+end
+-- Turns a second at time `t`: still for 3 s, up to two over 3 s, held 6 s,
+-- down over 3 s, a 15 second cycle.
+local SPIN_TOP = 2
+local function SpinRate(t: number): number
+	local c = t % 15
+	if c < 3 then
+		return 0
+	elseif c < 6 then
+		return SPIN_TOP * (c - 3) / 3
+	elseif c < 12 then
+		return SPIN_TOP
+	end
+	return SPIN_TOP * (15 - c) / 3
+end
+local spinAngle = 0
+
+-- Measures, printed every two seconds, for the checks each station gates.
+
+-- The largest stretch of a row or column link, as a share of its rest.
+-- Also the row it is on.
+local function Strain(lattice: ClothLattice, columns: number, rows: number, across: number, along: number): (number, number)
+	local p = lattice:GetParticles()
+	if #p < columns * rows then
+		return 0, 0
+	end
+	local worst, at = 0, 0
+	for r = 0, rows - 1 do
+		for c = 0, columns - 1 do
+			local i = r * columns + c + 1
+			if c + 1 < columns and (p[i + 1] - p[i]).Magnitude / across - 1 > worst then
+				worst, at = (p[i + 1] - p[i]).Magnitude / across - 1, r
+			end
+			if r + 1 < rows and (p[i + columns] - p[i]).Magnitude / along - 1 > worst then
+				worst, at = (p[i + columns] - p[i]).Magnitude / along - 1, r
+			end
+		end
+	end
+	return worst, at
+end
+
+-- How far the deepest point is inside a ball (0 when none is).
+local function Deepest(points: { Vector3 }, centre: Vector3, radius: number): number
+	local deepest = 0
+	for _, p in points do
+		deepest = math.max(deepest, radius - (p - centre).Magnitude)
+	end
+	return deepest
+end
+
+-- The highest point.
+local function Top(points: { Vector3 }): number
+	local top = -math.huge
+	for _, p in points do
+		top = math.max(top, p.Y)
+	end
+	return top
+end
+
+local function Measure(now: number)
+	local spinWorst, spinReach = 0, 0
+	for _, strip in strips do
+		spinWorst = math.max(spinWorst, (Strain(strip, 3, 20, STRIP_WIDTH / 2, STRIP_LENGTH / 19)))
+		local p = strip:GetParticles()
+		if #p > 0 then
+			local tip = p[#p] - SPIN_CENTRE
+			spinReach += Vector3.new(tip.X, 0, tip.Z).Magnitude / #strips
+		end
+	end
+	print(`spinner: {string.format("%.2f", SpinRate(now))} turns a second, largest strip stretch {string.format("%.1f", spinWorst * 100)}%, mean tip reach {string.format("%.2f", spinReach)} (rest {SPIN_RADIUS + STRIP_LENGTH})`)
+	local on = {}
+	for k, sheet in sheets do
+		on[k] = if Top(sheet:GetParticles()) > 7.5 then "on" else "off"
+	end
+	print(`lengths: 3 {on[1]}, 6 {on[2]}, 10 {on[3]} the bar`)
+	print(`glide: deepest inside the ball {string.format("%.3f", Deepest(glide:GetParticles(), GLIDE_BALL, 2))}`)
+	local rubStrain, rubRow = Strain(rub, 10, 56, 2.5 / 9, RUB_LENGTH / 55)
+	print(`rubbing: largest link stretch {string.format("%.1f", rubStrain * 100)}% on row {rubRow} of 56`)
+	for _, drape in { { "metal", metalCloth, metalBall }, { "silk", silkCloth, silkBall } } do
+		local cloth, ball = drape[2] :: MeshCloth, drape[3] :: MeshPart
+		local points = cloth:GetDeformedVertices()
+		local top = Top(points) - (ball.Position.Y + 2)
+		print(`{drape[1]}: deepest inside the ball {string.format("%.3f", Deepest(points, ball.Position, 2))}, top {string.format("%.2f", top)} above the ball`)
+	end
+	print(`soft: deepest cover point inside the ball {string.format("%.3f", Deepest(coverCloth:GetDeformedVertices(), soft.Position, SOFT_SIZE / 2))}, ball at height {string.format("%.1f", soft.Position.Y)}`)
+end
+local measured = 0
+
 local elapsed, dropped, fired, thrown = 0, 0, -SHOT_PERIOD, 0
 RunService.Heartbeat:Connect(function(dt: number)
 	elapsed += dt
+	if elapsed - measured > 2 then
+		measured = elapsed
+		Measure(elapsed)
+	end
 
 	if elapsed - dropped > 8 then
 		dropped = elapsed
@@ -348,6 +485,8 @@ RunService.Heartbeat:Connect(function(dt: number)
 	for k, hand in rubEnds do
 		hand.Position = RubEnd(k, elapsed)
 	end
+	spinAngle += SpinRate(elapsed) * 2 * math.pi * dt
+	spinBall.CFrame = CFrame.new(SPIN_CENTRE) * CFrame.Angles(0, spinAngle, 0)
 
 	-- The cover rides the ball (its pins hold it at the poles); every ten
 	-- seconds the ball is thrown up with a spin.
@@ -382,6 +521,7 @@ local VIEWS = {
 	net = CFrame.lookAt(NET + Vector3.new(11, 7, 12), NET + Vector3.new(0, 4, 0)),
 	metal = CFrame.lookAt(METAL + Vector3.new(0, 8, 15), METAL + Vector3.new(0, 2.5, 0)),
 	soft = CFrame.lookAt(SOFT + Vector3.new(4, 9, -20), SOFT + Vector3.new(0, 6, 0)),
+	spinner = CFrame.lookAt(SPIN_CENTRE + Vector3.new(0, 16, 0.01), SPIN_CENTRE),
 }
 local starterPlayerScripts = game:GetService("StarterPlayer"):FindFirstChild("StarterPlayerScripts")
 assert(starterPlayerScripts ~= nil, "the starter player scripts container is missing")

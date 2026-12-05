@@ -1,7 +1,8 @@
 # bake - module invariants
 
 L9 `shared`. The importers and the node pipeline own format-specific readers
-for `.glb`, `.pmx`, `.obj`, `.bmp`, `.svg`, `.rbxm` and `.rbxmx`. PNG and JPEG
+for `.glb`, `.pmx`, `.obj`, `.bmp`, `.svg`, `.rbxm`, `.rbxmx`, Roblox `.mesh`
+files and a Roblox union's CSGMDL mesh. PNG and JPEG
 decoding belongs to the shared `imagecodec` module; bake wraps its decoder for
 content import. `assets` is what a baked mesh or texture *is*; this is how
 somebody else's file becomes one.
@@ -58,6 +59,17 @@ allocated. Named cases that must not be relaxed:
   parent table's depth, checked against `MAXIMUM_ROBLOX_DEPTH` - which is also
   the cycle check, because a chain that has not reached a root within it is
   either too deep or a loop and both refuse the file.
+- **CSGMDL** (a union's `MeshData`, `RobloxUnion.hpp`): every count, versions
+  2 and 4's vertex and index counts and version 5's per-attribute `uint16`
+  counts, is checked against the bytes left before anything is reserved, every
+  version 5 array must match the position count, and every index is checked
+  against the vertex count after decoding. Version 5's delta-coded indices must
+  consume exactly their stated byte length.
+- **Roblox `.mesh`** (`RobloxMesh.hpp`): version 1's face count is checked
+  against the text left before anything is reserved; versions 2 to 5 check
+  their vertex, skin, face and level-of-detail counts against the bytes left,
+  skip a header by the size it states only when that covers its own fields,
+  and check every index against the vertex count.
 - **`.rbxmx`**: the same tree in XML, and the bounds are different because the
   container is. **It states no length anywhere**, so there is no count to lie
   with - an XML file cannot claim an instance it did not spend bytes on, which

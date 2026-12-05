@@ -103,6 +103,7 @@ namespace engine::scene {
 		ecs::Classes::Property<&SoftBody::CollideWithParts>(body, "CollideWithParts");
 		ecs::Classes::Property<&SoftBody::DeformInPlace>(body, "DeformInPlace");
 		ecs::Classes::Property<&SoftBody::KeepVolume>(body, "KeepVolume");
+		ecs::Classes::Property<&SoftBody::ShowParticles>(body, "ShowParticles");
 		ecs::Classes::Property<&Visual::Tint>(body, "Color");
 		ecs::Classes::ClampedProperty<&Visual::Transparency, 0.0f, 1.0f>(body, "Transparency");
 		TagDeclaredProperties(body, core::Name("Physics"));
@@ -151,6 +152,7 @@ namespace engine::scene {
 		ecs::Classes::Property<&MeshSoftBody::Enabled>(mesh, "Enabled");
 		ecs::Classes::Property<&MeshSoftBody::CollideWithParts>(mesh, "CollideWithParts");
 		ecs::Classes::Property<&MeshSoftBody::KeepVolume>(mesh, "KeepVolume");
+		ecs::Classes::Property<&MeshSoftBody::ShowParticles>(mesh, "ShowParticles");
 		TagDeclaredProperties(mesh, core::Name("Physics"));
 		TagProperty(mesh, "PreviewMode", "Appearance");
 
@@ -184,6 +186,14 @@ namespace engine::scene {
 		ecs::Classes::Property<&MeshCloth::Enabled>(cloth, "Enabled");
 		ecs::Classes::Property<&MeshCloth::CollideWithParts>(cloth, "CollideWithParts");
 		ecs::Classes::Property<&MeshCloth::SelfCollision>(cloth, "SelfCollision");
+		ecs::Classes::Computed(
+			cloth,
+			deform_detail::EnumField<MeshCloth, &MeshCloth::CollisionMode, ClothCollisionModeEnum>(
+				"CollisionMode"
+			)
+		);
+		ecs::Classes::Property<&MeshCloth::RegionAttribute>(cloth, "RegionAttribute");
+		ecs::Classes::Property<&MeshCloth::ShowParticles>(cloth, "ShowParticles");
 		TagDeclaredProperties(cloth, core::Name("Physics"));
 
 		const std::array tissueComponents{
@@ -210,6 +220,7 @@ namespace engine::scene {
 		ecs::Classes::Property<&SoftTissue::Iterations>(tissue, "Iterations");
 		ecs::Classes::Property<&SoftTissue::Enabled>(tissue, "Enabled");
 		ecs::Classes::Property<&SoftTissue::CollideWithParts>(tissue, "CollideWithParts");
+		ecs::Classes::Property<&SoftTissue::ShowParticles>(tissue, "ShowParticles");
 		TagDeclaredProperties(tissue, core::Name("Physics"));
 
 		const ecs::ClassId region = ecs::Classes::Register(

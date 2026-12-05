@@ -709,6 +709,9 @@ end
 declare extern type Enum_ClothAnchorRegion extends EnumItem with
 end
 
+declare extern type Enum_ClothCollisionMode extends EnumItem with
+end
+
 declare extern type Enum_ClothEdge extends EnumItem with
 end
 
@@ -1057,6 +1060,10 @@ declare Enum: {
 		Edge: Enum_ClothAnchorRegion,
 		Corner: Enum_ClothAnchorRegion,
 		All: Enum_ClothAnchorRegion,
+	},
+	ClothCollisionMode: {
+		Point: Enum_ClothCollisionMode,
+		Edge: Enum_ClothCollisionMode,
 	},
 	ClothEdge: {
 		Bottom: Enum_ClothEdge,
@@ -3042,12 +3049,14 @@ end
 
 declare extern type ClothGroup extends Instance with
 	CollideWithParts: boolean
+	CollisionMode: Enum_ClothCollisionMode
 	Damping: number
 	Enabled: boolean
 	Friction: number
 	Gravity: Vector3
 	Iterations: number
 	SelfCollision: boolean
+	ShowParticles: boolean
 	Substeps: number
 	Thickness: number
 	Wind: Vector3
@@ -3140,6 +3149,7 @@ declare extern type SoftBody extends Instance with
 	Pressure: number
 	PreviewMode: Enum_SoftBodyPreview
 	ShapeRetention: number
+	ShowParticles: boolean
 	Stiffness: number
 	Substeps: number
 	TearStretch: number
@@ -3161,6 +3171,7 @@ declare extern type MeshSoftBody extends Instance with
 	Recovery: number
 	Resolution: number
 	Rigidity: number
+	ShowParticles: boolean
 	Stiffness: number
 	Substeps: number
 	TearStretch: number
@@ -3170,6 +3181,7 @@ end
 declare extern type MeshCloth extends Instance with
 	Body: Instance
 	CollideWithParts: boolean
+	CollisionMode: Enum_ClothCollisionMode
 	Damping: number
 	Elasticity: number
 	Enabled: boolean
@@ -3177,9 +3189,11 @@ declare extern type MeshCloth extends Instance with
 	Gravity: Vector3
 	Iterations: number
 	Mass: number
+	RegionAttribute: number
 	Resolution: number
 	Rigidity: number
 	SelfCollision: boolean
+	ShowParticles: boolean
 	Substeps: number
 	TearStretch: number
 	Thickness: number
@@ -3196,6 +3210,7 @@ declare extern type SoftTissue extends Instance with
 	Iterations: number
 	Mass: number
 	Recovery: number
+	ShowParticles: boolean
 	Stiffness: number
 	Substeps: number
 	Thickness: number

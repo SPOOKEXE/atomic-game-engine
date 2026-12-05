@@ -32,6 +32,10 @@
 #include <cstdint>
 #include <unordered_map>
 
+namespace engine::ecs {
+	class Scheduler;
+}
+
 namespace engine::scene {
 
 	// On an instance that is not Workspace or one of its descendants.
@@ -69,4 +73,16 @@ namespace engine::scene {
 	// @param store The world.
 	// @return How many rows carry `OutsideWorld` afterwards.
 	size_t SyncWorldMembership(ecs::Store &store);
+
+	// Registers `scene.world-membership.present`, a `PreRender` run of
+	// `SyncWorldMembership`, on a scheduler whose world is presented.
+	//
+	// The physics syncs run inside a tick, and a world can be presented without
+	// one: the studio edits a suspended world, and a replica runs no physics
+	// tick at all. Ordered after `script-render-stepped` and before the systems
+	// that gather what is drawn, where those are registered. A steady tree costs
+	// the epoch compare.
+	//
+	// @param scheduler The presented world's scheduler.
+	void RegisterPresentedWorldMembership(ecs::Scheduler &scheduler);
 }

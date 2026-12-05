@@ -18,6 +18,7 @@
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/ClassId.hpp>
 #include <engine/ecs/Entity.hpp>
+#include <engine/scene/deform/Cloth.hpp>
 
 #include <cstdint>
 
@@ -65,7 +66,9 @@ namespace engine::scene {
 		// for an open mesh (a garment) or a whole body, where one centre is
 		// wrong.
 		bool KeepVolume = true;
-		uint8_t Reserved[7] = {};
+		// Draw every particle as a sphere of Thickness (see ClothGroup).
+		bool ShowParticles = false;
+		uint8_t Reserved[6] = {};
 	};
 
 	// Makes its parent soft: the part (a MeshPart, a SkinnedMeshPart, a plain
@@ -102,6 +105,9 @@ namespace engine::scene {
 		bool Enabled = true;
 		bool CollideWithParts = true;
 		bool KeepVolume = true;
+		// Draw every particle as a sphere of Thickness (see ClothGroup).
+		bool ShowParticles = false;
+		uint8_t Reserved[3] = {};
 	};
 
 	// Makes its parent part's mesh cloth: a garment, a flag, a sheet of any
@@ -137,7 +143,14 @@ namespace engine::scene {
 		bool CollideWithParts = true;
 		// Keep the cloth from passing through itself.
 		bool SelfCollision = false;
-		uint8_t Reserved[9] = {};
+		// Draw every particle as a sphere of Thickness (see ClothGroup).
+		bool ShowParticles = false;
+		ClothCollisionMode CollisionMode = ClothCollisionMode::Point;
+		uint8_t Reserved[3] = {};
+		// Where the Body's regions come from, for cloth caught in a fold of
+		// it (a hip crease): the fourth component of that attribute channel
+		// (0 to 3), or -1 for the bone that moves each vertex most.
+		int32_t RegionAttribute = -1;
 	};
 
 	// Holds the vertices of its MeshCloth's mesh inside a sphere to the part,
@@ -170,7 +183,9 @@ namespace engine::scene {
 		int32_t Iterations = 2;
 		bool Enabled = true;
 		bool CollideWithParts = false;
-		uint8_t Reserved[2] = {};
+		// Draw every particle as a sphere of Thickness (see ClothGroup).
+		bool ShowParticles = false;
+		uint8_t Reserved[1] = {};
 	};
 
 	// A jiggling region of its SoftTissue's part: a sphere in the part's

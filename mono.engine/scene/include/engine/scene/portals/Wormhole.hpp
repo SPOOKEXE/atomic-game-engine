@@ -171,6 +171,7 @@ namespace engine::scene {
 	// already in an earlier pair is skipped. Non-finite or degenerate frames
 	// are refused, and so is a pair whose two mouths both name a world. A
 	// cross-world pair takes its throat from the mouth that names the world.
+	// A mouth marked `OutsideWorld` (see WorldMembership.hpp) opens nothing.
 	//
 	// @return How many leading entries of `out` were written.
 	size_t ResolveWormholes(const ecs::Store &store, std::span<WormholeState> out);

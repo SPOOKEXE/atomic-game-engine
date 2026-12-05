@@ -144,6 +144,12 @@ namespace engine::scene {
 	// Every vertex of the mesh as it stands, in world space, in one pass.
 	bool PoseMesh(const ecs::Store &store, ecs::Entity mesh, std::vector<core::Vector3> &out);
 
+	// A label per vertex that tells a body's regions apart: the fourth
+	// component of attribute channel `channel` (0 to 3, an EditableMesh's,
+	// rounded), or with -1 the joint slot with the largest skin weight; 0 for
+	// every vertex when the mesh has neither. False when the mesh is gone.
+	bool VertexLabels(const ecs::Store &store, ecs::Entity mesh, int channel, std::vector<uint16_t> &out);
+
 	// A mesh's shape captured once, so it can be posed later even after the
 	// mesh's own positions have been written (an in-place soft body does).
 	struct RestPose {

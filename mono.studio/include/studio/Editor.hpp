@@ -6855,6 +6855,9 @@ namespace studio {
 		bool RobloxImportApplied = false;
 		bool RobloxImportDisableScripts = true;
 		bool RobloxImportConvertTerrain = true;
+		// A `rbxl download-assets` folder; when set, mesh parts and unions
+		// import drawing their meshes. See `RobloxImportOptions::RobloxAssets`.
+		char RobloxAssetsFolder[4096] = {};
 		int RobloxSelectedScript = -1;
 		char RobloxImportFilter[256] = {};
 		//@}
