@@ -13,6 +13,7 @@ layout(location = 4) in vec4 inWeights;
 // The resident-row storage declarations and their decode.
 #include "instance.glsl"
 #include "editable-attributes.glsl"
+#include "deformed-mesh.glsl"
 
 // SDL's GPU API puts vertex uniform buffers in set 1 for SPIR-V.
 layout(set = 1, binding = 0) uniform Frame {
@@ -58,7 +59,11 @@ void main() {
 	vec4 rotation = InstanceRotation(instance);
 	vec3 meshPosition = inPosition;
 	vec3 meshNormal = inNormal;
-	ApplySkin(inJoints, inWeights, meshPosition, meshNormal);
+	vec4 channels[4];
+	LoadEditableAttributes(uint(gl_VertexIndex), channels);
+	// A deformed part was skinned and deformed once by the post-skin stage.
+	if (!LoadDeformedVertex(uint(gl_VertexIndex), meshPosition, meshNormal, channels))
+		ApplySkin(inJoints, inWeights, meshPosition, meshNormal);
 
 	outNormal = InstanceWorldNormal(rotation, scale, meshNormal);
 	outColour = InstanceColour(instance);
@@ -68,8 +73,6 @@ void main() {
 	outEmission = InstanceEmission(instance);
 	outFeaturePolicy = uvec2(InstanceFeatureEnable(instance), InstanceFeatureDisable(instance));
 	outLabels = uvec3(InstanceObjectLabel(instance), InstanceSemanticLabel(instance), InstancePartLabel(instance));
-	vec4 channels[4];
-	LoadEditableAttributes(uint(gl_VertexIndex), channels);
 	outAttribute0 = channels[0];
 	outAttribute1 = channels[1];
 	outAttribute2 = channels[2];

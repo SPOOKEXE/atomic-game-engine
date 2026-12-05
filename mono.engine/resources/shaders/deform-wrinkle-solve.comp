@@ -1,0 +1,68 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// WrinkleMesh, one Jacobi sweep: every fine vertex sums the corrections of its
+// distance links (rest length times PreStretch) and its bending links across
+// each edge, averages them, over-relaxes by 1.5, and is projected back within
+// Radius of its attachment, never under it. A: x PreStretch, y Bending.
+
+layout(local_size_x = 64) in;
+
+#include "deform-common.glsl"
+
+layout(set = 0, binding = 2, std430) readonly buffer Anchors {
+	vec4 rows[];
+} anchors;
+layout(set = 0, binding = 3, std430) readonly buffer Last {
+	vec4 rows[];
+} last;
+
+layout(set = 1, binding = 0, std430) writeonly buffer Next {
+	vec4 rows[];
+} next;
+
+vec3 Project(vec3 position, vec3 anchor, vec3 normal, float radius) {
+	vec3 offset = position - anchor;
+	float along = clamp(dot(offset, normal), 0.0, radius);
+	vec3 slide = offset - normal * dot(offset, normal);
+	float slideLength = length(slide);
+	float slideLimit = 0.2 * radius;
+	if (slideLength > slideLimit) slide *= slideLimit / slideLength;
+	offset = normal * along + slide;
+	float total = length(offset);
+	if (total > radius) offset *= radius / max(total, 1e-20);
+	return anchor + offset;
+}
+
+void main() {
+	uint vertex = gl_GlobalInvocationID.x;
+	if (vertex >= deform.Counts.x) return;
+	vec4 anchor = anchors.rows[vertex * 4u];
+	if (anchor.w <= 0.0) {
+		next.rows[vertex] = vec4(anchor.xyz, 0.0);
+		return;
+	}
+	vec3 x = last.rows[vertex].xyz;
+	float shrink = clamp(deform.A.x, 0.1, 1.0);
+	float bending = clamp(deform.A.y, 0.0, 1.0);
+	vec3 correction = vec3(0.0);
+	float links = 0.0;
+	uint first = TopologyWord(TOPOLOGY_NEIGHBOUR_START, vertex), end = TopologyWord(TOPOLOGY_NEIGHBOUR_START, vertex + 1u);
+	for (uint at = first; at < end; ++at) {
+		vec3 d = last.rows[TopologyWord(TOPOLOGY_NEIGHBOUR_RING, at)].xyz - x;
+		float length2 = length(d);
+		if (length2 > 1e-12) correction += 0.5 * (length2 - shrink * TopologyFloat(TOPOLOGY_EDGE_REST, at)) * d / length2;
+		links += 1.0;
+	}
+	first = TopologyWord(TOPOLOGY_BEND_START, vertex);
+	end = TopologyWord(TOPOLOGY_BEND_START, vertex + 1u);
+	for (uint at = first; at < end; ++at) {
+		vec3 d = last.rows[TopologyWord(TOPOLOGY_BEND_RING, at)].xyz - x;
+		float length2 = length(d);
+		if (length2 > 1e-12)
+			correction += bending * 0.5 * (length2 - shrink * TopologyFloat(TOPOLOGY_BEND_REST, at)) * d / length2;
+		links += bending;
+	}
+	vec3 moved = x + 1.5 * correction / max(links, 1.0);
+	next.rows[vertex] = vec4(Project(moved, anchor.xyz, anchors.rows[vertex * 4u + 1u].xyz, anchor.w), 0.0);
+}

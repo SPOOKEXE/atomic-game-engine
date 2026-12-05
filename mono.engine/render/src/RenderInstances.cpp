@@ -69,6 +69,7 @@ namespace engine::render {
 			skinOffsets != nullptr ? skinOffsets : SkinOffsetBuffer,
 			JointBuffer,
 			Meshes.Attributes(),
+			MeshDeform ? MeshDeform->DrawBuffer() : nullptr,
 		};
 		for (SDL_GPUBuffer *&buffer : storage) {
 			if (buffer != nullptr) continue;
@@ -86,7 +87,7 @@ namespace engine::render {
 			}
 			buffer = EmptyStorageBuffer;
 		}
-		encoder.VertexStorage(0, storage, 5);
+		encoder.VertexStorage(0, storage, 6);
 	}
 
 	uint32_t Renderer::Impl::DrawSlots(

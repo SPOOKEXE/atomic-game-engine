@@ -1,0 +1,43 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// SelfContact grid, one workgroup: exclusive scan of the cell counts into
+// starts, and the cursors reset to them.
+
+layout(local_size_x = 256) in;
+
+#include "deform-common.glsl"
+#include "deform-self-grid.glsl"
+
+layout(set = 1, binding = 0, std430) buffer Grid {
+	uint words[];
+} grid;
+
+shared uint partial[256];
+
+void main() {
+	uint lane = gl_LocalInvocationID.x;
+	const uint span = SELF_GRID_CELLS / 256u;
+	uint first = lane * span;
+	uint sum = 0u;
+	for (uint cell = first; cell < first + span; ++cell)
+		sum += grid.words[SELF_GRID_COUNTS + cell];
+	partial[lane] = sum;
+	barrier();
+	if (lane == 0u) {
+		uint running = 0u;
+		for (uint at = 0u; at < 256u; ++at) {
+			uint value = partial[at];
+			partial[at] = running;
+			running += value;
+		}
+		grid.words[SELF_GRID_STARTS + SELF_GRID_CELLS] = running;
+	}
+	barrier();
+	uint running = partial[lane];
+	for (uint cell = first; cell < first + span; ++cell) {
+		grid.words[SELF_GRID_STARTS + cell] = running;
+		grid.words[SELF_GRID_CURSORS + cell] = running;
+		running += grid.words[SELF_GRID_COUNTS + cell];
+	}
+}

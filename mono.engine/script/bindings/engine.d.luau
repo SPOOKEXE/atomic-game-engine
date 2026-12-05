@@ -2226,6 +2226,10 @@ declare extern type Instance with
 	function PlaceVertex(self, vertex: number, position: Vector3): boolean
 	function PinVertex(self, vertex: number, pinned: boolean?): boolean
 	function GetVolumeRatio(self): number?
+	function GetDeformedPositionsAsync(self): { Vector3 }
+	function GetDeformedAttributesAsync(self, channel: number): { number }
+	function GetContacts(self): { { Contactor: string, Point: Vector3, Normal: Vector3, Depth: number, Pressure: number } }
+	function GetContactors(self): { Instance }
 	function TrackVertex(self, vertex: number): Instance
 	function TrackTriangle(self, triangle: number, weights: Vector3?, normalOffset: number?): Instance
 	function TrackClosest(self, point: Vector3): Instance?

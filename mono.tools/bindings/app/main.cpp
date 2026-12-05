@@ -3652,6 +3652,13 @@ declare task: {
 				out << "\tfunction PlaceVertex(self, vertex: number, position: Vector3): boolean\n";
 				out << "\tfunction PinVertex(self, vertex: number, pinned: boolean?): boolean\n";
 				out << "\tfunction GetVolumeRatio(self): number?\n";
+				// The post-skin stage: a part's drawn vertices after its deformers,
+				// and a SkinContact's contacts, as last read back.
+				out << "\tfunction GetDeformedPositionsAsync(self): { Vector3 }\n";
+				out << "\tfunction GetDeformedAttributesAsync(self, channel: number): { number }\n";
+				out << "\tfunction GetContacts(self): { { Contactor: string, Point: Vector3, Normal: Vector3, "
+					   "Depth: number, Pressure: number } }\n";
+				out << "\tfunction GetContactors(self): { Instance }\n";
 				// MeshTracker: indices count from 0; Track* creates the child.
 				out << "\tfunction TrackVertex(self, vertex: number): Instance\n";
 				out << "\tfunction TrackTriangle(self, triangle: number, weights: Vector3?, normalOffset: "
@@ -6750,6 +6757,12 @@ declare const task: {
 				out << "\tPlaceVertex(vertex: number, position: Vector3): boolean;\n";
 				out << "\tPinVertex(vertex: number, pinned?: boolean): boolean;\n";
 				out << "\tGetVolumeRatio(): number | undefined;\n";
+				// The post-skin stage, matching the Luau half.
+				out << "\tGetDeformedPositionsAsync(): Vector3[];\n";
+				out << "\tGetDeformedAttributesAsync(channel: number): number[];\n";
+				out << "\tGetContacts(): { Contactor: string; Point: Vector3; Normal: Vector3; Depth: number; "
+					   "Pressure: number }[];\n";
+				out << "\tGetContactors(): Instance[];\n";
 				// MeshTracker, matching the Luau half.
 				out << "\tTrackVertex(vertex: number): Instance;\n";
 				out << "\tTrackTriangle(triangle: number, weights?: Vector3, normalOffset?: number): "

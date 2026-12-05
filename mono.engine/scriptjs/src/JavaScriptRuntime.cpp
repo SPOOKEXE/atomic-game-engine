@@ -11,6 +11,7 @@
 #include <engine/script/DataScriptExecutor.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/ParticleEvents.hpp>
+#include <engine/script/SkinContactEvents.hpp>
 #include <engine/script/RequirePath.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/script/TextChatService.hpp>
@@ -953,6 +954,13 @@ namespace engine::script {
 			JS_SetPropertyStr(Context, payload, "Field", MakeJsInstance(Context, collision.Field));
 			note(FireJsSignal(Context, SignalKind::ParticleCollision, collision.Field, 1, &payload));
 			JS_FreeValue(Context, payload);
+		}
+
+		// Contactors that began pressing a SkinContact, beside the particle collisions.
+		for (const scene::SkinContactTouch &touch : TakeSkinContactTouches(Store, SkinContactCursor)) {
+			JSValue contactor = MakeJsInstance(Context, touch.Contactor);
+			note(FireJsSignal(Context, SignalKind::SkinContactTouched, touch.Contact, 1, &contactor));
+			JS_FreeValue(Context, contactor);
 		}
 
 		// Accepted affordance interactions, beside the particle collisions.

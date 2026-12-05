@@ -1,0 +1,56 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Post-skin stage, per triangle: the edge cross product, the position's
+// derivatives along u and v (each scaled to the triangle's area), and with
+// `Slots.x` set the strain `(a, b, c, area)` of `C = F^T F` against the
+// triangle's rest frame. `FrameOfTriangle` and `TriangleStrain` on the CPU.
+
+layout(local_size_x = 64) in;
+
+#include "deform-common.glsl"
+
+layout(set = 0, binding = 2, std430) readonly buffer Deformed {
+	vec4 rows[];
+} deformed;
+
+// Two per triangle: `U^-1` row-major, then the rest area in x.
+layout(set = 0, binding = 3, std430) readonly buffer TensionRest {
+	vec4 rows[];
+} tensionRest;
+
+// Four per triangle: cross, along u, along v, strain.
+layout(set = 1, binding = 0, std430) writeonly buffer Frames {
+	vec4 rows[];
+} frames;
+
+void main() {
+	uint triangle = gl_GlobalInvocationID.x;
+	if (triangle >= deform.Counts.y) return;
+	uvec3 c = TriangleCorners(triangle);
+	vec3 p0 = deformed.rows[c.x * 3u].xyz, p1 = deformed.rows[c.y * 3u].xyz, p2 = deformed.rows[c.z * 3u].xyz;
+	vec2 t0 = rest.rows[c.x * 3u + 2u].xy, t1 = rest.rows[c.y * 3u + 2u].xy, t2 = rest.rows[c.z * 3u + 2u].xy;
+	vec3 e1 = p1 - p0, e2 = p2 - p0;
+	vec3 crossed = cross(e1, e2);
+	vec3 alongU = vec3(0.0), alongV = vec3(0.0);
+	vec2 d1 = t1 - t0, d2 = t2 - t0;
+	float determinant = d1.x * d2.y - d2.x * d1.y;
+	if (abs(determinant) >= 1e-12) {
+		float inverse = 1.0 / determinant;
+		float area = length(crossed);
+		alongU = SafeNormalize((e1 * d2.y - e2 * d1.y) * inverse, vec3(0.0)) * area;
+		alongV = SafeNormalize((e2 * d1.x - e1 * d2.x) * inverse, vec3(0.0)) * area;
+	}
+	frames.rows[triangle * 4u] = vec4(crossed, 0.0);
+	frames.rows[triangle * 4u + 1u] = vec4(alongU, 0.0);
+	frames.rows[triangle * 4u + 2u] = vec4(alongV, 0.0);
+	vec4 strain = vec4(0.0);
+	if (deform.Slots.x != 0u) {
+		vec4 inverse = tensionRest.rows[triangle * 2u];
+		float area = tensionRest.rows[triangle * 2u + 1u].x;
+		vec3 f0 = e1 * inverse.x + e2 * inverse.z;
+		vec3 f1 = e1 * inverse.y + e2 * inverse.w;
+		strain = vec4(dot(f0, f0), dot(f0, f1), dot(f1, f1), area);
+	}
+	frames.rows[triangle * 4u + 3u] = strain;
+}

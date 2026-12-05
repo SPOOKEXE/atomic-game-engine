@@ -67,6 +67,9 @@ namespace engine::render {
 			cg::Owner Owner{};
 			std::string Name{};
 			cg::Document Definition{};
+			// The installed program's code, for `FindProgram`.
+			cg::Program Program{};
+			uint64_t Revision = 0;
 			uint64_t ControlUpload = 0;
 			uint64_t ControlReadback = 0;
 			std::unique_ptr<ComputeGraph> Executor{};
@@ -109,6 +112,8 @@ namespace engine::render {
 		mutable std::mutex Mutex;
 		bool Active = true;
 		uint64_t NextTicket = 1;
+		// Programs installed so far, numbering each graph's `Revision`.
+		uint64_t Installs = 0;
 		std::vector<computegraph::Owner> Owners{};
 		std::vector<std::shared_ptr<Entry>> Entries{};
 		std::vector<std::shared_ptr<Graph>> Graphs{};
@@ -417,6 +422,21 @@ namespace engine::render {
 		return computegraph::Status::AllocationFailed;
 	}
 	ScriptComputeBridge::ScriptComputeBridge(void *device) : Held(std::make_shared<State>(device)) {}
+
+	bool ScriptComputeBridge::FindProgram(
+		std::string_view world, std::string_view name, computegraph::Program &out, uint64_t &revision
+	) const {
+		Held->RequireThread();
+		std::lock_guard lock(Held->Mutex);
+		const State::Graph *found = nullptr;
+		for (const auto &graph : Held->Graphs)
+			if (graph->Owner.World == world && graph->Name == name && (!found || graph->Revision > found->Revision))
+				found = graph.get();
+		if (!found) return false;
+		out = found->Program;
+		revision = found->Revision;
+		return true;
+	}
 	ScriptComputeBridge::~ScriptComputeBridge() {
 		Shutdown();
 	}
@@ -552,6 +572,8 @@ namespace engine::render {
 				graph->Owner = entry->Owner;
 				graph->Name = entry->Name;
 				graph->Definition = entry->Program.Definition;
+				graph->Program = entry->Program;
+				graph->Revision = ++Held->Installs;
 				// Installed and retired packages together are bounded, including pending operation snapshots.
 				if (Held->Graphs.size() + Held->Flights.size() >= script_compute_detail::MAXIMUM_ENTRIES)
 					status = computegraph::Status::LimitExceeded;

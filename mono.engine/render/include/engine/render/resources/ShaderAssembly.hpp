@@ -20,6 +20,8 @@
 //   engine/vertex    VertexInput for an optional `void Vertex(inout VertexInput v)`,
 //                    which runs after skinning in world space in every pass the
 //                    surface draws through, shadows included
+//   engine/wrinkle   folds shaded from a Tension channel (`WrinkleHeight`,
+//                    `WrinkleNormal`, `TensionAxis`, `TensionDebugColour`)
 //
 // Text in, text out: nothing here touches a device or a store.
 //

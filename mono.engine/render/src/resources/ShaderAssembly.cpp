@@ -215,6 +215,7 @@ namespace engine::render {
 		if (name == "engine/surface") return ENGINE_SURFACE_GLSL;
 		if (name == "engine/brdf") return ENGINE_BRDF_GLSL;
 		if (name == "engine/pass") return ENGINE_PASS_GLSL;
+		if (name == "engine/wrinkle") return ENGINE_WRINKLE_GLSL;
 		return std::nullopt;
 	}
 

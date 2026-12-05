@@ -237,7 +237,7 @@ state until v0.19.
 | `scene.ContactFieldBrick` | 56 | 8 | . | . | . | . | A mesh part's baked signed distance brick, keyed by the rest shape and Size it came from. Not saved: baked again on first use. |
 | `scene.ContentEffect` | 8 | 4 | yes | . | . | . | Optional row on a `Material`, `ParticleEmitter`, `Beam`, `Trail`, `PhysicalParticleField`, `GpuParticleField` or cloud: the `SurfaceEffect` grade (thermal, night vision, CCTV, swirl) its own final colour goes through, and a shader: a physical particle field's surface shader (`Shader`) or an emitter's, field's or cloud's `Content` hook (`ContentShader`). |
 | `scene.ControllerState` | 512 | 4 | yes | yes | . | . | Resource: this host's mapped gamepad and raw joystick state for up to eight local devices, including connection changes and sticky button edges consumed by gameplay and scripts. |
-| `scene.DeformReadback` | 40 | 8 | . | . | . | . | When a script last asked for a part's deformed positions and the positions the presenting side last read back. Not saved. |
+| `scene.DeformReadback` | 64 | 8 | . | . | . | . | When a script last asked for a part's deformed positions and the positions the presenting side last read back. Not saved. |
 | `scene.DepthOfFieldEffect` | 20 | 4 | yes | yes | . | . | On a child of `Lighting`: whether depth of field contributes and its blur intensity, focus distance, focus range and radius. |
 | `scene.DeviceProfile` | 4 | 1 | yes | yes | . | . | Resource: the device a client world is played on while one is emulated (family, the input kinds it offers, ten-foot); absent on real hardware, where the input resources answer instead. |
 | `scene.EditableImage` | 64 | 8 | yes | . | . | . | Script-drawable RGBA8 pixels with dimensions, presentation packing policy and a revision the client watches for upload changes. |
@@ -319,7 +319,8 @@ state until v0.19.
 | `scene.Simulated` | 0 | 1 | . | . | . | . | Tag meaning physics owns this body's motion. `Anchored = false` adds it and `Anchored = true` removes it; every dynamic query filters on its presence. |
 | `scene.Skeleton` | 12 | 4 | yes | . | . | . | On a skinned drawable: what the file called the rig, and how many palette slots the mesh's vertex joint indices may name. `Bone` rows under it are the joints. |
 | `scene.SkinContact` | 60 | 4 | yes | . | . | . | Makes its parent part's skin dent where contactors press it: softness, falloff, rim bulge, recovery, self contact and the pressure and memory channels it writes. |
-| `scene.SkinContactState` | 80 | 8 | . | . | . | . | A SkinContact's contacts as the presenting side last read them back, and those that began, for `GetContacts` and `Touched`. Not saved. |
+| `scene.SkinContactLog` | 32 | 8 | . | . | . | . | Resource: contactors that began touching a SkinContact, numbered so every script runtime fires `Touched` once for each. Not saved. |
+| `scene.SkinContactState` | 56 | 8 | . | . | . | . | A SkinContact's contacts as the presenting side last read them back, and the contactors then in touch, for `GetContacts`. Not saved. |
 | `scene.SkyboxCompute` | 48 | 4 | yes | . | . | . | Procedural sky controls on a `SkyboxCompute` instance: zenith, horizon and ground colours, deterministic stars and sun size, generated into one resident environment texture. |
 | `scene.SkyboxTextures` | 28 | 4 | yes | . | . | . | Six CDN texture names on a `SkyboxTextures` instance, one per cube face. Only the first such instance below `Lighting` is selected and demanded. |
 | `scene.SoftBody` | 72 | 8 | yes | yes | . | . | Makes its Mesh soft: the stiffness, volume pressure, shape retention, damping, mass, collision and substeps the deform runtime steps it with, and which of the deformed and rest shapes a presenting side draws. |
@@ -443,4 +444,4 @@ state until v0.19.
 
 ---
 
-356 components registered by the engine, 0 without a purpose line.
+357 components registered by the engine, 0 without a purpose line.

@@ -12,6 +12,7 @@
 #include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/render/weather/WeatherEffects.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
+#include <engine/scene/deform/MeshDeformers.hpp>
 
 #include <array>
 #include <cstddef>
@@ -159,6 +160,8 @@ namespace engine::render {
 		bool CrossWorld = false;
 		// Long layer stacks' prefixes to bake into their parts' UVs.
 		std::vector<SurfaceBake> Bakes;
+		// Post-skin deformer rows, by part, and the bricks they name.
+		scene::MeshDeformRows MeshDeformers;
 		// Detached particle data owned by this packet.
 		ParticleFrame Particles;
 		// Device-local generic particles. This is a copied request and field,
@@ -220,6 +223,15 @@ namespace engine::render {
 	// Does not run presentation or rebuild transforms. Missing DrawList yields an
 	// empty geometry layer. All particle pointers are detached before returning.
 	void CollectWorldView(ecs::Store &store, core::Name owner, WorldViewFrame &frame);
+
+	// Marks the drawn rows of deformed parts: no lower level of detail stands
+	// in for them, and a part with a subdividing `WrinkleMesh` draws its split
+	// mesh (`WrinkleMeshName`), which the post-skin stage registers. Returns a
+	// signature of what it changed, for the rows' revision.
+	uint64_t ApplyMeshDeformers(std::vector<scene::DrawInstance> &instances, const scene::MeshDeformRows &rows);
+
+	// The name a part's mesh split `subdivision` times is drawn under.
+	core::Name WrinkleMeshName(core::Name source, int32_t subdivision);
 
 	// Uses the supplied camera and target size without replacing ActiveCamera.
 	// Only spatial collectors enter the packet; the player's screen UI has its

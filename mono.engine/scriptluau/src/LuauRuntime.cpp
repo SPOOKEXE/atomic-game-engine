@@ -14,6 +14,7 @@
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/ParticleEvents.hpp>
+#include <engine/script/SkinContactEvents.hpp>
 #include <engine/script/RemoteEvent.hpp>
 #include <engine/script/RequirePath.hpp>
 #include <engine/script/Runtime.hpp>
@@ -1592,6 +1593,14 @@ namespace engine::script {
 				PushInstanceValue(State, collision.Field);
 				lua_setfield(State, -2, "Field");
 				note(FireSignal(State, SignalKind::ParticleCollision, collision.Field, 1));
+			}
+		}
+		{
+			// Contactors that began pressing a SkinContact, as the presenting side read them back.
+			ENGINE_PROFILE_CAT("script skin contacts", core::ProfileCategory::Script);
+			for (const scene::SkinContactTouch &touch : TakeSkinContactTouches(Store, SkinContactCursor)) {
+				PushInstanceValue(State, touch.Contactor);
+				note(FireSignal(State, SignalKind::SkinContactTouched, touch.Contact, 1));
 			}
 		}
 		{

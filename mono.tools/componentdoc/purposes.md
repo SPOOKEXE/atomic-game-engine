@@ -385,4 +385,5 @@ scene.SkinContact | Makes its parent part's skin dent where contactors press it:
 scene.MeshDeformer | Runs a ComputeService graph, named by Program, over its parent part's deformed mesh each frame, in Order with the other deformers.
 scene.ContactFieldBrick | A mesh part's baked signed distance brick, keyed by the rest shape and Size it came from. Not saved: baked again on first use.
 scene.DeformReadback | When a script last asked for a part's deformed positions and the positions the presenting side last read back. Not saved.
-scene.SkinContactState | A SkinContact's contacts as the presenting side last read them back, and those that began, for `GetContacts` and `Touched`. Not saved.
+scene.SkinContactState | A SkinContact's contacts as the presenting side last read them back, and the contactors then in touch, for `GetContacts`. Not saved.
+scene.SkinContactLog | Resource: contactors that began touching a SkinContact, numbered so every script runtime fires `Touched` once for each. Not saved.

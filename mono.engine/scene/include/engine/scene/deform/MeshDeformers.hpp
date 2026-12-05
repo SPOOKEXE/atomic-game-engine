@@ -39,6 +39,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace engine::scene {
@@ -262,6 +263,8 @@ namespace engine::scene {
 		double ReadAt = -1.0;
 		// World-space positions, one per drawn vertex.
 		std::vector<core::Vector3> Positions;
+		// The four attribute channels, sixteen floats a drawn vertex.
+		std::vector<float> Attributes;
 	};
 
 	// One contact as `SkinContact:GetContacts()` reports it.
@@ -274,22 +277,46 @@ namespace engine::scene {
 		float Pressure = 0.0f;
 	};
 
-	// What the presenting side last read back for a SkinContact, and the
-	// contactors it has reported touching, for `Touched`.
+	// What the presenting side last read back for a SkinContact.
 	struct SkinContactState {
 		double ReadAt = -1.0;
 		std::vector<ContactReport> Contacts;
 		// Contactors in touch at the last report, sorted.
 		std::vector<uint64_t> Touching;
-		// Contactors that began touching since the script layer last looked.
-		std::vector<uint64_t> Began;
+	};
+
+	// A contactor that began touching a SkinContact, for its `Touched` signal.
+	struct SkinContactTouch {
+		uint64_t Sequence = 0;
+		ecs::Entity Contact;
+		ecs::Entity Contactor;
+	};
+
+	// Resource: the touches reported since the world started, the most recent
+	// `CAPACITY`, each numbered so every script runtime reads each once.
+	struct SkinContactLog {
+		static constexpr size_t CAPACITY = 256;
+		uint64_t NextSequence = 1;
+		std::vector<SkinContactTouch> Records;
+	};
+
+	// Appends a touch to the world's log.
+	void LogSkinContactTouch(ecs::Store &store, ecs::Entity contact, ecs::Entity contactor);
+
+	// A part's mesh after its deformers, in drawn vertex order.
+	struct DeformedMesh {
+		std::vector<core::Vector3> Positions;
+		// The four attribute channels, sixteen floats a vertex.
+		std::vector<float> Attributes;
+		// Per SkinContact (by entity id), what it touches.
+		std::vector<std::pair<uint64_t, std::vector<ContactReport>>> Contacts;
 	};
 
 	// Evaluates `part`'s deformers on the CPU from its pose as it stands, with
-	// no history (springs settled, filters primed), in drawn vertex order:
-	// what `MeshPart:GetDeformedPositionsAsync()` returns where nothing draws.
+	// no history (springs settled, filters primed): what
+	// `MeshPart:GetDeformedPositionsAsync()` returns where nothing draws.
 	// Program steps are left out; they run only on a GPU.
-	bool EvaluateDeformedPositions(ecs::Store &store, ecs::Entity part, std::vector<core::Vector3> &out);
+	bool EvaluateDeformedMesh(ecs::Store &store, ecs::Entity part, DeformedMesh &out);
 
 	ecs::ClassId TensionClass();
 	ecs::ClassId WrinkleMeshClass();

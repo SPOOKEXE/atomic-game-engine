@@ -2019,6 +2019,10 @@ declare interface Instance {
 	PlaceVertex(vertex: number, position: Vector3): boolean;
 	PinVertex(vertex: number, pinned?: boolean): boolean;
 	GetVolumeRatio(): number | undefined;
+	GetDeformedPositionsAsync(): Vector3[];
+	GetDeformedAttributesAsync(channel: number): number[];
+	GetContacts(): { Contactor: string; Point: Vector3; Normal: Vector3; Depth: number; Pressure: number }[];
+	GetContactors(): Instance[];
 	TrackVertex(vertex: number): Instance;
 	TrackTriangle(triangle: number, weights?: Vector3, normalOffset?: number): Instance;
 	TrackClosest(point: Vector3): Instance | undefined;

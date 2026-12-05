@@ -1809,6 +1809,7 @@ namespace engine::script {
 			),
 			JS_CGETSET_DEF("OnParticleCollision", InstanceTreeSignal<SignalKind::ParticleCollision>, nullptr),
 			JS_CGETSET_DEF("Interacted", InstanceTreeSignal<SignalKind::AffordanceInteracted>, nullptr),
+			JS_CGETSET_DEF("Touched", InstanceTreeSignal<SignalKind::SkinContactTouched>, nullptr),
 			// A humanoid's state signals, fired by the character-state pump.
 			JS_CGETSET_DEF("StateChanged", InstanceTreeSignal<SignalKind::HumanoidStateChanged>, nullptr),
 			JS_CGETSET_DEF("Died", InstanceTreeSignal<SignalKind::HumanoidDied>, nullptr),

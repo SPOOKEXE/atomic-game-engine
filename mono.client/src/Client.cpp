@@ -48,12 +48,14 @@
 #include <engine/parallel/ProcessChannel.hpp>
 #include <engine/parallel/Settings.hpp>
 #include <engine/physics/Clock.hpp>
+#include <engine/render/compute/MeshDeform.hpp>
 #include <engine/render/capture/FrameCapture.hpp>
 #include <engine/render/interface/DebugText.hpp>
 #include <engine/render/presentation/WorldView.hpp>
 #include <engine/render/resources/MeshTable.hpp>
 #include <engine/render/resources/TextureStreaming.hpp>
 #include <engine/render/resources/TextureTable.hpp>
+#include <engine/scene/deform/MeshDeformers.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
@@ -4733,6 +4735,7 @@ namespace client {
 				const auto images =
 					Settings.EnableEditableImages ? EditableImages.Refresh(store, Renderer, owner) : 0;
 				editableImagesChanged = images > 0 || editableImagesChanged;
+				engine::render::PublishMeshDeformReadbacks(Renderer, store, owner);
 				VisualResourcesChanged = meshes > 0 || images > 0 || VisualResourcesChanged;
 			});
 		};
@@ -5225,6 +5228,11 @@ namespace client {
 			}
 		);
 
+		// The post-skin deformers of the displayed world, and the drawn rows they
+		// change (no stand-in levels, a WrinkleMesh's split mesh).
+		engine::scene::MeshDeformRows deformRows;
+		double deformSeconds = 0.0;
+		std::vector<engine::scene::DrawInstance> deformedDrawn;
 		Universe_->Enter(presentationWorld, [&](engine::ecs::Store &store) {
 			const auto owner = Universe_->NameOf(presentationWorld);
 			VisualResourcesChanged =
@@ -5233,7 +5241,15 @@ namespace client {
 				) ||
 				VisualResourcesChanged;
 			LastPostProcessShader = Renderer.PostProcessShaderName(owner);
+			engine::scene::CollectMeshDeformers(store, deformRows);
+			deformSeconds = store.Time().Elapsed;
 		});
+		if (!deformRows.Rows.empty()) {
+			deformedDrawn.assign(drawn.begin(), drawn.end());
+			const uint64_t changed = engine::render::ApplyMeshDeformers(deformedDrawn, deformRows);
+			if (drawnRevision != 0) drawnRevision = engine::scene::MixSignature(drawnRevision, changed) | 1;
+			drawn = deformedDrawn;
+		}
 
 		engine::render::View view;
 		view.SpatialStoreIdentity = stagedInterfaceStore;
@@ -5253,6 +5269,9 @@ namespace client {
 		view.JointFrames = drawnJoints;
 		view.Surfaces = Surfaces;
 		view.Target = sceneTarget;
+		view.MeshDeformers = deformRows.Rows;
+		view.ContactBricks = deformRows.Bricks;
+		view.DeformSeconds = deformSeconds;
 		if (Settings.EnableParticles) {
 			const auto &particles =
 				displayedActiveScene == nullptr ? Particles : displayedActiveScene->Frame->Particles;

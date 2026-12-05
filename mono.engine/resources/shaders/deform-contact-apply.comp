@@ -1,0 +1,99 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// SkinContact, per vertex: the rim along the normal outside the contact, the
+// spring toward the target (`Recovery` seconds to settle within 1%, damping
+// ratio `1 - Overshoot`), the projection out of the nearest contactor, and
+// the pressure and memory channels. The second half of `SolveSkinContact`.
+//
+// Slots: x contactors, y pressure channel * 4 + component (~0 none), z memory
+// likewise, w 1 when last frame's state is valid. A: Bulge, Recovery,
+// Overshoot, MemoryTime. B: seconds since last frame, Falloff.
+
+layout(local_size_x = 64) in;
+
+#include "deform-common.glsl"
+
+layout(set = 0, binding = 2, std430) readonly buffer Contactors {
+	vec4 rows[];
+} contactors;
+layout(set = 0, binding = 3, std430) readonly buffer Bricks {
+	float values[];
+} bricks;
+layout(set = 0, binding = 4, std430) readonly buffer Work {
+	vec4 rows[];
+} work;
+layout(set = 0, binding = 5, std430) readonly buffer Displacement {
+	vec4 rows[];
+} displacement;
+layout(set = 0, binding = 6, std430) readonly buffer Sums {
+	vec4 rows[];
+} sums;
+
+layout(set = 1, binding = 0, std430) buffer Deformed {
+	vec4 rows[];
+} deformed;
+layout(set = 1, binding = 1, std430) buffer Attributes {
+	vec4 rows[];
+} attributes;
+// Two per vertex: [offset, memory], [velocity, pressure].
+layout(set = 1, binding = 2, std430) buffer State {
+	vec4 rows[];
+} state;
+
+#include "deform-contact.glsl"
+
+void main() {
+	uint vertex = gl_GlobalInvocationID.x;
+	if (vertex >= deform.Counts.x) return;
+	vec4 head = work.rows[vertex * 3u];
+	vec4 detail = work.rows[vertex * 3u + 1u];
+	vec3 x = work.rows[vertex * 3u + 2u].xyz;
+	vec3 normal = deformed.rows[vertex * 3u + 1u].xyz;
+	vec3 target = displacement.rows[vertex].xyz;
+	float volume = sums.rows[0].x, weightSum = sums.rows[0].y;
+	float bulge = deform.A.x, recovery = deform.A.y, overshoot = deform.A.z, memoryTime = deform.A.w;
+	float dt = max(deform.B.x, 0.0), falloff = deform.B.y;
+	if (head.w == 2.0 && weightSum > 0.0 && bulge > 0.0) {
+		float contactDepth = detail.y / max(falloff, 1e-6);
+		float rise = bulge * volume * RimProfile(detail.x, 0.3 * detail.y) / weightSum;
+		target += normal * min(rise, contactDepth / 3.0);
+	}
+	vec4 held = state.rows[vertex * 2u];
+	vec4 moving = state.rows[vertex * 2u + 1u];
+	vec3 offset = held.xyz, velocity = moving.xyz;
+	float memory = held.w;
+	bool primed = deform.Slots.w != 0u;
+	if (!primed) {
+		offset = vec3(0.0);
+		velocity = vec3(0.0);
+		memory = 0.0;
+	}
+	if (!primed || !(recovery > 0.0)) {
+		offset = target;
+		velocity = vec3(0.0);
+	} else if (dt > 0.0) {
+		float omega = 6.6384 / max(recovery, 1e-4);
+		float zeta = clamp(1.0 - overshoot, 0.05, 1.0);
+		velocity = (velocity + dt * omega * omega * (target - offset)) /
+				   (1.0 + 2.0 * zeta * omega * dt + omega * omega * dt * dt);
+		offset += dt * velocity;
+	}
+	vec3 position = x + offset;
+	uint nearest;
+	vec4 after = NearestContactor(position, deform.Slots.x, nearest);
+	if (nearest != 0xFFFFFFFFu && after.x < 0.0) {
+		position += after.yzw * -after.x;
+		offset = position - x;
+		velocity -= after.yzw * min(0.0, dot(velocity, after.yzw));
+	}
+	float d = -detail.w;
+	float pressure = d > 0.0 ? clamp(detail.z / d, 0.0, 1.0) : 0.0;
+	float fade = memoryTime > 0.0 ? exp(-dt / memoryTime) : 0.0;
+	memory = pressure + (memory - pressure) * fade;
+	state.rows[vertex * 2u] = vec4(offset, memory);
+	state.rows[vertex * 2u + 1u] = vec4(velocity, pressure);
+	deformed.rows[vertex * 3u].xyz = position;
+	if (deform.Slots.y != 0xFFFFFFFFu) attributes.rows[vertex * 4u + (deform.Slots.y >> 2u)][deform.Slots.y & 3u] = pressure;
+	if (deform.Slots.z != 0xFFFFFFFFu) attributes.rows[vertex * 4u + (deform.Slots.z >> 2u)][deform.Slots.z & 3u] = memory;
+}

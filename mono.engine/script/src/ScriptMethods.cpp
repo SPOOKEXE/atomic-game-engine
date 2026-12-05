@@ -55,6 +55,7 @@
 #include "BoneControllerMethods.hpp"
 #include "CharacterMethods.hpp"
 #include "ClothMethods.hpp"
+#include "MeshDeformMethods.hpp"
 #include "ImageGraphReadback.hpp"
 #include "MeshTrackerMethods.hpp"
 #include "WeatherMethods.hpp"
@@ -2652,7 +2653,7 @@ namespace engine::script {
 		// catalogue: a method table is a map from a name to a callable and no
 		// entry can be reached before another. Grouped by what they do, so a
 		// reader can see that the four attribute calls arrived together.
-		constexpr std::array<InstanceMethod, 168> SCRIPT_METHODS{{
+		constexpr std::array<InstanceMethod, 172> SCRIPT_METHODS{{
 			{"TrackSurface", TrackerTrackSurface},
 			{"Solve", BoneControllerSolve},
 			{"GetChain", BoneControllerGetChain},
@@ -2683,6 +2684,10 @@ namespace engine::script {
 			{"PlaceVertex", SoftBodyPlaceVertex},
 			{"PinVertex", SoftBodyPinVertex},
 			{"GetVolumeRatio", SoftBodyGetVolumeRatio},
+			{"GetDeformedPositionsAsync", MeshDeformGetPositions},
+			{"GetDeformedAttributesAsync", MeshDeformGetAttributes},
+			{"GetContacts", SkinContactGetContacts},
+			{"GetContactors", SkinContactGetContactors},
 			{"GetTornCount", DeformGetTornCount},
 			{"Mend", DeformMend},
 			{"Reset", DeformReset},

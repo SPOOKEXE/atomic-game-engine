@@ -244,6 +244,14 @@ namespace engine::scene {
 		return "@attribute" + std::to_string(reference.Channel) + "." + "xyzw"[reference.Component];
 	}
 
+	void LogSkinContactTouch(ecs::Store &store, ecs::Entity contact, ecs::Entity contactor) {
+		if (!store.HasResource<SkinContactLog>()) store.SetResource(SkinContactLog{});
+		SkinContactLog &log = *store.ResourceMutable<SkinContactLog>();
+		log.Records.push_back({log.NextSequence++, contact, contactor});
+		if (log.Records.size() > SkinContactLog::CAPACITY)
+			log.Records.erase(log.Records.begin(), log.Records.end() - SkinContactLog::CAPACITY);
+	}
+
 	ecs::ClassId TensionClass() {
 		return ecs::Classes::Find(core::Name("Tension"));
 	}
@@ -274,6 +282,7 @@ namespace engine::scene {
 		ecs::Components::Register<ContactFieldBrick>("scene.ContactFieldBrick", nullptr, nullptr);
 		ecs::Components::Register<DeformReadback>("scene.DeformReadback", nullptr, nullptr);
 		ecs::Components::Register<SkinContactState>("scene.SkinContactState", nullptr, nullptr);
+		ecs::Components::Register<SkinContactLog>("scene.SkinContactLog", nullptr, nullptr);
 	}
 
 	void RegisterMeshDeformerClasses(ecs::ClassId instance) {
@@ -547,7 +556,7 @@ namespace engine::scene {
 		}
 	}
 
-	bool EvaluateDeformedPositions(ecs::Store &store, ecs::Entity part, std::vector<core::Vector3> &out) {
+	bool EvaluateDeformedMesh(ecs::Store &store, ecs::Entity part, DeformedMesh &out) {
 		std::vector<core::Vector3> posed;
 		RestPose rest;
 		MeshTopology shape;
@@ -559,9 +568,32 @@ namespace engine::scene {
 		const auto found = std::find_if(rows.Rows.begin(), rows.Rows.end(), [&](const MeshDeformRow &row) {
 			return row.Part == part.Id;
 		});
-		std::vector<glm::vec3> positions(posed.size());
-		for (size_t v = 0; v < posed.size(); ++v)
+		const size_t count = posed.size();
+		std::vector<glm::vec3> positions(count);
+		for (size_t v = 0; v < count; ++v)
 			positions[v] = {posed[v].X, posed[v].Y, posed[v].Z};
+		std::vector<float> attributes(count * 16, 0.0f);
+		if (store.Alive(rest.Editable))
+			if (const EditableMesh *mesh = store.Get<EditableMesh>(rest.Editable))
+				for (size_t channel = 0; channel < 4; ++channel)
+					if (mesh->Attributes[channel].size() == count)
+						for (size_t v = 0; v < count; ++v)
+							for (size_t k = 0; k < 4; ++k)
+								attributes[v * 16 + channel * 4 + k] = mesh->Attributes[channel][v][k];
+		const auto column = [&](AttributeRef reference) {
+			std::vector<float> values;
+			if (!reference.IsValid()) return values;
+			values.resize(count);
+			for (size_t v = 0; v < count; ++v)
+				values[v] = attributes[v * 16 + size_t(reference.Channel) * 4 + size_t(reference.Component)];
+			return values;
+		};
+		const auto write = [&](AttributeRef reference, std::span<const float> values) {
+			if (!reference.IsValid()) return;
+			for (size_t v = 0; v < values.size() && v < count; ++v)
+				attributes[v * 16 + size_t(reference.Channel) * 4 + size_t(reference.Component)] = values[v];
+		};
+		out.Contacts.clear();
 		if (found != rows.Rows.end()) {
 			const std::vector<glm::vec3> restRigid = RigidRest(rest);
 			std::vector<glm::vec2> uvs(shape.UVs.size());
@@ -577,16 +609,38 @@ namespace engine::scene {
 					 row.Band,
 					 row.Distances}
 				);
-			std::vector<glm::vec4> tension;
 			for (const DeformStep &step : found->Steps) {
+				if (step.Kind == DeformStepKind::Tension) {
+					const TensionDeformer &settings = step.Tension;
+					std::vector<glm::vec2> coordinates;
+					if (settings.Source == TensionSource::Attribute) {
+						const auto channel = size_t(std::clamp(settings.SourceAttribute, 0, 3));
+						coordinates.resize(count);
+						for (size_t v = 0; v < count; ++v)
+							coordinates[v] = {
+								attributes[v * 16 + channel * 4], attributes[v * 16 + channel * 4 + 1]
+							};
+					}
+					const meshdeform::TensionRest frames = meshdeform::BuildTensionRest(
+						topology, restRigid, uvs, coordinates, settings.SourceScale
+					);
+					std::vector<glm::vec4> measured;
+					meshdeform::MeasureTension(topology, frames, positions, column(settings.Slack), measured);
+					if (settings.OutputAttribute >= 0 && settings.OutputAttribute < 4)
+						for (size_t v = 0; v < count; ++v)
+							for (int k = 0; k < 4; ++k)
+								attributes[v * 16 + size_t(settings.OutputAttribute) * 4 + size_t(k)] =
+									measured[v][k];
+					continue;
+				}
 				if (step.Kind != DeformStepKind::SkinContact) continue;
 				std::vector<glm::vec3> normals;
 				std::vector<glm::vec4> tangents;
 				meshdeform::RebuildNormals(topology, positions, uvs, normals, tangents);
-				std::vector<float> softness = AttributeColumn(store, rest, step.Contact.SoftnessAttribute);
+				std::vector<float> softness = column(step.Contact.SoftnessAttribute);
 				for (float &s : softness)
 					s = std::clamp(s * step.Contact.SoftnessScale, step.Contact.MinSoftness, 1.0f);
-				std::vector<float> regionValues = AttributeColumn(store, rest, step.Contact.RegionAttribute);
+				const std::vector<float> regionValues = column(step.Contact.RegionAttribute);
 				std::vector<uint32_t> regions(regionValues.size());
 				for (size_t v = 0; v < regions.size(); ++v)
 					regions[v] = static_cast<uint32_t>(std::lround(regionValues[v]));
@@ -597,8 +651,12 @@ namespace engine::scene {
 					topology, step.Contact, step.Contactors, bricks, inputs, 0.0f, state, result
 				);
 				positions = std::move(result.Positions);
+				write(step.Contact.PressureAttribute, result.Pressure);
+				write(step.Contact.MemoryAttribute, result.Memory);
+				out.Contacts.emplace_back(step.Source, std::move(result.Reports));
 			}
 			if (found->Wrinkle) {
+				std::vector<glm::vec4> tension;
 				const meshdeform::TensionRest tensionRest =
 					meshdeform::BuildTensionRest(topology, restRigid, uvs, {}, 1.0f);
 				meshdeform::MeasureTension(topology, tensionRest, positions, {}, tension);
@@ -608,19 +666,35 @@ namespace engine::scene {
 				const meshdeform::WrinkleTopology fine = meshdeform::BuildWrinkleTopology(
 					topology, restRigid, {}, uvs, found->Wrinkle->Subdivision
 				);
-				const std::vector<float> radius =
-					AttributeColumn(store, rest, found->Wrinkle->RadiusAttribute);
 				meshdeform::WrinkleState state;
 				std::vector<glm::vec3> finePositions;
 				meshdeform::SolveWrinkles(
-					fine, *found->Wrinkle, positions, normals, tension, radius, state, finePositions
+					fine,
+					*found->Wrinkle,
+					positions,
+					normals,
+					tension,
+					column(found->Wrinkle->RadiusAttribute),
+					state,
+					finePositions
 				);
+				std::vector<float> fineAttributes(finePositions.size() * 16, 0.0f);
+				for (size_t v = 0; v < finePositions.size(); ++v) {
+					const uint32_t *c = &fine.CoarseTriangles[size_t(fine.BaseTriangle[v]) * 3];
+					const glm::vec3 w = fine.Barycentric[v];
+					for (size_t k = 0; k < 16; ++k)
+						fineAttributes[v * 16 + k] = attributes[c[0] * 16 + k] * w.x +
+													 attributes[c[1] * 16 + k] * w.y +
+													 attributes[c[2] * 16 + k] * w.z;
+				}
 				positions = std::move(finePositions);
+				attributes = std::move(fineAttributes);
 			}
 		}
-		out.resize(positions.size());
+		out.Positions.resize(positions.size());
 		for (size_t v = 0; v < positions.size(); ++v)
-			out[v] = core::Vector3(positions[v].x, positions[v].y, positions[v].z);
+			out.Positions[v] = core::Vector3(positions[v].x, positions[v].y, positions[v].z);
+		out.Attributes = std::move(attributes);
 		return true;
 	}
 }

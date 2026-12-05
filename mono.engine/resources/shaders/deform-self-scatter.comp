@@ -1,0 +1,27 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// SelfContact grid, per triangle: place its id in its cell's range.
+
+layout(local_size_x = 64) in;
+
+#include "deform-common.glsl"
+#include "deform-self-grid.glsl"
+
+layout(set = 0, binding = 2, std430) readonly buffer Deformed {
+	vec4 rows[];
+} deformed;
+
+layout(set = 1, binding = 0, std430) buffer Grid {
+	uint words[];
+} grid;
+
+void main() {
+	uint triangle = gl_GlobalInvocationID.x;
+	if (triangle >= deform.Counts.y) return;
+	uvec3 c = TriangleCorners(triangle);
+	vec3 middle = (deformed.rows[c.x * 3u].xyz + deformed.rows[c.y * 3u].xyz + deformed.rows[c.z * 3u].xyz) / 3.0;
+	uint cell = SelfGridHash(SelfGridCell(middle, deform.C.x));
+	uint slot = atomicAdd(grid.words[SELF_GRID_CURSORS + cell], 1u);
+	grid.words[SELF_GRID_ENTRIES + slot] = triangle;
+}

@@ -603,6 +603,17 @@ namespace engine::render {
 			const auto assignSkin = [&](uint32_t drawSlot, const scene::DrawInstance &instance) {
 				const uint32_t residentSlot = target.InstanceIndices[drawSlot];
 				const MeshEntry *mesh = State->SlotMesh[drawSlot];
+				// A part the post-skin stage deformed this frame names its record
+				// instead of a palette; the vertex stages read it already skinned.
+				if (State->MeshDeform && mesh != nullptr && residentSlot < target.SkinOffsets.size()) {
+					const uint32_t word = State->MeshDeform->SkinWord(
+						instance.SourceWorld.IsValid() ? instance.SourceWorld : viewWorld, instance.Source, *mesh
+					);
+					if (word != UINT32_MAX) {
+						target.SkinOffsets[residentSlot] = word;
+						return;
+					}
+				}
 				const uint64_t end = static_cast<uint64_t>(instance.SkinFirst) + instance.SkinCount;
 				// A palette may be longer than the slots a mesh names: a script rig
 				// binds every bone it built, and an editable mesh counts only the
