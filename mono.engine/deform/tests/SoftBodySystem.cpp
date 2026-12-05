@@ -779,3 +779,74 @@ TEST_CASE("max distance and a backstop hold MeshCloth vertices near their animat
 	REQUIRE(after);
 	CHECK(std::sqrt(((*after)[4 * 9 + 4] - centre).MagnitudeSquared()) >= 1.0f - 1e-3f);
 }
+
+namespace {
+	// Two 9 x 9 sheets over one ball, the outer 0.4 above the inner on layer
+	// 1 with `mass` and `coupling`. Returns the closest the two sheets' middles
+	// came after landing and the height of the inner sheet's middle.
+	std::pair<float, float> Layered(float mass, float coupling, bool hammock = false) {
+		Sheet sheet;
+		// As a hammock, the inner sheet hangs between two pinned rows with the
+		// ball far below.
+		const ecs::Entity ball = Unpinned(sheet, hammock ? 0.0f : 7.0f);
+		if (hammock)
+			for (const float z : {-2.0f, 2.0f})
+				for (int x = 0; x < 9; ++x) {
+					const ecs::Entity pin = sheet.Store.CreateInstance(scene::ClothPinClass());
+					sheet.Store.SetParent(pin, sheet.Cloth);
+					auto *held = sheet.Store.GetMutable<scene::ClothPin>(pin);
+					held->Center = Vector3(-2 + x * 0.5f, 0, z);
+					held->Radius = 0.1f;
+				}
+		auto *inner = sheet.Store.GetMutable<scene::MeshCloth>(sheet.Cloth);
+		inner->Friction = 0.8f;
+		inner->Thickness = 0.06f;
+		inner->Substeps = 12;
+		// The outer sheet: the same mesh on a second part 0.4 higher.
+		const ecs::Entity part = sheet.Store.CreateInstance(ecs::Classes::Find(core::Name("MeshPart")));
+		sheet.Store.GetMutable<scene::Visual>(part)->Mesh = sheet.Store.Get<scene::Visual>(sheet.Part)->Mesh;
+		sheet.Store.GetMutable<scene::Transform>(part)->Frame = core::CFrame(Vector3(0, 10.4f, 0));
+		sheet.Store.GetMutable<scene::Bounds>(part)->HalfExtent = Vector3(2, 0.01f, 2);
+		sheet.Store.GetMutable<scene::Collider>(part)->Trigger = true;
+		const ecs::Entity outer = sheet.Store.CreateInstance(scene::MeshClothClass());
+		sheet.Store.SetParent(outer, part);
+		auto *row = sheet.Store.GetMutable<scene::MeshCloth>(outer);
+		row->Body = ball;
+		row->Friction = 0.8f;
+		row->Thickness = 0.06f;
+		row->Mass = mass;
+		row->Substeps = 12;
+		auto *limits = sheet.Store.GetMutable<scene::ClothLimits>(outer);
+		limits->Layer = 1;
+		limits->LayerCoupling = coupling;
+		float closest = 1e9f;
+		for (int i = 0; i < 240; ++i) {
+			sheet.Run(1);
+			if (i < 60) continue;
+			const auto a = deform::DeformedVertices(sheet.Store, sheet.Cloth);
+			const auto b = deform::DeformedVertices(sheet.Store, outer);
+			REQUIRE(a);
+			REQUIRE(b);
+			closest = std::min(closest, (*b)[4 * 9 + 4].Y - (*a)[4 * 9 + 4].Y);
+		}
+		// How far the inner sheet's middle sank.
+		const auto a = deform::DeformedVertices(sheet.Store, sheet.Cloth);
+		return {closest, (*a)[4 * 9 + 4].Y};
+	}
+}
+
+TEST_CASE("a MeshCloth on an outer layer stays off the layer under it", "[deform]") {
+	// Rests on the inner sheet, kept off by both thicknesses, rather than
+	// passing through it onto the ball.
+	CHECK(Layered(1.0f, 0.0f).first >= 0.9f * 0.12f);
+}
+
+TEST_CASE("a heavy outer layer with coupling presses the one under it down", "[deform]") {
+	const float sagLoose = Layered(4.0f, 0.0f, true).second;
+	const float sagCoupled = Layered(4.0f, 1.0f, true).second;
+	// The hammock sags further under the weight it now carries. (A springy
+	// layer with nothing under it can still let an outer one through between
+	// substeps; offset contact, cloth-contact.md, is what closes that.)
+	UNSCOPED_INFO("middle loose " << sagLoose << " coupled " << sagCoupled);
+	CHECK(sagCoupled < sagLoose - 0.05f);
+}

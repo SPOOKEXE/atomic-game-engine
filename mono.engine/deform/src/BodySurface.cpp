@@ -352,6 +352,10 @@ namespace engine::deform {
 		const Vector3 was = Was[ia] * weights.X + Was[ib] * weights.Y + Was[ic] * weights.Z;
 		const Vector3 now = Now[ia] * weights.X + Now[ib] * weights.Y + Now[ic] * weights.Z;
 		hit.Motion = now - was;
+		hit.Corners[0] = ia;
+		hit.Corners[1] = ib;
+		hit.Corners[2] = ic;
+		hit.Weights = weights;
 		best = hit;
 		bestSquared = squared;
 	}

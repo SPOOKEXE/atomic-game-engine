@@ -23,8 +23,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <functional>
 #include <map>
 #include <mutex>
+#include <tuple>
 
 namespace engine::deform {
 
@@ -83,6 +85,13 @@ namespace engine::deform {
 			std::vector<uint32_t> Hints;
 			std::vector<uint8_t> SewnUnder;
 			bool SewnKnown = false;
+			// As a layer under others: whether its triangles face the body (so
+			// they are turned over to face away); unknown until it first has one.
+			std::optional<bool> FacesBody;
+			// One particle's mass, for how hard a layer over it pushes back.
+			float ParticleMass = 0.0f;
+			// The same against each cloth under this one, by that cloth.
+			std::map<uint64_t, std::pair<std::vector<uint32_t>, std::vector<uint8_t>>> Under;
 			// Each collider part's frame and each anchor's target at the last
 			// step, so this step sweeps from them.
 			std::map<uint64_t, CFrame> LastFrames;
@@ -195,6 +204,11 @@ namespace engine::deform {
 			// Each part some MeshCloth names as its Body, posed once a step and
 			// shared by every cloth on it.
 			std::map<uint64_t, BodySurface> Surfaces;
+			// Each MeshCloth on a Body as a surface for the layers above it,
+			// by cloth, and this step's finished layers by Body: (layer,
+			// cloth, thickness), in the order they stepped.
+			std::map<uint64_t, BodySurface> Layers;
+			std::map<uint64_t, std::vector<std::tuple<int32_t, uint64_t, float>>> Finished;
 		};
 
 		std::mutex &Lock() {
@@ -685,7 +699,9 @@ namespace engine::deform {
 			float thickness,
 			float friction,
 			float from,
-			float to
+			float to,
+			float reach = INFINITY,
+			const std::function<void(const BodySurface::Hit &, float)> &pushed = {}
 		) {
 			const size_t n = system.Count();
 			hints.resize(n, UINT32_MAX);
@@ -699,12 +715,22 @@ namespace engine::deform {
 					sewn[p] = 0;
 					continue;
 				}
-				const std::optional<BodySurface::Hit> hit = surface.Nearest(x, to, hints[p]);
+				// An open surface (a cloth under this one) has no inside away from
+				// it, so only what is within reach of it counts there.
+				const std::optional<BodySurface::Hit> hit = surface.Nearest(x, to, hints[p], -1, reach);
 				if (!hit) continue;
 				hints[p] = hit->Triangle;
 				if (hit->Distance >= 0.0f) sewn[p] = 0;
 				if (hit->Distance >= thickness) continue;
 				if (sewn[p]) continue;
+				// An open surface keeps sides: a particle already well under it (past
+				// the thickness) when the substep began is left there, so one that
+				// crossed is not shoved back through from the far side; one only
+				// pressed into the thickness is still on top and comes back out.
+				if (std::isfinite(reach)) {
+					const auto before = surface.Nearest(system.Previous[p], from, hit->Triangle, -1, reach);
+					if (before && before->Distance < -thickness) continue;
+				}
 				float push = thickness - hit->Distance;
 				Vector3 placed = x + hit->Normal * push;
 				if (surface.RegionCount() > 1) {
@@ -725,9 +751,12 @@ namespace engine::deform {
 				const Vector3 motion = (placed - system.Previous[p]) - surfaceMotion;
 				const Vector3 slide = motion - hit->Normal * motion.Dot(hit->Normal);
 				const float length = Length(slide);
-				if (length > 1e-12f && mu > 0.0f)
-					placed = placed - slide * std::min(mu * push / length, 1.0f);
+				const float rub = p < weighting.size() ? mu * std::max(weighting[p][3], 0.0f) : mu;
+				if (length > 1e-12f && rub > 0.0f)
+					placed = placed - slide * std::min(rub * push / length, 1.0f);
 				x = placed;
+				if (p < system.Touching.size()) system.Touching[p] = 1;
+				if (pushed) pushed(*hit, push);
 			}
 		}
 
@@ -863,7 +892,11 @@ namespace engine::deform {
 				job.Regions.push_back(*store.Get<scene::SoftTissueRegion>(region));
 			jobs.push_back(std::move(job));
 		});
-		std::sort(jobs.begin(), jobs.end(), [](const Job &a, const Job &b) { return a.Body.Id < b.Body.Id; });
+		// Inner layers first, so each finished cloth is there for the ones over it.
+		std::sort(jobs.begin(), jobs.end(), [](const Job &a, const Job &b) {
+			return a.Limits.Layer != b.Limits.Layer ? a.Limits.Layer < b.Limits.Layer : a.Body.Id < b.Body.Id;
+		});
+		world.Finished.clear();
 
 		// Every Body some cloth presses on, posed once for all of them; one no
 		// cloth names any more is forgotten.
@@ -1025,6 +1058,7 @@ namespace engine::deform {
 				state.Signature = signature;
 				state.MeshBuilt = false;
 				state.SewnKnown = false;
+				state.FacesBody.reset();
 				state.LastTargets.clear();
 			} else if (!state.Split.empty()) {
 				// A split copy's added vertices, posed as the middles of their ends.
@@ -1218,10 +1252,63 @@ namespace engine::deform {
 				}
 				state.SewnKnown = true;
 			}
+			// The cloths under this one on the same Body, finished this step.
+			std::vector<std::pair<const BodySurface *, std::pair<uint64_t, float>>> under;
+			if (bodySurface != nullptr)
+				for (const auto &[layer, cloth, thickness] : world.Finished[job.Contact.Id])
+					if (layer < job.Limits.Layer)
+						if (const auto found = world.Layers.find(cloth); found != world.Layers.end())
+							under.push_back({&found->second, {cloth, thickness}});
+			for (auto it = state.Under.begin(); it != state.Under.end();)
+				it =
+					std::any_of(
+						under.begin(), under.end(), [&](const auto &u) { return u.second.first == it->first; }
+					)
+						? std::next(it)
+						: state.Under.erase(it);
 			if (bodySurface != nullptr || limited) {
 				// After every substep: against the body's surface as it stands
-				// then, and within the limits.
+				// then, the cloths under it, and within the limits.
 				torn = system.Step(dt, settings, colliders, [&](float, float from, float to) {
+					for (const auto &[layer, info] : under) {
+						// Kept off by both thicknesses, within a few of them.
+						const float apart = row.Thickness + info.second;
+						auto &[hints, sewn] = state.Under[info.first];
+						// Two-way: the cloth under is pushed back by LayerCoupling of the
+						// push, by this cloth's share of the two particles' mass.
+						std::function<void(const BodySurface::Hit &, float)> pushBack;
+						const auto lower = world.Bodies.find(info.first);
+						if (job.Limits.LayerCoupling > 0.0f && lower != world.Bodies.end()) {
+							BodyState &other = lower->second;
+							const float mine = row.Mass / float(std::max<size_t>(state.Source.size(), 1));
+							const float share =
+								job.Limits.LayerCoupling * mine / std::max(mine + other.ParticleMass, 1e-9f);
+							pushBack = [&other, share](const BodySurface::Hit &hit, float push) {
+								ParticleSystem &under = other.System;
+								for (int k = 0; k < 3; ++k) {
+									const uint32_t q = hit.Corners[k];
+									if (q >= under.Count() || under.InverseMasses[q] == 0.0f) continue;
+									const float w =
+										k == 0 ? hit.Weights.X : (k == 1 ? hit.Weights.Y : hit.Weights.Z);
+									under.Positions[q] = under.Positions[q] - hit.Normal * (push * share * w);
+								}
+							};
+						}
+						SurfaceContact(
+							*layer,
+							system,
+							state.Retention,
+							state.Weighting,
+							hints,
+							sewn,
+							apart,
+							row.Friction,
+							from,
+							to,
+							apart * 4.0f,
+							pushBack
+						);
+					}
 					if (bodySurface != nullptr)
 						SurfaceContact(
 							*bodySurface,
@@ -1245,6 +1332,38 @@ namespace engine::deform {
 				// being pulled shut.
 				for (const Link &link : system.Links)
 					if (link.Torn) state.Retention[link.A] = state.Retention[link.B] = 0.0f;
+			}
+			// A cloth on a Body is a surface for the layers over it.
+			if (job.Cloth && bodySurface != nullptr) {
+				// Built from the particles themselves, so the surface's corners are
+				// particle numbers and a layer over it can push them back.
+				std::vector<Vector3> drawn(
+					system.Positions.begin(), system.Positions.begin() + long(state.Source.size())
+				);
+				std::vector<uint32_t> welded;
+				welded.reserve(state.Topology.Indices.size());
+				for (const uint32_t v : state.Topology.Indices)
+					welded.push_back(v < state.Weld.size() ? state.Weld[v] : 0);
+				// Outside, for the layers over it, is away from the body,
+				// whichever way the mesh happens to be wound.
+				if (!state.FacesBody) {
+					float facing = 0.0f;
+					const auto &indices = state.Topology.Indices;
+					for (size_t t = 0; t + 2 < indices.size(); t += 3) {
+						const Vector3 a = drawn[indices[t]], b = drawn[indices[t + 1]],
+									  c = drawn[indices[t + 2]];
+						const auto hit = bodySurface->Nearest((a + b + c) / 3.0f, 1.0f);
+						if (hit) facing += (b - a).Cross(c - a).Dot(hit->Normal);
+					}
+					state.FacesBody = facing < 0.0f;
+				}
+				std::vector<uint32_t> indices = std::move(welded);
+				if (*state.FacesBody)
+					for (size_t t = 0; t + 2 < indices.size(); t += 3)
+						std::swap(indices[t + 1], indices[t + 2]);
+				world.Layers[body.Id].Update(drawn, indices, {});
+				world.Finished[job.Contact.Id].push_back({job.Limits.Layer, body.Id, row.Thickness});
+				state.ParticleMass = row.Mass / float(std::max<size_t>(state.Source.size(), 1));
 			}
 			++stepped;
 			if (present) {
