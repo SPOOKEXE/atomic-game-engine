@@ -50,6 +50,13 @@ namespace engine::bake {
 			{2048, "Water"},
 		}};
 
+		// How a SurfaceAppearance's colour-map alpha is used.
+		constexpr std::array<RobloxEnumMember, 3> ALPHA_MODE{{
+			{0, "Overlay"},
+			{1, "Transparency"},
+			{2, "TintMask"},
+		}};
+
 		constexpr std::array<RobloxEnumMember, 6> NORMAL_ID{{
 			{0, "Right"},
 			{1, "Top"},
@@ -172,8 +179,9 @@ namespace engine::bake {
 			{3, "Random"},
 		}};
 
-		constexpr std::array<RobloxEnumProperty, 39> PROPERTIES{{
+		constexpr std::array<RobloxEnumProperty, 40> PROPERTIES{{
 			{"Part", "Shape", PART_TYPE},
+			{"SurfaceAppearance", "AlphaMode", ALPHA_MODE},
 			{"SpecialMesh", "MeshType", MESH_TYPE},
 			{"", "Material", MATERIAL},
 			{"", "Face", NORMAL_ID},
