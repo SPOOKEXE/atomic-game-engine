@@ -156,9 +156,14 @@ namespace engine::render {
 		// one on a command buffer of its own once `WETNESS_READBACK_SECONDS` have
 		// passed. Submitted ahead of the frame, it reads the state the previous
 		// frame left.
-		void Readback(RainResources &rain, WetnessEntry &entry, double seconds) {
+		// `budget` counts the readbacks this frame may still land or start: a
+		// world of many wet parts would otherwise reduce every image on one
+		// frame each half second.
+		void Readback(RainResources &rain, WetnessEntry &entry, double seconds, uint32_t &budget) {
+			if (budget == 0) return;
 			if (entry.Fence != nullptr) {
 				if (!SDL_QueryGPUFence(rain.Device, entry.Fence)) return;
+				--budget;
 				SDL_ReleaseGPUFence(rain.Device, entry.Fence);
 				entry.Fence = nullptr;
 				const auto *mapped = static_cast<const uint16_t *>(
@@ -177,10 +182,11 @@ namespace engine::render {
 					core::Metrics::Count("render.wetness.readbacks", 1);
 				}
 			}
-			if (entry.State == nullptr || entry.Reset ||
+			if (budget == 0 || entry.State == nullptr || entry.Reset ||
 				(entry.ReadSeconds >= 0.0 && seconds - entry.ReadSeconds < WETNESS_READBACK_SECONDS &&
 				 seconds >= entry.ReadSeconds))
 				return;
+			--budget;
 			const uint32_t bytes = entry.Width * entry.Height * 8u;
 			if (entry.Download == nullptr || entry.DownloadWidth != entry.Width ||
 				entry.DownloadHeight != entry.Height) {
@@ -365,8 +371,11 @@ namespace engine::render {
 		}
 		if (jobs.empty()) return true;
 
-		for (Job &job : jobs) {
-			Readback(*rain, *job.Entry, seconds);
+		// The readback budget goes round the parts from a different one each frame.
+		uint32_t readbacks = WETNESS_READBACKS_PER_FRAME;
+		for (size_t index = 0; index < jobs.size(); ++index) {
+			Job &job = jobs[(index + State->FrameCounter) % jobs.size()];
+			Readback(*rain, *job.Entry, seconds, readbacks);
 			if (!EnsureState(*rain, *job.Entry, Command)) job.Entry = nullptr;
 		}
 

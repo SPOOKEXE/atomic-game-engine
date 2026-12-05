@@ -40,8 +40,10 @@ namespace engine::render {
 	inline constexpr uint32_t RAIN_MAP_RESOLUTION = 1024;
 	// Frames between redraws of the exposure map while it rains.
 	inline constexpr uint64_t RAIN_MAP_INTERVAL_FRAMES = 4;
-	// Seconds between readbacks of one state image.
+	// Seconds between readbacks of one state image, and the readbacks a frame
+	// may land or start among all of them.
 	inline constexpr double WETNESS_READBACK_SECONDS = 0.5;
+	inline constexpr uint32_t WETNESS_READBACKS_PER_FRAME = 4;
 	// Strokes one update applies; later ones wait for the next frame.
 	inline constexpr uint32_t WETNESS_STROKES_PER_FRAME = 16;
 	// The drop grid's cells per UDIM tile side, for `SetDrops`.
