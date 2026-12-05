@@ -3038,9 +3038,11 @@ declare interface SpringBoneController extends Instance {
 	Gravity: Vector3;
 	LocalInertia: number;
 	ParticleSpeedLimit: number;
+	Radius: number;
 	RootBone: Instance;
 	SkinMesh: Instance;
 	Stiffness: number;
+	Substeps: number;
 	TeleportDistance: number;
 	TeleportMode: Enum.DeformTeleportMode;
 	TeleportRotation: number;

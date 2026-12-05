@@ -31,6 +31,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <vector>
 
 namespace engine::ecs {
 	class Store;
@@ -140,6 +141,28 @@ namespace engine::scene {
 	// The model `entity` belongs to: its ancestor just under a root service
 	// (or itself), so colliders of one character are not met by another's.
 	ecs::Entity DeformModelOf(const ecs::Store &store, ecs::Entity entity);
+
+	// One DeformCollider a deformable meets, and where it is now.
+	struct DeformColliderPlacement {
+		ecs::Entity Entity;
+		DeformCollider Row;
+		core::CFrame Frame;
+	};
+
+	// Every enabled DeformCollider whose Group is `group`, in `owner`'s model
+	// and with a frame, by entity id. None for an empty group.
+	std::vector<DeformColliderPlacement>
+	DeformCollidersOf(const ecs::Store &store, ecs::Entity owner, core::Name group);
+
+	// How deep `point` is inside the shape `row` describes placed at `frame`
+	// (negative outside), and the outward normal at the nearest surface point.
+	// A plane is the half-space below the frame's up vector.
+	float DeformColliderDepth(
+		const DeformCollider &row,
+		const core::CFrame &frame,
+		const core::Vector3 &point,
+		core::Vector3 &normal
+	);
 
 	// Called by `RegisterSceneComponents`, after everything before it.
 	void RegisterDeformColliderComponents();

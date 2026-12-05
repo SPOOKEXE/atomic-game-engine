@@ -3306,9 +3306,11 @@ declare extern type SpringBoneController extends Instance with
 	Gravity: Vector3
 	LocalInertia: number
 	ParticleSpeedLimit: number
+	Radius: number
 	RootBone: Instance
 	SkinMesh: Instance
 	Stiffness: number
+	Substeps: number
 	TeleportDistance: number
 	TeleportMode: Enum_DeformTeleportMode
 	TeleportRotation: number
