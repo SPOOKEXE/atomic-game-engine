@@ -60,13 +60,17 @@ namespace engine::ang {
 		core::Vector2 Size{};
 	};
 
+	// One change to a Graph each, applied through Graph::Apply as an Edit.
 	namespace edit {
+		// Adds a node whose id is not yet in the document.
 		struct AddNode {
 			NodeInstance Node{};
 		};
+		// Removes a node and every link touching it.
 		struct RemoveNode {
 			std::string Node{};
 		};
+		// Moves a node on the canvas.
 		struct MoveNode {
 			std::string Node{};
 			core::Vector2 Position{};
@@ -77,39 +81,49 @@ namespace engine::ang {
 			std::string Name{};
 			Value Param{};
 		};
+		// Turns a node's bypass on or off.
 		struct SetBypass {
 			std::string Node{};
 			bool Bypassed = false;
 		};
+		// Turns a node's disabled flag on or off.
 		struct SetDisabled {
 			std::string Node{};
 			bool Disabled = false;
 		};
+		// Draws a node as its header alone, or expands it again.
 		struct SetCollapsed {
 			std::string Node{};
 			bool Collapsed = false;
 		};
+		// Puts a node in a group. An empty group takes it out.
 		struct SetNodeGroup {
 			std::string Node{};
 			std::string Group{};
 		};
+		// Adds a link from an output to an input.
 		struct AddLink {
 			Link Wire{};
 		};
+		// Removes an existing link.
 		struct RemoveLink {
 			Link Wire{};
 		};
+		// Adds a group frame.
 		struct AddGroup {
 			Group Frame{};
 		};
+		// Removes a group frame. Its nodes stay and leave the group.
 		struct RemoveGroup {
 			std::string Group{};
 		};
+		// Moves or resizes a group frame.
 		struct SetGroupFrame {
 			std::string Group{};
 			core::Vector2 Position{};
 			core::Vector2 Size{};
 		};
+		// Renames a group frame's label.
 		struct SetGroupLabel {
 			std::string Group{};
 			std::string Label{};
@@ -145,6 +159,8 @@ namespace engine::ang {
 		EditRecord Record{};
 	};
 
+	// One authored graph document. Changed only through Apply, Load and Upgrade, and
+	// compiled into a Plan by Compile.
 	class Graph {
 	  public:
 		std::span<const NodeInstance> Nodes() const {

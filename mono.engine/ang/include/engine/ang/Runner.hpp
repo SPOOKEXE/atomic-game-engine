@@ -89,6 +89,7 @@ namespace engine::ang {
 
 	struct RunReport;
 
+	// The run a PreRun or PostRun hook fires for.
 	struct RunInfo {
 		uint64_t RunNumber = 0;
 		Domain Runs = Domain::Tool;
@@ -121,6 +122,7 @@ namespace engine::ang {
 		std::function<void(const NodeInfo &, ComputeResult &)> PostCompute{};
 	};
 
+	// How one node ended a run, its time and the bytes its outputs hold.
 	struct NodeReport {
 		NodeStatus Status = NodeStatus::Idle;
 		std::string Note{};
@@ -128,6 +130,7 @@ namespace engine::ang {
 		size_t Bytes = 0;
 	};
 
+	// What one Runner::Run did: counts per outcome, time, memory and a report per node.
 	struct RunReport {
 		uint64_t RunNumber = 0;
 		size_t Ran = 0;
@@ -161,6 +164,7 @@ namespace engine::ang {
 		NodeStatus Outcome = NodeStatus::Idle;
 	};
 
+	// One run's node visits, as RunTimeline keeps it.
 	struct TimelineRun {
 		uint64_t RunNumber = 0;
 		double Milliseconds = 0.0;
@@ -185,6 +189,7 @@ namespace engine::ang {
 		std::deque<TimelineRun> History{};
 	};
 
+	// The bytes one node's retained outputs hold, from Runner::Memory.
 	struct NodeMemory {
 		// Bytes this node's outputs hold now.
 		size_t Current = 0;
@@ -233,6 +238,7 @@ namespace engine::ang {
 		bool Stopping = false;
 	};
 
+	// Memory budget, time and byte limits, timeline length and worker pool for a Runner.
 	struct RunnerOptions {
 		// Retained output budget in bytes; zero is unlimited.
 		size_t BudgetBytes = 0;
@@ -259,6 +265,8 @@ namespace engine::ang {
 
 	struct AsyncJob;
 
+	// Runs a compiled Plan, keeping outputs between runs so unchanged nodes are
+	// served from cache and Async work lands on a later Run.
 	class Runner {
 	  public:
 		explicit Runner(Plan plan, RunnerOptions options = {});

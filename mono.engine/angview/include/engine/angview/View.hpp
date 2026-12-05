@@ -46,6 +46,7 @@ namespace engine::angview {
 		H,
 	};
 
+	// Modifier keys held during a pointer or key event.
 	struct Modifiers {
 		bool Shift = false;
 		bool Control = false;
@@ -54,6 +55,7 @@ namespace engine::angview {
 
 	enum class HitKind : uint8_t { None, Node, Port, Link, Group };
 
+	// What lies under a point: a node, port, link, group or nothing.
 	struct Hit {
 		HitKind Kind = HitKind::None;
 		std::string Node{};
@@ -101,6 +103,7 @@ namespace engine::angview {
 		std::string Note{};
 	};
 
+	// One interactive view of a Graph. A painter forwards input to it and draws Paint().
 	class View {
 	  public:
 		View(ang::Graph &graph, const ang::Registry &registry, Theme theme = Theme::Dark());

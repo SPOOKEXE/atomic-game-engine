@@ -29,6 +29,7 @@ namespace engine::angview {
 	enum class PortShape : uint8_t { Circle, Square, Diamond };
 	enum class WireStyle : uint8_t { Bezier, Straight, Orthogonal };
 
+	// Colours, sizes and shapes for every part of a node graph view.
 	struct Theme {
 		std::string Name{};
 

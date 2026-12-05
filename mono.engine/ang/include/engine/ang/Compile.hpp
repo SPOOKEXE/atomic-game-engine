@@ -32,6 +32,7 @@ namespace engine::ang {
 
 	const char *Describe(DiagnosticCode code);
 
+	// One reason Compile refused, naming the node and port where it applies.
 	struct Diagnostic {
 		DiagnosticCode Code = DiagnosticCode::Graph;
 		graphcore::CompileStatus GraphStatus = graphcore::CompileStatus::Ok;
@@ -42,6 +43,7 @@ namespace engine::ang {
 		std::vector<std::string> Cycle{};
 	};
 
+	// Which domain the plan runs in, and the size limits Compile refuses past.
 	struct CompileOptions {
 		Domain Runs = Domain::Tool;
 		size_t MaximumNodes = 4096;
@@ -63,6 +65,7 @@ namespace engine::ang {
 		std::function<Value(const Value &)> Convert{};
 	};
 
+	// One input port of a planned node, with its default and the outputs it reads.
 	struct PlannedInput {
 		std::string Port{};
 		TypeId Type{};
@@ -71,6 +74,7 @@ namespace engine::ang {
 		std::vector<PlannedSource> Sources{};
 	};
 
+	// One node of a Plan, resolved against its definition and flattened out of subgraphs.
 	struct PlannedNode {
 		// Flattened id; subgraph members read "outer/inner".
 		std::string Id{};
@@ -93,6 +97,7 @@ namespace engine::ang {
 		uint64_t Hash = 0;
 	};
 
+	// A compiled graph: flattened nodes in dependency waves, ready for a Runner.
 	class Plan {
 	  public:
 		Domain Runs = Domain::Tool;
@@ -117,6 +122,7 @@ namespace engine::ang {
 		std::unordered_map<std::string, uint32_t> Index{};
 	};
 
+	// Whether Compile accepted the graph, and why not when it refused.
 	struct CompileResult {
 		bool Ok = false;
 		std::vector<Diagnostic> Diagnostics{};

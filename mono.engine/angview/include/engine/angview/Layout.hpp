@@ -16,6 +16,7 @@
 
 namespace engine::angview {
 
+	// An axis-aligned rectangle from Min to Max, graph or view space.
 	struct Rect {
 		core::Vector2 Min{};
 		core::Vector2 Max{};
@@ -34,6 +35,7 @@ namespace engine::angview {
 		Rect Union(const Rect &other) const;
 	};
 
+	// Where one port of a laid-out node sits, and its type.
 	struct PortLayout {
 		std::string Name{};
 		ang::TypeId Type{};
@@ -42,6 +44,7 @@ namespace engine::angview {
 		core::Vector2 Centre{};
 	};
 
+	// One node's bounds, title and ports in graph space, as Layout::Build places it.
 	struct NodeLayout {
 		std::string Id{};
 		std::string Title{};
