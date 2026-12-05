@@ -239,7 +239,8 @@ namespace client {
 
 		// Applies an input still held when the replay runs out of inputs, over
 		// no time: its edges (a jump) register without moving the pose.
-		void FinishTimedReplay(LocalPlayerPrediction &prediction, TimedReplay &replay, Store *store = nullptr) {
+		void
+		FinishTimedReplay(LocalPlayerPrediction &prediction, TimedReplay &replay, Store *store = nullptr) {
 			if (!replay.Held) return;
 			AdvanceLocalPlayerPrediction(prediction, *replay.Held, 0.0f, store);
 			replay.Held.reset();

@@ -336,10 +336,12 @@ namespace client {
 				return true;
 			};
 			bool wanted = false;
-			store.Each<const engine::gui::Label>([&](engine::ecs::Entity entity, const engine::gui::Label &label) {
+			store.Each<const engine::gui::Label>([&](engine::ecs::Entity entity,
+													 const engine::gui::Label &label) {
 				if (wanted) return;
 				const auto *entry = store.Get<engine::gui::Entry>(entity);
-				const bool text = !label.Text.empty() || (entry != nullptr && !entry->PlaceholderText.empty());
+				const bool text =
+					!label.Text.empty() || (entry != nullptr && !entry->PlaceholderText.empty());
 				wanted = text && shown(entity);
 			});
 			return wanted;
