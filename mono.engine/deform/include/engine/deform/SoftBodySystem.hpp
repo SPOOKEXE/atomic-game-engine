@@ -78,6 +78,10 @@ namespace engine::deform {
 	// rebuilds; with `PlaceVertex`, a pinned vertex is a grab handle.
 	bool PinVertex(ecs::Store &store, ecs::Entity body, uint32_t vertex, bool pinned);
 
+	// How many particles the body simulates: its welded vertices, or with a
+	// MeshCloth's ProxyEdge, the reduced mesh's. Nullopt before it has stepped.
+	std::optional<size_t> ParticleCount(const ecs::Store &store, ecs::Entity body);
+
 	// How many surface edges have torn.
 	size_t TornEdges(const ecs::Store &store, ecs::Entity body);
 

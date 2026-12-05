@@ -3,6 +3,7 @@
 #include "DeformColliders.hpp"
 #include "Inertia.hpp"
 #include "ParticleView.hpp"
+#include "Proxy.hpp"
 
 #include <engine/assets/Builtin.hpp>
 #include <engine/deform/BodySurface.hpp>
@@ -26,6 +27,7 @@
 #include <functional>
 #include <map>
 #include <mutex>
+#include <set>
 #include <tuple>
 
 namespace engine::deform {
@@ -102,6 +104,9 @@ namespace engine::deform {
 			// A MeshCloth's per-particle weights from its WeightAttribute:
 			// (move, max distance scale, backstop scale, friction scale).
 			std::vector<std::array<float, 4>> Weighting;
+			// With a proxy, how each drawn vertex rides it, and its triangles.
+			std::vector<detail::ProxyBinding> Binding;
+			std::vector<uint32_t> ProxyTriangles;
 		};
 
 		// One body to step: a SoftBody as authored, or a MeshSoftBody read as
@@ -253,10 +258,12 @@ namespace engine::deform {
 			}
 		}
 
+		// `proxyEdge` above 0 simulates a cloth's reduced mesh (see Proxy.hpp).
 		void Build(
 			BodyState &state,
 			const scene::SoftBody &row,
-			const std::vector<std::pair<scene::SoftBodyLayer, CFrame>> &layers
+			const std::vector<std::pair<scene::SoftBodyLayer, CFrame>> &layers,
+			float proxyEdge
 		) {
 			ParticleSystem &system = state.System;
 			system = ParticleSystem();
@@ -268,8 +275,8 @@ namespace engine::deform {
 
 			// Weld seam duplicates so the body stays closed.
 			std::map<std::array<int64_t, 3>, uint32_t> welded;
-			state.Weld.assign(vertices, 0);
-			state.Source.clear();
+			std::vector<uint32_t> weld(vertices, 0), first;
+			std::vector<Vector3> at;
 			for (size_t v = 0; v < vertices; ++v) {
 				const Vector3 &p = state.Rest[v];
 				const std::array<int64_t, 3> key{
@@ -277,16 +284,41 @@ namespace engine::deform {
 					int64_t(std::llround(p.Y / cell)),
 					int64_t(std::llround(p.Z / cell))
 				};
-				const auto found = welded.find(key);
-				if (found != welded.end()) {
-					state.Weld[v] = found->second;
-					continue;
+				const auto [found, added] = welded.emplace(key, uint32_t(at.size()));
+				if (added) {
+					at.push_back(p);
+					first.push_back(uint32_t(v));
 				}
-				const uint32_t particle = system.AddParticle(p, 1.0f);
-				welded[key] = particle;
-				state.Weld[v] = particle;
-				state.Source.push_back(uint32_t(v));
+				weld[v] = found->second;
 			}
+			// A cloth with a proxy edge simulates a coarser mesh: short edges
+			// collapsed, never removing a pinned vertex.
+			std::vector<uint32_t> into(at.size());
+			for (uint32_t w = 0; w < into.size(); ++w)
+				into[w] = w;
+			if (state.Cloth && proxyEdge > 0.0f) {
+				std::vector<uint32_t> triangles;
+				const auto &indices = state.Topology.Indices;
+				for (size_t t = 0; t + 2 < indices.size(); t += 3) {
+					const uint32_t a = weld[indices[t]], b = weld[indices[t + 1]], c = weld[indices[t + 2]];
+					if (a != b && b != c && a != c) triangles.insert(triangles.end(), {a, b, c});
+				}
+				std::vector<uint8_t> keep(at.size(), 0);
+				for (uint32_t w = 0; w < at.size(); ++w)
+					for (const auto &pin : state.Pins)
+						if (Length(at[w] - Vector3(pin[0], pin[1], pin[2])) <= pin[3]) keep[w] = 1;
+				into = detail::ReduceMesh(at, triangles, keep, proxyEdge);
+			}
+			std::vector<uint32_t> particleOf(at.size(), UINT32_MAX);
+			state.Source.clear();
+			for (uint32_t w = 0; w < at.size(); ++w) {
+				if (into[w] != w) continue;
+				particleOf[w] = system.AddParticle(at[w], 1.0f);
+				state.Source.push_back(first[w]);
+			}
+			state.Weld.assign(vertices, 0);
+			for (size_t v = 0; v < vertices; ++v)
+				state.Weld[v] = particleOf[into[weld[v]]];
 			const uint32_t surface = uint32_t(system.Count());
 			Vector3 centroid;
 			for (uint32_t p = 0; p < surface; ++p)
@@ -524,6 +556,21 @@ namespace engine::deform {
 			};
 		}
 
+		// Each Mesh vertex where the body has it now: on its particle, or riding
+		// the proxy.
+		std::vector<Vector3> DrawnPositions(const BodyState &state) {
+			std::vector<Vector3> out;
+			if (!state.Binding.empty()) {
+				const std::span<const Vector3> proxy(state.System.Positions.data(), state.Source.size());
+				detail::EvaluateBinding(state.Binding, proxy, state.ProxyTriangles, out);
+				return out;
+			}
+			out.resize(state.Weld.size());
+			for (size_t v = 0; v < out.size(); ++v)
+				out[v] = state.System.Positions[state.Weld[v]];
+			return out;
+		}
+
 		// The surface particles (not the centre) and how each is drawn with
 		// ShowParticles: pinned where held fully, touching where it met
 		// something this step.
@@ -574,8 +621,9 @@ namespace engine::deform {
 			}
 			std::vector<Vector3> local(state.Captured.Local);
 			if (preview != scene::SoftBodyPreview::Rest) {
+				const std::vector<Vector3> drawn = DrawnPositions(state);
 				for (size_t v = 0; v < n; ++v) {
-					const Vector3 offset = state.System.Positions[state.Weld[v]] - state.Rest[v];
+					const Vector3 offset = drawn[v] - state.Rest[v];
 					const std::optional<scene::VertexLinear> inverse = Inverse(state.Linear[v]);
 					if (!inverse) continue;
 					local[v] =
@@ -622,9 +670,8 @@ namespace engine::deform {
 						*to = *from;
 			}
 			const auto &topology = state.Topology;
-			std::vector<Vector3> positions(topology.Positions.size());
-			for (size_t v = 0; v < positions.size(); ++v)
-				positions[v] = state.System.Positions[state.Weld[v]];
+			std::vector<Vector3> positions = DrawnPositions(state);
+			positions.resize(topology.Positions.size());
 			std::vector<uint32_t> indices;
 			const size_t torn = Untorn(state, indices);
 			// Particle spheres move every vertex, so drawing them rebuilds.
@@ -998,6 +1045,7 @@ namespace engine::deform {
 			signature = Mix(signature, &job.Resolution, sizeof(job.Resolution));
 			signature = Mix(signature, &job.Cloth, sizeof(job.Cloth));
 			signature = Mix(signature, &job.Limits.WeightAttribute, sizeof(job.Limits.WeightAttribute));
+			signature = Mix(signature, &job.Limits.ProxyEdge, sizeof(job.Limits.ProxyEdge));
 			for (const scene::ClothPin &pin : job.Pins)
 				signature = Mix(signature, &pin, sizeof(pin));
 			for (const scene::SoftTissueRegion &region : job.Regions)
@@ -1019,7 +1067,25 @@ namespace engine::deform {
 						{centre.X, centre.Y, centre.Z, pin.Radius, std::clamp(pin.Strength, 0.0f, 1.0f)}
 					);
 				}
-				Build(state, row, layers);
+				Build(state, row, layers, job.Cloth ? job.Limits.ProxyEdge : 0.0f);
+				// The drawn mesh rides the proxy when the two differ.
+				state.Binding.clear();
+				state.ProxyTriangles.clear();
+				if (state.Source.size() < state.Weld.size() && job.Cloth && job.Limits.ProxyEdge > 0.0f) {
+					std::set<std::array<uint32_t, 3>> seen;
+					const auto &indices = state.Topology.Indices;
+					for (size_t t = 0; t + 2 < indices.size(); t += 3) {
+						const uint32_t a = state.Weld[indices[t]], b = state.Weld[indices[t + 1]],
+									   c = state.Weld[indices[t + 2]];
+						if (a == b || b == c || a == c) continue;
+						std::array<uint32_t, 3> key{a, b, c};
+						std::rotate(key.begin(), std::min_element(key.begin(), key.end()), key.end());
+						if (seen.insert(key).second)
+							state.ProxyTriangles.insert(state.ProxyTriangles.end(), {a, b, c});
+					}
+					const std::span<const Vector3> proxy(state.System.Positions.data(), state.Source.size());
+					state.Binding = detail::BindToProxy(state.Rest, proxy, state.ProxyTriangles);
+				}
 				// A weight attribute fixes, frees or loosens each vertex; a
 				// particle takes the most held of the vertices welded into it.
 				state.Weighting.clear();
@@ -1390,18 +1456,16 @@ namespace engine::deform {
 	std::optional<std::vector<Vector3>> DeformedVertices(const ecs::Store &store, ecs::Entity body) {
 		const BodyState *state = Find(store, body);
 		if (state == nullptr) return std::nullopt;
-		std::vector<Vector3> out(state->Weld.size());
-		for (size_t v = 0; v < out.size(); ++v)
-			out[v] = state->System.Positions[state->Weld[v]];
-		return out;
+		return DrawnPositions(*state);
 	}
 
 	std::optional<std::vector<float>> Displacements(const ecs::Store &store, ecs::Entity body) {
 		const BodyState *state = Find(store, body);
 		if (state == nullptr) return std::nullopt;
+		const std::vector<Vector3> drawn = DrawnPositions(*state);
 		std::vector<float> out(state->Weld.size());
 		for (size_t v = 0; v < out.size(); ++v)
-			out[v] = Length(state->System.Positions[state->Weld[v]] - state->Rest[v]);
+			out[v] = Length(drawn[v] - state->Rest[v]);
 		return out;
 	}
 
@@ -1481,6 +1545,12 @@ namespace engine::deform {
 			state->Pinned.erase(held);
 		}
 		return true;
+	}
+
+	std::optional<size_t> ParticleCount(const ecs::Store &store, ecs::Entity body) {
+		const BodyState *state = Find(store, body);
+		if (state == nullptr) return std::nullopt;
+		return state->Source.size();
 	}
 
 	size_t TornEdges(const ecs::Store &store, ecs::Entity body) {
