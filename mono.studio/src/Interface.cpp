@@ -837,7 +837,11 @@ namespace studio {
 				panel != nullptr ? panel->Hovered || panel->Panning : ViewportHovered || ViewportPanning;
 
 			if (DrivePlayer(
-					world, mine && pointer, mine && (panel != nullptr ? panel->Active : ViewportActive), mine
+					world,
+					mine && pointer,
+					mine && (panel != nullptr ? panel->Active : ViewportActive),
+					mine,
+					&PanelPreview(index).Device
 				)) {
 				played = index;
 			}
@@ -1289,6 +1293,17 @@ namespace studio {
 		target.Width = static_cast<uint32_t>(std::lround(std::max(size.x, 1.0f) * density));
 		target.Height = static_cast<uint32_t>(std::lround(std::max(size.y, 1.0f) * density));
 
+		// An emulated device asks for its own shape: its aspect at this panel's
+		// density, or its physical pixels. The picture is then fitted inside the
+		// panel like any other, which is what letterboxes a phone.
+		if (const DeviceEmulation &device = PanelPreview(index).Device; device.Active()) {
+			const EmulatedDisplay display = ResolveEmulatedDisplay(
+				device, static_cast<float>(target.Width), static_cast<float>(target.Height)
+			);
+			target.Width = display.PixelWidth;
+			target.Height = display.PixelHeight;
+		}
+
 		// **The texture the renderer holds now, and it is usually this frame's
 		// picture rather than the last one's.** imgui records its draw lists
 		// before the renderer runs, so what is bound here is whatever texture
@@ -1329,6 +1344,9 @@ namespace studio {
 				ImVec2(extent.U, extent.V)
 			);
 			ImGui::Dummy(size);
+			DrawDeviceGuides(
+				index, glm::vec2{minimum.x, minimum.y}, glm::vec2{imageRect.Size.x, imageRect.Size.y}
+			);
 		} else {
 			// Only the first frame has no complete image to retain.
 			ImGui::Dummy(size);
@@ -1526,6 +1544,20 @@ namespace studio {
 			if (simulating && statistics.Simulation.Valid) {
 				ImGui::SameLine();
 				ImGui::Text("  sim %.0f tps", static_cast<double>(statistics.Simulation.Rate));
+			}
+			// The emulated device, so a letterboxed picture says why it is one.
+			if (const DeviceEmulation &device = PanelPreview(index).Device; device.Active()) {
+				const DevicePreset &preset = device.Selected();
+				const float width = device.Rotated ? preset.Height : preset.Width;
+				const float height = device.Rotated ? preset.Width : preset.Height;
+				ImGui::Text(
+					"%.*s   %.0f x %.0f @%gx",
+					static_cast<int>(preset.Name.size()),
+					preset.Name.data(),
+					static_cast<double>(width),
+					static_cast<double>(height),
+					static_cast<double>(preset.PixelRatio)
+				);
 			}
 			ImGui::PopStyleColor();
 
@@ -1768,6 +1800,7 @@ namespace studio {
 		ImGui::MenuItem("CPU Heap", nullptr, &ShowHeap);
 		ImGui::MenuItem("GPU Heap", nullptr, &ShowGpuHeap);
 		ImGui::MenuItem("GUI Preview Controls", nullptr, &ShowGuiPreviewControls);
+		DrawDeviceMenu();
 		ImGui::MenuItem("Ground Grid", nullptr, &ShowGrid);
 		ImGui::MenuItem("Direction Gizmo", nullptr, &ShowDirectionGizmo);
 		ImGui::MenuItem("3D Cursor", nullptr, &ShowCursor);

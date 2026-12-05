@@ -3339,9 +3339,7 @@ namespace studio {
 			return false;
 		}
 
-		ViewportState *viewport = ExtraAt(index);
-		GuiPreviewSettings &preview = viewport != nullptr ? viewport->GuiPreview : MainGuiPreview;
-		const char *profiles[] = {"Desktop", "Phone", "Tablet"};
+		GuiPreviewSettings &preview = PanelPreview(index);
 		const char *states[] = {"State", "Hover", "Pressed"};
 		bool capturesPointer = false;
 		const auto capture = [&] {
@@ -3349,12 +3347,7 @@ namespace studio {
 		};
 
 		ImGui::SetCursorScreenPos(ImVec2(position.x, position.y));
-		ImGui::SetNextItemWidth(100.0f);
-		int profile = static_cast<int>(preview.Profile);
-		if (ImGui::Combo("##gui-preview-profile", &profile, profiles, 3)) {
-			preview.Profile = static_cast<GuiPreviewProfile>(profile);
-		}
-		capture();
+		capturesPointer = DrawDeviceControls(index);
 		ImGui::SetNextItemWidth(70.0f);
 		ImGui::DragFloat("##gui-interface-scale", &preview.InterfaceScale, 0.01f, 0.1f, 4.0f, "UI %.2f");
 		capture();

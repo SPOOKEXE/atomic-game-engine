@@ -970,8 +970,8 @@ namespace studio {
 		static bool Selected(const Editor &editor, engine::ecs::Entity frame) {
 			return editor.Selection.size() == 1 && editor.Selection.front() == frame;
 		}
-		static void SetProfile(Editor &editor, GuiPreviewProfile profile) {
-			editor.MainGuiPreview.Profile = profile;
+		static void SetDevice(Editor &editor, std::string_view id) {
+			editor.MainGuiPreview.Device.Select(*FindDevicePreset(id));
 		}
 		static void Pick(Editor &editor, float x, float y) {
 			PanelProjection panel;
@@ -2802,7 +2802,7 @@ TEST_CASE(
 		store.Set(frame, element);
 	});
 	studio::ViewportGuiControlsProbe::PrepareAuthoring(editor, world, frame);
-	studio::ViewportGuiControlsProbe::SetProfile(editor, studio::GuiPreviewProfile::Phone);
+	studio::ViewportGuiControlsProbe::SetDevice(editor, "phone-notch");
 	const auto draw = [&](float x, float y, bool down) {
 		auto &io = ImGui::GetIO();
 		io.AddMousePosEvent(x, y);
@@ -4058,7 +4058,7 @@ TEST_CASE("each viewport remembers an independent camera per world", "[studio][v
 
 TEST_CASE("GUI preview profiles resolve viewer-local screen metrics", "[studio][viewports]") {
 	studio::GuiPreviewSettings phone;
-	phone.Profile = studio::GuiPreviewProfile::Phone;
+	phone.Device.Select(*studio::FindDevicePreset("phone-notch"));
 	phone.InterfaceScale = 1.5f;
 	phone.TextScale = 1.25f;
 	const engine::gui::Screen screen = studio::ResolveGuiPreviewScreen(phone, 800.0f, 600.0f);

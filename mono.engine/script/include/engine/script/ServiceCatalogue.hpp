@@ -318,6 +318,13 @@ namespace engine::script {
 	// @since v0.26
 	const ServiceSurface &PhysicsServiceSurface();
 
+	// `VRService`: whether a headset is present and where its tracked head and
+	// hands are, over `scene::HeadsetState`. Studio's device emulator writes
+	// that resource; an XR runtime adapter would write the same one.
+	//
+	// @since v0.26
+	const ServiceSurface &VRServiceSurface();
+
 	// `SettingsService`, the client-only script seam for named ESC menu rows.
 	// `SetMenuAction` returns the filtered activation signal, while remove and
 	// clear affect presentation without owning a second callback table.

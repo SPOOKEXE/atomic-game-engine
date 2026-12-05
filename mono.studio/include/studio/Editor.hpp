@@ -1582,9 +1582,20 @@ namespace studio {
 		// @param pointer Whether this selected panel owns the pointer.
 		// @param active  Whether a drag started in it is still held.
 		// @param selected Whether this viewport has keyboard and controller input.
+		// @param device   The panel's device emulation, or null to leave the
+		//                 world's device as it is. An emulated device decides
+		//                 which input kinds reach the world and stands the
+		//                 author's keys in for a pad or a headset.
 		// @return `true` when this took the frame, so the free camera must not.
 	  public:
-		bool DrivePlayer(WorldId world, bool pointer, bool active, bool selected);
+		bool DrivePlayer(
+			WorldId world, bool pointer, bool active, bool selected, DeviceEmulation *device = nullptr
+		);
+
+		// The device emulation and GUI preview settings of one viewport panel.
+		//
+		// @param index Which viewport panel; zero is the main one.
+		GuiPreviewSettings &PanelPreview(size_t index);
 
 	  private:
 		// Releases every played world's transient input while a modal owns the
@@ -1985,6 +1996,22 @@ namespace studio {
 		// Draws the editor's GUI preview controls before the viewport surface
 		// claims input, and reports whether those controls own the pointer.
 		bool DrawViewportGuiControls(size_t index, glm::vec2 position);
+
+		// Draws the emulated device's safe-area guide, cutouts, home indicator
+		// and title-safe frame over a panel's picture. Nothing for the panel
+		// preset or with guides off.
+		//
+		// @param index    Which viewport panel.
+		// @param imageMin The picture's top-left in display pixels.
+		// @param imageSize The picture's size in display pixels.
+		void DrawDeviceGuides(size_t index, glm::vec2 imageMin, glm::vec2 imageSize);
+
+		// The device picker and its options, inside the preview controls.
+		// Reports whether one of them owns the pointer.
+		bool DrawDeviceControls(size_t index);
+
+		// The View > Device menu: the main panel's device picker.
+		void DrawDeviceMenu();
 
 		// How one panel maps between the world and itself, this frame.
 		//

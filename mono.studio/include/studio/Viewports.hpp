@@ -33,6 +33,7 @@
 #include <cstdint>
 #include <span>
 #include <string_view>
+#include <studio/DeviceEmulator.hpp>
 #include <studio/Projection.hpp>
 #include <unordered_map>
 
@@ -42,14 +43,14 @@ namespace engine::ecs {
 
 namespace studio {
 
-	// Device canvas selected for an editor-only GUI preview.
-	enum class GuiPreviewProfile : uint8_t { Desktop, Phone, Tablet };
 	// Viewer-only interaction state supplied to GUI compilation.
 	enum class GuiPreviewState : uint8_t { None, Hovered, Pressed };
-	// Editor-only device, scale, locale, and interaction settings for one GUI preview.
+	// Editor-only device, scale, locale, and interaction settings for one
+	// viewport panel. The device is the emulator's: it shapes the picture and
+	// the interface canvas in Edit, and the played world's devices in Play.
 	struct GuiPreviewSettings {
-		// Device profile that determines the preview canvas.
-		GuiPreviewProfile Profile = GuiPreviewProfile::Desktop;
+		// The emulated device that determines the canvas.
+		DeviceEmulation Device;
 		// Scale applied to interface geometry.
 		float InterfaceScale = 1.0f;
 		// Scale applied to interface text.
@@ -61,7 +62,8 @@ namespace studio {
 		// fed into CompileRequest and never changes authored interaction state.
 		GuiPreviewState State = GuiPreviewState::None;
 	};
-	// Resolves the GUI canvas visible within a viewport panel.
+	// Resolves the GUI canvas visible within a viewport panel: the panel itself,
+	// or the emulated device's logical canvas and safe area.
 	engine::gui::Screen
 	ResolveGuiPreviewScreen(GuiPreviewSettings settings, float panelWidth, float panelHeight);
 

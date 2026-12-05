@@ -219,6 +219,8 @@ TEST_CASE("what a machine works out for itself is not sent", "[replication][defa
 	CHECK(LocalToTheClient("scene.ControllerState"));
 	CHECK(LocalToTheClient("scene.TouchState"));
 	CHECK(LocalToTheClient("scene.LocalPlayer"));
+	CHECK(LocalToTheClient("scene.DeviceProfile"));
+	CHECK(LocalToTheClient("scene.HeadsetState"));
 
 	// A viewer's own occlusion fade. Sending it would put one client's
 	// poppercam on every other client's screen.

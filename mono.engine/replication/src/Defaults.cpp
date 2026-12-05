@@ -299,10 +299,11 @@ namespace engine::replication {
 			return true;
 		}
 
-		// A client's own input and its own identity. Sending the server's copy
+		// A client's own input, device and identity. Sending the server's copy
 		// would tell every client what some other machine is pressing.
 		if (component == "scene.InputState" || component == "scene.ControllerState" ||
-			component == "scene.TouchState" || component == "scene.LocalPlayer") {
+			component == "scene.TouchState" || component == "scene.LocalPlayer" ||
+			component == "scene.DeviceProfile" || component == "scene.HeadsetState") {
 			return true;
 		}
 

@@ -45,6 +45,7 @@
 #include <engine/scene/characters/CharacterState.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/characters/Device.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/content/ShaderLens.hpp>
@@ -2054,6 +2055,112 @@ TEST_CASE("a client viewport hands its keyboard to the character", "[studio][pla
 	// A world that is not a client's is never played, whatever is held over it:
 	// the authority's own panel is the server's view and WASD flies its camera.
 	CHECK_FALSE(editor.DrivePlayer(authority, true, false, true));
+
+	editor.Runs.clear();
+	editor.Universe.reset();
+	engine::parallel::Jobs::Stop();
+}
+
+TEST_CASE("an emulated console plays the keyboard as a pad", "[studio][playlink][device]") {
+	Frame frame;
+
+	studio::Editor editor;
+	editor.Universe = std::make_unique<Universe>();
+
+	engine::parallel::Jobs::Start(1);
+	engine::scene::RegisterSceneComponents();
+
+	WorldSettings settings;
+	settings.Name = Name("Scene");
+	settings.TickRate = TICK_RATE;
+	const WorldId authority = editor.Universe->Create(settings);
+	editor.Universe->Enter(authority, [](Store &store, engine::ecs::Scheduler &systems) {
+		engine::scene::RegisterSceneClasses();
+		engine::scene::InstallServices(store);
+		engine::physics::PreparePhysicsWorld(store);
+		engine::physics::RegisterPhysicsSystems(systems);
+		engine::scene::PrepareGravity(store);
+		engine::scene::RegisterGravitySystem(systems);
+		engine::scene::RegisterOwnershipSystem(systems);
+		engine::physics::RegisterCharacterSystems(systems);
+
+		engine::scene::PartDesc floor;
+		floor.Size = Vector3{200.0f, 4.0f, 200.0f};
+		floor.Frame = CFrame(Vector3{0.0f, -2.0f, 0.0f});
+		floor.Simulated = false;
+		const Entity ground = engine::scene::MakePart(store, floor);
+		store.SetInstanceName(ground, "SpawnLocation");
+		store.SetParent(ground, engine::scene::WorkspaceOf(store));
+	});
+
+	auto link = std::make_unique<PlayLink>();
+	std::string error;
+	REQUIRE(link->Start(*editor.Universe, authority, TICK_RATE, error, "client 1"));
+	const WorldId replica = link->ReplicaWorld();
+	studio::Editor::WorldRun run;
+	run.World = authority;
+	run.Mode = studio::RunMode::Play;
+	run.Links.push_back(std::move(link));
+	editor.Runs.push_back(std::move(run));
+	PlayLink &live = *editor.Runs.front().Links.front();
+
+	studio::DeviceEmulation console;
+	console.Select(*studio::FindDevicePreset("console-1080"));
+
+	// The device reaches the world before the body does: a control script
+	// picks its scheme on start.
+	CHECK_FALSE(editor.DrivePlayer(replica, false, false, true, &console));
+	editor.Universe->Enter(replica, [](Store &store) {
+		const auto *device = store.Resource<engine::scene::DeviceProfile>();
+		REQUIRE(device != nullptr);
+		CHECK(device->TenFoot);
+		CHECK(device->Has(engine::scene::DeviceInput::Gamepad));
+	});
+
+	for (int beat = 0; beat < 8; beat++) {
+		live.Step(*editor.Universe);
+		editor.Universe->Tick(FRAME_SECONDS);
+	}
+
+	frame.HoldKey(editor, SDLK_W, true);
+	frame.HoldKey(editor, SDLK_SPACE, true);
+	CHECK(editor.DrivePlayer(replica, true, false, true, &console));
+	editor.Universe->Enter(replica, [](Store &store) {
+		const auto *input = store.Resource<engine::scene::InputState>();
+		const auto *controllers = store.Resource<engine::scene::ControllerState>();
+		REQUIRE(input != nullptr);
+		REQUIRE(controllers != nullptr);
+		// A console has no keyboard, so the keys are not keys...
+		CHECK_FALSE(input->IsKeyDown(engine::scene::KeyCode::W));
+		// ...they are the pad.
+		const engine::scene::ControllerSlot &pad = controllers->Slots[0];
+		CHECK(pad.Connected);
+		CHECK(pad.IsDown(engine::scene::ControllerButton::A));
+		CHECK(pad.Axes[static_cast<size_t>(engine::scene::ControllerAxis::LeftY)] == -1.0f);
+		CHECK(input->LastSource == engine::scene::InputSource::Gamepad1);
+	});
+
+	// Back to the panel preset: the device goes and the keyboard is a keyboard.
+	console.Select(0);
+	CHECK(editor.DrivePlayer(replica, true, false, true, &console));
+	editor.Universe->Enter(replica, [](Store &store) {
+		CHECK_FALSE(store.HasResource<engine::scene::DeviceProfile>());
+		const auto *input = store.Resource<engine::scene::InputState>();
+		REQUIRE(input != nullptr);
+		CHECK(input->IsKeyDown(engine::scene::KeyCode::W));
+	});
+
+	// A headset writes its tracked poses into the world.
+	studio::DeviceEmulation headset;
+	headset.Select(*studio::FindDevicePreset("vr-pc"));
+	headset.Headset.Yaw = 0.5f;
+	CHECK(editor.DrivePlayer(replica, true, false, true, &headset));
+	editor.Universe->Enter(replica, [](Store &store) {
+		const auto *tracked = store.Resource<engine::scene::HeadsetState>();
+		REQUIRE(tracked != nullptr);
+		CHECK(tracked->Tracked[static_cast<size_t>(engine::scene::UserCFrame::Head)]);
+		CHECK(tracked->Pose(engine::scene::UserCFrame::Head).LookVector().X < 0.0f);
+	});
 
 	editor.Runs.clear();
 	editor.Universe.reset();

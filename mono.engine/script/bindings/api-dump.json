@@ -4031,6 +4031,16 @@
 			"tags": ["Service"]
 		},
 		{
+			"name": "VRService",
+			"members": [
+				{"kind":"method","name":"GetUserCFrame","parameters":[{"name":"userCFrame","type":"Enum.UserCFrame"}],"returns":"CFrame"},
+				{"kind":"method","name":"GetUserCFrameEnabled","parameters":[{"name":"userCFrame","type":"Enum.UserCFrame"}],"returns":"boolean"},
+				{"kind":"method","name":"RecenterUserHeadCFrame","parameters":[],"returns":"()"},
+				{"kind":"property","name":"VREnabled","type":"boolean","writable":false}
+			],
+			"tags": ["Service"]
+		},
+		{
 			"name": "Vector2",
 			"members": [
 				{"kind":"property","name":"Magnitude","type":"number","writable":true},
@@ -5012,6 +5022,15 @@
 			]
 		},
 		{
+			"name": "UserCFrame",
+			"items": [
+				{"name":"Head","value":0},
+				{"name":"LeftHand","value":1},
+				{"name":"RightHand","value":2},
+				{"name":"Floor","value":3}
+			]
+		},
+		{
 			"name": "UserInputState",
 			"items": [
 				{"name":"Begin","value":0},
@@ -5423,6 +5442,13 @@
 			"languages": ["luau","javascript"]
 		},
 		{
+			"name": "VRService",
+			"type": "VRService",
+			"capabilities": ["input"],
+			"availability": "always",
+			"languages": ["luau","javascript"]
+		},
+		{
 			"name": "Workspace",
 			"type": "Workspace",
 			"capabilities": [],
@@ -5789,6 +5815,11 @@
 			"name": "UserInputService",
 			"kind": "value",
 			"type": "UserInputServiceType"
+		},
+		{
+			"name": "VRService",
+			"kind": "value",
+			"type": "VRService"
 		},
 		{
 			"name": "Vector2",
@@ -6207,7 +6238,7 @@
 		{
 			"name": "DataModel",
 			"fields": [
-				{"name":"GetService","type":"<T>(self: DataModel, service: (\"AffordanceService\" | \"ChangeHistoryService\" | \"CharacterService\" | \"ChatService\" | \"CollectionService\" | \"ComputeService\" | \"ContentService\" | \"ContextActionService\" | \"CrossWorldService\" | \"DataSceneService\" | \"DataStoreService\" | \"Debris\" | \"GeometryService\" | \"GltfService\" | \"HttpService\" | \"KinematicsService\" | \"Lighting\" | \"MemoryStoreService\" | \"MessagingService\" | \"NodeGraphService\" | \"PhysicsService\" | \"Players\" | \"ProceduralService\" | \"RenderPipelineService\" | \"ReplicatedFirst\" | \"ReplicatedStorage\" | \"RunService\" | \"Selection\" | \"ServerScriptService\" | \"ServerStorage\" | \"SettingsService\" | \"SoundService\" | \"StarterCharacterScripts\" | \"StarterGui\" | \"StarterPack\" | \"StarterPlayer\" | \"StarterPlayerScripts\" | \"Teams\" | \"TeleportService\" | \"TweenService\" | \"UpdateCadenceService\" | \"UserInputService\" | \"Workspace\") & T) -> index<Services, T>"},
+				{"name":"GetService","type":"<T>(self: DataModel, service: (\"AffordanceService\" | \"ChangeHistoryService\" | \"CharacterService\" | \"ChatService\" | \"CollectionService\" | \"ComputeService\" | \"ContentService\" | \"ContextActionService\" | \"CrossWorldService\" | \"DataSceneService\" | \"DataStoreService\" | \"Debris\" | \"GeometryService\" | \"GltfService\" | \"HttpService\" | \"KinematicsService\" | \"Lighting\" | \"MemoryStoreService\" | \"MessagingService\" | \"NodeGraphService\" | \"PhysicsService\" | \"Players\" | \"ProceduralService\" | \"RenderPipelineService\" | \"ReplicatedFirst\" | \"ReplicatedStorage\" | \"RunService\" | \"Selection\" | \"ServerScriptService\" | \"ServerStorage\" | \"SettingsService\" | \"SoundService\" | \"StarterCharacterScripts\" | \"StarterGui\" | \"StarterPack\" | \"StarterPlayer\" | \"StarterPlayerScripts\" | \"Teams\" | \"TeleportService\" | \"TweenService\" | \"UpdateCadenceService\" | \"UserInputService\" | \"VRService\" | \"Workspace\") & T) -> index<Services, T>"},
 				{"name":"JobId","type":"string"},
 				{"name":"Workspace","type":"Workspace"}
 			]
@@ -6782,6 +6813,7 @@
 				{"name":"TweenService","type":"TweenService"},
 				{"name":"UpdateCadenceService","type":"UpdateCadenceService"},
 				{"name":"UserInputService","type":"UserInputServiceType"},
+				{"name":"VRService","type":"VRService"},
 				{"name":"Workspace","type":"Workspace"}
 			]
 		},

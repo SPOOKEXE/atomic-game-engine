@@ -2715,6 +2715,15 @@ namespace studio {
 			lens.MaxImageHeight = client::SCREENSHOT_HEIGHT;
 		}
 
+		// **Native resolution means the device's pixels, past the camera's
+		// ceiling.** The ceiling is there to keep an editor panel cheap; an
+		// author who asked to see a 4K console's cost asked to pay it.
+		const DeviceEmulation &device = PanelPreview(viewport).Device;
+		if (device.Active() && device.NativeResolution && !screenshotFrame) {
+			lens.MaxImageWidth = std::max(lens.MaxImageWidth, target.Width);
+			lens.MaxImageHeight = std::max(lens.MaxImageHeight, target.Height);
+		}
+
 		const ViewportTargetSize targetSize = ResolveViewportTargetSize(
 			target.Width,
 			target.Height,
@@ -2760,6 +2769,23 @@ namespace studio {
 						lens = *found;
 					}
 				});
+			}
+
+			// **An emulated headset draws from the head.** The camera is where
+			// the player stands; the tracked head turns on top of it, which is
+			// what a headset's head-locked camera does. Presentation only: the
+			// camera row the scripts own is not moved.
+			if (device.Active() && device.Offers(engine::scene::DeviceInput::Headset) &&
+				IsReplicaWorld(shown)) {
+				Universe->Enter(shown, [&](const Store &store) {
+					if (const auto *headset = store.Resource<engine::scene::HeadsetState>()) {
+						eye = eye * headset->Pose(engine::scene::UserCFrame::Head);
+					}
+				});
+				const float fieldOfView = ResolveEmulatedDisplay(device, 1.0f, 1.0f).FieldOfViewRadians;
+				if (fieldOfView > 0.0f) {
+					lens.FieldOfViewRadians = fieldOfView;
+				}
 			}
 
 			behaviourEye = diagnostics.ResolveBehaviourFrame(eye, [](engine::core::CFrame &) {});

@@ -931,6 +931,9 @@ end
 declare extern type Enum_UIFlexMode extends EnumItem with
 end
 
+declare extern type Enum_UserCFrame extends EnumItem with
+end
+
 declare extern type Enum_UserInputState extends EnumItem with
 end
 
@@ -1599,6 +1602,12 @@ declare Enum: {
 		Shrink: Enum_UIFlexMode,
 		Fill: Enum_UIFlexMode,
 		Custom: Enum_UIFlexMode,
+	},
+	UserCFrame: {
+		Head: Enum_UserCFrame,
+		LeftHand: Enum_UserCFrame,
+		RightHand: Enum_UserCFrame,
+		Floor: Enum_UserCFrame,
 	},
 	UserInputState: {
 		Begin: Enum_UserInputState,
@@ -5444,6 +5453,23 @@ declare extern type PhysicsService with
 	function GetCollisionGroups(self): { CollisionGroup }
 end
 
+-- A headset's presence and its tracked head and hands, emulated by Studio's
+-- device emulator or read from a runtime. Poses are in tracking space with
+-- the neutral head at the origin.
+declare extern type VRService with
+	-- Whether a headset is present and tracking.
+	read VREnabled: boolean
+
+	-- The tracked pose, or the identity when it is not tracked.
+	function GetUserCFrame(self, userCFrame: Enum_UserCFrame): CFrame
+
+	-- Whether this point is tracked now.
+	function GetUserCFrameEnabled(self, userCFrame: Enum_UserCFrame): boolean
+
+	-- Makes where the head is looking the new forward.
+	function RecenterUserHeadCFrame(self): ()
+end
+
 declare DataSceneService: DataSceneService
 declare ContentService: ContentService
 declare CollectionService: CollectionService
@@ -5453,6 +5479,7 @@ declare KinematicsService: KinematicsService
 declare GeometryService: GeometryService
 declare SoundService: SoundService
 declare PhysicsService: PhysicsService
+declare VRService: VRService
 declare TweenService: TweenService
 declare Debris: Debris
 
@@ -5717,6 +5744,7 @@ type Services = {
 	RenderPipelineService: RenderPipelineService,
 	SoundService: SoundService,
 	PhysicsService: PhysicsService,
+	VRService: VRService,
 	UserInputService: UserInputServiceType,
 	MemoryStoreService: MemoryStoreService,
 	DataStoreService: DataStoreService,

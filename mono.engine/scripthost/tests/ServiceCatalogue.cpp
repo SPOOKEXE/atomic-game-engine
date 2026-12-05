@@ -316,6 +316,7 @@ TEST_CASE("every service member is reachable in both languages", "[scripting][se
 		  "LastInputTypeChanged"}},
 		{"SoundService", {"GetListener", "SetListener"}, {"Volume"}},
 		{"PhysicsService", {"GetCollisionGroup", "GetCollisionGroups"}, {"CollisionGroupCount"}},
+		{"VRService", {"GetUserCFrame", "GetUserCFrameEnabled", "RecenterUserHeadCFrame"}, {"VREnabled"}},
 		{"ContextActionService",
 		 {"BindAction",
 		  "BindActionAtPriority",

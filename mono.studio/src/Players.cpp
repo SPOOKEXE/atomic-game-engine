@@ -69,10 +69,12 @@ namespace studio {
 		}
 	}
 
-	bool Editor::DrivePlayer(WorldId world, bool pointer, bool active, bool selected) {
+	bool
+	Editor::DrivePlayer(WorldId world, bool pointer, bool active, bool selected, DeviceEmulation *device) {
 		if (!world.IsValid() || !IsReplicaWorld(world)) {
 			return false;
 		}
+		using engine::scene::DeviceInput;
 
 		ImGuiIO &io = ImGui::GetIO();
 
@@ -85,9 +87,72 @@ namespace studio {
 		const bool driving = selected && !io.WantTextInput;
 		const bool ownsPointer = driving && (pointer || active);
 
+		// What the emulated device lets through. The panel preset lets
+		// everything through, so an unemulated panel plays as it always has.
+		const bool emulating = device != nullptr && device->Active();
+		const bool keyboard = !emulating || device->Offers(DeviceInput::Keyboard);
+		const bool mouse = !emulating || device->Offers(DeviceInput::Mouse);
+		const bool pad = emulating && device->Offers(DeviceInput::Gamepad);
+		const bool headset = emulating && device->Offers(DeviceInput::Headset);
+
+		// A headset's head and hands move before the frame is written, so the
+		// pose a script reads is this frame's.
+		if (headset && ownsPointer) {
+			HeadsetTarget target = HeadsetTarget::None;
+			if (io.KeyCtrl && io.KeyShift && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+				target = HeadsetTarget::LeftHand;
+			} else if (io.KeyCtrl && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+				target = HeadsetTarget::RightHand;
+			} else if (ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
+				target = HeadsetTarget::Head;
+			}
+			const float wheel = target == HeadsetTarget::Head ? 0.0f : io.MouseWheel;
+			StepHeadsetRig(device->Headset, target, glm::vec2{io.MouseDelta.x, io.MouseDelta.y}, wheel);
+		}
+
+		// Right drag on a pad-only device is the right stick, at full tilt
+		// for a quick flick of the mouse.
+		constexpr float LOOK_PER_PIXEL = 0.08f;
+		glm::vec2 look{0.0f};
+		if (pad && !mouse && !headset && ownsPointer && ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
+			look = glm::clamp(
+				glm::vec2{io.MouseDelta.x, io.MouseDelta.y} * LOOK_PER_PIXEL,
+				glm::vec2{-1.0f},
+				glm::vec2{1.0f}
+			);
+		}
+
 		bool drove = false;
 
 		Universe->Enter(world, [&](Store &store) {
+			// The device is the world's whether or not anybody is in it yet: a
+			// control script picks its scheme on start, before the body arrives.
+			if (device != nullptr) {
+				if (emulating) {
+					store.SetResource(DeviceProfileFor(*device));
+				} else if (store.HasResource<engine::scene::DeviceProfile>()) {
+					store.RemoveResource<engine::scene::DeviceProfile>();
+				}
+				if (headset) {
+					if (!store.HasResource<engine::scene::HeadsetState>()) {
+						engine::scene::HeadsetState fresh;
+						fresh.RecenterRequests = device->SeenRecenter;
+						store.SetResource(fresh);
+					}
+					auto *tracked = store.ResourceMutable<engine::scene::HeadsetState>();
+					// `VRService:RecenterUserHeadCFrame()` makes where the head
+					// is looking the new forward.
+					if (tracked->RecenterRequests != device->SeenRecenter) {
+						device->SeenRecenter = tracked->RecenterRequests;
+						device->Headset.Yaw = 0.0f;
+						device->Headset.Pitch = 0.0f;
+					}
+					WriteHeadset(device->Headset, *tracked);
+				} else if (store.HasResource<engine::scene::HeadsetState>()) {
+					store.RemoveResource<engine::scene::HeadsetState>();
+				}
+			}
+
 			auto *input = store.ResourceMutable<InputState>();
 			if (input == nullptr || !HasBody(store)) {
 				return;
@@ -119,6 +184,9 @@ namespace studio {
 			input->Focused = driving;
 
 			if (!driving) {
+				if (device != nullptr) {
+					device->Pad = {};
+				}
 				input->Pressed = {};
 				input->PressedButtons = 0;
 				if (auto *controllers = store.ResourceMutable<engine::scene::ControllerState>();
@@ -140,17 +208,24 @@ namespace studio {
 			// While a TextBox has the keyboard, keys are typing: nobody moves
 			// and no `InputBegan` fires for them, as in the client.
 			if (engine::gui::FocusedTextBox(store) != engine::ecs::NULL_ENTITY) input->Down = {};
+
+			// The keys as typed, before a device without a keyboard hides them:
+			// an emulated pad reads them.
+			InputState typed;
+			typed.Down = input->Down;
+			if (!keyboard) input->Down = {};
 			if (input->Down.Any()) input->LastSource = engine::scene::InputSource::Keyboard;
 
 			// The pointer moves the camera while the right button is held or a
 			// script has locked it, which is the camera script's rule; this
 			// forwards the motion in both cases and the button state.
-			if (ownsPointer && ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
+			if (mouse && ownsPointer && ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
 				input->Buttons = static_cast<uint8_t>(1u << static_cast<uint8_t>(MouseButton::Right));
 				input->LastSource = engine::scene::InputSource::MouseButton2;
 			}
-			if (ownsPointer && (ImGui::IsMouseDown(ImGuiMouseButton_Right) ||
-								input->Behaviour != engine::scene::MouseBehavior::Default))
+			if (mouse && ownsPointer &&
+				(ImGui::IsMouseDown(ImGuiMouseButton_Right) ||
+				 input->Behaviour != engine::scene::MouseBehavior::Default))
 				input->MouseDelta = {io.MouseDelta.x, io.MouseDelta.y};
 
 			// **The left button as well, as of v0.15**, because a played world
@@ -158,12 +233,12 @@ namespace studio {
 			// one made a studio Play a place where aiming worked and shooting
 			// silently did not - which is the class of divergence `just
 			// client-smoke` exists to catch, one input along.
-			if (ownsPointer && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+			if (mouse && ownsPointer && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
 				input->Buttons |= static_cast<uint8_t>(1u << static_cast<uint8_t>(MouseButton::Left));
 				input->LastSource = engine::scene::InputSource::MouseButton1;
 			}
 
-			input->WheelDelta = ownsPointer ? io.MouseWheel : 0.0f;
+			input->WheelDelta = mouse && ownsPointer ? io.MouseWheel : 0.0f;
 			if (input->WheelDelta != 0.0f) {
 				input->LastSource = engine::scene::InputSource::MouseWheel;
 			}
@@ -190,6 +265,16 @@ namespace studio {
 				*controllers = PlayedInput->Translator.Controllers();
 				if (controllers->HasFrameEvents()) {
 					input->LastSource = PlayedInput->Translator.State().LastSource;
+				}
+
+				// A device with a pad and no pad plugged in gets the keyboard's.
+				// A real pad always wins, so plugging one in mid-play just works.
+				if (pad && !controllers->AnyConnected()) {
+					EmulateGamepad(typed, look, device->Pad);
+					controllers->Slots[0] = device->Pad;
+					if (controllers->HasFrameEvents()) {
+						input->LastSource = engine::scene::InputSource::Gamepad1;
+					}
 				}
 				for (size_t index = 0; index < engine::scene::MAX_CONTROLLERS; index++) {
 					controllers->Slots[index].PressedButtons |= latched[index];

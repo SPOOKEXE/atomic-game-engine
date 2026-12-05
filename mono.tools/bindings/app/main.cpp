@@ -2809,6 +2809,23 @@ declare extern type PhysicsService with
 	function GetCollisionGroups(self): { CollisionGroup }
 end
 
+-- A headset's presence and its tracked head and hands, emulated by Studio's
+-- device emulator or read from a runtime. Poses are in tracking space with
+-- the neutral head at the origin.
+declare extern type VRService with
+	-- Whether a headset is present and tracking.
+	read VREnabled: boolean
+
+	-- The tracked pose, or the identity when it is not tracked.
+	function GetUserCFrame(self, userCFrame: Enum_UserCFrame): CFrame
+
+	-- Whether this point is tracked now.
+	function GetUserCFrameEnabled(self, userCFrame: Enum_UserCFrame): boolean
+
+	-- Makes where the head is looking the new forward.
+	function RecenterUserHeadCFrame(self): ()
+end
+
 declare DataSceneService: DataSceneService
 declare ContentService: ContentService
 declare CollectionService: CollectionService
@@ -2818,6 +2835,7 @@ declare KinematicsService: KinematicsService
 declare GeometryService: GeometryService
 declare SoundService: SoundService
 declare PhysicsService: PhysicsService
+declare VRService: VRService
 declare TweenService: TweenService
 declare Debris: Debris
 
@@ -4097,6 +4115,7 @@ declare task: {
 		// typecheck error.
 		out << "\tSoundService: SoundService,\n";
 		out << "\tPhysicsService: PhysicsService,\n";
+		out << "\tVRService: VRService,\n";
 		out << "\tUserInputService: UserInputServiceType,\n";
 		out << "\tMemoryStoreService: MemoryStoreService,\n";
 		out << "\tDataStoreService: DataStoreService,\n";
@@ -4600,6 +4619,23 @@ declare interface PhysicsService {
 
 	// Every group, in registration order, `Default` first.
 	GetCollisionGroups(): CollisionGroup[];
+}
+
+// A headset's presence and its tracked head and hands, emulated by Studio's
+// device emulator or read from a runtime. Poses are in tracking space with
+// the neutral head at the origin.
+declare interface VRService {
+	// Whether a headset is present and tracking.
+	readonly VREnabled: boolean;
+
+	// The tracked pose, or the identity when it is not tracked.
+	GetUserCFrame(userCFrame: Enum.UserCFrame): CFrame;
+
+	// Whether this point is tracked now.
+	GetUserCFrameEnabled(userCFrame: Enum.UserCFrame): boolean;
+
+	// Makes where the head is looking the new forward.
+	RecenterUserHeadCFrame(): void;
 }
 
 declare type EngineAttribute =
@@ -6178,6 +6214,7 @@ declare const SettingsService: SettingsService;
 declare const UserInputService: UserInputService;
 declare const SoundService: SoundService;
 declare const PhysicsService: PhysicsService;
+declare const VRService: VRService;
 
 // The world this script runs on. `game` is the universe above it.
 declare const workspace: Workspace;
@@ -7133,6 +7170,7 @@ declare const task: {
 		out << "\t\t(service: \"UserInputService\"): UserInputService;\n";
 		out << "\t\t(service: \"SoundService\"): SoundService;\n";
 		out << "\t\t(service: \"PhysicsService\"): PhysicsService;\n";
+		out << "\t\t(service: \"VRService\"): VRService;\n";
 
 		// Studio's selection, a plugin host global that `GetService` finds first.
 		out << "\t\t(service: \"Selection\"): SelectionService;\n";

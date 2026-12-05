@@ -5053,6 +5053,7 @@
 		{"name": "UIDragDetectorDragStyleResponse", "members": ["Offset", "Scale", "CustomOffset", "CustomScale"]},
 		{"name": "UIFlexAlignment", "members": ["None", "Fill", "SpaceAround", "SpaceBetween", "SpaceEvenly"]},
 		{"name": "UIFlexMode", "members": ["None", "Grow", "Shrink", "Fill", "Custom"]},
+		{"name": "UserCFrame", "members": ["Head", "LeftHand", "RightHand", "Floor"]},
 		{"name": "UserInputState", "members": ["Begin", "Change", "End"]},
 		{"name": "UserInputType", "members": ["MouseButton1", "MouseButton2", "MouseButton3", "Keyboard", "MouseMovement", "MouseWheel", "Gamepad1", "Gamepad2", "Gamepad3", "Gamepad4", "Gamepad5", "Gamepad6", "Gamepad7", "Gamepad8", "Touch"]},
 		{"name": "VerticalAlignment", "members": ["Top", "Center", "Bottom"]},

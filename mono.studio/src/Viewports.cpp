@@ -18,28 +18,10 @@ namespace studio {
 
 	engine::gui::Screen
 	ResolveGuiPreviewScreen(GuiPreviewSettings settings, float panelWidth, float panelHeight) {
-		engine::gui::Screen screen;
-		switch (settings.Profile) {
-		case GuiPreviewProfile::Desktop:
-			screen.Width = panelWidth;
-			screen.Height = panelHeight;
-			break;
-		case GuiPreviewProfile::Phone:
-			screen.Width = 390.0f;
-			screen.Height = 844.0f;
-			screen.SafeArea.Top = 47.0f;
-			screen.SafeArea.Bottom = 34.0f;
-			break;
-		case GuiPreviewProfile::Tablet:
-			screen.Width = 1024.0f;
-			screen.Height = 1366.0f;
-			screen.SafeArea.Top = 24.0f;
-			screen.SafeArea.Bottom = 20.0f;
-			break;
-		}
-		screen.InterfaceScale = std::max(0.1f, settings.InterfaceScale);
-		screen.TextScale = std::max(0.1f, settings.TextScale);
-		return screen;
+		return ResolveEmulatedDisplay(
+				   settings.Device, panelWidth, panelHeight, settings.InterfaceScale, settings.TextScale
+		)
+			.Screen;
 	}
 
 	glm::vec2 GuiPreviewControlsPosition(glm::vec2 imageMinimum) {

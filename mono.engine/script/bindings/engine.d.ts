@@ -451,6 +451,23 @@ declare interface PhysicsService {
 	GetCollisionGroups(): CollisionGroup[];
 }
 
+// A headset's presence and its tracked head and hands, emulated by Studio's
+// device emulator or read from a runtime. Poses are in tracking space with
+// the neutral head at the origin.
+declare interface VRService {
+	// Whether a headset is present and tracking.
+	readonly VREnabled: boolean;
+
+	// The tracked pose, or the identity when it is not tracked.
+	GetUserCFrame(userCFrame: Enum.UserCFrame): CFrame;
+
+	// Whether this point is tracked now.
+	GetUserCFrameEnabled(userCFrame: Enum.UserCFrame): boolean;
+
+	// Makes where the head is looking the new forward.
+	RecenterUserHeadCFrame(): void;
+}
+
 declare type EngineAttribute =
 	| boolean
 	| number
@@ -643,6 +660,7 @@ declare namespace Enum {
 	interface UIDragDetectorDragStyleResponse extends EnumItem { readonly __enum: "UIDragDetectorDragStyleResponse"; }
 	interface UIFlexAlignment extends EnumItem { readonly __enum: "UIFlexAlignment"; }
 	interface UIFlexMode extends EnumItem { readonly __enum: "UIFlexMode"; }
+	interface UserCFrame extends EnumItem { readonly __enum: "UserCFrame"; }
 	interface UserInputState extends EnumItem { readonly __enum: "UserInputState"; }
 	interface UserInputType extends EnumItem { readonly __enum: "UserInputType"; }
 	interface VerticalAlignment extends EnumItem { readonly __enum: "VerticalAlignment"; }
@@ -1285,6 +1303,12 @@ declare namespace Enum {
 		readonly Shrink: UIFlexMode;
 		readonly Fill: UIFlexMode;
 		readonly Custom: UIFlexMode;
+	};
+	const UserCFrame: {
+		readonly Head: UserCFrame;
+		readonly LeftHand: UserCFrame;
+		readonly RightHand: UserCFrame;
+		readonly Floor: UserCFrame;
 	};
 	const UserInputState: {
 		readonly Begin: UserInputState;
@@ -4986,6 +5010,7 @@ declare const SettingsService: SettingsService;
 declare const UserInputService: UserInputService;
 declare const SoundService: SoundService;
 declare const PhysicsService: PhysicsService;
+declare const VRService: VRService;
 
 // The world this script runs on. `game` is the universe above it.
 declare const workspace: Workspace;
@@ -5231,6 +5256,7 @@ declare const game: {
 		(service: "UserInputService"): UserInputService;
 		(service: "SoundService"): SoundService;
 		(service: "PhysicsService"): PhysicsService;
+		(service: "VRService"): VRService;
 		(service: "Selection"): SelectionService;
 		(service: "RenderPipelineService"): RenderPipelineService;
 	};
