@@ -1097,6 +1097,23 @@ namespace engine::render {
 			Statistics.Dispatches++;
 		}
 		(void)base;
+		// The program's results replace the stage's shape and channels.
+		const std::array<std::pair<std::string_view, const Buffer *>, 2> results{{
+			{"Result", &entry.Deformed[entry.Current]},
+			{"AttributeResult", &entry.Attributes},
+		}};
+		SDL_GPUCopyPass *copy = nullptr;
+		for (const auto &[name, target] : results) {
+			const auto owned = program.Owned.find(std::string(name));
+			if (owned == program.Owned.end() || owned->second.Handle == nullptr) continue;
+			const uint32_t bytes =
+				std::min(owned->second.Bytes, name == "Result" ? vertices * 48u : vertices * 64u);
+			if (copy == nullptr) copy = SDL_BeginGPUCopyPass(command);
+			const SDL_GPUBufferLocation source{owned->second.Handle, 0};
+			const SDL_GPUBufferLocation destination{target->Handle, 0};
+			SDL_CopyGPUBufferToBuffer(copy, &source, &destination, bytes, false);
+		}
+		if (copy != nullptr) SDL_EndGPUCopyPass(copy);
 	}
 
 	void MeshDeformStage::State::Poll() {

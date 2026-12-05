@@ -14,7 +14,15 @@
 //                 memory channels
 //   MeshDeformer  under a part: runs a `ComputeService` graph (named by
 //                 `Program`, defined in the same world) over the stage's
-//                 buffers
+//                 buffers. Buffers the graph declares by these names are the
+//                 stage's own: `Deformed`, `Previous` and `Rest` (F32x4, three
+//                 rows a vertex: position, normal, tangent; world space),
+//                 `Attributes` (F32x4, four rows a vertex), `Adjacency` (U32,
+//                 one-ring starts then neighbours) and `Active` (U32, the
+//                 vertex ids, its count the dispatch). They are inputs
+//                 (declared External); the graph writes its new shape to
+//                 `Result` (as `Deformed`) and channels to `AttributeResult`
+//                 (as `Attributes`), which replace the stage's after it runs.
 //
 // `MeshPart.ContactField` (a brick resolution, 0 off) makes a mesh part a
 // contactor by a narrow-band signed distance brick baked from its triangles,
