@@ -1,6 +1,7 @@
 #include "LodPreview.hpp"
 #include "PropertyWidgets.hpp"
 
+#include <engine/core/Metrics.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/EnumTable.hpp>
 #include <engine/ecs/Schema.hpp>
@@ -28,6 +29,7 @@
 #include <studio/Editor.hpp>
 #include <studio/Projection.hpp>
 #include <studio/PropertySelection.hpp>
+#include <studio/SimulationInspection.hpp>
 #include <studio/Widgets.hpp>
 #include <vector>
 
@@ -408,6 +410,143 @@ namespace studio {
 			return edit;
 		}
 
+		// What the Simulation section shows for one selected instance. Gathered
+		// inside the selection's `Enter`; the tier row of a replica's character
+		// is read afterwards from its authority, so the two enters never nest.
+		struct SimulationSection {
+			Entity Humanoid;
+			std::optional<engine::scene::CharacterFidelity> Tier;
+			// Whether `Tier` came from the authority world rather than the
+			// selection's own.
+			bool FromAuthority = false;
+			Entity Animator;
+			std::vector<AnimatorTrackEntry> Tracks;
+			bool JointPastCap = false;
+			JointCapView Cap;
+
+			bool Empty() const {
+				return Humanoid == NULL_ENTITY && !JointPastCap;
+			}
+		};
+
+		SimulationSection GatherSimulationSection(Store &store, Entity instance) {
+			SimulationSection section;
+			section.Humanoid = CharacterHumanoidOf(store, instance);
+			if (section.Humanoid != NULL_ENTITY) {
+				if (const auto *row = engine::scene::FidelityOf(store, section.Humanoid)) section.Tier = *row;
+				section.Animator = AnimatorOfHumanoid(store, section.Humanoid);
+				section.Tracks = AnimatorTracks(store, section.Animator);
+			}
+			if (JointPastCap(store, instance)) {
+				section.JointPastCap = true;
+				section.Cap = ReadJointCap(store);
+			}
+			return section;
+		}
+
+		// Tier, reason and schedule of a character, its animator's tracks, and
+		// why a joint is inactive past the cap.
+		void DrawSimulationSection(const SimulationSection &section) {
+			if (section.Empty()) return;
+			if (!ImGui::CollapsingHeader(
+					"Simulation###simulation-inspection", ImGuiTreeNodeFlags_DefaultOpen
+				))
+				return;
+			constexpr ImGuiTableFlags FLAGS = ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg;
+			const auto row = [](const char *label, auto &&value) {
+				ImGui::TableNextRow();
+				ImGui::TableNextColumn();
+				ImGui::TextUnformatted(label);
+				ImGui::TableNextColumn();
+				value();
+			};
+
+			if (section.JointPastCap) {
+				ImGui::PushStyleColor(ImGuiCol_Text, engine::ui::WarningColour());
+				ImGui::TextWrapped(
+					"inactive: past the joint cap. %llu joints, cap %llu, %llu left out; the lowest entity "
+					"ids are solved",
+					static_cast<unsigned long long>(section.Cap.Joints),
+					static_cast<unsigned long long>(section.Cap.Cap),
+					static_cast<unsigned long long>(section.Cap.Inactive)
+				);
+				ImGui::PopStyleColor();
+			}
+			if (section.Humanoid == NULL_ENTITY) return;
+
+			if (!section.Tier) {
+				ImGui::TextDisabled(
+					"no tier row: the world is not running, or character.tier has not reached it"
+				);
+			} else if (ImGui::BeginTable("##character-tier", 2, FLAGS)) {
+				const engine::scene::CharacterFidelity &tier = *section.Tier;
+				row("tier", [&] {
+					ImGui::PushStyleColor(ImGuiCol_Text, ImU32(TierColour(tier.Tier)));
+					ImGui::TextUnformatted(engine::scene::DescribeTier(tier.Tier).data());
+					ImGui::PopStyleColor();
+					if (section.FromAuthority) {
+						ImGui::SameLine();
+						ImGui::TextDisabled("from the authority");
+					}
+				});
+				row("reason",
+					[&] { ImGui::TextUnformatted(engine::scene::DescribeReason(tier.Reason).data()); });
+				row("interval", [&] { ImGui::Text("every %u ticks", tier.Interval); });
+				row("last step", [&] {
+					ImGui::Text(
+						"tick %llu, covering %u",
+						static_cast<unsigned long long>(tier.LastStepTick),
+						tier.StepTicks
+					);
+				});
+				if (tier.Important) row("important", [] { ImGui::TextUnformatted("held at Full"); });
+				if (tier.PromotedUntilTick > 0)
+					row("promoted until", [&] {
+						ImGui::Text("tick %llu", static_cast<unsigned long long>(tier.PromotedUntilTick));
+					});
+				// Process-wide gauges: with several worlds the last one ticked wins.
+				const auto stepped = engine::core::Metrics::GetGauge("character.step.stepped");
+				const auto micros = engine::core::Metrics::GetGauge("character.step.microseconds");
+				if (stepped && micros)
+					row("step cost", [&] {
+						ImGui::Text("%.0f us for %.0f characters", micros->Value, stepped->Value);
+						if (ImGui::IsItemHovered())
+							ImGui::SetTooltip(
+								"The last character.step of any world, not this character alone."
+							);
+					});
+				ImGui::EndTable();
+			}
+
+			if (section.Animator == NULL_ENTITY) return;
+			ImGui::SeparatorText("Animator");
+			if (section.Tracks.empty()) {
+				ImGui::TextDisabled("no tracks loaded");
+				return;
+			}
+			if (ImGui::BeginTable("##animator-tracks", 4, FLAGS)) {
+				ImGui::TableSetupColumn("clip", ImGuiTableColumnFlags_WidthStretch);
+				ImGui::TableSetupColumn("priority");
+				ImGui::TableSetupColumn("weight");
+				ImGui::TableSetupColumn("speed");
+				ImGui::TableHeadersRow();
+				for (const AnimatorTrackEntry &track : section.Tracks) {
+					ImGui::TableNextRow();
+					const bool playing = track.Row.Playing && !track.Row.Stopping;
+					if (!playing) ImGui::PushStyleColor(ImGuiCol_Text, engine::ui::MutedColour());
+					ImGui::TableNextColumn();
+					ImGui::TextUnformatted(track.Clip.IsValid() ? Label(track.Clip) : "(none)");
+					ImGui::TableNextColumn();
+					ImGui::TextUnformatted(DescribePriority(track.Row.Priority).data());
+					ImGui::TableNextColumn();
+					ImGui::Text("%.2f", static_cast<double>(track.Row.Weight));
+					ImGui::TableNextColumn();
+					ImGui::Text("%.2f", static_cast<double>(track.Row.Speed));
+					if (!playing) ImGui::PopStyleColor();
+				}
+				ImGui::EndTable();
+			}
+		}
 	}
 
 	void Editor::DrawShaderCapabilities(
@@ -1031,6 +1170,7 @@ namespace studio {
 			Name Label;
 		};
 		std::optional<SelectedShader> selectedShader;
+		SimulationSection simulation;
 
 		const bool authoritative = AuthorityOf(SelectionWorld) == EditAuthority::Authoritative;
 		uint64_t selectionContext = SelectionWorld.Index;
@@ -1635,7 +1775,18 @@ namespace studio {
 			ImGui::PopID();
 			if (Selection.size() == 1 && store.Get<engine::scene::ImageGraph>(Selection.front()) != nullptr)
 				DrawImageGraphInstanceInputs(store, Selection.front());
+			if (Selection.size() == 1) simulation = GatherSimulationSection(store, Selection.front());
 		});
+		// A replica has no tier rows; its authority keeps the same entity ids.
+		if (simulation.Humanoid != NULL_ENTITY && !simulation.Tier && IsReplicaWorld(SelectionWorld)) {
+			Universe->Enter(VisualWorldOf(SelectionWorld), [&](Store &store) {
+				if (const auto *row = engine::scene::FidelityOf(store, simulation.Humanoid)) {
+					simulation.Tier = *row;
+					simulation.FromAuthority = true;
+				}
+			});
+		}
+		DrawSimulationSection(simulation);
 		if (selectedShader) {
 			DrawShaderCapabilities(selectedShader->Instance, selectedShader->Source, selectedShader->Label);
 		}

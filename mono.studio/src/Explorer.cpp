@@ -5,6 +5,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/game/Values.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/Constraints.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/SourceCache.hpp>
@@ -21,6 +22,7 @@
 #include <studio/Complete.hpp>
 #include <studio/Editor.hpp>
 #include <studio/Keybinds.hpp>
+#include <studio/SimulationInspection.hpp>
 #include <studio/Widgets.hpp>
 #include <unordered_map>
 #include <unordered_set>
@@ -551,6 +553,11 @@ namespace studio {
 		const WorldId world = tree.World;
 		const float step = ImGui::GetStyle().IndentSpacing;
 
+		// Joints past physics' cap are marked only while the last admission
+		// left some out, so a world under the cap asks nothing per row.
+		const auto *admission = store.Resource<engine::scene::JointAdmission>();
+		const bool jointsCapped = admission != nullptr && admission->Inactive > 0;
+
 		// Resolved before the clipper, because a row it is going to skip cannot
 		// be scrolled to - `IncludeItemByIndex` is what keeps it submitted.
 		size_t reveal = HierarchyView::NO_ROW;
@@ -814,6 +821,16 @@ namespace studio {
 					ImGui::PushStyleColor(ImGuiCol_Text, engine::ui::MutedColour());
 					ImGui::TextUnformatted(row.ClassText);
 					ImGui::PopStyleColor();
+				}
+				if (jointsCapped && JointPastCap(store, row.Instance)) {
+					ImGui::SameLine();
+					ImGui::PushStyleColor(ImGuiCol_Text, engine::ui::WarningColour());
+					ImGui::TextUnformatted("inactive");
+					ImGui::PopStyleColor();
+					if (ImGui::IsItemHovered())
+						ImGui::SetTooltip(
+							"Past the physics joint cap: the lowest entity ids are solved, this one is not."
+						);
 				}
 
 				if (static_cast<size_t>(index) == reveal) {

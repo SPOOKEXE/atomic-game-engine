@@ -26,6 +26,7 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/characters/Characters.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/spatial/Query.hpp>
 #include <engine/ui/Theme.hpp>
@@ -44,6 +45,7 @@
 #include <optional>
 #include <string>
 #include <studio/Editor.hpp>
+#include <studio/SimulationInspection.hpp>
 #include <studio/TeamCreate.hpp>
 #include <studio/Viewports.hpp>
 #include <vector>
@@ -250,6 +252,53 @@ namespace studio {
 					3.0f
 				);
 				list->AddText(ImVec2(x + 5.0f, y + 4.0f), IM_COL32(255, 235, 150, 255), label.c_str());
+			});
+		}
+
+		// Labels each character's root part with its tier, reason and step
+		// interval, in the tier's colour. `tiers` comes from the world that
+		// decides them, which for a replica is its authority.
+		void DrawCharacterTierLabels(
+			Store &store,
+			ImDrawList *list,
+			const PanelProjection &panel,
+			std::span<const CharacterTierEntry> tiers
+		) {
+			const glm::vec2 imageMaximum = panel.ImageMin + panel.ImageSize;
+			store.Each<const engine::scene::Character>([&](Entity,
+														   const engine::scene::Character &character) {
+				const engine::scene::CharacterFidelity *row = FindCharacterTier(tiers, character.Humanoid);
+				const auto *transform = store.Get<engine::scene::Transform>(character.Root);
+				const auto *bounds = store.Get<engine::scene::Bounds>(character.Root);
+				if (row == nullptr || transform == nullptr || bounds == nullptr) return;
+
+				glm::vec2 minimum{};
+				glm::vec2 maximum{};
+				if (!ProjectBoxBounds(panel, transform->Frame, bounds->HalfExtent, minimum, maximum)) return;
+				if (maximum.x < panel.ImageMin.x || maximum.y < panel.ImageMin.y ||
+					minimum.x > imageMaximum.x || minimum.y > imageMaximum.y)
+					return;
+
+				char label[64];
+				std::snprintf(
+					label,
+					sizeof(label),
+					"%s %s /%u",
+					engine::scene::DescribeTier(row->Tier).data(),
+					engine::scene::DescribeReason(row->Reason).data(),
+					row->Interval
+				);
+				const ImVec2 textSize = ImGui::CalcTextSize(label);
+				const float width = textSize.x + 10.0f;
+				const float maxX = std::max(panel.ImageMin.x, imageMaximum.x - width);
+				const float maxY = std::max(panel.ImageMin.y, imageMaximum.y - textSize.y - 8.0f);
+				const float x =
+					std::clamp(CenteredLodLabelX(minimum.x, maximum.x, width), panel.ImageMin.x, maxX);
+				const float y = std::clamp(minimum.y - textSize.y - 8.0f, panel.ImageMin.y, maxY);
+				list->AddRectFilled(
+					ImVec2(x, y), ImVec2(x + width, y + textSize.y + 8.0f), IM_COL32(0, 0, 0, 205)
+				);
+				list->AddText(ImVec2(x + 5.0f, y + 4.0f), ImU32(TierColour(row->Tier)), label);
 			});
 		}
 	} // namespace
@@ -883,6 +932,19 @@ namespace studio {
 					Universe->Enter(ViewportWorld(index), [&](Store &store) {
 						DrawActiveLodLabels(store, list, panel, behaviour, distanceBands);
 					});
+				}
+				if (ShowCharacterTiers && Universe != nullptr) {
+					// Rows first, from the world that decides them, then the
+					// shown world's poses: two enters, never nested.
+					const WorldId shownWorld = ViewportWorld(index);
+					std::vector<CharacterTierEntry> tiers;
+					Universe->Enter(VisualWorldOf(shownWorld), [&](Store &store) {
+						tiers = CharacterTiers(store);
+					});
+					if (!tiers.empty())
+						Universe->Enter(shownWorld, [&](Store &store) {
+							DrawCharacterTierLabels(store, list, panel, tiers);
+						});
 				}
 
 				// **`PushClipRect` is a scissor, not a reject.** It stops the pixels

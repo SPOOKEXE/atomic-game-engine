@@ -246,7 +246,10 @@ Behaviour:
   their priority; none from an action after it was stopped, replaced or
   cancelled, even while it fades out.
 
-Showing `Describe` in a Studio character inspector is later.
+Studio's Properties panel lists a selected character's `Animator` tracks
+(clip, priority, weight, speed; stopped tracks muted), which is the engine
+half of `Describe`: weights, playing clips and the track count. Machine state
+names live in the Luau runtime, so showing them in Studio is later.
 
 Games build their own graphs with the same library, for NPCs with no
 `Humanoid` or for doors and props.

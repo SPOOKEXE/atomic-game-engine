@@ -480,8 +480,17 @@ that tick covered), and the counter `character.tier.promotions`.
 `CharacterService:GetStatistics()` returns the gauges to a script, for display
 only.
 
-A per-world tier budget, a promotion budget per tick, waking on contact and
-Studio showing each character's tier are [later](#later).
+Studio shows tiers in three places (`studio/SimulationInspection.hpp`):
+View > Character Tiers labels each character's root part with its tier,
+reason and interval in the tier's colour; the Properties panel's Simulation
+section on a selected `Humanoid`, character model or part inside one lists
+tier, reason, interval, last step, importance, promotion and the
+`character.step` gauges; and the Statistics panel counts characters per tier.
+A Play replica has no rows, so Studio reads them from its authority world by
+the same entity id.
+
+A per-world tier budget, a promotion budget per tick and waking on contact
+are [later](#later).
 
 ## Save, replication and authority
 
@@ -538,7 +547,10 @@ separately, so AI-only worlds omit `Players` and keep the full stack.
   inactive count each time it changes, the `physics.joints.inactive` gauge
   holds it, and the read-only `Active` property on every joint class reports
   it to Luau and JavaScript. Creation is not refused, so a saved place past
-  the cap still loads. Studio showing the count against the cap is later.
+  the cap still loads. Studio's Statistics panel shows the joint count
+  against the cap and the inactive count (warning coloured over the cap), the
+  Explorer marks each joint left out as `inactive`, and the Properties
+  panel's Simulation section on such a joint says why.
 
 Both run headless and as visible demos; the examples suite loads a 64
 character crowd and checks it walks, wears the skinned body and fills every
@@ -570,8 +582,8 @@ Luau and JavaScript), `engine.game.charactercontroller` (the binding),
 - **Humanoid compatibility.** A checked-in manifest classifying every Roblox
   `Humanoid` member, `Humanoid:LoadAnimation`, `FloorMaterial`, and
   `Enum.HumanoidStateType` accepted beside state names.
-- **Tier budgets.** A per-world tier budget, a promotion budget per tick,
-  waking on contact, and Studio showing each character's tier.
+- **Tier budgets.** A per-world tier budget, a promotion budget per tick and
+  waking on contact.
 - **Profiling.** A release profile reporting `Step` time per tier, `ctx:Move`
   calls and slides, replay inputs per correction, refused intents and
   allocations per tick.

@@ -174,6 +174,7 @@ input otherwise.
 | Luau animation graphs and default controllers | built in v0.26.2 |
 | Simulation and animation LOD tiers | built in v0.26.2 |
 | Crowd and joint-chain stress demos | built in v0.26.2 |
+| Studio tier labels, Simulation inspector (tier, animator tracks), joint cap view | built in v0.26.2 |
 | Intent actions and acknowledgements, shared-control mixer, outfit editing (`ApplyOutfit`, registered presets, textures, scale), a `StarterCharacter` model | later, see [runtime.md](runtime.md#later) |
 | JavaScript controller modules, Studio "Reset PlayerModule" | later, see [player-scripts.md](player-scripts.md) |
 | Layered clothing, ragdoll, swim and seat, tracked poses, retargeting, node-graph authoring | later, see [runtime.md](runtime.md#later) and [animation.md](animation.md#later) |

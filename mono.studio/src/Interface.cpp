@@ -1865,6 +1865,9 @@ namespace studio {
 		ImGui::EndDisabled();
 
 		ImGui::MenuItem("Show Active LOD", nullptr, &ShowActiveLod);
+		ImGui::MenuItem("Character Tiers", nullptr, &ShowCharacterTiers);
+		if (ImGui::IsItemHovered())
+			ImGui::SetTooltip("Labels each character with its simulation tier, reason and step interval.");
 		ImGui::MenuItem("LOD Debug Radii", nullptr, &ShowLodDebugRadii);
 
 		ImGui::Separator();

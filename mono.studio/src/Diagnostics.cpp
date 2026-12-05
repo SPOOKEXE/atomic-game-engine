@@ -24,6 +24,7 @@
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/GpuFrameGraph.hpp>
 #include <engine/core/HeapProfile.hpp>
+#include <engine/core/Metrics.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/parallel/Process.hpp>
 #include <engine/render/compute/ImageGraph.hpp>
@@ -41,6 +42,7 @@
 #include <limits>
 #include <studio/Diagnostics.hpp>
 #include <studio/Editor.hpp>
+#include <studio/SimulationInspection.hpp>
 #include <studio/Widgets.hpp>
 #include <unordered_map>
 #include <vector>
@@ -972,6 +974,39 @@ namespace studio {
 				Row("dropped",
 					"%llu ticks",
 					static_cast<unsigned long long>(Universe->StatisticsOf(world).DroppedTicks));
+
+				// Tier rows and the joint admission live on the world that
+				// simulates, which for a replica is its authority.
+				CharacterTierCounts tiers;
+				JointCapView joints;
+				Universe->Enter(VisualWorldOf(world), [&](engine::ecs::Store &store) {
+					tiers = CountCharacterTiers(store);
+					joints = ReadJointCap(store);
+				});
+				const uint32_t tiered = tiers.Tiers[0] + tiers.Tiers[1] + tiers.Tiers[2] + tiers.Tiers[3];
+				if (tiered + tiers.Untiered > 0) {
+					Row("characters",
+						"%u full, %u reduced, %u coarse, %u dormant",
+						tiers.Tiers[0],
+						tiers.Tiers[1],
+						tiers.Tiers[2],
+						tiers.Tiers[3]);
+					if (tiers.Untiered > 0) Row("untiered", "%u", tiers.Untiered);
+					// Process-wide gauges: with several worlds the last one ticked wins.
+					const auto micros = engine::core::Metrics::GetGauge("character.step.microseconds");
+					const auto stepped = engine::core::Metrics::GetGauge("character.step.stepped");
+					if (micros && stepped)
+						Row("character step", "%.0f us, %.0f stepped", micros->Value, stepped->Value);
+				}
+				if (joints.Joints > 0) {
+					if (joints.OverCap()) ImGui::PushStyleColor(ImGuiCol_Text, engine::ui::WarningColour());
+					Row("joints",
+						"%llu of %llu cap, %llu inactive",
+						static_cast<unsigned long long>(joints.Joints),
+						static_cast<unsigned long long>(joints.Cap),
+						static_cast<unsigned long long>(joints.Inactive));
+					if (joints.OverCap()) ImGui::PopStyleColor();
+				}
 			}
 			ImGui::EndTable();
 		}
