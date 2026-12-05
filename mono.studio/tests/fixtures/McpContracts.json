@@ -826,6 +826,10 @@
                 "description": "Render at the device's pixels.",
                 "type": "boolean"
               },
+              "stereo": {
+                "description": "Draw a headset's two eyes.",
+                "type": "boolean"
+              },
               "viewport": {
                 "description": "Panel index; default the focused one.",
                 "minimum": 0,
@@ -1600,6 +1604,10 @@
             },
             "native": {
               "description": "Render at the device's pixels.",
+              "type": "boolean"
+            },
+            "stereo": {
+              "description": "Draw a headset's two eyes.",
               "type": "boolean"
             },
             "viewport": {

@@ -110,6 +110,9 @@ namespace studio {
 			}
 			ImGui::Checkbox("Native resolution", &device.NativeResolution);
 			ImGui::Checkbox("Guides", &device.ShowGuides);
+			if (preset.Family == DeviceFamily::Headset) {
+				ImGui::Checkbox("Stereo (both eyes)", &device.Stereo);
+			}
 			if (preset.Family == DeviceFamily::Headset && ImGui::Button("Recenter")) {
 				device.Headset = HeadsetRig{};
 			}

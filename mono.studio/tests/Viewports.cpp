@@ -32,6 +32,7 @@
 #include <engine/gui/Services.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/render/Renderer.hpp>
+#include <engine/render/capture/SceneTextures.hpp>
 #include <engine/render/interface/SpatialCanvas.hpp>
 #include <engine/render/portal/PortalImageDemand.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
@@ -578,6 +579,14 @@ namespace studio {
 		static void CachePage(Editor &editor, bool visible) {
 			editor.ShowFrameGraph = visible;
 			editor.FrameGraphState.ShowCascadedCaches = visible;
+		}
+
+		static void SetMainTarget(Editor &editor, uint32_t width, uint32_t height) {
+			editor.WorldTarget = {width, height};
+		}
+
+		static engine::render::SceneExtent Drawn(Editor &editor, size_t slot) {
+			return engine::render::SceneTextureExtent(editor.Renderer, slot);
 		}
 
 		static engine::render::VisibilitySnapshot BodyVisibility(Editor &editor) {
@@ -3544,6 +3553,30 @@ TEST_CASE(
 	);
 	CHECK(studio::ViewportCameraProbe::PresentedFieldOfView(editor, 0) == 0.61f);
 	CHECK(studio::ViewportCameraProbe::PresentedFieldOfView(editor, 1) == 1.19f);
+}
+
+TEST_CASE(
+	"a stereo headset panel renders both eyes in one submission", "[studio][viewports][device][render][gpu]"
+) {
+	studio::Editor editor;
+	REQUIRE(studio::ViewportCameraProbe::Initialise(editor, 0));
+	studio::DeviceEmulation &device = editor.PanelPreview(0).Device;
+	device.Select(*studio::FindDevicePreset("vr-pc"));
+	REQUIRE(device.StereoActive());
+
+	// What the panel draw sizes each frame: one eye's picture, twice.
+	studio::ViewportCameraProbe::SetMainTarget(editor, 90, 100);
+	device.RightEye = {90, 100};
+	for (int frame = 0; frame < 4; frame++)
+		studio::ViewportCameraProbe::Present(editor, 0);
+
+	const engine::render::SceneExtent left = studio::ViewportCameraProbe::Drawn(editor, 0);
+	const engine::render::SceneExtent right =
+		studio::ViewportCameraProbe::Drawn(editor, studio::RightEyeSlot(0));
+	CHECK(left.DrawnWidth == 90);
+	CHECK(left.DrawnHeight == 100);
+	CHECK(right.DrawnWidth == 90);
+	CHECK(right.DrawnHeight == 100);
 }
 
 TEST_CASE(

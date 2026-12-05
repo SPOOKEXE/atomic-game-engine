@@ -760,6 +760,8 @@ namespace studio {
 							 {"native",
 							  json{{"type", "boolean"}, {"description", "Render at the device's pixels."}}},
 							 {"guides", json{{"type", "boolean"}}},
+							 {"stereo",
+							  json{{"type", "boolean"}, {"description", "Draw a headset's two eyes."}}},
 							 {"inputs",
 							  json{
 								  {"type", "array"},
@@ -800,6 +802,7 @@ namespace studio {
 					if (arguments.contains("native"))
 						device.NativeResolution = arguments["native"].get<bool>();
 					if (arguments.contains("guides")) device.ShowGuides = arguments["guides"].get<bool>();
+					if (arguments.contains("stereo")) device.Stereo = arguments["stereo"].get<bool>();
 					if (arguments.contains("inputs")) {
 						uint8_t inputs = 0;
 						for (const json &name : arguments["inputs"]) {
@@ -835,6 +838,7 @@ namespace studio {
 						{"landscape", device.Rotated},
 						{"native", device.NativeResolution},
 						{"guides", device.ShowGuides},
+						{"stereo", device.StereoActive()},
 						{"inputs", std::move(inputs)},
 						{"canvas",
 						 device.Active()

@@ -3724,13 +3724,35 @@ namespace studio {
 				else
 					ScreenshotToastViewport = viewport;
 			}
-			LastFrame = Renderer.Render(
-				std::span<const engine::render::View>(&view, 1),
-				Overlay,
-				gameInterfacePresent ? &GameInterface : nullptr,
-				true,
-				&Interface
-			);
+			// **A stereo headset is two views in one submission.** World-scoped
+			// work is shared between views of one world, so the second eye costs
+			// its raster and not a second scene. The right eye goes first into its
+			// own target; the left is this panel's slot and last, so the interface
+			// and overlay land on the picture the panel picks and lays out against.
+			const bool stereoFrame = device.StereoActive() && device.RightEye.IsValid() && !screenshotFrame;
+			if (stereoFrame) {
+				const EyePair eyes = EyeFrames(view.CameraFrame, device.Headset.EyeSeparation);
+				std::array<engine::render::View, 2> eyeViews{view, view};
+				eyeViews[0].CameraFrame = eyes.Right;
+				eyeViews[0].Target = &device.RightEye;
+				eyeViews[0].Slot = RightEyeSlot(viewport);
+				eyeViews[1].CameraFrame = eyes.Left;
+				LastFrame = Renderer.Render(
+					std::span<const engine::render::View>(eyeViews),
+					Overlay,
+					gameInterfacePresent ? &GameInterface : nullptr,
+					true,
+					&Interface
+				);
+			} else {
+				LastFrame = Renderer.Render(
+					std::span<const engine::render::View>(&view, 1),
+					Overlay,
+					gameInterfacePresent ? &GameInterface : nullptr,
+					true,
+					&Interface
+				);
+			}
 		}
 		if (ViewportResults.size() <= viewport) {
 			ViewportResults.resize(viewport + 1);

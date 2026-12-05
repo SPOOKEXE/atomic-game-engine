@@ -362,6 +362,23 @@ namespace studio {
 		Pad = {};
 	}
 
+	bool DeviceEmulation::StereoActive() const {
+		return Stereo && Active() && Offers(DeviceInput::Headset);
+	}
+
+	EyePair EyeFrames(const engine::core::CFrame &head, float separation) {
+		const glm::vec3 right = head.Rotation() * glm::vec3{0.5f * separation, 0.0f, 0.0f};
+		const engine::core::Vector3 offset{right.x, right.y, right.z};
+		EyePair eyes;
+		eyes.Left = engine::core::CFrame(head.Position - offset, head.Rotation());
+		eyes.Right = engine::core::CFrame(head.Position + offset, head.Rotation());
+		return eyes;
+	}
+
+	size_t RightEyeSlot(size_t viewport) {
+		return STEREO_SLOT_BASE + viewport;
+	}
+
 	bool DeviceEmulation::Offers(DeviceInput input) const {
 		return !Active() || (Inputs & static_cast<uint8_t>(input)) != 0;
 	}
@@ -407,7 +424,9 @@ namespace studio {
 			display.PixelWidth = static_cast<uint32_t>(std::lround(width * preset.PixelRatio));
 			display.PixelHeight = static_cast<uint32_t>(std::lround(height * preset.PixelRatio));
 		} else {
-			const float scale = std::min(panelW / width, panelH / height);
+			// A stereo headset shows two eyes, so each gets half the panel.
+			const float eyeW = emulation.StereoActive() ? panelW * 0.5f : panelW;
+			const float scale = std::min(eyeW / width, panelH / height);
 			display.PixelWidth = std::max(1u, static_cast<uint32_t>(std::lround(width * scale)));
 			display.PixelHeight = std::max(1u, static_cast<uint32_t>(std::lround(height * scale)));
 		}

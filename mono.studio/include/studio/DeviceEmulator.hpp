@@ -22,6 +22,7 @@
 
 #include <engine/core/types/CFrame.hpp>
 #include <engine/gui/Layout.hpp>
+#include <engine/render/SceneTarget.hpp>
 #include <engine/scene/characters/Controller.hpp>
 #include <engine/scene/characters/Device.hpp>
 
@@ -150,7 +151,33 @@ namespace studio {
 
 		// How far the floor is below the neutral head.
 		float HeadHeight = 6.0f;
+
+		// Studs between the eyes: 63 mm, the average adult's, at 0.28 m a stud.
+		float EyeSeparation = 0.225f;
 	};
+
+	// The two eyes of a head, each half the separation to its side.
+	//
+	// @since v0.26
+	struct EyePair {
+		engine::core::CFrame Left;
+		engine::core::CFrame Right;
+	};
+
+	// Places both eyes of a head frame. The offsets are along the head's own
+	// right vector, so a tilted head tilts the baseline with it.
+	//
+	// @since v0.26
+	EyePair EyeFrames(const engine::core::CFrame &head, float separation);
+
+	// The first renderer slot right eyes use. Left eyes use their panel's own
+	// slot; right eyes sit well past every panel and preview slot.
+	inline constexpr size_t STEREO_SLOT_BASE = 64;
+
+	// The renderer slot a panel's right eye is drawn into.
+	//
+	// @since v0.26
+	size_t RightEyeSlot(size_t viewport);
 
 	// Which part of the rig the mouse moves this frame.
 	//
@@ -239,6 +266,11 @@ namespace studio {
 		uint32_t SeenRecenter = 0;
 		// The mouse standing in for fingers.
 		TouchDrag Touch;
+		// Draw a headset's two eyes side by side, as the headset shows them,
+		// rather than one eye as a desktop mirror does.
+		bool Stereo = true;
+		// The right eye's target, sized like the panel's own each frame.
+		engine::render::SceneTarget RightEye;
 
 		// The selected preset.
 		const DevicePreset &Selected() const;
@@ -248,6 +280,9 @@ namespace studio {
 
 		// Selects a preset and takes its input kinds.
 		void Select(size_t preset);
+
+		// Whether this panel draws a headset's two eyes.
+		bool StereoActive() const;
 
 		// Whether the played world is told it has this input kind. Always true
 		// for the panel preset, which emulates nothing.
@@ -292,7 +327,8 @@ namespace studio {
 	// For the panel preset this is the panel itself. For a device, the picture
 	// is the device's aspect fitted inside the panel, or the device's physical
 	// pixel count when `NativeResolution` is set; either way the interface is
-	// laid out on the device's logical canvas.
+	// laid out on the device's logical canvas. A stereo headset fits one eye
+	// into each half of the panel, so the picture is one eye's.
 	//
 	// @param emulation      The panel's emulation.
 	// @param panelWidth     Panel width in display pixels.

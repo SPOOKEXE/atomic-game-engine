@@ -1299,13 +1299,18 @@ namespace studio {
 		// An emulated device asks for its own shape: its aspect at this panel's
 		// density, or its physical pixels. The picture is then fitted inside the
 		// panel like any other, which is what letterboxes a phone.
-		if (const DeviceEmulation &device = PanelPreview(index).Device; device.Active()) {
+		DeviceEmulation &panelDevice = PanelPreview(index).Device;
+		if (panelDevice.Active()) {
 			const EmulatedDisplay display = ResolveEmulatedDisplay(
-				device, static_cast<float>(target.Width), static_cast<float>(target.Height)
+				panelDevice, static_cast<float>(target.Width), static_cast<float>(target.Height)
 			);
 			target.Width = display.PixelWidth;
 			target.Height = display.PixelHeight;
 		}
+		// A stereo headset's right eye is a second target the same size, drawn in
+		// the same submission as the left; a panel without one releases it.
+		const bool stereo = panelDevice.StereoActive();
+		panelDevice.RightEye = stereo ? target : engine::render::SceneTarget{};
 
 		// **The texture the renderer holds now, and it is usually this frame's
 		// picture rather than the last one's.** imgui records its draw lists
@@ -1336,7 +1341,12 @@ namespace studio {
 			// Keep the last complete frame visible while the new target is being
 			// allocated. It is fitted uniformly inside the panel, so a resize can
 			// letterbox for one frame but cannot stretch either the world or its UI.
-			imageRect = FitViewportImage(glm::vec2(size.x, size.y), extent.DrawnWidth, extent.DrawnHeight);
+			//
+			// A stereo headset shows its eyes side by side, each fitted into its
+			// half: the left eye is this panel's own picture and what the
+			// interface, picking and guides use; the right is the second target.
+			const glm::vec2 eyePanel{stereo ? size.x * 0.5f : size.x, size.y};
+			imageRect = FitViewportImage(eyePanel, extent.DrawnWidth, extent.DrawnHeight);
 			const ImVec2 minimum{origin.x + imageRect.Min.x, origin.y + imageRect.Min.y};
 			const ImVec2 maximum{minimum.x + imageRect.Size.x, minimum.y + imageRect.Size.y};
 			ImGui::GetWindowDrawList()->AddImage(
@@ -1346,6 +1356,24 @@ namespace studio {
 				ImVec2(0.0f, 0.0f),
 				ImVec2(extent.U, extent.V)
 			);
+			if (stereo) {
+				const size_t rightSlot = RightEyeSlot(index);
+				const engine::render::SceneExtent rightExtent =
+					engine::render::SceneTextureExtent(Renderer, rightSlot);
+				void *rightTexture = Renderer.SceneTexture(rightSlot);
+				if (rightTexture != nullptr && rightExtent.DrawnWidth > 0 && rightExtent.DrawnHeight > 0) {
+					const ViewportImageRect right =
+						FitViewportImage(eyePanel, rightExtent.DrawnWidth, rightExtent.DrawnHeight);
+					const ImVec2 rightMinimum{origin.x + eyePanel.x + right.Min.x, origin.y + right.Min.y};
+					ImGui::GetWindowDrawList()->AddImage(
+						reinterpret_cast<ImTextureID>(rightTexture),
+						rightMinimum,
+						ImVec2(rightMinimum.x + right.Size.x, rightMinimum.y + right.Size.y),
+						ImVec2(0.0f, 0.0f),
+						ImVec2(rightExtent.U, rightExtent.V)
+					);
+				}
+			}
 			ImGui::Dummy(size);
 			DrawDeviceGuides(
 				index, glm::vec2{minimum.x, minimum.y}, glm::vec2{imageRect.Size.x, imageRect.Size.y}

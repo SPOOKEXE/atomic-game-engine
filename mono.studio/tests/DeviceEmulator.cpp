@@ -290,3 +290,35 @@ TEST_CASE("an agent picks a viewport's device through device_emulation", "[studi
 	CHECK(call({{"device", "no-such-phone"}}).value("isError", false));
 	CHECK(call({{"viewport", 99}}).value("isError", false));
 }
+
+TEST_CASE("a stereo headset gives each eye half the panel and its own slot", "[studio][device]") {
+	studio::DeviceEmulation headset = Emulating("vr-pc");
+	CHECK(headset.StereoActive());
+	const studio::EmulatedDisplay both = studio::ResolveEmulatedDisplay(headset, 1600.0f, 900.0f);
+	// 1440 by 1600 per eye, fitted into 800 by 900: the width decides.
+	CHECK(both.PixelWidth == 800);
+	CHECK(both.PixelHeight == 889);
+	headset.Stereo = false;
+	CHECK_FALSE(headset.StereoActive());
+	CHECK(studio::ResolveEmulatedDisplay(headset, 1600.0f, 900.0f).PixelWidth == 810);
+
+	// A phone never draws two eyes, whatever the flag says.
+	CHECK_FALSE(Emulating("phone-island").StereoActive());
+	CHECK(studio::RightEyeSlot(0) == studio::STEREO_SLOT_BASE);
+	CHECK(studio::RightEyeSlot(3) == studio::STEREO_SLOT_BASE + 3);
+
+	// The eyes sit either side of the head along its own right, so a turned
+	// head turns the baseline.
+	const engine::core::CFrame head = engine::core::CFrame(engine::core::Vector3{0.0f, 5.0f, 0.0f}) *
+									  engine::core::CFrame::Angles(0.0f, glm::half_pi<float>(), 0.0f);
+	const studio::EyePair eyes = studio::EyeFrames(head, 0.2f);
+	CHECK(
+		glm::distance(
+			glm::vec3{eyes.Left.Position.X, eyes.Left.Position.Y, eyes.Left.Position.Z},
+			glm::vec3{eyes.Right.Position.X, eyes.Right.Position.Y, eyes.Right.Position.Z}
+		) == Catch::Approx(0.2f)
+	);
+	CHECK(eyes.Left.Position.X == Catch::Approx(0.0f).margin(1e-5));
+	CHECK(eyes.Left.Position.Y == Catch::Approx(5.0f));
+	CHECK(eyes.Right.LookVector().X == Catch::Approx(head.LookVector().X));
+}

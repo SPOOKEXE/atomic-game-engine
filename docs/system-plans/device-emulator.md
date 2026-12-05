@@ -29,6 +29,7 @@ Code: `mono.studio/include/studio/DeviceEmulator.hpp` (decisions),
 | Keyboard as a pad when the device has one and no real pad is connected | `EmulateGamepad`, layout in `GamepadKeyHelp` |
 | Headset head and hands from the mouse, written as tracked poses | `StepHeadsetRig`, `WriteHeadset` |
 | Headset view: the camera composed with the tracked head, at the headset's per-eye field of view | `Editor.cpp`, presentation only |
+| Stereo: both eyes, 63 mm apart along the head's right, rendered as two views in one submission (the right eye into slot `STEREO_SLOT_BASE + panel`) and drawn side by side, each fitted into half the panel | `EyeFrames`, `RightEyeSlot`, `Editor.cpp`, `Interface.cpp` |
 
 ## Families
 
@@ -39,13 +40,13 @@ Code: `mono.studio/include/studio/DeviceEmulator.hpp` (decisions),
   console adds touch and is not ten-foot.
 - **PC:** keyboard and mouse at common resolutions and scales. The handheld PC
   is pad and touch.
-- **VR:** headset and pad. The picture is one eye's view, which is what a
-  desktop mirror of a headset shows.
+- **VR:** headset and pad. Both eyes side by side, as the headset shows them;
+  untick Stereo for one eye, as a desktop mirror of a headset shows.
 
 ## Automation
 
 The Studio MCP tool `device_emulation` reads or sets one panel's device
-(`viewport`, `device`, `landscape`, `native`, `guides`, `inputs`) and answers
+(`viewport`, `device`, `landscape`, `native`, `guides`, `stereo`, `inputs`) and answers
 its emulated canvas, safe area and every preset id.
 
 ## Script surface
@@ -67,8 +68,8 @@ the device canvas by `PanelToDevice` and injected into the editor's
 
 ## Not emulated
 
-- Stereo rendering. A headset shows one eye. Two eyes need the renderer to draw
-  one world into two targets per frame, which belongs to the XR runtime work in
-  [vr-system.md](vr-system.md), not to an editor preview.
+- Lens distortion and per-eye asymmetric projection. Each eye is a symmetric
+  frustum at the preset's field of view; a real headset's runtime supplies its
+  own projection, which is the XR runtime work in [vr-system.md](vr-system.md).
 - Device performance. Native resolution shows the pixel cost on the author's
   GPU, not the device's.
