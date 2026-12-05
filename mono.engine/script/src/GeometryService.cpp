@@ -187,7 +187,7 @@ namespace engine::script {
 			geometry.Normals.assign(mesh.Positions.size(), Vector3(0, 1, 0));
 			geometry.UVs.assign(mesh.Positions.size(), core::Vector2());
 			geometry.Colours.assign(mesh.Positions.size(), core::Color3(1, 1, 1));
-			geometry.Alphas.assign(mesh.Positions.size(), 1.0f);
+			geometry.Alphas.assign(mesh.Positions.size(), 0.0f);  // transparency: opaque
 			geometry.Indices = mesh.Indices;
 			const auto result = scene::ReplaceEditableMesh(call.World(), target, std::move(geometry));
 			const bool ok = result == scene::EditableMeshCommit::Applied ||

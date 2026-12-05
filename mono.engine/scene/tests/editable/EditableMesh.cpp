@@ -22,6 +22,8 @@
 #include <algorithm>
 #include <array>
 #include <limits>
+#include <string>
+#include <vector>
 
 TEST_SUITE_ID("engine.scene.editablemesh")
 
@@ -749,4 +751,30 @@ TEST_CASE("editable mesh packing changes use one validated authoring door", "[sc
 	CHECK(store.Get<engine::scene::EditableMesh>(mesh)->Revision == before + 1);
 	policy.Attributes = 0xff;
 	CHECK_FALSE(engine::scene::SetEditableMeshPacking(store, mesh, policy));
+}
+
+TEST_CASE("saved geometry keeps alpha as transparency, opaque by default", "[scene][editablemesh]") {
+	// `Alphas` holds transparency: 0 is opaque and is what the saved form
+	// leaves out, 1 is invisible and must be written.
+	Store store("editablemesh.saved-alpha");
+	const Entity opaque = MakeEditableMesh(store);
+	EditableMeshGeometry geometry = BatchTriangle(0.0f);
+	geometry.Alphas.assign(3, 0.0f);
+	REQUIRE(ReplaceEditableMesh(store, opaque, std::move(geometry)) == EditableMeshCommit::Applied);
+	std::string saved;
+	REQUIRE(store.GetProperty(opaque, Name("Geometry"), &saved, sizeof(saved)));
+
+	const Entity copy = MakeEditableMesh(store);
+	REQUIRE(store.SetProperty(copy, Name("Geometry"), &saved, sizeof(saved)));
+	REQUIRE(store.Get<EditableMesh>(copy) != nullptr);
+	CHECK(store.Get<EditableMesh>(copy)->Alphas == std::vector<float>(3, 0.0f));
+
+	const Entity hidden = MakeEditableMesh(store);
+	geometry = BatchTriangle(0.0f);
+	geometry.Alphas.assign(3, 1.0f);
+	REQUIRE(ReplaceEditableMesh(store, hidden, std::move(geometry)) == EditableMeshCommit::Applied);
+	REQUIRE(store.GetProperty(hidden, Name("Geometry"), &saved, sizeof(saved)));
+	const Entity hiddenCopy = MakeEditableMesh(store);
+	REQUIRE(store.SetProperty(hiddenCopy, Name("Geometry"), &saved, sizeof(saved)));
+	CHECK(store.Get<EditableMesh>(hiddenCopy)->Alphas == std::vector<float>(3, 1.0f));
 }

@@ -1743,7 +1743,7 @@ namespace engine::script {
 				);
 			}
 			geometry.Colours.assign(count, core::Color3(1, 1, 1));
-			geometry.Alphas.assign(count, 1.0f);
+			geometry.Alphas.assign(count, 0.0f);  // transparency: opaque
 			if (indices.empty())
 				for (uint32_t i = 0; i < count; ++i)
 					geometry.Indices.push_back(i);
