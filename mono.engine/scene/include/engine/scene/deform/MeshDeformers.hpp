@@ -22,7 +22,9 @@
 //                 vertex ids, its count the dispatch). They are inputs
 //                 (declared External); the graph writes its new shape to
 //                 `Result` (as `Deformed`) and channels to `AttributeResult`
-//                 (as `Attributes`), which replace the stage's after it runs.
+//                 (as `Attributes`, or one vec4 a vertex for the one channel
+//                 `OutputAttribute` names), which replace the stage's after
+//                 it runs.
 //
 // `MeshPart.ContactField` (a brick resolution, 0 off) makes a mesh part a
 // contactor by a narrow-band signed distance brick baked from its triangles,
@@ -159,7 +161,8 @@ namespace engine::scene {
 	// The MeshDeformer row.
 	struct MeshDeformer {
 		int32_t Order = 0;
-		// A channel the program writes, -1 none; the others keep their values.
+		// The one channel the program's `AttributeResult` replaces, or -1 for
+		// all four from a four-row result.
 		int32_t OutputAttribute = -1;
 		bool Enabled = true;
 		uint8_t Reserved[7] = {};

@@ -1,14 +1,18 @@
 // The post-skin deformation stage on a real device: a skinned capsule draws
 // the same depth and colour with and without an empty deformer, a MeshDeformer
-// program that lifts every vertex moves the capsule's shadow with it, and a
-// deformed part that stands still leaves the camera's motion vectors at zero.
+// program that lifts every vertex moves the capsule's shadow with it, a
+// deformed part that stands still leaves the camera's motion vectors at zero,
+// and what a script reads back is what the program wrote.
 
 #include "../RenderFixture.hpp"
 
 #include <engine/assets/Mesh.hpp>
 #include <engine/computegraph/Program.hpp>
+#include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Store.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/render/compute/MeshDeform.hpp>
+#include <engine/scene/Registration.hpp>
 #include <engine/scene/deform/MeshDeformers.hpp>
 #include <engine/script/ComputeBridge.hpp>
 #include <engine/testing/Suite.hpp>
@@ -154,6 +158,64 @@ void main() {
 }
 )"}};
 		return program;
+	}
+
+	// Lift, and one channel (OutputAttribute 2) set to a marker colour.
+	cg::Program LiftAndMark() {
+		cg::Program program = Lift();
+		program.Definition.Buffers.push_back(
+			{.Name = "AttributeResult",
+			 .Type = cg::ElementType::F32x4,
+			 .Stride = 16,
+			 .Capacity = 4096,
+			 .LogicalCount = 4096}
+		);
+		program.Definition.Kernels[0].Ports.push_back(
+			{.Name = "AttributeResult",
+			 .Type = cg::ElementType::F32x4,
+			 .Stride = 16,
+			 .Permission = cg::Access::Write,
+			 .Set = 1,
+			 .Binding = 1}
+		);
+		program.Definition.Passes[0].Bindings.push_back({"AttributeResult", "AttributeResult"});
+		program.Kernels[0].Source = R"(#version 450
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 0, std430) readonly buffer Active { uint Data[]; } activeVertices;
+layout(set = 0, binding = 1, std430) readonly buffer Deformed { vec4 Data[]; } deformed;
+layout(set = 1, binding = 0, std430) writeonly buffer Result { vec4 Data[]; } result;
+layout(set = 1, binding = 1, std430) writeonly buffer AttributeResult { vec4 Data[]; } channel;
+layout(set = 2, binding = 0) uniform Parameters { uvec4 Dispatch; uvec4 Buffers[32]; } parameters;
+void main() {
+	uint i = gl_GlobalInvocationID.x;
+	if (i >= parameters.Dispatch.x) return;
+	uint vertex = activeVertices.Data[i];
+	uint row = vertex * 3u;
+	result.Data[row] = deformed.Data[row] + vec4(0.0, 0.5, 0.0, 0.0);
+	result.Data[row + 1u] = deformed.Data[row + 1u];
+	result.Data[row + 2u] = deformed.Data[row + 2u];
+	channel.Data[vertex] = vec4(0.25, 0.5, 0.75, 1.0);
+}
+)";
+		return program;
+	}
+
+	void Define(Renderer &renderer, const char *name, cg::Program program) {
+		auto factory = renderer.ComputeForWorld(std::string(WORLD.Text()));
+		auto bridge = factory(1, 1);
+		REQUIRE(bridge);
+		uint64_t ticket = 0;
+		std::string detail;
+		REQUIRE(bridge->Define(name, std::move(program), ticket, detail) == cg::Status::Ok);
+		script::ComputePoll reply;
+		for (int attempt = 0; attempt < 2000 && !reply.Ready; ++attempt) {
+			renderer.PumpCompute();
+			REQUIRE(bridge->Poll(ticket, reply) == cg::Status::Ok);
+			if (!reply.Ready) SDL_Delay(1);
+		}
+		INFO(reply.Detail);
+		REQUIRE(reply.Ready);
+		REQUIRE(reply.Code == cg::Status::Ok);
 	}
 
 	graph::PipelineDocument Install(Renderer &renderer) {
@@ -312,21 +374,7 @@ TEST_CASE("a deformer that lifts every vertex moves the shadow with it", "[rende
 	fixture.Initialise();
 	if (!fixture.Render.Capabilities().HasCompute) SKIP("the selected GPU has no compute support");
 	Install(fixture.Render);
-	auto factory = fixture.Render.ComputeForWorld(std::string(WORLD.Text()));
-	auto bridge = factory(1, 1);
-	REQUIRE(bridge);
-	uint64_t ticket = 0;
-	std::string detail;
-	REQUIRE(bridge->Define("lift", Lift(), ticket, detail) == cg::Status::Ok);
-	script::ComputePoll reply;
-	for (int attempt = 0; attempt < 2000 && !reply.Ready; ++attempt) {
-		fixture.Render.PumpCompute();
-		REQUIRE(bridge->Poll(ticket, reply) == cg::Status::Ok);
-		if (!reply.Ready) SDL_Delay(1);
-	}
-	INFO(reply.Detail);
-	REQUIRE(reply.Ready);
-	REQUIRE(reply.Code == cg::Status::Ok);
+	Define(fixture.Render, "lift", Lift());
 
 	Scene scene;
 	scene.Empty();
@@ -395,4 +443,51 @@ TEST_CASE(
 			largest = std::max({largest, std::abs(velocity.x), std::abs(velocity.y)});
 		}
 	CHECK(largest < 1e-3f);
+}
+
+TEST_CASE("a script reads back the shape and the channel a program wrote", "[render][gpu][mesh-deform][.]") {
+	test::FixtureDevice fixture;
+	fixture.Initialise();
+	if (!fixture.Render.Capabilities().HasCompute) SKIP("the selected GPU has no compute support");
+	Install(fixture.Render);
+	Define(fixture.Render, "mark", LiftAndMark());
+	scene::RegisterSceneClasses();
+	ecs::Store store{"deform-readback"};
+	const ecs::Entity part = store.CreateInstance(ecs::Classes::Find(core::Name("MeshPart")), "Capsule");
+	const ecs::Entity contact = store.CreateInstance(scene::SkinContactClass(), "Unused");
+	(void)contact;
+
+	Scene scene;
+	scene.Rows[0].Source = part.Id;
+	scene.Deformers.Part = part.Id;
+	scene::DeformStep step;
+	step.Kind = scene::DeformStepKind::Program;
+	step.Source = part.Id + 100;
+	step.Program.Program = core::Name("mark");
+	step.Program.OutputAttribute = 2;
+	scene.Deformers.Steps = {step};
+	scene.Deformers.WantPositions = true;
+	scene.Camera.MeshDeformers = std::span(&scene.Deformers, 1);
+	const scene::DeformReadback *readback = nullptr;
+	for (int frame = 0; frame < 200 && readback == nullptr; ++frame) {
+		Draw(fixture.Render, scene, 1);
+		PublishMeshDeformReadbacks(fixture.Render, store, WORLD);
+		readback = store.Get<scene::DeformReadback>(part);
+		if (readback == nullptr) SDL_Delay(2);
+	}
+	REQUIRE(readback != nullptr);
+	const assets::MeshData mesh = Capsule();
+	REQUIRE(readback->Positions.size() == mesh.Vertices.size());
+	REQUIRE(readback->Attributes.size() == mesh.Vertices.size() * 16);
+	CHECK(readback->ReadAt > 0.0);
+	// The lowest vertex (joint 0, unmoved) is the capsule's bottom pole, lifted 0.5.
+	const float bottom = scene.Rows[0].Frame.Position.Y + mesh.Vertices[0].Position[1];
+	CHECK(std::abs(readback->Positions[0].Y - (bottom + 0.5f)) < 1e-3f);
+	for (size_t vertex = 0; vertex < mesh.Vertices.size(); vertex += 37) {
+		CHECK(readback->Attributes[vertex * 16 + 8] == 0.25f);
+		CHECK(readback->Attributes[vertex * 16 + 9] == 0.5f);
+		CHECK(readback->Attributes[vertex * 16 + 10] == 0.75f);
+		// The channels the program did not name keep the mesh's (none: zero).
+		CHECK(readback->Attributes[vertex * 16 + 0] == 0.0f);
+	}
 }

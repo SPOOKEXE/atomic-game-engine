@@ -1056,8 +1056,11 @@ namespace engine::render {
 			}
 			for (const computegraph::BufferDesc &declared : program.Code.Definition.Buffers) {
 				if (declared.Name != name) continue;
+				// computegraph's per-buffer ceiling holds here too.
+				const uint64_t bytes = uint64_t(declared.Capacity) * declared.Stride;
+				if (bytes > 64u * 1024u * 1024u) return {};
 				Buffer &owned = program.Owned[name];
-				if (!Ensure(owned, size_t(declared.Capacity) * declared.Stride)) return {};
+				if (!Ensure(owned, size_t(bytes))) return {};
 				return {owned.Handle, declared.LogicalCount, declared.Capacity, declared.Stride};
 			}
 			return {};
@@ -1106,24 +1109,44 @@ namespace engine::render {
 			SDL_EndGPUComputePass(compute);
 			Statistics.Dispatches++;
 		}
-		(void)base;
-		// The program's results replace the stage's shape and channels.
-		const std::array<std::pair<std::string_view, const Buffer *>, 2> results{{
-			{"Result", &entry.Deformed[entry.Current]},
-			{"AttributeResult", &entry.Attributes},
-		}};
-		SDL_GPUCopyPass *copy = nullptr;
-		for (const auto &[name, target] : results) {
-			const auto owned = program.Owned.find(std::string(name));
-			if (owned == program.Owned.end() || owned->second.Handle == nullptr) continue;
-			const uint32_t bytes =
-				std::min(owned->second.Bytes, name == "Result" ? vertices * 48u : vertices * 64u);
-			if (copy == nullptr) copy = SDL_BeginGPUCopyPass(command);
-			const SDL_GPUBufferLocation source{owned->second.Handle, 0};
-			const SDL_GPUBufferLocation destination{target->Handle, 0};
-			SDL_CopyGPUBufferToBuffer(copy, &source, &destination, bytes, false);
+		// The program's results replace the stage's shape, and its channels:
+		// all four, or with OutputAttribute set only that one (then one vec4 a vertex).
+		const auto result = program.Owned.find("Result");
+		const auto channels = program.Owned.find("AttributeResult");
+		const int32_t only = step.Program.OutputAttribute;
+		const bool whole = only < 0 || only > 3;
+		if ((result != program.Owned.end() && result->second.Handle != nullptr) ||
+			(whole && channels != program.Owned.end() && channels->second.Handle != nullptr)) {
+			SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(command);
+			if (result != program.Owned.end() && result->second.Handle != nullptr) {
+				const SDL_GPUBufferLocation source{result->second.Handle, 0};
+				const SDL_GPUBufferLocation destination{entry.Deformed[entry.Current].Handle, 0};
+				SDL_CopyGPUBufferToBuffer(
+					copy, &source, &destination, std::min(result->second.Bytes, vertices * 48u), false
+				);
+			}
+			if (whole && channels != program.Owned.end() && channels->second.Handle != nullptr) {
+				const SDL_GPUBufferLocation source{channels->second.Handle, 0};
+				const SDL_GPUBufferLocation destination{entry.Attributes.Handle, 0};
+				SDL_CopyGPUBufferToBuffer(
+					copy, &source, &destination, std::min(channels->second.Bytes, vertices * 64u), false
+				);
+			}
+			SDL_EndGPUCopyPass(copy);
 		}
-		if (copy != nullptr) SDL_EndGPUCopyPass(copy);
+		if (!whole && channels != program.Owned.end() && channels->second.Handle != nullptr &&
+			channels->second.Bytes >= vertices * 16u) {
+			Uniforms uniforms = base;
+			uniforms.Slots = glm::uvec4(uint32_t(only), 0u, 0u, 0u);
+			Dispatch(
+				command,
+				Pipeline("deform-channel.comp", 3, 1, 64),
+				{entry.TopologyWords.Handle, entry.RestRows.Handle, channels->second.Handle},
+				{entry.Attributes.Handle},
+				uniforms,
+				Groups(vertices, 64)
+			);
+		}
 	}
 
 	void MeshDeformStage::State::PollTimings() {
