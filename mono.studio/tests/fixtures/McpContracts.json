@@ -130,7 +130,8 @@
             "run_palette_command",
             "screenshot",
             "open_window",
-            "set_window_geometry"
+            "set_window_geometry",
+            "device_emulation"
           ]
         },
         {
@@ -336,11 +337,11 @@
               "property": {
                 "type": "string"
               },
-              "value": {},
               "store": {
                 "description": "Optional. The store identity world_tree reported; the call is refused if the world was rebuilt since, so an old id cannot name a different instance.",
                 "type": "integer"
               },
+              "value": {},
               "world": {
                 "description": "Which scene, by name.",
                 "type": "string"
@@ -792,6 +793,48 @@
             "type": "object"
           },
           "name": "set_window_geometry"
+        },
+        {
+          "input_schema": {
+            "additionalProperties": false,
+            "properties": {
+              "device": {
+                "description": "A preset id; `panel` emulates nothing.",
+                "type": "string"
+              },
+              "guides": {
+                "type": "boolean"
+              },
+              "inputs": {
+                "description": "Replaces the preset's input kinds.",
+                "items": {
+                  "enum": [
+                    "keyboard",
+                    "mouse",
+                    "touch",
+                    "gamepad",
+                    "vr"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "landscape": {
+                "type": "boolean"
+              },
+              "native": {
+                "description": "Render at the device's pixels.",
+                "type": "boolean"
+              },
+              "viewport": {
+                "description": "Panel index; default the focused one.",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
+          "name": "device_emulation"
         },
         {
           "input_schema": {
@@ -1526,6 +1569,49 @@
         },
         "name": "component_set"
       },
+      "device_emulation": {
+        "description": "Read or set the device one viewport emulates: a phone, tablet, console, PC or VR headset preset, its orientation, native resolution, guides and the input kinds a played world is told it has. Answers the panel's state, its emulated canvas and every preset id.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "device": {
+              "description": "A preset id; `panel` emulates nothing.",
+              "type": "string"
+            },
+            "guides": {
+              "type": "boolean"
+            },
+            "inputs": {
+              "description": "Replaces the preset's input kinds.",
+              "items": {
+                "enum": [
+                  "keyboard",
+                  "mouse",
+                  "touch",
+                  "gamepad",
+                  "vr"
+                ],
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "landscape": {
+              "type": "boolean"
+            },
+            "native": {
+              "description": "Render at the device's pixels.",
+              "type": "boolean"
+            },
+            "viewport": {
+              "description": "Panel index; default the focused one.",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
+        "name": "device_emulation"
+      },
       "emulate_click": {
         "description": "Clicks, presses, or releases a mouse button at client coordinates through this program's input boundary. Omit down for one complete click.",
         "inputSchema": {
@@ -1786,11 +1872,11 @@
             "property": {
               "type": "string"
             },
-            "value": {},
             "store": {
               "description": "Optional. The store identity world_tree reported; the call is refused if the world was rebuilt since, so an old id cannot name a different instance.",
               "type": "integer"
             },
+            "value": {},
             "world": {
               "description": "Which scene, by name.",
               "type": "string"
