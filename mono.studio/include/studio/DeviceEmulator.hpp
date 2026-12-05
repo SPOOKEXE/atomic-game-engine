@@ -23,7 +23,7 @@
 #include <engine/core/types/CFrame.hpp>
 #include <engine/gui/Layout.hpp>
 #include <engine/scene/characters/Device.hpp>
-#include <engine/scene/characters/Input.hpp>
+#include <engine/scene/characters/Controller.hpp>
 
 #include <glm/glm.hpp>
 
@@ -33,6 +33,10 @@
 #include <span>
 #include <string_view>
 #include <vector>
+
+namespace engine::scene {
+	struct InputState;
+}
 
 namespace studio {
 

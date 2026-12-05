@@ -3,6 +3,7 @@
 // The decisions are plain values, so most of this needs no frame.
 // `PlayLink.cpp` covers the editor writing them into a played world.
 
+#include <engine/scene/characters/Input.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/Universe.hpp>
 
