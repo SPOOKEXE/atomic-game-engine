@@ -2,6 +2,7 @@
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Paths.hpp>
+#include <engine/render/Renderer.hpp>
 
 #include <SDL3/SDL_video.h>
 

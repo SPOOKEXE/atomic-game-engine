@@ -22,7 +22,9 @@
 #include <engine/core/Log.hpp>
 #include <engine/core/Paths.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/render/Renderer.hpp>
 #include <engine/render/capture/FrameCapture.hpp>
+#include <engine/render/presentation/WorldPresentation.hpp>
 
 #include <SDL3/SDL_error.h>
 #include <SDL3/SDL_events.h>

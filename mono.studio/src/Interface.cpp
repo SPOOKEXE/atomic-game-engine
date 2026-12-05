@@ -10,6 +10,7 @@
 #include <engine/game/Game.hpp>
 #include <engine/gui/SemanticSnapshotCodec.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
+#include <engine/render/Renderer.hpp>
 #include <engine/render/capture/SceneTextures.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/script/Runtime.hpp>
@@ -33,6 +34,7 @@
 #include <studio/Config.hpp>
 #include <studio/Editor.hpp>
 #include <studio/Keybinds.hpp>
+#include <studio/PlayLink.hpp>
 #include <studio/Presentation.hpp>
 #include <studio/Widgets.hpp>
 #include <vector>

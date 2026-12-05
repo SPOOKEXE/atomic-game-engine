@@ -23,6 +23,7 @@
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/gui/Services.hpp>
+#include <engine/render/Renderer.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Characters.hpp>

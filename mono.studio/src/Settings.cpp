@@ -1,5 +1,6 @@
 #include "ExternalEditor.hpp"
 
+#include <engine/render/Renderer.hpp>
 #include <engine/ui/Metrics.hpp>
 #include <engine/ui/Theme.hpp>
 

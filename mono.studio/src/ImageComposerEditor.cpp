@@ -6,6 +6,7 @@
 #include <engine/bake/ImageGraph.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/imagegraph/Reference.hpp>
+#include <engine/render/Renderer.hpp>
 #include <engine/render/compute/ImageGraph.hpp>
 #include <engine/render/compute/ImageGraphMeshes.hpp>
 #include <engine/scene/editable/EditableImage.hpp>

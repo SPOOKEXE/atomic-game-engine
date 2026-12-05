@@ -62,6 +62,7 @@
 #include <fstream>
 #include <imgui.h>
 #include <studio/Editor.hpp>
+#include <studio/PlayLink.hpp>
 #include <studio/Widgets.hpp>
 #include <system_error>
 #include <unordered_map>

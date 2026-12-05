@@ -20,6 +20,8 @@
 #include <engine/gui/SemanticSnapshotCodec.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/gui/Typing.hpp>
+#include <engine/render/Renderer.hpp>
+#include <engine/render/View.hpp>
 #include <engine/render/interface/SpatialCanvas.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/LevelOfDetail.hpp>
@@ -45,6 +47,7 @@
 #include <optional>
 #include <string>
 #include <studio/Editor.hpp>
+#include <studio/PlayLink.hpp>
 #include <studio/SimulationInspection.hpp>
 #include <studio/TeamCreate.hpp>
 #include <studio/Viewports.hpp>

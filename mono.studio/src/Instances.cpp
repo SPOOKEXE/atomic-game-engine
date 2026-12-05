@@ -23,6 +23,7 @@
 #include <cstdio>
 #include <imgui.h>
 #include <studio/Editor.hpp>
+#include <studio/PlayLink.hpp>
 #include <studio/Viewports.hpp>
 #include <vector>
 

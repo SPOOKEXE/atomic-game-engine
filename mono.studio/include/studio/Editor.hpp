@@ -55,28 +55,27 @@
 #include <engine/gui/InputContinuity.hpp>
 #include <engine/gui/SettingsMenu.hpp>
 #include <engine/imagegraph/Content.hpp>
-#include <engine/render/Renderer.hpp>
+#include <engine/render/FrameResult.hpp>
+#include <engine/render/GroundGrid.hpp>
+#include <engine/render/SceneLight.hpp>
+#include <engine/render/SceneTarget.hpp>
 #include <engine/render/compute/ImageGraphMeshes.hpp>
 #include <engine/render/diagnostics/DebugPanels.hpp>
 #include <engine/render/diagnostics/FrameStatistics.hpp>
-#include <engine/render/diagnostics/RuntimeDiagnostics.hpp>
 #include <engine/render/interface/AdornmentGeometry.hpp>
 #include <engine/render/interface/InterfacePass.hpp>
 #include <engine/render/interface/ViewportFrames.hpp>
-#include <engine/render/portal/PortalImageHost.hpp>
+#include <engine/render/presentation/PresentationDamage.hpp>
 #include <engine/render/presentation/PresentationSchedule.hpp>
-#include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/render/resources/EditableImages.hpp>
 #include <engine/render/resources/EditableMeshes.hpp>
 #include <engine/render/resources/ShaderLibrary.hpp>
 #include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/SurfaceAppearance.hpp>
-#include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/content/TextureCatalogue.hpp>
-#include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/script/Debugger.hpp>
 #include <engine/script/Host.hpp>
 #include <engine/script/Language.hpp>
@@ -91,7 +90,6 @@
 #include <atomic>
 #include <client/Accessibility.hpp>
 #include <client/Options.hpp>
-#include <client/Scene.hpp>
 #include <cstdint>
 #include <deque>
 #include <discord/Link.hpp>
@@ -118,14 +116,13 @@
 #include <studio/Hierarchy.hpp>
 #include <studio/ImageComposerAssignment.hpp>
 #include <studio/Operators.hpp>
-#include <studio/PlayLink.hpp>
 #include <studio/PluginReload.hpp>
 #include <studio/Plugins.hpp>
-#include <studio/Presentation.hpp>
 #include <studio/Preview.hpp>
 #include <studio/Projection.hpp>
 #include <studio/RobloxImport.hpp>
 #include <studio/SelectionTracking.hpp>
+#include <studio/StatusBar.hpp>
 #include <studio/ViewportDiagnostics.hpp>
 #include <studio/Viewports.hpp>
 #include <studio/Widgets.hpp>
@@ -161,6 +158,24 @@ namespace engine::script {
 	class Runtime;
 }
 
+// **Forward-declared, and held through `EditorState`.** Each of these headers
+// brings much of the renderer or the scene with it, and this header is in
+// every Studio file, so including them here recompiled all of Studio for any
+// change to a draw payload, a light or a wormhole. A file that uses one
+// includes its header; `src/EditorState.hpp` defines the members.
+namespace engine::scene {
+	struct DrawInstance;
+}
+
+namespace engine::render {
+	class Renderer;
+	class PortalImageHost;
+	struct View;
+	struct SurfaceView;
+	struct ParticleFrame;
+	class LightPathGeometry;
+}
+
 namespace studio::frame_graph_detail {
 	struct FlameGeometry;
 }
@@ -173,6 +188,8 @@ namespace studio {
 	struct ViewportCameraProbe;
 	struct FactoryPluginProbe;
 	struct PlayedInputAdapter;
+	struct EditorState;
+	class PlayLink;
 	struct ImageComposerState;
 	struct AssetPipelineState;
 	class ProceduralEditor;
@@ -995,6 +1012,7 @@ namespace studio {
 
 	  private:
 		friend struct ComponentPanelProbe;
+		friend struct EditorState;
 		friend struct UiAuthoringProbe;
 		friend struct ToolsProbe;
 		friend struct ViewportCameraProbe;
@@ -4047,7 +4065,14 @@ namespace studio {
 		SDL_Window *Window = nullptr;
 		std::unique_ptr<client::AccessibilityAdapter> NativeAccessibility;
 		std::unique_ptr<PlayedInputAdapter> PlayedInput;
-		engine::render::Renderer Renderer;
+
+		// The members whose types would pull heavy headers into this one,
+		// owned here and defined in `src/EditorState.hpp`. Each is reachable
+		// below by its own name through a reference, so callers write
+		// `Renderer.X` as before. Declared where `Renderer` always was, so it is
+		// built and destroyed in the same order relative to the window.
+		std::unique_ptr<EditorState> State;
+		engine::render::Renderer &Renderer;
 
 		// **What a `Material.Shader` name resolves to in the editor.** One per
 		// editor rather than one per viewport, for `ShaderLibrary`'s reason: it
@@ -4263,35 +4288,33 @@ namespace studio {
 		// Every surface camera the drawn world holds, rebuilt each frame. See
 		// `client::CollectSurfaceViews`; a list assembled from what is in the
 		// world is also what makes a deleted mirror stop being drawn.
-		std::vector<engine::render::SurfaceView> Surfaces;
+		std::vector<engine::render::SurfaceView> &Surfaces;
 
 		// Effects and lights collected from the presented world for this viewport.
 		//@{
 		// Boundary copies retained between frames. The stores own the source
 		// rows; Studio owns only these one-frame snapshots, whose capacity stays
 		// warm when a million-row scene is presented repeatedly.
-		std::vector<engine::scene::DrawInstance> DrawnInstances;
+		std::vector<engine::scene::DrawInstance> &DrawnInstances;
 		// One retained particle frame per source world, keyed by world name and
 		// never erased, so its layout revision keeps rising across Stop and Play.
 		// A viewport that collects the authority and then a Play client keeps
 		// both layouts instead of rebuilding one on every switch.
 		// `DrawnParticles` is the frame this viewport's view reads; null draws none.
-		std::unordered_map<engine::core::Name, engine::render::ParticleFrame> ParticleFrames;
+		std::unordered_map<engine::core::Name, engine::render::ParticleFrame> &ParticleFrames;
 		// Edit-mode animation preview per world name: each track's last seen
 		// authored row and its previewed copy. A track whose row changes, by a
 		// plugin or an edit, restarts its preview from the new row.
-		struct PreviewedTrack {
-			engine::scene::AnimationTrack Authored;
-			engine::scene::AnimationTrack Preview;
-		};
-		std::unordered_map<engine::core::Name, std::unordered_map<Entity, PreviewedTrack>> AnimationPreviews;
+		// `Authored` and `Preview`, defined in `src/EditorState.hpp`.
+		struct PreviewedTrack;
+		std::unordered_map<engine::core::Name, std::unordered_map<Entity, PreviewedTrack>> &AnimationPreviews;
 		engine::render::ParticleFrame *DrawnParticles = nullptr;
 
 		std::vector<engine::effects::RibbonVertex> RibbonVertices;
 		std::vector<engine::effects::RibbonRun> RibbonRuns;
 		std::vector<engine::render::SceneLight> Lights;
 		std::vector<uint32_t> FrozenVisibleRows;
-		std::vector<engine::scene::DrawInstance> FrozenVisibleInstances;
+		std::vector<engine::scene::DrawInstance> &FrozenVisibleInstances;
 		//@}
 
 		// The universe-authored rendering profiles. Worlds hold only the name
@@ -4406,6 +4429,15 @@ namespace studio {
 			// its own world, its own `Replica` and its own report; N is a loop
 			// over the machinery one already needed.
 			std::vector<std::unique_ptr<PlayLink>> Links;
+
+			// Out of line, where `PlayLink` is complete, so this header can
+			// name it without including it.
+			//@{
+			WorldRun();
+			~WorldRun();
+			WorldRun(WorldRun &&) noexcept;
+			WorldRun &operator=(WorldRun &&) noexcept;
+			//@}
 		};
 
 		// Every world currently running. Worlds absent from this are in edit.
@@ -4975,11 +5007,9 @@ namespace studio {
 		// Each panel's free camera ride through wormhole mouths in `World`,
 		// indexed like `Viewers`. Apart from them because a viewer camera is
 		// released and remade while the eye flies on.
-		struct FreeEye {
-			WorldId World;
-			engine::scene::FreeEyeRide Ride;
-		};
-		std::vector<FreeEye> FreeEyes;
+		// A `World` and its `Ride`, defined in `src/EditorState.hpp`.
+		struct FreeEye;
+		std::vector<FreeEye> &FreeEyes;
 
 		// What each panel handed this frame's overlay pass. Cleared as each
 		// panel draws, so a closed one contributes nothing.
@@ -5722,7 +5752,7 @@ namespace studio {
 
 		// Appearance of the depth-tested and drag-overlay copies of the grid.
 		// Plugins edit this one value and both paths read it each frame.
-		engine::render::View::GroundGrid GridSettings;
+		engine::render::GroundGrid GridSettings;
 		// Direction widget, cursor, orbit mode, direction lock, and config drafts.
 		//@{
 		bool ShowDirectionGizmo = true;
@@ -5876,7 +5906,7 @@ namespace studio {
 		// Indexed by viewport like `Overlays`.
 		std::vector<AdornmentView> AdornmentViews;
 		// Light path probe geometry drawn for viewport diagnostics.
-		engine::render::LightPathGeometry LightPathProbes;
+		engine::render::LightPathGeometry &LightPathProbes;
 		// Lights collected for diagnostic overlays.
 		std::vector<engine::render::SceneLight> DiagnosticLights;
 		// Lines showing the editor camera lock location.

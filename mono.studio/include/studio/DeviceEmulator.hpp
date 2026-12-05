@@ -22,8 +22,8 @@
 
 #include <engine/core/types/CFrame.hpp>
 #include <engine/gui/Layout.hpp>
-#include <engine/scene/characters/Device.hpp>
 #include <engine/scene/characters/Controller.hpp>
+#include <engine/scene/characters/Device.hpp>
 
 #include <glm/glm.hpp>
 

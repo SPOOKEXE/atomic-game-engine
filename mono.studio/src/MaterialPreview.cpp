@@ -17,6 +17,8 @@
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/render/Renderer.hpp>
+#include <engine/render/View.hpp>
 #include <engine/render/capture/SceneTextures.hpp>
 #include <engine/render/resources/ShaderAssembly.hpp>
 #include <engine/scene/Components.hpp>

@@ -3,7 +3,7 @@
 // What one Render call did: pass activity, frame results and GPU memory statistics.
 
 #include <engine/core/Name.hpp>
-#include <engine/render/capture/SceneCapture.hpp>
+#include <engine/render/capture/SpatialDepthFrame.hpp>
 
 #include <algorithm>
 #include <cstdint>

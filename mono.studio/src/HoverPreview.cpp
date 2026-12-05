@@ -22,6 +22,7 @@
 // is the same rule the reference states and the reason a preview stays readable
 // in the corner of a docked window.
 
+#include <engine/render/Renderer.hpp>
 #include <engine/render/capture/SceneTextures.hpp>
 #include <engine/ui/Metrics.hpp>
 #include <engine/ui/Theme.hpp>

@@ -80,6 +80,7 @@
 // `Log::Logger().sinks()` - so it completes it here. `logger.h` rather than
 // `spdlog.h`: the whole front end is not needed to reach a sink list.
 #include "DataFactoryHost.hpp"
+#include "EditorState.hpp"
 #include "ExternalEditor.hpp"
 #include "PlayedInput.hpp"
 #include "SourceEditor.hpp"
@@ -104,6 +105,7 @@
 #include <sstream>
 #include <studio/Editor.hpp>
 #include <studio/Keybinds.hpp>
+#include <studio/PlayLink.hpp>
 #include <studio/Presentation.hpp>
 #include <studio/RojoSync.hpp>
 #include <studio/TeamCreate.hpp>
@@ -571,7 +573,11 @@ namespace studio {
 		return "?";
 	}
 
-	Editor::Editor() {
+	Editor::Editor()
+		: State(std::make_unique<EditorState>()), Renderer(State->Renderer), Surfaces(State->Surfaces),
+		  DrawnInstances(State->DrawnInstances), ParticleFrames(State->ParticleFrames),
+		  AnimationPreviews(State->AnimationPreviews), FrozenVisibleInstances(State->FrozenVisibleInstances),
+		  FreeEyes(State->FreeEyes), LightPathProbes(State->LightPathProbes) {
 		PlayedInput = std::make_unique<PlayedInputAdapter>();
 		ResizeViewports(DEFAULT_EXTRA_VIEWPORTS);
 	}
@@ -579,6 +585,11 @@ namespace studio {
 	Editor::~Editor() {
 		Shutdown();
 	}
+
+	Editor::WorldRun::WorldRun() = default;
+	Editor::WorldRun::~WorldRun() = default;
+	Editor::WorldRun::WorldRun(WorldRun &&) noexcept = default;
+	Editor::WorldRun &Editor::WorldRun::operator=(WorldRun &&) noexcept = default;
 
 	void Editor::ResizeViewports(size_t extras) {
 		const size_t previous = Extras.size();
