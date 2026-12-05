@@ -1,5 +1,6 @@
 // See `engine/deform/SoftBodySystem.hpp`.
 
+#include "DeformColliders.hpp"
 #include "ParticleView.hpp"
 
 #include <engine/assets/Builtin.hpp>
@@ -13,6 +14,7 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
+#include <engine/scene/deform/DeformCollider.hpp>
 #include <engine/scene/deform/MeshTracker.hpp>
 #include <engine/scene/deform/SoftBody.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
@@ -83,6 +85,7 @@ namespace engine::deform {
 			// Each collider part's frame and each anchor's target at the last
 			// step, so this step sweeps from them.
 			std::map<uint64_t, CFrame> LastFrames;
+			std::map<uint64_t, CFrame> LastColliderFrames;
 			std::vector<Vector3> LastTargets;
 		};
 
@@ -389,12 +392,6 @@ namespace engine::deform {
 			return torn;
 		}
 
-		bool Same(const CFrame &a, const CFrame &b) {
-			return a.Position == b.Position && a.QuaternionX == b.QuaternionX &&
-				   a.QuaternionY == b.QuaternionY && a.QuaternionZ == b.QuaternionZ &&
-				   a.QuaternionW == b.QuaternionW;
-		}
-
 		// How far from a body a part's frame is remembered: as far as a
 		// collider may move in a step and still be swept (Settings::SweepLimit).
 		constexpr float SWEEP_REACH = 20.0f;
@@ -440,7 +437,8 @@ namespace engine::deform {
 						return;
 					Collider shape;
 					shape.Frame = transform.Frame;
-					if (was != last.end() && !Same(was->second, transform.Frame)) shape.From = was->second;
+					if (was != last.end() && !detail::SameFrame(was->second, transform.Frame))
+						shape.From = was->second;
 					if (collider.Shape == scene::ShapeKind::Sphere) {
 						shape.Shape = ColliderShape::Sphere;
 						shape.Size = Vector3(collider.Extent.X, 0, 0);
@@ -1053,6 +1051,7 @@ namespace engine::deform {
 			settings.Substeps = std::clamp(row.Substeps, 1, 64);
 			settings.Iterations = std::clamp(row.Iterations, 1, 64);
 			std::vector<Collider> colliders;
+			const scene::DeformColliderGroup *colliderGroup = store.Get<scene::DeformColliderGroup>(body);
 			if (row.CollideWithParts) {
 				colliders = Colliders(store, system, 1.0f + row.Thickness, state.LastFrames);
 				// Never collide with the part this body is the soft copy of.
@@ -1071,6 +1070,13 @@ namespace engine::deform {
 					);
 				}
 			}
+			detail::AppendDeformColliders(
+				store,
+				body,
+				colliderGroup ? colliderGroup->Group : core::Name(),
+				state.LastColliderFrames,
+				colliders
+			);
 			state.Substep = dt / float(settings.Substeps);
 			size_t torn = 0;
 			const auto surface =

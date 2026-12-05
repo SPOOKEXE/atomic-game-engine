@@ -11,6 +11,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/deform/Cloth.hpp>
+#include <engine/scene/deform/DeformCollider.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 
 #include <array>
@@ -70,8 +71,15 @@ namespace engine::scene {
 			ClothCollisionModeEnum().Text(), std::array<std::string_view, 2>{"Point", "Edge"}
 		);
 
-		const ecs::ClassId group =
-			ecs::Classes::Register("ClothGroup", instance, std::array{ecs::Components::Of<ClothGroup>()});
+		const ecs::ClassId group = ecs::Classes::Register(
+			"ClothGroup",
+			instance,
+			std::array{
+				ecs::Components::Of<ClothGroup>(),
+				ecs::Components::Of<DeformColliderGroup>(),
+				ecs::Components::Of<DeformInertia>()
+			}
+		);
 		ecs::Classes::Property<&ClothGroup::Gravity>(group, "Gravity");
 		ecs::Classes::Property<&ClothGroup::Wind>(group, "Wind");
 		ecs::Classes::ClampedProperty<&ClothGroup::WindDrag, 0.0f, 100.0f>(group, "WindDrag");
@@ -90,6 +98,8 @@ namespace engine::scene {
 			)
 		);
 		ecs::Classes::Property<&ClothGroup::ShowParticles>(group, "ShowParticles");
+		RegisterColliderGroupProperty(group);
+		RegisterInertiaProperties(group);
 		TagDeclaredProperties(group, core::Name("Physics"));
 
 		// Drawn like a part (the renderer's drawable rows plus its own

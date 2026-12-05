@@ -37,6 +37,7 @@
 #include <engine/scene/content/ShaderLens.hpp>
 #include <engine/scene/deform/BoneControllers.hpp>
 #include <engine/scene/deform/Cloth.hpp>
+#include <engine/scene/deform/DeformCollider.hpp>
 #include <engine/scene/deform/MeshTracker.hpp>
 #include <engine/scene/deform/SoftBody.hpp>
 #include <engine/scene/environment/Atmosphere.hpp>

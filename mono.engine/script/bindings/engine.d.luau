@@ -727,6 +727,12 @@ end
 declare extern type Enum_ContextActionResult extends EnumItem with
 end
 
+declare extern type Enum_DeformColliderShape extends EnumItem with
+end
+
+declare extern type Enum_DeformTeleportMode extends EnumItem with
+end
+
 declare extern type Enum_DevComputerMovementMode extends EnumItem with
 end
 
@@ -1089,6 +1095,17 @@ declare Enum: {
 	ContextActionResult: {
 		Sink: Enum_ContextActionResult,
 		Pass: Enum_ContextActionResult,
+	},
+	DeformColliderShape: {
+		Sphere: Enum_DeformColliderShape,
+		Capsule: Enum_DeformColliderShape,
+		Box: Enum_DeformColliderShape,
+		Plane: Enum_DeformColliderShape,
+	},
+	DeformTeleportMode: {
+		None: Enum_DeformTeleportMode,
+		Keep: Enum_DeformTeleportMode,
+		Reset: Enum_DeformTeleportMode,
 	},
 	DevComputerMovementMode: {
 		UserChoice: Enum_DevComputerMovementMode,
@@ -3035,19 +3052,30 @@ declare extern type LightEmitter extends Instance with
 end
 
 declare extern type ClothGroup extends Instance with
+	CentrifugalScale: number
 	CollideWithParts: boolean
+	read ColliderGroup: string
+	write ColliderGroup: string?
 	CollisionMode: Enum_ClothCollisionMode
 	Damping: number
 	Enabled: boolean
 	Friction: number
 	Gravity: Vector3
 	Iterations: number
+	LocalInertia: number
+	ParticleSpeedLimit: number
 	SelfCollision: boolean
 	ShowParticles: boolean
 	Substeps: number
+	TeleportDistance: number
+	TeleportMode: Enum_DeformTeleportMode
+	TeleportRotation: number
 	Thickness: number
 	Wind: Vector3
 	WindDrag: number
+	WorldInertia: number
+	WorldRotationLimit: number
+	WorldSpeedLimit: number
 end
 
 declare extern type ClothLattice extends Instance with
@@ -3166,8 +3194,13 @@ declare extern type MeshSoftBody extends Instance with
 end
 
 declare extern type MeshCloth extends Instance with
+	BackstopDistance: number
+	BackstopRadius: number
 	Body: Instance
+	CentrifugalScale: number
 	CollideWithParts: boolean
+	read ColliderGroup: string
+	write ColliderGroup: string?
 	CollisionMode: Enum_ClothCollisionMode
 	Damping: number
 	Elasticity: number
@@ -3175,7 +3208,13 @@ declare extern type MeshCloth extends Instance with
 	Friction: number
 	Gravity: Vector3
 	Iterations: number
+	Layer: number
+	LayerCoupling: number
+	LocalInertia: number
 	Mass: number
+	MaxDistance: number
+	ParticleSpeedLimit: number
+	ProxyEdge: number
 	RegionAttribute: number
 	Resolution: number
 	Rigidity: number
@@ -3183,13 +3222,22 @@ declare extern type MeshCloth extends Instance with
 	ShowParticles: boolean
 	Substeps: number
 	TearStretch: number
+	TeleportDistance: number
+	TeleportMode: Enum_DeformTeleportMode
+	TeleportRotation: number
 	Thickness: number
+	WeightAttribute: number
 	Wind: Vector3
 	WindDrag: number
+	WorldInertia: number
+	WorldRotationLimit: number
+	WorldSpeedLimit: number
 end
 
 declare extern type SoftTissue extends Instance with
 	CollideWithParts: boolean
+	read ColliderGroup: string
+	write ColliderGroup: string?
 	Damping: number
 	Enabled: boolean
 	Friction: number
@@ -3249,14 +3297,25 @@ end
 
 declare extern type SpringBoneController extends Instance with
 	AngleLimit: number
+	CentrifugalScale: number
 	ChainLength: number
+	read ColliderGroup: string
+	write ColliderGroup: string?
 	Damping: number
 	Enabled: boolean
 	Gravity: Vector3
+	LocalInertia: number
+	ParticleSpeedLimit: number
 	RootBone: Instance
 	SkinMesh: Instance
 	Stiffness: number
+	TeleportDistance: number
+	TeleportMode: Enum_DeformTeleportMode
+	TeleportRotation: number
 	Weight: number
+	WorldInertia: number
+	WorldRotationLimit: number
+	WorldSpeedLimit: number
 end
 
 declare extern type Wormhole extends PVInstance with
@@ -3270,6 +3329,17 @@ declare extern type Wormhole extends PVInstance with
 	Size: Vector3
 	Softness: number
 	Squash: number
+end
+
+declare extern type DeformCollider extends Instance with
+	Enabled: boolean
+	read Group: string
+	write Group: string?
+	Length: number
+	Offset: CFrame
+	Radius: number
+	Shape: Enum_DeformColliderShape
+	Size: Vector3
 end
 
 declare extern type ShaderScript extends Instance with
@@ -5862,6 +5932,7 @@ type CreatableInstances = {
 	IKCustomBoneController: IKCustomBoneController,
 	SpringBoneController: SpringBoneController,
 	Wormhole: Wormhole,
+	DeformCollider: DeformCollider,
 	ShaderScript: ShaderScript,
 	ShaderModule: ShaderModule,
 	MaterialLayer: MaterialLayer,

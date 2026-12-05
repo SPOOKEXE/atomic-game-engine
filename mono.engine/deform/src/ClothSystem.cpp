@@ -1,5 +1,6 @@
 // See `engine/deform/ClothSystem.hpp`.
 
+#include "DeformColliders.hpp"
 #include "ParticleView.hpp"
 
 #include <engine/deform/ClothSystem.hpp>
@@ -10,6 +11,7 @@
 #include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/deform/BoneControllers.hpp>
 #include <engine/scene/deform/Cloth.hpp>
+#include <engine/scene/deform/DeformCollider.hpp>
 #include <engine/scene/deform/MeshTracker.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 
@@ -67,6 +69,8 @@ namespace engine::deform {
 			// Each collider part's frame at the last step, by entity, so this
 			// step sweeps the cloth against how far it moved since.
 			std::map<uint64_t, CFrame> LastFrames;
+			// The same for the DeformColliders of its ColliderGroup.
+			std::map<uint64_t, CFrame> LastColliderFrames;
 		};
 
 		struct WorldState {
@@ -103,12 +107,6 @@ namespace engine::deform {
 
 		LatticeEdge EdgeOf(scene::ClothEdge edge) {
 			return LatticeEdge(uint8_t(edge));
-		}
-
-		bool Same(const CFrame &a, const CFrame &b) {
-			return a.Position == b.Position && a.QuaternionX == b.QuaternionX &&
-				   a.QuaternionY == b.QuaternionY && a.QuaternionZ == b.QuaternionZ &&
-				   a.QuaternionW == b.QuaternionW;
 		}
 
 		// The frame an anchor follows, or nullopt when the target is gone.
@@ -302,7 +300,8 @@ namespace engine::deform {
 						return;
 					Collider shape;
 					shape.Frame = transform.Frame;
-					if (wasNear && !Same(last->second, transform.Frame)) shape.From = last->second;
+					if (wasNear && !detail::SameFrame(last->second, transform.Frame))
+						shape.From = last->second;
 					switch (collider.Shape) {
 					case scene::ShapeKind::Sphere:
 						shape.Shape = ColliderShape::Sphere;
@@ -535,6 +534,14 @@ namespace engine::deform {
 				Collect(store, state, 2.0f + settingsRow.Thickness, colliders);
 			else
 				colliders.clear();
+			const scene::DeformColliderGroup *colliderGroup = store.Get<scene::DeformColliderGroup>(group);
+			detail::AppendDeformColliders(
+				store,
+				group,
+				colliderGroup ? colliderGroup->Group : core::Name(),
+				state.LastColliderFrames,
+				colliders
+			);
 			state.Substep = dt / float(settings.Substeps);
 			state.Torn += state.System.Step(dt, settings, colliders);
 			++stepped;

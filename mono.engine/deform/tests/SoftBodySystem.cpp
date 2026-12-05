@@ -11,6 +11,7 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/characters/Skinning.hpp>
+#include <engine/scene/deform/DeformCollider.hpp>
 #include <engine/scene/deform/MeshTracker.hpp>
 #include <engine/scene/deform/SoftBody.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
@@ -634,4 +635,41 @@ TEST_CASE("a MeshCloth on its Body stays on a gentle slope and slides off a stee
 	REQUIRE(draped);
 	CHECK((*draped)[4 * 9 + 4].Y > 8.4f);
 	CHECK(std::abs((*draped)[4 * 9 + 4].X) < 0.3f);
+}
+
+TEST_CASE("a MeshCloth meets the DeformColliders of its group in its own model only", "[deform]") {
+	// A ball collider of group "Legs" centred under the sheet, under a part
+	// in the sheet's own model or in another one.
+	auto run = [](bool sameModel) {
+		Sheet sheet;
+		std::vector<ecs::Entity> pins;
+		sheet.Store.EachChild(sheet.Cloth, [&](ecs::Entity e) { pins.push_back(e); });
+		for (const ecs::Entity pin : pins)
+			sheet.Store.Destroy(pin);
+		// Models sit under a root, as under Workspace.
+		const ecs::Entity root = sheet.Store.CreateInstance(ecs::Classes::Find(core::Name("Folder")));
+		const ecs::Entity model = sheet.Store.CreateInstance(ecs::Classes::Find(core::Name("Model")));
+		const ecs::Entity other = sheet.Store.CreateInstance(ecs::Classes::Find(core::Name("Model")));
+		sheet.Store.SetParent(model, root);
+		sheet.Store.SetParent(other, root);
+		sheet.Store.SetParent(sheet.Part, model);
+		const ecs::Entity holder = sheet.Store.CreateInstance(ecs::Classes::Find(core::Name("Part")));
+		sheet.Store.GetMutable<scene::Transform>(holder)->Frame = core::CFrame(Vector3(0, 8, 0));
+		sheet.Store.GetMutable<scene::Collider>(holder)->Trigger = true;
+		sheet.Store.SetParent(holder, sameModel ? model : other);
+		const ecs::Entity collider = sheet.Store.CreateInstance(scene::DeformColliderClass());
+		auto *row = sheet.Store.GetMutable<scene::DeformCollider>(collider);
+		row->Shape = scene::DeformColliderShape::Sphere;
+		row->Radius = 1.0f;
+		row->Group = core::Name("Legs");
+		sheet.Store.SetParent(collider, holder);
+		sheet.Store.GetMutable<scene::DeformColliderGroup>(sheet.Cloth)->Group = core::Name("Legs");
+		sheet.Run(90);
+		const auto draped = deform::DeformedVertices(sheet.Store, sheet.Cloth);
+		REQUIRE(draped);
+		return (*draped)[4 * 9 + 4].Y;
+	};
+	// Resting on top of its own model's ball (top at 9).
+	CHECK(run(true) > 8.9f);
+	CHECK(run(false) < 8.0f);
 }

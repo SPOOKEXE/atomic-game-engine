@@ -54,6 +54,7 @@
 #include <engine/scene/content/TextureCatalogue.hpp>
 #include <engine/scene/deform/BoneControllers.hpp>
 #include <engine/scene/deform/Cloth.hpp>
+#include <engine/scene/deform/DeformCollider.hpp>
 #include <engine/scene/deform/MeshTracker.hpp>
 #include <engine/scene/deform/SoftBody.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
@@ -2793,6 +2794,9 @@ namespace engine::scene {
 		RegisterFidelityComponents();
 		// The emulated device and the headset's tracked poses.
 		RegisterDeviceComponents();
+		// Appended for the same reason: deform colliders and the rows deformable
+		// classes share (collider group, inertia, cloth limits).
+		RegisterDeformColliderComponents();
 	}
 
 	void RegisterSceneClasses() {

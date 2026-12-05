@@ -18,6 +18,7 @@
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/deform/BoneControllers.hpp>
+#include <engine/scene/deform/DeformCollider.hpp>
 #include <engine/scene/deform/MeshTracker.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 
@@ -638,7 +639,12 @@ namespace engine::scene {
 		const ecs::ClassId spring = ecs::Classes::Register(
 			"SpringBoneController",
 			instance,
-			std::array{ecs::Components::Of<SpringBoneChain>(), ecs::Components::Of<IKHierarchyChain>()}
+			std::array{
+				ecs::Components::Of<SpringBoneChain>(),
+				ecs::Components::Of<IKHierarchyChain>(),
+				ecs::Components::Of<DeformColliderGroup>(),
+				ecs::Components::Of<DeformInertia>()
+			}
 		);
 		ecs::Classes::Property<&IKHierarchyChain::RootBone>(spring, "RootBone");
 		ecs::Classes::Property<&IKHierarchyChain::ChainLength>(spring, "ChainLength");
@@ -649,6 +655,8 @@ namespace engine::scene {
 		ecs::Classes::ClampedProperty<&SpringBoneChain::Weight, 0.0f, 1.0f>(spring, "Weight");
 		ecs::Classes::Property<&SpringBoneChain::Enabled>(spring, "Enabled");
 		ecs::Classes::Property<&SpringBoneChain::SkinMesh>(spring, "SkinMesh");
+		RegisterColliderGroupProperty(spring);
+		RegisterInertiaProperties(spring);
 		TagDeclaredProperties(spring, core::Name("Animation"));
 	}
 
