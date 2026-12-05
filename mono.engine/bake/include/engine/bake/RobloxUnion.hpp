@@ -36,34 +36,16 @@
 //
 // @tier L9 · shared
 
-#include <engine/core/types/Color3.hpp>
-#include <engine/core/types/Vector2.hpp>
-#include <engine/core/types/Vector3.hpp>
+#include <engine/bake/RobloxMesh.hpp>
 
 #include <cstddef>
-#include <cstdint>
 #include <span>
 #include <string>
-#include <vector>
 
 namespace engine::bake {
 
-	// One union's mesh, one entry per vertex in each array, and three indices
-	// per triangle.
-	struct RobloxUnionMesh {
-		// The `CSGMDL` version it was read from: 2, 4 or 5.
-		uint32_t Version = 0;
-		std::vector<core::Vector3> Positions;
-		std::vector<core::Vector3> Normals;
-		// Each vertex's colour from the union's children. Roblox draws it when
-		// the union's `UsePartColor` is false.
-		std::vector<core::Color3> Colours;
-		std::vector<float> Alphas;
-		std::vector<core::Vector2> UVs;
-		std::vector<uint32_t> Indices;
-	};
-
-	// Reads `MeshData` bytes. Fails, leaving `out` untouched, on anything but
-	// a complete, well-formed version 2, 4 or 5 mesh.
-	bool ReadRobloxUnionMesh(std::span<const std::byte> meshData, RobloxUnionMesh &out, std::string &failure);
+	// Reads `MeshData` bytes. `out.Version` is the CSGMDL version: 2, 4 or 5.
+	// Fails, leaving `out` untouched, on anything but a complete, well-formed
+	// mesh in one of those versions.
+	bool ReadRobloxUnionMesh(std::span<const std::byte> meshData, RobloxMesh &out, std::string &failure);
 }

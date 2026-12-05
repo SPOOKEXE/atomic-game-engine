@@ -72,9 +72,9 @@ int main(int argc, char **argv) {
 	arguments.Value("report-rows", "N", "Rows per section in the --rbxl-to-aworld report (default 25)");
 	arguments.Flag("no-terrain", "Skip terrain for --rbxl-to-aworld");
 	arguments.Value(
-		"union-assets",
+		"roblox-assets",
 		"PATH",
-		"With --rbxl-to-aworld: a `rbxl download-unions` folder; unions found there import as their meshes"
+		"With --rbxl-to-aworld: a `rbxl download-assets` folder; meshes found there are drawn"
 	);
 	arguments.Value(
 		"roblox-place",
@@ -209,8 +209,8 @@ int main(int argc, char **argv) {
 		if (auto place = arguments.Get("roblox-place")) {
 			portOptions.BasePlace = std::filesystem::path(*place);
 		}
-		if (auto unions = arguments.Get("union-assets")) {
-			portOptions.UnionAssets = std::filesystem::path(*unions);
+		if (auto assets = arguments.Get("roblox-assets")) {
+			portOptions.RobloxAssets = std::filesystem::path(*assets);
 		}
 		studio::RobloxWorldPortResult report;
 		if (!studio::PortRobloxPlace(

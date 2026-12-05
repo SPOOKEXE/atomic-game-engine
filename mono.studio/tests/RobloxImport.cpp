@@ -1379,9 +1379,107 @@ namespace {
 	}
 }
 
-TEST_CASE("roblox unions draw their baked meshes from a union assets folder", "[studio][robloximport][union]") {
+namespace {
+	// A version 2.00 Roblox mesh: one triangle over the first three of
+	// `vertices` vertices, 40-byte vertices.
+	std::string PartMeshFile(uint32_t vertices = 3) {
+		std::string out = "version 2.00\n";
+		const auto u8 = [&](uint8_t v) { out.push_back(static_cast<char>(v)); };
+		const auto u16 = [&](uint16_t v) { u8(v & 0xFF); u8(v >> 8); };
+		const auto u32 = [&](uint32_t v) { u16(v & 0xFFFF); u16(v >> 16); };
+		const auto f32 = [&](float v) { uint32_t bits; std::memcpy(&bits, &v, 4); u32(bits); };
+		u16(12); u8(40); u8(12); u32(vertices); u32(1);
+		const float corners[3][3] = {{0, 0, 0}, {2, 0, 0}, {0, 4, 0}};
+		for (uint32_t v = 0; v < vertices; ++v) {
+			const auto &c = corners[std::min<uint32_t>(v, 2)];
+			f32(c[0]); f32(c[1]); f32(c[2]);
+			f32(0); f32(0); f32(1);
+			f32(0); f32(0);
+			u32(0);
+			u8(255); u8(255); u8(255); u8(255);
+		}
+		u32(0); u32(1); u32(2);
+		return out;
+	}
+
+	// The shared mesh `name` in the import's ImportedMeshes folder.
+	engine::ecs::Entity ImportedMesh(engine::ecs::Store &store, std::string_view name) {
+		const engine::ecs::Entity storage = store.FindFirstRoot("ReplicatedStorage");
+		if (storage == engine::ecs::NULL_ENTITY) return engine::ecs::NULL_ENTITY;
+		const engine::ecs::Entity folder = store.FindFirstChild(storage, "ImportedMeshes");
+		return folder == engine::ecs::NULL_ENTITY ? engine::ecs::NULL_ENTITY : store.FindFirstChild(folder, std::string(name));
+	}
+}
+
+TEST_CASE("roblox mesh parts draw their meshes from a roblox assets folder", "[studio][robloximport][mesh]") {
 	ScratchConfig config;
-	const std::filesystem::path folder = config.Root / "unions";
+	const std::filesystem::path folder = config.Root / "assets";
+	std::filesystem::create_directories(folder);
+	std::ofstream(folder / "77.mesh", std::ios::binary) << PartMeshFile();
+	std::ofstream(folder / "79.mesh", std::ios::binary) << PartMeshFile(2049);
+
+	engine::bake::RobloxModel model;
+	engine::bake::RobloxInstance legacy = PartNode("MeshPart", "Legacy");
+	AddValue(legacy, "MeshId", std::string("rbxassetid://77"));
+	AddValue(legacy, "CanCollide", true);
+	model.Roots.push_back(std::move(legacy));
+	// Roblox's spelling since release 645.
+	engine::bake::RobloxInstance modern = PartNode("MeshPart", "Modern");
+	AddValue(modern, "MeshContent", std::string("rbxassetid://77"));
+	AddValue(modern, "CanCollide", false);
+	model.Roots.push_back(std::move(modern));
+	// Too many vertices for a hull: a loose part keeps its box, an anchored
+	// one collides as the mesh.
+	engine::bake::RobloxInstance detailed = PartNode("MeshPart", "Detailed");
+	AddValue(detailed, "MeshId", std::string("rbxassetid://79"));
+	AddValue(detailed, "CanCollide", true);
+	AddValue(detailed, "Anchored", false);
+	model.Roots.push_back(std::move(detailed));
+	engine::bake::RobloxInstance anchored = PartNode("MeshPart", "Anchored");
+	AddValue(anchored, "MeshId", std::string("rbxassetid://79"));
+	AddValue(anchored, "CanCollide", true);
+	AddValue(anchored, "Anchored", true);
+	model.Roots.push_back(std::move(anchored));
+	engine::bake::RobloxInstance missing = PartNode("MeshPart", "Missing");
+	AddValue(missing, "MeshId", std::string("rbxassetid://78"));
+	model.Roots.push_back(std::move(missing));
+
+	engine::ecs::Store store("roblox-mesh-parts");
+	studio::RobloxImportResult report;
+	std::string error;
+	studio::RobloxImportOptions options;
+	options.RobloxAssets = folder;
+	REQUIRE(studio::ImportRobloxPlace(store, model, {}, {}, report, error, options));
+	CHECK(report.PartMeshes == 4);
+	CHECK(report.PartMeshesMissing == 1);
+	CHECK(report.BoxCollisions == 1);
+	engine::core::Name geometry;
+	REQUIRE(store.GetProperty(store.FindFirstRoot("Anchored"), engine::core::Name("CollisionGeometry"), &geometry, sizeof(geometry)));
+	CHECK(geometry == engine::scene::EditableMeshContentName(store, ImportedMesh(store, "Mesh 79")));
+	REQUIRE(store.GetProperty(store.FindFirstRoot("Detailed"), engine::core::Name("CollisionGeometry"), &geometry, sizeof(geometry)));
+	CHECK(geometry != engine::scene::EditableMeshContentName(store, ImportedMesh(store, "Mesh 79")));
+
+	// One shared mesh for both parts.
+	const engine::ecs::Entity shared = ImportedMesh(store, "Mesh 77");
+	REQUIRE(shared != engine::ecs::NULL_ENTITY);
+	const auto *held = store.Get<engine::scene::EditableMesh>(shared);
+	REQUIRE(held != nullptr);
+	CHECK(held->Indices == std::vector<uint32_t>{0, 1, 2});
+	const engine::core::Name content = engine::scene::EditableMeshContentName(store, shared);
+	for (const char *name : {"Legacy", "Modern"}) {
+		CAPTURE(name);
+		engine::core::Name meshId;
+		REQUIRE(store.GetProperty(store.FindFirstRoot(name), engine::core::Name("MeshId"), &meshId, sizeof(meshId)));
+		CHECK(meshId == content);
+	}
+	engine::core::Name meshId;
+	REQUIRE(store.GetProperty(store.FindFirstRoot("Missing"), engine::core::Name("MeshId"), &meshId, sizeof(meshId)));
+	CHECK(meshId.Text() == "rbxassetid://78");
+}
+
+TEST_CASE("roblox unions draw their baked meshes from a roblox assets folder", "[studio][robloximport][union]") {
+	ScratchConfig config;
+	const std::filesystem::path folder = config.Root / "assets";
 	std::filesystem::create_directories(folder);
 	std::ofstream(folder / "42.rbxm", std::ios::binary) << UnionAssetFile(UnionMeshData(200));
 	std::ofstream(folder / "42.physics", std::ios::binary) << "CSGPHS-forty-two";
@@ -1406,7 +1504,7 @@ TEST_CASE("roblox unions draw their baked meshes from a union assets folder", "[
 	studio::RobloxImportResult report;
 	std::string error;
 	studio::RobloxImportOptions options;
-	options.UnionAssets = folder;
+	options.RobloxAssets = folder;
 	REQUIRE(studio::ImportRobloxPlace(store, model, {}, {}, report, error, options));
 	CHECK(report.UnionMeshes == 2);
 	CHECK(report.UnionTriangles == 2);
@@ -1419,7 +1517,7 @@ TEST_CASE("roblox unions draw their baked meshes from a union assets folder", "[
 	const engine::ecs::Entity drawn = store.FindFirstRoot("ById");
 	REQUIRE(drawn != engine::ecs::NULL_ENTITY);
 	CHECK(store.ClassOf(drawn) == meshPart);
-	const engine::ecs::Entity editable = store.FindFirstChild(drawn, "UnionMesh");
+	const engine::ecs::Entity editable = ImportedMesh(store, "Union 42");
 	REQUIRE(editable != engine::ecs::NULL_ENTITY);
 	const auto *held = store.Get<engine::scene::EditableMesh>(editable);
 	REQUIRE(held != nullptr);
@@ -1437,7 +1535,7 @@ TEST_CASE("roblox unions draw their baked meshes from a union assets folder", "[
 	const engine::ecs::Entity matched = store.FindFirstRoot("ByPhysics");
 	REQUIRE(matched != engine::ecs::NULL_ENTITY);
 	CHECK(store.ClassOf(matched) == meshPart);
-	const auto *tinted = store.Get<engine::scene::EditableMesh>(store.FindFirstChild(matched, "UnionMesh"));
+	const auto *tinted = store.Get<engine::scene::EditableMesh>(ImportedMesh(store, "Union 42 white"));
 	REQUIRE(tinted != nullptr);
 	CHECK(tinted->Colours[0].R == Catch::Approx(1.0f));
 	REQUIRE(store.GetProperty(matched, engine::core::Name("Color"), &colour, sizeof(colour)));

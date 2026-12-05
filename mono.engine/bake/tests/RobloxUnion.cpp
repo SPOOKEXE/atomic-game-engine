@@ -23,7 +23,7 @@ TEST_SUITE_ID("engine.bake.robloxunion")
 
 using Catch::Approx;
 using engine::bake::ReadRobloxUnionMesh;
-using engine::bake::RobloxUnionMesh;
+using engine::bake::RobloxMesh;
 
 namespace {
 	constexpr std::array<uint8_t, 31> OBFUSCATION = {
@@ -135,7 +135,7 @@ namespace {
 
 TEST_CASE("a version 2 union mesh comes back as its vertices and triangles", "[bake][roblox][union]") {
 	const Writer w = Version2(2);
-	RobloxUnionMesh mesh;
+	RobloxMesh mesh;
 	std::string failure;
 	REQUIRE(ReadRobloxUnionMesh(w.Span(), mesh, failure));
 	CHECK(mesh.Version == 2);
@@ -152,7 +152,7 @@ TEST_CASE("a version 2 union mesh comes back as its vertices and triangles", "[b
 
 TEST_CASE("a version 4 union mesh reads past its trailing list", "[bake][roblox][union]") {
 	const Writer w = Version2(4);
-	RobloxUnionMesh mesh;
+	RobloxMesh mesh;
 	std::string failure;
 	REQUIRE(ReadRobloxUnionMesh(w.Span(), mesh, failure));
 	CHECK(mesh.Version == 4);
@@ -164,7 +164,7 @@ TEST_CASE("a version 5 union mesh decodes every delta width and keeps the first 
 	// 290 to 250 the one-byte negative form.
 	const std::vector<uint32_t> indices = {0, 1, 290, 250, 251, 2, 3, 4, 5};
 	const Writer w = Version5(300, indices, 6);
-	RobloxUnionMesh mesh;
+	RobloxMesh mesh;
 	std::string failure;
 	REQUIRE(ReadRobloxUnionMesh(w.Span(), mesh, failure));
 	CHECK(mesh.Version == 5);
@@ -181,7 +181,7 @@ TEST_CASE("a version 5 union mesh decodes every delta width and keeps the first 
 TEST_CASE("a truncated union mesh is refused at every length", "[bake][roblox][union]") {
 	for (const Writer &whole : {Version2(2), Version2(4), Version5(300, {0, 1, 290, 250, 251, 2}, 6)}) {
 		for (size_t length = 0; length < whole.Bytes.size(); ++length) {
-			RobloxUnionMesh mesh;
+			RobloxMesh mesh;
 			std::string failure;
 			CAPTURE(length);
 			CHECK_FALSE(ReadRobloxUnionMesh(whole.Span().first(length), mesh, failure));
@@ -191,7 +191,7 @@ TEST_CASE("a truncated union mesh is refused at every length", "[bake][roblox][u
 }
 
 TEST_CASE("a union mesh that is malformed rather than short is refused", "[bake][roblox][union]") {
-	RobloxUnionMesh mesh;
+	RobloxMesh mesh;
 	std::string failure;
 	CHECK_FALSE(ReadRobloxUnionMesh(Version2(2, 80).Span(), mesh, failure));
 	CHECK_FALSE(ReadRobloxUnionMesh(Version2(3).Span(), mesh, failure));

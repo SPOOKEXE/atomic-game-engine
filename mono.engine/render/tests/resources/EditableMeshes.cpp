@@ -317,6 +317,20 @@ TEST_CASE("a triangle converts position, normal and UV without touching them", "
 	CHECK(built.Indices[2] == 2);
 }
 
+TEST_CASE("a mesh with positions only converts with default normals and UVs", "[render][editablemeshes]") {
+	// A split collision cell holds only positions and indices; one that
+	// reached the converter read its normals past their end.
+	EditableMesh mesh;
+	mesh.Positions = {Vector3{0.0f, 0.0f, 0.0f}, Vector3{1.0f, 0.0f, 0.0f}, Vector3{0.0f, 1.0f, 0.0f}};
+	mesh.Indices = {0, 1, 2};
+
+	const engine::assets::MeshData built = engine::render::BuildMeshData(mesh);
+
+	REQUIRE(built.Vertices.size() == 3);
+	CHECK(built.Vertices[2].Normal[1] == Approx(1.0f));
+	CHECK(built.Vertices[2].TexCoord[0] == Approx(0.0f));
+}
+
 TEST_CASE("one triangle's vertex colours average into its run's flat colour", "[render][editablemeshes]") {
 	EditableMesh mesh;
 	mesh.Positions = {Vector3{}, Vector3{1.0f, 0.0f, 0.0f}, Vector3{0.0f, 1.0f, 0.0f}};

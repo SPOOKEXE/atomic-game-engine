@@ -96,20 +96,25 @@ namespace engine::render {
 				return values;
 			return std::span<const float>(decoded);
 		};
+		// Sized by the positions: a vertex with no normal or UV takes the value
+		// a new vertex would have (up, and zero), so a short array cannot be
+		// read past its end below.
 		std::vector<float> positions(mesh.Positions.size() * 3);
-		std::vector<float> normals(mesh.Normals.size() * 3);
-		std::vector<float> uvs(mesh.UVs.size() * 2);
+		std::vector<float> normals(mesh.Positions.size() * 3, 0.0f);
+		std::vector<float> uvs(mesh.Positions.size() * 2, 0.0f);
+		for (size_t index = mesh.Normals.size(); index < mesh.Positions.size(); index++)
+			normals[index * 3 + 1] = 1.0f;
 		for (size_t index = 0; index < mesh.Positions.size(); index++) {
 			positions[index * 3] = mesh.Positions[index].X;
 			positions[index * 3 + 1] = mesh.Positions[index].Y;
 			positions[index * 3 + 2] = mesh.Positions[index].Z;
 		}
-		for (size_t index = 0; index < mesh.Normals.size(); index++) {
+		for (size_t index = 0; index < std::min(mesh.Normals.size(), mesh.Positions.size()); index++) {
 			normals[index * 3] = mesh.Normals[index].X;
 			normals[index * 3 + 1] = mesh.Normals[index].Y;
 			normals[index * 3 + 2] = mesh.Normals[index].Z;
 		}
-		for (size_t index = 0; index < mesh.UVs.size(); index++) {
+		for (size_t index = 0; index < std::min(mesh.UVs.size(), mesh.Positions.size()); index++) {
 			uvs[index * 2] = mesh.UVs[index].X;
 			uvs[index * 2 + 1] = mesh.UVs[index].Y;
 		}
@@ -432,6 +437,9 @@ namespace engine::render {
 
 		store.Each<const engine::scene::EditableMesh>([&](engine::ecs::Entity entity,
 														  const engine::scene::EditableMesh &mesh) {
+			// A split collision cell is a piece of its owner's mesh for physics
+			// only: positions and indices, never drawn.
+			if (store.Has<engine::scene::SplitCollisionCell>(entity)) return;
 			const UploadScope::Revision revision{mesh.Revision, mesh.Packing.Revision};
 			const auto found = uploadedRevisions.find(entity.Id);
 			if (found != uploadedRevisions.end() && found->second == revision) {
