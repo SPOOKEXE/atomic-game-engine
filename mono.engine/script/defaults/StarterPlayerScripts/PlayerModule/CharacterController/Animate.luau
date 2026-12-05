@@ -13,12 +13,13 @@
 --
 -- Default graph: a StateMachine over ctx.State with states Idle, Move
 -- (BlendSpace2D over the velocity in the character's frame: Walk and Run
--- forward, WalkBackward, StrafeLeft, StrafeRight; speed-matched, sync group
--- "Locomotion"), Jump, Fall, Land, Climb and Dead (no clip, every track fades
--- out); an "UpperBody" layer at Action priority holding the "Action" slot,
--- masked to `Animate.UpperBody`; and a "FullBody" layer at Override priority
--- holding the "FullBody" slot. Facing comes from ctx, so a character facing
--- one way and moving another (shift lock, first person) strafes or backpedals.
+-- forward, and WalkBackward, StrafeLeft and StrafeRight at both walk and run
+-- radius; speed-matched, sync group "Locomotion"), Jump, Fall, Land, Climb
+-- and Dead (no clip, every track fades out); an "UpperBody" layer at Action
+-- priority holding the "Action" slot, masked to `Animate.UpperBody`; and a
+-- "FullBody" layer at Override priority holding the "FullBody" slot. Facing
+-- comes from ctx, so a character facing one way and moving another (shift
+-- lock, first person) strafes or backpedals.
 --
 -- Customising, from any server script:
 --   local Animate = require(PlayerModule.CharacterController.Animate)
@@ -46,6 +47,11 @@ Animate.UpperBody = { "Torso", "Head", "LeftShoulder", "RightShoulder" }
 
 -- Points of the Move blend space, in studs per second in the character's
 -- frame (X right, Z forward), and the speed each clip's stride was made for.
+-- The points sit on two rings, one at WALK and one at RUN, with a clip in all
+-- four directions on each: a polar blend leaks a point's weight into the
+-- directions beside it when the sample is further out than every point in its
+-- own direction, so a strafe or backpedal at full speed needs its own outer
+-- point to play alone.
 local WALK, RUN, REFERENCE_WALK, REFERENCE_RUN = 6, 14, 8, 16
 
 local function stride(name: string, reference: number): AnimationGraph.Node
@@ -68,8 +74,11 @@ function Animate.DefaultGraph(): AnimationGraph.Node
 					{ X = 0, Y = WALK, Node = stride("Walk", REFERENCE_WALK) },
 					{ X = 0, Y = RUN, Node = stride("Run", REFERENCE_RUN) },
 					{ X = 0, Y = -WALK, Node = stride("WalkBackward", REFERENCE_WALK) },
+					{ X = 0, Y = -RUN, Node = stride("WalkBackward", REFERENCE_WALK) },
 					{ X = -WALK, Y = 0, Node = stride("StrafeLeft", REFERENCE_WALK) },
+					{ X = -RUN, Y = 0, Node = stride("StrafeLeft", REFERENCE_WALK) },
 					{ X = WALK, Y = 0, Node = stride("StrafeRight", REFERENCE_WALK) },
+					{ X = RUN, Y = 0, Node = stride("StrafeRight", REFERENCE_WALK) },
 				}, { SyncGroup = "Locomotion" }),
 				Jump = G.Clip("Jump"),
 				Fall = G.Clip("Fall", { Looped = true }),
