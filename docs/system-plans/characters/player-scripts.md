@@ -39,6 +39,14 @@ Each player's `PlayerScripts` receives a copy of `StarterPlayerScripts` on join.
 arrives) and calls `PlayerModule:Start()`, which enables the camera and
 controls once.
 
+Where a `LocalScript` runs (`script::ScriptsIn`, `script::ClientScriptsIn`):
+a client runs one under its own `Player` (`PlayerScripts`, `PlayerGui`,
+`Backpack`), inside the character it drives, or under `ReplicatedFirst`.
+Never on a server: a dedicated server and Studio's Play and Run authorities
+start with the server role only, so a `LocalScript` in `Lighting` or
+`Workspace` runs nowhere. A single-process offline host is server and client
+at once and also runs a `LocalScript` outside those containers.
+
 ## `PlayerModule`
 
 ```lua
@@ -116,7 +124,9 @@ Inside the orbit:
 - **A new subject** adopts the camera's current pose: yaw and pitch from its
   look, zoom from its distance to the head (when within 60 m). A camera carried
   in from another world by a `CameraContinuation`, or a respawn, continues
-  rather than jumps.
+  rather than jumps. The first character the module picks itself starts the
+  camera behind it (12 m, pitched 0.3 rad down), whatever pose the host left
+  the camera in.
 - **Portal transit.** `BasePart:GetPortalTransit()` returns the root's
   `(serial, transform, scale)`. When the serial moves, the orbit's basis turns
   by the change in rotation and lengths take the new scale.

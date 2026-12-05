@@ -416,17 +416,10 @@ namespace studio {
 		view->SplitBeside = splitFrom + 1;
 		view->DockInto = 0;
 
-		// **The run's recorded mode follows the count, and the log says what
-		// that does not change.** A Server run started its scripts with
-		// `HostRole::OfServer`, so its `LocalScript`s did not run and adding a
-		// client does not make them: what a person gets is a real replica of a
-		// dedicated server, which is a useful thing and is not the same thing as
-		// Play. Saying so beats a mode label that quietly means two things.
-		if (run->Mode == RunMode::Server) {
-			run->Mode = RunMode::Play;
-			Say("this scene was started as a server, so its LocalScripts are not running - "
-				"Stop and press Play to run them");
-		}
+		// **The run's recorded mode follows the count.** Play and Server start
+		// the authority with the same server-only role, so a Server run with a
+		// client added is a Play run.
+		if (run->Mode == RunMode::Server) run->Mode = RunMode::Play;
 
 		run->Links.push_back(std::move(link));
 		StartPlaytestPlugins(replica, PluginRunTarget::PlaytestClient);

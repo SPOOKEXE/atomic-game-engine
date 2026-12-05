@@ -1871,7 +1871,7 @@
         "name": "instance_get"
       },
       "instance_set": {
-        "description": "Writes one property of one instance. Vector3 and Color3 take an object of named components; an enum takes its member name as a string; a reference takes an instance id from the same scene, or null to clear it.",
+        "description": "Writes one property of one instance. Vector3 and Color3 take an object of named components, case-sensitive ({\"X\":1,\"Y\":2,\"Z\":3}, {\"R\":1,\"G\":0,\"B\":0}); a missing component is zero and an unknown one is refused; an enum takes its member name as a string; a reference takes an instance id from the same scene, or null to clear it.",
         "inputSchema": {
           "properties": {
             "id": {
@@ -2182,7 +2182,7 @@
         "name": "world_list"
       },
       "world_run": {
-        "description": "Starts or stops one scene. `play` runs both halves in this process, `server` runs only Script instances, and `edit` stops it and restores the snapshot taken when it started - which is what makes running a scene non-destructive.",
+        "description": "Starts or stops one scene. `play` runs both halves in this process, `server` runs only Script instances, and `edit` stops it and restores the snapshot taken when it started - which is what makes running a scene non-destructive. Stopping rebuilds the scene from that snapshot, so instance ids and the store identity change: call world_tree again.",
         "inputSchema": {
           "properties": {
             "mode": {
@@ -2206,7 +2206,7 @@
         "name": "world_run"
       },
       "world_tree": {
-        "description": "The instance tree of one scene, as an author sees it in the explorer. Depth-limited and count-limited; ask for more when you know where you are going.",
+        "description": "The instance tree of one scene, as an author sees it in the explorer. Depth-limited and count-limited; ask for more when you know where you are going. Ids hold until the scene is rebuilt (world_run edit, which restores the snapshot, or a reload); `store` changes then, so pass it back to have a stale id refused.",
         "inputSchema": {
           "properties": {
             "depth": {

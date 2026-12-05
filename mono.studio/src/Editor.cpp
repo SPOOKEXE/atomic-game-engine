@@ -6948,8 +6948,14 @@ namespace studio {
 		engine::script::RuntimeLimits limits;
 		limits.Compute = Renderer.ComputeForWorld(std::string(Universe->NameOf(world).Text()));
 		limits.NodeGraphs = client::PipelineGraphHost(RenderingProfiles);
+		// **The authority is a server and nothing else, in Play as in Run.**
+		// Play's clients are replicas with runtimes of their own
+		// (`SpawnPlayer`), which run every `LocalScript` a client should; a
+		// client role here would also run each unowned one (in `Lighting`,
+		// `Workspace`, `ReplicatedFirst`) on the server, where `LocalPlayer`
+		// is nil, as Roblox never does.
 		limits.Role.Server = true;
-		limits.Role.Client = mode == RunMode::Play;
+		limits.Role.Client = false;
 
 		// **The one place in the repository that sets this.**
 		// `script::HostRole::Studio` has defaulted to false since v0.6 with a

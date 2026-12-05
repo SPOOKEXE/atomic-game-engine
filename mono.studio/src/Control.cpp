@@ -308,7 +308,8 @@ namespace studio {
 				"world_run",
 				"Starts or stops one scene. `play` runs both halves in this process, `server` runs only "
 				"Script instances, and `edit` stops it and restores the snapshot taken when it started - "
-				"which is what makes running a scene non-destructive.",
+				"which is what makes running a scene non-destructive. Stopping rebuilds the scene "
+				"from that snapshot, so instance ids and the store identity change: call world_tree again.",
 				[] {
 					return json{
 						{"type", "object"},

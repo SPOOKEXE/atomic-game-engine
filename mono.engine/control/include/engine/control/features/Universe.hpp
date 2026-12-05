@@ -948,7 +948,9 @@ namespace engine::control {
 		Add(Tool{
 			"world_tree",
 			"The instance tree of one scene, as an author sees it in the explorer. Depth-limited and "
-			"count-limited; ask for more when you know where you are going.",
+			"count-limited; ask for more when you know where you are going. Ids hold until the scene "
+			"is rebuilt (world_run edit, which restores the snapshot, or a reload); `store` changes then, so pass it back to "
+			"have a stale id refused.",
 			[] {
 				json schema = WorldSchema();
 				schema["properties"]["depth"] =
