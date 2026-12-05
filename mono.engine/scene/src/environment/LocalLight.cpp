@@ -1,5 +1,6 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/environment/LocalLight.hpp>
 
 #include <algorithm>
@@ -13,6 +14,7 @@ namespace engine::scene {
 		if (!light.Enabled) return LocalLightRejection::Disabled;
 		if (light.Brightness <= 0.0f) return LocalLightRejection::NonPositiveBrightness;
 		if (light.Range <= 0.0f) return LocalLightRejection::NonPositiveRange;
+		if (store.Has<OutsideWorld>(entity)) return LocalLightRejection::OutsideWorkspace;
 
 		const ecs::Entity parent = store.ParentOf(entity);
 		if (parent == ecs::NULL_ENTITY) return LocalLightRejection::MissingParent;
@@ -55,6 +57,8 @@ namespace engine::scene {
 			return "missing_parent";
 		case LocalLightRejection::ParentHasNoPlacement:
 			return "parent_has_no_placement";
+		case LocalLightRejection::OutsideWorkspace:
+			return "outside_workspace";
 		}
 		return "unknown";
 	}

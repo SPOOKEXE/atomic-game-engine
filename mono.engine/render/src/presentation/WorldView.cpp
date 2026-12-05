@@ -12,6 +12,7 @@
 #include <engine/render/presentation/WorldView.hpp>
 #include <engine/render/resources/ShaderLibrary.hpp>
 #include <engine/scene/SurfaceAppearance.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/content/ContentEffect.hpp>
 #include <engine/scene/content/MaterialLayers.hpp>
@@ -408,10 +409,11 @@ namespace engine::render {
 		bool fieldCollected = false;
 		store.Observe<scene::GpuParticleField>();
 		const uint64_t fieldDefinitionRevision = store.ComponentChangeVersion<scene::GpuParticleField>() + 1;
-		store.Each<const scene::GpuParticleField, const scene::Transform>(
-			[&](ecs::Entity instance,
-				const scene::GpuParticleField &field,
-				const scene::Transform &transform) {
+		store.Query<const scene::GpuParticleField, const scene::Transform>()
+			.Without<scene::OutsideWorld>()
+			.Each([&](ecs::Entity instance,
+					  const scene::GpuParticleField &field,
+					  const scene::Transform &transform) {
 				if (!fieldCollected && field.Enabled && !field.SpawnSamples.empty() &&
 					scene::ValidGpuParticleField(field)) {
 					// Refresh the owned packet in place so its sample capacity survives each tick.
@@ -434,8 +436,7 @@ namespace engine::render {
 					packet.Seconds = time.Elapsed;
 					fieldCollected = true;
 				}
-			}
-		);
+			});
 		if (!fieldCollected) frame.GpuParticles.reset();
 
 		frame.Lighting = scene::LightingOf(store);

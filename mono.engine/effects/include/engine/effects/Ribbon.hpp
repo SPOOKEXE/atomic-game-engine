@@ -419,6 +419,9 @@ namespace engine::effects {
 	// are a function of where it is looked at from, which is the same reason the
 	// blended pass's sort lives per view.
 	//
+	// Rows marked `scene::OutsideWorld` (in storage, not in Workspace) build
+	// nothing.
+	//
 	// @param store   The world.
 	// @param eye     Where the view is, in world space.
 	// @param elapsed The world's clock, for texture scroll.
