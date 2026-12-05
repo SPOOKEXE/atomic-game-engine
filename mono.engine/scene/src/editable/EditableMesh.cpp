@@ -243,7 +243,8 @@ namespace engine::scene {
 			const size_t vertices = mesh.Positions.size();
 			const bool normals = mesh.Normals.size() == vertices;
 			const bool uvs = mesh.UVs.size() == vertices;
-			// Default colours and alphas are left out; the reader restores them.
+			// Default colours (white) and alphas (0, opaque) are left out; the
+			// reader restores them.
 			const bool colours =
 				mesh.Colours.size() == vertices &&
 				std::any_of(mesh.Colours.begin(), mesh.Colours.end(), [](const core::Color3 &colour) {
@@ -251,7 +252,7 @@ namespace engine::scene {
 				});
 			const bool alphas = mesh.Alphas.size() == vertices &&
 								std::any_of(mesh.Alphas.begin(), mesh.Alphas.end(), [](float alpha) {
-									return alpha != 1.0f;
+									return alpha != 0.0f;
 								});
 			const bool skin =
 				mesh.Joints.size() == vertices && mesh.Weights.size() == vertices && vertices != 0;
@@ -424,7 +425,7 @@ namespace engine::scene {
 			if (out.Normals.empty()) out.Normals.assign(vertices, core::Vector3{0.0f, 1.0f, 0.0f});
 			if (out.UVs.empty()) out.UVs.assign(vertices, core::Vector2{});
 			if (out.Colours.empty()) out.Colours.assign(vertices, core::Color3{1.0f, 1.0f, 1.0f});
-			if (out.Alphas.empty()) out.Alphas.assign(vertices, 1.0f);
+			if (out.Alphas.empty()) out.Alphas.assign(vertices, 0.0f);
 			return !reader.Failed() && reader.AtEnd();
 		}
 

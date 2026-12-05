@@ -146,6 +146,10 @@ scene.MeshCloth | Makes its parent part's mesh cloth of any shape: elasticity, r
 scene.ClothPin | A sphere in its MeshCloth's part frame whose vertices follow the part, at a strength from loose to exact.
 scene.SoftTissue | Soft tissue on its parent part: the surface follows the part's pose closely by Recovery, except in its SoftTissueRegion children, which lag and jiggle as lumps.
 scene.SoftTissueRegion | A sphere of its SoftTissue's part that follows loosely by Softness and keeps its own shape as one lump by Jiggle.
+scene.DeformCollider | A sphere, capsule, box or plane in its parent bone's, attachment's or part's frame that cloth, strands, spring chains and soft tissue of its Group in the same model are kept out of.
+scene.DeformColliderGroup | The ColliderGroup of a deformable: which DeformColliders it meets beside parts.
+scene.DeformInertia | How much of the body's motion a deformable feels: world and local inertia, speed limits, a centrifugal share and teleport handling.
+scene.ClothLimits | A MeshCloth's limits from its animated place: max distance, a backstop sphere, a per-vertex weight attribute, its layer and proxy edge length.
 scene.SpringBoneChain | A SpringBoneController's swing: gravity, stiffness back to the animated pose, damping, an angle limit and a blend weight for the bone chain its IKHierarchyChain names, and the SkinMesh part it dual-quaternion skins onto that chain.
 scene.EditableMeshFit | A fixed box the renderer and mesh tracking fit an `EditableMesh` into its part with, instead of the box its positions span, so a mesh whose vertices move every frame (an in-place soft body) does not shift; local to the writing machine.
 scene.EditableMesh | Script-built geometry with presentation packing policy and a revision the client watches for upload changes; authored arrays remain canonical for editing and collision.

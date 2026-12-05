@@ -601,6 +601,8 @@ declare namespace Enum {
 	interface CollectorScaleMode extends EnumItem { readonly __enum: "CollectorScaleMode"; }
 	interface ConstraintMotion extends EnumItem { readonly __enum: "ConstraintMotion"; }
 	interface ContextActionResult extends EnumItem { readonly __enum: "ContextActionResult"; }
+	interface DeformColliderShape extends EnumItem { readonly __enum: "DeformColliderShape"; }
+	interface DeformTeleportMode extends EnumItem { readonly __enum: "DeformTeleportMode"; }
 	interface DevComputerMovementMode extends EnumItem { readonly __enum: "DevComputerMovementMode"; }
 	interface DevTouchMovementMode extends EnumItem { readonly __enum: "DevTouchMovementMode"; }
 	interface DominantAxis extends EnumItem { readonly __enum: "DominantAxis"; }
@@ -798,6 +800,17 @@ declare namespace Enum {
 	const ContextActionResult: {
 		readonly Sink: ContextActionResult;
 		readonly Pass: ContextActionResult;
+	};
+	const DeformColliderShape: {
+		readonly Sphere: DeformColliderShape;
+		readonly Capsule: DeformColliderShape;
+		readonly Box: DeformColliderShape;
+		readonly Plane: DeformColliderShape;
+	};
+	const DeformTeleportMode: {
+		readonly None: DeformTeleportMode;
+		readonly Keep: DeformTeleportMode;
+		readonly Reset: DeformTeleportMode;
 	};
 	const DevComputerMovementMode: {
 		readonly UserChoice: DevComputerMovementMode;
@@ -2786,19 +2799,29 @@ declare interface LightEmitter extends Instance {
 }
 
 declare interface ClothGroup extends Instance {
+	CentrifugalScale: number;
 	CollideWithParts: boolean;
+	ColliderGroup: string;
 	CollisionMode: Enum.ClothCollisionMode;
 	Damping: number;
 	Enabled: boolean;
 	Friction: number;
 	Gravity: Vector3;
 	Iterations: number;
+	LocalInertia: number;
+	ParticleSpeedLimit: number;
 	SelfCollision: boolean;
 	ShowParticles: boolean;
 	Substeps: number;
+	TeleportDistance: number;
+	TeleportMode: Enum.DeformTeleportMode;
+	TeleportRotation: number;
 	Thickness: number;
 	Wind: Vector3;
 	WindDrag: number;
+	WorldInertia: number;
+	WorldRotationLimit: number;
+	WorldSpeedLimit: number;
 }
 
 declare interface ClothLattice extends Instance {
@@ -2917,8 +2940,12 @@ declare interface MeshSoftBody extends Instance {
 }
 
 declare interface MeshCloth extends Instance {
+	BackstopDistance: number;
+	BackstopRadius: number;
 	Body: Instance;
+	CentrifugalScale: number;
 	CollideWithParts: boolean;
+	ColliderGroup: string;
 	CollisionMode: Enum.ClothCollisionMode;
 	Damping: number;
 	Elasticity: number;
@@ -2926,7 +2953,13 @@ declare interface MeshCloth extends Instance {
 	Friction: number;
 	Gravity: Vector3;
 	Iterations: number;
+	Layer: number;
+	LayerCoupling: number;
+	LocalInertia: number;
 	Mass: number;
+	MaxDistance: number;
+	ParticleSpeedLimit: number;
+	ProxyEdge: number;
 	RegionAttribute: number;
 	Resolution: number;
 	Rigidity: number;
@@ -2934,13 +2967,21 @@ declare interface MeshCloth extends Instance {
 	ShowParticles: boolean;
 	Substeps: number;
 	TearStretch: number;
+	TeleportDistance: number;
+	TeleportMode: Enum.DeformTeleportMode;
+	TeleportRotation: number;
 	Thickness: number;
+	WeightAttribute: number;
 	Wind: Vector3;
 	WindDrag: number;
+	WorldInertia: number;
+	WorldRotationLimit: number;
+	WorldSpeedLimit: number;
 }
 
 declare interface SoftTissue extends Instance {
 	CollideWithParts: boolean;
+	ColliderGroup: string;
 	Damping: number;
 	Enabled: boolean;
 	Friction: number;
@@ -3000,14 +3041,24 @@ declare interface IKCustomBoneController extends Instance {
 
 declare interface SpringBoneController extends Instance {
 	AngleLimit: number;
+	CentrifugalScale: number;
 	ChainLength: number;
+	ColliderGroup: string;
 	Damping: number;
 	Enabled: boolean;
 	Gravity: Vector3;
+	LocalInertia: number;
+	ParticleSpeedLimit: number;
 	RootBone: Instance;
 	SkinMesh: Instance;
 	Stiffness: number;
+	TeleportDistance: number;
+	TeleportMode: Enum.DeformTeleportMode;
+	TeleportRotation: number;
 	Weight: number;
+	WorldInertia: number;
+	WorldRotationLimit: number;
+	WorldSpeedLimit: number;
 }
 
 declare interface Wormhole extends PVInstance {
@@ -3020,6 +3071,16 @@ declare interface Wormhole extends PVInstance {
 	Size: Vector3;
 	Softness: number;
 	Squash: number;
+}
+
+declare interface DeformCollider extends Instance {
+	Enabled: boolean;
+	Group: string;
+	Length: number;
+	Offset: CFrame;
+	Radius: number;
+	Shape: Enum.DeformColliderShape;
+	Size: Vector3;
 }
 
 declare interface Tension extends Instance {
@@ -5436,6 +5497,7 @@ declare const Instance: {
 		(className: "IKCustomBoneController", parent?: Instance): IKCustomBoneController;
 		(className: "SpringBoneController", parent?: Instance): SpringBoneController;
 		(className: "Wormhole", parent?: Instance): Wormhole;
+		(className: "DeformCollider", parent?: Instance): DeformCollider;
 		(className: "Tension", parent?: Instance): Tension;
 		(className: "WrinkleMesh", parent?: Instance): WrinkleMesh;
 		(className: "SkinContact", parent?: Instance): SkinContact;

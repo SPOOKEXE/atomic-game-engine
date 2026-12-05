@@ -243,6 +243,8 @@ namespace {
 			const ecs::Entity mouth =
 				store.CreateInstance(ecs::Classes::Find(core::Name("Wormhole")), "Mouth");
 			store.Set(mouth, scene::Transform{core::CFrame{position}});
+			// A mouth outside Workspace is inactive, as in Roblox.
+			store.SetParent(mouth, scene::WorkspaceOf(store));
 			return mouth;
 		}
 

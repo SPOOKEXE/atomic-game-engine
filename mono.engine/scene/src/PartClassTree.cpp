@@ -932,6 +932,8 @@ namespace engine::scene {
 			RegisterBoneControllerClasses(instance);
 			// Wormhole mouths. Appended to keep existing class ids.
 			RegisterWormholeClasses(pvInstance);
+			// Deform colliders. Appended to keep existing class ids.
+			RegisterDeformColliderClasses(instance);
 			// Post-skin deformers and `MeshPart.ContactField`. Appended to keep existing class ids.
 			RegisterMeshDeformerClasses(instance);
 

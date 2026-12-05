@@ -146,7 +146,9 @@ namespace studio {
 		// place has lost that, by its PhysicalConfigData matching a `.physics`
 		// file byte for byte. Each mesh becomes one EditableMesh, in an
 		// `ImportedMeshes` Folder in ReplicatedStorage, that every part naming
-		// it shares.
+		// it shares. Images saved as `<asset id>.png` or `.jpg` likewise become
+		// shared EditableImages in `ImportedTextures`, drawn by every colour,
+		// normal, roughness and metalness map and Decal or Texture naming them.
 		std::filesystem::path RobloxAssets;
 	};
 
@@ -191,6 +193,11 @@ namespace studio {
 		// Loose mesh parts and unions whose mesh has too many vertices for a
 		// hull collider, which collide as their box instead.
 		size_t BoxCollisions = 0;
+		// Images imported from `RobloxAssets`, the slots now drawing them, and
+		// slots naming a Roblox image that was missing or unreadable.
+		size_t Textures = 0;
+		size_t TextureSlots = 0;
+		size_t TextureSlotsMissing = 0;
 		// Human-readable import notes.
 		std::vector<std::string> Notes;
 	};

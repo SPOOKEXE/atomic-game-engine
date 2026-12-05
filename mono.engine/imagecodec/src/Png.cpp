@@ -294,7 +294,8 @@ namespace engine::imagecodec {
 					);
 				} else if (colourType == GREY || colourType == RGB) {
 					const size_t samples = colourType == GREY ? 1 : 3;
-					if (length != samples * 2 || (depth != 8 && depth != 16)) {
+					const bool greySubByte = colourType == GREY && (depth == 1 || depth == 2 || depth == 4);
+					if (length != samples * 2 || (depth != 8 && depth != 16 && !greySubByte)) {
 						failure = "png: malformed colour-key transparency";
 						return false;
 					}
@@ -303,7 +304,7 @@ namespace engine::imagecodec {
 							(static_cast<uint16_t>(data[channel * 2]) << 8) |
 							static_cast<uint16_t>(data[channel * 2 + 1])
 						);
-						if (depth == 8 && transparentColour[channel] > 255) {
+						if (depth < 16 && transparentColour[channel] >= (1u << depth)) {
 							failure = "png: transparency sample exceeds bit depth";
 							return false;
 						}
@@ -343,11 +344,12 @@ namespace engine::imagecodec {
 			failure = "png: no header chunk";
 			return false;
 		}
-		if (depth != 8 && depth != 16) {
-			// Sub-byte depths pack several pixels into one byte, which is a
-			// different unfilter stride and a different expansion. Refused
-			// rather than approximated.
-			failure = "png: only 8 and 16 bits a channel are supported";
+		// The depths the PNG specification allows: 1, 2 and 4 bits pack
+		// several pixels into a byte and are legal only for greyscale and
+		// palette images; 16 bits is not legal for a palette.
+		const bool subByte = depth == 1 || depth == 2 || depth == 4;
+		if (!subByte && depth != 8 && depth != 16) {
+			failure = "png: bit depth must be 1, 2, 4, 8 or 16";
 			return false;
 		}
 
@@ -356,9 +358,13 @@ namespace engine::imagecodec {
 			failure = "png: unknown colour type";
 			return false;
 		}
+		if (subByte && colourType != GREY && colourType != PALETTE) {
+			failure = "png: bit depths below 8 are only valid for greyscale and palette images";
+			return false;
+		}
 		if (colourType == PALETTE) {
-			if (depth != 8) {
-				failure = "png: only 8-bit palettes are supported";
+			if (depth == 16) {
+				failure = "png: a palette image cannot be 16 bits";
 				return false;
 			}
 			if (palette.empty() || palette.size() % 3 != 0) {
@@ -371,9 +377,13 @@ namespace engine::imagecodec {
 			return false;
 		}
 
-		const size_t bytesPerSample = depth / 8;
+		// A sub-byte row is rounded up to whole bytes, and filters then work a
+		// byte at a time, as the specification's "bytes per pixel, at least
+		// one" says.
+		const size_t bytesPerSample = subByte ? 1 : depth / 8;
 		const size_t bytesPerPixel = channels * bytesPerSample;
-		const uint64_t rowCount = static_cast<uint64_t>(width) * bytesPerPixel;
+		const uint64_t rowCount = subByte ? (static_cast<uint64_t>(width) * depth + 7) / 8
+										  : static_cast<uint64_t>(width) * bytesPerPixel;
 		const uint64_t inflatedCount = (rowCount + 1) * height;
 		if (inflatedCount > std::numeric_limits<size_t>::max()) {
 			failure = "png: inflated rows exceed addressable bytes";
@@ -400,7 +410,13 @@ namespace engine::imagecodec {
 			std::byte *destination = decoded.Pixels.data() + static_cast<size_t>(row) * width * 4;
 
 			for (uint32_t column = 0; column < width; column++) {
-				const uint8_t *pixel = source + static_cast<size_t>(column) * bytesPerPixel;
+				const uint8_t *pixel = source + (subByte ? 0 : static_cast<size_t>(column) * bytesPerPixel);
+				// A sub-byte pixel, most significant bits first within its byte.
+				const auto packed = [&]() -> uint8_t {
+					const size_t bit = static_cast<size_t>(column) * depth;
+					const unsigned shift = 8u - depth - static_cast<unsigned>(bit % 8);
+					return static_cast<uint8_t>((source[bit / 8] >> shift) & ((1u << depth) - 1u));
+				};
 
 				// Sixteen-bit samples are truncated to their high byte rather
 				// than rounded. The engine's texture format has no 16-bit
@@ -419,8 +435,15 @@ namespace engine::imagecodec {
 				uint8_t red = 0, green = 0, blue = 0, alpha = 255;
 				switch (colourType) {
 				case GREY:
-					red = green = blue = sample(0);
-					if (haveTransparency && completeSample(0) == transparentColour[0]) alpha = 0;
+					if (subByte) {
+						const uint8_t value = packed();
+						// Scaled so the brightest value is 255.
+						red = green = blue = static_cast<uint8_t>(value * 255u / ((1u << depth) - 1u));
+						if (haveTransparency && value == transparentColour[0]) alpha = 0;
+					} else {
+						red = green = blue = sample(0);
+						if (haveTransparency && completeSample(0) == transparentColour[0]) alpha = 0;
+					}
 					break;
 				case RGB:
 					red = sample(0);
@@ -432,7 +455,7 @@ namespace engine::imagecodec {
 						alpha = 0;
 					break;
 				case PALETTE: {
-					const size_t entry = sample(0);
+					const size_t entry = subByte ? packed() : sample(0);
 					if (entry * 3 + 2 >= palette.size()) {
 						failure = "png: palette index past the end of the palette";
 						return false;

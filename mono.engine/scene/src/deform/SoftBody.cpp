@@ -9,6 +9,7 @@
 #include <engine/ecs/Property.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/SurfaceAppearance.hpp>
+#include <engine/scene/deform/DeformCollider.hpp>
 #include <engine/scene/deform/SoftBody.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 
@@ -158,6 +159,9 @@ namespace engine::scene {
 
 		const std::array clothComponents{
 			ecs::Components::Of<MeshCloth>(),
+			ecs::Components::Of<DeformColliderGroup>(),
+			ecs::Components::Of<DeformInertia>(),
+			ecs::Components::Of<ClothLimits>(),
 			ecs::Components::Of<Transform>(),
 			ecs::Components::Of<PreviousTransform>(),
 			ecs::Components::Of<Bounds>(),
@@ -194,10 +198,14 @@ namespace engine::scene {
 		);
 		ecs::Classes::Property<&MeshCloth::RegionAttribute>(cloth, "RegionAttribute");
 		ecs::Classes::Property<&MeshCloth::ShowParticles>(cloth, "ShowParticles");
+		RegisterColliderGroupProperty(cloth);
+		RegisterInertiaProperties(cloth);
+		RegisterClothLimitProperties(cloth);
 		TagDeclaredProperties(cloth, core::Name("Physics"));
 
 		const std::array tissueComponents{
 			ecs::Components::Of<SoftTissue>(),
+			ecs::Components::Of<DeformColliderGroup>(),
 			ecs::Components::Of<Transform>(),
 			ecs::Components::Of<PreviousTransform>(),
 			ecs::Components::Of<Bounds>(),
@@ -221,6 +229,7 @@ namespace engine::scene {
 		ecs::Classes::Property<&SoftTissue::Enabled>(tissue, "Enabled");
 		ecs::Classes::Property<&SoftTissue::CollideWithParts>(tissue, "CollideWithParts");
 		ecs::Classes::Property<&SoftTissue::ShowParticles>(tissue, "ShowParticles");
+		RegisterColliderGroupProperty(tissue);
 		TagDeclaredProperties(tissue, core::Name("Physics"));
 
 		const ecs::ClassId region = ecs::Classes::Register(
