@@ -130,6 +130,11 @@ TEST_CASE("server hosts one authored world with server role scripts", "[server][
 			engine::script::MakeScript(store, "client.luau", "Client", true);
 		REQUIRE(serverScript != engine::ecs::NULL_ENTITY);
 		REQUIRE(clientScript != engine::ecs::NULL_ENTITY);
+		// Where each class runs: a Script in ServerScriptService, a LocalScript
+		// in ReplicatedFirst, which a server never runs.
+		engine::scene::InstallServices(store);
+		REQUIRE(store.SetParent(serverScript, store.FindFirstRoot("ServerScriptService")));
+		REQUIRE(store.SetParent(clientScript, store.FindFirstRoot("ReplicatedFirst")));
 
 		engine::script::SourceCache programs;
 		programs.Set(

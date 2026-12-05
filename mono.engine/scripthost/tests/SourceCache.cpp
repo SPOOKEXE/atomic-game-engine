@@ -44,6 +44,12 @@ namespace {
 		ScriptClass();
 		return Store{"sourcecache"};
 	}
+
+	// Puts `script` in `ServerScriptService`, where a `Script` runs.
+	void InServerScripts(Store &store, engine::ecs::Entity script) {
+		engine::scene::InstallServices(store);
+		REQUIRE(store.SetParent(script, store.FindFirstRoot("ServerScriptService")));
+	}
 }
 
 TEST_CASE("a cached program is used and the file is not read", "[script][sourcecache]") {
@@ -147,7 +153,7 @@ TEST_CASE("a script instance runs from the cache", "[script][sourcecache]") {
 	cache.Set(Name("Cached.luau"), "Instance.new('Part', workspace).Name = 'FromCache'");
 	store.SetResource(cache);
 
-	engine::script::MakeScript(store, "Cached.luau", "Runner");
+	InServerScripts(store, engine::script::MakeScript(store, "Cached.luau", "Runner"));
 
 	RuntimeLimits limits;
 	limits.Role = engine::script::HostRole::OfServer();
@@ -174,7 +180,8 @@ TEST_CASE("a failed top-level script is disabled without stopping its world", "[
 	store.SetResource(cache);
 
 	const engine::ecs::Entity broken = engine::script::MakeScript(store, "Broken.luau", "Broken");
-	engine::script::MakeScript(store, "Healthy.luau", "Healthy");
+	InServerScripts(store, broken);
+	InServerScripts(store, engine::script::MakeScript(store, "Healthy.luau", "Healthy"));
 
 	RuntimeLimits limits;
 	limits.Role = engine::script::HostRole::OfServer();

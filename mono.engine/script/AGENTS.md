@@ -833,14 +833,13 @@ world exists.
 client run when it does not own the world". Three rules a reviewer should hold
 to:
 
-- **It is a second selection, not an argument on the first.** `ScriptsIn`
-  answers Roblox's class rule - a `Script` is the server's, a `LocalScript` is a
-  client's - and that is the whole answer for a host that owns its world. A
-  replica needs the container rule as well: a `LocalScript` runs when it is under
-  the local player's own subtree or under `ReplicatedFirst`. Folding that into
-  `ScriptsIn` would stop a `LocalScript` an author parked in `Workspace` from
-  running in single player, which is a change to how every existing scene loads
-  for the sake of a rule about somebody else's world.
+- **One container rule for every host.** `ScriptsIn` applies Roblox's rule: a
+  `Script` runs in `Workspace`, `ServerScriptService` or a player's `Backpack`,
+  and a `LocalScript` under the local player's own subtree, inside the
+  character it drives, or under `ReplicatedFirst`. A single-player host follows
+  both rules, so a `LocalScript` in `Workspace` or `Lighting` runs nowhere, as
+  on Roblox. `ClientScriptsIn` is `ScriptsIn` with the client role plus the
+  joining rule: only `ReplicatedFirst` runs until the tree has arrived.
 - **No refusal is written here, and none should be.** A client script cannot
   write a property and cannot mint an instance, and both are `ecs::Store`'s
   refusals through `AdoptOnly` - `SetProperty` and `MayMintAuthoritative`. What
@@ -869,7 +868,8 @@ discovery path for either role.
   `Script` cloned into `Workspace` on a server starts on the next tick exactly as
   a `LocalScript` arriving in a replica does, once.
 - **Leaving the selection stops a script.** Disabled, moved where its class does
-  not run (a template container, a plugin root), or destroyed: `StopScript`
+  not run (storage such as `ServerStorage` or `Lighting`, a template container,
+  a plugin root), or destroyed: `StopScript`
   releases its connections, tasks and waits by their source instance, the same
   reaping a destroyed instance already got. Enabling it or moving it back starts it again from its top. A script whose
   top level failed is `Disabled`, so it stops the same way.
