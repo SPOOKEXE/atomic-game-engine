@@ -13,8 +13,9 @@
 --             worked up and down in turn, so it saws back and forth over the
 --             bar
 --   net       a sheet held along its sides and top between two posts, a ball
---             fired through it at 80 studs a second every five seconds; the
---             links it stretches past TearStretch tear, and it is put back
+--             fired through it every five seconds, slow (15 studs a second,
+--             under its radius a frame) and fast (80) in turn; the links it
+--             stretches past TearStretch tear, and it is put back
 --   metal     a heavy, unstretching sheet (MeshCloth, Metal material) and a
 --             light silk one dropped over two balls side by side, to compare
 --             how weight and stiffness drape
@@ -249,7 +250,8 @@ net.Rigidity = 0.02
 Edge(net, Enum.ClothEdge.Left, leftPost)
 Edge(net, Enum.ClothEdge.Right, rightPost)
 Edge(net, Enum.ClothEdge.Top, netTop)
-local SHOT_SPEED, SHOT_PERIOD, SHOT_FROM = 80, 5, 18
+local SHOT_SPEEDS, SHOT_PERIOD, SHOT_FROM = { 15, 80 }, 5, 18
+local shots = 0
 local shot = Ball("Shot", NET_CENTRE + Vector3.new(0, 0, SHOT_FROM), 1.6, Color3.fromRGB(200, 40, 40))
 
 -- Metal and silk: the same sheet, heavy and stiff to stretch, then light.
@@ -359,12 +361,16 @@ RunService.Heartbeat:Connect(function(dt: number)
 	-- A shot every five seconds; the net is put back just before the next.
 	local since = elapsed - fired
 	if since > SHOT_PERIOD then
-		print(`net: {net:GetTornCount()} links torn, reset`)
+		if shots > 0 then
+			print(`net: a shot at {SHOT_SPEEDS[(shots - 1) % 2 + 1]} studs a second tore {net:GetTornCount()} links`)
+		end
 		net:Reset()
+		shots += 1
 		fired = elapsed
 		since = 0
 	end
-	shot.Position = NET_CENTRE + Vector3.new(0, 0, math.max(SHOT_FROM - since * SHOT_SPEED, -SHOT_FROM))
+	local speed = SHOT_SPEEDS[(shots - 1) % 2 + 1]
+	shot.Position = NET_CENTRE + Vector3.new(0, 0, math.max(SHOT_FROM - since * speed, -SHOT_FROM))
 end)
 
 -- Cameras: the whole bench, or one station close up.
@@ -375,7 +381,7 @@ local VIEWS = {
 	rubbing = CFrame.lookAt(RUB + Vector3.new(14, 9, 0), RUB + Vector3.new(0, 6, 0)),
 	net = CFrame.lookAt(NET + Vector3.new(11, 7, 12), NET + Vector3.new(0, 4, 0)),
 	metal = CFrame.lookAt(METAL + Vector3.new(0, 8, 15), METAL + Vector3.new(0, 2.5, 0)),
-	soft = CFrame.lookAt(SOFT + Vector3.new(0, 10, 22), SOFT + Vector3.new(0, 6, 0)),
+	soft = CFrame.lookAt(SOFT + Vector3.new(4, 9, -20), SOFT + Vector3.new(0, 6, 0)),
 }
 local starterPlayerScripts = game:GetService("StarterPlayer"):FindFirstChild("StarterPlayerScripts")
 assert(starterPlayerScripts ~= nil, "the starter player scripts container is missing")
