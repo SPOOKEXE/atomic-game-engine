@@ -415,6 +415,8 @@ namespace studio {
 		// is read afterwards from its authority, so the two enters never nest.
 		struct SimulationSection {
 			Entity Humanoid;
+			// arch-waiver ecs-copy: read for one frame's draw, from the selection's
+			// world or its authority's, after the `Enter` that read it has closed.
 			std::optional<engine::scene::CharacterFidelity> Tier;
 			// Whether `Tier` came from the authority world rather than the
 			// selection's own.
