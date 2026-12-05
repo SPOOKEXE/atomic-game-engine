@@ -28,6 +28,7 @@ namespace engine::deform {
 		Right,
 	};
 
+	// Size, resolution, placement and material of a lattice for BuildLattice.
 	struct LatticeShape {
 		uint32_t Columns = 16;
 		uint32_t Rows = 16;
@@ -41,6 +42,7 @@ namespace engine::deform {
 		float Rigidity = 0.2f;
 	};
 
+	// Where BuildLattice put a lattice in its ParticleSystem, and its draw triangles.
 	struct Lattice {
 		uint32_t First = 0;
 		uint32_t Columns = 0;

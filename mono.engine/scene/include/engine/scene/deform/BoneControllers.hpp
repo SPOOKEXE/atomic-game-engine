@@ -46,6 +46,7 @@ namespace engine::scene {
 		Ccd,
 	};
 
+	// The row both IK controller classes share: target, pole, weight and solver.
 	struct IKBoneController {
 		// What the chain's tip reaches for: a part, attachment, bone or tracked
 		// mesh point.
@@ -62,6 +63,8 @@ namespace engine::scene {
 		uint8_t Reserved[1] = {};
 	};
 
+	// An IKHierarchyBoneController's chain: RootBone and its first Bone children,
+	// ChainLength bones long (0 runs until a bone has none). Spring chains read it too.
 	struct IKHierarchyChain {
 		ecs::Entity RootBone = ecs::NULL_ENTITY;
 		int32_t ChainLength = 0;
@@ -70,6 +73,7 @@ namespace engine::scene {
 
 	inline constexpr size_t IK_CUSTOM_CAPACITY = 32;
 
+	// An IKCustomBoneController's chain, root first, as SetBoneChain wrote it.
 	struct IKCustomChain {
 		uint32_t Count = 0;
 		uint8_t Reserved[4] = {};
@@ -143,6 +147,7 @@ namespace engine::scene {
 	// `evaluate-animations` and before `resolve-bones` where those are present.
 	void RegisterBoneControllerSystem(ecs::Scheduler &scheduler);
 
+	// One chain bone's transform before and after the last solve.
 	struct BoneInterpolation {
 		ecs::Entity Bone;
 		core::CFrame Previous;

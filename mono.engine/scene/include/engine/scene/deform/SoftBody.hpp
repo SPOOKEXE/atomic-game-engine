@@ -29,6 +29,7 @@ namespace engine::scene {
 		Both,
 	};
 
+	// The SoftBody row: which Mesh it softens and how the soft copy moves.
 	struct SoftBody {
 		ecs::Entity Mesh = ecs::NULL_ENTITY;
 		core::Vector3 Gravity{0.0f, -196.2f, 0.0f};
@@ -186,6 +187,7 @@ namespace engine::scene {
 		float Jiggle = 0.5f;
 	};
 
+	// The SoftBodyLayer row: a sphere of its SoftBody's Mesh that gives way or creases more.
 	struct SoftBodyLayer {
 		// In the Mesh's frame.
 		core::Vector3 Center;

@@ -39,6 +39,7 @@
 
 namespace engine::scene {
 
+	// The MeshTracker row: the mesh its TrackedVertex and TrackedTriangle children read.
 	struct MeshTracker {
 		ecs::Entity Mesh = ecs::NULL_ENTITY;
 		// Skip the work a reader does not need.
@@ -47,10 +48,12 @@ namespace engine::scene {
 		uint8_t Reserved[6] = {};
 	};
 
+	// The TrackedVertex row: one vertex of its tracker's mesh.
 	struct TrackedVertex {
 		int32_t Vertex = 0;
 	};
 
+	// The TrackedTriangle row: a fixed spot on one triangle of its tracker's mesh.
 	struct TrackedTriangle {
 		int32_t Triangle = 0;
 		float NormalOffset = 0.0f;
@@ -72,6 +75,7 @@ namespace engine::scene {
 		core::CFrame Frame() const;
 	};
 
+	// Where a RaycastMesh or nearest-point query met the mesh, and the point there.
 	struct MeshHit {
 		uint32_t Triangle = 0;
 		core::geometry::Barycentric Weights;

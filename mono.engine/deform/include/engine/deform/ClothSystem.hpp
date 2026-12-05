@@ -59,6 +59,7 @@ namespace engine::deform {
 	std::optional<Vector3>
 	ParticleVelocity(const ecs::Store &store, ecs::Entity lattice, uint32_t column, uint32_t row);
 
+	// A lattice particle by column and row, and its distance from the point asked about.
 	struct NearestParticle {
 		uint32_t Column = 0;
 		uint32_t Row = 0;

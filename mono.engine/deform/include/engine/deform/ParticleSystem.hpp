@@ -44,6 +44,7 @@ namespace engine::deform {
 		Tether,
 	};
 
+	// A distance constraint holding particles A and B at `Rest`.
 	struct Link {
 		uint32_t A = 0;
 		uint32_t B = 0;
@@ -54,6 +55,7 @@ namespace engine::deform {
 		bool Torn = false;
 	};
 
+	// Pulls one particle toward a target each substep.
 	struct Anchor {
 		uint32_t Particle = 0;
 		Vector3 Target;
@@ -87,6 +89,7 @@ namespace engine::deform {
 		Plane,
 	};
 
+	// A shape that pushes particles out of it, passed to ParticleSystem::Step.
 	struct Collider {
 		ColliderShape Shape = ColliderShape::Sphere;
 		CFrame Frame;
@@ -95,6 +98,7 @@ namespace engine::deform {
 		Vector3 Size;
 	};
 
+	// Forces, damping, substeps and contact rules for one ParticleSystem::Step.
 	struct Settings {
 		Vector3 Gravity{0.0f, -196.2f, 0.0f};
 		Vector3 Wind;
@@ -114,6 +118,7 @@ namespace engine::deform {
 		bool SelfCollision = false;
 	};
 
+	// The particles and constraints of one cloth group or soft body, and the solver step.
 	class ParticleSystem {
 	  public:
 		std::vector<Vector3> Positions;

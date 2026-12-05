@@ -56,6 +56,7 @@ namespace engine::deform {
 	size_t
 	Poke(ecs::Store &store, ecs::Entity body, const Vector3 &point, float radius, const Vector3 &velocity);
 
+	// A Mesh vertex and its distance from the point asked about.
 	struct NearestVertex {
 		// A Mesh vertex index, from 0.
 		uint32_t Vertex = 0;

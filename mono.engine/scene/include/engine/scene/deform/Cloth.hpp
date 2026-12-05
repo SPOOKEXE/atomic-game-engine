@@ -47,6 +47,7 @@ namespace engine::scene {
 		All,
 	};
 
+	// The ClothGroup row: one simulation for every ClothLattice under it.
 	struct ClothGroup {
 		core::Vector3 Gravity{0.0f, -196.2f, 0.0f};
 		core::Vector3 Wind;
@@ -66,6 +67,7 @@ namespace engine::scene {
 		uint8_t Reserved[1] = {};
 	};
 
+	// The ClothLattice row: one grid of particles and its cloth material.
 	struct ClothLattice {
 		// Where the lattice is built: its XY plane, centred on Position.
 		core::CFrame Origin;
@@ -83,6 +85,7 @@ namespace engine::scene {
 		float TearStretch = 0.0f;
 	};
 
+	// The ClothSeam row: joins an edge of LatticeA to an edge of LatticeB.
 	struct ClothSeam {
 		ecs::Entity LatticeA = ecs::NULL_ENTITY;
 		ecs::Entity LatticeB = ecs::NULL_ENTITY;
@@ -95,6 +98,7 @@ namespace engine::scene {
 		float Elasticity = 0.0f;
 	};
 
+	// The ClothAnchor row: holds a region of its parent lattice to Target.
 	struct ClothAnchor {
 		// Nil holds the particles where they were built.
 		ecs::Entity Target = ecs::NULL_ENTITY;
