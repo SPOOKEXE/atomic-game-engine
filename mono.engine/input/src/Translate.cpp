@@ -852,8 +852,8 @@ namespace engine::input {
 		float velocity = 0.0f;
 		if (phase != scene::TouchGesturePhase::Begin && nanoseconds > PinchLastNanoseconds &&
 			PinchLastNanoseconds != 0) {
-			velocity = (scale - PinchLastScale) /
-					   (static_cast<float>(nanoseconds - PinchLastNanoseconds) * 1e-9f);
+			velocity =
+				(scale - PinchLastScale) / (static_cast<float>(nanoseconds - PinchLastNanoseconds) * 1e-9f);
 		}
 		scene::TouchEvent event;
 		event.Kind = scene::TouchEventKind::Pinch;
@@ -929,7 +929,9 @@ namespace engine::input {
 				}
 			}
 			if (slot == Contacts.size()) {
-				ENGINE_DEBUG("touch: more than {} fingers; finger {} ignored", scene::MAX_TOUCHES, finger.fingerID);
+				ENGINE_DEBUG(
+					"touch: more than {} fingers; finger {} ignored", scene::MAX_TOUCHES, finger.fingerID
+				);
 				return false;
 			}
 			const bool alone = TouchCurrent.Active == 0;

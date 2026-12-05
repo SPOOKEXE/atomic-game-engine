@@ -471,6 +471,15 @@ namespace client {
 			return false;
 		}
 
+		// A touch screen makes `UserInputService.TouchEnabled` true before the
+		// first finger lands, so the default controls can draw their stick.
+		{
+			int touchDevices = 0;
+			SDL_TouchID *devices = SDL_GetTouchDevices(&touchDevices);
+			Input.SetTouchPresent(touchDevices > 0);
+			SDL_free(devices);
+		}
+
 		if (!Settings.Headless) {
 			Window = SDL_CreateWindow(
 				"atomic",
@@ -2514,6 +2523,11 @@ namespace client {
 			}
 			controllers->LatchPresses();
 		}
+		// The touch ring carries its own read counts, so a whole copy loses
+		// nothing a script has not read.
+		if (auto *touches = store.ResourceMutable<engine::scene::TouchState>(); touches != nullptr) {
+			*touches = Input.Touches();
+		}
 		if (WaitingForPortalViews() && store.Resource<engine::world::Replica>()) {
 			// Both prediction and network input read this state. Camera look and zoom remain live.
 			using engine::scene::KeyCode;
@@ -2833,6 +2847,16 @@ namespace client {
 		// scripts read. Two questions about one keyboard, and both want every
 		// event.
 		Input.BeginFrame();
+		{
+			// Finger positions arrive normalized; scale them into the window
+			// units the mouse uses.
+			int touchWidth = 0;
+			int touchHeight = 0;
+			if (Window != nullptr && SDL_GetWindowSize(Window, &touchWidth, &touchHeight))
+				Input.SetTouchSurface(
+					engine::core::Vector2{static_cast<float>(touchWidth), static_cast<float>(touchHeight)}
+				);
+		}
 
 		// Control requests arrive after the previous event pump. Feed them into
 		// this pump before the world reads input, including in headless mode.
@@ -2952,6 +2976,51 @@ namespace client {
 				auto release = input;
 				release.State = engine::control::InputAutomationState::Up;
 				DeferredControlRelease.push_back(std::move(release));
+			}
+		}
+
+		{
+			// Emulated fingers, as the SDL events a touch screen sends: positions
+			// normalized to the window, one touch device, the finger number as
+			// its id. A tap lifts on the next input frame.
+			std::vector<engine::control::TouchAutomationEvent> touches;
+			touches.swap(DeferredControlLift);
+			for (auto &touch : PendingControlTouch)
+				touches.push_back(touch);
+			PendingControlTouch.clear();
+			int width = Settings.Width;
+			int height = Settings.Height;
+			if (Window != nullptr) (void)SDL_GetWindowSize(Window, &width, &height);
+			for (const auto &touch : touches) {
+				SDL_Event event{};
+				event.common.timestamp = SDL_GetTicksNS();
+				switch (touch.Phase) {
+				case engine::control::TouchAutomationPhase::Tap:
+				case engine::control::TouchAutomationPhase::Down:
+					event.type = SDL_EVENT_FINGER_DOWN;
+					break;
+				case engine::control::TouchAutomationPhase::Move:
+					event.type = SDL_EVENT_FINGER_MOTION;
+					break;
+				case engine::control::TouchAutomationPhase::Up:
+					event.type = SDL_EVENT_FINGER_UP;
+					break;
+				}
+				event.tfinger.touchID = 1;
+				event.tfinger.fingerID = touch.Finger + 1;
+				event.tfinger.x = width > 0 ? touch.X / static_cast<float>(width) : 0.0f;
+				event.tfinger.y = height > 0 ? touch.Y / static_cast<float>(height) : 0.0f;
+				event.tfinger.pressure = event.type == SDL_EVENT_FINGER_UP ? 0.0f : 1.0f;
+				event.tfinger.windowID = windowId;
+				if (!SDL_PushEvent(&event)) {
+					ENGINE_ERROR("control: could not queue touch: {}", SDL_GetError());
+					continue;
+				}
+				if (touch.Phase == engine::control::TouchAutomationPhase::Tap) {
+					auto lift = touch;
+					lift.Phase = engine::control::TouchAutomationPhase::Up;
+					DeferredControlLift.push_back(lift);
+				}
 			}
 		}
 

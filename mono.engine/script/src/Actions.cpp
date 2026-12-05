@@ -120,7 +120,8 @@ namespace engine::script {
 
 	bool TouchTaken(const ecs::Store &store, const scene::TouchEvent &event) {
 		if (event.Kind == scene::TouchEventKind::Pinch) {
-			return gui::ScreenTakesInputAt(store, event.Position) || gui::ScreenTakesInputAt(store, event.Other);
+			return gui::ScreenTakesInputAt(store, event.Position) ||
+				   gui::ScreenTakesInputAt(store, event.Other);
 		}
 		return gui::ScreenTakesInputAt(store, event.StartPosition);
 	}

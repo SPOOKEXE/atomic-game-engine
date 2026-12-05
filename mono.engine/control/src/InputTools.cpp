@@ -224,7 +224,8 @@ namespace engine::control {
 						{"x", json{{"type", "number"}}},
 						{"y", json{{"type", "number"}}},
 						{"finger", json{{"type", "integer"}, {"minimum", 0}, {"maximum", 9}}},
-						{"phase", json{{"type", "string"}, {"enum", json::array({"tap", "down", "move", "up"})}}}
+						{"phase",
+						 json{{"type", "string"}, {"enum", json::array({"tap", "down", "move", "up"})}}}
 					},
 					json::array({"x", "y"})
 				);
@@ -234,7 +235,8 @@ namespace engine::control {
 				if (!Number(arguments, "x", event.X, failure) || !Number(arguments, "y", event.Y, failure))
 					return json(nullptr);
 				if (const auto finger = arguments.find("finger"); finger != arguments.end()) {
-					if (!finger->is_number_integer() || finger->get<int64_t>() < 0 || finger->get<int64_t>() > 9) {
+					if (!finger->is_number_integer() || finger->get<int64_t>() < 0 ||
+						finger->get<int64_t>() > 9) {
 						failure = "finger must be an integer from 0 to 9";
 						return json(nullptr);
 					}

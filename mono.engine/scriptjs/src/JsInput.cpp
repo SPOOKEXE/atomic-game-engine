@@ -476,12 +476,20 @@ namespace engine::script {
 					arguments[1] = JS_NewBool(context, processed);
 					note(FireInputSignal(
 						context,
-						core::Name(began ? "InputBegan" : ended ? "InputEnded" : "InputChanged"),
+						core::Name(
+							began	? "InputBegan"
+							: ended ? "InputEnded"
+									: "InputChanged"
+						),
 						arguments
 					));
 					note(FireInputSignal(
 						context,
-						core::Name(began ? "TouchStarted" : ended ? "TouchEnded" : "TouchMoved"),
+						core::Name(
+							began	? "TouchStarted"
+							: ended ? "TouchEnded"
+									: "TouchMoved"
+						),
 						arguments
 					));
 					for (JSValue &argument : arguments)

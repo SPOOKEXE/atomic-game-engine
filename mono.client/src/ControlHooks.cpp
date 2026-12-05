@@ -329,6 +329,26 @@ namespace client {
 						return nlohmann::json{{"queued", true}};
 					}
 				);
+				inputContext.Surface.AddTouchTools(
+					[inputContext](
+						const engine::control::TouchAutomationEvent &event, std::string &failure
+					) -> nlohmann::json {
+						Client &host = inputContext.Host;
+						if (host.PendingControlTouch.size() >= 64) {
+							failure = "input queue is full";
+							return nullptr;
+						}
+						int width = host.Settings.Width;
+						int height = host.Settings.Height;
+						if (host.Window != nullptr) (void)SDL_GetWindowSize(host.Window, &width, &height);
+						if (event.X < 0.0f || event.Y < 0.0f || event.X >= width || event.Y >= height) {
+							failure = "touch coordinates are outside the client area";
+							return nullptr;
+						}
+						host.PendingControlTouch.push_back(event);
+						return nlohmann::json{{"queued", true}};
+					}
+				);
 			},
 			inputFailure
 		));

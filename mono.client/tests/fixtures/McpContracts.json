@@ -118,7 +118,8 @@
             "emulate_click",
             "emulate_mouse_wheel",
             "emulate_key",
-            "emulate_text"
+            "emulate_text",
+            "emulate_touch"
           ]
         },
         {
@@ -863,6 +864,38 @@
             "type": "object"
           },
           "name": "emulate_text"
+        },
+        {
+          "input_schema": {
+            "properties": {
+              "finger": {
+                "maximum": 9,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "phase": {
+                "enum": [
+                  "tap",
+                  "down",
+                  "move",
+                  "up"
+                ],
+                "type": "string"
+              },
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "type": "object"
+          },
+          "name": "emulate_touch"
         },
         {
           "input_schema": {
@@ -4019,6 +4052,39 @@
       }
     },
     "tools": {
+      "emulate_touch": {
+        "description": "Puts one finger down, moves it, lifts it, or taps it at client coordinates through this program's input boundary. Omit phase for one complete tap.",
+        "inputSchema": {
+          "properties": {
+            "finger": {
+              "maximum": 9,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "phase": {
+              "enum": [
+                "tap",
+                "down",
+                "move",
+                "up"
+              ],
+              "type": "string"
+            },
+            "x": {
+              "type": "number"
+            },
+            "y": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "x",
+            "y"
+          ],
+          "type": "object"
+        },
+        "name": "emulate_touch"
+      },
       "engine_info": {
         "description": "This program's own state: how many scenes it holds and what they are called. Call it first.",
         "inputSchema": {
@@ -7482,7 +7548,8 @@
             "emulate_click",
             "emulate_mouse_wheel",
             "emulate_key",
-            "emulate_text"
+            "emulate_text",
+            "emulate_touch"
           ]
         },
         {
@@ -8101,6 +8168,38 @@
         {
           "input_schema": {
             "properties": {
+              "finger": {
+                "maximum": 9,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "phase": {
+                "enum": [
+                  "tap",
+                  "down",
+                  "move",
+                  "up"
+                ],
+                "type": "string"
+              },
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "type": "object"
+          },
+          "name": "emulate_touch"
+        },
+        {
+          "input_schema": {
+            "properties": {
               "entity": {
                 "type": "integer"
               },
@@ -8589,6 +8688,39 @@
       }
     },
     "tools": {
+      "emulate_touch": {
+        "description": "Puts one finger down, moves it, lifts it, or taps it at client coordinates through this program's input boundary. Omit phase for one complete tap.",
+        "inputSchema": {
+          "properties": {
+            "finger": {
+              "maximum": 9,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "phase": {
+              "enum": [
+                "tap",
+                "down",
+                "move",
+                "up"
+              ],
+              "type": "string"
+            },
+            "x": {
+              "type": "number"
+            },
+            "y": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "x",
+            "y"
+          ],
+          "type": "object"
+        },
+        "name": "emulate_touch"
+      },
       "engine_info": {
         "description": "This program's own state: how many scenes it holds and what they are called. Call it first.",
         "inputSchema": {

@@ -2700,7 +2700,10 @@ TEST_CASE("controller events agree in both script languages", "[scripting][gamep
 	}
 }
 
-TEST_CASE("touch signals reach a script in both languages, marked when a finger lands on a button", "[scripting][touch]") {
+TEST_CASE(
+	"touch signals reach a script in both languages, marked when a finger lands on a button",
+	"[scripting][touch]"
+) {
 	using engine::scene::TouchEvent;
 	using engine::scene::TouchEventKind;
 	using engine::scene::TouchGesturePhase;

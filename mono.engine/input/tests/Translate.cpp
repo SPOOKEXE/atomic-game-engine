@@ -680,7 +680,8 @@ TEST_CASE("focus loss clears both physical and synthetic ownership", "[input][tr
 
 namespace {
 	// One SDL finger event at a window position, given a 1000 by 500 surface.
-	SDL_Event FingerEvent(SDL_EventType type, SDL_FingerID finger, float x, float y, uint64_t nanoseconds = 0) {
+	SDL_Event
+	FingerEvent(SDL_EventType type, SDL_FingerID finger, float x, float y, uint64_t nanoseconds = 0) {
 		SDL_Event event{};
 		event.type = type;
 		event.tfinger.timestamp = nanoseconds;

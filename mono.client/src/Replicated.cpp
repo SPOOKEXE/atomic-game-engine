@@ -689,6 +689,7 @@ namespace client {
 		// whose every other row is somebody else's answer.
 		store.SetResource(engine::scene::InputState{});
 		store.SetResource(engine::scene::ControllerState{});
+		store.SetResource(engine::scene::TouchState{});
 
 		// Scripts create local emitters and trails here. Use the same device
 		// requests and attachment/ribbon passes as other displayed worlds.

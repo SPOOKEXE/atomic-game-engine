@@ -660,6 +660,9 @@ namespace client {
 			if (!store.HasResource<engine::scene::ControllerState>()) {
 				store.SetResource(engine::scene::ControllerState{});
 			}
+			if (!store.HasResource<engine::scene::TouchState>()) {
+				store.SetResource(engine::scene::TouchState{});
+			}
 		}
 
 		// The character systems and the local player's input. Movement is the

@@ -565,13 +565,21 @@ namespace engine::script {
 					const bool ended = event.Kind == scene::TouchEventKind::Ended;
 					FireInputSignal(
 						state,
-						core::Name(began ? "InputBegan" : ended ? "InputEnded" : "InputChanged"),
+						core::Name(
+							began	? "InputBegan"
+							: ended ? "InputEnded"
+									: "InputChanged"
+						),
 						pushTouch,
 						firstError
 					);
 					FireInputSignal(
 						state,
-						core::Name(began ? "TouchStarted" : ended ? "TouchEnded" : "TouchMoved"),
+						core::Name(
+							began	? "TouchStarted"
+							: ended ? "TouchEnded"
+									: "TouchMoved"
+						),
 						pushTouch,
 						firstError
 					);
@@ -604,7 +612,9 @@ namespace engine::script {
 							lua_rawseti(state, -2, 2);
 							lua_pushnumber(state, event.Scale);
 							lua_pushnumber(state, event.Velocity);
-							PushEnumItem(state, core::Name("UserInputState"), core::Name(scene::Describe(event.Phase)));
+							PushEnumItem(
+								state, core::Name("UserInputState"), core::Name(scene::Describe(event.Phase))
+							);
 							lua_pushboolean(state, processed);
 							return 5;
 						},
