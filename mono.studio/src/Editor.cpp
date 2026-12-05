@@ -1897,6 +1897,9 @@ namespace studio {
 		Advancing = true;
 		Universe->Tick(frameSeconds);
 		Rates.SimulationTicks += Universe->Statistics().SimulationTicks;
+		// Camera arms that left last frame through a mouth into another world
+		// are cast there now, between ticks, for this frame's camera to read.
+		client::ServeWormholeFarCasts(*Universe);
 
 		// **After the tick, because a teleport is applied at the barrier.** A
 		// script's `TeleportService:Teleport` destroys the player in this world
