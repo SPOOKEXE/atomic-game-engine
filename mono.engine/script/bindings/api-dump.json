@@ -87,6 +87,7 @@
 				{"kind":"method","name":"GetMask","parameters":[],"returns":"{string}"},
 				{"kind":"method","name":"GetNetworkOwner","parameters":[],"returns":"Instance?"},
 				{"kind":"method","name":"GetParticle","parameters":[{"name":"column","type":"number"},{"name":"row","type":"number"}],"returns":"Vector3?"},
+				{"kind":"method","name":"GetParticleUVs","parameters":[],"returns":"{Vector3}"},
 				{"kind":"method","name":"GetParticleVelocity","parameters":[{"name":"column","type":"number"},{"name":"row","type":"number"}],"returns":"Vector3?"},
 				{"kind":"method","name":"GetParticles","parameters":[],"returns":"{Vector3}"},
 				{"kind":"method","name":"GetPivot","parameters":[],"returns":"CFrame"},
@@ -1175,16 +1176,32 @@
 			"superclass": "Instance",
 			"tags": [],
 			"members": [
+				{"kind":"property","name":"BendStrength","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"CFrame","type":"CFrame","writable":true,"valueType":"CFrame","storage":"field"},
+				{"kind":"property","name":"CellHeight","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"CellWidth","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"CollideParticles","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"Color","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
 				{"kind":"property","name":"Columns","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"Elasticity","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"EmissiveMap","type":"string","writable":true,"valueType":"Name","storage":"field"},
+				{"kind":"property","name":"EmissiveStrength","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Height","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Mass","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"MetalnessMap","type":"string","writable":true,"valueType":"Name","storage":"field"},
+				{"kind":"property","name":"NormalMap","type":"string","writable":true,"valueType":"Name","storage":"field"},
 				{"kind":"property","name":"Rigidity","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"RoughnessMap","type":"string","writable":true,"valueType":"Name","storage":"field"},
 				{"kind":"property","name":"Rows","type":"number","writable":true,"valueType":"int32","storage":"field"},
+				{"kind":"property","name":"ShearStrength","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"SpringDamping","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"StretchMode","type":"Enum.ClothStretchMode","writable":true,"valueType":"Enum.ClothStretchMode","storage":"field"},
+				{"kind":"property","name":"StretchStrength","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"TearStretch","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"TextureID","type":"string","writable":true,"valueType":"Name","storage":"field"},
+				{"kind":"property","name":"TextureScale","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Transparency","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"UVMode","type":"Enum.ClothUVMode","writable":true,"valueType":"Enum.ClothUVMode","storage":"field"},
 				{"kind":"property","name":"Width","type":"number","writable":true,"valueType":"float","storage":"field"}
 			]
 		},
@@ -4282,6 +4299,20 @@
 				{"name":"Top","value":1},
 				{"name":"Left","value":2},
 				{"name":"Right","value":3}
+			]
+		},
+		{
+			"name": "ClothStretchMode",
+			"items": [
+				{"name":"Fixed","value":0},
+				{"name":"Spring","value":1}
+			]
+		},
+		{
+			"name": "ClothUVMode",
+			"items": [
+				{"name":"Rest","value":0},
+				{"name":"Unrolled","value":1}
 			]
 		},
 		{

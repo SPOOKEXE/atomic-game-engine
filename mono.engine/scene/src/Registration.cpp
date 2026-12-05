@@ -2793,6 +2793,8 @@ namespace engine::scene {
 		RegisterFidelityComponents();
 		// The emulated device and the headset's tracked poses.
 		RegisterDeviceComponents();
+		// Every ClothLattice's live settings, read each step.
+		RegisterClothTuningComponents();
 	}
 
 	void RegisterSceneClasses() {

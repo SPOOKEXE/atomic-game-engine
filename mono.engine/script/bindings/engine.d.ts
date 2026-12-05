@@ -597,6 +597,8 @@ declare namespace Enum {
 	interface ClothAnchorRegion extends EnumItem { readonly __enum: "ClothAnchorRegion"; }
 	interface ClothCollisionMode extends EnumItem { readonly __enum: "ClothCollisionMode"; }
 	interface ClothEdge extends EnumItem { readonly __enum: "ClothEdge"; }
+	interface ClothStretchMode extends EnumItem { readonly __enum: "ClothStretchMode"; }
+	interface ClothUVMode extends EnumItem { readonly __enum: "ClothUVMode"; }
 	interface CloudComputeShader extends EnumItem { readonly __enum: "CloudComputeShader"; }
 	interface CollectorScaleMode extends EnumItem { readonly __enum: "CollectorScaleMode"; }
 	interface ConstraintMotion extends EnumItem { readonly __enum: "ConstraintMotion"; }
@@ -775,6 +777,14 @@ declare namespace Enum {
 		readonly Top: ClothEdge;
 		readonly Left: ClothEdge;
 		readonly Right: ClothEdge;
+	};
+	const ClothStretchMode: {
+		readonly Fixed: ClothStretchMode;
+		readonly Spring: ClothStretchMode;
+	};
+	const ClothUVMode: {
+		readonly Rest: ClothUVMode;
+		readonly Unrolled: ClothUVMode;
 	};
 	const CloudComputeShader: {
 		readonly Cumulus: CloudComputeShader;
@@ -1995,6 +2005,7 @@ declare interface Instance {
 	readonly DidLoop: AnimationTrackSignal;
 	readonly Stopped: AnimationTrackSignal;
 	GetParticles(): Vector3[];
+	GetParticleUVs(): Vector3[];
 	GetParticle(column: number, row: number): Vector3 | undefined;
 	PushParticle(column: number, row: number, velocity: Vector3): boolean;
 	PlaceParticle(column: number, row: number, position: Vector3): boolean;
@@ -2791,16 +2802,32 @@ declare interface ClothGroup extends Instance {
 }
 
 declare interface ClothLattice extends Instance {
+	BendStrength: number;
 	CFrame: CFrame;
+	CellHeight: number;
+	CellWidth: number;
+	CollideParticles: boolean;
 	Color: Color3;
 	Columns: number;
 	Elasticity: number;
+	EmissiveMap: string;
+	EmissiveStrength: number;
 	Height: number;
 	Mass: number;
+	MetalnessMap: string;
+	NormalMap: string;
 	Rigidity: number;
+	RoughnessMap: string;
 	Rows: number;
+	ShearStrength: number;
+	SpringDamping: number;
+	StretchMode: Enum.ClothStretchMode;
+	StretchStrength: number;
 	TearStretch: number;
+	TextureID: string;
+	TextureScale: number;
 	Transparency: number;
+	UVMode: Enum.ClothUVMode;
 	Width: number;
 }
 

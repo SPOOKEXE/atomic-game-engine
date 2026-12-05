@@ -216,6 +216,7 @@ scene.ClothGroup | One cloth simulation: the gravity, wind, damping, thickness, 
 scene.ClothLattice | One authored cloth grid: where it is built, its size, particle columns and rows, mass, elasticity, rigidity and tear stretch. Its particles live in the deform runtime, not in this row.
 scene.ClothSeam | Joins an edge of one ClothLattice to an edge of another, pulling them together or keeping their gap, with its own elasticity.
 scene.ClothAnchor | Holds a point, edge, corner or the whole of its parent ClothLattice to a target instance, or to where it was built, with a strength from a pull to a pin.
+scene.ClothLatticeTuning | Every ClothLattice's live settings, read each step so changing one never rebuilds the cloth: Fixed or Spring stretching, cell edge lengths, spring, shear and bend strengths, spring damping, whether parts collide with its particles, and Rest or Unrolled UVs with the studs per image.
 scene.MeshTracker | Names the mesh-bearing instance whose vertices and surface points its TrackedVertex and TrackedTriangle children report, and whether they compute normals and colours.
 scene.TrackedVertex | One vertex index of its parent MeshTracker's mesh. Its world position, normal, UV, colour and PBR values are computed when read.
 scene.TrackedTriangle | A surface point on its parent MeshTracker's mesh: a triangle, barycentric weights and an offset along the normal, the same spot in every pose. Computed when read.

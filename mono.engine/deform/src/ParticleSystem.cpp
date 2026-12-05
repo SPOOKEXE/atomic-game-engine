@@ -511,6 +511,7 @@ namespace engine::deform {
 				collider.From ? Between(*collider.From, collider.Frame, from) : collider.Frame;
 			for (size_t i = 0; i < n; ++i) {
 				if (InverseMasses[i] == 0.0f || Weights[i] == 0.0f) continue;
+				if (i < Collides.size() && !Collides[i]) continue;
 				const Vector3 a = start.PointToObjectSpace(Previous[i]);
 				const Vector3 b = end.PointToObjectSpace(Positions[i]);
 				Vector3 surface, normal;
@@ -589,6 +590,9 @@ namespace engine::deform {
 			const Vector3 bottom = top * -1.0f;
 			for (const Link &link : Links) {
 				if (link.Torn || link.Kind != LinkKind::Stretch) continue;
+				if ((link.A < Collides.size() && !Collides[link.A]) ||
+					(link.B < Collides.size() && !Collides[link.B]))
+					continue;
 				const float wa = Weights[link.A], wb = Weights[link.B];
 				if (wa + wb == 0.0f) continue;
 				const Vector3 a = end.PointToObjectSpace(Positions[link.A]);

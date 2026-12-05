@@ -3617,6 +3617,7 @@ declare task: {
 				// ClothLattice: particles counted from column 0, row 0; push and
 				// place change this side's simulation only.
 				out << "\tfunction GetParticles(self): { Vector3 }\n";
+				out << "\tfunction GetParticleUVs(self): { Vector3 }\n";
 				out << "\tfunction GetParticle(self, column: number, row: number): Vector3?\n";
 				out << "\tfunction PushParticle(self, column: number, row: number, velocity: Vector3): "
 					   "boolean\n";
@@ -6720,6 +6721,7 @@ declare const task: {
 
 				// ClothLattice, matching the Luau half.
 				out << "\tGetParticles(): Vector3[];\n";
+				out << "\tGetParticleUVs(): Vector3[];\n";
 				out << "\tGetParticle(column: number, row: number): Vector3 | undefined;\n";
 				out << "\tPushParticle(column: number, row: number, velocity: Vector3): boolean;\n";
 				out << "\tPlaceParticle(column: number, row: number, position: Vector3): boolean;\n";

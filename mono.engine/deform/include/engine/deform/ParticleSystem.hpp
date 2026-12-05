@@ -165,6 +165,9 @@ namespace engine::deform {
 		// Per particle, whether it touched a collider during the last step;
 		// contact the solver does not own (a body's surface) sets it too.
 		std::vector<uint8_t> Touching;
+		// Per particle, whether colliders push it (and its Stretch links) out;
+		// empty means every particle collides. Self collision ignores it.
+		std::vector<uint8_t> Collides;
 
 		uint32_t AddParticle(const Vector3 &position, float inverseMass);
 

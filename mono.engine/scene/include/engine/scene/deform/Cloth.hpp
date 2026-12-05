@@ -6,14 +6,17 @@
 //   ClothGroup    simulates every ClothLattice under it together, with one
 //                 gravity, wind, substep count and collision setting
 //   ClothLattice  a grid of particles laid in its CFrame's XY plane; drawn as
-//                 its own EditableMesh, with Color and Transparency
+//                 its own EditableMesh, two triangles a cell, with Color,
+//                 Transparency and its SurfaceAppearance's maps
 //   ClothSeam     joins an edge of one lattice to an edge of another
 //   ClothAnchor   under a lattice: holds a point, an edge, a corner or the
 //                 whole lattice to its Target (a part, attachment, bone or
 //                 tracked vertex), or to where it was built when Target is nil
 //
 // Only authored values live here. Particles live in `deform`'s runtime and are
-// rebuilt when any of these rows changes, so nothing per tick replicates.
+// rebuilt when any of these rows changes, so nothing per tick replicates. The
+// one exception is `ClothLatticeTuning`, every lattice's second row: it is read
+// each step, so changing it never rebuilds or resets the cloth.
 //
 // @tier L7 · shared
 
@@ -53,6 +56,30 @@ namespace engine::scene {
 	enum class ClothCollisionMode : uint8_t {
 		Point,
 		Edge,
+	};
+
+	// How a lattice's row and column links hold their length.
+	enum class ClothStretchMode : uint8_t {
+		// Stiff links (their compliance from Elasticity) and long-range tethers
+		// to its pinned particles: the lattice keeps its cell size, however
+		// hard its anchors pull.
+		Fixed,
+		// Soft springs and no tethers: the lattice grows to whatever size its
+		// anchors and forces pull it to. Its cells take the size its pinned
+		// particles hold it at (rows and columns apart), so it stays an even
+		// grid; its springs give under everything else by its strengths.
+		Spring,
+	};
+
+	// How a lattice's texture coordinates are laid.
+	enum class ClothUVMode : uint8_t {
+		// Fixed per particle: the image covers the lattice once and stretches
+		// with it.
+		Rest,
+		// Measured each frame along the lattice's current rows and columns from
+		// its centre, TextureScale studs per image: texels stay one size however
+		// far it stretches, and more of the image shows as it grows.
+		Unrolled,
 	};
 
 	// The ClothGroup row: one simulation for every ClothLattice under it.
@@ -98,6 +125,36 @@ namespace engine::scene {
 		float TearStretch = 0.0f;
 	};
 
+	// Every ClothLattice's second row: settings read each step, so changing
+	// one takes effect on the running cloth, never rebuilding or resetting it.
+	struct ClothLatticeTuning {
+		// Rest length of the links along X (between columns) and along Y
+		// (between rows), in studs; 0 takes Width / (Columns - 1) and
+		// Height / (Rows - 1). Fixed holds them exactly; Spring pulls toward
+		// them.
+		float CellWidth = 0.0f;
+		float CellHeight = 0.0f;
+		// Spring: a sheet hung by one edge lengthens by about 1 /
+		// StretchStrength under its own weight, whatever its size and
+		// resolution.
+		float StretchStrength = 10.0f;
+		// Spring: cell diagonals' and bend links' strength as a share of
+		// StretchStrength.
+		float ShearStrength = 0.5f;
+		float BendStrength = 0.05f;
+		// Spring: how fast a stretching or shrinking spring loses that speed,
+		// per second; 0 leaves it to the group's Damping.
+		float SpringDamping = 4.0f;
+		// Studs of cloth one image repeat covers with UVMode Unrolled.
+		float TextureScale = 4.0f;
+		ClothStretchMode StretchMode = ClothStretchMode::Fixed;
+		ClothUVMode UVMode = ClothUVMode::Rest;
+		// Whether parts push this lattice's particles out; off lets it pass
+		// through them. Self collision is the group's and stays on.
+		bool CollideParticles = true;
+		uint8_t Reserved = 0;
+	};
+
 	// The ClothSeam row: joins an edge of LatticeA to an edge of LatticeB.
 	struct ClothSeam {
 		ecs::Entity LatticeA = ecs::NULL_ENTITY;
@@ -131,6 +188,8 @@ namespace engine::scene {
 	const core::Name &ClothEdgeEnum();
 	const core::Name &ClothAnchorRegionEnum();
 	const core::Name &ClothCollisionModeEnum();
+	const core::Name &ClothStretchModeEnum();
+	const core::Name &ClothUVModeEnum();
 
 	ecs::ClassId ClothGroupClass();
 	ecs::ClassId ClothLatticeClass();
@@ -139,6 +198,10 @@ namespace engine::scene {
 
 	// Called by `RegisterSceneComponents`, after everything before it.
 	void RegisterClothComponents();
+
+	// `ClothLatticeTuning`, registered on its own because it came later:
+	// called by `RegisterSceneComponents` at the end, where new components go.
+	void RegisterClothTuningComponents();
 
 	// Called by the class tree once `Instance` exists.
 	void RegisterClothClasses(ecs::ClassId instance);

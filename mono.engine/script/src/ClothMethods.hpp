@@ -14,6 +14,11 @@ namespace engine::script {
 	// empty array before its group has stepped.
 	void ClothGetParticles(ScriptCall &call);
 
+	// `lattice:GetParticleUVs()` -> { Vector3 }, each particle's texture
+	// coordinate as (U, V, 0) in GetParticles' order, as the lattice is drawn
+	// with its UVMode; empty before its first step.
+	void ClothGetParticleUVs(ScriptCall &call);
+
 	// `lattice:GetParticle(column, row)` -> Vector3?
 	void ClothGetParticle(ScriptCall &call);
 
