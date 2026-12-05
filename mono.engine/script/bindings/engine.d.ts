@@ -662,6 +662,7 @@ declare namespace Enum {
 	interface SurfaceEffect extends EnumItem { readonly __enum: "SurfaceEffect"; }
 	interface SurfaceSizingMode extends EnumItem { readonly __enum: "SurfaceSizingMode"; }
 	interface TeleportRequestDecision extends EnumItem { readonly __enum: "TeleportRequestDecision"; }
+	interface TensionSource extends EnumItem { readonly __enum: "TensionSource"; }
 	interface TextTruncate extends EnumItem { readonly __enum: "TextTruncate"; }
 	interface TextXAlignment extends EnumItem { readonly __enum: "TextXAlignment"; }
 	interface TextYAlignment extends EnumItem { readonly __enum: "TextYAlignment"; }
@@ -1271,6 +1272,10 @@ declare namespace Enum {
 		readonly NotProcessed: TeleportRequestDecision;
 		readonly Denied: TeleportRequestDecision;
 		readonly Processed: TeleportRequestDecision;
+	};
+	const TensionSource: {
+		readonly Rest: TensionSource;
+		readonly Attribute: TensionSource;
 	};
 	const TextTruncate: {
 		readonly None: TextTruncate;
@@ -2243,6 +2248,7 @@ declare interface MeshPart extends BasePart {
 	AutoLod2MeshId: string;
 	AutoLod3MeshId: string;
 	AutoLodBillboardTexture: string;
+	ContactField: number;
 	CustomLod1MeshId: string;
 	CustomLod1Ratio: number;
 	CustomLod2MeshId: string;
@@ -2996,6 +3002,62 @@ declare interface Wormhole extends PVInstance {
 	Size: Vector3;
 	Softness: number;
 	Squash: number;
+}
+
+declare interface Tension extends Instance {
+	Enabled: boolean;
+	Memory: number;
+	Order: number;
+	OutputAttribute: number;
+	Slack: string;
+	Smoothing: number;
+	Source: Enum.TensionSource;
+	SourceAttribute: number;
+	SourceScale: number;
+}
+
+declare interface WrinkleMesh extends Instance {
+	Bending: number;
+	Enabled: boolean;
+	FabricStiffness: number;
+	Iterations: number;
+	PreStretch: number;
+	Radius: number;
+	RadiusAttribute: string;
+	Seed: number;
+	Sharpness: number;
+	Subdivision: number;
+	SubstrateStiffness: number;
+	Wavelength: number;
+}
+
+declare interface SkinContact extends Instance {
+	Bulge: number;
+	CollideWithParts: boolean;
+	ColliderGroup: string;
+	Enabled: boolean;
+	Falloff: number;
+	Iterations: number;
+	MemoryAttribute: string;
+	MemoryTime: number;
+	MinSoftness: number;
+	Order: number;
+	Overshoot: number;
+	PressureAttribute: string;
+	Recovery: number;
+	RegionAttribute: string;
+	SelfContact: boolean;
+	SelfContactDistance: number;
+	Softness: number;
+	SoftnessAttribute: string;
+	SoftnessScale: number;
+}
+
+declare interface MeshDeformer extends Instance {
+	Enabled: boolean;
+	Order: number;
+	OutputAttribute: number;
+	Program: string;
 }
 
 declare interface ShaderScript extends Instance {
@@ -5356,6 +5418,10 @@ declare const Instance: {
 		(className: "IKCustomBoneController", parent?: Instance): IKCustomBoneController;
 		(className: "SpringBoneController", parent?: Instance): SpringBoneController;
 		(className: "Wormhole", parent?: Instance): Wormhole;
+		(className: "Tension", parent?: Instance): Tension;
+		(className: "WrinkleMesh", parent?: Instance): WrinkleMesh;
+		(className: "SkinContact", parent?: Instance): SkinContact;
+		(className: "MeshDeformer", parent?: Instance): MeshDeformer;
 		(className: "ShaderScript", parent?: Instance): ShaderScript;
 		(className: "ShaderModule", parent?: Instance): ShaderModule;
 		(className: "MaterialLayer", parent?: Instance): MaterialLayer;

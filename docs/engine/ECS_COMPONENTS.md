@@ -233,8 +233,11 @@ state until v0.19.
 | `scene.Color3Value` | 12 | 4 | yes | yes | . | . | The colour stored by a `Color3Value` instance. |
 | `scene.CompiledGraphs` | 56 | 8 | yes | . | . | . | Per-world singleton cache of each `MaterialGraph` compiled to shader code, keyed by entity and rebuilt when the graph's revision moves. Derived and never saved. |
 | `scene.Constraint` | 120 | 8 | yes | yes | . | . | A generic six-degree-of-freedom joint between two attachments: a motion mode and a limit per axis, plus the drive target, stiffness, damping and force caps. Each Roblox constraint class is a prototype of this one row. |
+| `scene.ContactField` | 4 | 4 | yes | yes | . | . | `MeshPart.ContactField`: the resolution of the signed distance brick a mesh part presses SkinContacts with instead of its box. |
+| `scene.ContactFieldBrick` | 56 | 8 | . | . | . | . | A mesh part's baked signed distance brick, keyed by the rest shape and Size it came from. Not saved: baked again on first use. |
 | `scene.ContentEffect` | 8 | 4 | yes | . | . | . | Optional row on a `Material`, `ParticleEmitter`, `Beam`, `Trail`, `PhysicalParticleField`, `GpuParticleField` or cloud: the `SurfaceEffect` grade (thermal, night vision, CCTV, swirl) its own final colour goes through, and a shader: a physical particle field's surface shader (`Shader`) or an emitter's, field's or cloud's `Content` hook (`ContentShader`). |
 | `scene.ControllerState` | 512 | 4 | yes | yes | . | . | Resource: this host's mapped gamepad and raw joystick state for up to eight local devices, including connection changes and sticky button edges consumed by gameplay and scripts. |
+| `scene.DeformReadback` | 40 | 8 | . | . | . | . | When a script last asked for a part's deformed positions and the positions the presenting side last read back. Not saved. |
 | `scene.DepthOfFieldEffect` | 20 | 4 | yes | yes | . | . | On a child of `Lighting`: whether depth of field contributes and its blur intensity, focus distance, focus range and radius. |
 | `scene.DeviceProfile` | 4 | 1 | yes | yes | . | . | Resource: the device a client world is played on while one is emulated (family, the input kinds it offers, ten-foot); absent on real hardware, where the input resources answer instead. |
 | `scene.EditableImage` | 64 | 8 | yes | . | . | . | Script-drawable RGBA8 pixels with dimensions, presentation packing policy and a revision the client watches for upload changes. |
@@ -272,6 +275,7 @@ state until v0.19.
 | `scene.MaterialRef` | 88 | 4 | yes | . | yes | . | On a `Material` instance: which material asset it names and which shader draws the parts wearing it. `ResolveMaterials` reads it onto every such part. |
 | `scene.MeshCatalogue` | 280 | 8 | yes | . | . | . | Resource: what the content pump learned about each loaded mesh - triangle count and the texture sheets its submeshes name. It backs `MeshPart.TrianglesCount`. |
 | `scene.MeshCloth` | 88 | 8 | yes | yes | . | . | Makes its parent part's mesh cloth of any shape: elasticity, rigidity, wind, damping, collision, self collision and tearing, free under gravity except where its ClothPin children hold it to the part. |
+| `scene.MeshDeformer` | 20 | 4 | yes | . | . | . | Runs a ComputeService graph, named by Program, over its parent part's deformed mesh each frame, in Order with the other deformers. |
 | `scene.MeshSoftBody` | 64 | 4 | yes | yes | . | . | Makes its parent part soft: stiffness, rigidity, recovery (the memory foam pull back to shape), pressure, damping and collision; deforms an EditableMesh in place, or draws a split copy of any other mesh in the parent's look. |
 | `scene.MeshTracker` | 16 | 8 | yes | yes | . | . | Names the mesh-bearing instance whose vertices and surface points its TrackedVertex and TrackedTriangle children report, and whether they compute normals and colours. |
 | `scene.Motion` | 24 | 4 | yes | yes | . | 12 | Linear and angular velocity in world space. Physics integrates it every tick for every body carrying `Simulated`; gravity and the control pass write it. |
@@ -314,6 +318,8 @@ state until v0.19.
 | `scene.ShaderSource` | 40 | 8 | yes | . | . | . | The fragment-stage GLSL a `ShaderScript` holds, verbatim and not interned, with a revision bumped on every write so a compiler knows when to rebuild. |
 | `scene.Simulated` | 0 | 1 | . | . | . | . | Tag meaning physics owns this body's motion. `Anchored = false` adds it and `Anchored = true` removes it; every dynamic query filters on its presence. |
 | `scene.Skeleton` | 12 | 4 | yes | . | . | . | On a skinned drawable: what the file called the rig, and how many palette slots the mesh's vertex joint indices may name. `Bone` rows under it are the joints. |
+| `scene.SkinContact` | 60 | 4 | yes | . | . | . | Makes its parent part's skin dent where contactors press it: softness, falloff, rim bulge, recovery, self contact and the pressure and memory channels it writes. |
+| `scene.SkinContactState` | 80 | 8 | . | . | . | . | A SkinContact's contacts as the presenting side last read them back, and those that began, for `GetContacts` and `Touched`. Not saved. |
 | `scene.SkyboxCompute` | 48 | 4 | yes | . | . | . | Procedural sky controls on a `SkyboxCompute` instance: zenith, horizon and ground colours, deterministic stars and sun size, generated into one resident environment texture. |
 | `scene.SkyboxTextures` | 28 | 4 | yes | . | . | . | Six CDN texture names on a `SkyboxTextures` instance, one per cube face. Only the first such instance below `Lighting` is selected and demanded. |
 | `scene.SoftBody` | 72 | 8 | yes | yes | . | . | Makes its Mesh soft: the stiffness, volume pressure, shape retention, damping, mass, collision and substeps the deform runtime steps it with, and which of the deformed and rest shapes a presenting side draws. |
@@ -337,6 +343,7 @@ state until v0.19.
 | `scene.TagTable` | 24 | 8 | yes | . | . | . | Resource: the registered tag names, at most thirty-two, whose index is the bit `Tags::Mask` sets. A mask means nothing without the table beside it. |
 | `scene.Tags` | 4 | 4 | yes | yes | . | . | One bit per registered tag, named by the world's `TagTable`. Read by tag-filtered surface cameras and by every `CollectionService:GetTagged` call. |
 | `scene.Team` | 12 | 4 | yes | yes | . | . | On a `Team` instance: the side's colour, which is the thing spawn pads are matched against. Deliberately nothing else. |
+| `scene.Tension` | 32 | 4 | yes | yes | . | . | Makes its parent part's drawn mesh report stretch and squash each frame: the attribute channel it writes, what it measures against (rest shape or a pattern attribute), slack, smoothing and memory. |
 | `scene.Terrain` | 32 | 8 | yes | . | . | . | Component: the authored recipe on the generated Terrain instance under Workspace. It stores the graph, seed, chunk extent and resolution, vertical extent and view distance, while generated ground remains derived. |
 | `scene.TerrainChunk` | 16 | 8 | yes | . | . | . | Which chunk a generated `TerrainChunk` part is and which recipe built it. Local derived state: never saved or replicated, and a stale row is rebuilt. |
 | `scene.TextContent` | 32 | 8 | yes | . | . | . | The text a `StringValue` or `LocalizationTable` holds, verbatim and not interned. Written through the `Value` property and by Rojo `.txt`/`.csv` sync. |
@@ -374,6 +381,7 @@ state until v0.19.
 | `scene.WormholeRider` | 288 | 8 | . | . | yes | . | A body or camera inside a throat: its point, direction, speed and carried axes on the 4D surface, and the collider and motion parked while it rides. |
 | `scene.WormholeRiding` | 192 | 8 | yes | . | yes | . | The replicated view of a body rider, so observers draw it lensed and a predicting client continues it through the throat. |
 | `scene.WormholeTraveller` | 88 | 4 | . | . | yes | . | What an owner-moved thing (a camera's controller, a script, a tween) wrote last and what this system wrote back, so its moves carry through a mouth smoothly. |
+| `scene.WrinkleMesh` | 44 | 4 | yes | yes | . | . | Draws its parent part's mesh split up to three times and solves fine folds where the coarse surface is squashed: fold radius, pre-stretch, bending, wavelength and crest sharpness. |
 
 ## `script`
 
@@ -435,4 +443,4 @@ state until v0.19.
 
 ---
 
-348 components registered by the engine, 0 without a purpose line.
+356 components registered by the engine, 0 without a purpose line.

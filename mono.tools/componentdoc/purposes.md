@@ -378,3 +378,11 @@ weather.StatefulInitializationFailure | Saved authoritative initialization-refus
 scene.OutsideWorld | Tag on an instance that is not `Workspace` or below it. Derived by `SyncWorldMembership` on each host; never authored, saved or replicated.
 scene.WorldMembershipMemo | Resource: what `SyncWorldMembership` last compared the tree against. Saves nothing and loads empty, so the first sync after a load walks the tree.
 scene.SplitCollisionCell | One cell of a split mesh collider: the owning part, the `EditableMesh` it names and the revision it was cut from. Cells bake on their own, only when a body is near.
+scene.Tension | Makes its parent part's drawn mesh report stretch and squash each frame: the attribute channel it writes, what it measures against (rest shape or a pattern attribute), slack, smoothing and memory.
+scene.WrinkleMesh | Draws its parent part's mesh split up to three times and solves fine folds where the coarse surface is squashed: fold radius, pre-stretch, bending, wavelength and crest sharpness.
+scene.ContactField | `MeshPart.ContactField`: the resolution of the signed distance brick a mesh part presses SkinContacts with instead of its box.
+scene.SkinContact | Makes its parent part's skin dent where contactors press it: softness, falloff, rim bulge, recovery, self contact and the pressure and memory channels it writes.
+scene.MeshDeformer | Runs a ComputeService graph, named by Program, over its parent part's deformed mesh each frame, in Order with the other deformers.
+scene.ContactFieldBrick | A mesh part's baked signed distance brick, keyed by the rest shape and Size it came from. Not saved: baked again on first use.
+scene.DeformReadback | When a script last asked for a part's deformed positions and the positions the presenting side last read back. Not saved.
+scene.SkinContactState | A SkinContact's contacts as the presenting side last read them back, and those that began, for `GetContacts` and `Touched`. Not saved.

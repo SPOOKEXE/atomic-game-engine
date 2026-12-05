@@ -4,6 +4,7 @@
 #include "PartInternal.hpp"
 
 #include <engine/scene/SurfaceAppearance.hpp>
+#include <engine/scene/deform/MeshDeformers.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 
 namespace engine::scene {
@@ -931,6 +932,8 @@ namespace engine::scene {
 			RegisterBoneControllerClasses(instance);
 			// Wormhole mouths. Appended to keep existing class ids.
 			RegisterWormholeClasses(pvInstance);
+			// Post-skin deformers and `MeshPart.ContactField`. Appended to keep existing class ids.
+			RegisterMeshDeformerClasses(instance);
 
 			return part;
 		}

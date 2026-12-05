@@ -910,6 +910,9 @@ end
 declare extern type Enum_TeleportRequestDecision extends EnumItem with
 end
 
+declare extern type Enum_TensionSource extends EnumItem with
+end
+
 declare extern type Enum_TextTruncate extends EnumItem with
 end
 
@@ -1561,6 +1564,10 @@ declare Enum: {
 		NotProcessed: Enum_TeleportRequestDecision,
 		Denied: Enum_TeleportRequestDecision,
 		Processed: Enum_TeleportRequestDecision,
+	},
+	TensionSource: {
+		Rest: Enum_TensionSource,
+		Attribute: Enum_TensionSource,
 	},
 	TextTruncate: {
 		None: Enum_TextTruncate,
@@ -2459,6 +2466,7 @@ declare extern type MeshPart extends BasePart with
 	write AutoLod3MeshId: string?
 	read AutoLodBillboardTexture: string
 	write AutoLodBillboardTexture: string?
+	ContactField: number
 	read CustomLod1MeshId: string
 	write CustomLod1MeshId: string?
 	CustomLod1Ratio: number
@@ -3255,6 +3263,70 @@ declare extern type Wormhole extends PVInstance with
 	Size: Vector3
 	Softness: number
 	Squash: number
+end
+
+declare extern type Tension extends Instance with
+	Enabled: boolean
+	Memory: number
+	Order: number
+	OutputAttribute: number
+	read Slack: string
+	write Slack: string?
+	Smoothing: number
+	Source: Enum_TensionSource
+	SourceAttribute: number
+	SourceScale: number
+end
+
+declare extern type WrinkleMesh extends Instance with
+	Bending: number
+	Enabled: boolean
+	FabricStiffness: number
+	Iterations: number
+	PreStretch: number
+	Radius: number
+	read RadiusAttribute: string
+	write RadiusAttribute: string?
+	Seed: number
+	Sharpness: number
+	Subdivision: number
+	SubstrateStiffness: number
+	Wavelength: number
+end
+
+declare extern type SkinContact extends Instance with
+	Bulge: number
+	CollideWithParts: boolean
+	read ColliderGroup: string
+	write ColliderGroup: string?
+	Enabled: boolean
+	Falloff: number
+	Iterations: number
+	read MemoryAttribute: string
+	write MemoryAttribute: string?
+	MemoryTime: number
+	MinSoftness: number
+	Order: number
+	Overshoot: number
+	read PressureAttribute: string
+	write PressureAttribute: string?
+	Recovery: number
+	read RegionAttribute: string
+	write RegionAttribute: string?
+	SelfContact: boolean
+	SelfContactDistance: number
+	Softness: number
+	read SoftnessAttribute: string
+	write SoftnessAttribute: string?
+	SoftnessScale: number
+end
+
+declare extern type MeshDeformer extends Instance with
+	Enabled: boolean
+	Order: number
+	OutputAttribute: number
+	read Program: string
+	write Program: string?
 end
 
 declare extern type ShaderScript extends Instance with
@@ -5847,6 +5919,10 @@ type CreatableInstances = {
 	IKCustomBoneController: IKCustomBoneController,
 	SpringBoneController: SpringBoneController,
 	Wormhole: Wormhole,
+	Tension: Tension,
+	WrinkleMesh: WrinkleMesh,
+	SkinContact: SkinContact,
+	MeshDeformer: MeshDeformer,
 	ShaderScript: ShaderScript,
 	ShaderModule: ShaderModule,
 	MaterialLayer: MaterialLayer,
