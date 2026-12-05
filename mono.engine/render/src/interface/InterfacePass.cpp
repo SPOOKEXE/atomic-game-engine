@@ -1703,7 +1703,12 @@ namespace engine::render {
 				DirectTargetRanges.push_back(key);
 				continue;
 			}
-			RecordScreenRange(commandBuffer, pass, range.First, range.Count, nullptr);
+			// Scissored against the retained target's own pixels, which are
+			// the canvas's when the panel is smaller than it (an emulated phone
+			// fitted into a panel); the panel's would clip away all but its
+			// top-left corner.
+			const core::Vector2 retainedPixels{static_cast<float>(width), static_cast<float>(height)};
+			RecordScreenRange(commandBuffer, pass, range.First, range.Count, nullptr, nullptr, &retainedPixels);
 			SDL_EndGPURenderPass(pass);
 			PendingTargetWrites.push_back(key);
 		}

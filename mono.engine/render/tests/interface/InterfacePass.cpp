@@ -372,6 +372,37 @@ TEST_CASE(
 	CHECK(green[2] == 0);
 }
 
+TEST_CASE(
+	"a retained range on a canvas larger than its target draws past the target's size",
+	"[render][gpu][interfacepass][.]"
+) {
+	// An emulated phone lays out on its 852 x 393 canvas and draws into a
+	// panel a little over half that. The retained target is canvas-sized, so
+	// its scissor must be too, or only its top-left corner survives.
+	render::test::FixtureDevice fixture;
+	fixture.Initialise();
+	InterfacePass interface;
+	REQUIRE(interface.Initialise(fixture.Render.Backend().Device, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM));
+	ecs::Store world("interface.downscaled-fixture");
+	const ecs::Entity collector(1);
+	gui::DrawCommand corner;
+	corner.Kind = gui::DrawKind::Rectangle;
+	corner.Collector = collector;
+	corner.Bounds = corner.Clip = {{8, 8}, {16, 16}};
+	corner.Tint = {1, 0, 0};
+	gui::DrawList list;
+	list.Commands = {corner};
+	list.CollectorRanges = {{.Collector = collector, .First = 0, .Count = 1}};
+
+	interface.Submit(list, {16, 16}, {8, 8}, world, 1, true, {});
+	for (int frame = 0; frame < 2; frame++) {
+		INFO("frame " << frame);
+		const auto red = InterfacePixel(fixture.Render, interface, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, false);
+		CHECK(red[0] == 1);
+		CHECK(red[3] == 1);
+	}
+}
+
 TEST_CASE("canvas group target bounds are clipped before device sizing", "[render][interfacepass]") {
 	const auto target = InterfaceGroupTargetFor(
 		{{20.0f, -10.0f}, {180.0f, 70.0f}},
