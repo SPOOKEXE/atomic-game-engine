@@ -53,6 +53,7 @@ using ecs::Entity;
 
 namespace game_player_module_test {
 	constexpr float FRAME = 1.0f / 60.0f;
+	constexpr float DEGREE = 3.14159265f / 180.0f;
 
 	// An authority-hosted client: a local player standing in a character on a
 	// floor, the default scripts running, and a window's input resources.
@@ -160,6 +161,20 @@ namespace game_player_module_test {
 
 		CFrame Eye() const {
 			return Store.Get<scene::Transform>(Camera)->Frame;
+		}
+
+		// Lands the character, then right-drags the camera to look `radians`
+		// down at the head. The arm starts 0.3 rad down. Returns the unit arm
+		// from the head to the eye.
+		Vector3 PitchArm(float radians) {
+			Frames(120);
+			Input().Buttons = static_cast<uint8_t>(1u << static_cast<uint8_t>(scene::MouseButton::Right));
+			Input().FrameMouseDelta = core::Vector2{0.0f, (radians - 0.3f) / 0.0035f};
+			Frames(1);
+			Input().Buttons = 0;
+			const Vector3 along = (Eye().Position - Head()).Unit();
+			REQUIRE(along.Y == Approx(std::sin(radians)).margin(1e-3f));
+			return along;
 		}
 
 		Vector3 Head() const {
@@ -290,63 +305,68 @@ TEST_CASE(
 	"[game][playermodule]"
 ) {
 	using namespace game_player_module_test;
-	Client client;
-	// A right-drag levels the arm, which starts pitched down at the head.
-	client.Input().Buttons = static_cast<uint8_t>(1u << static_cast<uint8_t>(scene::MouseButton::Right));
-	client.Input().FrameMouseDelta = core::Vector2{0.0f, -0.3f / 0.0035f};
-	client.Frames(1);
-	client.Input().Buttons = 0;
-	const Vector3 back = client.Eye().Position - client.Head();
-	const float clear = back.Magnitude();
-	REQUIRE(clear > 5.0f);
-	const Vector3 along = back.Unit();
-	REQUIRE(std::abs(along.Y) < 0.01f);
+	// The camera looks down at the head at each pitch, so the arm rises
+	// behind it into the doorway.
+	for (const float pitch : {0.0f, 20.0f, 45.0f, 70.0f}) {
+		CAPTURE(pitch);
+		Client client;
+		const Vector3 along = client.PitchArm(pitch * DEGREE);
+		const float clear = (client.Eye().Position - client.Head()).Magnitude();
+		REQUIRE(clear > 5.0f);
 
-	// A round doorway two and a half metres down the arm, facing along it, and its far
-	// mouth a hundred metres away in the same orientation: a straight pass.
-	const CFrame near = CFrame::LookAt(client.Head() + along * 2.5f, client.Head() + along * 3.5f);
-	const CFrame far(near.Position + Vector3{100.0f, 0.0f, 0.0f}, near.Rotation());
-	const auto mouth = [&](const CFrame &frame) {
-		const Entity made = client.Store.CreateInstance(ecs::Classes::Find(core::Name("Wormhole")), "Mouth");
-		client.Store.SetParent(made, scene::WorkspaceOf(client.Store));
-		client.Store.Set(made, scene::Transform{frame});
-		return made;
-	};
-	const Entity a = mouth(near);
-	const Entity b = mouth(far);
-	REQUIRE(client.Store.SetProperty(a, core::Name("Destination"), &b, sizeof(b)));
-	auto &shape = *client.Store.GetMutable<scene::Wormhole>(a);
-	shape.Shape = scene::WormholeShape::Disc;
-	shape.Size = Vector3{3.0f, 3.0f, 0.03f};
-	shape.Depth = 0.05f;
+		// A round doorway two and a half metres down the arm, facing along it, and its far
+		// mouth a hundred metres away in the same orientation: a straight pass.
+		const CFrame near = CFrame::LookAt(client.Head() + along * 2.5f, client.Head() + along * 3.5f);
+		const CFrame far(near.Position + Vector3{100.0f, 0.0f, 0.0f}, near.Rotation());
+		const auto mouth = [&](const CFrame &frame) {
+			const Entity made = client.Store.CreateInstance(ecs::Classes::Find(core::Name("Wormhole")), "Mouth");
+			client.Store.SetParent(made, scene::WorkspaceOf(client.Store));
+			client.Store.Set(made, scene::Transform{frame});
+			return made;
+		};
+		const Entity a = mouth(near);
+		const Entity b = mouth(far);
+		REQUIRE(client.Store.SetProperty(a, core::Name("Destination"), &b, sizeof(b)));
+		auto &shape = *client.Store.GetMutable<scene::Wormhole>(a);
+		shape.Shape = scene::WormholeShape::Disc;
+		shape.Size = Vector3{3.0f, 3.0f, 0.03f};
+		shape.Depth = 0.05f;
 
-	// A wall two metres past the near mouth in this space is behind the
-	// doorway, so the arm, which goes through, is not pulled in.
-	const Entity behind =
-		client.Part(CFrame::LookAt(near.Position + along * 2.0f, near.Position), Vector3{20.0f, 20.0f, 0.2f});
-	physics::SyncBroadphase(client.Store);
-	client.Frames(120);
-	CHECK((client.Eye().Position - client.Head()).Magnitude() == Approx(clear).margin(0.05f));
-	CHECK(scene::LocalTransparencyOf(client.Store, behind) == 0.0f);
+		// A wall two metres past the near mouth in this space is behind the
+		// doorway, so the arm, which goes through, is not pulled in.
+		const Entity behind =
+			client.Part(CFrame::LookAt(near.Position + along * 2.0f, near.Position), Vector3{20.0f, 20.0f, 0.2f});
+		physics::SyncBroadphase(client.Store);
+		client.Frames(120);
+		CHECK((client.Eye().Position - client.Head()).Magnitude() == Approx(clear).margin(0.05f));
+		CHECK(scene::LocalTransparencyOf(client.Store, behind) == 0.0f);
 
-	// A wall past the far mouth is in the way: the arm stops short of it by
-	// the occlusion margin, counting the arm before the doorway and through
-	// the throat.
-	client.Store.DestroyInstance(behind);
-	const Vector3 wall = far.Position + along * 3.0f;
-	const Entity past = client.Part(CFrame::LookAt(wall, far.Position), Vector3{20.0f, 20.0f, 0.2f});
-	physics::SyncBroadphase(client.Store);
-	const auto traced = physics::TraceWormholeArm(client.Store, client.Head(), client.Head() + along * clear);
-	REQUIRE(traced.has_value());
-	REQUIRE(traced->Exits);
-	CHECK(traced->EntryDistance < 2.5f);
-	const float toWall = (wall - traced->ExitPosition).Dot(traced->ExitDirection) - 0.1f;
-	REQUIRE(toWall > 0.0f);
-	client.Frames(2);
-	const float pulled = (client.Eye().Position - client.Head()).Magnitude();
-	CHECK(pulled == Approx(clear - traced->ExitLength + toWall - 0.15f).margin(0.05f));
-	CHECK(pulled < clear - 1.0f);
-	CHECK(scene::LocalTransparencyOf(client.Store, past) > 0.0f);
+		// The arm runs down the doorway's axis at every pitch: it enters just
+		// short of the mouth and leaves the far one on its axis heading the
+		// same way.
+		client.Store.DestroyInstance(behind);
+		const Vector3 wall = far.Position + along * 3.0f;
+		const Entity past = client.Part(CFrame::LookAt(wall, far.Position), Vector3{20.0f, 20.0f, 0.2f});
+		physics::SyncBroadphase(client.Store);
+		const auto traced = physics::TraceWormholeArm(client.Store, client.Head(), client.Head() + along * clear);
+		REQUIRE(traced.has_value());
+		REQUIRE(traced->Exits);
+		CHECK(traced->EntryDistance < 2.5f);
+		CHECK(traced->EntryDistance > 2.3f);
+		CHECK(traced->ExitDirection.Dot(along) == Approx(1.0f).margin(1e-4f));
+		CHECK((traced->ExitPosition - far.Position).Cross(along).Magnitude() < 1e-3f);
+
+		// The wall past the far mouth is in the way: the arm stops short of it
+		// by the occlusion margin, counting the arm before the doorway and
+		// through the throat.
+		const float toWall = (wall - traced->ExitPosition).Dot(traced->ExitDirection) - 0.1f;
+		REQUIRE(toWall > 0.0f);
+		client.Frames(2);
+		const float pulled = (client.Eye().Position - client.Head()).Magnitude();
+		CHECK(pulled == Approx(clear - traced->ExitLength + toWall - 0.15f).margin(0.05f));
+		CHECK(pulled < clear - 1.0f);
+		CHECK(scene::LocalTransparencyOf(client.Store, past) > 0.0f);
+	}
 }
 
 TEST_CASE(
@@ -354,80 +374,89 @@ TEST_CASE(
 	"[game][playermodule]"
 ) {
 	using namespace game_player_module_test;
-	Client client;
-	const Vector3 back = client.Eye().Position - client.Head();
-	const float clear = back.Magnitude();
-	REQUIRE(clear > 5.0f);
-	const Vector3 along = back.Unit();
+	for (const float pitch : {0.0f, 20.0f, 45.0f, 70.0f}) {
+		CAPTURE(pitch);
+		Client client;
+		const Vector3 along = client.PitchArm(pitch * DEGREE);
+		const float clear = (client.Eye().Position - client.Head()).Magnitude();
+		REQUIRE(clear > 5.0f);
 
-	// The far world: a wall three metres past its mouth, a hundred metres
-	// along in the shared frame. This world holds only the stand-in there.
-	const core::Name farName("far-world");
-	ecs::Store far{"far-world"};
-	scene::InstallServices(far);
-	physics::PreparePhysicsWorld(far);
-	const CFrame near = CFrame::LookAt(client.Head() + along * 2.5f, client.Head() + along * 3.5f);
-	const CFrame farMouth(near.Position + Vector3{100.0f, 0.0f, 0.0f}, near.Rotation());
-	const Vector3 wall = farMouth.Position + along * 3.0f;
-	scene::PartDesc desc;
-	desc.Frame = CFrame::LookAt(wall, farMouth.Position);
-	desc.Size = Vector3{20.0f, 20.0f, 0.2f};
-	desc.Simulated = false;
-	const Entity farWall = scene::MakePart(far, desc);
-	far.SetParent(farWall, scene::WorkspaceOf(far));
-	physics::SyncBroadphase(far);
+		// The far world: a wall three metres past its mouth, a hundred metres
+		// along in the shared frame. This world holds only the stand-in there.
+		const core::Name farName("far-world");
+		ecs::Store far{"far-world"};
+		scene::InstallServices(far);
+		physics::PreparePhysicsWorld(far);
+		const CFrame near = CFrame::LookAt(client.Head() + along * 2.5f, client.Head() + along * 3.5f);
+		const CFrame farMouth(near.Position + Vector3{100.0f, 0.0f, 0.0f}, near.Rotation());
+		const Vector3 wall = farMouth.Position + along * 3.0f;
+		scene::PartDesc desc;
+		desc.Frame = CFrame::LookAt(wall, farMouth.Position);
+		desc.Size = Vector3{20.0f, 20.0f, 0.2f};
+		desc.Simulated = false;
+		const Entity farWall = scene::MakePart(far, desc);
+		far.SetParent(farWall, scene::WorkspaceOf(far));
+		physics::SyncBroadphase(far);
 
-	const auto mouth = [&](const CFrame &frame) {
-		const Entity made = client.Store.CreateInstance(ecs::Classes::Find(core::Name("Wormhole")), "Mouth");
-		client.Store.SetParent(made, scene::WorkspaceOf(client.Store));
-		client.Store.Set(made, scene::Transform{frame});
-		return made;
-	};
-	const Entity a = mouth(near);
-	const Entity standIn = mouth(farMouth);
-	REQUIRE(client.Store.SetProperty(a, core::Name("Destination"), &standIn, sizeof(standIn)));
-	auto &shape = *client.Store.GetMutable<scene::Wormhole>(a);
-	shape.Shape = scene::WormholeShape::Disc;
-	shape.Size = Vector3{3.0f, 3.0f, 0.03f};
-	shape.Depth = 0.05f;
-	shape.DestinationWorld = farName;
+		const auto mouth = [&](const CFrame &frame) {
+			const Entity made = client.Store.CreateInstance(ecs::Classes::Find(core::Name("Wormhole")), "Mouth");
+			client.Store.SetParent(made, scene::WorkspaceOf(client.Store));
+			client.Store.Set(made, scene::Transform{frame});
+			return made;
+		};
+		const Entity a = mouth(near);
+		const Entity standIn = mouth(farMouth);
+		REQUIRE(client.Store.SetProperty(a, core::Name("Destination"), &standIn, sizeof(standIn)));
+		auto &shape = *client.Store.GetMutable<scene::Wormhole>(a);
+		shape.Shape = scene::WormholeShape::Disc;
+		shape.Size = Vector3{3.0f, 3.0f, 0.03f};
+		shape.Depth = 0.05f;
+		shape.DestinationWorld = farName;
 
-	// The host's half, between frames: each asked cast is answered in the
-	// far world it names.
-	size_t answered = 0;
-	const auto frames = [&](int count) {
-		for (int frame = 0; frame < count; ++frame) {
-			client.Frames(1);
-			answered += physics::ServeWormholeFarCasts(client.Store, [&](scene::WormholeFarCast &cast) {
-				if (cast.World != farName) return false;
-				physics::RaycastWormholeFarCast(far, cast);
-				return true;
-			});
-		}
-	};
+		// The host's half, between frames: each asked cast is answered in the
+		// far world it names.
+		size_t answered = 0;
+		const auto frames = [&](int count) {
+			for (int frame = 0; frame < count; ++frame) {
+				client.Frames(1);
+				answered += physics::ServeWormholeFarCasts(client.Store, [&](scene::WormholeFarCast &cast) {
+					if (cast.World != farName) return false;
+					physics::RaycastWormholeFarCast(far, cast);
+					return true;
+				});
+			}
+		};
 
-	const auto traced = physics::TraceWormholeArm(client.Store, client.Head(), client.Head() + along * clear);
-	REQUIRE(traced.has_value());
-	REQUIRE(traced->Exits);
-	CHECK(traced->ExitWorld == farName);
-	CHECK(!traced->FarDistance.has_value());
-	const float toWall = (wall - traced->ExitPosition).Dot(traced->ExitDirection) - 0.1f;
-	REQUIRE(toWall > 0.0f);
-	REQUIRE(toWall < traced->ExitLength);
+		const auto traced = physics::TraceWormholeArm(client.Store, client.Head(), client.Head() + along * clear);
+		REQUIRE(traced.has_value());
+		REQUIRE(traced->Exits);
+		CHECK(traced->ExitWorld == farName);
+		CHECK(!traced->FarDistance.has_value());
+		CHECK(traced->EntryDistance < 2.5f);
+		CHECK(traced->EntryDistance > 2.3f);
+		CHECK(traced->ExitDirection.Dot(along) == Approx(1.0f).margin(1e-4f));
+		const float toWall = (wall - traced->ExitPosition).Dot(traced->ExitDirection) - 0.1f;
+		REQUIRE(toWall > 0.0f);
+		REQUIRE(toWall < traced->ExitLength);
 
-	// Nothing stands past the stand-in in this world, so only the far
-	// world's answer, a frame behind, pulls the arm in.
-	frames(3);
-	CHECK(answered > 0);
-	const float pulled = (client.Eye().Position - client.Head()).Magnitude();
-	CHECK(pulled == Approx(clear - traced->ExitLength + toWall - 0.15f).margin(0.05f));
-	CHECK(pulled < clear - 1.0f);
+		// Nothing stands past the stand-in in this world, so only the far
+		// world's answer, a frame behind, pulls the arm in.
+		frames(3);
+		CHECK(answered > 0);
+		const auto asked = physics::AskWormholeArm(client.Store, client.Head(), client.Head() + along * clear);
+		REQUIRE(asked.has_value());
+		REQUIRE(asked->FarDistance.has_value());
+		CHECK(*asked->FarDistance == Approx(toWall).margin(1e-3f));
+		const float pulled = (client.Eye().Position - client.Head()).Magnitude();
+		CHECK(pulled == Approx(clear - traced->ExitLength + toWall - 0.15f).margin(0.05f));
+		CHECK(pulled < clear - 1.0f);
 
-	// Gone from the far world, and the arm eases back out.
-	far.DestroyInstance(farWall);
-	physics::SyncBroadphase(far);
-	frames(120);
-	CHECK((client.Eye().Position - client.Head()).Magnitude() == Approx(clear).margin(0.05f));
+		// Gone from the far world, and the arm eases back out.
+		far.DestroyInstance(farWall);
+		physics::SyncBroadphase(far);
+		frames(120);
+		CHECK((client.Eye().Position - client.Head()).Magnitude() == Approx(clear).margin(0.05f));
+	}
 }
 
 TEST_CASE("a thumb on the left half walks and the jump button jumps", "[game][playermodule][touch]") {
