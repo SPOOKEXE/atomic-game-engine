@@ -51,10 +51,6 @@ using engine::world::WorldId;
 using engine::world::WorldSettings;
 
 namespace {
-	// `Humanoid.GroundSnapDistance`'s default: how far one tick may carry a
-	// walking capsule down onto the ground, as it rolls off a ledge's edge.
-	constexpr float GROUND_SNAP = 0.5f;
-
 	// Removes the default `PlayerScriptsLoader` so the client runs no camera or
 	// control script; `PlayerModule` stays for the character controller.
 	void DropPlayerScriptsLoader(Store &store, Entity playerModule) {
@@ -307,9 +303,8 @@ TEST_CASE(
 TEST_CASE(
 	"a play client falls off a ledge, lands and jumps with the authority", "[studio][playlink][prediction]"
 ) {
-	// One tick of the fastest motion here: a walk plus a four stud fall, and
-	// the ground snap that carries a rounded base down over the edge.
-	const float tick = Vector3{16.0f, 9.0f, 0.0f}.Magnitude() * FRAME_SECONDS + GROUND_SNAP;
+	// One tick of the fastest motion here: a walk plus a four stud fall.
+	const float tick = Vector3{16.0f, 9.0f, 0.0f}.Magnitude() * FRAME_SECONDS;
 
 	Session session(4.0f);
 	for (int frame = 0; frame < 45; frame++) {
@@ -387,8 +382,7 @@ TEST_CASE(
 	CHECK(session.GravityIn(session.Link.ReplicaWorld()) == 20.0f);
 
 	// The fall off the ledge under it stays within a tick of the authority.
-	const float tick =
-		Vector3{16.0f, std::sqrt(2.0f * 20.0f * 4.0f), 0.0f}.Magnitude() * FRAME_SECONDS + GROUND_SNAP;
+	const float tick = Vector3{16.0f, std::sqrt(2.0f * 20.0f * 4.0f), 0.0f}.Magnitude() * FRAME_SECONDS;
 	const Vector3 authorityStart = session.AuthorityRoot();
 	const Vector3 drawnStart = *session.DrawnLimb();
 	session.Hold(true);
