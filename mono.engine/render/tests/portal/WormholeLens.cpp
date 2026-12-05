@@ -284,7 +284,7 @@ TEST_CASE("a doorway shows its partner's surroundings straight through", "[rende
 
 TEST_CASE("a doorway's cube leaves out the bodies standing in it", "[render][wormhole]") {
 	const scene::WormholeState pair = SkipDoorway();
-	std::array<scene::DrawInstance, 5> rows{};
+	std::array<scene::DrawInstance, 8> rows{};
 	// Two limbs of a character a stud past mouth B, and a third limb of it out
 	// of reach that goes with them.
 	rows[0].Rig = 7;
@@ -300,17 +300,27 @@ TEST_CASE("a doorway's cube leaves out the bodies standing in it", "[render][wor
 	// cube's parallax needs it.
 	rows[4].Frame.Position = {-16.0f, 3.0f, -14.5f};
 	rows[4].HalfExtent = {0.05f, 3.0f, 0.25f};
-	const std::array<uint32_t, 5> order{0, 1, 2, 3, 4};
+	// Blended: a glass pane past mouth B bigger than the doorway goes, and a
+	// see-through limb of the character goes with its body wherever it is.
+	// Glass out of reach stays.
+	rows[5].Frame.Position = {-20.0f, 3.0f, -15.5f};
+	rows[5].HalfExtent = {6.0f, 6.0f, 0.05f};
+	rows[6] = rows[2];
+	rows[7].Frame.Position = {-20.0f, 3.0f, -60.0f};
+	rows[7].HalfExtent = {1.0f, 1.0f, 0.05f};
+	// Five opaque slots, then the blended run.
+	const std::array<uint32_t, 8> order{0, 1, 2, 3, 4, 5, 6, 7};
+	const DoorwaySlots slots{.Opaque = 5, .FirstBlended = 5, .Blended = 3};
 	std::vector<uint8_t> marked;
-	CHECK(MarkDoorwayBodies(rows, order, 5, pair, 1, marked) == 3);
-	CHECK(marked == std::vector<uint8_t>{1, 1, 1, 0, 0});
+	CHECK(MarkDoorwayBodies(rows, order, slots, pair, 1, marked) == 5);
+	CHECK(marked == std::vector<uint8_t>{1, 1, 1, 0, 0, 1, 1, 0});
 	// Nothing of it stands beside mouth A.
 	std::vector<uint8_t> atA;
-	CHECK(MarkDoorwayBodies(rows, order, 5, pair, 0, atA) == 0);
+	CHECK(MarkDoorwayBodies(rows, order, slots, pair, 0, atA) == 0);
 	// A sphere mouth bends what it shows, so it keeps its cube whole.
 	scene::WormholeState sphere = pair;
 	sphere.Shape = scene::WormholeShape::Sphere;
 	sphere.Size = {3.0f, 3.0f, 3.0f};
 	std::vector<uint8_t> round;
-	CHECK(MarkDoorwayBodies(rows, order, 5, sphere, 1, round) == 0);
+	CHECK(MarkDoorwayBodies(rows, order, slots, sphere, 1, round) == 0);
 }

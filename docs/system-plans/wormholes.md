@@ -145,6 +145,10 @@ cube A or cube B, the 4D velocity maps back to a 3D direction.
 
 Shadows and lights do not cross. A mouth can emit an ambient term sampled from
 the far cube's low mip, which replaces the seam light and beam shadow work.
+Cubes take that term too, so the ground around a mouth seen through another
+mouth is lit as the view lights it; a cross-world mouth's cube faces arrive
+with their linear depth, so the near world's light lights the far floor
+around the far mouth (`WormholeLightWorlds.luau`).
 
 ## Bodies and traversal
 
@@ -301,6 +305,8 @@ scene for the render tests.
   mouth B.
 - `WormholeWorlds.luau`: cross-world mouth between two servers, remote player
   walks through while another watches.
+- `WormholeLightWorlds.luau`: `WormholeLight.luau` across two worlds; the near
+  room's lamp lights the far floor around the far mouth.
 - `WormholeBreath.luau`: a mouth that opens from a point, a throat that
   stretches and pinches while a player stands inside.
 

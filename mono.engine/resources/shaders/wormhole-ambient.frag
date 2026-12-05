@@ -15,7 +15,9 @@
 // shows the light a mouth lets onto the ground beside it. Ambient.z is then
 // the face index plus one: the viewport is that face, samplers 0 and 1 are
 // the cube's strip and its device depth, and the pass matrices are the face
-// camera's. Ambient.z is 0 for the view, where sampler 1 is linear depth.
+// camera's. Ambient.w is 1 for a far world's cube, whose sampler 1 is each
+// face's linear depth (0 where it saw nothing) instead. Ambient.z is 0 for
+// the view, where sampler 1 is linear depth.
 //
 // Sampler 0 scene colour, 1 linear (or a cube's device) depth, 2 the other
 // mouth's cube strip.
@@ -58,10 +60,11 @@ vec2 SceneUv() {
 	return face > 0.5 ? vec2((face - 1.0 + inUv.x) / 6.0, inUv.y) : inUv;
 }
 
-// The scene's distance along the camera's forward axis at this pixel.
+// The scene's distance along the camera's forward axis at this pixel; 0 or
+// less where a far world's face saw nothing.
 float SceneDistance() {
 	float stored = texture(linearDepth, SceneUv()).r;
-	if (pass.Ambient.z < 0.5) {
+	if (pass.Ambient.z < 0.5 || pass.Ambient.w > 0.5) {
 		return stored;
 	}
 	vec3 point = WorldAtHardwareDepth(pass.InverseViewProjection, inUv, stored);
@@ -72,12 +75,11 @@ float SceneDistance() {
 // the far cube's lowest mips toward the point (straight through the throat),
 // falling off as a sphere light of the mouth's bounding radius, level within
 // that radius. Ambient x is the gain, y the reach in lens radii.
-vec4 MouthAmbient(vec3 eye, vec3 ray) {
+vec4 MouthAmbient(vec3 eye, vec3 ray, float sceneDistance) {
 	float rayForward = dot(pass.CameraDepth.xyz, ray);
 	if (pass.Ambient.x <= 0.0 || !(rayForward > 1e-6)) {
 		return vec4(-1.0);
 	}
-	float sceneDistance = SceneDistance();
 	float eyeDepth = dot(pass.CameraDepth, vec4(eye, 1.0));
 	vec3 point = eye + ray * ((sceneDistance - eyeDepth) / rayForward);
 	vec3 local = (pass.WorldToMouth * vec4(point, 1.0)).xyz;
@@ -106,10 +108,11 @@ void main() {
 	if (!RayAt(inUv, eye, ray)) {
 		discard;
 	}
-	if (CoveredByLens(eye, ray, SceneDistance())) {
+	float sceneDistance = SceneDistance();
+	if (!(sceneDistance > 0.0) || CoveredByLens(eye, ray, sceneDistance)) {
 		discard;
 	}
-	vec4 lit = MouthAmbient(eye, ray);
+	vec4 lit = MouthAmbient(eye, ray, sceneDistance);
 	if (lit.a < 0.0) {
 		discard;
 	}

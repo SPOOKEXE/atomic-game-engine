@@ -382,12 +382,14 @@ namespace engine::render {
 	size_t MarkDoorwayBodies(
 		std::span<const scene::DrawInstance> instances,
 		std::span<const uint32_t> order,
-		uint32_t slots,
+		const DoorwaySlots &slots,
 		const scene::WormholeState &pair,
 		size_t side,
 		std::vector<uint8_t> &marked
 	) {
-		if (marked.size() < slots) marked.resize(slots, 0);
+		const uint32_t blendedEnd = slots.FirstBlended + slots.Blended;
+		if (marked.size() < std::max(slots.Opaque, blendedEnd))
+			marked.resize(std::max(slots.Opaque, blendedEnd), 0);
 		const wormhole::WormholeShape shape = LibraryShape(pair);
 		if (!wormhole::IsThinShape(shape)) return 0;
 		const core::Vector3 mouth = side == 0 ? pair.FrameA.Position : pair.FrameB.Position;
@@ -396,27 +398,37 @@ namespace engine::render {
 		const auto radiusOf = [](const scene::DrawInstance &row) {
 			return glm::length(glm::vec3(row.HalfExtent.X, row.HalfExtent.Y, row.HalfExtent.Z));
 		};
+		const auto reaches = [&](const scene::DrawInstance &row) {
+			return (row.Frame.Position - mouth).Magnitude() <= reach + radiusOf(row);
+		};
 		const auto near = [&](const scene::DrawInstance &row) {
-			const float radius = radiusOf(row);
-			return row.Rig != 0 && radius <= largest &&
-				   (row.Frame.Position - mouth).Magnitude() <= reach + radius;
+			return row.Rig != 0 && radiusOf(row) <= largest && reaches(row);
 		};
 		const auto rowAt = [&](uint32_t slot) -> const scene::DrawInstance * {
 			if (slot >= order.size() || order[slot] >= instances.size()) return nullptr;
 			return &instances[order[slot]];
 		};
+		// The opaque run, then the blended one.
+		const auto each = [&](auto &&visit) {
+			for (uint32_t slot = 0; slot < slots.Opaque; ++slot)
+				visit(slot, false);
+			for (uint32_t slot = slots.FirstBlended; slot < blendedEnd; ++slot)
+				visit(slot, true);
+		};
 		// A rig is one body: any limb near the mouth takes the rest with it.
 		std::vector<uint64_t> rigs;
-		for (uint32_t slot = 0; slot < slots; ++slot)
+		each([&](uint32_t slot, bool) {
 			if (const scene::DrawInstance *row = rowAt(slot); row && near(*row)) rigs.push_back(row->Rig);
+		});
 		size_t count = 0;
-		for (uint32_t slot = 0; slot < slots; ++slot) {
+		each([&](uint32_t slot, bool blended) {
 			const scene::DrawInstance *row = rowAt(slot);
-			if (!row || row->Rig == 0 || std::find(rigs.begin(), rigs.end(), row->Rig) == rigs.end())
-				continue;
+			if (!row) return;
+			const bool body = row->Rig != 0 && std::find(rigs.begin(), rigs.end(), row->Rig) != rigs.end();
+			if (!body && !(blended && reaches(*row))) return;
 			if (marked[slot] == 0) ++count;
 			marked[slot] = 1;
-		}
+		});
 		return count;
 	}
 }

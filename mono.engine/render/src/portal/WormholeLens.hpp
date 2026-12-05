@@ -285,23 +285,40 @@ namespace engine::render {
 	// the way through), so this is the partner's frame times `from`'s inverse.
 	glm::mat4 ThroughDoorway(const scene::WormholeState &pair, size_t from);
 
-	// Marks (sets to 1) the scene slots of the bodies beside mouth `side` of a
-	// doorway pair (`wormhole::IsThinShape`) that its cube must leave out:
-	// every row of a rig (a character) one of whose rows reaches within the
-	// lens radius of the mouth and is no bigger than the doorway (the shape's
-	// bounding radius). Seen from the cube's centre such a body covers most of
-	// the cube and hides what stands behind it, so the lens takes it from a
-	// layer drawn through the doorway instead (`ThroughDoorway`). Rows that
-	// are no rig's (floors, walls, props) stay in the cube: the cube's
-	// parallax needs the scenery behind and around them, and a wall split
-	// between cube and layer left holes in the cube it then showed. `marked`
-	// is sized to `slots` first and only ever set, never cleared.
+	// The scene slot runs `MarkDoorwayBodies` looks in: the opaque rows a
+	// layer can draw (the order's head up to its mirrors), and the blended run.
+	struct DoorwaySlots {
+		uint32_t Opaque = 0;
+		uint32_t FirstBlended = 0;
+		uint32_t Blended = 0;
+	};
+
+	// Marks (sets to 1) the scene slots beside mouth `side` of a doorway pair
+	// (`wormhole::IsThinShape`) that its cube must leave out, for the lens to
+	// take from a layer drawn through the doorway instead (`ThroughDoorway`):
+	//
+	// - every row, opaque or blended, of a rig (a character) one of whose
+	//   rows reaches within the lens radius of the mouth and is no bigger
+	//   than the doorway (the shape's bounding radius). Seen from the cube's
+	//   centre such a body covers most of the cube and hides what stands
+	//   behind it.
+	// - every blended row (glass, a semi-transparent part) that reaches within
+	//   the lens radius, whatever its size. In the layer it blends over the
+	//   bodies in their depth order, and over the cube where none stands; in
+	//   the cube too it would be blended twice. It writes no depth, so the
+	//   cube's parallax loses nothing.
+	//
+	// Opaque rows that are no rig's (floors, walls, props) stay in the cube:
+	// the cube's parallax needs the scenery behind and around them, and a
+	// wall split between cube and layer left holes in the cube it then
+	// showed. `marked` is sized to cover both runs first and only ever set,
+	// never cleared.
 	//
 	// @return How many slots it newly marked; zero for a pair that is not a doorway.
 	size_t MarkDoorwayBodies(
 		std::span<const scene::DrawInstance> instances,
 		std::span<const uint32_t> order,
-		uint32_t slots,
+		const DoorwaySlots &slots,
 		const scene::WormholeState &pair,
 		size_t side,
 		std::vector<uint8_t> &marked

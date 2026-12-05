@@ -74,6 +74,9 @@ const float EDGE_HIGH = 0.4;
 // Cosine of the largest turn a marched ray may take and still count as
 // unbent: about 0.08 degrees, a little over the march's float error.
 const float UNBENT = 0.999999;
+// A doorway layer texel at least this covered is opaque: the cube behind it
+// does not show.
+const float OPAQUE_LAYER = 0.999;
 // Cosines of the bend between which a sphere table exit on the drawn side
 // fades from the cube to the scene under the pixel: fully the scene under
 // 0.5 degrees, fully the cube past 4 degrees.
@@ -660,18 +663,21 @@ void main() {
 		outColour = EncodeExit(result);
 		return;
 	}
-	// The bodies standing in the other mouth's doorway are not in its cube:
-	// they were drawn from the eye through the opening into their own layer.
-	// A doorway is flat, so a ray whose straight line crosses the mouth plane
-	// inside the opening shows that layer in front of what the cube saw,
-	// whatever the march made of a ray grazing the rim.
+	// The bodies standing in the other mouth's doorway, and the blended rows
+	// beside it, are not in its cube: they were drawn from the eye through
+	// the opening into their own layer, premultiplied with their coverage in
+	// alpha. A doorway is flat, so a ray whose straight line crosses the
+	// mouth plane inside the opening shows that layer in front of what the
+	// cube saw, whatever the march made of a ray grazing the rim: an opaque
+	// body alone, glass over the cube behind it.
+	vec4 body = vec4(0.0);
 	if (pass.RiderCount.y > 0.5 && mode != 3) {
 		vec3 local = (pass.WorldToMouth * vec4(eye, 1.0)).xyz;
 		vec3 along = normalize(mat3(pass.WorldToMouth) * ray);
 		float meet = abs(along.z) > 1e-6 ? -local.z / along.z : -1.0;
 		if (meet > 0.0 && ShapeDistance(SurfaceOf(), vec3((local + along * meet).xy, 0.0)) < 0.0) {
-			vec4 body = texture(throughBodies, inUv);
-			if (body.a > 0.5) {
+			body = texture(throughBodies, inUv);
+			if (body.a >= OPAQUE_LAYER) {
 				outColour = vec4(body.rgb, 1.0);
 				return;
 			}
@@ -683,7 +689,11 @@ void main() {
 	// a doorway in a wall keeps the real wall and floor around its opening.
 	if (mode == 2 && taken != EXITS_SCATTERED && abs(result.Side) > 0.5 && result.Side * pass.Mode.y > 0.0 &&
 		dot(result.Direction, direction) > UNBENT) {
-		discard;
+		if (body.a <= 0.0) {
+			discard;
+		}
+		outColour = vec4(body.rgb + (1.0 - body.a) * texture(sceneColour, inUv).rgb, 1.0);
+		return;
 	}
 	// A sphere's table exit the throat barely bent leaves on the drawn side
 	// almost the way it came, so the scene under the pixel is nearly right
@@ -727,5 +737,5 @@ void main() {
 	} else {
 		colour = ShadeExit(result, momentum, sceneWeight);
 	}
-	outColour = vec4(colour, 1.0);
+	outColour = vec4(body.rgb + (1.0 - body.a) * colour, 1.0);
 }

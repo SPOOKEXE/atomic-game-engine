@@ -1584,6 +1584,203 @@ TEST_CASE(
 	CHECK(other >= 20);
 }
 
+TEST_CASE("a far world's floor beside its mouth takes the near world's light", "[render][gpu][wormhole][.]") {
+	// Two worlds: the far one holds a grey floor under mouth B and nothing
+	// else. The near view stands in a lit room around mouth A and looks down
+	// through it at that floor, whose six cube faces come from the far
+	// world's renderer. The floor seen through A takes the near room's light
+	// coming back out of B, as it does for a local pair: two renders differ
+	// only in the room's colour, red or blue, and the floor must follow it.
+	scene::RegisterSceneClasses();
+	world::Universe universe;
+	const world::WorldId near = universe.Create({.Name = core::Name("wormhole.far-glow.near")});
+	const world::WorldId far = universe.Create({.Name = core::Name("wormhole.far-glow.far")});
+	world::PresentationLimits limits;
+	limits.MessagesPerEndpoint = 16;
+	REQUIRE(universe.ConfigurePresentation(711, limits));
+	const auto replies = universe.OpenPresentation(near, core::Name(PORTAL_REPLY_CHANNEL)).Address;
+	const auto requests = universe.OpenPresentation(far, core::Name(PORTAL_REQUEST_CHANNEL)).Address;
+
+	const core::CFrame mouthB{core::Vector3{3.0f, 1.0f, -2.0f}};
+	universe.Enter(far, [&](ecs::Store &store) {
+		const auto workspace = scene::InstallServices(store);
+		scene::PartDesc floor;
+		floor.Frame.Position = mouthB.Position + core::Vector3{0.0f, -1.6f, 0.0f};
+		floor.Size = {60.0f, 0.2f, 60.0f};
+		const auto part = scene::MakePart(store, floor);
+		REQUIRE(store.SetParent(part, workspace));
+		store.GetMutable<scene::Visual>(part)->Tint = {0.6f, 0.6f, 0.6f};
+		scene::CapturePreviousTransforms(store);
+		store.SetResource(scene::Sun{{0.3f, 0.8f, 0.5f}, {0.4f, 0.4f, 0.4f}});
+		RegisterPresentationComponents();
+		store.SetResource(DrawList{});
+		scene::SyncRendered(store);
+		CollectInstances(store);
+	});
+
+	FixtureDevice nearDevice;
+	FixtureDevice farDevice;
+	nearDevice.Initialise();
+	farDevice.Initialise();
+	const core::Name pipeline("wormhole.gpu.far-glow");
+	InstallPipeline(nearDevice.Render, pipeline);
+	const core::Name card = AddCard(nearDevice, "wormhole.gpu.far-glow.card");
+	PortalImageSource source(universe, nearDevice.Render, near, replies);
+	PortalImageProducer producer(universe, farDevice.Render, far, requests);
+
+	// Six emissive walls facing in around mouth A.
+	const core::Vector3 roomA{100.0f, 0.0f, 0.0f};
+	std::vector<scene::DrawInstance> room;
+	const std::array<core::Vector3, 6> normals{
+		{{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}}
+	};
+	for (const core::Vector3 &normal : normals) {
+		scene::DrawInstance wall;
+		wall.Source = 40 + room.size();
+		wall.Mesh = card;
+		const glm::quat facing =
+			glm::rotation(glm::vec3(0, 0, 1), glm::vec3(-normal.X, -normal.Y, -normal.Z));
+		wall.Frame = core::CFrame(roomA + normal * 8.0f, facing);
+		wall.HalfExtent = {8.0f, 8.0f, 0.01f};
+		wall.EmissiveStrength = 2.0f;
+		wall.CastShadow = false;
+		room.push_back(wall);
+	}
+
+	constexpr uint32_t SIDE = 64;
+	SceneTarget target{SIDE, SIDE};
+	View view;
+	view.World = near.Index;
+	view.WorldName = universe.NameOf(near);
+	view.Pipeline = pipeline;
+	view.Target = &target;
+	view.Camera.FieldOfViewRadians = 0.5f;
+	view.Camera.NearPlane = 0.05f;
+	view.Camera.FarPlane = 200.0f;
+	view.OverrideLighting = true;
+	view.Instances = std::span(room);
+	const core::Vector3 eye = roomA + core::Vector3{0.0f, 4.0f, 2.5f};
+	view.CameraFrame = core::CFrame::LookAt(eye, roomA);
+	scene::WormholeState pair;
+	pair.FrameA = core::CFrame{roomA};
+	pair.FrameB = mouthB;
+	pair.EntityA = 1;
+	pair.EntityB = 2;
+	pair.Size = {1.0f, 1.0f, 1.0f};
+	pair.Depth = 0.25f;
+	pair.Softness = 0.1f;
+	pair.RemoteSide = 1;
+	pair.RemoteWorld = universe.NameOf(far);
+	view.Lighting.Wormholes[0] = pair;
+	view.Lighting.WormholeCount = 1;
+
+	// The far faces, asked for the way the client asks.
+	const auto started = std::chrono::steady_clock::now();
+	const auto now = [&] { return PortalImageInbox::Time{} + (std::chrono::steady_clock::now() - started); };
+	constexpr uint32_t FACE = 64;
+	std::vector<WormholeImportedFace> faces;
+	for (uint8_t face = 0; face < CUBE_FACE_COUNT; ++face) {
+		View camera;
+		camera.CameraFrame = WormholeCubeFaceFrame(mouthB, face);
+		camera.Camera.FieldOfViewRadians = std::numbers::pi_v<float> * 0.5f;
+		camera.Camera.NearPlane = 0.05f;
+		camera.Camera.FarPlane = 200.0f;
+		const core::Name key("wormhole-2-" + std::to_string(face));
+		PortalImageDemand demand;
+		REQUIRE(
+			BuildPortalEyeDemand(
+				key,
+				camera,
+				{.Width = FACE,
+				 .Height = FACE,
+				 .MaximumExtent = FACE,
+				 .RecursionDepth = 0,
+				 .PixelBudget = FACE * FACE},
+				demand
+			) == PortalDemandStatus::Ready
+		);
+		demand.Binding.World = near.Index;
+		demand.Binding.WorldName = view.WorldName;
+		demand.Binding.ViewSlot = 0;
+		demand.Binding.Portal = key;
+		REQUIRE(
+			source.Issue(requests, demand.Request, demand.Binding, now()).Status == PortalInboxStatus::Issued
+		);
+		faces.push_back({pair.EntityB, face, 0, key});
+	}
+	size_t landed = 0;
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+	while (landed < CUBE_FACE_COUNT && std::chrono::steady_clock::now() < deadline) {
+		producer.Pump(0, 1, now());
+		for (const PortalRuntimeCompletion &done : source.Poll(now())) {
+			INFO(done.Diagnostic);
+			REQUIRE(done.Status == PortalImageStatus::Ok);
+			++landed;
+		}
+		if (landed < CUBE_FACE_COUNT) SDL_Delay(1);
+	}
+	REQUIRE(landed == CUBE_FACE_COUNT);
+	for (WormholeImportedFace &face : faces) {
+		face.Image = source.CurrentImage(face.Key.Text());
+		REQUIRE(face.Image != 0);
+	}
+	view.WormholeFaces = std::span<const WormholeImportedFace>(faces);
+
+	const auto render = [&](core::Color3 colour) {
+		for (scene::DrawInstance &wall : room) {
+			wall.Tint = colour;
+			wall.EmissiveTint = colour;
+		}
+		view.Damage.Scene = true;
+		OverlayImage overlay;
+		for (int frame = 0; frame < 4; ++frame)
+			(void)nearDevice.Render.Render(std::span(&view, 1), overlay, nullptr, false);
+		return CaptureHalf(nearDevice.Render, OUTPUT, SIDE, SIDE);
+	};
+	const auto red = render({1.0f, 0.05f, 0.05f});
+	const auto blue = render({0.05f, 0.05f, 1.0f});
+	// Pixels whose ray passes well inside mouth A's lens and heads down: the
+	// far floor near B, as the stand-in's cube shows it.
+	const wormhole::WormholeShape shape = wormhole::Sanitized(
+		{.Kind = wormhole::ShapeKind::Sphere, .Size = {1.0, 1.0, 1.0}, .Depth = 0.25, .Softness = 0.1}
+	);
+	const double lens = wormhole::DefaultLensRadius(shape);
+	const glm::mat4 inverse =
+		glm::inverse(scene::ResolveCamera(view.CameraFrame, view.Camera, 1.0f).ViewProjection);
+	const glm::dvec3 origin{eye.X, eye.Y, eye.Z};
+	const glm::dvec3 centre{roomA.X, roomA.Y, roomA.Z};
+	size_t floor = 0;
+	size_t tinted = 0;
+	glm::vec3 redSum{0.0f};
+	glm::vec3 blueSum{0.0f};
+	for (uint32_t y = 0; y < SIDE; ++y) {
+		for (uint32_t x = 0; x < SIDE; ++x) {
+			const glm::vec2 uv{(float(x) + 0.5f) / SIDE, (float(y) + 0.5f) / SIDE};
+			const glm::vec4 clip = inverse * glm::vec4(uv.x * 2.0f - 1.0f, 1.0f - uv.y * 2.0f, 0.5f, 1.0f);
+			const glm::dvec3 ray = glm::normalize(glm::dvec3(clip) / double(clip.w) - origin);
+			const double along = glm::dot(centre - origin, ray);
+			if (glm::length(origin + ray * along - centre) > 0.5 * lens || ray.y > -0.5) continue;
+			const glm::vec4 &r = red[y * SIDE + x];
+			const glm::vec4 &b = blue[y * SIDE + x];
+			// The rays that leave B below the floor's top see nothing.
+			if (b.g < 0.02f) continue;
+			++floor;
+			redSum += glm::vec3(r);
+			blueSum += glm::vec3(b);
+			if (r.r * b.b > 1.05f * b.r * r.b) ++tinted;
+		}
+	}
+	redSum /= float(std::max<size_t>(floor, 1));
+	blueSum /= float(std::max<size_t>(floor, 1));
+	std::cout << "wormhole far floor light: floor=" << floor << " tinted=" << tinted
+			  << " red room=" << redSum.r << "," << redSum.g << "," << redSum.b << " blue room=" << blueSum.r
+			  << "," << blueSum.g << "," << blueSum.b << '\n';
+	REQUIRE(floor > 50);
+	// Without the light the far floor is the same grey in both renders (none
+	// tinted); with it, all but the floor at the edge of the light's reach.
+	CHECK(tinted * 10 >= floor * 6);
+}
+
 TEST_CASE("the view through a mouth along its axis is upright", "[render][gpu][wormhole][.]") {
 	// Mouths A and B face +Z the same way. Beyond B, a green card above the
 	// axis and a blue one below it; the eye looks through A along the axis,
@@ -2903,4 +3100,103 @@ TEST_CASE(
 	// most of the opening; drawn through the doorway it lines up but for its
 	// edge pixels.
 	CHECK(differ * 10 <= seen);
+}
+
+TEST_CASE(
+	"glass beside a doorway's far mouth blends over the bodies and the cube in depth order",
+	"[render][gpu][wormhole][.]"
+) {
+	FixtureDevice fixture;
+	fixture.Initialise();
+	const core::Name pipeline("wormhole.gpu.doorway-glass");
+	InstallPipeline(fixture.Render, pipeline);
+	const core::Name card = AddCard(fixture, "wormhole.gpu.doorway-glass.card");
+
+	// Past mouth B, far to near: a grey wall, blue glass, a green body with a
+	// see-through cyan limb, and red glass across the body and the wall
+	// beside it. Through mouth A the eye should see what it sees with the
+	// same scene moved to A and no doorway: the blue glass only beside the
+	// body, the red over both, the limb over the wall.
+	const auto scene = [&](float x) {
+		std::array<scene::DrawInstance, 5> rows{};
+		const auto row = [&](size_t index, core::Vector3 at, core::Vector3 half, core::Color3 colour) {
+			rows[index].Source = 10 + index;
+			rows[index].Mesh = card;
+			rows[index].Frame = core::CFrame(core::Vector3{x + at.X, at.Y, at.Z});
+			rows[index].HalfExtent = half;
+			rows[index].Tint = colour;
+			rows[index].EmissiveTint = colour;
+			rows[index].EmissiveStrength = 1.0f;
+			rows[index].CastShadow = false;
+		};
+		row(0, {0.0f, 0.0f, -20.0f}, {40.0f, 40.0f, 0.01f}, {0.5f, 0.5f, 0.5f});
+		row(1, {0.0f, -0.4f, -0.6f}, {1.2f, 0.5f, 0.01f}, {0.05f, 0.05f, 1.0f});
+		rows[1].Transparency = 0.5f;
+		row(2, {0.0f, 0.0f, -0.3f}, {0.5f, 0.7f, 0.01f}, {0.05f, 1.0f, 0.05f});
+		rows[2].Rig = 30;
+		row(3, {0.0f, 1.1f, -0.3f}, {0.3f, 0.3f, 0.01f}, {0.05f, 1.0f, 1.0f});
+		rows[3].Rig = 30;
+		rows[3].Transparency = 0.5f;
+		row(4, {0.4f, 0.3f, -0.15f}, {0.4f, 1.2f, 0.01f}, {1.0f, 0.05f, 0.05f});
+		rows[4].Transparency = 0.5f;
+		return rows;
+	};
+	constexpr uint32_t SIDE = 128;
+	SceneTarget target{SIDE, SIDE};
+	View view;
+	view.World = 445;
+	view.WorldName = core::Name("wormhole.gpu.doorway-glass.world");
+	view.Pipeline = pipeline;
+	view.Target = &target;
+	view.Camera.FieldOfViewRadians = 0.5f;
+	view.Camera.NearPlane = 0.05f;
+	view.Camera.FarPlane = 1000.0f;
+	view.OverrideLighting = true;
+	const glm::dvec3 origin{0.3, 0.2, 8.0};
+	view.CameraFrame = core::CFrame::LookAt({0.3f, 0.2f, 8.0f}, {0.0f, 0.0f, 0.0f});
+	scene::WormholeState pair;
+	pair.FrameB = core::CFrame{core::Vector3{1000.0f, 0.0f, 0.0f}};
+	pair.EntityA = 1;
+	pair.EntityB = 2;
+	pair.Shape = scene::WormholeShape::Box;
+	pair.Size = {1.5f, 2.0f, 0.05f};
+	pair.Depth = 0.001f;
+	pair.Softness = 0.02f;
+
+	const auto render = [&](float x, size_t pairs) {
+		const auto rows = scene(x);
+		view.Instances = std::span(rows);
+		view.Lighting.Wormholes[0] = pair;
+		view.Lighting.WormholeCount = pairs;
+		view.Damage.Scene = true;
+		OverlayImage overlay;
+		for (int frame = 0; frame < 4; ++frame)
+			(void)fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
+		return CaptureHalf(fixture.Render, OUTPUT, SIDE, SIDE);
+	};
+	const auto direct = render(0.0f, 0);
+	const auto through = render(1000.0f, 1);
+	// Pixels whose straight ray crosses the opening a little inside its rim.
+	const glm::mat4 inverse =
+		glm::inverse(scene::ResolveCamera(view.CameraFrame, view.Camera, 1.0f).ViewProjection);
+	size_t compared = 0;
+	size_t agreed = 0;
+	for (uint32_t y = 0; y < SIDE; ++y) {
+		for (uint32_t x = 0; x < SIDE; ++x) {
+			const glm::vec2 uv{(float(x) + 0.5f) / SIDE, (float(y) + 0.5f) / SIDE};
+			const glm::vec4 clip = inverse * glm::vec4(uv.x * 2.0f - 1.0f, 1.0f - uv.y * 2.0f, 0.5f, 1.0f);
+			const glm::dvec3 ray = glm::normalize(glm::dvec3(clip) / double(clip.w) - origin);
+			const glm::dvec3 crossing = origin + ray * (-origin.z / ray.z);
+			if (std::abs(crossing.x) > 1.4 || std::abs(crossing.y) > 1.9) continue;
+			const glm::vec3 want(direct[y * SIDE + x]);
+			const glm::vec3 seen(through[y * SIDE + x]);
+			++compared;
+			agreed += glm::length(seen - want) <= 0.02f + 0.08f * glm::length(want) ? 1 : 0;
+		}
+	}
+	std::cout << "wormhole doorway glass: compared=" << compared << " agreed=" << agreed << '\n';
+	REQUIRE(compared > 2000);
+	// Edge pixels of each card differ by a texel; a pane left in the cube,
+	// dropped, or drawn in front of the body disagrees over whole regions.
+	CHECK(agreed * 100 >= compared * 95);
 }
