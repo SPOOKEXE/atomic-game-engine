@@ -1055,6 +1055,12 @@ namespace studio {
 				CameraYaw = angles.Y;
 				if (!Settings.Demo.empty())
 					DemoCameraPose = ViewportCameraPose{CameraFrame, CameraYaw, CameraPitch};
+				// **An asked-for pose is not reframed.** The startup worlds are
+				// queued to frame whatever they build first (`FrameWorldContents`),
+				// which keeps a pose's direction but moves the eye to fit that
+				// content, so a capture of a plugin's scene would come out at one
+				// distance whatever `--camera` says.
+				PendingFrame.clear();
 			}
 		}
 
