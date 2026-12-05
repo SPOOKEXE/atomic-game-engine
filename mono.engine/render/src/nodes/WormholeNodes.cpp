@@ -84,6 +84,18 @@
 
 namespace engine::render {
 
+	// The inputs a sphere's lens table depends on. Outside the anonymous
+	// namespace because `WormholeTable`, which has external linkage, holds one
+	// (a unity build rejects that under -Wsubobject-linkage).
+	struct WormholeLensKey {
+		double Radius = 0.0;
+		double Depth = 0.0;
+		double Squash = 0.0;
+		double Softness = 0.0;
+		double Lens = 0.0;
+		bool operator==(const WormholeLensKey &) const = default;
+	};
+
 	namespace {
 		// A cube or table not used for this many frames is released.
 		constexpr uint64_t IDLE_FRAMES = 120;
@@ -97,17 +109,7 @@ namespace engine::render {
 		// Cube captures are timed apart from the lens pass, under this name.
 		const core::Name CUBE_PASS("wormholes.cubes");
 
-		// The inputs a sphere's lens table depends on.
-		struct LensKey {
-			double Radius = 0.0;
-			double Depth = 0.0;
-			double Squash = 0.0;
-			double Softness = 0.0;
-			double Lens = 0.0;
-			bool operator==(const LensKey &) const = default;
-		};
-
-		LensKey KeyOf(const wormhole::WormholeShape &shape, double lens) {
+		WormholeLensKey KeyOf(const wormhole::WormholeShape &shape, double lens) {
 			return {shape.Size.X, shape.Depth, shape.Squash, shape.Softness, lens};
 		}
 	}
@@ -157,7 +159,7 @@ namespace engine::render {
 
 	// One sphere lens table: baked on a worker, uploaded once, then sampled.
 	struct WormholeTable {
-		LensKey Key;
+		WormholeLensKey Key;
 		std::future<std::optional<wormhole::LensTable>> Bake;
 		std::optional<wormhole::LensTable> Table;
 		SDL_GPUTexture *Texture = nullptr;
@@ -350,7 +352,7 @@ namespace engine::render {
 		WormholeTable *TableFor(
 			WormholeResources &resources, const wormhole::WormholeShape &shape, double lens, uint64_t frame
 		) {
-			const LensKey key = KeyOf(shape, lens);
+			const WormholeLensKey key = KeyOf(shape, lens);
 			auto found =
 				std::find_if(resources.Tables.begin(), resources.Tables.end(), [&](const auto &table) {
 					return table.Key == key;
