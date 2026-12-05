@@ -24,7 +24,8 @@
 -- one; the pull eases back out when they clear. An arm that enters a wormhole
 -- mouth is cast in two pieces (`workspace:GetWormholeArm`): up to the mouth,
 -- then on from the far mouth, which is where the engine carries the eye. A
--- wall behind the near mouth is not in the way and one past the far mouth is.
+-- wall behind the near mouth is not in the way and one past the far mouth is,
+-- also in another world, where the engine casts that piece (`FarDistance`).
 --
 --   local cameras = require(Players.LocalPlayer.PlayerScripts.PlayerModule):GetCameras()
 --   cameras:SetMode("ShiftLock")
@@ -280,8 +281,9 @@ end
 
 -- How far along `direction` from `from` the arm may reach, at most `length`,
 -- and the first blocker, following the arm through a wormhole mouth: the near
--- piece is cast to the mouth, and the far piece on from the far mouth. The
--- reach counts the throat, so it is the arm length that puts the eye there.
+-- piece is cast to the mouth, and the far piece on from the far mouth, in the
+-- far world when the mouth leads to another one. The reach counts the throat,
+-- so it is the arm length that puts the eye there.
 local function armReach(from: Vector3, direction: Vector3, length: number, character: Instance?): (number, BasePart?)
 	local arm = workspace:GetWormholeArm(from, direction * length)
 	if arm == nil then
@@ -297,6 +299,15 @@ local function armReach(from: Vector3, direction: Vector3, length: number, chara
 		return length, nil
 	end
 	local throat = math.max(length - arm.EntryDistance - exitLength, 0)
+	if arm.ExitWorld ~= nil then
+		-- The far piece is in another world. The host casts it there a frame
+		-- behind; nothing there can be faded from here.
+		local farDistance = arm.FarDistance
+		if farDistance == nil then
+			return length, nil
+		end
+		return arm.EntryDistance + throat + math.max(farDistance - OCCLUSION_MARGIN * scale, 0), nil
+	end
 	local far, farBlocker = clearReach(exitPosition, exitDirection, exitLength, character)
 	if farBlocker == nil then
 		return length, nil

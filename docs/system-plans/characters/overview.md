@@ -171,7 +171,7 @@ input otherwise.
 | Capsule sweep with step height and slope limit | built in v0.26.2 |
 | `PlayerModule` defaults, install by Studio, server, offline client and examples | built in v0.26.2 |
 | Luau camera and controls, `BindToRenderStep`, local move request | built in v0.26.2 |
-| Touch input, touch thumbstick and jump button, pinch and drag camera, click-to-move, movement modes, camera occlusion through wormholes | built in v0.26.2 |
+| Touch input, touch thumbstick and jump button, pinch and drag camera, click-to-move, movement modes, camera occlusion through wormholes, cross-world mouths included | built in v0.26.2 |
 | Luau motor, states, `Step`/`Animate` binding, prediction replay | built in v0.26.2 |
 | R6 bones, track API, markers, masks, additive, sync | built in v0.26.2 |
 | Luau animation graphs and default controllers | built in v0.26.2 |

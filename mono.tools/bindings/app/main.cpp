@@ -4023,13 +4023,17 @@ declare task: {
 
 				// Where a camera arm goes through the first wormhole mouth it
 				// enters, so a camera script can cast the far part in the far
-				// mouth's space. The exit fields are present when `Exits` is true.
+				// mouth's space. The exit fields are present when `Exits` is true;
+				// `ExitWorld` names the far world of a cross-world mouth, and
+				// `FarDistance` is that world's answer for the far part.
 				out << "\tfunction GetWormholeArm(self, origin: Vector3, direction: Vector3): {\n";
 				out << "\t\tEntryDistance: number,\n";
 				out << "\t\tExits: boolean,\n";
 				out << "\t\tExitPosition: Vector3?,\n";
 				out << "\t\tExitDirection: Vector3?,\n";
 				out << "\t\tExitLength: number?,\n";
+				out << "\t\tExitWorld: string?,\n";
+				out << "\t\tFarDistance: number?,\n";
 				out << "\t}?\n";
 
 				// Kept for scripts written against planar portals: the same
@@ -7112,8 +7116,9 @@ declare const task: {
 				out << "\tRaycastThroughPortals(origin: Vector3, direction: Vector3, "
 					   "params?: RaycastParams): RaycastResult | null;\n";
 				out << "\tGetWormholeArm(origin: Vector3, direction: Vector3): { EntryDistance: number; "
-					   "Exits: boolean; ExitPosition?: Vector3; ExitDirection?: Vector3; ExitLength?: number "
-					   "} "
+					   "Exits: boolean; ExitPosition?: Vector3; ExitDirection?: Vector3; ExitLength?: "
+					   "number; "
+					   "ExitWorld?: string; FarDistance?: number } "
 					   "| null;\n";
 				out << "\tOverlapBox(centre: Vector3, size: Vector3, params?: RaycastParams): "
 					   "Instance[];\n";

@@ -720,6 +720,8 @@ namespace engine::scene {
 		ecs::Components::Register<WormholeFramePiece>("scene.WormholeFramePiece", nullptr, nullptr);
 		// A resource, registered before the seal like every other type.
 		ecs::Components::Register<WormholeCrossingLog>("scene.WormholeCrossingLog");
+		// A resource of process-local world names, never saved.
+		ecs::Components::Register<WormholeFarCasts>("scene.WormholeFarCasts", nullptr, nullptr);
 	}
 
 	void RegisterWormholeComponents() {

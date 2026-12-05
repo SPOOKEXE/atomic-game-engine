@@ -295,15 +295,16 @@ namespace engine::script {
 		// Where a camera arm from `origin` along `direction` (whose length is
 		// the arm's) goes through the first wormhole mouth it enters, or nil
 		// when it enters none. A table with `EntryDistance`, `Exits`, and when
-		// it exits `ExitPosition`, `ExitDirection` and `ExitLength`; see
-		// `physics::TraceWormholeArm`. A camera script casts the arm in two
-		// pieces from it, so occlusion follows the arm the way the eye is
-		// carried.
+		// it exits `ExitPosition`, `ExitDirection` and `ExitLength`; an arm
+		// leaving into another world adds `ExitWorld` and, once that world has
+		// answered, `FarDistance`. See `physics::AskWormholeArm`. A camera
+		// script casts the arm in two pieces from it, so occlusion follows the
+		// arm the way the eye is carried.
 		int WorkspaceGetWormholeArm(lua_State *state) {
 			LuauContext &context = UpvalueContext(state);
 			const core::Vector3 origin = CheckVector3(state, 2);
 			const core::Vector3 travel = CheckVector3(state, 3);
-			const auto arm = physics::TraceWormholeArm(*context.World, origin, origin + travel);
+			const auto arm = physics::AskWormholeArm(*context.World, origin, origin + travel);
 			if (!arm.has_value()) {
 				lua_pushnil(state);
 				return 1;
@@ -320,6 +321,15 @@ namespace engine::script {
 				lua_setfield(state, -2, "ExitDirection");
 				lua_pushnumber(state, arm->ExitLength);
 				lua_setfield(state, -2, "ExitLength");
+			}
+			if (arm->ExitWorld.IsValid()) {
+				const std::string_view world = arm->ExitWorld.Text();
+				lua_pushlstring(state, world.data(), world.size());
+				lua_setfield(state, -2, "ExitWorld");
+			}
+			if (arm->FarDistance) {
+				lua_pushnumber(state, *arm->FarDistance);
+				lua_setfield(state, -2, "FarDistance");
 			}
 			return 1;
 		}

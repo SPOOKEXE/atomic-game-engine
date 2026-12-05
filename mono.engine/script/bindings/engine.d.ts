@@ -3882,7 +3882,7 @@ declare interface Workspace extends WorldRoot {
 	readonly Terrain: Terrain;
 	Raycast(origin: Vector3, direction: Vector3, params?: RaycastParams): RaycastResult | null;
 	RaycastThroughPortals(origin: Vector3, direction: Vector3, params?: RaycastParams): RaycastResult | null;
-	GetWormholeArm(origin: Vector3, direction: Vector3): { EntryDistance: number; Exits: boolean; ExitPosition?: Vector3; ExitDirection?: Vector3; ExitLength?: number } | null;
+	GetWormholeArm(origin: Vector3, direction: Vector3): { EntryDistance: number; Exits: boolean; ExitPosition?: Vector3; ExitDirection?: Vector3; ExitLength?: number; ExitWorld?: string; FarDistance?: number } | null;
 	OverlapBox(centre: Vector3, size: Vector3, params?: RaycastParams): Instance[];
 	OverlapSphere(centre: Vector3, radius: number, params?: RaycastParams): Instance[];
 	BlockCast(from: CFrame, size: Vector3, motion: Vector3, params?: RaycastParams): Instance[];

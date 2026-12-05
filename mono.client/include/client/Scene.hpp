@@ -138,6 +138,14 @@ namespace client {
 		std::vector<engine::render::WormholeImportedFace> *wormholeFaces = nullptr
 	);
 
+	// Answers every local world's far-world camera casts (`physics::
+	// AskWormholeArm`) in the worlds they name, resolved as a wormhole face
+	// is (`ResolveDestinationWorld`). A cast whose far world is not in this
+	// process gets no answer. Between frames, outside every tick and present.
+	//
+	// @return How many casts were answered.
+	size_t ServeWormholeFarCasts(engine::world::Universe &universe);
+
 	// Builds the scene by running a Luau file instead of a C++ loop.
 	//
 	// The entities, the components and the systems that move them all come from

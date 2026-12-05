@@ -2,10 +2,12 @@
 
 #include <engine/core/Log.hpp>
 #include <engine/physics/Clock.hpp>
+#include <engine/physics/Query.hpp>
 #include <engine/physics/Wormholes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Ownership.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/Tagging.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
@@ -1123,34 +1125,124 @@ namespace engine::physics {
 		return true;
 	}
 
+	namespace {
+		// `TraceWormholeArm`, and the stand-in an arm leaves through, or
+		// `NULL_ENTITY` when its far mouth is in this world.
+		std::optional<WormholeArm>
+		TraceArm(const ecs::Store &store, const Vector3 &from, const Vector3 &to, ecs::Entity &standIn) {
+			standIn = ecs::NULL_ENTITY;
+			const Vector3 arm = to - from;
+			const double length = arm.Magnitude();
+			if (!(length > 0.0)) return std::nullopt;
+			const std::vector<Pair> pairs = ResolvePairs(store);
+			if (pairs.empty()) return std::nullopt;
+			const Capture capture = FirstCaptureOf(pairs, from, to);
+			if (capture.Into == nullptr) return std::nullopt;
+
+			WormholeArm traced;
+			traced.EntryDistance = float(length * capture.Fraction);
+			auto started = StartRider(capture, Along(from, to, capture.Fraction), arm, 1.0);
+			if (!started) return traced;
+			// The rest of the arm is marched for one second, as the camera is.
+			wormhole::WormholeRider rider = started->first;
+			wormhole::RiderAxes axes = started->second;
+			rider.Speed = length * (1.0 - capture.Fraction);
+			if (!(rider.Speed > 0.0)) return traced;
+			const Pair &pair = *capture.Into;
+			const wormhole::RiderStep step = wormhole::AdvanceOrientedRider(
+				pair.Shape, rider, axes, 1.0, wormhole::RiderSettings(pair.Shape)
+			);
+			if (!step.Left) return traced;
+			// A stand-in's chart is the far mouth's, so its exit is a point in
+			// the far world as much as in this one.
+			traced.Exits = true;
+			traced.ExitPosition = PointFromChart(pair, step.LeftSide, step.Position);
+			traced.ExitDirection = VectorFromChart(pair, step.LeftSide, step.Velocity).Unit();
+			traced.ExitLength = float(step.RemainingSeconds * rider.Speed);
+			if (Remote(pair, step.LeftSide)) {
+				traced.ExitWorld = pair.State.RemoteWorld;
+				standIn = step.LeftSide == MouthSide::A ? pair.A : pair.B;
+			}
+			return traced;
+		}
+
+		// Whether the default camera looks through a far-world collider: the
+		// tag its `CameraController` ignores in its own world.
+		bool FarCastAccepts(const ecs::Store &store, ecs::Entity collider) {
+			return !scene::HasTag(store, collider, core::Name("IgnorePoppercam"));
+		}
+	}
+
 	std::optional<WormholeArm>
 	TraceWormholeArm(const ecs::Store &store, const Vector3 &from, const Vector3 &to) {
-		const Vector3 arm = to - from;
-		const double length = arm.Magnitude();
-		if (!(length > 0.0)) return std::nullopt;
-		const std::vector<Pair> pairs = ResolvePairs(store);
-		if (pairs.empty()) return std::nullopt;
-		const Capture capture = FirstCaptureOf(pairs, from, to);
-		if (capture.Into == nullptr) return std::nullopt;
+		ecs::Entity standIn;
+		return TraceArm(store, from, to, standIn);
+	}
 
-		WormholeArm traced;
-		traced.EntryDistance = float(length * capture.Fraction);
-		auto started = StartRider(capture, Along(from, to, capture.Fraction), arm, 1.0);
-		if (!started) return traced;
-		// The rest of the arm is marched for one second, as the camera is.
-		wormhole::WormholeRider rider = started->first;
-		wormhole::RiderAxes axes = started->second;
-		rider.Speed = length * (1.0 - capture.Fraction);
-		if (!(rider.Speed > 0.0)) return traced;
-		const wormhole::RiderStep step = wormhole::AdvanceOrientedRider(
-			capture.Into->Shape, rider, axes, 1.0, wormhole::RiderSettings(capture.Into->Shape)
-		);
-		if (!step.Left || Remote(*capture.Into, step.LeftSide)) return traced;
-		traced.Exits = true;
-		traced.ExitPosition = PointFromChart(*capture.Into, step.LeftSide, step.Position);
-		traced.ExitDirection = VectorFromChart(*capture.Into, step.LeftSide, step.Velocity).Unit();
-		traced.ExitLength = float(step.RemainingSeconds * rider.Speed);
+	std::optional<WormholeArm> AskWormholeArm(ecs::Store &store, const Vector3 &from, const Vector3 &to) {
+		ecs::Entity standIn;
+		std::optional<WormholeArm> traced = TraceArm(store, from, to, standIn);
+		if (!traced || standIn == ecs::NULL_ENTITY) return traced;
+		if (!store.HasResource<scene::WormholeFarCasts>()) store.SetResource(scene::WormholeFarCasts{});
+		scene::WormholeFarCasts &casts = *store.ResourceMutable<scene::WormholeFarCasts>();
+
+		scene::WormholeFarCast asked;
+		asked.StandIn = standIn;
+		asked.World = traced->ExitWorld;
+		asked.Origin = traced->ExitPosition;
+		asked.Direction = traced->ExitDirection;
+		asked.Length = traced->ExitLength;
+		uint32_t slot = 0;
+		while (slot < casts.AskedCount && casts.Asked[slot].StandIn != standIn)
+			++slot;
+		if (slot < casts.Asked.size()) {
+			casts.Asked[slot] = asked;
+			casts.AskedCount = std::max(casts.AskedCount, slot + 1);
+		}
+
+		for (uint32_t index = 0; index < casts.AnsweredCount; ++index) {
+			const scene::WormholeFarCast &answer = casts.Answered[index];
+			if (answer.StandIn != standIn || answer.World != asked.World || !answer.Hit) continue;
+			// Last frame's surface, met by this frame's piece: along the piece
+			// to its plane, or straight along it when the piece runs parallel.
+			const Vector3 toHit = answer.HitPosition - asked.Origin;
+			const float facing = asked.Direction.Dot(answer.HitNormal);
+			const float distance =
+				facing < -1e-4f ? toHit.Dot(answer.HitNormal) / facing : toHit.Dot(asked.Direction);
+			if (distance <= asked.Length) traced->FarDistance = std::max(distance, 0.0f);
+			break;
+		}
 		return traced;
+	}
+
+	size_t
+	ServeWormholeFarCasts(ecs::Store &store, const std::function<bool(scene::WormholeFarCast &cast)> &cast) {
+		scene::WormholeFarCasts *casts = store.HasResource<scene::WormholeFarCasts>()
+											 ? store.ResourceMutable<scene::WormholeFarCasts>()
+											 : nullptr;
+		if (casts == nullptr) return 0;
+		uint32_t answered = 0;
+		for (uint32_t index = 0; index < casts->AskedCount; ++index) {
+			scene::WormholeFarCast piece = casts->Asked[index];
+			piece.Hit = false;
+			if (cast(piece)) casts->Answered[answered++] = piece;
+		}
+		casts->AnsweredCount = answered;
+		casts->AskedCount = 0;
+		return answered;
+	}
+
+	void RaycastWormholeFarCast(const ecs::Store &far, scene::WormholeFarCast &cast) {
+		cast.Hit = false;
+		if (!(cast.Length > 0.0f) || !(cast.Direction.Magnitude() > 0.0f)) return;
+		RaycastFilter filter;
+		filter.IncludeTriggers = false;
+		filter.Accept = FarCastAccepts;
+		const auto hit = Raycast(far, core::Ray{cast.Origin, cast.Direction.Unit()}, cast.Length, filter);
+		if (!hit) return;
+		cast.Hit = true;
+		cast.HitPosition = hit->Position;
+		cast.HitNormal = hit->Normal;
 	}
 
 	core::CFrame RideFreeEye(const ecs::Store &store, scene::FreeEyeRide &ride, const core::CFrame &wanted) {

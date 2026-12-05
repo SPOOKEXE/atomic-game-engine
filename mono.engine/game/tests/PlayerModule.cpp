@@ -325,6 +325,87 @@ TEST_CASE(
 	CHECK(scene::LocalTransparencyOf(client.Store, past) > 0.0f);
 }
 
+TEST_CASE(
+	"an arm through a mouth into another world is blocked by a wall past the far mouth there",
+	"[game][playermodule]"
+) {
+	using namespace game_player_module_test;
+	Client client;
+	const Vector3 back = client.Eye().Position - client.Head();
+	const float clear = back.Magnitude();
+	REQUIRE(clear > 5.0f);
+	const Vector3 along = back.Unit();
+
+	// The far world: a wall three metres past its mouth, a hundred metres
+	// along in the shared frame. This world holds only the stand-in there.
+	const core::Name farName("far-world");
+	ecs::Store far{"far-world"};
+	scene::InstallServices(far);
+	physics::PreparePhysicsWorld(far);
+	const CFrame near = CFrame::LookAt(client.Head() + along * 2.5f, client.Head() + along * 3.5f);
+	const CFrame farMouth(near.Position + Vector3{100.0f, 0.0f, 0.0f}, near.Rotation());
+	const Vector3 wall = farMouth.Position + along * 3.0f;
+	scene::PartDesc desc;
+	desc.Frame = CFrame::LookAt(wall, farMouth.Position);
+	desc.Size = Vector3{20.0f, 20.0f, 0.2f};
+	desc.Simulated = false;
+	const Entity farWall = scene::MakePart(far, desc);
+	far.SetParent(farWall, scene::WorkspaceOf(far));
+	physics::SyncBroadphase(far);
+
+	const auto mouth = [&](const CFrame &frame) {
+		const Entity made = client.Store.CreateInstance(ecs::Classes::Find(core::Name("Wormhole")), "Mouth");
+		client.Store.SetParent(made, scene::WorkspaceOf(client.Store));
+		client.Store.Set(made, scene::Transform{frame});
+		return made;
+	};
+	const Entity a = mouth(near);
+	const Entity standIn = mouth(farMouth);
+	REQUIRE(client.Store.SetProperty(a, core::Name("Destination"), &standIn, sizeof(standIn)));
+	auto &shape = *client.Store.GetMutable<scene::Wormhole>(a);
+	shape.Shape = scene::WormholeShape::Disc;
+	shape.Size = Vector3{3.0f, 3.0f, 0.03f};
+	shape.Depth = 0.05f;
+	shape.DestinationWorld = farName;
+
+	// The host's half, between frames: each asked cast is answered in the
+	// far world it names.
+	size_t answered = 0;
+	const auto frames = [&](int count) {
+		for (int frame = 0; frame < count; ++frame) {
+			client.Frames(1);
+			answered += physics::ServeWormholeFarCasts(client.Store, [&](scene::WormholeFarCast &cast) {
+				if (cast.World != farName) return false;
+				physics::RaycastWormholeFarCast(far, cast);
+				return true;
+			});
+		}
+	};
+
+	const auto traced = physics::TraceWormholeArm(client.Store, client.Head(), client.Head() + along * clear);
+	REQUIRE(traced.has_value());
+	REQUIRE(traced->Exits);
+	CHECK(traced->ExitWorld == farName);
+	CHECK(!traced->FarDistance.has_value());
+	const float toWall = (wall - traced->ExitPosition).Dot(traced->ExitDirection) - 0.1f;
+	REQUIRE(toWall > 0.0f);
+	REQUIRE(toWall < traced->ExitLength);
+
+	// Nothing stands past the stand-in in this world, so only the far
+	// world's answer, a frame behind, pulls the arm in.
+	frames(3);
+	CHECK(answered > 0);
+	const float pulled = (client.Eye().Position - client.Head()).Magnitude();
+	CHECK(pulled == Approx(clear - traced->ExitLength + toWall - 0.15f).margin(0.05f));
+	CHECK(pulled < clear - 1.0f);
+
+	// Gone from the far world, and the arm eases back out.
+	far.DestroyInstance(farWall);
+	physics::SyncBroadphase(far);
+	frames(120);
+	CHECK((client.Eye().Position - client.Head()).Magnitude() == Approx(clear).margin(0.05f));
+}
+
 TEST_CASE("a thumb on the left half walks and the jump button jumps", "[game][playermodule][touch]") {
 	using namespace game_player_module_test;
 	Client client(true);

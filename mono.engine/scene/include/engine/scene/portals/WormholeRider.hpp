@@ -16,6 +16,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -176,6 +177,40 @@ namespace engine::scene {
 
 	// Appends every resolved cross-world pair in this store.
 	void GatherWormholeRoutes(const ecs::Store &store, std::vector<WormholeRoute> &out);
+
+	// One camera-arm piece past a stand-in mouth, cast in the far world. The
+	// stand-in sits where the far mouth is, so the piece is in the far
+	// world's coordinates as it is.
+	//
+	// @since v0.26
+	struct WormholeFarCast {
+		// The stand-in the piece leaves through.
+		ecs::Entity StandIn;
+		// The far world, as `WormholeState::RemoteWorld` names it.
+		core::Name World;
+		core::Vector3 Origin;
+		// Unit length.
+		core::Vector3 Direction;
+		float Length = 0.0f;
+		// The answer: whether a solid surface is within `Length`, and where.
+		bool Hit = false;
+		core::Vector3 HitPosition;
+		core::Vector3 HitNormal;
+	};
+
+	// Far-world casts a world's camera scripts asked for, and the host's
+	// answers. A resource. `physics::AskWormholeArm` writes `Asked`, one per
+	// stand-in, and reads `Answered`; a host holding the far worlds calls
+	// `physics::ServeWormholeFarCasts` between frames, which answers what was
+	// asked and clears it. Never saved: world names are process-local.
+	//
+	// @since v0.26
+	struct WormholeFarCasts {
+		std::array<WormholeFarCast, MAX_SCENE_WORMHOLES> Asked{};
+		uint32_t AskedCount = 0;
+		std::array<WormholeFarCast, MAX_SCENE_WORMHOLES> Answered{};
+		uint32_t AnsweredCount = 0;
+	};
 
 	// Bookkeeping for things moved by an owner rather than by physics: a
 	// camera's controller, a script or a tween. A relative owner (a fly

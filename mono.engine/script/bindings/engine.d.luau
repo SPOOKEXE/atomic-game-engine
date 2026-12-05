@@ -4196,6 +4196,8 @@ declare extern type Workspace extends WorldRoot with
 		ExitPosition: Vector3?,
 		ExitDirection: Vector3?,
 		ExitLength: number?,
+		ExitWorld: string?,
+		FarDistance: number?,
 	}?
 	function RaycastThroughPortals(self, origin: Vector3, direction: Vector3, params: RaycastParams?): {
 		Instance: Instance,

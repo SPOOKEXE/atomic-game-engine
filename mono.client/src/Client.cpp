@@ -3732,6 +3732,9 @@ namespace client {
 		// A replica's runtime starts before the server's scripts say which
 		// language they are in; switch it, between ticks, once they have.
 		AdoptReplicaLanguages();
+		// Camera arms that left last frame through a mouth into another world
+		// are cast there now, between ticks, for this frame's camera to read.
+		ServeWormholeFarCasts(*Universe_);
 		// A normal data-factory tick is a completed world boundary before queued
 		// lifecycle work. Capture it now so a following pause or manual Step cannot
 		// relabel its audio with a later scene state.

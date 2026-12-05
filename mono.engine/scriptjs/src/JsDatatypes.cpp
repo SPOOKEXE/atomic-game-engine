@@ -876,14 +876,16 @@ namespace engine::script {
 		//
 		// The JavaScript twin of the Luau method: an object with
 		// `EntryDistance`, `Exits`, and when it exits `ExitPosition`,
-		// `ExitDirection` and `ExitLength`, or null when the arm enters no mouth.
+		// `ExitDirection` and `ExitLength`, plus `ExitWorld` and `FarDistance`
+		// for an arm leaving into another world, or null when the arm enters
+		// no mouth.
 		JSValue WorkspaceGetWormholeArm(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
 			if (argc < 2) return JS_ThrowTypeError(context, "GetWormholeArm needs an origin and a direction");
 			const core::Vector3 *origin = AsVector3(context, argv[0]);
 			const core::Vector3 *travel = AsVector3(context, argv[1]);
 			if (origin == nullptr || travel == nullptr)
 				return JS_ThrowTypeError(context, "GetWormholeArm needs two Vector3s");
-			const auto arm = physics::TraceWormholeArm(*JsOf(context).World, *origin, *origin + *travel);
+			const auto arm = physics::AskWormholeArm(*JsOf(context).World, *origin, *origin + *travel);
 			if (!arm.has_value()) return JS_NULL;
 			JSValue result = JS_NewObject(context);
 			JS_SetPropertyStr(context, result, "EntryDistance", JS_NewFloat64(context, arm->EntryDistance));
@@ -893,6 +895,14 @@ namespace engine::script {
 				JS_SetPropertyStr(context, result, "ExitDirection", MakeVector3(context, arm->ExitDirection));
 				JS_SetPropertyStr(context, result, "ExitLength", JS_NewFloat64(context, arm->ExitLength));
 			}
+			if (arm->ExitWorld.IsValid()) {
+				const std::string_view world = arm->ExitWorld.Text();
+				JS_SetPropertyStr(
+					context, result, "ExitWorld", JS_NewStringLen(context, world.data(), world.size())
+				);
+			}
+			if (arm->FarDistance)
+				JS_SetPropertyStr(context, result, "FarDistance", JS_NewFloat64(context, *arm->FarDistance));
 			return result;
 		}
 

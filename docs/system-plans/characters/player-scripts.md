@@ -89,8 +89,24 @@ Inside the orbit:
   cast up to `EntryDistance`, then from `ExitPosition` along `ExitDirection`
   for `ExitLength`; a blocker there sets the arm to `EntryDistance` plus the
   throat plus the far reach. A wall behind the near mouth does not pull the
-  arm in; one past the far mouth does. An arm that ends inside the throat, or
-  leaves through another world's mouth, is not cast past the entry.
+  arm in; one past the far mouth does. An arm that ends inside the throat is
+  not cast past the entry.
+- **Cross-world mouths.** An arm that leaves through a stand-in also gets
+  `ExitWorld`; its exit is in the far world's coordinates, because the
+  stand-in sits where the far mouth is. The script cannot cast in another
+  world, and the worlds tick and present on separate lanes, so the binding
+  (`physics::AskWormholeArm`) records the far piece in
+  `scene::WormholeFarCasts`, one per stand-in. Between ticks the client
+  (`client::ServeWormholeFarCasts`) resolves each named world the way a
+  wormhole face is resolved, casts the piece there with
+  `physics::RaycastWormholeFarCast` (no triggers, no `IgnorePoppercam`), and
+  stores the hit. The next frame's arm gets `FarDistance`, the old hit's
+  plane met along the new piece, and the camera stops `OCCLUSION_MARGIN`
+  short of it. The answer is one frame old and nothing in the far world is
+  faded. A far world that lives only in another process (its faces come from
+  a remote producer) gets no answer, so the arm is not pulled in; that needs
+  the producer to answer casts as it answers cameras. Studio's play loop does
+  not serve far casts yet.
 - **Subject.** While `CameraSubjectAutomatic` is true the module sets
   `CameraSubject` to the local player's active character's `Humanoid` (and puts
   the flag back), so respawns, possession swaps and characters that arrive over
@@ -449,8 +465,10 @@ With `LoadDefaultPlayerScripts = false` the characters only fall (see
   the authority's intent through the move-input codec, focus loss stops
   movement, `Player:Move` on the server steers the active character, a thumb
   on the left half walks and the jump button jumps, a pinch zooms and a
-  right-half drag turns the camera, and a wall past a wormhole's far mouth
-  pulls the arm in while one behind the near mouth does not.
+  right-half drag turns the camera, a wall past a wormhole's far mouth
+  pulls the arm in while one behind the near mouth does not, and a wall past
+  a cross-world mouth's far mouth, in the far world, pulls it in once the
+  far cast is answered and lets it ease out when removed.
 - Touch input (`engine.input.translate`, `engine.scripthost` `[touch]`,
   `engine.control` input tools): fingers, taps, pinches, focus loss and
   synthetic cancellation in the translator; the five touch signals in both

@@ -28,6 +28,7 @@
 #include <engine/physics/Clock.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/physics/Query.hpp>
+#include <engine/physics/Wormholes.hpp>
 #include <engine/render/portal/PortalDraws.hpp>
 #include <engine/render/presentation/Animation.hpp>
 #include <engine/replication/SnapshotBuffer.hpp>
@@ -516,6 +517,40 @@ namespace client {
 		engine::core::Metrics::Count("product.portal.captures", progress.Rendered);
 		engine::core::Metrics::Count("product.portal.replies", progress.Sent);
 		// A missing face leaves its cube's last import.
+	}
+
+	size_t ServeWormholeFarCasts(engine::world::Universe &universe) {
+		std::vector<engine::world::WorldId> asking;
+		for (const engine::world::WorldId candidate : universe.Worlds()) {
+			if (universe.IsRemote(candidate)) continue;
+			universe.Enter(candidate, [&](Store &store) {
+				const auto *casts = store.HasResource<engine::scene::WormholeFarCasts>()
+										? store.Resource<engine::scene::WormholeFarCasts>()
+										: nullptr;
+				if (casts != nullptr && (casts->AskedCount != 0 || casts->AnsweredCount != 0))
+					asking.push_back(candidate);
+			});
+		}
+		if (asking.empty()) return 0;
+		std::vector<WorldIdentity> worlds;
+		SurveyWorlds(universe, worlds);
+		size_t answered = 0;
+		for (const engine::world::WorldId world : asking) {
+			universe.Enter(world, [&](Store &near) {
+				answered +=
+					engine::physics::ServeWormholeFarCasts(near, [&](engine::scene::WormholeFarCast &cast) {
+						const engine::world::WorldId far = ResolveDestinationWorld(worlds, world, cast.World);
+						if (!far.IsValid() || universe.IsRemote(far)) return false;
+						bool reached = false;
+						universe.Enter(far, [&](Store &store) {
+							engine::physics::RaycastWormholeFarCast(store, cast);
+							reached = true;
+						});
+						return reached;
+					});
+			});
+		}
+		return answered;
 	}
 
 	namespace {

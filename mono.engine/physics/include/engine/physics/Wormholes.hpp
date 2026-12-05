@@ -28,6 +28,8 @@
 // reaches the stand-in's flat sheet is held at the edge of the throat rather
 // than released here; `script`'s wormhole transfer seals it (`Sealed`, no
 // longer stepped) and the far world's server continues it from that state.
+// A camera arm through a stand-in asks its host to cast the far piece in the
+// far world (`AskWormholeArm`, `ServeWormholeFarCasts`).
 //
 // Observers: the authority publishes each body rider as `scene::WormholeRiding`;
 // a replica adopts one for a body it predicts (simulates, owns through
@@ -35,12 +37,14 @@
 //
 // @tier L8 · shared
 
+#include <engine/core/Name.hpp>
 #include <engine/core/types/CFrame.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
 
 #include <cstddef>
+#include <functional>
 #include <optional>
 
 namespace engine::physics {
@@ -80,15 +84,23 @@ namespace engine::physics {
 	struct WormholeArm {
 		// How far along the arm it enters the mouth, in metres.
 		float EntryDistance = 0.0f;
-		// Whether the arm comes out of a mouth this world owns. False when the
-		// arm ends inside the throat, or leaves through another world's mouth.
+		// Whether the arm comes out of the far mouth. False when it ends
+		// inside the throat.
 		bool Exits = false;
-		// Where it comes out.
+		// Where it comes out. For a cross-world pair this is the stand-in's
+		// place, which is the far mouth's in the far world's coordinates.
 		core::Vector3 ExitPosition;
 		// Which way it is heading there, unit length.
 		core::Vector3 ExitDirection;
 		// How much of the arm is left past `ExitPosition`, in metres.
 		float ExitLength = 0.0f;
+		// The world the far piece is in when it leaves through a stand-in;
+		// invalid when the far mouth is in this world.
+		core::Name ExitWorld;
+		// For a far piece in `ExitWorld`: how far along it the far world's
+		// first solid surface is, from the host's last answer
+		// (`AskWormholeArm`). Empty when it is clear, or not answered yet.
+		std::optional<float> FarDistance;
 	};
 
 	// Follows a camera arm from `from` to `to` through the first mouth it
@@ -100,11 +112,37 @@ namespace engine::physics {
 	// one past the exit mouth is. The arm length that reaches a point
 	// `distance` past the exit is `EntryDistance + throat + distance`, where
 	// the throat is the arm's whole length less `EntryDistance` and
-	// `ExitLength`.
+	// `ExitLength`. An arm leaving through a stand-in names `ExitWorld`; its
+	// far part is in that world, so this world cannot cast it.
 	//
 	// @return Empty when the arm enters no mouth, or when there are none.
 	std::optional<WormholeArm>
 	TraceWormholeArm(const ecs::Store &store, const core::Vector3 &from, const core::Vector3 &to);
+
+	// `TraceWormholeArm`, and for an arm leaving through a stand-in, asks for
+	// its far piece to be cast in the far world (`scene::WormholeFarCasts`,
+	// one ask per stand-in, the latest kept) and fills `FarDistance` from the
+	// last answer for that stand-in. The answer is a frame old, so it is
+	// carried to this frame's piece as the plane of the surface it found:
+	// a wall the arm sweeps across keeps its distance right as the arm turns.
+	// What `workspace:GetWormholeArm` calls.
+	std::optional<WormholeArm>
+	AskWormholeArm(ecs::Store &store, const core::Vector3 &from, const core::Vector3 &to);
+
+	// Answers and clears `store`'s asked far casts, for a host that holds the
+	// far worlds, between frames and outside every tick. `cast` fills a
+	// cast's answer in its far world (`RaycastWormholeFarCast`) and returns
+	// false when that world is not here; such a cast gets no answer.
+	//
+	// @return How many casts were answered.
+	size_t
+	ServeWormholeFarCasts(ecs::Store &store, const std::function<bool(scene::WormholeFarCast &cast)> &cast);
+
+	// Casts `cast`'s piece in `far`, the world it names, and fills its
+	// answer: the first collider that is not a trigger (`CanCollide` false)
+	// and not tagged `IgnorePoppercam`, which is what the default camera
+	// looks through in its own world.
+	void RaycastWormholeFarCast(const ecs::Store &far, scene::WormholeFarCast &cast);
 
 	// Installs the three systems above.
 	void RegisterWormholeSystems(ecs::Scheduler &scheduler);
