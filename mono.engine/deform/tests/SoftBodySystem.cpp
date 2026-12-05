@@ -673,3 +673,109 @@ TEST_CASE("a MeshCloth meets the DeformColliders of its group in its own model o
 	CHECK(run(true) > 8.9f);
 	CHECK(run(false) < 8.0f);
 }
+
+namespace {
+	// Each MeshCloth vertex in the frame of the sheet's part.
+	std::vector<Vector3> InPartFrame(Sheet &sheet) {
+		const auto vertices = deform::DeformedVertices(sheet.Store, sheet.Cloth);
+		REQUIRE(vertices);
+		const core::CFrame frame = sheet.Store.Get<scene::Transform>(sheet.Part)->Frame;
+		std::vector<Vector3> out;
+		for (const Vector3 &v : *vertices)
+			out.push_back(frame.PointToObjectSpace(v));
+		return out;
+	}
+
+	float Furthest(const std::vector<Vector3> &a, const std::vector<Vector3> &b) {
+		float most = 0.0f;
+		for (size_t i = 0; i < a.size() && i < b.size(); ++i)
+			most = std::max(most, std::sqrt((a[i] - b[i]).MagnitudeSquared()));
+		return most;
+	}
+}
+
+TEST_CASE("with no world inertia a MeshCloth turns with its part and keeps its shape", "[deform]") {
+	Sheet sheet;
+	sheet.Store.GetMutable<scene::MeshCloth>(sheet.Cloth)->Gravity = Vector3();
+	sheet.Store.GetMutable<scene::DeformInertia>(sheet.Cloth)->WorldInertia = 0.0f;
+	sheet.Run(2);
+	const std::vector<Vector3> rest = InPartFrame(sheet);
+	for (int i = 0; i < 600; ++i) {
+		auto *transform = sheet.Store.GetMutable<scene::Transform>(sheet.Part);
+		transform->Frame = core::CFrame(Vector3(0, 10, 0)) *
+						   core::CFrame::FromAxisAngle(Vector3(0, 1, 0), 3.0f * float(i + 1) / 60.0f);
+		sheet.Run(1);
+	}
+	CHECK(Furthest(InPartFrame(sheet), rest) < 1e-3f);
+}
+
+TEST_CASE("a teleport kept carries a MeshCloth along exactly, a felt one drags it", "[deform]") {
+	// The same swinging sheet with its part left in place, and jumped 50 studs:
+	// kept, it swings on exactly as the one left in place does.
+	auto run = [](scene::DeformTeleportMode mode, bool jump) {
+		Sheet sheet;
+		auto *inertia = sheet.Store.GetMutable<scene::DeformInertia>(sheet.Cloth);
+		inertia->TeleportDistance = 10.0f;
+		inertia->TeleportMode = mode;
+		sheet.Run(30);
+		if (jump)
+			sheet.Store.GetMutable<scene::Transform>(sheet.Part)->Frame = core::CFrame(Vector3(50, 10, 0));
+		sheet.Run(5);
+		return InPartFrame(sheet);
+	};
+	const std::vector<Vector3> stayed = run(scene::DeformTeleportMode::Keep, false);
+	CHECK(Furthest(run(scene::DeformTeleportMode::Keep, true), stayed) < 1e-3f);
+	CHECK(Furthest(run(scene::DeformTeleportMode::None, true), stayed) > 5.0f);
+}
+
+TEST_CASE("a world speed limit carries the motion past it", "[deform]") {
+	Sheet sheet;
+	sheet.Store.GetMutable<scene::MeshCloth>(sheet.Cloth)->Gravity = Vector3();
+	sheet.Store.GetMutable<scene::DeformInertia>(sheet.Cloth)->WorldSpeedLimit = 2.0f;
+	sheet.Run(2);
+	// The part runs off at 40 studs a second: the free cloth trails behind
+	// it at no more than 2 studs a second, so after a second it is within
+	// about 2 studs of where it hung.
+	const std::vector<Vector3> rest = InPartFrame(sheet);
+	for (int i = 0; i < 60; ++i) {
+		sheet.Store.GetMutable<scene::Transform>(sheet.Part)->Frame =
+			core::CFrame(Vector3(40.0f * float(i + 1) / 60.0f, 10, 0));
+		sheet.Run(1);
+	}
+	CHECK(Furthest(InPartFrame(sheet), rest) < 2.2f);
+}
+
+TEST_CASE("max distance and a backstop hold MeshCloth vertices near their animated places", "[deform]") {
+	Sheet sheet;
+	auto *limits = sheet.Store.GetMutable<scene::ClothLimits>(sheet.Cloth);
+	limits->MaxDistance = 0.5f;
+	sheet.Run(120);
+	// Gravity would hang the sheet 4 studs down; none goes further than 0.5
+	// from where the part puts it.
+	const std::vector<Vector3> hung = InPartFrame(sheet);
+	Sheet flat;
+	flat.Store.GetMutable<scene::MeshCloth>(flat.Cloth)->Enabled = false;
+	float most = 0.0f;
+	for (size_t v = 0; v < hung.size(); ++v) {
+		const int x = int(v % 9), y = int(v / 9);
+		const Vector3 place(-2 + x * 0.5f, 0, -2 + y * 0.5f);
+		most = std::max(most, std::sqrt((hung[v] - place).MagnitudeSquared()));
+	}
+	CHECK(most <= 0.5f + 1e-3f);
+
+	// A backstop sphere of radius 1 set 0.1 behind each place (behind is up:
+	// the sheet's triangles face down): a vertex put inside its sphere is out
+	// of it after one step.
+	Sheet backed;
+	backed.Store.GetMutable<scene::MeshCloth>(backed.Cloth)->Gravity = Vector3();
+	auto *stop = backed.Store.GetMutable<scene::ClothLimits>(backed.Cloth);
+	stop->BackstopRadius = 1.0f;
+	stop->BackstopDistance = 0.1f;
+	backed.Run(2);
+	const Vector3 place(0, 10, 0), centre = place + Vector3(0, 1.1f, 0);
+	REQUIRE(deform::PlaceVertex(backed.Store, backed.Cloth, 4 * 9 + 4, place + Vector3(0, 0.5f, 0)));
+	backed.Run(1);
+	const auto after = deform::DeformedVertices(backed.Store, backed.Cloth);
+	REQUIRE(after);
+	CHECK(std::sqrt(((*after)[4 * 9 + 4] - centre).MagnitudeSquared()) >= 1.0f - 1e-3f);
+}

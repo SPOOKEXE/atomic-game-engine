@@ -32,6 +32,7 @@
 #include <engine/ecs/Entity.hpp>
 #include <engine/ecs/StoreFwd.hpp>
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -149,6 +150,13 @@ namespace engine::scene {
 	// rounded), or with -1 the joint slot with the largest skin weight; 0 for
 	// every vertex when the mesh has neither. False when the mesh is gone.
 	bool VertexLabels(const ecs::Store &store, ecs::Entity mesh, int channel, std::vector<uint16_t> &out);
+
+	// Every vertex's value in attribute channel `channel` (0 to 3) of an
+	// EditableMesh, or false when the mesh is gone, is not editable or the
+	// channel is empty.
+	bool VertexAttributes(
+		const ecs::Store &store, ecs::Entity mesh, int channel, std::vector<std::array<float, 4>> &out
+	);
 
 	// A mesh's shape captured once, so it can be posed later even after the
 	// mesh's own positions have been written (an in-place soft body does).
