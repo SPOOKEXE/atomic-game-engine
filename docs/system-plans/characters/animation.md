@@ -293,10 +293,13 @@ Animate.StopAction(character, "Action", 0.1)
 track, or nil before the character's first step. A stun-like override is a
 `FullBody` action: it hides locomotion and its markers until it ends, and the
 cancelled upper-body action never resumes or fires a later marker.
-`Animate.SetGraph(node)` replaces the graph and `Animate.SetClip(name,
-animation)` one clip for every character; either rebuilds each runtime once,
-dropping its marker connections and actions. `Animate.GetRuntime(character)`
-hands game code the runtime for `ConnectMarker` and `Describe`.
+`Animate.SetGraph(graph)` replaces the graph (a `ModuleScript` returning the
+node, a node table, or nil for the default) and `Animate.SetClip(name,
+animation)` one clip (nil restores it) for every character; either rebuilds
+each runtime once, dropping its marker connections and actions. Called on the
+server, both reach predicting clients (see [Prediction](#prediction)).
+`Animate.GetRuntime(character)` hands game code the runtime for
+`ConnectMarker` and `Describe`.
 
 `PlayerModule.Animations` builds the clips procedurally in Luau on first use
 (`Idle`, `Walk`, `Run`, `WalkBackward`, `StrafeLeft`, `StrafeRight`, `Jump`,
@@ -306,8 +309,9 @@ and three quarters of every locomotion and climb cycle and at the start of
 `Land`) and keeps them in
 `ReplicatedStorage.DefaultAnimations`, one `AnimationBuffer` per clip shared by
 every character; a world that already holds that folder uses what is there.
-`Animations.Set(name, animation)` swaps one. An `Idle2` variant, `Sit`, the
-tool-holding pose and the `Emote` slot are later.
+`Animations.Set(name, animation)` swaps one in the calling runtime only; a
+change predicting clients must see goes through `Animate.SetClip`. An `Idle2`
+variant, `Sit`, the tool-holding pose and the `Emote` slot are later.
 
 `Animate` runs on the authority, its tracks replicate, and clients sample
 them. The predicting client also runs it for its own character; see
@@ -363,9 +367,37 @@ Reconciliation:
 
 The predicting client's `Animate` waits for `ReplicatedStorage.DefaultAnimations`
 (`Animations.Ready`) so its tracks name the authority's clips.
-`Animate.SetGraph` and `SetClip` must run on both sides (a module both
-require). Otherwise the client predicts the default graph, and an authority
-track whose clip it does not hold draws beside it.
+
+**The graph and clip choices replicate as data.** On the server, `SetGraph`
+and `SetClip` write `ReplicatedStorage.AnimateGraph` in one call, so it
+crosses in one snapshot:
+
+| Row | Holds |
+|---|---|
+| `AnimateGraph` (`Folder`) | attribute `Revision`, bumped on each write |
+| `AnimateGraph.Graph` (`ObjectValue`) | the graph `ModuleScript`, or nil |
+| `AnimateGraph.Clips.<name>` (`ObjectValue`) | the `Animation` that replaces clip `<name>` |
+
+Before each predicted `Animate`, the client reads `Revision`. When it
+changed, the client requires the module, takes the clips, and rebuilds its
+runtime once on the next plan. Its local tracks then name the same
+`Animation` rows as the authority's tracks, so presentation hides the
+authority's copies as before. An `Animation` with no parent is parented under
+its `ObjectValue` so it replicates. An `Animation` in a place that does not
+replicate (`ServerStorage`) arrives as nil, and the client keeps its default
+for that clip. A graph module that fails to require leaves the revision
+unread, and the next step tries again.
+
+A graph given as a node table (built by a function) cannot cross as data.
+`Graph` stays nil and the client predicts its own graph. A game that builds
+its graph in code returns the node from a `ModuleScript` in
+`ReplicatedStorage` and passes that module to `SetGraph`.
+
+`SetGraph` and `SetClip` called on the client change only that client's
+graph, for cosmetic graphs. Field by field, the client's call wins: a local
+graph over the replicated graph, a local clip over the replicated clip of the
+same name. A local clip that the authority does not play leaves the
+authority's track of that name drawn beside the local one.
 
 ## Animation LOD
 
@@ -416,7 +448,12 @@ covers prediction: with acknowledgements twelve ticks late and every one a
 correction, the local walk track fades in before the first acknowledgement
 while the authority's row still says idle, each footstep the local head crosses
 fires once, the authority's crossings fire nothing, and another player's
-replicated track is unchanged.
+replicated track is unchanged; a graph module and a `Walk` clip that only the
+authority sets reach the client's local tracks on the next predicted step,
+the old walk is destroyed, the module's graph sets the new track's rate, and
+each footstep of the new clip fires once. `client.replica.arrival` carries the
+same `SetGraph` and `SetClip` writes over a loopback connection and checks
+that the client can require the module and resolve the clip.
 
 A release profile of tracks sampled per frame and per tier, `Animate` time per
 character, graph updates that changed no weight, marker events, throttled

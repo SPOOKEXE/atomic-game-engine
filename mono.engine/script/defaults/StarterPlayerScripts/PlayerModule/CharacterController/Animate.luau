@@ -6,9 +6,10 @@
 -- each new predicted step of its own character (ctx.Predicting), never per
 -- replayed input. There `LoadAnimation` gives the graph client-local tracks:
 -- the client's clock advances them and fires their markers, and they are
--- drawn in place of the authority's tracks of the same clips. A graph or clip
--- change made with SetGraph or SetClip must run on both sides (a module both
--- require), or the client predicts the default graph.
+-- drawn in place of the authority's tracks of the same clips. The authority
+-- publishes its SetGraph and SetClip choices to ReplicatedStorage.AnimateGraph
+-- and a predicting client rebuilds its graph from them (see "Replicated
+-- graph" below), so a server-side change reaches the client's prediction.
 --
 -- ctx fields read: Character (the model), Animator (optional; found under the
 -- character's Humanoid otherwise), Graph (optional per-character table the
@@ -28,11 +29,11 @@
 -- comes from ctx, so a character facing one way and moving another (shift
 -- lock, first person) strafes or backpedals.
 --
--- Customising, from any server script (and the same module on the client
--- for SetGraph and SetClip, see above):
+-- Customising, from any server script:
 --   local Animate = require(PlayerModule.CharacterController.Animate)
---   Animate.SetGraph(myGraph)                -- an AnimationGraph node tree; nil restores the default
---   Animate.SetClip("Run", myAnimation)      -- swap one clip, keep the graph
+--   Animate.SetGraph(graphModule)            -- a ModuleScript returning an AnimationGraph node; nil restores the default
+--   Animate.SetGraph(myGraph)                -- a node tree: this runtime only, it does not replicate
+--   Animate.SetClip("Run", myAnimation)      -- swap one clip, keep the graph; nil restores it
 --   Animate.PlayAction(character, "Reload")  -- upper body over locomotion
 --   Animate.PlayAction(character, "Stun", { Slot = "FullBody" })  -- full body; cancels other slots
 --   Animate.StopAction(character)            -- slot "Action" unless named
@@ -40,6 +41,21 @@
 --   AnimationGraph.ConnectMarker(runtime, "Footstep", function(clip) ... end)
 -- Characters pick a graph or clip change up on their next Step; their tracks
 -- are rebuilt once, which drops marker connections and playing actions.
+--
+-- Replicated graph: on the server, SetGraph and SetClip write
+-- ReplicatedStorage.AnimateGraph, a Folder with a "Revision" attribute, an
+-- ObjectValue "Graph" (the ModuleScript, or nil) and a Folder "Clips" of
+-- ObjectValues named by clip, each holding its Animation. An Animation with
+-- no parent is parented under its ObjectValue so it replicates; one under a
+-- place that does not replicate (ServerStorage) reaches the client as nil and
+-- the client keeps its default for that clip. A predicting client reads the
+-- folder before each Step and rebuilds its graph when Revision changes. A
+-- graph given as a node table cannot cross: the folder's Graph stays nil and
+-- the client predicts its own graph. SetGraph and SetClip called on the client
+-- change only that client's graph (cosmetic) and win over the replicated
+-- choice field by field: a local graph over the replicated one, a local clip
+-- over the replicated clip of that name. A local clip the authority does not
+-- play leaves the authority's track of that name drawn beside it.
 local AnimationGraph = require(script.Parent.Parent.AnimationGraph)
 local Animations = require(script.Parent.Parent.Animations)
 
@@ -130,8 +146,20 @@ function Animate.DefaultGraph(): AnimationGraph.Node
 	})
 end
 
+local RunService = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+-- Name of the replicated description under ReplicatedStorage.
+Animate.ReplicatedName = "AnimateGraph"
+
+-- What this runtime set with SetGraph and SetClip.
 local definition: AnimationGraph.Node? = nil
+local definitionModule: ModuleScript? = nil
 local overrides: { [string]: Instance } = {}
+-- What the authority published, as a predicting client last read it.
+local replicatedDefinition: AnimationGraph.Node? = nil
+local replicatedOverrides: { [string]: Instance } = {}
+local replicatedRevision = 0
 local plan: AnimationGraph.Plan? = nil
 local planRevision = 0
 local compiledAt = -1
@@ -143,15 +171,118 @@ type Holder = { Runtime: AnimationGraph.Runtime?, Parameters: AnimationGraph.Par
 local holders: { [Instance]: Holder } = setmetatable({}, { __mode = "k" }) :: any
 local byCharacter: { [Instance]: Instance } = setmetatable({}, { __mode = "k" }) :: any
 
--- Replaces the graph for every character; nil restores the default.
-function Animate.SetGraph(graph: AnimationGraph.Node?)
-	definition = graph
-	planRevision += 1
+-- The node a graph ModuleScript returns.
+local function graphOf(module: ModuleScript): AnimationGraph.Node
+	local graph = require(module) :: any
+	assert(type(graph) == "table", `Animate: {module:GetFullName()} must return an AnimationGraph node`)
+	return graph
 end
 
--- Replaces one clip by name for every character.
-function Animate.SetClip(name: string, animation: Instance)
+-- Writes this runtime's graph and clip choices to ReplicatedStorage for
+-- predicting clients, in one call so they cross in one tick.
+local function publish()
+	local folder = ReplicatedStorage:FindFirstChild(Animate.ReplicatedName)
+	if folder == nil then
+		local made = Instance.new("Folder")
+		made.Name = Animate.ReplicatedName
+		local graph = Instance.new("ObjectValue")
+		graph.Name = "Graph"
+		graph.Parent = made
+		local clips = Instance.new("Folder")
+		clips.Name = "Clips"
+		clips.Parent = made
+		made.Parent = ReplicatedStorage
+		folder = made
+	end
+	assert(folder ~= nil)
+	local graph = folder:FindFirstChild("Graph") :: ObjectValue
+	graph.Value = definitionModule :: any
+	local clips = folder:FindFirstChild("Clips") :: Instance
+	for _, value in clips:GetChildren() do
+		if overrides[value.Name] == nil then
+			value:Destroy()
+		end
+	end
+	for name, animation in overrides do
+		local value = clips:FindFirstChild(name) :: ObjectValue?
+		if value == nil then
+			local made = Instance.new("ObjectValue")
+			made.Name = name
+			made.Parent = clips
+			value = made
+		end
+		assert(value ~= nil)
+		if animation.Parent == nil then
+			animation.Parent = value
+		end
+		value.Value = animation
+	end
+	folder:SetAttribute("Revision", ((folder:GetAttribute("Revision") :: number?) or 0) + 1)
+end
+
+-- Replaces the graph for every character; nil restores the default. A
+-- ModuleScript returning the node replicates to predicting clients; a node
+-- table stays in this runtime.
+function Animate.SetGraph(graph: (AnimationGraph.Node | ModuleScript)?)
+	if typeof(graph) == "Instance" then
+		local module = graph :: ModuleScript
+		definition = graphOf(module)
+		definitionModule = module
+	else
+		definition = graph :: AnimationGraph.Node?
+		definitionModule = nil
+	end
+	planRevision += 1
+	if RunService:IsServer() then
+		publish()
+	end
+end
+
+-- Replaces one clip by name for every character; nil restores the default.
+function Animate.SetClip(name: string, animation: Instance?)
 	overrides[name] = animation
+	planRevision += 1
+	if RunService:IsServer() then
+		publish()
+	end
+end
+
+-- On a predicting client: reads ReplicatedStorage.AnimateGraph when its
+-- Revision changed since the last read. A graph module that fails to require
+-- leaves the revision unread, so the next Step tries again.
+local function readReplicated()
+	local folder = ReplicatedStorage:FindFirstChild(Animate.ReplicatedName)
+	if folder == nil then
+		return
+	end
+	local revision = (folder:GetAttribute("Revision") :: number?) or 0
+	if revision == replicatedRevision then
+		return
+	end
+	local graph = folder:FindFirstChild("Graph") :: ObjectValue?
+	local module = if graph ~= nil then graph.Value else nil
+	local node: AnimationGraph.Node? = nil
+	if module ~= nil and module:IsA("ModuleScript") then
+		local ok, result = pcall(graphOf, module :: ModuleScript)
+		if not ok then
+			warn(`Animate: replicated graph {module:GetFullName()} failed: {result}`)
+			return
+		end
+		node = result
+	end
+	local clips: { [string]: Instance } = {}
+	local held = folder:FindFirstChild("Clips")
+	if held ~= nil then
+		for _, value in held:GetChildren() do
+			local animation = if value:IsA("ObjectValue") then (value :: ObjectValue).Value else nil
+			if animation ~= nil then
+				clips[value.Name] = animation
+			end
+		end
+	end
+	replicatedDefinition = node
+	replicatedOverrides = clips
+	replicatedRevision = revision
 	planRevision += 1
 end
 
@@ -164,10 +295,13 @@ local function currentPlan(): AnimationGraph.Plan
 		return compiled
 	end
 	clips = table.clone(Animations.Get())
+	for name, animation in replicatedOverrides do
+		clips[name] = animation
+	end
 	for name, animation in overrides do
 		clips[name] = animation
 	end
-	compiled = AnimationGraph.Compile(definition or Animate.DefaultGraph(), clips)
+	compiled = AnimationGraph.Compile(definition or replicatedDefinition or Animate.DefaultGraph(), clips)
 	plan = compiled
 	compiledAt = revision
 	assert(compiled ~= nil)
@@ -290,8 +424,11 @@ function Animate.Step(ctx: any)
 	end
 	-- A predicting client plays the authority's clips, so it waits for them
 	-- to arrive rather than building its own.
-	if ctx.Predicting and not Animations.Ready() then
-		return
+	if ctx.Predicting then
+		if not Animations.Ready() then
+			return
+		end
+		readReplicated()
 	end
 	local current = currentPlan()
 	local holder: Holder = ctx.Graph or holders[animator] or {}

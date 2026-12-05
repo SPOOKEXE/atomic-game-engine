@@ -38,6 +38,7 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/SourceCache.hpp>
@@ -981,4 +982,61 @@ TEST_CASE("an unchanged script costs nothing per tick", "[client][replication][s
 	}
 
 	CHECK(bytes == 0);
+}
+
+TEST_CASE(
+	"an authority's animation graph and clip choices arrive where its predicting client reads them",
+	"[client][replication][animation]"
+) {
+	Link link;
+	REQUIRE(engine::script::InstallDefaultPlayerScripts(link.World) != NULL_ENTITY);
+	const Entity storage =
+		engine::scene::ServiceOf(link.World, engine::ecs::Classes::Find(Name("ReplicatedStorage")));
+	REQUIRE(storage != NULL_ENTITY);
+	engine::script::SourceCache cache;
+	if (const auto *held = link.World.Resource<engine::script::SourceCache>()) {
+		cache = *held;
+	}
+	cache.Set(Name("WalkGraph.luau"), "return { Probe = 'graph' }\n");
+	link.World.SetResource(cache);
+	const Entity module = engine::script::MakeModule(link.World, "WalkGraph.luau", "WalkGraph");
+	REQUIRE(module != NULL_ENTITY);
+	REQUIRE(link.World.SetParent(module, storage));
+	REQUIRE(link.Join());
+	link.Settle(10);
+
+	// A server script swaps Walk for a new, unparented Animation and the graph
+	// for the module, after the join, so they cross as one delta.
+	const bool swapped = link.WorldScripts->Run(R"(
+local PlayerModule = game:GetService('StarterPlayer'):FindFirstChild('StarterPlayerScripts'):FindFirstChild('PlayerModule')
+local Animate = require(PlayerModule:FindFirstChild('CharacterController'):FindFirstChild('Animate'))
+local clips = require(PlayerModule:FindFirstChild('Animations')).Get()
+local stride = Instance.new('Animation')
+stride.Name = 'Stride'
+stride.RigId = 'R6'
+stride.AnimationBuffer = clips.Run.AnimationBuffer
+Animate.SetClip('Walk', stride)
+Animate.SetGraph(game:GetService('ReplicatedStorage'):FindFirstChild('WalkGraph'))
+)");
+	INFO(link.WorldScripts->LastError());
+	REQUIRE(swapped);
+	link.Settle(3);
+
+	// What `Animate` reads on the client: the revision, the module it can
+	// require, and the clip by reference to the same Animation.
+	const bool read = link.ReplicaScripts->Run(R"(
+local storage = game:GetService('ReplicatedStorage')
+local published = storage:FindFirstChild('AnimateGraph')
+assert(published ~= nil, 'no AnimateGraph')
+assert(published:GetAttribute('Revision') == 2, `revision {published:GetAttribute('Revision')}`)
+local graph = published:FindFirstChild('Graph').Value
+assert(graph == storage:FindFirstChild('WalkGraph'), 'graph module')
+assert(require(graph).Probe == 'graph', 'graph program')
+local walk = published:FindFirstChild('Clips'):FindFirstChild('Walk')
+assert(walk.Value ~= nil and walk.Value.Name == 'Stride', 'walk clip')
+assert(walk.Value.Parent == walk, 'unparented clip kept under its value')
+assert(walk.Value.AnimationBuffer == storage:FindFirstChild('DefaultAnimations'):FindFirstChild('Run').AnimationBuffer, 'clip buffer')
+)");
+	INFO(link.ReplicaScripts->LastError());
+	CHECK(read);
 }

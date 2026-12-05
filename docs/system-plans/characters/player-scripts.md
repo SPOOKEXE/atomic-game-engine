@@ -278,8 +278,10 @@ it:
   after each new predicted step.
 
 Both sides require the same replicated `ModuleScript`, so editing it changes
-both. The binding fingerprints the controller and every `ModuleScript` under
-its parent (`PlayerModule`, which holds `AnimationGraph` and `Animations`) by
+both. Choices a server script makes at run time with `Animate.SetGraph` and
+`SetClip` cross as data in `ReplicatedStorage.AnimateGraph` (see
+[animation.md](animation.md#prediction)). The binding fingerprints the
+controller and every `ModuleScript` under its parent (`PlayerModule`, which holds `AnimationGraph` and `Animations`) by
 source key each tick; when the property or any of those sources changes, it
 drops those modules from the require cache and binds again, taking effect on
 that tick. A replica binds once every one of those modules has its program

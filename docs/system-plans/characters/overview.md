@@ -175,7 +175,7 @@ input otherwise.
 | Luau motor, states, `Step`/`Animate` binding, prediction replay | built in v0.26.2 |
 | R6 bones, track API, markers, masks, additive, sync | built in v0.26.2 |
 | Luau animation graphs and default controllers | built in v0.26.2 |
-| Animation prediction for the local character | built in v0.26.2 |
+| Animation prediction for the local character, with server graph and clip choices replicated to it | built in v0.26.2 |
 | Simulation and animation LOD tiers | built in v0.26.2 |
 | Crowd and joint-chain stress demos | built in v0.26.2 |
 | Studio tier labels, Simulation inspector (tier, animator tracks), joint cap view | built in v0.26.2 |
