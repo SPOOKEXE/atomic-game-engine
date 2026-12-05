@@ -163,6 +163,11 @@ CHARACTER:
 - [x] C02: simulation and animation LOD tiers. See [runtime](docs/system-plans/characters/runtime.md#simulation-lod) and [animation](docs/system-plans/characters/animation.md#animation-lod).
 - [x] Stress demos: a crowd of a few hundred animated, skinned characters, and long joint and weld chains where the 4,096 joint cap degrades instead of faulting. See [runtime](docs/system-plans/characters/runtime.md#stress-demos).
 
+FINAL:
+- [_] Playtest through demos and find bugs.
+- [_] Fix found bugs.
+- [_] Polish anything that looks like it needs polishing or changing.
+
 ### v0.26.3
 
 PHYSICS:
