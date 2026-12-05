@@ -14,6 +14,8 @@
 #include <engine/gui/Services.hpp>
 #include <engine/gui/Typing.hpp>
 #include <engine/render/Renderer.hpp>
+#include <engine/render/interface/InterfacePass.hpp>
+#include <engine/render/interface/ViewportFrames.hpp>
 #include <engine/render/resources/TextureTable.hpp>
 #include <engine/scripthost/Runtime.hpp>
 #include <engine/ui/Fonts.hpp>

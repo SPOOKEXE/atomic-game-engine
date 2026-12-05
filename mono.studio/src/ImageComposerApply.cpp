@@ -1,3 +1,4 @@
+#include "EditorState.hpp"
 #include "ImageComposer.hpp"
 
 #include <engine/scene/Part.hpp>

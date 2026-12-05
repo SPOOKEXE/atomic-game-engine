@@ -40,6 +40,8 @@
 #include <engine/game/CollisionContent.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/capture/SceneTextures.hpp>
+#include <engine/scene/CollisionShapes.hpp>
+#include <engine/scene/content/TextureCatalogue.hpp>
 #include <engine/ui/Metrics.hpp>
 #include <engine/ui/Prompts.hpp>
 #include <engine/ui/Theme.hpp>

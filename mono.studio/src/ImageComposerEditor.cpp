@@ -1,4 +1,5 @@
 #include "AssetPublication.hpp"
+#include "EditorState.hpp"
 #include "ImageComposer.hpp"
 
 #include <engine/assets/ContentPolicy.hpp>

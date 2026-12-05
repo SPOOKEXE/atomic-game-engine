@@ -1,3 +1,4 @@
+#include "EditorState.hpp"
 #include "LodPreview.hpp"
 #include "PropertyWidgets.hpp"
 
@@ -8,6 +9,7 @@
 #include <engine/game/Values.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
+#include <engine/scene/LevelOfDetail.hpp>
 #include <engine/scene/Tagging.hpp>
 #include <engine/scene/content/MaterialGraphs.hpp>
 #include <engine/scene/content/Shaders.hpp>

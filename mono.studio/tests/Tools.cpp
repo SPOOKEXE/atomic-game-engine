@@ -21,8 +21,10 @@
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/Game.hpp>
+#include <engine/gui/Components.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/physics/Clock.hpp>
+#include <engine/render/interface/AdornmentGeometry.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>

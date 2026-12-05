@@ -574,10 +574,19 @@ namespace studio {
 	}
 
 	Editor::Editor()
-		: State(std::make_unique<EditorState>()), Renderer(State->Renderer), Surfaces(State->Surfaces),
+		: State(std::make_unique<EditorState>()), PreviewMeshBounds(State->PreviewMeshBounds),
+		  ContentTextureFacts(State->ContentTextureFacts), ContentShapes(State->ContentShapes),
+		  ImageGraphContent(State->ImageGraphContent), AppliedImageGraphs(State->AppliedImageGraphs),
+		  Renderer(State->Renderer), Shaders(State->Shaders), ShaderInspector(State->ShaderInspector),
+		  InspectedShader(State->InspectedShader), EditableMeshes(State->EditableMeshes),
+		  EditableImages(State->EditableImages), ImageGraphMeshes(State->ImageGraphMeshes),
+		  GameInterface(State->GameInterface), ViewportImages(State->ViewportImages),
+		  UniverseFileSettings(State->UniverseFileSettings), Surfaces(State->Surfaces),
 		  DrawnInstances(State->DrawnInstances), ParticleFrames(State->ParticleFrames),
 		  AnimationPreviews(State->AnimationPreviews), FrozenVisibleInstances(State->FrozenVisibleInstances),
-		  FreeEyes(State->FreeEyes), LightPathProbes(State->LightPathProbes) {
+		  FreeEyes(State->FreeEyes), LightPathProbes(State->LightPathProbes),
+		  PreparedWorld(State->PreparedWorld), PendingUniverseOpenInfo(State->PendingUniverseOpenInfo),
+		  MaterialPreviewCompiler(State->MaterialPreviewCompiler) {
 		PlayedInput = std::make_unique<PlayedInputAdapter>();
 		ResizeViewports(DEFAULT_EXTRA_VIEWPORTS);
 	}

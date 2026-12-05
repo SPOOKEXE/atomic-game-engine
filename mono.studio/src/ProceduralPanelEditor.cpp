@@ -1,4 +1,5 @@
 #include "AssetPublication.hpp"
+#include "EditorState.hpp"
 #include "ProceduralPanel.hpp"
 
 #include <engine/assets/LocalStore.hpp>
@@ -7,6 +8,7 @@
 #include <engine/render/Renderer.hpp>
 #include <engine/render/View.hpp>
 #include <engine/render/capture/SceneTextures.hpp>
+#include <engine/render/resources/EditableMeshes.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/script/ProceduralScene.hpp>

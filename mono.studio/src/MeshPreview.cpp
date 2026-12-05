@@ -36,6 +36,8 @@
 // clones the same way - walk first, refuse with a sentence, never clone and
 // regret it.
 
+#include "EditorState.hpp"
+
 #include <engine/assets/AssetKind.hpp>
 #include <engine/assets/Builtin.hpp>
 #include <engine/assets/LocalStore.hpp>

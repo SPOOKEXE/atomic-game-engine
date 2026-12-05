@@ -48,34 +48,18 @@
 #include <engine/ecs/StoreFwd.hpp>
 #include <engine/effects/Particles.hpp>
 #include <engine/effects/Ribbon.hpp>
-#include <engine/game/Game.hpp>
 #include <engine/graph/PipelineDocument.hpp>
-#include <engine/gui/Compile.hpp>
-#include <engine/gui/Input.hpp>
 #include <engine/gui/InputContinuity.hpp>
 #include <engine/gui/SettingsMenu.hpp>
-#include <engine/imagegraph/Content.hpp>
 #include <engine/render/FrameResult.hpp>
 #include <engine/render/GroundGrid.hpp>
+#include <engine/render/ImageGraphStatistics.hpp>
 #include <engine/render/SceneLight.hpp>
 #include <engine/render/SceneTarget.hpp>
-#include <engine/render/compute/ImageGraphMeshes.hpp>
 #include <engine/render/diagnostics/DebugPanels.hpp>
 #include <engine/render/diagnostics/FrameStatistics.hpp>
-#include <engine/render/interface/AdornmentGeometry.hpp>
-#include <engine/render/interface/InterfacePass.hpp>
-#include <engine/render/interface/ViewportFrames.hpp>
 #include <engine/render/presentation/PresentationDamage.hpp>
 #include <engine/render/presentation/PresentationSchedule.hpp>
-#include <engine/render/resources/EditableImages.hpp>
-#include <engine/render/resources/EditableMeshes.hpp>
-#include <engine/render/resources/ShaderLibrary.hpp>
-#include <engine/scene/CollisionShapes.hpp>
-#include <engine/scene/Components.hpp>
-#include <engine/scene/SurfaceAppearance.hpp>
-#include <engine/scene/content/MeshCatalogue.hpp>
-#include <engine/scene/content/Shaders.hpp>
-#include <engine/scene/content/TextureCatalogue.hpp>
 #include <engine/script/Debugger.hpp>
 #include <engine/script/Host.hpp>
 #include <engine/script/Language.hpp>
@@ -165,6 +149,34 @@ namespace engine::script {
 // includes its header; `src/EditorState.hpp` defines the members.
 namespace engine::scene {
 	struct DrawInstance;
+	struct FlipbookFacts;
+	struct CollisionShapes;
+	struct SurfaceAppearance;
+	struct ShaderSource;
+	struct MeshSource;
+	struct Camera;
+}
+
+namespace engine::game {
+	struct UniverseFileOptions;
+	struct PropertyValue;
+	struct PreparedWorldImport;
+	struct InstanceDocumentIdentity;
+	struct GameInfo;
+	enum class WorldImportPhase : uint8_t;
+}
+
+namespace engine::imagegraph {
+	struct Document;
+	struct InputOverride;
+	class Content;
+}
+
+namespace engine::gui {
+	class Router;
+	struct LocalizationCache;
+	struct GuiEvent;
+	class Compiled;
 }
 
 namespace engine::render {
@@ -174,6 +186,17 @@ namespace engine::render {
 	struct SurfaceView;
 	struct ParticleFrame;
 	class LightPathGeometry;
+	class ShaderLibrary;
+	class ShaderCompiler;
+	struct ShaderCompilation;
+	class EditableMeshUploader;
+	class EditableImageUploader;
+	class ImageGraphMeshUploader;
+	class InterfacePass;
+	class ViewportFrames;
+	class AdornmentPointerRouter;
+	struct AdornmentLine;
+	class AdornmentGeometry;
 }
 
 namespace studio::frame_graph_detail {
@@ -2423,26 +2446,22 @@ namespace studio {
 		static std::string PreviewMeshName(const std::string &name);
 
 		// A mesh's true extent, for framing the camera on it.
-		struct PreviewBounds {
-			engine::core::Vector3 Centre;
-			float Radius = 1.0f;
-
-			// The material maps the preview samples, all invalid for a bare mesh.
-			//
-			// **Set for a material and left empty for a mesh**, which is the
-			// whole of the difference between the two previews: a material is
-			// the engine's sphere wearing its colour map, and a mesh is its own
-			// geometry wearing nothing. Both are one instance in one slot, so
-			// carrying the appearance on the record rather than branching in
-			// `RenderPreviewSlot` keeps that function about the camera.
-			engine::scene::SurfaceAppearance Appearance;
-		};
+		// Defined in `src/EditorState.hpp`.
+		struct PreviewBounds;
 
 		// Which meshes have been tried, and how each went.
 		std::unordered_map<std::string, PreviewState> PreviewMeshes;
 
 		// The bounds of the ones that loaded.
-		std::unordered_map<std::string, PreviewBounds> PreviewMeshBounds;
+		// The members whose types would pull heavy headers into this one,
+		// owned here and defined in `src/EditorState.hpp`. Each is reachable by
+		// its own name through a reference, so callers write `Renderer.X` as
+		// before. Declared ahead of every one of those references, which bind to
+		// it as they are built. `Shutdown` tears the renderer down explicitly,
+		// so it outliving the members declared between here and its old place
+		// changes nothing.
+		std::unique_ptr<EditorState> State;
+		std::unordered_map<std::string, PreviewBounds> &PreviewMeshBounds;
 
 		// What the preview slot should draw on its next turn, or empty.
 		std::string PreviewWanted;
@@ -3180,7 +3199,7 @@ namespace studio {
 		// world gets back the `SourceRoot` its snapshot does not carry.
 		std::unordered_map<std::string, std::string> SourceRoots;
 		std::unordered_map<uint32_t, engine::assets::AnimationData> ContentAnimationFacts;
-		std::unordered_map<uint32_t, engine::scene::FlipbookFacts> ContentTextureFacts;
+		std::unordered_map<uint32_t, engine::scene::FlipbookFacts> &ContentTextureFacts;
 
 		// The collision geometry of every mesh this session has taken in.
 		//
@@ -3198,7 +3217,7 @@ namespace studio {
 		// arch-waiver ecs-copy: `mono.server`'s `ContentShapes` argument, in the one
 		// other program that takes content in. `PrepareWorld` merges this into every
 		// world this program makes, including the ones opened after intake.
-		engine::scene::CollisionShapes ContentShapes;
+		engine::scene::CollisionShapes &ContentShapes;
 		size_t ContentTextures = 0;
 
 		// How many shader modules the content store delivered.
@@ -3233,38 +3252,14 @@ namespace studio {
 		// invalidate the scene again.
 		ContentResidency ContentResident;
 		// Signed image graph documents admitted from the current content session.
-		engine::imagegraph::Content ImageGraphContent;
+		engine::imagegraph::Content &ImageGraphContent;
 		// Graph references gathered from content-bearing instances by ECS row.
 		std::unordered_map<uint32_t, std::vector<engine::core::Name>> ImageGraphReferences;
 		// Revisions last applied for each live graph asset.
-		struct AppliedImageGraph {
-			// World that owns the graph.
-			engine::core::Name Owner;
-			// Graph name within its owner.
-			engine::core::Name Name;
-			// Image asset containing the graph document.
-			engine::core::Name Asset;
-			// Content revision last applied.
-			uint64_t ContentRevision = 0;
-			// Input revision last applied.
-			uint64_t InputRevision = 0;
-			// Graph outputs currently requested by the owner.
-			std::vector<engine::core::Name> Outputs;
-			// ImageGraph::CacheGeneration last seen; a change drops the cached images.
-			uint32_t CacheGeneration = 0;
-			// Hash of the script-authored document last parsed, or zero for an asset.
-			uint64_t DocumentHash = 0;
-			// The admitted script-authored document, when one parsed.
-			std::optional<engine::imagegraph::Document> Runtime;
-			// Signature of the lowered mesh attribute sources last installed.
-			uint64_t Lowered = 0;
-			// Last refusal logged for this graph.
-			std::string Reported;
-			// Whether the graph appeared in the latest live scan.
-			bool Seen = false;
-		};
+		// Defined in `src/EditorState.hpp`.
+		struct AppliedImageGraph;
 		// Previously applied graph state, keyed by its stable runtime identity.
-		std::unordered_map<uint64_t, AppliedImageGraph> AppliedImageGraphs;
+		std::unordered_map<uint64_t, AppliedImageGraph> &AppliedImageGraphs;
 		// Finds the live graph document for a content asset.
 		const engine::imagegraph::Document *FindLiveImageGraph(engine::core::Name asset) const;
 		// Rebuilds live graph state after content or input revisions change.
@@ -4066,22 +4061,17 @@ namespace studio {
 		std::unique_ptr<client::AccessibilityAdapter> NativeAccessibility;
 		std::unique_ptr<PlayedInputAdapter> PlayedInput;
 
-		// The members whose types would pull heavy headers into this one,
-		// owned here and defined in `src/EditorState.hpp`. Each is reachable
-		// below by its own name through a reference, so callers write
-		// `Renderer.X` as before. Declared where `Renderer` always was, so it is
-		// built and destroyed in the same order relative to the window.
-		std::unique_ptr<EditorState> State;
+		// Owned by `State`; see there.
 		engine::render::Renderer &Renderer;
 
 		// **What a `Material.Shader` name resolves to in the editor.** One per
 		// editor rather than one per viewport, for `ShaderLibrary`'s reason: it
 		// caches over process-wide names, and `Refresh` takes whichever world
 		// the panel being drawn shows.
-		engine::render::ShaderLibrary Shaders;
+		engine::render::ShaderLibrary &Shaders;
 		engine::core::Name LastPostProcessShader;
-		engine::render::ShaderCompiler ShaderInspector;
-		engine::render::ShaderCompilation InspectedShader;
+		engine::render::ShaderCompiler &ShaderInspector;
+		engine::render::ShaderCompilation &InspectedShader;
 		WorldId InspectedShaderWorld;
 		Entity InspectedShaderEntity;
 		uint32_t InspectedShaderRevision = 0;
@@ -4099,23 +4089,23 @@ namespace studio {
 		//
 		// One per editor for `Shaders`' reason: the ledger of last-uploaded
 		// revisions is process-wide state rather than world state.
-		engine::render::EditableMeshUploader EditableMeshes;
+		engine::render::EditableMeshUploader &EditableMeshes;
 
 		// The identical ledger, for `EditableImage`.
-		engine::render::EditableImageUploader EditableImages;
+		engine::render::EditableImageUploader &EditableImages;
 		// Mesh attribute tiles lowered to data sources for live image graphs.
-		engine::render::ImageGraphMeshUploader ImageGraphMeshes;
+		engine::render::ImageGraphMeshUploader &ImageGraphMeshes;
 
 		// The embedded Play client's live presentation choices. Edit mode ignores
 		// them so authoring never hides content by accident.
 		client::Options ClientSettings;
 		bool ShowClientSettings = false;
 		engine::render::OverlayImage Overlay;
-		engine::render::InterfacePass GameInterface;
+		engine::render::InterfacePass &GameInterface;
 		engine::core::Name GameInterfaceImageOwner;
 		engine::core::Name GameInterfaceImageFallbackOwner;
 		engine::ui::Interface Interface;
-		engine::render::ViewportFrames ViewportImages;
+		engine::render::ViewportFrames &ViewportImages;
 		engine::core::FrameClock Clock;
 		//@}
 
@@ -4171,7 +4161,7 @@ namespace studio {
 		std::string UniverseNameDraft;
 		std::filesystem::path GamePath;
 		bool Modified = false;
-		engine::game::UniverseFileOptions UniverseFileSettings;
+		engine::game::UniverseFileOptions &UniverseFileSettings;
 		//@}
 
 		// The world the viewport draws and the properties panel edits.
@@ -5773,14 +5763,8 @@ namespace studio {
 		uint32_t PropertyWidgetFrame = 0;
 		bool PropertyWidgetContextValid = false;
 		// Last value written for one subject and property in a drag gesture.
-		struct PropertyGestureValue {
-			// Stable identity of the edited instance.
-			EditId Subject;
-			// Name of the edited property.
-			engine::core::Name Property;
-			// Value expected before the next gesture update.
-			engine::game::PropertyValue After;
-		};
+		// Defined in `src/EditorState.hpp`.
+		struct PropertyGestureValue;
 		std::vector<PropertyGestureValue> PropertyGestureValues;
 		uint64_t PropertyGestureWaypoint = 0;
 		uint64_t PropertyGestureRevision = 0;
@@ -5879,30 +5863,8 @@ namespace studio {
 		// the same world every frame, and the panel-space primitives last drawn
 		// from it. Those are replayed while the geometry revision and every
 		// projection input repeat, so a still camera skips reprojection.
-		struct AdornmentView {
-			struct Line {
-				float FromX = 0.0f, FromY = 0.0f, ToX = 0.0f, ToY = 0.0f;
-				uint32_t Colour = 0;
-				float Width = 0.0f;
-			};
-			struct Face {
-				std::array<float, 8> Points{};
-				uint32_t Colour = 0;
-			};
-			engine::render::AdornmentGeometry Geometry;
-			std::vector<Line> Lines;
-			std::vector<Face> Faces;
-			// Geometry lines counted against the segment cap when this was projected.
-			size_t Attempted = 0;
-			bool Valid = false;
-			uint64_t GeometryRevision = 0;
-			// Every input projection reads, compared bit for bit.
-			std::array<float, 16> Matrix{};
-			std::array<float, 3> Eye{};
-			std::array<float, 5> Image{};
-			std::array<float, 4> Slot{};
-			float StyleAlpha = 0.0f;
-		};
+		// Defined in `src/EditorState.hpp`.
+		struct AdornmentView;
 		// Indexed by viewport like `Overlays`.
 		std::vector<AdornmentView> AdornmentViews;
 		// Light path probe geometry drawn for viewport diagnostics.
@@ -6231,7 +6193,7 @@ namespace studio {
 		// Joined by PumpWorldImport or Shutdown before its result fields are read or
 		// destroyed.
 		std::thread WorldImportWorker;
-		engine::game::PreparedWorldImport PreparedWorld;
+		engine::game::PreparedWorldImport &PreparedWorld;
 		std::string WorldImportError;
 		std::atomic<engine::game::WorldImportPhase> ActiveWorldImportPhase{
 			engine::game::WorldImportPhase::Read
@@ -6251,7 +6213,7 @@ namespace studio {
 		// allowed to add content sources to this editor.
 		//@{
 		std::filesystem::path PendingUniverseOpenPath;
-		engine::game::GameInfo PendingUniverseOpenInfo;
+		engine::game::GameInfo &PendingUniverseOpenInfo;
 		bool AllowUniverseHttp = false;
 		size_t UniverseLoadScope = 0;
 		// A Save As target that already exists, waiting for the Replace
@@ -6970,7 +6932,7 @@ namespace studio {
 		// The graph source revision last compiled, and its first error.
 		uint64_t MaterialPreviewRevision = 0;
 		std::string MaterialPreviewError;
-		engine::render::ShaderCompiler MaterialPreviewCompiler;
+		engine::render::ShaderCompiler &MaterialPreviewCompiler;
 		// Whether the preview shapes are uploaded.
 		bool MaterialPreviewMeshes = false;
 		// Draws the material preview panel.
@@ -7024,16 +6986,8 @@ namespace studio {
 		void OpenAssetPipeline(const std::string &name, bool bake = false);
 		void DrawImageGraphInstanceInputs(engine::ecs::Store &, Entity);
 		// Input override edit queued for application to an instance.
-		struct PendingImageGraphInput {
-			// World containing the target instance.
-			WorldId World;
-			// Instance whose graph input will change.
-			Entity Instance;
-			// Input override to apply.
-			engine::imagegraph::InputOverride Input;
-			// Whether to clear the override instead of setting it.
-			bool Reset = false;
-		};
+		// Defined in `src/EditorState.hpp`.
+		struct PendingImageGraphInput;
 		std::vector<PendingImageGraphInput> ImageGraphInputEdits;
 		// Composer outputs queued for the selected instances; applied as one undo step.
 		struct PendingComposerApply {

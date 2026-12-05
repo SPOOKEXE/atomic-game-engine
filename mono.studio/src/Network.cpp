@@ -23,6 +23,7 @@
 // resolution an interactive panel is read at.
 
 #include "AssetProfiler.hpp"
+#include "EditorState.hpp"
 #include "ProfilerFlame.hpp"
 
 #include <engine/assets/Animation.hpp>
@@ -47,10 +48,14 @@
 #include <engine/imagegraph/Content.hpp>
 #include <engine/imagegraph/Reference.hpp>
 #include <engine/render/compute/ImageGraph.hpp>
+#include <engine/render/compute/ImageGraphMeshes.hpp>
 #include <engine/render/presentation/Animation.hpp>
+#include <engine/render/resources/EditableImages.hpp>
+#include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/content/Materials.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
 #include <engine/scene/content/PublishedCatalogue.hpp>
+#include <engine/scene/content/TextureCatalogue.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
 #include <engine/script/MeshSource.hpp>
 #include <engine/ui/Theme.hpp>

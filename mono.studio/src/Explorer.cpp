@@ -1,3 +1,4 @@
+#include "EditorState.hpp"
 #include "SourceEditor.hpp"
 
 #include <engine/core/Paths.hpp>

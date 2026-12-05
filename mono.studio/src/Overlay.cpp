@@ -22,7 +22,9 @@
 #include <engine/gui/Typing.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/View.hpp>
+#include <engine/render/interface/AdornmentGeometry.hpp>
 #include <engine/render/interface/SpatialCanvas.hpp>
+#include <engine/render/interface/ViewportFrames.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/LevelOfDetail.hpp>
 #include <engine/scene/Part.hpp>

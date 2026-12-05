@@ -21,6 +21,7 @@
 #include <engine/render/View.hpp>
 #include <engine/render/capture/SceneTextures.hpp>
 #include <engine/render/resources/ShaderAssembly.hpp>
+#include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/content/MaterialGraphs.hpp>

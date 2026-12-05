@@ -13,6 +13,7 @@
 // rotation nobody asked to pay.
 
 #include "DataFactoryHost.hpp"
+#include "EditorState.hpp"
 #include "ProceduralPanel.hpp"
 
 #include <engine/assets/ContentHash.hpp>
