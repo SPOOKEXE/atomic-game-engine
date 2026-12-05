@@ -67,3 +67,56 @@ TEST_CASE("a seam pulls two edges together end to end", "[deform]") {
 	const Vector3 gap = system.Positions[a.Particle(3, 3)] - system.Positions[b.Particle(0, 6)];
 	CHECK(std::sqrt(gap.MagnitudeSquared()) < 0.05f);
 }
+
+TEST_CASE("a long hanging lattice keeps its links within two percent", "[deform]") {
+	// 64 rows pinned along the top, few iterations: the links alone would not
+	// converge down a column, but accumulated multipliers and tethers do.
+	ParticleSystem system;
+	LatticeShape shape;
+	shape.Columns = 16;
+	shape.Rows = 64;
+	shape.Width = 4.0f;
+	shape.Height = 16.0f;
+	shape.Elasticity = 0.0f;
+	const Lattice lattice = BuildLattice(system, shape);
+	std::vector<uint32_t> held = lattice.Edge(LatticeEdge::Top);
+	for (uint32_t p : held)
+		system.Anchors.push_back({p, system.Positions[p], 1.0f});
+	system.Tether(held, TetherSlack(shape.Elasticity), false);
+	Settings settings;
+	settings.Substeps = 10;
+	settings.Iterations = 1;
+	for (int i = 0; i < 240; ++i)
+		system.Step(1.0f / 60.0f, settings, {});
+	float worst = 0.0f;
+	for (const Link &link : system.Links) {
+		if (link.Kind != LinkKind::Stretch) continue;
+		const Vector3 d = system.Positions[link.B] - system.Positions[link.A];
+		worst = std::max(worst, std::sqrt(d.MagnitudeSquared()) / link.Rest - 1.0f);
+	}
+	CHECK(worst < 0.02f);
+}
+
+TEST_CASE("a sheet stretches by the same share at any resolution and mass", "[deform]") {
+	auto sag = [](uint32_t columns, float mass) {
+		ParticleSystem system;
+		LatticeShape shape;
+		shape.Columns = shape.Rows = columns;
+		shape.Mass = mass;
+		shape.Elasticity = 0.6f;
+		const Lattice lattice = BuildLattice(system, shape);
+		for (uint32_t p : lattice.Edge(LatticeEdge::Top))
+			system.Anchors.push_back({p, system.Positions[p], 1.0f});
+		Settings settings;
+		settings.Substeps = 12;
+		settings.Iterations = 2;
+		settings.Damping = 0.2f;
+		for (int i = 0; i < 300; ++i)
+			system.Step(1.0f / 60.0f, settings, {});
+		return system.Positions[lattice.Particle(columns / 2, 0)].Y;
+	};
+	const float reference = sag(16, 1.0f);
+	CHECK(reference < -2.1f);
+	CHECK(sag(32, 1.0f) == Approx(reference).margin(0.15));
+	CHECK(sag(16, 8.0f) == Approx(reference).margin(0.15));
+}

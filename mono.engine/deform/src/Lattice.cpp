@@ -41,6 +41,16 @@ namespace engine::deform {
 		return r * r * 1.0f + 1e-6f;
 	}
 
+	float SheetCompliance(float compliance, float rest, size_t particles, float mass) {
+		return compliance * rest * std::sqrt(float(std::max<size_t>(particles, 1))) /
+			   (4.0f * std::max(mass, 1e-6f));
+	}
+
+	float TetherSlack(float elasticity) {
+		const float e = std::clamp(elasticity, 0.0f, 1.0f);
+		return 0.005f + e * e * 0.5f;
+	}
+
 	Lattice BuildLattice(ParticleSystem &system, const LatticeShape &shape) {
 		Lattice lattice;
 		lattice.Columns = std::clamp<uint32_t>(shape.Columns, 2, 256);
@@ -54,20 +64,28 @@ namespace engine::deform {
 				system.AddParticle(shape.Frame.PointToWorldSpace(Vector3(x, y, 0)), inverseMass);
 			}
 		}
-		const float stretch = StretchCompliance(shape.Elasticity);
 		const float bend = BendCompliance(shape.Rigidity);
 		const uint32_t C = lattice.Columns, R = lattice.Rows;
+		const size_t count = size_t(C) * R;
+		const float across = shape.Width / float(C - 1), up = shape.Height / float(R - 1);
+		const float columnStretch =
+			SheetCompliance(StretchCompliance(shape.Elasticity), across, count, shape.Mass);
+		const float rowStretch = SheetCompliance(StretchCompliance(shape.Elasticity), up, count, shape.Mass);
+		const float diagonal = SheetCompliance(
+			StretchCompliance(shape.Elasticity), std::sqrt(across * across + up * up), count, shape.Mass
+		);
 		for (uint32_t r = 0; r < R; ++r) {
 			for (uint32_t c = 0; c < C; ++c) {
 				const uint32_t p = lattice.Particle(c, r);
-				if (c + 1 < C) system.Connect(p, lattice.Particle(c + 1, r), stretch, LinkKind::Stretch);
-				if (r + 1 < R) system.Connect(p, lattice.Particle(c, r + 1), stretch, LinkKind::Stretch);
+				if (c + 1 < C)
+					system.Connect(p, lattice.Particle(c + 1, r), columnStretch, LinkKind::Stretch);
+				if (r + 1 < R) system.Connect(p, lattice.Particle(c, r + 1), rowStretch, LinkKind::Stretch);
 				if (c + 1 < C && r + 1 < R) {
-					system.Connect(p, lattice.Particle(c + 1, r + 1), stretch * 2.0f, LinkKind::Shear);
+					system.Connect(p, lattice.Particle(c + 1, r + 1), diagonal * 2.0f, LinkKind::Shear);
 					system.Connect(
 						lattice.Particle(c + 1, r),
 						lattice.Particle(c, r + 1),
-						stretch * 2.0f,
+						diagonal * 2.0f,
 						LinkKind::Shear
 					);
 					const uint32_t a = p, b = lattice.Particle(c + 1, r), d = lattice.Particle(c, r + 1),

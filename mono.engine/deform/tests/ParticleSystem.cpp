@@ -125,3 +125,117 @@ TEST_CASE("self collision keeps distant parts of a surface apart and two runs ag
 	CHECK(Length(first[1] - first[0]) == Approx(0.2f).margin(1e-4));
 	CHECK(run() == first);
 }
+
+namespace {
+	// A particle resting on a plane tilted `degrees` about Z, with Friction
+	// `mu`: how far it moves over `steps` steps of four substeps.
+	float SlideOnSlope(float degrees, float mu, int steps) {
+		Collider slope;
+		slope.Shape = ColliderShape::Plane;
+		slope.Frame = CFrame::FromAxisAngle(Vector3(0, 0, 1), degrees * 3.14159265f / 180.0f);
+		ParticleSystem system;
+		const Vector3 start = slope.Frame.PointToWorldSpace(Vector3(0, 0.05f, 0));
+		system.AddParticle(start, 1.0f);
+		Settings settings;
+		settings.Thickness = 0.05f;
+		settings.Friction = mu;
+		for (int i = 0; i < steps; ++i)
+			system.Step(1.0f / 60.0f, settings, std::span(&slope, 1));
+		return Length(system.Positions[0] - start);
+	}
+}
+
+TEST_CASE("friction holds a particle on a gentle slope and lets it slide on a steep one", "[deform]") {
+	// tan 20 degrees is 0.36, under the friction of 0.5; tan 40 degrees is 0.84.
+	CHECK(SlideOnSlope(20.0f, 0.5f, 75) < 0.01f);
+	CHECK(SlideOnSlope(40.0f, 0.5f, 75) > 1.0f);
+	CHECK(SlideOnSlope(20.0f, 0.0f, 75) > 1.0f);
+}
+
+TEST_CASE("a particle on a moving box rides along with it", "[deform]") {
+	Collider box;
+	box.Shape = ColliderShape::Box;
+	box.Size = Vector3(5, 0.5f, 5);
+	ParticleSystem system;
+	system.AddParticle(Vector3(0, 0.55f, 0), 1.0f);
+	Settings settings;
+	settings.Friction = 0.6f;
+	for (int i = 0; i < 60; ++i) {
+		CFrame next(Vector3(float(i + 1) * 0.02f, 0, 0));
+		box.From = box.Frame;
+		box.Frame = next;
+		system.Step(1.0f / 60.0f, settings, std::span(&box, 1));
+	}
+	// The box went 1.2 studs; the particle with it, on top.
+	CHECK(system.Positions[0].X == Approx(1.2f).margin(0.02));
+	CHECK(system.Positions[0].Y == Approx(0.55f).margin(0.01));
+}
+
+TEST_CASE("a fast sphere meets a sheet instead of passing through it", "[deform]") {
+	// 0.8 radius at 80 studs a second into a stretchy 32 x 24 sheet held on
+	// three sides, 12 substeps: the sheet bags in front of the sphere and no
+	// particle is left behind it inside its silhouette.
+	ParticleSystem system;
+	const int columns = 32, rows = 24;
+	const float width = 8.0f, height = 6.0f;
+	for (int r = 0; r < rows; ++r)
+		for (int c = 0; c < columns; ++c) {
+			const bool edge = c == 0 || c == columns - 1 || r == rows - 1;
+			system.AddParticle(
+				Vector3(
+					(float(c) / (columns - 1) - 0.5f) * width, (float(r) / (rows - 1) - 0.5f) * height, 0
+				),
+				edge ? 0.0f : float(columns * rows)
+			);
+		}
+	for (int r = 0; r < rows; ++r)
+		for (int c = 0; c < columns; ++c) {
+			const uint32_t p = uint32_t(r * columns + c);
+			if (c + 1 < columns) system.Connect(p, p + 1, 1e-2f, LinkKind::Stretch);
+			if (r + 1 < rows) system.Connect(p, p + uint32_t(columns), 1e-2f, LinkKind::Stretch);
+		}
+	Settings settings;
+	settings.Gravity = Vector3();
+	settings.Substeps = 12;
+	settings.EdgeCollision = true;
+	Collider ball;
+	ball.Size = Vector3(0.8f, 0, 0);
+	ball.Frame = CFrame(Vector3(0, 0, -3));
+	for (int i = 0; i < 4; ++i) {
+		ball.From = ball.Frame;
+		ball.Frame = CFrame(ball.Frame.Position + Vector3(0, 0, 80.0f / 60.0f));
+		system.Step(1.0f / 60.0f, settings, std::span(&ball, 1));
+	}
+	// The ball is now over 2 studs past where the sheet was.
+	REQUIRE(ball.Frame.Position.Z > 2.3f);
+	float nearest = 1e9f;
+	for (const Vector3 &p : system.Positions)
+		nearest = std::min(nearest, Length(p - ball.Frame.Position));
+	CHECK(nearest >= 0.85f - 1e-3f);
+	size_t behind = 0;
+	for (size_t i = 0; i < system.Count(); ++i) {
+		const Vector3 &p = system.Positions[i];
+		const Vector3 offset = p - ball.Frame.Position;
+		// Within the ball's silhouette, but on the side it came from.
+		if (p.X * p.X + p.Y * p.Y < 0.5f * 0.5f && offset.Z < -0.8f) ++behind;
+	}
+	CHECK(behind == 0);
+}
+
+TEST_CASE("tethers keep a long hanging chain within its slack", "[deform]") {
+	ParticleSystem chain = Chain(64);
+	for (size_t i = 0; i < chain.Count(); ++i) {
+		chain.Positions[i] = chain.Previous[i] = chain.RestPositions[i] = Vector3(0, -float(i) * 0.1f, 0);
+	}
+	for (Link &link : chain.Links)
+		link.Rest = 0.1f;
+	const uint32_t held[] = {0};
+	chain.Tether(held, 0.01f, true);
+	CHECK(chain.Tethers.size() == 63);
+	Settings settings;
+	settings.Iterations = 1;
+	for (int i = 0; i < 120; ++i)
+		chain.Step(1.0f / 60.0f, settings, {});
+	// The whole chain is at most 1% longer than its rest, end to end.
+	CHECK(Length(chain.Positions[63] - chain.Positions[0]) <= 6.3f * 1.01f + 1e-3f);
+}

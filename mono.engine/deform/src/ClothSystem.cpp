@@ -21,6 +21,10 @@
 namespace engine::deform {
 
 	namespace {
+		// How far from the cloth a part's frame is remembered: as far as a
+		// collider may move in a step and still be swept (Settings::SweepLimit).
+		constexpr float SWEEP_REACH = 20.0f;
+
 		struct LatticeSlot {
 			ecs::Entity Entity;
 			deform::Lattice Grid;
@@ -40,6 +44,9 @@ namespace engine::deform {
 			// Each particle's place in the target's frame (or in the world when
 			// the target is nil), captured at build.
 			std::vector<Vector3> Offsets;
+			// Where each particle's target was at the last step, so this step
+			// can move it there along the way; empty before the first.
+			std::vector<Vector3> LastTargets;
 		};
 
 		struct GroupState {
@@ -53,6 +60,9 @@ namespace engine::deform {
 			// The last step's substep length, which turns a velocity into the
 			// position-minus-previous the solver integrates.
 			float Substep = 1.0f / 240.0f;
+			// Each collider part's frame at the last step, by entity, so this
+			// step sweeps the cloth against how far it moved since.
+			std::map<uint64_t, CFrame> LastFrames;
 		};
 
 		struct WorldState {
@@ -89,6 +99,12 @@ namespace engine::deform {
 
 		LatticeEdge EdgeOf(scene::ClothEdge edge) {
 			return LatticeEdge(uint8_t(edge));
+		}
+
+		bool Same(const CFrame &a, const CFrame &b) {
+			return a.Position == b.Position && a.QuaternionX == b.QuaternionX &&
+				   a.QuaternionY == b.QuaternionY && a.QuaternionZ == b.QuaternionZ &&
+				   a.QuaternionW == b.QuaternionW;
 		}
 
 		// The frame an anchor follows, or nullopt when the target is gone.
@@ -222,10 +238,28 @@ namespace engine::deform {
 				}
 				state.Anchors.push_back(std::move(anchor));
 			}
+
+			// Tethers to what is pinned (not merely pulled), loose by the most
+			// elastic lattice's stretch so they never hold cloth tighter than its
+			// links would. Along the links when lattices are sewn, since sewn
+			// rest shapes are not one flat sheet.
+			std::vector<uint32_t> held;
+			for (const AnchorSlot &anchor : state.Anchors)
+				if (anchor.Strength >= 1.0f)
+					held.insert(held.end(), anchor.Particles.begin(), anchor.Particles.end());
+			std::sort(held.begin(), held.end());
+			held.erase(std::unique(held.begin(), held.end()), held.end());
+			float slack = 0.0f;
+			for (const ecs::Entity e : lattices)
+				slack = std::max(slack, TetherSlack(store.Get<scene::ClothLattice>(e)->Elasticity));
+			state.System.Tether(held, slack, !seams.empty());
 		}
 
-		void Collect(ecs::Store &store, const GroupState &state, float margin, std::vector<Collider> &out) {
+		// The non-trigger parts near the cloth as colliders, each with where it
+		// was at the last step (`LastFrames`, updated here) so it is swept.
+		void Collect(ecs::Store &store, GroupState &state, float margin, std::vector<Collider> &out) {
 			out.clear();
+			std::map<uint64_t, CFrame> seen;
 			if (state.System.Positions.empty()) return;
 			Vector3 low = state.System.Positions[0], high = low;
 			for (const Vector3 &p : state.System.Positions) {
@@ -235,18 +269,36 @@ namespace engine::deform {
 			low = low - Vector3(margin, margin, margin);
 			high = high + Vector3(margin, margin, margin);
 			store.Query<const scene::Transform, const scene::Collider, const scene::Bounds>().Each(
-				[&](ecs::Entity,
+				[&](ecs::Entity entity,
 					const scene::Transform &transform,
 					const scene::Collider &collider,
 					const scene::Bounds &bounds) {
 					if (collider.Trigger) return;
 					const Vector3 &c = transform.Frame.Position;
 					const float r = std::sqrt(bounds.HalfExtent.MagnitudeSquared());
-					if (c.X + r < low.X || c.X - r > high.X || c.Y + r < low.Y || c.Y - r > high.Y ||
-						c.Z + r < low.Z || c.Z - r > high.Z)
+					// A part that was in reach last step is still swept from there.
+					const auto last = state.LastFrames.find(entity.Id);
+					const bool wasNear = last != state.LastFrames.end();
+					// Tested over the box of where it was and where it is, so a part
+					// that crossed the cloth this step is not missed.
+					Vector3 lo = c, hi = c;
+					if (wasNear) {
+						const Vector3 &p = last->second.Position;
+						lo = Vector3(std::min(lo.X, p.X), std::min(lo.Y, p.Y), std::min(lo.Z, p.Z));
+						hi = Vector3(std::max(hi.X, p.X), std::max(hi.Y, p.Y), std::max(hi.Z, p.Z));
+					}
+					// Remembered within a sweep's reach of the cloth, so a fast part
+					// arriving next step is swept from here.
+					const float memory = r + SWEEP_REACH;
+					if (!(c.X + memory < low.X || c.X - memory > high.X || c.Y + memory < low.Y ||
+						  c.Y - memory > high.Y || c.Z + memory < low.Z || c.Z - memory > high.Z))
+						seen[entity.Id] = transform.Frame;
+					if (hi.X + r < low.X || lo.X - r > high.X || hi.Y + r < low.Y || lo.Y - r > high.Y ||
+						hi.Z + r < low.Z || lo.Z - r > high.Z)
 						return;
 					Collider shape;
 					shape.Frame = transform.Frame;
+					if (wasNear && !Same(last->second, transform.Frame)) shape.From = last->second;
 					switch (collider.Shape) {
 					case scene::ShapeKind::Sphere:
 						shape.Shape = ColliderShape::Sphere;
@@ -267,6 +319,9 @@ namespace engine::deform {
 					out.push_back(shape);
 				}
 			);
+			state.LastFrames.clear();
+			for (auto &[id, frame] : seen)
+				state.LastFrames.emplace(id, frame);
 		}
 
 		void Publish(ecs::Store &store, GroupState &state) {
@@ -405,15 +460,23 @@ namespace engine::deform {
 			}
 			if (!settingsRow.Enabled || state.System.Positions.empty()) continue;
 
-			// Anchors follow their targets.
+			// Anchors follow their targets, from where they were last step.
 			state.System.Anchors.clear();
-			for (const AnchorSlot &anchor : state.Anchors) {
+			for (AnchorSlot &anchor : state.Anchors) {
 				const std::optional<CFrame> frame = TargetFrame(store, anchor.Target);
-				if (anchor.Target != ecs::NULL_ENTITY && !frame) continue;
+				if (anchor.Target != ecs::NULL_ENTITY && !frame) {
+					anchor.LastTargets.clear();
+					continue;
+				}
+				const bool known = anchor.LastTargets.size() == anchor.Particles.size();
+				anchor.LastTargets.resize(anchor.Particles.size());
 				for (size_t k = 0; k < anchor.Particles.size(); ++k) {
 					const Vector3 target =
 						frame ? frame->PointToWorldSpace(anchor.Offsets[k]) : anchor.Offsets[k];
-					state.System.Anchors.push_back({anchor.Particles[k], target, anchor.Strength});
+					Anchor pull{anchor.Particles[k], target, anchor.Strength};
+					if (known && !(anchor.LastTargets[k] == target)) pull.From = anchor.LastTargets[k];
+					anchor.LastTargets[k] = target;
+					state.System.Anchors.push_back(pull);
 				}
 			}
 
@@ -448,9 +511,14 @@ namespace engine::deform {
 
 	void RegisterClothSystem(ecs::Scheduler &scheduler, bool present) {
 		if (scheduler.HasSystem("deform.cloth", ecs::Phase::Simulation)) return;
-		scheduler.Add("deform.cloth", ecs::Phase::Simulation, [present](ecs::Store &store) {
-			(void)StepCloth(store, store.Time().Delta, present);
-		});
+		// After physics has moved its bodies and scripts have moved theirs, so
+		// cloth is swept against where parts went this tick, not last tick.
+		scheduler.Add(
+			"deform.cloth",
+			ecs::Phase::Simulation,
+			[present](ecs::Store &store) { (void)StepCloth(store, store.Time().Delta, present); },
+			ecs::SystemOrder{{}, {}, {}, {"physics.simulation", "script-heartbeat"}}
+		);
 	}
 
 	std::optional<LatticeParticles> ParticlesOf(const ecs::Store &store, ecs::Entity lattice) {

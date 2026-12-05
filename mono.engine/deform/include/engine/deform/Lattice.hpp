@@ -63,6 +63,20 @@ namespace engine::deform {
 	float StretchCompliance(float elasticity);
 	float BendCompliance(float rigidity);
 
+	// What a stretch compliance becomes for one link of `rest` length in a
+	// sheet of `particles` particles weighing `mass` in all. A sheet hanging
+	// under its own weight then stretches by the same share (about
+	// 0.49 x Elasticity^2 at standard gravity) whatever its resolution, size
+	// or mass: the strain is compliance x weight / width, the width is about
+	// rest x sqrt(particles), and a 24 x 24, 4 stud, mass 1 sheet keeps the
+	// compliance unscaled.
+	float SheetCompliance(float compliance, float rest, size_t particles, float mass);
+
+	// How much longer than their rest a lattice's tethers are: a little more
+	// than the sheet stretches under its own weight, so they only catch what
+	// the links failed to hold.
+	float TetherSlack(float elasticity);
+
 	// Adds a lattice's particles and links to `system`. Columns and rows are
 	// clamped to 2..256.
 	Lattice BuildLattice(ParticleSystem &system, const LatticeShape &shape);
