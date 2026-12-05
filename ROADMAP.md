@@ -254,6 +254,7 @@ AI/NAV:
   [navigation and AI plan](docs/system-plans/navigation-ai-system.md).
 - [_] pathfinding
 - [_] more advanced pathfinding where you can specify wall climbing and stuff, like a "can climb" zone or stuff lik that for ai too
+- [_] Pathed click-to-move: `ControlModule`'s ClickToMove mode follows a path around obstacles instead of walking a straight line to the clicked or tapped point.
 
 DEMOS:
 - [_] project demos:
