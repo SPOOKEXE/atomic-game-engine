@@ -50,17 +50,18 @@ server_path=/tmp/atomic-game-engine/screenshots/scene-Bladeborne_Demo.bmp
 client_path=/tmp/atomic-game-engine/screenshots/scene-Bladeborne_Demo__client_1_.bmp
 mkdir -p "$output"
 
-# The checked-in example is a world document. Studio opens games, so wrap the
-# exact versioned Bladeborne world in the small game envelope it normally saves.
+# The Bladeborne world lives outside the engine, in the game's own folder. It is
+# a world document and Studio opens games, so wrap it in the small game envelope
+# Studio normally saves.
 # A caller may pass a different `.agame` as the second argument when diagnosing
 # a custom scene.
 if [ -n "$requested_game" ]; then
 	game=$requested_game
 else
-	world="$root/mono.engine/examples/assets/worlds/BladeborneDemo.aworld"
+	world="$HOME/Documents/atomic-game-engine/worlds/BladeborneDemo.aworld"
 	game="$output/BladeborneVisual.agame"
 	if [ ! -f "$world" ]; then
-		echo "no checked-in Bladeborne world at $world" >&2
+		echo "no Bladeborne world at $world" >&2
 		exit 2
 	fi
 	{

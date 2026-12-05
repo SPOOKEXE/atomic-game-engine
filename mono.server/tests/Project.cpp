@@ -9,7 +9,6 @@
 #include <engine/game/Project.hpp>
 #include <engine/physics/Clock.hpp>
 #include <engine/scene/Services.hpp>
-#include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/testing/Suite.hpp>
@@ -34,10 +33,6 @@ TEST_TIER("fast")
 
 namespace {
 	namespace fs = std::filesystem;
-
-	// The world loader puts each <Source> child in this cache, and the server
-	// adds the engine's default player scripts beside them.
-	const size_t BLADEBORNE_SOURCE_COUNT = 14 + engine::script::DefaultPlayerScriptFiles().size();
 
 	struct Tree {
 		fs::path Root;
@@ -168,38 +163,6 @@ TEST_CASE("server hosts one authored world with server role scripts", "[server][
 		CHECK(engine::physics::PhysicsClockOf(store) != nullptr);
 	});
 	CHECK(host.Run().Ticks == 1);
-	host.Shutdown();
-}
-
-TEST_CASE("server runs the shipped Bladeborne world with server role only", "[server][project][world]") {
-	const auto demo =
-		engine::examples::DemosLoader().Find(engine::examples::DemoKind::World, "BladeborneDemo.aworld");
-	REQUIRE(demo.has_value());
-
-	server::Server host;
-	REQUIRE(host.Initialise(Headless(demo->Path)));
-	REQUIRE(host.Worlds().Worlds().size() == 1);
-	host.Worlds().Enter(host.Primary(), [](engine::ecs::Store &store) {
-		const engine::script::SourceCache *sources = store.Resource<engine::script::SourceCache>();
-		REQUIRE(sources != nullptr);
-		CHECK(sources->Count() == BLADEBORNE_SOURCE_COUNT);
-
-		const engine::ecs::Entity workspace = store.FindFirstRoot("Workspace");
-		REQUIRE(workspace != engine::ecs::NULL_ENTITY);
-		const engine::ecs::Entity arena = store.FindFirstChild(workspace, "BladeborneArena");
-		REQUIRE(arena != engine::ecs::NULL_ENTITY);
-		size_t serverMarkers = 0;
-		store.EachChild(arena, [&](engine::ecs::Entity child) {
-			if (store.InstanceNameOf(child) == engine::core::Name("ServerProfileMarker")) {
-				serverMarkers++;
-			}
-		});
-		CHECK(serverMarkers == 1);
-
-		const engine::ecs::Entity starterGui = store.FindFirstRoot("StarterGui");
-		REQUIRE(starterGui != engine::ecs::NULL_ENTITY);
-		CHECK(store.FindFirstChild(starterGui, "BladeborneHUD") == engine::ecs::NULL_ENTITY);
-	});
 	host.Shutdown();
 }
 
