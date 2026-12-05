@@ -242,6 +242,10 @@ namespace engine::imagegraph {
 		double Bandwidth = 1;
 		// Gabor only: sinusoids per cell.
 		uint32_t Impulses = 4;
+		// Tile across the image's edges: each octave's lattice repeats once
+		// across the extent, its cell count Scale times that octave's
+		// frequency rounded to a whole number (at least 1).
+		bool Seamless = false;
 	};
 	// Value a voronoi node writes.
 	enum class VoronoiFeature : uint8_t {
@@ -270,6 +274,9 @@ namespace engine::imagegraph {
 		VoronoiFeature Feature = VoronoiFeature::F1;
 		// Selects an independent point set.
 		uint32_t Seed = 0;
+		// Tile across the image's edges: the points repeat once across the
+		// extent, Scale rounded to a whole number of cells (at least 1).
+		bool Seamless = false;
 	};
 	// Gradient shape.
 	enum class GradientType : uint8_t {
@@ -412,6 +419,8 @@ namespace engine::imagegraph {
 	struct Blur {
 		// Kernel radius in pixels; sigma is Radius / 3. Zero copies.
 		double Radius = 2;
+		// Wrap round the edges instead, so a tiling image still tiles.
+		bool Seamless = false;
 	};
 	// Converts a height channel to a tangent-space normal encoded as 0.5 + 0.5n.
 	struct NormalMap {
@@ -421,6 +430,9 @@ namespace engine::imagegraph {
 		Channel Height = Channel::Red;
 		// Negate green for DirectX-style maps.
 		bool FlipY = false;
+		// Read heights across the edges from the far side, so a tiling height
+		// map gives a tiling normal map.
+		bool Seamless = false;
 	};
 	// Offsets each pixel by the second input's red and green channels.
 	struct Warp {
@@ -428,6 +440,10 @@ namespace engine::imagegraph {
 		double Strength = 8;
 		// Filter used to sample the displaced position.
 		Sampling Filter = Sampling::Bilinear;
+		// A displaced position past an edge reads from the far side instead of
+		// the nearest edge pixel, so a tiling image warped by a tiling field
+		// still tiles.
+		bool Seamless = false;
 	};
 	// Rasterizes one float4 attribute channel of a host-supplied mesh into a UV tile.
 	// Uncovered pixels are transparent; Padding dilates covered edges outwards.

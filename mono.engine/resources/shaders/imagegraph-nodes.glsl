@@ -23,6 +23,9 @@ layout(set = 2, binding = 0, std140) uniform Node {
 node;
 
 const float PI = 3.14159265358979;
+// In Control.w beside a kind's options (noise, voronoi, normal map, warp): the
+// node is seamless. A blur carries it in Values[0].y, its Control.w being its pass.
+const uint SEAMLESS = 256u;
 
 vec3 Encode(vec3 linear) {
 	linear = clamp(linear, vec3(0.0), vec3(1.0));
@@ -44,6 +47,33 @@ vec4 At(ivec2 pixel, bool clampEdges) {
 	if (clampEdges) pixel = clamp(pixel, ivec2(0), node.Extents.zw - 1);
 	if (any(lessThan(pixel, ivec2(0))) || any(greaterThanEqual(pixel, node.Extents.zw))) return vec4(0.0);
 	return Read(firstImage, pixel);
+}
+// `index` wrapped into [0, size): the image or lattice repeating past its edges.
+ivec2 WrapIndex(ivec2 index, ivec2 size) {
+	return index - size * ivec2(floor(vec2(index) / vec2(size)));
+}
+vec4 AtWrapped(ivec2 pixel) {
+	return Read(firstImage, WrapIndex(pixel, node.Extents.zw));
+}
+// Sample with the image repeating past its edges. Mirrors detail::SampleWrapped.
+vec4 SampleWrapped(vec2 position) {
+	if (any(isnan(position)) || any(isinf(position))) return vec4(0.0);
+	if (node.Control.y == 0u) return AtWrapped(ivec2(floor(position)));
+	position -= 0.5;
+	ivec2 corner = ivec2(floor(position));
+	vec2 fraction = position - vec2(corner);
+	vec4 total = vec4(0.0);
+	for (int row = 0; row < 2; row++) {
+		for (int column = 0; column < 2; column++) {
+			vec4 pixel = AtWrapped(corner + ivec2(column, row));
+			float weight =
+				(column == 0 ? 1.0 - fraction.x : fraction.x) * (row == 0 ? 1.0 - fraction.y : fraction.y);
+			total.rgb += pixel.rgb * (pixel.a / 255.0) * weight;
+			total.a += pixel.a * weight;
+		}
+	}
+	if (total.a > 0.0) total.rgb *= 255.0 / total.a;
+	return total;
 }
 vec4 Sample(vec2 position, bool clampEdges) {
 	if (any(isnan(position)) || any(isinf(position))) return vec4(0.0);
@@ -118,14 +148,18 @@ float Unit(uint hash) {
 float Fade(float t) {
 	return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
 }
-float LatticeNoise(uint type, vec2 position, uint seed) {
+// A lattice cell wrapped every `period` cells; 0 leaves it. Mirrors detail::Wrap.
+ivec2 WrapCell(ivec2 cell, int period) {
+	return period <= 0 ? cell : WrapIndex(cell, ivec2(period));
+}
+float LatticeNoise(uint type, vec2 position, uint seed, int period) {
 	vec2 floored = floor(position);
 	ivec2 cell = ivec2(floored);
 	vec2 t = position - floored;
 	float corners[4];
 	for (int index = 0; index < 4; index++) {
 		ivec2 offset = ivec2(index & 1, index >> 1);
-		uint hash = Lattice(cell + offset, seed);
+		uint hash = Lattice(WrapCell(cell + offset, period), seed);
 		if (type == 0u)
 			corners[index] = Unit(hash);
 		else {
@@ -139,7 +173,7 @@ float LatticeNoise(uint type, vec2 position, uint seed) {
 }
 // Values[1]: direction in radians, cycles per cell, bandwidth, impulses per cell.
 // Mirrors detail::Gabor in imagegraph/src/Patterns.hpp.
-float GaborNoise(vec2 position, uint seed) {
+float GaborNoise(vec2 position, uint seed, int period) {
 	vec4 options = node.Values[1];
 	vec2 along = vec2(cos(options.x), sin(options.x));
 	vec2 floored = floor(position);
@@ -150,7 +184,7 @@ float GaborNoise(vec2 position, uint seed) {
 	float sum = 0.0;
 	for (int j = -1; j <= 1; j++)
 		for (int i = -1; i <= 1; i++) {
-			uint hash = Lattice(cell + ivec2(i, j), seed);
+			uint hash = Lattice(WrapCell(cell + ivec2(i, j), period), seed);
 			for (uint impulse = 0u; impulse < impulses; impulse++) {
 				hash = Mix(hash + 0x9e3779b9u);
 				float x = Unit(hash);
@@ -173,20 +207,39 @@ float Fractal(uint type, vec2 position, uint octaves, float lacunarity, float ga
 	float sum = 0.0, amplitude = 1.0, norm = 0.0, frequency = 1.0;
 	for (uint octave = 0u; octave < octaves; octave++) {
 		uint octaveSeed = seed + octave * 0x9e3779b9u;
-		sum += amplitude * (type == 2u ? GaborNoise(position * frequency, octaveSeed)
-									   : LatticeNoise(type, position * frequency, octaveSeed));
+		sum += amplitude * (type == 2u ? GaborNoise(position * frequency, octaveSeed, 0)
+									   : LatticeNoise(type, position * frequency, octaveSeed, 0));
 		norm += amplitude;
 		amplitude *= gain;
 		frequency *= lacunarity;
 	}
 	return norm > 0.0 ? sum / norm : 0.0;
 }
-vec2 CellPoint(ivec2 cell, float randomness, uint seed) {
-	uint hash = Lattice(cell, seed);
+// The whole number of cells a seamless pattern repeats over. Mirrors detail::SeamlessCells.
+int SeamlessCells(float cells) {
+	return max(1, int(floor(cells + 0.5)));
+}
+// Seamless fractal noise at normalized `uv`. Mirrors detail::SeamlessNoiseAt.
+float SeamlessFractal(uint type, vec2 uv, float scale, uint octaves, float lacunarity, float gain, uint seed) {
+	float sum = 0.0, amplitude = 1.0, norm = 0.0, frequency = 1.0;
+	for (uint octave = 0u; octave < octaves; octave++) {
+		uint octaveSeed = seed + octave * 0x9e3779b9u;
+		int period = SeamlessCells(scale * frequency);
+		vec2 position = uv * float(period);
+		sum += amplitude * (type == 2u ? GaborNoise(position, octaveSeed, period)
+									   : LatticeNoise(type, position, octaveSeed, period));
+		norm += amplitude;
+		amplitude *= gain;
+		frequency *= lacunarity;
+	}
+	return norm > 0.0 ? sum / norm : 0.0;
+}
+vec2 CellPoint(ivec2 cell, float randomness, uint seed, int period) {
+	uint hash = Lattice(WrapCell(cell, period), seed);
 	return vec2(0.5) + (vec2(Unit(hash), Unit(Mix(hash))) - 0.5) * randomness;
 }
 // x F1, y F2, z edge distance, w cell value.
-vec4 Cells(vec2 position, float randomness, uint seed, bool edge) {
+vec4 Cells(vec2 position, float randomness, uint seed, bool edge, int period) {
 	vec2 floored = floor(position);
 	ivec2 cell = ivec2(floored);
 	vec2 offset = position - floored;
@@ -195,7 +248,7 @@ vec4 Cells(vec2 position, float randomness, uint seed, bool edge) {
 	vec2 near = vec2(0.0);
 	for (int j = -1; j <= 1; j++)
 		for (int i = -1; i <= 1; i++) {
-			vec2 delta = vec2(i, j) + CellPoint(cell + ivec2(i, j), randomness, seed) - offset;
+			vec2 delta = vec2(i, j) + CellPoint(cell + ivec2(i, j), randomness, seed, period) - offset;
 			float distance = length(delta);
 			if (distance < f1) {
 				f2 = f1;
@@ -211,14 +264,14 @@ vec4 Cells(vec2 position, float randomness, uint seed, bool edge) {
 		for (int j = -2; j <= 2; j++)
 			for (int i = -2; i <= 2; i++) {
 				if (ivec2(i, j) == best) continue;
-				vec2 delta = vec2(i, j) + CellPoint(cell + ivec2(i, j), randomness, seed) - offset;
+				vec2 delta = vec2(i, j) + CellPoint(cell + ivec2(i, j), randomness, seed, period) - offset;
 				vec2 across = delta - near;
 				float span = length(across);
 				if (span < 1e-9) continue;
 				edgeDistance = min(edgeDistance, dot(0.5 * (near + delta), across) / span);
 			}
 	}
-	return vec4(f1, f2, edgeDistance, Unit(Mix(Lattice(cell + best, seed) ^ 0x68bc21ebu)));
+	return vec4(f1, f2, edgeDistance, Unit(Mix(Lattice(WrapCell(cell + best, period), seed) ^ 0x68bc21ebu)));
 }
 // A generator's position: normalized pixel centre, or the Vector input's red and green.
 vec2 Position(ivec2 pixel) {
@@ -351,18 +404,21 @@ void main() {
 		}
 	} else if (kind == 7u) {
 		vec2 uv = Position(pixel);
-		result = Grey(Fractal(
-			node.Control.w,
-			uv * node.Values[0].x,
-			uint(node.Values[0].y),
-			node.Values[0].z,
-			node.Values[0].w,
-			uint(node.Region.x)
-		));
+		uint type = node.Control.w & 15u;
+		if ((node.Control.w & SEAMLESS) != 0u)
+			result = Grey(SeamlessFractal(
+				type, uv, node.Values[0].x, uint(node.Values[0].y), node.Values[0].z, node.Values[0].w, uint(node.Region.x)
+			));
+		else
+			result = Grey(Fractal(
+				type, uv * node.Values[0].x, uint(node.Values[0].y), node.Values[0].z, node.Values[0].w, uint(node.Region.x)
+			));
 	} else if (kind == 8u) {
 		vec2 uv = Position(pixel);
-		uint feature = node.Control.w;
-		vec4 cells = Cells(uv * node.Values[0].x, node.Values[0].y, uint(node.Region.x), feature == 3u);
+		uint feature = node.Control.w & 15u;
+		int period = (node.Control.w & SEAMLESS) != 0u ? SeamlessCells(node.Values[0].x) : 0;
+		float cellsAcross = period > 0 ? float(period) : node.Values[0].x;
+		vec4 cells = Cells(uv * cellsAcross, node.Values[0].y, uint(node.Region.x), feature == 3u, period);
 		float value = feature == 0u   ? cells.x
 					  : feature == 1u ? cells.y
 					  : feature == 2u ? cells.y - cells.x
@@ -419,7 +475,8 @@ void main() {
 		for (int offset = -reach; offset <= reach; offset++) {
 			float weight = exp(-float(offset * offset) / (2.0 * sigma * sigma));
 			total += weight;
-			ivec2 at = clamp(pixel + (vertical ? ivec2(0, offset) : ivec2(offset, 0)), ivec2(0), node.Extents.zw - 1);
+			ivec2 at = pixel + (vertical ? ivec2(0, offset) : ivec2(offset, 0));
+			at = node.Values[0].y != 0.0 ? WrapIndex(at, node.Extents.zw) : clamp(at, ivec2(0), node.Extents.zw - 1);
 			vec4 texel = texelFetch(firstImage, at, 0);
 			if (!vertical) {
 				texel = Quantize(texel * 255.0) / 255.0;
@@ -437,17 +494,22 @@ void main() {
 	} else if (kind == 17u) {
 		uint channel = node.Control.w & 15u;
 		float strength = node.Values[0].x;
-		float dx = (Factor(At(pixel + ivec2(1, 0), true), channel) - Factor(At(pixel - ivec2(1, 0), true), channel)) *
-				   0.5 * strength;
-		float dy = (Factor(At(pixel + ivec2(0, 1), true), channel) - Factor(At(pixel - ivec2(0, 1), true), channel)) *
-				   0.5 * strength;
-		vec3 normal = normalize(vec3(-dx, (node.Control.w >> 4) != 0u ? -dy : dy, 1.0));
+		bool seamless = (node.Control.w & SEAMLESS) != 0u;
+		vec4 right = seamless ? AtWrapped(pixel + ivec2(1, 0)) : At(pixel + ivec2(1, 0), true);
+		vec4 left = seamless ? AtWrapped(pixel - ivec2(1, 0)) : At(pixel - ivec2(1, 0), true);
+		vec4 below = seamless ? AtWrapped(pixel + ivec2(0, 1)) : At(pixel + ivec2(0, 1), true);
+		vec4 above = seamless ? AtWrapped(pixel - ivec2(0, 1)) : At(pixel - ivec2(0, 1), true);
+		float dx = (Factor(right, channel) - Factor(left, channel)) * 0.5 * strength;
+		float dy = (Factor(below, channel) - Factor(above, channel)) * 0.5 * strength;
+		vec3 normal = normalize(vec3(-dx, ((node.Control.w >> 4) & 15u) != 0u ? -dy : dy, 1.0));
 		result = vec4((normal * 0.5 + 0.5) * 255.0, 255.0);
 	} else if (kind == 18u) {
 		vec2 vector = Read(secondImage, pixel).rg / 255.0;
 		vec2 position = vec2(pixel) + 0.5 + (vector * 2.0 - 1.0) * node.Values[0].x;
-		position = clamp(position, vec2(0.5), vec2(node.Extents.zw) - 0.5);
-		result = Sample(position, true);
+		if ((node.Control.w & SEAMLESS) != 0u)
+			result = SampleWrapped(position);
+		else
+			result = Sample(clamp(position, vec2(0.5), vec2(node.Extents.zw) - 0.5), true);
 	} else if (kind == 20u) {
 		vec4 vector = Read(secondImage, pixel);
 		if (vector.a > 0.0) result = Lookup(vector.rg / 255.0 * node.Values[0].xy + node.Values[0].zw);

@@ -279,6 +279,7 @@ namespace engine::imagegraph {
 			v.Number("lacunarity", value.Lacunarity, 1, 16);
 			v.Number("gain", value.Gain, 0, 1);
 			v.Count("seed", value.Seed, 0, UINT32_MAX);
+			v.Flag("seamless", value.Seamless, true);
 			// Present only for gabor, so other noise keeps its encoding.
 			if (value.Type != NoiseType::Gabor) return;
 			v.Number("degrees", value.Degrees, -1e6, 1e6);
@@ -292,6 +293,7 @@ namespace engine::imagegraph {
 			v.Number("randomness", value.Randomness, 0, 1);
 			v.Choice("feature", value.Feature, VORONOI_FEATURES);
 			v.Count("seed", value.Seed, 0, UINT32_MAX);
+			v.Flag("seamless", value.Seamless, true);
 		}
 		template <class V> void Describe(Gradient &value, V &v) {
 			Extent(value.Width, value.Height, v);
@@ -369,15 +371,18 @@ namespace engine::imagegraph {
 		}
 		template <class V> void Describe(Blur &value, V &v) {
 			v.Number("radius", value.Radius, 0, Limits::MaximumBlurRadius);
+			v.Flag("seamless", value.Seamless, true);
 		}
 		template <class V> void Describe(NormalMap &value, V &v) {
 			v.Number("strength", value.Strength, -1e3, 1e3);
 			v.Choice("height", value.Height, CHANNELS);
 			v.Flag("flip_y", value.FlipY);
+			v.Flag("seamless", value.Seamless, true);
 		}
 		template <class V> void Describe(Warp &value, V &v) {
 			v.Number("strength", value.Strength, -4096, 4096);
 			v.Choice("filter", value.Filter, FILTERS);
+			v.Flag("seamless", value.Seamless, true);
 		}
 		template <class V> void Describe(MeshAttribute &value, V &v) {
 			Extent(value.Width, value.Height, v);
@@ -468,7 +473,7 @@ namespace engine::imagegraph {
 						FormatNumber(maximum) + "]"
 					);
 			}
-			void Flag(std::string_view, bool &) {}
+			void Flag(std::string_view, bool &, bool = false) {}
 			template <class E>
 			void Choice(std::string_view key, E &value, Names names, bool = true, bool = false) {
 				if (static_cast<size_t>(value) >= names.size()) Fail("unsupported " + std::string(key));
@@ -549,8 +554,11 @@ namespace engine::imagegraph {
 			void Number(std::string_view key, double &value, double, double) {
 				value = JsonReal(*Field(key));
 			}
-			void Flag(std::string_view key, bool &value) {
-				value = Field(key)->get<bool>();
+			// An optional flag absent from the document is false.
+			void Flag(std::string_view key, bool &value, bool optional = false) {
+				const json *field = Field(key, optional);
+				if (field == nullptr) return;
+				value = field->get<bool>();
 			}
 			template <class E>
 			void Choice(std::string_view key, E &value, Names names, bool = true, bool optional = false) {
@@ -634,7 +642,10 @@ namespace engine::imagegraph {
 			void Number(std::string_view key, double &value, double, double) {
 				Out[std::string(key)] = value;
 			}
-			void Flag(std::string_view key, bool &value) {
+			// An optional flag is written only when set, so documents without it
+			// keep their original encoding.
+			void Flag(std::string_view key, bool &value, bool optional = false) {
+				if (optional && !value) return;
 				Out[std::string(key)] = value;
 			}
 			template <class E>
@@ -694,7 +705,7 @@ namespace engine::imagegraph {
 			void Number(std::string_view key, double &, double minimum, double maximum) {
 				Add(key, PropertyKind::Number, minimum, maximum);
 			}
-			void Flag(std::string_view key, bool &) {
+			void Flag(std::string_view key, bool &, bool = false) {
 				Add(key, PropertyKind::Flag);
 			}
 			template <class E>
@@ -781,7 +792,7 @@ namespace engine::imagegraph {
 						return true;
 					});
 			}
-			void Flag(std::string_view key, bool &value) {
+			void Flag(std::string_view key, bool &value, bool = false) {
 				if (!Match(key)) return;
 				Use([&] { return InputValue(value); },
 					[&] {
@@ -888,7 +899,7 @@ namespace engine::imagegraph {
 			void Number(std::string_view, double &value, double, double) {
 				Signature = PropertyFold(Signature, std::bit_cast<uint64_t>(value));
 			}
-			void Flag(std::string_view, bool &value) {
+			void Flag(std::string_view, bool &value, bool = false) {
 				Signature = PropertyFold(Signature, value);
 			}
 			template <class E> void Choice(std::string_view, E &value, Names, bool = true, bool = false) {

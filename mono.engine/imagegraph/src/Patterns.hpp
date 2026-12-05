@@ -5,7 +5,9 @@
 
 #include <engine/imagegraph/Document.hpp>
 
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <numbers>
 
@@ -30,12 +32,23 @@ namespace engine::imagegraph::detail {
 	inline double Lerp(double a, double b, double t) {
 		return a + (b - a) * t;
 	}
-	inline double LatticeNoise(NoiseType type, double x, double y, uint32_t seed) {
+	// A lattice index wrapped into [0, period), which repeats the lattice
+	// every `period` cells; 0 leaves it unwrapped.
+	inline int64_t Wrap(int64_t index, int64_t period) {
+		if (period <= 0) return index;
+		const int64_t rest = index % period;
+		return rest < 0 ? rest + period : rest;
+	}
+	// The whole number of cells a seamless pattern of `cells` per extent repeats over.
+	inline int64_t SeamlessCells(double cells) {
+		return std::max<int64_t>(1, std::llround(cells));
+	}
+	inline double LatticeNoise(NoiseType type, double x, double y, uint32_t seed, int64_t period = 0) {
 		const double fx = std::floor(x), fy = std::floor(y);
 		const auto ix = static_cast<int64_t>(fx), iy = static_cast<int64_t>(fy);
 		const double tx = x - fx, ty = y - fy;
 		const auto corner = [&](int64_t dx, int64_t dy) {
-			const uint32_t hash = Lattice(ix + dx, iy + dy, seed);
+			const uint32_t hash = Lattice(Wrap(ix + dx, period), Wrap(iy + dy, period), seed);
 			if (type == NoiseType::Value) return Unit(hash);
 			const double angle = Unit(hash) * 2 * std::numbers::pi;
 			return std::cos(angle) * (tx - dx) + std::sin(angle) * (ty - dy);
@@ -62,7 +75,7 @@ namespace engine::imagegraph::detail {
 	// Sparse-convolution Gabor noise: every cell scatters weighted sinusoids sharing one
 	// direction, each faded out within one cell. Mapped so 0.5 is neutral and three
 	// standard deviations span [0, 1].
-	inline double Gabor(const Noise &noise, double x, double y, uint32_t seed) {
+	inline double Gabor(const Noise &noise, double x, double y, uint32_t seed, int64_t period = 0) {
 		const double radians = std::remainder(noise.Degrees, 360.0) * std::numbers::pi / 180.0;
 		const double cosine = std::cos(radians), sine = std::sin(radians);
 		const double fx = std::floor(x), fy = std::floor(y);
@@ -71,7 +84,7 @@ namespace engine::imagegraph::detail {
 		double sum = 0;
 		for (int64_t j = -1; j <= 1; ++j)
 			for (int64_t i = -1; i <= 1; ++i) {
-				uint32_t hash = Lattice(cx + i, cy + j, seed);
+				uint32_t hash = Lattice(Wrap(cx + i, period), Wrap(cy + j, period), seed);
 				for (uint32_t impulse = 0; impulse < noise.Impulses; ++impulse) {
 					hash = Mix(hash + 0x9e3779b9u);
 					const double dx = x - fx - i - Unit(hash);
@@ -96,7 +109,27 @@ namespace engine::imagegraph::detail {
 			std::sqrt(noise.Impulses / 6.0 / (2 * noise.Bandwidth * noise.Bandwidth + 1.6));
 		return 0.5 + sum / (6 * deviation);
 	}
-	inline double NoiseAt(const Noise &noise, double x, double y) {
+	// Seamless noise at normalized (u, v): each octave's lattice has a whole
+	// number of cells across the extent and wraps there.
+	inline double SeamlessNoiseAt(const Noise &noise, double u, double v) {
+		double sum = 0, amplitude = 1, norm = 0, frequency = 1;
+		for (uint32_t octave = 0; octave < noise.Octaves; ++octave) {
+			const uint32_t seed = noise.Seed + octave * 0x9e3779b9u;
+			const int64_t period = SeamlessCells(noise.Scale * frequency);
+			const double x = u * double(period), y = v * double(period);
+			sum +=
+				amplitude * (noise.Type == NoiseType::Gabor ? Gabor(noise, x, y, seed, period)
+															: LatticeNoise(noise.Type, x, y, seed, period));
+			norm += amplitude;
+			amplitude *= noise.Gain;
+			frequency *= noise.Lacunarity;
+		}
+		return norm > 0 ? sum / norm : 0;
+	}
+	// The noise at normalized (u, v).
+	inline double NoiseAt(const Noise &noise, double u, double v) {
+		if (noise.Seamless) return SeamlessNoiseAt(noise, u, v);
+		const double x = u * noise.Scale, y = v * noise.Scale;
 		if (noise.Type != NoiseType::Gabor)
 			return Fractal(noise.Type, x, y, noise.Octaves, noise.Lacunarity, noise.Gain, noise.Seed);
 		double sum = 0, amplitude = 1, norm = 0, frequency = 1;
@@ -112,12 +145,17 @@ namespace engine::imagegraph::detail {
 	struct CellDistances {
 		double F1 = 0, F2 = 0, Edge = 0, Cell = 0;
 	};
-	inline void CellPoint(int64_t x, int64_t y, double randomness, uint32_t seed, double &px, double &py) {
-		const uint32_t hash = Lattice(x, y, seed);
+	// The feature point in cell (x, y), within it; `period` wraps the cell
+	// index as Wrap does, so a seamless set repeats its points.
+	inline void CellPoint(
+		int64_t x, int64_t y, double randomness, uint32_t seed, double &px, double &py, int64_t period = 0
+	) {
+		const uint32_t hash = Lattice(Wrap(x, period), Wrap(y, period), seed);
 		px = 0.5 + (Unit(hash) - 0.5) * randomness;
 		py = 0.5 + (Unit(Mix(hash)) - 0.5) * randomness;
 	}
-	inline CellDistances Cells(double x, double y, double randomness, uint32_t seed, bool edge) {
+	inline CellDistances
+	Cells(double x, double y, double randomness, uint32_t seed, bool edge, int64_t period = 0) {
 		const double fx = std::floor(x), fy = std::floor(y);
 		const auto cx = static_cast<int64_t>(fx), cy = static_cast<int64_t>(fy);
 		const double ox = x - fx, oy = y - fy;
@@ -127,7 +165,7 @@ namespace engine::imagegraph::detail {
 		for (int64_t j = -1; j <= 1; ++j)
 			for (int64_t i = -1; i <= 1; ++i) {
 				double px, py;
-				CellPoint(cx + i, cy + j, randomness, seed, px, py);
+				CellPoint(cx + i, cy + j, randomness, seed, px, py, period);
 				const double dx = i + px - ox, dy = j + py - oy;
 				const double distance = std::sqrt(dx * dx + dy * dy);
 				if (distance < result.F1) {
@@ -140,14 +178,15 @@ namespace engine::imagegraph::detail {
 				} else if (distance < result.F2)
 					result.F2 = distance;
 			}
-		result.Cell = Unit(Mix(Lattice(cx + bestX, cy + bestY, seed) ^ 0x68bc21ebu));
+		result.Cell =
+			Unit(Mix(Lattice(Wrap(cx + bestX, period), Wrap(cy + bestY, period), seed) ^ 0x68bc21ebu));
 		if (edge) {
 			result.Edge = std::numeric_limits<double>::max();
 			for (int64_t j = -2; j <= 2; ++j)
 				for (int64_t i = -2; i <= 2; ++i) {
 					if (i == bestX && j == bestY) continue;
 					double px, py;
-					CellPoint(cx + i, cy + j, randomness, seed, px, py);
+					CellPoint(cx + i, cy + j, randomness, seed, px, py, period);
 					const double dx = i + px - ox, dy = j + py - oy;
 					const double ex = dx - nearX, ey = dy - nearY;
 					const double length = std::sqrt(ex * ex + ey * ey);
