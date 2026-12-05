@@ -235,6 +235,15 @@ foreach(world IN LISTS example_worlds)
 		VERBATIM)
 	list(APPEND staged_scenes "${world_staged}")
 endforeach()
+# A world removed from the source tree leaves the staged tree too, or the
+# demo menus keep listing it, as the scripts above are pruned.
+file(GLOB staged_worlds "${MONO_STAGE_ROOT}/assets/examples/worlds/*.aworld")
+foreach(staged IN LISTS staged_worlds)
+	get_filename_component(staged_name "${staged}" NAME)
+	if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/worlds/${staged_name}")
+		file(REMOVE "${staged}")
+	endif()
+endforeach()
 
 # Ambient demo audio is ordinary staged content. Its location is the published
 # SoundId path, so `cdn --publish` can carry it from a clean build without a
