@@ -13,6 +13,7 @@
 #include <engine/testing/Suite.hpp>
 
 #include <SDL3/SDL_events.h>
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 TEST_SUITE_ID("engine.input.translate")
@@ -675,4 +676,142 @@ TEST_CASE("focus loss clears both physical and synthetic ownership", "[input][tr
 	REQUIRE(translator.HandleEvent(KeyEvent(SDLK_B, true)));
 	REQUIRE(translator.HandleEvent(KeyEvent(SDLK_B, false)));
 	CHECK_FALSE(translator.State().Down.Has(KeyCode::B));
+}
+
+namespace {
+	// One SDL finger event at a window position, given a 1000 by 500 surface.
+	SDL_Event FingerEvent(SDL_EventType type, SDL_FingerID finger, float x, float y, uint64_t nanoseconds = 0) {
+		SDL_Event event{};
+		event.type = type;
+		event.tfinger.timestamp = nanoseconds;
+		event.tfinger.touchID = 1;
+		event.tfinger.fingerID = finger;
+		event.tfinger.x = x / 1000.0f;
+		event.tfinger.y = y / 500.0f;
+		return event;
+	}
+
+	Translator TouchTranslator() {
+		Translator translator;
+		translator.SetTouchSurface({1000.0f, 500.0f});
+		translator.EnablePresentationInput();
+		return translator;
+	}
+
+	using engine::scene::TouchEventKind;
+	using engine::scene::TouchGesturePhase;
+}
+
+TEST_CASE("a finger lands, moves and lifts as touch events in window pixels", "[input][touch]") {
+	Translator translator = TouchTranslator();
+	CHECK_FALSE(translator.Touches().Enabled);
+	REQUIRE(translator.HandleEvent(FingerEvent(SDL_EVENT_FINGER_DOWN, 4, 100.0f, 200.0f)));
+	REQUIRE(translator.HandleEvent(FingerEvent(SDL_EVENT_FINGER_MOTION, 4, 160.0f, 180.0f)));
+	REQUIRE(translator.HandleEvent(FingerEvent(SDL_EVENT_FINGER_UP, 4, 160.0f, 180.0f)));
+
+	const auto &touches = translator.Touches();
+	CHECK(touches.Enabled);
+	CHECK(touches.Active == 0);
+	REQUIRE(touches.Written == 3);
+	CHECK(touches.At(0).Kind == TouchEventKind::Started);
+	CHECK(touches.At(0).Position.X == 100.0f);
+	CHECK(touches.At(0).Position.Y == 200.0f);
+	CHECK(touches.At(1).Kind == TouchEventKind::Moved);
+	CHECK(touches.At(1).Delta.X == 60.0f);
+	CHECK(touches.At(1).Delta.Y == -20.0f);
+	CHECK(touches.At(1).StartPosition.X == 100.0f);
+	CHECK(touches.At(2).Kind == TouchEventKind::Ended);
+	CHECK(touches.At(0).Contact == touches.At(2).Contact);
+	CHECK(touches.At(0).Contact != 0);
+	CHECK(translator.State().LastSource == InputSource::Touch);
+
+	// A finger is not a click: no button bit, but the interface's primary
+	// pointer pressed and released where it was.
+	CHECK(translator.State().Buttons == 0);
+	const auto &samples = translator.PendingPresentation().PrimarySamples;
+	REQUIRE(samples.size() == 3);
+	CHECK(samples[0].Down);
+	CHECK(samples[1].Motion);
+	CHECK_FALSE(samples[2].Down);
+	CHECK(translator.State().MousePosition.X == 160.0f);
+
+	// SDL's mouse emulation of the same finger is dropped.
+	SDL_Event emulated = ButtonEvent(SDL_BUTTON_LEFT, true, 100.0f, 200.0f);
+	emulated.button.which = SDL_TOUCH_MOUSEID;
+	CHECK_FALSE(translator.HandleEvent(emulated));
+	CHECK(translator.State().Buttons == 0);
+}
+
+TEST_CASE("a quick still finger is a tap and a travelling one is not", "[input][touch]") {
+	Translator translator = TouchTranslator();
+	REQUIRE(translator.HandleEvent(FingerEvent(SDL_EVENT_FINGER_DOWN, 1, 50.0f, 50.0f, 1'000'000'000)));
+	REQUIRE(translator.HandleEvent(FingerEvent(SDL_EVENT_FINGER_UP, 1, 52.0f, 51.0f, 1'100'000'000)));
+	REQUIRE(translator.Touches().Written == 3);
+	CHECK(translator.Touches().At(2).Kind == TouchEventKind::Tap);
+	CHECK(translator.Touches().At(2).Position.X == 52.0f);
+
+	// Moved too far.
+	REQUIRE(translator.HandleEvent(FingerEvent(SDL_EVENT_FINGER_DOWN, 1, 50.0f, 50.0f, 2'000'000'000)));
+	REQUIRE(translator.HandleEvent(FingerEvent(SDL_EVENT_FINGER_MOTION, 1, 90.0f, 50.0f, 2'050'000'000)));
+	REQUIRE(translator.HandleEvent(FingerEvent(SDL_EVENT_FINGER_UP, 1, 90.0f, 50.0f, 2'100'000'000)));
+	// Held too long.
+	REQUIRE(translator.HandleEvent(FingerEvent(SDL_EVENT_FINGER_DOWN, 1, 50.0f, 50.0f, 3'000'000'000)));
+	REQUIRE(translator.HandleEvent(FingerEvent(SDL_EVENT_FINGER_UP, 1, 50.0f, 50.0f, 4'000'000'000)));
+	for (uint64_t index = 3; index < translator.Touches().Written; index++)
+		CHECK(translator.Touches().At(index).Kind != TouchEventKind::Tap);
+}
+
+TEST_CASE("two fingers pinch, and lifting one ends the pinch", "[input][touch]") {
+	Translator translator = TouchTranslator();
+	REQUIRE(translator.HandleEvent(FingerEvent(SDL_EVENT_FINGER_DOWN, 1, 400.0f, 250.0f, 1'000'000'000)));
+	REQUIRE(translator.HandleEvent(FingerEvent(SDL_EVENT_FINGER_DOWN, 2, 600.0f, 250.0f, 1'000'000'000)));
+	REQUIRE(translator.HandleEvent(FingerEvent(SDL_EVENT_FINGER_MOTION, 2, 800.0f, 250.0f, 1'500'000'000)));
+	REQUIRE(translator.HandleEvent(FingerEvent(SDL_EVENT_FINGER_UP, 2, 800.0f, 250.0f, 1'600'000'000)));
+
+	std::vector<engine::scene::TouchEvent> pinches;
+	for (uint64_t index = 0; index < translator.Touches().Written; index++)
+		if (translator.Touches().At(index).Kind == TouchEventKind::Pinch)
+			pinches.push_back(translator.Touches().At(index));
+	REQUIRE(pinches.size() == 3);
+	CHECK(pinches[0].Phase == TouchGesturePhase::Begin);
+	CHECK(pinches[0].Scale == 1.0f);
+	CHECK(pinches[1].Phase == TouchGesturePhase::Change);
+	CHECK(pinches[1].Scale == 2.0f);
+	CHECK(pinches[1].Velocity == Catch::Approx(2.0f));
+	CHECK(pinches[1].Other.X == 800.0f);
+	CHECK(pinches[2].Phase == TouchGesturePhase::End);
+	// A pinching finger lifting is not a tap.
+	for (uint64_t index = 0; index < translator.Touches().Written; index++)
+		CHECK(translator.Touches().At(index).Kind != TouchEventKind::Tap);
+	// Only the first finger drove the interface's pointer.
+	CHECK(translator.PrimaryDownForPresentation());
+}
+
+TEST_CASE("focus loss and synthetic cancellation lift fingers", "[input][touch]") {
+	Translator translator = TouchTranslator();
+	REQUIRE(translator.HandleEvent(FingerEvent(SDL_EVENT_FINGER_DOWN, 1, 10.0f, 10.0f)));
+	REQUIRE(translator.HandleSyntheticEvent(FingerEvent(SDL_EVENT_FINGER_DOWN, 2, 900.0f, 10.0f)));
+	CHECK(translator.Touches().Active == 2);
+
+	translator.CancelSyntheticInput();
+	CHECK(translator.Touches().Active == 1);
+	CHECK(translator.Touches().At(translator.Touches().Written - 1).Kind == TouchEventKind::Ended);
+	CHECK(translator.PrimaryDownForPresentation());
+
+	REQUIRE(translator.HandleEvent(WindowEvent(false)));
+	CHECK(translator.Touches().Active == 0);
+	CHECK_FALSE(translator.PrimaryDownForPresentation());
+	// A lift for a finger already released by focus loss is ignored.
+	CHECK_FALSE(translator.HandleEvent(FingerEvent(SDL_EVENT_FINGER_UP, 1, 10.0f, 10.0f)));
+}
+
+TEST_CASE("the touch ring keeps the newest events once it wraps", "[input][touch]") {
+	Translator translator = TouchTranslator();
+	REQUIRE(translator.HandleEvent(FingerEvent(SDL_EVENT_FINGER_DOWN, 1, 0.0f, 0.0f)));
+	for (int step = 1; step <= 100; step++)
+		REQUIRE(translator.HandleEvent(FingerEvent(SDL_EVENT_FINGER_MOTION, 1, float(step), 0.0f)));
+	const auto &touches = translator.Touches();
+	CHECK(touches.Written == 101);
+	CHECK(touches.Oldest() == 101 - engine::scene::TOUCH_EVENT_CAPACITY);
+	CHECK(touches.At(touches.Written - 1).Position.X == 100.0f);
 }

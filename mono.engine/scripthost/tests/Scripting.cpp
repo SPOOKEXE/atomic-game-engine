@@ -14,6 +14,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/gui/Components.hpp>
 #include <engine/gui/Input.hpp>
+#include <engine/gui/Layout.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/gui/SettingsMenu.hpp>
@@ -2699,6 +2700,132 @@ TEST_CASE("controller events agree in both script languages", "[scripting][gamep
 	}
 }
 
+TEST_CASE("touch signals reach a script in both languages, marked when a finger lands on a button", "[scripting][touch]") {
+	using engine::scene::TouchEvent;
+	using engine::scene::TouchEventKind;
+	using engine::scene::TouchGesturePhase;
+	for (const Language language : {Language::Luau, Language::JavaScript}) {
+		RegisterClasses();
+		engine::gui::RegisterGuiClasses();
+		Store store(language == Language::Luau ? "touch_luau" : "touch_js");
+		store.SetResource(engine::scene::InputState{});
+		engine::scene::TouchState touches;
+		touches.Enabled = true;
+		store.SetResource(touches);
+		const auto runtime = MakeRuntime(store, language);
+		const Entity log = MakeLog(store);
+		const bool luau = language == Language::Luau;
+		INFO((luau ? "luau" : "javascript"));
+
+		// A 100 by 100 button at the screen's top-left corner.
+		const Entity screen = store.CreateInstance(engine::gui::GuiClass("ScreenGui"), "Hud");
+		REQUIRE(store.SetParent(
+			screen,
+			engine::scene::ServiceOf(store, engine::ecs::Classes::Find(engine::core::Name("StarterGui")))
+		));
+		const Entity button = store.CreateInstance(engine::gui::GuiClass("TextButton"), "Go");
+		REQUIRE(store.SetParent(button, screen));
+		REQUIRE(engine::gui::Layout(store, engine::gui::Screen{}) > 0);
+
+		MustRun(
+			*runtime,
+			luau ? R"(
+			local log = workspace:FindFirstChild('Log')
+			local UIS = game:GetService('UserInputService')
+			assert(UIS.TouchEnabled, 'a world with a touch screen said it had none')
+			local held = nil
+			local function note(text) log.Name = log.Name .. text .. ';' end
+			UIS.InputBegan:Connect(function(input, processed)
+				note('began:' .. input.UserInputType.Name .. ':' .. tostring(processed))
+			end)
+			UIS.TouchStarted:Connect(function(input, processed)
+				held = input
+				note('start:' .. input.Position.X .. ':' .. tostring(processed))
+			end)
+			UIS.TouchMoved:Connect(function(input)
+				note('move:' .. input.Delta.X .. ':' .. tostring(input == held))
+			end)
+			UIS.TouchEnded:Connect(function(input)
+				note('end:' .. input.UserInputState.Name)
+			end)
+			UIS.TouchTap:Connect(function(positions, processed)
+				note('tap:' .. #positions .. ':' .. positions[1].X .. ':' .. tostring(processed))
+			end)
+			UIS.TouchPinch:Connect(function(positions, scale, velocity, state, processed)
+				note('pinch:' .. #positions .. ':' .. scale .. ':' .. state.Name .. ':' .. tostring(processed))
+			end)
+			)"
+				 : R"(
+			const log = workspace.FindFirstChild('Log');
+			const UIS = game.GetService('UserInputService');
+			if (!UIS.TouchEnabled) throw new Error('a world with a touch screen said it had none');
+			const note = text => { log.Name = log.Name + text + ';'; };
+			UIS.InputBegan.Connect((input, processed) => {
+				note('began:' + input.UserInputType.Name + ':' + String(processed));
+			});
+			UIS.TouchStarted.Connect((input, processed) => {
+				note('start:' + input.Position.X + ':' + String(processed));
+			});
+			UIS.TouchMoved.Connect(input => { note('move:' + input.Delta.X + ':true'); });
+			UIS.TouchEnded.Connect(input => { note('end:' + input.UserInputState.Name); });
+			UIS.TouchTap.Connect((positions, processed) => {
+				note('tap:' + positions.length + ':' + positions[0].X + ':' + String(processed));
+			});
+			UIS.TouchPinch.Connect((positions, scale, velocity, state, processed) => {
+				note('pinch:' + positions.length + ':' + scale + ':' + state.Name + ':' + String(processed));
+			});
+			)"
+		);
+
+		// A runtime starts reading the ring where it stood on its first beat,
+		// so touches from before the runtime existed are not replayed.
+		REQUIRE(runtime->Heartbeat(0.016f));
+
+		// Everything a frame wrote between two beats: a finger off the button
+		// that moves and lifts, a tap on the button, and a pinch beside it.
+		auto *ring = store.ResourceMutable<engine::scene::TouchState>();
+		const auto push = [&](TouchEventKind kind, uint32_t contact, float x, float startX, float dx = 0.0f) {
+			TouchEvent event;
+			event.Kind = kind;
+			event.Contact = contact;
+			event.Position = {x, 300.0f};
+			event.StartPosition = {startX, 300.0f};
+			event.Delta = {dx, 0.0f};
+			ring->Push(event);
+		};
+		push(TouchEventKind::Started, 1, 300.0f, 300.0f);
+		push(TouchEventKind::Moved, 1, 340.0f, 300.0f, 40.0f);
+		push(TouchEventKind::Ended, 1, 340.0f, 300.0f);
+		TouchEvent tap;
+		tap.Kind = TouchEventKind::Tap;
+		tap.Contact = 2;
+		tap.Position = tap.StartPosition = {50.0f, 50.0f};
+		ring->Push(tap);
+		TouchEvent pinch;
+		pinch.Kind = TouchEventKind::Pinch;
+		pinch.Phase = TouchGesturePhase::Change;
+		pinch.Position = {400.0f, 400.0f};
+		pinch.Other = {600.0f, 400.0f};
+		pinch.Scale = 2.0f;
+		ring->Push(pinch);
+
+		const bool beat = runtime->Heartbeat(0.016f);
+		INFO(runtime->LastError());
+		REQUIRE(beat);
+		CHECK(
+			Trace(store, log) ==
+			"began:Touch:false;start:300:false;move:40:true;end:End;tap:1:50:true;pinch:2:2:Change:false;"
+		);
+
+		// A second beat with nothing new delivers nothing.
+		REQUIRE(runtime->Heartbeat(0.016f));
+		CHECK(
+			Trace(store, log) ==
+			"began:Touch:false;start:300:false;move:40:true;end:End;tap:1:50:true;pinch:2:2:Change:false;"
+		);
+	}
+}
+
 TEST_CASE("a :Once input handler retires after one edge, in both languages", "[scripting]") {
 	// **`SignalTable::Fire` retires nothing itself, and every direct caller owes
 	// it.** Only the VM knows how to release a callable, and a disconnect can
@@ -2828,7 +2955,7 @@ TEST_CASE("the input surface answers honestly about what it does not have", "[sc
 	MustRun(*runtime, R"(
 		local UIS = game:GetService('UserInputService')
 		assert(not UIS.GamepadEnabled, 'this engine has no gamepad')
-		assert(not UIS.TouchEnabled, 'this engine has no touch surface')
+		assert(not UIS.TouchEnabled, 'this world has no touch screen')
 		assert(not UIS.VREnabled, 'this engine has no headset')
 		assert(not UIS.AccelerometerEnabled, 'this engine has no accelerometer')
 		assert(not UIS.GyroscopeEnabled, 'this engine has no gyroscope')

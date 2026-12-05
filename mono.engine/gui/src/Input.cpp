@@ -461,6 +461,37 @@ namespace engine::gui {
 		return found.size();
 	}
 
+	bool ScreenTakesInputAt(const Store &store, const Vector2 &point) {
+		bool taken = false;
+		std::vector<Entity> found;
+		// `Each` has no const overload; the walk reads `Layer` and nothing
+		// else, as `LivePointerAccess` above reads through the same cast.
+		const_cast<Store &>(store).Each<const Layer>([&](Entity collector, const Layer &layer) {
+			if (taken || !layer.Enabled || store.Get<SpatialCanvas>(collector) != nullptr ||
+				store.Get<Surface>(collector) != nullptr || store.Get<Billboard>(collector) != nullptr ||
+				IsPlayerGuiSource(store, collector))
+				return;
+			// `Resolved` is in the collector's logical canvas; undo the map the
+			// draw applies.
+			Vector2 local = point;
+			if (const auto *transform = store.Get<CanvasTransform>(collector);
+				transform != nullptr && transform->Scale.X != 0.0f && transform->Scale.Y != 0.0f) {
+				local = Vector2{
+					(point.X - transform->Origin.X) / transform->Scale.X,
+					(point.Y - transform->Origin.Y) / transform->Scale.Y,
+				};
+			}
+			ElementsAt(store, collector, local, found);
+			for (const Entity element : found) {
+				if (Reaches(store, element) != Reach::Through) {
+					taken = true;
+					return;
+				}
+			}
+		});
+		return taken;
+	}
+
 	namespace {
 		// How far one notch of the wheel moves a canvas, in pixels.
 		//

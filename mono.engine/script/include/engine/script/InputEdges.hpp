@@ -18,6 +18,28 @@ namespace engine::script {
 		scene::KeyBits Seen;
 		uint8_t SeenButtons = 0;
 
+		// How far into `TouchState`'s ring this runtime has read. Set to the
+		// ring's count the first time a runtime sees one, so a runtime started
+		// late does not replay touches from before it existed.
+		uint64_t TouchRead = 0;
+		bool TouchPrimed = false;
+
+		// Whether `touches` holds events this runtime has not reported. Primes
+		// the read count on first sight.
+		bool TouchPending(const scene::TouchState &touches) {
+			if (!TouchPrimed) {
+				TouchPrimed = true;
+				TouchRead = touches.Written;
+			}
+			return touches.Written != TouchRead;
+		}
+
+		// The first unread event still held, after which every index below
+		// `touches.Written` is unread.
+		uint64_t TouchFrom(const scene::TouchState &touches) const {
+			return TouchRead > touches.Oldest() ? TouchRead : touches.Oldest();
+		}
+
 		// Whether `input` holds a key or button this runtime has not reported.
 		bool Pending(const scene::InputState &input) const {
 			if (input.Buttons != SeenButtons) return true;

@@ -86,6 +86,7 @@ namespace engine::scene {
 			"Gamepad6",
 			"Gamepad7",
 			"Gamepad8",
+			"Touch",
 		}};
 
 		static_assert(
@@ -177,6 +178,18 @@ namespace engine::scene {
 		const auto index = static_cast<size_t>(button);
 		return index < static_cast<size_t>(MouseButton::Count) ? Describe(static_cast<InputSource>(button))
 															   : SOURCE_NAMES[0].data();
+	}
+
+	const char *Describe(TouchGesturePhase phase) {
+		switch (phase) {
+		case TouchGesturePhase::Begin:
+			return "Begin";
+		case TouchGesturePhase::Change:
+			return "Change";
+		case TouchGesturePhase::End:
+			return "End";
+		}
+		return "End";
 	}
 
 	const char *Describe(InputSource source) {

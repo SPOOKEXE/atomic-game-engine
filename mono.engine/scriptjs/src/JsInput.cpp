@@ -285,12 +285,14 @@ namespace engine::script {
 		// world ticks the same scripts and finds nothing pressed.
 		const InputState *input = bound.World->Resource<InputState>();
 		const auto *controllers = bound.World->Resource<scene::ControllerState>();
-		if (input == nullptr && controllers == nullptr) {
+		const auto *touches = bound.World->Resource<scene::TouchState>();
+		if (input == nullptr && controllers == nullptr && touches == nullptr) {
 			return {};
 		}
 		InputEdges &edges = bound.ReportedInput;
+		const bool touched = touches != nullptr && edges.TouchPending(*touches);
 		if ((input == nullptr || (!input->HasFrameEvents() && !edges.Pending(*input))) &&
-			(controllers == nullptr || !controllers->HasFrameEvents())) {
+			(controllers == nullptr || !controllers->HasFrameEvents()) && !touched) {
 			return {};
 		}
 
@@ -452,6 +454,69 @@ namespace engine::script {
 
 		if (input != nullptr && input->WheelDelta != 0.0f) {
 			fireReport(core::Name("InputChanged"), WheelReport(*input));
+		}
+
+		// **Touches, read from the ring in the order the fingers moved**, as the
+		// Luau pump reads them. Each event here builds its own `InputObject`;
+		// the Luau half keeps one per finger, and a JavaScript handler that
+		// needs to follow a finger compares positions or keeps its own table.
+		if (touched) {
+			for (uint64_t index = edges.TouchFrom(*touches); index < touches->Written; index++) {
+				const scene::TouchEvent &event = touches->At(index);
+				const bool processed = TouchTaken(*bound.World, event);
+				switch (event.Kind) {
+				case scene::TouchEventKind::Started:
+				case scene::TouchEventKind::Moved:
+				case scene::TouchEventKind::Ended: {
+					const InputReport report = TouchReport(event);
+					const bool began = event.Kind == scene::TouchEventKind::Started;
+					const bool ended = event.Kind == scene::TouchEventKind::Ended;
+					JSValue arguments[2];
+					arguments[0] = MakeJsInputObject(context, report);
+					arguments[1] = JS_NewBool(context, processed);
+					note(FireInputSignal(
+						context,
+						core::Name(began ? "InputBegan" : ended ? "InputEnded" : "InputChanged"),
+						arguments
+					));
+					note(FireInputSignal(
+						context,
+						core::Name(began ? "TouchStarted" : ended ? "TouchEnded" : "TouchMoved"),
+						arguments
+					));
+					for (JSValue &argument : arguments)
+						JS_FreeValue(context, argument);
+					break;
+				}
+				case scene::TouchEventKind::Tap: {
+					JSValue arguments[2];
+					arguments[0] = JS_NewArray(context);
+					JS_SetPropertyUint32(context, arguments[0], 0, MakeVector2(context, event.Position));
+					arguments[1] = JS_NewBool(context, processed);
+					note(FireInputSignal(context, core::Name("TouchTap"), arguments));
+					for (JSValue &argument : arguments)
+						JS_FreeValue(context, argument);
+					break;
+				}
+				case scene::TouchEventKind::Pinch: {
+					JSValue arguments[5];
+					arguments[0] = JS_NewArray(context);
+					JS_SetPropertyUint32(context, arguments[0], 0, MakeVector2(context, event.Position));
+					JS_SetPropertyUint32(context, arguments[0], 1, MakeVector2(context, event.Other));
+					arguments[1] = JS_NewFloat64(context, event.Scale);
+					arguments[2] = JS_NewFloat64(context, event.Velocity);
+					arguments[3] = MakeJsEnumItem(
+						context, core::Name("UserInputState"), core::Name(scene::Describe(event.Phase))
+					);
+					arguments[4] = JS_NewBool(context, processed);
+					note(FireInputSignal(context, core::Name("TouchPinch"), arguments));
+					for (JSValue &argument : arguments)
+						JS_FreeValue(context, argument);
+					break;
+				}
+				}
+			}
+			edges.TouchRead = touches->Written;
 		}
 
 		if (input != nullptr) edges.Report(*input);

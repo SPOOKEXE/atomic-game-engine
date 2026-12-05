@@ -19,6 +19,8 @@ TEST_DEPENDS("engine.control.surface")
 using engine::control::InputAutomationEvent;
 using engine::control::InputAutomationKind;
 using engine::control::InputAutomationState;
+using engine::control::TouchAutomationEvent;
+using engine::control::TouchAutomationPhase;
 using engine::control::Surface;
 using nlohmann::json;
 
@@ -108,4 +110,36 @@ TEST_CASE(
 	(void)Call(surface, "emulate_text", {{"text", ""}}, failed);
 	CHECK(failed);
 	CHECK(received.size() == delivered);
+}
+
+TEST_CASE("touch automation validates its finger and phase", "[control][input-tools]") {
+	std::vector<TouchAutomationEvent> received;
+	Surface surface("test", "test");
+	engine::control::test::Install(
+		surface, std::array{engine::control::test::Custom("touch-automation", [&received](Surface &owner) {
+			owner.AddTouchTools([&received](const TouchAutomationEvent &event, std::string &) {
+				received.push_back(event);
+				return json{{"queued", true}};
+			});
+		})}
+	);
+
+	bool failed = false;
+	CHECK(Call(surface, "emulate_touch", {{"x", 10.0}, {"y", 20.0}}, failed)["queued"]);
+	REQUIRE_FALSE(failed);
+	REQUIRE(received.size() == 1);
+	CHECK(received.back().Phase == TouchAutomationPhase::Tap);
+	CHECK(received.back().Finger == 0);
+
+	CHECK(Call(surface, "emulate_touch", {{"x", 1.0}, {"y", 2.0}, {"finger", 3}, {"phase", "move"}}, failed)["queued"]);
+	REQUIRE_FALSE(failed);
+	CHECK(received.back().Phase == TouchAutomationPhase::Move);
+	CHECK(received.back().Finger == 3);
+	CHECK(received.back().X == 1.0f);
+
+	(void)Call(surface, "emulate_touch", {{"x", 1.0}, {"y", 2.0}, {"finger", 10}}, failed);
+	CHECK(failed);
+	(void)Call(surface, "emulate_touch", {{"x", 1.0}, {"y", 2.0}, {"phase", "hold"}}, failed);
+	CHECK(failed);
+	CHECK(received.size() == 2);
 }

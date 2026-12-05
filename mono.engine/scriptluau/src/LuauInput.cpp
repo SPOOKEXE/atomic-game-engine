@@ -299,15 +299,63 @@ namespace engine::script {
 		}
 	}
 
+	namespace {
+		// Where each held finger's `InputObject` is kept between events.
+		constexpr const char *TOUCH_OBJECTS_KEY = "engine.userinput.touches";
+
+		// Pushes the registry table of held fingers' objects, making it once.
+		void PushTouchObjects(lua_State *state) {
+			lua_getfield(state, LUA_REGISTRYINDEX, TOUCH_OBJECTS_KEY);
+			if (lua_isnil(state, -1)) {
+				lua_pop(state, 1);
+				lua_newtable(state);
+				lua_pushvalue(state, -1);
+				lua_setfield(state, LUA_REGISTRYINDEX, TOUCH_OBJECTS_KEY);
+			}
+		}
+
+		// Pushes the `InputObject` for a finger, rewritten with this event's
+		// report. **One object per finger from `Started` to `Ended`**, which is
+		// Roblox's identity: a control script keys a table by the object
+		// `TouchStarted` gave it and finds the same one in `TouchMoved`.
+		void PushTouchObject(lua_State *state, uint32_t contact, const InputReport &report) {
+			PushTouchObjects(state);
+			lua_pushnumber(state, static_cast<double>(contact));
+			lua_rawget(state, -2);
+			auto *held = static_cast<InputReport *>(lua_touserdatatagged(state, -1, TAG_INPUT_OBJECT));
+			if (held == nullptr) {
+				lua_pop(state, 1);
+				PushInputObject(state, report);
+				lua_pushnumber(state, static_cast<double>(contact));
+				lua_pushvalue(state, -2);
+				lua_rawset(state, -4);
+			} else {
+				*held = report;
+			}
+			lua_remove(state, -2);
+		}
+
+		// Drops a lifted finger's object, so the next touch gets a new one.
+		void ForgetTouchObject(lua_State *state, uint32_t contact) {
+			PushTouchObjects(state);
+			lua_pushnumber(state, static_cast<double>(contact));
+			lua_pushnil(state);
+			lua_rawset(state, -3);
+			lua_pop(state, 1);
+		}
+	}
+
 	std::string PumpInput(lua_State *state, std::span<const gui::GuiEvent> interface) {
 		const InputState *input = StateOf(state);
 		const scene::ControllerState *controllers = ControllersOf(state);
-		if (input == nullptr && controllers == nullptr) {
+		const scene::TouchState *touches = ContextOf(state).World->Resource<scene::TouchState>();
+		if (input == nullptr && controllers == nullptr && touches == nullptr) {
 			return {};
 		}
 		InputEdges &edges = ContextOf(state).ReportedInput;
+		const bool touched = touches != nullptr && edges.TouchPending(*touches);
 		if ((input == nullptr || (!input->HasFrameEvents() && !edges.Pending(*input))) &&
-			(controllers == nullptr || !controllers->HasFrameEvents())) {
+			(controllers == nullptr || !controllers->HasFrameEvents()) && !touched) {
 			return {};
 		}
 
@@ -491,6 +539,81 @@ namespace engine::script {
 		if (input != nullptr && input->WheelDelta != 0.0f) {
 			const InputReport report = WheelReport(*input);
 			FireInputSignal(state, core::Name("InputChanged"), pushReport(report), firstError);
+		}
+
+		// **Touches, in the order the fingers moved.** Each is read from the
+		// ring rather than from a level, so a tap that landed and lifted
+		// between two pumps is still a `TouchStarted`, a `TouchEnded` and a
+		// `TouchTap`. The generic input signals hear each finger too, as
+		// `Enum.UserInputType.Touch`.
+		if (touched) {
+			const ecs::Store &world = *ContextOf(state).World;
+			for (uint64_t index = edges.TouchFrom(*touches); index < touches->Written; index++) {
+				const scene::TouchEvent &event = touches->At(index);
+				const bool processed = TouchTaken(world, event);
+				switch (event.Kind) {
+				case scene::TouchEventKind::Started:
+				case scene::TouchEventKind::Moved:
+				case scene::TouchEventKind::Ended: {
+					const InputReport report = TouchReport(event);
+					const auto pushTouch = [state, &event, &report, processed] {
+						PushTouchObject(state, event.Contact, report);
+						lua_pushboolean(state, processed);
+						return 2;
+					};
+					const bool began = event.Kind == scene::TouchEventKind::Started;
+					const bool ended = event.Kind == scene::TouchEventKind::Ended;
+					FireInputSignal(
+						state,
+						core::Name(began ? "InputBegan" : ended ? "InputEnded" : "InputChanged"),
+						pushTouch,
+						firstError
+					);
+					FireInputSignal(
+						state,
+						core::Name(began ? "TouchStarted" : ended ? "TouchEnded" : "TouchMoved"),
+						pushTouch,
+						firstError
+					);
+					if (ended) ForgetTouchObject(state, event.Contact);
+					break;
+				}
+				case scene::TouchEventKind::Tap:
+					FireInputSignal(
+						state,
+						core::Name("TouchTap"),
+						[state, &event, processed] {
+							lua_createtable(state, 1, 0);
+							*PushVector2(state) = event.Position;
+							lua_rawseti(state, -2, 1);
+							lua_pushboolean(state, processed);
+							return 2;
+						},
+						firstError
+					);
+					break;
+				case scene::TouchEventKind::Pinch:
+					FireInputSignal(
+						state,
+						core::Name("TouchPinch"),
+						[state, &event, processed] {
+							lua_createtable(state, 2, 0);
+							*PushVector2(state) = event.Position;
+							lua_rawseti(state, -2, 1);
+							*PushVector2(state) = event.Other;
+							lua_rawseti(state, -2, 2);
+							lua_pushnumber(state, event.Scale);
+							lua_pushnumber(state, event.Velocity);
+							PushEnumItem(state, core::Name("UserInputState"), core::Name(scene::Describe(event.Phase)));
+							lua_pushboolean(state, processed);
+							return 5;
+						},
+						firstError
+					);
+					break;
+				}
+			}
+			edges.TouchRead = touches->Written;
 		}
 
 		if (input != nullptr) edges.Report(*input);

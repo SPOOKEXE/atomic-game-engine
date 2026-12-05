@@ -5,7 +5,7 @@
 // translation unit - so a surface that names no VM was compiled against
 // `<lua.h>`, and the pump that fires its signals sat under a heading rather than
 // behind a file name. `LuauInput.cpp` is the pump and `JsInput.cpp` is its twin;
-// what is left here is the eight methods, the ten properties and the six signal
+// what is left here is the methods, the properties and the signal
 // rows, every one of which both languages install from this one description.
 //
 // **The tag is the single Luau fact still in the file, and it is a number.**
@@ -430,15 +430,19 @@ namespace engine::script {
 			call.ReturnBoolean(controllers != nullptr && controllers->AnyConnected());
 		}
 
-		// `TouchEnabled`, `VREnabled`, `AccelerometerEnabled` and
-		// `GyroscopeEnabled`.
+		// `UserInputService.TouchEnabled`: the host found a touch screen, or a
+		// finger has landed. False headless and on a world with no touch row.
+		void GetTouchPresent(ScriptCall &call) {
+			const auto *touches = call.World().Resource<scene::TouchState>();
+			call.ReturnBoolean(touches != nullptr && touches->Enabled);
+		}
+
+		// `VREnabled`, `AccelerometerEnabled` and `GyroscopeEnabled`.
 		//
 		// **Present and false, which is better than absent.** Roblox scripts
-		// branch on these - `if UserInputService.TouchEnabled then` is how a place
-		// picks its control scheme - and a missing property raises where a false
-		// one takes the other branch. There is no touch, headset or sensor
-		// adapter, so the answer is a constant and
-		// saying so is the honest version of not having one.
+		// branch on these, and a missing property raises where a false one takes
+		// the other branch. There is no headset or sensor adapter, so the answer
+		// is a constant and saying so is the honest version of not having one.
 		void GetNoSuchDevice(ScriptCall &call) {
 			call.ReturnBoolean(false);
 		}
@@ -449,15 +453,15 @@ namespace engine::script {
 		// rule `SoundService.cpp` states at length and `HttpService.cpp` one door
 		// along: a member that exists looks decided, so a script author writes
 		// against it and finds out later that it was never going to work. A
-		// property that answers a *constant* is the exception and the five above
-		// are it - a place branches on `TouchEnabled` to pick a control scheme, and
+		// property that answers a *constant* is the exception and the three above
+		// are it - a place branches on `VREnabled` to pick a control scheme, and
 		// a false answer is true.
 		//
 		// What is missing, and what each would need first:
 		//
-		// - **`TouchStarted` and its five neighbours.** There is no touch
-		//   surface anywhere in `input::Translator`, so every one of them would
-		//   be a signal that never fires.
+		// - **`TouchLongPress`, `TouchRotate`, `TouchSwipe` and `TouchPan`.**
+		//   `input::Translator` recognises taps and pinches; these four need
+		//   their own thresholds there before a signal here could fire.
 		//
 		// - **`TextBoxFocused` and `TextBoxFocusReleased`**, which are the
 		//   service-wide twins of the pair a `TextBox` now carries. Not absent
@@ -511,7 +515,7 @@ namespace engine::script {
 			{"KeyboardEnabled", GetInputDevicePresent, nullptr},
 			{"MouseEnabled", GetInputDevicePresent, nullptr},
 			{"GamepadEnabled", GetGamepadPresent, nullptr},
-			{"TouchEnabled", GetNoSuchDevice, nullptr},
+			{"TouchEnabled", GetTouchPresent, nullptr},
 			{"VREnabled", GetNoSuchDevice, nullptr},
 			{"AccelerometerEnabled", GetNoSuchDevice, nullptr},
 			{"GyroscopeEnabled", GetNoSuchDevice, nullptr},
@@ -522,7 +526,11 @@ namespace engine::script {
 		// `ServiceSignal::Property`. The subject is `NULL_ENTITY` because these
 		// are the world's edges and not any instance's, and both pumps fire the
 		// row whose name matches.
-		static constexpr std::array<ServiceSignal, 8> SIGNALS{{
+		//
+		// The five touch signals fire from `scene::TouchState`'s ring: a
+		// finger's `InputObject` for the first three, Roblox's position lists
+		// for `TouchTap` and `TouchPinch`.
+		static constexpr std::array<ServiceSignal, 13> SIGNALS{{
 			{"InputBegan", SignalKind::Input, "InputBegan"},
 			{"InputEnded", SignalKind::Input, "InputEnded"},
 			{"InputChanged", SignalKind::Input, "InputChanged"},
@@ -531,6 +539,11 @@ namespace engine::script {
 			{"WindowFocused", SignalKind::Input, "WindowFocused"},
 			{"WindowFocusReleased", SignalKind::Input, "WindowFocusReleased"},
 			{"LastInputTypeChanged", SignalKind::Input, "LastInputTypeChanged"},
+			{"TouchStarted", SignalKind::Input, "TouchStarted"},
+			{"TouchMoved", SignalKind::Input, "TouchMoved"},
+			{"TouchEnded", SignalKind::Input, "TouchEnded"},
+			{"TouchTap", SignalKind::Input, "TouchTap"},
+			{"TouchPinch", SignalKind::Input, "TouchPinch"},
 		}};
 
 		static const ServiceSurface SURFACE = [] {

@@ -332,8 +332,11 @@ namespace engine::input {
 	}
 
 	bool Translator::PrimaryDownForPresentation() const {
-		return !PrimarySuppressedUntilRelease && !PresentationPending.PointerOverflowed &&
-			   Current.IsButtonDown(MouseButton::Left);
+		return !PrimarySuppressedUntilRelease && !PresentationPending.PointerOverflowed && PrimaryHeld();
+	}
+
+	bool Translator::PrimaryHeld() const {
+		return Current.IsButtonDown(MouseButton::Left) || PrimaryTouchDown;
 	}
 
 	void Translator::QueuePrimarySample(PrimaryPointerSample sample) {
@@ -372,7 +375,7 @@ namespace engine::input {
 	}
 
 	void Translator::ConsumePresentation() {
-		if (PresentationPending.PointerOverflowed && Current.IsButtonDown(MouseButton::Left)) {
+		if (PresentationPending.PointerOverflowed && PrimaryHeld()) {
 			PrimarySuppressedUntilRelease = true;
 		}
 		PresentationPending.KeyPresses.clear();
@@ -660,6 +663,9 @@ namespace engine::input {
 
 		case SDL_EVENT_MOUSE_BUTTON_DOWN:
 		case SDL_EVENT_MOUSE_BUTTON_UP: {
+			// SDL's mouse emulation of the first finger. The finger itself is
+			// handled below, so the emulated click would be the same touch twice.
+			if (event.button.which == SDL_TOUCH_MOUSEID) return false;
 			const MouseButton button = ButtonOf(event.button.button);
 			if (button == MouseButton::Count) {
 				// Three buttons are named and a mouse may have eight.
@@ -698,6 +704,7 @@ namespace engine::input {
 		}
 
 		case SDL_EVENT_MOUSE_MOTION:
+			if (event.motion.which == SDL_TOUCH_MOUSEID) return false;
 			Current.MousePosition = core::Vector2{event.motion.x, event.motion.y};
 			Current.LastSource = scene::InputSource::MouseMovement;
 			if (Current.IsButtonDown(MouseButton::Left) && !PrimarySuppressedUntilRelease) {
@@ -713,10 +720,17 @@ namespace engine::input {
 			return true;
 
 		case SDL_EVENT_MOUSE_WHEEL:
+			if (event.wheel.which == SDL_TOUCH_MOUSEID) return false;
 			Current.WheelDelta += event.wheel.y;
 			if (PresentationEnabled) PresentationPending.WheelDelta += event.wheel.y;
 			Current.LastSource = scene::InputSource::MouseWheel;
 			return true;
+
+		case SDL_EVENT_FINGER_DOWN:
+		case SDL_EVENT_FINGER_MOTION:
+		case SDL_EVENT_FINGER_UP:
+		case SDL_EVENT_FINGER_CANCELED:
+			return HandleFinger(event.tfinger, event.type, synthetic);
 
 		case SDL_EVENT_WINDOW_FOCUS_GAINED:
 			Current.Focused = true;
@@ -747,7 +761,13 @@ namespace engine::input {
 		// held key as *released* rather than as never having been down. A listener
 		// waiting for a key-up gets one, which is what makes the state consistent
 		// rather than merely empty.
-		const bool primaryHeld = Current.IsButtonDown(MouseButton::Left);
+		const bool primaryHeld = PrimaryHeld();
+		// Every finger ends too: SDL sends no finger-up for a touch the window
+		// lost, and a thumbstick left held would walk the character forever.
+		for (size_t slot = 0; slot < Contacts.size(); slot++) {
+			if (Contacts[slot].Active) EndTouch(slot, Contacts[slot].Position, 0, true);
+		}
+		PrimaryTouchDown = false;
 		PhysicalKeys = {};
 		SyntheticKeys = {};
 		PhysicalButtons = 0;
@@ -782,7 +802,15 @@ namespace engine::input {
 	}
 
 	void Translator::CancelSyntheticInput() {
-		const bool cancelPrimary = (SyntheticButtons & (1u << static_cast<uint8_t>(MouseButton::Left))) != 0;
+		bool cancelPrimary = (SyntheticButtons & (1u << static_cast<uint8_t>(MouseButton::Left))) != 0;
+		for (size_t slot = 0; slot < Contacts.size(); slot++) {
+			if (!Contacts[slot].Active || !Contacts[slot].Synthetic) continue;
+			cancelPrimary = cancelPrimary || Contacts[slot].Primary;
+			const bool primary = Contacts[slot].Primary;
+			Contacts[slot].Primary = false;
+			EndTouch(slot, Contacts[slot].Position, 0, true);
+			if (primary) PrimaryTouchDown = false;
+		}
 		SyntheticKeys = {};
 		SyntheticButtons = 0;
 		Current.Down = PhysicalKeys;
@@ -791,5 +819,199 @@ namespace engine::input {
 			QueuePrimarySample(PrimaryPointerSample{Current.MousePosition, false, true, false});
 			PrimarySuppressedUntilRelease = Current.IsButtonDown(MouseButton::Left);
 		}
+	}
+
+	namespace {
+		// A finger that lifts within this many pixels of where it landed, and
+		// within `TAP_NANOSECONDS`, was a tap.
+		constexpr float TAP_DISTANCE = 12.0f;
+		constexpr uint64_t TAP_NANOSECONDS = 350'000'000;
+
+		// Pinches shorter than this between two fingers have no stable scale.
+		constexpr float PINCH_MINIMUM_DISTANCE = 1.0f;
+
+		float Distance(core::Vector2 a, core::Vector2 b) {
+			const float x = a.X - b.X;
+			const float y = a.Y - b.Y;
+			return std::sqrt(x * x + y * y);
+		}
+	}
+
+	void Translator::SetTouchSurface(core::Vector2 size) {
+		if (size.X > 0.0f && size.Y > 0.0f) TouchSurface = size;
+	}
+
+	void Translator::SetTouchPresent(bool present) {
+		TouchCurrent.Enabled = TouchCurrent.Enabled || present;
+	}
+
+	void Translator::PushPinch(scene::TouchGesturePhase phase, uint64_t nanoseconds) {
+		const TouchContact &first = Contacts[PinchFirst];
+		const TouchContact &second = Contacts[PinchSecond];
+		const float scale = Distance(first.Position, second.Position) / PinchStartDistance;
+		float velocity = 0.0f;
+		if (phase != scene::TouchGesturePhase::Begin && nanoseconds > PinchLastNanoseconds &&
+			PinchLastNanoseconds != 0) {
+			velocity = (scale - PinchLastScale) /
+					   (static_cast<float>(nanoseconds - PinchLastNanoseconds) * 1e-9f);
+		}
+		scene::TouchEvent event;
+		event.Kind = scene::TouchEventKind::Pinch;
+		event.Phase = phase;
+		event.Position = first.Position;
+		event.Other = second.Position;
+		event.Scale = phase == scene::TouchGesturePhase::Begin ? 1.0f : scale;
+		event.Velocity = velocity;
+		event.Contact = first.Contact;
+		TouchCurrent.Push(event);
+		PinchLastScale = event.Scale;
+		PinchLastNanoseconds = nanoseconds;
+	}
+
+	void Translator::EndTouch(size_t slot, core::Vector2 at, uint64_t nanoseconds, bool cancelled) {
+		TouchContact &contact = Contacts[slot];
+		const core::Vector2 delta{at.X - contact.Position.X, at.Y - contact.Position.Y};
+		contact.Position = at;
+		if (Pinching && (slot == PinchFirst || slot == PinchSecond)) {
+			PushPinch(scene::TouchGesturePhase::End, nanoseconds);
+			Pinching = false;
+		}
+
+		scene::TouchEvent ended;
+		ended.Kind = scene::TouchEventKind::Ended;
+		ended.Phase = scene::TouchGesturePhase::End;
+		ended.Position = at;
+		ended.Delta = delta;
+		ended.StartPosition = contact.Start;
+		ended.Contact = contact.Contact;
+		TouchCurrent.Push(ended);
+
+		// A timestamp earlier than the landing (a synthetic event that set
+		// none) counts as no time at all.
+		const uint64_t held =
+			nanoseconds > contact.StartNanoseconds ? nanoseconds - contact.StartNanoseconds : 0;
+		if (!cancelled && !contact.Travelled && !contact.Pinched && held <= TAP_NANOSECONDS) {
+			scene::TouchEvent tap = ended;
+			tap.Kind = scene::TouchEventKind::Tap;
+			TouchCurrent.Push(tap);
+		}
+
+		if (contact.Primary) {
+			PrimaryTouchDown = false;
+			Current.MousePosition = at;
+			if (!PrimarySuppressedUntilRelease)
+				QueuePrimarySample(PrimaryPointerSample{at, false, cancelled, false});
+			else
+				PrimarySuppressedUntilRelease = false;
+		}
+		contact = TouchContact{};
+		if (TouchCurrent.Active > 0) TouchCurrent.Active--;
+	}
+
+	bool Translator::HandleFinger(const SDL_TouchFingerEvent &finger, uint32_t type, bool synthetic) {
+		const core::Vector2 at{finger.x * TouchSurface.X, finger.y * TouchSurface.Y};
+		const uint64_t nanoseconds = finger.timestamp;
+		size_t slot = Contacts.size();
+		for (size_t index = 0; index < Contacts.size(); index++) {
+			if (Contacts[index].Active && Contacts[index].Finger == finger.fingerID) {
+				slot = index;
+				break;
+			}
+		}
+
+		if (type == SDL_EVENT_FINGER_DOWN) {
+			// A second down for a finger already held is a platform repeat.
+			if (slot != Contacts.size()) return false;
+			for (size_t index = 0; index < Contacts.size(); index++) {
+				if (!Contacts[index].Active) {
+					slot = index;
+					break;
+				}
+			}
+			if (slot == Contacts.size()) {
+				ENGINE_DEBUG("touch: more than {} fingers; finger {} ignored", scene::MAX_TOUCHES, finger.fingerID);
+				return false;
+			}
+			const bool alone = TouchCurrent.Active == 0;
+			TouchContact &contact = Contacts[slot];
+			contact = TouchContact{};
+			contact.Finger = finger.fingerID;
+			contact.Contact = NextContact++;
+			if (NextContact == 0) NextContact = 1;
+			contact.Position = at;
+			contact.Start = at;
+			contact.StartNanoseconds = nanoseconds;
+			contact.Active = true;
+			contact.Synthetic = synthetic;
+			contact.Primary = alone;
+			TouchCurrent.Active++;
+			TouchCurrent.Enabled = true;
+			Current.LastSource = scene::InputSource::Touch;
+
+			scene::TouchEvent started;
+			started.Kind = scene::TouchEventKind::Started;
+			started.Phase = scene::TouchGesturePhase::Begin;
+			started.Position = at;
+			started.StartPosition = at;
+			started.Contact = contact.Contact;
+			TouchCurrent.Push(started);
+
+			if (contact.Primary) {
+				PrimaryTouchDown = true;
+				Current.MousePosition = at;
+				if (!PrimarySuppressedUntilRelease)
+					QueuePrimarySample(PrimaryPointerSample{at, true, false, false});
+			}
+
+			// The second finger down starts a pinch with the first one still held.
+			if (!Pinching && TouchCurrent.Active == 2) {
+				for (size_t index = 0; index < Contacts.size(); index++) {
+					if (index == slot || !Contacts[index].Active) continue;
+					const float apart = Distance(Contacts[index].Position, at);
+					if (apart < PINCH_MINIMUM_DISTANCE) break;
+					Pinching = true;
+					PinchFirst = index;
+					PinchSecond = slot;
+					PinchStartDistance = apart;
+					Contacts[index].Pinched = true;
+					contact.Pinched = true;
+					PushPinch(scene::TouchGesturePhase::Begin, nanoseconds);
+					break;
+				}
+			}
+			return true;
+		}
+
+		if (slot == Contacts.size()) return false;
+		TouchContact &contact = Contacts[slot];
+		Current.LastSource = scene::InputSource::Touch;
+
+		if (type == SDL_EVENT_FINGER_MOTION) {
+			const core::Vector2 delta{at.X - contact.Position.X, at.Y - contact.Position.Y};
+			if (delta.X == 0.0f && delta.Y == 0.0f) return false;
+			contact.Position = at;
+			if (Distance(at, contact.Start) > TAP_DISTANCE) contact.Travelled = true;
+
+			scene::TouchEvent moved;
+			moved.Kind = scene::TouchEventKind::Moved;
+			moved.Phase = scene::TouchGesturePhase::Change;
+			moved.Position = at;
+			moved.Delta = delta;
+			moved.StartPosition = contact.Start;
+			moved.Contact = contact.Contact;
+			TouchCurrent.Push(moved);
+
+			if (contact.Primary) {
+				Current.MousePosition = at;
+				if (!PrimarySuppressedUntilRelease)
+					QueuePrimarySample(PrimaryPointerSample{at, true, false, true});
+			}
+			if (Pinching && (slot == PinchFirst || slot == PinchSecond))
+				PushPinch(scene::TouchGesturePhase::Change, nanoseconds);
+			return true;
+		}
+
+		EndTouch(slot, at, nanoseconds, type == SDL_EVENT_FINGER_CANCELED);
+		return true;
 	}
 }

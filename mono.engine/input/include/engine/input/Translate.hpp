@@ -144,7 +144,15 @@ namespace engine::input {
 		// Folds one event into the state.
 		//
 		// Ignores anything that is not a key, typed text, a button, a motion, a
-		// wheel or a focus change. **Returns whether it was consumed rather than
+		// wheel, a finger or a focus change.
+		//
+		// **A touch is not also a click.** SDL turns the first finger into mouse
+		// events marked `SDL_TOUCH_MOUSEID`; those are dropped here, and the
+		// finger itself moves `MousePosition` and drives the 2D interface's
+		// primary pointer instead, so a tap still presses a GUI button while
+		// `InputState::Buttons`, `InputBegan` and `Mouse.Button1Down` hear
+		// nothing. Every finger lands in `Touches()`, with taps and pinches
+		// recognised here from the ordered samples. **Returns whether it was consumed rather than
 		// swallowing it**, because the caller also feeds `Actions` and an editor's interface
 		// layer, and each of them decides for itself.
 		//
@@ -180,6 +188,23 @@ namespace engine::input {
 		const scene::ControllerState &Controllers() const {
 			return ControllerCurrent;
 		}
+
+		// Touch events and the touch-present flag, ready to copy onto a world.
+		const scene::TouchState &Touches() const {
+			return TouchCurrent;
+		}
+
+		// The window's size in the units mouse positions use. SDL reports a
+		// finger normalized to 0..1, and this scales it into the same pixels
+		// `InputState::MousePosition` is in. The host calls it whenever the
+		// window may have changed, before pumping; until then a finger reads
+		// in normalized units.
+		void SetTouchSurface(core::Vector2 size);
+
+		// Records that the machine has a touch screen, so
+		// `UserInputService.TouchEnabled` is true before the first touch.
+		// A touch that arrives sets it regardless.
+		void SetTouchPresent(bool present);
 
 		// A host that routes a GUI opts in. Other translators retain no
 		// presentation data and need no matching consume call.
@@ -270,6 +295,45 @@ namespace engine::input {
 		bool PresentationEnabled = false;
 		bool PrimarySuppressedUntilRelease = false;
 
+		// One finger this translator is following.
+		struct TouchContact {
+			SDL_FingerID Finger = 0;
+			uint32_t Contact = 0;
+			core::Vector2 Position;
+			core::Vector2 Start;
+			uint64_t StartNanoseconds = 0;
+			bool Active = false;
+			// Moved further than a tap allows.
+			bool Travelled = false;
+			// Took part in a pinch, so lifting it is not a tap.
+			bool Pinched = false;
+			// Drives the interface's primary pointer.
+			bool Primary = false;
+			// Arrived through `HandleSyntheticEvent`.
+			bool Synthetic = false;
+		};
+
+		// arch-waiver ecs-copy: the frame builder for the world's touch row,
+		// like `Current` and `ControllerCurrent` above.
+		scene::TouchState TouchCurrent;
+		std::array<TouchContact, scene::MAX_TOUCHES> Contacts{};
+		uint32_t NextContact = 1;
+		core::Vector2 TouchSurface{1.0f, 1.0f};
+		bool PrimaryTouchDown = false;
+
+		// The pinch in progress: two contact slots, the distance between them
+		// when it began, and the last scale and time reported for velocity.
+		bool Pinching = false;
+		size_t PinchFirst = 0;
+		size_t PinchSecond = 0;
+		float PinchStartDistance = 0.0f;
+		float PinchLastScale = 1.0f;
+		uint64_t PinchLastNanoseconds = 0;
+
+		bool HandleFinger(const SDL_TouchFingerEvent &finger, uint32_t type, bool synthetic);
+		void EndTouch(size_t slot, core::Vector2 at, uint64_t nanoseconds, bool cancelled);
+		void PushPinch(scene::TouchGesturePhase phase, uint64_t nanoseconds);
+		bool PrimaryHeld() const;
 		void QueuePrimarySample(PrimaryPointerSample sample);
 		void QueueEdit(PresentationEditEvent event);
 		bool HandleEventFrom(const SDL_Event &event, bool synthetic);

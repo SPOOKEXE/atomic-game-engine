@@ -2231,6 +2231,7 @@ namespace engine::scene {
 		// whose input state was cleared would replay a character that never moved.
 		ecs::Components::Register<InputState>("scene.InputState");
 		ecs::Components::Register<ControllerState>("scene.ControllerState");
+		ecs::Components::Register<TouchState>("scene.TouchState");
 
 		// **`AudioState` crosses for a different reason from `InputState`.** It
 		// is authored state - a master gain and where the ear

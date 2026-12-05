@@ -195,6 +195,9 @@ namespace engine::scene {
 		Gamepad6,
 		Gamepad7,
 		Gamepad8,
+		// A finger on a touch screen. Every contact reports as this one source;
+		// `TouchEvent::Contact` tells contacts apart.
+		Touch,
 
 		// Not a source. The count.
 		Count,
@@ -407,6 +410,117 @@ namespace engine::scene {
 
 	// Returns the script-facing key name for a standardized button.
 	KeyCode KeyOf(ControllerButton button);
+
+	// The most touch contacts tracked at once. A finger past this is ignored
+	// until one of the tracked ones lifts.
+	//
+	// @since v0.26
+	inline constexpr size_t MAX_TOUCHES = 10;
+
+	// How many touch events a world keeps for readers that run less often than
+	// input is written. A reader more than this far behind loses the oldest.
+	//
+	// @since v0.26
+	inline constexpr size_t TOUCH_EVENT_CAPACITY = 64;
+
+	// What one touch event reports.
+	//
+	// @since v0.26
+	enum class TouchEventKind : uint8_t {
+		// A finger landed.
+		Started,
+		// A finger moved.
+		Moved,
+		// A finger lifted or the platform cancelled it.
+		Ended,
+		// A finger lifted soon after landing, without travelling far or pinching.
+		Tap,
+		// Two fingers moved apart or together.
+		Pinch,
+	};
+
+	// Where a pinch is, as `Enum.UserInputState` spells it.
+	//
+	// @since v0.26
+	enum class TouchGesturePhase : uint8_t {
+		Begin,
+		Change,
+		End,
+	};
+
+	// One touch edge or gesture, in window pixels.
+	//
+	// Contact events (`Started`, `Moved`, `Ended`, `Tap`) describe one finger.
+	// A `Pinch` describes two: `Position` and `Other` are the two fingers.
+	//
+	// @since v0.26
+	struct TouchEvent {
+		// The finger's position, or the first pinching finger's.
+		core::Vector2 Position;
+		// Motion since this finger's previous event.
+		core::Vector2 Delta;
+		// Where the finger landed. Read by the script pump to decide whether
+		// the touch began on the 2D interface.
+		core::Vector2 StartPosition;
+		// The second pinching finger. Zero for a contact event.
+		core::Vector2 Other;
+		// A pinch's distance over its distance when it began.
+		float Scale = 1.0f;
+		// How fast `Scale` changed, per second.
+		float Velocity = 0.0f;
+		// A per-finger number, stable from `Started` to `Ended`. Never zero.
+		uint32_t Contact = 0;
+		TouchEventKind Kind = TouchEventKind::Started;
+		TouchGesturePhase Phase = TouchGesturePhase::Begin;
+		// Explicit padding, so a save carries no unwritten bytes.
+		uint8_t Reserved[2] = {};
+	};
+
+	// The touch screen, as a world can see it.
+	//
+	// **A ring of events rather than a set of contacts with `Previous` twins.**
+	// A finger can land and lift between two script ticks, and a tap is nothing
+	// but that. Each reader keeps the count it last read up to, so nothing is
+	// read twice and nothing is missed until it falls `TOUCH_EVENT_CAPACITY`
+	// behind. The client writes a whole copy each frame; nothing in a world
+	// appends.
+	//
+	// Separate from `InputState` so touch does not move that type's saved
+	// layout, which is `ControllerState`'s reason too.
+	//
+	// @since v0.26
+	struct TouchState {
+		// Event `n` (counting from zero) is at `Events[n % TOUCH_EVENT_CAPACITY]`.
+		TouchEvent Events[TOUCH_EVENT_CAPACITY];
+		// Events ever written.
+		uint64_t Written = 0;
+		// Fingers down now.
+		uint32_t Active = 0;
+		// Whether the machine has a touch screen or a touch has been seen.
+		// `UserInputService.TouchEnabled`.
+		bool Enabled = false;
+		// Explicit padding, so a save carries no unwritten bytes.
+		uint8_t Reserved[3] = {};
+
+		// Appends one event, overwriting the oldest once the ring is full.
+		void Push(const TouchEvent &event) {
+			Events[Written % TOUCH_EVENT_CAPACITY] = event;
+			Written++;
+		}
+
+		// The event numbered `index`, which must be in `[Oldest(), Written)`.
+		const TouchEvent &At(uint64_t index) const {
+			return Events[index % TOUCH_EVENT_CAPACITY];
+		}
+
+		// The oldest event still held.
+		uint64_t Oldest() const {
+			return Written > TOUCH_EVENT_CAPACITY ? Written - TOUCH_EVENT_CAPACITY : 0;
+		}
+	};
+
+	// The `Enum.UserInputState` member a pinch phase reports as.
+	const char *Describe(TouchGesturePhase phase);
 
 	// What the player is doing this frame.
 	//

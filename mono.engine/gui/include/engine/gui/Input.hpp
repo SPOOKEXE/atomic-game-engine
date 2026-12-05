@@ -353,6 +353,21 @@ namespace engine::gui {
 		const ecs::Store &store, ecs::Entity root, const core::Vector2 &point, std::vector<ecs::Entity> &out
 	);
 
+	// Whether a screen point lands on a `ScreenGui` element that takes input.
+	//
+	// What a touch reports as `gameProcessedEvent`. The mouse learns the same
+	// thing from the router's events, but only one pointer drives the router
+	// and every finger needs its own answer. Takes input the way `Pick`
+	// decides it: a `GuiButton`, a `TextBox`, or an `Active` element, including
+	// one switched off with `Interactable`. Spatial collectors are left out,
+	// because a screen point is not on a surface in the world.
+	//
+	// @param store The world, after this frame's layout.
+	// @param point The point, in window pixels.
+	// @return `true` when an input-taking element is under the point.
+	// @since v0.26
+	bool ScreenTakesInputAt(const ecs::Store &store, const core::Vector2 &point);
+
 	// Turns a polled pointer into events, and remembers enough to do it.
 	//
 	// Long-lived, one per canvas being driven. It holds the hover and the press

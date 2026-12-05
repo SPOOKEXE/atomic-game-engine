@@ -130,6 +130,16 @@ namespace engine::script {
 	InputReport
 	ControllerTriggerReport(size_t slot, const scene::ControllerSlot &controller, scene::ControllerAxis axis);
 
+	// A report for one finger's `Started`, `Moved` or `Ended` event, as an
+	// `Enum.UserInputType.Touch` input in window pixels.
+	InputReport TouchReport(const scene::TouchEvent &event);
+
+	// Whether a touch event belongs to the 2D interface: the finger landed on
+	// an element that takes input, or, for a pinch, either finger is on one.
+	// What a touch's `gameProcessedEvent` is, decided by position rather than
+	// by the router's events because every finger needs its own answer.
+	bool TouchTaken(const ecs::Store &store, const scene::TouchEvent &event);
+
 	// Whether the 2D interface has the pointer this beat.
 	//
 	// **What `gameProcessedEvent` actually is here, and it is shared for the
