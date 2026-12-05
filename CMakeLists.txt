@@ -552,6 +552,10 @@ if(MONO_CCACHE)
 endif()
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/mono.build")
+
+# Concurrent builds of one tree corrupt Ninja's deps log; see the module.
+include(NinjaLock)
+
 include(MonoVendor)
 
 # Apply link choices after vendor targets exist, before first-party targets do.
