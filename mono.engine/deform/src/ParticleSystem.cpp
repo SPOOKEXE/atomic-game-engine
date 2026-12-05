@@ -314,7 +314,9 @@ namespace engine::deform {
 		normal = frame.VectorToWorldSpace(normal);
 	}
 
-	size_t ParticleSystem::Step(float dt, const Settings &settings, std::span<const Collider> colliders) {
+	size_t ParticleSystem::Step(
+		float dt, const Settings &settings, std::span<const Collider> colliders, const SubstepHook &after
+	) {
 		if (!(dt > 0.0f) || Positions.empty()) return 0;
 		const int substeps = std::clamp(settings.Substeps, 1, 64);
 		const float h = dt / float(substeps);
@@ -325,8 +327,11 @@ namespace engine::deform {
 		for (Collider &c : moving)
 			if (c.From && Length(c.Frame.Position - c.From->Position) > settings.SweepLimit) c.From.reset();
 
-		for (int s = 0; s < substeps; ++s)
-			Substep(h, settings, moving, float(s) / float(substeps), float(s + 1) / float(substeps));
+		for (int s = 0; s < substeps; ++s) {
+			const float from = float(s) / float(substeps), to = float(s + 1) / float(substeps);
+			Substep(h, settings, moving, from, to);
+			if (after) after(h, from, to);
+		}
 
 		size_t torn = 0;
 		if (settings.TearStretch > 1.0f) {

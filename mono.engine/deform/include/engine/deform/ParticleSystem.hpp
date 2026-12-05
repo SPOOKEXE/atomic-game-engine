@@ -29,6 +29,7 @@
 #include <engine/core/types/Vector3.hpp>
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <vector>
@@ -177,9 +178,19 @@ namespace engine::deform {
 		// torn-off flap is not held by its old path.
 		void Tether(std::span<const uint32_t> held, float slack, bool alongLinks);
 
+		// Called after each substep with its length and how far through the
+		// step it began and ended (0 to 1), for contact the solver does not
+		// own (a posed body's surface) to act at every substep.
+		using SubstepHook = std::function<void(float h, float from, float to)>;
+
 		// Advances `dt` seconds in `settings.Substeps` substeps. Returns how
 		// many links tore.
-		size_t Step(float dt, const Settings &settings, std::span<const Collider> colliders);
+		size_t Step(
+			float dt,
+			const Settings &settings,
+			std::span<const Collider> colliders,
+			const SubstepHook &after = {}
+		);
 
 		// Moves every particle by `offset` without giving it velocity.
 		void Translate(const Vector3 &offset);

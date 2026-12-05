@@ -577,3 +577,61 @@ TEST_CASE("a MeshCloth vertex no triangle uses stays with the part", "[deform]")
 	CHECK((*vertices)[0].Y < before.Y - 6.0f);
 	CHECK(std::sqrt(((*vertices)[3] - before).MagnitudeSquared()) < 1e-4f);
 }
+
+namespace {
+	// The Sheet with no pins over a radius 1.5 ball at `height`, the ball's
+	// surface the cloth's Body.
+	ecs::Entity Unpinned(Sheet &sheet, float height) {
+		std::vector<ecs::Entity> pins;
+		sheet.Store.EachChild(sheet.Cloth, [&](ecs::Entity e) { pins.push_back(e); });
+		for (const ecs::Entity pin : pins)
+			sheet.Store.Destroy(pin);
+		const ecs::Entity ball = sheet.Store.CreateInstance(ecs::Classes::Find(core::Name("MeshPart")));
+		sheet.Store.GetMutable<scene::Visual>(ball)->Mesh = core::Name("engine.Sphere");
+		sheet.Store.GetMutable<scene::Transform>(ball)->Frame = core::CFrame(Vector3(0, height, 0));
+		sheet.Store.GetMutable<scene::Bounds>(ball)->HalfExtent = Vector3(1.5f, 1.5f, 1.5f);
+		sheet.Store.GetMutable<scene::Collider>(ball)->Trigger = true;
+		sheet.Store.GetMutable<scene::MeshCloth>(sheet.Cloth)->Body = ball;
+		return ball;
+	}
+}
+
+TEST_CASE("a MeshCloth particle pushed deep into its Body comes out; one built inside stays", "[deform]") {
+	Sheet sheet;
+	Unpinned(sheet, 7.0f);
+	auto *row = sheet.Store.GetMutable<scene::MeshCloth>(sheet.Cloth);
+	row->Gravity = Vector3();
+	sheet.Run(2);
+	// Pushed through the ball's top, well past the thickness.
+	const float thickness = row->Thickness;
+	REQUIRE(deform::PlaceVertex(sheet.Store, sheet.Cloth, 4 * 9 + 4, Vector3(0, 8.5f - 2.0f * thickness, 0)));
+	REQUIRE(deform::PlaceVertex(sheet.Store, sheet.Cloth, 4 * 9 + 3, Vector3(-0.2f, 7.5f, 0)));
+	sheet.Run(1);
+	const auto lifted = deform::DeformedVertices(sheet.Store, sheet.Cloth);
+	REQUIRE(lifted);
+	CHECK(std::sqrt(((*lifted)[4 * 9 + 4] - Vector3(0, 7, 0)).MagnitudeSquared()) >= 1.5f - 0.01f);
+	CHECK(std::sqrt(((*lifted)[4 * 9 + 3] - Vector3(0, 7, 0)).MagnitudeSquared()) >= 1.5f - 0.01f);
+
+	// A sheet built through the middle of the ball: what started inside it
+	// was sewn there and stays.
+	Sheet through;
+	Unpinned(through, 10.0f);
+	through.Store.GetMutable<scene::MeshCloth>(through.Cloth)->Gravity = Vector3();
+	through.Run(10);
+	const auto sewn = deform::DeformedVertices(through.Store, through.Cloth);
+	REQUIRE(sewn);
+	CHECK(std::sqrt(((*sewn)[4 * 9 + 4] - Vector3(0, 10, 0)).MagnitudeSquared()) < 0.2f);
+}
+
+TEST_CASE("a MeshCloth on its Body stays on a gentle slope and slides off a steep one", "[deform]") {
+	// The sheet dropped centred over the ball with a little friction hangs
+	// over its crown for good, as a lattice on a bar does.
+	Sheet sheet;
+	Unpinned(sheet, 7.0f);
+	sheet.Store.GetMutable<scene::MeshCloth>(sheet.Cloth)->Friction = 0.6f;
+	sheet.Run(480);
+	const auto draped = deform::DeformedVertices(sheet.Store, sheet.Cloth);
+	REQUIRE(draped);
+	CHECK((*draped)[4 * 9 + 4].Y > 8.4f);
+	CHECK(std::abs((*draped)[4 * 9 + 4].X) < 0.3f);
+}
