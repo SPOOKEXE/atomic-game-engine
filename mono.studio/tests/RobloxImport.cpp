@@ -17,10 +17,12 @@
 #include <engine/testing/Suite.hpp>
 #include <engine/world/Universe.hpp>
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -1302,4 +1304,144 @@ TEST_CASE("a rojo project synced through the roblox translator is linted", "[stu
 	CHECK(result.Analysis.ScriptFindings[0].Name == "NoSuchService");
 	CHECK(result.Analysis.ScriptFindings[0].Line == 1);
 	std::filesystem::remove_all(root);
+}
+
+namespace {
+	// A version 5 CSGMDL mesh: one triangle. Only the ten-byte magic is
+	// obfuscated in this version, so the rest is written plainly.
+	std::string UnionMeshData(uint8_t red) {
+		constexpr std::array<uint8_t, 10> KEY{86, 46, 110, 88, 49, 32, 48, 4, 52, 105};
+		std::string out("CSGMDL\x05\0\0\0", 10);
+		for (size_t i = 0; i < out.size(); ++i) out[i] = static_cast<char>(out[i] ^ KEY[i]);
+		const auto u8 = [&](uint8_t v) { out.push_back(static_cast<char>(v)); };
+		const auto u16 = [&](uint16_t v) { u8(v & 0xFF); u8(v >> 8); };
+		const auto u32 = [&](uint32_t v) { u16(v & 0xFFFF); u16(v >> 16); };
+		const auto f32 = [&](float v) { uint32_t bits; std::memcpy(&bits, &v, 4); u32(bits); };
+		const float corners[3][3] = {{-1, -1, 0}, {1, -1, 0}, {0, 1, 0}};
+		u16(3);
+		for (const auto &c : corners) { f32(c[0]); f32(c[1]); f32(c[2]); }
+		u16(3); u32(18);
+		for (int i = 0; i < 3; ++i) { u16(32767); u16(32767); u16(65534); }
+		u16(3);
+		for (int i = 0; i < 3; ++i) { u8(red); u8(0); u8(0); u8(255); }
+		u16(3); u8(6); u8(6); u8(6);
+		u16(3);
+		for (int i = 0; i < 3; ++i) { f32(0); f32(0); }
+		u16(3); u32(18);
+		for (int i = 0; i < 9; ++i) u16(0);
+		u32(3); u32(3); u8(0); u8(1); u8(1);  // indices 0, 1, 2 as deltas
+		u8(2); u32(0); u32(3);                 // one level: [0, 3)
+		return out;
+	}
+
+	// A binary `.rbxm` holding one PartOperationAsset whose MeshData is
+	// `meshData`, written uncompressed, as `rbxl download-unions` saves it.
+	std::string UnionAssetFile(const std::string &meshData) {
+		std::string out("<roblox!\x89\xff\r\n\x1a\n\0\0", 16);
+		const auto u32 = [](std::string &to, uint32_t v) {
+			for (int i = 0; i < 4; ++i) to.push_back(static_cast<char>((v >> (8 * i)) & 0xFF));
+		};
+		const auto text = [&](std::string &to, std::string_view s) {
+			u32(to, static_cast<uint32_t>(s.size()));
+			to.append(s);
+		};
+		u32(out, 1);  // classes
+		u32(out, 1);  // instances
+		out.append(8, '\0');
+		const auto chunk = [&](std::string_view name, const std::string &payload) {
+			out.append(name);
+			u32(out, 0);  // stored uncompressed
+			u32(out, static_cast<uint32_t>(payload.size()));
+			u32(out, 0);
+			out += payload;
+		};
+		std::string inst;
+		u32(inst, 0);
+		text(inst, "PartOperationAsset");
+		inst.push_back('\0');
+		u32(inst, 1);
+		inst.append(4, '\0');  // referent 0
+		chunk("INST", inst);
+		std::string prop;
+		u32(prop, 0);
+		text(prop, "MeshData");
+		prop.push_back('\x01');  // String
+		text(prop, meshData);
+		chunk("PROP", prop);
+		std::string parents;
+		parents.push_back('\0');
+		u32(parents, 1);
+		parents.append(4, '\0');               // child referent 0
+		parents.append(std::string("\0\0\0\x01", 4));  // parent -1, zigzag and big-endian
+		chunk("PRNT", parents);
+		chunk(std::string_view("END\0", 4), "</roblox>");
+		return out;
+	}
+}
+
+TEST_CASE("roblox unions draw their baked meshes from a union assets folder", "[studio][robloximport][union]") {
+	ScratchConfig config;
+	const std::filesystem::path folder = config.Root / "unions";
+	std::filesystem::create_directories(folder);
+	std::ofstream(folder / "42.rbxm", std::ios::binary) << UnionAssetFile(UnionMeshData(200));
+	std::ofstream(folder / "42.physics", std::ios::binary) << "CSGPHS-forty-two";
+
+	engine::bake::RobloxModel model;
+	engine::bake::RobloxInstance byId = PartNode("UnionOperation", "ById");
+	AddValue(byId, "AssetId", std::string("rbxassetid://42"));
+	AddValue(byId, "Anchored", true);
+	AddValue(byId, "Color", engine::core::Color3{0.0f, 1.0f, 0.0f});
+	model.Roots.push_back(std::move(byId));
+	// A union that lost its AssetId, recognised by its collision data.
+	engine::bake::RobloxInstance byPhysics = PartNode("UnionOperation", "ByPhysics");
+	AddValue(byPhysics, "PhysicalConfigData", std::string("CSGPHS-forty-two"));
+	AddValue(byPhysics, "UsePartColor", true);
+	AddValue(byPhysics, "Color", engine::core::Color3{0.0f, 1.0f, 0.0f});
+	model.Roots.push_back(std::move(byPhysics));
+	engine::bake::RobloxInstance unknown = PartNode("UnionOperation", "Unknown");
+	AddValue(unknown, "AssetId", std::string("rbxassetid://7"));
+	model.Roots.push_back(std::move(unknown));
+
+	engine::ecs::Store store("roblox-unions");
+	studio::RobloxImportResult report;
+	std::string error;
+	studio::RobloxImportOptions options;
+	options.UnionAssets = folder;
+	REQUIRE(studio::ImportRobloxPlace(store, model, {}, {}, report, error, options));
+	CHECK(report.UnionMeshes == 2);
+	CHECK(report.UnionTriangles == 2);
+	CHECK(report.UnionBoxes == 1);
+	CHECK(std::ranges::any_of(report.Notes, [](const std::string &note) {
+		return note.find("7.rbxm") != std::string::npos;
+	}));
+
+	const engine::ecs::ClassId meshPart = engine::ecs::Classes::Find(engine::core::Name("MeshPart"));
+	const engine::ecs::Entity drawn = store.FindFirstRoot("ById");
+	REQUIRE(drawn != engine::ecs::NULL_ENTITY);
+	CHECK(store.ClassOf(drawn) == meshPart);
+	const engine::ecs::Entity editable = store.FindFirstChild(drawn, "UnionMesh");
+	REQUIRE(editable != engine::ecs::NULL_ENTITY);
+	const auto *held = store.Get<engine::scene::EditableMesh>(editable);
+	REQUIRE(held != nullptr);
+	CHECK(held->Indices == std::vector<uint32_t>{0, 1, 2});
+	// UsePartColor off: the mesh's own colours show, so the part is white.
+	CHECK(held->Colours[0].R == Catch::Approx(200 / 255.0f));
+	engine::core::Color3 colour;
+	REQUIRE(store.GetProperty(drawn, engine::core::Name("Color"), &colour, sizeof(colour)));
+	CHECK(colour == engine::core::Color3{1.0f, 1.0f, 1.0f});
+	engine::core::Name meshId;
+	REQUIRE(store.GetProperty(drawn, engine::core::Name("MeshId"), &meshId, sizeof(meshId)));
+	CHECK(meshId == engine::scene::EditableMeshContentName(store, editable));
+
+	// UsePartColor on: white vertices, and the part keeps its colour.
+	const engine::ecs::Entity matched = store.FindFirstRoot("ByPhysics");
+	REQUIRE(matched != engine::ecs::NULL_ENTITY);
+	CHECK(store.ClassOf(matched) == meshPart);
+	const auto *tinted = store.Get<engine::scene::EditableMesh>(store.FindFirstChild(matched, "UnionMesh"));
+	REQUIRE(tinted != nullptr);
+	CHECK(tinted->Colours[0].R == Catch::Approx(1.0f));
+	REQUIRE(store.GetProperty(matched, engine::core::Name("Color"), &colour, sizeof(colour)));
+	CHECK(colour == engine::core::Color3{0.0f, 1.0f, 0.0f});
+
+	CHECK(store.ClassOf(store.FindFirstRoot("Unknown")) == engine::scene::PartClass());
 }

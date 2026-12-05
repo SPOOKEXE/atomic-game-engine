@@ -6855,6 +6855,9 @@ namespace studio {
 		bool RobloxImportApplied = false;
 		bool RobloxImportDisableScripts = true;
 		bool RobloxImportConvertTerrain = true;
+		// A `rbxl download-unions` folder; when set, unions import as their
+		// baked meshes. See `RobloxImportOptions::UnionAssets`.
+		char RobloxUnionAssets[4096] = {};
 		int RobloxSelectedScript = -1;
 		char RobloxImportFilter[256] = {};
 		//@}

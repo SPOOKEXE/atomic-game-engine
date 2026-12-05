@@ -137,6 +137,13 @@ namespace studio {
 		// before the project syncs on top, the way `rojo build` combines a
 		// place's map with a project's code. Empty for code only.
 		std::filesystem::path BasePlace;
+		// A folder written by roblox-files' `rbxl download-unions`: each
+		// union's baked mesh as `<asset id>.rbxm` and its PhysicalConfigData as
+		// `<asset id>.physics`. When set, a UnionOperation whose mesh is found
+		// there imports as a MeshPart drawing that mesh instead of a box. A
+		// union is found by its `AssetId`, or, when the place has lost that, by
+		// its PhysicalConfigData matching a `.physics` file byte for byte.
+		std::filesystem::path UnionAssets;
 	};
 
 	// Counts and diagnostics produced while building an edit world.
@@ -168,6 +175,11 @@ namespace studio {
 		// Triangles in the terrain's ground and water meshes.
 		size_t TerrainTriangles = 0;
 		size_t TerrainWaterTriangles = 0;
+		// Unions drawn from their baked meshes, and those meshes' triangles.
+		size_t UnionMeshes = 0;
+		size_t UnionTriangles = 0;
+		// Unions left as boxes while `UnionAssets` was set; the notes say why.
+		size_t UnionBoxes = 0;
 		// Human-readable import notes.
 		std::vector<std::string> Notes;
 	};
