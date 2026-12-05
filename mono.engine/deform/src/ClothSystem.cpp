@@ -1,5 +1,7 @@
 // See `engine/deform/ClothSystem.hpp`.
 
+#include "ParticleView.hpp"
+
 #include <engine/deform/ClothSystem.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
@@ -35,6 +37,8 @@ namespace engine::deform {
 			// SIZE_MAX makes the next draw recount the drawn triangles.
 			size_t TornSeen = 0;
 			bool MeshBuilt = false;
+			// Whether the last draw added the particle spheres.
+			bool DrewParticles = false;
 		};
 
 		struct AnchorSlot {
@@ -324,15 +328,33 @@ namespace engine::deform {
 				state.LastFrames.emplace(id, frame);
 		}
 
-		void Publish(ecs::Store &store, GroupState &state) {
+		// Draws each lattice; with `particles`, each particle as a sphere of
+		// `thickness` too.
+		void Publish(ecs::Store &store, GroupState &state, bool particles, float thickness) {
+			std::vector<detail::ParticleLook> looks;
+			if (particles) {
+				const ParticleSystem &system = state.System;
+				looks.assign(system.Count(), detail::ParticleLook::Free);
+				for (size_t p = 0; p < system.Count(); ++p) {
+					if (system.InverseMasses[p] == 0.0f)
+						looks[p] = detail::ParticleLook::Pinned;
+					else if (p < system.Touching.size() && system.Touching[p])
+						looks[p] = detail::ParticleLook::Touching;
+				}
+				for (const Anchor &anchor : system.Anchors)
+					if (anchor.Strength >= 1.0f && anchor.Particle < looks.size())
+						looks[anchor.Particle] = detail::ParticleLook::Pinned;
+			}
 			for (LatticeSlot &slot : state.Lattices) {
 				if (!store.Alive(slot.Entity)) continue;
 				const deform::Lattice &grid = slot.Grid;
 				const uint32_t count = grid.Columns * grid.Rows;
 				const Vector3 *positions = state.System.Positions.data() + grid.First;
 
-				// Drop triangles that lost an edge to a tear.
-				bool indicesChanged = !slot.MeshBuilt;
+				// Drop triangles that lost an edge to a tear. Particle spheres
+				// move every vertex, so drawing them rebuilds the mesh.
+				bool indicesChanged = !slot.MeshBuilt || particles || slot.DrewParticles != particles;
+				slot.DrewParticles = particles;
 				if (state.Torn != slot.TornSeen) {
 					slot.TornSeen = state.Torn;
 					slot.Drawn.clear();
@@ -373,6 +395,13 @@ namespace engine::deform {
 						geometry.Indices.insert(geometry.Indices.end(), {a, b, c});
 						geometry.Indices.insert(geometry.Indices.end(), {a + count, c + count, b + count});
 					}
+					if (particles)
+						detail::AppendParticleSpheres(
+							geometry,
+							std::span(positions, count),
+							std::span(looks.data() + grid.First, count),
+							thickness
+						);
 					(void)scene::ReplaceEditableMesh(store, slot.Entity, std::move(geometry));
 					slot.MeshBuilt = true;
 				} else {
@@ -392,6 +421,10 @@ namespace engine::deform {
 					const Vector3 &p = positions[i];
 					low = Vector3(std::min(low.X, p.X), std::min(low.Y, p.Y), std::min(low.Z, p.Z));
 					high = Vector3(std::max(high.X, p.X), std::max(high.Y, p.Y), std::max(high.Z, p.Z));
+				}
+				if (particles) {
+					low = low - Vector3(thickness, thickness, thickness);
+					high = high + Vector3(thickness, thickness, thickness);
 				}
 				const Vector3 half = (high - low) * 0.5f;
 				if (auto *transform = store.GetMutable<scene::Transform>(slot.Entity)) {
@@ -490,6 +523,7 @@ namespace engine::deform {
 			settings.Substeps = std::max<int>(1, settingsRow.Substeps);
 			settings.Iterations = std::max<int>(1, settingsRow.Iterations);
 			settings.SelfCollision = settingsRow.SelfCollision;
+			settings.EdgeCollision = settingsRow.CollisionMode == scene::ClothCollisionMode::Edge;
 			float tear = 0.0f;
 			for (const LatticeSlot &slot : state.Lattices)
 				if (const auto *row = store.Get<scene::ClothLattice>(slot.Entity);
@@ -504,7 +538,7 @@ namespace engine::deform {
 			state.Substep = dt / float(settings.Substeps);
 			state.Torn += state.System.Step(dt, settings, colliders);
 			++stepped;
-			if (present) Publish(store, state);
+			if (present) Publish(store, state, settingsRow.ShowParticles, settingsRow.Thickness);
 		}
 		return stepped;
 	}

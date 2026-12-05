@@ -29,6 +29,11 @@ namespace engine::scene {
 		return name;
 	}
 
+	const core::Name &ClothCollisionModeEnum() {
+		static const core::Name name("ClothCollisionMode");
+		return name;
+	}
+
 	ecs::ClassId ClothGroupClass() {
 		return ecs::Classes::Find(core::Name("ClothGroup"));
 	}
@@ -61,6 +66,9 @@ namespace engine::scene {
 		ecs::EnumTable::Register(
 			ClothAnchorRegionEnum().Text(), std::array<std::string_view, 4>{"Point", "Edge", "Corner", "All"}
 		);
+		ecs::EnumTable::Register(
+			ClothCollisionModeEnum().Text(), std::array<std::string_view, 2>{"Point", "Edge"}
+		);
 
 		const ecs::ClassId group =
 			ecs::Classes::Register("ClothGroup", instance, std::array{ecs::Components::Of<ClothGroup>()});
@@ -75,6 +83,13 @@ namespace engine::scene {
 		ecs::Classes::Property<&ClothGroup::Enabled>(group, "Enabled");
 		ecs::Classes::Property<&ClothGroup::SelfCollision>(group, "SelfCollision");
 		ecs::Classes::Property<&ClothGroup::CollideWithParts>(group, "CollideWithParts");
+		ecs::Classes::Computed(
+			group,
+			deform_detail::EnumField<ClothGroup, &ClothGroup::CollisionMode, ClothCollisionModeEnum>(
+				"CollisionMode"
+			)
+		);
+		ecs::Classes::Property<&ClothGroup::ShowParticles>(group, "ShowParticles");
 		TagDeclaredProperties(group, core::Name("Physics"));
 
 		// Drawn like a part (the renderer's drawable rows plus its own

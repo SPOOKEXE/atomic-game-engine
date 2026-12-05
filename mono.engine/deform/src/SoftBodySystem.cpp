@@ -1,5 +1,7 @@
 // See `engine/deform/SoftBodySystem.hpp`.
 
+#include "ParticleView.hpp"
+
 #include <engine/assets/Builtin.hpp>
 #include <engine/deform/BodySurface.hpp>
 #include <engine/deform/Lattice.hpp>
@@ -45,6 +47,8 @@ namespace engine::deform {
 			std::vector<uint32_t> TriangleLinks;
 			// Torn links counted when the mesh was last drawn.
 			size_t DrawnTorn = 0;
+			// Whether the last draw added the particle spheres.
+			bool DrewParticles = false;
 			// In place: the Mesh's shape as captured before anything was
 			// written, each vertex's local-to-world map this step, whether
 			// the Mesh now holds written positions, and whether this body
@@ -101,6 +105,11 @@ namespace engine::deform {
 			std::vector<scene::ClothPin> Pins;
 			// A SoftTissue's regions.
 			std::vector<scene::SoftTissueRegion> Regions;
+			// Debug drawing, link-against-shape tests, and where the Body's
+			// regions come from.
+			bool ShowParticles = false;
+			bool EdgeCollision = false;
+			int32_t RegionAttribute = -1;
 		};
 
 		// Each triangle split in four `levels` times, midpoints shared along
@@ -494,11 +503,35 @@ namespace engine::deform {
 			};
 		}
 
+		// The surface particles (not the centre) and how each is drawn with
+		// ShowParticles: pinned where held fully, touching where it met
+		// something this step.
+		void ParticleLooks(
+			const BodyState &state, std::vector<Vector3> &positions, std::vector<detail::ParticleLook> &looks
+		) {
+			const ParticleSystem &system = state.System;
+			const size_t n = state.Source.size();
+			positions.assign(system.Positions.begin(), system.Positions.begin() + long(n));
+			looks.assign(n, detail::ParticleLook::Free);
+			for (size_t p = 0; p < n; ++p) {
+				if (system.InverseMasses[p] == 0.0f ||
+					(p < state.Retention.size() && state.Retention[p] >= 1.0f))
+					looks[p] = detail::ParticleLook::Pinned;
+				else if (p < system.Touching.size() && system.Touching[p])
+					looks[p] = detail::ParticleLook::Touching;
+			}
+		}
+
 		// Writes the deformed shape (or, previewing Rest, the captured one)
 		// into the Mesh: each vertex's world offset from its posed rest place,
 		// taken back through its own local-to-world map.
 		void PublishInPlace(
-			ecs::Store &store, ecs::Entity body, BodyState &state, scene::SoftBodyPreview preview
+			ecs::Store &store,
+			ecs::Entity body,
+			BodyState &state,
+			scene::SoftBodyPreview preview,
+			bool particles,
+			float thickness
 		) {
 			const ecs::Entity editable = state.Captured.Editable;
 			const scene::EditableMesh *mesh =
@@ -533,9 +566,16 @@ namespace engine::deform {
 			);
 			state.Written = true;
 			state.WrittenRevision = store.Get<scene::EditableMesh>(editable)->Revision;
-			// The Mesh is what is seen; the body draws nothing of its own.
+			// The Mesh is what is seen; the body draws nothing of its own but
+			// its particles when asked.
 			(void)scene::SetLocalTransparency(store, state.Mesh, 0.0f);
-			(void)scene::SetLocalTransparency(store, body, 1.0f);
+			if (particles) {
+				std::vector<Vector3> positions;
+				std::vector<detail::ParticleLook> looks;
+				ParticleLooks(state, positions, looks);
+				detail::PublishParticleSpheres(store, body, positions, looks, thickness);
+			}
+			(void)scene::SetLocalTransparency(store, body, particles ? 0.0f : 1.0f);
 		}
 
 		void Publish(
@@ -543,7 +583,9 @@ namespace engine::deform {
 			ecs::Entity body,
 			BodyState &state,
 			scene::SoftBodyPreview preview,
-			ecs::Entity look
+			ecs::Entity look,
+			bool particles,
+			float thickness
 		) {
 			// A MeshSoftBody's copy wears its parent's look.
 			if (look != ecs::NULL_ENTITY && store.Alive(look)) {
@@ -564,8 +606,11 @@ namespace engine::deform {
 				positions[v] = state.System.Positions[state.Weld[v]];
 			std::vector<uint32_t> indices;
 			const size_t torn = Untorn(state, indices);
-			if (!state.MeshBuilt || torn != state.DrawnTorn) {
+			// Particle spheres move every vertex, so drawing them rebuilds.
+			if (!state.MeshBuilt || torn != state.DrawnTorn || particles ||
+				state.DrewParticles != particles) {
 				state.DrawnTorn = torn;
+				state.DrewParticles = particles;
 				scene::EditableMeshGeometry geometry;
 				geometry.Positions = positions;
 				geometry.Normals.assign(positions.size(), Vector3(0, 1, 0));
@@ -573,6 +618,12 @@ namespace engine::deform {
 				geometry.Colours.assign(positions.size(), core::Color3(1, 1, 1));
 				geometry.Alphas.assign(positions.size(), 1.0f);
 				geometry.Indices = std::move(indices);
+				if (particles) {
+					std::vector<Vector3> centres;
+					std::vector<detail::ParticleLook> looks;
+					ParticleLooks(state, centres, looks);
+					detail::AppendParticleSpheres(geometry, centres, looks, thickness);
+				}
 				state.MeshBuilt = scene::ReplaceEditableMesh(store, body, std::move(geometry)) !=
 								  scene::EditableMeshCommit::Invalid;
 			} else {
@@ -646,8 +697,21 @@ namespace engine::deform {
 				if (hit->Distance >= 0.0f) sewn[p] = 0;
 				if (hit->Distance >= thickness) continue;
 				if (sewn[p]) continue;
-				const float push = thickness - hit->Distance;
+				float push = thickness - hit->Distance;
 				Vector3 placed = x + hit->Normal * push;
+				if (surface.RegionCount() > 1) {
+					// In a fold where skinning passes the body into itself (a hip
+					// crease): inside another region too, facing the other way.
+					// Pushed out of one it would go into the other, so it lies on
+					// the middle of the two surfaces instead.
+					const float reach = std::max(-hit->Distance, 0.0f) + 4.0f * thickness;
+					const std::optional<BodySurface::Hit> other =
+						surface.Nearest(x, to, UINT32_MAX, int(hit->Region), reach);
+					if (other && other->Distance < thickness && hit->Normal.Dot(other->Normal) < -0.3f) {
+						placed = (hit->Point + other->Point) * 0.5f;
+						push = Length(placed - x);
+					}
+				}
 				// The slide: this substep's motion less the surface's under it.
 				const Vector3 surfaceMotion = hit->Motion * (to - from);
 				const Vector3 motion = (placed - system.Previous[p]) - surfaceMotion;
@@ -675,6 +739,7 @@ namespace engine::deform {
 			Job job;
 			job.Body = e;
 			job.Row = row;
+			job.ShowParticles = row.ShowParticles;
 			jobs.push_back(std::move(job));
 		});
 		store.Query<const scene::MeshSoftBody>().Each([&](ecs::Entity e, const scene::MeshSoftBody &mesh) {
@@ -700,6 +765,7 @@ namespace engine::deform {
 			row.Enabled = mesh.Enabled;
 			row.CollideWithParts = mesh.CollideWithParts;
 			row.KeepVolume = mesh.KeepVolume;
+			job.ShowParticles = mesh.ShowParticles;
 			// Its own EditableMesh is deformed where it is; anything else is
 			// drawn as a split copy in the parent's look.
 			row.DeformInPlace = scene::MeshIsEditable(store, parent);
@@ -739,6 +805,9 @@ namespace engine::deform {
 			job.WindDrag = cloth.WindDrag;
 			job.SelfCollision = cloth.SelfCollision;
 			job.Contact = cloth.Body;
+			job.ShowParticles = cloth.ShowParticles;
+			job.EdgeCollision = cloth.CollisionMode == scene::ClothCollisionMode::Edge;
+			job.RegionAttribute = cloth.RegionAttribute;
 			if (cloth.Body != ecs::NULL_ENTITY && store.Alive(cloth.Body)) EnsureBuiltin(store, cloth.Body);
 			std::vector<ecs::Entity> pins;
 			store.EachChild(e, [&](ecs::Entity c) {
@@ -769,6 +838,7 @@ namespace engine::deform {
 			row.Iterations = tissue.Iterations;
 			row.Enabled = tissue.Enabled;
 			row.CollideWithParts = tissue.CollideWithParts;
+			job.ShowParticles = tissue.ShowParticles;
 			row.KeepVolume = false;
 			row.DeformInPlace = scene::MeshIsEditable(store, parent);
 			job.Look = row.DeformInPlace ? ecs::NULL_ENTITY : parent;
@@ -788,14 +858,17 @@ namespace engine::deform {
 		// Every Body some cloth presses on, posed once for all of them; one no
 		// cloth names any more is forgotten.
 		{
-			std::map<uint64_t, ecs::Entity> named;
+			std::map<uint64_t, std::pair<ecs::Entity, int32_t>> named;
 			for (const Job &job : jobs)
 				if (job.Contact != ecs::NULL_ENTITY && store.Alive(job.Contact) && job.Row.Enabled)
-					named.emplace(job.Contact.Id, job.Contact);
+					named.emplace(job.Contact.Id, std::pair(job.Contact, job.RegionAttribute));
 			for (auto it = world.Surfaces.begin(); it != world.Surfaces.end();)
 				it = named.contains(it->first) ? std::next(it) : world.Surfaces.erase(it);
-			for (const auto &[id, entity] : named)
-				if (!world.Surfaces[id].Update(store, entity)) world.Surfaces.erase(id);
+			for (const auto &[id, named_] : named) {
+				BodySurface &surface = world.Surfaces[id];
+				surface.SetRegionSource(named_.second);
+				if (!surface.Update(store, named_.first)) world.Surfaces.erase(id);
+			}
 		}
 		std::vector<ecs::Entity> bodies;
 		for (const Job &job : jobs)
@@ -976,6 +1049,7 @@ namespace engine::deform {
 			settings.Wind = job.Wind;
 			settings.WindDrag = job.WindDrag;
 			settings.SelfCollision = job.SelfCollision;
+			settings.EdgeCollision = job.EdgeCollision;
 			settings.Substeps = std::clamp(row.Substeps, 1, 64);
 			settings.Iterations = std::clamp(row.Iterations, 1, 64);
 			std::vector<Collider> colliders;
@@ -1039,9 +1113,9 @@ namespace engine::deform {
 			++stepped;
 			if (present) {
 				if (row.DeformInPlace)
-					PublishInPlace(store, body, state, row.PreviewMode);
+					PublishInPlace(store, body, state, row.PreviewMode, job.ShowParticles, row.Thickness);
 				else
-					Publish(store, body, state, row.PreviewMode, job.Look);
+					Publish(store, body, state, row.PreviewMode, job.Look, job.ShowParticles, row.Thickness);
 			}
 		}
 		return stepped;

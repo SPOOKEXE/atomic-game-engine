@@ -1156,12 +1156,14 @@
 			"tags": [],
 			"members": [
 				{"kind":"property","name":"CollideWithParts","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"CollisionMode","type":"Enum.ClothCollisionMode","writable":true,"valueType":"Enum.ClothCollisionMode","storage":"field"},
 				{"kind":"property","name":"Damping","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"Friction","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Gravity","type":"Vector3","writable":true,"valueType":"Vector3","storage":"field"},
 				{"kind":"property","name":"Iterations","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"SelfCollision","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"ShowParticles","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"Substeps","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"Thickness","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Wind","type":"Vector3","writable":true,"valueType":"Vector3","storage":"field"},
@@ -1282,6 +1284,7 @@
 				{"kind":"property","name":"Pressure","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"PreviewMode","type":"Enum.SoftBodyPreview","writable":true,"valueType":"Enum.SoftBodyPreview","storage":"field"},
 				{"kind":"property","name":"ShapeRetention","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"ShowParticles","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"Stiffness","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Substeps","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"TearStretch","type":"number","writable":true,"valueType":"float","storage":"field"},
@@ -1307,6 +1310,7 @@
 				{"kind":"property","name":"Recovery","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Resolution","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"Rigidity","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"ShowParticles","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"Stiffness","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Substeps","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"TearStretch","type":"number","writable":true,"valueType":"float","storage":"field"},
@@ -1320,6 +1324,7 @@
 			"members": [
 				{"kind":"property","name":"Body","type":"Instance","writable":true,"valueType":"Instance","storage":"field"},
 				{"kind":"property","name":"CollideWithParts","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"CollisionMode","type":"Enum.ClothCollisionMode","writable":true,"valueType":"Enum.ClothCollisionMode","storage":"field"},
 				{"kind":"property","name":"Damping","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Elasticity","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
@@ -1327,9 +1332,11 @@
 				{"kind":"property","name":"Gravity","type":"Vector3","writable":true,"valueType":"Vector3","storage":"field"},
 				{"kind":"property","name":"Iterations","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"Mass","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"RegionAttribute","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"Resolution","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"Rigidity","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"SelfCollision","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"ShowParticles","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"Substeps","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"TearStretch","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Thickness","type":"number","writable":true,"valueType":"float","storage":"field"},
@@ -1350,6 +1357,7 @@
 				{"kind":"property","name":"Iterations","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"Mass","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Recovery","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"ShowParticles","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"Stiffness","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Substeps","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"Thickness","type":"number","writable":true,"valueType":"float","storage":"field"}
@@ -4258,6 +4266,13 @@
 				{"name":"Edge","value":1},
 				{"name":"Corner","value":2},
 				{"name":"All","value":3}
+			]
+		},
+		{
+			"name": "ClothCollisionMode",
+			"items": [
+				{"name":"Point","value":0},
+				{"name":"Edge","value":1}
 			]
 		},
 		{

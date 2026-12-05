@@ -162,6 +162,9 @@ namespace engine::deform {
 		std::vector<Anchor> Anchors;
 		std::vector<Volume> Volumes;
 		std::vector<Cluster> Clusters;
+		// Per particle, whether it touched a collider during the last step;
+		// contact the solver does not own (a body's surface) sets it too.
+		std::vector<uint8_t> Touching;
 
 		uint32_t AddParticle(const Vector3 &position, float inverseMass);
 
@@ -204,7 +207,10 @@ namespace engine::deform {
 		// of the way through their motion.
 		void
 		Substep(float h, const Settings &settings, std::span<const Collider> colliders, float from, float to);
-		void Collide(const Settings &settings, std::span<const Collider> colliders, float from, float to);
+		// `rub` applies friction (the substep's last pass).
+		void Collide(
+			const Settings &settings, std::span<const Collider> colliders, float from, float to, bool rub
+		);
 		void
 		CollideEdges(const Settings &settings, std::span<const Collider> colliders, float from, float to);
 		void CollideSelf(float thickness, float friction);
@@ -215,6 +221,8 @@ namespace engine::deform {
 		std::vector<float> LinkLambdas;
 		std::vector<float> TetherLambdas;
 		std::vector<float> VolumeLambdas;
+		// How far shapes pushed each particle out this substep, for friction.
+		std::vector<float> Pushes;
 		// What `Tether` was last given, to rebuild after a tear.
 		std::vector<uint32_t> TetherHeld;
 		float TetherSlack = 0.0f;

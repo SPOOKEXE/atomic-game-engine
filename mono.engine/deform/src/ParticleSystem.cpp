@@ -321,6 +321,8 @@ namespace engine::deform {
 		const int substeps = std::clamp(settings.Substeps, 1, 64);
 		const float h = dt / float(substeps);
 
+		Touching.assign(Positions.size(), 0);
+
 		// A shape that jumped further than the sweep limit is where it landed
 		// for the whole step.
 		std::vector<Collider> moving(colliders.begin(), colliders.end());
@@ -381,6 +383,7 @@ namespace engine::deform {
 		}
 
 		const float h2 = h * h;
+		Pushes.assign(n, 0.0f);
 		LinkLambdas.assign(Links.size(), 0.0f);
 		TetherLambdas.assign(Tethers.size(), 0.0f);
 		VolumeLambdas.assign(Volumes.size(), 0.0f);
@@ -464,6 +467,12 @@ namespace engine::deform {
 					Positions[m] = Positions[m] + (centre + cluster.Shape[k] - Positions[m]) * share;
 				}
 			}
+			// Contact with shapes inside each iteration, so links and the
+			// friction that holds cloth on a bar settle together instead of the
+			// last pass undoing the other. Links against shapes first, so the
+			// particles' own test has the last word.
+			if (settings.EdgeCollision) CollideEdges(settings, colliders, from, to);
+			Collide(settings, colliders, from, to, iteration + 1 == std::clamp(settings.Iterations, 1, 64));
 		}
 
 		// Anchors after links too: a partial pull acts on the solved position,
@@ -478,15 +487,14 @@ namespace engine::deform {
 			if (strength >= 1.0f) Previous[anchor.Particle] = targetAt(anchor, from);
 		}
 
-		// Links against shapes first, so the particles' own test has the last
-		// word on where each particle ends.
-		if (settings.EdgeCollision) CollideEdges(settings, colliders, from, to);
-		Collide(settings, colliders, from, to);
+		// A partial pull may have drawn a particle into a shape.
+		if (std::any_of(Anchors.begin(), Anchors.end(), [](const Anchor &a) { return a.Strength < 1.0f; }))
+			Collide(settings, colliders, from, to, true);
 		if (settings.SelfCollision) CollideSelf(settings.Thickness, settings.Friction);
 	}
 
 	void ParticleSystem::Collide(
-		const Settings &settings, std::span<const Collider> colliders, float from, float to
+		const Settings &settings, std::span<const Collider> colliders, float from, float to, bool rub
 	) {
 		// Each particle is taken into the shape's own frame: where it began
 		// the substep through where the shape was then, where it is now
@@ -542,14 +550,23 @@ namespace engine::deform {
 						keepOutside(hit, normal);
 					}
 				}
-				if (placed == b) continue;
+				// Untouched this pass: nothing to do, unless an earlier pass of
+				// this substep pushed it and this one rubs.
+				if (placed == b && (!rub || Pushes[i] == 0.0f)) continue;
 				const Vector3 pushed = placed - b;
 				const float push = Length(pushed);
-				const Vector3 n0 = push > 1e-12f ? pushed / push : normal;
-				const Vector3 motion = placed - a;
-				const Vector3 slide = motion - n0 * motion.Dot(n0);
-				placed = Rub(placed, slide, push, mu);
+				Pushes[i] += push;
+				// Friction once a substep, on the last pass, against everything
+				// the shape pushed this substep: rubbing on every pass would
+				// hold the cloth several times harder than Coulomb says.
+				if (rub) {
+					const Vector3 n0 = push > 1e-12f ? pushed / push : normal;
+					const Vector3 motion = placed - a;
+					const Vector3 slide = motion - n0 * motion.Dot(n0);
+					placed = Rub(placed, slide, Pushes[i], mu);
+				}
 				Positions[i] = end.PointToWorldSpace(placed);
+				Touching[i] = 1;
 			}
 		}
 	}
@@ -582,6 +599,16 @@ namespace engine::deform {
 				if (s <= 0.0f || s >= 1.0f) continue;
 				const Vector3 offset = Lerp(a, b, s) - Lerp(bottom, top, u);
 				if (offset.MagnitudeSquared() >= reach * reach) continue;
+				// Only a shape between two particles that both stand clear of it:
+				// where an end touches, the particles' own test (with its
+				// friction) holds the cloth, and lifting the end here would
+				// leave it nothing to rub against.
+				auto clear = [&](const Vector3 &end) {
+					float ps = 0.0f, pu = 0.0f;
+					ClosestSegments(end, end, bottom, top, ps, pu);
+					return (end - Lerp(bottom, top, pu)).MagnitudeSquared() > reach * reach * 1.0001f;
+				};
+				if (!clear(a) || !clear(b)) continue;
 				// The side the link was on at the substep's start.
 				const Vector3 pa = start.PointToObjectSpace(Previous[link.A]);
 				const Vector3 pb = start.PointToObjectSpace(Previous[link.B]);
@@ -595,13 +622,19 @@ namespace engine::deform {
 					if (sideLength < 1e-9f) continue;
 				}
 				const Vector3 normal = side / sideLength;
-				const float gap = reach - offset.Dot(normal);
+				// A chord between two ends resting at the reach dips inside it by
+				// its sagitta; only a link deeper than that is pushed, so cloth
+				// lying on a bar keeps its particles in contact (and friction).
+				const float half = Length(b - a) * 0.5f;
+				const float chord = std::sqrt(std::max(reach * reach - half * half, 0.0f));
+				const float gap = chord - offset.Dot(normal);
 				if (gap <= 0.0f) continue;
 				const Vector3 push = normal * gap;
 				const float scale = 1.0f / (wa * (1.0f - s) * (1.0f - s) + wb * s * s);
 				const Vector3 da = push * (wa * (1.0f - s) * scale), db = push * (wb * s * scale);
 				Positions[link.A] = end.PointToWorldSpace(a + da);
 				Positions[link.B] = end.PointToWorldSpace(b + db);
+				Touching[link.A] = Touching[link.B] = 1;
 			}
 		}
 	}
