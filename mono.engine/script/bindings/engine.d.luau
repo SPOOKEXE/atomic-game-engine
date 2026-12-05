@@ -5453,6 +5453,12 @@ declare extern type PhysicsService with
 	function GetCollisionGroups(self): { CollisionGroup }
 end
 
+-- What `UserCFrameChanged` calls a handler with.
+declare extern type UserCFrameSignal with
+	function Connect(self, handler: (userCFrame: Enum_UserCFrame, value: CFrame) -> ()): RBXScriptConnection
+	function Once(self, handler: (userCFrame: Enum_UserCFrame, value: CFrame) -> ()): RBXScriptConnection
+end
+
 -- A headset's presence and its tracked head and hands, emulated by Studio's
 -- device emulator or read from a runtime. Poses are in tracking space with
 -- the neutral head at the origin.
@@ -5468,6 +5474,9 @@ declare extern type VRService with
 
 	-- Makes where the head is looking the new forward.
 	function RecenterUserHeadCFrame(self): ()
+
+	-- A tracked point moved: which one, and its new pose.
+	read UserCFrameChanged: UserCFrameSignal
 end
 
 declare DataSceneService: DataSceneService

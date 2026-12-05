@@ -85,6 +85,9 @@ namespace engine::scene {
 		Count,
 	};
 
+	// The `Enum.UserCFrame` member name of a tracked point.
+	const char *Describe(UserCFrame point);
+
 	// Number of tracked points in `HeadsetState`.
 	inline constexpr size_t USER_CFRAME_COUNT = static_cast<size_t>(UserCFrame::Count);
 
@@ -121,6 +124,9 @@ namespace engine::scene {
 
 		// Whether a tracked point moved since the previous frame.
 		bool Changed(UserCFrame point) const;
+
+		// Whether any tracked point moved since the previous frame.
+		bool AnyChanged() const;
 
 		// Copies the current poses into `Previous`. The writer calls it before
 		// writing a new frame.

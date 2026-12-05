@@ -31,6 +31,7 @@
 
 #include "JsBindings.hpp"
 
+#include <engine/scene/characters/Device.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/script/Actions.hpp>
 #include <engine/script/InputEdges.hpp>
@@ -286,13 +287,15 @@ namespace engine::script {
 		const InputState *input = bound.World->Resource<InputState>();
 		const auto *controllers = bound.World->Resource<scene::ControllerState>();
 		const auto *touches = bound.World->Resource<scene::TouchState>();
-		if (input == nullptr && controllers == nullptr && touches == nullptr) {
+		const auto *headset = bound.World->Resource<scene::HeadsetState>();
+		if (input == nullptr && controllers == nullptr && touches == nullptr && headset == nullptr) {
 			return {};
 		}
 		InputEdges &edges = bound.ReportedInput;
 		const bool touched = touches != nullptr && edges.TouchPending(*touches);
+		const bool moved = headset != nullptr && headset->AnyChanged();
 		if ((input == nullptr || (!input->HasFrameEvents() && !edges.Pending(*input))) &&
-			(controllers == nullptr || !controllers->HasFrameEvents()) && !touched) {
+			(controllers == nullptr || !controllers->HasFrameEvents()) && !touched && !moved) {
 			return {};
 		}
 
@@ -347,6 +350,19 @@ namespace engine::script {
 			);
 			note(FireInputSignal(context, core::Name("LastInputTypeChanged"), std::span(&member, 1)));
 			JS_FreeValue(context, member);
+		}
+
+		// `VRService.UserCFrameChanged(type, value)`, the Luau pump's order.
+		for (size_t point = 0; moved && point < scene::USER_CFRAME_COUNT; point++) {
+			const auto which = static_cast<scene::UserCFrame>(point);
+			if (!headset->Changed(which)) continue;
+			JSValue arguments[2] = {
+				MakeJsEnumItem(context, core::Name("UserCFrame"), core::Name(scene::Describe(which))),
+				MakeCFrame(context, headset->Pose(which)),
+			};
+			note(FireInputSignal(context, core::Name("UserCFrameChanged"), std::span(arguments, 2)));
+			JS_FreeValue(context, arguments[0]);
+			JS_FreeValue(context, arguments[1]);
 		}
 
 		// **Edges only**, which is what a bound action means - `Begin` and `End`

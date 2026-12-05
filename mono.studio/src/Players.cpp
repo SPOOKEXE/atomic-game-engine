@@ -94,6 +94,7 @@ namespace studio {
 		const bool mouse = !emulating || device->Offers(DeviceInput::Mouse);
 		const bool pad = emulating && device->Offers(DeviceInput::Gamepad);
 		const bool headset = emulating && device->Offers(DeviceInput::Headset);
+		const bool touch = emulating && device->Offers(DeviceInput::Touch);
 
 		// A headset's head and hands move before the frame is written, so the
 		// pose a script reads is this frame's.
@@ -150,6 +151,26 @@ namespace studio {
 					WriteHeadset(device->Headset, *tracked);
 				} else if (store.HasResource<engine::scene::HeadsetState>()) {
 					store.RemoveResource<engine::scene::HeadsetState>();
+				}
+
+				// A touch device's fingers are the translator's, which
+				// `EmulateTouch` fed this frame. The ring carries its own read
+				// counts, so a whole copy loses nothing a script has not read.
+				if (touch) {
+					if (driving) {
+						engine::scene::TouchState fingers = PlayedInput->Translator.Touches();
+						fingers.Enabled = true;
+						store.SetResource(fingers);
+					} else if (!store.HasResource<engine::scene::TouchState>()) {
+						engine::scene::TouchState idle;
+						idle.Enabled = true;
+						store.SetResource(idle);
+					}
+				} else if (auto *fingers = store.ResourceMutable<engine::scene::TouchState>();
+						   fingers != nullptr && fingers->Enabled) {
+					// The replica keeps its touch row; a device without touch
+					// leaves it as a desktop's, with no screen and no fingers.
+					*fingers = engine::scene::TouchState{};
 				}
 			}
 

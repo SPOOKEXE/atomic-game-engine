@@ -451,6 +451,12 @@ declare interface PhysicsService {
 	GetCollisionGroups(): CollisionGroup[];
 }
 
+// What `UserCFrameChanged` calls a handler with.
+declare interface UserCFrameSignal {
+	Connect(handler: (userCFrame: Enum.UserCFrame, value: CFrame) => void): RBXScriptConnection;
+	Once(handler: (userCFrame: Enum.UserCFrame, value: CFrame) => void): RBXScriptConnection;
+}
+
 // A headset's presence and its tracked head and hands, emulated by Studio's
 // device emulator or read from a runtime. Poses are in tracking space with
 // the neutral head at the origin.
@@ -466,6 +472,9 @@ declare interface VRService {
 
 	// Makes where the head is looking the new forward.
 	RecenterUserHeadCFrame(): void;
+
+	// A tracked point moved: which one, and its new pose.
+	readonly UserCFrameChanged: UserCFrameSignal;
 }
 
 declare type EngineAttribute =

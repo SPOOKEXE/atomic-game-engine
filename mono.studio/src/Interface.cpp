@@ -836,6 +836,7 @@ namespace studio {
 			const bool pointer =
 				panel != nullptr ? panel->Hovered || panel->Panning : ViewportHovered || ViewportPanning;
 
+			EmulateTouch(index, mine && (pointer || (panel != nullptr ? panel->Active : ViewportActive)));
 			if (DrivePlayer(
 					world,
 					mine && pointer,

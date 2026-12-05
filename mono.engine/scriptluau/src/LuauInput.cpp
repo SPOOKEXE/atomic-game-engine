@@ -20,6 +20,7 @@
 
 #include "LuauBindings.hpp"
 
+#include <engine/scene/characters/Device.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/script/InputEdges.hpp>
 
@@ -349,13 +350,15 @@ namespace engine::script {
 		const InputState *input = StateOf(state);
 		const scene::ControllerState *controllers = ControllersOf(state);
 		const scene::TouchState *touches = ContextOf(state).World->Resource<scene::TouchState>();
-		if (input == nullptr && controllers == nullptr && touches == nullptr) {
+		const scene::HeadsetState *headset = ContextOf(state).World->Resource<scene::HeadsetState>();
+		if (input == nullptr && controllers == nullptr && touches == nullptr && headset == nullptr) {
 			return {};
 		}
 		InputEdges &edges = ContextOf(state).ReportedInput;
 		const bool touched = touches != nullptr && edges.TouchPending(*touches);
+		const bool moved = headset != nullptr && headset->AnyChanged();
 		if ((input == nullptr || (!input->HasFrameEvents() && !edges.Pending(*input))) &&
-			(controllers == nullptr || !controllers->HasFrameEvents()) && !touched) {
+			(controllers == nullptr || !controllers->HasFrameEvents()) && !touched && !moved) {
 			return {};
 		}
 
@@ -416,6 +419,24 @@ namespace engine::script {
 				[state, member] {
 					PushEnumItem(state, core::Name("UserInputType"), member);
 					return 1;
+				},
+				firstError
+			);
+		}
+
+		// `VRService.UserCFrameChanged(type, value)`, once per tracked point
+		// that moved since the headset's previous frame.
+		for (size_t point = 0; moved && point < scene::USER_CFRAME_COUNT; point++) {
+			const auto which = static_cast<scene::UserCFrame>(point);
+			if (!headset->Changed(which)) continue;
+			const core::CFrame pose = headset->Pose(which);
+			FireInputSignal(
+				state,
+				core::Name("UserCFrameChanged"),
+				[state, which, pose] {
+					PushEnumItem(state, core::Name("UserCFrame"), core::Name(scene::Describe(which)));
+					*PushCFrame(state) = pose;
+					return 2;
 				},
 				firstError
 			);

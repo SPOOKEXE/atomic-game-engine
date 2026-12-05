@@ -20,6 +20,7 @@
 #include <engine/ecs/EnumTable.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/gui/Services.hpp>
+#include <engine/scene/characters/Device.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/script/Actions.hpp>
 #include <engine/script/LuauTags.hpp>
@@ -416,33 +417,72 @@ namespace engine::script {
 			call.ReturnInstance(gui::FocusedTextBox(call.World()));
 		}
 
-		// `UserInputService.KeyboardEnabled` and `.MouseEnabled`.
+		// **An emulated device answers for the hardware.** Studio's device
+		// emulator sets `scene::DeviceProfile` on a played world, and then a
+		// phone has no keyboard even though the author's desk does. Null on
+		// real hardware, where each getter below falls back to the resources.
+		const scene::DeviceProfile *DeviceOf(ScriptCall &call) {
+			return scene::EmulatedDevice(call.World());
+		}
+
+		// `UserInputService.KeyboardEnabled`.
 		//
 		// True on anything with a window and false headless, which is what "is
 		// there a keyboard" actually asks. A world with no input state is a world
 		// nobody is typing at.
-		void GetInputDevicePresent(ScriptCall &call) {
-			call.ReturnBoolean(InputOf(call) != nullptr);
+		void GetKeyboardPresent(ScriptCall &call) {
+			const scene::DeviceProfile *device = DeviceOf(call);
+			call.ReturnBoolean(
+				device != nullptr ? device->Has(scene::DeviceInput::Keyboard) : InputOf(call) != nullptr
+			);
 		}
 
+		// `UserInputService.MouseEnabled`, on the same rule.
+		void GetMousePresent(ScriptCall &call) {
+			const scene::DeviceProfile *device = DeviceOf(call);
+			call.ReturnBoolean(
+				device != nullptr ? device->Has(scene::DeviceInput::Mouse) : InputOf(call) != nullptr
+			);
+		}
+
+		// `UserInputService.GamepadEnabled`: a pad is connected, or the
+		// emulated device is one that has a pad.
 		void GetGamepadPresent(ScriptCall &call) {
+			const scene::DeviceProfile *device = DeviceOf(call);
+			if (device != nullptr && device->Has(scene::DeviceInput::Gamepad)) {
+				call.ReturnBoolean(true);
+				return;
+			}
 			const auto *controllers = ControllersOf(call);
 			call.ReturnBoolean(controllers != nullptr && controllers->AnyConnected());
 		}
 
 		// `UserInputService.TouchEnabled`: the host found a touch screen, or a
 		// finger has landed. False headless and on a world with no touch row.
+		// An emulated device decides outright.
 		void GetTouchPresent(ScriptCall &call) {
+			if (const scene::DeviceProfile *device = DeviceOf(call)) {
+				call.ReturnBoolean(device->Has(scene::DeviceInput::Touch));
+				return;
+			}
 			const auto *touches = call.World().Resource<scene::TouchState>();
 			call.ReturnBoolean(touches != nullptr && touches->Enabled);
 		}
 
-		// `VREnabled`, `AccelerometerEnabled` and `GyroscopeEnabled`.
+		// `UserInputService.VREnabled`: a headset is offered and tracking. The
+		// same answer as `VRService.VREnabled`.
+		void GetHeadsetPresent(ScriptCall &call) {
+			const scene::DeviceProfile *device = DeviceOf(call);
+			const bool offered = device == nullptr || device->Has(scene::DeviceInput::Headset);
+			call.ReturnBoolean(offered && call.World().Resource<scene::HeadsetState>() != nullptr);
+		}
+
+		// `AccelerometerEnabled` and `GyroscopeEnabled`.
 		//
 		// **Present and false, which is better than absent.** Roblox scripts
 		// branch on these, and a missing property raises where a false one takes
-		// the other branch. There is no headset or sensor adapter, so the answer
-		// is a constant and saying so is the honest version of not having one.
+		// the other branch. There is no sensor adapter, so the answer is a
+		// constant and saying so is the honest version of not having one.
 		void GetNoSuchDevice(ScriptCall &call) {
 			call.ReturnBoolean(false);
 		}
@@ -453,9 +493,9 @@ namespace engine::script {
 		// rule `SoundService.cpp` states at length and `HttpService.cpp` one door
 		// along: a member that exists looks decided, so a script author writes
 		// against it and finds out later that it was never going to work. A
-		// property that answers a *constant* is the exception and the three above
-		// are it - a place branches on `VREnabled` to pick a control scheme, and
-		// a false answer is true.
+		// property that answers a *constant* is the exception and the two above
+		// are it - a place branches on `GyroscopeEnabled` to pick a control
+		// scheme, and a false answer is true.
 		//
 		// What is missing, and what each would need first:
 		//
@@ -512,11 +552,11 @@ namespace engine::script {
 			{"MouseBehavior", GetMouseBehavior, SetMouseBehavior},
 			{"MouseIconEnabled", GetMouseIconEnabled, SetMouseIconEnabled},
 			{"MouseDeltaSensitivity", GetMouseDeltaSensitivity, SetMouseDeltaSensitivity},
-			{"KeyboardEnabled", GetInputDevicePresent, nullptr},
-			{"MouseEnabled", GetInputDevicePresent, nullptr},
+			{"KeyboardEnabled", GetKeyboardPresent, nullptr},
+			{"MouseEnabled", GetMousePresent, nullptr},
 			{"GamepadEnabled", GetGamepadPresent, nullptr},
 			{"TouchEnabled", GetTouchPresent, nullptr},
-			{"VREnabled", GetNoSuchDevice, nullptr},
+			{"VREnabled", GetHeadsetPresent, nullptr},
 			{"AccelerometerEnabled", GetNoSuchDevice, nullptr},
 			{"GyroscopeEnabled", GetNoSuchDevice, nullptr},
 		}};

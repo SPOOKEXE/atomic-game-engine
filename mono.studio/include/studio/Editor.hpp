@@ -2013,6 +2013,15 @@ namespace studio {
 		// The View > Device menu: the main panel's device picker.
 		void DrawDeviceMenu();
 
+		// Sends this frame's emulated fingers for one panel into the played
+		// translator: the left button on a touch device without a mouse. Lifts
+		// any held finger when the panel stops owning the pointer or the
+		// device stops being one.
+		//
+		// @param index Which viewport panel.
+		// @param owns  Whether this panel owns the pointer this frame.
+		void EmulateTouch(size_t index, bool owns);
+
 		// How one panel maps between the world and itself, this frame.
 		//
 		// Built from the camera `PresentWorld` is about to use, so the two

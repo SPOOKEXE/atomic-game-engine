@@ -725,6 +725,127 @@ namespace studio {
 				},
 			}
 		);
+
+		// The device emulator, for an agent that wants to look at a game as a
+		// phone or a console sees it. Every field is optional: with none it only
+		// reports, so a caller can read the presets before choosing one.
+		registration.Add(
+			Tool{
+				"device_emulation",
+				"Read or set the device one viewport emulates: a phone, tablet, console, PC or VR headset "
+				"preset, its orientation, native resolution, guides and the input kinds a played world "
+				"is told it has. Answers the panel's state, its emulated canvas and every preset id.",
+				[] {
+					const json bit =
+						json{{"type", "string"}, {"enum", {"keyboard", "mouse", "touch", "gamepad", "vr"}}};
+					return json{
+						{"type", "object"},
+						{"additionalProperties", false},
+						{"properties",
+						 json{
+							 {"viewport",
+							  json{
+								  {"type", "integer"},
+								  {"minimum", 0},
+								  {"description", "Panel index; default the focused one."}
+							  }},
+							 {"device",
+							  json{
+								  {"type", "string"},
+								  {"description", "A preset id; `panel` emulates nothing."}
+							  }},
+							 {"landscape", json{{"type", "boolean"}}},
+							 {"native",
+							  json{{"type", "boolean"}, {"description", "Render at the device's pixels."}}},
+							 {"guides", json{{"type", "boolean"}}},
+							 {"inputs",
+							  json{
+								  {"type", "array"},
+								  {"items", bit},
+								  {"description", "Replaces the preset's input kinds."}
+							  }},
+						 }},
+					};
+				},
+				[editor](const json &arguments, std::string &failure) -> json {
+					using engine::scene::DeviceInput;
+					static constexpr std::pair<const char *, DeviceInput> NAMES[] = {
+						{"keyboard", DeviceInput::Keyboard},
+						{"mouse", DeviceInput::Mouse},
+						{"touch", DeviceInput::Touch},
+						{"gamepad", DeviceInput::Gamepad},
+						{"vr", DeviceInput::Headset},
+					};
+
+					const size_t index = arguments.contains("viewport")
+											 ? arguments["viewport"].get<size_t>()
+											 : (editor->FocusedIsViewport ? editor->FocusedViewport : 0);
+					if (index > editor->Extras.size()) {
+						failure = "no viewport " + std::to_string(index);
+						return nullptr;
+					}
+					DeviceEmulation &device = editor->PanelPreview(index).Device;
+
+					if (arguments.contains("device")) {
+						const auto preset = FindDevicePreset(arguments["device"].get<std::string>());
+						if (!preset.has_value()) {
+							failure = "no device preset '" + arguments["device"].get<std::string>() + "'";
+							return nullptr;
+						}
+						device.Select(*preset);
+					}
+					if (arguments.contains("landscape")) device.Rotated = arguments["landscape"].get<bool>();
+					if (arguments.contains("native"))
+						device.NativeResolution = arguments["native"].get<bool>();
+					if (arguments.contains("guides")) device.ShowGuides = arguments["guides"].get<bool>();
+					if (arguments.contains("inputs")) {
+						uint8_t inputs = 0;
+						for (const json &name : arguments["inputs"]) {
+							for (const auto &[label, input] : NAMES) {
+								if (name == label) inputs |= static_cast<uint8_t>(input);
+							}
+						}
+						device.Inputs = inputs;
+					}
+
+					const DevicePreset &selected = device.Selected();
+					const EmulatedDisplay display = ResolveEmulatedDisplay(device, 1.0f, 1.0f);
+					json inputs = json::array();
+					for (const auto &[label, input] : NAMES) {
+						if (device.Active() && device.Offers(input)) inputs.push_back(label);
+					}
+					json presets = json::array();
+					for (const DevicePreset &preset : DevicePresets()) {
+						presets.push_back(
+							json{
+								{"id", std::string(preset.Id)},
+								{"name", std::string(preset.Name)},
+								{"family", std::string(DeviceFamilyName(preset.Family))},
+							}
+						);
+					}
+					const engine::gui::DisplayInsets &safe = display.Screen.SafeArea;
+					return json{
+						{"viewport", index},
+						{"device", std::string(selected.Id)},
+						{"name", std::string(selected.Name)},
+						{"family", std::string(DeviceFamilyName(selected.Family))},
+						{"landscape", device.Rotated},
+						{"native", device.NativeResolution},
+						{"guides", device.ShowGuides},
+						{"inputs", std::move(inputs)},
+						{"canvas",
+						 device.Active()
+							 ? json{{"width", display.Screen.Width},
+									{"height", display.Screen.Height},
+									{"pixelRatio", display.Screen.DevicePixelRatio},
+									{"safeArea", {safe.Left, safe.Top, safe.Right, safe.Bottom}}}
+							 : json(nullptr)},
+						{"presets", std::move(presets)},
+					};
+				},
+			}
+		);
 	}
 
 	void Editor::PrepareControlScreenshot() {

@@ -27,6 +27,7 @@
 #include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/characters/Animation.hpp>
+#include <engine/scene/characters/Device.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
@@ -2697,6 +2698,113 @@ TEST_CASE("controller events agree in both script languages", "[scripting][gamep
 		REQUIRE(beat);
 
 		CHECK(Trace(store, log) == "connected:Gamepad1;begin:ButtonA:false;change:Thumbstick1:0.5;");
+	}
+}
+
+TEST_CASE("an emulated device answers for the hardware in both languages", "[scripting][device]") {
+	using engine::scene::DeviceFamily;
+	using engine::scene::DeviceInput;
+	for (const Language language : {Language::Luau, Language::JavaScript}) {
+		RegisterClasses();
+		engine::gui::RegisterGuiClasses();
+		Store store(language == Language::Luau ? "device_luau" : "device_js");
+		store.SetResource(engine::scene::InputState{});
+		const auto runtime = MakeRuntime(store, language);
+		const Entity log = MakeLog(store);
+		engine::gui::InstallGuiServices(store);
+		const bool luau = language == Language::Luau;
+		INFO((luau ? "luau" : "javascript"));
+
+		const char *probe = luau ? R"(
+			local log = workspace:FindFirstChild('Log')
+			local UIS = game:GetService('UserInputService')
+			local VR = game:GetService('VRService')
+			local tenFoot = game:GetService('GuiService'):IsTenFootInterface()
+			local head = VR:GetUserCFrame(Enum.UserCFrame.Head)
+			log.Name = table.concat({
+				tostring(UIS.KeyboardEnabled), tostring(UIS.MouseEnabled), tostring(UIS.TouchEnabled),
+				tostring(UIS.GamepadEnabled), tostring(UIS.VREnabled), tostring(VR.VREnabled),
+				tostring(tenFoot), tostring(VR:GetUserCFrameEnabled(Enum.UserCFrame.LeftHand)),
+				tostring(head.Position.Y),
+			}, ',')
+			)"
+								 : R"({
+			const log = workspace.FindFirstChild('Log');
+			const UIS = game.GetService('UserInputService');
+			const VR = game.GetService('VRService');
+			const tenFoot = game.GetService('GuiService').IsTenFootInterface();
+			const head = VR.GetUserCFrame(Enum.UserCFrame.Head);
+			log.Name = [
+				UIS.KeyboardEnabled, UIS.MouseEnabled, UIS.TouchEnabled,
+				UIS.GamepadEnabled, UIS.VREnabled, VR.VREnabled,
+				tenFoot, VR.GetUserCFrameEnabled(Enum.UserCFrame.LeftHand),
+				head.Position.Y,
+			].map(String).join(',');
+			})";
+
+		// A desktop host with no emulation: the input row decides.
+		MustRun(*runtime, probe);
+		CHECK(Trace(store, log) == "true,true,false,false,false,false,false,false,0");
+
+		// A console: a pad and no keyboard, mouse or screen to touch. Each
+		// probe renames the log, so it is put back before the next finds it.
+		engine::scene::DeviceProfile console;
+		console.Family = DeviceFamily::Console;
+		console.Inputs = static_cast<uint8_t>(DeviceInput::Gamepad);
+		console.TenFoot = true;
+		store.SetResource(console);
+		store.SetInstanceName(log, "Log");
+		MustRun(*runtime, probe);
+		CHECK(Trace(store, log) == "false,false,false,true,false,false,true,false,0");
+
+		// A headset tracking a raised head and both hands.
+		engine::scene::DeviceProfile headset;
+		headset.Family = DeviceFamily::Headset;
+		headset.Inputs =
+			static_cast<uint8_t>(DeviceInput::Headset) | static_cast<uint8_t>(DeviceInput::Gamepad);
+		store.SetResource(headset);
+		engine::scene::HeadsetState tracked;
+		tracked.Poses[0] = engine::core::CFrame(engine::core::Vector3{0.0f, 2.0f, 0.0f});
+		for (bool &point : tracked.Tracked)
+			point = true;
+		store.SetResource(tracked);
+		store.SetInstanceName(log, "Log");
+		MustRun(*runtime, probe);
+		CHECK(Trace(store, log) == "false,false,false,true,true,true,false,true,2");
+
+		MustRun(
+			*runtime,
+			luau ? "game:GetService('VRService'):RecenterUserHeadCFrame()"
+				 : "game.GetService('VRService').RecenterUserHeadCFrame();"
+		);
+		CHECK(store.Resource<engine::scene::HeadsetState>()->RecenterRequests == 1);
+
+		// A moved hand fires `UserCFrameChanged` once, with its point and pose;
+		// a frame where nothing moved fires nothing.
+		store.SetInstanceName(log, "Log");
+		MustRun(
+			*runtime,
+			luau ? R"(
+			local log = workspace:FindFirstChild('Log')
+			game:GetService('VRService').UserCFrameChanged:Connect(function(point, value)
+				log.Name = log.Name .. point.Name .. ':' .. value.Position.X .. ';'
+			end)
+			)"
+				 : R"({
+			const log = workspace.FindFirstChild('Log');
+			game.GetService('VRService').UserCFrameChanged.Connect((point, value) => {
+				log.Name = log.Name + point.Name + ':' + value.Position.X + ';';
+			});
+			})"
+		);
+		auto *moving = store.ResourceMutable<engine::scene::HeadsetState>();
+		moving->Roll();
+		moving->Poses[2] = engine::core::CFrame(engine::core::Vector3{3.0f, 0.0f, 0.0f});
+		REQUIRE(runtime->Heartbeat(0.016f));
+		CHECK(Trace(store, log) == "RightHand:3;");
+		store.ResourceMutable<engine::scene::HeadsetState>()->Roll();
+		REQUIRE(runtime->Heartbeat(0.016f));
+		CHECK(Trace(store, log) == "RightHand:3;");
 	}
 }
 

@@ -15,6 +15,28 @@ namespace engine::scene {
 			   now.QuaternionW != before.QuaternionW;
 	}
 
+	bool HeadsetState::AnyChanged() const {
+		for (size_t index = 0; index < USER_CFRAME_COUNT; index++) {
+			if (Changed(static_cast<UserCFrame>(index))) return true;
+		}
+		return false;
+	}
+
+	const char *Describe(UserCFrame point) {
+		switch (point) {
+		case UserCFrame::Head:
+			return "Head";
+		case UserCFrame::LeftHand:
+			return "LeftHand";
+		case UserCFrame::RightHand:
+			return "RightHand";
+		case UserCFrame::Floor:
+		case UserCFrame::Count:
+			break;
+		}
+		return "Floor";
+	}
+
 	void HeadsetState::Roll() {
 		for (size_t index = 0; index < USER_CFRAME_COUNT; index++) {
 			Previous[index] = Poses[index];
@@ -32,7 +54,12 @@ namespace engine::scene {
 		ecs::Components::Register<HeadsetState>("scene.HeadsetState");
 
 		// In `UserCFrame` order, which is Roblox's.
-		static constexpr std::string_view USER_CFRAMES[] = {"Head", "LeftHand", "RightHand", "Floor"};
+		static const std::string_view USER_CFRAMES[] = {
+			Describe(UserCFrame::Head),
+			Describe(UserCFrame::LeftHand),
+			Describe(UserCFrame::RightHand),
+			Describe(UserCFrame::Floor)
+		};
 		ecs::EnumTable::Register("UserCFrame", USER_CFRAMES);
 	}
 }

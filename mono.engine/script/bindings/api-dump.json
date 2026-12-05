@@ -3990,6 +3990,14 @@
 			"tags": ["Service"]
 		},
 		{
+			"name": "UserCFrameSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(userCFrame: Enum.UserCFrame, value: CFrame) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(userCFrame: Enum.UserCFrame, value: CFrame) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
 			"name": "UserInputServiceType",
 			"members": [
 				{"kind":"property","name":"AccelerometerEnabled","type":"boolean","writable":false},
@@ -4036,6 +4044,7 @@
 				{"kind":"method","name":"GetUserCFrame","parameters":[{"name":"userCFrame","type":"Enum.UserCFrame"}],"returns":"CFrame"},
 				{"kind":"method","name":"GetUserCFrameEnabled","parameters":[{"name":"userCFrame","type":"Enum.UserCFrame"}],"returns":"boolean"},
 				{"kind":"method","name":"RecenterUserHeadCFrame","parameters":[],"returns":"()"},
+				{"kind":"event","name":"UserCFrameChanged","type":"UserCFrameSignal","parameters":[{"name":"userCFrame","type":"Enum.UserCFrame"},{"name":"value","type":"CFrame"}]},
 				{"kind":"property","name":"VREnabled","type":"boolean","writable":false}
 			],
 			"tags": ["Service"]

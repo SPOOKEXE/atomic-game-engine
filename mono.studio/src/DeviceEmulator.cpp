@@ -496,6 +496,39 @@ namespace studio {
 		slot.Buttons = buttons;
 	}
 
+	std::vector<EmulatedFinger>
+	StepTouchDrag(TouchDrag &drag, bool held, bool pinch, std::optional<glm::vec2> point) {
+		using Phase = EmulatedFinger::Phase;
+		std::vector<EmulatedFinger> out;
+		const glm::vec2 spread{PINCH_START_SPAN * 0.5f, 0.0f};
+		const auto send = [&](Phase kind, glm::vec2 at) {
+			if (drag.Pinch) {
+				out.push_back({kind, 1, at + spread});
+				out.push_back({kind, 2, drag.Anchor * 2.0f - at - spread});
+			} else {
+				out.push_back({kind, 0, at});
+			}
+			drag.Last = at;
+		};
+
+		if (drag.Down && (!held || !point.has_value())) {
+			send(Phase::Up, drag.Last);
+			drag.Down = false;
+			return out;
+		}
+		if (!drag.Down && held && point.has_value()) {
+			drag.Down = true;
+			drag.Pinch = pinch;
+			drag.Anchor = *point;
+			send(Phase::Down, *point);
+			return out;
+		}
+		if (drag.Down && *point != drag.Last) {
+			send(Phase::Move, *point);
+		}
+		return out;
+	}
+
 	std::span<const std::string_view> GamepadKeyHelp() {
 		return GAMEPAD_HELP;
 	}

@@ -1,16 +1,20 @@
 // The device emulator's decisions: the catalogue, the emulated display, the
-// keyboard-driven pad and the mouse-driven headset. All plain values, so none
-// of this needs a frame. `PlayLink.cpp` covers the editor writing them into a
-// played world.
+// keyboard-driven pad, the mouse-driven headset and touch, and the MCP tool.
+// The decisions are plain values, so most of this needs no frame.
+// `PlayLink.cpp` covers the editor writing them into a played world.
 
 #include <engine/testing/Suite.hpp>
+#include <engine/world/Universe.hpp>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <memory>
+#include <nlohmann/json.hpp>
 #include <set>
 #include <string>
 #include <studio/DeviceEmulator.hpp>
+#include <studio/Editor.hpp>
 
 TEST_SUITE_ID("studio.deviceemulator")
 
@@ -201,4 +205,87 @@ TEST_CASE("a point on the picture maps onto the device canvas", "[studio][device
 	CHECK(centre->x == Catch::Approx(195.0f));
 	CHECK(centre->y == Catch::Approx(422.0f));
 	CHECK_FALSE(studio::PanelToDevice(display, image, glm::vec2{50.0f, 10.0f}).has_value());
+}
+
+TEST_CASE("the left button is one finger, and with Ctrl a pinch", "[studio][device]") {
+	using Phase = studio::EmulatedFinger::Phase;
+	studio::TouchDrag drag;
+
+	// Nothing held, nothing sent.
+	CHECK(studio::StepTouchDrag(drag, false, false, glm::vec2{10.0f, 10.0f}).empty());
+
+	auto fingers = studio::StepTouchDrag(drag, true, false, glm::vec2{10.0f, 20.0f});
+	REQUIRE(fingers.size() == 1);
+	CHECK(fingers[0].Kind == Phase::Down);
+	CHECK(fingers[0].Id == 0);
+
+	// A still pointer sends no motion; a moved one does.
+	CHECK(studio::StepTouchDrag(drag, true, false, glm::vec2{10.0f, 20.0f}).empty());
+	fingers = studio::StepTouchDrag(drag, true, false, glm::vec2{30.0f, 20.0f});
+	REQUIRE(fingers.size() == 1);
+	CHECK(fingers[0].Kind == Phase::Move);
+	CHECK(fingers[0].Position.x == 30.0f);
+
+	// Leaving the picture lifts the finger where it last was.
+	fingers = studio::StepTouchDrag(drag, true, false, std::nullopt);
+	REQUIRE(fingers.size() == 1);
+	CHECK(fingers[0].Kind == Phase::Up);
+	CHECK(fingers[0].Position.x == 30.0f);
+	CHECK_FALSE(drag.Down);
+
+	// A pinch starts two fingers apart about the press and spreads them as
+	// the pointer moves away.
+	fingers = studio::StepTouchDrag(drag, true, true, glm::vec2{100.0f, 100.0f});
+	REQUIRE(fingers.size() == 2);
+	CHECK(glm::distance(fingers[0].Position, fingers[1].Position) == Catch::Approx(studio::PINCH_START_SPAN));
+	fingers = studio::StepTouchDrag(drag, true, false, glm::vec2{120.0f, 100.0f});
+	REQUIRE(fingers.size() == 2);
+	CHECK(fingers[0].Id == 1);
+	CHECK(fingers[1].Id == 2);
+	CHECK(
+		glm::distance(fingers[0].Position, fingers[1].Position) ==
+		Catch::Approx(studio::PINCH_START_SPAN + 40.0f)
+	);
+	CHECK(studio::StepTouchDrag(drag, false, false, std::nullopt).size() == 2);
+}
+
+TEST_CASE("an agent picks a viewport's device through device_emulation", "[studio][device][control]") {
+	studio::Editor editor;
+	editor.Universe = std::make_unique<engine::world::Universe>();
+	editor.EnableControlFeatures();
+
+	const auto call = [&](nlohmann::json arguments) {
+		const nlohmann::json request{
+			{"jsonrpc", "2.0"},
+			{"id", 1},
+			{"method", "tools/call"},
+			{"params", {{"name", "device_emulation"}, {"arguments", std::move(arguments)}}},
+		};
+		const auto response = nlohmann::json::parse(editor.ControlSurface.Answer(request.dump()));
+		REQUIRE(response.contains("result"));
+		return response.at("result");
+	};
+
+	// Reading changes nothing and lists every preset.
+	nlohmann::json result = call(nlohmann::json::object());
+	REQUIRE_FALSE(result.value("isError", false));
+	nlohmann::json state = nlohmann::json::parse(result.at("content").at(0).at("text").get<std::string>());
+	CHECK(state.at("device") == "panel");
+	CHECK(state.at("presets").size() == studio::DevicePresets().size());
+
+	result = call(
+		{{"viewport", 0}, {"device", "phone-island"}, {"landscape", true}, {"inputs", {"touch", "keyboard"}}}
+	);
+	REQUIRE_FALSE(result.value("isError", false));
+	state = nlohmann::json::parse(result.at("content").at(0).at("text").get<std::string>());
+	CHECK(state.at("family") == "Phone");
+	CHECK(state.at("canvas").at("width") == 852.0f);
+	CHECK(state.at("inputs") == nlohmann::json{"keyboard", "touch"});
+	const studio::DeviceEmulation &device = editor.PanelPreview(0).Device;
+	CHECK(device.Rotated);
+	CHECK(device.Offers(engine::scene::DeviceInput::Keyboard));
+	CHECK_FALSE(device.Offers(engine::scene::DeviceInput::Mouse));
+
+	CHECK(call({{"device", "no-such-phone"}}).value("isError", false));
+	CHECK(call({{"viewport", 99}}).value("isError", false));
 }

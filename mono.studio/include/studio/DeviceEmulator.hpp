@@ -32,6 +32,7 @@
 #include <optional>
 #include <span>
 #include <string_view>
+#include <vector>
 
 namespace studio {
 
@@ -165,6 +166,49 @@ namespace studio {
 	// @since v0.26
 	void WriteHeadset(const HeadsetRig &rig, engine::scene::HeadsetState &state);
 
+	// One finger of emulated touch, in the device canvas's logical pixels.
+	//
+	// @since v0.26
+	struct EmulatedFinger {
+		enum class Phase : uint8_t { Down, Move, Up };
+		Phase Kind = Phase::Down;
+		// Stable per finger while it is held: 0 for a drag, 1 and 2 for a pinch.
+		uint8_t Id = 0;
+		glm::vec2 Position{0.0f};
+	};
+
+	// The mouse standing in for fingers on one panel, between frames.
+	//
+	// @since v0.26
+	struct TouchDrag {
+		// A press is held, and whether it started as a pinch.
+		bool Down = false;
+		bool Pinch = false;
+		// Where the press landed, which a pinch mirrors about.
+		glm::vec2 Anchor{0.0f};
+		// Where the fingers were last sent, so a still mouse sends no motion.
+		glm::vec2 Last{0.0f};
+	};
+
+	// How far apart a pinch's fingers start, in logical pixels.
+	inline constexpr float PINCH_START_SPAN = 80.0f;
+
+	// Turns one frame of the left button into finger events.
+	//
+	// A left press is one finger that follows the pointer. A press with Ctrl
+	// held is a pinch: two fingers mirrored about the press point, one following
+	// the pointer, so dragging away spreads them. A release, or the pointer
+	// leaving the picture, lifts every finger.
+	//
+	// @param drag  The panel's drag, updated.
+	// @param held  Whether the left button is down and owned by this panel.
+	// @param pinch Whether Ctrl is held, read only on the press.
+	// @param point The pointer on the device canvas, or nothing off it.
+	// @return The finger events to send, in order.
+	// @since v0.26
+	std::vector<EmulatedFinger>
+	StepTouchDrag(TouchDrag &drag, bool held, bool pinch, std::optional<glm::vec2> point);
+
 	// What one viewport panel emulates. Editor session state only: it never
 	// enters a store except as the `DeviceProfile` written each frame.
 	//
@@ -188,6 +232,8 @@ namespace studio {
 		engine::scene::ControllerSlot Pad;
 		// The last `HeadsetState::RecenterRequests` acted on.
 		uint32_t SeenRecenter = 0;
+		// The mouse standing in for fingers.
+		TouchDrag Touch;
 
 		// The selected preset.
 		const DevicePreset &Selected() const;

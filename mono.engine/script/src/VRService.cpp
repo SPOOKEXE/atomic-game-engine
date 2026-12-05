@@ -28,16 +28,14 @@ namespace engine::script {
 
 		// The `Enum.UserCFrame` argument, raising on anything else.
 		scene::UserCFrame ReadPoint(ScriptCall &call) {
-			static constexpr std::array<std::string_view, scene::USER_CFRAME_COUNT> NAMES{
-				"Head", "LeftHand", "RightHand", "Floor"
-			};
 			core::Name member;
 			if (!call.ReadEnum(0, core::Name("UserCFrame"), member)) {
 				call.Raise("expected an Enum.UserCFrame");
 			}
-			for (size_t index = 0; index < NAMES.size(); index++) {
-				if (member.Text() == NAMES[index]) {
-					return static_cast<scene::UserCFrame>(index);
+			for (size_t index = 0; index < scene::USER_CFRAME_COUNT; index++) {
+				const auto point = static_cast<scene::UserCFrame>(index);
+				if (member.Text() == scene::Describe(point)) {
+					return point;
 				}
 			}
 			call.Raise("expected an Enum.UserCFrame");
@@ -86,11 +84,18 @@ namespace engine::script {
 			{"VREnabled", GetVrEnabled, nullptr},
 		}};
 
+		// Fired by each language's input pump from `HeadsetState`'s two frames,
+		// with the point and its new pose.
+		static constexpr std::array<ServiceSignal, 1> SIGNALS{{
+			{"UserCFrameChanged", SignalKind::Input, "UserCFrameChanged"},
+		}};
+
 		static const ServiceSurface SURFACE = [] {
 			ServiceSurface surface;
 			surface.Name = "VRService";
 			surface.Methods = METHODS;
 			surface.Properties = PROPERTIES;
+			surface.Signals = SIGNALS;
 
 			// A live property needs a userdata in Luau; see `ServiceSurface`.
 			surface.Tag = TAG_VR_SERVICE;

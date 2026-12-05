@@ -2,6 +2,11 @@
 // panel's picture, and the per-panel settings lookup. The decisions are in
 // `DeviceEmulator.cpp`; this file only shows them.
 
+#include "PlayedInput.hpp"
+
+#include <SDL3/SDL_events.h>
+#include <SDL3/SDL_timer.h>
+
 #include <imgui.h>
 #include <string>
 #include <studio/DeviceEmulator.hpp>
@@ -18,6 +23,11 @@ namespace studio {
 		constexpr ImU32 GUIDE = IM_COL32(255, 255, 255, 110);
 		constexpr ImU32 CUTOUT = IM_COL32(0, 0, 0, 255);
 		constexpr ImU32 INDICATOR = IM_COL32(255, 255, 255, 200);
+
+		// The touch device and finger ids emulated fingers report. Any id that
+		// is not SDL's mouse id works; these are far from a real screen's.
+		constexpr SDL_TouchID EMULATED_TOUCH_DEVICE = 0x5EED0001;
+		constexpr SDL_FingerID EMULATED_FINGER_BASE = 0x5EED0000;
 
 		struct InputToggle {
 			DeviceInput Input;
@@ -200,6 +210,62 @@ namespace studio {
 			}
 		}
 		return capturesPointer;
+	}
+
+	void Editor::EmulateTouch(size_t index, bool owns) {
+		DeviceEmulation &device = PanelPreview(index).Device;
+		const bool touch =
+			device.Active() && device.Offers(DeviceInput::Touch) && !device.Offers(DeviceInput::Mouse);
+		const bool drawn = index < Overlays.size() && Overlays[index].Drawn && Overlays[index].Width > 0.0f;
+		if (!touch || !drawn) {
+			// Nothing to place a finger on: lift whatever is held.
+			owns = false;
+		}
+
+		std::optional<glm::vec2> point;
+		glm::vec2 canvas{1.0f};
+		if (drawn) {
+			const OverlaySlot &slot = Overlays[index];
+			const EmulatedDisplay display = ResolveEmulatedDisplay(device, slot.Width, slot.Height);
+			canvas = glm::vec2{display.Screen.Width, display.Screen.Height};
+			const ImVec2 mouse = ImGui::GetIO().MousePos;
+			point = PanelToDevice(
+				display, DisplayRect{slot.X, slot.Y, slot.Width, slot.Height}, glm::vec2{mouse.x, mouse.y}
+			);
+		}
+
+		const bool held = owns && ImGui::IsMouseDown(ImGuiMouseButton_Left);
+		const std::vector<EmulatedFinger> fingers =
+			StepTouchDrag(device.Touch, held, ImGui::GetIO().KeyCtrl, held ? point : std::nullopt);
+		if (fingers.empty()) {
+			return;
+		}
+
+		// Positions are normalized against the device canvas, so the world's
+		// touches land in the same logical pixels its interface is laid out in.
+		engine::input::Translator &translator = PlayedInput->Translator;
+		translator.SetTouchSurface(engine::core::Vector2{canvas.x, canvas.y});
+		for (const EmulatedFinger &finger : fingers) {
+			SDL_Event event{};
+			switch (finger.Kind) {
+			case EmulatedFinger::Phase::Down:
+				event.type = SDL_EVENT_FINGER_DOWN;
+				break;
+			case EmulatedFinger::Phase::Move:
+				event.type = SDL_EVENT_FINGER_MOTION;
+				break;
+			case EmulatedFinger::Phase::Up:
+				event.type = SDL_EVENT_FINGER_UP;
+				break;
+			}
+			event.tfinger.timestamp = SDL_GetTicksNS();
+			event.tfinger.touchID = EMULATED_TOUCH_DEVICE;
+			event.tfinger.fingerID = EMULATED_FINGER_BASE + finger.Id;
+			event.tfinger.x = finger.Position.x / canvas.x;
+			event.tfinger.y = finger.Position.y / canvas.y;
+			event.tfinger.pressure = finger.Kind == EmulatedFinger::Phase::Up ? 0.0f : 1.0f;
+			(void)translator.HandleSyntheticEvent(event);
+		}
 	}
 
 	void Editor::DrawDeviceMenu() {

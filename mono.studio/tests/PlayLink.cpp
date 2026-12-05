@@ -2162,6 +2162,30 @@ TEST_CASE("an emulated console plays the keyboard as a pad", "[studio][playlink]
 		CHECK(tracked->Pose(engine::scene::UserCFrame::Head).LookVector().X < 0.0f);
 	});
 
+	// A phone's fingers are the translator's, copied whole into the world.
+	studio::DeviceEmulation phone;
+	phone.Select(*studio::FindDevicePreset("phone-island"));
+	editor.PlayedInput->Translator.SetTouchSurface(engine::core::Vector2{393.0f, 852.0f});
+	SDL_Event finger{};
+	finger.type = SDL_EVENT_FINGER_DOWN;
+	finger.tfinger.touchID = 7;
+	finger.tfinger.fingerID = 1;
+	finger.tfinger.x = 0.5f;
+	finger.tfinger.y = 0.25f;
+	REQUIRE(editor.PlayedInput->Translator.HandleSyntheticEvent(finger));
+	CHECK(editor.DrivePlayer(replica, true, false, true, &phone));
+	editor.Universe->Enter(replica, [](Store &store) {
+		CHECK_FALSE(store.HasResource<engine::scene::HeadsetState>());
+		const auto *touches = store.Resource<engine::scene::TouchState>();
+		REQUIRE(touches != nullptr);
+		CHECK(touches->Enabled);
+		CHECK(touches->Active == 1);
+		REQUIRE(touches->Written > 0);
+		const engine::scene::TouchEvent &started = touches->At(touches->Written - 1);
+		CHECK(started.Position.X == 196.5f);
+		CHECK(started.Position.Y == 213.0f);
+	});
+
 	editor.Runs.clear();
 	editor.Universe.reset();
 	engine::parallel::Jobs::Stop();
