@@ -1565,14 +1565,7 @@ TEST_CASE(
 		}
 		REQUIRE(client::ReconcileNativePlayerPrediction(arrived, inputs, 105) == 105);
 		CHECK_FALSE(arrived.Resource<client::LocalPlayerPrediction>()->Humanoid.Grounded);
-		// The jump's edge lands in skipped time; the one step of flight after
-		// it already falls, so it rises by the jump speed less a tick of
-		// gravity.
-		const float gravity = engine::scene::Gravity{}.Acceleration.Y;
-		CHECK(
-			arrived.Resource<client::LocalPlayerPrediction>()->Frame.Position.Y ==
-			Approx((7 + gravity * inputStep) * inputStep)
-		);
+		CHECK(arrived.Resource<client::LocalPlayerPrediction>()->Frame.Position.Y == Approx(7 * inputStep));
 		CHECK(
 			arrived.Resource<client::LocalPlayerPrediction>()->Frame.Position.X == Approx(16 * inputStep * 9)
 		);

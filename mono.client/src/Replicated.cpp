@@ -198,18 +198,46 @@ namespace client {
 				);
 		}
 
+		// A timed replay's progress: the completed time still to skip, and the
+		// last input whose whole interval that time covered, held for the next
+		// input that has time left.
+		struct TimedReplay {
+			double Skip = 0;
+			std::optional<engine::game::MoveInput> Held;
+		};
+
+		// Replays one input over what is left of its interval once the
+		// completed time is skipped. Unacknowledged control edges still apply
+		// when their interval overlaps the completed pose; only integration
+		// time is skipped. An input with no time left is held and its jump
+		// carried into the next step that has time, so a jump whose edge lands
+		// in skipped time takes off on that step as it would on the authority,
+		// not on a zero-length step that leaves the next one already falling.
 		void ReplayTimedInput(
 			LocalPlayerPrediction &prediction,
 			engine::game::MoveInput move,
 			float delta,
-			double &skip,
+			TimedReplay &replay,
 			Store *store = nullptr
 		) {
-			const double skipped = std::min(skip, static_cast<double>(delta));
-			skip -= skipped;
-			// Unacknowledged control edges still apply when their elapsed interval
-			// overlaps the completed pose. Only the integration time is skipped.
-			AdvanceLocalPlayerPrediction(prediction, move, static_cast<float>(delta - skipped), store);
+			const double skipped = std::min(replay.Skip, static_cast<double>(delta));
+			replay.Skip -= skipped;
+			if (replay.Held) move.Jump = move.Jump || replay.Held->Jump;
+			const float remaining = static_cast<float>(delta - skipped);
+			if (!(remaining > 0)) {
+				replay.Held = move;
+				return;
+			}
+			replay.Held.reset();
+			AdvanceLocalPlayerPrediction(prediction, move, remaining, store);
+		}
+
+		// Applies an input still held when the replay runs out of inputs, over
+		// no time: its edges (a jump) register without moving the pose.
+		void FinishTimedReplay(LocalPlayerPrediction &prediction, TimedReplay &replay, Store *store = nullptr) {
+			if (!replay.Held) return;
+			AdvanceLocalPlayerPrediction(prediction, *replay.Held, 0.0f, store);
+			replay.Held.reset();
 		}
 
 		// The longest blend a correction gets, two studs at the default walk.
@@ -1314,7 +1342,7 @@ namespace client {
 		auto clock = ReplayClock(native->Clock, sample.Motion, acknowledgedSeconds, acknowledgedThrough);
 		if (!clock) return refused("clock");
 		BeginTimedReplay(prediction, clock->InputLeadSeconds);
-		double skip = std::max(0.0, -clock->InputLeadSeconds);
+		TimedReplay replay{std::max(0.0, -clock->InputLeadSeconds), std::nullopt};
 		for (const auto &input : inputs) {
 			if (input.Tick <= sample.Motion.InputTick) continue;
 			engine::game::MoveInput move;
@@ -1322,11 +1350,12 @@ namespace client {
 			if (move.StepSeconds > std::numeric_limits<float>::max()) return refused("duration");
 			const float delta =
 				move.StepSeconds > 0 ? static_cast<float>(move.StepSeconds) : store.Time().Delta;
-			ReplayTimedInput(prediction, move, delta, skip, &store);
+			ReplayTimedInput(prediction, move, delta, replay, &store);
 		}
+		FinishTimedReplay(prediction, replay, &store);
 		// A slow client can remain behind authority indefinitely. Rebase the
 		// uncovered time onto this completed pose after preserving pending controls.
-		clock->InputLeadSeconds += skip;
+		clock->InputLeadSeconds += replay.Skip;
 		auto validated = sample.Motion;
 		validated.Frame = prediction.Frame;
 		validated.Linear = prediction.Linear;
@@ -1403,17 +1432,18 @@ namespace client {
 		auto clock = ReplayClock(history->Clock, motion, acknowledgedSeconds, acknowledgedThrough);
 		if (!clock) return false;
 		BeginTimedReplay(replayed, clock->InputLeadSeconds);
-		double skip = std::max(0.0, -clock->InputLeadSeconds);
+		TimedReplay replay{std::max(0.0, -clock->InputLeadSeconds), std::nullopt};
 		for (size_t index = 0; index < history->Count; ++index) {
 			const auto &entry = history->Inputs[(history->Begin + index) % PortalInputHistory::CAPACITY];
 			if (entry.Tick <= motion.InputTick) continue;
 			auto move = entry.Move;
 			move.Direction = history->Through.Rotate(move.Direction);
-			ReplayTimedInput(replayed, move, entry.Delta, skip);
+			ReplayTimedInput(replayed, move, entry.Delta, replay);
 		}
+		FinishTimedReplay(replayed, replay);
 		// A slow client can remain behind authority indefinitely. Rebase the
 		// uncovered time onto this completed pose after preserving pending controls.
-		clock->InputLeadSeconds += skip;
+		clock->InputLeadSeconds += replay.Skip;
 		const engine::scene::PortalTransform reverse{
 			history->Through.Frame.Inverse(),
 			history->Through.Point(history->Through.Origin),
