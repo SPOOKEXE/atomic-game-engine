@@ -1135,7 +1135,7 @@ namespace engine::scene::part_detail {
 		ecs::Classes::Computed(humanoidClass, SimulationTierProperty());
 		ecs::Classes::ClampedProperty<&Humanoid::WalkSpeed, 0.0f, 1000.0f>(humanoidClass, "WalkSpeed");
 		ecs::Classes::ClampedProperty<&Humanoid::JumpSpeed, 0.0f, 1000.0f>(humanoidClass, "JumpPower");
-		ecs::Classes::ClampedProperty<&Humanoid::Height, 0.1f, 100.0f>(humanoidClass, "HipHeight");
+		ecs::Classes::ClampedProperty<&Humanoid::HipHeight, 0.0f, 100.0f>(humanoidClass, "HipHeight");
 		ecs::Classes::Property<&Humanoid::Enabled>(humanoidClass, "Enabled");
 		ecs::Classes::Property<&Humanoid::AutoRotate>(humanoidClass, "AutoRotate");
 

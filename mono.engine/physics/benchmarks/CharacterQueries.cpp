@@ -87,7 +87,6 @@ namespace {
 			Humanoid = Store.CreateInstance(scene::HumanoidClass(), "Steering");
 			auto humanoid = *Store.Get<scene::Humanoid>(Humanoid);
 			humanoid.RootPart = Subject;
-			humanoid.Height = 2;
 			humanoid.Enabled = true;
 			Store.Set(Humanoid, humanoid);
 			if (kind != Kind::GroundMiss) {

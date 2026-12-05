@@ -489,7 +489,6 @@ namespace engine::scene {
 		store.SetParent(humanoid, model);
 
 		Humanoid steering;
-		steering.Height = CHARACTER_HEIGHT;
 
 		// **What makes the humanoid steer a part it is not on.** `Humanoid::
 		// RootPart` carries the argument; without it the character step would

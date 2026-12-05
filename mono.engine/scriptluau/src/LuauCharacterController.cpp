@@ -116,7 +116,7 @@ namespace engine::script {
 			SetNumber(state, humanoid, "StepHeight", tuning.StepHeight);
 			SetNumber(state, humanoid, "MaxSlopeAngle", tuning.MaxSlopeAngle);
 			SetNumber(state, humanoid, "GroundSnapDistance", tuning.GroundSnapDistance);
-			SetNumber(state, humanoid, "HipHeight", tuning.Height);
+			SetNumber(state, humanoid, "HipHeight", tuning.HipHeight);
 			SetNumber(state, humanoid, "Health", tuning.Health);
 			SetNumber(state, humanoid, "MaxHealth", tuning.MaxHealth);
 			lua_setreadonly(state, humanoid, true);

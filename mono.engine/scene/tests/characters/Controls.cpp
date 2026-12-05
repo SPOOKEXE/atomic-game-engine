@@ -230,8 +230,6 @@ TEST_CASE("a character's width is the collider's and not the humanoid's", "[scen
 	const Entity body = store.Create();
 	store.Set(body, engine::scene::Collider{});
 
-	// The collider says how wide; the humanoid's height is only what scripts
-	// read as `HipHeight`.
+	// The collider says how wide; the humanoid carries no size of its own.
 	CHECK(store.Get<engine::scene::Collider>(body)->Extent.X > 0.0f);
-	CHECK(Humanoid{}.Height > 0.0f);
 }

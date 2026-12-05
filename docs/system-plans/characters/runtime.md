@@ -257,7 +257,7 @@ reads tuning through `ctx.Humanoid`; nothing in C++ interprets it except
 | `StepHeight` | 1.0 m | `MoveCharacter` |
 | `MaxSlopeAngle` | 53.13 degrees (a normal with 0.6 up) | `MoveCharacter` walkable test |
 | `GroundSnapDistance` | 0.5 m | `MoveCharacter` |
-| `HipHeight` | 5 (the `Height` field) | scripts only |
+| `HipHeight` | 0 (Roblox R6: the legs reach the ground) | scripts only |
 | `Health`, `MaxHealth` | 100 | State policy, `Players` |
 | `MoveDirection` | read-only | committed intent direction |
 | `Grounded`, `GroundNormal`, `ExternalVelocity` | read-only | committed by the step |

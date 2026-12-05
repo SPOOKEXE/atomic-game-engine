@@ -2129,7 +2129,7 @@ namespace engine::script {
 						{"move_direction_world", Vector(humanoid->MoveDirection)},
 						{"walk_speed_mps", Number(humanoid->WalkSpeed)},
 						{"jump_speed_mps", Number(humanoid->JumpSpeed)},
-						{"height_metres", Number(humanoid->Height)},
+						{"hip_height_metres", Number(humanoid->HipHeight)},
 						{"ground_snap_distance_metres", Number(humanoid->GroundSnapDistance)},
 						{"step_height_metres", Number(humanoid->StepHeight)},
 						{"max_slope_angle_degrees", Number(humanoid->MaxSlopeAngle)},

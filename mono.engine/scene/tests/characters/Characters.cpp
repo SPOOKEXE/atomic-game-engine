@@ -173,7 +173,8 @@ TEST_CASE("a character's parts add up to its stated height", "[scene][characters
 	const Humanoid *humanoid = store.Get<Humanoid>(character->Humanoid);
 	REQUIRE(humanoid != nullptr);
 	CHECK(humanoid->RootPart == character->Root);
-	CHECK(humanoid->Height == Approx(CHARACTER_HEIGHT));
+	// Roblox's R6 hip height: the legs reach the ground.
+	CHECK(humanoid->HipHeight == Approx(0.0f));
 
 	// One kinematic body the controller step moves, and five passengers. A
 	// limb with a `Motion` would be integrated and fight the pose pass every

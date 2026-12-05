@@ -107,11 +107,12 @@ namespace engine::scene {
 		// h = 2.5 m gives 7.
 		float JumpSpeed = 7.0f;
 
-		// How tall the character is, in metres: `Humanoid.HipHeight` to
-		// scripts. Movement does not read it; the capsule's size is
-		// `Collider::Extent` on the root, the one source of radius and half
-		// segment.
-		float Height = 5.0f;
+		// `Humanoid.HipHeight`, Roblox's meaning: the gap in metres between
+		// the ground and the bottom of the root part's legs. An R6 rig stands
+		// on its legs, so it is 0. Movement does not read it; the capsule's
+		// size is `Collider::Extent` on the root, the one source of radius and
+		// half segment.
+		float HipHeight = 0.0f;
 
 		// How far below the feet walkable ground is still stood on, in metres.
 		// `physics::MoveCharacter` snaps a walking body down onto it, which is
