@@ -456,6 +456,17 @@ TEST_CASE("a missing axis reads as zero rather than as what was there", "[contro
 	CHECK(read["Z"].get<double>() == Approx(0.0));
 }
 
+TEST_CASE("a field name the type does not have is refused rather than read as zero", "[control][marshalling]") {
+	// A missing field is zero, so an unchecked `{"x":1}` would answer ok and
+	// write the origin.
+	Fixture fixture;
+
+	CHECK(fixture.Refuse("Point", json{{"x", 1.0}, {"y", 2.0}, {"z", 3.0}}).find("'x'") != std::string::npos);
+	CHECK(fixture.Refuse("Tint", json{{"r", 1.0}}).find("'r'") != std::string::npos);
+	CHECK(fixture.Refuse("Point", json{{"X", "1"}}).find("number") != std::string::npos);
+	CHECK_FALSE(fixture.Refuse("Point", json::array({1.0, 2.0, 3.0})).empty());
+}
+
 TEST_CASE("a property that is not on the class is a refusal naming it", "[control][marshalling]") {
 	Fixture fixture;
 

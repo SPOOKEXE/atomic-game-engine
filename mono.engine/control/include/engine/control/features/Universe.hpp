@@ -33,6 +33,7 @@
 
 #include <algorithm>
 #include <array>
+#include <initializer_list>
 #include <new>
 #include <nlohmann/json.hpp>
 #include <string>
@@ -479,6 +480,48 @@ namespace engine::control {
 				return from.is_number() ? from.get<float>() : fallback;
 			};
 
+			// **A struct value names only fields it has, each a number.** A
+			// missing field reads as its default (see `UDim2` below), so a key
+			// spelt wrong, `{"x":1}` for `{"X":1}`, would otherwise land as a
+			// silent zero. Nested objects (`UDim2.X`, `CFrame.Position`) are
+			// checked by their own call.
+			const auto fields = [&failure](
+									const json &from,
+									std::initializer_list<const char *> names,
+									std::initializer_list<const char *> nested = {}
+								) {
+				if (!from.is_object()) {
+					failure = "that property takes an object of named fields";
+					return false;
+				}
+				const auto among = [](const std::string &key, std::initializer_list<const char *> list) {
+					return std::any_of(list.begin(), list.end(), [&key](const char *name) {
+						return key == name;
+					});
+				};
+				for (const auto &[key, field] : from.items()) {
+					if (among(key, nested)) {
+						continue;
+					}
+					if (!among(key, names)) {
+						std::string wanted;
+						for (const char *name : names) {
+							wanted += std::string(wanted.empty() ? "" : ", ") + name;
+						}
+						for (const char *name : nested) {
+							wanted += std::string(wanted.empty() ? "" : ", ") + name;
+						}
+						failure = "unknown field '" + key + "'; that property takes " + wanted;
+						return false;
+					}
+					if (!field.is_number()) {
+						failure = "field '" + key + "' takes a number";
+						return false;
+					}
+				}
+				return true;
+			};
+
 			switch (type) {
 			case PropertyType::Bool:
 				*reinterpret_cast<bool *>(bytes) = value.is_boolean() && value.get<bool>();
@@ -510,6 +553,9 @@ namespace engine::control {
 				failure = "a string property is written through its own path";
 				return false;
 			case PropertyType::Vector3:
+				if (!fields(value, {"X", "Y", "Z"})) {
+					return false;
+				}
 				*reinterpret_cast<core::Vector3 *>(bytes) = core::Vector3{
 					number(value.value("X", json(0.0)), 0.0f),
 					number(value.value("Y", json(0.0)), 0.0f),
@@ -517,6 +563,9 @@ namespace engine::control {
 				};
 				break;
 			case PropertyType::Color3:
+				if (!fields(value, {"R", "G", "B"})) {
+					return false;
+				}
 				*reinterpret_cast<core::Color3 *>(bytes) = core::Color3{
 					number(value.value("R", json(0.0)), 0.0f),
 					number(value.value("G", json(0.0)), 0.0f),
@@ -524,7 +573,13 @@ namespace engine::control {
 				};
 				break;
 			case PropertyType::CFrame: {
+				if (!fields(value, {"X", "Y", "Z"}, {"Position", "Rotation"})) {
+					return false;
+				}
 				const json position = value.value("Position", value);
+				if (value.contains("Position") && !fields(position, {"X", "Y", "Z"})) {
+					return false;
+				}
 
 				// **An absent `Rotation` is the identity, not what was there.**
 				// Every other case in this switch defaults a missing field to
@@ -534,6 +589,9 @@ namespace engine::control {
 				// all zeroes because a quaternion of four zeroes is not a
 				// rotation at all.
 				const json rotation = value.value("Rotation", json::object());
+				if (!fields(rotation, {"X", "Y", "Z", "W"})) {
+					return false;
+				}
 				core::CFrame frame{core::Vector3{
 					number(position.value("X", json(0.0)), 0.0f),
 					number(position.value("Y", json(0.0)), 0.0f),
@@ -548,12 +606,18 @@ namespace engine::control {
 				break;
 			}
 			case PropertyType::Vector2:
+				if (!fields(value, {"X", "Y"})) {
+					return false;
+				}
 				*reinterpret_cast<core::Vector2 *>(bytes) = core::Vector2{
 					number(value.value("X", json(0.0)), 0.0f),
 					number(value.value("Y", json(0.0)), 0.0f),
 				};
 				break;
 			case PropertyType::UDim:
+				if (!fields(value, {"Scale", "Offset"})) {
+					return false;
+				}
 				*reinterpret_cast<core::UDim *>(bytes) = core::UDim{
 					number(value.value("Scale", json(0.0)), 0.0f),
 					number(value.value("Offset", json(0.0)), 0.0f),
@@ -565,8 +629,14 @@ namespace engine::control {
 				// setting a size, and a half-write that kept the old Y would
 				// be a value nobody authored - the read-modify-write belongs
 				// in the caller, which can see both halves.
+				if (!fields(value, {}, {"X", "Y"})) {
+					return false;
+				}
 				const json x = value.value("X", json::object());
 				const json y = value.value("Y", json::object());
+				if (!fields(x, {"Scale", "Offset"}) || !fields(y, {"Scale", "Offset"})) {
+					return false;
+				}
 				*reinterpret_cast<core::UDim2 *>(bytes) = core::UDim2{
 					number(x.value("Scale", json(0.0)), 0.0f),
 					number(x.value("Offset", json(0.0)), 0.0f),
@@ -576,8 +646,14 @@ namespace engine::control {
 				break;
 			}
 			case PropertyType::Rect: {
+				if (!fields(value, {}, {"Min", "Max"})) {
+					return false;
+				}
 				const json min = value.value("Min", json::object());
 				const json max = value.value("Max", json::object());
+				if (!fields(min, {"X", "Y"}) || !fields(max, {"X", "Y"})) {
+					return false;
+				}
 				*reinterpret_cast<core::Rect *>(bytes) = core::Rect{
 					number(min.value("X", json(0.0)), 0.0f),
 					number(min.value("Y", json(0.0)), 0.0f),
@@ -587,6 +663,9 @@ namespace engine::control {
 				break;
 			}
 			case PropertyType::NumberRange:
+				if (!fields(value, {"Min", "Max"})) {
+					return false;
+				}
 				*reinterpret_cast<core::NumberRange *>(bytes) = core::NumberRange{
 					number(value.value("Min", json(0.0)), 0.0f),
 					number(value.value("Max", json(0.0)), 0.0f),
@@ -1083,7 +1162,8 @@ namespace engine::control {
 			Add(Tool{
 				"instance_set",
 				"Writes one property of one instance. Vector3 and Color3 take an object of named "
-				"components; an enum takes its member name as a string; a reference takes an instance "
+				"components, case-sensitive ({\"X\":1,\"Y\":2,\"Z\":3}, {\"R\":1,\"G\":0,\"B\":0}); a "
+				"missing component is zero and an unknown one is refused; an enum takes its member name as a string; a reference takes an instance "
 				"id from the same scene, or null to clear it.",
 				[] {
 					json schema = WorldSchema();
