@@ -117,11 +117,11 @@ specific game, follow the genre table later in this document instead.
 ### G01. Character intent, shared movement, and prediction parity
 
 P1. Extension and planned. Owners: [character runtime](../system-plans/characters/runtime.md)
-and [input system](input-system.md).
+and [input system](../system-plans/input-system.md).
 
 The character plan also defines player-independent NPC characters, player roster
 and possession ownership, and the lease boundary between a human driver and AI.
-The [navigation and AI plan](navigation-ai-system.md) specifies the
+The [navigation and AI plan](../system-plans/navigation-ai-system.md) specifies the
 correlated named-action request and acknowledgement seam.
 
 The native client already predicts movement, reconciles authoritative state,
@@ -192,7 +192,7 @@ engine/game contract, not a claim about that article's network implementation.
 
 ### G05. Tiled navigation meshes and bounded route queries
 
-P1. Extension and planned: [navigation and AI](navigation-ai-system.md).
+P1. Extension and planned: [navigation and AI](../system-plans/navigation-ai-system.md).
 
 The current path query (`mono.engine/physics/include/engine/physics/Query.hpp`)
 uses a small set of authored horizontal box tops. Extend beyond that with
@@ -223,7 +223,7 @@ on different levels do not avoid each other. Godot explicitly documents that
 
 ### G07. Perception, inspectable behaviours, and tactical queries
 
-P2. Planned in the [navigation and AI plan](navigation-ai-system.md).
+P2. Planned in the [navigation and AI plan](../system-plans/navigation-ai-system.md).
 Useful for shooter bots, MMO enemies, pets, and village simulations.
 
 Add sight/hearing/proximity facts, named hierarchical AI states, Boolean
@@ -283,7 +283,7 @@ live spectating. Use this to inspect G02 and G04 before building a broadcast UI.
 
 ### P01. Solve the existing generic constraints
 
-P1. Extension and planned: [physics expansion](physics-expansion.md).
+P1. Extension and planned: [physics expansion](../system-plans/physics-expansion.md).
 
 The saved, script-visible [six-axis constraint](../mono.engine/scene/include/engine/scene/Constraints.hpp)
 is not currently solved. Connect it to the existing contact/impulse pipeline,
@@ -431,7 +431,7 @@ Extend the existing compiler/library rather than adding another shader path.
 
 ### R04. Projected decals and mesh-particle effect authoring
 
-P2. Extension and planned: [VFX system](vfx-system.md). Face-bound
+P2. Extension and planned: [VFX system](../system-plans/vfx-system.md). Face-bound
 decals, tiled textures, particles, beams, trails, and GPU fields already exist.
 
 Add pooled world-projected decals with receiver layers, depth/normal fading,
@@ -605,7 +605,7 @@ unrelated profiler. RDG's resource-lifetime/overlap views are a useful compariso
 
 ### C06. Procedural content graphs with reproducible outputs
 
-P2. Planned: [procedural generation](procedural-generation.md).
+P2. Planned: [procedural generation](../system-plans/procedural-generation.md).
 Noise jobs, editable meshes, image graphs, and scripted terrain examples already
 provide parts of the foundation.
 
@@ -625,7 +625,7 @@ is a useful reference for authoring a procedural workflow.
 ### W01. Production terrain and landscape authoring
 
 P2; P1 for a terrain-centred game. Extension and planned:
-[terrain system](terrain-system.md).
+[terrain system](../system-plans/terrain-system.md).
 
 Saved `Workspace.Terrain` data and the scripted
 `mono.engine/examples/assets/scripts/libraries/TerrainCore`/TerrainRuntime (`mono.engine/examples/assets/scripts/libraries/TerrainRuntime/init.luau`)
@@ -644,7 +644,7 @@ rendering, networking, and asset placement.
 ### W02. World cell streaming with explicit activation
 
 P1 for MMOs/open worlds. Extension and planned:
-[world streaming](world-streaming.md).
+[world streaming](../system-plans/world-streaming.md).
 
 Asset delivery, interest filtering, multiple worlds, portals, and chunk indexes
 are real foundations. Add cell manifests, staged load/activate/deactivate,
@@ -662,7 +662,7 @@ show useful author-facing concepts; they do not solve cross-server MMO placement
 ### W03. Prefabs, variants, and versioned content packages
 
 P1. Extension and planned:
-[prefab/package system](prefab-package-system.md).
+[prefab/package system](../system-plans/prefab-package-system.md).
 
 Clone/subtree documents and project archives already exist. Add stable member
 identity, prefab definitions, instance overrides, nested prefabs, variants,
@@ -678,7 +678,7 @@ useful comparison for reuse and overrides.
 ### W04. Parties, matchmaking, and cross-server travel
 
 P1 for hosted multiplayer; P2 for local/private games. Extension and planned:
-[session/social system](session-and-social.md).
+[session/social system](../system-plans/session-and-social.md).
 
 Discovery, rendezvous, session keys, presence, local world travel, and
 cross-process portal handoff already exist. The authenticated, resumable
@@ -754,7 +754,7 @@ advertise an MMO player capacity from an empty-world connection test.
 
 ### U01. Project-owned gameplay actions and device profiles
 
-P1/P2. Extension and planned: [input system](input-system.md).
+P1/P2. Extension and planned: [input system](../system-plans/input-system.md).
 
 Raw devices, IME, GUI actions, and named `ContextActionService` callbacks
 already exist. Add serialisable typed game actions, contexts, composite axes,
@@ -769,7 +769,7 @@ samples rather than introducing a second movement input path.
 
 ### U02. Audio effects, spatial filtering, and acoustic zones
 
-P2. Extension and planned: [audio system](audio-system.md).
+P2. Extension and planned: [audio system](../system-plans/audio-system.md).
 
 The current graph has Player, Fader, Emitter, Bus, and Output nodes. Extend it
 with filters, sends, reverb, limiting, ducking, voice prioritisation, and
@@ -801,7 +801,7 @@ For video, prove seek/pause and bounded decoded residency. Existing deferred
 ### U04. Camera rigs, sequences, and cinematic authoring
 
 P2. Extension and planned:
-[camera/cinematics](camera-and-cinematics.md).
+[camera/cinematics](../system-plans/camera-and-cinematics.md).
 
 Follow cameras, first-person modes, portal views, and scripted cameras already
 exist. Add reusable rigs, blending, rails, target framing, shake channels, and
@@ -816,7 +816,7 @@ cinematic timeline the required way to implement ordinary gameplay.
 
 ### U05. VR views, tracked controllers and bodies, and calibration
 
-P2/P3. Planned in the [VR system plan](vr-system.md). This is a
+P2/P3. Planned in the [VR system plan](../system-plans/vr-system.md). This is a
 proposal, with Rift S as a requested validation target rather than confirmed
 runtime support.
 
