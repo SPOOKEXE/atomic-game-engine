@@ -6,7 +6,7 @@
 
 namespace engine::script {
 
-	// The keys and mouse buttons a script runtime last reported as down.
+	// The keys, mouse buttons and window focus a script runtime last reported.
 	//
 	// Scripts pump input once per tick, while hosts write `InputState` once per
 	// frame and roll `Previous` each time. Frames outnumber ticks, so an edge
@@ -17,6 +17,18 @@ namespace engine::script {
 	struct InputEdges {
 		scene::KeyBits Seen;
 		uint8_t SeenButtons = 0;
+
+		// Focus last reported. A runtime's first pump primes it from the host's
+		// previous frame, so its first edge is the host's own.
+		bool SeenFocused = true;
+		bool FocusPrimed = false;
+
+		// Called by a pump before it asks anything else of `input`.
+		void PrimeFocus(const scene::InputState &input) {
+			if (FocusPrimed) return;
+			FocusPrimed = true;
+			SeenFocused = input.PreviousFocused;
+		}
 
 		// How far into `TouchState`'s ring this runtime has read. Set to the
 		// ring's count the first time a runtime sees one, so a runtime started
@@ -40,9 +52,9 @@ namespace engine::script {
 			return TouchRead > touches.Oldest() ? TouchRead : touches.Oldest();
 		}
 
-		// Whether `input` holds a key or button this runtime has not reported.
+		// Whether `input` holds a key, button or focus this runtime has not reported.
 		bool Pending(const scene::InputState &input) const {
-			if (input.Buttons != SeenButtons) return true;
+			if (input.Buttons != SeenButtons || input.Focused != SeenFocused) return true;
 			for (size_t word = 0; word < sizeof(Seen.Words) / sizeof(Seen.Words[0]); word++)
 				if (input.Down.Words[word] != Seen.Words[word]) return true;
 			return false;
@@ -63,10 +75,19 @@ namespace engine::script {
 			return (input.Buttons & bit) == 0 && (SeenButtons & bit) != 0;
 		}
 
+		// `UserInputService.WindowFocused` and `WindowFocusReleased`.
+		bool FocusGained(const scene::InputState &input) const {
+			return input.Focused && !SeenFocused;
+		}
+		bool FocusLost(const scene::InputState &input) const {
+			return !input.Focused && SeenFocused;
+		}
+
 		// Records `input` as reported. Called once the pump has fired.
 		void Report(const scene::InputState &input) {
 			Seen = input.Down;
 			SeenButtons = input.Buttons;
+			SeenFocused = input.Focused;
 		}
 	};
 }

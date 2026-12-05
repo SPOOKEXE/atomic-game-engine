@@ -2322,6 +2322,150 @@ TEST_CASE("only the selected client viewport receives input", "[studio][playlink
 	engine::parallel::Jobs::Stop();
 }
 
+TEST_CASE(
+	"the default player scripts walk and jump from a selected client viewport", "[studio][playlink][input]"
+) {
+	// The whole keyboard path Studio Play uses, with nothing standing in: SDL
+	// key events into the editor's translator, `Editor::DriveCamera` choosing
+	// the selected panel, the replica's own `PlayerScriptsLoader` running
+	// `ControlModule` at render step, `PlayLink` sending the move, and the
+	// authority's `CharacterController` walking the body. The panel stays
+	// unselected for a while first, and two frames are drawn per tick, so a
+	// focus edge that only lives for one frame is lost here as it is on a
+	// screen faster than the tick rate.
+	Frame frame;
+
+	studio::Editor editor;
+	editor.Universe = std::make_unique<Universe>();
+
+	engine::parallel::Jobs::Start(1);
+	engine::scene::RegisterSceneComponents();
+
+	WorldSettings settings;
+	settings.Name = Name("Scene");
+	settings.TickRate = TICK_RATE;
+	const WorldId authority = editor.Universe->Create(settings);
+
+	editor.Universe->Enter(authority, [](Store &store, engine::ecs::Scheduler &systems) {
+		engine::scene::RegisterSceneClasses();
+		client::InstallPresentation(store, systems, 256);
+		engine::scene::InstallServices(store);
+		REQUIRE(engine::script::InstallDefaultPlayerScripts(store) != engine::ecs::NULL_ENTITY);
+		engine::physics::PreparePhysicsWorld(store);
+		engine::physics::RegisterPhysicsSystems(systems);
+		engine::scene::PrepareGravity(store);
+		engine::scene::RegisterGravitySystem(systems);
+		engine::scene::RegisterOwnershipSystem(systems);
+
+		engine::scene::PartDesc floor;
+		floor.Size = Vector3{200.0f, 4.0f, 200.0f};
+		floor.Frame = CFrame(Vector3{0.0f, -2.0f, 0.0f});
+		floor.Simulated = false;
+		const Entity ground = engine::scene::MakePart(store, floor);
+		store.SetInstanceName(ground, "SpawnLocation");
+		store.SetParent(ground, engine::scene::WorkspaceOf(store));
+
+		// `Editor::BeginRun`'s roles for Play.
+		engine::script::RuntimeLimits limits;
+		limits.Role = engine::script::HostRole{.Server = true, .Client = true, .Studio = true};
+		std::string failure;
+		REQUIRE(engine::game::StartWorldScripts(store, systems, limits, failure) != nullptr);
+		INFO(failure);
+		REQUIRE(failure.empty());
+	});
+
+	auto started = std::make_unique<PlayLink>();
+	std::string error;
+	REQUIRE(started->Start(*editor.Universe, authority, TICK_RATE, error, "client 1"));
+	const WorldId replica = started->ReplicaWorld();
+	studio::Editor::WorldRun run;
+	run.World = authority;
+	run.Mode = studio::RunMode::Play;
+	run.Links.push_back(std::move(started));
+	editor.Runs.push_back(std::move(run));
+	PlayLink &link = *editor.Runs.front().Links.front();
+
+	// One client panel, laid out as `Editor::SpawnPlayer` lays it out.
+	editor.ShowViewport = false;
+	editor.Extras.resize(1);
+	editor.Extras[0].Open = true;
+	editor.Extras[0].World = replica;
+	editor.FocusedViewport = 1;
+	editor.FocusedIsViewport = false;
+
+	// One tick: two drawn frames, each pumping the translator, driving the
+	// panels and running the replica's render step, as `Editor` does.
+	const auto tick = [&](std::optional<std::pair<SDL_Keycode, bool>> key = std::nullopt) {
+		for (int drawn = 0; drawn < 2; drawn++) {
+			editor.PlayedInput->Translator.BeginFrame();
+			if (key && drawn == 0) {
+				SDL_Event event{};
+				event.type = key->second ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+				event.key.key = key->first;
+				event.key.down = key->second;
+				editor.PlayedInput->Translator.HandleEvent(event);
+			}
+			if (frame.Open) ImGui::EndFrame();
+			ImGui::NewFrame();
+			frame.Open = true;
+			editor.DriveCamera();
+			editor.PlayedInput->Translator.ConsumePresentation();
+			(void)editor.Universe->Present(replica, FRAME_SECONDS * 0.5f, 1.0f);
+		}
+		link.Step(*editor.Universe);
+		editor.Universe->Tick(FRAME_SECONDS);
+	};
+
+	const auto rootIn = [&](WorldId world) {
+		std::optional<Vector3> found;
+		editor.Universe->Enter(world, [&](Store &store) {
+			const auto *rig =
+				store.Get<engine::scene::Character>(engine::scene::CharacterOf(store, link.Player()));
+			if (rig == nullptr) return;
+			if (const auto *placement = store.Get<Transform>(rig->Root)) found = placement->Frame.Position;
+		});
+		return found;
+	};
+
+	// The body crosses, the loader starts the player module and the character
+	// settles, all while another panel has the keyboard.
+	for (int beat = 0; beat < 90; beat++)
+		tick();
+	const std::optional<Vector3> standing = rootIn(authority);
+	REQUIRE(standing.has_value());
+
+	editor.FocusedIsViewport = true;
+	tick(std::pair{SDLK_W, true});
+	for (int beat = 0; beat < 60; beat++)
+		tick();
+
+	const std::optional<Vector3> walked = rootIn(authority);
+	const std::optional<Vector3> seen = rootIn(replica);
+	REQUIRE(walked.has_value());
+	REQUIRE(seen.has_value());
+	INFO("authority " << walked->X << "," << walked->Y << "," << walked->Z);
+	CHECK(Vector3{walked->X - standing->X, 0.0f, walked->Z - standing->Z}.Magnitude() > 3.0f);
+	CHECK(Vector3{seen->X - standing->X, 0.0f, seen->Z - standing->Z}.Magnitude() > 3.0f);
+
+	// Space from a standstill leaves the ground.
+	tick(std::pair{SDLK_W, false});
+	for (int beat = 0; beat < 60; beat++)
+		tick();
+	const float ground = rootIn(authority)->Y;
+	tick(std::pair{SDLK_SPACE, true});
+	float highest = ground;
+	for (int beat = 0; beat < 30; beat++) {
+		tick();
+		highest = std::max(highest, rootIn(authority)->Y);
+	}
+	tick(std::pair{SDLK_SPACE, false});
+	CHECK(highest > ground + 1.0f);
+
+	editor.Runs.clear();
+	editor.Universe.reset();
+	engine::parallel::Jobs::Stop();
+}
+
 TEST_CASE("a teleport wakes the world it arrives in, even outside the run", "[studio][playlink]") {
 	// **A client walking onto a teleport pad used to end that client**, and the
 	// three facts that make it happen are all ordinary on their own.

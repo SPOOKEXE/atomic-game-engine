@@ -355,6 +355,7 @@ namespace engine::script {
 			return {};
 		}
 		InputEdges &edges = ContextOf(state).ReportedInput;
+		if (input != nullptr) edges.PrimeFocus(*input);
 		const bool touched = touches != nullptr && edges.TouchPending(*touches);
 		const bool moved = headset != nullptr && headset->AnyChanged();
 		if ((input == nullptr || (!input->HasFrameEvents() && !edges.Pending(*input))) &&
@@ -400,10 +401,10 @@ namespace engine::script {
 		// lost, so this pump is also the one that reports them released - and a
 		// listener that hears "you lost focus" after "W came up" has to guess
 		// which of the two explains the other.
-		if (input != nullptr && input->WasFocusGained()) {
+		if (input != nullptr && edges.FocusGained(*input)) {
 			FireInputSignal(state, core::Name("WindowFocused"), pushNothing, firstError);
 		}
-		if (input != nullptr && input->WasFocusLost()) {
+		if (input != nullptr && edges.FocusLost(*input)) {
 			FireInputSignal(state, core::Name("WindowFocusReleased"), pushNothing, firstError);
 		}
 

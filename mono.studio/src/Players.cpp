@@ -192,6 +192,12 @@ namespace studio {
 			// world.
 			input->PreviousLastSource = input->LastSource;
 
+			// Focus is an edge too (`WindowFocused`, `WindowFocusReleased`).
+			// Without this roll an unselected panel reports a release every
+			// frame and selecting it never reports a gain, which leaves the
+			// default `ControlModule` stopped.
+			input->PreviousFocused = input->Focused;
+
 			input->Down = {};
 			input->Buttons = 0;
 			input->MouseDelta = {};

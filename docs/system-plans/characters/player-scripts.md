@@ -144,7 +144,9 @@ clamps it to unit length and calls `Player:Move(move, true)`. Space, the A
 button or a finger on the touch jump button sets `Humanoid.Jump = true` while
 held and `false` on release.
 `WindowFocusReleased` stops all input until `WindowFocused`, under the hosts'
-own key clearing. `Disable()` sends a zero move and releases the jump once;
+own key clearing. Each script runtime takes the focus edges against the focus
+it last reported, not against the host's previous frame, so a gain on a frame
+that ran no tick still reaches it. `Disable()` sends a zero move and releases the jump once;
 `RemoveSource(name)` drops a source.
 
 `ControlModule` never moves anything itself. What it writes is the local
@@ -481,3 +483,7 @@ With `LoadDefaultPlayerScripts = false` the characters only fall (see
   installs nothing, a place's own `PlayerModule` is left alone, an edited copy
   survives save and load, and a JavaScript world runs them in the companion
   runtime.
+- Studio Play (`studio.playlink`): key events into the editor's translator,
+  `Editor::DriveCamera` and the replica's own `PlayerScriptsLoader` walk and
+  jump the authority's character from a panel that was unselected first, at
+  two drawn frames per tick.
