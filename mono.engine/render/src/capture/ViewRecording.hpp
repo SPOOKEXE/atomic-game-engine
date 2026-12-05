@@ -611,6 +611,13 @@ namespace engine::render {
 		bool UploadCloudDensity();
 
 		static void RegisterWeatherShadowNodes(ContextNodeTable<ViewRecording> &frameNodes);
+		// `rain-exposure` and `surface-wetness`; see `nodes/RainNodes.cpp`.
+		static void RegisterRainNodes(ContextNodeTable<ViewRecording> &frameNodes);
+		bool RecordNodeRainExposure(const graph::RunContext &context);
+		bool RecordNodeSurfaceWetness(const graph::RunContext &context);
+		// Screen-space reflections over the lit image, when the world asks for
+		// them; run by deferred lighting before the passes scripts add.
+		bool RecordScreenSpaceReflections(core::Name name);
 
 		// The renderer-owned texture a named resource role resolves to.
 		//
@@ -726,7 +733,8 @@ namespace engine::render {
 			SDL_GPUTexture *target,
 			const glm::mat4 &viewProjection,
 			const AtlasQuadrant *region = nullptr,
-			bool clear = true
+			bool clear = true,
+			SDL_GPUGraphicsPipeline *pipeline = nullptr
 		);
 
 		// Renders every shadow-casting local light's faces into the local shadow

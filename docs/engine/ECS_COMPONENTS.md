@@ -309,6 +309,7 @@ state until v0.19.
 | `scene.RootMotionClips` | 168 | 8 | yes | . | . | . | Per-world root-joint curves and clip timelines (length and markers) the simulation reads for root motion and the track clock. Not saved: hosts record them again from the content they hold. |
 | `scene.RootMotionDrives` | 56 | 8 | yes | . | . | . | This tick's root-motion velocity and turn rate by body, rebuilt each tick by `ApplyRootMotion` and read by `StepCharacters`. |
 | `scene.RosterMember` | 0 | 1 | . | . | . | . | Tag on a character `Model` some player's roster holds, so `ReclaimOrphanedCharacters` can tell a character whose player left from an NPC. |
+| `scene.ScreenSpaceReflectionSettings` | 1 | 1 | yes | yes | . | . | `Lighting.ScreenSpaceReflections`: whether screen-space reflections trace off, at half or at full resolution; a service without one traces none. |
 | `scene.Service` | 4 | 1 | yes | yes | . | . | On each service instance: who may see its children, and whether an author is allowed to delete or reparent it. Checked at install and at lookup. |
 | `scene.ShaderDiagnostics` | 56 | 8 | yes | . | . | . | Per-world singleton of why each shader script's latest text did not compile, by entity id. Process-local, so its saved form is empty. |
 | `scene.ShaderLens` | 32 | 4 | yes | . | . | . | A placed spherical HDR image-warp region. It only bends what is behind it and adds no colour. Its lens shader name and numeric controls are authored world data; the renderer resolves a bounded value snapshot before presentation. |
@@ -440,4 +441,4 @@ state until v0.19.
 
 ---
 
-353 components registered by the engine, 0 without a purpose line.
+354 components registered by the engine, 0 without a purpose line.

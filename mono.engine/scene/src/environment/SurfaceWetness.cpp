@@ -36,15 +36,17 @@ namespace engine::scene {
 			float Absorb = 0.0f;
 		};
 
-		WetnessRates RatesOf(const WetnessInputs &inputs) {
+		// The absorb rate is held at its value for the soak at the step's start:
+		// a full soak drinks nothing, so the soak saturates below 1.
+		WetnessRates RatesOf(const WetnessInputs &inputs, float soak) {
 			WetnessRates rates;
 			const float exposure = Saturate(inputs.Exposure);
 			const float rate = std::max(inputs.Rate, 0.0f);
 			// A beading surface keeps its water as drops instead of a film.
-			rates.Fill = WETNESS_FILL_PER_SECOND * exposure * rate * (1.0f - 0.75f * Saturate(inputs.Bead));
+			rates.Fill = WETNESS_FILL_PER_SECOND * exposure * rate * (1.0f - 0.5f * Saturate(inputs.Bead));
 			rates.Dry = WETNESS_TIME_CONSTANTS / std::max(inputs.DryTime, 0.001f);
 			rates.Soak = WETNESS_TIME_CONSTANTS / std::max(inputs.SoakTime, 0.001f);
-			rates.Absorb = std::max(inputs.Absorb, 0.0f);
+			rates.Absorb = std::max(inputs.Absorb, 0.0f) * (1.0f - Saturate(soak));
 			return rates;
 		}
 
@@ -92,18 +94,22 @@ namespace engine::scene {
 
 	WetnessState StepWetness(WetnessState state, const WetnessInputs &inputs, float seconds) {
 		seconds = std::isfinite(seconds) ? std::max(seconds, 0.0f) : 0.0f;
-		const WetnessRates rates = RatesOf(inputs);
+		const WetnessRates rates = RatesOf(inputs, state.Soak);
 		WetnessState result = FilmAndSoak(state, rates, seconds);
+		result.Soak = Saturate(result.Soak);
 		const float arriving = Saturate(inputs.Exposure) * std::max(inputs.Rate, 0.0f);
 		const float target = Saturate(arriving);
-		const float relax = target >= state.Drops ? WETNESS_DROP_RISE_PER_SECOND : rates.Dry;
+		// While rain lands, impacts turn the drops over and their density
+		// follows the rate both ways; once it stops they only evaporate.
+		const float relax =
+			target >= state.Drops || arriving > 0.01f ? WETNESS_DROP_RISE_PER_SECOND : rates.Dry;
 		result.Drops = target + (state.Drops - target) * std::exp(-relax * seconds);
 		result.Clock = arriving > 0.01f ? 0.0f : state.Clock + seconds;
 		return result;
 	}
 
 	WetnessState WetnessAfter(WetnessState start, const WetnessInputs &inputs, float seconds) {
-		return FilmAndSoak(start, RatesOf(inputs), std::max(seconds, 0.0f));
+		return FilmAndSoak(start, RatesOf(inputs, 0.0f), std::max(seconds, 0.0f));
 	}
 
 	float StrokeWeight(float distance, float radius) {

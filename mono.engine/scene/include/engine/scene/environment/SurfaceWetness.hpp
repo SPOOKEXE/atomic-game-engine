@@ -185,12 +185,15 @@ namespace engine::scene {
 	//
 	// `In` is `WETNESS_FILL_PER_SECOND` scaled down by `Bead` (a beading surface
 	// keeps drops rather than a film); tau is a time over
-	// `WETNESS_TIME_CONSTANTS`. Drops rise toward `E r` and evaporate on
-	// `DryTime`.
+	// `WETNESS_TIME_CONSTANTS`. Each step holds `Absorb` at `Absorb (1 - S)`
+	// for the soak it starts with, so a full soak drinks no more and the film
+	// over it builds. Drops follow `E r` while rain lands and evaporate on
+	// `DryTime` once it stops.
 	[[nodiscard]] WetnessState StepWetness(WetnessState state, const WetnessInputs &inputs, float seconds);
 
-	// `StepWetness` in closed form from `start`, `seconds` after it, for the
-	// film and the soak only.
+	// The film and soak `seconds` after `start` in closed form, with the
+	// absorb rate held at `Absorb` throughout: what `StepWetness` follows
+	// while the soak is near empty.
 	[[nodiscard]] WetnessState WetnessAfter(WetnessState start, const WetnessInputs &inputs, float seconds);
 
 	// The share of a stroke at `distance` from its centre, 1 inside half its

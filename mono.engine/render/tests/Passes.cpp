@@ -581,6 +581,8 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"scene-image",
 		"interface-image",
 		"composed-image",
+		"rain-exposure",
+		"surface-wetness",
 	};
 	CHECK(ResourceNames(installed->Graph) == expectedResources);
 
@@ -588,6 +590,8 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"world",
 		"mesh-residency",
 		"shadow",
+		"rain-exposure",
+		"surface-wetness",
 		"skybox-compute",
 		"clouds-compute",
 		"weather-residency",
@@ -646,8 +650,10 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"skybox-compute",
 		"weather-residency",
 		"shadow",
+		"rain-exposure",
 		"clouds-compute",
 		"weather-field",
+		"surface-wetness",
 		"weather-summary",
 		"weather-shadow-map",
 	};
@@ -690,8 +696,10 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"skybox-compute",
 		"weather-residency",
 		"shadow",
+		"rain-exposure",
 		"clouds-compute",
 		"weather-field",
+		"surface-wetness",
 		"weather-summary",
 		"weather-shadow-map",
 		"camera",
@@ -734,7 +742,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		CHECK(pass.Name == Name(expectedPasses[index]));
 		CHECK(pass.Name == node->Name);
 		CHECK(pass.Kind == node->Kind);
-		CHECK(pass.Where == (index < 9 ? Band::Shared : (index < 34 ? Band::PerView : Band::Final)));
+		CHECK(pass.Where == (index < 11 ? Band::Shared : (index < 36 ? Band::PerView : Band::Final)));
 		CHECK(pass.Elapsed == 0.0);
 		CHECK(pass.Wall == 0.0);
 	}
@@ -744,12 +752,17 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		CHECK(resource.Name == Name(expectedResources[index]));
 		CHECK(resource.Allocation == installed->Aliases.AllocationOf(resource.Id));
 	}
-	CHECK(profile.At(23, 18) == Access::Write);
-	CHECK(profile.At(31, 18) == Access::Write);
-	CHECK(profile.At(31, 19) == Access::Read);
-	CHECK(profile.At(32, 20) == Access::Read);
-	CHECK(profile.At(50, 34) == Access::Write);
-	CHECK(profile.At(51, 36) == Access::Read);
+	CHECK(profile.At(23, 20) == Access::Write);
+	CHECK(profile.At(31, 20) == Access::Write);
+	CHECK(profile.At(31, 21) == Access::Read);
+	CHECK(profile.At(32, 22) == Access::Read);
+	CHECK(profile.At(50, 36) == Access::Write);
+	CHECK(profile.At(51, 38) == Access::Read);
+	CHECK(profile.At(53, 5) == Access::Write);
+	CHECK(profile.At(53, 8) == Access::Read);
+	CHECK(profile.At(54, 8) == Access::Write);
+	CHECK(profile.At(53, 20) == Access::Read);
+	CHECK(profile.At(54, 20) == Access::Read);
 	CHECK(profile.Resources[9].Width == 1024);
 	CHECK(profile.Resources[9].Height == 512);
 	CHECK(profile.Resources[36].Width == 320);
@@ -759,7 +772,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 	// One extra physical target permits inactive forwarding with only the final
 	// composition copy. These are plan bounds; inactive outputs allocate no target.
 	CHECK(profile.PeakBytes == 46'746'624);
-	CHECK(profile.TotalBytes == 70'708'224);
+	CHECK(profile.TotalBytes == 71'322'624);
 	CHECK(profile.AllocatedBytes == 42'393'600);
 	CHECK(profile.AliasedResources == 3);
 
@@ -820,12 +833,14 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"scene-image",
 		"-",
 		"composed-image",
+		"-",
+		"-",
 	};
 	CHECK(AliasOwnerNames(installed->Graph, installed->Aliases) == expectedAliases);
 	const std::vector<std::string> expectedWaves{
 		"concurrent:world@cpu:mesh-residency@graphics:skybox-compute@compute:weather-residency@graphics",
-		"concurrent:shadow@graphics:clouds-compute@compute:weather-field@compute",
-		"serial:weather-summary@compute:weather-shadow-map@compute",
+		"concurrent:shadow@graphics:rain-exposure@graphics:clouds-compute@compute:weather-field@compute",
+		"concurrent:surface-wetness@graphics:weather-summary@compute:weather-shadow-map@compute",
 		"serial:camera@cpu:last-frame@graphics:entities@cpu:weather-history@graphics",
 		"serial:cull-frustum@cpu",
 		"serial:order-draw@cpu",
@@ -856,9 +871,9 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"compute:0-0:skybox-compute",
 		"graphics:0-0:mesh-residency:weather-residency",
 		"compute:1-1:clouds-compute:weather-field",
-		"graphics:1-1:shadow",
+		"graphics:1-1:shadow:rain-exposure",
 		"compute:2-2:weather-summary:weather-shadow-map",
-		"graphics:3-6:last-frame:weather-history:delta-upload",
+		"graphics:2-6:surface-wetness:last-frame:weather-history:delta-upload",
 		"compute:7-7:select-lod",
 		"graphics:8-12:surface-capture:gbuffer:depth-linearise:ssao:deferred-lighting:sky",
 		"compute:13-14:weather-integrate:weather-reconstruct",

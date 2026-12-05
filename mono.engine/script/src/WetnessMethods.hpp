@@ -19,8 +19,10 @@ namespace engine::script {
 	// second), at most 512.
 	void WetnessSetDrops(ScriptCall &call);
 
-	// `wetness:GetWetness(point?)` -> { Film, Soak, Drops, Covered, Readings }:
-	// the means over the surface, or the reading at the surface point nearest
-	// `point`.
+	// `wetness:GetWetness(at?)` -> { Film, Soak, Drops, Covered, Readings }:
+	// the means over the surface, the reading at a UV (a Vector2, UDIM tile
+	// included), or at the surface point nearest a Vector3 when the world
+	// holds the part's mesh (an EditableMesh or a loaded asset, not a
+	// built-in shape).
 	void WetnessGetWetness(ScriptCall &call);
 }

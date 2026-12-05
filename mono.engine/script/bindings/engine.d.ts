@@ -647,6 +647,7 @@ declare namespace Enum {
 	interface ResamplerMode extends EnumItem { readonly __enum: "ResamplerMode"; }
 	interface RibbonTool extends EnumItem { readonly __enum: "RibbonTool"; }
 	interface ScaleType extends EnumItem { readonly __enum: "ScaleType"; }
+	interface ScreenSpaceReflectionsQuality extends EnumItem { readonly __enum: "ScreenSpaceReflectionsQuality"; }
 	interface ScriptLanguage extends EnumItem { readonly __enum: "ScriptLanguage"; }
 	interface ScrollBarInset extends EnumItem { readonly __enum: "ScrollBarInset"; }
 	interface ScrollingDirection extends EnumItem { readonly __enum: "ScrollingDirection"; }
@@ -1190,6 +1191,11 @@ declare namespace Enum {
 		readonly Tile: ScaleType;
 		readonly Fit: ScaleType;
 		readonly Crop: ScaleType;
+	};
+	const ScreenSpaceReflectionsQuality: {
+		readonly Off: ScreenSpaceReflectionsQuality;
+		readonly Half: ScreenSpaceReflectionsQuality;
+		readonly Full: ScreenSpaceReflectionsQuality;
 	};
 	const ScriptLanguage: {
 		readonly Luau: ScriptLanguage;
@@ -2025,7 +2031,7 @@ declare interface Instance {
 	Splash(point: Vector3, radius: number, amount?: number): void;
 	Wipe(point: Vector3, radius: number): void;
 	SetDrops(drops: ArrayBuffer): void;
-	GetWetness(point?: Vector3): { Film: number; Soak: number; Drops: number; Covered: number; Readings: number };
+	GetWetness(at?: Vector3 | Vector2): { Film: number; Soak: number; Drops: number; Covered: number; Readings: number };
 	Resize(width: number, height: number): boolean;
 	DrawRectangle(position: Vector2, size: Vector2, colour: Color3, transparency?: number): boolean;
 	DrawLine(from: Vector2, to: Vector2, colour: Color3, transparency?: number): boolean;
@@ -3917,6 +3923,7 @@ declare interface Lighting extends Service {
 	PostProcessShader: string;
 	RenderFeatureDisableMask: number;
 	RenderFeatureEnableMask: number;
+	ScreenSpaceReflections: Enum.ScreenSpaceReflectionsQuality;
 }
 
 declare interface ReplicatedFirst extends Service {

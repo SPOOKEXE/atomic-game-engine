@@ -3670,7 +3670,8 @@ declare task: {
 				out << "\tfunction Splash(self, point: Vector3, radius: number, amount: number?): ()\n";
 				out << "\tfunction Wipe(self, point: Vector3, radius: number): ()\n";
 				out << "\tfunction SetDrops(self, drops: buffer): ()\n";
-				out << "\tfunction GetWetness(self, point: Vector3?): { Film: number, Soak: number, Drops: "
+				out << "\tfunction GetWetness(self, at: (Vector3 | Vector2)?): { Film: number, Soak: number, "
+					   "Drops: "
 					   "number, Covered: number, Readings: number }\n";
 
 				// The `EditableImage` core, declared the same way.
@@ -6777,7 +6778,8 @@ declare const task: {
 				out << "\tSplash(point: Vector3, radius: number, amount?: number): void;\n";
 				out << "\tWipe(point: Vector3, radius: number): void;\n";
 				out << "\tSetDrops(drops: ArrayBuffer): void;\n";
-				out << "\tGetWetness(point?: Vector3): { Film: number; Soak: number; Drops: number; Covered: "
+				out << "\tGetWetness(at?: Vector3 | Vector2): { Film: number; Soak: number; Drops: number; "
+					   "Covered: "
 					   "number; Readings: number };\n";
 
 				// The `EditableImage` core, matching the Luau half.

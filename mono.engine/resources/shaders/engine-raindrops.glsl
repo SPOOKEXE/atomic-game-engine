@@ -148,7 +148,18 @@ void ApplyRainDrops(inout SurfaceOutput o, SurfaceInput i, float metresPerUv) {
 	float measured = sqrt(dot(positionX, positionX) + dot(positionY, positionY)) /
 					 max(sqrt(dot(uvX, uvX) + dot(uvY, uvY)), 1e-8);
 	float scale = metresPerUv > 0.0 ? metresPerUv : exp2(floor(log2(max(measured, 1e-6)) + 0.5));
-	mat3 frame = CotangentFrame(i.Normal, i.WorldPosition, i.MeshUV);
+	// The surface's U and V directions, each made unit on its own: a drop's
+	// normal tilts as far along either, and drops a millimetre across have
+	// derivatives too small for the shared cotangent frame's epsilon.
+	vec3 alongU = positionX * uvY.y - positionY * uvX.y;
+	vec3 alongV = -positionX * uvY.x + positionY * uvX.x;
+	alongU = alongU - i.Normal * dot(alongU, i.Normal);
+	alongV = alongV - i.Normal * dot(alongV, i.Normal);
+	mat3 frame = mat3(
+		alongU * inversesqrt(max(dot(alongU, alongU), 1e-30)),
+		alongV * inversesqrt(max(dot(alongV, alongV), 1e-30)),
+		i.Normal
+	);
 
 	vec4 state = SurfaceWetnessAt(i);
 	float density = clamp(state.z, 0.0, 1.0);
@@ -163,12 +174,18 @@ void ApplyRainDrops(inout SurfaceOutput o, SurfaceInput i, float metresPerUv) {
 
 	RainDropSample drops = RainDropSample(vec3(0.0, 0.0, 1.0), 0.0, 0.0, 0.0);
 	float small = RAIN_DROP_SMALL_METRES / scale, large = RAIN_DROP_LARGE_METRES / scale;
+	// Drops a few pixels across or less would only sparkle; they fade into a
+	// glossier surface instead, as distant rain reads.
+	float smallShown = smoothstep(2.0, 5.0, small / max(pixelUv, 1e-8));
+	float largeShown = smoothstep(2.0, 5.0, large / max(pixelUv, 1e-8));
 	if (density > 0.0) {
-		RainStaticDrops(drops, i.MeshUV, small, 0.55 * density * (1.0 - share), height, i.Time, pixelUv, 0x44524f50u);
-		RainStaticDrops(drops, i.MeshUV, large, 0.3 * density * (1.0 - share), height, i.Time, pixelUv, 0x4c524f50u);
+		RainStaticDrops(drops, i.MeshUV, small, 0.55 * density * (1.0 - share) * smallShown, height, i.Time, pixelUv, 0x44524f50u);
+		RainStaticDrops(drops, i.MeshUV, large, 0.3 * density * (1.0 - share) * largeShown, height, i.Time, pixelUv, 0x4c524f50u);
 		if (share > 0.0)
-			RainRunningDrops(drops, i.MeshUV, flow, large, share * density, height, i.Time, pixelUv, 0x52554e53u);
+			RainRunningDrops(drops, i.MeshUV, flow, large, share * density * largeShown, height, i.Time, pixelUv, 0x52554e53u);
 	}
+	float unseen = density * (1.0 - 0.5 * (smallShown + largeShown));
+	o.Roughness = mix(o.Roughness, min(o.Roughness, 0.2), 0.6 * unseen);
 	if (SurfaceWetnessBound()) {
 		ivec3 size = textureSize(surfaceWetnessImage, 0);
 		RainScriptDrops(drops, i.MeshUV, height, pixelUv * float(size.x) / max(lighting.Wetness.w, 1.0));
@@ -190,10 +207,12 @@ void ApplyRainDrops(inout SurfaceOutput o, SurfaceInput i, float metresPerUv) {
 		under = textureGrad(colourMap, shifted, colourX, colourY).rgb * lighting.BaseColour.rgb * inColour.rgb * inSurfaceColour;
 	}
 	float ring = 1.0 - smoothstep(0.0, 0.35, drops.Body);
-	vec3 body = under * mix(0.75, 0.45, ring);
+	vec3 body = under * mix(0.6, 0.3, ring);
 	o.Albedo = mix(o.Albedo, body, drops.Cover);
 	o.Normal = normalize(mix(o.Normal, normal, drops.Cover));
-	o.Roughness = mix(o.Roughness, 0.02, drops.Cover);
+	// Water is smoother than this, but a drop a few pixels across would then
+	// catch the sun in no pixel at all; this keeps each bead's highlight.
+	o.Roughness = mix(o.Roughness, 0.1, drops.Cover);
 	o.Metalness = mix(o.Metalness, 0.0, drops.Cover);
 	o.Specular = mix(o.Specular, 1.0, drops.Cover);
 }

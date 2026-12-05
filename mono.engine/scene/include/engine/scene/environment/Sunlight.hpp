@@ -96,6 +96,9 @@ namespace engine::scene {
 		// depth, from `Lighting.AmbientOcclusionQuality`.
 		bool HalfResolutionAmbientOcclusion = false;
 
+		// Screen-space reflections, from `Lighting.ScreenSpaceReflections`.
+		ScreenSpaceReflectionsQuality ScreenSpaceReflections = ScreenSpaceReflectionsQuality::Off;
+
 		// Passes a script added over the lit image, in order.
 		std::array<ResolvedPass, MAX_RENDER_PASSES> Passes{};
 		size_t PassCount = 0;

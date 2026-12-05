@@ -383,3 +383,4 @@ scene.RainSettings | Resource: the side of the camera-centred box the renderer's
 scene.SurfaceWetnessStrokes | This machine's ring of recent Splash and Wipe calls on a SurfaceWetness, applied once each by serial; never saved or sent.
 scene.SurfaceWetnessDrops | The drop list a script last gave a SurfaceWetness with SetDrops, drawn as the RainDrops layer draws its own; never saved or sent.
 scene.SurfaceWetnessReading | The SurfaceWetness state as the renderer last read it back: means and a coarse grid for GetWetness; never saved or sent.
+scene.ScreenSpaceReflectionSettings | `Lighting.ScreenSpaceReflections`: whether screen-space reflections trace off, at half or at full resolution; a service without one traces none.

@@ -12,6 +12,7 @@
 #include "RendererState.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "presentation/GpuDrawPackets.hpp"
+#include "weather/RainGpu.hpp"
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
@@ -147,13 +148,22 @@ namespace engine::render {
 			WeatherSampler
 		};
 		encoder.FragmentSamplers(15, &cloudMap, 1);
-		if (base != TransparentLayerPipeline && base != TransparentLayerColourPipeline &&
-			base != PackedTransparentLayerPipeline && base != PackedTransparentLayerColourPipeline) {
-			const SDL_GPUTextureSamplerBinding reserved[2]{
-				{FallbackTexture, OverlaySampler}, {FallbackTexture, OverlaySampler}
-			};
-			encoder.FragmentSamplers(13, reserved, 2);
-		}
+		const bool layerPass = base == TransparentLayerPipeline || base == TransparentLayerColourPipeline ||
+							   base == PackedTransparentLayerPipeline ||
+							   base == PackedTransparentLayerColourPipeline;
+		const SDL_GPUTextureSamplerBinding reserved[2]{
+			{FallbackTexture, OverlaySampler}, {FallbackTexture, OverlaySampler}
+		};
+		if (!layerPass) encoder.FragmentSamplers(13, reserved, 2);
+		// An authored surface reads its part's `SurfaceWetness` state at 13 and
+		// the rain map at 14 (engine/wet, engine/rain); the engine's own
+		// pipelines hold plain stand-ins there, so the two are swapped as the
+		// pipeline changes. No authored variant draws in a layer pass.
+		bool rainBound = false;
+		const RainWorld *rain = ActiveRain;
+		SDL_GPUTexture *const rainMap =
+			rain != nullptr && rain->Valid && rain->Depth != nullptr ? rain->Depth : FallbackTexture;
+		SDL_GPUSampler *const rainSampler = ShadowSampler != nullptr ? ShadowSampler : OverlaySampler;
 		const auto packedPipeline = [&](SDL_GPUGraphicsPipeline *native) {
 			if (native == OpaquePipeline) return EnsureDeferredPipeline(PackedOpaquePipeline);
 			if (native == ForwardPipeline) return EnsureDeferredPipeline(PackedForwardPipeline);
@@ -174,7 +184,8 @@ namespace engine::render {
 			if (native == WireframeGBufferPipeline)
 				return EnsureDeferredPipeline(PackedWireframeGBufferPipeline);
 			if (native == DepthPeelPipeline) return EnsureDeferredPipeline(PackedDepthPeelPipeline);
-			if (native == ShadowPipeline) return EnsureDeferredPipeline(PackedMeshShadowPipeline);
+			if (native == ShadowPipeline || native == RainCasterPipeline)
+				return EnsureDeferredPipeline(PackedMeshShadowPipeline);
 			if (native == TransparentLayerPipeline) return PackedTransparentLayerPipeline;
 			if (native == TransparentLayerColourPipeline) return PackedTransparentLayerColourPipeline;
 			return static_cast<SDL_GPUGraphicsPipeline *>(nullptr);
@@ -307,6 +318,9 @@ namespace engine::render {
 			if (range.IndexCount == 0) {
 				return;
 			}
+			const WetnessEntry *const wetness = Rain && slot < SlotWetness.size() && SlotWetness[slot] != 0
+													? Rain->Find(SlotContentOwner[slot], SlotWetness[slot])
+													: nullptr;
 			if (lighting == nullptr && simpleShadow && shadowUniformsDirty) {
 				resetShadowUniforms();
 				shadowUniformsDirty = false;
@@ -476,8 +490,23 @@ namespace engine::render {
 					authored[11] = {material0 != nullptr ? material0 : standIn(1), materialSampler};
 					authored[12] = {material1 != nullptr ? material1 : standIn(2), materialSampler};
 					encoder.FragmentSamplers(0, authored, 13);
+					if (!layerPass) {
+						SDL_GPUTexture *array = EnsureFallbackArrayTexture();
+						SDL_GPUTexture *state =
+							wetness != nullptr && wetness->State != nullptr ? wetness->State : array;
+						const SDL_GPUTextureSamplerBinding rained[2]{
+							{state != nullptr ? state : FallbackTexture, Textures.Sampler()},
+							{rainMap, rainSampler},
+						};
+						encoder.FragmentSamplers(13, rained, 2);
+						rainBound = true;
+					}
 				} else {
 					encoder.FragmentSamplers(0, samplers, materialSamplerCount);
+					if (rainBound) {
+						encoder.FragmentSamplers(13, reserved, 2);
+						rainBound = false;
+					}
 				}
 
 				LightingUniforms uniforms = *lighting;
@@ -529,6 +558,26 @@ namespace engine::render {
 					RefractionGuardTexture != nullptr ? 1.0f : 0.0f,
 					0.0f
 				};
+				if (rain != nullptr) {
+					uniforms.RainMapX = rain->Rows[0];
+					uniforms.RainMapY = rain->Rows[1];
+					uniforms.RainMapZ = rain->Rows[2];
+					uniforms.Rain = glm::vec4{rain->Falling.X, rain->Falling.Y, rain->Falling.Z, rain->Rate};
+					uniforms.RainState = glm::vec4{
+						rain->Exposed.Film,
+						rain->Exposed.Soak,
+						rain->Valid ? 1.0f / static_cast<float>(RAIN_MAP_RESOLUTION) : 0.0f,
+						rain->DepthUnitsPerMetre
+					};
+				}
+				if (wetness != nullptr && wetness->State != nullptr) {
+					uniforms.Wetness = glm::vec4{
+						wetness->Settings.Porosity,
+						wetness->Settings.Bead,
+						1.0f,
+						static_cast<float>(wetness->Width / std::max(wetness->Height, 1u))
+					};
+				}
 
 				// **The cell is per draw, not per instance**, which is the whole
 				// simplification: a sheet plays on the clock rather than on
@@ -877,8 +926,8 @@ namespace engine::render {
 
 			uint32_t run = 1;
 			bool simpleShadow = lighting == nullptr && SlotShadowDetail[slot] == 0;
-			const bool plainShadow = simpleShadow && base == ShadowPipeline && indirect == nullptr &&
-									 !shader.IsValid() && SlotLod[slot] == NO_LOD_DRAW;
+			const bool plainShadow = simpleShadow && (base == ShadowPipeline || base == RainCasterPipeline) &&
+									 indirect == nullptr && !shader.IsValid() && SlotLod[slot] == NO_LOD_DRAW;
 			while (slot + run < first + count && scene::MatchesTags(SlotTags[slot + run], tagFilter) &&
 				   selected(slot + run)) {
 				const uint32_t next = slot + run;

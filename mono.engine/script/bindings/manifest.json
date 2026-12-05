@@ -4575,7 +4575,8 @@
 				{"name": "RenderFeatureEnableMask", "type": "int32", "kind": "computed", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.LightingService"], "writes": ["scene.LightingService"]},
 				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
 				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
-				{"name": "Scope", "type": "enum", "kind": "computed", "bytes": 4, "writable": true, "nullable": false, "enum": "ServiceScope", "reads": ["scene.Service"], "writes": ["scene.Service"]}
+				{"name": "Scope", "type": "enum", "kind": "computed", "bytes": 4, "writable": true, "nullable": false, "enum": "ServiceScope", "reads": ["scene.Service"], "writes": ["scene.Service"]},
+				{"name": "ScreenSpaceReflections", "type": "enum", "kind": "computed", "bytes": 4, "writable": true, "nullable": false, "enum": "ScreenSpaceReflectionsQuality", "reads": ["scene.ScreenSpaceReflectionSettings"], "writes": ["scene.ScreenSpaceReflectionSettings"]}
 			]
 		},
 		{
@@ -5052,6 +5053,7 @@
 		{"name": "ResamplerMode", "members": ["Default", "Pixelated"]},
 		{"name": "RibbonTool", "members": ["None", "Select", "Scale", "Rotate", "Move", "Transform", "ColorPicker", "MaterialPicker", "Group", "Ungroup"]},
 		{"name": "ScaleType", "members": ["Stretch", "Slice", "Tile", "Fit", "Crop"]},
+		{"name": "ScreenSpaceReflectionsQuality", "members": ["Off", "Half", "Full"]},
 		{"name": "ScriptLanguage", "members": ["Luau", "JavaScript"]},
 		{"name": "ScrollBarInset", "members": ["None", "ScrollBar", "Always"]},
 		{"name": "ScrollingDirection", "members": ["X", "Y", "XY"]},

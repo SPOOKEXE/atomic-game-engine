@@ -573,6 +573,7 @@ namespace engine::render {
 			signature = FoldPresentation(signature, lighting.RenderFeatures.Enable);
 			signature = FoldPresentation(signature, lighting.RenderFeatures.Disable);
 			signature = FoldPresentation(signature, lighting.HalfResolutionAmbientOcclusion ? 1u : 0u);
+			signature = FoldPresentation(signature, static_cast<uint64_t>(lighting.ScreenSpaceReflections));
 			signature = FoldPresentation(signature, lighting.PassCount);
 			for (size_t index = 0; index < lighting.PassCount; ++index) {
 				const auto &pass = lighting.Passes[index];
@@ -818,6 +819,10 @@ namespace engine::render {
 			objects = FoldPresentation(objects, view.EyeRig);
 			objects = FoldPresentationSpan(objects, view.EyeHiddenRows);
 			objects = FoldPresentation(objects, view.Pipeline.Id());
+			// Wet surfaces change on the clock alone while rain falls or any dries.
+			objects = FoldPresentationObject(objects, view.RainSeconds);
+			objects = FoldPresentationObject(objects, view.RainMillimetresPerHour);
+			objects = FoldPresentationObject(objects, view.RainExposureExtentMetres);
 			// GroundGrid has padding after Enabled. Hash its visible fields so a
 			// fresh View with identical authored values keeps the same cache key.
 			objects = FoldGroundGrid(objects, view.Grid);

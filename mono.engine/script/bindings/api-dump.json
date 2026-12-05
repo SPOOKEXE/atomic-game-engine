@@ -105,7 +105,7 @@
 				{"kind":"method","name":"GetVertexSkin","parameters":[{"name":"vertex","type":"number"}],"returns":"{ Joints: {number}, Weights: {number} }?"},
 				{"kind":"method","name":"GetVertexVelocity","parameters":[{"name":"vertex","type":"number"}],"returns":"Vector3?"},
 				{"kind":"method","name":"GetVolumeRatio","parameters":[],"returns":"number?"},
-				{"kind":"method","name":"GetWetness","parameters":[{"name":"point","type":"Vector3?"}],"returns":"{ Covered: number, Drops: number, Film: number, Readings: number, Soak: number }"},
+				{"kind":"method","name":"GetWetness","parameters":[{"name":"at","type":"(Vector2 | Vector3)?"}],"returns":"{ Covered: number, Drops: number, Film: number, Readings: number, Soak: number }"},
 				{"kind":"method","name":"HasComponent","parameters":[{"name":"component","type":"string"}],"returns":"boolean"},
 				{"kind":"method","name":"HasTag","parameters":[{"name":"tag","type":"string"}],"returns":"boolean"},
 				{"kind":"event","name":"InputBegan","type":"GuiSignal","parameters":[]},
@@ -2740,7 +2740,8 @@
 				{"kind":"property","name":"OutdoorAmbient","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
 				{"kind":"property","name":"PostProcessShader","type":"string","writable":true,"valueType":"Name","storage":"resource"},
 				{"kind":"property","name":"RenderFeatureDisableMask","type":"number","writable":true,"valueType":"int32","storage":"computed"},
-				{"kind":"property","name":"RenderFeatureEnableMask","type":"number","writable":true,"valueType":"int32","storage":"computed"}
+				{"kind":"property","name":"RenderFeatureEnableMask","type":"number","writable":true,"valueType":"int32","storage":"computed"},
+				{"kind":"property","name":"ScreenSpaceReflections","type":"Enum.ScreenSpaceReflectionsQuality","writable":true,"valueType":"Enum.ScreenSpaceReflectionsQuality","storage":"computed"}
 			]
 		},
 		{
@@ -4861,6 +4862,14 @@
 				{"name":"Tile","value":2},
 				{"name":"Fit","value":3},
 				{"name":"Crop","value":4}
+			]
+		},
+		{
+			"name": "ScreenSpaceReflectionsQuality",
+			"items": [
+				{"name":"Off","value":0},
+				{"name":"Half","value":1},
+				{"name":"Full","value":2}
 			]
 		},
 		{

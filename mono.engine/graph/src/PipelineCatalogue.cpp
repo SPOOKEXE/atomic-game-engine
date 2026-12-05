@@ -508,6 +508,8 @@ namespace engine::graph {
 				spec.Kind,
 				{"world",
 				 "shadow",
+				 "rain-exposure",
+				 "surface-wetness",
 				 "camera",
 				 "entities",
 				 "cull-frustum",
@@ -841,11 +843,37 @@ namespace engine::graph {
 			 {{"surface", K::Colour, HDR, true, "Root mirror radiance."}},
 			 "Captures a bounded mirror tree in child-first order, before composition."},
 
+			{"rain-exposure",
+			 "Rain exposure",
+			 C::Draw,
+			 S::World,
+			 {{"entities", K::Entities, F::R8, false, "The casters that shelter what is under them."},
+			  {"meshes", K::Buffer, F::R8, true, "Resident ranges and world upload completion."}},
+			 // A token: the map is the renderer's own, sized by `Workspace`, not the view.
+			 {{"rain", K::Buffer, F::R8, true, "Depth along the rain's fall over a box round the eye."}},
+			 "Draws the casters along the rain's fall every few frames while it rains, so a surface "
+			 "under a roof reads as sheltered (`engine/rain`).",
+			 false},
+
+			{"surface-wetness",
+			 "Surface wetness",
+			 C::Draw,
+			 S::World,
+			 {{"rain", K::Buffer, F::R8, false, "Where the rain reaches."},
+			  {"meshes", K::Buffer, F::R8, true, "Resident ranges and world upload completion."}},
+			 // A token too: each state image is sized by its SurfaceWetness.
+			 {{"wetness", K::Buffer, F::R8, true, "Each SurfaceWetness part's water over its UVs."}},
+			 "Steps every SurfaceWetness state image: film, soak, drops and dry clock from the rain, "
+			 "splashes and wipes, and the drops a script set.",
+			 false},
+
 			{"gbuffer",
 			 "G-buffer",
 			 C::Draw,
 			 S::View,
 			 {{"shadow", K::Texture, D32, false, "Shadows, if any."},
+			  {"rain", K::Buffer, F::R8, false, "The rain exposure map, if any."},
+			  {"wetness", K::Buffer, F::R8, false, "SurfaceWetness state images, if any."},
 			  {"entities", K::Entities, F::R8, false, "What to fill the buffers from."},
 			  {"instances", K::Buffer, F::R8, false, "The uploaded instance attributes."}},
 			 // The fixed eight attachments include ID planes that the internal occlusion

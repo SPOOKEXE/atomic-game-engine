@@ -2,6 +2,7 @@
 
 #include "WetnessMethods.hpp"
 
+#include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/deform/MeshTracker.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
@@ -85,10 +86,20 @@ namespace engine::script {
 				reading->MeanFilm, reading->MeanSoak, reading->MeanDrops, reading->Readings > 0 ? 1.0f : 0.0f
 			};
 			if (!call.IsNil(0)) {
-				const core::Vector3 point = PointArgument(call, 0, "GetWetness");
-				const auto hit = scene::ClosestOnMesh(store, store.ParentOf(call.Subject()), point);
-				if (!hit) call.Raise("GetWetness needs its parent to be a part with a mesh");
-				values = scene::SampleWetnessReading(*reading, hit->Point.UV);
+				ecs::AttributeValue at;
+				call.ReadAttribute(0, at);
+				core::Vector2 uv;
+				if (at.Type == ecs::PropertyType::Vector2) {
+					uv = at.Vector2;
+				} else {
+					if (at.Type != ecs::PropertyType::Vector3)
+						call.Raise("GetWetness takes a Vector2 UV or a Vector3 point");
+					const core::Vector3 point = at.Vector3;
+					const auto hit = scene::ClosestOnMesh(store, store.ParentOf(call.Subject()), point);
+					if (!hit) call.Raise("GetWetness needs a UV, or a parent whose mesh this world holds");
+					uv = hit->Point.UV;
+				}
+				values = scene::SampleWetnessReading(*reading, uv);
 			}
 		}
 		ScriptValue out(ValueTag::Map);

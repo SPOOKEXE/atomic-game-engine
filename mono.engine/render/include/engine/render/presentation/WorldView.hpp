@@ -159,6 +159,9 @@ namespace engine::render {
 		bool CrossWorld = false;
 		// Long layer stacks' prefixes to bake into their parts' UVs.
 		std::vector<SurfaceBake> Bakes;
+		// `Workspace.RainExposureExtent`, and whether any `SurfaceWetness` is enabled.
+		float RainExposureExtentMetres = 64.0f;
+		bool HasSurfaceWetness = false;
 		// Detached particle data owned by this packet.
 		ParticleFrame Particles;
 		// Device-local generic particles. This is a copied request and field,

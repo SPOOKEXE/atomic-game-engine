@@ -2796,6 +2796,8 @@ namespace engine::scene {
 		RegisterDeviceComponents();
 		// Appended for the same reason: surface wetness and the rain settings.
 		RegisterSurfaceWetnessComponents();
+		// Appended for the same reason. One byte, so the object representation is the format.
+		ecs::Components::Register<ScreenSpaceReflectionSettings>("scene.ScreenSpaceReflectionSettings");
 	}
 
 	void RegisterSceneClasses() {

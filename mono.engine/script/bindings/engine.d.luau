@@ -865,6 +865,9 @@ end
 declare extern type Enum_ScaleType extends EnumItem with
 end
 
+declare extern type Enum_ScreenSpaceReflectionsQuality extends EnumItem with
+end
+
 declare extern type Enum_ScriptLanguage extends EnumItem with
 end
 
@@ -1480,6 +1483,11 @@ declare Enum: {
 		Tile: Enum_ScaleType,
 		Fit: Enum_ScaleType,
 		Crop: Enum_ScaleType,
+	},
+	ScreenSpaceReflectionsQuality: {
+		Off: Enum_ScreenSpaceReflectionsQuality,
+		Half: Enum_ScreenSpaceReflectionsQuality,
+		Full: Enum_ScreenSpaceReflectionsQuality,
 	},
 	ScriptLanguage: {
 		Luau: Enum_ScriptLanguage,
@@ -2230,7 +2238,7 @@ declare extern type Instance with
 	function Splash(self, point: Vector3, radius: number, amount: number?): ()
 	function Wipe(self, point: Vector3, radius: number): ()
 	function SetDrops(self, drops: buffer): ()
-	function GetWetness(self, point: Vector3?): { Film: number, Soak: number, Drops: number, Covered: number, Readings: number }
+	function GetWetness(self, at: (Vector3 | Vector2)?): { Film: number, Soak: number, Drops: number, Covered: number, Readings: number }
 	function Resize(self, width: number, height: number): boolean
 	function DrawRectangle(self, position: Vector2, size: Vector2, colour: Color3, transparency: number?): boolean
 	function DrawLine(self, from: Vector2, to: Vector2, colour: Color3, transparency: number?): boolean
@@ -4243,6 +4251,7 @@ declare extern type Lighting extends Service with
 	write PostProcessShader: string?
 	RenderFeatureDisableMask: number
 	RenderFeatureEnableMask: number
+	ScreenSpaceReflections: Enum_ScreenSpaceReflectionsQuality
 end
 
 declare extern type ReplicatedFirst extends Service with

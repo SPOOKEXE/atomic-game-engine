@@ -18,15 +18,18 @@ using namespace engine;
 using Catch::Approx;
 
 namespace {
-	// The film and soak equations the header states, integrated with
+	// The film and soak equations the header states, with the absorb rate
+	// falling as the soak fills when `saturating`, integrated with
 	// fourth-order Runge-Kutta: a reference that shares no code with the model.
-	scene::WetnessState Integrate(scene::WetnessState state, const scene::WetnessInputs &in, float seconds) {
-		const double fill = scene::WETNESS_FILL_PER_SECOND * in.Exposure * in.Rate * (1.0 - 0.75 * in.Bead);
+	scene::WetnessState
+	Integrate(scene::WetnessState state, const scene::WetnessInputs &in, float seconds, bool saturating) {
+		const double fill = scene::WETNESS_FILL_PER_SECOND * in.Exposure * in.Rate * (1.0 - 0.5 * in.Bead);
 		const double dry = scene::WETNESS_TIME_CONSTANTS / in.DryTime;
 		const double soak = scene::WETNESS_TIME_CONSTANTS / in.SoakTime;
 		const auto derivative = [&](double film, double soaked, double &dFilm, double &dSoak) {
-			dFilm = fill * (1.0 - film) - film * dry - in.Absorb * film;
-			dSoak = in.Absorb * film - soaked * soak;
+			const double absorb = in.Absorb * (saturating ? 1.0 - soaked : 1.0);
+			dFilm = fill * (1.0 - film) - film * dry - absorb * film;
+			dSoak = absorb * film - soaked * soak;
 		};
 		const int steps = 200000;
 		const double h = double(seconds) / steps;
@@ -44,6 +47,13 @@ namespace {
 		state.Soak = static_cast<float>(soaked);
 		return state;
 	}
+
+	scene::WetnessState Stepped(scene::WetnessState state, const scene::WetnessInputs &in, float seconds) {
+		const int frames = static_cast<int>(seconds * 60.0f + 0.5f);
+		for (int frame = 0; frame < frames; ++frame)
+			state = scene::StepWetness(state, in, 1.0f / 60.0f);
+		return state;
+	}
 }
 
 TEST_CASE(
@@ -52,35 +62,50 @@ TEST_CASE(
 	scene::WetnessInputs rain;
 	rain.Exposure = 0.8f;
 	rain.Rate = 1.0f;
-	rain.Absorb = 0.05f;
 	rain.Bead = 0.3f;
 	rain.DryTime = 90.0f;
 	rain.SoakTime = 400.0f;
-	scene::WetnessState stepped;
-	for (int frame = 0; frame < 60 * 60; ++frame)
-		stepped = scene::StepWetness(stepped, rain, 1.0f / 60.0f);
+	// Film alone: frame steps against the closed form, and the closed form
+	// against the stated equation.
+	const auto stepped = Stepped({}, rain, 60.0f);
 	const auto closed = scene::WetnessAfter({}, rain, 60.0f);
 	CHECK(stepped.Film == Approx(closed.Film).epsilon(0.01));
-	CHECK(stepped.Soak == Approx(closed.Soak).epsilon(0.01));
-	// The closed form itself solves the stated equations.
-	const auto reference = Integrate({}, rain, 60.0f);
+	const auto reference = Integrate({}, rain, 60.0f, false);
 	CHECK(closed.Film == Approx(reference.Film).epsilon(0.001));
-	CHECK(closed.Soak == Approx(reference.Soak).epsilon(0.001));
 	CHECK(closed.Film > 0.5f);
-	CHECK(closed.Soak > 0.1f);
 
-	// Drying from that state, with a soak and film relaxing at nearly one rate.
+	// With a soak: the closed form solves the linear pair, and the frame steps
+	// follow the saturating pair they hold the absorb rate of.
+	rain.Absorb = 0.05f;
+	const auto linear = scene::WetnessAfter({}, rain, 60.0f);
+	const auto linearReference = Integrate({}, rain, 60.0f, false);
+	CHECK(linear.Film == Approx(linearReference.Film).epsilon(0.001));
+	CHECK(linear.Soak == Approx(linearReference.Soak).epsilon(0.001));
+	const auto soaking = Stepped({}, rain, 60.0f);
+	const auto saturating = Integrate({}, rain, 60.0f, true);
+	CHECK(soaking.Film == Approx(saturating.Film).epsilon(0.01));
+	CHECK(soaking.Soak == Approx(saturating.Soak).epsilon(0.01));
+	CHECK(soaking.Soak > 0.1f);
+	CHECK(soaking.Soak < linear.Soak);
+
+	// Drying from there, with the film and soak relaxing at nearly one rate.
 	scene::WetnessInputs dry = rain;
 	dry.Rate = 0.0f;
 	dry.Absorb = 0.0f;
-	scene::WetnessState drying = closed;
-	for (int frame = 0; frame < 60 * 60; ++frame)
-		drying = scene::StepWetness(drying, dry, 1.0f / 60.0f);
-	const auto dried = scene::WetnessAfter(closed, dry, 60.0f);
+	const auto drying = Stepped(soaking, dry, 60.0f);
+	const auto dried = scene::WetnessAfter(soaking, dry, 60.0f);
 	CHECK(drying.Film == Approx(dried.Film).epsilon(0.01));
 	CHECK(drying.Soak == Approx(dried.Soak).epsilon(0.01));
-	const auto equalRates = Integrate(closed, dry, 60.0f);
-	CHECK(dried.Soak == Approx(equalRates.Soak).epsilon(0.001));
+	CHECK(dried.Soak == Approx(Integrate(soaking, dry, 60.0f, false).Soak).epsilon(0.001));
+
+	// A thirsty fabric soaks toward full, never past it.
+	scene::WetnessInputs thirsty{
+		.Exposure = 1.0f, .Rate = 1.0f, .Absorb = 2.0f, .Bead = 0.0f, .SoakTime = 600.0f
+	};
+	const auto full = Stepped({}, thirsty, 120.0f);
+	CHECK(full.Soak <= 1.0f);
+	CHECK(full.Soak > 0.95f);
+	CHECK(full.Film > 0.6f);
 }
 
 TEST_CASE(
