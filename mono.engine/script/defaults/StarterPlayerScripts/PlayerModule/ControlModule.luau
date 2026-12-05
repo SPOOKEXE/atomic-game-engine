@@ -323,7 +323,11 @@ local function clickTo(point: Vector2)
 	local size = screenSize()
 	if size.X <= 0 then
 		-- No touch GUI has been laid out; build one to learn the screen's size.
+		-- A mouse click keeps its jump button hidden until a touch shows it.
 		buildTouchGui()
+		if jumpButton ~= nil and UserInputService:GetLastInputType() ~= Enum.UserInputType.Touch then
+			jumpButton.Visible = false
+		end
 		size = screenSize()
 	end
 	local origin, direction = screenRay(point, size)

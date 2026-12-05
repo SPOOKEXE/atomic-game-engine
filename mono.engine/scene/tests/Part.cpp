@@ -606,6 +606,16 @@ TEST_CASE("LocalTransparency is read-only and written through its own door", "[s
 	// bypass of `AdoptOnly`, only the one field that was never going to be
 	// sent in the first place.
 	CHECK_FALSE(Write(store, part, "LocalTransparency", 0.2f));
+
+	// A replicated part arrives without the row, since it is never sent; the
+	// door adds it. Something that is not a part still has no fade.
+	store.Remove<engine::scene::LocalTransparency>(part);
+	REQUIRE(SetLocalTransparency(store, part, 0.6f));
+	CHECK(LocalTransparencyOf(store, part) == 0.6f);
+	store.SetAdoptOnly(false);
+	const Entity folder = store.CreateInstance(Classes::Find(Name("Folder")));
+	REQUIRE(folder != engine::ecs::NULL_ENTITY);
+	CHECK_FALSE(SetLocalTransparency(store, folder, 0.6f));
 }
 
 TEST_CASE("Face is an enum, so a misspelling is refused where it was written", "[scene][part]") {

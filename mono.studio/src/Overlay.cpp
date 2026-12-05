@@ -31,6 +31,7 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/Input.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/spatial/Query.hpp>
 #include <engine/ui/Theme.hpp>
@@ -2931,6 +2932,15 @@ namespace studio {
 			}
 			if (const auto *local = store.Resource<engine::scene::LocalPlayer>(); local != nullptr) {
 				request.Viewer = local->Instance;
+			}
+
+			// `UserInputService:GetMouseLocation()` in a played client is this
+			// canvas-space pointer, the same space its `ScreenGui`s are laid
+			// out in. Only the selected panel moves it, as only it has the keys.
+			if (selected && IsReplicaWorld(shown)) {
+				if (auto *input = store.ResourceMutable<engine::scene::InputState>(); input != nullptr) {
+					input->MousePosition = pointer.Position;
+				}
 			}
 
 			// **Per panel, because a panel is a canvas with its own camera.**

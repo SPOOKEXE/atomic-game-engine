@@ -73,11 +73,17 @@ namespace engine::scene {
 	}
 
 	bool SetLocalTransparency(ecs::Store &store, ecs::Entity instance, float value) {
-		LocalTransparency *local = store.GetMutable<LocalTransparency>(instance);
-		if (local == nullptr) {
+		if (LocalTransparency *local = store.GetMutable<LocalTransparency>(instance)) {
+			local->Value = value;
+			return true;
+		}
+		// A replicated part arrives without the row, because it is never sent.
+		const ecs::ClassId basePart = ecs::Classes::Find(core::Name("BasePart"));
+		if (!store.Alive(instance) || !basePart.IsValid() ||
+			!ecs::Classes::IsA(store.ClassOf(instance), basePart)) {
 			return false;
 		}
-		local->Value = value;
+		store.Set(instance, LocalTransparency{value});
 		return true;
 	}
 
