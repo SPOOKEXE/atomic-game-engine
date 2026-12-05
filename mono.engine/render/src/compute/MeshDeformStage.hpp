@@ -44,7 +44,7 @@ namespace engine::render {
 		uint32_t Vertices = 0;
 		// Compute dispatches recorded.
 		uint32_t Dispatches = 0;
-		// Wall milliseconds from submit to the fence, when measured.
+		// Device milliseconds of the latest timed stage, from timestamps.
 		double DeviceMilliseconds = -1.0;
 	};
 

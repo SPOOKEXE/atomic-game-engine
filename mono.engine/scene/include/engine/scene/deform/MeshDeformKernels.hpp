@@ -174,8 +174,9 @@ namespace engine::scene::meshdeform {
 		const Contactor &contactor, std::span<const Brick> bricks, const glm::vec3 &point, glm::vec3 &gradient
 	);
 
-	// `k(r) = (r / r0) exp(1 - r / r0)`, the rim profile, peaking at r0.
-	float RimProfile(float distance, float peak);
+	// `k(r) = (r / r0) exp(1 - r / r0)` with `r0 = 0.3 R`, the rim profile
+	// peaking at r0, faded to zero over the last 30% of the patch radius R.
+	float RimProfile(float distance, float patch);
 
 	// Per-vertex inputs of a SkinContact.
 	struct ContactInputs {

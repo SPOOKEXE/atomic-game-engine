@@ -26,8 +26,9 @@ namespace engine::render {
 	void PublishMeshDeformReadbacks(Renderer &renderer, ecs::Store &store, core::Name world);
 
 	// Parts deformed, vertices stored and dispatches recorded by the last frame's
-	// stage, and the device milliseconds it took when `ENGINE_DEFORM_TIMING` is
-	// set (negative otherwise).
+	// stage, and the device milliseconds of the most recent stage whose
+	// timestamps resolved (negative before any), measured while the renderer
+	// profiles at its full tier or with `ENGINE_DEFORM_TIMING` set.
 	struct MeshDeformFrame {
 		uint32_t Parts = 0;
 		uint32_t Vertices = 0;

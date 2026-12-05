@@ -56,7 +56,7 @@ void main() {
 	float dt = max(deform.B.x, 0.0), falloff = deform.B.y;
 	if (head.w == 2.0 && weightSum > 0.0 && bulge > 0.0) {
 		float contactDepth = detail.y / max(falloff, 1e-6);
-		float rise = bulge * volume * RimProfile(detail.x, 0.3 * detail.y) / weightSum;
+		float rise = bulge * volume * RimProfile(detail.x, detail.y) / weightSum;
 		target += normal * min(rise, contactDepth / 3.0);
 	}
 	vec4 held = state.rows[vertex * 2u];

@@ -811,10 +811,13 @@ namespace engine::scene::meshdeform {
 		return distance;
 	}
 
-	float RimProfile(float distance, float peak) {
+	float RimProfile(float distance, float patch) {
+		const float peak = 0.3f * patch;
 		if (!(peak > 0.0f) || distance <= 0.0f) return 0.0f;
 		const float r = distance / peak;
-		return r * std::exp(1.0f - r);
+		// Faded out over the patch's last 30%, so the rim meets the untouched skin
+		// without a step where the patch ends.
+		return r * std::exp(1.0f - r) * (1.0f - Smoothstep(0.7f * patch, patch, distance));
 	}
 
 	void FindSelfContacts(
@@ -964,7 +967,7 @@ namespace engine::scene::meshdeform {
 			const glm::vec3 n = vertex < inputs.Normals.size() ? inputs.Normals[vertex] : glm::vec3(0.0f);
 			volume -= topology.VertexArea[vertex] * glm::dot(u[vertex], n);
 			if (!fixed[vertex])
-				weightSum += topology.VertexArea[vertex] * RimProfile(reach[vertex], 0.3f * patch[vertex]);
+				weightSum += topology.VertexArea[vertex] * RimProfile(reach[vertex], patch[vertex]);
 		}
 		volume = std::max(volume, 0.0f);
 		out.Target.assign(count, glm::vec3(0.0f));
@@ -973,8 +976,7 @@ namespace engine::scene::meshdeform {
 			if (!fixed[vertex] && weightSum > 0.0f && settings.Bulge > 0.0f) {
 				const glm::vec3 n = vertex < inputs.Normals.size() ? inputs.Normals[vertex] : glm::vec3(0.0f);
 				const float contactDepth = patch[vertex] / std::max(settings.Falloff, 1e-6f);
-				float rise =
-					settings.Bulge * volume * RimProfile(reach[vertex], 0.3f * patch[vertex]) / weightSum;
+				float rise = settings.Bulge * volume * RimProfile(reach[vertex], patch[vertex]) / weightSum;
 				rise = std::min(rise, contactDepth / 3.0f);
 				target += n * rise;
 			}

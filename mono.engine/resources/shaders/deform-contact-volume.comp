@@ -25,10 +25,11 @@ layout(set = 1, binding = 0, std430) writeonly buffer Sums {
 	vec4 rows[];
 } sums;
 
-float RimProfile(float distance, float peak) {
+float RimProfile(float distance, float radius) {
+	float peak = 0.3 * radius;
 	if (!(peak > 0.0) || distance <= 0.0) return 0.0;
 	float r = distance / peak;
-	return r * exp(1.0 - r);
+	return r * exp(1.0 - r) * (1.0 - smoothstep(0.7 * radius, radius, distance));
 }
 
 shared vec2 partial[256];
@@ -42,7 +43,7 @@ void main() {
 		float area = TopologyFloat(TOPOLOGY_VERTEX_AREA, vertex);
 		vec3 u = displacement.rows[vertex].xyz;
 		sum.x -= area * dot(u, deformed.rows[vertex * 3u + 1u].xyz);
-		if (head.w == 2.0) sum.y += area * RimProfile(detail.x, 0.3 * detail.y);
+		if (head.w == 2.0) sum.y += area * RimProfile(detail.x, detail.y);
 	}
 	partial[lane] = sum;
 	barrier();

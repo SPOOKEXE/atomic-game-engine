@@ -80,11 +80,13 @@ vec4 NearestContactor(vec3 point, uint count, out uint index) {
 	return best;
 }
 
-// `k(r) = (r / r0) exp(1 - r / r0)`, the rim profile peaking at r0.
-float RimProfile(float distance, float peak) {
+// `k(r) = (r / r0) exp(1 - r / r0)` with `r0 = 0.3 R`, the rim profile peaking at
+// r0, faded to zero over the last 30% of the patch radius R.
+float RimProfile(float distance, float radius) {
+	float peak = 0.3 * radius;
 	if (!(peak > 0.0) || distance <= 0.0) return 0.0;
 	float r = distance / peak;
-	return r * exp(1.0 - r);
+	return r * exp(1.0 - r) * (1.0 - smoothstep(0.7 * radius, radius, distance));
 }
 
 #endif

@@ -606,12 +606,38 @@ local function Offsets(positions: { Vector3 }, rest: { Vector3 }): number
 	return largest
 end
 
+-- Where each pressing ball was, by world time, so a readback a few frames old
+-- is measured against the ball as that frame drew it.
+local ballTrails: { [BasePart]: { { Time: number, Position: Vector3 } } } = {}
+local function Trail(ball: BasePart, now: number)
+	local trail = ballTrails[ball] or {}
+	ballTrails[ball] = trail
+	table.insert(trail, { Time = now, Position = ball.Position })
+	while #trail > 120 do
+		table.remove(trail, 1)
+	end
+end
+local function BallAt(ball: BasePart, at: number): Vector3
+	local trail = ballTrails[ball]
+	if trail == nil then
+		return ball.Position
+	end
+	local best = ball.Position
+	for _, sample in trail do
+		if sample.Time <= at + 1e-6 then
+			best = sample.Position
+		end
+	end
+	return best
+end
+
 local function MeasureHold(part: MeshPart, shape: Shape, rest: { Vector3 }, areas: { number }, restVolume: number, ball: BasePart, radius: number, label: string)
 	local positions = part:GetDeformedPositionsAsync()
-	if part:GetDeformedReadTime() < 0 or #positions ~= #rest then
+	local readAt = part:GetDeformedReadTime()
+	if readAt < 0 or #positions ~= #rest then
 		return 0
 	end
-	local centre = ball.Position
+	local centre = BallAt(ball, readAt)
 	local inside, dent, rim = 0, 0, 0
 	for i, p in positions do
 		inside = math.max(inside, radius - (p - centre).Magnitude)
@@ -866,6 +892,7 @@ RunService.Heartbeat:Connect(function()
 	-- Press face.
 	local place, stage = PressPlace(elapsed)
 	presser.Position = place
+	Trail(presser, now)
 	if stage == "hold" then
 		releasedAt = -1
 		recovered = false
@@ -952,6 +979,7 @@ RunService.Heartbeat:Connect(function()
 		local t = elapsed % 2
 		local touching = EXTREME.X + HEAD_RX + 0.7 - 0.9
 		deepBall.Position = Vector3.new(touching, EXTREME.Y + 0.8 * math.sin(t * math.pi * 2), EXTREME.Z)
+		Trail(deepBall, now)
 		if t > 1.9 and elapsed > nextFace then
 			nextFace = elapsed + 1
 			MeasureHold(deepHead, extremeShape, extremeRest, extremeAreas, extremeVolume, deepBall, 0.7, "extreme head")

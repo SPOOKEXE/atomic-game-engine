@@ -7,10 +7,12 @@
 #include "RendererState.hpp"
 #include "compute/ComputeGraph.hpp"
 #include "compute/ScriptComputeBridge.hpp"
+#include "diagnostics/VulkanTimestamps.hpp"
 #include "presentation/InstancePacking.hpp"
 #include "resources/GpuHeap.hpp"
 
 #include <engine/core/Clock.hpp>
+#include <engine/core/GpuFrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
@@ -280,6 +282,12 @@ namespace engine::render {
 		std::map<std::pair<uint32_t, uint64_t>, Published> Positions;
 		std::map<std::pair<uint32_t, uint64_t>, PublishedContacts> Contacts;
 		MeshDeformStatistics Statistics;
+		// Device time from timestamps around the stage's work, collected when
+		// resolved (never waited for), reported to the GPU frame graph, and
+		// logged every two seconds with `ENGINE_DEFORM_TIMING` set.
+		VulkanTimestamps Timestamps;
+		bool TimestampsProbed = false;
+		std::vector<uint32_t> TimedSlots;
 		bool Timing = std::getenv("ENGINE_DEFORM_TIMING") != nullptr;
 		double TimingLogged = 0.0;
 		std::vector<double> TimingSamples;
@@ -481,6 +489,8 @@ namespace engine::render {
 			const Uniforms &base
 		);
 		void Poll();
+		void PollTimings();
+		void LogTimings();
 	};
 
 	bool MeshDeformStage::State::BuildStatic(
@@ -1116,6 +1126,44 @@ namespace engine::render {
 		if (copy != nullptr) SDL_EndGPUCopyPass(copy);
 	}
 
+	void MeshDeformStage::State::PollTimings() {
+		for (auto at = TimedSlots.begin(); at != TimedSlots.end();) {
+			std::array<double, VulkanTimestamps::MARKS> times{};
+			uint32_t count = 0;
+			if (!Timestamps.Collect(*at, times.data(), count)) {
+				++at;
+				continue;
+			}
+			at = TimedSlots.erase(at);
+			if (count < 2) continue;
+			// The device's timestamp period puts these in nanoseconds.
+			const double milliseconds = VulkanTimestamps::Between(times.data(), 0, count - 1) * 1e-6;
+			Statistics.DeviceMilliseconds = milliseconds;
+			core::GpuFrameGraph::Report("gpu mesh deform", static_cast<float>(milliseconds));
+			if (Timing) TimingSamples.push_back(milliseconds);
+		}
+	}
+
+	void MeshDeformStage::State::LogTimings() {
+		if (!Timing || TimingSamples.empty()) return;
+		const double now = double(core::Clock::Nanoseconds()) * 1e-9;
+		if (now - TimingLogged < 2.0) return;
+		std::vector<double> sorted = TimingSamples;
+		std::sort(sorted.begin(), sorted.end());
+		ENGINE_INFO(
+			"mesh deform: {} parts, {} vertices, {} dispatches, device {:.3f} ms median, {:.3f} ms worst of "
+			"{}",
+			Statistics.Parts,
+			Statistics.Vertices,
+			Statistics.Dispatches,
+			sorted[sorted.size() / 2],
+			sorted.back(),
+			sorted.size()
+		);
+		TimingSamples.clear();
+		TimingLogged = now;
+	}
+
 	void MeshDeformStage::State::Poll() {
 		for (auto at = InFlight.begin(); at != InFlight.end();) {
 			if (!SDL_QueryGPUFence(Device(), at->Fence)) {
@@ -1176,8 +1224,11 @@ namespace engine::render {
 		State &state = *Held;
 		ENGINE_PROFILE_CAT("mesh deform", core::ProfileCategory::Render);
 		state.Frame++;
+		const double lastDevice = state.Statistics.DeviceMilliseconds;
 		state.Statistics = {};
+		state.Statistics.DeviceMilliseconds = lastDevice;
 		state.Poll();
+		state.PollTimings();
 		for (auto &[key, entry] : state.Entries)
 			entry.Record = NONE;
 		for (auto at = state.Entries.begin(); at != state.Entries.end();) {
@@ -1355,6 +1406,16 @@ namespace engine::render {
 		if (!state.FlushStaging(command)) {
 			SDL_CancelGPUCommandBuffer(command);
 			return;
+		}
+		// Timed while something reads device time, or on request.
+		uint32_t timing = VulkanTimestamps::NO_SLOT;
+		if (state.Timing || state.Host.ProfileTier == ProfilingTier::Full) {
+			if (!state.TimestampsProbed) {
+				state.TimestampsProbed = true;
+				state.Timestamps.Probe(state.Device());
+			}
+			timing = state.Timestamps.Begin(command);
+			if (timing != VulkanTimestamps::NO_SLOT) state.Timestamps.Mark(command);
 		}
 		std::vector<Pending::Slice> slices;
 		uint32_t readbackBytes = 0;
@@ -1571,45 +1632,23 @@ namespace engine::render {
 				pending.Slices = std::move(slices);
 			}
 		}
-		const bool fenced = pending.Transfer != nullptr || state.Timing;
-		if (state.Timing) SDL_WaitForGPUIdle(state.Device());
-		const uint64_t started = core::Clock::Nanoseconds();
-		if (!fenced) {
+		if (timing != VulkanTimestamps::NO_SLOT) {
+			state.Timestamps.Mark(command);
+			state.Timestamps.Submitted(timing);
+			state.TimedSlots.push_back(timing);
+		}
+		state.LogTimings();
+		if (pending.Transfer == nullptr) {
 			SDL_SubmitGPUCommandBuffer(command);
 			return;
 		}
 		SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
 		if (fence == nullptr) {
-			if (pending.Transfer != nullptr) gpu::ReleaseTransferBuffer(state.Device(), pending.Transfer);
+			gpu::ReleaseTransferBuffer(state.Device(), pending.Transfer);
 			return;
 		}
-		if (state.Timing) {
-			SDL_WaitForGPUFences(state.Device(), true, &fence, 1);
-			state.Statistics.DeviceMilliseconds = double(core::Clock::Nanoseconds() - started) * 1e-6;
-			state.TimingSamples.push_back(state.Statistics.DeviceMilliseconds);
-			const double now = double(core::Clock::Nanoseconds()) * 1e-9;
-			if (now - state.TimingLogged > 2.0 && !state.TimingSamples.empty()) {
-				std::vector<double> sorted = state.TimingSamples;
-				std::sort(sorted.begin(), sorted.end());
-				ENGINE_INFO(
-					"mesh deform: {} parts, {} vertices, {} dispatches, device {:.3f} ms median, {:.3f} ms "
-					"worst of {}",
-					state.Statistics.Parts,
-					state.Statistics.Vertices,
-					state.Statistics.Dispatches,
-					sorted[sorted.size() / 2],
-					sorted.back(),
-					sorted.size()
-				);
-				state.TimingSamples.clear();
-				state.TimingLogged = now;
-			}
-		}
-		if (pending.Transfer != nullptr) {
-			pending.Fence = fence;
-			state.InFlight.push_back(std::move(pending));
-		} else
-			SDL_ReleaseGPUFence(state.Device(), fence);
+		pending.Fence = fence;
+		state.InFlight.push_back(std::move(pending));
 	}
 
 	uint32_t MeshDeformStage::SkinWord(core::Name world, uint64_t source, const MeshEntry &mesh) const {
@@ -1682,6 +1721,8 @@ namespace engine::render {
 			gpu::ReleaseTransferBuffer(state.Device(), pending.Transfer);
 		}
 		state.InFlight.clear();
+		state.Timestamps.Shutdown();
+		state.TimedSlots.clear();
 		for (auto &[key, entry] : state.Entries)
 			state.Release(entry);
 		state.Entries.clear();
