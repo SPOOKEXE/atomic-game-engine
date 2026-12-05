@@ -1144,6 +1144,11 @@ namespace engine::replication {
 			// Reliable resource overlays already queued, by encoded value. The
 			// resource path is checked every tick, so unchanged bytes need no retry.
 			std::vector<std::optional<uint64_t>> OversizeResourceHashes;
+			// Encoded hash of the attribute table last offered to this client.
+			// The table is selected per client from its visible entities, so the
+			// world-wide `ResourceChanged` cannot say whether this client's copy
+			// moved; an equal hash with nothing unconfirmed is not offered again.
+			std::optional<uint64_t> AttributeTableHash;
 		};
 
 		// One entity's value for one component, built and waiting for a place

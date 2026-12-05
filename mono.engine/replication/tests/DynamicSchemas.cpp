@@ -386,6 +386,52 @@ TEST_CASE(
 	CHECK(received.Double == 71);
 }
 
+TEST_CASE("an unchanged attribute table is not resent on quiet ticks", "[replication][schema]") {
+	Link link;
+	ecs::RegisterAttributeComponents();
+	for (const auto &component : replication::DefaultReplicatedComponents())
+		link.Authority.Replicate(core::Name(component.Name), component.Detection, component.Resource);
+	const auto entity = link.Server.Create();
+	link.Server.Set(entity, Anchor{1});
+	ecs::AttributeValue value;
+	value.Type = ecs::PropertyType::Double;
+	value.Double = 7;
+	REQUIRE(ecs::SetAttribute(link.Server, entity, core::Name("Value"), value));
+	link.Steps();
+	REQUIRE(link.Replica.Joined());
+
+	// Counts deltas carrying the table among messages delivered since `from`.
+	const auto carried = [&](size_t from) {
+		size_t count = 0;
+		for (size_t index = from; index < link.Delivered.size(); ++index) {
+			core::ByteReader reader(link.Delivered[index]);
+			replication::Message parsed;
+			REQUIRE(replication::ReadMessage(reader, parsed));
+			if (parsed.Kind != replication::MessageKind::Delta) continue;
+			for (const auto &component : parsed.Delta.Components)
+				count += component.Component == core::Name("ecs.AttributeTable") ? 1 : 0;
+		}
+		return count;
+	};
+
+	size_t quiet = link.Delivered.size();
+	link.Steps(16);
+	CHECK(carried(quiet) == 0);
+
+	// A real change still crosses, once, and then goes quiet again.
+	value.Double = 8;
+	REQUIRE(ecs::SetAttribute(link.Server, entity, core::Name("Value"), value));
+	const size_t changed = link.Delivered.size();
+	link.Steps(4);
+	CHECK(carried(changed) >= 1);
+	ecs::AttributeValue received;
+	REQUIRE(ecs::GetAttribute(link.Client, entity, core::Name("Value"), received));
+	CHECK(received.Double == 8);
+	quiet = link.Delivered.size();
+	link.Steps(16);
+	CHECK(carried(quiet) == 0);
+}
+
 TEST_CASE("post-join entities remain auditable with an observed resource", "[replication][schema]") {
 	replication::AuthoritySettings settings;
 	settings.Audit.Enabled = true;

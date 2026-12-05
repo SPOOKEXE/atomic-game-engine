@@ -2592,11 +2592,19 @@ namespace engine::replication {
 					if (const void *value = store.ResourceById(id)) {
 						if (attributes) {
 							const auto selected = ecs::SelectAttributes(store, lane.Visible);
-							offer(ecs::NULL_ENTITY, &selected);
+							core::ByteWriter encoded;
+							WriteValue(encoded, descriptor, &selected);
+							const uint64_t hash = HashBytes(encoded.Bytes().data(), encoded.Bytes().size());
+							if (hash != client.AttributeTableHash || unconfirmed.Size() != 0) {
+								client.AttributeTableHash = hash;
+								offer(ecs::NULL_ENTITY, &selected);
+							}
 						} else
 							offer(ecs::NULL_ENTITY, value);
-					} else if (crossing.ResourceChanged || unconfirmed.Size() != 0)
+					} else if (crossing.ResourceChanged || unconfirmed.Size() != 0) {
+						if (attributes) client.AttributeTableHash.reset();
 						offer(ecs::NULL_ENTITY, nullptr, true);
+					}
 				}
 				if (component.Entities.empty() && component.Removed.empty() && component.PoseCount == 0) {
 					lane.Candidates.resize(before);
