@@ -4,6 +4,7 @@
 #include "PartInternal.hpp"
 
 #include <engine/scene/SurfaceAppearance.hpp>
+#include <engine/scene/environment/SurfaceWetness.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 
 namespace engine::scene {
@@ -931,6 +932,8 @@ namespace engine::scene {
 			RegisterBoneControllerClasses(instance);
 			// Wormhole mouths. Appended to keep existing class ids.
 			RegisterWormholeClasses(pvInstance);
+			// Surface wetness. Appended to keep existing class ids.
+			RegisterSurfaceWetnessClasses(instance);
 
 			return part;
 		}

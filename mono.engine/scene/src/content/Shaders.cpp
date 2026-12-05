@@ -191,6 +191,36 @@ namespace engine::scene {
 		return module;
 	}
 
+	std::optional<std::string_view> StockShaderModule(std::string_view name) {
+		// Lagarde's wet response over whatever the stack has so far. On an
+		// upward face with `wetPuddles` set, the soaked water is the standing
+		// level and fills the height map's hollows first.
+		static constexpr std::string_view WET = R"glsl(#include "engine/wet"
+#pragma parameter float wetPuddles = 0
+void Layer(SurfaceInput i, inout SurfaceOutput o) {
+	vec4 state = SurfaceWetnessAt(i);
+	if (wetPuddles > 0.5) {
+		float height = lighting.Surface.z > 0.5 ? texture(heightMap, i.UV).r : o.Height;
+		float water = PuddleWater(state.y, height, height);
+		ApplyWetness(o, max(state.x, water), state.y, WetnessPorosity());
+		ApplyStandingWater(o, i, water);
+	} else {
+		ApplyWetness(o, state.x, state.y, WetnessPorosity());
+	}
+}
+)glsl";
+		// Drops drawn as lenses, procedural and from `SetDrops`.
+		static constexpr std::string_view RAIN_DROPS = R"glsl(#include "engine/raindrops"
+#pragma parameter float dropsMetresPerUv = 0
+void Layer(SurfaceInput i, inout SurfaceOutput o) {
+	ApplyRainDrops(o, i, dropsMetresPerUv);
+}
+)glsl";
+		if (name == "Wet") return WET;
+		if (name == "RainDrops") return RAIN_DROPS;
+		return std::nullopt;
+	}
+
 	ShaderText ShaderModuleTextOf(ecs::Store &store, const core::Name &name) {
 		if (!name.IsValid()) return {};
 		const ecs::ClassId moduleClass = ShaderModuleClass();
@@ -200,7 +230,14 @@ namespace engine::scene {
 			if (found == ecs::NULL_ENTITY || entity.Id < found.Id) found = entity;
 		});
 		const ShaderSource *held = found == ecs::NULL_ENTITY ? nullptr : store.Get<ShaderSource>(found);
-		if (held == nullptr) return {};
+		if (held == nullptr) {
+			// A world's own module of the name wins; the stock one answers otherwise.
+			const auto stock = StockShaderModule(name.Text());
+			if (!stock) return {};
+			return ShaderText{
+				.Code = std::string(*stock), .StoreIdentity = store.Identity(), .Revision = 1, .Found = true
+			};
+		}
 		return ShaderText{
 			.Code = held->Code,
 			.StoreIdentity = store.Identity(),

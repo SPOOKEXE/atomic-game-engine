@@ -44,6 +44,11 @@ namespace engine::weather {
 		float HailGrowth = 0.0f;
 	};
 
+	// Terminal fall speed of rain, snow and hail in metres per second, in that
+	// order. The precipitation particles fall at them and the rain map is drawn
+	// along the first.
+	inline constexpr std::array<float, 3> TERMINAL_METRES_PER_SECOND{9.0f, 1.5f, 18.0f};
+
 	// Explicit precedence per atmosphere property. Other authored appearance is preserved.
 	enum class ResponsePrecedence : uint8_t {
 		// Preserve the inherited authored control exactly.
@@ -87,6 +92,9 @@ namespace engine::weather {
 	[[nodiscard]] PrecipitationSample VisiblePrecipitation(
 		const PrecipitationSample &sample, bool occluded, float distanceMetres, float maximumDistanceMetres
 	);
+	// The unit direction rain falls along at a sample: down at its terminal
+	// speed, carried by the horizontal wind.
+	[[nodiscard]] core::Vector3 RainDirection(const ConsumerSample &sample);
 	// Pure adapter to the existing generic GPU field. Groups are liquid, snow and hail.
 	// Ninety-six weighted spawn samples preserve rate ratios; occlusion is already applied by caller.
 	// `authored`, when given, is the field a `GpuParticleSource` links to this

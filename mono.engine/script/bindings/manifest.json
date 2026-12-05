@@ -2270,6 +2270,26 @@
 			]
 		},
 		{
+			"name": "SurfaceWetness",
+			"parent": "Instance",
+			"constructible": true,
+			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.SurfaceWetness", "scene.SurfaceWetnessDrops", "scene.SurfaceWetnessReading", "scene.SurfaceWetnessStrokes"],
+			"properties": [
+				{"name": "Absorb", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SurfaceWetness"], "writes": ["scene.SurfaceWetness"]},
+				{"name": "Bead", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SurfaceWetness"], "writes": ["scene.SurfaceWetness"]},
+				{"name": "DryTime", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SurfaceWetness"], "writes": ["scene.SurfaceWetness"]},
+				{"name": "Enabled", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.SurfaceWetness"], "writes": ["scene.SurfaceWetness"]},
+				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
+				{"name": "Parent", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["ecs.Hierarchy"], "writes": ["ecs.Hierarchy"]},
+				{"name": "Porosity", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SurfaceWetness"], "writes": ["scene.SurfaceWetness"]},
+				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
+				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
+				{"name": "Resolution", "type": "int32", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SurfaceWetness"], "writes": ["scene.SurfaceWetness"]},
+				{"name": "SoakTime", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SurfaceWetness"], "writes": ["scene.SurfaceWetness"]},
+				{"name": "Tiles", "type": "int32", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SurfaceWetness"], "writes": ["scene.SurfaceWetness"]}
+			]
+		},
+		{
 			"name": "ShaderScript",
 			"parent": "Instance",
 			"constructible": true,
@@ -4528,6 +4548,7 @@
 				{"name": "Parent", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["ecs.Hierarchy"], "writes": ["ecs.Hierarchy"]},
 				{"name": "PivotOffset", "type": "CFrame", "kind": "field", "bytes": 28, "writable": true, "nullable": false, "reads": ["scene.Pivot"], "writes": ["scene.Pivot"]},
 				{"name": "Position", "type": "Vector3", "kind": "computed", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.Transform"], "writes": ["scene.Transform"]},
+				{"name": "RainExposureExtent", "type": "float", "kind": "resource", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.RainSettings"], "writes": ["scene.RainSettings"]},
 				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
 				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
 				{"name": "SurfaceBounces", "type": "int32", "kind": "resource", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SurfaceBounces"], "writes": ["scene.SurfaceBounces"]},

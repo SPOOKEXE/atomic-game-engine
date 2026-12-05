@@ -66,6 +66,7 @@
 #include <engine/scene/environment/LightingEffects.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
+#include <engine/scene/environment/SurfaceWetness.hpp>
 #include <engine/scene/environment/VectorField.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
 #include <engine/scene/environment/WeatherCompute.hpp>
@@ -2793,6 +2794,8 @@ namespace engine::scene {
 		RegisterFidelityComponents();
 		// The emulated device and the headset's tracked poses.
 		RegisterDeviceComponents();
+		// Appended for the same reason: surface wetness and the rain settings.
+		RegisterSurfaceWetnessComponents();
 	}
 
 	void RegisterSceneClasses() {

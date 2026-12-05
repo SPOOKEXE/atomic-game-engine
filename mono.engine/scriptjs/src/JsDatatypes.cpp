@@ -32,6 +32,7 @@
 #include <engine/physics/Wormholes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/script/DateTime.hpp>
+#include <engine/script/RainExposure.hpp>
 #include <engine/spatial/CollisionGroups.hpp>
 #include <engine/spatial/Query.hpp>
 
@@ -872,6 +873,14 @@ namespace engine::script {
 			return MakeHit(context, *bound.World, *hit);
 		}
 
+		// `workspace.GetRainExposure(position)`: the JavaScript twin of the
+		// Luau method, 1 in the open and 0 under a roof.
+		JSValue WorkspaceGetRainExposure(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
+			const core::Vector3 *position = argc < 1 ? nullptr : AsVector3(context, argv[0]);
+			if (position == nullptr) return JS_ThrowTypeError(context, "GetRainExposure needs a Vector3");
+			return JS_NewFloat64(context, script::RainExposureAt(*JsOf(context).World, *position));
+		}
+
 		// `workspace.GetWormholeArm(origin, direction)`
 		//
 		// The JavaScript twin of the Luau method: an object with
@@ -1213,6 +1222,7 @@ namespace engine::script {
 			{"Raycast", WorkspaceRaycast, 3},
 			{"RaycastThroughPortals", WorkspacePortalRaycast, 3},
 			{"GetWormholeArm", WorkspaceGetWormholeArm, 2},
+			{"GetRainExposure", WorkspaceGetRainExposure, 1},
 			{"OverlapBox", WorkspaceOverlapBox, 3},
 			{"OverlapSphere", WorkspaceOverlapSphere, 3},
 			{"BlockCast", WorkspaceBlockCast, 4},

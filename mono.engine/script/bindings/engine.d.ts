@@ -2022,6 +2022,10 @@ declare interface Instance {
 	GetVertexPosition(vertex: number): Vector3 | undefined;
 	GetVertexPositions(): Vector3[];
 	GetTriangleVertices(triangle: number): number[] | undefined;
+	Splash(point: Vector3, radius: number, amount?: number): void;
+	Wipe(point: Vector3, radius: number): void;
+	SetDrops(drops: ArrayBuffer): void;
+	GetWetness(point?: Vector3): { Film: number; Soak: number; Drops: number; Covered: number; Readings: number };
 	Resize(width: number, height: number): boolean;
 	DrawRectangle(position: Vector2, size: Vector2, colour: Color3, transparency?: number): boolean;
 	DrawLine(from: Vector2, to: Vector2, colour: Color3, transparency?: number): boolean;
@@ -2998,6 +3002,17 @@ declare interface Wormhole extends PVInstance {
 	Squash: number;
 }
 
+declare interface SurfaceWetness extends Instance {
+	Absorb: number;
+	Bead: number;
+	DryTime: number;
+	Enabled: boolean;
+	Porosity: number;
+	Resolution: number;
+	SoakTime: number;
+	Tiles: number;
+}
+
 declare interface ShaderScript extends Instance {
 	readonly CompileError: string;
 	readonly Revision: number;
@@ -3878,10 +3893,12 @@ declare interface Workspace extends WorldRoot {
 	CurrentCamera: Instance;
 	Gravity: number;
 	MaxSurfaces: number;
+	RainExposureExtent: number;
 	SurfaceBounces: number;
 	readonly Terrain: Terrain;
 	Raycast(origin: Vector3, direction: Vector3, params?: RaycastParams): RaycastResult | null;
 	RaycastThroughPortals(origin: Vector3, direction: Vector3, params?: RaycastParams): RaycastResult | null;
+	GetRainExposure(position: Vector3): number;
 	GetWormholeArm(origin: Vector3, direction: Vector3): { EntryDistance: number; Exits: boolean; ExitPosition?: Vector3; ExitDirection?: Vector3; ExitLength?: number; ExitWorld?: string; FarDistance?: number } | null;
 	OverlapBox(centre: Vector3, size: Vector3, params?: RaycastParams): Instance[];
 	OverlapSphere(centre: Vector3, radius: number, params?: RaycastParams): Instance[];
@@ -5356,6 +5373,7 @@ declare const Instance: {
 		(className: "IKCustomBoneController", parent?: Instance): IKCustomBoneController;
 		(className: "SpringBoneController", parent?: Instance): SpringBoneController;
 		(className: "Wormhole", parent?: Instance): Wormhole;
+		(className: "SurfaceWetness", parent?: Instance): SurfaceWetness;
 		(className: "ShaderScript", parent?: Instance): ShaderScript;
 		(className: "ShaderModule", parent?: Instance): ShaderModule;
 		(className: "MaterialLayer", parent?: Instance): MaterialLayer;

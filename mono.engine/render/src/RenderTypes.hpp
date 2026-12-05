@@ -186,6 +186,20 @@ namespace engine::render {
 		// are bound.
 		glm::vec4 Parameters[4]{};
 		glm::vec4 ParameterState{0.0f};
+		// The rain map's affine rows, world to clip x, y and depth; see
+		// `engine-rain.glsl`.
+		glm::vec4 RainMapX{0.0f};
+		glm::vec4 RainMapY{0.0f};
+		glm::vec4 RainMapZ{0.0f};
+		// xyz the fall direction, w the liquid rate over 10 mm/h.
+		glm::vec4 Rain{0.0f, -1.0f, 0.0f, 0.0f};
+		// x the film and y the standing water of an exposed surface with no
+		// state of its own, z one map texel (0 without a map), w map depth
+		// units per metre.
+		glm::vec4 RainState{0.0f};
+		// The draw's `SurfaceWetness`: porosity, bead, whether its state image
+		// is bound, UDIM tiles.
+		glm::vec4 Wetness{-1.0f, 0.5f, 0.0f, 1.0f};
 	};
 
 	struct ShadowUniforms {

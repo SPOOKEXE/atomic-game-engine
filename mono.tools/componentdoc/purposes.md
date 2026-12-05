@@ -378,3 +378,8 @@ weather.StatefulInitializationFailure | Saved authoritative initialization-refus
 scene.OutsideWorld | Tag on an instance that is not `Workspace` or below it. Derived by `SyncWorldMembership` on each host; never authored, saved or replicated.
 scene.WorldMembershipMemo | Resource: what `SyncWorldMembership` last compared the tree against. Saves nothing and loads empty, so the first sync after a load walks the tree.
 scene.SplitCollisionCell | One cell of a split mesh collider: the owning part, the `EditableMesh` it names and the revision it was cut from. Cells bake on their own, only when a body is near.
+scene.SurfaceWetness | Asks the renderer for a UV-space water state over its parent part (film, soak, drops, dry clock), stepped from rain, splashes and wipes with the part's Porosity, Absorb, Bead, DryTime and SoakTime; the Wet and RainDrops layers draw it.
+scene.RainSettings | Resource: the side of the camera-centred box the renderer's rain exposure map covers (Workspace.RainExposureExtent).
+scene.SurfaceWetnessStrokes | This machine's ring of recent Splash and Wipe calls on a SurfaceWetness, applied once each by serial; never saved or sent.
+scene.SurfaceWetnessDrops | The drop list a script last gave a SurfaceWetness with SetDrops, drawn as the RainDrops layer draws its own; never saved or sent.
+scene.SurfaceWetnessReading | The SurfaceWetness state as the renderer last read it back: means and a coarse grid for GetWetness; never saved or sent.

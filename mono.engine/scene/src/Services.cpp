@@ -24,6 +24,7 @@
 #include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/environment/Gravity.hpp>
+#include <engine/scene/environment/SurfaceWetness.hpp>
 
 #include <algorithm>
 #include <array>
@@ -1109,6 +1110,7 @@ namespace engine::scene {
 			Classes::Computed(workspace, SurfaceBouncesProperty());
 			Classes::Computed(workspace, MaxSurfacesProperty());
 			Classes::Computed(workspace, GravityProperty());
+			RegisterRainWorkspaceProperties(workspace);
 
 			Classes::Computed(workspace, WorkspaceTerrainProperty());
 
@@ -1242,7 +1244,7 @@ namespace engine::scene {
 				  "AmbientOcclusionQuality"})
 				TagProperty(lighting, property, "Rendering");
 			for (const std::string_view property :
-				 {"CurrentCamera", "SurfaceBounces", "MaxSurfaces", "Terrain"})
+				 {"CurrentCamera", "SurfaceBounces", "MaxSurfaces", "Terrain", "RainExposureExtent"})
 				TagProperty(workspace, property, property == "CurrentCamera" ? "Camera" : "Rendering");
 
 			return service;
