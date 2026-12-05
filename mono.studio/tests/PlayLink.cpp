@@ -2140,6 +2140,27 @@ TEST_CASE("an emulated console plays the keyboard as a pad", "[studio][playlink]
 		CHECK(input->LastSource == engine::scene::InputSource::Gamepad1);
 	});
 
+	// A real pad that is plugged in but idle keeps slot 0, and the keyboard's
+	// pad moves to the next slot rather than going away.
+	SDL_Event plugged{};
+	plugged.type = SDL_EVENT_GAMEPAD_ADDED;
+	plugged.gdevice.which = 42;
+	REQUIRE(editor.PlayedInput->Translator.HandleEvent(plugged));
+	frame.HoldKey(editor, SDLK_SPACE, false);
+	CHECK(editor.DrivePlayer(replica, true, false, true, &console));
+	editor.Universe->Enter(replica, [](Store &store) {
+		const auto *input = store.Resource<engine::scene::InputState>();
+		const auto *controllers = store.Resource<engine::scene::ControllerState>();
+		REQUIRE(input != nullptr);
+		REQUIRE(controllers != nullptr);
+		CHECK(controllers->Slots[0].Connected);
+		CHECK(controllers->Slots[0].Axes[static_cast<size_t>(engine::scene::ControllerAxis::LeftY)] == 0.0f);
+		const engine::scene::ControllerSlot &pad = controllers->Slots[1];
+		CHECK(pad.Connected);
+		CHECK(pad.Axes[static_cast<size_t>(engine::scene::ControllerAxis::LeftY)] == -1.0f);
+		CHECK(input->LastSource == engine::scene::InputSource::Gamepad2);
+	});
+
 	// Back to the panel preset: the device goes and the keyboard is a keyboard.
 	console.Select(0);
 	CHECK(editor.DrivePlayer(replica, true, false, true, &console));

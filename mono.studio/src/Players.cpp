@@ -295,13 +295,25 @@ namespace studio {
 					input->LastSource = PlayedInput->Translator.State().LastSource;
 				}
 
-				// A device with a pad and no pad plugged in gets the keyboard's.
-				// A real pad always wins, so plugging one in mid-play just works.
-				if (pad && !controllers->AnyConnected()) {
+				// A device with a pad gets the keyboard's in the first slot no
+				// real pad holds, so a pad that is plugged in but idle does not
+				// take the keyboard away, and plugging one in mid-play just works.
+				size_t free = 0;
+				while (free < engine::scene::MAX_CONTROLLERS && controllers->Slots[free].Connected)
+					free++;
+				if (pad && free < engine::scene::MAX_CONTROLLERS) {
 					EmulateGamepad(typed, look, device->Pad);
-					controllers->Slots[0] = device->Pad;
-					if (controllers->HasFrameEvents()) {
-						input->LastSource = engine::scene::InputSource::Gamepad1;
+					controllers->Slots[free] = device->Pad;
+					const engine::scene::ControllerSlot &emulated = device->Pad;
+					bool changed = emulated.Connected != emulated.PreviousConnected ||
+								   emulated.Buttons != emulated.PreviousButtons;
+					for (size_t axis = 0; axis < static_cast<size_t>(engine::scene::ControllerAxis::Count);
+						 axis++)
+						changed = changed || emulated.Axes[axis] != emulated.PreviousAxes[axis];
+					if (changed) {
+						input->LastSource = static_cast<engine::scene::InputSource>(
+							static_cast<uint8_t>(engine::scene::InputSource::Gamepad1) + free
+						);
 					}
 				}
 				for (size_t index = 0; index < engine::scene::MAX_CONTROLLERS; index++) {
