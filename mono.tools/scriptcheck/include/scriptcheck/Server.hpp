@@ -22,6 +22,7 @@
 
 namespace scriptcheck {
 
+	// The language server's state: open documents and the warm Checker it answers with.
 	class Server {
 	  public:
 		explicit Server(Checker &checker);

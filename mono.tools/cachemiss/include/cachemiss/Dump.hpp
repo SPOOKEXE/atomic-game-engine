@@ -63,6 +63,8 @@ namespace cachemiss {
 		std::vector<std::string> Examples;
 	};
 
+	// Collects the changes between consecutive dumps of each object and prints
+	// them grouped by cause.
 	class Report {
 	  public:
 		explicit Report(size_t examples = 3) : m_Examples(examples) {}

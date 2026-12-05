@@ -24,6 +24,7 @@ namespace smellscan {
 	// The rule's name as the report prints it, such as `compare-chain`.
 	std::string_view RuleName(Rule rule);
 
+	// One reported smell: its rule, line and how many sites it covers.
 	struct Finding {
 		Rule Kind = Rule::CompareChain;
 		size_t Line = 0;
@@ -33,6 +34,7 @@ namespace smellscan {
 		std::string Subject;
 	};
 
+	// The counts a pattern must reach before it is reported.
 	struct Thresholds {
 		// Comparisons on one variable before a chain is reported.
 		size_t Chain = 6;

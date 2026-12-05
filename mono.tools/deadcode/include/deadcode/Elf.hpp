@@ -19,6 +19,7 @@
 
 namespace deadcode {
 
+	// One section header: its name, `sh_type`, `sh_flags` and size.
 	struct Section {
 		std::string Name;
 		uint32_t Type = 0;
@@ -37,6 +38,7 @@ namespace deadcode {
 		uint8_t Bind = 0;
 	};
 
+	// One RELA entry: where it patches, the symbol index it names, its type and addend.
 	struct Relocation {
 		uint64_t Offset = 0;
 		uint32_t Symbol = 0;
@@ -50,6 +52,7 @@ namespace deadcode {
 		std::vector<Relocation> Entries;
 	};
 
+	// What ReadObject keeps of one object file.
 	struct ObjectFile {
 		std::vector<Section> Sections;
 		std::vector<Symbol> Symbols;

@@ -74,6 +74,8 @@ namespace scriptcheck {
 	// any parent of it or of the program.
 	std::optional<std::filesystem::path> FindDefinitions(std::optional<std::string_view> flag);
 
+	// A Luau type checker loaded once with the engine declarations, then asked
+	// to check one file at a time.
 	class Checker {
 	  public:
 		Checker();

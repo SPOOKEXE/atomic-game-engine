@@ -43,12 +43,14 @@ namespace deadcode {
 	// are only read for the first-party names they call back into.
 	enum class Role { Ship, Test, Vendor };
 
+	// One parsed object, the source it was compiled from and its Role.
 	struct Input {
 		std::string Source;
 		Role Kind = Role::Ship;
 		ObjectFile Object;
 	};
 
+	// One function symbol, by mangled name, and the source that defines it.
 	struct Function {
 		std::string Source;
 		std::string Name;
@@ -58,6 +60,7 @@ namespace deadcode {
 		bool Inline = false;
 	};
 
+	// What Analyse found unreachable across every input.
 	struct Analysis {
 		// Reached by no program and no test.
 		std::vector<Function> Dead;
