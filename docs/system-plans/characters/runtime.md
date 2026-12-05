@@ -5,7 +5,7 @@ spawned and dressed, the capsule movement primitive, the state row, and
 simulation LOD. Movement, state and animation *policy* are Luau modules
 described in [player-scripts.md](player-scripts.md); animation playback is in
 [animation.md](animation.md); how the pieces connect and tick is in
-[README.md](README.md).
+[overview.md](overview.md).
 
 ## Rules
 

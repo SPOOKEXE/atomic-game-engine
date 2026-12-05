@@ -236,7 +236,7 @@ DEMO:
 - [_] docs/system-plans/terrain-system.md
 - [_] Player-independent characters, controller state, animation graphs, and
   player roster/possession, plus calibrated body/hand tracking mapped to rig
-  bones, in the [character plans](docs/system-plans/characters/README.md).
+  bones, in the [character plans](docs/system-plans/characters/overview.md).
 - [_] docs/system-plans/vfx-system.md
 
 ### FUTURE

@@ -53,7 +53,7 @@ Extend the camera, input, character, navigation, audio, and session paths linked
 | [Camera and cinematics](camera-and-cinematics.md) | Per-view camera output, tracked head pose, lens ownership, and comfort-aware transitions |
 | [Input system](input-system.md) | XR action samples, focus loss, rebinding, and fixed-tick intent |
 | [Virtual device service](virtual-device-service.md) | Bounded external and scripted device ingress through the shared device and action path |
-| [Characters](characters/README.md) | Character intent, possession, aim, and locomotion |
+| [Characters](characters/overview.md) | Character intent, possession, aim, and locomotion |
 | [Navigation AI](navigation-ai-system.md) | Shared-room agents and bounded collision queries |
 | [Audio system](audio-system.md) | Listener pose, spatial audio, and copied presentation state |
 | [Session and social](session-and-social.md) | Joining, leaving, copied player state, and recovery |
