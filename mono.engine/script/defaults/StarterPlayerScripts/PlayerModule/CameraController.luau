@@ -89,6 +89,12 @@ local arm = DEFAULT_DISTANCE
 -- Portal-carried reference axes; rotation only.
 local basis = CFrame.identity
 local subjectRoot: BasePart? = nil
+-- The humanoid `followLocalCharacter` last made the subject, and whether any
+-- subject has been followed yet. The first character this module picks itself
+-- starts behind it; later ones, and a subject the camera arrived with (a
+-- `CameraContinuation`), continue from the camera's pose.
+local autoSubject: Instance? = nil
+local followedBefore = false
 local seenSerial = 0
 local seenFrame = CFrame.identity
 local scale = 1
@@ -130,6 +136,7 @@ local function followLocalCharacter(camera: Camera)
 	local humanoid = if character then character:FindFirstChildOfClass("Humanoid") else nil
 	if camera.CameraSubject ~= humanoid then
 		camera.CameraSubject = humanoid
+		autoSubject = humanoid
 		-- Writing the subject marks it explicit; this module is the automatic rule.
 		camera.CameraSubjectAutomatic = true
 	end
@@ -184,8 +191,9 @@ local function setFacing(direction: Vector3)
 end
 
 -- Starts following a new root from wherever the camera is now, so a respawn
--- or a camera carried in from another world continues rather than jumps.
-local function adopt(camera: Camera, root: BasePart, focus: Vector3)
+-- or a camera carried in from another world continues rather than jumps. A
+-- `fresh` start, or a camera too far away, starts behind the root instead.
+local function adopt(camera: Camera, root: BasePart, focus: Vector3, fresh: boolean)
 	subjectRoot = root
 	local serial, frame, crossed = root:GetPortalTransit()
 	seenSerial = serial
@@ -195,7 +203,7 @@ local function adopt(camera: Camera, root: BasePart, focus: Vector3)
 	clearFade()
 	local low, high = settings()
 	local offset = camera.CFrame.Position - focus
-	if offset.Magnitude <= ADOPT_DISTANCE * scale then
+	if not fresh and offset.Magnitude <= ADOPT_DISTANCE * scale then
 		local look = camera.CFrame.LookVector
 		yaw = math.atan2(-look.X, -look.Z)
 		pitch = math.clamp(math.asin(math.clamp(look.Y, -1, 1)), -PITCH_LIMIT, PITCH_LIMIT)
@@ -385,7 +393,9 @@ local function step(delta: number)
 	local drawn = root:GetRenderCFrame()
 	if root ~= subjectRoot then
 		local _, _, crossed = root:GetPortalTransit()
-		adopt(camera, root, drawn.Position + drawn.UpVector * HEAD_HEIGHT * crossed)
+		local fresh = not followedBefore and subject == autoSubject
+		adopt(camera, root, drawn.Position + drawn.UpVector * HEAD_HEIGHT * crossed, fresh)
+		followedBefore = true
 	else
 		followTransit(root)
 	end

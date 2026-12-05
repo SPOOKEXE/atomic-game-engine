@@ -38,6 +38,7 @@
 
 #include <cmath>
 #include <memory>
+#include <optional>
 #include <string>
 
 TEST_SUITE_ID("engine.game.playermodule")
@@ -62,8 +63,8 @@ namespace game_player_module_test {
 		Entity Player, Model, Root, Humanoid, Camera;
 
 		// `touch` gives the world a touch screen before the scripts start, as
-		// a client on a phone does.
-		explicit Client(bool touch = false) {
+		// a client on a phone does; `eye` is where the camera stands then.
+		explicit Client(bool touch = false, std::optional<CFrame> eye = std::nullopt) {
 			game::RegisterGameClasses();
 			scene::InstallServices(Store);
 			Store.SetResource(script::SourceCache{});
@@ -82,6 +83,11 @@ namespace game_player_module_test {
 			touches.Enabled = touch;
 			Store.SetResource(touches);
 			Camera = Store.Resource<scene::ActiveCamera>()->Entity;
+			if (eye) {
+				scene::Transform placed = *Store.Get<scene::Transform>(Camera);
+				placed.Frame = *eye;
+				Store.Set(Camera, placed);
+			}
 			physics::SyncBroadphase(Store);
 
 			script::RuntimeLimits limits;
@@ -213,6 +219,18 @@ TEST_CASE("the default camera orbits, clamps its pitch and zooms into first pers
 	CHECK(client.Store.Resource<scene::LocalMoveIntent>()->Facing.Magnitude() == 0.0f);
 }
 
+TEST_CASE("the first character starts the camera behind it, not where the host left the eye", "[game][playermodule]") {
+	// Studio hands a client panel the editor's view, 30 m up and looking down
+	// at the spawn, which is within the adopt distance of a continuation.
+	using namespace game_player_module_test;
+	Client client(false, CFrame::LookAt(Vector3{5.0f, 30.0f, 5.0f}, Vector3{0.0f, 0.0f, 0.0f}));
+	const CFrame eye = client.Eye();
+	const CFrame root = client.Store.Get<scene::Transform>(client.Root)->Frame;
+	CHECK(Flat(eye.LookVector()).Dot(Flat(root.LookVector())) == Approx(1.0f).margin(1e-3f));
+	CHECK(eye.LookVector().Y == Approx(std::sin(-0.3f)).margin(1e-3f));
+	CHECK((eye.Position - client.Head()).Magnitude() == Approx(12.0f).margin(0.05f));
+}
+
 TEST_CASE("shift lock turns the body through intent and Scriptable is left alone", "[game][playermodule]") {
 	using namespace game_player_module_test;
 	Client client;
@@ -273,10 +291,16 @@ TEST_CASE(
 ) {
 	using namespace game_player_module_test;
 	Client client;
+	// A right-drag levels the arm, which starts pitched down at the head.
+	client.Input().Buttons = static_cast<uint8_t>(1u << static_cast<uint8_t>(scene::MouseButton::Right));
+	client.Input().FrameMouseDelta = core::Vector2{0.0f, -0.3f / 0.0035f};
+	client.Frames(1);
+	client.Input().Buttons = 0;
 	const Vector3 back = client.Eye().Position - client.Head();
 	const float clear = back.Magnitude();
 	REQUIRE(clear > 5.0f);
 	const Vector3 along = back.Unit();
+	REQUIRE(std::abs(along.Y) < 0.01f);
 
 	// A round doorway two and a half metres down the arm, facing along it, and its far
 	// mouth a hundred metres away in the same orientation: a straight pass.
