@@ -177,7 +177,15 @@ STUDIO:
 - [_] Revisit and redesign / polish the `UI Authoring` widget. Confused how its used.
 - [_] Create a list of hidden services in studio and add `ChangeHistoryService`, `GuiService` and `CharacterService` to them. Add a button in `View` dropdown that toggles making them visible called `View Hidden Services` with default false.
 - [_] When im dragging ui elements around in studio, it lags behind a little. Make it snappy.
-- [_] Add a SHIFT+P keybind that opens a "command palette" like vscode/blender that lists all 'commands' like opening widgets, running game, wireframe toggle, etc. Also add a search bar that selects by default so users can search, and arrow keys to select button and enter to trigger.
+- [_] Improve the "command palette" like vscode/blender that lists all 'commands' like opening widgets, running game, wireframe toggle, etc.
+- [_] Move `faces` dropdown select, `lock`, `align` and `facing` to the model tab from home tab. Rename `Facing` to `View Orientation`
+- [_] Move `Insert Object` after all other buttons in `Home` tab.
+- [_] Add a `Wireframe` and `Direction Gizmo` toggle button in `Model` tab far right as well.
+- [_] Rename dropdown `Demo` to `Demos` and move out the `Create World From Demo` items under to under `Demos` instead (i want to remove the `Create World From Demo` and just have the demos listed there).
+- [_] Add horizontal scrolling to the `Plugins` plugin list as the `What is it doing` cuts off. Change `Default Studio` plugin description to `Default Widgets`.
+- [_] By default, have no default demo worlds. Make it an empty studio place with a baseplate of 512x1x512.
+- [_] Make any defined dock widget automatically have a keybind registered. Make any topbar dropdown button automatically have one as well (not second-order dropdown ones, just dropdown buttons in the topbar).
+- [_] Make keybind setting wait 1 second to register all held keys as the keybind itself. Its too instant (i can't set SHIFT+P as comamnd palette keybind). Also when i try it says `Shift+ModShift`, idk what ModShift is im only pressing left shift. Set `CTRL+SHIFT+F` as `Search-All-Replace-All` as default keybind.
 
 ENGINE:
 - [_] In components viewer for a selected object, add a hover over property and hover-over-component-name that views a description of the component set by code documentation. Default to `No Description Set`. Create a mono.tools tool to find all components that don't have them set. Add descriptions to them all and check studio shows them.
