@@ -251,6 +251,8 @@ ENGINE:
 - [_] expose automation tools (AutomationService) like mouse clicks and keyboard inputs to luau scripts (so we can create ai that plays for you)
 - [_] breakpoint history list per-script (show each iteration of breakpoint, can see change overtime)
 - [_] expand breakpoint system to also include profilers like the heap allocation and timed flamegraph, you can see bottlenecks per iteration then (e.g. we can setup a "total compute", "total memory alloc", "total memory release", etc)
+- [_] Ability to "paint" locations with a "mask" which are tagged like collection service tags that allow us to generate off that surface. e.g. we paint an area red, mark as "Vegetation", then we can generate grass and flowers from it using noise maps for temperature to decide the type of vegetation and color mixing of grass/moss.
+- [_] Full procedural vegetation generator.
 
 RENDERING:
 - [_] R3 (material graphs, instances and permutation control)
