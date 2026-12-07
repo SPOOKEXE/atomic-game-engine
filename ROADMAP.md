@@ -171,6 +171,9 @@ FINAL:
 - [_] I want to reduce memory usage in the application. I also want to reduce the studio file where I can. See what we can do.
 - [_] Create a new "GPU Traffic" frame graph that shows upload and download from GPU with markers stating WHICH pipelines or whatever are actually doing the uploading. This finds always-copying issues and will help nail down residency and reduce cpu-gpu synchronisations to only necessary locations, and helps keeps gpu locking clean.
 
+- [_] Move the "frame graph", "heaps" and "profilers" from `View` dropdown to `Dev` dropdown.
+- [_] Create a tool to find overlapping build locations that cause re-compilation of same files over and over. There should be something of the sort existing, but I want a more "static analyser" that can do a quicker check as its really slow right now (requiring a full build).
+
 ### v0.26.3
 
 PHYSICS:
