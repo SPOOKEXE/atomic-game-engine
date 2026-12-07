@@ -167,6 +167,7 @@ FINAL:
 - [_] Playtest through demos and find bugs.
 - [_] Fix found bugs.
 - [_] Polish anything that looks like it needs polishing or changing.
+- [_] Prune unrequired tests from the codebase an merge groupable tests into more meaningful many-in-one verifications. Maybe categorise into "end-to-end" tests that test many features in a system at once instead of "unit" tests that test a specific part. We can have many overlapping tests as long as their goals are different (i.e. wormhole -> one end-to-end for checking travel through it, one end-to-end for traveling along the circumference but not in/entering, one end-to-end for sitting in the middle of the wormhole).
 
 ### v0.26.3
 
