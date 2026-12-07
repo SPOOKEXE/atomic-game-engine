@@ -163,16 +163,43 @@ CHARACTER:
 - [x] C02: simulation and animation LOD tiers. See [runtime](docs/system-plans/characters/runtime.md#simulation-lod) and [animation](docs/system-plans/characters/animation.md#animation-lod).
 - [x] Stress demos: a crowd of a few hundred animated, skinned characters, and long joint and weld chains where the 4,096 joint cap degrades instead of faulting. See [runtime](docs/system-plans/characters/runtime.md#stress-demos).
 
+STUDIO:
+- [_] Create a new "GPU Traffic" frame graph that shows upload and download from GPU with markers stating WHICH pipelines or whatever are actually doing the uploading. This finds always-copying issues and will help nail down residency and reduce cpu-gpu synchronisations to only necessary locations, and helps keeps gpu locking clean.
+- [_] Move the "frame graph", "heaps" and "profilers" from `View` dropdown to `Profilers` dropdown, located next to the `View` dropdown. Copy the dividers into `Dev`.
+- [_] Move the `UI 1.00` `Text 1.00` `en` and `State` boxes to `UI` dropdown from the viewport screen.
+- [_] Move the `Viewport` device selector dropdown into a new dropdown called `Emulation` in the topbar next to `Plugins`. Remove `Device` in the `View` dropdown as this replaces it.
+- [_] Move the `Home`, `Model`, `Scripts`, `View` and `Plugins` into a separate row above where it current sits. These are `category` tabs which swap the buttons below them.
+- [_] Remove the Frame Graph and Heap buttons from the View category tab.
+- [_] The `View` category tab in topbar needs slightly more Y height as the scrollbar cuts it off. Always add that padding in all categories when scrollbar appears so it autofits there.
+- [_] Move all buttons under `General` in the `View` dropdown, except Viewport buttons, and the `Render` buttons, and the `Engine` buttons, and the `Script` buttons, to a new dropdown called `Window` next to `View` in the topbar.
+- [_] Move `Plugin Widgets` from under `UI` to `Plugins` dropdown.
+- [_] Add scroll-wheel scrolling to the dock widget tabs so i can scroll through many of them.
+- [_] Revisit and redesign / polish the `UI Authoring` widget. Confused how its used.
+- [_] Create a list of hidden services in studio and add `ChangeHistoryService`, `GuiService` and `CharacterService` to them. Add a button in `View` dropdown that toggles making them visible called `View Hidden Services` with default false.
+- [_] When im dragging ui elements around in studio, it lags behind a little. Make it snappy.
+- [_] Add a SHIFT+P keybind that opens a "command palette" like vscode/blender that lists all 'commands' like opening widgets, running game, wireframe toggle, etc. Also add a search bar that selects by default so users can search, and arrow keys to select button and enter to trigger.
+
+ENGINE:
+- [_] In components viewer for a selected object, add a hover over property and hover-over-component-name that views a description of the component set by code documentation. Default to `No Description Set`. Create a mono.tools tool to find all components that don't have them set. Add descriptions to them all and check studio shows them.
+- [_] For each component in engine, add a `hidden` tag to those that users don't usually interact with, e.g. `ecs.InstanceClass`, `ecs.OutsideWorld`, `ecs.DirtyBits`, `gui.ResolvedStyle`, `studio.Selected` and `engine::scene::Unpresented`. Add a `View` button to toggle viewing these called `View Hidden Components`, default hidden.
+- [_] Might be worth to make a `ecs.InsideWorld` and then adapt that to all systems that need it. This makes memory contiguous and filtering far easier to work with by having both `ecs.InsideWorld` and `ecs.OutsideWorld` (being Workspace).
+
+PLUGINS:
+- [_] Ensure the `Explorer/Properties plugin` is what adds the buttons to the `View` tab, the new `Windows` dropdown (previously in `View`), and auto-registers in the plugin-widgets dropdown. This way we know plugins can define these variety of buttons themselves.
+- [_] Create a new plugin called `Collection Tags` that makes a CollectionService tags viewer with color customisation and such. Ask user for reference plugin.
+
+TOOLS:
+- [_] Create a tool to find overlapping build locations that cause re-compilation of same files over and over. There should be something of the sort existing, but I want a more "static analyser" that can do a quicker check as its really slow right now (requiring a full build).
+
+TESTS:
+- [_] Prune unrequired tests from the codebase an merge groupable tests into more meaningful many-in-one verifications. Maybe categorise into "end-to-end" tests that test many features in a system at once instead of "unit" tests that test a specific part. We can have many overlapping tests as long as their goals are different (i.e. wormhole -> one end-to-end for checking travel through it, one end-to-end for traveling along the circumference but not in/entering, one end-to-end for sitting in the middle of the wormhole).
+- [_] Review tests for potentially flaky ones around physics and such. Epsilon / tolerable, more deterministic tests, less flaky, etc, tests.
+- [_] I want to reduce memory usage in the application. I also want to reduce the studio file where I can. See what we can do.
+
 FINAL:
 - [_] Playtest through demos and find bugs.
 - [_] Fix found bugs.
 - [_] Polish anything that looks like it needs polishing or changing.
-- [_] Prune unrequired tests from the codebase an merge groupable tests into more meaningful many-in-one verifications. Maybe categorise into "end-to-end" tests that test many features in a system at once instead of "unit" tests that test a specific part. We can have many overlapping tests as long as their goals are different (i.e. wormhole -> one end-to-end for checking travel through it, one end-to-end for traveling along the circumference but not in/entering, one end-to-end for sitting in the middle of the wormhole).
-- [_] I want to reduce memory usage in the application. I also want to reduce the studio file where I can. See what we can do.
-- [_] Create a new "GPU Traffic" frame graph that shows upload and download from GPU with markers stating WHICH pipelines or whatever are actually doing the uploading. This finds always-copying issues and will help nail down residency and reduce cpu-gpu synchronisations to only necessary locations, and helps keeps gpu locking clean.
-
-- [_] Move the "frame graph", "heaps" and "profilers" from `View` dropdown to `Dev` dropdown.
-- [_] Create a tool to find overlapping build locations that cause re-compilation of same files over and over. There should be something of the sort existing, but I want a more "static analyser" that can do a quicker check as its really slow right now (requiring a full build).
 
 ### v0.26.3
 
