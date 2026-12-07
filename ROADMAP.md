@@ -168,6 +168,8 @@ FINAL:
 - [_] Fix found bugs.
 - [_] Polish anything that looks like it needs polishing or changing.
 - [_] Prune unrequired tests from the codebase an merge groupable tests into more meaningful many-in-one verifications. Maybe categorise into "end-to-end" tests that test many features in a system at once instead of "unit" tests that test a specific part. We can have many overlapping tests as long as their goals are different (i.e. wormhole -> one end-to-end for checking travel through it, one end-to-end for traveling along the circumference but not in/entering, one end-to-end for sitting in the middle of the wormhole).
+- [_] I want to reduce memory usage in the application. I also want to reduce the studio file where I can. See what we can do.
+- [_] Create a new "GPU Traffic" frame graph that shows upload and download from GPU with markers stating WHICH pipelines or whatever are actually doing the uploading. This finds always-copying issues and will help nail down residency and reduce cpu-gpu synchronisations to only necessary locations, and helps keeps gpu locking clean.
 
 ### v0.26.3
 
