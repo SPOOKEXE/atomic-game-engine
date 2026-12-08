@@ -241,6 +241,8 @@ ENGINE:
 - [_] Maybe move all the mathematical helper functions (i.e. standalone computations) under one math library like math.raycast.nearest, math.triangles.closestTo, etc. Also make/use particular data types for those functions as well in a expected format, like defining Triangle/Quad/Mesh, using  and expecting a certain layout with a optional validate function (IsBufferCompatible) etc.
 - [_] Rebuild the task system around "resumable tasks" where if its waiting for data we can simply skip it until that data arrives and do other work that is not dependant on that.
 
+- [_] Test Demo: use game engine to generate anime-like scenes (black-white with outline like manga panels, 2d and 3d and cross skeletons)
+
 ### v0.28
 
 ENGINE:
