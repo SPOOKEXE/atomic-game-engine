@@ -7,9 +7,12 @@ segmentation, bboxes, boundary (detection/polygon/segmentation)
 different noises and levels of noise (and predict it separately) with clean images too with no noise
 occulusion, polygon mesh, skeleton
 spatial relationships (coarse labels like "left of", "ne", "north east", "inside", "above"
-radians labels like 45 radians and 28.6 radians relative upwards, and degrees like 48 degrees relative up, 47* (actual unicode though) relative up)
+radians labels like 45 radians and 28.6 radians relative upwards, and degrees like 48 degrees relative up, 47* (actual unicode though) relative up) as spatial relationship
 flat color, depth, shadows, normals, shaders,
 Live2D/3D. idea is: realism + cartoon + anime + monochrome + auto-generate different color palettes -> works on any images -> extract all features seamlessly really fast in a model.
+camera location, orientation and fov (camera is rotating left...)
+spin image / objects around and guess the angles/vector3 of rotations (natural + formatted json + numerical heads)
+guess object local orientation from perspective of camera (turning slightly left and kneeling down in respect to the camera)
 
 `Atomic-Game-Engine/data-features/` folder.
 
