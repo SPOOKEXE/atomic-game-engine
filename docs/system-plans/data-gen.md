@@ -12,3 +12,21 @@ flat color, depth, shadows, normals, shaders,
 Live2D/3D. idea is: realism + cartoon + anime + monochrome + auto-generate different color palettes -> works on any images -> extract all features seamlessly really fast in a model.
 
 `Atomic-Game-Engine/data-features/` folder.
+
+Also vr-models can be used for characters to test it out, but future-wise I want the character creator (plugin) to be finished with different base meshes, clothes, customisations, etc.
+
+```
+I would make data-features/ the foundation of a larger system with four distinct responsibilities:
+1. DataFactory: Generates scenes, characters, objects, materials, animations and variations.
+2. FeatureFactory: Extracts exact geometric, visual, spatial and temporal ground truth.
+3. TransformationFactory: Changes scenes through descriptions, shaders, materials, palettes, animation and camera operations.
+4. DatasetFactory: Selects, balances, versions and exports training datasets.
+```
+
+Keep your existing MCP support as the orchestration interface. That means an agent can eventually request something like:
+
+"Generate 500 diverse anime characters, each with three outfits, four poses, five lighting conditions and clean/noisy image pairs. Export segmentation, depth, normals, skeletons and spatial annotations."
+
+And the engine executes it reproducibly.
+
+The most important architectural decision: don't make this just an image generator. Make it a generator of controllable visual worlds with complete ground truth. That gives you a much broader training-data source for the eventual model.
