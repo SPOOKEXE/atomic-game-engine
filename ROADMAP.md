@@ -255,6 +255,7 @@ ENGINE:
 - [_] Full procedural vegetation generator.
 
 RENDERING:
+- [_] 2D Particle Emitters (no physics ones)
 - [_] R3 (material graphs, instances and permutation control)
 - [_] R4 (projected decals and mesh-particle effect authoring)
 - [_] C03 (Reusable graph assets, versioning, and live replacement)
