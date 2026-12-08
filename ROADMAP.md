@@ -192,6 +192,7 @@ ENGINE:
 - [_] For each component in engine, add a `hidden` tag to those that users don't usually interact with, e.g. `ecs.InstanceClass`, `ecs.OutsideWorld`, `ecs.DirtyBits`, `gui.ResolvedStyle`, `studio.Selected` and `engine::scene::Unpresented`. Add a `View` button to toggle viewing these called `View Hidden Components`, default hidden.
 - [_] Might be worth to make a `ecs.InsideWorld` and then adapt that to all systems that need it. This makes memory contiguous and filtering far easier to work with by having both `ecs.InsideWorld` and `ecs.OutsideWorld` (being Workspace).
 - [_] Finish polishing the cloth physics, animation work, skinned meshes, etc.
+- [_] [replication] replication: 'scene.SurfaceWetnessStrokes' is 900 bytes stored and cannot fit a delta message. (Authoriy.cpp:684)
 
 PLUGINS:
 - [_] Ensure the `Explorer/Properties plugin` is what adds the buttons to the `View` tab, the new `Windows` dropdown (previously in `View`), and auto-registers in the plugin-widgets dropdown. This way we know plugins can define these variety of buttons themselves.
