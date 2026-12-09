@@ -577,9 +577,11 @@ namespace engine::deform {
 					geometry.Positions = doubled;
 					geometry.UVs = uvs;
 					geometry.Normals.assign(doubled.size(), Vector3(0, 0, 1));
-					// White and opaque: the lattice's Color and Transparency tint it.
+					// White and opaque (Alphas holds transparency, and a fully
+					// transparent run is drawn flat and untextured): the lattice's
+					// Color, Transparency and texture show through unchanged.
 					geometry.Colours.assign(doubled.size(), core::Color3(1, 1, 1));
-					geometry.Alphas.assign(doubled.size(), 1.0f);
+					geometry.Alphas.assign(doubled.size(), 0.0f);
 					for (size_t i = 0; i < slot.Drawn.size(); i += 3) {
 						const uint32_t a = slot.Drawn[i] - grid.First, b = slot.Drawn[i + 1] - grid.First,
 									   c = slot.Drawn[i + 2] - grid.First;
