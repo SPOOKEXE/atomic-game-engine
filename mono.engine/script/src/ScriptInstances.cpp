@@ -427,7 +427,7 @@ namespace engine::script {
 		}
 
 		// Whether `instance` sits in the container a `Player` holds under
-		// `name` (`Backpack`, `PlayerScripts`).
+		// `name` (`Backpack`, `StarterGear`).
 		bool InPlayerContainer(
 			const ecs::Store &store, ecs::Entity instance, ecs::ClassId player, std::string_view name
 		) {
@@ -494,9 +494,12 @@ namespace engine::script {
 									   InstanceVisibleToScript(store, entity, false) &&
 									   (under(entity, workspace) || under(entity, serverScripts) ||
 										InPlayerContainer(store, entity, playerId, scene::BACKPACK_NAME));
+			// `StarterGear` is the template a spawn refills `Backpack` from, so
+			// a LocalScript there is storage like the Starter services.
 			const auto ownedHere = [&] {
 				return scene::InReplicatedFirst(store, entity) ||
-					   (self != ecs::NULL_ENTITY && ScriptOwner(store, entity) == self);
+					   (self != ecs::NULL_ENTITY && ScriptOwner(store, entity) == self &&
+						!InPlayerContainer(store, entity, playerId, scene::STARTER_GEAR_NAME));
 			};
 			const bool clientProgram =
 				isLocalScript && client && !gui::IsPlayerGuiSource(store, entity) && ownedHere();
