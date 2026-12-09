@@ -314,19 +314,24 @@ namespace studio {
 			}
 		}
 
-		// --- Profilers ------------------------------------------------------
-		command("Profilers", "Frame Graphs", "CPU FrameGraph", Action::ShowFrameGraph, ShowFrameGraph);
-		command("Profilers", "Frame Graphs", "GPU FrameGraph", Action::ShowGpuFrameGraph, ShowGpuFrameGraph);
-		toggle("Profilers", "Frame Graphs", "GPU Traffic", &ShowGpuTraffic);
+		// --- Profilers and Dev -----------------------------------------------
+		// Dev carries a copy of the Profilers rows under the same dividers, so
+		// both dropdowns open the same panels. A key binding is made once: the
+		// operator rows share their `Action` and the toggles their flag.
+		for (const char *name : {"Profilers", "Dev"}) {
+			command(name, "Frame Graphs", "CPU FrameGraph", Action::ShowFrameGraph, ShowFrameGraph);
+			command(name, "Frame Graphs", "GPU FrameGraph", Action::ShowGpuFrameGraph, ShowGpuFrameGraph);
+			toggle(name, "Frame Graphs", "GPU Traffic", &ShowGpuTraffic);
 
-		command("Profilers", "Heaps", "CPU Heap", Action::ShowHeap, ShowHeap);
-		command("Profilers", "Heaps", "GPU Heap", Action::ShowGpuHeap, ShowGpuHeap);
+			command(name, "Heaps", "CPU Heap", Action::ShowHeap, ShowHeap);
+			command(name, "Heaps", "GPU Heap", Action::ShowGpuHeap, ShowGpuHeap);
 
-		command("Profilers", "Profilers", "Statistics", Action::ShowStatistics, ShowStatistics);
-		toggle("Profilers", "Profilers", "Script Profiler", &ShowScriptProfile);
-		toggle("Profilers", "Profilers", "Pipeline Profile", &ShowPipelineProfile);
-		toggle("Profilers", "Profilers", "Physics Profiler", &ShowPhysicsSolver);
-		toggle("Profilers", "Profilers", "Asset Profiler", &ShowAssetProfiler);
+			command(name, "Profilers", "Statistics", Action::ShowStatistics, ShowStatistics);
+			toggle(name, "Profilers", "Script Profiler", &ShowScriptProfile);
+			toggle(name, "Profilers", "Pipeline Profile", &ShowPipelineProfile);
+			toggle(name, "Profilers", "Physics Profiler", &ShowPhysicsSolver);
+			toggle(name, "Profilers", "Asset Profiler", &ShowAssetProfiler);
+		}
 
 		// --- UI -------------------------------------------------------------
 		toggle("UI", "", "Toolbar Editor", &ShowToolbarEditor);
