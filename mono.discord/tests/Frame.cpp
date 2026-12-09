@@ -38,16 +38,15 @@ namespace {
 	}
 }
 
-TEST_CASE("a frame is an opcode, a length and a body, little-endian", "[discord][frame]") {
+TEST_CASE("a frame is an opcode, a length and a body, and decodes one at a time", "[discord][frame]") {
 	const std::vector<std::byte> frame = EncodeFrame(Opcode::Handshake, R"({"v":1})");
 
 	REQUIRE(frame.size() == discord::FRAME_HEADER_BYTES + 7);
 	CHECK(NumberAt(frame, 0) == 0);
 	CHECK(NumberAt(frame, 4) == 7);
 	CHECK(TextOf(frame, discord::FRAME_HEADER_BYTES) == R"({"v":1})");
-}
 
-TEST_CASE("a frame decodes to what was encoded", "[discord][frame]") {
+	// A frame decodes to what was encoded.
 	std::vector<std::byte> buffer = EncodeFrame(Opcode::Frame, R"({"cmd":"SET_ACTIVITY"})");
 
 	DecodedFrame decoded;
@@ -57,14 +56,12 @@ TEST_CASE("a frame decodes to what was encoded", "[discord][frame]") {
 
 	// Consumed, so a buffer holding one frame is empty afterwards.
 	CHECK(buffer.empty());
-}
 
-TEST_CASE("two frames in one buffer come out one at a time", "[discord][frame]") {
-	std::vector<std::byte> buffer = EncodeFrame(Opcode::Frame, "one");
+	// Two frames in one buffer come out one at a time.
+	buffer = EncodeFrame(Opcode::Frame, "one");
 	const std::vector<std::byte> second = EncodeFrame(Opcode::Ping, "two");
 	buffer.insert(buffer.end(), second.begin(), second.end());
 
-	DecodedFrame decoded;
 	REQUIRE(DecodeFrame(buffer, decoded) == DecodeResult::Ok);
 	CHECK(decoded.Payload == "one");
 	REQUIRE(DecodeFrame(buffer, decoded) == DecodeResult::Ok);
@@ -93,7 +90,7 @@ TEST_CASE("a frame split across two reads reassembles", "[discord][frame]") {
 	CHECK(decoded.Payload == R"({"evt":"READY"})");
 }
 
-TEST_CASE("a length past the cap is refused rather than allocated", "[discord][frame]") {
+TEST_CASE("a length past the cap or an unknown opcode is refused", "[discord][frame]") {
 	std::vector<std::byte> buffer(discord::FRAME_HEADER_BYTES, std::byte{0});
 	buffer[0] = std::byte{1};
 
@@ -105,17 +102,13 @@ TEST_CASE("a length past the cap is refused rather than allocated", "[discord][f
 
 	DecodedFrame decoded;
 	CHECK(DecodeFrame(buffer, decoded) == DecodeResult::Corrupt);
-}
 
-TEST_CASE("an opcode outside the five is corrupt rather than cast", "[discord][frame]") {
-	std::vector<std::byte> buffer(discord::FRAME_HEADER_BYTES, std::byte{0});
-	buffer[0] = std::byte{9};
+	// An opcode outside the five is corrupt rather than cast.
+	std::vector<std::byte> unknown(discord::FRAME_HEADER_BYTES, std::byte{0});
+	unknown[0] = std::byte{9};
+	CHECK(DecodeFrame(unknown, decoded) == DecodeResult::Corrupt);
 
-	DecodedFrame decoded;
-	CHECK(DecodeFrame(buffer, decoded) == DecodeResult::Corrupt);
-}
-
-TEST_CASE("a payload too large to frame produces nothing", "[discord][frame]") {
+	// And the encoder refuses a payload too large to frame.
 	const std::string enormous(discord::MAXIMUM_FRAME_BYTES, 'x');
 	CHECK(EncodeFrame(Opcode::Frame, enormous).empty());
 }
