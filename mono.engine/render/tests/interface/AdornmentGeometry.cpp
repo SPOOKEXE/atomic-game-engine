@@ -70,264 +70,126 @@ namespace {
 	};
 }
 
-TEST_CASE("a selection box is the twelve edges of its adornee", "[render][adornmentgeometry]") {
-	World world("adornment_geometry.box");
+TEST_CASE("a selection box outlines its adornee's presented pose", "[render][adornmentgeometry]") {
+	{
+		World world("adornment_geometry.box");
+		const Entity part = world.Part(Vector3{10.0f, 0.0f, 0.0f}, Vector3{1.0f, 2.0f, 3.0f});
+		const Entity box = world.Adorn("SelectionBox", part);
+		engine::gui::Adornment state;
+		state.Color = engine::core::Color3{1.0f, 0.0f, 0.5f};
+		state.Transparency = 0.25f;
+		state.AlwaysOnTop = false;
+		world.Data.Set(box, state);
 
-	const Entity part = world.Part(Vector3{10.0f, 0.0f, 0.0f}, Vector3{1.0f, 2.0f, 3.0f});
-	world.Adorn("SelectionBox", part);
+		AdornmentGeometry geometry;
+		geometry.Build(world.Data);
 
-	AdornmentGeometry geometry;
-	geometry.Build(world.Data);
+		// Twelve edges: a count of 8 or 24 is a table written wrong.
+		REQUIRE(geometry.Lines().size() == 12);
 
-	// Twelve edges, not six faces and not eight corners - a box drawn as lines
-	// has twelve, and a count that came out 8 or 24 is a table written wrong.
-	REQUIRE(geometry.Lines().size() == 12);
-
-	// Every endpoint sits on the part's own corners, swollen a hair so the
-	// outline is not coplanar with the surface. Checked as a bound rather than
-	// exactly, because the swell is the renderer's business and not this
-	// assertion's.
-	for (const AdornmentLine &line : geometry.Lines()) {
-		for (const Vector3 &point : {line.From, line.To}) {
-			CHECK(std::abs(point.X - 10.0f) == Approx(1.0f).margin(0.01f));
-			CHECK(std::abs(point.Y) == Approx(2.0f).margin(0.01f));
-			CHECK(std::abs(point.Z) == Approx(3.0f).margin(0.01f));
+		// Every endpoint sits on the part's corners, swollen a hair so the outline does not
+		// z-fight with the surface. The swell is checked as a bound, not a value.
+		for (const AdornmentLine &line : geometry.Lines()) {
+			for (const Vector3 &point : {line.From, line.To}) {
+				CHECK(std::abs(point.X - 10.0f) == Approx(1.0f).margin(0.01f));
+				CHECK(std::abs(point.Y) == Approx(2.0f).margin(0.01f));
+				CHECK(std::abs(point.Z) == Approx(3.0f).margin(0.01f));
+			}
+			// Colour and depth mode travel to every line.
+			CHECK(line.Colour.R == Approx(1.0f));
+			CHECK(line.Colour.B == Approx(0.5f));
+			CHECK(line.Transparency == Approx(0.25f));
+			CHECK_FALSE(line.AlwaysOnTop);
+		}
+		CHECK(std::max(std::abs(geometry.Lines()[0].From.Y), std::abs(geometry.Lines()[0].To.Y)) > 2.0f);
+	}
+	{
+		// Corners go through the adornee's frame: a quarter turn about Y puts the long axis on
+		// Z. A box that ignored rotation would still reach 2 on X.
+		World world("adornment_geometry.rotated");
+		const Entity part = world.Part(Vector3::Zero, Vector3{2.0f, 0.5f, 0.5f});
+		world.Data.Set(part, engine::scene::Transform{CFrame::Angles(0.0f, 1.5707963f, 0.0f)});
+		world.Adorn("SelectionBox", part);
+		AdornmentGeometry geometry;
+		geometry.Build(world.Data);
+		REQUIRE(geometry.Lines().size() == 12);
+		float reachX = 0.0f;
+		float reachZ = 0.0f;
+		for (const AdornmentLine &line : geometry.Lines()) {
+			reachX = std::max(reachX, std::abs(line.From.X));
+			reachZ = std::max(reachZ, std::abs(line.From.Z));
+		}
+		CHECK(reachZ > 1.9f);
+		CHECK(reachX < 0.6f);
+	}
+	{
+		// The mesh is drawn a quarter of the way from the last tick pose to the current one, and
+		// the outline uses the same pose rather than leading it.
+		World world("adornment_geometry.interpolated");
+		const Entity part = world.Part(Vector3{10.0f, 0.0f, 0.0f}, Vector3{1.0f, 1.0f, 1.0f});
+		world.Data.Set(part, engine::scene::PreviousTransform{CFrame(Vector3::Zero)});
+		world.Data.SetFrame(1.0f / 60.0f, 0.25f);
+		world.Adorn("SelectionBox", part);
+		AdornmentGeometry geometry;
+		geometry.Build(world.Data);
+		REQUIRE(geometry.Lines().size() == 12);
+		for (const AdornmentLine &line : geometry.Lines()) {
+			for (const Vector3 &point : {line.From, line.To}) {
+				CHECK(std::abs(point.X - 2.5f) == Approx(1.0f).margin(0.01f));
+			}
 		}
 	}
-
-	// **Swollen, not exact.** Coplanar edges z-fight along every side, which
-	// makes a selection box flicker and reads as a driver fault.
-	const float reach = std::max({
-		std::abs(geometry.Lines()[0].From.Y),
-		std::abs(geometry.Lines()[0].To.Y),
-	});
-	CHECK(reach > 2.0f);
-}
-
-TEST_CASE("only opted-in adornments answer a ray pick", "[render][adornmentgeometry]") {
-	World world("adornment_geometry.pick");
-	const Entity part = world.Part(Vector3::Zero, Vector3{1.0f, 1.0f, 1.0f});
-	const Entity box = world.Adorn("SelectionBox", part);
-
-	AdornmentGeometry geometry;
-	const Ray ray{Vector3{1.01f, 1.01f, 5.0f}, Vector3{0.0f, 0.0f, -1.0f}};
-	geometry.Build(world.Data);
-	CHECK_FALSE(geometry.Pick(ray, 0.05f));
-
-	world.Data.Set(box, engine::gui::AdornmentInteraction{.Enabled = true});
-	geometry.Build(world.Data);
-	const auto hit = geometry.Pick(ray, 0.05f);
-	REQUIRE(hit);
-	CHECK(hit->Source == box);
-	CHECK(hit->Distance == Approx(3.998f).margin(0.01f));
-	CHECK_FALSE(geometry.Pick(Ray{Vector3{5.0f, 5.0f, 5.0f}, Vector3{0.0f, 0.0f, -1.0f}}, 0.05f));
-}
-
-TEST_CASE("an adornment captures each mouse button until it is released", "[render][adornmentgeometry]") {
-	World world("adornment_geometry.pointer");
-	const Entity part = world.Part(Vector3::Zero, Vector3{1.0f, 1.0f, 1.0f});
-	const Entity box = world.Adorn("SelectionBox", part);
-	world.Data.Set(box, engine::gui::AdornmentInteraction{.Enabled = true});
-
-	AdornmentPointerRouter router;
-	AdornmentPointer pointer;
-	pointer.Ray = Ray{Vector3{1.01f, 1.01f, 5.0f}, Vector3{0.0f, 0.0f, -1.0f}};
-	pointer.PrimaryDown = true;
-	const auto down = router.Update(world.Data, pointer, 0.05f);
-	REQUIRE(down.size() == 1);
-	CHECK(down[0].Kind == engine::gui::EventKind::InputBegan);
-	CHECK(down[0].Instance == box);
-
-	pointer.Moved = true;
-	pointer.Ray = Ray{Vector3{5.0f, 5.0f, 5.0f}, Vector3{0.0f, 0.0f, -1.0f}};
-	const auto changed = router.Update(world.Data, pointer, 0.05f);
-	REQUIRE(changed.size() == 1);
-	CHECK(changed[0].Kind == engine::gui::EventKind::MouseButton1Changed);
-	CHECK(changed[0].Instance == box);
-
-	pointer.PrimaryDown = false;
-	pointer.Moved = false;
-	const auto up = router.Update(world.Data, pointer, 0.05f);
-	REQUIRE(up.size() == 1);
-	CHECK(up[0].Kind == engine::gui::EventKind::InputEnded);
-	CHECK(up[0].Instance == box);
-
-	pointer.SecondaryDown = true;
-	pointer.Ray = Ray{Vector3{1.01f, 1.01f, 5.0f}, Vector3{0.0f, 0.0f, -1.0f}};
-	const auto rightDown = router.Update(world.Data, pointer, 0.05f);
-	REQUIRE(rightDown.size() == 1);
-	CHECK(rightDown[0].Kind == engine::gui::EventKind::MouseButton2Began);
-	CHECK(rightDown[0].Instance == box);
-
-	pointer.SecondaryDown = false;
-	const auto rightUp = router.Update(world.Data, pointer, 0.05f);
-	REQUIRE(rightUp.size() == 1);
-	CHECK(rightUp[0].Kind == engine::gui::EventKind::MouseButton2Ended);
-	CHECK(rightUp[0].Instance == box);
-}
-
-TEST_CASE("a rotated part gets a rotated box", "[render][adornmentgeometry]") {
-	// **Through the adornee's own frame**, which is the whole reason the corners
-	// are transformed rather than built in world space from a position and an
-	// extent. An axis-aligned box around a tilted object reads as the selection
-	// being wrong rather than the renderer.
-	World world("adornment_geometry.rotated");
-
-	const Entity part = world.Part(Vector3::Zero, Vector3{2.0f, 0.5f, 0.5f});
-	world.Data.Set(part, engine::scene::Transform{CFrame::Angles(0.0f, 1.5707963f, 0.0f)});
-	world.Adorn("SelectionBox", part);
-
-	AdornmentGeometry geometry;
-	geometry.Build(world.Data);
-	REQUIRE(geometry.Lines().size() == 12);
-
-	// Rotated a quarter turn about Y, so the long axis is now Z. A box that
-	// ignored rotation would still reach 2 on X.
-	float reachX = 0.0f;
-	float reachZ = 0.0f;
-	for (const AdornmentLine &line : geometry.Lines()) {
-		reachX = std::max(reachX, std::abs(line.From.X));
-		reachZ = std::max(reachZ, std::abs(line.From.Z));
-	}
-
-	CHECK(reachZ > 1.9f);
-	CHECK(reachX < 0.6f);
-}
-
-TEST_CASE("a selection box uses the adornee's presented transform", "[render][adornmentgeometry]") {
-	World world("adornment_geometry.interpolated");
-
-	const Entity part = world.Part(Vector3{10.0f, 0.0f, 0.0f}, Vector3{1.0f, 1.0f, 1.0f});
-	world.Data.Set(part, engine::scene::PreviousTransform{CFrame(Vector3::Zero)});
-	world.Data.SetFrame(1.0f / 60.0f, 0.25f);
-	world.Adorn("SelectionBox", part);
-
-	AdornmentGeometry geometry;
-	geometry.Build(world.Data);
-	REQUIRE(geometry.Lines().size() == 12);
-
-	// The object renderer draws this part one quarter of the way from its last
-	// tick pose to its current pose. The outline must use the same pose rather
-	// than leading the mesh at the current tick position.
-	for (const AdornmentLine &line : geometry.Lines()) {
-		for (const Vector3 &point : {line.From, line.To}) {
-			CHECK(std::abs(point.X - 2.5f) == Approx(1.0f).margin(0.01f));
-		}
+	{
+		// An adornee with no transform outlines nothing rather than a box at the origin, and an
+		// adornment outside a container draws nothing because gui::EachAdornment decides that.
+		World world("adornment_geometry.empty");
+		const Entity folder =
+			world.Data.CreateInstance(engine::ecs::Classes::Find(engine::core::Name("Instance")), "Group");
+		world.Data.SetParent(folder, world.Workspace);
+		world.Adorn("SelectionBox", folder);
+		const Entity loose = world.Data.CreateInstance(engine::scene::PartClass(), "Loose");
+		world.Data.Set(loose, engine::scene::Transform{CFrame(Vector3::Zero)});
+		world.Data.Set(loose, engine::scene::Bounds{Vector3{1.0f, 1.0f, 1.0f}});
+		world.Adorn("SelectionBox", loose);
+		AdornmentGeometry geometry;
+		geometry.Build(world.Data);
+		CHECK(geometry.Lines().empty());
 	}
 }
 
-TEST_CASE("a handle uses its own size and offset", "[render][adornmentgeometry]") {
-	World world("adornment_geometry.handle");
-
-	const Entity part = world.Part(Vector3::Zero, Vector3{5.0f, 5.0f, 5.0f});
-	const Entity handle = world.Adorn("BoxHandleAdornment", part);
-
-	engine::gui::HandleShape shape;
-	shape.Offset = CFrame(Vector3{0.0f, 10.0f, 0.0f});
-	world.Data.Set(handle, shape);
-	world.Data.Set(handle, engine::gui::BoxHandleShape{Vector3{1.0f, 1.0f, 1.0f}});
-
-	AdornmentGeometry geometry;
-	geometry.Build(world.Data);
-	REQUIRE(geometry.Lines().size() == 12);
-
-	// **The handle's size, not the adornee's**, which is the distinction that
-	// makes a gizmo a grab target rather than a second selection box. Offset ten
-	// up and half a unit across.
-	for (const AdornmentLine &line : geometry.Lines()) {
-		CHECK(std::abs(line.From.Y - 10.0f) == Approx(0.5f).margin(0.01f));
-		CHECK(std::abs(line.From.X) == Approx(0.5f).margin(0.01f));
-	}
-}
-
-TEST_CASE("an adornee with no transform produces nothing", "[render][adornmentgeometry]") {
-	// **A box around the origin is worse than no box.** A `Folder` can legally
-	// be an `Adornee`, and outlining it at (0,0,0) looks like a bug in the
-	// selection rather than an adornee that has no position.
-	World world("adornment_geometry.notransform");
-
-	const Entity folder =
-		world.Data.CreateInstance(engine::ecs::Classes::Find(engine::core::Name("Instance")), "Group");
-	world.Data.SetParent(folder, world.Workspace);
-	world.Adorn("SelectionBox", folder);
-
-	AdornmentGeometry geometry;
-	geometry.Build(world.Data);
-	CHECK(geometry.Lines().empty());
-}
-
-TEST_CASE("colour and depth mode travel to every line", "[render][adornmentgeometry]") {
-	World world("adornment_geometry.style");
-
-	const Entity part = world.Part(Vector3::Zero, Vector3{1.0f, 1.0f, 1.0f});
-	const Entity box = world.Adorn("SelectionBox", part);
-
-	engine::gui::Adornment state;
-	state.Color = engine::core::Color3{1.0f, 0.0f, 0.5f};
-	state.Transparency = 0.25f;
-	state.AlwaysOnTop = false;
-	world.Data.Set(box, state);
-
-	AdornmentGeometry geometry;
-	geometry.Build(world.Data);
-	REQUIRE(!geometry.Lines().empty());
-
-	for (const AdornmentLine &line : geometry.Lines()) {
-		CHECK(line.Colour.R == Approx(1.0f));
-		CHECK(line.Colour.B == Approx(0.5f));
-		CHECK(line.Transparency == Approx(0.25f));
-		CHECK_FALSE(line.AlwaysOnTop);
-	}
-}
-
-TEST_CASE("an adornment outside a container draws nothing", "[render][adornmentgeometry]") {
-	// Containment is `gui::EachAdornment`'s and is not re-derived here - a
-	// second answer to where an adornment may live would disagree with the
-	// first the day one was fixed. This asserts the walk is actually used.
-	World world("adornment_geometry.uncontained");
-
-	const Entity loose = world.Data.CreateInstance(engine::scene::PartClass(), "Loose");
-	world.Data.Set(loose, engine::scene::Transform{CFrame(Vector3::Zero)});
-	world.Data.Set(loose, engine::scene::Bounds{Vector3{1.0f, 1.0f, 1.0f}});
-	world.Adorn("SelectionBox", loose);
-
-	AdornmentGeometry geometry;
-	geometry.Build(world.Data);
-	CHECK(geometry.Lines().empty());
-}
-
-TEST_CASE("a surface is six faces and only when asked for", "[render][adornmentgeometry]") {
-	// **The default fills nothing**, which is Roblox's and is the one that
-	// matters: a selection box exists to leave visible what it is drawn around,
-	// so a box that filled by default would hide the thing it is pointing at.
+TEST_CASE(
+	"a selection outline fills its six faces only when asked, at a thickness in studs",
+	"[render][adornmentgeometry]"
+) {
 	World world("adornment_geometry.surface");
-
-	const Entity part = world.Part(Vector3{0.0f, 0.0f, 0.0f}, Vector3{1.0f, 1.0f, 1.0f});
+	const Entity part = world.Part(Vector3::Zero, Vector3{1.0f, 1.0f, 1.0f});
 	const Entity box = world.Adorn("SelectionBox", part);
 
+	// No fill by default, since a selection exists to leave its adornee visible. Roblox's
+	// default thickness comes from the component.
 	AdornmentGeometry geometry;
 	geometry.Build(world.Data);
 	REQUIRE(geometry.Lines().size() == 12);
 	CHECK(geometry.Faces().empty());
+	CHECK(geometry.Lines()[0].Thickness == Approx(0.05f));
 
 	engine::gui::SelectionOutline outline;
 	outline.SurfaceColor = engine::core::Color3{1.0f, 0.0f, 0.0f};
 	outline.SurfaceTransparency = 0.5f;
+	outline.LineThickness = 0.4f;
 	world.Data.Set(box, outline);
-
 	geometry.Build(world.Data);
 	CHECK(geometry.Lines().size() == 12);
 	REQUIRE(geometry.Faces().size() == 6);
-
+	for (const AdornmentLine &line : geometry.Lines()) {
+		CHECK(line.Thickness == Approx(0.4f));
+	}
 	for (const engine::render::AdornmentFace &face : geometry.Faces()) {
 		CHECK(face.Transparency == Approx(0.5f));
 		CHECK(face.Colour.R == Approx(1.0f));
 
-		// **Wound so consecutive pairs are edges**, which is what the struct
-		// promises and what lets a drawer treat the four points as a convex
-		// polygon. A bad winding draws a bow tie, and the test for it is that
-		// no two consecutive corners are diagonally opposite: on a unit box
-		// every edge is one axis long, never two.
+		// Consecutive corners are edges, so a drawer can treat them as a convex polygon. On a
+		// unit box every edge moves along one axis; a diagonal step is a bow tie.
 		for (size_t corner = 0; corner < 4; corner++) {
 			const Vector3 step = face.Corners[(corner + 1) % 4] - face.Corners[corner];
 			const int axes = (std::abs(step.X) > 0.01f ? 1 : 0) + (std::abs(step.Y) > 0.01f ? 1 : 0) +
@@ -336,129 +198,129 @@ TEST_CASE("a surface is six faces and only when asked for", "[render][adornmentg
 		}
 	}
 
-	// **A fully transparent surface emits nothing rather than six invisible
-	// quads.** A drawer handed those still projects and rasterises them, which
-	// is the whole cost of the feature paid by everybody who did not ask for it.
+	// A fully transparent surface emits nothing rather than six quads every drawer still pays
+	// for, and a negative thickness clamps to zero.
 	outline.SurfaceTransparency = 1.0f;
-	world.Data.Set(box, outline);
-	geometry.Build(world.Data);
-	CHECK(geometry.Faces().empty());
-}
-
-TEST_CASE("line thickness reaches the geometry in studs", "[render][adornmentgeometry]") {
-	// Studs rather than pixels, which is `SelectionBox.LineThickness`'s unit:
-	// a box outlined in pixels keeps its weight as it recedes and ends up a
-	// solid blob at a distance. Converting is a drawer's job, because only a
-	// drawer knows where the camera is.
-	World world("adornment_geometry.thickness");
-
-	const Entity part = world.Part(Vector3{0.0f, 0.0f, 0.0f}, Vector3{1.0f, 1.0f, 1.0f});
-	const Entity box = world.Adorn("SelectionBox", part);
-
-	AdornmentGeometry geometry;
-	geometry.Build(world.Data);
-	REQUIRE(!geometry.Lines().empty());
-
-	// Roblox's default, carried by the component rather than invented here.
-	CHECK(geometry.Lines()[0].Thickness == Approx(0.05f));
-
-	engine::gui::SelectionOutline outline;
-	outline.LineThickness = 0.4f;
-	world.Data.Set(box, outline);
-
-	geometry.Build(world.Data);
-	for (const AdornmentLine &line : geometry.Lines()) {
-		CHECK(line.Thickness == Approx(0.4f));
-	}
-
-	// A negative thickness is a number somebody typed, not a direction. Clamped
-	// rather than refused, because an outline nobody can see is the same
-	// failure as one that was never asked for.
 	outline.LineThickness = -3.0f;
 	world.Data.Set(box, outline);
 	geometry.Build(world.Data);
+	CHECK(geometry.Faces().empty());
 	CHECK(geometry.Lines()[0].Thickness == Approx(0.0f));
 }
 
-TEST_CASE("a handle has no surface and no authored thickness", "[render][adornmentgeometry]") {
-	// `gui::SelectionOutline` is on the two selection classes only, so a handle
-	// keeps the default width and fills nothing - which is what a grab target
-	// is, and what stops a move gizmo turning into six coloured slabs.
-	World world("adornment_geometry.handle");
+TEST_CASE("handles use their own shape, size, offset and masks", "[render][adornmentgeometry]") {
+	{
+		// The handle's size and offset, not the adornee's: ten up and half a unit across. It
+		// has no SelectionOutline, so no fill and the default width.
+		World world("adornment_geometry.handle");
+		const Entity part = world.Part(Vector3::Zero, Vector3{5.0f, 5.0f, 5.0f});
+		const Entity handle = world.Adorn("BoxHandleAdornment", part);
+		engine::gui::HandleShape shape;
+		shape.Offset = CFrame(Vector3{0.0f, 10.0f, 0.0f});
+		world.Data.Set(handle, shape);
+		world.Data.Set(handle, engine::gui::BoxHandleShape{Vector3{1.0f, 1.0f, 1.0f}});
+		AdornmentGeometry geometry;
+		geometry.Build(world.Data);
+		REQUIRE(geometry.Lines().size() == 12);
+		CHECK(geometry.Faces().empty());
+		CHECK(geometry.Lines()[0].Thickness == Approx(0.05f));
+		for (const AdornmentLine &line : geometry.Lines()) {
+			CHECK(std::abs(line.From.Y - 10.0f) == Approx(0.5f).margin(0.01f));
+			CHECK(std::abs(line.From.X) == Approx(0.5f).margin(0.01f));
+		}
 
-	const Entity part = world.Part(Vector3{0.0f, 0.0f, 0.0f}, Vector3{1.0f, 1.0f, 1.0f});
-	const Entity handle = world.Adorn("BoxHandleAdornment", part);
+		// A size-relative offset of one reaches the adornee's surface.
+		shape.Offset = CFrame();
+		shape.SizeRelativeOffset = Vector3{0.0f, 1.0f, 0.0f};
+		world.Data.Set(handle, shape);
+		geometry.Build(world.Data);
+		REQUIRE(!geometry.Lines().empty());
+		CHECK(std::abs(geometry.Lines()[0].From.Y - 5.0f) == Approx(0.5f));
+	}
+	{
+		World world("adornment_geometry.handle_family");
+		const Entity part = world.Part(Vector3::Zero, Vector3{2.0f, 2.0f, 2.0f});
+		AdornmentGeometry geometry;
+		const auto linesOf = [&](const char *klass) {
+			const Entity made = world.Adorn(klass, part);
+			geometry.Build(world.Data);
+			const size_t count = geometry.Lines().size();
+			world.Data.DestroyInstance(made);
+			return count;
+		};
+		CHECK(linesOf("SphereHandleAdornment") == 96);
+		CHECK(linesOf("CylinderHandleAdornment") == 68);
+		CHECK(linesOf("ConeHandleAdornment") == 41);
 
-	engine::gui::HandleShape shape;
-	world.Data.Set(handle, shape);
-	world.Data.Set(handle, engine::gui::BoxHandleShape{Vector3{1.0f, 1.0f, 1.0f}});
+		const Entity line = world.Adorn("LineHandleAdornment", part);
+		geometry.Build(world.Data);
+		REQUIRE(geometry.Lines().size() == 1);
+		CHECK(geometry.Lines()[0].Thickness == Approx(1.0f));
+		world.Data.DestroyInstance(line);
+	}
+	{
+		// Face handles draw one line per enabled face and arcs one ring per enabled axis.
+		World world("adornment_geometry.gizmos");
+		const Entity part = world.Part(Vector3::Zero, Vector3{2.0f, 3.0f, 4.0f});
+		AdornmentGeometry geometry;
+		const Entity handles = world.Adorn("Handles", part);
+		world.Data.Set(handles, engine::gui::HandlesShape{(1u << 0) | (1u << 4)});
+		geometry.Build(world.Data);
+		CHECK(geometry.Lines().size() == 2);
+		world.Data.DestroyInstance(handles);
 
-	AdornmentGeometry geometry;
-	geometry.Build(world.Data);
-
-	REQUIRE(geometry.Lines().size() == 12);
-	CHECK(geometry.Faces().empty());
-	CHECK(geometry.Lines()[0].Thickness == Approx(0.05f));
+		const Entity arcs = world.Adorn("ArcHandles", part);
+		world.Data.Set(arcs, engine::gui::ArcHandlesShape{1u << 1});
+		geometry.Build(world.Data);
+		CHECK(geometry.Lines().size() == 32);
+	}
 }
 
-TEST_CASE("each handle leaf emits its own geometry", "[render][adornmentgeometry]") {
-	World world("adornment_geometry.handle_family");
-	const Entity part = world.Part(Vector3::Zero, Vector3{2.0f, 2.0f, 2.0f});
-
-	const Entity sphere = world.Adorn("SphereHandleAdornment", part);
-	AdornmentGeometry geometry;
-	geometry.Build(world.Data);
-	CHECK(geometry.Lines().size() == 96);
-	world.Data.DestroyInstance(sphere);
-
-	const Entity cylinder = world.Adorn("CylinderHandleAdornment", part);
-	geometry.Build(world.Data);
-	CHECK(geometry.Lines().size() == 68);
-	world.Data.DestroyInstance(cylinder);
-
-	const Entity line = world.Adorn("LineHandleAdornment", part);
-	geometry.Build(world.Data);
-	REQUIRE(geometry.Lines().size() == 1);
-	CHECK(geometry.Lines()[0].Thickness == Approx(1.0f));
-	world.Data.DestroyInstance(line);
-
-	const Entity cone = world.Adorn("ConeHandleAdornment", part);
-	geometry.Build(world.Data);
-	CHECK(geometry.Lines().size() == 41);
-	world.Data.DestroyInstance(cone);
-}
-
-TEST_CASE("face and arc handles honour their masks", "[render][adornmentgeometry]") {
-	World world("adornment_geometry.gizmos");
-	const Entity part = world.Part(Vector3::Zero, Vector3{2.0f, 3.0f, 4.0f});
-
-	const Entity handles = world.Adorn("Handles", part);
-	world.Data.Set(handles, engine::gui::HandlesShape{(1u << 0) | (1u << 4)});
-	AdornmentGeometry geometry;
-	geometry.Build(world.Data);
-	CHECK(geometry.Lines().size() == 2);
-	world.Data.DestroyInstance(handles);
-
-	const Entity arcs = world.Adorn("ArcHandles", part);
-	world.Data.Set(arcs, engine::gui::ArcHandlesShape{1u << 1});
-	geometry.Build(world.Data);
-	CHECK(geometry.Lines().size() == 32);
-	world.Data.DestroyInstance(arcs);
-}
-
-TEST_CASE("a size-relative offset reaches the adornee surface", "[render][adornmentgeometry]") {
-	World world("adornment_geometry.relative_offset");
-	const Entity part = world.Part(Vector3::Zero, Vector3{2.0f, 4.0f, 6.0f});
-	const Entity handle = world.Adorn("BoxHandleAdornment", part);
-
-	engine::gui::HandleShape placement;
-	placement.SizeRelativeOffset = Vector3{0.0f, 1.0f, 0.0f};
-	world.Data.Set(handle, placement);
+TEST_CASE(
+	"only opted-in adornments answer a ray pick, and capture each button until release",
+	"[render][adornmentgeometry]"
+) {
+	World world("adornment_geometry.pick");
+	const Entity part = world.Part(Vector3::Zero, Vector3{1.0f, 1.0f, 1.0f});
+	const Entity box = world.Adorn("SelectionBox", part);
+	const Ray onEdge{Vector3{1.01f, 1.01f, 5.0f}, Vector3{0.0f, 0.0f, -1.0f}};
+	const Ray away{Vector3{5.0f, 5.0f, 5.0f}, Vector3{0.0f, 0.0f, -1.0f}};
 
 	AdornmentGeometry geometry;
 	geometry.Build(world.Data);
-	REQUIRE(!geometry.Lines().empty());
-	CHECK(std::abs(geometry.Lines()[0].From.Y - 4.0f) == Approx(0.5f));
+	CHECK_FALSE(geometry.Pick(onEdge, 0.05f));
+
+	world.Data.Set(box, engine::gui::AdornmentInteraction{.Enabled = true});
+	geometry.Build(world.Data);
+	const auto hit = geometry.Pick(onEdge, 0.05f);
+	REQUIRE(hit);
+	CHECK(hit->Source == box);
+	CHECK(hit->Distance == Approx(3.998f).margin(0.01f));
+	CHECK_FALSE(geometry.Pick(away, 0.05f));
+
+	// Moving off the box while held still reports to it, until the button is released.
+	AdornmentPointerRouter router;
+	AdornmentPointer pointer;
+	const auto expect = [&](engine::gui::EventKind kind) {
+		const auto events = router.Update(world.Data, pointer, 0.05f);
+		REQUIRE(events.size() == 1);
+		CHECK(events[0].Kind == kind);
+		CHECK(events[0].Instance == box);
+	};
+	pointer.Ray = onEdge;
+	pointer.PrimaryDown = true;
+	expect(engine::gui::EventKind::InputBegan);
+	pointer.Moved = true;
+	pointer.Ray = away;
+	expect(engine::gui::EventKind::MouseButton1Changed);
+	pointer.PrimaryDown = false;
+	pointer.Moved = false;
+	expect(engine::gui::EventKind::InputEnded);
+	pointer.SecondaryDown = true;
+	pointer.Ray = onEdge;
+	expect(engine::gui::EventKind::MouseButton2Began);
+	pointer.SecondaryDown = false;
+	expect(engine::gui::EventKind::MouseButton2Ended);
 }
 
 namespace {

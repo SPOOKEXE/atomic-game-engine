@@ -31,58 +31,36 @@ namespace {
 	}
 }
 
-TEST_CASE("interface targets skip a completed unchanged collector", "[render][interface-target-cache]") {
-	InterfaceTargetCache cache;
-	int target = 0;
-	REQUIRE(cache.Attach(Key(1), &target, 128, {}));
-	CHECK(cache.Begin(Key(1), 7, true, {}).Work == InterfaceTargetWork::Full);
-	cache.Complete(Key(1), true);
-	CHECK(cache.Begin(Key(1), 7, true, {}).Work == InterfaceTargetWork::Skip);
-}
-
-TEST_CASE("interface target failure preserves conservative work", "[render][interface-target-cache]") {
-	InterfaceTargetCache cache;
-	int target = 0;
-	REQUIRE(cache.Attach(Key(1), &target, 128, {}));
-	cache.Begin(Key(1), 1, true, {});
-	cache.Complete(Key(1), true);
-
-	const auto damage = Damage(1, 4, 5, 20, 30);
-	const auto partial = cache.Begin(Key(1), 2, true, {&damage, 1});
-	REQUIRE(partial.Work == InterfaceTargetWork::Partial);
-	REQUIRE(partial.Damage.size() == 1);
-	cache.Complete(Key(1), false);
-	CHECK(cache.Begin(Key(1), 2, true, {}).Work == InterfaceTargetWork::Partial);
-
-	const auto full = cache.Begin(Key(1), 3, false, {});
-	CHECK(full.Work == InterfaceTargetWork::Full);
-	cache.Complete(Key(1), false);
-	CHECK(cache.Begin(Key(1), 3, true, {}).Work == InterfaceTargetWork::Full);
-}
-
-TEST_CASE(
-	"interface targets keep the previous image until an accepted completion",
-	"[render][interface-target-cache]"
-) {
+TEST_CASE("interface target work follows accepted completions", "[render][interface-target-cache]") {
 	InterfaceTargetCache cache;
 	int target = 0;
 	const auto key = Key(7);
 	REQUIRE(cache.Attach(key, &target, 128, {}));
 	CHECK(cache.Target(key) == &target);
 	CHECK(cache.ReadyTarget(key) == nullptr);
-	cache.Begin(key, 1, true, {});
-	cache.Complete(key, true);
-	REQUIRE(cache.Target(key) == &target);
-	CHECK(cache.ReadyTarget(key) == &target);
 
-	const auto damage = Damage(7, 1, 2, 8, 9);
-	REQUIRE(cache.Begin(key, 2, true, {&damage, 1}).Work == InterfaceTargetWork::Partial);
+	// A completed unchanged collector is skipped.
+	CHECK(cache.Begin(key, 1, true, {}).Work == InterfaceTargetWork::Full);
+	cache.Complete(key, true);
+	CHECK(cache.ReadyTarget(key) == &target);
+	CHECK(cache.Begin(key, 1, true, {}).Work == InterfaceTargetWork::Skip);
+
+	// A failed partial keeps the previous image ready and repeats the partial work.
+	const auto damage = Damage(7, 4, 5, 20, 30);
+	const auto partial = cache.Begin(key, 2, true, {&damage, 1});
+	REQUIRE(partial.Work == InterfaceTargetWork::Partial);
+	REQUIRE(partial.Damage.size() == 1);
 	cache.Complete(key, false);
 	CHECK(cache.Target(key) == &target);
 	CHECK(cache.ReadyTarget(key) == &target);
 	CHECK(cache.Begin(key, 2, true, {}).Work == InterfaceTargetWork::Partial);
 	cache.Complete(key, true);
 	CHECK(cache.Begin(key, 2, true, {}).Work == InterfaceTargetWork::Skip);
+
+	// A failed full redraw stays full until one is accepted.
+	CHECK(cache.Begin(key, 3, false, {}).Work == InterfaceTargetWork::Full);
+	cache.Complete(key, false);
+	CHECK(cache.Begin(key, 3, true, {}).Work == InterfaceTargetWork::Full);
 }
 
 TEST_CASE("unchanged collector adopts a newer shared compile signature", "[render][interface-target-cache]") {
@@ -108,6 +86,19 @@ TEST_CASE(
 	"interface targets are bounded and ready lookups preserve collector paint order",
 	"[render][interface-target-cache]"
 ) {
+	{
+		// Planning work allocates no target records; only Attach counts toward the bound.
+		InterfaceTargetCache cache({.Count = 2, .Bytes = 256});
+		cache.Begin(Key(1), 1, true, {});
+		cache.Begin(Key(2), 1, true, {});
+		cache.Begin(Key(3), 1, true, {});
+		CHECK(cache.TargetCount() == 0);
+		int target = 0;
+		REQUIRE(cache.Attach(Key(3), &target, 128, {}));
+		CHECK(cache.TargetCount() == 1);
+	}
+
+	// One collector split around another by paint order has a target per range.
 	InterfaceTargetCache cache({.Count = 3, .Bytes = 384});
 	int first = 0;
 	int second = 0;
@@ -138,16 +129,4 @@ TEST_CASE(
 	CHECK(selected[0] == &first);
 	CHECK(selected[1] == &second);
 	CHECK(selected[2] == &third);
-}
-
-TEST_CASE("planned target records stay within the target count bound", "[render][interface-target-cache]") {
-	InterfaceTargetCache cache({.Count = 2, .Bytes = 256});
-	cache.Begin(Key(1), 1, true, {});
-	cache.Begin(Key(2), 1, true, {});
-	cache.Begin(Key(3), 1, true, {});
-	CHECK(cache.TargetCount() == 0);
-
-	int target = 0;
-	REQUIRE(cache.Attach(Key(3), &target, 128, {}));
-	CHECK(cache.TargetCount() == 1);
 }

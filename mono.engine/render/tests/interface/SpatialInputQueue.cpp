@@ -119,41 +119,16 @@ namespace {
 		return router.CapturePointerFrame(store, list);
 	}
 
-}
-TEST_CASE("cancelled opaque events report each discarded payload", "[render][spatialqueue]") {
-	DiscardCapture captured;
-	SpatialInputQueue queue;
-	FakeDepth depth;
-	auto frame = MakeScreenFrame();
-	const auto store = frame.StoreIdentity();
-	REQUIRE(queue.Stage(1, std::move(frame), 7, 41, {}));
-	FrameResult presented;
-	presented.SpatialSnapshot = SpatialSnapshotStatus::Ready;
-	presented.SpatialSnapshotSequence = 1;
-	REQUIRE(queue.Publish(presented, 7));
-	const std::array first{std::byte{1}}, second{std::byte{2}};
-	REQUIRE(queue.EnqueueOpaque(1, 41, first, false, 0, CaptureDiscard));
-	REQUIRE(queue.EnqueueOpaque(1, 41, second, false, 0, CaptureDiscard));
-	REQUIRE(queue.SealBatch(41, store));
-	REQUIRE(queue.RequestCancel());
-	const auto result = queue.Poll(depth);
-	REQUIRE(result.State == SpatialInputQueue::Status::Cancelled);
-	REQUIRE(captured.Log.Count == 2);
-	CHECK(captured.Log.Entries[0].Value == std::byte{1});
-	CHECK(captured.Log.Entries[1].Value == std::byte{2});
-	CHECK(captured.Log.Entries[0].Host == 41);
-	CHECK(captured.Log.Entries[0].Sequence == 1);
-	CHECK(captured.Log.Entries[0].Reason == SpatialInputQueue::DiscardReason::Cancellation);
-	REQUIRE(queue.Acknowledge(result.Event));
-	REQUIRE(queue.Reset(depth));
-	CHECK(captured.Log.Count == 2);
-}
+	gui::Screen ViewportScreen() {
+		gui::Screen screen;
+		screen.Width = 800;
+		screen.Height = 600;
+		return screen;
+	}
 
-TEST_CASE("only discarded opaque events notify their observer", "[render][spatialqueue]") {
-	DiscardCapture captured;
-	FakeDepth depth;
-	{
-		SpatialInputQueue queue;
+	// Stages a screen-only frame as sequence 1 for host 41 on viewport 7, publishes it, and
+	// returns its store identity for SealBatch.
+	uint64_t PublishScreen(SpatialInputQueue &queue) {
 		auto frame = MakeScreenFrame();
 		const auto store = frame.StoreIdentity();
 		REQUIRE(queue.Stage(1, std::move(frame), 7, 41, {}));
@@ -161,521 +136,619 @@ TEST_CASE("only discarded opaque events notify their observer", "[render][spatia
 		presented.SpatialSnapshot = SpatialSnapshotStatus::Ready;
 		presented.SpatialSnapshotSequence = 1;
 		REQUIRE(queue.Publish(presented, 7));
-		const std::array bytes{std::byte{3}};
-		REQUIRE(queue.EnqueueOpaque(1, 41, bytes, false, 0, CaptureDiscard));
+		return store;
+	}
+
+	// Stages a SurfaceGui frame as sequence 1 for `host` on viewport 7 with a ready 800 x 600
+	// scene depth frame, publishes it, and returns its store identity.
+	uint64_t
+	PublishSpatial(SpatialInputQueue &queue, FakeDepth &depth, uint64_t host, bool interactive = true) {
+		auto frame = MakeSpatialFrame(interactive);
+		const auto store = frame.StoreIdentity();
+		REQUIRE(queue.Stage(1, std::move(frame), 7, host, ViewportScreen()));
+		depth.FrameStatus = SpatialDepthFrameStatus::Ready;
+		depth.Frame.Key = {1, store, 7, 9};
+		depth.Frame.SnapshotSequence = 1;
+		depth.Frame.Width = 800;
+		depth.Frame.Height = 600;
+		FrameResult presented;
+		presented.SpatialSnapshot = SpatialSnapshotStatus::Ready;
+		presented.SpatialSnapshotSequence = 1;
+		presented.SpatialDepth = depth.Frame.Key;
+		REQUIRE(queue.Publish(presented, 7));
+		return store;
+	}
+
+	// Polls the head, requires `state`, and acknowledges it.
+	SpatialInputQueue::Result
+	PollAcknowledge(SpatialInputQueue &queue, FakeDepth &depth, SpatialInputQueue::Status state) {
+		auto result = queue.Poll(depth);
+		REQUIRE(result.State == state);
+		REQUIRE(queue.Acknowledge(result.Event));
+		return result;
+	}
+
+	gui::Pointer PointerAt(float x, float y, bool down = false) {
+		gui::Pointer pointer;
+		pointer.Position = {x, y};
+		pointer.Down = down;
+		return pointer;
+	}
+}
+
+using Status = SpatialInputQueue::Status;
+using Reason = SpatialInputQueue::DiscardReason;
+
+TEST_CASE("discarded opaque events report each payload once, with its reason", "[render][spatialqueue]") {
+	{
+		// Cancellation reports every queued payload in order, and Reset does not report again.
+		DiscardCapture captured;
+		SpatialInputQueue queue;
+		FakeDepth depth;
+		const auto store = PublishScreen(queue);
+		const std::array first{std::byte{1}}, second{std::byte{2}};
+		REQUIRE(queue.EnqueueOpaque(1, 41, first, false, 0, CaptureDiscard));
+		REQUIRE(queue.EnqueueOpaque(1, 41, second, false, 0, CaptureDiscard));
+		REQUIRE(queue.SealBatch(41, store));
+		REQUIRE(queue.RequestCancel());
+		PollAcknowledge(queue, depth, Status::Cancelled);
+		REQUIRE(captured.Log.Count == 2);
+		CHECK(captured.Log.Entries[0].Value == std::byte{1});
+		CHECK(captured.Log.Entries[1].Value == std::byte{2});
+		CHECK(captured.Log.Entries[0].Host == 41);
+		CHECK(captured.Log.Entries[0].Sequence == 1);
+		CHECK(captured.Log.Entries[0].Reason == Reason::Cancellation);
+		REQUIRE(queue.Reset(depth));
+		CHECK(captured.Log.Count == 2);
+	}
+	{
+		// A delivered event is not reported; a borrowed one discarded is, and so is one left
+		// queued when the queue is destroyed.
+		DiscardCapture captured;
+		FakeDepth depth;
+		{
+			SpatialInputQueue queue;
+			const auto store = PublishScreen(queue);
+			const std::array bytes{std::byte{3}};
+			REQUIRE(queue.EnqueueOpaque(1, 41, bytes, false, 0, CaptureDiscard));
+			REQUIRE(queue.EnqueueOpaque(1, 41, bytes, false, 0, CaptureDiscard));
+			REQUIRE(queue.SealBatch(41, store));
+			REQUIRE(queue.Preflight(depth) == Status::Ready);
+			PollAcknowledge(queue, depth, Status::Ready);
+			CHECK(captured.Log.Count == 0);
+			REQUIRE(queue.Poll(depth).State == Status::Ready);
+			REQUIRE(queue.DiscardBorrowed());
+			REQUIRE(captured.Log.Count == 1);
+			CHECK(captured.Log.Entries[0].Reason == Reason::Borrowed);
+			REQUIRE(queue.EnqueueOpaque(1, 41, bytes, false, 0, CaptureDiscard));
+		}
+		REQUIRE(captured.Log.Count == 2);
+		CHECK(captured.Log.Entries[1].Reason == Reason::Destruction);
+	}
+	{
+		// A throwing observer does not stop the next event's report.
+		DiscardCapture captured;
+		SpatialInputQueue queue;
+		FakeDepth depth;
+		const auto store = PublishScreen(queue);
+		const std::array bytes{std::byte{8}};
+		REQUIRE(queue.EnqueueOpaque(1, 41, bytes, false, 0, ThrowDiscard));
 		REQUIRE(queue.EnqueueOpaque(1, 41, bytes, false, 0, CaptureDiscard));
 		REQUIRE(queue.SealBatch(41, store));
-		REQUIRE(queue.Preflight(depth) == SpatialInputQueue::Status::Ready);
-		const auto delivered = queue.Poll(depth);
-		REQUIRE(delivered.State == SpatialInputQueue::Status::Ready);
-		REQUIRE(queue.Acknowledge(delivered.Event));
-		CHECK(captured.Log.Count == 0);
-		const auto borrowed = queue.Poll(depth);
-		REQUIRE(borrowed.State == SpatialInputQueue::Status::Ready);
-		REQUIRE(queue.DiscardBorrowed());
+		REQUIRE(queue.RequestCancel());
+		PollAcknowledge(queue, depth, Status::Cancelled);
 		REQUIRE(captured.Log.Count == 1);
-		CHECK(captured.Log.Entries[0].Reason == SpatialInputQueue::DiscardReason::Borrowed);
+		CHECK(captured.Log.Entries[0].Value == std::byte{8});
+	}
+	{
+		// A cancellation whose depth readback refuses to cancel stays pending and reports
+		// nothing until a retry succeeds.
+		DiscardCapture captured;
+		SpatialInputQueue queue;
+		FakeDepth depth;
+		const auto store = PublishSpatial(queue, depth, 41);
+		REQUIRE(queue.EnqueuePointer(1, ViewportScreen(), PointerAt(400, 300), 41));
+		const std::array bytes{std::byte{12}};
 		REQUIRE(queue.EnqueueOpaque(1, 41, bytes, false, 0, CaptureDiscard));
+		REQUIRE(queue.SealBatch(41, store));
+		REQUIRE(queue.Preflight(depth) == Status::Pending);
+		depth.CanCancel = false;
+		REQUIRE(queue.RequestCancel());
+		CHECK(queue.Poll(depth).State == Status::Pending);
+		CHECK(captured.Log.Count == 0);
+		depth.CanCancel = true;
+		PollAcknowledge(queue, depth, Status::Cancelled);
+		REQUIRE(captured.Log.Count == 1);
+		CHECK(captured.Log.Entries[0].Reason == Reason::Cancellation);
+		CHECK(captured.Log.Entries[0].Value == std::byte{12});
+		REQUIRE(queue.Reset(depth));
+		CHECK(captured.Log.Count == 1);
 	}
-	REQUIRE(captured.Log.Count == 2);
-	CHECK(captured.Log.Entries[1].Reason == SpatialInputQueue::DiscardReason::Destruction);
+	{
+		// An opaque record tied to a pointer gesture is revoked with that gesture.
+		DiscardCapture captured;
+		SpatialInputQueue q;
+		FakeDepth depth;
+		const auto id = PublishScreen(q);
+		q.ObservePhysicalPrimary(true);
+		uint64_t generation = 0;
+		REQUIRE(q.EnqueuePointer(1, {}, PointerAt(20, 20, true), 41, false, &generation));
+		REQUIRE(generation != 0);
+		REQUIRE(q.SealBatch(41, id));
+		const std::array bytes{std::byte{1}};
+		REQUIRE(q.EnqueueOpaque(1, 41, bytes, false, generation, CaptureDiscard));
+		REQUIRE(q.SealBatch(41, id));
+		REQUIRE(q.RequestCancel());
+		PollAcknowledge(q, depth, Status::Cancelled);
+		PollAcknowledge(q, depth, Status::BatchEnd);
+		REQUIRE(q.Preflight(depth) == Status::Ready);
+		REQUIRE(q.Poll(depth).State == Status::BatchEnd);
+		REQUIRE(captured.Log.Count == 1);
+		CHECK(captured.Log.Entries[0].Reason == Reason::Revoked);
+	}
 }
 
-TEST_CASE("a throwing discard observer does not prevent later reports", "[render][spatialqueue]") {
-	DiscardCapture captured;
-	SpatialInputQueue queue;
-	FakeDepth depth;
-	auto frame = MakeScreenFrame();
-	const auto store = frame.StoreIdentity();
-	REQUIRE(queue.Stage(1, std::move(frame), 7, 41, {}));
-	FrameResult presented;
-	presented.SpatialSnapshot = SpatialSnapshotStatus::Ready;
-	presented.SpatialSnapshotSequence = 1;
-	REQUIRE(queue.Publish(presented, 7));
-	const std::array bytes{std::byte{8}};
-	REQUIRE(queue.EnqueueOpaque(1, 41, bytes, false, 0, ThrowDiscard));
-	REQUIRE(queue.EnqueueOpaque(1, 41, bytes, false, 0, CaptureDiscard));
-	REQUIRE(queue.SealBatch(41, store));
-	REQUIRE(queue.RequestCancel());
-	const auto result = queue.Poll(depth);
-	REQUIRE(result.State == SpatialInputQueue::Status::Cancelled);
-	REQUIRE(captured.Log.Count == 1);
-	CHECK(captured.Log.Entries[0].Value == std::byte{8});
-	REQUIRE(queue.Acknowledge(result.Event));
+TEST_CASE(
+	"sealed batches keep host barriers and retiring a host keeps the others", "[render][spatialqueue]"
+) {
+	{
+		// Each seal is its own batch, ended by a BatchEnd.
+		SpatialInputQueue q;
+		FakeDepth depth;
+		const auto id = PublishScreen(q);
+		REQUIRE(q.EnqueuePointer(1, {}, PointerAt(20, 20), 41));
+		REQUIRE(q.SealBatch(41, id));
+		const std::array bytes{std::byte{2}};
+		REQUIRE(q.EnqueueOpaque(1, 41, bytes));
+		REQUIRE(q.SealBatch(41, id));
+		REQUIRE(q.Preflight(depth) == Status::Ready);
+		const auto first = PollAcknowledge(q, depth, Status::Ready);
+		const auto end = PollAcknowledge(q, depth, Status::BatchEnd);
+		CHECK(end.Batch == first.Batch);
+		REQUIRE(q.Preflight(depth) == Status::Ready);
+		const auto next = q.Poll(depth);
+		REQUIRE(next.State == Status::Ready);
+		CHECK(next.Type == SpatialInputQueue::Kind::Opaque);
+		CHECK(next.Batch != first.Batch);
+	}
+	{
+		// Interleaved hosts seal only their own contiguous events, in arrival order.
+		SpatialInputQueue q;
+		FakeDepth depth;
+		auto a = MakeScreenFrame();
+		auto b = MakeScreenFrame();
+		const auto aid = a.StoreIdentity();
+		const auto bid = b.StoreIdentity();
+		REQUIRE(q.Stage(1, std::move(a), 7, 41, {}));
+		REQUIRE(q.Stage(2, std::move(b), 8, 42, {}));
+		FrameResult p;
+		p.SpatialSnapshot = SpatialSnapshotStatus::Ready;
+		p.SpatialSnapshotSequence = 1;
+		REQUIRE(q.Publish(p, 7));
+		p.SpatialSnapshotSequence = 2;
+		REQUIRE(q.Publish(p, 8));
+		const std::array bytes{std::byte{1}};
+		REQUIRE(q.EnqueueOpaque(1, 41, bytes));
+		REQUIRE(q.EnqueueOpaque(2, 42, bytes));
+		REQUIRE(q.EnqueueOpaque(1, 41, bytes));
+		REQUIRE(q.SealBatch(41, aid));
+		REQUIRE(q.SealBatch(42, bid));
+		REQUIRE(q.SealBatch(41, aid));
+		for (const auto host : {41u, 42u, 41u}) {
+			REQUIRE(q.Preflight(depth) == Status::Ready);
+			CHECK(PollAcknowledge(q, depth, Status::Ready).HostToken == host);
+			PollAcknowledge(q, depth, Status::BatchEnd);
+		}
+	}
+	{
+		// Retiring the old host on a viewport keeps the replacement's frame.
+		SpatialInputQueue q;
+		FakeDepth depth;
+		auto old = MakeScreenFrame();
+		auto fresh = MakeScreenFrame();
+		const auto id = fresh.StoreIdentity();
+		REQUIRE(q.Stage(1, std::move(old), 7, 41, {}));
+		REQUIRE(q.Stage(2, std::move(fresh), 7, 42, {}));
+		FrameResult p;
+		p.SpatialSnapshot = SpatialSnapshotStatus::Ready;
+		p.SpatialSnapshotSequence = 2;
+		REQUIRE(q.Publish(p, 7));
+		REQUIRE(q.RetireHost(depth, 41, 7));
+		REQUIRE(q.EnqueuePointer(2, {}, PointerAt(20, 20), 42));
+		REQUIRE(q.SealBatch(42, id));
+		REQUIRE(q.Preflight(depth) == Status::Ready);
+		CHECK(q.Poll(depth).State == Status::Ready);
+	}
+	{
+		// A capacity failure belongs to no host's events, so retiring the frame owner does not
+		// wait for it, and it is still delivered afterwards.
+		SpatialInputQueue q;
+		FakeDepth depth;
+		for (uint64_t sequence = 1; sequence <= SpatialInputQueue::MAX_FRAMES; ++sequence)
+			REQUIRE(q.Stage(sequence, MakeScreenFrame(), 7, 41, {}));
+		CHECK_FALSE(q.Stage(SpatialInputQueue::MAX_FRAMES + 1, MakeScreenFrame(), 7, 41, {}));
+		REQUIRE(q.HasPending());
+		CHECK(q.RetireHost(depth, 41, 7));
+		PollAcknowledge(q, depth, Status::Cancelled);
+		CHECK(q.Stage(SpatialInputQueue::MAX_FRAMES + 2, MakeScreenFrame(), 7, 42, {}));
+	}
+	{
+		// Retirement retries a refused readback cancellation and reports the discard only once
+		// it succeeds; the other host's batch still runs.
+		DiscardCapture captured;
+		SpatialInputQueue q;
+		FakeDepth depth;
+		auto old = MakeSpatialFrame();
+		auto fresh = MakeScreenFrame();
+		const auto oid = old.StoreIdentity();
+		const auto fid = fresh.StoreIdentity();
+		REQUIRE(q.Stage(1, std::move(old), 7, 41, ViewportScreen()));
+		REQUIRE(q.Stage(2, std::move(fresh), 7, 42, {}));
+		depth.FrameStatus = SpatialDepthFrameStatus::Ready;
+		depth.Frame.Key = {1, oid, 7, 9};
+		depth.Frame.SnapshotSequence = 1;
+		depth.Frame.Width = 800;
+		depth.Frame.Height = 600;
+		FrameResult p;
+		p.SpatialSnapshot = SpatialSnapshotStatus::Ready;
+		p.SpatialSnapshotSequence = 1;
+		p.SpatialDepth = depth.Frame.Key;
+		REQUIRE(q.Publish(p, 7));
+		p.SpatialSnapshotSequence = 2;
+		p.SpatialDepth = {};
+		REQUIRE(q.Publish(p, 7));
+		REQUIRE(q.EnqueuePointer(1, ViewportScreen(), PointerAt(400, 300), 41));
+		const std::array bytes{std::byte{3}};
+		REQUIRE(q.EnqueueOpaque(1, 41, bytes, false, 0, CaptureDiscard));
+		REQUIRE(q.SealBatch(41, oid));
+		REQUIRE(q.EnqueueOpaque(2, 42, bytes));
+		REQUIRE(q.SealBatch(42, fid));
+		REQUIRE(q.Preflight(depth) == Status::Pending);
+		depth.CanCancel = false;
+		CHECK_FALSE(q.RetireHost(depth, 41, 7));
+		CHECK(captured.Log.Count == 0);
+		depth.CanCancel = true;
+		REQUIRE(q.RetireHost(depth, 41, 7));
+		REQUIRE(captured.Log.Count == 1);
+		CHECK(captured.Log.Entries[0].Reason == Reason::HostRetired);
+		CHECK(depth.Cancelled == 2);
+		REQUIRE(q.Preflight(depth) == Status::Ready);
+		const auto event = q.Poll(depth);
+		REQUIRE(event.State == Status::Ready);
+		CHECK(event.HostToken == 42);
+	}
 }
 
-TEST_CASE("sealed batches preserve host barriers", "[render][spatialqueue]") {
-	SpatialInputQueue q;
-	FakeDepth depth;
-	auto frame = MakeScreenFrame();
-	auto id = frame.StoreIdentity();
-	REQUIRE(q.Stage(1, std::move(frame), 7, 41, {}));
-	FrameResult presented;
-	presented.SpatialSnapshot = SpatialSnapshotStatus::Ready;
-	presented.SpatialSnapshotSequence = 1;
-	REQUIRE(q.Publish(presented, 7));
-	gui::Pointer pointer;
-	pointer.Position = {20, 20};
-	REQUIRE(q.EnqueuePointer(1, {}, pointer, 41));
-	REQUIRE(q.SealBatch(41, id));
-	const std::array bytes{std::byte{2}};
-	REQUIRE(q.EnqueueOpaque(1, 41, bytes));
-	REQUIRE(q.SealBatch(41, id));
-	REQUIRE(q.Preflight(depth) == SpatialInputQueue::Status::Ready);
-	auto first = q.Poll(depth);
-	REQUIRE(first.State == SpatialInputQueue::Status::Ready);
-	CHECK(q.Acknowledge(first.Event));
-	auto end = q.Poll(depth);
-	REQUIRE(end.State == SpatialInputQueue::Status::BatchEnd);
-	CHECK(end.Batch == first.Batch);
-	CHECK(q.Acknowledge(end.Event));
-	REQUIRE(q.Preflight(depth) == SpatialInputQueue::Status::Ready);
-	auto next = q.Poll(depth);
-	REQUIRE(next.State == SpatialInputQueue::Status::Ready);
-	CHECK(next.Type == SpatialInputQueue::Kind::Opaque);
-	CHECK(next.Batch != first.Batch);
-}
-TEST_CASE("activation waits for physical release", "[render][spatialqueue]") {
-	SpatialInputQueue q;
-	REQUIRE(q.BeginPhysicalTracking(true));
-	CHECK(q.SuppressingContact());
-	q.ObservePhysicalPrimary(true);
-	CHECK(q.SuppressingContact());
-	q.ObservePhysicalPrimary(false);
-	CHECK_FALSE(q.SuppressingContact());
-}
-TEST_CASE("retiring old host preserves replacement frame", "[render][spatialqueue]") {
-	SpatialInputQueue q;
-	FakeDepth depth;
-	auto old = MakeScreenFrame();
-	auto fresh = MakeScreenFrame();
-	auto id = fresh.StoreIdentity();
-	REQUIRE(q.Stage(1, std::move(old), 7, 41, {}));
-	REQUIRE(q.Stage(2, std::move(fresh), 7, 42, {}));
-	FrameResult p;
-	p.SpatialSnapshot = SpatialSnapshotStatus::Ready;
-	p.SpatialSnapshotSequence = 2;
-	REQUIRE(q.Publish(p, 7));
-	REQUIRE(q.RetireHost(depth, 41, 7));
-	gui::Pointer pointer;
-	pointer.Position = {20, 20};
-	REQUIRE(q.EnqueuePointer(2, {}, pointer, 42));
-	REQUIRE(q.SealBatch(42, id));
-	REQUIRE(q.Preflight(depth) == SpatialInputQueue::Status::Ready);
-	CHECK(q.Poll(depth).State == SpatialInputQueue::Status::Ready);
-}
-TEST_CASE("a host retires while its unpublished frames hold a capacity failure", "[render][spatialqueue]") {
-	SpatialInputQueue q;
-	FakeDepth depth;
-	for (uint64_t sequence = 1; sequence <= SpatialInputQueue::MAX_FRAMES; ++sequence)
-		REQUIRE(q.Stage(sequence, MakeScreenFrame(), 7, 41, {}));
-	CHECK_FALSE(q.Stage(SpatialInputQueue::MAX_FRAMES + 1, MakeScreenFrame(), 7, 41, {}));
-	REQUIRE(q.HasPending());
-	// The failure belongs to no host's events, so retiring the frame owner
-	// must not wait for it; it is still delivered afterwards.
-	CHECK(q.RetireHost(depth, 41, 7));
-	const auto failure = q.Poll(depth);
-	CHECK(failure.State == SpatialInputQueue::Status::Cancelled);
-	REQUIRE(q.Acknowledge(failure.Event));
-	CHECK(q.Stage(SpatialInputQueue::MAX_FRAMES + 2, MakeScreenFrame(), 7, 42, {}));
-}
-TEST_CASE("preflight waits for scene depth before a batch starts", "[render][spatialqueue]") {
-	SpatialInputQueue q;
-	FakeDepth depth;
-	auto frame = MakeSpatialFrame();
-	auto id = frame.StoreIdentity();
-	gui::Screen screen;
-	screen.Width = 800;
-	screen.Height = 600;
-	REQUIRE(q.Stage(1, std::move(frame), 7, 12, screen));
-	depth.FrameStatus = SpatialDepthFrameStatus::Ready;
-	depth.Frame.Key = {1, id, 7, 9};
-	depth.Frame.SnapshotSequence = 1;
-	depth.Frame.Width = 800;
-	depth.Frame.Height = 600;
-	FrameResult presented;
-	presented.SpatialSnapshot = SpatialSnapshotStatus::Ready;
-	presented.SpatialSnapshotSequence = 1;
-	presented.SpatialDepth = depth.Frame.Key;
-	REQUIRE(q.Publish(presented, 7));
-	gui::Pointer pointer;
-	pointer.Position = {400, 300};
-	REQUIRE(q.EnqueuePointer(1, screen, pointer, 12));
-	REQUIRE(q.SealBatch(12, id));
-	CHECK(q.Preflight(depth) == SpatialInputQueue::Status::Pending);
-	CHECK(depth.Queued == 1);
-	CHECK(q.Poll(depth).State == SpatialInputQueue::Status::Pending);
-	depth.ReadStatus = SpatialDepthReadbackStatus::Ready;
-	REQUIRE(q.Preflight(depth) == SpatialInputQueue::Status::Ready);
-	auto result = q.Poll(depth);
-	REQUIRE(result.State == SpatialInputQueue::Status::Ready);
-	CHECK(result.Pointer.Collector != ecs::NULL_ENTITY);
-}
-TEST_CASE("invalid resize cancels an already held contact until physical up", "[render][spatialqueue]") {
-	SpatialInputQueue q;
-	FakeDepth depth;
-	auto frame = MakeScreenFrame();
-	auto id = frame.StoreIdentity();
-	REQUIRE(q.Stage(1, std::move(frame), 7, 41, {}));
-	FrameResult p;
-	p.SpatialSnapshot = SpatialSnapshotStatus::Ready;
-	p.SpatialSnapshotSequence = 1;
-	REQUIRE(q.Publish(p, 7));
-	gui::Pointer pointer;
-	pointer.Position = {20, 20};
-	pointer.Down = true;
-	q.ObservePhysicalPrimary(true);
-	REQUIRE(q.EnqueuePointer(1, {}, pointer, 41));
-	REQUIRE(q.SealBatch(41, id));
-	REQUIRE(q.Preflight(depth) == SpatialInputQueue::Status::Ready);
-	auto press = q.Poll(depth);
-	REQUIRE(q.Acknowledge(press.Event));
-	auto end = q.Poll(depth);
-	REQUIRE(q.Acknowledge(end.Event));
-	gui::Screen resized;
-	resized.Width += 1;
-	CHECK_FALSE(q.EnqueuePointer(1, resized, pointer, 41));
-	auto cancelled = q.Poll(depth);
-	REQUIRE(cancelled.State == SpatialInputQueue::Status::Cancelled);
-	CHECK(cancelled.Pointer.Down);
-	CHECK(q.Acknowledge(cancelled.Event));
-	CHECK(q.SuppressingContact());
-	q.ObservePhysicalPrimary(false);
-	auto release = q.Poll(depth);
-	REQUIRE(release.State == SpatialInputQueue::Status::Cancelled);
-	CHECK_FALSE(release.Pointer.Down);
-	CHECK(q.Acknowledge(release.Event));
-	CHECK_FALSE(q.SuppressingContact());
-}
-TEST_CASE("interleaved hosts seal only their contiguous events", "[render][spatialqueue]") {
-	SpatialInputQueue q;
-	FakeDepth depth;
-	auto a = MakeScreenFrame();
-	auto b = MakeScreenFrame();
-	auto aid = a.StoreIdentity();
-	auto bid = b.StoreIdentity();
-	REQUIRE(q.Stage(1, std::move(a), 7, 41, {}));
-	REQUIRE(q.Stage(2, std::move(b), 8, 42, {}));
-	FrameResult p;
-	p.SpatialSnapshot = SpatialSnapshotStatus::Ready;
-	p.SpatialSnapshotSequence = 1;
-	REQUIRE(q.Publish(p, 7));
-	p.SpatialSnapshotSequence = 2;
-	REQUIRE(q.Publish(p, 8));
-	const std::array bytes{std::byte{1}};
-	REQUIRE(q.EnqueueOpaque(1, 41, bytes));
-	REQUIRE(q.EnqueueOpaque(2, 42, bytes));
-	REQUIRE(q.EnqueueOpaque(1, 41, bytes));
-	REQUIRE(q.SealBatch(41, aid));
-	REQUIRE(q.SealBatch(42, bid));
-	REQUIRE(q.SealBatch(41, aid));
-	for (const auto host : {41u, 42u, 41u}) {
-		REQUIRE(q.Preflight(depth) == SpatialInputQueue::Status::Ready);
-		auto event = q.Poll(depth);
-		REQUIRE(event.State == SpatialInputQueue::Status::Ready);
-		CHECK(event.HostToken == host);
-		REQUIRE(q.Acknowledge(event.Event));
-		auto end = q.Poll(depth);
-		REQUIRE(end.State == SpatialInputQueue::Status::BatchEnd);
-		REQUIRE(q.Acknowledge(end.Event));
+TEST_CASE("a cancelled contact stays cancelled until the physical release", "[render][spatialqueue]") {
+	{
+		// Activating with the button already held suppresses contact until it is released.
+		SpatialInputQueue q;
+		REQUIRE(q.BeginPhysicalTracking(true));
+		CHECK(q.SuppressingContact());
+		q.ObservePhysicalPrimary(true);
+		CHECK(q.SuppressingContact());
+		q.ObservePhysicalPrimary(false);
+		CHECK_FALSE(q.SuppressingContact());
+	}
+	{
+		// A resize that invalidates the held contact cancels it, then a second cancellation
+		// with Down false arrives on the physical release.
+		SpatialInputQueue q;
+		FakeDepth depth;
+		const auto id = PublishScreen(q);
+		const auto pointer = PointerAt(20, 20, true);
+		q.ObservePhysicalPrimary(true);
+		REQUIRE(q.EnqueuePointer(1, {}, pointer, 41));
+		REQUIRE(q.SealBatch(41, id));
+		REQUIRE(q.Preflight(depth) == Status::Ready);
+		PollAcknowledge(q, depth, Status::Ready);
+		PollAcknowledge(q, depth, Status::BatchEnd);
+		gui::Screen resized;
+		resized.Width += 1;
+		CHECK_FALSE(q.EnqueuePointer(1, resized, pointer, 41));
+		CHECK(PollAcknowledge(q, depth, Status::Cancelled).Pointer.Down);
+		CHECK(q.SuppressingContact());
+		q.ObservePhysicalPrimary(false);
+		CHECK_FALSE(PollAcknowledge(q, depth, Status::Cancelled).Pointer.Down);
+		CHECK_FALSE(q.SuppressingContact());
+	}
+	{
+		// Samples of the cancelled contact queued behind the cancellation do not restart it;
+		// a new press after release does.
+		SpatialInputQueue q;
+		FakeDepth depth;
+		const auto id = PublishScreen(q);
+		auto pointer = PointerAt(20, 20, true);
+		q.ObservePhysicalPrimary(true);
+		REQUIRE(q.EnqueuePointer(1, {}, pointer, 41));
+		REQUIRE(q.SealBatch(41, id));
+		REQUIRE(q.EnqueuePointer(1, {}, pointer, 41));
+		REQUIRE(q.SealBatch(41, id));
+		pointer.Down = false;
+		REQUIRE(q.EnqueuePointer(1, {}, pointer, 41));
+		REQUIRE(q.SealBatch(41, id));
+		REQUIRE(q.Preflight(depth) == Status::Ready);
+		PollAcknowledge(q, depth, Status::Ready);
+		REQUIRE(q.RequestCancel());
+		PollAcknowledge(q, depth, Status::Cancelled);
+		PollAcknowledge(q, depth, Status::BatchEnd);
+		q.ObservePhysicalPrimary(false);
+		PollAcknowledge(q, depth, Status::Cancelled);
+		for (int i = 0; i < 2; ++i) {
+			REQUIRE(q.Preflight(depth) == Status::Ready);
+			PollAcknowledge(q, depth, Status::BatchEnd);
+		}
+		q.ObservePhysicalPrimary(true);
+		pointer.Down = true;
+		REQUIRE(q.EnqueuePointer(1, {}, pointer, 41));
+		REQUIRE(q.SealBatch(41, id));
+		REQUIRE(q.Preflight(depth) == Status::Ready);
+		CHECK(q.Poll(depth).State == Status::Ready);
+	}
+	{
+		// Cancelling during an opaque prefix revokes the contact discarded with it.
+		SpatialInputQueue q;
+		FakeDepth depth;
+		const auto id = PublishScreen(q);
+		const std::array bytes{std::byte{1}};
+		const auto pointer = PointerAt(20, 20, true);
+		q.ObservePhysicalPrimary(true);
+		REQUIRE(q.EnqueueOpaque(1, 41, bytes));
+		REQUIRE(q.EnqueuePointer(1, {}, pointer, 41));
+		REQUIRE(q.SealBatch(41, id));
+		REQUIRE(q.EnqueuePointer(1, {}, pointer, 41));
+		REQUIRE(q.SealBatch(41, id));
+		REQUIRE(q.RequestCancel());
+		PollAcknowledge(q, depth, Status::Cancelled);
+		PollAcknowledge(q, depth, Status::BatchEnd);
+		q.ObservePhysicalPrimary(false);
+		REQUIRE(q.Preflight(depth) == Status::Ready);
+		CHECK(q.Poll(depth).State == Status::BatchEnd);
+	}
+	{
+		// An authoring release tagged with the cancelled contact's generation is dropped with it.
+		SpatialInputQueue queue;
+		FakeDepth depth;
+		const auto id = PublishScreen(queue);
+		auto pointer = PointerAt(20, 20, true);
+		queue.ObservePhysicalPrimary(true);
+		uint64_t generation = 0;
+		REQUIRE(queue.EnqueuePointer(1, {}, pointer, 41, false, &generation));
+		REQUIRE(generation);
+		REQUIRE(queue.SealBatch(41, id));
+		queue.ObservePhysicalPrimary(false);
+		pointer.Down = false;
+		REQUIRE(queue.EnqueuePointer(1, {}, pointer, 41));
+		REQUIRE(queue.SealBatch(41, id));
+		REQUIRE(queue.EnqueuePointer(1, {}, pointer, 41, true, nullptr, generation));
+		REQUIRE(queue.SealBatch(41, id));
+		REQUIRE(queue.RequestCancel());
+		PollAcknowledge(queue, depth, Status::Cancelled);
+		PollAcknowledge(queue, depth, Status::BatchEnd);
+		REQUIRE(queue.Preflight(depth) == Status::Ready);
+		PollAcknowledge(queue, depth, Status::BatchEnd);
+		REQUIRE(queue.Preflight(depth) == Status::Ready);
+		CHECK(queue.Poll(depth).State == Status::BatchEnd);
+	}
+	{
+		// An explicit cancelled sample from one viewport revokes the held contact's later
+		// samples on a replacement viewport.
+		SpatialInputQueue q;
+		FakeDepth depth;
+		auto old = MakeScreenFrame();
+		auto replacement = MakeScreenFrame();
+		const auto a = old.StoreIdentity();
+		const auto b = replacement.StoreIdentity();
+		REQUIRE(q.Stage(1, std::move(old), 7, 41, {}));
+		REQUIRE(q.Stage(2, std::move(replacement), 8, 42, {}));
+		FrameResult p;
+		p.SpatialSnapshot = SpatialSnapshotStatus::Ready;
+		p.SpatialSnapshotSequence = 1;
+		REQUIRE(q.Publish(p, 7));
+		p.SpatialSnapshotSequence = 2;
+		REQUIRE(q.Publish(p, 8));
+		auto pointer = PointerAt(20, 20, true);
+		q.ObservePhysicalPrimary(true);
+		uint64_t generation = 0;
+		REQUIRE(q.EnqueuePointer(1, {}, pointer, 41, false, &generation));
+		REQUIRE(q.SealBatch(41, a));
+		pointer.Cancelled = true;
+		REQUIRE(q.EnqueuePointer(1, {}, pointer, 41, false, nullptr, generation));
+		REQUIRE(q.SealBatch(41, a));
+		pointer.Cancelled = false;
+		REQUIRE(q.EnqueuePointer(2, {}, pointer, 42));
+		REQUIRE(q.SealBatch(42, b));
+		REQUIRE(q.Preflight(depth) == Status::Ready);
+		PollAcknowledge(q, depth, Status::Ready);
+		CHECK(q.HasContact());
+		PollAcknowledge(q, depth, Status::BatchEnd);
+		REQUIRE(q.Preflight(depth) == Status::Ready);
+		REQUIRE(PollAcknowledge(q, depth, Status::Ready).Pointer.Cancelled);
+		CHECK(q.SuppressingContact());
+		PollAcknowledge(q, depth, Status::BatchEnd);
+		q.ObservePhysicalPrimary(false);
+		PollAcknowledge(q, depth, Status::Cancelled);
+		CHECK_FALSE(q.HasContact());
+		REQUIRE(q.Preflight(depth) == Status::Ready);
+		CHECK(q.Poll(depth).State == Status::BatchEnd);
 	}
 }
-TEST_CASE("host retirement retries cancellation and preserves other hosts", "[render][spatialqueue]") {
-	DiscardCapture captured;
-	SpatialInputQueue q;
-	FakeDepth depth;
-	auto old = MakeSpatialFrame();
-	auto fresh = MakeScreenFrame();
-	auto oid = old.StoreIdentity();
-	auto fid = fresh.StoreIdentity();
-	gui::Screen screen;
-	screen.Width = 800;
-	screen.Height = 600;
-	REQUIRE(q.Stage(1, std::move(old), 7, 41, screen));
-	REQUIRE(q.Stage(2, std::move(fresh), 7, 42, {}));
-	depth.FrameStatus = SpatialDepthFrameStatus::Ready;
-	depth.Frame.Key = {1, oid, 7, 9};
-	depth.Frame.SnapshotSequence = 1;
-	depth.Frame.Width = 800;
-	depth.Frame.Height = 600;
-	FrameResult p;
-	p.SpatialSnapshot = SpatialSnapshotStatus::Ready;
-	p.SpatialSnapshotSequence = 1;
-	p.SpatialDepth = depth.Frame.Key;
-	REQUIRE(q.Publish(p, 7));
-	p.SpatialSnapshotSequence = 2;
-	p.SpatialDepth = {};
-	REQUIRE(q.Publish(p, 7));
-	gui::Pointer pointer;
-	pointer.Position = {400, 300};
-	REQUIRE(q.EnqueuePointer(1, screen, pointer, 41));
-	const std::array bytes{std::byte{3}};
-	REQUIRE(q.EnqueueOpaque(1, 41, bytes, false, 0, CaptureDiscard));
-	REQUIRE(q.SealBatch(41, oid));
-	REQUIRE(q.EnqueueOpaque(2, 42, bytes));
-	REQUIRE(q.SealBatch(42, fid));
-	REQUIRE(q.Preflight(depth) == SpatialInputQueue::Status::Pending);
-	depth.CanCancel = false;
-	CHECK_FALSE(q.RetireHost(depth, 41, 7));
-	CHECK(captured.Log.Count == 0);
-	depth.CanCancel = true;
-	REQUIRE(q.RetireHost(depth, 41, 7));
-	REQUIRE(captured.Log.Count == 1);
-	CHECK(captured.Log.Entries[0].Reason == SpatialInputQueue::DiscardReason::HostRetired);
-	CHECK(depth.Cancelled == 2);
-	REQUIRE(q.Preflight(depth) == SpatialInputQueue::Status::Ready);
-	auto event = q.Poll(depth);
-	REQUIRE(event.State == SpatialInputQueue::Status::Ready);
-	CHECK(event.HostToken == 42);
-}
-TEST_CASE("canceled contact cannot restart from later queued samples", "[render][spatialqueue]") {
-	SpatialInputQueue q;
-	FakeDepth depth;
-	auto frame = MakeScreenFrame();
-	auto id = frame.StoreIdentity();
-	REQUIRE(q.Stage(1, std::move(frame), 7, 41, {}));
-	FrameResult p;
-	p.SpatialSnapshot = SpatialSnapshotStatus::Ready;
-	p.SpatialSnapshotSequence = 1;
-	REQUIRE(q.Publish(p, 7));
-	gui::Pointer pointer;
-	pointer.Position = {20, 20};
-	pointer.Down = true;
-	q.ObservePhysicalPrimary(true);
-	REQUIRE(q.EnqueuePointer(1, {}, pointer, 41));
-	REQUIRE(q.SealBatch(41, id));
-	REQUIRE(q.EnqueuePointer(1, {}, pointer, 41));
-	REQUIRE(q.SealBatch(41, id));
-	pointer.Down = false;
-	REQUIRE(q.EnqueuePointer(1, {}, pointer, 41));
-	REQUIRE(q.SealBatch(41, id));
-	REQUIRE(q.Preflight(depth) == SpatialInputQueue::Status::Ready);
-	auto press = q.Poll(depth);
-	REQUIRE(press.State == SpatialInputQueue::Status::Ready);
-	REQUIRE(q.Acknowledge(press.Event));
-	REQUIRE(q.RequestCancel());
-	auto cancel = q.Poll(depth);
-	REQUIRE(cancel.State == SpatialInputQueue::Status::Cancelled);
-	REQUIRE(q.Acknowledge(cancel.Event));
-	auto end = q.Poll(depth);
-	REQUIRE(end.State == SpatialInputQueue::Status::BatchEnd);
-	REQUIRE(q.Acknowledge(end.Event));
-	q.ObservePhysicalPrimary(false);
-	auto release = q.Poll(depth);
-	REQUIRE(release.State == SpatialInputQueue::Status::Cancelled);
-	REQUIRE(q.Acknowledge(release.Event));
-	for (int i = 0; i < 2; ++i) {
-		REQUIRE(q.Preflight(depth) == SpatialInputQueue::Status::Ready);
-		auto skipped = q.Poll(depth);
-		REQUIRE(skipped.State == SpatialInputQueue::Status::BatchEnd);
-		REQUIRE(q.Acknowledge(skipped.Event));
-	}
-	q.ObservePhysicalPrimary(true);
-	pointer.Down = true;
-	REQUIRE(q.EnqueuePointer(1, {}, pointer, 41));
-	REQUIRE(q.SealBatch(41, id));
-	REQUIRE(q.Preflight(depth) == SpatialInputQueue::Status::Ready);
-	CHECK(q.Poll(depth).State == SpatialInputQueue::Status::Ready);
-}
-TEST_CASE("failed opaque prefix revokes discarded later contact", "[render][spatialqueue]") {
-	SpatialInputQueue q;
-	FakeDepth depth;
-	auto frame = MakeScreenFrame();
-	auto id = frame.StoreIdentity();
-	REQUIRE(q.Stage(1, std::move(frame), 7, 41, {}));
-	FrameResult p;
-	p.SpatialSnapshot = SpatialSnapshotStatus::Ready;
-	p.SpatialSnapshotSequence = 1;
-	REQUIRE(q.Publish(p, 7));
-	const std::array bytes{std::byte{1}};
-	gui::Pointer pointer;
-	pointer.Position = {20, 20};
-	pointer.Down = true;
-	q.ObservePhysicalPrimary(true);
-	REQUIRE(q.EnqueueOpaque(1, 41, bytes));
-	REQUIRE(q.EnqueuePointer(1, {}, pointer, 41));
-	REQUIRE(q.SealBatch(41, id));
-	REQUIRE(q.EnqueuePointer(1, {}, pointer, 41));
-	REQUIRE(q.SealBatch(41, id));
-	REQUIRE(q.RequestCancel());
-	auto cancel = q.Poll(depth);
-	REQUIRE(cancel.State == SpatialInputQueue::Status::Cancelled);
-	REQUIRE(q.Acknowledge(cancel.Event));
-	auto end = q.Poll(depth);
-	REQUIRE(end.State == SpatialInputQueue::Status::BatchEnd);
-	REQUIRE(q.Acknowledge(end.Event));
-	q.ObservePhysicalPrimary(false);
-	REQUIRE(q.Preflight(depth) == SpatialInputQueue::Status::Ready);
-	auto skipped = q.Poll(depth);
-	REQUIRE(skipped.State == SpatialInputQueue::Status::BatchEnd);
-}
+
 TEST_CASE("a newer contact survives cancellation of an older one", "[render][spatialqueue]") {
-	SpatialInputQueue q;
-	FakeDepth depth;
-	auto frame = MakeScreenFrame();
-	auto id = frame.StoreIdentity();
-	REQUIRE(q.Stage(1, std::move(frame), 7, 41, {}));
-	FrameResult p;
-	p.SpatialSnapshot = SpatialSnapshotStatus::Ready;
-	p.SpatialSnapshotSequence = 1;
-	REQUIRE(q.Publish(p, 7));
-	gui::Pointer pointer;
-	pointer.Position = {20, 20};
-	pointer.Down = true;
-	q.ObservePhysicalPrimary(true);
-	REQUIRE(q.EnqueuePointer(1, {}, pointer, 41));
-	REQUIRE(q.SealBatch(41, id));
-	q.ObservePhysicalPrimary(false);
-	pointer.Down = false;
-	REQUIRE(q.EnqueuePointer(1, {}, pointer, 41));
-	REQUIRE(q.SealBatch(41, id));
-	q.ObservePhysicalPrimary(true);
-	pointer.Down = true;
-	REQUIRE(q.EnqueuePointer(1, {}, pointer, 41));
-	REQUIRE(q.SealBatch(41, id));
-	REQUIRE(q.RequestCancel());
-	auto cancel = q.Poll(depth);
-	REQUIRE(cancel.State == SpatialInputQueue::Status::Cancelled);
-	CHECK_FALSE(cancel.Pointer.Down);
-	REQUIRE(q.Acknowledge(cancel.Event));
-	auto end = q.Poll(depth);
-	REQUIRE(q.Acknowledge(end.Event));
-	REQUIRE(q.Preflight(depth) == SpatialInputQueue::Status::Ready);
-	end = q.Poll(depth);
-	REQUIRE(end.State == SpatialInputQueue::Status::BatchEnd);
-	REQUIRE(q.Acknowledge(end.Event));
-	REQUIRE(q.Preflight(depth) == SpatialInputQueue::Status::Ready);
-	auto fresh = q.Poll(depth);
-	REQUIRE(fresh.State == SpatialInputQueue::Status::Ready);
-	REQUIRE(q.Acknowledge(fresh.Event));
-	end = q.Poll(depth);
-	REQUIRE(q.Acknowledge(end.Event));
-	REQUIRE(q.EnqueuePointer(1, {}, pointer, 41));
-	q.ObservePhysicalPrimary(false);
-	pointer.Down = false;
-	REQUIRE(q.EnqueuePointer(1, {}, pointer, 41));
-	REQUIRE(q.SealBatch(41, id));
-	REQUIRE(q.Preflight(depth) == SpatialInputQueue::Status::Ready);
-	auto move = q.Poll(depth);
-	REQUIRE(move.State == SpatialInputQueue::Status::Ready);
-	CHECK(move.Pointer.Down);
-	REQUIRE(q.Acknowledge(move.Event));
-	auto up = q.Poll(depth);
-	REQUIRE(up.State == SpatialInputQueue::Status::Ready);
-	CHECK_FALSE(up.Pointer.Down);
+	{
+		// The older contact is released and a new one pressed before RequestCancel runs.
+		SpatialInputQueue q;
+		FakeDepth depth;
+		const auto id = PublishScreen(q);
+		auto pointer = PointerAt(20, 20, true);
+		q.ObservePhysicalPrimary(true);
+		REQUIRE(q.EnqueuePointer(1, {}, pointer, 41));
+		REQUIRE(q.SealBatch(41, id));
+		q.ObservePhysicalPrimary(false);
+		pointer.Down = false;
+		REQUIRE(q.EnqueuePointer(1, {}, pointer, 41));
+		REQUIRE(q.SealBatch(41, id));
+		q.ObservePhysicalPrimary(true);
+		pointer.Down = true;
+		REQUIRE(q.EnqueuePointer(1, {}, pointer, 41));
+		REQUIRE(q.SealBatch(41, id));
+		REQUIRE(q.RequestCancel());
+		CHECK_FALSE(PollAcknowledge(q, depth, Status::Cancelled).Pointer.Down);
+		PollAcknowledge(q, depth, Status::BatchEnd);
+		REQUIRE(q.Preflight(depth) == Status::Ready);
+		PollAcknowledge(q, depth, Status::BatchEnd);
+		REQUIRE(q.Preflight(depth) == Status::Ready);
+		PollAcknowledge(q, depth, Status::Ready);
+		PollAcknowledge(q, depth, Status::BatchEnd);
+		REQUIRE(q.EnqueuePointer(1, {}, pointer, 41));
+		q.ObservePhysicalPrimary(false);
+		pointer.Down = false;
+		REQUIRE(q.EnqueuePointer(1, {}, pointer, 41));
+		REQUIRE(q.SealBatch(41, id));
+		REQUIRE(q.Preflight(depth) == Status::Ready);
+		CHECK(PollAcknowledge(q, depth, Status::Ready).Pointer.Down);
+		const auto up = q.Poll(depth);
+		REQUIRE(up.State == Status::Ready);
+		CHECK_FALSE(up.Pointer.Down);
+	}
+	{
+		// The same with an explicit cancelled sample in place of RequestCancel.
+		SpatialInputQueue q;
+		FakeDepth depth;
+		const auto id = PublishScreen(q);
+		auto pointer = PointerAt(20, 20, true);
+		q.ObservePhysicalPrimary(true);
+		uint64_t generation = 0;
+		REQUIRE(q.EnqueuePointer(1, {}, pointer, 41, false, &generation));
+		REQUIRE(q.SealBatch(41, id));
+		pointer.Cancelled = true;
+		REQUIRE(q.EnqueuePointer(1, {}, pointer, 41, false, nullptr, generation));
+		REQUIRE(q.SealBatch(41, id));
+		pointer.Cancelled = false;
+		pointer.Down = false;
+		q.ObservePhysicalPrimary(false);
+		REQUIRE(q.EnqueuePointer(1, {}, pointer, 41));
+		REQUIRE(q.SealBatch(41, id));
+		pointer.Down = true;
+		q.ObservePhysicalPrimary(true);
+		REQUIRE(q.EnqueuePointer(1, {}, pointer, 41));
+		REQUIRE(q.SealBatch(41, id));
+		for (int i = 0; i < 2; ++i) {
+			REQUIRE(q.Preflight(depth) == Status::Ready);
+			const auto event = PollAcknowledge(q, depth, Status::Ready);
+			if (i == 1) {
+				CHECK(event.Pointer.Cancelled);
+				CHECK_FALSE(event.Pointer.Down);
+			}
+			PollAcknowledge(q, depth, Status::BatchEnd);
+		}
+		CHECK_FALSE(q.SuppressingContact());
+		REQUIRE(q.Preflight(depth) == Status::Ready);
+		PollAcknowledge(q, depth, Status::BatchEnd);
+		REQUIRE(q.Preflight(depth) == Status::Ready);
+		CHECK(PollAcknowledge(q, depth, Status::Ready).Pointer.Down);
+		PollAcknowledge(q, depth, Status::BatchEnd);
+		REQUIRE(q.EnqueuePointer(1, {}, pointer, 41));
+		q.ObservePhysicalPrimary(false);
+		pointer.Down = false;
+		REQUIRE(q.EnqueuePointer(1, {}, pointer, 41));
+		REQUIRE(q.SealBatch(41, id));
+		REQUIRE(q.Preflight(depth) == Status::Ready);
+		PollAcknowledge(q, depth, Status::Ready);
+		const auto release = q.Poll(depth);
+		REQUIRE(release.State == Status::Ready);
+		CHECK_FALSE(release.Pointer.Down);
+	}
 }
-TEST_CASE("frame metadata is owned and available only once published", "[render][spatialqueue]") {
-	SpatialInputQueue q;
-	FakeDepth depth;
-	auto frame = MakeScreenFrame();
-	auto id = frame.StoreIdentity();
-	std::array bytes{std::byte{1}, std::byte{2}};
-	SpatialInputQueue::ResolverView view;
-	view.Camera.FieldOfViewRadians = 0.8f;
-	REQUIRE(q.Stage(1, std::move(frame), 7, 41, {}, view, bytes));
-	bytes[0] = std::byte{9};
-	CHECK_FALSE(q.PublishedMetadata(1).has_value());
-	FrameResult p;
-	p.SpatialSnapshot = SpatialSnapshotStatus::Ready;
-	p.SpatialSnapshotSequence = 1;
-	REQUIRE(q.Publish(p, 7));
-	auto meta = q.PublishedMetadata(1);
-	REQUIRE(meta);
-	REQUIRE(meta->size() == 2);
-	CHECK((*meta)[0] == std::byte{1});
-	REQUIRE(q.EnqueueOpaque(1, 41, {}));
-	REQUIRE(q.SealBatch(41, id));
-	REQUIRE(q.Preflight(depth) == SpatialInputQueue::Status::Ready);
-	auto result = q.Poll(depth);
-	REQUIRE(result.Resolver);
-	CHECK(result.Resolver->Camera.FieldOfViewRadians == 0.8f);
-	CHECK(result.FrameMetadata[0] == std::byte{1});
+
+TEST_CASE("spatial picks wait for valid scene depth and nothing else does", "[render][spatialqueue]") {
+	{
+		// Preflight queues the readback and holds the batch until it is ready.
+		SpatialInputQueue q;
+		FakeDepth depth;
+		const auto id = PublishSpatial(q, depth, 12);
+		REQUIRE(q.EnqueuePointer(1, ViewportScreen(), PointerAt(400, 300), 12));
+		REQUIRE(q.SealBatch(12, id));
+		CHECK(q.Preflight(depth) == Status::Pending);
+		CHECK(depth.Queued == 1);
+		CHECK(q.Poll(depth).State == Status::Pending);
+		depth.ReadStatus = SpatialDepthReadbackStatus::Ready;
+		REQUIRE(q.Preflight(depth) == Status::Ready);
+		const auto result = q.Poll(depth);
+		REQUIRE(result.State == Status::Ready);
+		CHECK(result.Pointer.Collector != ecs::NULL_ENTITY);
+	}
+	{
+		// Opaque input on the same frame does not queue a readback.
+		SpatialInputQueue q;
+		FakeDepth depth;
+		const auto id = PublishSpatial(q, depth, 41);
+		const std::array bytes{std::byte{1}};
+		REQUIRE(q.EnqueueOpaque(1, 41, bytes));
+		REQUIRE(q.SealBatch(41, id));
+		depth.FrameStatus = SpatialDepthFrameStatus::Pending;
+		REQUIRE(q.Preflight(depth) == Status::Ready);
+		CHECK(q.Poll(depth).State == Status::Ready);
+		CHECK(depth.Queued == 0);
+	}
+	{
+		// A depth outside [0, 1] cancels rather than falling through to a pick.
+		SpatialInputQueue q;
+		FakeDepth depth;
+		const auto id = PublishSpatial(q, depth, 41);
+		depth.ReadStatus = SpatialDepthReadbackStatus::Ready;
+		depth.Depth = 2.0f;
+		REQUIRE(q.EnqueuePointer(1, ViewportScreen(), PointerAt(400, 300), 41));
+		REQUIRE(q.SealBatch(41, id));
+		REQUIRE(q.Preflight(depth) == Status::Ready);
+		CHECK(q.Poll(depth).State == Status::Cancelled);
+	}
+	{
+		// Cancellation is allowed while a readback is pending, and cancels the readback.
+		SpatialInputQueue q;
+		FakeDepth depth;
+		const auto id = PublishSpatial(q, depth, 41);
+		REQUIRE(q.EnqueuePointer(1, ViewportScreen(), PointerAt(400, 300), 41));
+		REQUIRE(q.SealBatch(41, id));
+		REQUIRE(q.Preflight(depth) == Status::Pending);
+		REQUIRE(q.RequestCancel());
+		CHECK(q.Preflight(depth) == Status::Ready);
+		REQUIRE(q.Poll(depth).State == Status::Cancelled);
+		CHECK(depth.Cancelled == 1);
+	}
+	{
+		// Authoring selects a visible spatial control even when it is not interactive.
+		SpatialInputQueue q;
+		FakeDepth depth;
+		const auto id = PublishSpatial(q, depth, 41, false);
+		depth.ReadStatus = SpatialDepthReadbackStatus::Ready;
+		REQUIRE(q.EnqueuePointer(1, ViewportScreen(), PointerAt(400, 300), 41, true));
+		REQUIRE(q.SealBatch(41, id));
+		REQUIRE(q.Preflight(depth) == Status::Ready);
+		const auto selected = q.Poll(depth);
+		REQUIRE(selected.State == Status::Ready);
+		CHECK(selected.Authoring);
+		CHECK_FALSE(selected.Pointer.ScreenOnly);
+		CHECK(selected.Pointer.Collector != ecs::NULL_ENTITY);
+	}
+	{
+		// Authoring selection on a screen frame ignores a runtime spatial capture.
+		SpatialInputQueue queue;
+		FakeDepth depth;
+		const auto id = PublishScreen(queue);
+		REQUIRE(queue.EnqueuePointer(1, {}, PointerAt(20, 20), 41, true));
+		REQUIRE(queue.SealBatch(41, id));
+		REQUIRE(queue.Preflight(depth) == Status::Ready);
+		const auto result = queue.Poll(depth, ecs::Entity{123}, true);
+		CHECK(result.State == Status::Ready);
+		CHECK(result.Authoring);
+		CHECK(result.Pointer.ScreenOnly);
+	}
 }
-TEST_CASE("ordinary opaque input does not wait for scene depth", "[render][spatialqueue]") {
-	SpatialInputQueue q;
-	FakeDepth depth;
-	auto frame = MakeSpatialFrame();
-	auto id = frame.StoreIdentity();
-	gui::Screen screen;
-	screen.Width = 800;
-	screen.Height = 600;
-	REQUIRE(q.Stage(1, std::move(frame), 7, 41, screen));
-	FrameResult p;
-	p.SpatialSnapshot = SpatialSnapshotStatus::Ready;
-	p.SpatialSnapshotSequence = 1;
-	p.SpatialDepth = {1, id, 7, 9};
-	REQUIRE(q.Publish(p, 7));
-	const std::array bytes{std::byte{1}};
-	REQUIRE(q.EnqueueOpaque(1, 41, bytes));
-	REQUIRE(q.SealBatch(41, id));
-	depth.FrameStatus = SpatialDepthFrameStatus::Pending;
-	REQUIRE(q.Preflight(depth) == SpatialInputQueue::Status::Ready);
-	CHECK(q.Poll(depth).State == SpatialInputQueue::Status::Ready);
-	CHECK(depth.Queued == 0);
-}
-TEST_CASE("gesture dependent opaque records are revoked with their pointer", "[render][spatialqueue]") {
-	DiscardCapture captured;
-	SpatialInputQueue q;
-	FakeDepth depth;
-	auto frame = MakeScreenFrame();
-	auto id = frame.StoreIdentity();
-	REQUIRE(q.Stage(1, std::move(frame), 7, 41, {}));
-	FrameResult p;
-	p.SpatialSnapshot = SpatialSnapshotStatus::Ready;
-	p.SpatialSnapshotSequence = 1;
-	REQUIRE(q.Publish(p, 7));
-	gui::Pointer pointer;
-	pointer.Position = {20, 20};
-	pointer.Down = true;
-	q.ObservePhysicalPrimary(true);
-	uint64_t generation = 0;
-	REQUIRE(q.EnqueuePointer(1, {}, pointer, 41, false, &generation));
-	REQUIRE(generation != 0);
-	REQUIRE(q.SealBatch(41, id));
-	const std::array bytes{std::byte{1}};
-	REQUIRE(q.EnqueueOpaque(1, 41, bytes, false, generation, CaptureDiscard));
-	REQUIRE(q.SealBatch(41, id));
-	REQUIRE(q.RequestCancel());
-	auto cancel = q.Poll(depth);
-	REQUIRE(cancel.State == SpatialInputQueue::Status::Cancelled);
-	REQUIRE(q.Acknowledge(cancel.Event));
-	auto end = q.Poll(depth);
-	REQUIRE(q.Acknowledge(end.Event));
-	REQUIRE(q.Preflight(depth) == SpatialInputQueue::Status::Ready);
-	auto skipped = q.Poll(depth);
-	REQUIRE(skipped.State == SpatialInputQueue::Status::BatchEnd);
-	REQUIRE(captured.Log.Count == 1);
-	CHECK(captured.Log.Entries[0].Reason == SpatialInputQueue::DiscardReason::Revoked);
-}
-TEST_CASE("invalid scene depth cannot fall through", "[render][spatialqueue]") {
-	SpatialInputQueue q;
-	FakeDepth depth;
-	auto frame = MakeSpatialFrame();
-	auto id = frame.StoreIdentity();
-	gui::Screen screen;
-	screen.Width = 800;
-	screen.Height = 600;
-	REQUIRE(q.Stage(1, std::move(frame), 7, 41, screen));
-	depth.FrameStatus = SpatialDepthFrameStatus::Ready;
-	depth.ReadStatus = SpatialDepthReadbackStatus::Ready;
-	depth.Frame.Key = {1, id, 7, 9};
-	depth.Frame.SnapshotSequence = 1;
-	depth.Frame.Width = 800;
-	depth.Frame.Height = 600;
-	depth.Depth = 2.0f;
-	FrameResult p;
-	p.SpatialSnapshot = SpatialSnapshotStatus::Ready;
-	p.SpatialSnapshotSequence = 1;
-	p.SpatialDepth = depth.Frame.Key;
-	REQUIRE(q.Publish(p, 7));
-	gui::Pointer pointer;
-	pointer.Position = {400, 300};
-	REQUIRE(q.EnqueuePointer(1, screen, pointer, 41));
-	REQUIRE(q.SealBatch(41, id));
-	REQUIRE(q.Preflight(depth) == SpatialInputQueue::Status::Ready);
-	CHECK(q.Poll(depth).State == SpatialInputQueue::Status::Cancelled);
-}
+
 TEST_CASE("depth preflight respects bounded slots and drains out of order", "[render][spatialqueue]") {
+	// Eight readback slots; odd tokens up to 8 stay pending until All, so completions arrive
+	// out of order and the queue must still deliver in FIFO order.
 	struct SlotDepth final : FakeDepth {
 		uint64_t Next = 1;
 		std::vector<uint64_t> Started;
@@ -691,351 +764,21 @@ TEST_CASE("depth preflight respects bounded slots and drains out of order", "[re
 		}
 	} depth;
 	SpatialInputQueue q;
-	auto frame = MakeSpatialFrame();
-	auto id = frame.StoreIdentity();
-	gui::Screen screen;
-	screen.Width = 800;
-	screen.Height = 600;
-	REQUIRE(q.Stage(1, std::move(frame), 7, 41, screen));
-	depth.FrameStatus = SpatialDepthFrameStatus::Ready;
-	depth.Frame.Key = {1, id, 7, 9};
-	depth.Frame.SnapshotSequence = 1;
-	depth.Frame.Width = 800;
-	depth.Frame.Height = 600;
-	FrameResult p;
-	p.SpatialSnapshot = SpatialSnapshotStatus::Ready;
-	p.SpatialSnapshotSequence = 1;
-	p.SpatialDepth = depth.Frame.Key;
-	REQUIRE(q.Publish(p, 7));
-	gui::Pointer pointer;
-	pointer.Position = {400, 300};
+	const auto id = PublishSpatial(q, depth, 41);
 	for (int i = 0; i < 10; ++i)
-		REQUIRE(q.EnqueuePointer(1, screen, pointer, 41));
+		REQUIRE(q.EnqueuePointer(1, ViewportScreen(), PointerAt(400, 300), 41));
 	REQUIRE(q.SealBatch(41, id));
-	CHECK(q.Preflight(depth) == SpatialInputQueue::Status::Pending);
+	CHECK(q.Preflight(depth) == Status::Pending);
 	CHECK(depth.Started.size() == 8);
 	depth.Ready = true;
-	CHECK(q.Preflight(depth) == SpatialInputQueue::Status::Pending);
+	CHECK(q.Preflight(depth) == Status::Pending);
 	CHECK(depth.Started.size() == 10);
-	CHECK(q.Poll(depth).State == SpatialInputQueue::Status::Pending);
+	CHECK(q.Poll(depth).State == Status::Pending);
 	depth.All = true;
-	REQUIRE(q.Preflight(depth) == SpatialInputQueue::Status::Ready);
+	REQUIRE(q.Preflight(depth) == Status::Ready);
 	for (int i = 0; i < 10; ++i) {
-		auto item = q.Poll(depth);
-		REQUIRE(item.State == SpatialInputQueue::Status::Ready);
-		REQUIRE(q.Acknowledge(item.Event));
+		PollAcknowledge(q, depth, Status::Ready);
 	}
-}
-
-TEST_CASE("preflight permits cancellation while readback is pending", "[render][spatialqueue]") {
-	SpatialInputQueue q;
-	FakeDepth depth;
-	auto frame = MakeSpatialFrame();
-	auto id = frame.StoreIdentity();
-	gui::Screen screen;
-	screen.Width = 800;
-	screen.Height = 600;
-	REQUIRE(q.Stage(1, std::move(frame), 7, 41, screen));
-	depth.FrameStatus = SpatialDepthFrameStatus::Ready;
-	depth.Frame.Key = {1, id, 7, 9};
-	depth.Frame.SnapshotSequence = 1;
-	depth.Frame.Width = 800;
-	depth.Frame.Height = 600;
-	FrameResult p;
-	p.SpatialSnapshot = SpatialSnapshotStatus::Ready;
-	p.SpatialSnapshotSequence = 1;
-	p.SpatialDepth = depth.Frame.Key;
-	REQUIRE(q.Publish(p, 7));
-	gui::Pointer pointer;
-	pointer.Position = {400, 300};
-	REQUIRE(q.EnqueuePointer(1, screen, pointer, 41));
-	REQUIRE(q.SealBatch(41, id));
-	REQUIRE(q.Preflight(depth) == SpatialInputQueue::Status::Pending);
-	REQUIRE(q.RequestCancel());
-	CHECK(q.Preflight(depth) == SpatialInputQueue::Status::Ready);
-	auto cancelled = q.Poll(depth);
-	REQUIRE(cancelled.State == SpatialInputQueue::Status::Cancelled);
-	CHECK(depth.Cancelled == 1);
-}
-TEST_CASE("authoring selection ignores a runtime spatial capture", "[render][spatialqueue]") {
-	SpatialInputQueue queue;
-	FakeDepth depth;
-	auto frame = MakeScreenFrame();
-	auto id = frame.StoreIdentity();
-	REQUIRE(queue.Stage(1, std::move(frame), 7, 41, {}));
-	FrameResult presented;
-	presented.SpatialSnapshot = SpatialSnapshotStatus::Ready;
-	presented.SpatialSnapshotSequence = 1;
-	REQUIRE(queue.Publish(presented, 7));
-	gui::Pointer pointer;
-	pointer.Position = {20, 20};
-	REQUIRE(queue.EnqueuePointer(1, {}, pointer, 41, true));
-	REQUIRE(queue.SealBatch(41, id));
-	REQUIRE(queue.Preflight(depth) == SpatialInputQueue::Status::Ready);
-	auto result = queue.Poll(depth, ecs::Entity{123}, true);
-	CHECK(result.State == SpatialInputQueue::Status::Ready);
-	CHECK(result.Authoring);
-	CHECK(result.Pointer.ScreenOnly);
-}
-TEST_CASE("authoring release belongs to its original canceled contact", "[render][spatialqueue]") {
-	SpatialInputQueue queue;
-	FakeDepth depth;
-	auto frame = MakeScreenFrame();
-	auto id = frame.StoreIdentity();
-	REQUIRE(queue.Stage(1, std::move(frame), 7, 41, {}));
-	FrameResult presented;
-	presented.SpatialSnapshot = SpatialSnapshotStatus::Ready;
-	presented.SpatialSnapshotSequence = 1;
-	REQUIRE(queue.Publish(presented, 7));
-	gui::Pointer pointer;
-	pointer.Position = {20, 20};
-	pointer.Down = true;
-	queue.ObservePhysicalPrimary(true);
-	uint64_t generation = 0;
-	REQUIRE(queue.EnqueuePointer(1, {}, pointer, 41, false, &generation));
-	REQUIRE(generation);
-	REQUIRE(queue.SealBatch(41, id));
-	queue.ObservePhysicalPrimary(false);
-	pointer.Down = false;
-	REQUIRE(queue.EnqueuePointer(1, {}, pointer, 41));
-	REQUIRE(queue.SealBatch(41, id));
-	REQUIRE(queue.EnqueuePointer(1, {}, pointer, 41, true, nullptr, generation));
-	REQUIRE(queue.SealBatch(41, id));
-	REQUIRE(queue.RequestCancel());
-	auto cancel = queue.Poll(depth);
-	REQUIRE(cancel.State == SpatialInputQueue::Status::Cancelled);
-	REQUIRE(queue.Acknowledge(cancel.Event));
-	auto end = queue.Poll(depth);
-	REQUIRE(queue.Acknowledge(end.Event));
-	REQUIRE(queue.Preflight(depth) == SpatialInputQueue::Status::Ready);
-	end = queue.Poll(depth);
-	REQUIRE(end.State == SpatialInputQueue::Status::BatchEnd);
-	REQUIRE(queue.Acknowledge(end.Event));
-	REQUIRE(queue.Preflight(depth) == SpatialInputQueue::Status::Ready);
-	CHECK(queue.Poll(depth).State == SpatialInputQueue::Status::BatchEnd);
-}
-TEST_CASE(
-	"teardown discards only borrowed results and retries readback cancellation", "[render][spatialqueue]"
-) {
-	DiscardCapture captured;
-	SpatialInputQueue q;
-	FakeDepth depth;
-	auto frame = MakeSpatialFrame();
-	auto id = frame.StoreIdentity();
-	gui::Screen screen;
-	screen.Width = 800;
-	screen.Height = 600;
-	REQUIRE(q.Stage(1, std::move(frame), 7, 41, screen));
-	depth.FrameStatus = SpatialDepthFrameStatus::Ready;
-	depth.Frame.Key = {1, id, 7, 9};
-	depth.Frame.SnapshotSequence = 1;
-	depth.Frame.Width = 800;
-	depth.Frame.Height = 600;
-	FrameResult p;
-	p.SpatialSnapshot = SpatialSnapshotStatus::Ready;
-	p.SpatialSnapshotSequence = 1;
-	p.SpatialDepth = depth.Frame.Key;
-	REQUIRE(q.Publish(p, 7));
-	const std::array bytes{std::byte{1}};
-	REQUIRE(q.EnqueueOpaque(1, 41, bytes));
-	REQUIRE(q.SealBatch(41, id));
-	gui::Pointer pointer;
-	pointer.Position = {400, 300};
-	REQUIRE(q.EnqueuePointer(1, screen, pointer, 41));
-	REQUIRE(q.EnqueueOpaque(1, 41, bytes, false, 0, CaptureDiscard));
-	REQUIRE(q.SealBatch(41, id));
-	REQUIRE(q.Preflight(depth) == SpatialInputQueue::Status::Ready);
-	auto ready = q.Poll(depth);
-	REQUIRE(ready.State == SpatialInputQueue::Status::Ready);
-	REQUIRE(q.DiscardBorrowed());
-	auto end = q.Poll(depth);
-	REQUIRE(end.State == SpatialInputQueue::Status::BatchEnd);
-	REQUIRE(q.DiscardBorrowed());
-	REQUIRE(q.Preflight(depth) == SpatialInputQueue::Status::Pending);
-	REQUIRE(q.DiscardBorrowed());
-	depth.CanCancel = false;
-	CHECK_FALSE(q.Reset(depth));
-	CHECK(captured.Log.Count == 0);
-	CHECK(depth.Cancelled == 1);
-	depth.CanCancel = true;
-	REQUIRE(q.Reset(depth));
-	REQUIRE(captured.Log.Count == 1);
-	CHECK(captured.Log.Entries[0].Reason == SpatialInputQueue::DiscardReason::Reset);
-	CHECK(depth.Cancelled == 2);
-	CHECK_FALSE(q.HasPending());
-}
-TEST_CASE("teardown discards a borrowed cancellation", "[render][spatialqueue]") {
-	SpatialInputQueue q;
-	FakeDepth depth;
-	REQUIRE(q.RequestCancel());
-	auto result = q.Poll(depth);
-	REQUIRE(result.State == SpatialInputQueue::Status::Cancelled);
-	REQUIRE(q.DiscardBorrowed());
-	CHECK_FALSE(q.HasPending());
-	REQUIRE(q.Reset(depth));
-}
-TEST_CASE("an explicit held cancellation revokes later viewport samples", "[render][spatialqueue]") {
-	SpatialInputQueue q;
-	FakeDepth depth;
-	auto old = MakeScreenFrame();
-	auto replacement = MakeScreenFrame();
-	auto a = old.StoreIdentity();
-	auto b = replacement.StoreIdentity();
-	REQUIRE(q.Stage(1, std::move(old), 7, 41, {}));
-	REQUIRE(q.Stage(2, std::move(replacement), 8, 42, {}));
-	FrameResult p;
-	p.SpatialSnapshot = SpatialSnapshotStatus::Ready;
-	p.SpatialSnapshotSequence = 1;
-	REQUIRE(q.Publish(p, 7));
-	p.SpatialSnapshotSequence = 2;
-	REQUIRE(q.Publish(p, 8));
-	gui::Pointer pointer;
-	pointer.Position = {20, 20};
-	pointer.Down = true;
-	q.ObservePhysicalPrimary(true);
-	uint64_t generation = 0;
-	REQUIRE(q.EnqueuePointer(1, {}, pointer, 41, false, &generation));
-	REQUIRE(q.SealBatch(41, a));
-	pointer.Cancelled = true;
-	REQUIRE(q.EnqueuePointer(1, {}, pointer, 41, false, nullptr, generation));
-	REQUIRE(q.SealBatch(41, a));
-	pointer.Cancelled = false;
-	REQUIRE(q.EnqueuePointer(2, {}, pointer, 42));
-	REQUIRE(q.SealBatch(42, b));
-	REQUIRE(q.Preflight(depth) == SpatialInputQueue::Status::Ready);
-	auto press = q.Poll(depth);
-	REQUIRE(q.Acknowledge(press.Event));
-	CHECK(q.HasContact());
-	auto end = q.Poll(depth);
-	REQUIRE(q.Acknowledge(end.Event));
-	REQUIRE(q.Preflight(depth) == SpatialInputQueue::Status::Ready);
-	auto cancel = q.Poll(depth);
-	REQUIRE(cancel.State == SpatialInputQueue::Status::Ready);
-	REQUIRE(cancel.Pointer.Cancelled);
-	REQUIRE(q.Acknowledge(cancel.Event));
-	CHECK(q.SuppressingContact());
-	end = q.Poll(depth);
-	REQUIRE(q.Acknowledge(end.Event));
-	q.ObservePhysicalPrimary(false);
-	auto release = q.Poll(depth);
-	REQUIRE(release.State == SpatialInputQueue::Status::Cancelled);
-	REQUIRE(q.Acknowledge(release.Event));
-	CHECK_FALSE(q.HasContact());
-	REQUIRE(q.Preflight(depth) == SpatialInputQueue::Status::Ready);
-	end = q.Poll(depth);
-	CHECK(end.State == SpatialInputQueue::Status::BatchEnd);
-}
-TEST_CASE("authoring can select visible noninteractive spatial controls", "[render][spatialqueue]") {
-	SpatialInputQueue q;
-	FakeDepth depth;
-	auto frame = MakeSpatialFrame(false);
-	auto id = frame.StoreIdentity();
-	gui::Screen screen;
-	screen.Width = 800;
-	screen.Height = 600;
-	REQUIRE(q.Stage(1, std::move(frame), 7, 41, screen));
-	depth.FrameStatus = SpatialDepthFrameStatus::Ready;
-	depth.ReadStatus = SpatialDepthReadbackStatus::Ready;
-	depth.Frame.Key = {1, id, 7, 9};
-	depth.Frame.SnapshotSequence = 1;
-	depth.Frame.Width = 800;
-	depth.Frame.Height = 600;
-	FrameResult p;
-	p.SpatialSnapshot = SpatialSnapshotStatus::Ready;
-	p.SpatialSnapshotSequence = 1;
-	p.SpatialDepth = depth.Frame.Key;
-	REQUIRE(q.Publish(p, 7));
-	gui::Pointer pointer;
-	pointer.Position = {400, 300};
-	REQUIRE(q.EnqueuePointer(1, screen, pointer, 41, true));
-	REQUIRE(q.SealBatch(41, id));
-	REQUIRE(q.Preflight(depth) == SpatialInputQueue::Status::Ready);
-	auto selected = q.Poll(depth);
-	REQUIRE(selected.State == SpatialInputQueue::Status::Ready);
-	CHECK(selected.Authoring);
-	CHECK_FALSE(selected.Pointer.ScreenOnly);
-	CHECK(selected.Pointer.Collector != ecs::NULL_ENTITY);
-}
-TEST_CASE("explicit cancellation preserves a newer physical contact", "[render][spatialqueue]") {
-	SpatialInputQueue q;
-	FakeDepth depth;
-	auto frame = MakeScreenFrame();
-	auto id = frame.StoreIdentity();
-	REQUIRE(q.Stage(1, std::move(frame), 7, 41, {}));
-	FrameResult p;
-	p.SpatialSnapshot = SpatialSnapshotStatus::Ready;
-	p.SpatialSnapshotSequence = 1;
-	REQUIRE(q.Publish(p, 7));
-	gui::Pointer pointer;
-	pointer.Position = {20, 20};
-	pointer.Down = true;
-	q.ObservePhysicalPrimary(true);
-	uint64_t generation = 0;
-	REQUIRE(q.EnqueuePointer(1, {}, pointer, 41, false, &generation));
-	REQUIRE(q.SealBatch(41, id));
-	pointer.Cancelled = true;
-	REQUIRE(q.EnqueuePointer(1, {}, pointer, 41, false, nullptr, generation));
-	REQUIRE(q.SealBatch(41, id));
-	pointer.Cancelled = false;
-	pointer.Down = false;
-	q.ObservePhysicalPrimary(false);
-	REQUIRE(q.EnqueuePointer(1, {}, pointer, 41));
-	REQUIRE(q.SealBatch(41, id));
-	pointer.Down = true;
-	q.ObservePhysicalPrimary(true);
-	REQUIRE(q.EnqueuePointer(1, {}, pointer, 41));
-	REQUIRE(q.SealBatch(41, id));
-	for (int i = 0; i < 2; ++i) {
-		REQUIRE(q.Preflight(depth) == SpatialInputQueue::Status::Ready);
-		auto event = q.Poll(depth);
-		REQUIRE(event.State == SpatialInputQueue::Status::Ready);
-		if (i == 1) {
-			CHECK(event.Pointer.Cancelled);
-			CHECK_FALSE(event.Pointer.Down);
-		}
-		REQUIRE(q.Acknowledge(event.Event));
-		auto end = q.Poll(depth);
-		REQUIRE(q.Acknowledge(end.Event));
-	}
-	CHECK_FALSE(q.SuppressingContact());
-	REQUIRE(q.Preflight(depth) == SpatialInputQueue::Status::Ready);
-	auto skipped = q.Poll(depth);
-	REQUIRE(skipped.State == SpatialInputQueue::Status::BatchEnd);
-	REQUIRE(q.Acknowledge(skipped.Event));
-	REQUIRE(q.Preflight(depth) == SpatialInputQueue::Status::Ready);
-	auto fresh = q.Poll(depth);
-	REQUIRE(fresh.State == SpatialInputQueue::Status::Ready);
-	CHECK(fresh.Pointer.Down);
-	REQUIRE(q.Acknowledge(fresh.Event));
-	auto end = q.Poll(depth);
-	REQUIRE(q.Acknowledge(end.Event));
-	REQUIRE(q.EnqueuePointer(1, {}, pointer, 41));
-	q.ObservePhysicalPrimary(false);
-	pointer.Down = false;
-	REQUIRE(q.EnqueuePointer(1, {}, pointer, 41));
-	REQUIRE(q.SealBatch(41, id));
-	REQUIRE(q.Preflight(depth) == SpatialInputQueue::Status::Ready);
-	auto moved = q.Poll(depth);
-	REQUIRE(moved.State == SpatialInputQueue::Status::Ready);
-	REQUIRE(q.Acknowledge(moved.Event));
-	auto release = q.Poll(depth);
-	REQUIRE(release.State == SpatialInputQueue::Status::Ready);
-	CHECK_FALSE(release.Pointer.Down);
-}
-TEST_CASE("published frames can be borrowed for idle rebase", "[render][spatialqueue]") {
-	SpatialInputQueue q;
-	auto frame = MakeScreenFrame();
-	auto store = frame.StoreIdentity();
-	REQUIRE(q.Stage(1, std::move(frame), 7, 41, {}));
-	CHECK(q.PublishedFrame(1) == nullptr);
-	FrameResult p;
-	p.SpatialSnapshot = SpatialSnapshotStatus::Ready;
-	p.SpatialSnapshotSequence = 1;
-	REQUIRE(q.Publish(p, 7));
-	const auto *retained = q.PublishedFrame(1);
-	REQUIRE(retained);
-	CHECK(retained->StoreIdentity() == store);
-	CHECK(q.PublishedFrame(99) == nullptr);
 }
 
 TEST_CASE(
@@ -1048,9 +791,7 @@ TEST_CASE(
 	ecs::Entity collector;
 	gui::SpatialCanvas canvas;
 	REQUIRE(frame.SpatialCanvasAt(0, collector, canvas));
-	gui::Screen screen;
-	screen.Width = 800;
-	screen.Height = 600;
+	const gui::Screen screen = ViewportScreen();
 	REQUIRE(queue.Stage(1, std::move(frame), 7, 12, screen));
 	depth.Frame.Key = {1, store, 7, 9};
 	depth.Frame.SnapshotSequence = 1;
@@ -1069,14 +810,11 @@ TEST_CASE(
 	REQUIRE(queue.Publish(presented, 7));
 	depth.FrameStatus = SpatialDepthFrameStatus::Unknown;
 	SECTION("a held capture projects without retained depth") {
-		gui::Pointer pointer;
-		pointer.Position = {400, 300};
-		pointer.Down = true;
-		REQUIRE(queue.EnqueuePointer(1, screen, pointer, 12));
+		REQUIRE(queue.EnqueuePointer(1, screen, PointerAt(400, 300, true), 12));
 		REQUIRE(queue.SealBatch(12, store));
-		REQUIRE(queue.Preflight(depth) == SpatialInputQueue::Status::Ready);
+		REQUIRE(queue.Preflight(depth) == Status::Ready);
 		const auto result = queue.Poll(depth, collector, true);
-		REQUIRE(result.State == SpatialInputQueue::Status::Ready);
+		REQUIRE(result.State == Status::Ready);
 		CHECK(result.Pointer.Collector == collector);
 		REQUIRE(result.FrameInfo);
 		CHECK(result.FrameInfo->Key == depth.Frame.Key);
@@ -1087,23 +825,61 @@ TEST_CASE(
 		const std::array payload{std::byte{1}};
 		REQUIRE(queue.EnqueueOpaque(1, 12, payload, true));
 		REQUIRE(queue.SealBatch(12, store));
-		REQUIRE(queue.Preflight(depth) == SpatialInputQueue::Status::Ready);
+		REQUIRE(queue.Preflight(depth) == Status::Ready);
 		const auto result = queue.Poll(depth);
-		REQUIRE(result.State == SpatialInputQueue::Status::Ready);
+		REQUIRE(result.State == Status::Ready);
 		REQUIRE(result.FrameInfo);
 		CHECK(result.FrameInfo->Key == depth.Frame.Key);
 		CHECK(result.FrameInfo->Width == 800);
 	}
 	SECTION("a new spatial pick still requires depth") {
-		gui::Pointer pointer;
-		pointer.Position = {400, 300};
-		REQUIRE(queue.EnqueuePointer(1, screen, pointer, 12));
+		REQUIRE(queue.EnqueuePointer(1, screen, PointerAt(400, 300), 12));
 		REQUIRE(queue.SealBatch(12, store));
-		REQUIRE(queue.Preflight(depth) == SpatialInputQueue::Status::Ready);
+		REQUIRE(queue.Preflight(depth) == Status::Ready);
 		const auto result = queue.Poll(depth);
-		CHECK(result.State == SpatialInputQueue::Status::Cancelled);
+		CHECK(result.State == Status::Cancelled);
 		CHECK(result.Error == SpatialInputQueue::Failure::DepthUnavailable);
 	}
+}
+
+TEST_CASE(
+	"staged frames and their metadata are owned and borrowed only once published", "[render][spatialqueue]"
+) {
+	SpatialInputQueue q;
+	FakeDepth depth;
+	auto frame = MakeScreenFrame();
+	const auto id = frame.StoreIdentity();
+	std::array bytes{std::byte{1}, std::byte{2}};
+	SpatialInputQueue::ResolverView view;
+	view.Camera.FieldOfViewRadians = 0.8f;
+	REQUIRE(q.Stage(1, std::move(frame), 7, 41, {}, view, bytes));
+	// The queue copied the metadata, so this write does not reach it.
+	bytes[0] = std::byte{9};
+	CHECK_FALSE(q.PublishedMetadata(1).has_value());
+	CHECK(q.PublishedFrame(1) == nullptr);
+
+	FrameResult p;
+	p.SpatialSnapshot = SpatialSnapshotStatus::Ready;
+	p.SpatialSnapshotSequence = 1;
+	REQUIRE(q.Publish(p, 7));
+	const auto meta = q.PublishedMetadata(1);
+	REQUIRE(meta);
+	REQUIRE(meta->size() == 2);
+	CHECK((*meta)[0] == std::byte{1});
+
+	// Published frames can be borrowed for an idle rebase.
+	const auto *retained = q.PublishedFrame(1);
+	REQUIRE(retained);
+	CHECK(retained->StoreIdentity() == id);
+	CHECK(q.PublishedFrame(99) == nullptr);
+
+	REQUIRE(q.EnqueueOpaque(1, 41, {}));
+	REQUIRE(q.SealBatch(41, id));
+	REQUIRE(q.Preflight(depth) == Status::Ready);
+	const auto result = q.Poll(depth);
+	REQUIRE(result.Resolver);
+	CHECK(result.Resolver->Camera.FieldOfViewRadians == 0.8f);
+	CHECK(result.FrameMetadata[0] == std::byte{1});
 }
 
 TEST_CASE("retained frame objects count toward the queue byte budget", "[render][spatialqueue]") {
@@ -1149,46 +925,48 @@ TEST_CASE("retained frame objects count toward the queue byte budget", "[render]
 	// The variable payload alone exactly fills the budget; Frame objects cannot fit.
 	CHECK_FALSE(queue.Stage(4, std::move(frame), 7, 12, {}, {}, metadata));
 }
+
 TEST_CASE(
-	"failed queue cancellation reports opaque input only after retry succeeds", "[render][spatialqueue]"
+	"teardown discards only borrowed results and retries readback cancellation", "[render][spatialqueue]"
 ) {
-	DiscardCapture captured;
-	SpatialInputQueue queue;
-	FakeDepth depth;
-	auto frame = MakeSpatialFrame();
-	const auto store = frame.StoreIdentity();
-	gui::Screen screen;
-	screen.Width = 800;
-	screen.Height = 600;
-	REQUIRE(queue.Stage(1, std::move(frame), 7, 41, screen));
-	depth.FrameStatus = SpatialDepthFrameStatus::Ready;
-	depth.Frame.Key = {1, store, 7, 9};
-	depth.Frame.SnapshotSequence = 1;
-	depth.Frame.Width = 800;
-	depth.Frame.Height = 600;
-	FrameResult presented;
-	presented.SpatialSnapshot = SpatialSnapshotStatus::Ready;
-	presented.SpatialSnapshotSequence = 1;
-	presented.SpatialDepth = depth.Frame.Key;
-	REQUIRE(queue.Publish(presented, 7));
-	gui::Pointer pointer;
-	pointer.Position = {400, 300};
-	REQUIRE(queue.EnqueuePointer(1, screen, pointer, 41));
-	const std::array bytes{std::byte{12}};
-	REQUIRE(queue.EnqueueOpaque(1, 41, bytes, false, 0, CaptureDiscard));
-	REQUIRE(queue.SealBatch(41, store));
-	REQUIRE(queue.Preflight(depth) == SpatialInputQueue::Status::Pending);
-	depth.CanCancel = false;
-	REQUIRE(queue.RequestCancel());
-	CHECK(queue.Poll(depth).State == SpatialInputQueue::Status::Pending);
-	CHECK(captured.Log.Count == 0);
-	depth.CanCancel = true;
-	const auto cancelled = queue.Poll(depth);
-	REQUIRE(cancelled.State == SpatialInputQueue::Status::Cancelled);
-	REQUIRE(captured.Log.Count == 1);
-	CHECK(captured.Log.Entries[0].Reason == SpatialInputQueue::DiscardReason::Cancellation);
-	CHECK(captured.Log.Entries[0].Value == std::byte{12});
-	REQUIRE(queue.Acknowledge(cancelled.Event));
-	REQUIRE(queue.Reset(depth));
-	CHECK(captured.Log.Count == 1);
+	{
+		DiscardCapture captured;
+		SpatialInputQueue q;
+		FakeDepth depth;
+		const auto id = PublishSpatial(q, depth, 41);
+		const std::array bytes{std::byte{1}};
+		REQUIRE(q.EnqueueOpaque(1, 41, bytes));
+		REQUIRE(q.SealBatch(41, id));
+		REQUIRE(q.EnqueuePointer(1, ViewportScreen(), PointerAt(400, 300), 41));
+		REQUIRE(q.EnqueueOpaque(1, 41, bytes, false, 0, CaptureDiscard));
+		REQUIRE(q.SealBatch(41, id));
+		REQUIRE(q.Preflight(depth) == Status::Ready);
+		REQUIRE(q.Poll(depth).State == Status::Ready);
+		REQUIRE(q.DiscardBorrowed());
+		REQUIRE(q.Poll(depth).State == Status::BatchEnd);
+		REQUIRE(q.DiscardBorrowed());
+		REQUIRE(q.Preflight(depth) == Status::Pending);
+		// Nothing is borrowed now, and discarding nothing is allowed.
+		REQUIRE(q.DiscardBorrowed());
+		depth.CanCancel = false;
+		CHECK_FALSE(q.Reset(depth));
+		CHECK(captured.Log.Count == 0);
+		CHECK(depth.Cancelled == 1);
+		depth.CanCancel = true;
+		REQUIRE(q.Reset(depth));
+		REQUIRE(captured.Log.Count == 1);
+		CHECK(captured.Log.Entries[0].Reason == Reason::Reset);
+		CHECK(depth.Cancelled == 2);
+		CHECK_FALSE(q.HasPending());
+	}
+	{
+		// A borrowed cancellation is discarded the same way.
+		SpatialInputQueue q;
+		FakeDepth depth;
+		REQUIRE(q.RequestCancel());
+		REQUIRE(q.Poll(depth).State == Status::Cancelled);
+		REQUIRE(q.DiscardBorrowed());
+		CHECK_FALSE(q.HasPending());
+		REQUIRE(q.Reset(depth));
+	}
 }
