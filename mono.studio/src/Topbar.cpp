@@ -154,6 +154,7 @@ namespace studio {
 			 }});
 
 		toggle("View", "General", "View Hidden Components", &ShowHiddenComponents);
+		toggle("View", "General", "View Hidden Services", &ShowHiddenServices);
 
 		toggle("View", "Debug & Visual", "Ground Grid", &ShowGrid);
 		toggle("View", "Debug & Visual", "Direction Gizmo", &ShowDirectionGizmo);
