@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <map>
 #include <mutex>
 
@@ -52,6 +53,10 @@ namespace engine::scene {
 		std::map<std::pair<uint64_t, uint64_t>, std::vector<BoneInterpolation>> &Solves() {
 			static std::map<std::pair<uint64_t, uint64_t>, std::vector<BoneInterpolation>> solves;
 			return solves;
+		}
+
+		bool Finite(const Vector3 &point) {
+			return std::isfinite(point.X) && std::isfinite(point.Y) && std::isfinite(point.Z);
 		}
 
 		CFrame Blend(const CFrame &from, const CFrame &to, float weight) {
@@ -139,7 +144,13 @@ namespace engine::scene {
 			worlds.push_back(ResolveBone(store, bone));
 			joints.push_back(worlds.back().Position);
 		}
-		const std::optional<CFrame> pole = TargetFrameOf(store, settings->Pole);
+		std::optional<CFrame> pole = TargetFrameOf(store, settings->Pole);
+		// A non-finite target would solve every bone to NaN, and a bone
+		// nothing animates would keep that pose. A non-finite pole is ignored.
+		if (!Finite(target->Position) ||
+			!std::ranges::all_of(joints, [](const Vector3 &joint) { return Finite(joint); }))
+			return false;
+		if (pole && !Finite(pole->Position)) pole.reset();
 		kin::ChainOptions options;
 		options.Iterations = std::clamp(settings->Iterations, 1, 1000);
 		options.Tolerance = settings->Tolerance;
@@ -653,6 +664,7 @@ namespace engine::scene {
 		);
 		settings(custom);
 		TagDeclaredProperties(custom, core::Name("Animation"));
+		ecs::Classes::Document(custom, IK_PROPERTY_DOCS);
 
 		const ecs::ClassId spring = ecs::Classes::Register(
 			"SpringBoneController",
