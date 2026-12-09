@@ -61,72 +61,47 @@ namespace {
 	};
 }
 
-TEST_CASE("a point in front is inside and one behind is not", "[graph][frustum]") {
+TEST_CASE("a point is inside only between the near, far and side planes", "[graph][frustum]") {
+	const Frustum frustum = Looking();
+
 	// The near plane is the one a wrong clip convention breaks: Vulkan's volume
 	// is `0 <= z <= w` and OpenGL's is `-w <= z <= w`, and using the second here
 	// would put the near plane behind the camera and pass everything.
-	const Frustum frustum = Looking();
-
 	CHECK(frustum.Contains(Vector3{0.0f, 0.0f, -10.0f}));
 	CHECK_FALSE(frustum.Contains(Vector3{0.0f, 0.0f, 10.0f}));
-}
-
-TEST_CASE("the near and far planes bound what is visible", "[graph][frustum]") {
-	const Frustum frustum = Looking();
-
 	CHECK_FALSE(frustum.Contains(Vector3{0.0f, 0.0f, -0.05f}));
 	CHECK(frustum.Contains(Vector3{0.0f, 0.0f, -0.2f}));
 	CHECK(frustum.Contains(Vector3{0.0f, 0.0f, -99.0f}));
 	CHECK_FALSE(frustum.Contains(Vector3{0.0f, 0.0f, -101.0f}));
-}
 
-TEST_CASE("the side planes widen with distance", "[graph][frustum]") {
-	// The property that makes it a frustum rather than a box: a point far off
-	// the axis is inside when it is far away and outside when it is close.
-	const Frustum frustum = Looking();
-
+	// A frustum rather than a box: a point far off the axis is inside when it
+	// is far away and outside when it is close.
 	CHECK(frustum.Contains(Vector3{10.0f, 0.0f, -50.0f}));
 	CHECK_FALSE(frustum.Contains(Vector3{10.0f, 0.0f, -1.0f}));
 }
 
-TEST_CASE("every plane's normal points inward", "[graph][frustum]") {
-	// The sign convention the whole file rests on. A plane extracted with its
-	// normal outward would reject everything it should accept, and the symptom
-	// is a black screen rather than an obviously wrong test.
+TEST_CASE("every plane's normal points inward and is unit length", "[graph][frustum]") {
+	// The sign convention the whole file rests on: an outward normal rejects
+	// everything, and the symptom is a black screen. Unit length matters because
+	// the sphere test compares `SignedDistance` against a radius in metres.
 	const Frustum frustum = Looking();
 	const Vector3 inside{0.0f, 0.0f, -10.0f};
 
 	for (const auto &plane : frustum.Planes) {
 		INFO("plane normal " << plane.Normal.X << ", " << plane.Normal.Y << ", " << plane.Normal.Z);
 		CHECK(plane.SignedDistance(inside) >= 0.0f);
-	}
-}
-
-TEST_CASE("plane normals are unit length, so distances are metres", "[graph][frustum]") {
-	// A sign test would not need this. `SignedDistance` reports a real
-	// distance, and the sphere test compares it against a radius - so an
-	// unnormalised plane would cull spheres at an arbitrary scale.
-	const Frustum frustum = Looking();
-
-	for (const auto &plane : frustum.Planes) {
 		CHECK(plane.Normal.Magnitude() == Approx(1.0f).margin(1e-4));
 	}
 }
 
-TEST_CASE("a box straddling a plane is visible", "[graph][frustum]") {
+TEST_CASE("a box straddling a plane is visible and a sphere is culled by its radius", "[graph][frustum]") {
 	// The direction the error has to go: a `true` costs a draw call, and a
 	// `false` is a hole in the world.
 	const Frustum frustum = Looking();
 
 	// Centred behind the near plane, but big enough to reach past it.
 	CHECK(frustum.Intersects(AABB::FromCentre(Vector3{0.0f, 0.0f, 1.0f}, Vector3{0.0f, 0.0f, 5.0f})));
-
-	// And one wholly behind is not.
 	CHECK_FALSE(frustum.Intersects(AABB::FromCentre(Vector3{0.0f, 0.0f, 20.0f}, Vector3{1.0f, 1.0f, 1.0f})));
-}
-
-TEST_CASE("a sphere is culled by its radius", "[graph][frustum]") {
-	const Frustum frustum = Looking();
 
 	CHECK(frustum.Intersects(Vector3{0.0f, 0.0f, 5.0f}, 10.0f));
 	CHECK_FALSE(frustum.Intersects(Vector3{0.0f, 0.0f, 5.0f}, 1.0f));
@@ -155,8 +130,12 @@ TEST_CASE("a rotated cube is bounded by what it actually reaches", "[graph][frus
 	CHECK(bound.Size().Y == Approx(1.0f).margin(1e-3));
 }
 
-TEST_CASE("culling keeps what is in front and drops what is behind", "[graph][frustum]") {
+TEST_CASE("culling keeps what is in front, in the order it was given", "[graph][frustum]") {
 	const Frustum frustum = Looking();
+	std::vector<uint32_t> visible;
+
+	CHECK(Cull({}, frustum, visible) == 0);
+	CHECK(visible.empty());
 
 	const std::vector<DrawInstance> instances{
 		At(Vector3{0.0f, 0.0f, -10.0f}),
@@ -164,25 +143,16 @@ TEST_CASE("culling keeps what is in front and drops what is behind", "[graph][fr
 		At(Vector3{0.0f, 0.0f, -20.0f}),
 		At(Vector3{500.0f, 0.0f, -10.0f}),
 	};
-
-	std::vector<uint32_t> visible;
 	CHECK(Cull(instances, frustum, visible) == 2);
 	CHECK(visible == std::vector<uint32_t>{0, 2});
-}
 
-TEST_CASE("culling preserves the order it was given", "[graph][frustum]") {
-	// Ordering is `scene::OrderForDrawing`'s job and this must not disturb it:
-	// the two compose, cull first and order second over the survivors.
-	const Frustum frustum = Looking();
-
-	std::vector<DrawInstance> instances;
+	// Ordering is `scene::OrderForDrawing`'s job and culling must not disturb
+	// it: cull first, then order the survivors.
+	std::vector<DrawInstance> row;
 	for (int index = 0; index < 32; index++) {
-		instances.push_back(At(Vector3{0.0f, 0.0f, -1.0f - static_cast<float>(index)}));
+		row.push_back(At(Vector3{0.0f, 0.0f, -1.0f - static_cast<float>(index)}));
 	}
-
-	std::vector<uint32_t> visible;
-	CHECK(Cull(instances, frustum, visible) == instances.size());
-
+	CHECK(Cull(row, frustum, visible) == row.size());
 	for (uint32_t index = 0; index < visible.size(); index++) {
 		CHECK(visible[index] == index);
 	}
@@ -204,12 +174,6 @@ TEST_CASE("a parallel camera whitelist preserves entity order across chunks", "[
 	for (uint32_t kept = 0; kept < visible.size(); kept++) {
 		CHECK(visible[kept] == kept * 3);
 	}
-}
-
-TEST_CASE("culling an empty list is empty", "[graph][frustum]") {
-	std::vector<uint32_t> visible;
-	CHECK(Cull({}, Looking(), visible) == 0);
-	CHECK(visible.empty());
 }
 
 TEST_CASE("a surface whose pane nothing can see is not visible", "[graph][cull]") {

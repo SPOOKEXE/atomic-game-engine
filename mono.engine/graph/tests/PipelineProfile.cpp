@@ -120,39 +120,42 @@ TEST_CASE("the default frame profiles into a full grid", "[graph][profile]") {
 	);
 }
 
-TEST_CASE("a resource's lifetime is where it is written to where it is last read", "[graph][profile]") {
-	const PipelineProfile profile = Profiled(DefaultGraph());
+TEST_CASE(
+	"a resource lives from its write to its last read, and an external one all frame", "[graph][profile]"
+) {
+	{
+		const PipelineProfile profile = Profiled(DefaultGraph());
 
-	const ProfileResource &depth = profile.Resources[RowOf(profile, "linear-depth")];
-	const auto written = static_cast<uint32_t>(ColumnOf(profile, "depth-linearise"));
-	const auto lastRead = static_cast<uint32_t>(ColumnOf(profile, "god-rays"));
+		const ProfileResource &depth = profile.Resources[RowOf(profile, "linear-depth")];
+		const auto written = static_cast<uint32_t>(ColumnOf(profile, "depth-linearise"));
+		const auto lastRead = static_cast<uint32_t>(ColumnOf(profile, "god-rays"));
 
-	CHECK(depth.FirstWrite == written);
-	CHECK(depth.LastRead == lastRead);
+		CHECK(depth.FirstWrite == written);
+		CHECK(depth.LastRead == lastRead);
 
-	// **Closed at both ends.** Alive at the pass that wrote it and at the pass
-	// that last read it - an allocator that freed it a pass early would hand its
-	// memory to something else while deferred lighting was still sampling it.
-	CHECK(depth.LiveAt(written));
-	CHECK(depth.LiveAt(lastRead));
-	CHECK_FALSE(depth.LiveAt(lastRead + 1));
+		// **Closed at both ends.** Alive at the pass that wrote it and at the pass
+		// that last read it - an allocator that freed it a pass early would hand its
+		// memory to something else while deferred lighting was still sampling it.
+		CHECK(depth.LiveAt(written));
+		CHECK(depth.LiveAt(lastRead));
+		CHECK_FALSE(depth.LiveAt(lastRead + 1));
 
-	// And it is not alive before anything wrote it.
-	if (written > 0) {
-		CHECK_FALSE(depth.LiveAt(written - 1));
+		// And it is not alive before anything wrote it.
+		if (written > 0) {
+			CHECK_FALSE(depth.LiveAt(written - 1));
+		}
 	}
-}
+	{
+		const PipelineProfile profile = Profiled(DefaultGraph());
 
-TEST_CASE("an external resource is alive for the whole frame", "[graph][profile]") {
-	const PipelineProfile profile = Profiled(DefaultGraph());
+		// The shadow target is owned outside the authored graph, so no pass boundary
+		// frees it and nothing may be aliased over it.
+		const ProfileResource &shadow = profile.Resources[RowOf(profile, "shadow")];
+		REQUIRE(shadow.External);
 
-	// The shadow target is owned outside the authored graph, so no pass boundary
-	// frees it and nothing may be aliased over it.
-	const ProfileResource &shadow = profile.Resources[RowOf(profile, "shadow")];
-	REQUIRE(shadow.External);
-
-	for (uint32_t pass = 0; pass < profile.Passes.size(); pass++) {
-		CHECK(shadow.LiveAt(pass));
+		for (uint32_t pass = 0; pass < profile.Passes.size(); pass++) {
+			CHECK(shadow.LiveAt(pass));
+		}
 	}
 }
 
@@ -386,49 +389,51 @@ TEST_CASE("targets from different execution scopes never alias", "[graph][profil
 
 // --- the shape of the grid -----------------------------------------------------------
 
-TEST_CASE("rows keep declaration order and columns keep execution order", "[graph][profile]") {
-	const PipelineProfile profile = Profiled(DefaultGraph());
+TEST_CASE(
+	"the grid keeps declaration rows and execution columns, bounds its cells and starts unmeasured",
+	"[graph][profile]"
+) {
+	{
+		const PipelineProfile profile = Profiled(DefaultGraph());
 
-	// **Rows in declaration order, so one does not move when a pass is
-	// reordered.** A grid whose rows shuffled between two runs is one nobody can
-	// read across a change, which is exactly when somebody needs to.
-	CHECK(profile.Resources[0].Name == Name("shadow"));
-	CHECK(profile.Resources[1].Name == Name("last-frame"));
-	CHECK(profile.Resources[2].Name == Name("mirror-views"));
+		// **Rows in declaration order, so one does not move when a pass is
+		// reordered.** A grid whose rows shuffled between two runs is one nobody can
+		// read across a change, which is exactly when somebody needs to.
+		CHECK(profile.Resources[0].Name == Name("shadow"));
+		CHECK(profile.Resources[1].Name == Name("last-frame"));
+		CHECK(profile.Resources[2].Name == Name("mirror-views"));
 
-	// Columns in the order the frame runs, which is `Compile`'s answer and not
-	// this type's to re-derive.
-	CHECK(profile.Passes[0].Name == Name("world"));
-	CHECK(RowOf(profile, "display") > 0);
-}
+		// Columns in the order the frame runs, which is `Compile`'s answer and not
+		// this type's to re-derive.
+		CHECK(profile.Passes[0].Name == Name("world"));
+		CHECK(RowOf(profile, "display") > 0);
+	}
+	{
+		const PipelineProfile profile = Profiled(DefaultGraph());
 
-TEST_CASE("an out-of-range cell is no access rather than a crash", "[graph][profile]") {
-	const PipelineProfile profile = Profiled(DefaultGraph());
+		// A panel walks this grid every frame while somebody resizes the window and
+		// edits the pipeline. Returning `None` beats indexing past the end.
+		CHECK(profile.At(profile.Resources.size(), 0) == Access::None);
+		CHECK(profile.At(0, profile.Passes.size()) == Access::None);
+	}
+	{
+		const RenderGraph graph;
+		const PipelineProfile profile = Profiled(graph);
 
-	// A panel walks this grid every frame while somebody resizes the window and
-	// edits the pipeline. Returning `None` beats indexing past the end.
-	CHECK(profile.At(profile.Resources.size(), 0) == Access::None);
-	CHECK(profile.At(0, profile.Passes.size()) == Access::None);
-}
+		CHECK(profile.Passes.empty());
+		CHECK(profile.Cells.empty());
+		CHECK(profile.PeakBytes == 0);
+	}
+	{
+		const PipelineProfile profile = Profiled(DefaultGraph());
 
-TEST_CASE("an empty graph profiles to an empty grid", "[graph][profile]") {
-	const RenderGraph graph;
-	const PipelineProfile profile = Profiled(graph);
-
-	CHECK(profile.Passes.empty());
-	CHECK(profile.Cells.empty());
-	CHECK(profile.PeakBytes == 0);
-}
-
-TEST_CASE("nothing is measured until something measures it", "[graph][profile]") {
-	const PipelineProfile profile = Profiled(DefaultGraph());
-
-	// **Zero means "not measured", and a panel has to say so.** Showing an
-	// unmeasured pass as costing nothing would be the most misleading thing this
-	// whole subsystem could do - a frame where every pass reads 0.00 ms looks
-	// like a frame with no problems.
-	for (const engine::graph::ProfilePass &pass : profile.Passes) {
-		CHECK(pass.Elapsed == 0.0);
-		CHECK(pass.Wall == 0.0);
+		// **Zero means "not measured", and a panel has to say so.** Showing an
+		// unmeasured pass as costing nothing would be the most misleading thing this
+		// whole subsystem could do - a frame where every pass reads 0.00 ms looks
+		// like a frame with no problems.
+		for (const engine::graph::ProfilePass &pass : profile.Passes) {
+			CHECK(pass.Elapsed == 0.0);
+			CHECK(pass.Wall == 0.0);
+		}
 	}
 }

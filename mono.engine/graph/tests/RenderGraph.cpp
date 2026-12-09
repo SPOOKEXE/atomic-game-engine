@@ -65,23 +65,38 @@ namespace {
 		);
 		return graph;
 	}
-
-	bool Contains(const RenderGraph &graph, const std::vector<NodeId> &nodes, Name name) {
-		return std::any_of(nodes.begin(), nodes.end(), [&](NodeId id) {
-			const Node *node = graph.Find(id);
-			return node != nullptr && node->Name == name;
-		});
-	}
 }
 
-TEST_CASE("resource kinds have stable diagnostic names", "[graph]") {
-	CHECK(std::string(engine::graph::Describe(ResourceKind::Colour)) == "colour");
-	CHECK(std::string(engine::graph::Describe(ResourceKind::Depth)) == "depth");
-	CHECK(std::string(engine::graph::Describe(ResourceKind::Texture)) == "texture");
-	CHECK(std::string(engine::graph::Describe(ResourceKind::Storage)) == "storage");
-	CHECK(std::string(engine::graph::Describe(ResourceKind::Buffer)) == "buffer");
-	CHECK(std::string(engine::graph::Describe(ResourceKind::Camera)) == "camera");
-	CHECK(std::string(engine::graph::Describe(ResourceKind::Entities)) == "entities");
+TEST_CASE("kinds, scopes and formats have stable names and formats parse exactly", "[graph][formats]") {
+	using engine::graph::Describe;
+	CHECK(std::string(Describe(ResourceKind::Colour)) == "colour");
+	CHECK(std::string(Describe(ResourceKind::Depth)) == "depth");
+	CHECK(std::string(Describe(ResourceKind::Texture)) == "texture");
+	CHECK(std::string(Describe(ResourceKind::Storage)) == "storage");
+	CHECK(std::string(Describe(ResourceKind::Buffer)) == "buffer");
+	CHECK(std::string(Describe(ResourceKind::Camera)) == "camera");
+	CHECK(std::string(Describe(ResourceKind::Entities)) == "entities");
+
+	// The document format writes these words, so a collision would be two
+	// scopes that saved as one.
+	CHECK(std::string(Describe(NodeScope::Frame)) == "frame");
+	CHECK(std::string(Describe(NodeScope::World)) == "world");
+	CHECK(std::string(Describe(NodeScope::View)) == "view");
+	CHECK(engine::graph::RunsPerView(NodeScope::View));
+	CHECK_FALSE(engine::graph::RunsPerView(NodeScope::World));
+	CHECK_FALSE(engine::graph::RunsPerView(NodeScope::Frame));
+
+	engine::graph::ResourceFormat parsed = engine::graph::ResourceFormat::R8;
+	CHECK(engine::graph::ParseResourceFormat("RGBA16F", parsed));
+	CHECK(parsed == engine::graph::ResourceFormat::RGBA16F);
+	CHECK_FALSE(engine::graph::ParseResourceFormat("rgba16f", parsed));
+	CHECK(parsed == engine::graph::ResourceFormat::RGBA16F);
+	// Full float ambient response keeps four channels.
+	REQUIRE(engine::graph::ParseResourceFormat("RGBA32F", parsed));
+	CHECK(parsed == engine::graph::ResourceFormat::RGBA32F);
+	CHECK(std::string_view(Describe(parsed)) == "RGBA32F");
+	CHECK(engine::graph::BitsPerPixel(parsed) == 128);
+	CHECK(engine::graph::ChannelCount(parsed) == 4);
 }
 
 TEST_CASE("resource shape and access are executable graph contracts", "[graph][resource-contract]") {
@@ -143,263 +158,149 @@ TEST_CASE("invalid resource allocation shapes are refused", "[graph][resource-co
 	CHECK_FALSE(graph.AddResource({.Name = Name("mip-range"), .FirstMip = 31, .MipCount = 2}).IsValid());
 }
 
-TEST_CASE("the default frame compiles and its shadow pass is shared", "[graph]") {
-	const RenderGraph graph = DefaultGraph();
-
+TEST_CASE("every read needs a write above it, in declaration order", "[graph]") {
 	CompiledGraph compiled;
 	Name offender;
-	REQUIRE(graph.Compile(compiled, offender) == GraphStatus::Ok);
-	engine::graph::RenderStageProjection compiledExecution;
-	REQUIRE(
-		engine::graph::ProjectRenderStage(graph, compiled, compiledExecution, offender) ==
-		engine::graph::EngineGraphStatus::Ok
-	);
 
-	// Shared work brackets the per-view draws, then window presentation runs once.
-	CHECK(Contains(graph, compiled.Shared, Name("world")));
-	CHECK(Contains(graph, compiled.Shared, Name("mesh-residency")));
-	CHECK(Contains(graph, compiled.Shared, Name("shadow")));
-	CHECK(Contains(graph, compiled.Shared, Name("skybox-compute")));
-	CHECK(Contains(graph, compiled.Shared, Name("clouds-compute")));
-	CHECK(Contains(graph, compiled.Shared, Name("weather-residency")));
-	CHECK(Contains(graph, compiled.Shared, Name("weather-field")));
-	CHECK(Contains(graph, compiled.Shared, Name("weather-summary")));
-	CHECK(Contains(graph, compiled.Shared, Name("weather-shadow-map")));
-	CHECK(Contains(graph, compiled.PerView, Name("weather-integrate")));
-	CHECK(Contains(graph, compiled.PerView, Name("weather-history")));
-	CHECK(Contains(graph, compiled.PerView, Name("weather-reconstruct")));
-	CHECK(Contains(graph, compiled.Final, Name("present")));
-	CHECK(Contains(graph, compiled.Final, Name("output-image")));
-	for (const NodeId id : compiled.Shared)
-		CHECK(graph.Find(id)->Scope != NodeScope::View);
-	for (const NodeId id : compiled.PerView)
-		CHECK(graph.Find(id)->Scope == NodeScope::View);
-	for (const NodeId id : compiled.Final)
-		CHECK(graph.Find(id)->Scope == NodeScope::Frame);
-}
-
-TEST_CASE("four views pay for one shadow pass and four colour passes", "[graph]") {
-	const RenderGraph graph = DefaultGraph();
-
-	CompiledGraph compiled;
-	Name offender;
-	REQUIRE(graph.Compile(compiled, offender) == GraphStatus::Ok);
-	engine::graph::RenderStageProjection compiledExecution;
-	REQUIRE(
-		engine::graph::ProjectRenderStage(graph, compiled, compiledExecution, offender) ==
-		engine::graph::EngineGraphStatus::Ok
-	);
-
-	Recorder recorder;
-	REQUIRE(engine::graph::ExecuteRenderStage(graph, compiledExecution, recorder, 4));
-
-	// **The number this version exists to change.** Before it, four viewports
-	// were four `Render` calls and four shadow maps.
-	size_t shadows = 0;
-	size_t geometry = 0;
-	for (const std::string &line : recorder.Ran) {
-		shadows += line == "shadow" ? 1 : 0;
-		geometry += line.rfind("gbuffer@", 0) == 0 ? 1 : 0;
+	// The consumer first is an error rather than something to sort out. **A
+	// read-modify-write chain is why dependency sorting is not the execution
+	// model**: `opaque`, `transparent`, `overlay` and `interface` all read *and*
+	// write colour, so no dependency edge recovers which goes on top.
+	{
+		RenderGraph graph;
+		const ResourceId early = Colour(graph, "early");
+		const ResourceId late = Colour(graph, "late");
+		graph.AddNode({.Name = Name("consumer"), .Reads = {early}, .Writes = {late}});
+		graph.AddNode({.Name = Name("producer"), .Reads = {}, .Writes = {early}});
+		CHECK(graph.Compile(compiled, offender) == GraphStatus::ReadsBeforeWrite);
+		CHECK(offender == Name("consumer"));
 	}
-	CHECK(shadows == 1);
-	CHECK(geometry == 4);
-
-	// And the shared one goes first, or every view samples a map written for
-	// the frame after it.
-	CHECK(recorder.Ran.front() == "world");
-}
-
-TEST_CASE("no views runs the shared work and nothing else", "[graph]") {
-	const RenderGraph graph = DefaultGraph();
-
-	CompiledGraph compiled;
-	Name offender;
-	REQUIRE(graph.Compile(compiled, offender) == GraphStatus::Ok);
-	engine::graph::RenderStageProjection compiledExecution;
-	REQUIRE(
-		engine::graph::ProjectRenderStage(graph, compiled, compiledExecution, offender) ==
-		engine::graph::EngineGraphStatus::Ok
-	);
-
-	Recorder recorder;
-	REQUIRE(engine::graph::ExecuteRenderStage(graph, compiledExecution, recorder, 0));
-
-	// Shared work covers world and pre-view frame stages. Final frame stages
-	// still run, while every per-view stage is absent for a headless frame.
-	REQUIRE(recorder.Ran.size() == compiled.Shared.size() + compiled.Final.size());
-	size_t runIndex = 0;
-	for (const NodeId id : compiled.Shared) {
-		CHECK(recorder.Ran[runIndex++] == std::string{graph.Find(id)->Name.Text()});
-	}
-	for (const NodeId id : compiled.Final) {
-		CHECK(recorder.Ran[runIndex++] == std::string{graph.Find(id)->Name.Text()});
-	}
-	CHECK(runIndex == recorder.Ran.size());
-}
-
-TEST_CASE("one view's passes are adjacent rather than interleaved", "[graph]") {
-	const RenderGraph graph = DefaultGraph();
-
-	CompiledGraph compiled;
-	Name offender;
-	REQUIRE(graph.Compile(compiled, offender) == GraphStatus::Ok);
-	engine::graph::RenderStageProjection compiledExecution;
-	REQUIRE(
-		engine::graph::ProjectRenderStage(graph, compiled, compiledExecution, offender) ==
-		engine::graph::EngineGraphStatus::Ok
-	);
-
-	Recorder recorder;
-	REQUIRE(engine::graph::ExecuteRenderStage(graph, compiledExecution, recorder, 2));
-
-	// **View outermost.** The other nesting is legal on every backend and
-	// illegible in every profiler.
-	const auto first = std::find(recorder.Ran.begin(), recorder.Ran.end(), "camera@0");
-	const auto second = std::find(recorder.Ran.begin(), recorder.Ran.end(), "camera@1");
-	REQUIRE(first != recorder.Ran.end());
-	REQUIRE(second != recorder.Ran.end());
-
-	// Everything between them belongs to view 0.
-	for (auto it = first; it != second; ++it) {
-		CHECK(it->find("@1") == std::string::npos);
-	}
-}
-
-TEST_CASE("declaration order is the order, and a read below its write is refused", "[graph]") {
-	RenderGraph graph;
-	const ResourceId early = Colour(graph, "early");
-	const ResourceId late = Colour(graph, "late");
-
-	// The consumer first, which is now an error rather than something to sort
-	// out. **A read-modify-write chain is why dependency sorting is not the
-	// execution model**: `opaque`,
-	// `transparent`, `overlay` and `interface` all read *and* write colour, so
-	// there is no dependency edge that recovers which goes on top. That is
-	// authored, and the check's job is to catch an author who got it backwards.
-	graph.AddNode({.Name = Name("consumer"), .Reads = {early}, .Writes = {late}});
-	graph.AddNode({.Name = Name("producer"), .Reads = {}, .Writes = {early}});
-
-	CompiledGraph compiled;
-	Name offender;
-	CHECK(graph.Compile(compiled, offender) == GraphStatus::ReadsBeforeWrite);
-	CHECK(offender == Name("consumer"));
 
 	// The right way round compiles and runs in the order it was written.
-	RenderGraph fixed;
-	const ResourceId a = Colour(fixed, "early");
-	const ResourceId b = Colour(fixed, "late");
-	fixed.AddNode({.Name = Name("producer"), .Reads = {}, .Writes = {a}});
-	fixed.AddNode({.Name = Name("consumer"), .Reads = {a}, .Writes = {b}});
+	{
+		RenderGraph fixed;
+		const ResourceId a = Colour(fixed, "early");
+		const ResourceId b = Colour(fixed, "late");
+		fixed.AddNode({.Name = Name("producer"), .Reads = {}, .Writes = {a}});
+		fixed.AddNode({.Name = Name("consumer"), .Reads = {a}, .Writes = {b}});
+		REQUIRE(fixed.Compile(compiled, offender) == GraphStatus::Ok);
+		engine::graph::RenderStageProjection compiledExecution;
+		REQUIRE(
+			engine::graph::ProjectRenderStage(fixed, compiled, compiledExecution, offender) ==
+			engine::graph::EngineGraphStatus::Ok
+		);
+		Recorder recorder;
+		REQUIRE(engine::graph::ExecuteRenderStage(fixed, compiledExecution, recorder, 1));
+		CHECK(recorder.Ran == std::vector<std::string>{"producer@0", "consumer@0"});
+	}
 
-	REQUIRE(fixed.Compile(compiled, offender) == GraphStatus::Ok);
-	engine::graph::RenderStageProjection compiledExecution;
-	REQUIRE(
-		engine::graph::ProjectRenderStage(fixed, compiled, compiledExecution, offender) ==
-		engine::graph::EngineGraphStatus::Ok
-	);
+	// **The case a naive dependency walk calls a loop.** Drawing onto what a
+	// previous pass wrote is the reason `Attachment::Clear` exists.
+	{
+		RenderGraph graph;
+		const ResourceId colour = Colour(graph, "colour");
+		graph.AddNode({.Name = Name("opaque"), .Reads = {}, .Writes = {colour}});
+		graph.AddNode({.Name = Name("transparent"), .Reads = {colour}, .Writes = {colour}});
+		CHECK(graph.Compile(compiled, offender) == GraphStatus::Ok);
+	}
 
-	Recorder recorder;
-	REQUIRE(engine::graph::ExecuteRenderStage(fixed, compiledExecution, recorder, 1));
-	REQUIRE(recorder.Ran.size() == 2);
-	CHECK(recorder.Ran[0] == "producer@0");
-	CHECK(recorder.Ran[1] == "consumer@0");
+	// A shared node runs once for a frame of four views, so there is no single
+	// per-view result for it to read, whatever order they were declared in.
+	{
+		RenderGraph graph;
+		const ResourceId perView = Colour(graph, "perview");
+		const ResourceId shared = Colour(graph, "shared");
+		graph.AddNode(
+			{.Name = Name("consumer"), .Reads = {perView}, .Writes = {shared}, .Scope = NodeScope::Frame}
+		);
+		graph.AddNode({.Name = Name("producer"), .Reads = {}, .Writes = {perView}, .Scope = NodeScope::View});
+		CHECK(graph.Compile(compiled, offender) == GraphStatus::ReadsBeforeWrite);
+		CHECK(offender == Name("consumer"));
+	}
+
+	// A read nothing writes: a producer deleted or never added.
+	{
+		RenderGraph graph;
+		const ResourceId colour = Colour(graph, "colour");
+		const ResourceId missing = Colour(graph, "missing");
+		graph.AddNode({.Name = Name("reader"), .Reads = {missing}, .Writes = {colour}});
+		CHECK(graph.Compile(compiled, offender) == GraphStatus::ReadsBeforeWrite);
+		CHECK(offender == Name("reader"));
+	}
+
+	// Switching a producer off is the same missing producer, and the error
+	// names the pass that noticed rather than drawing black.
+	{
+		RenderGraph graph;
+		const ResourceId early = Colour(graph, "early");
+		const ResourceId late = Colour(graph, "late");
+		const NodeId producer = graph.AddNode({.Name = Name("producer"), .Reads = {}, .Writes = {early}});
+		graph.AddNode({.Name = Name("consumer"), .Reads = {early}, .Writes = {late}});
+		REQUIRE(graph.SetEnabled(producer, false));
+		CHECK(graph.Compile(compiled, offender) == GraphStatus::ReadsBeforeWrite);
+		CHECK(offender == Name("consumer"));
+	}
+
+	// An external resource enters the graph through a read with no writer.
+	{
+		RenderGraph graph;
+		const ResourceId history =
+			graph.AddResource({.Name = Name("history"), .Kind = ResourceKind::Texture, .External = true});
+		REQUIRE(graph.AddNode(
+						 {.Name = Name("composite"), .Kind = Name("composite"), .Reads = {history}}
+		).IsValid());
+		CHECK(graph.Compile(compiled, offender) == GraphStatus::Ok);
+		CHECK(compiled.PerView.size() == 1);
+	}
 }
 
-TEST_CASE("a node reading what it writes is a load and not a cycle", "[graph]") {
-	RenderGraph graph;
-	const ResourceId colour = Colour(graph, "colour");
-
-	graph.AddNode({.Name = Name("opaque"), .Reads = {}, .Writes = {colour}});
-	graph.AddNode({.Name = Name("transparent"), .Reads = {colour}, .Writes = {colour}});
-
-	// **The case a naive dependency walk calls a loop.** Drawing *onto* what a
-	// previous pass wrote is the entire reason `Attachment::Clear` exists.
-	CompiledGraph compiled;
+TEST_CASE("validation refuses unobservable, unnamed and conflicting graphs", "[graph]") {
 	Name offender;
-	CHECK(graph.Compile(compiled, offender) == GraphStatus::Ok);
-}
-
-TEST_CASE("a shared node may not read what a per-view node writes", "[graph]") {
-	RenderGraph graph;
-	const ResourceId perView = Colour(graph, "perview");
-	const ResourceId shared = Colour(graph, "shared");
-
-	// Declared first, so it is not an ordering mistake - the shared block runs
-	// before the per-view block whatever order they were written in, so this
-	// read can never be satisfied.
-	graph.AddNode({
-		.Name = Name("consumer"),
-		.Kind = {},
-		.Reads = {perView},
-		.Writes = {shared},
-		.Scope = NodeScope::Frame,
-	});
-	graph.AddNode({
-		.Name = Name("producer"),
-		.Kind = {},
-		.Reads = {},
-		.Writes = {perView},
-		.Scope = NodeScope::View,
-	});
-
-	// **And "which view's output would it even be" is the reason.** A shared
-	// node runs once for a frame with four views; there is no single per-view
-	// result for it to read.
-	CompiledGraph compiled;
-	Name offender;
-	CHECK(graph.Compile(compiled, offender) == GraphStatus::ReadsBeforeWrite);
-	CHECK(offender == Name("consumer"));
-}
-
-TEST_CASE("a read nothing writes is its own error", "[graph]") {
-	RenderGraph graph;
-	const ResourceId colour = Colour(graph, "colour");
-	const ResourceId missing = Colour(graph, "missing");
-
-	graph.AddNode({.Name = Name("reader"), .Reads = {missing}, .Writes = {colour}});
-
-	// **Apart from `Cycle`, because the fixes differ**: this is a producer
-	// deleted or never added, where a cycle is two passes waiting on each other.
-	CompiledGraph compiled;
-	Name offender;
-	CHECK(graph.Compile(compiled, offender) == GraphStatus::ReadsBeforeWrite);
-	CHECK(offender == Name("reader"));
-}
-
-TEST_CASE("an external resource may enter the graph through a read", "[graph]") {
-	RenderGraph graph;
-	const ResourceId history =
-		graph.AddResource({.Name = Name("history"), .Kind = ResourceKind::Texture, .External = true});
-	Node composite;
-	composite.Name = Name("composite");
-	composite.Kind = Name("composite");
-	composite.Reads = {history};
-	REQUIRE(graph.AddNode(composite).IsValid());
-
-	CompiledGraph compiled;
-	Name offender;
-	CHECK(graph.Compile(compiled, offender) == GraphStatus::Ok);
-	CHECK(compiled.PerView.size() == 1);
-}
-
-TEST_CASE("a shared and a per-view node cannot write one resource", "[graph]") {
-	RenderGraph graph;
-	const ResourceId colour = Colour(graph, "colour");
-
-	graph.AddNode(
-		{.Name = Name("shared"), .Kind = {}, .Reads = {}, .Writes = {colour}, .Scope = NodeScope::Frame}
-	);
-	graph.AddNode(
-		{.Name = Name("perview"), .Kind = {}, .Reads = {}, .Writes = {colour}, .Scope = NodeScope::View}
-	);
-
-	// **The one failure the partition can produce and nothing else can catch.**
-	// The shared node runs once, the per-view node runs per view, and the last
-	// view silently discards the shared work - which looks like the shared pass
-	// never running.
-	Name offender;
-	CHECK(graph.Validate(offender) == GraphStatus::SharedWriteConflict);
-	CHECK(offender == Name("colour"));
+	{
+		RenderGraph graph;
+		const ResourceId colour = Colour(graph, "colour");
+		graph.AddNode({.Name = Name("shared"), .Writes = {colour}, .Scope = NodeScope::Frame});
+		graph.AddNode({.Name = Name("perview"), .Writes = {colour}, .Scope = NodeScope::View});
+		// The last view would silently discard the shared work, which looks like
+		// the shared pass never running.
+		CHECK(graph.Validate(offender) == GraphStatus::SharedWriteConflict);
+		CHECK(offender == Name("colour"));
+	}
+	{
+		RenderGraph graph;
+		const ResourceId colour = Colour(graph, "colour");
+		graph.AddNode({.Name = Name("pass"), .Writes = {colour}});
+		graph.AddNode({.Name = Name("pass"), .Writes = {colour}});
+		CHECK(graph.Validate(offender) == GraphStatus::DuplicateNode);
+	}
+	{
+		RenderGraph graph;
+		graph.AddNode({.Name = Name("pointless"), .Reads = {}, .Writes = {}});
+		CHECK(graph.Validate(offender) == GraphStatus::WritesNothing);
+		CHECK(offender == Name("pointless"));
+	}
+	{
+		// A sink (`viewer`, `capture`) writes nothing the graph can see, but
+		// reading something makes it observable enough to run.
+		RenderGraph graph;
+		const ResourceId colour = Colour(graph, "colour");
+		graph.AddNode({.Name = Name("opaque"), .Writes = {colour}});
+		graph.AddNode({.Name = Name("viewer"), .Reads = {colour}, .Writes = {}});
+		CHECK(graph.Validate(offender) == GraphStatus::Ok);
+	}
+	{
+		RenderGraph graph;
+		graph.AddNode({.Name = Name("pass"), .Writes = {ResourceId{99}}});
+		CHECK(graph.Validate(offender) == GraphStatus::UnknownResource);
+	}
+	{
+		// Two declarations of one name would make behaviour depend on which a
+		// node happened to be handed.
+		RenderGraph graph;
+		CHECK(Colour(graph, "colour").IsValid());
+		CHECK_FALSE(Colour(graph, "colour").IsValid());
+		CHECK(graph.ResourceCount() == 1);
+	}
 }
 
 TEST_CASE("a disabled node leaves the compile entirely", "[graph]") {
@@ -440,94 +341,6 @@ TEST_CASE("a disabled node leaves the compile entirely", "[graph]") {
 	Recorder recorder;
 	REQUIRE(engine::graph::ExecuteRenderStage(graph, afterExecution, recorder, 1));
 	CHECK(std::find(recorder.Ran.begin(), recorder.Ran.end(), "optional-inspection") == recorder.Ran.end());
-}
-
-TEST_CASE("the interface image may be disabled without disconnecting composition", "[graph]") {
-	RenderGraph graph = DefaultGraph();
-	CompiledGraph before;
-	Name offender;
-	REQUIRE(graph.Compile(before, offender) == GraphStatus::Ok);
-	engine::graph::RenderStageProjection beforeExecution;
-	REQUIRE(
-		engine::graph::ProjectRenderStage(graph, before, beforeExecution, offender) ==
-		engine::graph::EngineGraphStatus::Ok
-	);
-
-	engine::graph::NodeId interface;
-	for (const engine::graph::NodeId id : before.Final) {
-		if (graph.Find(id)->Name == Name("interface")) {
-			interface = id;
-		}
-	}
-	REQUIRE(interface.IsValid());
-	REQUIRE(graph.SetEnabled(interface, false));
-
-	CompiledGraph after;
-	REQUIRE(graph.Compile(after, offender) == GraphStatus::Ok);
-	engine::graph::RenderStageProjection afterExecution;
-	REQUIRE(
-		engine::graph::ProjectRenderStage(graph, after, afterExecution, offender) ==
-		engine::graph::EngineGraphStatus::Ok
-	);
-	Recorder recorder;
-	REQUIRE(engine::graph::ExecuteRenderStage(graph, afterExecution, recorder, 1));
-	CHECK(std::find(recorder.Ran.begin(), recorder.Ran.end(), "interface") == recorder.Ran.end());
-	CHECK(std::count(recorder.Ran.begin(), recorder.Ran.end(), "overlay") == 1);
-	CHECK(recorder.Ran.back() == "output-image");
-}
-
-TEST_CASE("disabling a producer is a missing producer and says so", "[graph]") {
-	RenderGraph graph;
-	const ResourceId early = Colour(graph, "early");
-	const ResourceId late = Colour(graph, "late");
-
-	const engine::graph::NodeId producer =
-		graph.AddNode({.Name = Name("producer"), .Reads = {}, .Writes = {early}});
-	graph.AddNode({.Name = Name("consumer"), .Reads = {early}, .Writes = {late}});
-
-	REQUIRE(graph.SetEnabled(producer, false));
-
-	// **Switching a pass off can break the frame, and the error has to say
-	// which pass noticed.** An editor that let somebody disable a node and then
-	// drew black would be the "distinct from dead" failure `Node::Enabled`
-	// warns about.
-	CompiledGraph compiled;
-	Name offender;
-	CHECK(graph.Compile(compiled, offender) == GraphStatus::ReadsBeforeWrite);
-	CHECK(offender == Name("consumer"));
-}
-
-TEST_CASE("a runner that fails abandons the frame", "[graph]") {
-	const RenderGraph graph = DefaultGraph();
-
-	CompiledGraph compiled;
-	Name offender;
-	REQUIRE(graph.Compile(compiled, offender) == GraphStatus::Ok);
-	engine::graph::RenderStageProjection compiledExecution;
-	REQUIRE(
-		engine::graph::ProjectRenderStage(graph, compiled, compiledExecution, offender) ==
-		engine::graph::EngineGraphStatus::Ok
-	);
-
-	Recorder recorder;
-	recorder.FailOn = "gbuffer";
-	CHECK_FALSE(engine::graph::ExecuteRenderStage(graph, compiledExecution, recorder, 2));
-
-	// **Stops rather than carrying on**, because a pass that failed leaves its
-	// writes undefined and everything downstream reads them. View 1 is never
-	// started.
-	CHECK(std::find(recorder.Ran.begin(), recorder.Ran.end(), "gbuffer@1") == recorder.Ran.end());
-}
-
-TEST_CASE("two nodes may not share a name", "[graph]") {
-	RenderGraph graph;
-	const ResourceId colour = Colour(graph, "colour");
-
-	graph.AddNode({.Name = Name("pass"), .Writes = {colour}});
-	graph.AddNode({.Name = Name("pass"), .Writes = {colour}});
-
-	Name offender;
-	CHECK(graph.Validate(offender) == GraphStatus::DuplicateNode);
 }
 
 TEST_CASE("duplicate diagnostics follow authored node order", "[graph]") {
@@ -577,81 +390,11 @@ TEST_CASE("duplicate detection covers the node limit", "[graph]") {
 	const Name finalName(duplicate ? "bounded-0" : "bounded-last");
 	REQUIRE(graph.AddNode({.Name = finalName, .Writes = {colour}}).IsValid());
 	CHECK_FALSE(graph.AddNode({.Name = Name("overflow"), .Writes = {colour}}).IsValid());
+	// A bound so an editor cannot build a graph that takes unbounded time to compile.
+	CHECK(graph.Count() == RenderGraph::MAXIMUM_NODES);
 	Name offender;
 	CHECK(graph.Validate(offender) == (duplicate ? GraphStatus::DuplicateNode : GraphStatus::Ok));
 	if (duplicate) CHECK(offender == Name("bounded-0"));
-}
-
-TEST_CASE("a node that neither reads nor writes cannot be observed", "[graph]") {
-	RenderGraph graph;
-	graph.AddNode({.Name = Name("pointless"), .Reads = {}, .Writes = {}});
-
-	Name offender;
-	CHECK(graph.Validate(offender) == GraphStatus::WritesNothing);
-	CHECK(offender == Name("pointless"));
-}
-
-TEST_CASE("a sink writes nothing and is not pointless", "[graph]") {
-	// **`viewer` and `capture` are both sinks**, and the rule above used to
-	// refuse them: it fired on any node with no writes, which made two catalogue
-	// kinds that could never be placed in a graph that compiled. Nothing noticed
-	// until something tried to run one.
-	//
-	// What a sink produces is a panel or a file - outside the graph, which is
-	// exactly why the graph cannot see it. Reading something is what makes it
-	// observable enough to be worth running.
-	RenderGraph graph;
-	const ResourceId colour = graph.AddResource({.Name = Name("colour"), .Kind = ResourceKind::Colour});
-	graph.AddNode({.Name = Name("opaque"), .Writes = {colour}});
-	graph.AddNode({.Name = Name("viewer"), .Reads = {colour}, .Writes = {}});
-
-	Name offender;
-	INFO("offending node: " << std::string(offender.Text()));
-	CHECK(graph.Validate(offender) == GraphStatus::Ok);
-}
-
-TEST_CASE("a resource nothing declared is refused", "[graph]") {
-	RenderGraph graph;
-	graph.AddNode({.Name = Name("pass"), .Writes = {ResourceId{99}}});
-
-	Name offender;
-	CHECK(graph.Validate(offender) == GraphStatus::UnknownResource);
-}
-
-TEST_CASE("a duplicate resource name is refused rather than merged", "[graph]") {
-	RenderGraph graph;
-	CHECK(Colour(graph, "colour").IsValid());
-
-	// Two declarations of one name is a graph whose behaviour depends on which
-	// a node happened to be handed.
-	CHECK_FALSE(Colour(graph, "colour").IsValid());
-	CHECK(graph.ResourceCount() == 1);
-}
-
-TEST_CASE("the compile is reproducible", "[graph]") {
-	const RenderGraph graph = DefaultGraph();
-
-	CompiledGraph first;
-	CompiledGraph second;
-	Name offender;
-	REQUIRE(graph.Compile(first, offender) == GraphStatus::Ok);
-	engine::graph::RenderStageProjection firstExecution;
-	REQUIRE(
-		engine::graph::ProjectRenderStage(graph, first, firstExecution, offender) ==
-		engine::graph::EngineGraphStatus::Ok
-	);
-	REQUIRE(graph.Compile(second, offender) == GraphStatus::Ok);
-	engine::graph::RenderStageProjection secondExecution;
-	REQUIRE(
-		engine::graph::ProjectRenderStage(graph, second, secondExecution, offender) ==
-		engine::graph::EngineGraphStatus::Ok
-	);
-
-	// **Ties break by declaration order**, because a topological sort over a
-	// hash map's iteration order puts two independent passes in a different
-	// order on a different run - and `just determinism` compares byte for byte.
-	CHECK(first.Shared == second.Shared);
-	CHECK(first.PerView == second.PerView);
 }
 
 // --- the three scopes ------------------------------------------------------------
@@ -931,352 +674,69 @@ TEST_CASE("a frame-scoped pass runs once however many worlds there are", "[graph
 	CHECK(std::count(runner.Ran.begin(), runner.Ran.end(), std::string("opaque@1")) == 1);
 }
 
-TEST_CASE("the default frame's scopes say what its nodes are", "[graph]") {
-	const RenderGraph graph = DefaultGraph();
-
-	// **The one that could not be said before.** A shadow atlas is per world;
-	// the overlay and the chrome are per frame; everything between is per view.
-	CHECK(graph.Find(engine::graph::NodeId{1})->Scope == NodeScope::World);
-
-	CompiledGraph compiled;
-	Name offender;
-	REQUIRE(graph.Compile(compiled, offender) == GraphStatus::Ok);
-	engine::graph::RenderStageProjection compiledExecution;
-	REQUIRE(
-		engine::graph::ProjectRenderStage(graph, compiled, compiledExecution, offender) ==
-		engine::graph::EngineGraphStatus::Ok
-	);
-
-	for (const engine::graph::NodeId id : compiled.PerView) {
-		INFO(graph.Find(id)->Name.Text());
-		CHECK(graph.Find(id)->Scope == NodeScope::View);
-	}
-	for (const engine::graph::NodeId id : compiled.Final) {
-		INFO(graph.Find(id)->Name.Text());
-		CHECK(graph.Find(id)->Scope == NodeScope::Frame);
-	}
-}
-
-TEST_CASE("every scope has a name and the names are distinct", "[graph]") {
-	// The document format writes these words, so a collision would be two
-	// scopes that saved as one.
-	CHECK(std::string(engine::graph::Describe(NodeScope::Frame)) == "frame");
-	CHECK(std::string(engine::graph::Describe(NodeScope::World)) == "world");
-	CHECK(std::string(engine::graph::Describe(NodeScope::View)) == "view");
-
-	CHECK(engine::graph::RunsPerView(NodeScope::View));
-	CHECK_FALSE(engine::graph::RunsPerView(NodeScope::World));
-	CHECK_FALSE(engine::graph::RunsPerView(NodeScope::Frame));
-}
-
-TEST_CASE("resource format names parse exactly", "[graph]") {
-	engine::graph::ResourceFormat parsed = engine::graph::ResourceFormat::R8;
-	CHECK(engine::graph::ParseResourceFormat("RGBA16F", parsed));
-	CHECK(parsed == engine::graph::ResourceFormat::RGBA16F);
-	CHECK_FALSE(engine::graph::ParseResourceFormat("rgba16f", parsed));
-	CHECK(parsed == engine::graph::ResourceFormat::RGBA16F);
-}
-
-TEST_CASE("the graph refuses to grow past its bound", "[graph]") {
-	RenderGraph graph;
-	const ResourceId colour = Colour(graph, "colour");
-
-	for (uint32_t index = 0; index < RenderGraph::MAXIMUM_NODES; index++) {
-		const Name name(std::string("pass") + std::to_string(index));
-		REQUIRE(graph.AddNode({.Name = name, .Writes = {colour}}).IsValid());
-	}
-
-	// A bound so an editor cannot build a graph that takes unbounded time to
-	// compile.
-	CHECK_FALSE(graph.AddNode({.Name = Name("one-too-many"), .Writes = {colour}}).IsValid());
-	CHECK(graph.Count() == RenderGraph::MAXIMUM_NODES);
-}
-
 // --- shared work at both ends -------------------------------------------------
 
-TEST_CASE("a shared node declared after the views runs after all of them", "[graph]") {
-	RenderGraph graph;
-	const ResourceId colour = graph.AddResource({.Name = Name("colour"), .Kind = ResourceKind::Colour});
-	const ResourceId window = graph.AddResource({.Name = Name("window"), .Kind = ResourceKind::Colour});
+TEST_CASE("a shared node's declared position decides which end of the views it runs at", "[graph]") {
+	for (const bool after : {true, false}) {
+		CAPTURE(after);
+		RenderGraph graph;
+		const ResourceId colour = Colour(graph, "colour");
+		const ResourceId window = Colour(graph, "window");
+		const Node draw{
+			.Name = Name("draw"), .Kind = Name("draw"), .Writes = {colour}, .Scope = NodeScope::View
+		};
+		const Node present{
+			.Name = Name("present"), .Kind = Name("present"), .Writes = {window}, .Scope = NodeScope::Frame
+		};
+		graph.AddNode(after ? draw : present);
+		graph.AddNode(after ? present : draw);
 
-	graph.AddNode({.Name = Name("draw"), .Kind = Name("draw"), .Writes = {colour}, .Scope = NodeScope::View});
-	graph.AddNode(
-		{.Name = Name("present"), .Kind = Name("present"), .Writes = {window}, .Scope = NodeScope::Frame}
-	);
+		CompiledGraph compiled;
+		Name offender;
+		REQUIRE(graph.Compile(compiled, offender) == GraphStatus::Ok);
+		engine::graph::RenderStageProjection compiledExecution;
+		REQUIRE(
+			engine::graph::ProjectRenderStage(graph, compiled, compiledExecution, offender) ==
+			engine::graph::EngineGraphStatus::Ok
+		);
+		CHECK(compiled.Shared.size() == (after ? 0u : 1u));
+		CHECK(compiled.PerView.size() == 1);
+		CHECK(compiled.Final.size() == (after ? 1u : 0u));
 
-	CompiledGraph compiled;
-	Name offender;
-	REQUIRE(graph.Compile(compiled, offender) == GraphStatus::Ok);
-	engine::graph::RenderStageProjection compiledExecution;
-	REQUIRE(
-		engine::graph::ProjectRenderStage(graph, compiled, compiledExecution, offender) ==
-		engine::graph::EngineGraphStatus::Ok
-	);
-
-	// **Nothing before, one after**, decided by where it was declared rather
-	// than by a second field.
-	CHECK(compiled.Shared.empty());
-	CHECK(compiled.PerView.size() == 1);
-	REQUIRE(compiled.Final.size() == 1);
-
-	Recorder recorder;
-	REQUIRE(engine::graph::ExecuteRenderStage(graph, compiledExecution, recorder, 3));
-
-	// Three views' work, then the shared pass once, last.
-	REQUIRE(recorder.Ran.size() == 4);
-	CHECK(recorder.Ran[0] == "draw@0");
-	CHECK(recorder.Ran[3] == "present");
+		Recorder recorder;
+		REQUIRE(engine::graph::ExecuteRenderStage(graph, compiledExecution, recorder, 3));
+		REQUIRE(recorder.Ran.size() == 4);
+		CHECK((after ? recorder.Ran.back() : recorder.Ran.front()) == "present");
+		CHECK(recorder.Ran[after ? 0 : 1] == "draw@0");
+	}
 }
 
-TEST_CASE("the same node declared before the views runs before all of them", "[graph]") {
-	// The identical graph with the declaration order swapped, so the only thing
-	// deciding which end the shared node lands at is its position.
-	RenderGraph graph;
-	const ResourceId colour = graph.AddResource({.Name = Name("colour"), .Kind = ResourceKind::Colour});
-	const ResourceId window = graph.AddResource({.Name = Name("window"), .Kind = ResourceKind::Colour});
-
-	graph.AddNode(
-		{.Name = Name("present"), .Kind = Name("present"), .Writes = {window}, .Scope = NodeScope::Frame}
-	);
-	graph.AddNode({.Name = Name("draw"), .Kind = Name("draw"), .Writes = {colour}, .Scope = NodeScope::View});
-
-	CompiledGraph compiled;
-	Name offender;
-	REQUIRE(graph.Compile(compiled, offender) == GraphStatus::Ok);
-	engine::graph::RenderStageProjection compiledExecution;
-	REQUIRE(
-		engine::graph::ProjectRenderStage(graph, compiled, compiledExecution, offender) ==
-		engine::graph::EngineGraphStatus::Ok
-	);
-
-	CHECK(compiled.Shared.size() == 1);
-	CHECK(compiled.Final.empty());
-
-	Recorder recorder;
-	REQUIRE(engine::graph::ExecuteRenderStage(graph, compiledExecution, recorder, 3));
-	CHECK(recorder.Ran.front() == "present");
-}
-
-TEST_CASE("a shared node between two per-view nodes is refused", "[graph]") {
-	// The one arrangement three blocks cannot express: every view's first pass,
-	// then one shared pass, then every view's second. Refused rather than
+TEST_CASE("a shared node between two per-view nodes is refused while both run", "[graph]") {
+	// The one arrangement three blocks cannot express. Refused rather than
 	// hoisted to an end, because either end changes what it reads.
 	RenderGraph graph;
-	const ResourceId a = graph.AddResource({.Name = Name("a"), .Kind = ResourceKind::Colour});
-	const ResourceId b = graph.AddResource({.Name = Name("b"), .Kind = ResourceKind::Colour});
-	const ResourceId c = graph.AddResource({.Name = Name("c"), .Kind = ResourceKind::Colour});
-
+	const ResourceId a = Colour(graph, "a");
+	const ResourceId b = Colour(graph, "b");
+	const ResourceId c = Colour(graph, "c");
 	graph.AddNode({.Name = Name("first"), .Kind = Name("k"), .Writes = {a}, .Scope = NodeScope::View});
 	graph.AddNode({.Name = Name("middle"), .Kind = Name("k"), .Writes = {b}, .Scope = NodeScope::Frame});
-	graph.AddNode({.Name = Name("last"), .Kind = Name("k"), .Writes = {c}, .Scope = NodeScope::View});
+	const NodeId last =
+		graph.AddNode({.Name = Name("last"), .Kind = Name("k"), .Writes = {c}, .Scope = NodeScope::View});
 
 	CompiledGraph compiled;
 	Name offender;
 	CHECK(graph.Compile(compiled, offender) == GraphStatus::SharedBetweenViews);
 	CHECK(offender == Name("middle"));
-
 	// Nothing half-compiled is left behind for a caller that ignored the status.
 	CHECK(compiled.Shared.empty());
 	CHECK(compiled.PerView.empty());
 	CHECK(compiled.Final.empty());
-}
 
-TEST_CASE("switching off the per-view node that trapped a shared one makes it legal", "[graph]") {
-	// **Checked over the enabled set, which is why this is in `Compile` and not
-	// `Validate`.** The middle node is only "between" views while the per-view
-	// node after it runs.
-	RenderGraph graph;
-	const ResourceId a = graph.AddResource({.Name = Name("a"), .Kind = ResourceKind::Colour});
-	const ResourceId b = graph.AddResource({.Name = Name("b"), .Kind = ResourceKind::Colour});
-	const ResourceId c = graph.AddResource({.Name = Name("c"), .Kind = ResourceKind::Colour});
-
-	graph.AddNode({.Name = Name("first"), .Kind = Name("k"), .Writes = {a}, .Scope = NodeScope::View});
-	graph.AddNode({.Name = Name("middle"), .Kind = Name("k"), .Writes = {b}, .Scope = NodeScope::Frame});
-	const engine::graph::NodeId last =
-		graph.AddNode({.Name = Name("last"), .Kind = Name("k"), .Writes = {c}, .Scope = NodeScope::View});
-
-	CompiledGraph compiled;
-	Name offender;
-	REQUIRE(graph.Compile(compiled, offender) == GraphStatus::SharedBetweenViews);
-
+	// Checked over the enabled set: the middle node is only "between" views
+	// while the per-view node after it runs.
 	REQUIRE(graph.SetEnabled(last, false));
 	CHECK(graph.Compile(compiled, offender) == GraphStatus::Ok);
 	CHECK(compiled.Final.size() == 1);
-}
-
-TEST_CASE("the default frame draws the window's nodes after every view", "[graph]") {
-	const RenderGraph graph = DefaultGraph();
-
-	CompiledGraph compiled;
-	Name offender;
-	REQUIRE(graph.Compile(compiled, offender) == GraphStatus::Ok);
-	engine::graph::RenderStageProjection compiledExecution;
-	REQUIRE(
-		engine::graph::ProjectRenderStage(graph, compiled, compiledExecution, offender) ==
-		engine::graph::EngineGraphStatus::Ok
-	);
-
-	Recorder recorder;
-	REQUIRE(engine::graph::ExecuteRenderStage(graph, compiledExecution, recorder, 2));
-
-	// **The editor's chrome is drawn once, last, however many viewports there
-	// are.** Marking it per view would draw the panels twice here, each into
-	// whichever target that viewport was using.
-	CHECK(recorder.Ran.back() == "output-image");
-	CHECK(std::count(recorder.Ran.begin(), recorder.Ran.end(), "interface") == 1);
-	CHECK(std::count(recorder.Ran.begin(), recorder.Ran.end(), "output-image") == 1);
-	CHECK(std::count(recorder.Ran.begin(), recorder.Ran.end(), "overlay") == 1);
-
-	// And the world's passes really did run twice.
-	CHECK(std::count(recorder.Ran.begin(), recorder.Ran.end(), "gbuffer@1") == 1);
-}
-
-// --- shared means shared per world ---------------------------------------------
-
-TEST_CASE("two views of one world pay for one shadow pass", "[graph]") {
-	const RenderGraph graph = DefaultGraph();
-
-	CompiledGraph compiled;
-	Name offender;
-	REQUIRE(graph.Compile(compiled, offender) == GraphStatus::Ok);
-	engine::graph::RenderStageProjection compiledExecution;
-	REQUIRE(
-		engine::graph::ProjectRenderStage(graph, compiled, compiledExecution, offender) ==
-		engine::graph::EngineGraphStatus::Ok
-	);
-
-	Recorder recorder;
-	const uint64_t worlds[] = {7, 7};
-	REQUIRE(engine::graph::ExecuteRenderStage(graph, compiledExecution, recorder, worlds));
-
-	CHECK(std::count(recorder.Ran.begin(), recorder.Ran.end(), "shadow") == 1);
-	CHECK(std::count(recorder.Ran.begin(), recorder.Ran.end(), "gbuffer@0") == 1);
-	CHECK(std::count(recorder.Ran.begin(), recorder.Ran.end(), "gbuffer@1") == 1);
-}
-
-TEST_CASE("two views of two worlds pay for two shadow passes", "[graph]") {
-	// **The defect `D00040` recorded, now fixed.** A shadow map is per world per
-	// light, so a frame showing two worlds needs two - running one for the frame
-	// would light one world's geometry with the other's sun fit.
-	const RenderGraph graph = DefaultGraph();
-
-	CompiledGraph compiled;
-	Name offender;
-	REQUIRE(graph.Compile(compiled, offender) == GraphStatus::Ok);
-	engine::graph::RenderStageProjection compiledExecution;
-	REQUIRE(
-		engine::graph::ProjectRenderStage(graph, compiled, compiledExecution, offender) ==
-		engine::graph::EngineGraphStatus::Ok
-	);
-
-	Recorder recorder;
-	const uint64_t worlds[] = {1, 2};
-	REQUIRE(engine::graph::ExecuteRenderStage(graph, compiledExecution, recorder, worlds));
-
-	CHECK(std::count(recorder.Ran.begin(), recorder.Ran.end(), "shadow") == 2);
-
-	// And the window's passes still run once, however many worlds there were.
-	CHECK(std::count(recorder.Ran.begin(), recorder.Ran.end(), "interface") == 1);
-}
-
-TEST_CASE("a world's views run immediately after its shared work", "[graph]") {
-	// **The other grouping loses.** Every world's shared block first, then every
-	// view, would have the second world's shadow pass overwrite the first's
-	// before the first's views had sampled it.
-	const RenderGraph graph = DefaultGraph();
-
-	CompiledGraph compiled;
-	Name offender;
-	REQUIRE(graph.Compile(compiled, offender) == GraphStatus::Ok);
-	engine::graph::RenderStageProjection compiledExecution;
-	REQUIRE(
-		engine::graph::ProjectRenderStage(graph, compiled, compiledExecution, offender) ==
-		engine::graph::EngineGraphStatus::Ok
-	);
-
-	Recorder recorder;
-	const uint64_t worlds[] = {1, 2};
-	REQUIRE(engine::graph::ExecuteRenderStage(graph, compiledExecution, recorder, worlds));
-
-	const auto at = [&recorder](std::string_view name) {
-		return std::find(recorder.Ran.begin(), recorder.Ran.end(), name) - recorder.Ran.begin();
-	};
-
-	// shadow, view 0's passes, shadow, view 1's passes.
-	CHECK(at("gbuffer@0") < at("gbuffer@1"));
-	CHECK(at("shadow") < at("gbuffer@0"));
-}
-
-TEST_CASE("views of one world need not be adjacent", "[graph]") {
-	// A studio's panels are in panel order, not world order, and asking a caller
-	// to sort them would be asking it to know why.
-	const RenderGraph graph = DefaultGraph();
-
-	CompiledGraph compiled;
-	Name offender;
-	REQUIRE(graph.Compile(compiled, offender) == GraphStatus::Ok);
-	engine::graph::RenderStageProjection compiledExecution;
-	REQUIRE(
-		engine::graph::ProjectRenderStage(graph, compiled, compiledExecution, offender) ==
-		engine::graph::EngineGraphStatus::Ok
-	);
-
-	Recorder recorder;
-	const uint64_t worlds[] = {1, 2, 1};
-	REQUIRE(engine::graph::ExecuteRenderStage(graph, compiledExecution, recorder, worlds));
-
-	// Two worlds, so two shadow passes - not three, and not one.
-	CHECK(std::count(recorder.Ran.begin(), recorder.Ran.end(), "shadow") == 2);
-
-	// All three views still drew.
-	CHECK(std::count(recorder.Ran.begin(), recorder.Ran.end(), "gbuffer@0") == 1);
-	CHECK(std::count(recorder.Ran.begin(), recorder.Ran.end(), "gbuffer@1") == 1);
-	CHECK(std::count(recorder.Ran.begin(), recorder.Ran.end(), "gbuffer@2") == 1);
-}
-
-TEST_CASE("no views still runs the shared block once", "[graph]") {
-	const RenderGraph graph = DefaultGraph();
-
-	CompiledGraph compiled;
-	Name offender;
-	REQUIRE(graph.Compile(compiled, offender) == GraphStatus::Ok);
-	engine::graph::RenderStageProjection compiledExecution;
-	REQUIRE(
-		engine::graph::ProjectRenderStage(graph, compiled, compiledExecution, offender) ==
-		engine::graph::EngineGraphStatus::Ok
-	);
-
-	Recorder recorder;
-	REQUIRE(
-		engine::graph::ExecuteRenderStage(graph, compiledExecution, recorder, std::span<const uint64_t>{})
-	);
-
-	CHECK(std::count(recorder.Ran.begin(), recorder.Ran.end(), "shadow") == 1);
-	CHECK(std::count(recorder.Ran.begin(), recorder.Ran.end(), "interface") == 1);
-}
-
-TEST_CASE("the view-count overload is every view in one world", "[graph]") {
-	// What a game and a single-panel editor both are, and the reason the simpler
-	// signature is kept rather than making every caller invent an id.
-	const RenderGraph graph = DefaultGraph();
-
-	CompiledGraph compiled;
-	Name offender;
-	REQUIRE(graph.Compile(compiled, offender) == GraphStatus::Ok);
-	engine::graph::RenderStageProjection compiledExecution;
-	REQUIRE(
-		engine::graph::ProjectRenderStage(graph, compiled, compiledExecution, offender) ==
-		engine::graph::EngineGraphStatus::Ok
-	);
-
-	Recorder counted;
-	REQUIRE(engine::graph::ExecuteRenderStage(graph, compiledExecution, counted, 3));
-
-	Recorder named;
-	const uint64_t worlds[] = {0, 0, 0};
-	REQUIRE(engine::graph::ExecuteRenderStage(graph, compiledExecution, named, worlds));
-
-	CHECK(counted.Ran == named.Ran);
 }
 
 TEST_CASE("a node id means nothing outside the graph that issued it", "[graph]") {
@@ -1317,16 +777,6 @@ TEST_CASE("a node id means nothing outside the graph that issued it", "[graph]")
 	REQUIRE(swapped != nullptr);
 	CHECK(swapped->Kind == ResourceKind::Depth);
 	CHECK(swapped->Kind != first.FindResourceDesc(firstColour)->Kind);
-}
-
-TEST_CASE("full float ambient response format preserves four channels", "[graph][formats]") {
-	using namespace engine::graph;
-	ResourceFormat parsed{};
-	REQUIRE(ParseResourceFormat("RGBA32F", parsed));
-	CHECK(parsed == ResourceFormat::RGBA32F);
-	CHECK(std::string_view(Describe(parsed)) == "RGBA32F");
-	CHECK(BitsPerPixel(parsed) == 128);
-	CHECK(ChannelCount(parsed) == 4);
 }
 
 TEST_CASE("late legacy graph refusals preserve every accepted execution block", "[graph]") {

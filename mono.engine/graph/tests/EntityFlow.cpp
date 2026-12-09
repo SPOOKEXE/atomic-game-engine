@@ -53,76 +53,74 @@ namespace {
 	}
 }
 
-TEST_CASE("a flow carries named lists between nodes", "[graph]") {
-	EntityFlow flow;
-	CHECK(flow.Count() == 0);
-	CHECK_FALSE(flow.Has(Name("visible")));
+TEST_CASE("a flow carries named lists, tells absent from empty and clears between views", "[graph]") {
+	{
+		EntityFlow flow;
+		CHECK(flow.Count() == 0);
+		CHECK_FALSE(flow.Has(Name("visible")));
 
-	const std::vector<uint32_t> some{3, 1, 2};
-	flow.Set(Name("visible"), some);
+		const std::vector<uint32_t> some{3, 1, 2};
+		flow.Set(Name("visible"), some);
 
-	CHECK(flow.Has(Name("visible")));
-	CHECK(Vec(flow.Get(Name("visible"))) == some);
-	CHECK(flow.Count() == 1);
+		CHECK(flow.Has(Name("visible")));
+		CHECK(Vec(flow.Get(Name("visible"))) == some);
+		CHECK(flow.Count() == 1);
 
-	// **Writing a name again replaces it rather than appending.** A node run
-	// twice - which is every per-view node in a two-view frame - must not leave
-	// the first run's contents in front of the second's.
-	flow.Set(Name("visible"), std::vector<uint32_t>{9});
-	CHECK(Vec(flow.Get(Name("visible"))) == std::vector<uint32_t>{9});
-	CHECK(flow.Count() == 1);
-}
+		// **Writing a name again replaces it rather than appending.** A node run
+		// twice - which is every per-view node in a two-view frame - must not leave
+		// the first run's contents in front of the second's.
+		flow.Set(Name("visible"), std::vector<uint32_t>{9});
+		CHECK(Vec(flow.Get(Name("visible"))) == std::vector<uint32_t>{9});
+		CHECK(flow.Count() == 1);
+	}
+	{
+		// **The behaviour a mis-wired pipeline gets.** A pass reading a list nothing
+		// filled draws nothing, which reads as a black frame - visibly wrong and
+		// obviously the pipeline's fault. The alternative, treating absent as "draw
+		// everything", is a frame that looks right and is not.
+		const EntityFlow flow;
 
-TEST_CASE("a list nothing wrote is empty rather than an error", "[graph]") {
-	// **The behaviour a mis-wired pipeline gets.** A pass reading a list nothing
-	// filled draws nothing, which reads as a black frame - visibly wrong and
-	// obviously the pipeline's fault. The alternative, treating absent as "draw
-	// everything", is a frame that looks right and is not.
-	const EntityFlow flow;
+		CHECK(flow.Get(Name("nobody")).empty());
+		CHECK_FALSE(flow.Has(Name("nobody")));
+	}
+	{
+		// Same picture, different fault: "nothing filled this" is a wiring mistake
+		// and "the filter rejected everything" is a scene. A diagnostic that could
+		// not tell them apart would send somebody to the wrong place.
+		EntityFlow flow;
+		flow.Set(Name("visible"), std::vector<uint32_t>{});
 
-	CHECK(flow.Get(Name("nobody")).empty());
-	CHECK_FALSE(flow.Has(Name("nobody")));
-}
+		CHECK(flow.Has(Name("visible")));
+		CHECK(flow.Get(Name("visible")).empty());
+		CHECK_FALSE(flow.Has(Name("other")));
+	}
+	{
+		EntityFlow flow;
+		flow.Set(Name("a"), std::vector<uint32_t>{1, 2, 3});
+		flow.Set(Name("b"), std::vector<uint32_t>{4});
+		REQUIRE(flow.Count() == 2);
 
-TEST_CASE("a flow tells absent apart from empty", "[graph]") {
-	// Same picture, different fault: "nothing filled this" is a wiring mistake
-	// and "the filter rejected everything" is a scene. A diagnostic that could
-	// not tell them apart would send somebody to the wrong place.
-	EntityFlow flow;
-	flow.Set(Name("visible"), std::vector<uint32_t>{});
+		flow.Clear();
 
-	CHECK(flow.Has(Name("visible")));
-	CHECK(flow.Get(Name("visible")).empty());
-	CHECK_FALSE(flow.Has(Name("other")));
-}
+		// **Cleared between views, because an index means nothing without the draw
+		// list it indexes.** Two views of one world have the same geometry and
+		// different frustums, so view two must not inherit view one's survivors.
+		CHECK(flow.Count() == 0);
+		CHECK_FALSE(flow.Has(Name("a")));
+		CHECK(flow.Get(Name("a")).empty());
 
-TEST_CASE("clearing a flow forgets a view's lists and keeps its storage", "[graph]") {
-	EntityFlow flow;
-	flow.Set(Name("a"), std::vector<uint32_t>{1, 2, 3});
-	flow.Set(Name("b"), std::vector<uint32_t>{4});
-	REQUIRE(flow.Count() == 2);
+		// And it is usable again immediately.
+		flow.Set(Name("a"), std::vector<uint32_t>{7});
+		CHECK(Vec(flow.Get(Name("a"))) == std::vector<uint32_t>{7});
+	}
+	{
+		std::vector<uint32_t> all;
+		AllEntities(4, all);
+		CHECK(all == std::vector<uint32_t>{0, 1, 2, 3});
 
-	flow.Clear();
-
-	// **Cleared between views, because an index means nothing without the draw
-	// list it indexes.** Two views of one world have the same geometry and
-	// different frustums, so view two must not inherit view one's survivors.
-	CHECK(flow.Count() == 0);
-	CHECK_FALSE(flow.Has(Name("a")));
-	CHECK(flow.Get(Name("a")).empty());
-
-	// And it is usable again immediately.
-	flow.Set(Name("a"), std::vector<uint32_t>{7});
-	CHECK(Vec(flow.Get(Name("a"))) == std::vector<uint32_t>{7});
-}
-
-TEST_CASE("the source node lists every instance in order", "[graph]") {
-	std::vector<uint32_t> all;
-	AllEntities(4, all);
-	CHECK(all == std::vector<uint32_t>{0, 1, 2, 3});
-
-	AllEntities(0, all);
-	CHECK(all.empty());
+		AllEntities(0, all);
+		CHECK(all.empty());
+	}
 }
 
 TEST_CASE("a tag filter keeps what matches and everything when unset", "[graph]") {
