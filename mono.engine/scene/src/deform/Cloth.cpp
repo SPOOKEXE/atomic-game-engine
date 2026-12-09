@@ -166,6 +166,9 @@ namespace engine::scene {
 			 "through."},
 			{"ShowParticles",
 			 "Draw every particle as a sphere of Thickness: white free, red pinned, yellow touching."},
+			{"PushParts",
+			 "Push back the unanchored parts it meets with the momentum their contacts give it, so bricks "
+			 "heaped on a sheet rest on it and sag it."},
 		};
 		ecs::Classes::Document(group, GROUP_PROPERTY_DOCS);
 
@@ -263,6 +266,33 @@ namespace engine::scene {
 			{"TearStretch", "Stretch past which a row or column link tears; 0 never tears."},
 			{"Color", "Tint of the drawn cloth."},
 			{"Transparency", "How see-through the cloth is, 0 solid to 1 invisible."},
+			{"StretchMode",
+			 "Fixed holds every link at its cell length; Spring lets links stretch and shrink like springs."},
+			{"CellWidth",
+			 "Rest length of the links between columns, in metres; 0 takes Width over the gaps between "
+			 "Columns."},
+			{"CellHeight",
+			 "Rest length of the links between rows, in metres; 0 takes Height over the gaps between Rows."},
+			{"StretchStrength",
+			 "Spring: a sheet hung by one edge lengthens by about 1 / StretchStrength under its own weight, "
+			 "at any size or resolution."},
+			{"ShearStrength", "Spring: strength of the cell diagonals as a share of StretchStrength."},
+			{"BendStrength", "Spring: strength of the bend links as a share of StretchStrength."},
+			{"SpringDamping",
+			 "Spring: how fast a stretching or shrinking spring loses that speed, per second; 0 leaves it to "
+			 "the group's Damping."},
+			{"CollideParticles",
+			 "Whether parts push this lattice's particles out; off lets it pass through them."},
+			{"UVMode",
+			 "Rest keeps each particle's grid UV so the image stretches with the cloth; Unrolled maps it by "
+			 "where the particle lies along the sheet, so the image keeps its size as the cloth grows."},
+			{"TextureScale", "Metres of cloth one image repeat covers with UVMode Unrolled."},
+			{"TextureID", "Colour image drawn on the cloth."},
+			{"NormalMap", "Normal image drawn on the cloth."},
+			{"RoughnessMap", "Roughness image drawn on the cloth."},
+			{"MetalnessMap", "Metalness image drawn on the cloth."},
+			{"EmissiveMap", "Image whose colour the cloth gives off as light."},
+			{"EmissiveStrength", "How brightly EmissiveMap glows, 0 to 16."},
 		};
 		ecs::Classes::Document(lattice, LATTICE_PROPERTY_DOCS);
 
@@ -364,5 +394,29 @@ namespace engine::scene {
 		TagDeclaredProperties(strand, core::Name("Physics"));
 		TagProperty(strand, "Color", "Appearance");
 		TagProperty(strand, "Transparency", "Appearance");
+
+		// Strands under one parent are one solve: the air, damping, collision
+		// and inertia settings are read from the first of them.
+		constexpr ecs::PropertyDoc STRAND_PROPERTY_DOCS[] = {
+			{"Gravity", "Acceleration on every point, in metres per second squared."},
+			{"Wind", "Air velocity, in metres per second, that WindDrag carries the strand toward."},
+			{"WindDrag", "How strongly the strand is carried toward the wind's speed, per second."},
+			{"Damping", "Share of velocity kept per second, 0 to 1."},
+			{"Radius", "How thick the strand draws and how far it stays from what it meets, in metres."},
+			{"Bending", "How much it resists folding, 0 folds freely to 1 hardly bends."},
+			{"AngleLimit",
+			 "Degrees a segment may turn from its rest angle to the one before; 0 is no limit."},
+			{"Mass", "The whole strand's mass, shared by its points."},
+			{"TearStretch", "Stretch past which a segment tears; 0 never tears."},
+			{"Held", "How many leading points follow the parent."},
+			{"Sides", "Sides of the drawn tube, 3 to 8; 0 draws a ribbon facing the camera."},
+			{"Enabled", "Whether the strand is simulated."},
+			{"CollideWithParts", "Keep out of the parts it passes, other than its own parent."},
+			{"ShowParticles",
+			 "Draw every point as a sphere of Radius: white free, red held, yellow touching."},
+			{"Color", "Tint of the drawn strand."},
+			{"Transparency", "How see-through the strand is, 0 solid to 1 invisible."},
+		};
+		ecs::Classes::Document(strand, STRAND_PROPERTY_DOCS);
 	}
 }

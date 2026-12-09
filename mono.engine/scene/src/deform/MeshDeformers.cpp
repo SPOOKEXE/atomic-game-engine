@@ -292,6 +292,23 @@ namespace engine::scene {
 		ecs::Classes::Property<&TensionDeformer::Enabled>(tension, "Enabled");
 		TagDeclaredProperties(tension, core::Name("Appearance"));
 
+		constexpr ecs::PropertyDoc TENSION_PROPERTY_DOCS[] = {
+			{"Order", "When this deformer runs among the part's others, lowest first."},
+			{"OutputAttribute",
+			 "Attribute channel, 0 to 3, written with compression, tension and the fold direction."},
+			{"Source",
+			 "What stretch is measured against: the Rest shape, or the rest coordinates in SourceAttribute."},
+			{"SourceAttribute",
+			 "With Source Attribute, the channel whose xy holds the pattern's coordinates."},
+			{"SourceScale", "Metres per unit of SourceAttribute."},
+			{"Slack",
+			 "Attribute (@attributeN.c) holding a rest compression subtracted from the measured one."},
+			{"Smoothing", "Seconds the output is smoothed over; 0 none."},
+			{"Memory", "Seconds a compression is held while it fades; 0 none."},
+			{"Enabled", "Whether the deformer runs."},
+		};
+		ecs::Classes::Document(tension, TENSION_PROPERTY_DOCS);
+
 		const ecs::ClassId wrinkle =
 			ecs::Classes::Register("WrinkleMesh", instance, std::array{ecs::Components::Of<WrinkleMesh>()});
 		ecs::Classes::Property<&WrinkleMesh::Subdivision>(wrinkle, "Subdivision");
@@ -313,6 +330,24 @@ namespace engine::scene {
 		ecs::Classes::Property<&WrinkleMesh::Seed>(wrinkle, "Seed");
 		ecs::Classes::Property<&WrinkleMesh::Enabled>(wrinkle, "Enabled");
 		TagDeclaredProperties(wrinkle, core::Name("Appearance"));
+
+		constexpr ecs::PropertyDoc WRINKLE_PROPERTY_DOCS[] = {
+			{"Subdivision", "Times the drawn mesh is split at its edge midpoints, 0 to 3."},
+			{"Iterations", "Solver sweeps per frame."},
+			{"Radius", "How far a fine vertex may leave the coarse surface, in metres; 0 off."},
+			{"RadiusAttribute",
+			 "Attribute (@attributeN.c) scaling Radius per vertex: where folds form and how far."},
+			{"PreStretch",
+			 "Share of rest length the fine edges pull toward, 0.1 to 1; 0.9 buckles past 10% squash."},
+			{"Bending", "Stiffness of the links across each fine edge, 0 to 1."},
+			{"Wavelength", "Metres between folds; 0 takes it from FabricStiffness and SubstrateStiffness."},
+			{"FabricStiffness", "Bending stiffness of the fabric, for the fold wavelength."},
+			{"SubstrateStiffness", "Stiffness of what the fabric lies on, for the fold wavelength."},
+			{"Sharpness", "Fold crest profile: 1 soft knits to 2.5 crisp fabrics."},
+			{"Seed", "Varies where folds start."},
+			{"Enabled", "Whether the deformer runs."},
+		};
+		ecs::Classes::Document(wrinkle, WRINKLE_PROPERTY_DOCS);
 
 		const ecs::ClassId contact = ecs::Classes::Register(
 			"SkinContact",
@@ -352,6 +387,30 @@ namespace engine::scene {
 		ecs::Classes::Property<&SkinContact::Enabled>(contact, "Enabled");
 		TagDeclaredProperties(contact, core::Name("Physics"));
 
+		constexpr ecs::PropertyDoc CONTACT_PROPERTY_DOCS[] = {
+			{"Order", "When this deformer runs among the part's others, lowest first."},
+			{"Iterations", "Solver sweeps per frame."},
+			{"Softness", "Depth a fully soft vertex takes before it reports pressure, in metres."},
+			{"SoftnessAttribute", "Attribute (@attributeN.c) giving each vertex's softness."},
+			{"SoftnessScale", "Maps SoftnessAttribute to 0 to 1, floored at MinSoftness."},
+			{"MinSoftness", "Least softness a vertex keeps, 0 to 1."},
+			{"Falloff", "How wide a dent spreads, as metres of radius per metre of depth."},
+			{"Bulge", "Share of the pressed-away volume pushed up in a rim round the dent, 0 to 1."},
+			{"Recovery", "Seconds a released dent takes to spring back to within 1%."},
+			{"Overshoot", "How far the spring back overshoots, 0 none to 1."},
+			{"MemoryTime", "Seconds over which the memory channel fades by e."},
+			{"SelfContactDistance",
+			 "With SelfContact, how far apart at rest, in metres, two surfaces of the mesh must be to meet."},
+			{"RegionAttribute", "Attribute (@attributeN.c) labelling regions that may press each other."},
+			{"PressureAttribute", "Attribute (@attributeN.c) written with each vertex's pressure."},
+			{"MemoryAttribute",
+			 "Attribute (@attributeN.c) written with a slowly fading mark of past pressure."},
+			{"CollideWithParts", "Whether parts dent the skin."},
+			{"SelfContact", "Whether the mesh dents where it presses into itself."},
+			{"Enabled", "Whether the deformer runs."},
+		};
+		ecs::Classes::Document(contact, CONTACT_PROPERTY_DOCS);
+
 		const ecs::ClassId deformer =
 			ecs::Classes::Register("MeshDeformer", instance, std::array{ecs::Components::Of<MeshDeformer>()});
 		ecs::Classes::Property<&MeshDeformer::Program>(deformer, "Program");
@@ -360,6 +419,15 @@ namespace engine::scene {
 		ecs::Classes::Property<&MeshDeformer::Enabled>(deformer, "Enabled");
 		TagDeclaredProperties(deformer, core::Name("Appearance"));
 
+		constexpr ecs::PropertyDoc DEFORMER_PROPERTY_DOCS[] = {
+			{"Program", "The ComputeService:DefineGraph name of the graph run over the mesh."},
+			{"Order", "When this deformer runs among the part's others, lowest first."},
+			{"OutputAttribute",
+			 "The attribute channel the program's result replaces, 0 to 3, or -1 for all four."},
+			{"Enabled", "Whether the deformer runs."},
+		};
+		ecs::Classes::Document(deformer, DEFORMER_PROPERTY_DOCS);
+
 		RegisterContactFieldProperty(ecs::Classes::Find(core::Name("MeshPart")));
 	}
 
@@ -367,6 +435,12 @@ namespace engine::scene {
 		if (!meshPart.IsValid()) return;
 		ecs::Classes::Computed(meshPart, ContactFieldProperty());
 		TagProperty(meshPart, "ContactField", "Physics");
+		constexpr ecs::PropertyDoc CONTACT_FIELD_DOCS[] = {
+			{"ContactField",
+			 "Resolution, 16 to 64, of the distance field this part presses SkinContacts with in place of "
+			 "its box; 0 uses the box."},
+		};
+		ecs::Classes::Document(meshPart, CONTACT_FIELD_DOCS);
 	}
 
 	const ContactFieldBrick *ContactFieldBrickOf(ecs::Store &store, ecs::Entity part) {

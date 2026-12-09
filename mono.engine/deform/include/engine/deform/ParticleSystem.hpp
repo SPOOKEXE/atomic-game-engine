@@ -264,9 +264,8 @@ namespace engine::deform {
 		Substep(float h, const Settings &settings, std::span<const Collider> colliders, float from, float to);
 		// Puts particles back outside the shapes; `h` totals what each
 		// pushable collider gave them into ColliderImpulses.
-		void Collide(
-			const Settings &settings, std::span<const Collider> colliders, float from, float to, float h
-		);
+		void
+		Collide(const Settings &settings, std::span<const Collider> colliders, float from, float to, float h);
 		void
 		CollideEdges(const Settings &settings, std::span<const Collider> colliders, float from, float to);
 		void CollideEdgesWithBox(const Settings &settings, const Collider &collider, float from, float to);

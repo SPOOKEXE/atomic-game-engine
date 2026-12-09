@@ -138,6 +138,9 @@ namespace engine::scene {
 			{"ShowParticles", "Draw every particle as a sphere of Thickness, to see what collides."},
 			{"Color", "Tint of the drawn copy."},
 			{"Transparency", "How see-through the drawn copy is, 0 solid to 1 invisible."},
+			{"ShapeMatching",
+			 "How strongly the whole body keeps its shape as one turning lump, 0 to 1, so a jelly turns as "
+			 "one; 0 off."},
 		};
 		ecs::Classes::Document(body, SOFT_BODY_PROPERTY_DOCS);
 
@@ -207,6 +210,9 @@ namespace engine::scene {
 			{"CollideWithParts", "Push particles out of parts' collision shapes."},
 			{"KeepVolume", "Hold the volume with tetrahedra to a centre point; turn off for open meshes."},
 			{"ShowParticles", "Draw every particle as a sphere of Thickness, to see what collides."},
+			{"ShapeMatching",
+			 "How strongly the whole body keeps its shape as one turning lump, 0 to 1, so a jelly turns as "
+			 "one; 0 off."},
 		};
 		ecs::Classes::Document(mesh, MESH_SOFT_BODY_PROPERTY_DOCS);
 
@@ -284,6 +290,9 @@ namespace engine::scene {
 			 "Attribute channel, 0 to 3, whose fourth value labels the Body's regions; -1 uses the bone "
 			 "moving each vertex most."},
 			{"ShowParticles", "Draw every particle as a sphere of Thickness, to see what collides."},
+			{"PushParts",
+			 "Push back the unanchored parts it meets with the momentum their contacts give it, so what "
+			 "lands on the cloth rests on it and sags it."},
 		};
 		ecs::Classes::Document(cloth, MESH_CLOTH_PROPERTY_DOCS);
 
@@ -332,6 +341,9 @@ namespace engine::scene {
 			{"Enabled", "Whether the tissue is simulated."},
 			{"CollideWithParts", "Push particles out of parts' collision shapes."},
 			{"ShowParticles", "Draw every particle as a sphere of Thickness, to see what collides."},
+			{"Support",
+			 "How much free motion its regions keep, 0 to 1: a garment holding them (a sports bra about 0.2, "
+			 "a loose shirt 0.8) lowers it."},
 		};
 		ecs::Classes::Document(tissue, SOFT_TISSUE_PROPERTY_DOCS);
 
@@ -356,6 +368,16 @@ namespace engine::scene {
 			 "How much looser than the surrounding surface the region follows the part, 0 to 1, fading to "
 			 "the edge."},
 			{"Jiggle", "How strongly the region keeps its own shape as it lags, 0 to 1."},
+			{"Bone",
+			 "The bone the region moves with and is shaped in (Anisotropy, rest offsets, inertia); empty "
+			 "for the part."},
+			{"Anisotropy", "How much free motion is kept along the bone's X, Y and Z, each 0 to 1."},
+			{"Volume",
+			 "How firmly the region keeps its total volume, 0 to 1, so a press bulges round it instead of "
+			 "flattening it."},
+			{"Squash", "How much each lump squashes and bulges rather than only turning, 0 to 1."},
+			{"Resolution",
+			 "Cells across a lattice the region's vertices ride in, 4 to 12; 0 simulates every vertex."},
 		};
 		ecs::Classes::Document(region, SOFT_TISSUE_REGION_PROPERTY_DOCS);
 

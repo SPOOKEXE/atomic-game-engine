@@ -342,7 +342,8 @@ namespace engine::deform {
 		// for the whole step.
 		std::vector<Collider> moving(colliders.begin(), colliders.end());
 		for (Collider &c : moving)
-			if (c.From && ParticleLength(c.Frame.Position - c.From->Position) > settings.SweepLimit) c.From.reset();
+			if (c.From && ParticleLength(c.Frame.Position - c.From->Position) > settings.SweepLimit)
+				c.From.reset();
 
 		for (int s = 0; s < substeps; ++s) {
 			const float from = float(s) / float(substeps), to = float(s + 1) / float(substeps);
@@ -354,7 +355,8 @@ namespace engine::deform {
 		if (settings.TearStretch > 1.0f) {
 			for (Link &link : Links) {
 				if (link.Torn || (link.Kind != LinkKind::Stretch && link.Kind != LinkKind::Seam)) continue;
-				if (ParticleLength(Positions[link.B] - Positions[link.A]) > link.Rest * settings.TearStretch) {
+				if (ParticleLength(Positions[link.B] - Positions[link.A]) >
+					link.Rest * settings.TearStretch) {
 					link.Torn = true;
 					++torn;
 				}
@@ -868,8 +870,11 @@ namespace engine::deform {
 				};
 				// Far from the shape: nothing to do.
 				const Vector3 centre = (p[0] + p[1] + p[2]) / 3.0f;
-				const float span =
-					std::max({ParticleLength(p[0] - centre), ParticleLength(p[1] - centre), ParticleLength(p[2] - centre)});
+				const float span = std::max(
+					{ParticleLength(p[0] - centre),
+					 ParticleLength(p[1] - centre),
+					 ParticleLength(p[2] - centre)}
+				);
 				if (ParticleLength(centre) > bound + span + reach) continue;
 				const Vector3 q[3] = {
 					start.PointToObjectSpace(Previous[i]),

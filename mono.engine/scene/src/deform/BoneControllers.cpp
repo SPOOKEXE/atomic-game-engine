@@ -912,6 +912,8 @@ namespace engine::scene {
 			{"SkinMesh",
 			 "A MeshPart drawing an EditableMesh skinned to these bones, rewritten each step so it follows "
 			 "the swing."},
+			{"Radius", "Radius of each joint's sphere and each bone's capsule against colliders, in metres."},
+			{"Substeps", "Substeps of each of the chain's 60 steps a second, 1 to 16."},
 		};
 		ecs::Classes::Document(spring, HIERARCHY_PROPERTY_DOCS);
 		ecs::Classes::Document(spring, SPRING_PROPERTY_DOCS);
