@@ -2251,6 +2251,8 @@ declare extern type Instance with
 	function PlaceVertex(self, vertex: number, position: Vector3): boolean
 	function PinVertex(self, vertex: number, pinned: boolean?): boolean
 	function GetVolumeRatio(self): number?
+	function GetLatticeNodes(self, region: number): { Vector3 }
+	function SetRestOffsets(self, region: number, direction: Vector3, offsets: { Vector3 }): boolean
 	function TrackVertex(self, vertex: number): Instance
 	function TrackTriangle(self, triangle: number, weights: Vector3?, normalOffset: number?): Instance
 	function TrackClosest(self, point: Vector3): Instance?
@@ -3175,6 +3177,7 @@ declare extern type SoftBody extends Instance with
 	Mesh: Instance
 	Pressure: number
 	PreviewMode: Enum_SoftBodyPreview
+	ShapeMatching: number
 	ShapeRetention: number
 	ShowParticles: boolean
 	Stiffness: number
@@ -3198,6 +3201,7 @@ declare extern type MeshSoftBody extends Instance with
 	Recovery: number
 	Resolution: number
 	Rigidity: number
+	ShapeMatching: number
 	ShowParticles: boolean
 	Stiffness: number
 	Substeps: number
@@ -3247,6 +3251,7 @@ declare extern type MeshCloth extends Instance with
 end
 
 declare extern type SoftTissue extends Instance with
+	CentrifugalScale: number
 	CollideWithParts: boolean
 	read ColliderGroup: string
 	write ColliderGroup: string?
@@ -3255,19 +3260,33 @@ declare extern type SoftTissue extends Instance with
 	Friction: number
 	Gravity: Vector3
 	Iterations: number
+	LocalInertia: number
 	Mass: number
+	ParticleSpeedLimit: number
 	Recovery: number
 	ShowParticles: boolean
 	Stiffness: number
 	Substeps: number
+	Support: number
+	TeleportDistance: number
+	TeleportMode: Enum_DeformTeleportMode
+	TeleportRotation: number
 	Thickness: number
+	WorldInertia: number
+	WorldRotationLimit: number
+	WorldSpeedLimit: number
 end
 
 declare extern type SoftTissueRegion extends Instance with
+	Anisotropy: Vector3
+	Bone: Instance
 	Center: Vector3
 	Jiggle: number
 	Radius: number
+	Resolution: number
 	Softness: number
+	Squash: number
+	Volume: number
 end
 
 declare extern type ClothPin extends Instance with

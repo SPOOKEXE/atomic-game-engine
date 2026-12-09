@@ -400,12 +400,20 @@ namespace engine::deform {
 			Positions[anchor.Particle] = targetAt(anchor, to);
 			Weights[anchor.Particle] = 0.0f;
 		}
+		if (settings.PullFirst)
+			for (const Anchor &anchor : Anchors) {
+				if (anchor.Particle >= n || anchor.Strength >= 1.0f) continue;
+				Vector3 &p = Positions[anchor.Particle];
+				p = p + (targetAt(anchor, to) - p) * std::clamp(anchor.Strength, 0.0f, 1.0f);
+			}
 
 		const float h2 = h * h;
 		Pushes.assign(n, 0.0f);
 		LinkLambdas.assign(Links.size(), 0.0f);
 		TetherLambdas.assign(Tethers.size(), 0.0f);
 		VolumeLambdas.assign(Volumes.size(), 0.0f);
+		GroupLambdas.assign(VolumeGroups.size(), 0.0f);
+		GroupGradients.assign(n, Vector3());
 		for (int iteration = 0; iteration < std::clamp(settings.Iterations, 1, 64); ++iteration) {
 			for (size_t l = 0; l < Links.size(); ++l) {
 				const Link &link = Links[l];
@@ -517,6 +525,9 @@ namespace engine::deform {
 					Positions[m] = Positions[m] + (goal - Positions[m]) * share;
 				}
 			}
+			// A region's held volume after its lumps, so a lump's fit does not
+			// undo what the volume put back.
+			SolveVolumeGroups(h2);
 			// Contact with shapes inside each iteration, so links and the
 			// friction that holds cloth on a bar settle together instead of the
 			// last pass undoing the other. Links against shapes first, so the
@@ -525,12 +536,17 @@ namespace engine::deform {
 			Collide(settings, colliders, from, to, iteration + 1 == std::clamp(settings.Iterations, 1, 64));
 		}
 
+		// Contact has had the last word in the loop; a held region volume gets
+		// it back with what contact now holds fixed, so a press bulges round
+		// itself every substep rather than losing what contact pushed away.
+		if (!VolumeGroups.empty()) SolveVolumeGroups(h2);
+
 		// Anchors after links too: a partial pull acts on the solved position,
 		// and a pin ends the substep exactly on its target, having come from
 		// where its target was at the substep's start (so a released pin keeps
 		// its target's speed and no other).
 		for (const Anchor &anchor : Anchors) {
-			if (anchor.Particle >= n) continue;
+			if (anchor.Particle >= n || (settings.PullFirst && anchor.Strength < 1.0f)) continue;
 			const float strength = std::clamp(anchor.Strength, 0.0f, 1.0f);
 			Vector3 &p = Positions[anchor.Particle];
 			p = p + (targetAt(anchor, to) - p) * strength;
@@ -538,9 +554,52 @@ namespace engine::deform {
 		}
 
 		// A partial pull may have drawn a particle into a shape.
-		if (std::any_of(Anchors.begin(), Anchors.end(), [](const Anchor &a) { return a.Strength < 1.0f; }))
+		if (!settings.PullFirst &&
+			std::any_of(Anchors.begin(), Anchors.end(), [](const Anchor &a) { return a.Strength < 1.0f; }))
 			Collide(settings, colliders, from, to, true);
 		if (settings.SelfCollision) CollideSelf(settings.Thickness, settings.Friction);
+	}
+
+	void ParticleSystem::SolveVolumeGroups(float h2) {
+		for (size_t gi = 0; gi < VolumeGroups.size(); ++gi) {
+			const VolumeGroup &group = VolumeGroups[gi];
+			float six = 0.0f;
+			GroupTouched.clear();
+			for (const auto &tet : group.Tets) {
+				const Vector3 &p0 = Positions[tet[0]], &p1 = Positions[tet[1]], &p2 = Positions[tet[2]],
+							  &p3 = Positions[tet[3]];
+				six += SixVolume(p0, p1, p2, p3);
+				const Vector3 g[4] = {
+					(p3 - p1).Cross(p2 - p1),
+					(p2 - p0).Cross(p3 - p0),
+					(p3 - p0).Cross(p1 - p0),
+					(p1 - p0).Cross(p2 - p0),
+				};
+				for (int k = 0; k < 4; ++k) {
+					if (GroupGradients[tet[k]].MagnitudeSquared() == 0.0f) GroupTouched.push_back(tet[k]);
+					GroupGradients[tet[k]] = GroupGradients[tet[k]] + g[k];
+				}
+			}
+			std::sort(GroupTouched.begin(), GroupTouched.end());
+			GroupTouched.erase(std::unique(GroupTouched.begin(), GroupTouched.end()), GroupTouched.end());
+			// A particle a shape is holding this step counts as fixed, so the
+			// volume it gives up comes out elsewhere (a press bulges round
+			// itself) instead of pushing it back into the shape.
+			auto weight = [&](uint32_t p) { return p < Touching.size() && Touching[p] ? 0.0f : Weights[p]; };
+			float wsum = 0.0f;
+			for (const uint32_t p : GroupTouched)
+				wsum += weight(p) * GroupGradients[p].MagnitudeSquared();
+			const float alpha = group.Compliance / h2;
+			float &lambda = GroupLambdas[gi];
+			if (wsum + alpha > 1e-12f) {
+				const float dl = (-(six - group.Rest * 6.0f) - alpha * lambda) / (wsum + alpha);
+				lambda += dl;
+				for (const uint32_t p : GroupTouched)
+					Positions[p] = Positions[p] + GroupGradients[p] * (dl * weight(p));
+			}
+			for (const uint32_t p : GroupTouched)
+				GroupGradients[p] = Vector3();
+		}
 	}
 
 	void ParticleSystem::Collide(

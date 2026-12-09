@@ -220,6 +220,42 @@ namespace engine::script {
 			call.ReturnNil();
 	}
 
+	void TissueGetLatticeNodes(ScriptCall &call) {
+		if (call.World().Get<scene::SoftTissue>(call.Subject()) == nullptr)
+			call.Raise("GetLatticeNodes needs a SoftTissue");
+		const double region = call.AsNumber(0);
+		ScriptValue out(ValueTag::Array);
+		if (region >= 0.0)
+			if (const auto nodes = deform::TissueLatticeNodes(call.World(), call.Subject(), size_t(region)))
+				for (const core::Vector3 &p : *nodes) {
+					ScriptValue item(ValueTag::Vector3);
+					item.Vector = p;
+					out.Items.push_back(std::move(item));
+				}
+		call.ReturnValue(out);
+	}
+
+	void TissueSetRestOffsets(ScriptCall &call) {
+		if (call.World().Get<scene::SoftTissue>(call.Subject()) == nullptr)
+			call.Raise("SetRestOffsets needs a SoftTissue");
+		const double region = call.AsNumber(0);
+		const core::Vector3 direction = VectorArgument(call, 1);
+		ScriptValue list;
+		CodecStatus why;
+		if (!call.ReadValue(2, list, why) || list.Tag != ValueTag::Array)
+			call.Raise("SetRestOffsets needs a list of Vector3 offsets");
+		std::vector<core::Vector3> offsets;
+		for (const ScriptValue &item : list.Items) {
+			if (item.Tag != ValueTag::Vector3) call.Raise("SetRestOffsets needs a list of Vector3 offsets");
+			offsets.push_back(item.Vector);
+		}
+		call.ReturnBoolean(
+			region >= 0.0 && deform::SetTissueRestOffsets(
+								 call.World(), call.Subject(), size_t(region), direction, std::move(offsets)
+							 )
+		);
+	}
+
 	void DeformGetTornCount(ScriptCall &call) {
 		ecs::Store &world = call.World();
 		if (world.Get<scene::ClothLattice>(call.Subject()))

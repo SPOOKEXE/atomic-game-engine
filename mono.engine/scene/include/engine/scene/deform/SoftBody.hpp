@@ -68,7 +68,10 @@ namespace engine::scene {
 		bool KeepVolume = true;
 		// Draw every particle as a sphere of Thickness (see ClothGroup).
 		bool ShowParticles = false;
-		uint8_t Reserved[6] = {};
+		uint8_t Reserved[2] = {};
+		// How strongly the whole body keeps its shape as one turning lump, 0
+		// to 1, so a jelly turns as one; 0 off.
+		float ShapeMatching = 0.0f;
 	};
 
 	// Makes its parent soft: the part (a MeshPart, a SkinnedMeshPart, a plain
@@ -108,6 +111,8 @@ namespace engine::scene {
 		// Draw every particle as a sphere of Thickness (see ClothGroup).
 		bool ShowParticles = false;
 		uint8_t Reserved[3] = {};
+		// As SoftBody's.
+		float ShapeMatching = 0.0f;
 	};
 
 	// Makes its parent part's mesh cloth: a garment, a flag, a sheet of any
@@ -186,12 +191,24 @@ namespace engine::scene {
 		// Draw every particle as a sphere of Thickness (see ClothGroup).
 		bool ShowParticles = false;
 		uint8_t Reserved[1] = {};
+		// How much free motion its regions keep, 0 to 1: a garment holding
+		// them (a sports bra about 0.2, a loose shirt 0.8) lowers it.
+		float Support = 1.0f;
 	};
 
 	// A jiggling region of its SoftTissue's part: a sphere in the part's
 	// frame whose vertices follow the part loosely and keep their shape as
 	// one lump.
+	//
+	// With Resolution, the region is a lattice of that many cells across its
+	// sphere's box (cells holding surface kept), its vertices embedded in the
+	// cells, each 2 x 2 x 2 block a lump that turns and squashes as one; only
+	// the lattice is simulated, and vertices outside every region follow the
+	// part exactly.
 	struct SoftTissueRegion {
+		// The bone whose frame the region moves with and is shaped in
+		// (Anisotropy, rest offsets, inertia); null for the part.
+		ecs::Entity Bone = ecs::NULL_ENTITY;
 		// In the part's frame.
 		core::Vector3 Center;
 		float Radius = 1.0f;
@@ -200,6 +217,15 @@ namespace engine::scene {
 		float Softness = 0.8f;
 		// How strongly the region keeps its own shape as it lags, 0 to 1.
 		float Jiggle = 0.5f;
+		// How much free motion is kept along the bone's X, Y and Z, 0 to 1.
+		core::Vector3 Anisotropy{1.0f, 1.0f, 1.0f};
+		// How firmly the region keeps its total volume, 0 to 1, so a press
+		// bulges round it instead of flattening it.
+		float Volume = 0.0f;
+		// How much a lump squashes and bulges rather than only turning, 0 to 1.
+		float Squash = 0.0f;
+		// Cells across the lattice, 4 to 12; 0 simulates every vertex.
+		int32_t Resolution = 0;
 	};
 
 	// The SoftBodyLayer row: a sphere of its SoftBody's Mesh that gives way or creases more.

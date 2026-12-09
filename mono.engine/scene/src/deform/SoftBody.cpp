@@ -105,6 +105,7 @@ namespace engine::scene {
 		ecs::Classes::Property<&SoftBody::DeformInPlace>(body, "DeformInPlace");
 		ecs::Classes::Property<&SoftBody::KeepVolume>(body, "KeepVolume");
 		ecs::Classes::Property<&SoftBody::ShowParticles>(body, "ShowParticles");
+		ecs::Classes::ClampedProperty<&SoftBody::ShapeMatching, 0.0f, 1.0f>(body, "ShapeMatching");
 		ecs::Classes::Property<&Visual::Tint>(body, "Color");
 		ecs::Classes::ClampedProperty<&Visual::Transparency, 0.0f, 1.0f>(body, "Transparency");
 		TagDeclaredProperties(body, core::Name("Physics"));
@@ -154,6 +155,7 @@ namespace engine::scene {
 		ecs::Classes::Property<&MeshSoftBody::CollideWithParts>(mesh, "CollideWithParts");
 		ecs::Classes::Property<&MeshSoftBody::KeepVolume>(mesh, "KeepVolume");
 		ecs::Classes::Property<&MeshSoftBody::ShowParticles>(mesh, "ShowParticles");
+		ecs::Classes::ClampedProperty<&MeshSoftBody::ShapeMatching, 0.0f, 1.0f>(mesh, "ShapeMatching");
 		TagDeclaredProperties(mesh, core::Name("Physics"));
 		TagProperty(mesh, "PreviewMode", "Appearance");
 
@@ -206,6 +208,7 @@ namespace engine::scene {
 		const std::array tissueComponents{
 			ecs::Components::Of<SoftTissue>(),
 			ecs::Components::Of<DeformColliderGroup>(),
+			ecs::Components::Of<DeformInertia>(),
 			ecs::Components::Of<Transform>(),
 			ecs::Components::Of<PreviousTransform>(),
 			ecs::Components::Of<Bounds>(),
@@ -229,6 +232,8 @@ namespace engine::scene {
 		ecs::Classes::Property<&SoftTissue::Enabled>(tissue, "Enabled");
 		ecs::Classes::Property<&SoftTissue::CollideWithParts>(tissue, "CollideWithParts");
 		ecs::Classes::Property<&SoftTissue::ShowParticles>(tissue, "ShowParticles");
+		ecs::Classes::ClampedProperty<&SoftTissue::Support, 0.0f, 1.0f>(tissue, "Support");
+		RegisterInertiaProperties(tissue);
 		RegisterColliderGroupProperty(tissue);
 		TagDeclaredProperties(tissue, core::Name("Physics"));
 
@@ -239,6 +244,11 @@ namespace engine::scene {
 		ecs::Classes::ClampedProperty<&SoftTissueRegion::Radius, 0.0f, 100000.0f>(region, "Radius");
 		ecs::Classes::ClampedProperty<&SoftTissueRegion::Softness, 0.0f, 1.0f>(region, "Softness");
 		ecs::Classes::ClampedProperty<&SoftTissueRegion::Jiggle, 0.0f, 1.0f>(region, "Jiggle");
+		ecs::Classes::Property<&SoftTissueRegion::Bone>(region, "Bone");
+		ecs::Classes::Property<&SoftTissueRegion::Anisotropy>(region, "Anisotropy");
+		ecs::Classes::ClampedProperty<&SoftTissueRegion::Volume, 0.0f, 1.0f>(region, "Volume");
+		ecs::Classes::ClampedProperty<&SoftTissueRegion::Squash, 0.0f, 1.0f>(region, "Squash");
+		ecs::Classes::Property<&SoftTissueRegion::Resolution>(region, "Resolution");
 		TagDeclaredProperties(region, core::Name("Physics"));
 
 		const ecs::ClassId pin =

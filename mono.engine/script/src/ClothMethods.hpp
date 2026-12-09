@@ -60,6 +60,14 @@ namespace engine::script {
 	// `body:GetVolumeRatio()` -> number?, volume now over volume at rest
 	void SoftBodyGetVolumeRatio(ScriptCall &call);
 
+	// `tissue:GetLatticeNodes(region)` -> {Vector3}, a lattice region's nodes
+	// at rest in its region's frame (region counts from 0).
+	void TissueGetLatticeNodes(ScriptCall &call);
+
+	// `tissue:SetRestOffsets(region, direction, offsets)` -> boolean, one
+	// offset per node for gravity along direction.
+	void TissueSetRestOffsets(ScriptCall &call);
+
 	// `lattice:GetTornCount()` or `body:GetTornCount()` -> number of torn
 	// links or edges
 	void DeformGetTornCount(ScriptCall &call);

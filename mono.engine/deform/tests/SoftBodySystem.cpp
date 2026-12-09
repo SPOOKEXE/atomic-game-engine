@@ -1045,3 +1045,152 @@ TEST_CASE("cloth pinched in a fold of its Body lies on the middle of the fold", 
 	CHECK(deepest <= 0.05f + 2e-3f);
 	CHECK(widest <= 0.02f);
 }
+
+namespace {
+	// A SoftTissue on an EditableMesh ellipsoid (radii 1, 2, 1) at (0, 5, 0),
+	// one lattice region of `resolution` cells round its upper half, no gravity.
+	struct Tissue {
+		ecs::Store Store{"tissue"};
+		ecs::Entity Part, Body, Region;
+		std::vector<Vector3> Local;
+
+		explicit Tissue(int resolution) {
+			scene::EnsureClassTree();
+			scene::RegisterSceneClasses();
+			const ecs::Entity mesh = Store.CreateInstance(ecs::Classes::Find(core::Name("EditableMesh")));
+			scene::EditableMeshGeometry geometry;
+			const int columns = 16, rows = 12;
+			for (int r = 0; r <= rows; ++r)
+				for (int c = 0; c <= columns; ++c) {
+					const float theta = 3.14159265f * float(r) / rows, phi = 6.2831853f * float(c) / columns;
+					geometry.Positions.push_back(Vector3(
+						std::sin(theta) * std::cos(phi),
+						2.0f * std::cos(theta),
+						std::sin(theta) * std::sin(phi)
+					));
+				}
+			const uint32_t stride = uint32_t(columns + 1);
+			for (int r = 0; r < rows; ++r)
+				for (int c = 0; c < columns; ++c) {
+					const uint32_t a = uint32_t(r) * stride + uint32_t(c);
+					geometry.Indices.insert(
+						geometry.Indices.end(), {a, a + stride, a + 1, a + 1, a + stride, a + stride + 1}
+					);
+				}
+			const size_t count = geometry.Positions.size();
+			Local = geometry.Positions;
+			geometry.Normals = geometry.Positions;
+			geometry.UVs.assign(count, core::Vector2());
+			geometry.Colours.assign(count, core::Color3(1, 1, 1));
+			geometry.Alphas.assign(count, 1.0f);
+			REQUIRE(scene::ReplaceEditableMesh(Store, mesh, geometry) == scene::EditableMeshCommit::Applied);
+			Part = Store.CreateInstance(ecs::Classes::Find(core::Name("MeshPart")));
+			Store.GetMutable<scene::Visual>(Part)->Mesh = scene::EditableMeshContentName(Store, mesh);
+			Store.GetMutable<scene::Transform>(Part)->Frame = core::CFrame(Vector3(0, 5, 0));
+			Store.GetMutable<scene::Bounds>(Part)->HalfExtent = Vector3(1, 2, 1);
+			Store.GetMutable<scene::Collider>(Part)->Trigger = true;
+			Body = Store.CreateInstance(scene::SoftTissueClass());
+			Store.SetParent(Body, Part);
+			Store.GetMutable<scene::SoftTissue>(Body)->Gravity = Vector3();
+			Region = Store.CreateInstance(scene::SoftTissueRegionClass());
+			Store.SetParent(Region, Body);
+			auto *region = Store.GetMutable<scene::SoftTissueRegion>(Region);
+			region->Center = Vector3(0, 1, 0);
+			region->Radius = 1.3f;
+			region->Resolution = resolution;
+		}
+
+		void Run(int ticks) {
+			for (int i = 0; i < ticks; ++i)
+				deform::StepSoftBodies(Store, 1.0f / 60.0f, false);
+		}
+
+		// The deformed vertices against where the part puts them now.
+		float Furthest(bool insideOnly, bool outsideOnly) {
+			const auto drawn = deform::DeformedVertices(Store, Body);
+			REQUIRE(drawn);
+			const core::CFrame frame = Store.Get<scene::Transform>(Part)->Frame;
+			float most = 0.0f;
+			for (size_t v = 0; v < Local.size(); ++v) {
+				const bool inside = std::sqrt((Local[v] - Vector3(0, 1, 0)).MagnitudeSquared()) < 1.3f;
+				if ((insideOnly && !inside) || (outsideOnly && inside)) continue;
+				most = std::max(
+					most, std::sqrt(((*drawn)[v] - frame.PointToWorldSpace(Local[v])).MagnitudeSquared())
+				);
+			}
+			return most;
+		}
+	};
+}
+
+TEST_CASE("a lattice tissue simulates its region only and moves it as a lump", "[deform]") {
+	Tissue tissue(6);
+	tissue.Run(2);
+	// Only lattice nodes are particles: far fewer than the 221 vertices.
+	const auto particles = deform::ParticleCount(tissue.Store, tissue.Body);
+	REQUIRE(particles);
+	const auto nodes = deform::TissueLatticeNodes(tissue.Store, tissue.Body, 0);
+	REQUIRE(nodes);
+	CHECK(nodes->size() > 20);
+	// Swung sideways fast and stopped, the region swings on past its place
+	// while the rest stops exactly with the part.
+	for (int i = 0; i < 10; ++i) {
+		tissue.Store.GetMutable<scene::Transform>(tissue.Part)->Frame =
+			core::CFrame(Vector3(0.3f * float(i + 1), 5, 0));
+		tissue.Run(1);
+	}
+	tissue.Run(3);
+	CHECK(tissue.Furthest(false, true) < 1e-4f);
+	CHECK(tissue.Furthest(true, false) > 0.05f);
+	// Turned a quarter turn in 0.2 s and left to settle, the lump comes back
+	// to its place in the turned part: carried round, not left behind.
+	for (int i = 0; i < 12; ++i) {
+		tissue.Store.GetMutable<scene::Transform>(tissue.Part)->Frame =
+			core::CFrame(Vector3(3, 5, 0)) *
+			core::CFrame::FromAxisAngle(Vector3(0, 0, 1), 1.5707963f * float(i + 1) / 12.0f);
+		tissue.Run(1);
+	}
+	tissue.Run(240);
+	CHECK(tissue.Furthest(true, false) < 0.05f);
+}
+
+TEST_CASE("a lattice region with Volume keeps its volume when pressed", "[deform]") {
+	Tissue tissue(6);
+	tissue.Store.GetMutable<scene::SoftTissueRegion>(tissue.Region)->Volume = 1.0f;
+	tissue.Store.GetMutable<scene::SoftTissueRegion>(tissue.Region)->Squash = 0.5f;
+	tissue.Store.GetMutable<scene::SoftTissue>(tissue.Body)->CollideWithParts = true;
+	tissue.Store.GetMutable<scene::SoftTissue>(tissue.Body)->Iterations = 2;
+	// A ball pressed down into the region's top.
+	const ecs::Entity ball = tissue.Store.CreateInstance(ecs::Classes::Find(core::Name("Part")));
+	tissue.Store.GetMutable<scene::Collider>(ball)->Shape = scene::ShapeKind::Sphere;
+	tissue.Store.GetMutable<scene::Collider>(ball)->Extent = Vector3(0.6f, 0.6f, 0.6f);
+	tissue.Store.GetMutable<scene::Bounds>(ball)->HalfExtent = Vector3(0.6f, 0.6f, 0.6f);
+	for (int i = 0; i < 120; ++i) {
+		const float down = std::min(float(i) / 60.0f, 1.0f) * 0.5f;
+		tissue.Store.GetMutable<scene::Transform>(ball)->Frame = core::CFrame(Vector3(0, 7.6f - down, 0));
+		tissue.Run(1);
+	}
+	const auto ratio = deform::VolumeRatio(tissue.Store, tissue.Body);
+	REQUIRE(ratio);
+	CHECK(std::abs(*ratio - 1.0f) < 0.03f);
+}
+
+TEST_CASE("a lattice region's rest offset for straight-down gravity is where it rests", "[deform]") {
+	Tissue tissue(5);
+	tissue.Store.GetMutable<scene::SoftTissue>(tissue.Body)->Gravity = Vector3(0, -196.2f, 0);
+	tissue.Store.GetMutable<scene::SoftTissue>(tissue.Body)->Recovery = 1.0f;
+	tissue.Store.GetMutable<scene::SoftTissueRegion>(tissue.Region)->Softness = 0.0f;
+	tissue.Run(1);
+	const auto nodes = deform::TissueLatticeNodes(tissue.Store, tissue.Body, 0);
+	REQUIRE(nodes);
+	std::vector<Vector3> offsets(nodes->size(), Vector3(0, -0.2f, 0));
+	REQUIRE(deform::SetTissueRestOffsets(tissue.Store, tissue.Body, 0, Vector3(0, -1, 0), offsets));
+	tissue.Run(1);
+	// Fully held at its rest place for gravity along -y: every node's target is
+	// moved by the offset exactly, so the region's top vertex, 1 from the
+	// region's centre of radius 1.3 (blended in by (1 - 1 / 1.3) x 3), sits
+	// that share of 0.2 lower.
+	const auto drawn = deform::DeformedVertices(tissue.Store, tissue.Body);
+	REQUIRE(drawn);
+	CHECK((*drawn)[0].Y == Approx(7.0f - 0.2f * (1.0f - 1.0f / 1.3f) * 3.0f).margin(1e-3));
+}

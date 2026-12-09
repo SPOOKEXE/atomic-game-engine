@@ -14,13 +14,22 @@ namespace engine::deform::detail {
 
 		// Moves every particle, and where each moving anchor's target started
 		// this step, rigidly: none of it is felt.
-		void Carry(ParticleSystem &system, const CFrame &move) {
-			for (size_t i = 0; i < system.Count(); ++i) {
+		void Carry(ParticleSystem &system, const CFrame &move, std::span<const uint32_t> only) {
+			auto carry = [&](size_t i) {
 				system.Positions[i] = move.PointToWorldSpace(system.Positions[i]);
 				system.Previous[i] = move.PointToWorldSpace(system.Previous[i]);
+			};
+			if (only.empty()) {
+				for (size_t i = 0; i < system.Count(); ++i)
+					carry(i);
+			} else {
+				for (const uint32_t i : only)
+					if (i < system.Count()) carry(i);
 			}
 			for (Anchor &anchor : system.Anchors)
-				if (anchor.From) anchor.From = move.PointToWorldSpace(*anchor.From);
+				if (anchor.From &&
+					(only.empty() || std::binary_search(only.begin(), only.end(), anchor.Particle)))
+					anchor.From = move.PointToWorldSpace(*anchor.From);
 		}
 	}
 
@@ -31,10 +40,11 @@ namespace engine::deform::detail {
 		const CFrame &now,
 		float dt,
 		std::span<Vector3> lastPlaces,
-		Settings &settings
+		Settings &settings,
+		std::span<const uint32_t> only
 	) {
 		settings.MaxSpeed = std::max(0.0f, inertia.ParticleSpeedLimit);
-		system.Accelerations.clear();
+		if (only.empty()) system.Accelerations.clear();
 		if (!last || !(dt > 0.0f)) {
 			last = now;
 			return InertiaOutcome::Felt;
@@ -53,7 +63,7 @@ namespace engine::deform::detail {
 							(inertia.TeleportRotation > 0.0f && degrees > inertia.TeleportRotation);
 		if (jumped && inertia.TeleportMode != scene::DeformTeleportMode::None) {
 			if (inertia.TeleportMode == scene::DeformTeleportMode::Reset) return InertiaOutcome::Reset;
-			Carry(system, move);
+			Carry(system, move, only);
 			for (Vector3 &place : lastPlaces)
 				place = move.PointToWorldSpace(place);
 			return InertiaOutcome::Kept;
@@ -70,7 +80,7 @@ namespace engine::deform::detail {
 			const CFrame partway(
 				was.Position + (now.Position - was.Position) * shareT, Between(was, now, shareR).Rotation()
 			);
-			Carry(system, partway * was.Inverse());
+			Carry(system, partway * was.Inverse(), only);
 		}
 
 		// A frame turning at w carries the cloth round with it; the pull out
@@ -80,10 +90,17 @@ namespace engine::deform::detail {
 			const float rate = spin.MagnitudeSquared();
 			const Vector3 unit = axis.Unit();
 			system.Accelerations.resize(system.Count());
-			for (size_t i = 0; i < system.Count(); ++i) {
+			auto pull = [&](size_t i) {
 				const Vector3 r = system.Positions[i] - now.Position;
 				const Vector3 out = r - unit * r.Dot(unit);
 				system.Accelerations[i] = out * (inertia.CentrifugalScale * rate);
+			};
+			if (only.empty()) {
+				for (size_t i = 0; i < system.Count(); ++i)
+					pull(i);
+			} else {
+				for (const uint32_t i : only)
+					if (i < system.Count()) pull(i);
 			}
 		}
 		return InertiaOutcome::Felt;

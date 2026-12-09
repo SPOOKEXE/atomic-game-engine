@@ -31,6 +31,7 @@
 #include <glm/gtc/quaternion.hpp>
 #include <glm/mat3x3.hpp>
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -82,6 +83,14 @@ namespace engine::deform {
 	// Four particles whose signed volume is held at `Rest`.
 	struct Volume {
 		uint32_t Particles[4] = {};
+		float Rest = 0.0f;
+		float Compliance = 0.0f;
+	};
+
+	// Many tetrahedra whose summed volume is held at `Rest` by one
+	// multiplier: a press can push one part in as long as another bulges.
+	struct VolumeGroup {
+		std::vector<std::array<uint32_t, 4>> Tets;
 		float Rest = 0.0f;
 		float Compliance = 0.0f;
 	};
@@ -165,6 +174,10 @@ namespace engine::deform {
 		float SweepLimit = 20.0f;
 		// Studs a second no particle may exceed; 0 for no limit.
 		float MaxSpeed = 0.0f;
+		// Pull partial anchors before the constraints rather than after, so
+		// the constraints (a held volume) have the last word over a soft
+		// retention, as tissue wants; cloth keeps them after.
+		bool PullFirst = false;
 	};
 
 	// The particles and constraints of one cloth group or soft body, and the solver step.
@@ -182,6 +195,7 @@ namespace engine::deform {
 		std::vector<Link> Tethers;
 		std::vector<Anchor> Anchors;
 		std::vector<Volume> Volumes;
+		std::vector<VolumeGroup> VolumeGroups;
 		std::vector<Cluster> Clusters;
 		// Per particle, an acceleration added to gravity (a turning frame's
 		// outward pull); empty for none.
@@ -238,6 +252,8 @@ namespace engine::deform {
 		void
 		CollideEdges(const Settings &settings, std::span<const Collider> colliders, float from, float to);
 		void CollideSelf(float thickness, float friction);
+		// One pass over the held region volumes.
+		void SolveVolumeGroups(float h2);
 		void Retether();
 		// Inverse masses with pinned particles zeroed, for one substep.
 		std::vector<float> Weights;
@@ -245,6 +261,9 @@ namespace engine::deform {
 		std::vector<float> LinkLambdas;
 		std::vector<float> TetherLambdas;
 		std::vector<float> VolumeLambdas;
+		std::vector<float> GroupLambdas;
+		std::vector<Vector3> GroupGradients;
+		std::vector<uint32_t> GroupTouched;
 		// How far shapes pushed each particle out this substep, for friction.
 		std::vector<float> Pushes;
 		// What `Tether` was last given, to rebuild after a tear.

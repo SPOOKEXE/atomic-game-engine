@@ -81,6 +81,7 @@
 				{"kind":"method","name":"GetGuiObjectsAtPosition","parameters":[{"name":"x","type":"number"},{"name":"y","type":"number"}],"returns":"{Instance}"},
 				{"kind":"method","name":"GetImage","parameters":[{"name":"output","type":"string?"}],"returns":"string"},
 				{"kind":"method","name":"GetInput","parameters":[{"name":"name","type":"string"}],"returns":"(Color3 | boolean | number | string)?"},
+				{"kind":"method","name":"GetLatticeNodes","parameters":[{"name":"region","type":"number"}],"returns":"{Vector3}"},
 				{"kind":"method","name":"GetLinearVelocity","parameters":[],"returns":"Vector3"},
 				{"kind":"method","name":"GetMarkerReachedSignal","parameters":[{"name":"name","type":"string"}],"returns":"MarkerReachedSignal"},
 				{"kind":"method","name":"GetMarkers","parameters":[],"returns":"{{ Name: string, Time: number }}"},
@@ -179,6 +180,7 @@
 				{"kind":"method","name":"SetMaterialParameter","parameters":[{"name":"name","type":"string"},{"name":"value","type":"(Color3 | Rect | Vector2 | Vector3 | number)?"}],"returns":"()"},
 				{"kind":"method","name":"SetMaterialTexture","parameters":[{"name":"name","type":"string"},{"name":"content","type":"(string | {string})?"}],"returns":"()"},
 				{"kind":"method","name":"SetNetworkOwner","parameters":[{"name":"player","type":"Instance?"}],"returns":"()"},
+				{"kind":"method","name":"SetRestOffsets","parameters":[{"name":"region","type":"number"},{"name":"direction","type":"Vector3"},{"name":"offsets","type":"{Vector3}"}],"returns":"boolean"},
 				{"kind":"method","name":"SetSpawnSamples","parameters":[{"name":"samples","type":"buffer"}],"returns":"boolean"},
 				{"kind":"method","name":"SetTileTextures","parameters":[{"name":"slot","type":"string"},{"name":"tiles","type":"{string}?"}],"returns":"()"},
 				{"kind":"method","name":"SetVertexAttribute","parameters":[{"name":"vertex","type":"number"},{"name":"channel","type":"number"},{"name":"values","type":"{number}"}],"returns":"boolean"},
@@ -1297,6 +1299,7 @@
 				{"kind":"property","name":"Mesh","type":"Instance","writable":true,"valueType":"Instance","storage":"field"},
 				{"kind":"property","name":"Pressure","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"PreviewMode","type":"Enum.SoftBodyPreview","writable":true,"valueType":"Enum.SoftBodyPreview","storage":"field"},
+				{"kind":"property","name":"ShapeMatching","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"ShapeRetention","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"ShowParticles","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"Stiffness","type":"number","writable":true,"valueType":"float","storage":"field"},
@@ -1324,6 +1327,7 @@
 				{"kind":"property","name":"Recovery","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Resolution","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"Rigidity","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"ShapeMatching","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"ShowParticles","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"Stiffness","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Substeps","type":"number","writable":true,"valueType":"int32","storage":"field"},
@@ -1380,6 +1384,7 @@
 			"superclass": "Instance",
 			"tags": [],
 			"members": [
+				{"kind":"property","name":"CentrifugalScale","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"CollideWithParts","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"ColliderGroup","type":"string","writable":true,"valueType":"Name","storage":"field"},
 				{"kind":"property","name":"Damping","type":"number","writable":true,"valueType":"float","storage":"field"},
@@ -1387,12 +1392,21 @@
 				{"kind":"property","name":"Friction","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Gravity","type":"Vector3","writable":true,"valueType":"Vector3","storage":"field"},
 				{"kind":"property","name":"Iterations","type":"number","writable":true,"valueType":"int32","storage":"field"},
+				{"kind":"property","name":"LocalInertia","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Mass","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"ParticleSpeedLimit","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Recovery","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"ShowParticles","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"Stiffness","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Substeps","type":"number","writable":true,"valueType":"int32","storage":"field"},
-				{"kind":"property","name":"Thickness","type":"number","writable":true,"valueType":"float","storage":"field"}
+				{"kind":"property","name":"Support","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"TeleportDistance","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"TeleportMode","type":"Enum.DeformTeleportMode","writable":true,"valueType":"Enum.DeformTeleportMode","storage":"field"},
+				{"kind":"property","name":"TeleportRotation","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Thickness","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"WorldInertia","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"WorldRotationLimit","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"WorldSpeedLimit","type":"number","writable":true,"valueType":"float","storage":"field"}
 			]
 		},
 		{
@@ -1400,10 +1414,15 @@
 			"superclass": "Instance",
 			"tags": [],
 			"members": [
+				{"kind":"property","name":"Anisotropy","type":"Vector3","writable":true,"valueType":"Vector3","storage":"field"},
+				{"kind":"property","name":"Bone","type":"Instance","writable":true,"valueType":"Instance","storage":"field"},
 				{"kind":"property","name":"Center","type":"Vector3","writable":true,"valueType":"Vector3","storage":"field"},
 				{"kind":"property","name":"Jiggle","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Radius","type":"number","writable":true,"valueType":"float","storage":"field"},
-				{"kind":"property","name":"Softness","type":"number","writable":true,"valueType":"float","storage":"field"}
+				{"kind":"property","name":"Resolution","type":"number","writable":true,"valueType":"int32","storage":"field"},
+				{"kind":"property","name":"Softness","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Squash","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Volume","type":"number","writable":true,"valueType":"float","storage":"field"}
 			]
 		},
 		{

@@ -2057,6 +2057,7 @@
 				{"name": "PreviewMode", "type": "enum", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "enum": "SoftBodyPreview", "reads": ["scene.SoftBody"], "writes": ["scene.SoftBody"]},
 				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
 				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
+				{"name": "ShapeMatching", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SoftBody"], "writes": ["scene.SoftBody"]},
 				{"name": "ShapeRetention", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SoftBody"], "writes": ["scene.SoftBody"]},
 				{"name": "ShowParticles", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.SoftBody"], "writes": ["scene.SoftBody"]},
 				{"name": "Stiffness", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SoftBody"], "writes": ["scene.SoftBody"]},
@@ -2089,6 +2090,7 @@
 				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
 				{"name": "Resolution", "type": "int32", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.MeshSoftBody"], "writes": ["scene.MeshSoftBody"]},
 				{"name": "Rigidity", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.MeshSoftBody"], "writes": ["scene.MeshSoftBody"]},
+				{"name": "ShapeMatching", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.MeshSoftBody"], "writes": ["scene.MeshSoftBody"]},
 				{"name": "ShowParticles", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.MeshSoftBody"], "writes": ["scene.MeshSoftBody"]},
 				{"name": "Stiffness", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.MeshSoftBody"], "writes": ["scene.MeshSoftBody"]},
 				{"name": "Substeps", "type": "int32", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.MeshSoftBody"], "writes": ["scene.MeshSoftBody"]},
@@ -2149,8 +2151,9 @@
 			"name": "SoftTissue",
 			"parent": "Instance",
 			"constructible": true,
-			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Bounds", "scene.DeformColliderGroup", "scene.EditableMesh", "scene.LocalTransparency", "scene.PreviousTransform", "scene.SoftTissue", "scene.SurfaceAppearance", "scene.Tags", "scene.Transform", "scene.Visual"],
+			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Bounds", "scene.DeformColliderGroup", "scene.DeformInertia", "scene.EditableMesh", "scene.LocalTransparency", "scene.PreviousTransform", "scene.SoftTissue", "scene.SurfaceAppearance", "scene.Tags", "scene.Transform", "scene.Visual"],
 			"properties": [
+				{"name": "CentrifugalScale", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.DeformInertia"], "writes": ["scene.DeformInertia"]},
 				{"name": "CollideWithParts", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.SoftTissue"], "writes": ["scene.SoftTissue"]},
 				{"name": "ColliderGroup", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.DeformColliderGroup"], "writes": ["scene.DeformColliderGroup"]},
 				{"name": "Damping", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SoftTissue"], "writes": ["scene.SoftTissue"]},
@@ -2158,16 +2161,25 @@
 				{"name": "Friction", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SoftTissue"], "writes": ["scene.SoftTissue"]},
 				{"name": "Gravity", "type": "Vector3", "kind": "field", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.SoftTissue"], "writes": ["scene.SoftTissue"]},
 				{"name": "Iterations", "type": "int32", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SoftTissue"], "writes": ["scene.SoftTissue"]},
+				{"name": "LocalInertia", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.DeformInertia"], "writes": ["scene.DeformInertia"]},
 				{"name": "Mass", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SoftTissue"], "writes": ["scene.SoftTissue"]},
 				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
 				{"name": "Parent", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["ecs.Hierarchy"], "writes": ["ecs.Hierarchy"]},
+				{"name": "ParticleSpeedLimit", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.DeformInertia"], "writes": ["scene.DeformInertia"]},
 				{"name": "Recovery", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SoftTissue"], "writes": ["scene.SoftTissue"]},
 				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
 				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
 				{"name": "ShowParticles", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.SoftTissue"], "writes": ["scene.SoftTissue"]},
 				{"name": "Stiffness", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SoftTissue"], "writes": ["scene.SoftTissue"]},
 				{"name": "Substeps", "type": "int32", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SoftTissue"], "writes": ["scene.SoftTissue"]},
-				{"name": "Thickness", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SoftTissue"], "writes": ["scene.SoftTissue"]}
+				{"name": "Support", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SoftTissue"], "writes": ["scene.SoftTissue"]},
+				{"name": "TeleportDistance", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.DeformInertia"], "writes": ["scene.DeformInertia"]},
+				{"name": "TeleportMode", "type": "enum", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "enum": "DeformTeleportMode", "reads": ["scene.DeformInertia"], "writes": ["scene.DeformInertia"]},
+				{"name": "TeleportRotation", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.DeformInertia"], "writes": ["scene.DeformInertia"]},
+				{"name": "Thickness", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SoftTissue"], "writes": ["scene.SoftTissue"]},
+				{"name": "WorldInertia", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.DeformInertia"], "writes": ["scene.DeformInertia"]},
+				{"name": "WorldRotationLimit", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.DeformInertia"], "writes": ["scene.DeformInertia"]},
+				{"name": "WorldSpeedLimit", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.DeformInertia"], "writes": ["scene.DeformInertia"]}
 			]
 		},
 		{
@@ -2176,6 +2188,8 @@
 			"constructible": true,
 			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.SoftTissueRegion"],
 			"properties": [
+				{"name": "Anisotropy", "type": "Vector3", "kind": "field", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.SoftTissueRegion"], "writes": ["scene.SoftTissueRegion"]},
+				{"name": "Bone", "type": "Instance", "kind": "field", "bytes": 8, "writable": true, "nullable": false, "reads": ["scene.SoftTissueRegion"], "writes": ["scene.SoftTissueRegion"]},
 				{"name": "Center", "type": "Vector3", "kind": "field", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.SoftTissueRegion"], "writes": ["scene.SoftTissueRegion"]},
 				{"name": "Jiggle", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SoftTissueRegion"], "writes": ["scene.SoftTissueRegion"]},
 				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
@@ -2183,7 +2197,10 @@
 				{"name": "Radius", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SoftTissueRegion"], "writes": ["scene.SoftTissueRegion"]},
 				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
 				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
-				{"name": "Softness", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SoftTissueRegion"], "writes": ["scene.SoftTissueRegion"]}
+				{"name": "Resolution", "type": "int32", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SoftTissueRegion"], "writes": ["scene.SoftTissueRegion"]},
+				{"name": "Softness", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SoftTissueRegion"], "writes": ["scene.SoftTissueRegion"]},
+				{"name": "Squash", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SoftTissueRegion"], "writes": ["scene.SoftTissueRegion"]},
+				{"name": "Volume", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SoftTissueRegion"], "writes": ["scene.SoftTissueRegion"]}
 			]
 		},
 		{

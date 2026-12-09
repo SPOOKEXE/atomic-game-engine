@@ -508,7 +508,7 @@ namespace engine::deform {
 				for (size_t k = 0; k < anchor.Particles.size(); ++k) {
 					const Vector3 target =
 						frame ? frame->PointToWorldSpace(anchor.Offsets[k]) : anchor.Offsets[k];
-					Anchor pull{anchor.Particles[k], target, anchor.Strength};
+					Anchor pull{anchor.Particles[k], target, anchor.Strength, std::nullopt};
 					if (known && !(anchor.LastTargets[k] == target)) pull.From = anchor.LastTargets[k];
 					anchor.LastTargets[k] = target;
 					state.System.Anchors.push_back(pull);

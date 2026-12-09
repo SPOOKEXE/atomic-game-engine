@@ -3652,6 +3652,10 @@ declare task: {
 				out << "\tfunction PlaceVertex(self, vertex: number, position: Vector3): boolean\n";
 				out << "\tfunction PinVertex(self, vertex: number, pinned: boolean?): boolean\n";
 				out << "\tfunction GetVolumeRatio(self): number?\n";
+				// SoftTissue on lattices: region counts from 0.
+				out << "\tfunction GetLatticeNodes(self, region: number): { Vector3 }\n";
+				out << "\tfunction SetRestOffsets(self, region: number, direction: Vector3, offsets: { Vector3 }): "
+					   "boolean\n";
 				// MeshTracker: indices count from 0; Track* creates the child.
 				out << "\tfunction TrackVertex(self, vertex: number): Instance\n";
 				out << "\tfunction TrackTriangle(self, triangle: number, weights: Vector3?, normalOffset: "
@@ -6760,6 +6764,8 @@ declare const task: {
 				out << "\tPlaceVertex(vertex: number, position: Vector3): boolean;\n";
 				out << "\tPinVertex(vertex: number, pinned?: boolean): boolean;\n";
 				out << "\tGetVolumeRatio(): number | undefined;\n";
+				out << "\tGetLatticeNodes(region: number): Vector3[];\n";
+				out << "\tSetRestOffsets(region: number, direction: Vector3, offsets: Vector3[]): boolean;\n";
 				// MeshTracker, matching the Luau half.
 				out << "\tTrackVertex(vertex: number): Instance;\n";
 				out << "\tTrackTriangle(triangle: number, weights?: Vector3, normalOffset?: number): "

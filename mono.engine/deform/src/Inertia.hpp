@@ -37,7 +37,9 @@ namespace engine::deform::detail {
 	// Applies the frame's move from `last` to `now` over `dt`, after the
 	// step's anchors are set (their start points are carried too). `last` is
 	// updated; `lastPlaces` (animated places at the last step, may be empty)
-	// are carried with a Keep teleport. Sets `settings.MaxSpeed`.
+	// are carried with a Keep teleport. Sets `settings.MaxSpeed`. With `only`,
+	// just those particles are carried (one region of several, each with its
+	// own frame), and the others' accelerations are left as they are.
 	InertiaOutcome ApplyInertia(
 		ParticleSystem &system,
 		const scene::DeformInertia &inertia,
@@ -45,7 +47,8 @@ namespace engine::deform::detail {
 		const CFrame &now,
 		float dt,
 		std::span<Vector3> lastPlaces,
-		Settings &settings
+		Settings &settings,
+		std::span<const uint32_t> only = {}
 	);
 
 	// Carries `1 - localInertia` of each particle's animated place's motion

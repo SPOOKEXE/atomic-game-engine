@@ -2038,6 +2038,8 @@ declare interface Instance {
 	PlaceVertex(vertex: number, position: Vector3): boolean;
 	PinVertex(vertex: number, pinned?: boolean): boolean;
 	GetVolumeRatio(): number | undefined;
+	GetLatticeNodes(region: number): Vector3[];
+	SetRestOffsets(region: number, direction: Vector3, offsets: Vector3[]): boolean;
 	TrackVertex(vertex: number): Instance;
 	TrackTriangle(triangle: number, weights?: Vector3, normalOffset?: number): Instance;
 	TrackClosest(point: Vector3): Instance | undefined;
@@ -2908,6 +2910,7 @@ declare interface SoftBody extends Instance {
 	Mesh: Instance;
 	Pressure: number;
 	PreviewMode: Enum.SoftBodyPreview;
+	ShapeMatching: number;
 	ShapeRetention: number;
 	ShowParticles: boolean;
 	Stiffness: number;
@@ -2931,6 +2934,7 @@ declare interface MeshSoftBody extends Instance {
 	Recovery: number;
 	Resolution: number;
 	Rigidity: number;
+	ShapeMatching: number;
 	ShowParticles: boolean;
 	Stiffness: number;
 	Substeps: number;
@@ -2979,6 +2983,7 @@ declare interface MeshCloth extends Instance {
 }
 
 declare interface SoftTissue extends Instance {
+	CentrifugalScale: number;
 	CollideWithParts: boolean;
 	ColliderGroup: string;
 	Damping: number;
@@ -2986,19 +2991,33 @@ declare interface SoftTissue extends Instance {
 	Friction: number;
 	Gravity: Vector3;
 	Iterations: number;
+	LocalInertia: number;
 	Mass: number;
+	ParticleSpeedLimit: number;
 	Recovery: number;
 	ShowParticles: boolean;
 	Stiffness: number;
 	Substeps: number;
+	Support: number;
+	TeleportDistance: number;
+	TeleportMode: Enum.DeformTeleportMode;
+	TeleportRotation: number;
 	Thickness: number;
+	WorldInertia: number;
+	WorldRotationLimit: number;
+	WorldSpeedLimit: number;
 }
 
 declare interface SoftTissueRegion extends Instance {
+	Anisotropy: Vector3;
+	Bone: Instance;
 	Center: Vector3;
 	Jiggle: number;
 	Radius: number;
+	Resolution: number;
 	Softness: number;
+	Squash: number;
+	Volume: number;
 }
 
 declare interface ClothPin extends Instance {
