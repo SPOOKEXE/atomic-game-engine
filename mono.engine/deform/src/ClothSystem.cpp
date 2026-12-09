@@ -7,6 +7,7 @@
 #include <engine/deform/ClothSystem.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/physics/BodyMotion.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Enums.hpp>
 #include <engine/scene/characters/Skinning.hpp>
@@ -262,7 +263,17 @@ namespace engine::deform {
 
 		// The non-trigger parts near the cloth as colliders, each with where it
 		// was at the last step (`LastFrames`, updated here) so it is swept.
-		void Collect(ecs::Store &store, GroupState &state, float margin, std::vector<Collider> &out) {
+		// With `push`, each dynamic part's collider carries its mass so the
+		// cloth can push it back; `bodies` gets each collider's part.
+		void Collect(
+			ecs::Store &store,
+			GroupState &state,
+			float margin,
+			bool push,
+			std::vector<Collider> &out,
+			std::vector<ecs::Entity> &bodies
+		) {
+			bodies.clear();
 			out.clear();
 			std::map<uint64_t, CFrame> seen;
 			if (state.System.Positions.empty()) return;
@@ -322,7 +333,12 @@ namespace engine::deform {
 						shape.Size = collider.Extent;
 						break;
 					}
+					if (push)
+						if (const scene::RigidBody *body = store.Get<scene::RigidBody>(entity);
+							body != nullptr && body->Kind == scene::BodyKind::Dynamic)
+							shape.Mass = std::max(body->Mass, 1e-6f);
 					out.push_back(shape);
+					bodies.push_back(entity);
 				}
 			);
 			state.LastFrames.clear();
@@ -533,8 +549,16 @@ namespace engine::deform {
 					tear = tear == 0.0f ? row->TearStretch : std::min(tear, row->TearStretch);
 			settings.TearStretch = tear;
 
+			std::vector<ecs::Entity> colliderParts;
 			if (settingsRow.CollideWithParts)
-				Collect(store, state, 2.0f + settingsRow.Thickness, colliders);
+				Collect(
+					store,
+					state,
+					2.0f + settingsRow.Thickness,
+					settingsRow.PushParts,
+					colliders,
+					colliderParts
+				);
 			else
 				colliders.clear();
 			const scene::DeformColliderGroup *colliderGroup = store.Get<scene::DeformColliderGroup>(group);
@@ -567,6 +591,12 @@ namespace engine::deform {
 			}
 			state.Substep = dt / float(settings.Substeps);
 			state.Torn += state.System.Step(dt, settings, colliders);
+			// What the cloth was pushed by, it pushes back.
+			for (size_t c = 0; c < colliderParts.size() && c < state.System.ColliderImpulses.size(); ++c)
+				if (colliders[c].Mass > 0.0f && state.System.ColliderImpulses[c].MagnitudeSquared() > 0.0f)
+					(void)physics::ApplyImpulse(
+						store, colliderParts[c], state.System.ColliderImpulses[c] * -1.0f
+					);
 			++stepped;
 			if (present) Publish(store, state, settingsRow.ShowParticles, settingsRow.Thickness);
 		}

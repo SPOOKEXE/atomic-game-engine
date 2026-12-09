@@ -3078,6 +3078,7 @@ declare extern type ClothGroup extends Instance with
 	Iterations: number
 	LocalInertia: number
 	ParticleSpeedLimit: number
+	PushParts: boolean
 	SelfCollision: boolean
 	ShowParticles: boolean
 	Substeps: number
@@ -3231,6 +3232,7 @@ declare extern type MeshCloth extends Instance with
 	MaxDistance: number
 	ParticleSpeedLimit: number
 	ProxyEdge: number
+	PushParts: boolean
 	RegionAttribute: number
 	Resolution: number
 	Rigidity: number

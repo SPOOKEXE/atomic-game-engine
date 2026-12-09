@@ -98,6 +98,7 @@ namespace engine::scene {
 			)
 		);
 		ecs::Classes::Property<&ClothGroup::ShowParticles>(group, "ShowParticles");
+		ecs::Classes::Property<&ClothGroup::PushParts>(group, "PushParts");
 		RegisterColliderGroupProperty(group);
 		RegisterInertiaProperties(group);
 		TagDeclaredProperties(group, core::Name("Physics"));

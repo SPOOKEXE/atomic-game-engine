@@ -77,7 +77,10 @@ namespace engine::scene {
 		// actually collides, to see where it clips.
 		bool ShowParticles = false;
 		ClothCollisionMode CollisionMode = ClothCollisionMode::Point;
-		uint8_t Reserved[3] = {};
+		// Push back the unanchored parts it meets, by the momentum their
+		// contacts give it: bricks heaped on a sheet rest on it and sag it.
+		bool PushParts = false;
+		uint8_t Reserved[2] = {};
 	};
 
 	// The ClothLattice row: one grid of particles and its cloth material.

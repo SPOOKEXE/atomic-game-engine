@@ -200,6 +200,7 @@ namespace engine::scene {
 		);
 		ecs::Classes::Property<&MeshCloth::RegionAttribute>(cloth, "RegionAttribute");
 		ecs::Classes::Property<&MeshCloth::ShowParticles>(cloth, "ShowParticles");
+		ecs::Classes::Property<&MeshCloth::PushParts>(cloth, "PushParts");
 		RegisterColliderGroupProperty(cloth);
 		RegisterInertiaProperties(cloth);
 		RegisterClothLimitProperties(cloth);

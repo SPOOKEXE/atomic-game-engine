@@ -290,3 +290,38 @@ TEST_CASE("a rotating cluster turns its lump with it instead of lagging as a tra
 			) < 1e-3f
 		);
 }
+
+TEST_CASE("a collider with mass is told the momentum its contacts gave the particles", "[deform]") {
+	// A ball held pressed into a sheet held at its rim: each step its contacts
+	// push particles down, so the ball, given the opposite, would be held up.
+	ParticleSystem system;
+	const int side = 17;
+	for (int r = 0; r < side; ++r)
+		for (int c = 0; c < side; ++c) {
+			const bool rim = r == 0 || c == 0 || r == side - 1 || c == side - 1;
+			system.AddParticle(Vector3(float(c - 8) * 0.25f, 0, float(r - 8) * 0.25f), rim ? 0.0f : 100.0f);
+		}
+	for (int r = 0; r < side; ++r)
+		for (int c = 0; c < side; ++c) {
+			const uint32_t p = uint32_t(r * side + c);
+			if (c + 1 < side) system.Connect(p, p + 1, 1e-3f, LinkKind::Stretch);
+			if (r + 1 < side) system.Connect(p, p + uint32_t(side), 1e-3f, LinkKind::Stretch);
+		}
+	Collider ball;
+	ball.Size = Vector3(0.8f, 0, 0);
+	ball.Frame = CFrame(Vector3(0, 0.6f, 0));
+	ball.Mass = 5.0f;
+	Settings settings;
+	settings.Substeps = 8;
+	Vector3 total;
+	for (int i = 0; i < 60; ++i) {
+		system.Step(1.0f / 60.0f, settings, std::span(&ball, 1));
+		REQUIRE(system.ColliderImpulses.size() == 1);
+		total = total + system.ColliderImpulses[0];
+	}
+	CHECK(total.Y < -0.1f);
+	// A collider without mass is told nothing.
+	ball.Mass = 0.0f;
+	system.Step(1.0f / 60.0f, settings, std::span(&ball, 1));
+	CHECK(system.ColliderImpulses[0].MagnitudeSquared() == 0.0f);
+}

@@ -22,6 +22,20 @@
 --   soft ball a soft ball (MeshSoftBody) in a cloth cover sewn at its poles,
 --             thrown up with a spin every ten seconds; it bounces, the soft
 --             body wobbles and the cover flaps and settles round it
+--
+-- A second row behind the first:
+--
+--   trampoline a sheet stretched on a frame that pushes back on what it
+--             meets (PushParts): bricks fired at it from all sides for half a
+--             minute bounce off it, then lie in a heap on it, sagging it
+--   tablecloth a cloth on a table under four cups that rest on it, pulled
+--             slowly by one edge (the cups ride along) and then yanked (the
+--             cups stay), the cloth put back between
+--   layers    a shirt and a coat (MeshCloth layers 0 and 1) dropped over one
+--             ball: the coat rests on the shirt, kept off by both thicknesses
+--   pinch     a sheet held between two halves of one body (two spheres
+--             labelled as two regions) that close until they overlap: the
+--             sheet lies on the middle of the fold, as cloth in a hip crease
 --   spinner   eight thin strips round a ball's middle, each with a heavy
 --             patch sewn to its end, hang still, then the ball spins up to
 --             two turns a second and they fly out, and it slows again: seen
@@ -345,6 +359,206 @@ for k, pole in { 1, -1 } do
 end
 local THROW_PERIOD = 10
 
+-- The second row, on a floor of its own behind the first.
+Block("BackFloor", Vector3.new(0, -0.5, 40), Vector3.new(96, 1, 36), GREY)
+
+-- Trampoline: a sheet held along all four sides on a frame, pushing back on
+-- the bricks it meets.
+local TRAMPOLINE = Vector3.new(-30, 0, 40)
+local TRAMPOLINE_SIZE = 10
+for k, corner in { Vector3.new(-1, 0, -1), Vector3.new(1, 0, -1), Vector3.new(-1, 0, 1), Vector3.new(1, 0, 1) } do
+	Block(`TrampolineLeg{k}`, TRAMPOLINE + corner * (TRAMPOLINE_SIZE / 2 + 0.2) + Vector3.new(0, 2.5, 0), Vector3.new(0.4, 5, 0.4), IRON)
+end
+local trampolineGroup = Group("Trampoline")
+trampolineGroup.PushParts = true
+trampolineGroup.Substeps = 12
+trampolineGroup.Iterations = 2
+trampolineGroup.Thickness = 0.08
+local trampoline = Lattice(trampolineGroup, "TrampolineSheet", CFrame.new(TRAMPOLINE + Vector3.new(0, 5, 0)) * FLAT, Vector2.new(TRAMPOLINE_SIZE, TRAMPOLINE_SIZE), Vector2.new(30, 30), Color3.fromRGB(70, 160, 120))
+trampoline.Elasticity = 0.35
+for _, edge in { Enum.ClothEdge.Top, Enum.ClothEdge.Bottom, Enum.ClothEdge.Left, Enum.ClothEdge.Right } do
+	Edge(trampoline, edge, nil)
+end
+local bricks: { Part } = {}
+local BRICK_COUNT, BRICK_PERIOD = 120, 0.25
+local function FireBrick(k: number)
+	-- From somewhere above the sheet, at 10 to 120 studs a second toward a
+	-- point on it.
+	local angle, lift = (k * 2.39996) % (2 * math.pi), 0.4 + 0.5 * ((k * 0.618) % 1)
+	local from = TRAMPOLINE + Vector3.new(math.cos(angle) * 12 * (1 - lift), 5 + 12 * lift, math.sin(angle) * 12 * (1 - lift))
+	local aim = TRAMPOLINE + Vector3.new(((k * 0.37) % 1 - 0.5) * 6, 5, ((k * 0.71) % 1 - 0.5) * 6)
+	local brick = Instance.new("Part")
+	brick.Name = `Brick{k}`
+	brick.Size = Vector3.new(0.6, 0.3, 0.4)
+	brick.Position = from
+	brick.Color = Color3.fromRGB(180, 80 + (k * 37) % 120, 60)
+	brick.Anchored = false
+	brick.Parent = workspace
+	local speed = 10 + (k * 53) % 111
+	brick:SetLinearVelocity((aim - from).Unit * speed)
+	table.insert(bricks, brick)
+end
+
+-- Tablecloth: a cloth on a table, four cups resting on it; one edge pulled.
+local TABLE = Vector3.new(-8, 0, 40)
+local TABLE_TOP = 4
+Block("Table", TABLE + Vector3.new(0, TABLE_TOP / 2, 0), Vector3.new(8, TABLE_TOP, 5), Color3.fromRGB(120, 90, 60))
+local tableGroup = Group("Tablecloth")
+tableGroup.PushParts = true
+tableGroup.Friction = 0.8
+tableGroup.Substeps = 10
+tableGroup.Thickness = 0.05
+local CLOTH_AT = CFrame.new(TABLE + Vector3.new(0.5, TABLE_TOP + 0.1, 0)) * FLAT
+local tablecloth = Lattice(tableGroup, "Tablecloth", CLOTH_AT, Vector2.new(9, 6), Vector2.new(36, 24), Color3.fromRGB(235, 235, 240))
+local puller = Handle("TableclothPuller", TABLE + Vector3.new(5, TABLE_TOP + 0.1, 0))
+Edge(tablecloth, Enum.ClothEdge.Right, puller)
+local CUP_PLACES = { Vector3.new(-2, 0, -1.2), Vector3.new(-2, 0, 1.2), Vector3.new(1, 0, -1.2), Vector3.new(1, 0, 1.2) }
+local cups: { Part } = {}
+local function PlaceCups()
+	for k, place in CUP_PLACES do
+		local cup = cups[k]
+		if cup == nil then
+			cup = Instance.new("Part")
+			cup.Name = `Cup{k}`
+			cup.Shape = Enum.PartType.Cylinder
+			cup.Size = Vector3.new(1, 0.8, 0.8)
+			cup.Color = Color3.fromRGB(240, 210, 90)
+			cup.Anchored = false
+			cup.Parent = workspace
+			cups[k] = cup
+		end
+		cup.CFrame = CFrame.new(TABLE + place + Vector3.new(0, TABLE_TOP + 0.65, 0)) * CFrame.Angles(0, 0, math.pi / 2)
+		cup:SetLinearVelocity(Vector3.zero)
+		cup:SetAngularVelocity(Vector3.zero)
+	end
+end
+PlaceCups()
+-- A 12 second cycle: settle 1 s, a slow pull of 3.6 studs over 6 s, put back
+-- at 8 s, then a yank of 9 studs in 0.15 s at 9 s.
+local function PullerAt(t: number): Vector3
+	local c = t % 12
+	local start = TABLE + Vector3.new(5, TABLE_TOP + 0.1, 0)
+	if c < 1 then
+		return start
+	elseif c < 7 then
+		return start + Vector3.new((c - 1) * 0.6, 0, 0)
+	elseif c < 8 then
+		return start + Vector3.new(3.6, 0, 0)
+	elseif c < 9 then
+		return start
+	end
+	return start + Vector3.new(math.min((c - 9) / 0.15, 1) * 9, 0, 0)
+end
+local cupStart: { Vector3 } = {}
+local tablePhase = ""
+
+-- Layers: a shirt and a coat of the same mesh dropped over one ball.
+local LAYERS = Vector3.new(12, 0, 40)
+local layerBall = Ball("LayerBall", LAYERS + Vector3.new(0, 2.5, 0), 4, Color3.fromRGB(200, 150, 120))
+local layerCloths: { MeshCloth } = {}
+for k, spec in { { "Shirt", 6, Color3.fromRGB(240, 240, 240), 0 }, { "Coat", 6.6, Color3.fromRGB(60, 80, 140), 1 } } do
+	local plane = Instance.new("MeshPart")
+	plane.Name = `Layer{spec[1]}`
+	plane.MeshId = "engine.Plane"
+	plane.Anchored = true
+	plane.CanCollide = false
+	plane.Size = Vector3.new(spec[2], 0.1, spec[2])
+	plane.CFrame = CFrame.new(LAYERS + Vector3.new(0, 5.2 + k * 0.6, 0))
+	plane.Color = spec[3]
+	plane.Parent = workspace
+	local cloth = Instance.new("MeshCloth")
+	cloth.Name = `{spec[1]}Cloth`
+	cloth.Resolution = 4
+	cloth.Body = layerBall
+	cloth.Layer = spec[4]
+	cloth.Friction = 0.7
+	cloth.Thickness = 0.06
+	cloth.Substeps = 10
+	cloth.ShowParticles = SHOW_PARTICLES
+	cloth.Parent = plane
+	table.insert(layerCloths, cloth)
+end
+
+-- Pinch: one body of two spheres, labelled 1 and 2 in attribute 0's fourth
+-- component, closing until they overlap 0.2, a sheet between them.
+local PINCH = Vector3.new(32, 0, 40)
+local PINCH_CENTRE = PINCH + Vector3.new(0, 5, 0)
+local pinchMesh = Instance.new("EditableMesh")
+local PINCH_ROWS, PINCH_COLUMNS = 12, 24
+local pinchLocal: { Vector3 } = {}
+for side = 1, 2 do
+	local first = (side - 1) * (PINCH_ROWS + 1) * (PINCH_COLUMNS + 1)
+	for r = 0, PINCH_ROWS do
+		for c = 0, PINCH_COLUMNS do
+			local theta, phi = math.pi * r / PINCH_ROWS, 2 * math.pi * c / PINCH_COLUMNS
+			local unit = Vector3.new(math.sin(theta) * math.cos(phi), math.cos(theta), math.sin(theta) * math.sin(phi))
+			local v = pinchMesh:AddVertex(unit * 1.5, unit)
+			pinchMesh:SetVertexAttribute(v, 0, { 0, 0, 0, side })
+			table.insert(pinchLocal, unit * 1.5)
+		end
+	end
+	local stride = PINCH_COLUMNS + 1
+	for r = 0, PINCH_ROWS - 1 do
+		for c = 0, PINCH_COLUMNS - 1 do
+			local a = first + r * stride + c
+			pinchMesh:AddTriangle(a, a + stride, a + 1)
+			pinchMesh:AddTriangle(a + 1, a + stride, a + stride + 1)
+		end
+	end
+end
+-- Two loose corners (in no triangle) hold the mesh's box at 7 x 3 x 3, so
+-- fitting it to the part's size never rescales the halves as they move.
+pinchMesh:AddVertex(Vector3.new(-3.5, -1.5, -1.5))
+pinchMesh:AddVertex(Vector3.new(3.5, 1.5, 1.5))
+local pinchBody = Instance.new("MeshPart")
+pinchBody.Name = "PinchBody"
+pinchBody.MeshId = pinchMesh.ContentId
+pinchBody.Anchored = true
+pinchBody.CanCollide = false
+pinchBody.Size = Vector3.new(7, 3, 3)
+pinchBody.Position = PINCH_CENTRE
+pinchBody.Color = Color3.fromRGB(220, 170, 140)
+pinchBody.Parent = workspace
+-- Each half's centre this far either side of the middle (1.5 radius).
+local function PinchGap(t: number): number
+	local c = t % 8
+	local closed = if c < 3 then c / 3 elseif c < 5 then 1 else 1 - (c - 5) / 3
+	return 1.5 + 0.4 - closed * 0.5
+end
+local function PlacePinch(offset: number)
+	local half = (PINCH_ROWS + 1) * (PINCH_COLUMNS + 1)
+	for i, p in pinchLocal do
+		local side = if i <= half then -1 else 1
+		pinchMesh:SetVertexPosition(i - 1, p + Vector3.new(side * offset, 0, 0))
+	end
+end
+PlacePinch(PinchGap(0))
+local pinchSheetPart = Instance.new("MeshPart")
+pinchSheetPart.Name = "PinchSheet"
+pinchSheetPart.MeshId = "engine.Plane"
+pinchSheetPart.Anchored = true
+pinchSheetPart.CanCollide = false
+pinchSheetPart.Size = Vector3.new(2.4, 0.05, 2.4)
+pinchSheetPart.CFrame = CFrame.new(PINCH_CENTRE) * CFrame.Angles(0, 0, math.pi / 2)
+pinchSheetPart.Color = Color3.fromRGB(90, 140, 230)
+pinchSheetPart.Parent = workspace
+local pinchCloth = Instance.new("MeshCloth")
+pinchCloth.Name = "PinchCloth"
+pinchCloth.Resolution = 3
+pinchCloth.Body = pinchBody
+pinchCloth.RegionAttribute = 0
+pinchCloth.Gravity = Vector3.zero
+pinchCloth.Thickness = 0.04
+pinchCloth.Substeps = 8
+pinchCloth.ShowParticles = SHOW_PARTICLES
+pinchCloth.Parent = pinchSheetPart
+for _, y in { -1.2, 1.2 } do
+	local pin = Instance.new("ClothPin")
+	pin.Center = Vector3.new(y, 0, 0)
+	pin.Radius = 0.15
+	pin.Parent = pinchCloth
+end
+
 -- Spinner: a ball on a post, eight strips round its middle with weights.
 local SPIN = Vector3.new(-20, 0, 13)
 local SPIN_CENTRE = SPIN + Vector3.new(0, 8, 0)
@@ -436,6 +650,32 @@ local function Top(points: { Vector3 }): number
 end
 
 local function Measure(now: number)
+	-- Trampoline: bricks under the sheet, how far it sags, its largest stretch.
+	local below = 0
+	for _, brick in bricks do
+		local p = brick.Position - TRAMPOLINE
+		if math.abs(p.X) < TRAMPOLINE_SIZE / 2 and math.abs(p.Z) < TRAMPOLINE_SIZE / 2 and p.Y < 3 then
+			below += 1
+		end
+	end
+	local sheet = trampoline:GetParticles()
+	local sag = 0
+	for _, p in sheet do
+		sag = math.max(sag, TRAMPOLINE.Y + 5 - p.Y)
+	end
+	print(`trampoline: {#bricks} bricks, {below} through the sheet, sag {string.format("%.2f", sag)}, largest stretch {string.format("%.1f", Strain(trampoline, 30, 30, TRAMPOLINE_SIZE / 29, TRAMPOLINE_SIZE / 29) * 100)}%`)
+	-- Layers: the coat's crown over the shirt's.
+	local shirt, coat = layerCloths[1]:GetDeformedVertices(), layerCloths[2]:GetDeformedVertices()
+	print(`layers: coat crown {string.format("%.3f", Top(coat) - Top(shirt))} above the shirt's (both thicknesses 0.12), shirt deepest inside the ball {string.format("%.3f", Deepest(shirt, layerBall.Position, 2))}`)
+	-- Pinch: how far the sheet strays from the middle of the fold.
+	local widest = 0
+	for _, p in pinchCloth:GetDeformedVertices() do
+		local local_ = p - PINCH_CENTRE
+		if math.abs(local_.Y) < 0.8 and math.abs(local_.Z) < 0.8 then
+			widest = math.max(widest, math.abs(local_.X))
+		end
+	end
+	print(`pinch: halves {string.format("%.2f", PinchGap(now) * 2 - 3)} apart, sheet strays {string.format("%.3f", widest)} from the middle`)
 	local spinWorst, spinReach = 0, 0
 	for _, strip in strips do
 		spinWorst = math.max(spinWorst, (Strain(strip, 3, 20, STRIP_WIDTH / 2, STRIP_LENGTH / 19)))
@@ -485,6 +725,33 @@ RunService.Heartbeat:Connect(function(dt: number)
 	for k, hand in rubEnds do
 		hand.Position = RubEnd(k, elapsed)
 	end
+	-- Trampoline: a brick every quarter second for half a minute.
+	if #bricks < BRICK_COUNT and elapsed > #bricks * BRICK_PERIOD + 1 then
+		FireBrick(#bricks + 1)
+	end
+	-- Tablecloth: pull, put back, yank; the cups' travel against the pull's.
+	puller.Position = PullerAt(elapsed)
+	local cycle = elapsed % 12
+	local phase = if cycle < 7 then "slow" elseif cycle < 9 then "back" else "yank"
+	if phase ~= tablePhase then
+		if tablePhase == "slow" or tablePhase == "yank" then
+			local moved = 0
+			for k, cup in cups do
+				moved += (cup.Position - cupStart[k]).Magnitude / #cups
+			end
+			print(`tablecloth: {tablePhase} pull of {if tablePhase == "slow" then 3.6 else 9} studs moved the cups {string.format("%.2f", moved)} on average`)
+		end
+		if phase == "back" then
+			tablecloth:Reset()
+			PlaceCups()
+		end
+		for k, cup in cups do
+			cupStart[k] = cup.Position
+		end
+		tablePhase = phase
+	end
+	-- Pinch: the two halves close and open.
+	PlacePinch(PinchGap(elapsed))
 	spinAngle += SpinRate(elapsed) * 2 * math.pi * dt
 	spinBall.CFrame = CFrame.new(SPIN_CENTRE) * CFrame.Angles(0, spinAngle, 0)
 
@@ -522,6 +789,10 @@ local VIEWS = {
 	metal = CFrame.lookAt(METAL + Vector3.new(0, 8, 15), METAL + Vector3.new(0, 2.5, 0)),
 	soft = CFrame.lookAt(SOFT + Vector3.new(4, 9, -20), SOFT + Vector3.new(0, 6, 0)),
 	spinner = CFrame.lookAt(SPIN_CENTRE + Vector3.new(0, 16, 0.01), SPIN_CENTRE),
+	trampoline = CFrame.lookAt(TRAMPOLINE + Vector3.new(12, 12, 14), TRAMPOLINE + Vector3.new(0, 4, 0)),
+	tablecloth = CFrame.lookAt(TABLE + Vector3.new(8, 9, 9), TABLE + Vector3.new(0, 4, 0)),
+	layers = CFrame.lookAt(LAYERS + Vector3.new(0, 7, 10), LAYERS + Vector3.new(0, 3, 0)),
+	pinch = CFrame.lookAt(PINCH_CENTRE + Vector3.new(0, 3, 6), PINCH_CENTRE),
 }
 local starterPlayerScripts = game:GetService("StarterPlayer"):FindFirstChild("StarterPlayerScripts")
 assert(starterPlayerScripts ~= nil, "the starter player scripts container is missing")

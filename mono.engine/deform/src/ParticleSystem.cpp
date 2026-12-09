@@ -336,6 +336,7 @@ namespace engine::deform {
 		const float h = dt / float(substeps);
 
 		Touching.assign(Positions.size(), 0);
+		ColliderImpulses.assign(colliders.size(), Vector3());
 
 		// A shape that jumped further than the sweep limit is where it landed
 		// for the whole step.
@@ -533,7 +534,9 @@ namespace engine::deform {
 			// last pass undoing the other. Links against shapes first, so the
 			// particles' own test has the last word.
 			if (settings.EdgeCollision) CollideEdges(settings, colliders, from, to);
-			Collide(settings, colliders, from, to, iteration + 1 == std::clamp(settings.Iterations, 1, 64));
+			Collide(
+				settings, colliders, from, to, iteration + 1 == std::clamp(settings.Iterations, 1, 64), h
+			);
 		}
 
 		// Contact has had the last word in the loop; a held region volume gets
@@ -556,7 +559,7 @@ namespace engine::deform {
 		// A partial pull may have drawn a particle into a shape.
 		if (!settings.PullFirst &&
 			std::any_of(Anchors.begin(), Anchors.end(), [](const Anchor &a) { return a.Strength < 1.0f; }))
-			Collide(settings, colliders, from, to, true);
+			Collide(settings, colliders, from, to, true, h);
 		if (settings.SelfCollision) CollideSelf(settings.Thickness, settings.Friction);
 	}
 
@@ -603,7 +606,7 @@ namespace engine::deform {
 	}
 
 	void ParticleSystem::Collide(
-		const Settings &settings, std::span<const Collider> colliders, float from, float to, bool rub
+		const Settings &settings, std::span<const Collider> colliders, float from, float to, bool rub, float h
 	) {
 		// Each particle is taken into the shape's own frame: where it began
 		// the substep through where the shape was then, where it is now
@@ -614,7 +617,8 @@ namespace engine::deform {
 		const size_t n = Positions.size();
 		const float grow = settings.Thickness;
 		const float mu = std::max(0.0f, settings.Friction);
-		for (const Collider &collider : colliders) {
+		for (size_t ci = 0; ci < colliders.size(); ++ci) {
+			const Collider &collider = colliders[ci];
 			const CFrame end = collider.From ? Between(*collider.From, collider.Frame, to) : collider.Frame;
 			const CFrame start =
 				collider.From ? Between(*collider.From, collider.Frame, from) : collider.Frame;
@@ -674,7 +678,13 @@ namespace engine::deform {
 					const Vector3 slide = motion - n0 * motion.Dot(n0);
 					placed = Rub(placed, slide, Pushes[i], mu);
 				}
-				Positions[i] = end.PointToWorldSpace(placed);
+				const Vector3 moved = end.PointToWorldSpace(placed);
+				// The momentum this contact gave the particle, for a shape that
+				// can be pushed back.
+				if (collider.Mass > 0.0f && h > 0.0f)
+					ColliderImpulses[ci] =
+						ColliderImpulses[ci] + (moved - Positions[i]) / (InverseMasses[i] * h);
+				Positions[i] = moved;
 				Touching[i] = 1;
 			}
 		}

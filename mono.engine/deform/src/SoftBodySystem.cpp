@@ -12,6 +12,7 @@
 #include <engine/deform/SoftBodySystem.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/physics/BodyMotion.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Enums.hpp>
 #include <engine/scene/Part.hpp>
@@ -138,6 +139,7 @@ namespace engine::deform {
 			// regions come from.
 			bool ShowParticles = false;
 			bool EdgeCollision = false;
+			bool PushParts = false;
 			int32_t RegionAttribute = -1;
 			// The inertia block and, for a MeshCloth, its limits.
 			scene::DeformInertia Inertia;
@@ -462,10 +464,20 @@ namespace engine::deform {
 
 		// The non-trigger parts near the body as colliders, each swept from
 		// where it was at the last step (`last`, updated here).
+		// The parts near the body, but `skip` (the part a body is the soft
+		// copy of); with `push`, a dynamic part's collider carries its mass so
+		// the body can push it back. `parts` gets each collider's part.
 		std::vector<Collider> Colliders(
-			ecs::Store &store, const ParticleSystem &system, float margin, std::map<uint64_t, CFrame> &last
+			ecs::Store &store,
+			const ParticleSystem &system,
+			float margin,
+			std::map<uint64_t, CFrame> &last,
+			ecs::Entity skip,
+			bool push,
+			std::vector<ecs::Entity> &parts
 		) {
 			std::vector<Collider> out;
+			parts.clear();
 			std::map<uint64_t, CFrame> seen;
 			if (system.Positions.empty()) {
 				last.clear();
@@ -481,7 +493,7 @@ namespace engine::deform {
 					const scene::Transform &transform,
 					const scene::Collider &collider,
 					const scene::Bounds &bounds) {
-					if (collider.Trigger) return;
+					if (collider.Trigger || entity == skip) return;
 					const Vector3 &c = transform.Frame.Position;
 					const float r = Length(bounds.HalfExtent) + margin;
 					const float memory = r + SWEEP_REACH;
@@ -515,7 +527,12 @@ namespace engine::deform {
 						shape.Shape = ColliderShape::Box;
 						shape.Size = collider.Extent;
 					}
+					if (push)
+						if (const scene::RigidBody *rigid = store.Get<scene::RigidBody>(entity);
+							rigid != nullptr && rigid->Kind == scene::BodyKind::Dynamic)
+							shape.Mass = std::max(rigid->Mass, 1e-6f);
 					out.push_back(shape);
+					parts.push_back(entity);
 				}
 			);
 			last = std::move(seen);
@@ -906,6 +923,7 @@ namespace engine::deform {
 			job.ShowParticles = cloth.ShowParticles;
 			job.EdgeCollision = cloth.CollisionMode == scene::ClothCollisionMode::Edge;
 			job.RegionAttribute = cloth.RegionAttribute;
+			job.PushParts = cloth.PushParts;
 			if (const auto *inertia = store.Get<scene::DeformInertia>(e)) job.Inertia = *inertia;
 			if (const auto *limits = store.Get<scene::ClothLimits>(e)) job.Limits = *limits;
 			if (cloth.Body != ecs::NULL_ENTITY && store.Alive(cloth.Body)) EnsureBuiltin(store, cloth.Body);
@@ -1265,24 +1283,18 @@ namespace engine::deform {
 			settings.Substeps = std::clamp(row.Substeps, 1, 64);
 			settings.Iterations = std::clamp(row.Iterations, 1, 64);
 			std::vector<Collider> colliders;
+			std::vector<ecs::Entity> colliderParts;
 			const scene::DeformColliderGroup *colliderGroup = store.Get<scene::DeformColliderGroup>(body);
 			if (row.CollideWithParts) {
-				colliders = Colliders(store, system, 1.0f + row.Thickness, state.LastFrames);
-				// Never collide with the part this body is the soft copy of.
-				if (const scene::Collider *own = store.Get<scene::Collider>(row.Mesh)) {
-					(void)own;
-					const scene::Transform *transform = store.Get<scene::Transform>(row.Mesh);
-					colliders.erase(
-						std::remove_if(
-							colliders.begin(),
-							colliders.end(),
-							[&](const Collider &c) {
-								return transform && c.Frame.Position == transform->Frame.Position;
-							}
-						),
-						colliders.end()
-					);
-				}
+				colliders = Colliders(
+					store,
+					system,
+					1.0f + row.Thickness,
+					state.LastFrames,
+					row.Mesh,
+					job.PushParts,
+					colliderParts
+				);
 			}
 			detail::AppendDeformColliders(
 				store,
@@ -1485,6 +1497,10 @@ namespace engine::deform {
 			} else {
 				torn = system.Step(dt, settings, colliders);
 			}
+			// What the body was pushed by, it pushes back.
+			for (size_t c = 0; c < colliderParts.size() && c < system.ColliderImpulses.size(); ++c)
+				if (colliders[c].Mass > 0.0f && system.ColliderImpulses[c].MagnitudeSquared() > 0.0f)
+					(void)physics::ApplyImpulse(store, colliderParts[c], system.ColliderImpulses[c] * -1.0f);
 			if (state.Tissue) detail::ShapeTissueMotion(system, *state.Tissue, regionInputs, job.Support);
 			if (torn > 0) {
 				// Let go of a torn edge's ends so the tear gapes instead of
@@ -1507,10 +1523,9 @@ namespace engine::deform {
 				// whichever way the mesh happens to be wound.
 				if (!state.FacesBody) {
 					float facing = 0.0f;
-					const auto &indices = state.Topology.Indices;
-					for (size_t t = 0; t + 2 < indices.size(); t += 3) {
-						const Vector3 a = drawn[indices[t]], b = drawn[indices[t + 1]],
-									  c = drawn[indices[t + 2]];
+					for (size_t t = 0; t + 2 < welded.size(); t += 3) {
+						const Vector3 a = drawn[welded[t]], b = drawn[welded[t + 1]],
+									  c = drawn[welded[t + 2]];
 						const auto hit = bodySurface->Nearest((a + b + c) / 3.0f, 1.0f);
 						if (hit) facing += (b - a).Cross(c - a).Dot(hit->Normal);
 					}

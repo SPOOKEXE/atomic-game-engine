@@ -142,6 +142,10 @@ namespace engine::deform {
 		// is swept against it in its own frame, so a shape faster than its
 		// size a frame still meets what it passes.
 		std::optional<CFrame> From;
+		// Above 0, the shape can be pushed back: Step adds up the momentum
+		// its contacts gave the particles in `ColliderImpulses`, for the caller
+		// to give the shape the opposite.
+		float Mass = 0.0f;
 	};
 
 	// Forces, damping, substeps and contact rules for one ParticleSystem::Step.
@@ -200,6 +204,10 @@ namespace engine::deform {
 		// Per particle, an acceleration added to gravity (a turning frame's
 		// outward pull); empty for none.
 		std::vector<Vector3> Accelerations;
+		// Per collider of the last step, the momentum its contacts gave the
+		// particles (particle mass times studs a second), for colliders with
+		// a Mass; the shape takes the opposite.
+		std::vector<Vector3> ColliderImpulses;
 		// Per particle, whether it touched a collider during the last step;
 		// contact the solver does not own (a body's surface) sets it too.
 		std::vector<uint8_t> Touching;
@@ -247,7 +255,12 @@ namespace engine::deform {
 		Substep(float h, const Settings &settings, std::span<const Collider> colliders, float from, float to);
 		// `rub` applies friction (the substep's last pass).
 		void Collide(
-			const Settings &settings, std::span<const Collider> colliders, float from, float to, bool rub
+			const Settings &settings,
+			std::span<const Collider> colliders,
+			float from,
+			float to,
+			bool rub,
+			float h
 		);
 		void
 		CollideEdges(const Settings &settings, std::span<const Collider> colliders, float from, float to);

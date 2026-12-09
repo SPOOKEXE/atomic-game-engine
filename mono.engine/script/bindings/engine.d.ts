@@ -2811,6 +2811,7 @@ declare interface ClothGroup extends Instance {
 	Iterations: number;
 	LocalInertia: number;
 	ParticleSpeedLimit: number;
+	PushParts: boolean;
 	SelfCollision: boolean;
 	ShowParticles: boolean;
 	Substeps: number;
@@ -2963,6 +2964,7 @@ declare interface MeshCloth extends Instance {
 	MaxDistance: number;
 	ParticleSpeedLimit: number;
 	ProxyEdge: number;
+	PushParts: boolean;
 	RegionAttribute: number;
 	Resolution: number;
 	Rigidity: number;
