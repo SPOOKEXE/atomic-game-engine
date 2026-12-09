@@ -3,7 +3,8 @@
 //
 // Along the way: the tree queries on a detached subtree, a clone, the tree
 // signals delivered at the barrier, `DescendantRemoving` fired while the
-// leaving instance is still there, a Heartbeat connection that disconnects
+// leaving instance is still there, a `ChildRemoved` handler reading the name of
+// a child destroyed before the barrier, a Heartbeat connection that disconnects
 // itself, and a destroy that takes the listeners with the rows. The same
 // scenario runs in both languages, because a method or signal one VM has and
 // the other lacks is a game that breaks when somebody switches.
@@ -47,7 +48,9 @@ namespace {
 			local shelf = Instance.new('Part', workspace)
 			shelf.Name = 'Shelf'
 			shelf.ChildAdded:Connect(function(child) note('shelf+' .. child.Name) end)
-			shelf.ChildRemoved:Connect(function() note('shelf-removed') end)
+			shelf.ChildRemoved:Connect(function(child)
+				note('shelf-removed:' .. child.Name .. (child.Parent == nil and ':nil' or ':set'))
+			end)
 			workspace.DescendantRemoving:Connect(function(leaving)
 				local intact = leaving:IsDescendantOf(workspace) and leaving.Parent ~= nil
 				note((intact and 'removing:' or 'gone:') .. leaving.Name)
@@ -121,7 +124,9 @@ namespace {
 			const shelf = Instance.new('Part', workspace);
 			shelf.Name = 'Shelf';
 			shelf.ChildAdded.Connect((child) => note('shelf+' + child.Name));
-			shelf.ChildRemoved.Connect(() => note('shelf-removed'));
+			shelf.ChildRemoved.Connect((child) =>
+				note('shelf-removed:' + child.Name + (child.Parent === null ? ':nil' : ':set'))
+			);
 			workspace.DescendantRemoving.Connect((leaving) => {
 				const intact = leaving.IsDescendantOf(workspace) && leaving.Parent !== null;
 				note((intact ? 'removing:' : 'gone:') + leaving.Name);
@@ -255,10 +260,11 @@ TEST_CASE("a script spawns, moves and destroys a crate", "[scripting][e2e]") {
 		CHECK(store.FindFirstChild(shelf, "Crate") == engine::ecs::NULL_ENTITY);
 		CHECK_FALSE(store.Alive(hinge));
 
-		// The shelf hears the child leave at the next barrier, and the hinge's
-		// listeners went with its row, so later beats raise nothing.
+		// The shelf hears the child leave at the next barrier, still able to
+		// read the destroyed child's name, and the hinge's listeners went with
+		// its row, so later beats raise nothing.
 		Beat(store, *runtime);
-		CHECK(Heard(store, "shelf-removed") == 1);
+		CHECK(Heard(store, "shelf-removed:Crate:nil") == 1);
 		Beat(store, *runtime);
 		CHECK(runtime->LastError().empty());
 	}

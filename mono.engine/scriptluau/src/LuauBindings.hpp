@@ -34,6 +34,7 @@
 #include <engine/script/DataCaptureBridge.hpp>
 #include <engine/script/DataLifecycleBridge.hpp>
 #include <engine/script/Debris.hpp>
+#include <engine/script/DepartedInstances.hpp>
 #include <engine/script/Debugger.hpp>
 #include <engine/script/EditableMeshJobs.hpp>
 #include <engine/script/Host.hpp>
@@ -171,6 +172,14 @@ namespace engine::script {
 		// first with an identical one - harmless, and still worth not doing
 		// once per connection.
 		bool RemovingHooked = false;
+
+		// Whether a removal signal (`DescendantRemoving`, `PlayerRemoving` or
+		// `CharacterRemoving`) is connected. The hook is also installed for
+		// `ChildRemoved`, which only needs `Departed` filled.
+		bool RemovingSignals = false;
+
+		// Names of instances that left the tree, readable until delivered.
+		DepartedInstances Departed;
 
 		// How many `World:ForEachParallel` bodies are running. Above zero, every
 		// binding that writes the world refuses through `RequireWorldWritable`.

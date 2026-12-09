@@ -2,6 +2,7 @@
 
 #include <engine/core/Log.hpp>
 #include <engine/script/Capabilities.hpp>
+#include <engine/script/InstanceShim.hpp>
 
 #include <lualib.h>
 #include <string>
@@ -18,8 +19,8 @@ namespace engine::script {
 		// list nobody drains. Idempotent, so the second connection is a store
 		// write of a bool it already holds.
 		void WatchTreeFor(LuauContext &context, SignalKind kind) {
-			if (kind == SignalKind::ChildAdded || kind == SignalKind::ChildRemoved ||
-				kind == SignalKind::DescendantAdded || kind == SignalKind::AncestryChanged) {
+			if (kind == SignalKind::ChildAdded || kind == SignalKind::DescendantAdded ||
+				kind == SignalKind::AncestryChanged) {
 				context.World->ObserveTree();
 				return;
 			}
@@ -29,8 +30,15 @@ namespace engine::script {
 				return;
 			}
 
-			if (kind != SignalKind::DescendantRemoving && kind != SignalKind::PlayerRemoving &&
-				kind != SignalKind::CharacterRemoving) {
+			// `ChildRemoved` is delivered at the barrier like the four above,
+			// and also needs the removal hook below to note each leaving
+			// instance's name, so a handler can read a destroyed child's `Name`.
+			if (kind == SignalKind::ChildRemoved) {
+				context.World->ObserveTree();
+			} else if (kind == SignalKind::DescendantRemoving || kind == SignalKind::PlayerRemoving ||
+					   kind == SignalKind::CharacterRemoving) {
+				context.RemovingSignals = true;
+			} else {
 				return;
 			}
 
@@ -51,6 +59,18 @@ namespace engine::script {
 			lua_State *state = context.State;
 			ecs::Store *world = context.World;
 			context.World->OnDescendantRemoving([state, world](ecs::Entity ancestor, ecs::Entity leaving) {
+				LuauContext &hooked = ContextOf(state);
+				// Once per leaving instance, from its own parent, and only while
+				// a tree pump will deliver and then drop the record.
+				if (world->TreeObserved() && world->ParentOf(leaving) == ancestor) {
+					hooked.Departed.Record(
+						leaving, {InstanceNameOf(*world, leaving), InstanceClassOf(*world, leaving)}
+					);
+				}
+				if (!hooked.RemovingSignals) {
+					return;
+				}
+
 				PushInstanceValue(state, leaving);
 
 				// **The error is logged rather than returned**, because there

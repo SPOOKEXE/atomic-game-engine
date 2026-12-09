@@ -26,6 +26,7 @@
 #include <engine/script/DataCaptureBridge.hpp>
 #include <engine/script/DataLifecycleBridge.hpp>
 #include <engine/script/Debris.hpp>
+#include <engine/script/DepartedInstances.hpp>
 #include <engine/script/EditableMeshJobs.hpp>
 #include <engine/script/InputEdges.hpp>
 #include <engine/script/NodeGraphService.hpp>
@@ -232,6 +233,14 @@ namespace engine::script {
 		// The store keeps one listener, so this is about not reinstalling an
 		// identical one per connection rather than about correctness.
 		bool RemovingHooked = false;
+
+		// Whether a removal signal (`DescendantRemoving`, `PlayerRemoving` or
+		// `CharacterRemoving`) is connected. The hook is also installed for
+		// `ChildRemoved`, which only needs `Departed` filled.
+		bool RemovingSignals = false;
+
+		// Names of instances that left the tree, readable until delivered.
+		DepartedInstances Departed;
 
 		JSClassID InstanceClass = 0;
 		JSClassID EnumItemClass = 0;

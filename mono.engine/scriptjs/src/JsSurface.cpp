@@ -160,8 +160,8 @@ namespace engine::script {
 		void WatchJsTreeFor(JSContext *context, SignalKind kind) {
 			JsContext &bound = JsOf(context);
 
-			if (kind == SignalKind::ChildAdded || kind == SignalKind::ChildRemoved ||
-				kind == SignalKind::DescendantAdded || kind == SignalKind::AncestryChanged) {
+			if (kind == SignalKind::ChildAdded || kind == SignalKind::DescendantAdded ||
+				kind == SignalKind::AncestryChanged) {
 				bound.World->ObserveTree();
 				return;
 			}
@@ -171,15 +171,36 @@ namespace engine::script {
 				return;
 			}
 
-			const bool removing = kind == SignalKind::DescendantRemoving ||
-								  kind == SignalKind::PlayerRemoving || kind == SignalKind::CharacterRemoving;
-			if (!removing || bound.RemovingHooked) {
+			// `ChildRemoved` is delivered at the barrier like the four above,
+			// and also needs the removal hook below to note each leaving
+			// instance's name, so a handler can read a destroyed child's `Name`.
+			if (kind == SignalKind::ChildRemoved) {
+				bound.World->ObserveTree();
+			} else if (kind == SignalKind::DescendantRemoving || kind == SignalKind::PlayerRemoving ||
+					   kind == SignalKind::CharacterRemoving) {
+				bound.RemovingSignals = true;
+			} else {
+				return;
+			}
+			if (bound.RemovingHooked) {
 				return;
 			}
 			bound.RemovingHooked = true;
 
 			ecs::Store *world = bound.World;
 			bound.World->OnDescendantRemoving([context, world](Entity ancestor, Entity leaving) {
+				JsContext &hooked = JsOf(context);
+				// Once per leaving instance, from its own parent, and only while
+				// a tree pump will deliver and then drop the record.
+				if (world->TreeObserved() && world->ParentOf(leaving) == ancestor) {
+					hooked.Departed.Record(
+						leaving, {InstanceNameOf(*world, leaving), InstanceClassOf(*world, leaving)}
+					);
+				}
+				if (!hooked.RemovingSignals) {
+					return;
+				}
+
 				JavaScriptRuntime *runtime = JsOf(context).OwnerRuntime;
 				if (runtime == nullptr) {
 					ENGINE_WARN("[script] DescendantRemoving has no owning JavaScript runtime");
@@ -1334,6 +1355,16 @@ namespace engine::script {
 		// the list being walked.
 		std::vector<ecs::TreeChange> changes;
 		bound.World->TakeTreeChanges(changes);
+
+		// The names recorded so far stay readable until this delivery ends.
+		bound.Departed.Begin();
+		struct FinishDeparted {
+			DepartedInstances &Departed;
+			~FinishDeparted() {
+				Departed.Finish();
+			}
+		} finish{bound.Departed};
+
 		if (changes.empty()) {
 			return {};
 		}

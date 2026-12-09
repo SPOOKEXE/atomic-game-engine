@@ -459,6 +459,24 @@ namespace engine::script {
 				return JS_ThrowTypeError(context, "not an instance");
 			}
 
+			// A destroyed instance whose removal is still being delivered
+			// answers its name, and a nil parent. See `DepartedInstances`.
+			if (!bound.World->Alive(instance)) {
+				if (const DepartedInstance *departed = bound.Departed.Find(instance)) {
+					const char *field = JS_ToCString(context, data[0]);
+					const std::string_view wanted = field != nullptr ? field : "";
+					JSValue answer = JS_UNDEFINED;
+					if (wanted == "Name") {
+						const std::string_view text = departed->Name.Text();
+						answer = JS_NewStringLen(context, text.data(), text.size());
+					} else if (wanted == "Parent") {
+						answer = JS_NULL;
+					}
+					JS_FreeCString(context, field);
+					if (!JS_IsUndefined(answer)) return answer;
+				}
+			}
+
 			const char *name = JS_ToCString(context, data[0]);
 			const PropertyDescriptor *property = BoundProperty(*bound.World, instance, name, ordinal);
 			JS_FreeCString(context, name);
@@ -2007,11 +2025,20 @@ namespace engine::script {
 		// properties, so it builds the one prototype carrying the shared methods
 		// and nothing else, and caches it under the invalid id - which is what a
 		// classless entity's members are.
-		if (!InstanceAlive(*bound.World, instance)) {
+		//
+		// The one dead handle that is not `null` is an instance whose removal
+		// is still being delivered: a `ChildRemoved` handler reads the child's
+		// `Name`, as in Roblox. See `DepartedInstances`.
+		ecs::ClassId classId;
+		if (InstanceAlive(*bound.World, instance)) {
+			classId = InstanceClassOf(*bound.World, instance);
+		} else if (const DepartedInstance *departed = bound.Departed.Find(instance)) {
+			classId = departed->Class;
+		} else {
 			return JS_NULL;
 		}
 
-		JSValue proto = PrototypeFor(context, InstanceClassOf(*bound.World, instance), instance);
+		JSValue proto = PrototypeFor(context, classId, instance);
 		JSValue object = JS_NewObjectProtoClass(context, proto, static_cast<int>(bound.InstanceClass));
 		JS_FreeValue(context, proto);
 

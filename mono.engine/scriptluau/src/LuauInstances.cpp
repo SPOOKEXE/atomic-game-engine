@@ -273,9 +273,28 @@ namespace engine::script {
 			Store &store = InstanceStoreOf(state);
 			const HostRole role = ExecutionRole(state);
 			const bool clientExecution = role.Client && !role.Server;
-			const Entity instance = InstanceForScriptRead(store, CheckInstance(state, 1), clientExecution);
+			const Entity held = CheckInstance(state, 1);
 			const char *field = luaL_checkstring(state, 2);
 			const std::string_view name(field);
+
+			// **A destroyed instance keeps its name until its removal is
+			// delivered**, so a `ChildRemoved` handler can read the child it
+			// was handed, as in Roblox. Its parent is nil. See `DepartedInstances`.
+			if (!store.Alive(held)) {
+				if (const DepartedInstance *departed = ContextOf(state).Departed.Find(held)) {
+					if (name == "Name") {
+						const std::string_view text = departed->Name.Text();
+						lua_pushlstring(state, text.data(), text.size());
+						return 1;
+					}
+					if (name == "Parent") {
+						lua_pushnil(state);
+						return 1;
+					}
+				}
+			}
+
+			const Entity instance = InstanceForScriptRead(store, held, clientExecution);
 
 			// **Signals before the property lookup**, because none of them is a
 			// property and never will be: they project onto no component, and
@@ -900,6 +919,16 @@ namespace engine::script {
 		// the list being walked.
 		std::vector<ecs::TreeChange> changes;
 		context.World->TakeTreeChanges(changes);
+
+		// The names recorded so far stay readable until this delivery ends.
+		context.Departed.Begin();
+		struct FinishDeparted {
+			DepartedInstances &Departed;
+			~FinishDeparted() {
+				Departed.Finish();
+			}
+		} finish{context.Departed};
+
 		if (changes.empty()) {
 			return {};
 		}
