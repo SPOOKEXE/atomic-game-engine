@@ -272,6 +272,37 @@ TEST_CASE("an emitter in storage owns no block until its part enters Workspace",
 	CHECK(store.Resource<ParticleSystem>()->RuntimeStates[slot].ContinuousRate == Catch::Approx(20.0f));
 }
 
+// Leaving Workspace is not disabling: the particles in the air go with the
+// emitter at once, and an `Emit` queued in storage is dropped.
+TEST_CASE(
+	"an emitter leaving Workspace gives its block and live particles back at once", "[effects][activation]"
+) {
+	Store store("effects_test");
+	engine::scene::RegisterSceneClasses();
+	const Entity workspace = engine::scene::InstallServices(store);
+	const Entity storage =
+		engine::scene::ServiceOf(store, engine::ecs::Classes::Find(engine::core::Name("ServerStorage")));
+	const Entity emitter = MakeEmitter(store);
+	const Entity part = store.ParentOf(emitter);
+	REQUIRE(store.SetParent(part, workspace));
+	Settings(store, emitter).Rate = 60.0f;
+	Settings(store, emitter).Lifetime = NumberRange{5.0f, 5.0f};
+	engine::scene::SyncWorldMembership(store);
+	Frame(store, 1.0f / 60.0f);
+	REQUIRE(store.Resource<ParticleSystem>()->Statistics.Live > 0);
+
+	REQUIRE(store.SetParent(part, storage));
+	engine::scene::SyncWorldMembership(store);
+	Frame(store, 1.0f / 60.0f);
+	CHECK(store.Get<EmitterSlot>(emitter)->Index == NO_SLOT);
+	CHECK(store.Resource<ParticleSystem>()->Statistics.Live == 0);
+
+	store.GetMutable<EmitterSlot>(emitter)->Requested = 10;
+	Frame(store, 1.0f / 60.0f);
+	CHECK(store.Get<EmitterSlot>(emitter)->Requested == 0);
+	CHECK(store.Get<EmitterSlot>(emitter)->Index == NO_SLOT);
+}
+
 TEST_CASE("a disabled emitter keeps its block until its particles are gone", "[effects]") {
 	Store store("effects_test");
 	const Entity emitter = MakeEmitter(store);
