@@ -960,12 +960,19 @@ namespace {
 	}
 }
 
-TEST_CASE("a built scene produces one instance per entity", "[demo]") {
-	client::tests::CheckScenario(RingsScenario(), "instances");
-}
-
-TEST_CASE("the world holds the scene's state, not a scene object", "[demo]") {
-	client::tests::CheckScenario(RingsScenario(), "resources");
+// One run of the rings scenario, checked against every property it records:
+// one instance per entity, the scene's state held as world resources rather
+// than a scene object, an instance buffer rebuilt rather than appended to,
+// entities that actually move, a camera that is a row the systems move,
+// rendering interpolated between the last two ticks, and alpha zero drawing the
+// previous tick exactly.
+TEST_CASE("the rings scenario draws, moves and interpolates its scene", "[demo]") {
+	const engine::testing::ScenarioReport report = RingsScenario();
+	for (const std::string_view check :
+		 {"instances", "resources", "bounded", "movement", "camera", "interpolation", "previous"}) {
+		INFO("check: " << check);
+		client::tests::CheckScenario(report, check);
+	}
 }
 
 TEST_CASE("two worlds tick independently", "[demo]") {
@@ -985,14 +992,6 @@ TEST_CASE("two worlds tick independently", "[demo]") {
 	REQUIRE(first.Drawn().size() == ENTITIES);
 	REQUIRE(second.Drawn().size() == ENTITIES);
 	REQUIRE(first.Drawn()[0].Frame.Position.X != Approx(second.Drawn()[0].Frame.Position.X));
-}
-
-TEST_CASE("the instance buffer is rebuilt, not appended to", "[demo]") {
-	client::tests::CheckScenario(RingsScenario(), "bounded");
-}
-
-TEST_CASE("entities actually move", "[demo]") {
-	client::tests::CheckScenario(RingsScenario(), "movement");
 }
 
 TEST_CASE("the soft body demo's swing rigs advance a real track into a bone pose", "[demo][animation]") {
@@ -1103,10 +1102,6 @@ TEST_CASE("the hallway camera and NPC cross doorways in a standalone client", "[
 	CHECK(CrossesDoorway(session, root, 0, 30.0f, 360));
 }
 
-TEST_CASE("the camera is a row the systems move, not a resource holding a value", "[demo]") {
-	client::tests::CheckScenario(RingsScenario(), "camera");
-}
-
 namespace {
 	// Simulation state, not render output. The two differ once interpolation
 	// exists, and most of what these tests are about is the former.
@@ -1152,14 +1147,6 @@ TEST_CASE("the scene is a function of elapsed time, not of tick count", "[demo]"
 	REQUIRE(a.X == Approx(b.X).margin(1e-3));
 	REQUIRE(a.Y == Approx(b.Y).margin(1e-3));
 	REQUIRE(a.Z == Approx(b.Z).margin(1e-3));
-}
-
-TEST_CASE("rendering interpolates between the last two ticks", "[demo]") {
-	client::tests::CheckScenario(RingsScenario(), "interpolation");
-}
-
-TEST_CASE("alpha zero draws the previous tick exactly", "[demo]") {
-	client::tests::CheckScenario(RingsScenario(), "previous");
 }
 
 TEST_CASE("a simulation system cannot reach the frame delta", "[demo]") {

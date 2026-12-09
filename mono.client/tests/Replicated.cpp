@@ -236,7 +236,7 @@ namespace {
 	};
 }
 
-TEST_CASE("a replicated world is built with a draw list and a snapshot buffer", "[client][replication]") {
+TEST_CASE("a replicated world is built with named, savable presentation resources", "[client][replication]") {
 	Replica replica;
 	REQUIRE(replica.World.Resource<DrawList>() != nullptr);
 	REQUIRE(replica.World.Resource<SnapshotBuffer>() != nullptr);
@@ -244,6 +244,21 @@ TEST_CASE("a replicated world is built with a draw list and a snapshot buffer", 
 	// And nothing that simulates. Everything in this world arrived.
 	replica.Systems.RunPhases(replica.World, Phase::PreSimulation, Phase::PostSimulation);
 	REQUIRE(replica.World.Resource<DrawList>()->Instances.empty());
+
+	// It registers its own types before it uses them. `Components::Of<T>`
+	// caches its answer per type per process and marks the name it minted as
+	// automatic, so a resource reached for before registering is named the
+	// compiler's way and aborts whichever world registers it explicitly next.
+	// The explicit name, not the compiler's: a recording carries this string.
+	const engine::ecs::ComponentId id = engine::ecs::Components::Of<DrawList>();
+	REQUIRE(id.IsValid());
+	CHECK(engine::ecs::Components::Describe(id).Name.Text() == "client.DrawList");
+
+	// And so the world can be snapshotted, which is what the studio's Play
+	// does and what its Stop restores from. `DrawList` and `SnapshotBuffer`
+	// are both resources on every replica the studio holds.
+	engine::core::ByteWriter writer;
+	CHECK(replica.World.Save(writer));
 }
 
 TEST_CASE(
@@ -809,7 +824,7 @@ TEST_CASE("a replica draws the surface appearance and tags it was sent", "[clien
 // hidden part must not be drawn. A replica does not use `scene::Rendered`; it
 // honours `Visible` here and leaves storage out through `scene::OutsideWorld`
 // (the case below).
-TEST_CASE("a replica does not draw a part it was told is invisible", "[client][replication]") {
+TEST_CASE("a replica does not draw a part that is invisible or fully transparent", "[client][replication]") {
 	Replica replica;
 
 	replica.Spawn();
@@ -817,6 +832,13 @@ TEST_CASE("a replica does not draw a part it was told is invisible", "[client][r
 	Visual hidden;
 	hidden.Visible = false;
 	replica.SpawnLooking(hidden);
+
+	Visual authored;
+	authored.Transparency = 1.0f;
+	replica.SpawnLooking(authored);
+
+	const Entity locallyHidden = replica.Spawn();
+	replica.World.Set(locallyHidden, engine::scene::LocalTransparency{1.0f});
 
 	replica.Draw();
 	CHECK(replica.Instances().size() == 1);
@@ -852,62 +874,6 @@ TEST_CASE("a replica draws only what is under Workspace", "[client][replication]
 	CHECK(replica.Instances().size() == 2);
 }
 
-TEST_CASE("a replica does not publish fully transparent parts", "[client][replication]") {
-	Replica replica;
-	replica.Spawn();
-
-	Visual authored;
-	authored.Transparency = 1.0f;
-	replica.SpawnLooking(authored);
-
-	const Entity locallyHidden = replica.Spawn();
-	replica.World.Set(locallyHidden, engine::scene::LocalTransparency{1.0f});
-
-	replica.Draw();
-	CHECK(replica.Instances().size() == 1);
-}
-
-// **The registration this world used to skip**, and the failure it caused was a
-// long way from the cause.
-//
-// `Components::Of<T>` caches its answer per type per process and marks the name
-// it minted as automatic - so the first mention of `DrawList` anywhere decides
-// what it is called. `BuildReplicatedWorld` reached for the resource without
-// registering first, which named it `engine::render::DrawList`, the compiler's
-// spelling. Nothing failed here. It failed in whichever world was built *next*,
-// where the explicit `RegisterClientComponents` aborted the process naming a
-// type that function never mentions.
-//
-// This suite runs in its own process, so `Replica` above is the first thing in
-// it to touch `DrawList` - which is what makes this assertion mean anything.
-TEST_CASE("a replicated world registers its own types before it uses them", "[client][replication]") {
-	Replica replica;
-
-	const engine::ecs::ComponentId id = engine::ecs::Components::Of<DrawList>();
-	REQUIRE(id.IsValid());
-
-	// The explicit name, not the compiler's. A recording carries this string.
-	CHECK(engine::ecs::Components::Describe(id).Name.Text() == "client.DrawList");
-}
-
-// --- what a snapshot of a replica world can carry -----------------------------
-
-// **Rule 4, and `engine::render::DrawList` learned it the expensive way.** A resource is
-// keyed by a component id, and `Store::SetResource` mints one under whatever the
-// compiler spells the type as unless somebody registered a name. Nothing notices
-// until a world holding it is saved - which is exactly what the studio's Play
-// does, and what its Stop restores from.
-//
-// `DrawList` had no registration at all before v0.7 and `Store::Save` refused
-// the world for it. `SnapshotBuffer` is set as a resource on every replica the
-// studio holds, and it is the second type in the same position.
-TEST_CASE("a replica world can be snapshotted", "[client][replicated]") {
-	Replica replica;
-
-	engine::core::ByteWriter writer;
-	CHECK(replica.World.Save(writer));
-}
-
 // --- dead reckoning, D00015(c) -----------------------------------------------
 
 // **`replication` measures the guess and this file decides who gets one.** The
@@ -927,16 +893,6 @@ namespace {
 	constexpr uint64_t WARM_TICKS = 12;
 	constexpr float WARM_METRES =
 		WALKING_METRES_PER_SECOND * static_cast<float>(WARM_TICKS) / static_cast<float>(TICK_RATE);
-}
-
-TEST_CASE("the horizon is the wire's number and not this module's", "[client][replication]") {
-	// **Rule 6.** `replication` links no simulation module and may not see the
-	// grid the horizon is derived from, so the number is stated in two places
-	// and this is the check the build cannot make. `scene::Wire.hpp` carries the
-	// derivation; if it ever moves, this fails rather than a client quietly
-	// guessing past the point where the guess is worth having.
-	InterpolationSettings defaults;
-	CHECK(defaults.ExtrapolateSeconds == static_cast<double>(engine::scene::WIRE_DEAD_RECKON_SECONDS));
 }
 
 TEST_CASE("a body nobody owns is dead-reckoned toward the authority", "[client][replication]") {
@@ -970,48 +926,38 @@ TEST_CASE("a body nobody owns is dead-reckoned toward the authority", "[client][
 	CHECK(replica.World.Get<Transform>(entity)->Frame.Position.X == Approx(WARM_METRES));
 }
 
-TEST_CASE("a body somebody owns is not dead-reckoned", "[client][replication]") {
+TEST_CASE("a body somebody owns, or with no velocity, is frozen rather than guessed at", "[client][replication]") {
 	// **Extrapolate what nobody owns.** Under v0.13 ownership an owned body is
 	// simulated by its owner authoritatively, so there is nothing arriving for a
 	// guess to be reconciled against - guessing as well simulates it twice, with
-	// the wrong one being whichever the local machine happens not to own.
+	// the wrong one being whichever the local machine happens not to own. A
+	// body with no velocity has no function to evaluate, so the freeze stands.
 	Replica replica;
-	const Entity entity = replica.SpawnMoving(WALKING_METRES_PER_SECOND);
+	const Entity owned = replica.SpawnMoving(WALKING_METRES_PER_SECOND);
+	const Entity still = replica.Spawn();
 
 	// A `Player` handle is all this needs to be: the rule is the presence of the
 	// component, not who it names.
-	replica.World.Set<engine::scene::NetworkOwner>(
-		entity, engine::scene::NetworkOwner{replica.World.Create()}
-	);
+	replica.World.Set<engine::scene::NetworkOwner>(owned, engine::scene::NetworkOwner{replica.World.Create()});
 
 	for (uint64_t tick = 1; tick <= WARM_TICKS; tick++) {
-		replica.ReceiveMoving(tick, entity, WALKING_METRES_PER_SECOND);
+		// Both rows are written before the tick is recorded once, as one
+		// arriving message would.
+		const float x = WALKING_METRES_PER_SECOND * static_cast<float>(tick) / static_cast<float>(TICK_RATE);
+		replica.World.GetMutable<Transform>(still)->Frame = CFrame(Vector3{x, 0.0f, 0.0f});
+		replica.ReceiveMoving(tick, owned, WALKING_METRES_PER_SECOND);
 		replica.DrawFrames(FRAMES_PER_TICK);
 	}
 	replica.DrawFrames(static_cast<int>(TICK_RATE * FRAMES_PER_TICK));
 
 	// D00010's answer, unchanged, for the set this decision deliberately does
 	// not cover.
-	CHECK(replica.Drawn() == Approx(WARM_METRES));
+	CHECK_FALSE(replica.World.Has<engine::scene::Motion>(still));
+	CHECK(replica.Drawn(0) == Approx(WARM_METRES));
+	CHECK(replica.Drawn(1) == Approx(WARM_METRES));
 }
 
-TEST_CASE("a body with no velocity is frozen rather than guessed at", "[client][replication]") {
-	// The other half of the same test: there is no function to evaluate, so
-	// there is nothing to evaluate it with and the freeze stands.
-	Replica replica;
-	const Entity entity = replica.Spawn();
-
-	for (uint64_t tick = 1; tick <= WARM_TICKS; tick++) {
-		replica.ReceiveMoving(tick, entity, WALKING_METRES_PER_SECOND);
-		replica.DrawFrames(FRAMES_PER_TICK);
-	}
-	replica.DrawFrames(static_cast<int>(TICK_RATE * FRAMES_PER_TICK));
-
-	CHECK_FALSE(replica.World.Has<engine::scene::Motion>(entity));
-	CHECK(replica.Drawn() == Approx(WARM_METRES));
-}
-
-TEST_CASE("the horizon stops the guess", "[client][replication]") {
+TEST_CASE("the wire's horizon stops the guess", "[client][replication]") {
 	// Past a quarter of a second the integrated error exceeds the error in the
 	// pose it was integrated from, so the guess stops growing and the world
 	// holds where the guess left it.
@@ -1034,6 +980,12 @@ TEST_CASE("the horizon stops the guess", "[client][replication]") {
 		WALKING_METRES_PER_SECOND * static_cast<float>(InterpolationSettings{}.ExtrapolateSeconds);
 	CHECK(atOneSecond == Approx(WARM_METRES + horizonMetres).margin(0.01));
 	CHECK(atFiveSeconds == Approx(atOneSecond).margin(1e-5));
+
+	// **Rule 6.** The horizon is the wire's number and not this module's:
+	// `replication` links no simulation module and may not see the grid it is
+	// derived from, so the number is stated in two places and this is the
+	// check the build cannot make.
+	CHECK(InterpolationSettings{}.ExtrapolateSeconds == static_cast<double>(engine::scene::WIRE_DEAD_RECKON_SECONDS));
 }
 
 TEST_CASE("a body is never carried further than its own size", "[client][replication]") {
