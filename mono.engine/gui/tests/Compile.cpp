@@ -791,9 +791,11 @@ TEST_CASE("every input that changes the picture moves the signature", "[gui][com
 				// `SortOrder::Name`, which is folded separately; `Parent` is the
 				// tree. Both are covered by their own cases below. `Replicates`
 				// and `ReplicateDescendants` decide what a server sends and draw
-				// nothing.
+				// nothing. `PhysicsEnabled` makes a ViewportFrame a physics root
+				// and draws nothing by itself.
 				if (property.Name == Name("Name") || property.Name == Name("Parent") ||
-					property.Name == Name("Replicates") || property.Name == Name("ReplicateDescendants")) {
+					property.Name == Name("Replicates") || property.Name == Name("ReplicateDescendants") ||
+					property.Name == Name("PhysicsEnabled")) {
 					continue;
 				}
 

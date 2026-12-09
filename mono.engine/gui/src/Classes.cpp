@@ -1354,6 +1354,31 @@ namespace engine::gui {
 			Classes::Property<&Viewport::UpdateEveryFrames>(viewportFrame, "UpdateEveryFrames");
 			Classes::Property<&Viewport::InvalidationRevision>(viewportFrame, "InvalidationRevision");
 
+			// Engine extension: true makes the frame the root of its own
+			// physics world. The answer is the `ViewportPhysicsEnabled` tag,
+			// so a save, a replica and a script all see one fact.
+			PropertyDescriptor physicsEnabled;
+			physicsEnabled.Name = core::Name("PhysicsEnabled");
+			physicsEnabled.Type = PropertyType::Bool;
+			physicsEnabled.Size = sizeof(bool);
+			physicsEnabled.Kind = PropertyKind::Computed;
+			physicsEnabled.Reads = &ComponentSet::Intern({Components::Of<ViewportPhysicsEnabled>()});
+			physicsEnabled.Writes = physicsEnabled.Reads;
+			physicsEnabled.Get = [](const ecs::Store &store, ecs::Entity subject, void *out) -> bool {
+				*static_cast<bool *>(out) = store.Has<ViewportPhysicsEnabled>(subject);
+				return true;
+			};
+			physicsEnabled.Set = [](ecs::Store &store, ecs::Entity subject, const void *value) -> bool {
+				const bool wanted = *static_cast<const bool *>(value);
+				if (wanted == store.Has<ViewportPhysicsEnabled>(subject)) return true;
+				if (wanted)
+					store.Set(subject, ViewportPhysicsEnabled{});
+				else
+					store.Remove<ViewportPhysicsEnabled>(subject);
+				return true;
+			};
+			Classes::Computed(viewportFrame, physicsEnabled);
+
 			Classes::Property<&Layer::Enabled>(layerCollector, "Enabled");
 			Classes::Property<&Layer::DisplayOrder>(layerCollector, "DisplayOrder");
 			Classes::Property<&Layer::ResetOnSpawn>(layerCollector, "ResetOnSpawn");
@@ -1723,6 +1748,7 @@ namespace engine::gui {
 			for (const std::string_view property :
 				 {"UpdateMode", "UpdateEveryFrames", "InvalidationRevision"})
 				TagProperty(viewportFrame, property, "Rendering");
+			TagProperty(viewportFrame, "PhysicsEnabled", "Behavior");
 			for (const std::string_view property : {"AlwaysOnTop", "LightInfluence", "Brightness"}) {
 				TagProperty(surfaceGui, property, "Lighting");
 				TagProperty(billboardGui, property, "Lighting");

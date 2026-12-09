@@ -1125,6 +1125,9 @@ namespace engine::gui {
 		{"gui.Viewport",
 		 "What a `ViewportFrame` renders into itself: the camera to render from, the frame's own ambient and "
 		 "directional light, and a tint over the result."},
+		{"gui.ViewportPhysicsEnabled",
+		 "Tag on a `ViewportFrame` whose `PhysicsEnabled` is true: the frame is the root of its own physics "
+		 "world, apart from Workspace."},
 		{"gui.VirtualAnchorState",
 		 "Viewer-local keyed scroll anchor preserved while a virtual page changes.",
 		 true},
@@ -1175,6 +1178,7 @@ namespace engine::gui {
 		ecs::Components::Register<Billboard>("gui.Billboard");
 		ecs::Components::Register<Group>("gui.Group");
 		ecs::Components::Register<Viewport>("gui.Viewport");
+		ecs::Components::Register<ViewportPhysicsEnabled>("gui.ViewportPhysicsEnabled");
 
 		ecs::Components::Register<Padding>("gui.Padding");
 		ecs::Components::Register<ListLayout>("gui.ListLayout");

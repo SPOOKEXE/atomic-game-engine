@@ -2633,6 +2633,15 @@ namespace engine::scene {
 			 "shown, so nothing animates or skins it. Derived by `SyncWorldMembership` on each host; never "
 			 "authored, saved or replicated.",
 			 true},
+			{"scene.PhysicsRoot",
+			 "Tag on the root of an isolated physics scene: `Workspace`, and a `ViewportFrame` while its "
+			 "`PhysicsEnabled` is true. Derived by `SyncWorldMembership` on each host; never authored, saved or "
+			 "replicated.",
+			 true},
+			{"scene.PhysicsRootMember",
+			 "The physics-enabled `ViewportFrame` an instance below it simulates in. Workspace's bodies never "
+			 "carry it. Derived by `SyncWorldMembership` on each host; never authored, saved or replicated.",
+			 true},
 			{"scene.WorldMembershipMemo",
 			 "Resource: what `SyncWorldMembership` last compared the tree against. Saves nothing and loads "
 			 "empty, so the first sync after a load walks the tree.",
@@ -2891,6 +2900,8 @@ namespace engine::scene {
 		ecs::Components::Register<OutsideWorld>("scene.OutsideWorld");
 		ecs::Components::Register<InsideWorld>("scene.InsideWorld");
 		ecs::Components::Register<Unpresented>("scene.Unpresented");
+		ecs::Components::Register<PhysicsRoot>("scene.PhysicsRoot");
+		ecs::Components::Register<PhysicsRootMember>("scene.PhysicsRootMember");
 		// Cut from the owner's mesh on every host; see `SyncSplitCollision`.
 		ecs::Components::Register<SplitCollisionCell>("scene.SplitCollisionCell");
 
