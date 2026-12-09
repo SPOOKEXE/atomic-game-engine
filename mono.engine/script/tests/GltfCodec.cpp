@@ -1,8 +1,9 @@
 // The `.glb` codec, called directly: a scene with every part round-trips, an
-// accessor reads back its stored values, and malformed scenes and bytes are
-// refused by name.
+// accessor reads back its stored values, a skeleton decodes from where its
+// joints sit in the scene, and malformed scenes and bytes are refused by name.
 
 #include <engine/script/GltfCodec.hpp>
+#include <engine/script/Json.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -147,6 +148,80 @@ TEST_CASE("a scene round-trips through a .glb", "[gltf]") {
 	CHECK(Get(material, "Roughness").Number == Approx(0.4));
 }
 
+TEST_CASE("encoding writes each vertex's weights summing to one", "[gltf]") {
+	const ScriptValue scene = Map({
+		{"Meshes",
+		 List({Map({
+			 {"Positions", Numbers({0, 0, 0, 1, 0, 0, 0, 1, 0})},
+			 {"Joints", Numbers({0, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0})},
+			 {"Weights", Numbers({2, 2, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0})},
+		 })})},
+		{"Skeleton",
+		 List({
+			 Map(
+				 {{"Name", Text("Root")},
+				  {"Parent", Num(-1)},
+				  {"Rest", Frame(CFrame())},
+				  {"World", Frame(CFrame())}}
+			 ),
+			 Map(
+				 {{"Name", Text("Arm")},
+				  {"Parent", Num(0)},
+				  {"Rest", Frame(CFrame())},
+				  {"World", Frame(CFrame())}}
+			 ),
+		 })},
+	});
+	std::vector<std::byte> glb;
+	std::string failure;
+	REQUIRE(gltf::Encode(scene, glb, failure));
+	gltf::Parts parts;
+	REQUIRE(gltf::Split(glb, parts, failure));
+	ScriptValue decoded;
+	REQUIRE(gltf::DecodeScene(parts, 1.0, decoded, failure));
+	const ScriptValue &mesh = Get(decoded, "Meshes").Items.at(0);
+	const ScriptValue &weights = Get(mesh, "Weights");
+	const ScriptValue &joints = Get(mesh, "Joints");
+	CHECK(weights.Items.at(0).Number == Approx(0.5));
+	CHECK(weights.Items.at(1).Number == Approx(0.5));
+	CHECK(weights.Items.at(5).Number == Approx(1.0));
+	// An unweighted slot names joint 0, and a vertex weighting nothing stays
+	// all zero.
+	CHECK(joints.Items.at(2).Number == 0);
+	CHECK(joints.Items.at(4).Number == 0);
+	CHECK(weights.Items.at(8).Number == 0);
+}
+
+TEST_CASE("a skeleton decodes from where its joints sit in the scene", "[gltf]") {
+	// Hips is placed by a matrix under an Armature turned upright about X; an
+	// Offset node that is not a joint sits between Hips and Spine.
+	gltf::Parts parts;
+	std::string failure;
+	REQUIRE(
+		engine::script::ReadJsonText(
+			R"({"asset":{"version":"2.0"},"nodes":[)"
+			R"({"name":"Armature","rotation":[0.70710678,0,0,0.70710678],"children":[1]},)"
+			R"({"name":"Hips","matrix":[1,0,0,0,0,1,0,0,0,0,1,0,0,1,0,1],"children":[2]},)"
+			R"({"name":"Offset","translation":[0,0.25,0],"children":[3]},)"
+			R"({"name":"Spine","translation":[0,0.25,0]}],)"
+			R"("skins":[{"joints":[1,3]}]})",
+			parts.Document,
+			failure
+		)
+	);
+	ScriptValue scene;
+	REQUIRE(gltf::DecodeScene(parts, 1.0, scene, failure));
+	const ScriptValue &skeleton = Get(scene, "Skeleton");
+	REQUIRE(skeleton.Items.size() == 2);
+	const ScriptValue &hips = skeleton.Items[0];
+	const ScriptValue &spine = skeleton.Items[1];
+	CHECK(Get(hips, "Parent").Number == -1);
+	CHECK(Get(hips, "Rest").Frame.Position.Z == Approx(1.0).margin(1e-5));
+	CHECK(Get(hips, "Rest").Frame.UpVector().Z == Approx(1.0).margin(1e-5));
+	CHECK(Get(spine, "Parent").Number == 0);
+	CHECK(Get(spine, "Rest").Frame.Position.Y == Approx(0.5).margin(1e-5));
+}
+
 TEST_CASE("an accessor reads back what the scene stored, in metres", "[gltf]") {
 	std::vector<std::byte> glb;
 	std::string failure;
@@ -174,4 +249,14 @@ TEST_CASE("malformed scenes and bytes are refused by name", "[gltf]") {
 	gltf::Parts parts;
 	const std::byte junk[24]{};
 	CHECK_FALSE(gltf::Split(junk, parts, failure));
+
+	// A count no file could hold is refused before it is allocated.
+	REQUIRE(
+		engine::script::ReadJsonText(
+			R"({"accessors":[{"componentType":5126,"count":1e15,"type":"MAT4"}]})", parts.Document, failure
+		)
+	);
+	std::vector<double> values;
+	CHECK_FALSE(gltf::ReadAccessor(parts, 0, values, failure));
+	CHECK(failure.find("more elements") != std::string::npos);
 }

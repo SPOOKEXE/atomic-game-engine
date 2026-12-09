@@ -330,6 +330,22 @@ namespace engine::script::gltf {
 						return false;
 					}
 				}
+				// glTF wants each vertex's weights to sum to one and an unused
+				// slot to name joint 0; a vertex weighting nothing stays zero.
+				for (size_t v = 0; v < n; ++v) {
+					double total = 0;
+					for (size_t slot = v * 4; slot < v * 4 + 4; ++slot) {
+						if (weights[slot] < 0) {
+							failure = where + ".Weights must not be negative";
+							return false;
+						}
+						total += weights[slot];
+					}
+					for (size_t slot = v * 4; slot < v * 4 + 4; ++slot) {
+						if (total > 0) weights[slot] /= total;
+						if (weights[slot] == 0) joints[slot] = 0;
+					}
+				}
 			}
 
 			ScriptValue attributes(ValueTag::Map);
@@ -548,8 +564,15 @@ namespace engine::script::gltf {
 		const size_t width = WidthOf(componentType);
 		const size_t components = ComponentsOf(TextOf(Find(*accessor, "type")));
 		const double count = NumberOf(Find(*accessor, "count")).value_or(-1);
-		if (width == 0 || components == 0 || count < 0) {
+		if (width == 0 || components == 0 || !(count >= 0) || count != std::floor(count)) {
 			failure = "accessor " + std::to_string(index) + " has an unknown type";
+			return false;
+		}
+		// Every element of a stored accessor costs at least one byte of the
+		// binary chunk, so a count past it is refused before anything is
+		// allocated for it.
+		if (count > double(parts.Binary.size())) {
+			failure = "accessor " + std::to_string(index) + " counts more elements than the file holds";
 			return false;
 		}
 		const bool normalized = [&] {
@@ -648,6 +671,11 @@ namespace engine::script::gltf {
 		ScriptValue result(ValueTag::Map);
 
 		// The first skin's joints, in skin order, as `Encode`'s skeleton.
+		//
+		// A joint's parent is its nearest ancestor that is a joint, and its
+		// `Rest` is its scene transform relative to that parent's, so a
+		// non-joint node between them (an exporter's `Armature`) is folded in
+		// rather than lost. Scale is dropped from both frames.
 		std::vector<size_t> skinJoints;
 		if (const ScriptValue *skin = Item(Find(document, "skins"), 0)) {
 			const ScriptValue *joints = Find(*skin, "joints");
@@ -656,60 +684,103 @@ namespace engine::script::gltf {
 				failure = "the skin's joints are not node indices";
 				return false;
 			}
-			std::vector<int> parentNode(nodes ? nodes->Items.size() : 0, -1);
-			for (size_t n = 0; nodes && n < nodes->Items.size(); ++n) {
+			const size_t nodeCount = nodes && nodes->Tag == ValueTag::Array ? nodes->Items.size() : 0;
+			std::vector<int> parentNode(nodeCount, -1);
+			for (size_t n = 0; n < nodeCount; ++n) {
 				std::vector<double> children;
 				if (Numbers(Find(nodes->Items[n], "children"), children))
 					for (double child : children)
 						if (child >= 0 && size_t(child) < parentNode.size())
 							parentNode[size_t(child)] = int(n);
 			}
-			std::vector<double> inverse;
-			if (!read(Find(*skin, "inverseBindMatrices"), inverse)) return false;
-			ScriptValue skeleton(ValueTag::Array);
+			std::vector<int> nodeJoint(nodeCount, -1);
 			for (size_t j = 0; j < nodeIndices.size(); ++j) {
-				const size_t nodeIndex = size_t(nodeIndices[j]);
-				const ScriptValue *node = Item(nodes, nodeIndex);
-				if (node == nullptr) {
-					failure = "a skin joint names no node";
+				const double index = nodeIndices[j];
+				if (!(index >= 0) || index >= double(nodeCount) || index != std::floor(index) ||
+					nodeJoint[size_t(index)] >= 0) {
+					failure = "a skin joint names no node, or one already named";
 					return false;
 				}
-				skinJoints.push_back(nodeIndex);
-				ScriptValue joint(ValueTag::Map);
-				Set(joint, "Name", Text(TextOf(Find(*node, "name"))));
-				double parent = -1;
-				for (size_t k = 0; k < nodeIndices.size(); ++k)
-					if (parentNode[nodeIndex] >= 0 && size_t(nodeIndices[k]) == size_t(parentNode[nodeIndex]))
-						parent = double(k);
-				Set(joint, "Parent", Num(parent));
+				nodeJoint[size_t(index)] = int(j);
+				skinJoints.push_back(size_t(index));
+			}
 
-				std::vector<double> t, r;
-				Numbers(Find(*node, "translation"), t);
-				Numbers(Find(*node, "rotation"), r);
-				core::CFrame rest;
-				if (t.size() == 3)
-					rest.Position =
-						core::Vector3(float(t[0] / scale), float(t[1] / scale), float(t[2] / scale));
-				if (r.size() == 4)
-					rest = core::CFrame(
-						rest.Position, glm::quat(float(r[3]), float(r[0]), float(r[1]), float(r[2]))
+			// A node's own transform, from `matrix` or from its translation,
+			// rotation and scale.
+			auto local = [&](size_t node) {
+				const ScriptValue &entry = nodes->Items[node];
+				std::vector<double> m, t, r, sc;
+				glm::mat4 out(1.0f);
+				if (Numbers(Find(entry, "matrix"), m) && m.size() == 16) {
+					for (int column = 0; column < 4; ++column)
+						for (int row = 0; row < 4; ++row)
+							out[column][row] = float(m[size_t(column) * 4 + size_t(row)]);
+					return out;
+				}
+				if (Numbers(Find(entry, "translation"), t) && t.size() == 3)
+					out[3] = glm::vec4(float(t[0]), float(t[1]), float(t[2]), 1.0f);
+				if (Numbers(Find(entry, "rotation"), r) && r.size() == 4) {
+					const glm::mat3 turn = glm::mat3_cast(
+						glm::normalize(glm::quat(float(r[3]), float(r[0]), float(r[1]), float(r[2])))
 					);
+					for (int column = 0; column < 3; ++column)
+						out[column] = glm::vec4(turn[column], 0.0f);
+				}
+				if (Numbers(Find(entry, "scale"), sc) && sc.size() == 3)
+					for (int column = 0; column < 3; ++column)
+						out[column] *= float(sc[size_t(column)]);
+				return out;
+			};
+			// The rigid part of a transform, in the caller's units.
+			auto rigid = [&](const glm::mat4 &matrix) {
+				const glm::vec3 position = glm::vec3(matrix[3]) / float(scale);
+				glm::mat3 basis;
+				for (int column = 0; column < 3; ++column) {
+					const float length = glm::length(glm::vec3(matrix[column]));
+					if (!(length > 1e-12f))
+						return core::CFrame(core::Vector3(position.x, position.y, position.z));
+					basis[column] = glm::vec3(matrix[column]) / length;
+				}
+				return core::CFrame(
+					core::Vector3(position.x, position.y, position.z), glm::normalize(glm::quat_cast(basis))
+				);
+			};
+
+			std::vector<double> inverse;
+			if (!read(Find(*skin, "inverseBindMatrices"), inverse)) return false;
+			std::vector<int> parentJoint(skinJoints.size(), -1);
+			std::vector<core::CFrame> worlds(skinJoints.size());
+			for (size_t j = 0; j < skinJoints.size(); ++j) {
+				glm::mat4 transform = local(skinJoints[j]);
+				int walk = parentNode[skinJoints[j]];
+				for (size_t steps = 0; walk >= 0 && steps < nodeCount; ++steps) {
+					if (parentJoint[j] < 0 && nodeJoint[size_t(walk)] >= 0)
+						parentJoint[j] = nodeJoint[size_t(walk)];
+					transform = local(size_t(walk)) * transform;
+					walk = parentNode[size_t(walk)];
+				}
+				worlds[j] = rigid(transform);
+			}
+
+			ScriptValue skeleton(ValueTag::Array);
+			for (size_t j = 0; j < skinJoints.size(); ++j) {
+				ScriptValue joint(ValueTag::Map);
+				Set(joint, "Name", Text(TextOf(Find(nodes->Items[skinJoints[j]], "name"))));
+				Set(joint, "Parent", Num(parentJoint[j]));
 				ScriptValue restValue(ValueTag::CFrame);
-				restValue.Frame = rest;
+				restValue.Frame =
+					parentJoint[j] >= 0 ? worlds[size_t(parentJoint[j])].Inverse() * worlds[j] : worlds[j];
 				Set(joint, "Rest", std::move(restValue));
 
+				// Missing inverse bind matrices are identities by the
+				// specification, which puts every joint at the origin.
 				core::CFrame world;
 				if (inverse.size() >= (j + 1) * 16) {
 					glm::mat4 matrix;
 					for (int column = 0; column < 4; ++column)
 						for (int row = 0; row < 4; ++row)
 							matrix[column][row] = float(inverse[j * 16 + size_t(column) * 4 + size_t(row)]);
-					const glm::mat4 bind = glm::inverse(matrix);
-					const glm::vec3 p(bind[3]);
-					world = core::CFrame(
-						core::Vector3(float(p.x / scale), float(p.y / scale), float(p.z / scale)),
-						glm::normalize(glm::quat_cast(glm::mat3(bind)))
-					);
+					world = rigid(glm::inverse(matrix));
 				}
 				ScriptValue worldValue(ValueTag::CFrame);
 				worldValue.Frame = world;
