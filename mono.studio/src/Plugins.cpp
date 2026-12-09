@@ -14,10 +14,12 @@
 #include <engine/gui/Components.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/gui/Typing.hpp>
+#include <engine/physics/Broadphase.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/interface/InterfacePass.hpp>
 #include <engine/render/interface/ViewportFrames.hpp>
 #include <engine/render/resources/TextureTable.hpp>
+#include <engine/scene/characters/Input.hpp>
 #include <engine/scripthost/Runtime.hpp>
 #include <engine/ui/Fonts.hpp>
 #include <engine/ui/GuiPainter.hpp>
@@ -1219,7 +1221,8 @@ namespace studio {
 		if (std::filesystem::is_directory(preferred, failure)) {
 			return preferred;
 		}
-		const std::filesystem::path sibling = engine::core::Paths::Base().parent_path() / "assets" / "plugins";
+		const std::filesystem::path sibling =
+			engine::core::Paths::Base().parent_path() / "assets" / "plugins";
 		failure.clear();
 		return std::filesystem::is_directory(sibling, failure) ? sibling : preferred;
 	}
@@ -2196,12 +2199,37 @@ namespace studio {
 					FirePluginEvent(plugin, plugin.Mouse, event);
 			}
 
+			// An edit world never ticks, so nothing indexes its colliders for
+			// `workspace:Raycast` and the other queries. Index each edit world a
+			// plugin runs in before the beat. The static index rebuilds only
+			// when the world changed, which is the same cost a ticking world pays.
+			std::vector<engine::world::WorldId> indexed;
+			for (const LoadedPlugin &plugin : ScriptPlugins) {
+				if (!plugin.World.IsValid() || IsRunning(plugin.World) || IsReplicaWorld(plugin.World) ||
+					std::find(indexed.begin(), indexed.end(), plugin.World) != indexed.end())
+					continue;
+				indexed.push_back(plugin.World);
+				Universe->Enter(plugin.World, [](Store &store) { engine::physics::SyncBroadphase(store); });
+			}
+
 			size_t beaten = BeatPlugins(ScriptPlugins, delta) + BeatCppPlugins(CppPlugins, delta);
 			for (const std::unique_ptr<PluginRuntimeSet> &set : PlaytestPluginSets) {
 				beaten += BeatPlugins(set->Scripts, delta);
 				beaten += BeatCppPlugins(set->Cpp, delta);
 			}
 			(void)beaten;
+
+			// The overlay accumulates an edit world's pointer motion for its
+			// plugins (`FeedEditPointer`); this beat has delivered it.
+			for (const LoadedPlugin &plugin : ScriptPlugins) {
+				if (!plugin.World.IsValid() || IsRunning(plugin.World) || IsReplicaWorld(plugin.World))
+					continue;
+				Universe->Enter(plugin.World, [](Store &store) {
+					const auto *input = store.Resource<engine::scene::InputState>();
+					if (input != nullptr && (input->MouseDelta.X != 0.0f || input->MouseDelta.Y != 0.0f))
+						store.ResourceMutable<engine::scene::InputState>()->MouseDelta = {};
+				});
+			}
 			const size_t runningAfter = static_cast<size_t>(
 				std::count_if(Plugins.begin(), Plugins.end(), [](const PluginPresentation *plugin) {
 					return plugin->Running;

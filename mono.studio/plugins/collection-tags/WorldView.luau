@@ -106,15 +106,16 @@ local function adorn(part: Instance, tag: TagInfo, parent: Instance)
 	end
 end
 
--- Rebuilds every adornment. `enabled` false clears them.
-function WorldView.Refresh(enabled: boolean): number
+-- Rebuilds every adornment. `enabled` false clears them; hidden tags are
+-- drawn only with `showHidden`, as the list shows them.
+function WorldView.Refresh(enabled: boolean, showHidden: boolean?): number
 	local parent = folder()
 	parent:ClearAllChildren()
 	if not enabled then
 		return 0
 	end
 	local drawn = 0
-	for _, tag in TagManager.List() do
+	for _, tag in TagManager.List(showHidden) do
 		if tag.Visible then
 			for _, carrier in TagManager.Tagged(tag.Name) do
 				for _, part in partsOf(carrier) do

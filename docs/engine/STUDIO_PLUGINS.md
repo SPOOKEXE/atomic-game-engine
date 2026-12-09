@@ -346,12 +346,24 @@ A dock panel for `CollectionService` tags, opened by its Tags toolbar button.
 - The box at the left of a row adds the tag to every selected instance, or
   removes it when all of them carry it. It shows `x` when all of the selection
   carries the tag and `-` when only some do.
-- The colour square switches the tag's drawing in the viewport. The World button
+- The colour square switches the tag's drawing in the viewport. The World switch
   switches all drawing.
-- Clicking a name opens its settings: rename, group, icon (one or two
-  characters), draw type (Box, Outline, Sphere, Text, Icon), depth testing,
-  colour (hex, hue, saturation and value strips, presets), Select (every
-  carrier), Delete, and the first carriers by full name.
+- A tag whose name starts with `.` is hidden from the list and the tooltip. The
+  Hidden switch shows hidden tags.
+- The Tips switch shows a tooltip beside the pointer while it is over the edit
+  view: the name and class of the instance under it, and that instance's tags
+  in their colours and icons. The ray goes through parts with a transparency
+  of 0.9 or more. An instance with no tags shows the tags of its parent
+  `Model`. The tooltip hides while the pointer is over another panel.
+- Right-clicking a tag opens a menu: Settings, Select All, Draw as, and Delete.
+  Right-clicking a group opens a menu that switches the drawing of every tag in
+  it or ungroups them. The square on a group row switches its drawing too.
+- Clicking a name opens its settings: rename, group (with a button for each
+  existing group), icon (one or two characters), draw type (Box, Outline,
+  Sphere, Text, Icon), depth testing, colour (hex, hue, saturation and value
+  strips, presets), Select (every carrier), Delete, and the carriers by full
+  name, up to 200. Clicking a carrier selects it. Selected carriers are bright.
+- The switches are saved in plugin settings: `tooltip` and `showHidden`.
 
 The settings are saved in the place, one `Configuration` per tag under
 `ServerStorage/TagList` with the attributes `Color`, `Icon`, `Group`,

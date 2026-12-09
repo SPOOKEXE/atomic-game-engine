@@ -5,13 +5,19 @@
 -- tag to the selection or removes it, and shows "-" when only some of the
 -- selected instances carry it. The colour square switches the tag's drawing in
 -- the viewport. Clicking a name opens its settings: name, group, icon, how it
--- is drawn, its colour, and the instances that carry it.
+-- is drawn, its colour, and the instances that carry it; right-clicking it
+-- opens a menu. A group row folds its tags, and its square shows or hides
+-- them all. Tags whose names start with "." are hidden unless "Hidden" is on.
+-- While "Tips" is on and the panel is open, a box beside the pointer in the
+-- viewport names what it is over and that instance's tags.
 
 local Selection = game:GetService("Selection")
 local CollectionService = game:GetService("CollectionService")
 local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
 
 local TagManager = require("./TagManager")
+local TooltipView = require("./TooltipView")
 local WorldView = require("./WorldView")
 
 type TagInfo = TagManager.TagInfo
@@ -23,7 +29,8 @@ local LINE = Color3.fromRGB(48, 48, 48)
 local RAISED = Color3.fromRGB(26, 26, 26)
 local ROW = 22
 local STRIP = 14
-local INSTANCE_ROWS = 6
+-- Carriers listed in a tag's settings before the rest are counted.
+local INSTANCE_ROWS = 200
 
 -- Preset colours, picked to stay apart from each other on black.
 local PALETTE = {
@@ -46,9 +53,12 @@ local state = {
 	open = nil :: string?,
 	collapsed = {} :: { [string]: boolean },
 	world = plugin:GetSetting("worldView") ~= false,
+	tips = plugin:GetSetting("tooltip") ~= false,
+	showHidden = plugin:GetSetting("showHidden") == true,
 	message = "",
 	dirty = true,
 	worldDirty = true,
+	tipDirty = true,
 }
 
 -- Makes an instance and sets its properties.
@@ -185,7 +195,7 @@ local root = new("Frame", {
 local search = field({
 	Name = "Search",
 	Position = UDim2.fromOffset(4, 2),
-	Size = UDim2.new(1, -84, 0, 20),
+	Size = UDim2.new(1, -34, 0, 20),
 	PlaceholderText = "search or new tag",
 }, root, function(text: string)
 	state.search = text
@@ -209,25 +219,50 @@ end
 button({
 	Name = "Create",
 	Text = "+",
-	Position = UDim2.new(1, -76, 0, 2),
+	Position = UDim2.new(1, -26, 0, 2),
 	Size = UDim2.fromOffset(22, 20),
 }, root, createFromSearch)
 
-local worldButton = button({
-	Name = "World",
-	Text = "World",
-	Position = UDim2.new(1, -50, 0, 2),
-	Size = UDim2.fromOffset(46, 20),
-}, root, function()
+-- A switch in the second row, saved as a plugin setting.
+local function switch(name: string, x: number, width: number, onFlip: () -> ()): any
+	return button({
+		Name = name,
+		Text = name,
+		Position = UDim2.new(1, x, 0, 24),
+		Size = UDim2.fromOffset(width, 18),
+		TextSize = 12,
+	}, root, onFlip)
+end
+
+local function paint(made: any, on: boolean)
+	made.BackgroundColor3 = if on then WHITE else RAISED
+	made.TextColor3 = if on then BLACK else WHITE
+end
+
+local worldButton = switch("World", -138, 44, function()
 	state.world = not state.world
 	plugin:SetSetting("worldView", state.world)
+	changed()
+end)
+
+local tipsButton = switch("Tips", -92, 36, function()
+	state.tips = not state.tips
+	plugin:SetSetting("tooltip", state.tips)
+	state.dirty = true
+	state.tipDirty = true
+end)
+
+local hiddenButton = switch("Hidden", -54, 50, function()
+	state.showHidden = not state.showHidden
+	plugin:SetSetting("showHidden", state.showHidden)
+	state.tipDirty = true
 	changed()
 end)
 
 local status = label({
 	Name = "Status",
 	Position = UDim2.fromOffset(6, 24),
-	Size = UDim2.new(1, -12, 0, 18),
+	Size = UDim2.new(1, -146, 0, 18),
 	TextColor3 = DIM,
 	TextSize = 12,
 }, root)
@@ -254,6 +289,74 @@ local detail = new("ScrollingFrame", {
 	ScrollBarImageColor3 = LINE,
 	Visible = false,
 }, root)
+
+-- --- menus ----------------------------------------------------------------
+
+local ACTION = "CollectionTags."
+
+local function action(id: string, text: string): PluginAction
+	return plugin:CreatePluginAction(ACTION .. id, text, text, "", false)
+end
+
+local tagMenu = plugin:CreatePluginMenu(ACTION .. "Tag", "Tag")
+tagMenu:AddAction(action("Settings", "Settings"))
+tagMenu:AddAction(action("SelectAll", "Select all"))
+local drawMenu = plugin:CreatePluginMenu(ACTION .. "DrawAs", "Draw as")
+for _, draw in TagManager.DRAW_TYPES do
+	drawMenu:AddAction(action("Draw" .. draw, draw))
+end
+tagMenu:AddMenu(drawMenu)
+tagMenu:AddSeparator()
+tagMenu:AddAction(action("Delete", "Delete tag"))
+
+local groupMenu = plugin:CreatePluginMenu(ACTION .. "Group", "Group")
+groupMenu:AddAction(action("GroupVisible", "Show or hide all"))
+groupMenu:AddAction(action("Ungroup", "Ungroup"))
+
+-- Runs what a tag's menu chose.
+local function onTagChoice(name: string, id: string)
+	if id == ACTION .. "Settings" then
+		state.open = name
+		state.dirty = true
+	elseif id == ACTION .. "SelectAll" then
+		Selection:Set(TagManager.Tagged(name))
+	elseif id == ACTION .. "Delete" then
+		edit(function()
+			TagManager.Delete(name)
+			if state.open == name then
+				state.open = nil
+			end
+		end)
+	elseif string.sub(id, 1, #ACTION + 4) == ACTION .. "Draw" then
+		edit(function()
+			TagManager.Set(name, "DrawType", string.sub(id, #ACTION + 5))
+		end)
+	end
+end
+
+-- Runs what a group's menu chose.
+local function onGroupChoice(group: string, id: string)
+	if id == ACTION .. "GroupVisible" then
+		edit(function()
+			TagManager.ToggleGroupVisible(group)
+		end)
+	elseif id == ACTION .. "Ungroup" then
+		edit(function()
+			TagManager.Ungroup(group)
+		end)
+	end
+end
+
+-- Shows a menu beside the pointer and hands its choice on. ShowAsync waits
+-- for the person, so it runs on its own thread.
+local function popup(menu: PluginMenu, onChoice: (id: string) -> ())
+	task.spawn(function()
+		local chosen = menu:ShowAsync()
+		if chosen then
+			onChoice(chosen.ActionId)
+		end
+	end)
+end
 
 -- --- the list ---------------------------------------------------------------
 
@@ -319,7 +422,7 @@ local function tagRow(tag: TagInfo, y: number, chosen: { Instance })
 		left = 66
 	end
 
-	button({
+	local nameButton = button({
 		Name = "Name",
 		Text = tag.Name,
 		Position = UDim2.fromOffset(left, 0),
@@ -332,6 +435,11 @@ local function tagRow(tag: TagInfo, y: number, chosen: { Instance })
 		state.open = if state.open == tag.Name then nil else tag.Name
 		state.dirty = true
 	end)
+	nameButton.MouseButton2Click:Connect(function()
+		popup(tagMenu, function(id: string)
+			onTagChoice(tag.Name, id)
+		end)
+	end)
 
 	label({
 		Name = "Count",
@@ -343,20 +451,45 @@ local function tagRow(tag: TagInfo, y: number, chosen: { Instance })
 	}, row)
 end
 
-local function groupRow(group: string, y: number)
+local function groupRow(group: string, y: number, allShown: boolean)
 	local folded = state.collapsed[group] == true
-	button({
+	local row = new("Frame", {
 		Name = "Group " .. group,
-		Text = (if folded then "+ " else "- ") .. group,
 		Position = UDim2.fromOffset(0, y),
 		Size = UDim2.new(1, -8, 0, ROW),
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
+	}, list)
+	local fold = button({
+		Name = "Fold",
+		Text = (if folded then "+ " else "- ") .. group,
+		Size = UDim2.new(1, -24, 1, 0),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
 		TextColor3 = DIM,
 		TextXAlignment = Enum.TextXAlignment.Left,
-	}, list, function()
+	}, row, function()
 		state.collapsed[group] = not folded
 		state.dirty = true
+	end)
+	fold.MouseButton2Click:Connect(function()
+		popup(groupMenu, function(id: string)
+			onGroupChoice(group, id)
+		end)
+	end)
+	-- Filled while every tag of the group is drawn in the viewport.
+	button({
+		Name = "Visible",
+		Text = "",
+		Position = UDim2.new(1, -18, 0, 5),
+		Size = UDim2.fromOffset(12, 12),
+		BackgroundColor3 = DIM,
+		BackgroundTransparency = if allShown then 0 else 1,
+		BorderColor3 = DIM,
+	}, row, function()
+		edit(function()
+			TagManager.ToggleGroupVisible(group)
+		end)
 	end)
 end
 
@@ -368,7 +501,13 @@ local function renderList(tags: { TagInfo }, chosen: { Instance })
 		if matches(tag) then
 			if tag.Group ~= "" and tag.Group ~= group then
 				group = tag.Group
-				groupRow(tag.Group, y)
+				local allShown = true
+				for _, other in tags do
+					if other.Group == tag.Group and not other.Visible then
+						allShown = false
+					end
+				end
+				groupRow(tag.Group, y, allShown)
 				y += ROW
 			end
 			if tag.Group == "" or not state.collapsed[tag.Group] then
@@ -471,6 +610,34 @@ local function renderDetail(tags: { TagInfo })
 		end
 	end)
 	y += ROW + 2
+
+	-- The groups already in use, one click to join.
+	local x = 60
+	local chips = 0
+	for _, group in TagManager.Groups() do
+		if group ~= tag.Group then
+			local width = #group * 7 + 12
+			if x + width > math.max(detail.AbsoluteSize.X, 220) - 8 and chips > 0 then
+				x = 60
+				y += 20
+			end
+			button({
+				Name = "Join " .. group,
+				Text = group,
+				Position = UDim2.fromOffset(x, y),
+				Size = UDim2.fromOffset(width, 18),
+				TextSize = 12,
+				TextColor3 = DIM,
+			}, detail, function()
+				set("Group", group)
+			end)
+			x += width + 4
+			chips += 1
+		end
+	end
+	if chips > 0 then
+		y += 22
+	end
 
 	field({
 		Name = "Icon",
@@ -596,21 +763,41 @@ local function renderDetail(tags: { TagInfo })
 	end)
 	y += ROW + 4
 
+	-- Every carrier by its path, the selected ones bright. A click selects
+	-- one alone, or clears it when it already is the selection.
+	local paths: { [Instance]: string } = {}
+	for _, carrier in carriers do
+		paths[carrier] = carrier:GetFullName()
+	end
+	table.sort(carriers, function(a: Instance, b: Instance): boolean
+		return paths[a] < paths[b]
+	end)
+	local picked: { [Instance]: boolean } = {}
+	local current = selected()
+	for _, instance in current do
+		picked[instance] = true
+	end
 	for index = 1, math.min(#carriers, INSTANCE_ROWS) do
 		local carrier = carriers[index]
 		button({
 			Name = "Carrier",
-			Text = carrier:GetFullName(),
+			Text = paths[carrier],
 			Position = UDim2.fromOffset(8, y),
 			Size = UDim2.new(1, -16, 0, 18),
-			BackgroundTransparency = 1,
+			BackgroundColor3 = RAISED,
+			BackgroundTransparency = if picked[carrier] then 0 else 1,
 			BorderSizePixel = 0,
-			TextColor3 = DIM,
+			TextColor3 = if picked[carrier] then WHITE else DIM,
 			TextSize = 12,
 			TextXAlignment = Enum.TextXAlignment.Left,
 			TextTruncate = Enum.TextTruncate.AtEnd,
 		}, detail, function()
-			Selection:Set({ carrier })
+			local now = selected()
+			if #now == 1 and now[1] == carrier then
+				Selection:Set({})
+			else
+				Selection:Set({ carrier })
+			end
 		end)
 		y += 18
 	end
@@ -679,7 +866,7 @@ end
 local lastSignature = ""
 
 local function render()
-	local tags = TagManager.List()
+	local tags = TagManager.List(state.showHidden)
 	local now = signature(tags)
 	if now ~= lastSignature then
 		lastSignature = now
@@ -688,10 +875,12 @@ local function render()
 	listen(tags)
 	if state.worldDirty then
 		state.worldDirty = false
-		WorldView.Refresh(state.world)
+		state.tipDirty = true
+		WorldView.Refresh(state.world, state.showHidden)
 	end
-	worldButton.BackgroundColor3 = if state.world then WHITE else RAISED
-	worldButton.TextColor3 = if state.world then BLACK else WHITE
+	paint(worldButton, state.world)
+	paint(tipsButton, state.tips)
+	paint(hiddenButton, state.showHidden)
 	if not state.dirty or not widget.Enabled then
 		return
 	end
@@ -718,6 +907,34 @@ end)
 
 -- Edits made outside this panel are found by comparing the signature once a
 -- second; the panel's own edits and the signals above redraw on the next beat.
+-- --- the pointer tooltip ----------------------------------------------------
+
+local tooltip = TooltipView.new(plugin)
+
+-- Motion over another panel arrives already handled, and the box hides.
+local pointerAway = false
+UserInputService.InputChanged:Connect(function(input: InputObject, processed: boolean)
+	if input.UserInputType == Enum.UserInputType.MouseMovement then
+		pointerAway = processed
+		state.tipDirty = true
+	end
+end)
+
+-- Shown while Tips is on, the panel is open and the pointer is over the view.
+local function updateTooltip()
+	if not state.tips or not widget.Enabled or pointerAway then
+		tooltip:Hide()
+		return
+	end
+	local mouse = UserInputService:GetMouseLocation()
+	local ok, instance, tags = pcall(TooltipView.Pick, mouse.X, mouse.Y, state.showHidden)
+	if ok and instance then
+		tooltip:Show(mouse.X, mouse.Y, instance, tags)
+	else
+		tooltip:Hide()
+	end
+end
+
 local sincePoll = 0
 local shownOpen = widget.Enabled
 RunService.Heartbeat:Connect(function(delta: number)
@@ -727,6 +944,7 @@ RunService.Heartbeat:Connect(function(delta: number)
 		shownOpen = widget.Enabled
 		toggle:SetActive(shownOpen)
 		plugin:SetSetting("open", shownOpen)
+		state.tipDirty = true
 		if shownOpen then
 			state.dirty = true
 		end
@@ -734,7 +952,7 @@ RunService.Heartbeat:Connect(function(delta: number)
 	sincePoll += delta
 	if sincePoll >= 1 then
 		sincePoll = 0
-		local now = signature(TagManager.List())
+		local now = signature(TagManager.List(state.showHidden))
 		if now ~= lastSignature then
 			changed()
 		end
@@ -742,10 +960,17 @@ RunService.Heartbeat:Connect(function(delta: number)
 	if state.worldDirty or (state.dirty and widget.Enabled) then
 		render()
 	end
+	-- Only when the pointer moved or something it might be over changed, so
+	-- an idle editor casts no rays.
+	if state.tipDirty then
+		state.tipDirty = false
+		updateTooltip()
+	end
 end)
 
 plugin.Unloading:Connect(function()
 	WorldView.Clear()
+	tooltip:Destroy()
 end)
 
 render()

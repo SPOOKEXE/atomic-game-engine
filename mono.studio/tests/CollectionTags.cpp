@@ -7,15 +7,21 @@
 #include <engine/game/Game.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/parallel/Process.hpp>
+#include <engine/physics/Pipeline.hpp>
+#include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/Tagging.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/cameras/ViewportRay.hpp>
+#include <engine/scene/characters/Input.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/Universe.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -96,6 +102,8 @@ TEST_CASE(
 	editor.Universe->Enter(editor.Active, [](Store &store) {
 		const Entity workspace = engine::scene::InstallServices(store);
 		(void)engine::gui::InstallGuiServices(store);
+		// As `Editor::PrepareWorld` does, so the tooltip's raycast has an index.
+		engine::physics::PreparePhysicsWorld(store);
 		for (const char *name : {"A", "B", "C"})
 			REQUIRE(store.SetParent(store.CreateInstance(engine::scene::PartClass(), name), workspace));
 	});
@@ -175,6 +183,94 @@ TEST_CASE(
 		assert(#drawn == 1 and drawn[1]:IsA('SphereHandleAdornment'), #drawn)
 	)"));
 
+	// A tag starting with "." stays out of the list until Hidden is on.
+	REQUIRE(Run(plugin, std::string(PANEL) + R"(
+		assert(CollectionService:AddTag(a, '.internal'))
+		assert(CollectionService:AddTag(a, 'Door'))
+	)"));
+	beat();
+	REQUIRE(Run(plugin, std::string(PANEL) + R"(
+		local root = row('Door').Parent.Parent
+		assert(root:FindFirstChild('List'):FindFirstChild('.internal') == nil)
+		root:FindFirstChild('Hidden'):EmulateClick()
+	)"));
+	beat();
+	REQUIRE(Run(plugin, std::string(PANEL) + R"(
+		row('.internal').Parent.Parent:FindFirstChild('Hidden'):EmulateClick()
+	)"));
+	beat();
+	REQUIRE(Run(plugin, std::string(PANEL) + R"(
+		assert(row('Door').Parent:FindFirstChild('.internal') == nil)
+	)"));
+
+	// A row's right-click menu draws the tag another way.
+	REQUIRE(Run(plugin, std::string(PANEL) + "row('Door'):FindFirstChild('Name'):VirtualRightClick()"));
+	REQUIRE(plugin.Showing.Token != 0);
+	const auto actionNamed = [&](std::string_view id) {
+		for (const auto &action : plugin.Actions)
+			if (action.Id == id) return action.Instance;
+		return NULL_ENTITY;
+	};
+	const Entity drawBox = actionNamed("CollectionTags.DrawBox");
+	REQUIRE(drawBox != NULL_ENTITY);
+	plugin.Showing.Chosen = drawBox;
+	plugin.Showing.Closed = true;
+	beat();
+	beat();
+	REQUIRE(Run(plugin, std::string(PANEL) + R"(
+		assert(TagManager.Get('Door').DrawType == 'Box', TagManager.Get('Door').DrawType)
+	)"));
+
+	// The pointer over the edit view: Studio writes where it is and the eye
+	// the panel drew, and the tooltip names the part under it and its shown
+	// tags beside the pointer.
+	editor.Universe->Enter(editor.Active, [](Store &store) {
+		const Entity camera = engine::scene::EnsureWorldCamera(store);
+		REQUIRE(camera != NULL_ENTITY);
+		const Entity a = store.FindFirstChild(engine::scene::WorkspaceOf(store), "A");
+		store.GetMutable<engine::scene::Transform>(a)->Frame =
+			engine::core::CFrame(engine::core::Vector3{100, 0, 0});
+		const float fieldOfView = 70.0f * 3.14159265f / 180.0f;
+		store.SetResource(
+			engine::scene::PresentedView{
+				camera,
+				engine::core::CFrame(engine::core::Vector3{100, 0, 20}),
+				fieldOfView,
+				engine::core::Vector2{200, 100}
+			}
+		);
+		engine::scene::InputState input;
+		input.MousePosition = engine::core::Vector2{100, 50};
+		input.MouseDelta = engine::core::Vector2{1, 0};
+		store.SetResource(input);
+	});
+	beat();
+	REQUIRE(Run(plugin, std::string(PANEL) + R"(
+		local gui = plugin:FindFirstChild('CollectionTagsTooltip')
+		assert(gui and gui.Enabled, 'tooltip hidden')
+		local window = gui:FindFirstChild('Window')
+		local title = window:FindFirstChild('Title')
+		assert(title.Text == 'A' and window:FindFirstChild('Class').Text == 'Part', title.Text)
+		assert(window:FindFirstChild('Door') and window:FindFirstChild('.internal') == nil)
+		assert(window.Position == UDim2.fromOffset(120, 50), tostring(window.Position))
+	)"));
+	// The beat delivered the motion, so the next one is quiet.
+	editor.Universe->Enter(editor.Active, [](Store &store) {
+		const auto *input = store.Resource<engine::scene::InputState>();
+		REQUIRE(input != nullptr);
+		CHECK(input->MouseDelta.X == 0.0f);
+		// Motion over another panel arrives processed and hides it.
+		auto *moved = store.ResourceMutable<engine::scene::InputState>();
+		moved->PointerElsewhere = true;
+		moved->MouseDelta = engine::core::Vector2{3, 0};
+	});
+	beat();
+	REQUIRE(Run(plugin, std::string(PANEL) + R"(
+		assert(not plugin:FindFirstChild('CollectionTagsTooltip').Enabled)
+		row('Door').Parent.Parent:FindFirstChild('Tips'):EmulateClick()
+		assert(plugin:GetSetting('tooltip') == false)
+	)"));
+
 	// The settings live in the place: a document of ServerStorage carries the
 	// Configuration, its colour and the tag on the part.
 	std::string document;
@@ -204,7 +300,7 @@ TEST_CASE(
 	CHECK(color.Color3.ToHex() == "0ac81e");
 	engine::ecs::AttributeValue draw;
 	REQUIRE(engine::ecs::GetAttribute(copy, config, Name("DrawType"), draw));
-	CHECK(draw.String == "Sphere");
+	CHECK(draw.String == "Box");
 	const Entity part = copy.FindFirstChild(list, "B");
 	REQUIRE(part != NULL_ENTITY);
 	CHECK(engine::scene::HasTag(copy, part, Name("Door")));

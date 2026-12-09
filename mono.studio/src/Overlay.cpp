@@ -30,6 +30,7 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/cameras/ViewportRay.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/script/Runtime.hpp>
@@ -2744,6 +2745,69 @@ namespace studio {
 		PluginMouse.Valid = false;
 	}
 
+	namespace {
+		// Whether an instance belongs to a plugin's `PluginGuiService` tree,
+		// whose overlays draw over the edit view but are not authored content.
+		bool InPluginGuiService(const Store &store, Entity instance) {
+			const Entity service = store.FindFirstRoot("PluginGuiService");
+			return service != NULL_ENTITY && store.IsDescendantOf(instance, service);
+		}
+
+		// Writes an edit world's pointer for its plugins, since no client does.
+		//
+		// Inside a panel showing the world, the pointer is in that panel's GUI
+		// canvas pixels, the space `GetMouseLocation` and a `ScreenGui` share,
+		// and `PresentedView` carries the eye the panel drew so
+		// `Camera:ViewportPointToRay` maps the pointer through it. Elsewhere,
+		// the position holds and `PointerElsewhere` marks this frame's motion as
+		// taken. `MouseDelta` accumulates until `PumpPlugins` has delivered it.
+		void FeedEditPointer(
+			Store &store,
+			bool inside,
+			engine::core::Vector2 position,
+			engine::core::Vector2 motion,
+			const engine::gui::Screen &display,
+			const PanelProjection &panel
+		) {
+			if (!store.HasResource<engine::scene::InputState>())
+				store.SetResource(engine::scene::InputState{});
+			const auto *current = store.Resource<engine::scene::InputState>();
+			if (inside) {
+				const engine::core::Vector2 delta = position - current->MousePosition;
+				if (delta.X != 0.0f || delta.Y != 0.0f || current->PointerElsewhere) {
+					auto *input = store.ResourceMutable<engine::scene::InputState>();
+					input->MouseDelta = input->MouseDelta + delta;
+					input->MousePosition = position;
+					input->PointerElsewhere = false;
+				}
+				const auto *active = store.Resource<engine::scene::ActiveCamera>();
+				if (active == nullptr || panel.FieldOfViewRadians <= 0.0f) return;
+				const engine::scene::PresentedView view{
+					active->Entity,
+					panel.CameraFrame,
+					panel.FieldOfViewRadians,
+					engine::core::Vector2{display.Width, display.Height},
+				};
+				const auto *existing = store.Resource<engine::scene::PresentedView>();
+				const auto same = [](const engine::core::CFrame &a, const engine::core::CFrame &b) {
+					return a.Position == b.Position && a.QuaternionX == b.QuaternionX &&
+						   a.QuaternionY == b.QuaternionY && a.QuaternionZ == b.QuaternionZ &&
+						   a.QuaternionW == b.QuaternionW;
+				};
+				if (existing == nullptr || existing->Camera != view.Camera ||
+					!same(existing->Frame, view.Frame) ||
+					existing->FieldOfViewRadians != view.FieldOfViewRadians || existing->Size != view.Size)
+					store.SetResource(view);
+				return;
+			}
+			if (!current->PointerElsewhere || motion.X != 0.0f || motion.Y != 0.0f) {
+				auto *input = store.ResourceMutable<engine::scene::InputState>();
+				input->MouseDelta = input->MouseDelta + motion;
+				input->PointerElsewhere = true;
+			}
+		}
+	} // namespace
+
 	void Editor::PickInViewport(size_t viewport, float x, float y, bool add, const PanelProjection &panel) {
 		// A pick can be queued before a toolbar press in the same frame. Check
 		// again at execution so putting the tool down cannot select through a
@@ -2780,7 +2844,12 @@ namespace studio {
 						canvas.PointerX * canvasX / canvas.Width, canvas.PointerY * canvasY / canvas.Height
 					}
 				);
-				if (gui != NULL_ENTITY) {
+				// A plugin's overlay is not authored content; the click goes on
+				// to whatever is behind it.
+				bool overlay = false;
+				if (gui != NULL_ENTITY)
+					Universe->Enter(shown, [&](const Store &store) { overlay = InPluginGuiService(store, gui); });
+				if (gui != NULL_ENTITY && !overlay) {
 					Select(shown, gui, add);
 					SelectionAnchor = gui;
 					OpenPathTo(shown, gui);
@@ -2974,6 +3043,33 @@ namespace studio {
 			if (selected && IsReplicaWorld(shown)) {
 				if (auto *input = store.ResourceMutable<engine::scene::InputState>(); input != nullptr) {
 					input->MousePosition = pointer.Position;
+				}
+			}
+
+			// An edit world's pointer is its plugins'. The panel the pointer is
+			// over writes it; when it is over no panel showing this world, the
+			// one whose rectangle holds it (covered by a floating window) or,
+			// failing that, every panel says it is elsewhere.
+			if (!IsRunning(shown) && !IsReplicaWorld(shown)) {
+				const auto holds = [&](const OverlaySlot &other) {
+					return other.Drawn && mouse.x >= other.X && mouse.x < other.X + other.Width &&
+						   mouse.y >= other.Y && mouse.y < other.Y + other.Height;
+				};
+				bool anotherHolds = false;
+				for (size_t other = 0; other < Overlays.size(); other++) {
+					if (other != index && holds(Overlays[other]) && ViewportWorld(other) == shown)
+						anotherHolds = true;
+				}
+				if (pointer.Inside || holds(slot) || !anotherHolds) {
+					const ImVec2 motion = ImGui::GetIO().MouseDelta;
+					FeedEditPointer(
+						store,
+						pointer.Inside,
+						pointer.Position,
+						engine::core::Vector2{motion.x, motion.y},
+						request.Display,
+						panel
+					);
 				}
 			}
 

@@ -6,7 +6,8 @@
 -- game and every editor of the place sees the same colours. The attributes are
 -- the ones Roblox's Tag Editor writes: Color, Icon, Group, DrawType, Visible
 -- and AlwaysOnTop. A tag that instances carry but that has no Configuration
--- yet is listed with defaults, and gets one the first time it is edited.
+-- yet is listed with defaults, and gets one the first time it is edited. A
+-- tag whose name starts with "." is hidden from people unless they ask.
 --
 -- Every edit runs inside a ChangeHistoryService recording. Studio's history
 -- does not capture plugin script writes, so those recordings hold nothing.
@@ -129,8 +130,27 @@ function TagManager.Get(name: string): TagInfo
 	}
 end
 
--- Every tag with settings or carriers, sorted by group and then name.
-function TagManager.List(): { TagInfo }
+-- Whether a tag is hidden: its name starts with ".", which the reference
+-- uses for tags meant for code rather than for people.
+function TagManager.IsHidden(name: string): boolean
+	return string.sub(name, 1, 1) == "."
+end
+
+-- The names of `tags` a person sees: all of them with `showHidden`, else the
+-- ones not hidden.
+function TagManager.Shown(tags: { string }, showHidden: boolean?): { string }
+	local shown: { string } = {}
+	for _, name in tags do
+		if showHidden or not TagManager.IsHidden(name) then
+			table.insert(shown, name)
+		end
+	end
+	return shown
+end
+
+-- Every tag with settings or carriers, sorted by group and then name. Hidden
+-- tags are left out unless `showHidden`.
+function TagManager.List(showHidden: boolean?): { TagInfo }
 	local names: { [string]: boolean } = {}
 	local folder = TagManager.Folder(false)
 	if folder then
@@ -151,7 +171,9 @@ function TagManager.List(): { TagInfo }
 
 	local list: { TagInfo } = {}
 	for name in names do
-		table.insert(list, TagManager.Get(name))
+		if showHidden or not TagManager.IsHidden(name) then
+			table.insert(list, TagManager.Get(name))
+		end
 	end
 	table.sort(list, function(a: TagInfo, b: TagInfo): boolean
 		if a.Group ~= b.Group then
@@ -219,6 +241,49 @@ end
 function TagManager.Set(name: string, key: string, value: any)
 	TagManager.Recorded("Edit Tag", function()
 		ensureConfig(name):SetAttribute(key, value)
+	end)
+end
+
+-- Every group name in use, sorted.
+function TagManager.Groups(): { string }
+	local seen: { [string]: boolean } = {}
+	local groups: { string } = {}
+	for _, tag in TagManager.List(true) do
+		if tag.Group ~= "" and not seen[tag.Group] then
+			seen[tag.Group] = true
+			table.insert(groups, tag.Group)
+		end
+	end
+	table.sort(groups)
+	return groups
+end
+
+-- Shows every tag of a group in the viewport, or hides them all when they are
+-- all shown already, as the reference's group bulb does.
+function TagManager.ToggleGroupVisible(group: string)
+	local members: { TagInfo } = {}
+	local allShown = true
+	for _, tag in TagManager.List(true) do
+		if tag.Group == group then
+			table.insert(members, tag)
+			allShown = allShown and tag.Visible
+		end
+	end
+	TagManager.Recorded("Edit Group", function()
+		for _, tag in members do
+			ensureConfig(tag.Name):SetAttribute("Visible", not allShown)
+		end
+	end)
+end
+
+-- Takes every tag out of a group; the tags themselves stay.
+function TagManager.Ungroup(group: string)
+	TagManager.Recorded("Ungroup", function()
+		for _, tag in TagManager.List(true) do
+			if tag.Group == group then
+				ensureConfig(tag.Name):SetAttribute("Group", "")
+			end
+		end
 	end)
 end
 
