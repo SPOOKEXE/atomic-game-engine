@@ -8,6 +8,8 @@
 // `RemoveTriangle`'s swap-and-pop test exists to make explicit rather than
 // discovered.
 
+#include <engine/core/Base64.hpp>
+#include <engine/core/Bytes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
@@ -579,4 +581,62 @@ TEST_CASE("saved geometry keeps alpha as transparency, opaque by default", "[sce
 	const Entity hiddenCopy = MakeEditableMesh(store);
 	REQUIRE(store.SetProperty(hiddenCopy, Name("Geometry"), &saved, sizeof(saved)));
 	CHECK(store.Get<EditableMesh>(hiddenCopy)->Alphas == std::vector<float>(3, 1.0f));
+}
+
+namespace {
+	// A zstd frame header declaring `size` content bytes, with no blocks
+	// after it, so the declared size is all a reader can learn from it.
+	std::vector<std::byte> FrameDeclaring(uint64_t size) {
+		engine::core::ByteWriter writer;
+		writer.WriteUInt32(0xFD2FB528u);
+		// Single segment, eight-byte content size field.
+		writer.WriteUInt8(0xE0);
+		writer.WriteUInt64(size);
+		return writer.TakeBytes();
+	}
+}
+
+TEST_CASE("saved geometry loads the raw form and refuses a corrupt or oversized packed one", "[scene][editablemesh]") {
+	Store store("editablemesh.saved-forms");
+	const Entity mesh = MakeEditableMesh(store);
+	REQUIRE(ReplaceEditableMesh(store, mesh, BatchTriangle(2.0f)) == EditableMeshCommit::Applied);
+	std::string saved;
+	REQUIRE(store.GetProperty(mesh, Name("Geometry"), &saved, sizeof(saved)));
+	CHECK(saved.starts_with("atomic-mesh-2:"));
+
+	// The raw form files written before the packed one still carry: one
+	// triangle, positions only.
+	engine::core::ByteWriter raw;
+	raw.WriteUInt32(3);
+	raw.WriteUInt32(3);
+	raw.WriteUInt8(0);
+	for (const float component : {0.0f, 5.0f, 0.0f, 1.0f, 5.0f, 0.0f, 0.0f, 5.0f, 1.0f})
+		raw.WriteFloat(component);
+	for (const uint32_t index : {0u, 2u, 1u})
+		raw.WriteUInt32(index);
+	const Entity old = MakeEditableMesh(store);
+	std::string text = "atomic-mesh-1:" + engine::core::EncodeBase64(raw.Bytes());
+	REQUIRE(store.SetProperty(old, Name("Geometry"), &text, sizeof(text)));
+	REQUIRE(store.Get<EditableMesh>(old) != nullptr);
+	CHECK(store.Get<EditableMesh>(old)->Positions[2] == Vector3{0, 5, 1});
+	CHECK(store.Get<EditableMesh>(old)->Indices == std::vector<uint32_t>{0, 2, 1});
+
+	// Every refusal leaves the mesh it was written to as it was.
+	const auto refused = [&](std::string hostile) {
+		CHECK_FALSE(store.SetProperty(mesh, Name("Geometry"), &hostile, sizeof(hostile)));
+		CHECK(store.Get<EditableMesh>(mesh)->Positions[0] == Vector3{0, 2, 0});
+	};
+	refused("atomic-mesh-3:" + saved.substr(14));
+	refused("atomic-mesh-2:not base64!");
+	refused("atomic-mesh-2:" + engine::core::EncodeBase64(raw.Bytes()));
+	// A declared size above the largest mesh is refused before it is allocated.
+	refused("atomic-mesh-2:" + engine::core::EncodeBase64(FrameDeclaring(uint64_t(1) << 40)));
+	// A plausible size with no blocks behind it fails to decompress.
+	refused("atomic-mesh-2:" + engine::core::EncodeBase64(FrameDeclaring(raw.Bytes().size())));
+	// A frame that does not declare its size.
+	engine::core::ByteWriter unsized;
+	unsized.WriteUInt32(0xFD2FB528u);
+	unsized.WriteUInt8(0x00);
+	unsized.WriteUInt8(0x00);
+	refused("atomic-mesh-2:" + engine::core::EncodeBase64(unsized.Bytes()));
 }
