@@ -1,5 +1,6 @@
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
@@ -19,10 +20,16 @@ namespace engine::scene {
 		// Past this many changed tree rows a full walk is the cheaper answer.
 		constexpr size_t LOCAL_SYNC_LIMIT = 4096;
 
+		// A walk's next row and whether its parent is presented.
+		struct PendingRow {
+			Entity Row;
+			bool Presented = false;
+		};
+
 		// Scratch only; cleared on entry. Per thread because whichever worker
 		// claimed a world ticks it.
-		std::vector<Entity> &Pending() {
-			static thread_local std::vector<Entity> pending;
+		std::vector<PendingRow> &Pending() {
+			static thread_local std::vector<PendingRow> pending;
 			return pending;
 		}
 		std::vector<Entity> &Marks() {
@@ -32,6 +39,30 @@ namespace engine::scene {
 		std::vector<Entity> &Clears() {
 			static thread_local std::vector<Entity> clears;
 			return clears;
+		}
+		// The same pair for `Unpresented`.
+		std::vector<Entity> &HideMarks() {
+			static thread_local std::vector<Entity> marks;
+			return marks;
+		}
+		std::vector<Entity> &HideClears() {
+			static thread_local std::vector<Entity> clears;
+			return clears;
+		}
+
+		// `ViewportFrame` is registered by `gui`, which `scene` does not link,
+		// so it is found by name. Invalid until gui's classes are registered,
+		// and then nothing is a viewport.
+		ecs::ClassId ViewportFrameClass() {
+			return ecs::Classes::Find(core::Name("ViewportFrame"));
+		}
+
+		// Whether `entity` is a ViewportFrame or inside one.
+		bool InViewport(const Store &store, Entity entity, ecs::ClassId viewport) {
+			if (!viewport.IsValid()) return false;
+			for (Entity at = entity; at != NULL_ENTITY; at = store.ParentOf(at))
+				if (store.IsA(at, viewport)) return true;
+			return false;
 		}
 
 		// Whether `entity` is Workspace or under it. A world with no Workspace
@@ -44,27 +75,44 @@ namespace engine::scene {
 			return false;
 		}
 
-		// Queues `entity` to carry or lose the marker. Structural writes wait
+		// Queues `entity` to carry or lose the markers. Structural writes wait
 		// until the walk is over.
-		void Decide(const Store &store, Entity entity, bool inWorld) {
+		void Decide(const Store &store, Entity entity, bool inWorld, bool presented) {
 			const bool marked = store.Has<OutsideWorld>(entity);
 			if (inWorld && marked)
 				Clears().push_back(entity);
 			else if (!inWorld && !marked)
 				Marks().push_back(entity);
+			const bool hidden = store.Has<Unpresented>(entity);
+			if (presented && hidden)
+				HideClears().push_back(entity);
+			else if (!presented && !hidden)
+				HideMarks().push_back(entity);
 		}
 
-		// Walks `root` and everything under it, which all share its answer.
-		void DecideSubtree(Store &store, Entity root, bool inWorld, WorldMembershipMemo &memo) {
-			std::vector<Entity> &pending = Pending();
+		// Walks `root` and everything under it, which all share its world
+		// answer. Presentation also turns on below a ViewportFrame.
+		void DecideSubtree(
+			Store &store,
+			Entity root,
+			bool inWorld,
+			bool parentPresented,
+			ecs::ClassId viewport,
+			WorldMembershipMemo &memo
+		) {
+			std::vector<PendingRow> &pending = Pending();
 			pending.clear();
-			pending.push_back(root);
+			pending.push_back({root, parentPresented});
 			while (!pending.empty()) {
-				const Entity current = pending.back();
+				const PendingRow current = pending.back();
 				pending.pop_back();
-				memo.Parents[current.Id] = store.ParentOf(current).Id;
-				Decide(store, current, inWorld);
-				store.EachChild(current, [](Entity child) { Pending().push_back(child); });
+				memo.Parents[current.Row.Id] = store.ParentOf(current.Row).Id;
+				const bool presented =
+					inWorld || current.Presented || (viewport.IsValid() && store.IsA(current.Row, viewport));
+				Decide(store, current.Row, inWorld, presented);
+				store.EachChild(current.Row, [presented](Entity child) {
+					Pending().push_back({child, presented});
+				});
 			}
 		}
 
@@ -73,18 +121,35 @@ namespace engine::scene {
 				store.Set(entity, OutsideWorld{});
 			for (const Entity entity : Clears())
 				store.Remove<OutsideWorld>(entity);
+			for (const Entity entity : HideMarks())
+				store.Set(entity, Unpresented{});
+			for (const Entity entity : HideClears())
+				store.Remove<Unpresented>(entity);
+		}
+
+		void ClearScratch() {
+			Marks().clear();
+			Clears().clear();
+			HideMarks().clear();
+			HideClears().clear();
 		}
 
 		void FullWalk(Store &store, WorldMembershipMemo &memo, Entity workspace) {
 			ENGINE_PROFILE_CAT("world membership.walk", core::ProfileCategory::ECS);
 			memo.Parents.clear();
+			const ecs::ClassId viewport = ViewportFrameClass();
 			store.Each<const Hierarchy>([&](Entity entity, const Hierarchy &hierarchy) {
 				if (hierarchy.Parent != NULL_ENTITY) return;
-				DecideSubtree(store, entity, workspace == NULL_ENTITY || entity == workspace, memo);
+				DecideSubtree(
+					store, entity, workspace == NULL_ENTITY || entity == workspace, false, viewport, memo
+				);
 			});
 			// A marker left on a row that is no longer an instance.
 			store.Each<const OutsideWorld>([&](Entity entity, const OutsideWorld &) {
 				if (!store.Has<Hierarchy>(entity)) Clears().push_back(entity);
+			});
+			store.Each<const Unpresented>([&](Entity entity, const Unpresented &) {
+				if (!store.Has<Hierarchy>(entity)) HideClears().push_back(entity);
 			});
 			memo.ParentsKept = memo.Parents.size();
 			core::Metrics::Count("scene.world_membership.walks", 1);
@@ -115,9 +180,17 @@ namespace engine::scene {
 				if (workspace != NULL_ENTITY && (root == workspace || InWorld(store, workspace, root)))
 					return false;
 			}
+			const ecs::ClassId viewport = ViewportFrameClass();
 			for (const Entity root : moved) {
 				if (!store.Alive(root) || !store.Has<Hierarchy>(root)) continue;
-				DecideSubtree(store, root, InWorld(store, root, workspace), memo);
+				DecideSubtree(
+					store,
+					root,
+					InWorld(store, root, workspace),
+					InViewport(store, store.ParentOf(root), viewport),
+					viewport,
+					memo
+				);
 			}
 			// Destroyed rows leave entries behind.
 			if (memo.Parents.size() > memo.ParentsKept * 2 + LOCAL_SYNC_LIMIT) {
@@ -145,11 +218,9 @@ namespace engine::scene {
 			return store.CountMatching<OutsideWorld>();
 
 		const Entity workspace = WorkspaceOf(store);
-		Marks().clear();
-		Clears().clear();
+		ClearScratch();
 		if (!memo.Fresh || !LocalSync(store, memo, workspace)) {
-			Marks().clear();
-			Clears().clear();
+			ClearScratch();
 			FullWalk(store, memo, workspace);
 		}
 		Apply(store);
@@ -165,6 +236,10 @@ namespace engine::scene {
 		return store.CountMatching<OutsideWorld>();
 	}
 
+	bool IsPresented(const Store &store, Entity instance) {
+		return !store.Has<Unpresented>(instance);
+	}
+
 	void RegisterPresentedWorldMembership(ecs::Scheduler &scheduler) {
 		scheduler.Add(
 			"scene.world-membership.present",
@@ -173,7 +248,12 @@ namespace engine::scene {
 			ecs::SystemOrder{
 				{},
 				{},
-				{"aim-surface-cameras", "build-ribbons", "collect-instances", "collect-replicated"},
+				{"aim-surface-cameras",
+				 "build-ribbons",
+				 "collect-instances",
+				 "collect-replicated",
+				 "evaluate-animations",
+				 "resolve-bones"},
 				{"script-render-stepped"}
 			}
 		);

@@ -50,7 +50,7 @@ state until v0.19.
 | `effects.Decal` | 28 | 4 | yes | . | . | . | A single image projected onto one face of its parent BasePart, with colour, transparency and draw order. |
 | `effects.EmitterSlot` | 12 | 4 | yes | . | . | . | Which row of the particle pool's block table an emitter owns, kept on the emitter's own row so the per-frame passes read a column instead of a hash map. |
 | `effects.ParticleEmitter` | 1300 | 4 | yes | . | yes | . | The authored settings of one particle emitter: size, colour, transparency and squash over a particle's life, the spawn shape and rate, and the material and flipbook facts. |
-| `effects.ParticleSystem` | 432 | 8 | yes | . | . | . | Per-world singleton particle pool: the particle slots a step writes, the per-emitter blocks, the free lists that hand slots and blocks out, and last step's statistics. |
+| `effects.ParticleSystem` | 440 | 8 | yes | . | . | . | Per-world singleton particle pool: the particle slots a step writes, the per-emitter blocks, the free lists that hand slots and blocks out, and last step's statistics. |
 | `effects.RibbonBuffer` | 48 | 8 | yes | . | . | . | Per-world singleton holding the vertices and per-ribbon runs that this frame's beams and trails were built into, ready for the renderer. |
 | `effects.Texture` | 44 | 4 | yes | . | . | . | A tiled image projected onto one face of its parent BasePart, including tile size, offset, colour, transparency and draw order. |
 | `effects.Trail` | 1152 | 8 | yes | . | yes | . | A trail following two attachments: its authored colour, transparency, lifetime and texture, plus the ring of recorded edge points it is drawn from. |
@@ -357,6 +357,7 @@ state until v0.19.
 | `scene.TrackedVertex` | 4 | 4 | yes | yes | . | . | One vertex index of its parent MeshTracker's mesh. Its world position, normal, UV, colour and PBR values are computed when read. |
 | `scene.Transform` | 28 | 4 | yes | yes | . | 10 | Where a thing is: a world-space CFrame, never relative to a parent. The component almost every system reads. |
 | `scene.Transient` | 0 | 1 | . | . | . | . | Marks a viewer-owned subtree omitted from authored game saves, so local viewport state cannot become shared world content. |
+| `scene.Unpresented` | 0 | 1 | . | . | . | . | Tag on an instance that is neither in `Workspace` nor a `ViewportFrame` or inside one: never shown, so nothing animates or skins it. Derived by `SyncWorldMembership` on each host; never authored, saved or replicated. |
 | `scene.UpdateCadence` | 64 | 8 | yes | . | yes | . | Per-subject fixed-tick intervals and maximum staleness for each update domain, with stable phase identity, owner, revision and criticality policy. |
 | `scene.UpdateCadenceState` | 224 | 8 | yes | . | . | . | Authority-owned last-commit state for each update domain, including consumed revisions, generation, interval, phase and demotion hold. |
 | `scene.Vector3Value` | 12 | 4 | yes | yes | . | . | The vector stored by a `Vector3Value` instance. |
@@ -445,4 +446,4 @@ state until v0.19.
 
 ---
 
-358 components registered by the engine, 0 without a purpose line.
+359 components registered by the engine, 0 without a purpose line.

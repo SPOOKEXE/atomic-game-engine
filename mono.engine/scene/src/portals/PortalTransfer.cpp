@@ -314,6 +314,7 @@ namespace engine::scene {
 				   id == ecs::Components::Assigned<Rendered>() ||
 				   id == ecs::Components::Assigned<RenderedSignature>() ||
 				   id == ecs::Components::Assigned<OutsideWorld>() ||
+				   id == ecs::Components::Assigned<Unpresented>() ||
 				   id == ecs::Components::Assigned<SplitCollisionCell>() ||
 				   id == ecs::Components::Assigned<WorldMembershipMemo>() ||
 				   id == ecs::Components::Assigned<LocalTransparency>() ||

@@ -3,6 +3,7 @@
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Part.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Skinning.hpp>
 
@@ -435,7 +436,10 @@ namespace engine::scene {
 
 		// A replica keeps the authority's received heads and moves only its own.
 		const bool localOnly = store.AdoptOnly();
-		store.Each<const AnimationTrack>([&](ecs::Entity entity, const AnimationTrack &track) {
+		// A track under a rig in storage holds still: Roblox plays tracks only
+		// on rigs it shows (Workspace and ViewportFrames).
+		store.Query<const AnimationTrack>().Without<Unpresented>().Each([&](ecs::Entity entity,
+																			const AnimationTrack &track) {
 			if (localOnly && !LocalAnimationTrack(store, entity)) return;
 			const ClipTimeline *timeline =
 				track.Clip != ecs::NULL_ENTITY ? ClipTimelineOf(store, track.Clip) : nullptr;

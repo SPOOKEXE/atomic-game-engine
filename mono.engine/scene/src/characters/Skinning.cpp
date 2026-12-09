@@ -4,6 +4,7 @@
 #include <engine/parallel/Jobs.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Skinning.hpp>
 
@@ -177,10 +178,13 @@ namespace engine::scene {
 			// `Gather` walks descendants and reads rows outside the query's own
 			// archetype. That is the shape `UpdateRespawns` uses for the same reason.
 			ENGINE_PROFILE("scene skinning rig gather");
+			// A rig in storage (`Unpresented`: neither in Workspace nor in a
+			// ViewportFrame) is not shown, so it is not posed. Gaining or losing
+			// the marker moves the rig's archetype, which regathers.
 			std::vector<ecs::Entity> rigs;
-			store.Each<const Skeleton>([&rigs](ecs::Entity entity, const Skeleton &) {
-				rigs.push_back(entity);
-			});
+			store.Query<const Skeleton>().Without<Unpresented>().Each(
+				[&rigs](ecs::Entity entity, const Skeleton &) { rigs.push_back(entity); }
+			);
 			cache.Rigs.resize(rigs.size());
 			for (size_t i = 0; i < rigs.size(); ++i) {
 				cache.Rigs[i].Rig = rigs[i];
