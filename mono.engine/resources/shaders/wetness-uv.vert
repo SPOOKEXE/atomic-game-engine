@@ -1,8 +1,9 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 
-// A part's mesh laid over its own UVs, posed and placed as it is drawn, for its
-// `SurfaceWetness` update: each texel learns where on the surface it is.
+// A part's mesh laid over its own UVs, posed, deformed and placed as it is
+// drawn, for its `SurfaceWetness` update: each texel learns where on the
+// surface it is.
 // UDIM tiles along U share one image, `Tiles` of them side by side.
 
 layout(location = 0) in vec3 inPosition;
@@ -11,9 +12,11 @@ layout(location = 2) in vec2 inTexCoord;
 layout(location = 3) in uvec4 inJoints;
 layout(location = 4) in vec4 inWeights;
 
-// Bindings 0 to 3, then the editable channels at 4, as the opaque stage binds them.
+// Bindings 0 to 3, the editable channels at 4 and the post-skin stage's
+// output at 5, as the opaque stage binds them.
 #include "instance.glsl"
 #include "editable-attributes.glsl"
+#include "deformed-mesh.glsl"
 
 layout(set = 1, binding = 0) uniform Unwrap {
 	// x the UDIM tiles along U.
@@ -30,7 +33,11 @@ void main() {
 	vec4 rotation = InstanceRotation(instance);
 	vec3 meshPosition = inPosition;
 	vec3 meshNormal = inNormal;
-	ApplySkin(inJoints, inWeights, meshPosition, meshNormal);
+	// A deformed part (cloth, a WrinkleMesh's split copy) comes from the
+	// post-skin stage, whose copy of the mesh is the one that moved.
+	vec4 deformedChannels[4];
+	if (!LoadDeformedVertex(uint(gl_VertexIndex), meshPosition, meshNormal, deformedChannels))
+		ApplySkin(inJoints, inWeights, meshPosition, meshNormal);
 	outNormal = InstanceWorldNormal(rotation, scale, meshNormal);
 	outWorldPosition = InstanceWorldPosition(rotation, scale, position, meshPosition);
 	// Never taken; it keeps the editable channel storage declared.

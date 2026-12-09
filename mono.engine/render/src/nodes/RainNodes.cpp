@@ -47,7 +47,7 @@ namespace engine::render {
 		bool EnsurePipelines(RendererAccess::Impl &state, RainResources &rain) {
 			if (rain.PipelinesTried) return rain.Unwrap != nullptr && rain.Update != nullptr;
 			rain.PipelinesTried = true;
-			SDL_GPUShader *vertex = state.LoadShader("wetness-uv.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 5);
+			SDL_GPUShader *vertex = state.LoadShader("wetness-uv.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 6);
 			SDL_GPUShader *fragment =
 				state.LoadShader("wetness-uv.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1, 0);
 			if (vertex != nullptr && fragment != nullptr) {
