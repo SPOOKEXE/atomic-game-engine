@@ -30,12 +30,12 @@ namespace studio {
 		if (!edit.Wanted || (!edit.Before.IsValid() && !edit.After.IsValid()) || edit.Before == edit.After)
 			return false;
 		const bool applies = std::any_of(selection.begin(), selection.end(), [&](Entity entity) {
-			return store.Alive(entity) && store.Get<engine::scene::Tags>(entity) != nullptr &&
+			return store.Alive(entity) && store.ClassOf(entity).IsValid() &&
 				   (!edit.Before.IsValid() || engine::scene::HasTag(store, entity, edit.Before));
 		});
 		if (!applies) return false;
 		// Reserve the destination before removing anything. A full tag table refuses the whole edit.
-		return !edit.After.IsValid() || engine::scene::TagsOf(store).Register(edit.After) != 0;
+		return !edit.After.IsValid() || engine::scene::RegisterTag(store, edit.After) != 0;
 	}
 
 	bool ApplyCollectionTagEdit(
@@ -50,12 +50,14 @@ namespace studio {
 		const auto &type =
 			engine::ecs::Components::Describe(engine::ecs::Components::Of<engine::scene::Tags>());
 		for (const Entity entity : selection) {
-			const auto *tags = store.Get<engine::scene::Tags>(entity);
-			if (tags == nullptr ||
+			if (!store.Alive(entity) || !store.ClassOf(entity).IsValid() ||
 				(edit.Before.IsValid() && !engine::scene::HasTag(store, entity, edit.Before)))
 				continue;
+			// An instance never tagged has no component yet; an empty set is its before state.
+			const engine::scene::Tags untagged{};
+			const auto *tags = store.Get<engine::scene::Tags>(entity);
 			engine::core::ByteWriter before;
-			type.Write(before, tags, 1);
+			type.Write(before, tags != nullptr ? tags : &untagged, 1);
 			if (edit.After.IsValid()) engine::scene::AddTag(store, entity, edit.After);
 			if (edit.Before.IsValid()) engine::scene::RemoveTag(store, entity, edit.Before);
 			engine::core::ByteWriter after;

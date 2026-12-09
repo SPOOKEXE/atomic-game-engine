@@ -1691,8 +1691,10 @@ TEST_CASE(
 	studio::CommandLog commands(universe);
 	std::array<Entity, 3> selected;
 	universe.Enter(world, [&](Store &store) {
-		for (size_t i = 0; i < selected.size(); i++)
-			selected[i] = store.CreateInstance(engine::scene::PartClass(), "Tagged");
+		// A folder carries tags as well as a part does.
+		selected[0] = store.CreateInstance(engine::scene::PartClass(), "Tagged");
+		selected[1] = store.CreateInstance(engine::scene::PartClass(), "Tagged");
+		selected[2] = store.CreateInstance(engine::ecs::Classes::Find(Name("Folder")), "Tagged");
 		REQUIRE(engine::scene::AddTag(store, selected[0], Name("old")));
 		REQUIRE(engine::scene::AddTag(store, selected[1], Name("old")));
 		REQUIRE(engine::scene::AddTag(store, selected[1], Name("existing")));
@@ -1736,8 +1738,11 @@ TEST_CASE(
 	universe.Enter(world, [&](Store &store) {
 		for (const Entity entity : selected)
 			CHECK(engine::scene::HasTag(store, entity, Name("existing")));
+		// Every name is held, so a full table has nothing to reclaim for the new one.
+		const Entity holder = store.CreateInstance(engine::scene::PartClass(), "Holder");
+		REQUIRE(engine::scene::AddTag(store, holder, Name("old")));
 		for (size_t i = engine::scene::TagsOf(store).Names.size(); i < engine::scene::TagTable::MAXIMUM; i++)
-			REQUIRE(engine::scene::TagsOf(store).Register(Name("fill-" + std::to_string(i))) != 0);
+			REQUIRE(engine::scene::AddTag(store, holder, Name("fill-" + std::to_string(i))));
 		CHECK_FALSE(
 			studio::ApplyCollectionTagEdit(
 				store, world, selected, {Name("existing"), Name("overflow"), true}, &commands
