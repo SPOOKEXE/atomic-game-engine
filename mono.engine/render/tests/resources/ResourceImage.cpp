@@ -36,27 +36,6 @@ TEST_CASE(
 	CHECK_FALSE(hasGBuffer);
 }
 
-TEST_CASE(
-	"a successful eight-target G-buffer probe reports the PBR capability", "[render][gpu][capabilities][.]"
-) {
-	render::test::FixtureDevice fixture;
-	fixture.Initialise();
-
-	const render::DeviceCaps &caps = fixture.Render.Capabilities();
-	REQUIRE(caps.MaxColourTargets == 8);
-	CHECK(render::ChooseDefaultPipeline(caps).Tier == render::DefaultPipelineTier::A);
-
-	const auto defaultGraph = fixture.Render.DescribePipeline(core::Name("Engine Default"), 32, 24);
-	REQUIRE(defaultGraph);
-	bool hasGBuffer = false;
-	for (uint32_t index = 1; index <= defaultGraph->Graph.Count(); ++index) {
-		const graph::Node *node = defaultGraph->Graph.Find(graph::NodeId{index});
-		REQUIRE(node != nullptr);
-		hasGBuffer = hasGBuffer || node->Kind == core::Name("gbuffer");
-	}
-	CHECK(hasGBuffer);
-}
-
 TEST_CASE("resource image requests require a live device", "[render][resourceimage]") {
 	engine::render::Renderer renderer;
 	CHECK_FALSE(render::RequestResourceImage(renderer, {.Token = 1, .Node = engine::core::Name("capture")}));
@@ -72,180 +51,186 @@ TEST_CASE(
 	render::test::FixtureDevice fixture;
 	fixture.Initialise();
 	auto &renderer = fixture.Render;
-	const int planeSet = GENERATE(0, 1, 2, 3);
-	const bool pairedDepth = planeSet != 0;
-	const bool retainedAmbient = planeSet >= 2;
-	const bool retainedDirectional = planeSet == 3;
-	const bool rotatedCamera = GENERATE(false, true);
-	CAPTURE(planeSet, rotatedCamera);
-	InstallImageCapture(renderer, "lit", pairedDepth, retainedAmbient, retainedDirectional);
-	const auto token = render::QueueResourceImage(
-		renderer,
-		core::Name("image-export-pipeline"),
-		core::Name("image-export"),
-		0,
-		render::ResourceImageDelivery::Resident
-	);
-	REQUIRE(token != 0);
-	render::PortalImageBinding binding;
-	binding.WorldName = core::Name("resident-source");
-	if (retainedAmbient) binding.ExpectedScope = render::PortalImageScope::OpaqueLighting;
-	binding.Portal = core::Name("Door");
-	binding.Expected.RequestId = 1;
-	binding.Expected.PortalKey = "Door";
-	CHECK(render::AdoptResourceImage(renderer, token, binding) == 0);
-	CHECK_FALSE(render::CanPublishResourceImage(renderer, token, 65, 37));
-	render::SceneTarget target{65, 37};
-	render::View view;
-	view.Pipeline = core::Name("image-export-pipeline");
-	view.Target = &target;
-	if (rotatedCamera)
-		view.CameraFrame =
-			core::CFrame(core::Vector3{7, 2, 3}, core::CFrame::Angles(-.2f, .37f, .1f).Rotation());
-	assets::MeshData plane;
-	plane.Vertices = {
-		{{-1, -1, 0}, {0, 0, 1}, {0, 1}},
-		{{1, -1, 0}, {0, 0, 1}, {1, 1}},
-		{{1, 1, 0}, {0, 0, 1}, {1, 0}},
-		{{-1, 1, 0}, {0, 0, 1}, {0, 0}}
-	};
-	plane.Indices = {0, 1, 2, 0, 2, 3};
-	plane.ComputeBounds();
-	REQUIRE(renderer.AddMesh(core::Name("resident-plane"), plane));
-	assets::TextureData white;
-	white.Width = white.Height = 1;
-	white.Format = assets::TextureFormat::RGBA8;
-	white.Pixels.assign(4, std::byte{255});
-	REQUIRE(renderer.AddTexture(core::Name("resident-white"), white));
-	scene::DrawInstance wall;
-	wall.Source = 1;
-	wall.Frame = view.CameraFrame * core::CFrame(core::Vector3{0, 0, -4});
-	wall.HalfExtent = {100, 100, .01f};
-	wall.Mesh = core::Name("resident-plane");
-	wall.Texture = core::Name("resident-white");
-	wall.Tint = {.5f, .125f, .25f};
-	wall.CastShadow = false;
-	view.Instances = std::span(&wall, 1);
-	view.OverrideLighting = true;
-	view.Lighting.Ambient = {1, 1, 1};
-	view.Lighting.OutdoorAmbient = {1, 1, 1};
-	view.Lighting.Direct = {};
-	const auto copiedToken =
-		render::QueueResourceImage(renderer, core::Name("image-export-pipeline"), core::Name("image-export"));
-	REQUIRE(copiedToken != 0);
-	binding.Sampling = scene::ResolveCamera(view.CameraFrame, view.Camera, 65.0f / 37.0f).ViewProjection;
-	render::OverlayImage overlay;
-	REQUIRE(renderer.Render(std::span(&view, 1), overlay, nullptr, false).Ran(core::Name("image-export")));
-	CHECK_FALSE(render::TakeResourceImage(renderer, token));
-	CHECK_FALSE(render::TakeResourceImages(renderer, std::array{copiedToken, token}));
-	CHECK(render::CanPublishResourceImage(renderer, token, 65, 37));
-	CHECK_FALSE(render::CanPublishResourceImage(renderer, token, 37, 65));
-	CHECK_FALSE(render::CanPublishResourceImage(renderer, copiedToken, 65, 37));
-	auto invalid = binding;
-	invalid.Expected.PortalKey = "Other";
-	CHECK(render::AdoptResourceImage(renderer, token, invalid) == 0);
-	const auto handle = render::AdoptResourceImage(renderer, token, binding);
-	REQUIRE(handle != 0);
-	CHECK_FALSE(render::CanPublishResourceImage(renderer, token, 65, 37));
-	CHECK(render::AdoptResourceImage(renderer, token, binding) == 0);
-	CHECK(render::PortalImageUsage(renderer).Images == 1);
-	CHECK(
-		render::PortalImageUsage(renderer).TextureBytes == 65 * 37 *
-															   (retainedDirectional ? 64
-																: retainedAmbient	? 48
-																: pairedDepth		? 12
-																					: 8)
-	);
-	CHECK(render::PortalImageUsage(renderer).UploadedBytes == 0);
-	CHECK(render::PortalImageUsage(renderer).PendingCpuBytes == 0);
-	CHECK(render::PortalImageUsage(renderer).StagingBytes == 0);
-	const auto copied = AwaitImage(renderer, copiedToken);
-	if (retainedDirectional) {
-		CHECK(copied.DirectionalResponseResource == core::Name("directional-response"));
-		REQUIRE(copied.DirectionalResponse.size() == 65 * 37 * 16);
-		core::ByteReader samples(copied.DirectionalResponse);
-		while (!samples.AtEnd()) {
-			CHECK(samples.ReadFloat() == 0);
-			CHECK(samples.ReadFloat() == 0);
-			CHECK(samples.ReadFloat() == 0);
-			const float visibility = samples.ReadFloat();
-			CHECK(visibility >= 0);
-			CHECK(visibility <= 1);
-		}
-	} else
-		CHECK(copied.DirectionalResponse.empty());
-	REQUIRE(copied.Status == render::ResourceImageStatus::Ok);
-	if (pairedDepth) {
-		CHECK(copied.DepthResource == core::Name("linear-depth"));
-		REQUIRE(copied.Depth.size() == 65 * 37 * 4);
-		core::ByteReader depths(copied.Depth);
-		float minimum = 1000, maximum = 0;
-		while (!depths.AtEnd()) {
-			const float distance = depths.ReadFloat();
-			REQUIRE(std::isfinite(distance));
-			minimum = std::min(minimum, distance);
-			maximum = std::max(maximum, distance);
-		}
-		CHECK(std::abs(minimum - 4.f) < .01f);
-		CHECK(std::abs(maximum - 4.f) < .01f);
-	} else {
-		CHECK_FALSE(copied.DepthResource.IsValid());
-		CHECK(copied.Depth.empty());
-	}
-	if (retainedAmbient) {
-		CHECK(copied.NormalResource == core::Name("normal"));
-		CHECK(copied.AmbientResponseResource == core::Name("ambient-response"));
-		REQUIRE(copied.Normal.size() == 65 * 37 * 4);
-		REQUIRE(copied.AmbientResponse.size() == 65 * 37 * 16);
-		CHECK(copied.LightingBaselineResource == core::Name("lighting-baseline"));
-		REQUIRE(copied.LightingBaseline.size() == 65 * 37 * 16);
-		core::ByteReader baseline(copied.LightingBaseline), colour(copied.Pixels);
-		while (!baseline.AtEnd()) {
-			const float first = baseline.ReadFloat(), second = baseline.ReadFloat();
-			REQUIRE(std::isfinite(first));
-			REQUIRE(std::isfinite(second));
-			const uint32_t packed = colour.ReadUInt32();
-			// The observed attachment conversion and CPU packing differ by one half
-			// step. Bound storage conversion locally without changing image parity.
-			for (size_t channel = 0; channel < 2; ++channel) {
-				const uint32_t half = (packed >> (channel * 16)) & 0xffffu;
-				const float value = channel == 0 ? first : second;
-				REQUIRE(value >= 0);
-				REQUIRE(half < 0x7c00u);
-				const float lower = glm::unpackHalf2x16(half == 0 ? 0 : half - 1).x;
-				const float upper = glm::unpackHalf2x16(half + 1).x;
-				CHECK(value >= lower);
-				CHECK(value <= upper);
+	for (const int planeSet : {0, 1, 2, 3}) {
+		const bool pairedDepth = planeSet != 0;
+		const bool retainedAmbient = planeSet >= 2;
+		const bool retainedDirectional = planeSet == 3;
+		for (const bool rotatedCamera : {false, true}) {
+			CAPTURE(planeSet, rotatedCamera);
+			InstallImageCapture(renderer, "lit", pairedDepth, retainedAmbient, retainedDirectional);
+			const auto token = render::QueueResourceImage(
+				renderer,
+				core::Name("image-export-pipeline"),
+				core::Name("image-export"),
+				0,
+				render::ResourceImageDelivery::Resident
+			);
+			REQUIRE(token != 0);
+			render::PortalImageBinding binding;
+			binding.WorldName = core::Name("resident-source");
+			if (retainedAmbient) binding.ExpectedScope = render::PortalImageScope::OpaqueLighting;
+			binding.Portal = core::Name("Door");
+			binding.Expected.RequestId = 1;
+			binding.Expected.PortalKey = "Door";
+			CHECK(render::AdoptResourceImage(renderer, token, binding) == 0);
+			CHECK_FALSE(render::CanPublishResourceImage(renderer, token, 65, 37));
+			render::SceneTarget target{65, 37};
+			render::View view;
+			view.Pipeline = core::Name("image-export-pipeline");
+			view.Target = &target;
+			if (rotatedCamera)
+				view.CameraFrame =
+					core::CFrame(core::Vector3{7, 2, 3}, core::CFrame::Angles(-.2f, .37f, .1f).Rotation());
+			assets::MeshData plane;
+			plane.Vertices = {
+				{{-1, -1, 0}, {0, 0, 1}, {0, 1}},
+				{{1, -1, 0}, {0, 0, 1}, {1, 1}},
+				{{1, 1, 0}, {0, 0, 1}, {1, 0}},
+				{{-1, 1, 0}, {0, 0, 1}, {0, 0}}
+			};
+			plane.Indices = {0, 1, 2, 0, 2, 3};
+			plane.ComputeBounds();
+			REQUIRE(renderer.AddMesh(core::Name("resident-plane"), plane));
+			assets::TextureData white;
+			white.Width = white.Height = 1;
+			white.Format = assets::TextureFormat::RGBA8;
+			white.Pixels.assign(4, std::byte{255});
+			REQUIRE(renderer.AddTexture(core::Name("resident-white"), white));
+			scene::DrawInstance wall;
+			wall.Source = 1;
+			wall.Frame = view.CameraFrame * core::CFrame(core::Vector3{0, 0, -4});
+			wall.HalfExtent = {100, 100, .01f};
+			wall.Mesh = core::Name("resident-plane");
+			wall.Texture = core::Name("resident-white");
+			wall.Tint = {.5f, .125f, .25f};
+			wall.CastShadow = false;
+			view.Instances = std::span(&wall, 1);
+			view.OverrideLighting = true;
+			view.Lighting.Ambient = {1, 1, 1};
+			view.Lighting.OutdoorAmbient = {1, 1, 1};
+			view.Lighting.Direct = {};
+			const auto copiedToken = render::QueueResourceImage(
+				renderer, core::Name("image-export-pipeline"), core::Name("image-export")
+			);
+			REQUIRE(copiedToken != 0);
+			binding.Sampling =
+				scene::ResolveCamera(view.CameraFrame, view.Camera, 65.0f / 37.0f).ViewProjection;
+			render::OverlayImage overlay;
+			REQUIRE(
+				renderer.Render(std::span(&view, 1), overlay, nullptr, false).Ran(core::Name("image-export"))
+			);
+			CHECK_FALSE(render::TakeResourceImage(renderer, token));
+			CHECK_FALSE(render::TakeResourceImages(renderer, std::array{copiedToken, token}));
+			CHECK(render::CanPublishResourceImage(renderer, token, 65, 37));
+			CHECK_FALSE(render::CanPublishResourceImage(renderer, token, 37, 65));
+			CHECK_FALSE(render::CanPublishResourceImage(renderer, copiedToken, 65, 37));
+			auto invalid = binding;
+			invalid.Expected.PortalKey = "Other";
+			CHECK(render::AdoptResourceImage(renderer, token, invalid) == 0);
+			const auto handle = render::AdoptResourceImage(renderer, token, binding);
+			REQUIRE(handle != 0);
+			CHECK_FALSE(render::CanPublishResourceImage(renderer, token, 65, 37));
+			CHECK(render::AdoptResourceImage(renderer, token, binding) == 0);
+			CHECK(render::PortalImageUsage(renderer).Images == 1);
+			CHECK(
+				render::PortalImageUsage(renderer).TextureBytes == 65 * 37 *
+																	   (retainedDirectional ? 64
+																		: retainedAmbient	? 48
+																		: pairedDepth		? 12
+																							: 8)
+			);
+			CHECK(render::PortalImageUsage(renderer).UploadedBytes == 0);
+			CHECK(render::PortalImageUsage(renderer).PendingCpuBytes == 0);
+			CHECK(render::PortalImageUsage(renderer).StagingBytes == 0);
+			const auto copied = AwaitImage(renderer, copiedToken);
+			if (retainedDirectional) {
+				CHECK(copied.DirectionalResponseResource == core::Name("directional-response"));
+				REQUIRE(copied.DirectionalResponse.size() == 65 * 37 * 16);
+				core::ByteReader samples(copied.DirectionalResponse);
+				while (!samples.AtEnd()) {
+					CHECK(samples.ReadFloat() == 0);
+					CHECK(samples.ReadFloat() == 0);
+					CHECK(samples.ReadFloat() == 0);
+					const float visibility = samples.ReadFloat();
+					CHECK(visibility >= 0);
+					CHECK(visibility <= 1);
+				}
+			} else
+				CHECK(copied.DirectionalResponse.empty());
+			REQUIRE(copied.Status == render::ResourceImageStatus::Ok);
+			if (pairedDepth) {
+				CHECK(copied.DepthResource == core::Name("linear-depth"));
+				REQUIRE(copied.Depth.size() == 65 * 37 * 4);
+				core::ByteReader depths(copied.Depth);
+				float minimum = 1000, maximum = 0;
+				while (!depths.AtEnd()) {
+					const float distance = depths.ReadFloat();
+					REQUIRE(std::isfinite(distance));
+					minimum = std::min(minimum, distance);
+					maximum = std::max(maximum, distance);
+				}
+				CHECK(std::abs(minimum - 4.f) < .01f);
+				CHECK(std::abs(maximum - 4.f) < .01f);
+			} else {
+				CHECK_FALSE(copied.DepthResource.IsValid());
+				CHECK(copied.Depth.empty());
 			}
+			if (retainedAmbient) {
+				CHECK(copied.NormalResource == core::Name("normal"));
+				CHECK(copied.AmbientResponseResource == core::Name("ambient-response"));
+				REQUIRE(copied.Normal.size() == 65 * 37 * 4);
+				REQUIRE(copied.AmbientResponse.size() == 65 * 37 * 16);
+				CHECK(copied.LightingBaselineResource == core::Name("lighting-baseline"));
+				REQUIRE(copied.LightingBaseline.size() == 65 * 37 * 16);
+				core::ByteReader baseline(copied.LightingBaseline), colour(copied.Pixels);
+				while (!baseline.AtEnd()) {
+					const float first = baseline.ReadFloat(), second = baseline.ReadFloat();
+					REQUIRE(std::isfinite(first));
+					REQUIRE(std::isfinite(second));
+					const uint32_t packed = colour.ReadUInt32();
+					// The observed attachment conversion and CPU packing differ by one half
+					// step. Bound storage conversion locally without changing image parity.
+					for (size_t channel = 0; channel < 2; ++channel) {
+						const uint32_t half = (packed >> (channel * 16)) & 0xffffu;
+						const float value = channel == 0 ? first : second;
+						REQUIRE(value >= 0);
+						REQUIRE(half < 0x7c00u);
+						const float lower = glm::unpackHalf2x16(half == 0 ? 0 : half - 1).x;
+						const float upper = glm::unpackHalf2x16(half + 1).x;
+						CHECK(value >= lower);
+						CHECK(value <= upper);
+					}
+				}
+				core::ByteReader normals(copied.Normal);
+				const auto expectedNormal = wall.Frame.VectorToWorldSpace({0, 0, 1});
+				while (!normals.AtEnd()) {
+					const uint32_t packed = normals.ReadUInt32();
+					const float normalX = float(packed & 1023u) / 1023.f * 2 - 1;
+					const float normalY = float((packed >> 10) & 1023u) / 1023.f * 2 - 1;
+					const float normalZ = float((packed >> 20) & 1023u) / 1023.f * 2 - 1;
+					CHECK(std::abs(normalX - expectedNormal.X) < .003f);
+					CHECK(std::abs(normalY - expectedNormal.Y) < .003f);
+					CHECK(std::abs(normalZ - expectedNormal.Z) < .003f);
+				}
+				core::ByteReader response(copied.AmbientResponse);
+				float maximum = 0;
+				while (!response.AtEnd()) {
+					const float value = response.ReadFloat();
+					REQUIRE(std::isfinite(value));
+					maximum = std::max(maximum, value);
+				}
+				CHECK(maximum > 0);
+			} else {
+				CHECK(copied.Normal.empty());
+				CHECK(copied.AmbientResponse.empty());
+				CHECK(copied.LightingBaseline.empty());
+			}
+			REQUIRE(render::DropPortalImage(renderer, handle));
+			CHECK(render::PortalImageUsage(renderer).Images == 0);
+			CHECK(render::PortalImageUsage(renderer).TextureBytes == 0);
+			CHECK_FALSE(render::DropPortalImage(renderer, handle));
 		}
-		core::ByteReader normals(copied.Normal);
-		const auto expectedNormal = wall.Frame.VectorToWorldSpace({0, 0, 1});
-		while (!normals.AtEnd()) {
-			const uint32_t packed = normals.ReadUInt32();
-			const float normalX = float(packed & 1023u) / 1023.f * 2 - 1;
-			const float normalY = float((packed >> 10) & 1023u) / 1023.f * 2 - 1;
-			const float normalZ = float((packed >> 20) & 1023u) / 1023.f * 2 - 1;
-			CHECK(std::abs(normalX - expectedNormal.X) < .003f);
-			CHECK(std::abs(normalY - expectedNormal.Y) < .003f);
-			CHECK(std::abs(normalZ - expectedNormal.Z) < .003f);
-		}
-		core::ByteReader response(copied.AmbientResponse);
-		float maximum = 0;
-		while (!response.AtEnd()) {
-			const float value = response.ReadFloat();
-			REQUIRE(std::isfinite(value));
-			maximum = std::max(maximum, value);
-		}
-		CHECK(maximum > 0);
-	} else {
-		CHECK(copied.Normal.empty());
-		CHECK(copied.AmbientResponse.empty());
-		CHECK(copied.LightingBaseline.empty());
 	}
-	REQUIRE(render::DropPortalImage(renderer, handle));
-	CHECK(render::PortalImageUsage(renderer).Images == 0);
-	CHECK(render::PortalImageUsage(renderer).TextureBytes == 0);
-	CHECK_FALSE(render::DropPortalImage(renderer, handle));
 }
 
 TEST_CASE("failed graphs cannot hand out resident portal images", "[render][gpu][resourceimage][.]") {
@@ -286,7 +271,7 @@ TEST_CASE("failed graphs cannot hand out resident portal images", "[render][gpu]
 	images.Clear();
 	CHECK(render::PortalImageUsage(renderer).Images == 0);
 	REQUIRE(render::CancelResourceImage(renderer, token));
-	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+	const auto deadline = std::chrono::steady_clock::now() + AWAIT_LIMIT;
 	bool reused = false;
 	while (!reused && std::chrono::steady_clock::now() < deadline) {
 		(void)render::TakeResourceImages(renderer);
@@ -580,12 +565,28 @@ TEST_CASE(
 }
 
 TEST_CASE(
-	"an unpinned frame capture serves every requested view in one batch", "[render][gpu][resourceimage][.]"
+	"a full device selects the G-buffer and an unpinned capture serves every view in one batch",
+	"[render][gpu][resourceimage][capabilities][.]"
 ) {
 	using namespace engine;
 	render::test::FixtureDevice fixture;
 	fixture.Initialise();
 	auto &renderer = fixture.Render;
+
+	// A successful eight-target G-buffer probe reports the PBR capability.
+	const render::DeviceCaps &caps = renderer.Capabilities();
+	REQUIRE(caps.MaxColourTargets == 8);
+	CHECK(render::ChooseDefaultPipeline(caps).Tier == render::DefaultPipelineTier::A);
+	const auto defaultGraph = renderer.DescribePipeline(core::Name("Engine Default"), 32, 24);
+	REQUIRE(defaultGraph);
+	bool hasGBuffer = false;
+	for (uint32_t index = 1; index <= defaultGraph->Graph.Count(); ++index) {
+		const graph::Node *node = defaultGraph->Graph.Find(graph::NodeId{index});
+		REQUIRE(node != nullptr);
+		hasGBuffer = hasGBuffer || node->Kind == core::Name("gbuffer");
+	}
+	CHECK(hasGBuffer);
+
 	InstallImageCapture(renderer);
 
 	render::SceneTarget firstTarget{35, 19};
@@ -654,124 +655,134 @@ TEST_CASE(
 	render::test::FixtureDevice fixture;
 	fixture.Initialise();
 	auto &renderer = fixture.Render;
-	const int planeSet = GENERATE(0, 1, 2);
-	const bool ambient = planeSet != 0;
-	const bool directional = planeSet == 2;
-	const size_t pixelBytes = directional ? 64 : ambient ? 48 : 12;
-	CAPTURE(planeSet);
-	InstallImageCapture(renderer, "lit", true, ambient, directional);
-	assets::TextureData white;
-	white.Width = white.Height = 1;
-	white.Format = assets::TextureFormat::RGBA8;
-	white.Pixels.assign(4, std::byte{255});
-	const core::Name emission("resident-reuse-emission");
-	REQUIRE(renderer.AddTexture(emission, white));
-	render::SceneTarget target{65, 37};
-	render::View view;
-	view.Target = &target;
-	view.WorldName = core::Name("resident-reuse");
-	view.OverrideLighting = true;
-	view.Lighting.Ambient = {};
-	view.Lighting.OutdoorAmbient = {};
-	view.Lighting.Direct = {};
-	view.Pipeline = core::Name("image-export-pipeline");
-	scene::DrawInstance body;
-	body.Source = 1;
-	body.HalfExtent = {.5f, .5f, .5f};
-	body.CastShadow = false;
-	body.Tint = {};
-	body.EmissiveMap = emission;
-	body.EmissiveStrength = 1.0f;
-	view.Instances = std::span(&body, 1);
-	render::PortalImageBinding binding;
-	binding.WorldName = view.WorldName;
-	binding.Portal = core::Name("current-body");
-	binding.Expected.PortalKey = "current-body";
-	binding.ExpectedScope = render::PortalImageScope::OpaqueLighting;
-	binding.ExpectedProjection = render::PortalImageProjection::Eye;
-	uint64_t imported = 0, warmAllocations = 0;
-	for (uint64_t frame = 0; frame < 12; ++frame) {
-		body.Frame.Position = {0, 0, frame % 2 ? -5.f : -3.f};
-		body.EmissiveTint = frame % 2 ? core::Color3{0, 1, 0} : core::Color3{1, 0, 0};
-		const auto token = render::QueueResourceImage(
-			renderer, view.Pipeline, core::Name("image-export"), 0, render::ResourceImageDelivery::Resident
-		);
-		REQUIRE(token != 0);
-		// The copy shares the resident capture's fence. AwaitImage has a ten-second
-		// deadline, so the next reuse sample starts after this submission completes.
-		const auto completion =
-			render::QueueResourceImage(renderer, view.Pipeline, core::Name("image-export"));
-		REQUIRE(completion != 0);
-		render::OverlayImage overlay;
+	for (const int planeSet : {0, 1, 2}) {
+		const bool ambient = planeSet != 0;
+		const bool directional = planeSet == 2;
+		const size_t pixelBytes = directional ? 64 : ambient ? 48 : 12;
+		CAPTURE(planeSet);
+		InstallImageCapture(renderer, "lit", true, ambient, directional);
+		assets::TextureData white;
+		white.Width = white.Height = 1;
+		white.Format = assets::TextureFormat::RGBA8;
+		white.Pixels.assign(4, std::byte{255});
+		const core::Name emission("resident-reuse-emission");
+		REQUIRE(renderer.AddTexture(emission, white));
+		render::SceneTarget target{65, 37};
+		render::View view;
+		view.Target = &target;
+		view.WorldName = core::Name("resident-reuse");
+		view.OverrideLighting = true;
+		view.Lighting.Ambient = {};
+		view.Lighting.OutdoorAmbient = {};
+		view.Lighting.Direct = {};
+		view.Pipeline = core::Name("image-export-pipeline");
+		scene::DrawInstance body;
+		body.Source = 1;
+		body.HalfExtent = {.5f, .5f, .5f};
+		body.CastShadow = false;
+		body.Tint = {};
+		body.EmissiveMap = emission;
+		body.EmissiveStrength = 1.0f;
+		view.Instances = std::span(&body, 1);
+		render::PortalImageBinding binding;
+		binding.WorldName = view.WorldName;
+		binding.Portal = core::Name("current-body");
+		binding.Expected.PortalKey = "current-body";
+		binding.ExpectedScope = render::PortalImageScope::OpaqueLighting;
+		binding.ExpectedProjection = render::PortalImageProjection::Eye;
+		uint64_t imported = 0, warmAllocations = 0;
+		for (uint64_t frame = 0; frame < 12; ++frame) {
+			body.Frame.Position = {0, 0, frame % 2 ? -5.f : -3.f};
+			body.EmissiveTint = frame % 2 ? core::Color3{0, 1, 0} : core::Color3{1, 0, 0};
+			const auto token = render::QueueResourceImage(
+				renderer,
+				view.Pipeline,
+				core::Name("image-export"),
+				0,
+				render::ResourceImageDelivery::Resident
+			);
+			REQUIRE(token != 0);
+			// The copy shares the resident capture's fence, so awaiting it means the
+			// next reuse sample starts after this submission completes.
+			const auto completion =
+				render::QueueResourceImage(renderer, view.Pipeline, core::Name("image-export"));
+			REQUIRE(completion != 0);
+			render::OverlayImage overlay;
+			REQUIRE(
+				renderer.Render(std::span(&view, 1), overlay, nullptr, false).Ran(core::Name("image-export"))
+			);
+			binding.Expected.RequestId = frame + 1;
+			imported = render::AdoptResourceImage(renderer, token, binding);
+			REQUIRE(imported != 0);
+			REQUIRE(AwaitImage(renderer, completion).Status == render::ResourceImageStatus::Ok);
+			CHECK(render::PortalImageUsage(renderer).Images == 1);
+			CHECK(render::PortalImageUsage(renderer).Uploads == 0);
+			CHECK(render::PortalImageUsage(renderer).PendingCpuBytes == 0);
+			const auto allocations = renderer.MemoryStatistics().TextureAllocations;
+			if (frame > 0)
+				CHECK(render::PortalImageUsage(renderer).CachedTextureBytes == size_t(65) * 37 * pixelBytes);
+			if (frame == 3) warmAllocations = allocations;
+			if (frame > 3) CHECK(allocations == warmAllocations);
+		}
+		// More shapes than cache slots exercise bounded eviction and exact extent matching.
+		body.Frame.Position = {0, 0, -7};
+		body.EmissiveTint = {0, 0, 1};
+		for (const uint32_t width : {33u, 17u, 9u, 5u, 65u}) {
+			target.Width = width;
+			const auto token = render::QueueResourceImage(
+				renderer,
+				view.Pipeline,
+				core::Name("image-export"),
+				0,
+				render::ResourceImageDelivery::Resident
+			);
+			REQUIRE(token != 0);
+			// The copy shares the resident capture's fence, so awaiting it means the
+			// next reuse sample starts after this submission completes.
+			const auto completion =
+				render::QueueResourceImage(renderer, view.Pipeline, core::Name("image-export"));
+			REQUIRE(completion != 0);
+			render::OverlayImage overlay;
+			REQUIRE(
+				renderer.Render(std::span(&view, 1), overlay, nullptr, false).Ran(core::Name("image-export"))
+			);
+			binding.Expected.RequestId++;
+			imported = render::AdoptResourceImage(renderer, token, binding);
+			REQUIRE(imported != 0);
+			REQUIRE(AwaitImage(renderer, completion).Status == render::ResourceImageStatus::Ok);
+			CHECK(render::PortalImageUsage(renderer).CachedTextureBytes <= size_t(4) * 65 * 37 * pixelBytes);
+			CHECK(render::PortalImageUsage(renderer).Images == 1);
+			CHECK(render::PortalImageUsage(renderer).Uploads == 0);
+		}
+		graph::RenderGraph graph;
+		core::Name offender;
 		REQUIRE(
-			renderer.Render(std::span(&view, 1), overlay, nullptr, false).Ran(core::Name("image-export"))
+			graph::Build(graph::DefaultPortalBodyDocument(), graph, offender) ==
+			graph::PipelineDocumentStatus::Ok
 		);
-		binding.Expected.RequestId = frame + 1;
-		imported = render::AdoptResourceImage(renderer, token, binding);
-		REQUIRE(imported != 0);
-		REQUIRE(AwaitImage(renderer, completion).Status == render::ResourceImageStatus::Ok);
-		CHECK(render::PortalImageUsage(renderer).Images == 1);
-		CHECK(render::PortalImageUsage(renderer).Uploads == 0);
-		CHECK(render::PortalImageUsage(renderer).PendingCpuBytes == 0);
-		const auto allocations = renderer.MemoryStatistics().TextureAllocations;
-		if (frame > 0)
-			CHECK(render::PortalImageUsage(renderer).CachedTextureBytes == size_t(65) * 37 * pixelBytes);
-		if (frame == 3) warmAllocations = allocations;
-		if (frame > 3) CHECK(allocations == warmAllocations);
-	}
-	// More shapes than cache slots exercise bounded eviction and exact extent matching.
-	body.Frame.Position = {0, 0, -7};
-	body.EmissiveTint = {0, 0, 1};
-	for (const uint32_t width : {33u, 17u, 9u, 5u, 65u}) {
-		target.Width = width;
-		const auto token = render::QueueResourceImage(
-			renderer, view.Pipeline, core::Name("image-export"), 0, render::ResourceImageDelivery::Resident
-		);
-		REQUIRE(token != 0);
-		// The copy shares the resident capture's fence. AwaitImage has a ten-second
-		// deadline, so the next reuse sample starts after this submission completes.
-		const auto completion =
-			render::QueueResourceImage(renderer, view.Pipeline, core::Name("image-export"));
-		REQUIRE(completion != 0);
+		view.Pipeline = core::Name("resident-body-read");
+		REQUIRE(renderer.SetPipeline(view.Pipeline, graph));
+		view.Instances = {};
+		view.EyeImage = imported;
+		view.EyeImageKey = binding.Portal;
+		const auto read = render::QueueResourceImage(renderer, view.Pipeline, core::Name("export"));
+		REQUIRE(read != 0);
 		render::OverlayImage overlay;
-		REQUIRE(
-			renderer.Render(std::span(&view, 1), overlay, nullptr, false).Ran(core::Name("image-export"))
-		);
-		binding.Expected.RequestId++;
-		imported = render::AdoptResourceImage(renderer, token, binding);
-		REQUIRE(imported != 0);
-		REQUIRE(AwaitImage(renderer, completion).Status == render::ResourceImageStatus::Ok);
-		CHECK(render::PortalImageUsage(renderer).CachedTextureBytes <= size_t(4) * 65 * 37 * pixelBytes);
-		CHECK(render::PortalImageUsage(renderer).Images == 1);
-		CHECK(render::PortalImageUsage(renderer).Uploads == 0);
+		REQUIRE(renderer.Render(std::span(&view, 1), overlay, nullptr, false).Ran(core::Name("export")));
+		const auto image = AwaitImage(renderer, read);
+		const size_t centre = 18 * image.Width + 32;
+		core::ByteReader colour(std::span(image.Pixels).subspan(centre * 8, 8));
+		const auto rg = glm::unpackHalf2x16(colour.ReadUInt32());
+		CHECK(rg.x < .001f);
+		CHECK(rg.y < .001f);
+		const auto ba = glm::unpackHalf2x16(colour.ReadUInt32());
+		CHECK(ba.x > .5f);
+		core::ByteReader depth(std::span(image.Depth).subspan(centre * 4, 4));
+		CHECK(std::abs(depth.ReadFloat() - 6.5f) < .001f);
+		REQUIRE(render::DropPortalImage(renderer, imported));
+		CHECK(render::PortalImageUsage(renderer).TextureBytes == 0);
+		CHECK(render::PortalImageUsage(renderer).CachedTextureBytes == 0);
 	}
-	graph::RenderGraph graph;
-	core::Name offender;
-	REQUIRE(
-		graph::Build(graph::DefaultPortalBodyDocument(), graph, offender) == graph::PipelineDocumentStatus::Ok
-	);
-	view.Pipeline = core::Name("resident-body-read");
-	REQUIRE(renderer.SetPipeline(view.Pipeline, graph));
-	view.Instances = {};
-	view.EyeImage = imported;
-	view.EyeImageKey = binding.Portal;
-	const auto read = render::QueueResourceImage(renderer, view.Pipeline, core::Name("export"));
-	REQUIRE(read != 0);
-	render::OverlayImage overlay;
-	REQUIRE(renderer.Render(std::span(&view, 1), overlay, nullptr, false).Ran(core::Name("export")));
-	const auto image = AwaitImage(renderer, read);
-	const size_t centre = 18 * image.Width + 32;
-	core::ByteReader colour(std::span(image.Pixels).subspan(centre * 8, 8));
-	const auto rg = glm::unpackHalf2x16(colour.ReadUInt32());
-	CHECK(rg.x < .001f);
-	CHECK(rg.y < .001f);
-	const auto ba = glm::unpackHalf2x16(colour.ReadUInt32());
-	CHECK(ba.x > .5f);
-	core::ByteReader depth(std::span(image.Depth).subspan(centre * 4, 4));
-	CHECK(std::abs(depth.ReadFloat() - 6.5f) < .001f);
-	REQUIRE(render::DropPortalImage(renderer, imported));
-	CHECK(render::PortalImageUsage(renderer).TextureBytes == 0);
-	CHECK(render::PortalImageUsage(renderer).CachedTextureBytes == 0);
 }
 
 TEST_CASE(
