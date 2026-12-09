@@ -445,6 +445,20 @@ namespace engine::scene {
 	// @return The number of track rows changed.
 	size_t AdvanceAnimationTracks(ecs::Store &store);
 
+	// Where a track's head travels in one clock step, in unwrapped clip seconds.
+	struct AnimationTrackStep {
+		float From = 0.0f;
+		float To = 0.0f;
+	};
+
+	// The step `AdvanceAnimationTracks` will take this track through over
+	// `delta` seconds: from its stored head placed inside the clip, at its own
+	// speed, or for a sync group follower from the leader's phase before the
+	// step to its phase after it. Root motion reads it so a follower moves the
+	// body as far as its clip actually travels. A track that is not playing
+	// stays put; a negative or non-finite delta is zero.
+	AnimationTrackStep PlannedAnimationTrackStep(const ecs::Store &store, ecs::Entity track, float delta);
+
 	// One track's play head and fade weight moved on by `delta` seconds, which
 	// `AdvanceAnimationTracks` applies to every row. A negative or non-finite
 	// delta advances nothing.

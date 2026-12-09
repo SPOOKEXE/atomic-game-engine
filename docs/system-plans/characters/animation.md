@@ -154,8 +154,12 @@ An `Animator` with `RootMotion` on hands the planar part of joint 0's channel
 (X/Z translation and yaw) to the body, scaled by `RootMotionWeight`
 (`scene/characters/RootMotion.hpp`). `animation.clip-timelines` decodes each
 world-owned clip once per buffer revision; `animation.root-motion`
-(`game::ApplyRootMotion`, PreSimulation, before `character.step`) sums the
-weighted per-tick motion of the animator's playing tracks. For a character it
+(`game::ApplyRootMotion`, PreSimulation, before `character.step`) blends the
+per-tick motion of the animator's playing tracks as the pose blends joint 0:
+normalised within a priority, a higher priority over lower ones by its weight,
+and nothing from a track whose mask leaves the root out. Each track's step is
+the one the clock will take (`scene::PlannedAnimationTrackStep`), so a sync
+group follower moves the body at its leader's phase. For a character it
 becomes `ctx.RootMotion` and `ctx.RootMotionYaw` (a velocity and a turn rate)
 that the motor passes through `ctx:Move`; any other rig is moved directly. The
 pose evaluator removes the same fraction from the root joint, so nothing is
