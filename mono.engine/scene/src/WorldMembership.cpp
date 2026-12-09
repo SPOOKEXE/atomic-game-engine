@@ -5,8 +5,10 @@
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/scene/Components.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/WorldMembership.hpp>
+#include <engine/scene/characters/Characters.hpp>
 
 #include <utility>
 #include <vector>
@@ -216,6 +218,21 @@ namespace engine::scene {
 			}
 		}
 
+		// A body that changed physics root arrives awake. Sleep is the body's
+		// `Motion` taken away plus a record in the world it slept in, and the
+		// new world has no such record, so without a `Motion` it would sit in
+		// that world as static geometry. Anchored parts have no `Simulated`,
+		// and character limbs (tool and accessory handles) go without `Motion`
+		// on purpose; both are left alone.
+		void WakeRehomed(Store &store, Entity entity) {
+			if (store.Has<Motion>(entity) || !store.Has<Simulated>(entity) ||
+				store.Has<CharacterLimb>(entity))
+				return;
+			const RigidBody *body = store.Get<RigidBody>(entity);
+			if (body == nullptr || body->Kind != BodyKind::Dynamic) return;
+			store.Set(entity, Motion{});
+		}
+
 		void Apply(Store &store) {
 			for (const Entity entity : Marks())
 				store.Set(entity, OutsideWorld{});
@@ -233,10 +250,14 @@ namespace engine::scene {
 				store.Set(entity, PhysicsRoot{});
 			for (const Entity entity : RootClears())
 				store.Remove<PhysicsRoot>(entity);
-			for (const auto &[entity, root] : MemberSets())
+			for (const auto &[entity, root] : MemberSets()) {
 				store.Set(entity, PhysicsRootMember{root});
-			for (const Entity entity : MemberClears())
+				WakeRehomed(store, entity);
+			}
+			for (const Entity entity : MemberClears()) {
 				store.Remove<PhysicsRootMember>(entity);
+				if (!store.Has<OutsideWorld>(entity)) WakeRehomed(store, entity);
+			}
 		}
 
 		void ClearScratch() {

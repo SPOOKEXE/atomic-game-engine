@@ -3,26 +3,34 @@
 // the ViewportFrame class (gui) and the physics pipeline.
 
 #include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/game/Values.hpp>
+#include <engine/physics/PhysicsWorld.hpp>
+#include <engine/physics/Pipeline.hpp>
+#include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/WorldMembership.hpp>
+#include <engine/scene/environment/Gravity.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/Universe.hpp>
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <string>
 #include <string_view>
+#include <vector>
 
 TEST_SUITE_ID("engine.game.physicsroots")
 
 namespace {
 	using namespace engine;
 
-	const ecs::PropertyDescriptor *PropertyOf(const ecs::Store &store, ecs::Entity instance, std::string_view name) {
+	const ecs::PropertyDescriptor *
+	PropertyOf(const ecs::Store &store, ecs::Entity instance, std::string_view name) {
 		for (const auto &descriptor : ecs::Classes::Describe(store.ClassOf(instance)).Properties)
 			if (descriptor.Name.Text() == name) return &descriptor;
 		return nullptr;
@@ -135,7 +143,8 @@ TEST_CASE("PhysicsEnabled survives a world document", "[game][physics-roots]") {
 	const std::string document = game::WriteWorldDocument(universe, original, error);
 	INFO(error);
 	REQUIRE_FALSE(document.empty());
-	const world::WorldId restored = game::ReadWorldDocument(universe, document, core::Name("Restored"), error);
+	const world::WorldId restored =
+		game::ReadWorldDocument(universe, document, core::Name("Restored"), error);
 	INFO(error);
 	REQUIRE(restored.IsValid());
 	universe.Enter(restored, [&](ecs::Store &store) {
@@ -149,4 +158,131 @@ TEST_CASE("PhysicsEnabled survives a world document", "[game][physics-roots]") {
 		CHECK(store.Has<scene::PhysicsRoot>(on));
 		CHECK_FALSE(store.Has<scene::PhysicsRoot>(off));
 	});
+}
+
+namespace {
+	// A world stepping physics and gravity the way a host does.
+	struct Simulation {
+		ecs::Store Store{"roots.step"};
+		ecs::Scheduler Systems;
+		ecs::Entity Workspace;
+		ecs::Entity Gui;
+
+		Simulation() {
+			game::RegisterGameClasses();
+			physics::RegisterPhysicsComponents();
+			Workspace = scene::InstallServices(Store);
+			Gui = StarterGui(Store);
+			physics::PreparePhysicsWorld(Store);
+			scene::PrepareGravity(Store);
+			scene::RegisterGravitySystem(Systems);
+			physics::RegisterPhysicsSystems(Systems);
+		}
+
+		void Run(int ticks) {
+			for (int tick = 0; tick < ticks; ++tick)
+				Systems.Tick(Store, 1.0f / 60.0f);
+		}
+
+		ecs::Entity
+		Part(ecs::Entity parent, const core::Vector3 &at, const core::Vector3 &size, bool simulated) {
+			scene::PartDesc desc;
+			desc.Frame = core::CFrame(at);
+			desc.Size = size;
+			desc.Simulated = simulated;
+			const ecs::Entity part = scene::MakePart(Store, desc);
+			REQUIRE(part != ecs::NULL_ENTITY);
+			REQUIRE(Store.SetParent(part, parent));
+			return part;
+		}
+
+		float Height(ecs::Entity part) const {
+			return Store.Get<scene::Transform>(part)->Frame.Position.Y;
+		}
+	};
+}
+
+TEST_CASE("a ViewportFrame simulates its own parts only while PhysicsEnabled", "[game][physics-roots]") {
+	Simulation world;
+	const ecs::Entity frame = ViewportFrame(world.Store, world.Gui);
+	// The frame's floor is at y = 0, Workspace's at y = 5, and both crates
+	// start at y = 10 over the same ground.
+	world.Part(frame, {0, -0.5f, 0}, {20, 1, 20}, false);
+	const ecs::Entity crate = world.Part(frame, {0, 10, 0}, {2, 2, 2}, true);
+	const ecs::Entity ledge = world.Part(world.Workspace, {0, 4.5f, 0}, {20, 1, 20}, false);
+	const ecs::Entity twin = world.Part(world.Workspace, {0, 10, 0}, {2, 2, 2}, true);
+
+	// PhysicsEnabled false: the frame's crate is storage and stays put.
+	world.Run(60);
+	CHECK(world.Height(crate) == 10.0f);
+	CHECK(world.Height(twin) < 10.0f);
+
+	// True: it falls through Workspace's ledge, which is another world, and
+	// lands on the frame's own floor.
+	REQUIRE(SetPhysicsEnabled(world.Store, frame, true));
+	world.Run(240);
+	CHECK(world.Height(crate) == Catch::Approx(1.0f).margin(0.1f));
+	CHECK(world.Height(twin) == Catch::Approx(6.0f).margin(0.1f));
+	CHECK(world.Height(ledge) == 4.5f);
+
+	// Each world holds only its own floor and crate. The settled crate
+	// sleeps, and a sleeping body sits in the static index.
+	const physics::PhysicsWorld *workspace = physics::PhysicsWorldOfRoot(world.Store, world.Workspace);
+	const physics::PhysicsWorld *own = physics::PhysicsWorldOfRoot(world.Store, frame);
+	REQUIRE(workspace != nullptr);
+	REQUIRE(own != nullptr);
+	CHECK(workspace != own);
+	CHECK(own->StaticColliders() + own->DynamicColliders() == 2);
+	CHECK(workspace->StaticColliders() + workspace->DynamicColliders() == 2);
+
+	// False again: the frame's world is dropped and the crate freezes where it is.
+	REQUIRE(scene::PivotTo(world.Store, crate, core::CFrame(core::Vector3{0, 10, 0})));
+	REQUIRE(SetPhysicsEnabled(world.Store, frame, false));
+	world.Run(30);
+	CHECK(physics::PhysicsWorldOfRoot(world.Store, frame) == nullptr);
+	CHECK(world.Height(crate) == 10.0f);
+
+	// True once more starts a fresh world, and the crate falls again.
+	REQUIRE(SetPhysicsEnabled(world.Store, frame, true));
+	world.Run(240);
+	CHECK(world.Height(crate) == Catch::Approx(1.0f).margin(0.1f));
+
+	// The crate slept on the frame's floor. Moved into Workspace, where
+	// nothing is under it, it wakes and falls.
+	REQUIRE(world.Store.SetParent(crate, world.Workspace));
+	world.Run(30);
+	CHECK(world.Height(crate) < 0.0f);
+}
+
+TEST_CASE("two physics roots step without touching each other's state", "[game][physics-roots]") {
+	// The same frame and crate, stepped alone and then beside a second frame
+	// whose crowded pile sits at the same coordinates.
+	const auto trajectory = [](bool crowded) {
+		Simulation world;
+		const ecs::Entity frame = ViewportFrame(world.Store, world.Gui);
+		REQUIRE(SetPhysicsEnabled(world.Store, frame, true));
+		world.Part(frame, {0, -0.5f, 0}, {20, 1, 20}, false);
+		const ecs::Entity crate = world.Part(frame, {0, 6, 0}, {2, 2, 2}, true);
+		if (crowded) {
+			const ecs::Entity other = ViewportFrame(world.Store, world.Gui);
+			REQUIRE(SetPhysicsEnabled(world.Store, other, true));
+			world.Part(other, {0, 2, 0}, {20, 1, 20}, false);
+			for (int index = 0; index < 8; ++index)
+				world.Part(other, {0, 4.0f + 2.5f * static_cast<float>(index), 0}, {2, 2, 2}, true);
+		}
+		std::vector<core::Vector3> path;
+		for (int tick = 0; tick < 180; ++tick) {
+			world.Run(1);
+			path.push_back(world.Store.Get<scene::Transform>(crate)->Frame.Position);
+		}
+		return path;
+	};
+	const std::vector<core::Vector3> alone = trajectory(false);
+	const std::vector<core::Vector3> beside = trajectory(true);
+	REQUIRE(alone.size() == beside.size());
+	for (size_t tick = 0; tick < alone.size(); ++tick) {
+		INFO("tick " << tick);
+		CHECK(alone[tick] == beside[tick]);
+	}
+	CHECK(alone.back().Y == Catch::Approx(1.0f).margin(0.1f));
 }

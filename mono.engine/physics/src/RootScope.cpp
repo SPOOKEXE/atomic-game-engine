@@ -98,7 +98,11 @@ namespace engine::physics {
 		const size_t wanted =
 			roots - (workspace != ecs::NULL_ENTITY && store.Has<scene::PhysicsRoot>(workspace));
 		if (wanted == 0) {
-			if (worlds != nullptr && !worlds->Roots.empty()) worlds->Roots.clear();
+			if (worlds != nullptr && !worlds->Roots.empty()) {
+				for (const auto &[root, state] : worlds->Roots)
+					ENGINE_INFO("physics root {} detached; its physics world is dropped", root);
+				worlds->Roots.clear();
+			}
 			return nullptr;
 		}
 		if (worlds == nullptr) {
