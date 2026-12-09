@@ -365,7 +365,7 @@ namespace engine::render {
 		for (uint32_t slot = 0; slot < scene; ++slot) {
 			const uint64_t part = State->SlotWetness[slot];
 			if (part == 0 || State->SlotMesh[slot] == nullptr || State->SlotMesh[slot]->Packed) continue;
-			const auto found = rain->Wetness.find(WetnessKey{State->SlotContentOwner[slot].Id(), part});
+			const auto found = rain->Wetness.find(WetnessKey{State->WetnessOwnerOf(slot).Id(), part});
 			if (found == rain->Wetness.end() || found->second.SteppedFrame == State->FrameCounter) continue;
 			found->second.SteppedFrame = State->FrameCounter;
 			jobs.push_back({slot, &found->second});

@@ -1679,6 +1679,13 @@ namespace engine::render {
 		// any does (one lookup a slot), and compared by the run loop so two
 		// parts never share one image.
 		std::vector<uint64_t> SlotWetness;
+		// The owner a slot's `SurfaceWetness` is synced under: its content owner,
+		// or, in a view whose content is shared (Studio's), the world the row
+		// came from, which is the name that host passes to `SyncSurfaceWetness`.
+		core::Name WetnessOwnerOf(uint32_t slot) const {
+			const core::Name owner = SlotContentOwner[slot];
+			return owner.IsValid() ? owner : SlotImageGraphWorld[slot];
+		}
 
 		// Each slot's tag mask, for the surface passes that filter by one.
 		std::vector<uint32_t> SlotTags;

@@ -321,7 +321,7 @@ namespace engine::render {
 				return;
 			}
 			const WetnessEntry *const wetness = Rain && slot < SlotWetness.size() && SlotWetness[slot] != 0
-													? Rain->Find(SlotContentOwner[slot], SlotWetness[slot])
+													? Rain->Find(WetnessOwnerOf(slot), SlotWetness[slot])
 													: nullptr;
 			if (lighting == nullptr && simpleShadow && shadowUniformsDirty) {
 				resetShadowUniforms();

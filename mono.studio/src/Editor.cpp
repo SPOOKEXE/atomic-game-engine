@@ -64,6 +64,7 @@
 #include <engine/scene/environment/GpuParticleField.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
+#include <engine/scene/environment/SurfaceWetness.hpp>
 #include <engine/scene/environment/VectorField.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
@@ -3021,16 +3022,23 @@ namespace studio {
 		// edited in a way no revision describes.
 		uint64_t drawnRevision = 0;
 		// The post-skin deformers of the world whose rows are drawn, that world
-		// and its clock, as the client collects them.
+		// and its clock, as the client collects them; and whether it has a
+		// `SurfaceWetness`, which steps on the animation clock.
 		engine::scene::MeshDeformRows deformRows;
 		engine::core::Name deformWorld;
 		double deformSeconds = 0.0;
+		bool wetnessPresent = false;
 		// Collects the deformers of `world`, whose rows were just copied, and
-		// marks those rows (no stand-in levels, a WrinkleMesh's split mesh).
+		// marks those rows (no stand-in levels, a WrinkleMesh's split mesh);
+		// notes whether it has a `SurfaceWetness`.
 		const auto collectDrawnWorld = [&](Store &store, WorldId world) {
 			engine::scene::CollectMeshDeformers(store, deformRows);
 			deformWorld = Universe->NameOf(world);
 			deformSeconds = store.Time().Elapsed;
+			wetnessPresent = false;
+			store.Each<const engine::scene::SurfaceWetness>([&](Entity, const auto &wetness) {
+				wetnessPresent = wetnessPresent || wetness.Enabled;
+			});
 			if (deformRows.Rows.empty()) return;
 			const uint64_t changed = engine::render::ApplyMeshDeformers(DrawnInstances, deformRows);
 			if (drawnRevision != 0) drawnRevision = engine::scene::MixSignature(drawnRevision, changed) | 1;
@@ -3417,9 +3425,10 @@ namespace studio {
 												: engine::scene::MixSignature(
 													  list->RowsRevision, Universe->NameOf(shown).Id()
 												  ) | 1;
-							// The replica's rows deform from its own instances,
-							// and read back into them, as in a client.
+							// The replica's rows deform and wet from its own
+							// instances, and read back into them, as in a client.
 							collectDrawnWorld(store, shown);
+							engine::render::SyncSurfaceWetness(Renderer, store, Universe->NameOf(shown));
 							engine::render::PublishMeshDeformReadbacks(
 								Renderer, store, Universe->NameOf(shown)
 							);
@@ -3540,6 +3549,8 @@ namespace studio {
 			view.ContactBricks = deformRows.Bricks;
 			view.DeformSeconds = deformSeconds;
 			view.MeshDeformWorld = deformWorld;
+			// Wet surfaces change on the clock alone, so the cached scene must not hold.
+			view.RainSeconds = wetnessPresent ? AnimationSeconds : 0.0;
 			if (DrawnParticles != nullptr) {
 				view.Particles = DrawnParticles->Batches;
 				view.ParticleRevision = DrawnParticles->Revision;
