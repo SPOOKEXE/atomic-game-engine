@@ -10,7 +10,9 @@
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/physics/Query.hpp>
+#include <engine/scene/Attachments.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/Constraints.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/WorldMembership.hpp>
@@ -320,4 +322,42 @@ TEST_CASE("a raycast hits only the colliders of the root it asks", "[game][physi
 	);
 	REQUIRE(framedOverlap.Written == 1);
 	CHECK(found[0] == inside);
+}
+
+TEST_CASE("a weld or joint between two physics roots is refused", "[game][physics-roots]") {
+	Simulation world;
+	const ecs::Entity frame = ViewportFrame(world.Store, world.Gui);
+	REQUIRE(SetPhysicsEnabled(world.Store, frame, true));
+	const ecs::Entity hook = world.Part(world.Workspace, {0, 10, 0}, {1, 1, 1}, false);
+	const ecs::Entity crate = world.Part(frame, {0, 8, 0}, {1, 1, 1}, true);
+	const ecs::Entity swing = world.Part(frame, {4, 8, 0}, {1, 1, 1}, true);
+
+	const ecs::Entity weld =
+		world.Store.CreateInstance(ecs::Classes::Find(core::Name("WeldConstraint")), "CrossWeld");
+	REQUIRE(world.Store.SetParent(weld, crate));
+	world.Store.Set(weld, scene::WeldConstraint{hook, crate});
+
+	const auto attach = [&](ecs::Entity part) {
+		const ecs::Entity attachment = world.Store.CreateInstance(scene::AttachmentClass(), "Attachment");
+		REQUIRE(world.Store.SetParent(attachment, part));
+		world.Store.Set(attachment, scene::Attachment{core::CFrame(), {}});
+		return attachment;
+	};
+	const ecs::Entity rope =
+		world.Store.CreateInstance(ecs::Classes::Find(core::Name("RopeConstraint")), "CrossRope");
+	REQUIRE(world.Store.SetParent(rope, swing));
+	scene::Constraint joint = *world.Store.Get<scene::Constraint>(rope);
+	joint.Attachment0 = attach(hook);
+	joint.Attachment1 = attach(swing);
+	joint.LinearUpper[0] = 5.0f;
+	world.Store.Set(rope, joint);
+
+	// Held, the crate would stay at y = 8 and the rope would stop the swing
+	// at y = 7. Refused, both fall freely in their own world.
+	world.Run(60);
+	CHECK(world.Height(crate) < 5.0f);
+	CHECK(world.Height(swing) < 5.0f);
+	const physics::PhysicsWorld *own = physics::PhysicsWorldOfRoot(world.Store, frame);
+	REQUIRE(own != nullptr);
+	CHECK(own->RigidAssemblyRoot(crate) == ecs::NULL_ENTITY);
 }
