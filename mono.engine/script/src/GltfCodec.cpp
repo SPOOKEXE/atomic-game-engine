@@ -187,6 +187,87 @@ namespace engine::script::gltf {
 			return 0;
 		}
 
+		// A primitive's skin as four joints and weights per vertex. One
+		// `JOINTS_0`/`WEIGHTS_0` pair is returned as stored. With more sets,
+		// each vertex keeps its four heaviest influences across all of them,
+		// a joint named twice summed, in the order read and renormalised over
+		// what was kept, as `bake`'s importer does. `read` loads one accessor.
+		template <class Read>
+		bool ReadInfluences(
+			const ScriptValue &attributes,
+			size_t vertexCount,
+			Read &read,
+			std::vector<double> &joints,
+			std::vector<double> &weights
+		) {
+			std::vector<std::vector<double>> jointSets, weightSets;
+			std::vector<double> values;
+			for (size_t set = 0;; ++set) {
+				const ScriptValue *jointAttribute = Find(attributes, "JOINTS_" + std::to_string(set));
+				const ScriptValue *weightAttribute = Find(attributes, "WEIGHTS_" + std::to_string(set));
+				if (jointAttribute == nullptr || weightAttribute == nullptr) break;
+				if (!read(jointAttribute, values)) return false;
+				jointSets.push_back(values);
+				if (!read(weightAttribute, values)) return false;
+				weightSets.push_back(values);
+				if (jointSets.back().size() != vertexCount * 4 ||
+					weightSets.back().size() != vertexCount * 4) {
+					jointSets.pop_back();
+					weightSets.pop_back();
+					break;
+				}
+			}
+			joints.clear();
+			weights.clear();
+			if (jointSets.empty()) return true;
+			if (jointSets.size() == 1) {
+				joints = std::move(jointSets[0]);
+				weights = std::move(weightSets[0]);
+				return true;
+			}
+			joints.assign(vertexCount * 4, 0.0);
+			weights.assign(vertexCount * 4, 0.0);
+			struct Influence {
+				double Joint, Weight;
+				size_t Order;
+			};
+			std::vector<Influence> influences;
+			for (size_t v = 0; v < vertexCount; ++v) {
+				influences.clear();
+				for (size_t set = 0; set < jointSets.size(); ++set) {
+					for (size_t slot = v * 4; slot < v * 4 + 4; ++slot) {
+						const double joint = jointSets[set][slot], weight = weightSets[set][slot];
+						if (!(weight > 0)) continue;
+						const auto same =
+							std::find_if(influences.begin(), influences.end(), [&](const Influence &entry) {
+								return entry.Joint == joint;
+							});
+						if (same != influences.end())
+							same->Weight += weight;
+						else
+							influences.push_back({joint, weight, influences.size()});
+					}
+				}
+				std::stable_sort(
+					influences.begin(), influences.end(), [](const Influence &a, const Influence &b) {
+						return a.Weight > b.Weight;
+					}
+				);
+				if (influences.size() > 4) influences.resize(4);
+				std::sort(influences.begin(), influences.end(), [](const Influence &a, const Influence &b) {
+					return a.Order < b.Order;
+				});
+				double total = 0;
+				for (const Influence &influence : influences)
+					total += influence.Weight;
+				for (size_t slot = 0; slot < influences.size(); ++slot) {
+					joints[v * 4 + slot] = influences[slot].Joint;
+					weights[v * 4 + slot] = influences[slot].Weight / total;
+				}
+			}
+			return true;
+		}
+
 		size_t WidthOf(int componentType) {
 			switch (componentType) {
 			case BYTE:
@@ -818,11 +899,15 @@ namespace engine::script::gltf {
 					for (const auto &[key, attribute] : {
 							 std::pair{"Normals", "NORMAL"},
 							 std::pair{"Uvs", "TEXCOORD_0"},
-							 std::pair{"Joints", "JOINTS_0"},
-							 std::pair{"Weights", "WEIGHTS_0"},
 						 }) {
 						if (!read(Find(*attributes, attribute), values)) return false;
 						if (!values.empty()) Set(entry, key, Array(values));
+					}
+					std::vector<double> joints, weights;
+					if (!ReadInfluences(*attributes, n, read, joints, weights)) return false;
+					if (!joints.empty()) {
+						Set(entry, "Joints", Array(joints));
+						Set(entry, "Weights", Array(weights));
 					}
 					if (!read(Find(primitive, "indices"), values)) return false;
 					if (values.empty()) {

@@ -222,6 +222,53 @@ TEST_CASE("a skeleton decodes from where its joints sit in the scene", "[gltf]")
 	CHECK(Get(spine, "Rest").Frame.Position.Y == Approx(0.5).margin(1e-5));
 }
 
+TEST_CASE("a vertex with two influence sets decodes its four heaviest", "[gltf]") {
+	gltf::Parts parts;
+	std::string failure;
+	REQUIRE(
+		engine::script::ReadJsonText(
+			R"({"meshes":[{"primitives":[{"attributes":{"POSITION":0,"JOINTS_0":1,"WEIGHTS_0":2,)"
+			R"("JOINTS_1":3,"WEIGHTS_1":4}}]}],"accessors":[)"
+			R"({"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"},)"
+			R"({"bufferView":1,"componentType":5121,"count":1,"type":"VEC4"},)"
+			R"({"bufferView":2,"componentType":5126,"count":1,"type":"VEC4"},)"
+			R"({"bufferView":3,"componentType":5121,"count":1,"type":"VEC4"},)"
+			R"({"bufferView":4,"componentType":5126,"count":1,"type":"VEC4"}],)"
+			R"("bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":12},)"
+			R"({"buffer":0,"byteOffset":12,"byteLength":4},{"buffer":0,"byteOffset":16,"byteLength":16},)"
+			R"({"buffer":0,"byteOffset":32,"byteLength":4},{"buffer":0,"byteOffset":36,"byteLength":16}]})",
+			parts.Document,
+			failure
+		)
+	);
+	parts.Binary.resize(52);
+	const auto put = [&](size_t at, std::initializer_list<float> values) {
+		for (const float value : values) {
+			std::memcpy(parts.Binary.data() + at, &value, 4);
+			at += 4;
+		}
+	};
+	put(16, {0.05f, 0.05f, 0.05f, 0.05f});
+	put(36, {0.5f, 0.2f, 0.1f, 0.0f});
+	for (const auto &[at, joint] :
+		 {std::pair{12, 0}, {13, 1}, {14, 2}, {15, 3}, {32, 4}, {33, 5}, {34, 1}, {35, 0}})
+		parts.Binary[size_t(at)] = std::byte(joint);
+
+	ScriptValue scene;
+	REQUIRE(gltf::DecodeScene(parts, 1.0, scene, failure));
+	const ScriptValue &mesh = Get(scene, "Meshes").Items.at(0);
+	const ScriptValue &joints = Get(mesh, "Joints");
+	const ScriptValue &weights = Get(mesh, "Weights");
+	REQUIRE(joints.Items.size() == 4);
+	// Joint 1 is named in both sets and summed; joints 2 and 3 lose the tie
+	// for the last slot to joint 0, read first.
+	const double expected[4][2] = {{0, 0.05}, {1, 0.15}, {4, 0.5}, {5, 0.2}};
+	for (size_t slot = 0; slot < 4; ++slot) {
+		CHECK(joints.Items[slot].Number == expected[slot][0]);
+		CHECK(weights.Items[slot].Number == Approx(expected[slot][1] / 0.9).margin(1e-6));
+	}
+}
+
 TEST_CASE("an accessor reads back what the scene stored, in metres", "[gltf]") {
 	std::vector<std::byte> glb;
 	std::string failure;
