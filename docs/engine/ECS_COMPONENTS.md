@@ -225,6 +225,7 @@ state until v0.19.
 | `scene.ClothLimits` | 28 | 4 | yes | yes | . | . | A MeshCloth's limits from its animated place: max distance, a backstop sphere, a per-vertex weight attribute, its layer and proxy edge length. |
 | `scene.ClothPin` | 20 | 4 | yes | yes | . | . | A sphere in its MeshCloth's part frame whose vertices follow the part, at a strength from loose to exact. |
 | `scene.ClothSeam` | 24 | 8 | yes | yes | . | . | Joins an edge of one ClothLattice to an edge of another, pulling them together or keeping their gap, with its own elasticity. |
+| `scene.ClothStrand` | 836 | 4 | yes | yes | . | . | A thread, strap, cable or fringe under a part or bone: up to 64 points in the parent's frame, how many lead points it holds, radius, bending, angle limit, mass, wind, damping, tear stretch and how it draws. Its particles live in the deform runtime. |
 | `scene.CloudCompute` | 28 | 4 | yes | . | . | . | The shape of a `CloudCompute` cloud's shell-marched volume: cell and layer dimensions, fractal detail, deterministic seed, generator shader and bounded ray-march quality for the resident environment texture. |
 | `scene.CloudShadows` | 24 | 4 | yes | . | . | . | Sun shadow settings on a `CloudShadows` child of the cloud that draws a weather field (a linked `CloudCompute` or the `WeatherCompute` itself): strength, distance, resolution, cascades and update rate. Present, it replaces the drawn weather's own shadow settings; disabled, clouds cast no shadow. |
 | `scene.CloudSource` | 8 | 8 | yes | . | . | . | On a `CloudCompute`: the `WeatherCompute` whose field it draws with its own look, every `Clouds` and `CloudCompute` property laid over the field as presentation relative to the default cloud. That weather then stops drawing itself; unset, each cloud draws its own volume. |
@@ -446,4 +447,4 @@ state until v0.19.
 
 ---
 
-359 components registered by the engine, 0 without a purpose line.
+360 components registered by the engine, 0 without a purpose line.

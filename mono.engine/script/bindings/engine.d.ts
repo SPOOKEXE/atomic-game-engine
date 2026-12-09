@@ -2014,6 +2014,8 @@ declare interface Instance {
 	readonly DidLoop: AnimationTrackSignal;
 	readonly Stopped: AnimationTrackSignal;
 	GetParticles(): Vector3[];
+	SetPoints(points: Vector3[]): void;
+	GetPoints(): Vector3[];
 	GetParticle(column: number, row: number): Vector3 | undefined;
 	PushParticle(column: number, row: number, velocity: Vector3): boolean;
 	PlaceParticle(column: number, row: number, position: Vector3): boolean;
@@ -3069,9 +3071,11 @@ declare interface SpringBoneController extends Instance {
 	Gravity: Vector3;
 	LocalInertia: number;
 	ParticleSpeedLimit: number;
+	Radius: number;
 	RootBone: Instance;
 	SkinMesh: Instance;
 	Stiffness: number;
+	Substeps: number;
 	TeleportDistance: number;
 	TeleportMode: Enum.DeformTeleportMode;
 	TeleportRotation: number;
@@ -3112,6 +3116,35 @@ declare interface SurfaceWetness extends Instance {
 	Resolution: number;
 	SoakTime: number;
 	Tiles: number;
+}
+
+declare interface ClothStrand extends Instance {
+	AngleLimit: number;
+	Bending: number;
+	CentrifugalScale: number;
+	CollideWithParts: boolean;
+	ColliderGroup: string;
+	Color: Color3;
+	Damping: number;
+	Enabled: boolean;
+	Gravity: Vector3;
+	Held: number;
+	LocalInertia: number;
+	Mass: number;
+	ParticleSpeedLimit: number;
+	Radius: number;
+	ShowParticles: boolean;
+	Sides: number;
+	TearStretch: number;
+	TeleportDistance: number;
+	TeleportMode: Enum.DeformTeleportMode;
+	TeleportRotation: number;
+	Transparency: number;
+	Wind: Vector3;
+	WindDrag: number;
+	WorldInertia: number;
+	WorldRotationLimit: number;
+	WorldSpeedLimit: number;
 }
 
 declare interface ShaderScript extends Instance {
@@ -5477,6 +5510,7 @@ declare const Instance: {
 		(className: "Wormhole", parent?: Instance): Wormhole;
 		(className: "DeformCollider", parent?: Instance): DeformCollider;
 		(className: "SurfaceWetness", parent?: Instance): SurfaceWetness;
+		(className: "ClothStrand", parent?: Instance): ClothStrand;
 		(className: "ShaderScript", parent?: Instance): ShaderScript;
 		(className: "ShaderModule", parent?: Instance): ShaderModule;
 		(className: "MaterialLayer", parent?: Instance): MaterialLayer;

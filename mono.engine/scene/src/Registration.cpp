@@ -2803,6 +2803,8 @@ namespace engine::scene {
 		RegisterSurfaceWetnessComponents();
 		// Appended for the same reason. One byte, so the object representation is the format.
 		ecs::Components::Register<ScreenSpaceReflectionSettings>("scene.ScreenSpaceReflectionSettings");
+		// Appended for the same reason: cloth strands.
+		RegisterClothStrandComponents();
 	}
 
 	void RegisterSceneClasses() {

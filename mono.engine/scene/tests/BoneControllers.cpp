@@ -3,7 +3,10 @@
 // pose, and every solve records each bone before and after. A spring chain
 // trails, settles and dual-quaternion skins a SkinMesh onto its bones; the
 // SkinMesh's vertices only rig bones move land where the renderer skins the
-// rig's own, also under an editor's animation preview.
+// rig's own, also under an editor's animation preview. On its fixed clock it
+// swings alike at 30 and 144 frames a second, is carried through a teleport,
+// feels its root's motion only up to the speed limit, and stays out of a
+// DeformCollider leg of its group.
 
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
@@ -13,6 +16,7 @@
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/deform/BoneControllers.hpp>
+#include <engine/scene/deform/DeformCollider.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -23,6 +27,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <vector>
 
 TEST_SUITE_ID("engine.scene.bonecontrollers")
 TEST_DEPENDS("engine.core.kinematics")
@@ -349,4 +354,189 @@ TEST_CASE("a spring chain and its SkinMesh follow an editor's animation preview,
 			posed->WorldFrames.at(arm.Bones[bone]) * arm.Store.Get<scene::Bone>(arm.Bones[bone])->InverseBind;
 		CHECK(Distance(arm.Positions()[v], skin.PointToWorldSpace(arm.Rest[v])) < 1e-4f);
 	}
+}
+
+namespace {
+	// A chain of `count` bones hanging down -Y from a rig part, one stud
+	// apart, in a model under a root folder (as under Workspace), so a
+	// DeformCollider in the model meets it.
+	struct Hanging {
+		ecs::Store Store{"spring"};
+		ecs::Entity Model, Rig, Spring;
+		std::vector<ecs::Entity> Bones;
+
+		explicit Hanging(int count) {
+			scene::RegisterSceneClasses();
+			const ecs::Entity root = Store.CreateInstance(ecs::Classes::Find(core::Name("Folder")));
+			Model = Store.CreateInstance(ecs::Classes::Find(core::Name("Model")));
+			Store.SetParent(Model, root);
+			Rig = Store.CreateInstance(scene::PartClass());
+			Store.SetParent(Rig, Model);
+			Store.Set<scene::Skeleton>(Rig, scene::Skeleton{core::Name("hanging"), uint32_t(count)});
+			ecs::Entity parent = Rig;
+			for (int i = 0; i < count; ++i) {
+				const ecs::Entity bone = Store.CreateInstance(scene::BoneClass());
+				Store.SetParent(bone, parent);
+				Store.GetMutable<scene::Bone>(bone)->Rest = CFrame(Vector3(0, i == 0 ? 0.0f : -1.0f, 0));
+				Store.GetMutable<scene::Bone>(bone)->Joint = uint16_t(i);
+				Bones.push_back(bone);
+				parent = bone;
+			}
+			Spring = Store.CreateInstance(scene::SpringBoneControllerClass());
+			Store.SetParent(Spring, Model);
+			Store.GetMutable<scene::IKHierarchyChain>(Spring)->RootBone = Bones[0];
+		}
+
+		scene::SpringBoneChain &Row() {
+			return *Store.GetMutable<scene::SpringBoneChain>(Spring);
+		}
+
+		scene::DeformInertia &Inertia() {
+			return *Store.GetMutable<scene::DeformInertia>(Spring);
+		}
+
+		void Place(const CFrame &frame) {
+			Store.GetMutable<scene::Transform>(Rig)->Frame = frame;
+		}
+
+		std::vector<Vector3> Joints() {
+			std::vector<Vector3> joints;
+			for (const ecs::Entity bone : Bones)
+				joints.push_back(scene::ResolveBone(Store, bone).Position);
+			return joints;
+		}
+
+		// A vertical capsule DeformCollider of group "Legs" at `centre`,
+		// under a part of the model.
+		void Leg(const Vector3 &centre, float radius, float length) {
+			const ecs::Entity holder = Store.CreateInstance(scene::PartClass());
+			Store.SetParent(holder, Model);
+			Store.GetMutable<scene::Transform>(holder)->Frame = CFrame(centre);
+			const ecs::Entity leg = Store.CreateInstance(scene::DeformColliderClass());
+			auto *row = Store.GetMutable<scene::DeformCollider>(leg);
+			row->Shape = scene::DeformColliderShape::Capsule;
+			row->Radius = radius;
+			row->Length = length;
+			row->Group = core::Name("Legs");
+			Store.SetParent(leg, holder);
+		}
+	};
+
+	// How far `point` is from the segment `a` to `b`.
+	float FromSegment(const Vector3 &point, const Vector3 &a, const Vector3 &b) {
+		const Vector3 d = b - a;
+		const float t = std::clamp((point - a).Dot(d) / d.Dot(d), 0.0f, 1.0f);
+		return Distance(point, a + d * t);
+	}
+}
+
+TEST_CASE("a spring chain driven alike at 30 and 144 frames a second swings alike", "[ik]") {
+	float swing = 0.0f;
+	auto run = [&](int rate) {
+		Hanging chain(5);
+		chain.Row().Stiffness = 0.005f;
+		chain.Row().Damping = 0.05f;
+		for (int frame = 1; frame <= rate * 3; ++frame) {
+			const double t = double(frame) / double(rate);
+			chain.Place(CFrame(Vector3(
+				float(1.5 * std::sin(2.0 * 3.14159265 * 0.7 * t)),
+				0,
+				float(0.8 * std::sin(2.0 * 3.14159265 * 0.45 * t))
+			)));
+			scene::StepSpringBones(chain.Store, 1.0f / float(rate));
+			const std::vector<Vector3> joints = chain.Joints();
+			swing = std::max(swing, Distance(joints[4], joints[0] + Vector3(0, -4, 0)));
+		}
+		return chain.Joints();
+	};
+	const std::vector<Vector3> slow = run(30), fast = run(144);
+	// It swung, rather than hanging straight under the root.
+	CHECK(swing > 0.5f);
+	// Within 2% of the chain's length of each other at every joint.
+	for (size_t i = 0; i < slow.size(); ++i)
+		CHECK(Distance(slow[i], fast[i]) < 0.02f * 4.0f);
+}
+
+TEST_CASE("TeleportMode Keep carries a spring chain through a jump, Reset hangs it again", "[ik]") {
+	const CFrame jump =
+		CFrame(Vector3(50, 3, 20)) * CFrame(Vector3(), glm::angleAxis(1.2f, glm::vec3(0, 1, 0)));
+	auto run = [&](bool teleport, scene::DeformTeleportMode mode) {
+		Hanging chain(4);
+		chain.Row().Gravity = Vector3();
+		chain.Row().Stiffness = 0.01f;
+		chain.Inertia().TeleportDistance = 10.0f;
+		chain.Inertia().TeleportMode = mode;
+		for (int frame = 1; frame <= 30; ++frame) {
+			chain.Place(CFrame(Vector3(float(std::sin(frame * 0.2)), 0, 0)));
+			scene::StepSpringBones(chain.Store, 1.0f / 60.0f);
+		}
+		if (teleport) chain.Place(jump * chain.Store.Get<scene::Transform>(chain.Rig)->Frame);
+		scene::StepSpringBones(chain.Store, 1.0f / 60.0f);
+		return chain.Joints();
+	};
+	const std::vector<Vector3> stayed = run(false, scene::DeformTeleportMode::Keep);
+	const std::vector<Vector3> kept = run(true, scene::DeformTeleportMode::Keep);
+	// Swinging when it jumped.
+	CHECK(Distance(stayed[3], stayed[0] + Vector3(0, -3, 0)) > 0.1f);
+	for (size_t i = 0; i < kept.size(); ++i)
+		CHECK(Distance(kept[i], jump.PointToWorldSpace(stayed[i])) < 1e-4f);
+	const std::vector<Vector3> reset = run(true, scene::DeformTeleportMode::Reset);
+	for (size_t i = 1; i < reset.size(); ++i)
+		CHECK(Distance(reset[i], reset[0] + jump.VectorToWorldSpace(Vector3(0, -float(i), 0))) < 1e-4f);
+}
+
+TEST_CASE("a spring chain feels its root's motion only up to WorldSpeedLimit", "[ik]") {
+	// The rig runs along +X at 30 studs a second; without gravity, stiffness or
+	// damping, the one free joint's speed relative to the rig is what the
+	// chain felt, kept from then on as it circles the root.
+	auto fastest = [](float limit) {
+		Hanging chain(2);
+		chain.Row().Gravity = Vector3();
+		chain.Row().Stiffness = 0.0f;
+		chain.Row().Damping = 0.0f;
+		chain.Inertia().WorldSpeedLimit = limit;
+		const float dt = 1.0f / 60.0f, speed = 30.0f;
+		scene::StepSpringBones(chain.Store, dt);
+		std::vector<Vector3> last = chain.Joints();
+		float most = 0.0f;
+		for (int frame = 1; frame <= 120; ++frame) {
+			chain.Place(CFrame(Vector3(speed * dt * float(frame), 0, 0)));
+			scene::StepSpringBones(chain.Store, dt);
+			const std::vector<Vector3> now = chain.Joints();
+			for (size_t i = 1; i < now.size(); ++i)
+				most = std::max(most, Distance(now[i] - Vector3(speed * dt, 0, 0), last[i]) / dt);
+			last = now;
+		}
+		return most;
+	};
+	CHECK(fastest(0.0f) > 20.0f);
+	CHECK(fastest(2.0f) < 2.0f + 0.05f);
+}
+
+TEST_CASE("a spring chain's joints and bones stay out of a DeformCollider leg of its group", "[ik]") {
+	// The rig sways left of a capsule leg; the chain swings into it.
+	auto closest = [](bool collide) {
+		Hanging chain(5);
+		chain.Row().Stiffness = 0.01f;
+		chain.Row().Damping = 0.02f;
+		chain.Row().Radius = 0.1f;
+		chain.Leg(Vector3(0.8f, -2.6f, 0), 0.3f, 3.0f);
+		if (collide)
+			chain.Store.GetMutable<scene::DeformColliderGroup>(chain.Spring)->Group = core::Name("Legs");
+		const Vector3 bottom(0.8f, -4.1f, 0), top(0.8f, -1.1f, 0);
+		float nearest = INFINITY;
+		for (int frame = 1; frame <= 240; ++frame) {
+			chain.Place(CFrame(Vector3(-0.6f + 0.9f * std::sin(frame * 3.0f / 60.0f), 0, 0)));
+			scene::StepSpringBones(chain.Store, 1.0f / 60.0f);
+			const std::vector<Vector3> joints = chain.Joints();
+			for (size_t i = 1; i < joints.size(); ++i) {
+				nearest = std::min(nearest, FromSegment(joints[i], bottom, top));
+				// Each bone's midpoint too.
+				nearest = std::min(nearest, FromSegment((joints[i] + joints[i - 1]) * 0.5f, bottom, top));
+			}
+		}
+		return nearest;
+	};
+	CHECK(closest(false) < 0.3f);
+	CHECK(closest(true) > 0.3f + 0.1f - 0.02f);
 }

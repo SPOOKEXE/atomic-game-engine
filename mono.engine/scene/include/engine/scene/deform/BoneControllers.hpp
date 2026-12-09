@@ -87,6 +87,23 @@ namespace engine::scene {
 	// controller's IKHierarchyChain (RootBone and ChainLength). A tail, a
 	// ponytail, an antenna, a soft part on a chain.
 	//
+	// It steps on its own clock, 60 steps a second of Substeps substeps each,
+	// whatever the frame rate: Stiffness and Damping are shares of a 60th of a
+	// second, taken as `1 - (1 - S)^(60 h)` over a substep of h seconds, so a
+	// chain swings the same at 30 and at 144 frames a second. What is drawn
+	// is the animated pose of the frame plus each joint's offset from its
+	// animated place, taken between the clock's last two substeps, so the
+	// root and a stiff chain sit exactly on the animation.
+	//
+	// Each joint is a sphere of Radius and each bone a capsule of Radius,
+	// kept out of every DeformCollider of the controller's ColliderGroup in
+	// its model (a tail between two thigh capsules). The inertia block
+	// (`DeformInertia`) takes the chain's root bone as its frame: past the
+	// speed limits, and for the share 1 - WorldInertia, the root's motion
+	// carries the chain rigidly; LocalInertia does the same for each joint's
+	// animated motion relative to the root; TeleportMode Keep carries the
+	// chain through a jump and Reset puts it back on its animated pose.
+	//
 	// SkinMesh, when set, names a part (a MeshPart, so the GPU does not skin
 	// it again) drawing an EditableMesh whose Joints name the chain's
 	// `Bone::Joint` slots, or any other bone of the same skeleton. Each step
@@ -103,16 +120,21 @@ namespace engine::scene {
 		ecs::Entity SkinMesh = ecs::NULL_ENTITY;
 		// Per second squared, in the world.
 		core::Vector3 Gravity{0.0f, -20.0f, 0.0f};
-		// How hard each joint is pulled to its animated place, 0 to 1.
+		// How hard each joint is pulled to its animated place, 0 to 1, per
+		// 60th of a second.
 		float Stiffness = 0.2f;
-		// How much of a joint's velocity is lost each tick, 0 to 1.
+		// How much of a joint's velocity is lost per 60th of a second, 0 to 1.
 		float Damping = 0.15f;
 		// Degrees a bone may turn from its animated direction; 0 is no limit.
 		float AngleLimit = 0.0f;
 		// 0 leaves the animated pose, 1 is the full swing.
 		float Weight = 1.0f;
 		bool Enabled = true;
-		uint8_t Reserved[11] = {};
+		uint8_t Reserved[3] = {};
+		// Studs: each joint's sphere and each bone's capsule against colliders.
+		float Radius = 0.1f;
+		// Substeps of each 60 Hz step, 1 to 16.
+		int32_t Substeps = 2;
 	};
 
 	const core::Name &IKSolverEnum();
@@ -138,7 +160,8 @@ namespace engine::scene {
 	// Solves every enabled AutoTick controller.
 	size_t SolveBoneControllers(ecs::Store &store);
 
-	// Steps every enabled spring bone chain by `dt` seconds. Returns how many.
+	// Advances every enabled spring bone chain's clock by `dt` seconds, and
+	// writes its bones. Returns how many.
 	size_t StepSpringBones(ecs::Store &store, float dt);
 
 	ecs::ClassId SpringBoneControllerClass();

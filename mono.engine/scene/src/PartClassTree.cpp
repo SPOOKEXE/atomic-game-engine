@@ -936,6 +936,8 @@ namespace engine::scene {
 			RegisterDeformColliderClasses(instance);
 			// Surface wetness. Appended to keep existing class ids.
 			RegisterSurfaceWetnessClasses(instance);
+			// Cloth strands. Appended to keep existing class ids.
+			RegisterClothStrandClasses(instance);
 
 			return part;
 		}
