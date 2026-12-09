@@ -239,3 +239,54 @@ TEST_CASE("tethers keep a long hanging chain within its slack", "[deform]") {
 	// The whole chain is at most 1% longer than its rest, end to end.
 	CHECK(Length(chain.Positions[63] - chain.Positions[0]) <= 6.3f * 1.01f + 1e-3f);
 }
+
+TEST_CASE("the rotation of a fit is found from a rough start", "[deform]") {
+	// A = R S, S symmetric positive: the rotation part is R.
+	const glm::mat3 stretch(
+		glm::vec3(1.4f, 0.1f, 0.0f), glm::vec3(0.1f, 0.8f, 0.05f), glm::vec3(0.0f, 0.05f, 1.1f)
+	);
+	for (const float degrees : {10.0f, 60.0f, 120.0f}) {
+		const glm::quat truth =
+			glm::angleAxis(glm::radians(degrees), glm::normalize(glm::vec3(0.3f, 1.0f, -0.2f)));
+		const glm::mat3 fit = glm::mat3_cast(truth) * stretch;
+		glm::quat found(1.0f, 0.0f, 0.0f, 0.0f);
+		ExtractRotation(fit, found, 20);
+		CHECK(std::abs(std::abs(glm::dot(found, truth)) - 1.0f) < 1e-5f);
+		// Warm started from close by, three steps are enough.
+		glm::quat warm = glm::normalize(glm::slerp(truth, glm::quat(1, 0, 0, 0), 0.1f));
+		ExtractRotation(fit, warm, 3);
+		CHECK(std::abs(std::abs(glm::dot(warm, truth)) - 1.0f) < 1e-5f);
+	}
+}
+
+TEST_CASE("a rotating cluster turns its lump with it instead of lagging as a translation", "[deform]") {
+	// Eight particles of a cube, one held still in a frame turned 90 degrees:
+	// the free ones follow the turned shape, not the unturned one.
+	ParticleSystem system;
+	std::vector<Vector3> shape;
+	for (int i = 0; i < 8; ++i) {
+		const Vector3 q((i & 1) ? 0.5f : -0.5f, (i & 2) ? 0.5f : -0.5f, (i & 4) ? 0.5f : -0.5f);
+		shape.push_back(q);
+		// Placed turned 90 degrees about Y.
+		system.AddParticle(Vector3(q.Z, q.Y, -q.X), 1.0f);
+	}
+	Cluster cluster;
+	for (uint32_t i = 0; i < 8; ++i)
+		cluster.Members.push_back(i);
+	cluster.Shape = shape;
+	cluster.Share = 1.0f;
+	cluster.Rotate = true;
+	system.Clusters.push_back(cluster);
+	Settings settings;
+	settings.Gravity = Vector3();
+	for (int i = 0; i < 10; ++i)
+		system.Step(1.0f / 60.0f, settings, {});
+	// The turned cube is already its shape: nothing moves.
+	for (int i = 0; i < 8; ++i)
+		CHECK(
+			Length(
+				system.Positions[size_t(i)] -
+				Vector3(shape[size_t(i)].Z, shape[size_t(i)].Y, -shape[size_t(i)].X)
+			) < 1e-3f
+		);
+}

@@ -209,6 +209,20 @@ namespace engine::deform {
 		}
 	}
 
+	void ExtractRotation(const glm::mat3 &fit, glm::quat &rotation, int iterations) {
+		for (int i = 0; i < iterations; ++i) {
+			const glm::mat3 r = glm::mat3_cast(rotation);
+			const glm::vec3 turn =
+				glm::cross(r[0], fit[0]) + glm::cross(r[1], fit[1]) + glm::cross(r[2], fit[2]);
+			const float scale =
+				std::abs(glm::dot(r[0], fit[0]) + glm::dot(r[1], fit[1]) + glm::dot(r[2], fit[2])) + 1e-9f;
+			const glm::vec3 omega = turn / scale;
+			const float angle = glm::length(omega);
+			if (angle < 1e-9f) break;
+			rotation = glm::normalize(glm::angleAxis(angle, omega / angle) * rotation);
+		}
+	}
+
 	CFrame Between(const CFrame &a, const CFrame &b, float t) {
 		if (t <= 0.0f) return a;
 		if (t >= 1.0f) return b;
@@ -459,17 +473,48 @@ namespace engine::deform {
 				for (int k = 0; k < 4; ++k)
 					*p[k] = *p[k] + g[k] * (dl * w[k]);
 			}
-			for (const Cluster &cluster : Clusters) {
+			for (Cluster &cluster : Clusters) {
 				if (cluster.Members.empty() || cluster.Shape.size() != cluster.Members.size()) continue;
 				Vector3 centre;
 				for (const uint32_t m : cluster.Members)
 					centre = centre + Positions[m];
 				centre = centre / float(cluster.Members.size());
 				const float share = std::clamp(cluster.Share, 0.0f, 1.0f);
+				// The shape as it should stand now: turned (and squashed) to fit.
+				glm::mat3 shape(1.0f);
+				if (cluster.Rotate) {
+					glm::mat3 fit(0.0f);
+					for (size_t k = 0; k < cluster.Members.size(); ++k) {
+						const Vector3 p = Positions[cluster.Members[k]] - centre;
+						const Vector3 &q = cluster.Shape[k];
+						fit += glm::outerProduct(glm::vec3(p.X, p.Y, p.Z), glm::vec3(q.X, q.Y, q.Z));
+					}
+					ExtractRotation(fit, cluster.Rotation, cluster.Fitted ? 3 : 40);
+					cluster.Fitted = true;
+					shape = glm::mat3_cast(cluster.Rotation);
+					const float squash = std::clamp(cluster.Squash, 0.0f, 1.0f);
+					if (squash > 0.0f) {
+						// The linear fit A Aqq^-1 with its volume kept.
+						glm::mat3 rest(0.0f);
+						for (const Vector3 &q : cluster.Shape)
+							rest += glm::outerProduct(glm::vec3(q.X, q.Y, q.Z), glm::vec3(q.X, q.Y, q.Z));
+						if (std::abs(glm::determinant(rest)) > 1e-12f) {
+							glm::mat3 linear = fit * glm::inverse(rest);
+							const float det = glm::determinant(linear);
+							if (det > 1e-9f) {
+								linear /= std::cbrt(det);
+								shape = linear * squash + shape * (1.0f - squash);
+							}
+						}
+					}
+				}
 				for (size_t k = 0; k < cluster.Members.size(); ++k) {
 					const uint32_t m = cluster.Members[k];
 					if (Weights[m] == 0.0f) continue;
-					Positions[m] = Positions[m] + (centre + cluster.Shape[k] - Positions[m]) * share;
+					const Vector3 &q = cluster.Shape[k];
+					const glm::vec3 turned = shape * glm::vec3(q.X, q.Y, q.Z);
+					const Vector3 goal = centre + Vector3(turned.x, turned.y, turned.z);
+					Positions[m] = Positions[m] + (goal - Positions[m]) * share;
 				}
 			}
 			// Contact with shapes inside each iteration, so links and the

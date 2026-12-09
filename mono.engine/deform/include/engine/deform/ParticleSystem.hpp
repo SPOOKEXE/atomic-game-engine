@@ -28,6 +28,9 @@
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Vector3.hpp>
 
+#include <glm/gtc/quaternion.hpp>
+#include <glm/mat3x3.hpp>
+
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -85,13 +88,29 @@ namespace engine::deform {
 
 	// A lump of particles that keeps its own shape: each substep its free
 	// members are pulled toward the cluster's current centre plus their
-	// offset in `Shape`, by `Share` (translational shape matching).
+	// offset in `Shape`, by `Share`. Translational by default; with `Rotate`,
+	// the shape turns with the members (Muller et al. 2005, "Meshless
+	// deformations based on shape matching"): the rotation of the members'
+	// best fit, found by Muller, Bender, Chentanez and Macklin 2016 ("A
+	// robust method to extract the rotational part of deformations") from
+	// last substep's, and `Squash` of the volume-kept linear fit mixed in so a
+	// lump can squash and bulge as well as turn.
 	struct Cluster {
 		std::vector<uint32_t> Members;
 		// Each member's place about the cluster's centre, in member order.
 		std::vector<Vector3> Shape;
 		float Share = 0.5f;
+		bool Rotate = false;
+		float Squash = 0.0f;
+		// The last rotation found, which the next search starts from; the
+		// first search, from nothing, runs to the end.
+		glm::quat Rotation{1.0f, 0.0f, 0.0f, 0.0f};
+		bool Fitted = false;
 	};
+
+	// The rotation part of `fit` (its columns), improved from `rotation` by
+	// `iterations` steps of Muller et al. 2016.
+	void ExtractRotation(const glm::mat3 &fit, glm::quat &rotation, int iterations);
 
 	enum class ColliderShape : uint8_t {
 		Sphere,
