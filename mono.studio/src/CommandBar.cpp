@@ -7,9 +7,9 @@
 //
 // ## Why it is one waypoint
 //
-// A run groups edits that reach `ChangeHistoryService` into one waypoint.
-// Ordinary script writes do not all reach the command log yet, so the panel
-// warns that some edits cannot be undone.
+// A run is one recording, so everything a command changes is one Ctrl+Z.
+// `ScriptEditCapture` turns the command's writes into the recording's
+// commands; see `ScriptEdits.hpp` for what it leaves out.
 //
 // ## Why the runtime is kept
 //
@@ -34,6 +34,8 @@
 // `Operators` is the list of things the *editor* can do, reachable by name.
 // This runs code the editor has never heard of. The two look similar from the
 // outside and share nothing: one is a menu, the other is a language.
+
+#include "ScriptEdits.hpp"
 
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Store.hpp>
@@ -150,8 +152,9 @@ namespace studio {
 			}
 		}
 
-		// Script writes can bypass the command log. Compare saved content so they
-		// still trigger the unsaved-changes warning, including after a script error.
+		// Some writes are not recorded (see `ScriptEdits.hpp`). Compare saved
+		// content so they still trigger the unsaved-changes warning, including
+		// after a script error.
 		const bool checkDocument =
 			!Modified || (Commands != nullptr && Commands->CanRedo()) || (ShowDiff && DiffLoaded);
 		const auto beforeDocument = checkDocument ? SavedWorld(*Universe, world) : std::nullopt;
@@ -164,7 +167,13 @@ namespace studio {
 				return;
 			}
 
+			if (recording && !IsRunning(world))
+				ScriptEdits.BeginRecording(*Universe, store, world, *Commands, *recording, "Command");
 			ok = CommandHost.Vm->Run(source, "command");
+			if (Commands != nullptr) {
+				ScriptEdits.Flush(store, *Commands);
+				ScriptEdits.EndRecording(store, *Commands);
+			}
 			if (!ok) {
 				// The whole error, because the person reading it is the person
 				// who typed the line - a truncated message costs them the
@@ -200,9 +209,6 @@ namespace studio {
 			ImGui::End();
 			return;
 		}
-
-		ImGui::TextDisabled("Some command edits cannot be undone.");
-		ImGui::Separator();
 
 		// **Focused when the panel opens**, because a prompt somebody has to
 		// click into before typing is a prompt they will stop opening.

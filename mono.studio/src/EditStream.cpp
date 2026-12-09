@@ -688,11 +688,10 @@ namespace studio {
 		});
 
 		for (const Command &command : commands) {
-			// Procedural authority and rendering profile history are edits local
-			// to this editor. Neither has an instance path or is part of the peer
-			// protocol.
+			// Procedural authority, rendering profile and attribute history are
+			// edits local to this editor and not part of the peer protocol.
 			if (command.Kind == CommandKind::ProceduralAuthority ||
-				command.Kind == CommandKind::RenderingProfile) {
+				command.Kind == CommandKind::RenderingProfile || command.Kind == CommandKind::Attribute) {
 				continue;
 			}
 			if (!command.World.IsValid()) {

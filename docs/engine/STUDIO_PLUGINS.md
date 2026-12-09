@@ -333,6 +333,32 @@ widget's render function and return its text. A field holds at most
 `maxBytes`, which defaults to and is capped at 64 KiB. A longer `value` is cut
 on a UTF-8 character boundary.
 
+## Undo
+
+Studio's undo history records what plugin scripts change in the scene they
+run against:
+
+- Between `ChangeHistoryService:TryBeginRecording` and `FinishRecording`,
+  every change to the scene is part of the recording. `Commit` makes it one
+  undo step, `Append` adds it to the step before, and `Cancel` puts the scene
+  back and records nothing.
+- After a plugin calls `SetWaypoint`, changes outside a recording are recorded
+  too, and each `SetWaypoint` makes the changes since the previous one into one
+  step. Changes made before the first `SetWaypoint` of a plugin session are not
+  recorded.
+- Other changes outside a recording are not recorded.
+
+Recorded: instances created and destroyed, `Parent`, writable saved
+properties, attributes, `CollectionService` tags and saved script components.
+Not recorded: anything that is not saved (a plugin's own instances, anything
+not archivable, viewer-local instances), worlds that are running, and computed
+properties such as `Position`, whose value `CFrame` carries. An undo of a
+destroy rebuilds the subtree as it was when it was destroyed.
+
+`ChangeHistoryService.OnUndo` and `OnRedo` fire with the step's name when
+Studio's history moves. Undo and redo that restore tags do not fire
+`CollectionService` signals.
+
 ## Plugins that ship with Studio
 
 Studio also loads the plugins staged in `assets/plugins/` (`BundledPluginRoot()`,
@@ -387,10 +413,8 @@ Limits:
 
 - A world holds at most 32 tag names. A full table reuses the slot of a name
   that nothing carries, and refuses a new name when every slot is held.
-- Each edit runs inside a `ChangeHistoryService` recording, but Studio's undo
-  history does not capture writes made by plugin scripts, so the recording is
-  empty and Ctrl+Z does not reverse a panel edit. Tags edited in the
-  Properties panel's Collection Tags section are undoable.
+- Each edit runs inside a `ChangeHistoryService` recording, so Ctrl+Z
+  reverses it as one step and Ctrl+Shift+Z puts it back.
 - `GetInstanceAddedSignal`, `GetInstanceRemovedSignal`, `TagAdded` and
   `TagRemoved` fire for tag edits made on this machine. An undo that restores
   tags fires nothing; the panel compares its tag list once a second to catch

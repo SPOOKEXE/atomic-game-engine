@@ -38,6 +38,8 @@
 #include <engine/scene/content/TextureCatalogue.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
 
+#include "ScriptEdits.hpp"
+
 #include <studio/Editor.hpp>
 #include <unordered_map>
 #include <vector>
@@ -185,5 +187,6 @@ namespace studio {
 		// The GPU Traffic panel's copy of `core::GpuTraffic`, refreshed each
 		// frame it draws unless paused.
 		engine::core::GpuTrafficSample GpuTraffic;
+		ScriptEditCapture ScriptEdits;
 	};
 }

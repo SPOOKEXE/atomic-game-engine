@@ -1661,6 +1661,21 @@ namespace engine::ecs {
 		// @return True while removals can invoke that listener.
 		bool HasDescendantRemoving() const;
 
+		// Installs the one observer told before `DestroyInstance` takes a subtree.
+		//
+		// Called with the root alone, before anything is announced or unlinked,
+		// so the observer still reads the whole subtree. Studio's script edit
+		// capture photographs it here, which is how an undo rebuilds what a
+		// plugin script destroyed. `DestroyAuthoredPrepared` does not call it:
+		// its caller prepares its own record. Neither does `Destroy`, which
+		// removes a bare row rather than an instance.
+		//
+		// One observer, replaced rather than added to, as `OnDescendantRemoving`
+		// is. It must only read this store.
+		//
+		// @param body What to call. An empty function clears it.
+		void OnDestroyingInstance(std::function<void(Entity)> body);
+
 		// The dotted path from the root of the tree down to an instance.
 		//
 		// **From the world's root, and there is no `game.` in front of it.** A

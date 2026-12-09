@@ -9,8 +9,8 @@
 -- yet is listed with defaults, and gets one the first time it is edited. A
 -- tag whose name starts with "." is hidden from people unless they ask.
 --
--- Every edit runs inside a ChangeHistoryService recording. Studio's history
--- does not capture plugin script writes, so those recordings hold nothing.
+-- Every edit runs inside a ChangeHistoryService recording, so one Ctrl+Z in
+-- Studio takes it back.
 
 local CollectionService = game:GetService("CollectionService")
 local ServerStorage = game:GetService("ServerStorage")

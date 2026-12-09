@@ -313,70 +313,6 @@ namespace engine::game {
 			return saved;
 		}
 
-		// Copies the member `Type` selects between `PropertyValue` and
-		// `ecs::AttributeValue`, which spell every member the same.
-		template <typename From, typename To> bool CopyTypedValue(const From &from, To &to) {
-			to.Type = from.Type;
-			switch (from.Type) {
-			case PropertyType::Bool:
-				to.Bool = from.Bool;
-				return true;
-			case PropertyType::Int32:
-				to.Int32 = from.Int32;
-				return true;
-			case PropertyType::Int64:
-				to.Int64 = from.Int64;
-				return true;
-			case PropertyType::Float:
-				to.Float = from.Float;
-				return true;
-			case PropertyType::Double:
-				to.Double = from.Double;
-				return true;
-			case PropertyType::Name:
-			case PropertyType::Enum:
-				to.Name = from.Name;
-				return true;
-			case PropertyType::String:
-				to.String = from.String;
-				return true;
-			case PropertyType::Vector3:
-				to.Vector3 = from.Vector3;
-				return true;
-			case PropertyType::CFrame:
-				to.CFrame = from.CFrame;
-				return true;
-			case PropertyType::Color3:
-				to.Color3 = from.Color3;
-				return true;
-			case PropertyType::Vector2:
-				to.Vector2 = from.Vector2;
-				return true;
-			case PropertyType::UDim:
-				to.UDim = from.UDim;
-				return true;
-			case PropertyType::UDim2:
-				to.UDim2 = from.UDim2;
-				return true;
-			case PropertyType::Rect:
-				to.Rect = from.Rect;
-				return true;
-			case PropertyType::NumberRange:
-				to.NumberRange = from.NumberRange;
-				return true;
-			case PropertyType::NumberSequence:
-				to.NumberSequence = from.NumberSequence;
-				return true;
-			case PropertyType::ColorSequence:
-				to.ColorSequence = from.ColorSequence;
-				return true;
-			case PropertyType::Reference:
-			case PropertyType::Opaque:
-				return false;
-			}
-			return false;
-		}
-
 		// Writes an instance's saved script components, its attributes and its
 		// `CollectionService` tags.
 		//
@@ -424,7 +360,7 @@ namespace engine::game {
 			for (const core::Name name : attributes) {
 				ecs::AttributeValue held;
 				PropertyValue value;
-				if (!ecs::GetAttribute(store, instance, name, held) || !CopyTypedValue(held, value)) continue;
+				if (!ecs::GetAttribute(store, instance, name, held) || !AttributeToValue(held, value)) continue;
 				writer.Open("Attribute");
 				writer.Attribute("name", name.Text());
 				writer.Attribute("type", TypeTag(value.Type));
@@ -859,7 +795,7 @@ namespace engine::game {
 			const bool typed = TypeFromTag(element.Attribute("type"), type);
 			if (type == PropertyType::Name) type = PropertyType::String;
 			if (!name.IsValid() || !typed || !ParseValue(type, element.Text, parsed, reason) ||
-				!CopyTypedValue(parsed, value) || !ecs::SetAttribute(store, instance, name, value)) {
+				!ValueToAttribute(parsed, value) || !ecs::SetAttribute(store, instance, name, value)) {
 				ENGINE_WARN(
 					"game file: attribute '{}' of type '{}' refused, ignored",
 					element.Attribute("name"),

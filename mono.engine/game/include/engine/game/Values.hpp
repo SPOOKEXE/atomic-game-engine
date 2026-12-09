@@ -38,6 +38,10 @@
 #include <string>
 #include <string_view>
 
+namespace engine::ecs {
+	struct AttributeValue;
+}
+
 namespace engine::game {
 
 	// One property's value, whatever type it is.
@@ -226,6 +230,21 @@ namespace engine::game {
 	//               "parse error" is not.
 	// @return `false` when the text is not a value of that type.
 	bool ParseValue(ecs::PropertyType type, std::string_view text, PropertyValue &out, std::string &reason);
+
+	// Copies an attribute's value into a property value, `Type` included.
+	//
+	// @param attribute The attribute value.
+	// @param out       Receives the value.
+	// @return `false` for `Opaque`, the absent attribute, with only `Type` set.
+	bool AttributeToValue(const ecs::AttributeValue &attribute, PropertyValue &out);
+
+	// Copies a property value into an attribute value, `Type` included.
+	//
+	// @param value The property value.
+	// @param out   Receives the value.
+	// @return `false` for `Opaque` and `Reference`, which no attribute holds,
+	//         with only `Type` set.
+	bool ValueToAttribute(const PropertyValue &value, ecs::AttributeValue &out);
 
 	// Whether two values of the same type are identical.
 	//

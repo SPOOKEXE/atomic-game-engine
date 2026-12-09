@@ -142,6 +142,11 @@ namespace studio {
 		// One of the universe's rendering profiles changed, as a whole document.
 		// Local to this editor and not part of the peer protocol.
 		RenderingProfile,
+
+		// One attribute of one instance changed. `Property` names it and
+		// `Before`/`After` hold its values, `Opaque` for absent. Local to this
+		// editor and not part of the peer protocol.
+		Attribute,
 	};
 
 	// What to do with a recording that has finished.
@@ -575,6 +580,25 @@ namespace studio {
 			std::string description
 		);
 
+		// Records one attribute write.
+		//
+		// Refuses a write that changed nothing, as `RecordProperty` does.
+		//
+		// @param world       Which scene.
+		// @param instance    What was edited.
+		// @param attribute   Which attribute.
+		// @param before      Its value before, `Opaque` when it was absent.
+		// @param after       Its value now, `Opaque` when it was removed.
+		// @param description What to call it in the Edit menu.
+		void RecordAttribute(
+			engine::world::WorldId world,
+			engine::ecs::Entity instance,
+			engine::core::Name attribute,
+			const engine::game::PropertyValue &before,
+			const engine::game::PropertyValue &after,
+			std::string description
+		);
+
 		// Records one complete serializable component replacement. The caller
 		// supplies registered before and after bytes, so the command never holds
 		// a mutable component pointer past the entered world. Empty `before`
@@ -716,6 +740,22 @@ namespace studio {
 		// @since v0.13
 		bool Enabled() const {
 			return Recording_;
+		}
+
+		// Whether an undo, redo or cancel is being applied. A writer that turns
+		// observed edits into commands skips these, as `Push` does.
+		//
+		// @return `true` while the log replays.
+		bool IsReplaying() const {
+			return Replaying;
+		}
+
+		// A counter that moves on every push, undo, redo, recording and
+		// waypoint, so a reader can tell the history changed without walking it.
+		//
+		// @return A value that only increases.
+		uint64_t HistoryRevision() const {
+			return Revision;
 		}
 
 		// --- watching ---------------------------------------------------------

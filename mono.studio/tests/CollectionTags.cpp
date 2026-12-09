@@ -26,6 +26,7 @@
 #include <fstream>
 #include <memory>
 #include <string>
+#include <studio/Commands.hpp>
 #include <studio/Config.hpp>
 #include <studio/Editor.hpp>
 #include <studio/Plugins.hpp>
@@ -87,6 +88,41 @@ namespace {
 			return found
 		end
 	)";
+
+	// An editor with a history, three parts in its workspace and the plugin
+	// loaded, for the undo cases.
+	struct Session {
+		Install Installed;
+		studio::Editor Editor;
+		LoadedPlugin *Plugin = nullptr;
+
+		Session() {
+			engine::scene::EnsureClassTree();
+			Editor.Universe = std::make_unique<engine::world::Universe>();
+			Editor.Active = Editor.Universe->Create({.Name = Name("collection-tags-undo")});
+			Editor.SelectionWorld = Editor.Active;
+			Editor.Commands = std::make_unique<studio::CommandLog>(*Editor.Universe);
+			Editor.Universe->Enter(Editor.Active, [](Store &store) {
+				const Entity workspace = engine::scene::InstallServices(store);
+				(void)engine::gui::InstallGuiServices(store);
+				engine::physics::PreparePhysicsWorld(store);
+				for (const char *name : {"A", "B", "C"})
+					REQUIRE(store.SetParent(store.CreateInstance(engine::scene::PartClass(), name), workspace));
+			});
+			Editor.LoadPlugins();
+			REQUIRE(Editor.ScriptPlugins.size() == 1);
+			Plugin = &Editor.ScriptPlugins.front();
+			INFO(Plugin->Error);
+			REQUIRE(Plugin->Running);
+		}
+
+		// Reads the scene being edited.
+		template <class Body> void Read(Body &&body) {
+			Editor.Universe->Enter(Editor.Active, [&](Store &store) {
+				body(store, engine::scene::WorkspaceOf(store));
+			});
+		}
+	};
 }
 
 TEST_CASE(
@@ -331,4 +367,143 @@ TEST_CASE(
 	CHECK_FALSE(editor.ScriptPlugins.front().Bundled);
 	CHECK(editor.ScriptPlugins.front().Manifest.Name == "My Tags");
 	CHECK(editor.ScriptPlugins.front().Shadows.filename() == "collection-tags");
+}
+
+TEST_CASE("a Collection Tags edit is one step of Studio's undo history", "[studio][plugins][tags][undo]") {
+	Session session;
+	LoadedPlugin &plugin = *session.Plugin;
+	const auto beat = [&] { session.Editor.PumpPlugins(1.0f / 60.0f); };
+	REQUIRE(plugin.Vm->FireHostEvent(plugin.Toolbars.front().Buttons.front().Instance, "Click", {}));
+	beat();
+	REQUIRE(Run(plugin, std::string(PANEL) + R"(
+		assert(TagManager.Create('Door') == 'Door')
+		Selection:Set({ a, b })
+	)"));
+	beat();
+	const size_t created = session.Editor.Commands->Depth();
+	REQUIRE(created > 0);
+	REQUIRE(Run(plugin, std::string(PANEL) + "row('Door'):FindFirstChild('Apply'):EmulateClick()"));
+	CHECK(session.Editor.Commands->NextUndo() == "Add Tag");
+
+	const auto tagged = [&](const char *part) {
+		bool carries = false;
+		session.Read([&](Store &store, Entity workspace) {
+			carries = engine::scene::HasTag(store, store.FindFirstChild(workspace, part), Name("Door"));
+		});
+		return carries;
+	};
+	const auto configured = [&] {
+		bool found = false;
+		session.Read([&](Store &store, Entity) {
+			const Entity storage =
+				engine::scene::ServiceOf(store, engine::ecs::Classes::Find(Name("ServerStorage")));
+			const Entity list = store.FindFirstChild(storage, "TagList");
+			found = list != NULL_ENTITY && store.FindFirstChild(list, "Door") != NULL_ENTITY;
+		});
+		return found;
+	};
+	REQUIRE(tagged("A"));
+	REQUIRE(tagged("B"));
+	REQUIRE(configured());
+
+	// One undo takes the tag off both parts and leaves the tag's settings.
+	session.Editor.UndoEdit();
+	CHECK_FALSE(tagged("A"));
+	CHECK_FALSE(tagged("B"));
+	CHECK(configured());
+	CHECK(session.Editor.Commands->Depth() == created);
+
+	// The next one takes back the Create, settings and all.
+	session.Editor.UndoEdit();
+	CHECK_FALSE(configured());
+
+	session.Editor.RedoEdit();
+	CHECK(configured());
+	session.Editor.RedoEdit();
+	CHECK(tagged("A"));
+	CHECK(tagged("B"));
+	CHECK_FALSE(tagged("C"));
+}
+
+TEST_CASE("a plugin's recording is one undo step, and a cancelled one is put back", "[studio][plugins][undo]") {
+	Session session;
+	LoadedPlugin &plugin = *session.Plugin;
+	const size_t before = session.Editor.Commands->Depth();
+
+	// A new folder, a part moved into it and renamed, and an attribute, as
+	// one recording.
+	REQUIRE(Run(plugin, R"(
+		local ChangeHistoryService = game:GetService('ChangeHistoryService')
+		local id = ChangeHistoryService:TryBeginRecording('Build', 'Build a folder')
+		assert(id)
+		local folder = Instance.new('Folder')
+		folder.Name = 'Built'
+		folder.Parent = workspace
+		local a = workspace:FindFirstChild('A')
+		a.Parent = folder
+		a.Name = 'Moved'
+		a:SetAttribute('Weight', 3)
+		ChangeHistoryService:FinishRecording(id, Enum.FinishRecordingOperation.Commit)
+	)"));
+	REQUIRE(session.Editor.Commands->Depth() > before);
+	CHECK(session.Editor.Commands->NextUndo() == "Build a folder");
+
+	const auto built = [&](Store &store, Entity workspace) {
+		const Entity folder = store.FindFirstChild(workspace, "Built");
+		REQUIRE(folder != NULL_ENTITY);
+		const Entity moved = store.FindFirstChild(folder, "Moved");
+		REQUIRE(moved != NULL_ENTITY);
+		engine::ecs::AttributeValue weight;
+		REQUIRE(engine::ecs::GetAttribute(store, moved, Name("Weight"), weight));
+		CHECK(weight.Double == 3.0);
+	};
+	session.Read(built);
+
+	session.Editor.UndoEdit();
+	CHECK(session.Editor.Commands->Depth() == before);
+	session.Read([](Store &store, Entity workspace) {
+		CHECK(store.FindFirstChild(workspace, "Built") == NULL_ENTITY);
+		const Entity a = store.FindFirstChild(workspace, "A");
+		REQUIRE(a != NULL_ENTITY);
+		engine::ecs::AttributeValue weight;
+		CHECK_FALSE(engine::ecs::GetAttribute(store, a, Name("Weight"), weight));
+	});
+	session.Editor.RedoEdit();
+	session.Read(built);
+
+	// A cancel puts back a destroy and a rename, and leaves no step.
+	const size_t committed = session.Editor.Commands->Depth();
+	REQUIRE(Run(plugin, R"(
+		local ChangeHistoryService = game:GetService('ChangeHistoryService')
+		local id = ChangeHistoryService:TryBeginRecording('Wreck')
+		workspace:FindFirstChild('B'):Destroy()
+		workspace:FindFirstChild('C').Name = 'Renamed'
+		ChangeHistoryService:FinishRecording(id, Enum.FinishRecordingOperation.Cancel)
+	)"));
+	CHECK(session.Editor.Commands->Depth() == committed);
+	CHECK_FALSE(session.Editor.Commands->CanRedo());
+	session.Read([](Store &store, Entity workspace) {
+		CHECK(store.FindFirstChild(workspace, "B") != NULL_ENTITY);
+		CHECK(store.FindFirstChild(workspace, "C") != NULL_ENTITY);
+		CHECK(store.FindFirstChild(workspace, "Renamed") == NULL_ENTITY);
+	});
+}
+
+TEST_CASE("plugin writes between two waypoints are one undo step", "[studio][plugins][undo]") {
+	Session session;
+	LoadedPlugin &plugin = *session.Plugin;
+	REQUIRE(Run(plugin, R"(
+		local ChangeHistoryService = game:GetService('ChangeHistoryService')
+		ChangeHistoryService:SetWaypoint('Before rename')
+		workspace:FindFirstChild('A').Name = 'First'
+		workspace:FindFirstChild('B').Name = 'Second'
+		ChangeHistoryService:SetWaypoint('Rename')
+	)"));
+	CHECK(session.Editor.Commands->NextUndo() == "Rename");
+	session.Editor.UndoEdit();
+	session.Read([](Store &store, Entity workspace) {
+		CHECK(store.FindFirstChild(workspace, "A") != NULL_ENTITY);
+		CHECK(store.FindFirstChild(workspace, "B") != NULL_ENTITY);
+	});
+	CHECK_FALSE(session.Editor.Commands->CanUndo());
 }

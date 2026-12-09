@@ -318,6 +318,10 @@ namespace engine::ecs {
 		// barrier cannot offer, because by then it has gone.
 		std::shared_ptr<const std::function<void(Entity, Entity)>> BeforeRemoving;
 
+		// Called before a public `DestroyInstance` takes a subtree. See
+		// `Store::OnDestroyingInstance`.
+		std::shared_ptr<const std::function<void(Entity)>> BeforeDestroying;
+
 		// How many removal announcements are running, innermost last.
 		//
 		// A handler may destroy or reparent something, and that removal is

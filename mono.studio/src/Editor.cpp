@@ -599,7 +599,8 @@ namespace studio {
 	}
 
 	Editor::Editor()
-		: State(std::make_unique<EditorState>()), PreviewMeshBounds(State->PreviewMeshBounds),
+		: State(std::make_unique<EditorState>()), ScriptEdits(State->ScriptEdits),
+		  PreviewMeshBounds(State->PreviewMeshBounds),
 		  ContentTextureFacts(State->ContentTextureFacts), ContentShapes(State->ContentShapes),
 		  ImageGraphContent(State->ImageGraphContent), AppliedImageGraphs(State->AppliedImageGraphs),
 		  Renderer(State->Renderer), Shaders(State->Shaders), ShaderInspector(State->ShaderInspector),
@@ -1276,6 +1277,8 @@ namespace studio {
 		// universe, so release both before the universe disappears.
 		FactoryHost.reset();
 
+		// Takes its destroy observer back while the stores are still there.
+		ScriptEdits.Release(Universe.get());
 		// Before the universe, because it holds a reference to it.
 		Commands.reset();
 		PortalImages.reset();

@@ -1100,6 +1100,15 @@ namespace engine::ecs {
 		return static_cast<bool>(State->BeforeRemoving);
 	}
 
+	void Store::OnDestroyingInstance(std::function<void(Entity)> body) {
+		RequireOwningThread("OnDestroyingInstance");
+		if (!body) {
+			State->BeforeDestroying.reset();
+			return;
+		}
+		State->BeforeDestroying = std::make_shared<const std::function<void(Entity)>>(std::move(body));
+	}
+
 	std::string Store::GetFullName(Entity instance) const {
 		return engine::ecs::GetFullName(*State, instance);
 	}
@@ -1173,6 +1182,12 @@ namespace engine::ecs {
 	void Store::DestroyInstance(Entity instance) {
 		RequireOwningThread("DestroyInstance");
 
+		// Held by copy, so an observer that replaces itself is not destroyed
+		// while it runs.
+		if (State->BeforeDestroying && Alive(instance)) {
+			const auto observer = State->BeforeDestroying;
+			(*observer)(instance);
+		}
 		engine::ecs::DestroyInstance(*State, instance);
 	}
 

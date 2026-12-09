@@ -1,5 +1,6 @@
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Log.hpp>
+#include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
@@ -1131,6 +1132,26 @@ namespace studio {
 		Push(std::move(command));
 	}
 
+	void CommandLog::RecordAttribute(
+		WorldId world,
+		Entity instance,
+		engine::core::Name attribute,
+		const PropertyValue &before,
+		const PropertyValue &after,
+		std::string description
+	) {
+		if (instance == NULL_ENTITY || !attribute.IsValid() || engine::game::ValuesEqual(before, after)) return;
+		Command command;
+		command.Kind = CommandKind::Attribute;
+		command.World = world;
+		command.Subject = Track(world, instance);
+		command.Property = attribute;
+		command.Before = before;
+		command.After = after;
+		command.Description = std::move(description);
+		Push(std::move(command));
+	}
+
 	void CommandLog::RecordComponent(
 		WorldId world,
 		Entity instance,
@@ -1558,6 +1579,16 @@ namespace studio {
 				);
 				return;
 			}
+			case CommandKind::Attribute: {
+				const Entity subject = Resolve(command.Subject);
+				if (subject == NULL_ENTITY || !store.Alive(subject)) return;
+				// `Opaque` is the absent attribute, and writing it removes one.
+				engine::ecs::AttributeValue value;
+				(void)engine::game::ValueToAttribute(forward ? command.After : command.Before, value);
+				landed = engine::ecs::SetAttribute(store, subject, command.Property, value);
+				return;
+			}
+
 			case CommandKind::RenameWorld:
 			case CommandKind::RenderingProfile:
 				return;
@@ -1638,11 +1669,11 @@ namespace studio {
 	void CommandLog::AppendReplayPublication(
 		std::vector<Command> &publication, const Command &command, bool forward
 	) {
-		// World renames, UI component edits, procedural authority and rendering
-		// profiles are not part of the peer protocol.
+		// World renames, UI component edits, procedural authority, rendering
+		// profiles and attributes are not part of the peer protocol.
 		if (Universe == nullptr || !command.World.IsValid() || command.Kind == CommandKind::RenameWorld ||
 			command.Kind == CommandKind::UiComponent || command.Kind == CommandKind::ProceduralAuthority ||
-			command.Kind == CommandKind::RenderingProfile)
+			command.Kind == CommandKind::RenderingProfile || command.Kind == CommandKind::Attribute)
 			return;
 		const auto subjectPath = [&](Command &published) {
 			published.PublicationSubject.clear();

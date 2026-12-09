@@ -52,6 +52,7 @@
 
 #include "PluginImageGraph.hpp"
 #include "PluginSurfaceInternal.hpp"
+#include "ScriptEdits.hpp"
 #include "RenderPipelineDocumentAdapter.hpp"
 #include "SourceEditor.hpp"
 
@@ -1268,12 +1269,24 @@ namespace studio {
 					failure = "TryBeginRecording expects a name";
 					return false;
 				}
+				// Writes waiting for a waypoint are recorded first, so they stay
+				// out of the recording.
+				Owner.ScriptEdits.Flush(World, *log);
 				// Nil for a refusal, which is Roblox's answer and the one a
 				// plugin already checks for. It is a refusal to *record*, not a
 				// licence to edit anyway.
-				if (const auto identifier =
-						log->TryBeginRecording(std::string(name), std::string(At(arguments, 1).AsText()))) {
+				const std::string displayName(At(arguments, 1).AsText());
+				if (const auto identifier = log->TryBeginRecording(std::string(name), displayName)) {
 					result = HostValue::Of(std::string_view(*identifier));
+					if (CapturesEdits())
+						Owner.ScriptEdits.BeginRecording(
+							*Owner.Universe,
+							World,
+							Plugin.World,
+							*log,
+							*identifier,
+							displayName.empty() ? std::string(name) : displayName
+						);
 				}
 				return true;
 			}
@@ -1293,6 +1306,9 @@ namespace studio {
 				// already writes.
 				const bool canRebind = Owner.Universe != nullptr && !Owner.Universe->IsEntering();
 				if (canRebind && operation == FinishOperation::Cancel) Owner.TrackScriptTabs();
+				// What the scripts wrote since the last comparison joins the
+				// recording before it closes, so a cancel reverts it too.
+				Owner.ScriptEdits.Flush(World, *log);
 				result = HostValue::Of(log->FinishRecording(
 					At(arguments, 0).AsText(),
 					operation,
@@ -1300,6 +1316,7 @@ namespace studio {
 						? std::function<void()>([this] { Owner.RebindScriptTabs(); })
 						: std::function<void()>{}
 				));
+				Owner.ScriptEdits.EndRecording(World, *log);
 				return true;
 			}
 
@@ -1328,8 +1345,12 @@ namespace studio {
 				// no-op is how that bug survives to the next release.
 				const bool canRebind = Owner.Universe != nullptr && !Owner.Universe->IsEntering();
 				if (canRebind) Owner.TrackScriptTabs();
+				// The scripts' writes are recorded before the replay, and the
+				// replay's own writes are not theirs.
+				Owner.ScriptEdits.Flush(World, *log);
 				const std::function<void()> afterReplay = [this] { Owner.RebindScriptTabs(); };
 				const bool moved = method == "Undo" ? log->Undo(afterReplay) : log->Redo(afterReplay);
+				Owner.ScriptEdits.Retake(World, *log);
 				if (!moved) {
 					failure = std::string("there is nothing to ") + (method == "Undo" ? "undo" : "redo");
 					return false;
@@ -1338,7 +1359,12 @@ namespace studio {
 			}
 
 			if (method == "SetWaypoint") {
+				// Writes since the last comparison belong to the step this
+				// waypoint closes. From here on, writes outside a recording are
+				// recorded for the next waypoint to merge.
+				Owner.ScriptEdits.Flush(World, *log);
 				log->SetWaypoint(std::string(At(arguments, 0).AsText()));
+				if (CapturesEdits()) Owner.ScriptEdits.BeginWaypoints(*Owner.Universe, World, Plugin.World, *log);
 				return true;
 			}
 
@@ -1395,6 +1421,13 @@ namespace studio {
 
 			failure = "ChangeHistoryService has no member '" + std::string(method) + "'";
 			return false;
+		}
+
+		// Whether this plugin's writes can become commands: its world is an
+		// edit world, so the history outlives Stop.
+		bool CapturesEdits() const {
+			return Owner.Universe != nullptr && Plugin.World.IsValid() && !Owner.IsRunning(Plugin.World) &&
+				   !Owner.Universe->TickInFlight();
 		}
 
 		// --- RenderPipelineService ----------------------------------------------

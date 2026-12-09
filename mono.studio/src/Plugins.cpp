@@ -2,6 +2,7 @@
 #include "GuiInputText.hpp"
 #include "PluginImageGraph.hpp"
 #include "PluginSurfaceInternal.hpp"
+#include "ScriptEdits.hpp"
 
 #include <engine/assets/Texture.hpp>
 #include <engine/assets/TexturePixel.hpp>
@@ -1858,6 +1859,7 @@ namespace studio {
 			std::string failure;
 			const bool succeeded =
 				RunPluginHistoryCall(*plugin, call.Method, call.Arguments, result, failure);
+			ScriptEditWindow scripts(*this);
 			vm->ResolveHostCall(call.Token, succeeded, std::move(result), std::move(failure));
 		}
 	}
@@ -1888,6 +1890,12 @@ namespace studio {
 				Active = false;
 			}
 		} reloading(PluginReloadInProgress);
+		// The plugins that armed the script edit capture are going. What they
+		// wrote since its last comparison is recorded, then it stops watching.
+		if (ScriptEdits.Armed() && Universe != nullptr && Commands != nullptr && !Universe->TickInFlight()) {
+			(void)Universe->Enter(ScriptEdits.World(), [this](Store &store) { ScriptEdits.Flush(store, *Commands); });
+		}
+		ScriptEdits.Release(Universe.get());
 		// Every plugin holds a `Store &`. Stopping them before the discovery
 		// replaces the list is what stops a runtime outliving the world it was
 		// started against.
@@ -2175,6 +2183,7 @@ namespace studio {
 		RunPendingPluginHistory();
 		{
 			PluginUseScope usingPlugins(this);
+			ScriptEditWindow scripts(*this);
 
 			const size_t runningBefore = static_cast<size_t>(
 				std::count_if(Plugins.begin(), Plugins.end(), [](const PluginPresentation *plugin) {
@@ -2253,6 +2262,7 @@ namespace studio {
 		if (!plugin.Running || plugin.Vm == nullptr || subject == engine::ecs::NULL_ENTITY) {
 			return;
 		}
+		ScriptEditWindow scripts(*this);
 		if (plugin.Vm->FireHostEvent(subject, event, arguments)) {
 			return;
 		}
@@ -2299,6 +2309,7 @@ namespace studio {
 			SetPluginDrawing(*plugin.Surface, true);
 		}
 
+		ScriptEditWindow scripts(*this);
 		const bool ok = plugin.Vm->Invoke(callback, arguments);
 
 		if (plugin.Surface != nullptr && drawing) {
@@ -2848,6 +2859,7 @@ namespace studio {
 							}
 
 							if (!events.empty() && script->Vm != nullptr) {
+								ScriptEditWindow scripts(*this);
 								script->Vm->DeliverGuiEvents(events);
 							}
 						});

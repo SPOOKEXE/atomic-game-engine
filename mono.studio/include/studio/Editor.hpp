@@ -214,6 +214,8 @@ namespace studio {
 	struct PlayedInputAdapter;
 	struct EditorState;
 	class PlayLink;
+	class ScriptEditCapture;
+	class ScriptEditWindow;
 	struct ImageComposerState;
 	struct AssetPipelineState;
 	class ProceduralEditor;
@@ -2563,6 +2565,12 @@ namespace studio {
 		// so it outliving the members declared between here and its old place
 		// changes nothing.
 		std::unique_ptr<EditorState> State;
+
+		// Turns plugin script writes into commands. See `src/ScriptEdits.hpp`;
+		// `ScriptEditWindow` marks where plugin code runs.
+		ScriptEditCapture &ScriptEdits;
+		friend class ScriptEditWindow;
+
 		std::unordered_map<std::string, PreviewBounds> &PreviewMeshBounds;
 
 		// What the preview slot should draw on its next turn, or empty.
