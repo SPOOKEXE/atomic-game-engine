@@ -488,6 +488,11 @@ namespace engine::render {
 		// World seconds the rows describe; their springs and filters advance by
 		// the change, so a paused world holds still.
 		double DeformSeconds = 0.0;
+		// The world the rows came from, when the drawn rows are copies from
+		// another world (Studio's Play client draws its replica's rows under the
+		// authority's name); invalid means `WorldName`. Only rows from this world
+		// are deformed.
+		core::Name MeshDeformWorld;
 		//@}
 
 		// Per-world lighting used when `OverrideLighting` is true.

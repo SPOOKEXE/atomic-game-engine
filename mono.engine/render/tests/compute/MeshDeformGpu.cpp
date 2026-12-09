@@ -1,5 +1,6 @@
 // The post-skin deformation stage on a real device: a skinned capsule draws
-// the same depth and colour with and without an empty deformer, a MeshDeformer
+// the same depth and colour with and without an empty deformer, rows copied
+// from another world deform under the world that names them, a MeshDeformer
 // program that lifts every vertex moves the capsule's shadow with it, a
 // deformed part that stands still leaves the camera's motion vectors at zero,
 // and what a script reads back is what the program wrote.
@@ -367,6 +368,27 @@ TEST_CASE(
 		deformedDepth.View(),
 		{.Absolute = 0.001, .Region = {}}
 	);
+}
+
+TEST_CASE(
+	"rows copied from another world deform only under the world their deformers came from",
+	"[render][gpu][mesh-deform][.]"
+) {
+	test::FixtureDevice fixture;
+	fixture.Initialise();
+	if (!fixture.Render.Capabilities().HasCompute) SKIP("the selected GPU has no compute support");
+	Install(fixture.Render);
+	// Studio's Play client: the replica's rows, drawn by a view named for the authority.
+	const core::Name replica("deform-replica");
+	Scene scene;
+	scene.Rows[0].SourceWorld = replica;
+	scene.Rows[1].SourceWorld = replica;
+	scene.Empty();
+	Draw(fixture.Render, scene);
+	CHECK(LastMeshDeformFrame(fixture.Render).Parts == 0);
+	scene.Camera.MeshDeformWorld = replica;
+	Draw(fixture.Render, scene);
+	CHECK(LastMeshDeformFrame(fixture.Render).Parts == 1);
 }
 
 TEST_CASE("a deformer that lifts every vertex moves the shadow with it", "[render][gpu][mesh-deform][.]") {

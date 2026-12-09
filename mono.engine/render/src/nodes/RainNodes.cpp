@@ -47,7 +47,7 @@ namespace engine::render {
 		bool EnsurePipelines(RendererAccess::Impl &state, RainResources &rain) {
 			if (rain.PipelinesTried) return rain.Unwrap != nullptr && rain.Update != nullptr;
 			rain.PipelinesTried = true;
-			SDL_GPUShader *vertex = state.LoadShader("wetness-uv.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 5);
+			SDL_GPUShader *vertex = state.LoadShader("wetness-uv.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 6);
 			SDL_GPUShader *fragment =
 				state.LoadShader("wetness-uv.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1, 0);
 			if (vertex != nullptr && fragment != nullptr) {
@@ -365,7 +365,7 @@ namespace engine::render {
 		for (uint32_t slot = 0; slot < scene; ++slot) {
 			const uint64_t part = State->SlotWetness[slot];
 			if (part == 0 || State->SlotMesh[slot] == nullptr || State->SlotMesh[slot]->Packed) continue;
-			const auto found = rain->Wetness.find(WetnessKey{State->SlotContentOwner[slot].Id(), part});
+			const auto found = rain->Wetness.find(WetnessKey{State->WetnessOwnerOf(slot).Id(), part});
 			if (found == rain->Wetness.end() || found->second.SteppedFrame == State->FrameCounter) continue;
 			found->second.SteppedFrame = State->FrameCounter;
 			jobs.push_back({slot, &found->second});

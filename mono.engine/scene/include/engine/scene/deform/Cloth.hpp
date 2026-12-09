@@ -67,6 +67,19 @@ namespace engine::scene {
 		Edge,
 	};
 
+	// How a cloth's particles are solved each substep.
+	enum class ClothSolver : uint8_t {
+		// Each constraint projected in turn: cheap, and stretches where many
+		// links pull in a line (a long strip sawn over a bar, a heavy weight
+		// on a light strip) and only keeps particles, not faces, apart.
+		XPBD,
+		// Vertex block descent: a Newton step per particle with stiff links and
+		// contacts held by multipliers kept between substeps, so it barely
+		// stretches, friction holds, and with SelfCollision the cloth's faces
+		// and edges keep apart (offset contact). Costs about four times XPBD.
+		VBD,
+	};
+
 	// How a lattice's row and column links hold their length.
 	enum class ClothStretchMode : uint8_t {
 		// Stiff links (their compliance from Elasticity) and long-range tethers
@@ -113,10 +126,11 @@ namespace engine::scene {
 		// actually collides, to see where it clips.
 		bool ShowParticles = false;
 		ClothCollisionMode CollisionMode = ClothCollisionMode::Point;
+		ClothSolver Solver = ClothSolver::XPBD;
 		// Push back the unanchored parts it meets, by the momentum their
 		// contacts give it: bricks heaped on a sheet rest on it and sag it.
 		bool PushParts = false;
-		uint8_t Reserved[2] = {};
+		uint8_t Reserved[1] = {};
 	};
 
 	// The ClothLattice row: one grid of particles and its cloth material.
@@ -245,6 +259,7 @@ namespace engine::scene {
 	const core::Name &ClothEdgeEnum();
 	const core::Name &ClothAnchorRegionEnum();
 	const core::Name &ClothCollisionModeEnum();
+	const core::Name &ClothSolverEnum();
 	const core::Name &ClothStretchModeEnum();
 	const core::Name &ClothUVModeEnum();
 

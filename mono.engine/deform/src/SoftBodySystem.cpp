@@ -2,6 +2,7 @@
 
 #include "DeformColliders.hpp"
 #include "Inertia.hpp"
+#include "PartColliders.hpp"
 #include "ParticleView.hpp"
 #include "Proxy.hpp"
 #include "TissueLattice.hpp"
@@ -130,6 +131,7 @@ namespace engine::deform {
 			Vector3 Wind;
 			float WindDrag = 0.0f;
 			bool SelfCollision = false;
+			SolverKind Solver = SolverKind::XPBD;
 			// The part whose posed surface the cloth stays outside of.
 			ecs::Entity Contact;
 			std::vector<scene::ClothPin> Pins;
@@ -489,7 +491,8 @@ namespace engine::deform {
 			ecs::Entity skip,
 			bool push,
 			float friction,
-			std::vector<ecs::Entity> &parts
+			std::vector<ecs::Entity> &parts,
+			float dt
 		) {
 			std::vector<Collider> out;
 			parts.clear();
@@ -528,7 +531,8 @@ namespace engine::deform {
 						return;
 					Collider shape;
 					shape.Frame = transform.Frame;
-					if (was != last.end() && !detail::SameFrame(was->second, transform.Frame))
+					if (was != last.end() && !detail::SameFrame(was->second, transform.Frame) &&
+						!detail::Jumped(store, entity, was->second, transform.Frame, dt))
 						shape.From = was->second;
 					if (collider.Shape == scene::ShapeKind::Sphere) {
 						shape.Shape = ColliderShape::Sphere;
@@ -544,8 +548,15 @@ namespace engine::deform {
 					}
 					if (push)
 						if (const scene::RigidBody *rigid = store.Get<scene::RigidBody>(entity);
-							rigid != nullptr && rigid->Kind == scene::BodyKind::Dynamic)
-							shape.Mass = std::max(rigid->Mass, 1e-6f);
+							rigid != nullptr && rigid->Kind == scene::BodyKind::Dynamic &&
+							store.Has<scene::Simulated>(entity))
+							// The mass the physics moves it with, which an impulse
+							// is divided by. An anchored part (no `Simulated`) keeps
+							// its authored kind but never moves, so it has none.
+							shape.Mass = std::max(
+								scene::MassOf(collider, *rigid, store.Get<scene::PhysicsProperties>(entity)),
+								1e-6f
+							);
 					// A part with its own friction meets the cloth with the mean of
 					// the two (a slippery table, a grippy cup).
 					if (const scene::PhysicsProperties *props = store.Get<scene::PhysicsProperties>(entity);
@@ -788,7 +799,9 @@ namespace engine::deform {
 		// one built inside (`sewn`), which is left until it first comes out.
 		// Friction is Coulomb on the slide relative to the surface's own
 		// motion, so cloth rides a moving limb and stays put on a still one.
-		// Held particles go where their pins put them.
+		// Held particles go where their pins put them. As a `backstop` (behind
+		// VBD's own contact with the surface) only a particle inside it is
+		// moved.
 		void SurfaceContact(
 			const BodySurface &surface,
 			ParticleSystem &system,
@@ -800,6 +813,7 @@ namespace engine::deform {
 			float friction,
 			float from,
 			float to,
+			bool backstop,
 			float reach = INFINITY,
 			const std::function<void(const BodySurface::Hit &, float)> &pushed = {}
 		) {
@@ -821,7 +835,7 @@ namespace engine::deform {
 				if (!hit) continue;
 				hints[p] = hit->Triangle;
 				if (hit->Distance >= 0.0f) sewn[p] = 0;
-				if (hit->Distance >= thickness) continue;
+				if (hit->Distance >= (backstop ? 0.0f : thickness)) continue;
 				if (sewn[p]) continue;
 				// A cloth under this one (a finite reach) is always under it, the
 				// layers' order says so: what is inside it comes out whatever side
@@ -943,6 +957,7 @@ namespace engine::deform {
 			job.Wind = cloth.Wind;
 			job.WindDrag = cloth.WindDrag;
 			job.SelfCollision = cloth.SelfCollision;
+			job.Solver = detail::SolverOf(cloth.Solver);
 			job.Contact = cloth.Body;
 			job.ShowParticles = cloth.ShowParticles;
 			job.EdgeCollision = cloth.CollisionMode == scene::ClothCollisionMode::Edge;
@@ -1304,6 +1319,7 @@ namespace engine::deform {
 			settings.WindDrag = job.WindDrag;
 			settings.SelfCollision = job.SelfCollision;
 			settings.EdgeCollision = job.EdgeCollision;
+			settings.Solver = job.Solver;
 			settings.Substeps = std::clamp(row.Substeps, 1, 64);
 			settings.Iterations = std::clamp(row.Iterations, 1, 64);
 			std::vector<Collider> colliders;
@@ -1318,7 +1334,8 @@ namespace engine::deform {
 					row.Mesh,
 					job.PushParts,
 					row.Friction,
-					colliderParts
+					colliderParts,
+					dt
 				);
 			}
 			detail::AppendDeformColliders(
@@ -1461,71 +1478,142 @@ namespace engine::deform {
 					)
 						? std::next(it)
 						: state.Under.erase(it);
+			// VBD holds the cloth off the body and the layers under it as
+			// contact planes inside its iterations, each from the nearest point
+			// of that surface to where the particle is when contact is searched;
+			// the push after each substep is then only a backstop for what still
+			// ends inside (an animated body can move through a particle).
+			const bool backstop = settings.Solver == SolverKind::VBD;
+			ParticleSystem::PlaneSource planes;
+			if (backstop && (bodySurface != nullptr || !under.empty()))
+				planes = [&](float from, float to, std::vector<ContactPlane> &out) {
+					state.Hints.resize(system.Count(), UINT32_MAX);
+					state.SewnUnder.resize(system.Count(), 0);
+					for (uint32_t p = 0; p < state.Source.size(); ++p) {
+						if (system.InverseMasses[p] == 0.0f || state.Retention[p] >= 1.0f) continue;
+						const Vector3 &x = system.Positions[p];
+						// What the particle could reach this substep.
+						const float travel = 2.0f * Length(x - system.Previous[p]);
+						const float rub = p < state.Weighting.size()
+											  ? row.Friction * std::max(state.Weighting[p][3], 0.0f)
+											  : row.Friction;
+						auto add = [&](const BodySurface::Hit &hit, uint32_t surface, float offset) {
+							out.push_back(
+								{p, surface, hit.Point, hit.Normal, hit.Motion * (to - from), offset, rub}
+							);
+						};
+						if (bodySurface != nullptr && !state.SewnUnder[p]) {
+							const float reach = 2.0f * row.Thickness + travel;
+							if (bodySurface->Near(x, reach))
+								if (const auto hit = bodySurface->Nearest(x, to, state.Hints[p]);
+									hit && hit->Distance < reach) {
+									state.Hints[p] = hit->Triangle;
+									add(*hit, 0, row.Thickness);
+								}
+						}
+						for (size_t k = 0; k < under.size(); ++k) {
+							const auto &[layer, info] = under[k];
+							const float apart = row.Thickness + info.second;
+							auto &[hints, sewn] = state.Under[info.first];
+							hints.resize(system.Count(), UINT32_MAX);
+							const float reach = 2.0f * apart + travel;
+							if (!layer->Near(x, reach)) continue;
+							const auto hit = layer->Nearest(x, to, hints[p], -1, reach);
+							if (!hit) continue;
+							hints[p] = hit->Triangle;
+							// An open surface keeps sides: one already well under it is
+							// left there rather than drawn back through.
+							if (hit->Distance < -apart) continue;
+							add(*hit, uint32_t(k + 1), apart);
+						}
+					}
+				};
 			if (bodySurface != nullptr || limited) {
 				// After every substep: against the body's surface as it stands
 				// then, the cloths under it, and within the limits.
-				torn = system.Step(dt, settings, colliders, [&](float, float from, float to) {
-					for (const auto &[layer, info] : under) {
-						// Kept off by both thicknesses, within a few of them.
-						const float apart = row.Thickness + info.second;
-						auto &[hints, sewn] = state.Under[info.first];
-						// Two-way: the cloth under is pushed back by LayerCoupling of the
-						// push, by this cloth's share of the two particles' mass.
-						std::function<void(const BodySurface::Hit &, float)> pushBack;
-						const auto lower = world.Bodies.find(info.first);
-						if (job.Limits.LayerCoupling > 0.0f && lower != world.Bodies.end()) {
-							BodyState &other = lower->second;
-							const float mine = row.Mass / float(std::max<size_t>(state.Source.size(), 1));
-							const float share =
-								job.Limits.LayerCoupling * mine / std::max(mine + other.ParticleMass, 1e-9f);
-							pushBack = [&other, share](const BodySurface::Hit &hit, float push) {
-								ParticleSystem &under = other.System;
-								for (int k = 0; k < 3; ++k) {
-									const uint32_t q = hit.Corners[k];
-									if (q >= under.Count() || under.InverseMasses[q] == 0.0f) continue;
-									const float w =
-										k == 0 ? hit.Weights.X : (k == 1 ? hit.Weights.Y : hit.Weights.Z);
-									under.Positions[q] = under.Positions[q] - hit.Normal * (push * share * w);
-								}
-							};
+				torn = system.Step(
+					dt,
+					settings,
+					colliders,
+					[&](float, float from, float to) {
+						for (const auto &[layer, info] : under) {
+							// Kept off by both thicknesses, within a few of them.
+							const float apart = row.Thickness + info.second;
+							auto &[hints, sewn] = state.Under[info.first];
+							// Two-way: the cloth under is pushed back by LayerCoupling of the
+							// push, by this cloth's share of the two particles' mass.
+							std::function<void(const BodySurface::Hit &, float)> pushBack;
+							const auto lower = world.Bodies.find(info.first);
+							if (job.Limits.LayerCoupling > 0.0f && lower != world.Bodies.end()) {
+								BodyState &other = lower->second;
+								const float mine = row.Mass / float(std::max<size_t>(state.Source.size(), 1));
+								const float share = job.Limits.LayerCoupling * mine /
+													std::max(mine + other.ParticleMass, 1e-9f);
+								pushBack = [&other, share](const BodySurface::Hit &hit, float push) {
+									ParticleSystem &under = other.System;
+									for (int k = 0; k < 3; ++k) {
+										const uint32_t q = hit.Corners[k];
+										if (q >= under.Count() || under.InverseMasses[q] == 0.0f) continue;
+										const float w =
+											k == 0 ? hit.Weights.X : (k == 1 ? hit.Weights.Y : hit.Weights.Z);
+										under.Positions[q] =
+											under.Positions[q] - hit.Normal * (push * share * w);
+									}
+								};
+							}
+							SurfaceContact(
+								*layer,
+								system,
+								state.Retention,
+								state.Weighting,
+								hints,
+								sewn,
+								apart,
+								row.Friction,
+								from,
+								to,
+								backstop,
+								apart * 4.0f,
+								pushBack
+							);
 						}
-						SurfaceContact(
-							*layer,
-							system,
-							state.Retention,
-							state.Weighting,
-							hints,
-							sewn,
-							apart,
-							row.Friction,
-							from,
-							to,
-							apart * 4.0f,
-							pushBack
-						);
-					}
-					if (bodySurface != nullptr)
-						SurfaceContact(
-							*bodySurface,
-							system,
-							state.Retention,
-							state.Weighting,
-							state.Hints,
-							state.SewnUnder,
-							row.Thickness,
-							row.Friction,
-							from,
-							to
-						);
-					if (limited) limit(to);
-				});
+						if (bodySurface != nullptr)
+							SurfaceContact(
+								*bodySurface,
+								system,
+								state.Retention,
+								state.Weighting,
+								state.Hints,
+								state.SewnUnder,
+								row.Thickness,
+								row.Friction,
+								from,
+								to,
+								backstop
+							);
+						if (limited) limit(to);
+					},
+					planes
+				);
 			} else {
 				torn = system.Step(dt, settings, colliders);
 			}
 			// What the body was pushed by, it pushes back.
-			for (size_t c = 0; c < colliderParts.size() && c < system.ColliderImpulses.size(); ++c)
-				if (colliders[c].Mass > 0.0f && system.ColliderImpulses[c].MagnitudeSquared() > 0.0f)
-					(void)physics::ApplyImpulse(store, colliderParts[c], system.ColliderImpulses[c] * -1.0f);
+			for (size_t c = 0; c < colliderParts.size() && c < system.ColliderImpulses.size(); ++c) {
+				const Collider &collider = colliders[c];
+				if (collider.Mass <= 0.0f || system.ColliderImpulses[c].MagnitudeSquared() <= 0.0f) continue;
+				if (!physics::ApplyImpulse(store, colliderParts[c], system.ColliderImpulses[c])) continue;
+				// And moved where the solver left it, so the overlap it resolved
+				// stays resolved, and met there next step.
+				const ecs::Entity part = colliderParts[c];
+				if (const scene::Transform *placed = store.Get<scene::Transform>(part)) {
+					CFrame moved = placed->Frame;
+					moved.Position = moved.Position + system.ColliderShoves[c];
+					(void)scene::BulkMoveTo(store, std::span(&part, 1), std::span(&moved, 1));
+				}
+				if (const auto last = state.LastFrames.find(part.Id); last != state.LastFrames.end())
+					last->second.Position = last->second.Position + system.ColliderShoves[c];
+			}
 			if (state.Tissue) detail::ShapeTissueMotion(system, *state.Tissue, regionInputs, job.Support);
 			if (torn > 0) {
 				// Let go of a torn edge's ends so the tear gapes instead of

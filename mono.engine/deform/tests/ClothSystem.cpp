@@ -5,17 +5,23 @@
 
 #include <engine/deform/ClothSystem.hpp>
 #include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/physics/BodyMotion.hpp>
+#include <engine/physics/Pipeline.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/Services.hpp>
 #include <engine/scene/deform/Cloth.hpp>
 #include <engine/scene/deform/MeshTracker.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/environment/Gravity.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <array>
@@ -58,6 +64,8 @@ namespace {
 
 TEST_CASE("an anchored lattice hangs from its top edge and follows its target", "[deform]") {
 	Scene world;
+	world.Store.GetMutable<scene::ClothGroup>(world.Group)->Solver =
+		GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
 	world.Run(120, false);
 	auto particles = deform::ParticlesOf(world.Store, world.Lattice);
 	REQUIRE(particles);
@@ -443,8 +451,11 @@ TEST_CASE("CollideParticles off lets a sheet through a ball and on pushes it bac
 	world.Store.GetMutable<scene::Collider>(ball)->Shape = scene::ShapeKind::Sphere;
 	world.Store.GetMutable<scene::Collider>(ball)->Extent = core::Vector3(1.5f, 1.5f, 1.5f);
 	const auto deepest = [&] {
+		// Held in a local: a range-for over the optional's span would outlive it.
+		const auto particles = deform::ParticlesOf(world.Store, world.Lattice);
+		REQUIRE(particles);
 		float depth = 0.0f;
-		for (const core::Vector3 &p : deform::ParticlesOf(world.Store, world.Lattice)->Positions)
+		for (const core::Vector3 &p : particles->Positions)
 			depth = std::max(depth, 1.5f - std::sqrt((p - centre).MagnitudeSquared()));
 		return depth;
 	};
@@ -456,4 +467,264 @@ TEST_CASE("CollideParticles off lets a sheet through a ball and on pushes it bac
 	world.Store.GetMutable<scene::ClothLatticeTuning>(world.Lattice)->CollideParticles = true;
 	world.Run(30, false);
 	CHECK(deepest() == 0.0f);
+}
+
+namespace {
+	// A table, a cloth on it under four cups, its right edge held by a handle:
+	// cloth and physics stepped together by the scheduler, as a game runs them.
+	struct Tablecloth {
+		ecs::Store Store{"tablecloth"};
+		ecs::Scheduler Scheduler;
+		ecs::Entity Group, Cloth, Puller, Top;
+		bool Edge = false;
+		std::array<ecs::Entity, 4> Cups{};
+		static constexpr std::array<core::Vector3, 4> PLACES{
+			core::Vector3(-2, 0, -1.2f),
+			core::Vector3(-2, 0, 1.2f),
+			core::Vector3(1, 0, -1.2f),
+			core::Vector3(1, 0, 1.2f)
+		};
+
+		template <typename T> void Write(ecs::Entity part, const char *property, const T &value) {
+			REQUIRE(Store.SetProperty(part, core::Name(property), &value, sizeof(T)));
+		}
+
+		ecs::Entity Part(const core::Vector3 &at, const core::Vector3 &size, bool anchored, float friction) {
+			const ecs::Entity part = Store.CreateInstance(scene::PartClass());
+			REQUIRE(Store.SetParent(part, scene::WorkspaceOf(Store)));
+			Write(part, "Size", size);
+			Write(part, "CFrame", core::CFrame(at));
+			Write(part, "Anchored", anchored);
+			scene::PhysicsProperties props;
+			props.Custom = true;
+			props.Friction = friction;
+			Store.Set(part, props);
+			return part;
+		}
+
+		// With `faces`, as ClothBench sets it: the group meets parts with its
+		// faces and links too, and the cups are upright cylinders (round to the
+		// cloth), met on a face between particles rather than on particles.
+		Tablecloth(scene::ClothSolver solver, bool faces) : Edge(faces) {
+			scene::EnsureClassTree();
+			physics::PreparePhysicsWorld(Store);
+			physics::RegisterPhysicsSystems(Scheduler);
+			deform::RegisterClothSystem(Scheduler, false);
+			scene::PrepareGravity(Store);
+			scene::RegisterGravitySystem(Scheduler);
+			Top = Part(core::Vector3(0, 2, 0), core::Vector3(8, 4, 5), true, 0.25f);
+			Group = Store.CreateInstance(scene::ClothGroupClass());
+			REQUIRE(Store.SetParent(Group, scene::WorkspaceOf(Store)));
+			auto *group = Store.GetMutable<scene::ClothGroup>(Group);
+			group->PushParts = true;
+			group->Friction = 0.8f;
+			group->Substeps = 10;
+			group->Thickness = 0.05f;
+			group->Solver = solver;
+			if (faces) group->CollisionMode = scene::ClothCollisionMode::Edge;
+			Cloth = Store.CreateInstance(scene::ClothLatticeClass());
+			Store.SetParent(Cloth, Group);
+			auto *lattice = Store.GetMutable<scene::ClothLattice>(Cloth);
+			lattice->Columns = 36;
+			lattice->Rows = 24;
+			lattice->Width = 9;
+			lattice->Height = 6;
+			lattice->Origin =
+				core::CFrame(core::Vector3(0.5f, 4.1f, 0)) * core::CFrame::Angles(-1.5707963f, 0, 0);
+			Puller = Part(core::Vector3(5, 4.1f, 0), core::Vector3(0.3f, 0.3f, 0.3f), true, 0.5f);
+			Write(Puller, "CanCollide", false);
+			const ecs::Entity anchor = Store.CreateInstance(scene::ClothAnchorClass());
+			Store.SetParent(anchor, Cloth);
+			auto *edge = Store.GetMutable<scene::ClothAnchor>(anchor);
+			edge->Target = Puller;
+			edge->Edge = scene::ClothEdge::Right;
+			for (size_t k = 0; k < Cups.size(); ++k) {
+				Cups[k] = Part(PLACES[k], core::Vector3(0.8f, 0.8f, 0.8f), false, 1.0f);
+				if (faces) Write(Cups[k], "Shape", core::Name("Cylinder"));
+				SetCup(k);
+			}
+		}
+
+		// Cup k set down 4.6 up over its place, standing.
+		void SetCup(size_t k) {
+			const core::CFrame at(PLACES[k] + core::Vector3(0, 4.6f, 0));
+			Write(Cups[k], "CFrame", Edge ? at * core::CFrame::Angles(0, 0, 1.5707963f) : at);
+		}
+
+		void PullTo(float x) {
+			Write(Puller, "CFrame", core::CFrame(core::Vector3(5 + x, 4.1f, 0)));
+		}
+		void Run(float seconds, float from, float to) {
+			const int ticks = int(seconds * 60.0f + 0.5f);
+			for (int i = 0; i < ticks; ++i) {
+				PullTo(from + (to - from) * float(i + 1) / float(ticks));
+				Scheduler.Tick(Store, 1.0f / 60.0f);
+				CHECK(Sane());
+			}
+		}
+		core::Vector3 Cup(size_t k) const {
+			return Store.Get<scene::Transform>(Cups[k])->Frame.Position;
+		}
+		// Nothing thrown: every cup slow and above the floor, the cloth whole.
+		bool Sane() const {
+			for (const ecs::Entity cup : Cups) {
+				if (std::sqrt(physics::LinearVelocity(Store, cup).MagnitudeSquared()) > 25.0f) return false;
+				if (Store.Get<scene::Transform>(cup)->Frame.Position.Y < 0.0f) return false;
+			}
+			// The cloth is 9 by 6, held by its right edge: none of it further
+			// from the handle than its diagonal and a quarter.
+			const core::Vector3 handle = Store.Get<scene::Transform>(Puller)->Frame.Position;
+			for (const core::Vector3 &p : deform::ParticlesOf(Store, Cloth)->Positions)
+				if (std::sqrt((p - handle).MagnitudeSquared()) > 12.0f || !std::isfinite(p.X + p.Y + p.Z))
+					return false;
+			return true;
+		}
+	};
+}
+
+TEST_CASE(
+	"cups on a tablecloth rest on it, ride a slow pull, stay for a yank and are never thrown", "[deform]"
+) {
+	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
+	const bool edge = GENERATE(false, true);
+	INFO((solver == scene::ClothSolver::VBD ? "VBD" : "XPBD") << (edge ? " edge" : " point"));
+	Tablecloth world(solver, edge);
+	world.Run(1.0f, 0, 0);
+	// Resting on the cloth, which rests on the table: the cloth's thickness
+	// twice over the table top (4) and the cup's half, less a tick's fall.
+	for (size_t k = 0; k < 4; ++k) {
+		INFO("cup " << k);
+		CHECK(world.Cup(k).Y > 4.47f);
+		CHECK(world.Cup(k).Y < 4.55f);
+	}
+	// A slow pull of 2 studs: the grippy cups ride the cloth along and stay on
+	// it, never ahead of it.
+	world.Run(4.0f, 0, 2);
+	for (size_t k = 0; k < 4; ++k) {
+		INFO("cup " << k);
+		CHECK(world.Cup(k).X - Tablecloth::PLACES[k].X > 1.5f);
+		CHECK(world.Cup(k).X - Tablecloth::PLACES[k].X < 2.2f);
+		CHECK(world.Cup(k).Y > 4.47f);
+	}
+	// Put back: the cloth rebuilt and the cups set down where they began.
+	REQUIRE(deform::ResetCloth(world.Store, world.Group));
+	for (size_t k = 0; k < 4; ++k) {
+		world.SetCup(k);
+		physics::SetLinearVelocity(world.Store, world.Cups[k], core::Vector3());
+	}
+	world.Run(1.0f, 0, 0);
+	// A yank of 9 studs in a tenth of a second: the cloth leaves the cups.
+	world.Run(0.1f, 0, 9);
+	world.Run(1.0f, 9, 9);
+	for (size_t k = 0; k < 4; ++k) {
+		INFO("cup " << k);
+		CHECK(std::abs(world.Cup(k).X - Tablecloth::PLACES[k].X) < 1.5f);
+		CHECK(world.Cup(k).Y > 4.3f);
+	}
+}
+
+// Hidden (`[.trampoline]`): it fails today, and is the reproduction for the
+// trampoline item in ROADMAP.md.
+TEST_CASE("bricks fired at a trampoline from all sides never pass through it", "[.trampoline]") {
+	// ClothBench's trampoline: a 10 stud sheet of 30 by 30 particles held on
+	// all four sides, meeting parts with its faces and links, fired at with
+	// small bricks from above and around at 10 to 120 studs a second, aimed
+	// across the middle 6 studs. Every brick over the sheet stays above it
+	// (as the bench counts, 0.3 below the sheet particle nearest across).
+	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
+	INFO((solver == scene::ClothSolver::VBD ? "VBD" : "XPBD"));
+	ecs::Store store{"trampoline"};
+	ecs::Scheduler scheduler;
+	scene::EnsureClassTree();
+	physics::PreparePhysicsWorld(store);
+	physics::RegisterPhysicsSystems(scheduler);
+	deform::RegisterClothSystem(scheduler, false);
+	scene::PrepareGravity(store);
+	scene::RegisterGravitySystem(scheduler);
+	auto write = [&](ecs::Entity part, const char *property, const auto &value) {
+		REQUIRE(store.SetProperty(part, core::Name(property), &value, sizeof(value)));
+	};
+	const ecs::Entity floor = store.CreateInstance(scene::PartClass());
+	REQUIRE(store.SetParent(floor, scene::WorkspaceOf(store)));
+	write(floor, "Size", core::Vector3(40, 1, 40));
+	write(floor, "CFrame", core::CFrame(core::Vector3(0, -0.5f, 0)));
+	write(floor, "Anchored", true);
+	const ecs::Entity group = store.CreateInstance(scene::ClothGroupClass());
+	REQUIRE(store.SetParent(group, scene::WorkspaceOf(store)));
+	auto *settings = store.GetMutable<scene::ClothGroup>(group);
+	settings->CollisionMode = scene::ClothCollisionMode::Edge;
+	settings->PushParts = true;
+	settings->Substeps = 12;
+	settings->Iterations = 3;
+	settings->Thickness = 0.08f;
+	settings->Solver = solver;
+	const ecs::Entity sheet = store.CreateInstance(scene::ClothLatticeClass());
+	store.SetParent(sheet, group);
+	auto *lattice = store.GetMutable<scene::ClothLattice>(sheet);
+	lattice->Columns = lattice->Rows = 30;
+	lattice->Width = lattice->Height = 10;
+	lattice->Elasticity = 0.35f;
+	lattice->Origin = core::CFrame(core::Vector3(0, 5, 0)) * core::CFrame::Angles(-1.5707963f, 0, 0);
+	for (const scene::ClothEdge edge :
+		 {scene::ClothEdge::Top, scene::ClothEdge::Bottom, scene::ClothEdge::Left, scene::ClothEdge::Right}) {
+		const ecs::Entity anchor = store.CreateInstance(scene::ClothAnchorClass());
+		store.SetParent(anchor, sheet);
+		store.GetMutable<scene::ClothAnchor>(anchor)->Edge = edge;
+	}
+	std::vector<ecs::Entity> bricks;
+	auto fire = [&](int k) {
+		const float angle = std::fmod(float(k) * 2.39996f, 6.2831853f);
+		const float lift = 0.4f + 0.5f * std::fmod(float(k) * 0.618f, 1.0f);
+		const core::Vector3 from(
+			std::cos(angle) * 12 * (1 - lift), 5 + 12 * lift, std::sin(angle) * 12 * (1 - lift)
+		);
+		const core::Vector3 aim(
+			(std::fmod(float(k) * 0.37f, 1.0f) - 0.5f) * 6, 5, (std::fmod(float(k) * 0.71f, 1.0f) - 0.5f) * 6
+		);
+		const ecs::Entity brick = store.CreateInstance(scene::PartClass());
+		REQUIRE(store.SetParent(brick, scene::WorkspaceOf(store)));
+		write(brick, "Size", core::Vector3(0.6f, 0.3f, 0.4f));
+		write(brick, "CFrame", core::CFrame(from));
+		write(brick, "Anchored", false);
+		const core::Vector3 d = aim - from;
+		const float speed = float(10 + (k * 53) % 111);
+		physics::SetLinearVelocity(store, brick, d * (speed / std::sqrt(d.MagnitudeSquared())));
+		bricks.push_back(brick);
+	};
+	int through = 0;
+	float worst = 0.0f;
+	const float rest = 10.0f / 29.0f;
+	for (int tick = 0; tick < 60 * 8; ++tick) {
+		if (tick % 15 == 0) fire(int(bricks.size()) + 1);
+		scheduler.Tick(store, 1.0f / 60.0f);
+		const auto particles = deform::ParticlesOf(store, sheet);
+		if (!particles) continue;
+		const std::vector<core::Vector3> p(particles->Positions.begin(), particles->Positions.end());
+		for (size_t k = 0; k < bricks.size(); ++k) {
+			const core::Vector3 at = store.Get<scene::Transform>(bricks[k])->Frame.Position;
+			if (std::abs(at.X) >= 5 || std::abs(at.Z) >= 5) continue;
+			float nearest = 1e9f, height = 0.0f;
+			for (const core::Vector3 &q : p) {
+				const float d = (q.X - at.X) * (q.X - at.X) + (q.Z - at.Z) * (q.Z - at.Z);
+				if (d < nearest) nearest = d, height = q.Y;
+			}
+			if (at.Y < height - 0.3f) {
+				UNSCOPED_INFO("brick " << k + 1 << " under the sheet at tick " << tick);
+				++through;
+				bricks.erase(bricks.begin() + std::ptrdiff_t(k));
+				break;
+			}
+		}
+		for (int r = 0; r < 30; ++r)
+			for (int c = 0; c + 1 < 30; ++c) {
+				const auto length = [&](size_t a, size_t b) {
+					return std::sqrt((p[a] - p[b]).MagnitudeSquared());
+				};
+				worst = std::max(worst, length(size_t(r * 30 + c), size_t(r * 30 + c + 1)) / rest - 1.0f);
+				worst = std::max(worst, length(size_t(c * 30 + r), size_t((c + 1) * 30 + r)) / rest - 1.0f);
+			}
+	}
+	INFO("largest stretch " << worst);
+	CHECK(through == 0);
+	CHECK(worst < 0.5f);
 }

@@ -255,6 +255,9 @@ namespace engine::scene {
 				"CollisionMode"
 			)
 		);
+		ecs::Classes::Computed(
+			cloth, deform_detail::EnumField<MeshCloth, &MeshCloth::Solver, ClothSolverEnum>("Solver")
+		);
 		ecs::Classes::Property<&MeshCloth::RegionAttribute>(cloth, "RegionAttribute");
 		ecs::Classes::Property<&MeshCloth::ShowParticles>(cloth, "ShowParticles");
 		ecs::Classes::Property<&MeshCloth::PushParts>(cloth, "PushParts");
@@ -290,6 +293,9 @@ namespace engine::scene {
 			 "Attribute channel, 0 to 3, whose fourth value labels the Body's regions; -1 uses the bone "
 			 "moving each vertex most."},
 			{"ShowParticles", "Draw every particle as a sphere of Thickness, to see what collides."},
+			{"Solver",
+			 "How each substep is solved: XPBD, cheap, or VBD, which barely stretches, holds by friction "
+			 "and with SelfCollision keeps faces and edges apart, at several times the cost."},
 			{"PushParts",
 			 "Push back the unanchored parts it meets with the momentum their contacts give it, so what "
 			 "lands on the cloth rests on it and sags it."},

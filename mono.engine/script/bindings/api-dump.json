@@ -1194,6 +1194,7 @@
 				{"kind":"property","name":"PushParts","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"SelfCollision","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"ShowParticles","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"Solver","type":"Enum.ClothSolver","writable":true,"valueType":"Enum.ClothSolver","storage":"field"},
 				{"kind":"property","name":"Substeps","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"TeleportDistance","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"TeleportMode","type":"Enum.DeformTeleportMode","writable":true,"valueType":"Enum.DeformTeleportMode","storage":"field"},
@@ -1402,6 +1403,7 @@
 				{"kind":"property","name":"Rigidity","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"SelfCollision","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"ShowParticles","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"Solver","type":"Enum.ClothSolver","writable":true,"valueType":"Enum.ClothSolver","storage":"field"},
 				{"kind":"property","name":"Substeps","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"TearStretch","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"TeleportDistance","type":"number","writable":true,"valueType":"float","storage":"field"},
@@ -4553,6 +4555,13 @@
 				{"name":"Top","value":1},
 				{"name":"Left","value":2},
 				{"name":"Right","value":3}
+			]
+		},
+		{
+			"name": "ClothSolver",
+			"items": [
+				{"name":"XPBD","value":0},
+				{"name":"VBD","value":1}
 			]
 		},
 		{

@@ -31,6 +31,14 @@ namespace engine::deform::detail {
 		float margin,
 		ecs::Entity skip,
 		std::map<uint64_t, CFrame> &last,
-		std::vector<Collider> &out
+		std::vector<Collider> &out,
+		float dt
 	);
+
+	// Whether a dynamic part moved from `from` to `to` further than its own
+	// velocity carries it in a step of `dt`: a script put it there (a reset,
+	// a teleport), so it is met where it is rather than swept through what
+	// lies between. Anchored and scripted parts have no velocity of their own
+	// and are always swept.
+	bool Jumped(const ecs::Store &store, ecs::Entity part, const CFrame &from, const CFrame &to, float dt);
 }

@@ -159,6 +159,8 @@ namespace engine::deform {
 					const uint32_t a = p, b = lattice.Particle(c + 1, r), d = lattice.Particle(c, r + 1),
 								   e = lattice.Particle(c + 1, r + 1);
 					lattice.Triangles.insert(lattice.Triangles.end(), {a, b, e, a, e, d});
+					system.Faces.push_back({a, b, e});
+					system.Faces.push_back({a, e, d});
 				}
 				if (c + 2 < C) system.Connect(p, lattice.Particle(c + 2, r), 0.0f, LinkKind::Bend);
 				if (r + 2 < R) system.Connect(p, lattice.Particle(c, r + 2), 0.0f, LinkKind::Bend);

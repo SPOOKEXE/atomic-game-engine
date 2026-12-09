@@ -1303,19 +1303,20 @@ namespace engine::render {
 		for (size_t viewIndex = 0; viewIndex < views.size(); ++viewIndex) {
 			const View &view = views[viewIndex];
 			if (view.MeshDeformers.empty()) continue;
+			const core::Name world = view.MeshDeformWorld.IsValid() ? view.MeshDeformWorld : view.WorldName;
 			std::vector<uint64_t> parts;
 			for (const scene::MeshDeformRow &row : view.MeshDeformers)
 				parts.push_back(row.Part);
 			std::unordered_map<uint64_t, const scene::DrawInstance *> drawn;
 			for (const scene::DrawInstance &instance : view.Instances)
 				if (instance.Variant == 0 &&
-					(!instance.SourceWorld.IsValid() || instance.SourceWorld == view.WorldName) &&
+					(instance.SourceWorld.IsValid() ? instance.SourceWorld : view.WorldName) == world &&
 					std::binary_search(parts.begin(), parts.end(), instance.Source))
 					drawn.emplace(instance.Source, &instance);
 			for (const scene::MeshDeformRow &row : view.MeshDeformers) {
-				const Key key{view.WorldName.Id(), row.Part};
+				const Key key{world.Id(), row.Part};
 				if (std::any_of(work.begin(), work.end(), [&](const Work &w) {
-						return w.Part->World == view.WorldName && w.Part->Part == row.Part;
+						return w.Part->World == world && w.Part->Part == row.Part;
 					}))
 					continue;
 				const auto found = drawn.find(row.Part);
@@ -1327,16 +1328,15 @@ namespace engine::render {
 					const size_t mark = text.find("#wrinkle");
 					if (mark != std::string_view::npos) sourceName = core::Name(text.substr(0, mark));
 				}
-				const core::Name contentOwner = view.ContentOwnerOf({});
-				const core::Name sourceOwner =
-					state.Host.ViewMeshOwner(sourceName, contentOwner, view.WorldName);
+				const core::Name contentOwner = view.ContentOwnerOf(world);
+				const core::Name sourceOwner = state.Host.ViewMeshOwner(sourceName, contentOwner, world);
 				if (!state.Host.Meshes.Has(sourceName, sourceOwner)) continue;
 				const MeshEntry &source = state.Host.Meshes.Resolve(sourceName, sourceOwner);
 				if (source.Packed || source.VertexCount == 0 || source.Whole.IndexCount == 0 ||
 					source.Whole.VertexOffset < 0)
 					continue;
 				Entry &entry = state.Entries[key];
-				entry.World = view.WorldName;
+				entry.World = world;
 				entry.Part = row.Part;
 				entry.Frame = state.Frame;
 				const GpuInstance skin = ToGpu(instance, source);

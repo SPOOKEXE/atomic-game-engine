@@ -132,7 +132,7 @@ namespace engine::deform {
 	// The particles themselves do not move.
 	void ApplyMaterial(ParticleSystem &system, const Lattice &lattice, const LatticeMaterial &material);
 
-	// Adds a lattice's particles and links to `system`, with
+	// Adds a lattice's particles, links and faces to `system`, with
 	// FixedMaterial's links at the shape's cell size. Columns and rows are
 	// clamped to 2..256.
 	Lattice BuildLattice(ParticleSystem &system, const LatticeShape &shape);

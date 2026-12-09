@@ -2,6 +2,7 @@
 
 #include "DeformColliders.hpp"
 #include "Inertia.hpp"
+#include "PartColliders.hpp"
 #include "ParticleView.hpp"
 
 #include <engine/deform/ClothSystem.hpp>
@@ -10,6 +11,7 @@
 #include <engine/physics/BodyMotion.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Enums.hpp>
+#include <engine/scene/Part.hpp>
 #include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/deform/BoneControllers.hpp>
 #include <engine/scene/deform/Cloth.hpp>
@@ -200,12 +202,8 @@ namespace engine::deform {
 					}
 					slot.TriangleLinks.push_back(links);
 				}
+				// BuildLattice added its faces, for shapes smaller than a cell.
 				slot.Drawn = slot.Grid.Triangles;
-				// Its faces, for shapes smaller than a cell.
-				for (size_t t = 0; t + 2 < slot.Grid.Triangles.size(); t += 3)
-					state.System.Faces.push_back(
-						{slot.Grid.Triangles[t], slot.Grid.Triangles[t + 1], slot.Grid.Triangles[t + 2]}
-					);
 				state.Lattices.push_back(std::move(slot));
 			}
 			auto slotOf = [&](ecs::Entity e) -> const LatticeSlot * {
@@ -451,7 +449,8 @@ namespace engine::deform {
 			bool push,
 			float friction,
 			std::vector<Collider> &out,
-			std::vector<ecs::Entity> &bodies
+			std::vector<ecs::Entity> &bodies,
+			float dt
 		) {
 			bodies.clear();
 			out.clear();
@@ -494,7 +493,8 @@ namespace engine::deform {
 						return;
 					Collider shape;
 					shape.Frame = transform.Frame;
-					if (wasNear && !detail::SameFrame(last->second, transform.Frame))
+					if (wasNear && !detail::SameFrame(last->second, transform.Frame) &&
+						!detail::Jumped(store, entity, last->second, transform.Frame, dt))
 						shape.From = last->second;
 					switch (collider.Shape) {
 					case scene::ShapeKind::Sphere:
@@ -515,8 +515,15 @@ namespace engine::deform {
 					}
 					if (push)
 						if (const scene::RigidBody *body = store.Get<scene::RigidBody>(entity);
-							body != nullptr && body->Kind == scene::BodyKind::Dynamic)
-							shape.Mass = std::max(body->Mass, 1e-6f);
+							body != nullptr && body->Kind == scene::BodyKind::Dynamic &&
+							store.Has<scene::Simulated>(entity))
+							// The mass the physics moves it with, which an impulse
+							// is divided by. An anchored part (no `Simulated`) keeps
+							// its authored kind but never moves, so it has none.
+							shape.Mass = std::max(
+								scene::MassOf(collider, *body, store.Get<scene::PhysicsProperties>(entity)),
+								1e-6f
+							);
 					// A part with its own friction meets the cloth with the mean of
 					// the two (a slippery table, a grippy cup).
 					if (const scene::PhysicsProperties *props = store.Get<scene::PhysicsProperties>(entity);
@@ -757,6 +764,7 @@ namespace engine::deform {
 			settings.Substeps = std::max<int>(1, settingsRow.Substeps);
 			settings.Iterations = std::max<int>(1, settingsRow.Iterations);
 			settings.SelfCollision = settingsRow.SelfCollision;
+			settings.Solver = detail::SolverOf(settingsRow.Solver);
 			settings.EdgeCollision = settingsRow.CollisionMode == scene::ClothCollisionMode::Edge;
 			float tear = 0.0f;
 			for (const LatticeSlot &slot : state.Lattices)
@@ -774,7 +782,8 @@ namespace engine::deform {
 					settingsRow.PushParts,
 					settingsRow.Friction,
 					colliders,
-					colliderParts
+					colliderParts,
+					dt
 				);
 			else
 				colliders.clear();
@@ -816,11 +825,23 @@ namespace engine::deform {
 			if (torn > 0) UntetherSprings(state);
 			state.Torn += torn;
 			// What the cloth was pushed by, it pushes back.
-			for (size_t c = 0; c < colliderParts.size() && c < state.System.ColliderImpulses.size(); ++c)
-				if (colliders[c].Mass > 0.0f && state.System.ColliderImpulses[c].MagnitudeSquared() > 0.0f)
-					(void)physics::ApplyImpulse(
-						store, colliderParts[c], state.System.ColliderImpulses[c] * -1.0f
-					);
+			for (size_t c = 0; c < colliderParts.size() && c < state.System.ColliderImpulses.size(); ++c) {
+				const Collider &collider = colliders[c];
+				if (collider.Mass <= 0.0f || state.System.ColliderImpulses[c].MagnitudeSquared() <= 0.0f)
+					continue;
+				if (!physics::ApplyImpulse(store, colliderParts[c], state.System.ColliderImpulses[c]))
+					continue;
+				// And moved where the solver left it, so the overlap it resolved
+				// stays resolved, and met there next step.
+				const ecs::Entity part = colliderParts[c];
+				if (const scene::Transform *placed = store.Get<scene::Transform>(part)) {
+					CFrame moved = placed->Frame;
+					moved.Position = moved.Position + state.System.ColliderShoves[c];
+					(void)scene::BulkMoveTo(store, std::span(&part, 1), std::span(&moved, 1));
+				}
+				if (const auto last = state.LastFrames.find(part.Id); last != state.LastFrames.end())
+					last->second.Position = last->second.Position + state.System.ColliderShoves[c];
+			}
 			++stepped;
 			if (present) Publish(store, state, settingsRow.ShowParticles, settingsRow.Thickness);
 		}

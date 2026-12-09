@@ -412,7 +412,7 @@ namespace engine::render {
 										 : slot < sceneCount ? slot
 															 : State->DrawOrder[slot - cameraBase];
 					const uint64_t part = State->SceneInstances[row].Source;
-					if (rain->Find(State->SlotContentOwner[slot], part) != nullptr)
+					if (rain->Find(State->WetnessOwnerOf(slot), part) != nullptr)
 						State->SlotWetness[slot] = part;
 				}
 			}
@@ -630,7 +630,9 @@ namespace engine::render {
 				// instead of a palette; the vertex stages read it already skinned.
 				if (State->MeshDeform && mesh != nullptr && residentSlot < target.SkinOffsets.size()) {
 					const uint32_t word = State->MeshDeform->SkinWord(
-						instance.SourceWorld.IsValid() ? instance.SourceWorld : viewWorld, instance.Source, *mesh
+						instance.SourceWorld.IsValid() ? instance.SourceWorld : viewWorld,
+						instance.Source,
+						*mesh
 					);
 					if (word != UINT32_MAX) {
 						target.SkinOffsets[residentSlot] = word;

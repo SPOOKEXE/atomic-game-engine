@@ -1,6 +1,7 @@
 #pragma once
 
-// An XPBD particle system: the solver under cloth lattices and soft bodies.
+// A particle system and its two solvers: the one under cloth lattices and
+// soft bodies.
 //
 // Particles carry a position, the position one substep ago, and an inverse
 // mass (0 is immovable). Links hold two particles at a rest length with a
@@ -15,6 +16,16 @@
 // the shape's own motion. Volumes keep a tetrahedron's volume, which is what
 // makes a soft body hold its shape; clusters keep a lump's shape, which is what
 // makes soft tissue jiggle as one.
+//
+// `Settings::Solver` picks how a substep is solved. XPBD projects each
+// constraint in turn. VBD (vertex block descent) takes one Newton step per
+// particle on the energy of everything touching it, with stiff links, tethers
+// and contacts held as augmented Lagrangian constraints whose multipliers carry
+// over from substep to substep, and with self contact against the `Faces`
+// offset by twice the thickness; see `VertexBlockDescent.cpp`. A collider
+// with a mass is pushed back under either: XPBD splits each correction with
+// it, VBD gives its offset a Newton step of its own on its contacts. Volumes
+// and clusters are projected the XPBD way under either.
 //
 //     ParticleSystem system;
 //     const uint32_t a = system.AddParticle(p, 1.0f);
@@ -34,11 +45,16 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <span>
 #include <vector>
 
 namespace engine::deform {
+
+	namespace detail {
+		struct Descent;
+	}
 
 	using core::CFrame;
 	using core::Vector3;
@@ -129,6 +145,33 @@ namespace engine::deform {
 		Plane,
 	};
 
+	// How ParticleSystem::Step solves each substep.
+	enum class SolverKind : uint8_t {
+		// Extended position based dynamics: each constraint projected in turn.
+		XPBD,
+		// Vertex block descent (Chen, Liu, Yang and Yuksel 2024) with augmented
+		// Lagrangian hard constraints and a clamped friction cone (Giles, Diaz
+		// and Yuksel 2025) and offset geometric self contact (Chen et al. 2025).
+		VBD,
+	};
+
+	// A surface the solver does not own (a posed body, a cloth layer under this
+	// one) as a plane one particle stays in front of, for the VBD solver.
+	struct ContactPlane {
+		uint32_t Particle = 0;
+		// Which surface this is, so a contact found again next substep keeps
+		// what it learned.
+		uint32_t Surface = 0;
+		// Where the surface is at the end of the substep, and its outward normal.
+		Vector3 Point;
+		Vector3 Normal{0.0f, 1.0f, 0.0f};
+		// How far the surface point moves over the substep, for friction.
+		Vector3 Motion;
+		// How far in front of the plane the particle is kept.
+		float Offset = 0.0f;
+		float Friction = 0.0f;
+	};
+
 	// A shape that pushes particles out of it, passed to ParticleSystem::Step.
 	struct Collider {
 		ColliderShape Shape = ColliderShape::Sphere;
@@ -142,9 +185,10 @@ namespace engine::deform {
 		// is swept against it in its own frame, so a shape faster than its
 		// size a frame still meets what it passes.
 		std::optional<CFrame> From;
-		// Above 0, the shape can be pushed back: Step adds up the momentum
-		// its contacts gave the particles in `ColliderImpulses`, for the caller
-		// to give the shape the opposite.
+		// Above 0, the shape can be pushed back: inside the solver every
+		// contact moves it as well as the cloth, by their inverse masses,
+		// and Step reports in `ColliderImpulses` the momentum that gave it,
+		// for the caller to give the shape.
 		float Mass = 0.0f;
 		// The friction against this shape; below 0 takes Settings::Friction.
 		float Friction = -1.0f;
@@ -182,13 +226,20 @@ namespace engine::deform {
 		float MaxSpeed = 0.0f;
 		// Pull partial anchors before the constraints rather than after, so
 		// the constraints (a held volume) have the last word over a soft
-		// retention, as tissue wants; cloth keeps them after.
+		// retention, as tissue wants; cloth keeps them after. XPBD only: VBD
+		// solves an anchor with everything else.
 		bool PullFirst = false;
+		SolverKind Solver = SolverKind::XPBD;
 	};
 
 	// The particles and constraints of one cloth group or soft body, and the solver step.
 	class ParticleSystem {
 	  public:
+		ParticleSystem();
+		~ParticleSystem();
+		ParticleSystem(ParticleSystem &&) noexcept;
+		ParticleSystem &operator=(ParticleSystem &&) noexcept;
+
 		std::vector<Vector3> Positions;
 		std::vector<Vector3> Previous;
 		std::vector<float> InverseMasses;
@@ -196,9 +247,10 @@ namespace engine::deform {
 		// started within two thicknesses plus their link length.
 		std::vector<Vector3> RestPositions;
 		std::vector<Link> Links;
-		// The cloth's triangles, for `EdgeCollision`'s face test: a shape
-		// smaller than a cell (a brick) is kept off the faces as well as the
-		// links and particles. Empty for none.
+		// The cloth's triangles, for `EdgeCollision`'s face test (a shape
+		// smaller than a cell, a brick, is kept off the faces as well as the
+		// links and particles) and VBD's self contact (a triangle whose
+		// edge's link has torn is left out). Empty for none.
 		std::vector<std::array<uint32_t, 3>> Faces;
 		// Long-range limits, built by `Tether`: each pulls only when longer
 		// than its rest.
@@ -210,14 +262,22 @@ namespace engine::deform {
 		// Per particle, an acceleration added to gravity (a turning frame's
 		// outward pull); empty for none.
 		std::vector<Vector3> Accelerations;
-		// Per collider of the last step, the momentum its contacts gave the
-		// particles (particle mass times studs a second), for colliders with
-		// a Mass; the shape takes the opposite.
+		// Per collider of the last step, for colliders with a Mass, the
+		// momentum the cloth gave it (mass times studs a second): how far its
+		// contacts moved it inside the solver, over the step. Cloth on a table
+		// under a cup lifts the cup by the overlap once and then holds its
+		// weight; a sheet stretched by a brick throws it back.
 		std::vector<Vector3> ColliderImpulses;
+		// Per collider of the last step, how far its contacts moved it inside
+		// the solver (world space). The caller gives the shape the impulse,
+		// which moves it this far over the next step, and meets it next step
+		// from where the solver left it (its last frame moved by this), so the
+		// overlap the solver already resolved is not resolved again.
+		std::vector<Vector3> ColliderShoves;
 		// Per particle, whether it touched a collider during the last step;
 		// contact the solver does not own (a body's surface) sets it too.
 		std::vector<uint8_t> Touching;
-		// Per particle, whether colliders push it (and its Stretch links) out;
+		// Per particle, whether colliders push it (and its links and faces) out;
 		// empty means every particle collides. Self collision ignores it.
 		std::vector<uint8_t> Collides;
 
@@ -241,13 +301,21 @@ namespace engine::deform {
 		// own (a posed body's surface) to act at every substep.
 		using SubstepHook = std::function<void(float h, float from, float to)>;
 
+		// Called by the VBD solver whenever it looks for contact (at least once
+		// a substep), with how far through the step the substep begins and
+		// ends: adds a plane for each particle near a surface the solver does
+		// not own, judged from where the particles are now. The XPBD solver
+		// does not call it.
+		using PlaneSource = std::function<void(float from, float to, std::vector<ContactPlane> &out)>;
+
 		// Advances `dt` seconds in `settings.Substeps` substeps. Returns how
 		// many links tore.
 		size_t Step(
 			float dt,
 			const Settings &settings,
 			std::span<const Collider> colliders,
-			const SubstepHook &after = {}
+			const SubstepHook &after = {},
+			const PlaneSource &planes = {}
 		);
 
 		// Moves every particle by `offset` without giving it velocity.
@@ -262,18 +330,35 @@ namespace engine::deform {
 		// of the way through their motion.
 		void
 		Substep(float h, const Settings &settings, std::span<const Collider> colliders, float from, float to);
-		// Puts particles back outside the shapes; `h` totals what each
-		// pushable collider gave them into ColliderImpulses.
-		void
-		Collide(const Settings &settings, std::span<const Collider> colliders, float from, float to, float h);
+		// Puts particles back outside the shapes; on the substep's `last`
+		// pass it also applies friction, once, against everything the shapes
+		// pushed this substep.
+		void Collide(
+			const Settings &settings, std::span<const Collider> colliders, float from, float to, bool last
+		);
 		void
 		CollideEdges(const Settings &settings, std::span<const Collider> colliders, float from, float to);
-		void CollideEdgesWithBox(const Settings &settings, const Collider &collider, float from, float to);
+		void CollideEdgesWithBox(
+			const Settings &settings, const Collider &collider, size_t index, float from, float to
+		);
 		void
 		CollideFaces(const Settings &settings, std::span<const Collider> colliders, float from, float to);
 		void CollideSelf(float thickness, float friction);
+		// One pass over volumes and clusters, then the held region volumes.
+		void ProjectShapes(float h2);
 		// One pass over the held region volumes.
 		void SolveVolumeGroups(float h2);
+		// The XPBD multipliers zeroed for a new substep.
+		void ResetMultipliers();
+		// One VBD substep (`VertexBlockDescent.cpp`).
+		void SubstepDescent(
+			float h,
+			const Settings &settings,
+			std::span<const Collider> colliders,
+			float from,
+			float to,
+			const PlaneSource &planes
+		);
 		void Retether();
 		// Inverse masses with pinned particles zeroed, for one substep.
 		std::vector<float> Weights;
@@ -284,8 +369,41 @@ namespace engine::deform {
 		std::vector<float> GroupLambdas;
 		std::vector<Vector3> GroupGradients;
 		std::vector<uint32_t> GroupTouched;
-		// How far shapes pushed each particle out this substep, for friction.
+		// How hard each shape pushed each particle out this substep
+		// (shape-major), itself or through a link or face it is an end or
+		// corner of, as a distance over the weight that took it, for that
+		// shape's friction: a cup on a tablecloth rubs with the push of its own
+		// weight, not with the table's under it.
 		std::vector<float> Pushes;
+		// The way out of the fixed shape that last pushed or touched each
+		// particle this step (zero if none). Pressed into that shape by a
+		// pushable one, a particle has nothing to give, so the pushable shape
+		// takes that part of the correction whole (a cup on a tablecloth on a
+		// table rests on the table instead of sinking into a light sheet);
+		// along the table it is free, and the two share by weight, so neither
+		// gains momentum the other did not lose.
+		std::vector<Vector3> Grounds;
+		// `ColliderShoves` as the substep began: where a pushed shape was then,
+		// so its moves within the substep are swept like any other.
+		std::vector<Vector3> SubstepShoves;
+		// The part of a move `d` that would press particle `i` into the fixed
+		// shape under it.
+		Vector3 Held(uint32_t i, const Vector3 &d) const {
+			if (i >= Grounds.size()) return Vector3();
+			const float into = d.Dot(Grounds[i]);
+			return into < 0.0f ? Grounds[i] * into : Vector3();
+		}
+		// A particle's weight against a pushable shape that moves it along
+		// `out` (a unit vector): none straight into a fixed shape under it, its
+		// own along that shape.
+		float WeightAgainst(uint32_t i, float shoveWeight, const Vector3 &out) const {
+			if (shoveWeight <= 0.0f || i >= Grounds.size()) return Weights[i];
+			return Weights[i] * (1.0f + std::min(out.Dot(Grounds[i]), 0.0f));
+		}
+		// One over a collider's mass, 0 for one that cannot be pushed.
+		static float ShoveWeight(const Collider &collider) {
+			return collider.Mass > 0.0f ? 1.0f / collider.Mass : 0.0f;
+		}
 		// What `Tether` was last given, to rebuild after a tear.
 		std::vector<uint32_t> TetherHeld;
 		float TetherSlack = 0.0f;
@@ -296,6 +414,8 @@ namespace engine::deform {
 		std::vector<uint32_t> Neighbours;
 		std::vector<uint32_t> NeighbourStart;
 		size_t NeighbourLinks = SIZE_MAX;
+		// What the VBD solver keeps between substeps; made on its first substep.
+		std::unique_ptr<detail::Descent> Descent;
 	};
 
 	// The surface point nearest `point` on `collider` (at its end-of-step
@@ -308,4 +428,5 @@ namespace engine::deform {
 	// `a` moved `t` of the way to `b`: position along the line, rotation along
 	// the shorter arc.
 	CFrame Between(const CFrame &a, const CFrame &b, float t);
+
 }
