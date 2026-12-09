@@ -413,6 +413,16 @@ namespace engine::physics {
 			return best;
 		}
 
+		// The mouth an owner-moved thing (a part a script moves, a camera)
+		// enters on its step. A step that starts already inside a capture region
+		// is no entry: a rider started there is lost on its first step and put
+		// back where it started, so a camera spawned at a mouth's centre (a
+		// replica's starts at the origin) would stay there for every later write.
+		Capture OwnerEntryOf(const std::vector<Pair> &pairs, const Vector3 &from, const Vector3 &to) {
+			const Capture capture = FirstCaptureOf(pairs, from, to);
+			return capture.Fraction > 0.0 ? capture : Capture{};
+		}
+
 		// Starts a rider at a captured world point, moving along a world heading.
 		std::optional<std::pair<wormhole::WormholeRider, wormhole::RiderAxes>>
 		StartRider(const Capture &capture, const Vector3 &at, const Vector3 &heading, double speed) {
@@ -630,7 +640,7 @@ namespace engine::physics {
 				}
 			} else if (distance > 0.0) {
 				const Vector3 to = position + step.Move;
-				const Capture capture = FirstCaptureOf(pairs, position, to);
+				const Capture capture = OwnerEntryOf(pairs, position, to);
 				const Vector3 at = capture.Into == nullptr ? to : Along(position, to, capture.Fraction);
 				if (capture.Into != nullptr) {
 					if (auto started = StartRider(capture, at, step.Move, 1.0)) {
@@ -1260,7 +1270,7 @@ namespace engine::physics {
 		// Outside every throat and entering none, the owner's pose is handed
 		// back exactly, so an eye that only moves in flat space never drifts by
 		// rounding and never looks moved when it is not.
-		if (!ride.Rider && FirstCaptureOf(pairs, ride.Written.Position, wanted.Position).Into == nullptr) {
+		if (!ride.Rider && OwnerEntryOf(pairs, ride.Written.Position, wanted.Position).Into == nullptr) {
 			ride.Written = wanted;
 			return wanted;
 		}
@@ -1288,7 +1298,7 @@ namespace engine::physics {
 			}
 		} else if (distance > 0.0) {
 			const Vector3 to = position + move;
-			const Capture capture = FirstCaptureOf(pairs, position, to);
+			const Capture capture = OwnerEntryOf(pairs, position, to);
 			position = capture.Into == nullptr ? to : Along(position, to, capture.Fraction);
 			if (capture.Into != nullptr) {
 				if (auto started = StartRider(capture, position, move, 1.0)) {
@@ -1352,11 +1362,23 @@ namespace engine::physics {
 			},
 			ecs::SystemOrder{}
 		);
+		RegisterWormholeCameraSystem(scheduler);
+	}
+
+	void RegisterWormholeCameraSystem(ecs::Scheduler &scheduler) {
+		if (scheduler.HasSystem("wormhole.camera", ecs::Phase::PreRender)) return;
+		// After the camera scripts and the character pose (a replica's is
+		// `pose-characters`), before the frame's draw rows are collected.
 		scheduler.Add(
 			"wormhole.camera",
 			ecs::Phase::PreRender,
 			[](ecs::Store &store) { (void)TraverseWormholeCameras(store); },
-			ecs::SystemOrder{{}, {}, {}, {"script-render-stepped", "character.pose"}}
+			ecs::SystemOrder{
+				{},
+				{},
+				{"collect-instances", "collect-replicated"},
+				{"script-render-stepped", "character.pose", "pose-characters"}
+			}
 		);
 	}
 }

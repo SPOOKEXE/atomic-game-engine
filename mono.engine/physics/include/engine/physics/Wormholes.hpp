@@ -146,4 +146,9 @@ namespace engine::physics {
 
 	// Installs the three systems above.
 	void RegisterWormholeSystems(ecs::Scheduler &scheduler);
+
+	// Installs `wormhole.camera` (`TraverseWormholeCameras`) alone, unless the
+	// scheduler already has it. A replica that simulates nothing still moves its
+	// own camera, so it installs this one; `RegisterWormholeSystems` uses it too.
+	void RegisterWormholeCameraSystem(ecs::Scheduler &scheduler);
 }

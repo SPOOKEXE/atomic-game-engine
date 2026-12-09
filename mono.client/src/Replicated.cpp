@@ -17,6 +17,7 @@
 #include <engine/physics/Broadphase.hpp>
 #include <engine/physics/Integrate.hpp>
 #include <engine/physics/Pipeline.hpp>
+#include <engine/physics/Wormholes.hpp>
 #include <engine/render/presentation/Animation.hpp>
 #include <engine/scene/Attachments.hpp>
 #include <engine/scene/Components.hpp>
@@ -725,6 +726,12 @@ namespace client {
 			[](Store &store) { (void)engine::scene::PoseCharacters(store); },
 			SystemOrder{{}, {}, {}, {"evaluate-animations", "scene.ik"}}
 		);
+
+		// **The camera is this machine's own, so it crosses throats here.** A
+		// scripted or following eye that flies into a mouth is carried along the
+		// throat by the same pass a simulating world runs; without it Studio's
+		// Play client and a `--connect` client stopped the camera at the mouth.
+		engine::physics::RegisterWormholeCameraSystem(scheduler);
 
 		scheduler.Add(
 			"aim-surface-cameras",

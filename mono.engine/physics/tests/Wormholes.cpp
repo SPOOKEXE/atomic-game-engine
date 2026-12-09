@@ -453,6 +453,30 @@ TEST_CASE("A free camera flown into each shape comes out of mouth B with no pop"
 	}
 }
 
+// A replica's camera starts at the origin, which can be inside a mouth. A step
+// that starts inside the capture region is no entry: the eye follows its owner
+// out, a relative flyer along +Z and an editor eye along -Z.
+TEST_CASE("A camera first placed inside a mouth follows its owner out", "[physics][wormhole]") {
+	const int rate = FrameRate();
+	CAPTURE(rate);
+	Throat throat(SHAPES[0], rate);
+	Flight flight(throat, {0.0f, 0.0f, 0.0f});
+	const float step = 3.0f * throat.Step;
+	for (int frame = 0; frame < throat.TicksIn(1.0); ++frame)
+		(void)flight.Fly(step);
+	CHECK_FALSE(throat.World.Has<WormholeRider>(flight.Camera));
+	CHECK(flight.Frame().Position.Z > 2.5f);
+	CHECK(std::abs(flight.Frame().Position.X) < 1e-3f);
+	engine::scene::FreeEyeRide ride;
+	CFrame eye = engine::physics::RideFreeEye(throat.World, ride, CFrame{});
+	for (int frame = 0; frame < throat.TicksIn(1.0); ++frame)
+		eye = engine::physics::RideFreeEye(
+			throat.World, ride, CFrame(eye.Position + eye.LookVector() * step, eye.Rotation())
+		);
+	CHECK_FALSE(ride.Rider.has_value());
+	CHECK(eye.Position.Z < -2.5f);
+}
+
 TEST_CASE("A free camera that turns round at w = 0 returns to side A", "[physics][wormhole]") {
 	const int rate = FrameRate();
 	CAPTURE(rate);

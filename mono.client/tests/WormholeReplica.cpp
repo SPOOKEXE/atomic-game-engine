@@ -70,7 +70,10 @@ namespace {
 		Entity Ball = NULL_ENTITY;
 		Entity Ada = NULL_ENTITY;
 
-		explicit Link(int rate) : Rate(rate), FrameSeconds(1.0f / float(rate)) {
+		// `characterSystems` adds physics and the character systems to the
+		// replica, as these riding cases need; without it the replica has only
+		// what `BuildReplicatedWorld` installs, as Studio's Play client does.
+		explicit Link(int rate, bool characterSystems = true) : Rate(rate), FrameSeconds(1.0f / float(rate)) {
 			engine::parallel::Jobs::Start(1);
 			engine::scene::EnsureClassTree();
 			engine::scene::RegisterSceneComponents();
@@ -124,9 +127,11 @@ namespace {
 			REQUIRE(client::BuildReplicatedWorld(Replica, ReplicaSystems, {}) != nullptr);
 			// What a client installs on a world it presents: physics and the
 			// character systems, which carry the wormhole riders.
-			engine::physics::PreparePhysicsWorld(Replica);
-			engine::physics::RegisterPhysicsSystems(ReplicaSystems);
-			engine::physics::RegisterCharacterSystems(ReplicaSystems);
+			if (characterSystems) {
+				engine::physics::PreparePhysicsWorld(Replica);
+				engine::physics::RegisterPhysicsSystems(ReplicaSystems);
+				engine::physics::RegisterCharacterSystems(ReplicaSystems);
+			}
 			Replica.SetAdoptOnly(true);
 			Client =
 				std::make_unique<engine::replication::Connector>(*Transports[1], Transports[0]->Local(), Now);
@@ -259,4 +264,48 @@ TEST_CASE(
 		link.Tick();
 	CHECK_FALSE(link.Replica.Has<WormholeRider>(ball));
 	CHECK(link.Replica.Get<engine::scene::Transform>(ball)->Frame.Position.X > 50.0f);
+}
+
+TEST_CASE(
+	"a replica's scripted camera flies through a mouth pair without the character systems",
+	"[client][replication][wormhole]"
+) {
+	// Studio's Play client and a `--connect` client present a replica built
+	// by `BuildReplicatedWorld` alone. Their camera is their own, and a
+	// scripted eye flown into mouth A has to come out of mouth B, not stop at
+	// the mouth turning in place. The replica's camera is made at the origin,
+	// which is mouth A's centre here, so this also covers an eye whose first
+	// pose is inside a mouth.
+	const int rate = GENERATE(30, 60, 144);
+	CAPTURE(rate);
+	Link link(rate, false);
+	CHECK(link.ReplicaSystems.HasSystem("wormhole.camera", Phase::PreRender));
+	link.Join();
+	engine::scene::Camera lens;
+	lens.Type = engine::scene::CameraType::Scriptable;
+	const Entity eye = client::AimReplicaViewer(link.Replica, CFrame{Vector3{0.0f, 0.0f, 4.0f}}, lens);
+	REQUIRE(eye != NULL_ENTITY);
+	link.Replica.GetMutable<engine::scene::Camera>(eye)->Type = engine::scene::CameraType::Scriptable;
+	// The script's own poses along -Z, never read back: the traversal takes
+	// each write less the last as the step it carries through the throat.
+	const float speed = 2.0f;
+	float travelled = 0.0f;
+	bool rode = false;
+	for (int tick = 0; tick < link.FramesIn(5.0); ++tick) {
+		travelled += speed / float(rate);
+		link.Replica.Set(
+			eye,
+			engine::scene::Transform{
+				CFrame::LookAt({0.0f, 0.0f, 4.0f - travelled}, {0.0f, 0.0f, 3.0f - travelled})
+			}
+		);
+		link.Tick();
+		rode = rode || link.Replica.Has<WormholeRider>(eye);
+	}
+	CHECK(rode);
+	const Vector3 out = link.Replica.Get<engine::scene::Transform>(eye)->Frame.Position;
+	CAPTURE(out.X, out.Y, out.Z);
+	// Out of mouth B, 100 studs along X, still flying -Z past it.
+	CHECK(out.X > 99.0f);
+	CHECK(out.Z < -2.0f);
 }
