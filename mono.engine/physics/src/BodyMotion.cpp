@@ -194,7 +194,7 @@ namespace engine::physics {
 			AdmitPhysicsCount(
 				store,
 				PhysicsWorkStage::Integration,
-				store.Query<const scene::Collider>().Count(),
+				store.Query<const scene::Collider>().Without<scene::OutsideWorld>().Count(),
 				budget->Limits.Colliders
 			);
 		ChargePhysicsWork(

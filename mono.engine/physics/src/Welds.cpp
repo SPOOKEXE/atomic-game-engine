@@ -9,6 +9,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Constraints.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/WorldMembership.hpp>
 
 #include <algorithm>
 
@@ -19,20 +20,19 @@ namespace engine::physics {
 		using ecs::Entity;
 		using ecs::NULL_ENTITY;
 
-		bool DescendantForJoint(ecs::Store &store, Entity owner, Entity ancestor) {
-			for (Entity parent = owner; parent != NULL_ENTITY; parent = store.ParentOf(parent)) {
-				ChargePhysicsWork(store, PhysicsWorkStage::Welds, 1);
-				if (parent == ancestor) return true;
-			}
-			return false;
+		// Whether `entity` is an instance in Workspace, read from the
+		// membership marker rather than an ancestor walk. The owner of a walked
+		// joint row is already known to be outside storage.
+		bool InWorld(ecs::Store &store, Entity entity) {
+			ChargePhysicsWork(store, PhysicsWorkStage::Welds, 1);
+			return store.Has<ecs::Hierarchy>(entity) && !store.Has<scene::OutsideWorld>(entity);
 		}
 
 		bool ActiveLink(ecs::Store &store, Entity workspace, Entity owner, Entity part0, Entity part1) {
 			return workspace != NULL_ENTITY && part0 != NULL_ENTITY && part1 != NULL_ENTITY &&
 				   part0 != part1 && store.Get<scene::Transform>(part0) != nullptr &&
-				   store.Get<scene::Transform>(part1) != nullptr &&
-				   DescendantForJoint(store, owner, workspace) &&
-				   DescendantForJoint(store, part0, workspace) && DescendantForJoint(store, part1, workspace);
+				   store.Get<scene::Transform>(part1) != nullptr && InWorld(store, owner) &&
+				   InWorld(store, part0) && InWorld(store, part1);
 		}
 
 		RigidNode *NodeOf(std::vector<RigidNode> &nodes, Entity part) {
@@ -62,41 +62,47 @@ namespace engine::physics {
 		nextPoses.clear();
 
 		const Entity workspace = scene::WorkspaceOf(store);
-		store.Each<const scene::JointInstance>([&](Entity owner, const scene::JointInstance &joint) {
-			ChargePhysicsWork(store, PhysicsWorkStage::Welds, 1);
-			if (!joint.Enabled || !PhysicsJointAdmitted(store, owner) ||
-				!ActiveLink(store, workspace, owner, joint.Part0, joint.Part1)) {
-				return;
+		// Joints in storage are never walked; see `scene/WorldMembership.hpp`.
+		store.Query<const scene::JointInstance>().Without<scene::OutsideWorld>().Each(
+			[&](Entity owner, const scene::JointInstance &joint) {
+				ChargePhysicsWork(store, PhysicsWorkStage::Welds, 1);
+				if (!joint.Enabled || !PhysicsJointAdmitted(store, owner) ||
+					!ActiveLink(store, workspace, owner, joint.Part0, joint.Part1)) {
+					return;
+				}
+				edges.push_back(RigidEdge{owner, joint.Part0, joint.Part1, joint.C0 * joint.C1.Inverse()});
 			}
-			edges.push_back(RigidEdge{owner, joint.Part0, joint.Part1, joint.C0 * joint.C1.Inverse()});
-		});
+		);
 
-		store.Each<const scene::WeldConstraint>([&](Entity owner, const scene::WeldConstraint &joint) {
-			ChargePhysicsWork(store, PhysicsWorkStage::Welds, 1);
-			if (!ActiveLink(store, workspace, owner, joint.Part0, joint.Part1)) {
-				return;
-			}
+		store.Query<const scene::WeldConstraint>().Without<scene::OutsideWorld>().Each(
+			[&](Entity owner, const scene::WeldConstraint &joint) {
+				ChargePhysicsWork(store, PhysicsWorkStage::Welds, 1);
+				if (!ActiveLink(store, workspace, owner, joint.Part0, joint.Part1)) {
+					return;
+				}
 
-			const auto found =
-				std::lower_bound(poses.begin(), poses.end(), owner, [](const WeldPose &pose, Entity wanted) {
-					return pose.Owner.Id < wanted.Id;
-				});
-			WeldPose pose;
-			if (found != poses.end() && found->Owner == owner && found->Part0 == joint.Part0 &&
-				found->Part1 == joint.Part1) {
-				pose = *found;
-			} else {
-				const scene::Transform &first = *store.Get<scene::Transform>(joint.Part0);
-				const scene::Transform &second = *store.Get<scene::Transform>(joint.Part1);
-				pose = WeldPose{owner, joint.Part0, joint.Part1, first.Frame.ToObjectSpace(second.Frame)};
+				const auto found = std::lower_bound(
+					poses.begin(), poses.end(), owner, [](const WeldPose &pose, Entity wanted) {
+						return pose.Owner.Id < wanted.Id;
+					}
+				);
+				WeldPose pose;
+				if (found != poses.end() && found->Owner == owner && found->Part0 == joint.Part0 &&
+					found->Part1 == joint.Part1) {
+					pose = *found;
+				} else {
+					const scene::Transform &first = *store.Get<scene::Transform>(joint.Part0);
+					const scene::Transform &second = *store.Get<scene::Transform>(joint.Part1);
+					pose = WeldPose{owner, joint.Part0, joint.Part1, first.Frame.ToObjectSpace(second.Frame)};
+				}
+				// A weld past the joint cap keeps its pose, as a disabled one does,
+				// so it snaps back to the same offset once admitted again.
+				nextPoses.push_back(pose);
+				if (joint.Enabled && PhysicsJointAdmitted(store, owner)) {
+					edges.push_back(RigidEdge{owner, joint.Part0, joint.Part1, pose.Part0ToPart1});
+				}
 			}
-			// A weld past the joint cap keeps its pose, as a disabled one does,
-			// so it snaps back to the same offset once admitted again.
-			nextPoses.push_back(pose);
-			if (joint.Enabled && PhysicsJointAdmitted(store, owner)) {
-				edges.push_back(RigidEdge{owner, joint.Part0, joint.Part1, pose.Part0ToPart1});
-			}
-		});
+		);
 
 		std::sort(nextPoses.begin(), nextPoses.end(), [](const WeldPose &a, const WeldPose &b) {
 			return a.Owner.Id < b.Owner.Id;

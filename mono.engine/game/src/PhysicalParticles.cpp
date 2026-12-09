@@ -5,6 +5,7 @@
 #include <engine/game/PhysicalParticles.hpp>
 #include <engine/physics/Query.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
 #include <engine/weather/Runtime.hpp>
@@ -458,13 +459,17 @@ namespace engine::game {
 			core::Vector3 Origin;
 		};
 		std::vector<Live> fields;
-		store.Each<const PhysicalParticleField, const scene::Transform>(
-			[&](ecs::Entity entity, const PhysicalParticleField &field, const scene::Transform &transform) {
+		// A field in storage emits nothing; its live particles run out as a
+		// destroyed field's do.
+		store.Query<const PhysicalParticleField, const scene::Transform>()
+			.Without<scene::OutsideWorld>()
+			.Each([&](ecs::Entity entity,
+					  const PhysicalParticleField &field,
+					  const scene::Transform &transform) {
 				fields.push_back(
 					{entity, scene::SanitizePhysicalParticleField(field), transform.Frame.Position}
 				);
-			}
-		);
+			});
 
 		// Taken out of the store while stepping: a weather query or the first
 		// logged collision sets a resource, which may move the one holding them.
