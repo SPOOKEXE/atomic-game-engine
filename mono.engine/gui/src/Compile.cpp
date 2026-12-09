@@ -12,6 +12,7 @@
 #include <engine/gui/Binding.hpp>
 #include <engine/gui/Compile.hpp>
 #include <engine/gui/Components.hpp>
+#include <engine/gui/Layout.hpp>
 #include <engine/gui/Localization.hpp>
 #include <engine/gui/PlayerGui.hpp>
 #include <engine/gui/Registration.hpp>
@@ -1072,10 +1073,13 @@ namespace engine::gui {
 
 			static const core::Name starter("StarterGui");
 			static const core::Name player("PlayerGui");
+			static const core::Name plugins(PLUGIN_GUI_SERVICE);
 			for (Entity above = store.ParentOf(collector); above != ecs::NULL_ENTITY;
 				 above = store.ParentOf(above)) {
 				const core::Name name = store.InstanceNameOf(above);
-				if (name == starter) {
+				// A plugin's overlay draws over the edit view, which is the
+				// panel that shows `StarterGui`.
+				if (name == starter || (name == plugins && store.ParentOf(above) == ecs::NULL_ENTITY)) {
 					return source == ScreenGuiSource::StarterGui;
 				}
 				if (name == player) {

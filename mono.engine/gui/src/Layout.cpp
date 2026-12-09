@@ -119,6 +119,9 @@ namespace engine::gui {
 		//     **`Workspace`**, because both are attached to something in the
 		//     world and the world is where that something lives, and from a
 		//     plugin's **`PluginGuiService`** tree, which is never saved.
+		//   - a `ScreenGui` also draws from `PluginGuiService` when no other
+		//     collector holds it: that is a plugin's overlay on the viewport,
+		//     Roblox's `CoreGui`. One inside a dock widget belongs to the widget.
 		//
 		// Walked upward rather than tested against the immediate parent: a
 		// `ScreenGui` inside a `Folder` inside `StarterGui` is contained, and
@@ -129,6 +132,7 @@ namespace engine::gui {
 		//        two collectors that hang off something in the world.
 		bool Contained(const Store &store, Entity collector, bool spatial) {
 			const LayoutContainers &roots = LayoutRoots();
+			bool nested = false;
 
 			for (Entity above = store.ParentOf(collector); above != ecs::NULL_ENTITY;
 				 above = store.ParentOf(above)) {
@@ -140,6 +144,10 @@ namespace engine::gui {
 				if (spatial && (name == roots.Workspace || name == roots.PluginGuiService)) {
 					return true;
 				}
+				if (name == roots.PluginGuiService && store.ParentOf(above) == ecs::NULL_ENTITY) {
+					return !nested;
+				}
+				nested = nested || store.IsA(above, LayoutClasses().Collector);
 			}
 
 			return false;

@@ -7,6 +7,7 @@
 #include <engine/gui/Compile.hpp>
 #include <engine/gui/Components.hpp>
 #include <engine/gui/Input.hpp>
+#include <engine/gui/Layout.hpp>
 #include <engine/gui/PlayerGui.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/Style.hpp>
@@ -657,6 +658,29 @@ TEST_CASE("screen interfaces are compiled from the selected viewer root", "[gui]
 	CHECK(world.List.Commands().Elements == 2);
 
 	world.Request.Viewer = engine::ecs::NULL_ENTITY;
+	REQUIRE(world.Rebuild());
+	CHECK(world.List.Commands().Elements == 0);
+}
+
+TEST_CASE("a plugin overlay screen draws over the edit view and nowhere else", "[gui][compile]") {
+	World world("gui_compile.plugin-overlay");
+	const engine::ecs::ClassId instance = engine::ecs::Classes::Find(engine::core::Name("Instance"));
+	const Entity plugins = world.Data.CreateInstance(instance, std::string(PLUGIN_GUI_SERVICE));
+	const Entity plugin = world.Data.CreateInstance(instance, "Plugin");
+	REQUIRE(world.Data.SetParent(plugin, plugins));
+	const Entity overlay = world.Make("ScreenGui", plugin);
+	world.Make("Frame", overlay);
+
+	// A screen inside a dock widget belongs to the widget, not the viewport.
+	const Entity widget = world.Make("DockWidgetPluginGui", plugins);
+	const Entity docked = world.Make("ScreenGui", widget);
+	world.Make("Frame", docked);
+
+	world.Request.ScreenGuis = ScreenGuiSource::StarterGui;
+	REQUIRE(world.Rebuild());
+	CHECK(world.List.Commands().Elements == 1);
+
+	world.Request.ScreenGuis = ScreenGuiSource::PlayerGui;
 	REQUIRE(world.Rebuild());
 	CHECK(world.List.Commands().Elements == 0);
 }
