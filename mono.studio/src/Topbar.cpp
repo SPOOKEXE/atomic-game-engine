@@ -153,6 +153,8 @@ namespace studio {
 				 AddViewport();
 			 }});
 
+		toggle("View", "General", "View Hidden Components", &ShowHiddenComponents);
+
 		toggle("View", "Debug & Visual", "Ground Grid", &ShowGrid);
 		toggle("View", "Debug & Visual", "Direction Gizmo", &ShowDirectionGizmo);
 		toggle("View", "Debug & Visual", "3D Cursor", &ShowCursor);

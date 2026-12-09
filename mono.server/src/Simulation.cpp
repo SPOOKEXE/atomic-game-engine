@@ -190,7 +190,22 @@ namespace server {
 		});
 	}
 
+	// What each component is for, shown on hover in Studio. Hidden rows are
+	// bookkeeping the Components panel leaves out unless asked.
+	constexpr engine::ecs::ComponentDoc SERVER_COMPONENT_DOCS[] = {
+		{"server.Chatter",
+		 "Makes a world talk on the bus under a topic when the server runs with --chatter, to check "
+		 "cross-process traffic.",
+		 true},
+		{"server.Heard",
+		 "Per-world count of chatter messages received and who sent the last one, so a test can ask what "
+		 "reached a world.",
+		 true},
+	};
+
 	void RegisterServerComponents() {
+		engine::ecs::Components::Document(SERVER_COMPONENT_DOCS);
+
 		engine::weather::RegisterWeatherRuntimeComponents();
 		// The optional bus diagnostic opens a Postbox. Register its resources
 		// here with the rest of the program's stable component names so a test or

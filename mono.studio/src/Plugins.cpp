@@ -997,7 +997,16 @@ namespace studio {
 		return definition;
 	}
 
+	// What each component Studio registers is for. Hidden rows are bookkeeping
+	// the Components panel leaves out unless asked.
+	constexpr engine::ecs::ComponentDoc STUDIO_COMPONENT_DOCS[] = {
+		{"studio.Selected",
+		 "Tag on every instance selected in Studio, so a plugin reads the selection with a query.",
+		 true},
+	};
+
 	bool RegisterSelectionComponent() {
+		engine::ecs::Components::Document(STUDIO_COMPONENT_DOCS);
 		// A tag: no fields, matched by a query and nothing else. Registering it
 		// twice agrees rather than conflicting, which is what makes this
 		// callable from wherever the editor happens to reach first.

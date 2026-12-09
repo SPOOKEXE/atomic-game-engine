@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -51,6 +52,26 @@ namespace studio {
 			draw->AddRect(right, ImVec2(right.x + unit * 2.0f, right.y + unit * 2.0f), ink);
 			draw->AddLine(ImVec2(left.x + unit * 2.0f, left.y + unit), ImVec2(right.x, right.y + unit), ink);
 			return pressed;
+		}
+
+		// Hover text for the component, property or field name drawn last.
+		// `detail` is an optional second, dimmed line under the description.
+		void DescriptionTooltip(std::string_view description, const char *detail = nullptr) {
+			if (!ImGui::IsItemHovered()) {
+				return;
+			}
+			ImGui::BeginTooltip();
+			ImGui::PushTextWrapPos(ImGui::GetFontSize() * 32.0f);
+			if (description.empty()) {
+				ImGui::TextUnformatted("No Description Set");
+			} else {
+				ImGui::TextUnformatted(description.data(), description.data() + description.size());
+			}
+			ImGui::PopTextWrapPos();
+			if (detail != nullptr) {
+				ImGui::TextDisabled("%s", detail);
+			}
+			ImGui::EndTooltip();
 		}
 	}
 
@@ -343,7 +364,7 @@ namespace studio {
 			ImGui::PushID("collection-tags");
 			size_t taggable = 0;
 			for (const Entity instance : selection)
-				if (store.Alive(instance) && store.Get<engine::scene::Tags>(instance) != nullptr) taggable++;
+				if (store.Alive(instance) && store.ClassOf(instance).IsValid()) taggable++;
 			ImGui::BeginDisabled(taggable == 0);
 			const auto drawDraft = [&] {
 				if (focus) ImGui::SetKeyboardFocusHere();
@@ -1337,6 +1358,7 @@ namespace studio {
 					ImGui::TableSetColumnIndex(0);
 					ImGui::AlignTextToFramePadding();
 					ImGui::TextUnformatted(Label(descriptor->Name));
+					DescriptionTooltip(descriptor->Description);
 
 					ImGui::TableSetColumnIndex(1);
 					// Active widget state belongs to the complete selected set and world.
@@ -2102,7 +2124,10 @@ namespace studio {
 							  : std::string(field.Spelling);
 				ImGui::TextUnformatted(label.c_str());
 				if (ImGui::IsItemHovered()) {
-					ImGui::SetTooltip(
+					std::array<char, 128> layout{};
+					std::snprintf(
+						layout.data(),
+						layout.size(),
 						"%s, %s packing, %u bits at %u:%u",
 						engine::ecs::Describe(field.Type),
 						engine::ecs::Describe(field.Packing),
@@ -2110,6 +2135,7 @@ namespace studio {
 						field.Offset,
 						field.BitOffset
 					);
+					DescriptionTooltip(field.Description, layout.data());
 				}
 				if (field.Exposed && !qualified) {
 					ImGui::SameLine();
@@ -2191,6 +2217,9 @@ namespace studio {
 
 			const auto attached = store.ComponentsOf(instance);
 			for (const ComponentId component : attached) {
+				if (!ShowHiddenComponents && Components::Hidden(component)) {
+					continue;
+				}
 				const TypeDescriptor &descriptor = Components::Describe(component);
 				int score = 0;
 				if (!ComponentFilter.empty() && !FuzzyMatch(ComponentFilter, Label(descriptor.Name), score)) {
@@ -2198,7 +2227,10 @@ namespace studio {
 				}
 
 				ImGui::PushID(component.Index);
-				if (ImGui::CollapsingHeader(Label(descriptor.Name), ImGuiTreeNodeFlags_DefaultOpen)) {
+				const bool open =
+					ImGui::CollapsingHeader(Label(descriptor.Name), ImGuiTreeNodeFlags_DefaultOpen);
+				DescriptionTooltip(Components::Description(component));
+				if (open) {
 					const void *componentValue = store.GetComponent(instance, component);
 					ImGui::TextDisabled(
 						"%s, %u bytes",
@@ -2264,6 +2296,7 @@ namespace studio {
 							ImGui::TableSetColumnIndex(0);
 							ImGui::AlignTextToFramePadding();
 							ImGui::TextUnformatted(Label(property.Name));
+							DescriptionTooltip(property.Description);
 							ImGui::TableSetColumnIndex(1);
 							PropertyValue value;
 							if (!ReadProperty(store, instance, property, value)) {

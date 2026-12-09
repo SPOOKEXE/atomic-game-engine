@@ -6416,6 +6416,8 @@ namespace studio {
 		uint64_t UiAuthoringDraftSelectionRevision = 0;
 		uint32_t UiAuthoringDraftEpoch = 0;
 		bool ShowComponents = true;
+		// Whether the Components panel draws components documented as hidden.
+		bool ShowHiddenComponents = false;
 		bool ShowScripts = false;
 		// Window IDs the dock tab menu asked to close, consumed by BeginPanel
 		// and DrawScripts. Script windows close one per frame.

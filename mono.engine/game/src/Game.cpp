@@ -1762,7 +1762,18 @@ namespace engine::game {
 		}
 	}
 
+	// What each component is for, shown on hover in Studio. Hidden rows are
+	// bookkeeping the Components panel leaves out unless asked.
+	constexpr ecs::ComponentDoc GAME_COMPONENT_DOCS[] = {
+		{"bake.PipelineSet",
+		 "Per-world singleton holding the asset bake pipelines a world document carries, written and read as "
+		 "one text block.",
+		 true},
+	};
+
 	void RegisterGameClasses() {
+		ecs::Components::Document(GAME_COMPONENT_DOCS);
+
 		// `scene` first: `script`'s tree derives from `Instance`, which `scene`
 		// registers, and `ScriptClass` reaches for it through `PartClass`
 		// anyway. Naming both is what makes the order impossible to get wrong
