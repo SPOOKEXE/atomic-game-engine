@@ -163,9 +163,14 @@ namespace engine::script {
 	// a single flag covering both would mark every key on the frame somebody
 	// clicked a button.
 	//
+	// **A pointer over another panel counts as taken too.** A host showing
+	// this world in one panel among several sets `InputState::PointerElsewhere`
+	// while the pointer is elsewhere, and motion there is not this world's.
+	//
 	// @param events What the router produced for this beat, in its order.
+	// @param input  The world's input state, or null when nobody writes one.
 	// @return `true` when a pointer event this beat should read as handled.
-	bool InterfaceHasPointer(std::span<const gui::GuiEvent> events);
+	bool InterfaceHasPointer(std::span<const gui::GuiEvent> events, const scene::InputState *input = nullptr);
 
 	// Whether the 2D interface has the keyboard.
 	//

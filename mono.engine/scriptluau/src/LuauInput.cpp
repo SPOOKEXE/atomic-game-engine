@@ -369,7 +369,7 @@ namespace engine::script {
 		// `InterfaceHasPointer` and `InterfaceHasKeyboard` carry what each answer
 		// means; asking the first per edge would walk the same queue for every
 		// button on a frame that produced several.
-		const bool pointerTaken = InterfaceHasPointer(interface);
+		const bool pointerTaken = InterfaceHasPointer(interface, input);
 		const bool keyboardTaken = InterfaceHasKeyboard(*ContextOf(state).World);
 
 		// The two shapes every input signal below is fired with. **Named rather

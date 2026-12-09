@@ -541,23 +541,33 @@ namespace engine::scene {
 		// were already being written; they simply had no name.
 		bool PreviousFocused = true;
 
+		// Whether the pointer is over something other than this world's view,
+		// such as another editor panel. Pointer reports then arrive with
+		// `gameProcessed` true, as though an interface had taken them, so a
+		// script can tell motion it should act on from motion elsewhere.
+		//
+		// Written by a host that shows a world in one panel among several.
+		// Taken out of `Reserved`, so `sizeof` is unchanged.
+		bool PointerElsewhere = false;
+
 		// Explicit padding, so the object representation a snapshot writes holds
 		// no uninitialised bytes.
 		//
 		// **It has to reach the end or it is not doing the job it is here for.**
-		// The members above end at 89 and the type aligns to 8, so seven declared
-		// bytes are what stops the compiler inserting seven nobody named - and
+		// The members above end at 90 and the type aligns to 8, so six declared
+		// bytes are what stops the compiler inserting six nobody named - and
 		// those would be written to a save file by `Column::Write`, which sends
 		// `sizeof(T)` bytes and does not know which of them a member claimed.
 		// This is the only component in the module where that was got wrong
 		// once, and the rest are the reason the rule is worth keeping.
 		//
-		// **Seven, because `MouseDeltaSensitivity` and `FrameMouseDelta` grew
-		// the object to 96 on purpose.** Twelve bytes did not fit in the three
-		// that were left. A field taken out of here costs nothing; one added at
-		// the end rewrites the layout `Column::Write` sends. `SIZE_IS_PINNED` in
-		// `Input.cpp` is what checks it.
-		uint8_t Reserved[7] = {};
+		// **Six, because `MouseDeltaSensitivity` and `FrameMouseDelta` grew
+		// the object to 96 on purpose and `PointerElsewhere` took one.** Twelve
+		// bytes did not fit in the three that were left. A field taken out of
+		// here costs nothing; one added at the end rewrites the layout
+		// `Column::Write` sends. `SIZE_IS_PINNED` in `Input.cpp` is what checks
+		// it.
+		uint8_t Reserved[6] = {};
 
 		// Whether a key is down now.
 		//

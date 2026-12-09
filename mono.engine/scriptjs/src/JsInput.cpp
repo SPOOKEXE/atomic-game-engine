@@ -310,7 +310,7 @@ namespace engine::script {
 		// Decided once for the whole beat, exactly as the Luau pump does - see
 		// `InterfaceHasPointer` and `InterfaceHasKeyboard` for what each means
 		// and why they are two answers rather than one.
-		const bool pointerTaken = InterfaceHasPointer(interface);
+		const bool pointerTaken = InterfaceHasPointer(interface, input);
 		const bool keyboardTaken = InterfaceHasKeyboard(*bound.World);
 
 		// One edge's arguments: the `InputObject` and Roblox's

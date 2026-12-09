@@ -684,6 +684,13 @@ namespace {
 		store.SetResource(input);
 	}
 
+	// The same motion while the pointer is over another panel, which a host
+	// showing this world in one panel among several reports.
+	void MotionElsewhere(Store &store) {
+		OneOfEverything(store);
+		store.ResourceMutable<engine::scene::InputState>()->PointerElsewhere = true;
+	}
+
 	void ControllerConnected(Store &store) {
 		Windowed(store);
 		engine::scene::ControllerState controllers;
@@ -2205,18 +2212,37 @@ TEST_CASE("an input signal delivers the same report in both languages", "[script
 		 [](Language language) {
 			 if (language == Language::Luau) {
 				 return AService(language, "UserInputService") +
-						"UserInputService.InputChanged:Connect(function(input)\n"
-						"	workspace.Name = input.Delta.Y .. '/' .. input.UserInputType.Name\n"
+						"UserInputService.InputChanged:Connect(function(input, processed)\n"
+						"	workspace.Name = input.Delta.Y .. '/' .. input.UserInputType.Name .. '/' .. "
+						"tostring(processed)\n"
 						"end)\n";
 			 }
 			 return AService(language, "UserInputService") +
-					"UserInputService.InputChanged.Connect(function (input) {\n"
-					"	workspace.Name = input.Delta.Y + '/' + input.UserInputType.Name\n"
+					"UserInputService.InputChanged.Connect(function (input, processed) {\n"
+					"	workspace.Name = input.Delta.Y + '/' + input.UserInputType.Name + '/' + processed\n"
 					"})\n";
 		 },
-		 "4/MouseMovement",
+		 "4/MouseMovement/false",
 		 1,
 		 OneOfEverything},
+
+		// Motion over another panel arrives as already handled.
+		{"InputChanged marks motion over another panel as processed",
+		 [](Language language) {
+			 if (language == Language::Luau) {
+				 return AService(language, "UserInputService") +
+						"UserInputService.InputChanged:Connect(function(input, processed)\n"
+						"	workspace.Name = tostring(processed)\n"
+						"end)\n";
+			 }
+			 return AService(language, "UserInputService") +
+					"UserInputService.InputChanged.Connect(function (input, processed) {\n"
+					"	workspace.Name = String(processed)\n"
+					"})\n";
+		 },
+		 "true",
+		 1,
+		 MotionElsewhere},
 
 		// **The focus pair is called with nothing**, which is Roblox's signature
 		// and the reason `FireInputSignal` takes a null report.

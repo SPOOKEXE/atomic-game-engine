@@ -126,7 +126,8 @@ namespace engine::script {
 		return gui::ScreenTakesInputAt(store, event.StartPosition);
 	}
 
-	bool InterfaceHasPointer(std::span<const gui::GuiEvent> events) {
+	bool InterfaceHasPointer(std::span<const gui::GuiEvent> events, const scene::InputState *input) {
+		if (input != nullptr && input->PointerElsewhere) return true;
 		for (const gui::GuiEvent &event : events) {
 			if (event.Kind != gui::EventKind::MouseLeave) {
 				return true;
