@@ -145,6 +145,9 @@ namespace engine::gui {
 	//     `PLUGIN_GUI_SERVICE`, where a Studio plugin keeps the world visuals
 	//     it owns. That tree is never saved and never enters a Play snapshot,
 	//     so it is Roblox's `CoreGui` for this purpose.
+	//   - a `ScreenGui` under `PLUGIN_GUI_SERVICE` that no other collector
+	//     holds is a plugin's overlay, drawn over the view that shows
+	//     `STARTER_GUI`.
 	//
 	// **These are `scene`'s service names, spelled again here**, because
 	// `gui/AGENTS.md` refuses an edge to `scene` - the same refusal that made
