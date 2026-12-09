@@ -259,6 +259,7 @@ state until v0.19.
 | `scene.IKHierarchyChain` | 16 | 8 | yes | yes | . | . | . | An IK chain read off the bone tree: a root bone and how many first-child bones below it to follow. |
 | `scene.ImageGraph` | 80 | 8 | yes | . | . | . | . | On an `ImageGraph` instance: the signed graph asset, world-unique key, selected output, typed input overrides and local revision the client watches to resolve ordinary image outputs. |
 | `scene.InputState` | 96 | 8 | yes | yes | . | . | yes | Resource: this host's keyboard, mouse and focus state for the current frame, with last-frame copies and sticky press edges. It is a machine's own input, never another's. |
+| `scene.InsideWorld` | 0 | 1 | . | . | . | . | yes | Tag on an instance that is `Workspace` or below it. Derived by `SyncWorldMembership` on each host; never authored, saved or replicated. |
 | `scene.IntValue` | 8 | 8 | yes | yes | . | . | . | The signed 64-bit integer stored by an `IntValue` instance. |
 | `scene.JointAdmission` | 24 | 8 | yes | . | . | . | yes | Resource: the joint row count, the rows left out past the physics joint cap and the highest entity id solved, recounted by physics every scheduled tick and read by each joint's `Active`. |
 | `scene.JointInstance` | 80 | 8 | yes | yes | . | . | . | The two parts, local C0 and C1 frames, and enabled state shared by legacy rigid joints such as Weld. |
@@ -448,4 +449,4 @@ state until v0.19.
 
 ---
 
-359 components registered by the engine, 0 without a description.
+360 components registered by the engine, 0 without a description.
