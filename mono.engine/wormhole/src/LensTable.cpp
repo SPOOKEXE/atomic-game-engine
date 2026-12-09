@@ -317,8 +317,13 @@ namespace engine::wormhole {
 		return {0.0, 0.0, state.Angle, travelled};
 	}
 
-	std::optional<LensTable>
-	BakeLensTable(const WormholeShape &shape, double authoredLens, int lengthSamples, int angleSamples) {
+	std::optional<LensTable> BakeLensTable(
+		const WormholeShape &shape,
+		double authoredLens,
+		int lengthSamples,
+		int angleSamples,
+		const std::atomic<bool> *cancel
+	) {
 		const double lensRadius = LensBound(shape, authoredLens);
 		if (lengthSamples < 2 || angleSamples < 2) {
 			return std::nullopt;
@@ -336,6 +341,7 @@ namespace engine::wormhole {
 		table.Samples.resize(static_cast<size_t>(lengthSamples) * static_cast<size_t>(angleSamples));
 		const double halfLength = table.Profile.FlatLength;
 		for (int angle = 0; angle < angleSamples; ++angle) {
+			if (cancel != nullptr && cancel->load(std::memory_order_relaxed)) return std::nullopt;
 			const double v = static_cast<double>(angle) / (angleSamples - 1);
 			for (int length = 0; length < lengthSamples; ++length) {
 				const double l = -halfLength + 2.0 * halfLength * length / (lengthSamples - 1);

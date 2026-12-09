@@ -24,6 +24,7 @@
 #include <engine/wormhole/March.hpp>
 #include <engine/wormhole/Shape.hpp>
 
+#include <atomic>
 #include <optional>
 #include <vector>
 
@@ -87,9 +88,16 @@ namespace engine::wormhole {
 	// The inverse of AngleFromCoordinate.
 	double CoordinateFromAngle(const LensProfile &profile, double l, double theta);
 
-	// Bakes the table. Empty for non-sphere shapes.
-	std::optional<LensTable>
-	BakeLensTable(const WormholeShape &shape, double lensRadius, int lengthSamples, int angleSamples);
+	// Bakes the table. Empty for non-sphere shapes, and when `cancel` is set
+	// while it runs: it is checked once per angle row, so a host shutting
+	// down does not wait out a bake (seconds in a debug build).
+	std::optional<LensTable> BakeLensTable(
+		const WormholeShape &shape,
+		double lensRadius,
+		int lengthSamples,
+		int angleSamples,
+		const std::atomic<bool> *cancel = nullptr
+	);
 	// Integrates one table cell directly, without the table.
 	LensSample TraceLens(const LensProfile &profile, double lensRadius, double l, double theta);
 	// Bilinear sample at (l, theta), l clamped to [-FlatLength, FlatLength]. Corners on the minority side are

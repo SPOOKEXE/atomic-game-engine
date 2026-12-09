@@ -183,8 +183,12 @@ namespace engine::render {
 		// Copies of a cube strip's level 0, by face side, which the mouth
 		// light draws read while they write the strip.
 		std::vector<std::pair<uint32_t, SDL_GPUTexture *>> LightSources;
+		// Set on destruction, so the bakes still running stop and are not
+		// waited out; each bake holds a pointer to it.
+		std::atomic<bool> CancelBakes = false;
 
 		~WormholeResources() {
+			CancelBakes.store(true, std::memory_order_relaxed);
 			if (Exits) gpu::ReleaseTexture(Device, Exits);
 			for (WormholeBodies &layer : Bodies)
 				Release(layer);
@@ -361,8 +365,10 @@ namespace engine::render {
 			if (found == resources.Tables.end()) {
 				WormholeTable table;
 				table.Key = key;
-				const auto bake = [shape, lens] {
-					return wormhole::BakeLensTable(shape, lens, WORMHOLE_LENS_SAMPLES, WORMHOLE_LENS_SAMPLES);
+				const auto bake = [shape, lens, cancel = &resources.CancelBakes] {
+					return wormhole::BakeLensTable(
+						shape, lens, WORMHOLE_LENS_SAMPLES, WORMHOLE_LENS_SAMPLES, cancel
+					);
 				};
 				if (WormholeSynchronousBakeForTests.load(std::memory_order_relaxed)) {
 					table.Table = bake();

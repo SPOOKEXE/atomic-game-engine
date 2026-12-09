@@ -4,6 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <numbers>
@@ -51,6 +52,9 @@ TEST_CASE("The sphere lens table matches the general march") {
 	const std::optional<LensTable> table = BakeLensTable(shape, lens, 256, 256);
 	REQUIRE(table);
 	CHECK_FALSE(BakeLensTable({.Kind = ShapeKind::Box}, lens, 8, 8));
+	// A set cancel flag stops a bake instead of finishing it.
+	const std::atomic<bool> cancelled = true;
+	CHECK_FALSE(BakeLensTable(shape, lens, 8, 8, &cancelled));
 
 	// Rays from both sides, aimed through a ball around the mouth so nearly all
 	// of them bend; rays aimed away would flatter the mean.
