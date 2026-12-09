@@ -1,5 +1,6 @@
 #pragma once
 #include "capture/SpatialDepthFrames.hpp"
+#include "compute/MeshDeformStage.hpp"
 #include "compute/ScriptComputeBridge.hpp"
 #include "pipeline/GraphHistory.hpp"
 #include "presentation/FramePreparation.hpp"
@@ -19,6 +20,7 @@
 #include "RenderTypes.hpp"
 #include "capture/SurfaceOcclusion.hpp"
 #include "compute/ImageGraphGpu.hpp"
+#include "diagnostics/GpuTransfers.hpp"
 #include "diagnostics/RenderStageProbe.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "pipeline/PipelineCompiler.hpp"
@@ -761,6 +763,11 @@ namespace engine::render {
 			return false;
 		}
 		void ForgetWeatherWorld(uint64_t world);
+		// Drops every world's weather state kept under a pipeline whose graph
+		// resources are being released. A generation points at that pipeline's
+		// page, field and shadow resources, so one left behind would hand a
+		// reinstalled pipeline of the same name freed buffers and textures.
+		void ForgetWeatherPipeline(core::Name pipeline);
 		void ReleaseWeatherPipelines();
 
 		// Each owner selects one grade. Missing owners use the engine tonemap.
@@ -1065,6 +1072,8 @@ namespace engine::render {
 
 		// One device owner accounts for ordinary graph buffers and every compute VM.
 		std::shared_ptr<ScriptComputeBridge> ComputeRegistry{};
+		// The post-skin deformation stage, created with the device.
+		std::unique_ptr<MeshDeformStage> MeshDeform{};
 		uint64_t GraphBufferBytes() const;
 		uint64_t ComputeBufferBytes() const;
 		// Bound unchecked width, height and stride before resource allocation.
@@ -2852,10 +2861,13 @@ namespace engine::render {
 				ENGINE_PROFILE_CAT("display waiting", core::ProfileCategory::Idle);
 				// A poll asks once and never sleeps: no free image is a null
 				// texture, handled below like a minimised window.
-				acquired =
-					PollAcquire
-						? SDL_AcquireGPUSwapchainTexture(command, Window, &swapchain, &width, &height)
-						: SDL_WaitAndAcquireGPUSwapchainTexture(command, Window, &swapchain, &width, &height);
+				acquired = PollAcquire
+							   ? SDL_AcquireGPUSwapchainTexture(command, Window, &swapchain, &width, &height)
+							   : gpu::RecordWait("swapchain acquire", [&] {
+									 return SDL_WaitAndAcquireGPUSwapchainTexture(
+										 command, Window, &swapchain, &width, &height
+									 );
+								 });
 			}
 
 			if (!acquired || swapchain == nullptr) {

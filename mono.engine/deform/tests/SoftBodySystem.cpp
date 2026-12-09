@@ -853,10 +853,18 @@ namespace {
 	}
 }
 
-TEST_CASE("a MeshCloth on an outer layer stays off the layer under it", "[deform]") {
+TEST_CASE("a MeshCloth outer layer stays off the one under it, and coupling presses it down", "[deform]") {
 	// Rests on the inner sheet, kept off by both thicknesses, rather than
 	// passing through it onto the ball.
 	CHECK(Layered(1.0f, 0.0f).first >= 0.9f * 0.12f);
+
+	const float sagLoose = Layered(4.0f, 0.0f, true).second;
+	const float sagCoupled = Layered(4.0f, 1.0f, true).second;
+	// The hammock sags further under the weight it now carries. (A springy
+	// layer with nothing under it can still let an outer one through between
+	// substeps; offset contact, cloth-contact.md, is what closes that.)
+	UNSCOPED_INFO("middle loose " << sagLoose << " coupled " << sagCoupled);
+	CHECK(sagCoupled < sagLoose - 0.05f);
 }
 
 TEST_CASE("under VBD an outer layer never passes through a springy one under it", "[deform][slow]") {
@@ -869,16 +877,6 @@ TEST_CASE("under VBD an outer layer never passes through a springy one under it"
 	const float closest = Layered(4.0f, 1.0f, true, scene::ClothSolver::VBD).first;
 	UNSCOPED_INFO("closest " << closest);
 	CHECK(closest > 0.0f);
-}
-
-TEST_CASE("a heavy outer layer with coupling presses the one under it down", "[deform]") {
-	const float sagLoose = Layered(4.0f, 0.0f, true).second;
-	const float sagCoupled = Layered(4.0f, 1.0f, true).second;
-	// The hammock sags further under the weight it now carries. (A springy
-	// layer with nothing under it can still let an outer one through between
-	// substeps; offset contact, cloth-contact.md, is what closes that.)
-	UNSCOPED_INFO("middle loose " << sagLoose << " coupled " << sagCoupled);
-	CHECK(sagCoupled < sagLoose - 0.05f);
 }
 
 TEST_CASE("a MeshCloth with a proxy edge simulates fewer particles and draws its mesh on them", "[deform]") {

@@ -565,7 +565,7 @@ TEST_CASE("Fast balls aimed at a doorway's frame bounce off it at every speed", 
 // of the frame's face: continuous collision stops the second ball at the first
 // and the first at the frame instead of driving either through.
 TEST_CASE(
-	"Three balls in a line against a doorway's frame stay in front of the doorway", "[physics][wormhole]"
+	"Three balls in a line against a doorway's frame stay in front of the doorway", "[slow][physics][wormhole]"
 ) {
 	const int rate = FrameRate();
 	CAPTURE(rate);

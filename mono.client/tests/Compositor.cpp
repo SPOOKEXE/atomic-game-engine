@@ -94,7 +94,7 @@ TEST_CASE("one view composes to what it published", "[client]") {
 	REQUIRE(views.Views()[0].Header.Alpha == 0.25f);
 }
 
-TEST_CASE("several views compose into one list", "[client]") {
+TEST_CASE("several views compose into one list, placed apart and framed by the first", "[client]") {
 	Compositor views;
 	views.Track(WorldId{0}, Name("a"), 64);
 	views.Track(WorldId{1}, Name("b"), 64);
@@ -110,6 +110,30 @@ TEST_CASE("several views compose into one list", "[client]") {
 	CHECK(views.Instances()[0].SourceWorld == Name("a"));
 	CHECK(views.Instances()[2].SourceWorld == Name("b"));
 	CHECK(views.Instances()[5].SourceWorld == Name("c"));
+
+	REQUIRE(views.Publish(WorldId{0}, At(0.0f), LENS, ListOf(1, 0.0f), 2, 0.0f));
+	REQUIRE(views.Publish(WorldId{1}, At(0.0f), LENS, ListOf(1, 0.0f), 2, 0.0f));
+	REQUIRE(views.Publish(WorldId{2}, At(0.0f), LENS, ListOf(1, 0.0f), 2, 0.0f));
+
+	// Views after the first are placed rather than overlaid: two worlds'
+	// coordinates do not mean the same thing.
+	views.Compose(50.0f);
+	REQUIRE(views.Instances().size() == 3);
+	CHECK(views.Instances()[0].Frame.Position.X == 0.0f);
+	CHECK(views.Instances()[1].Frame.Position.X == 50.0f);
+
+	// Zero spacing overlays them, which is what one view wants.
+	REQUIRE(views.Publish(WorldId{0}, At(11.0f), LENS, ListOf(1, 7.0f), 3, 0.0f));
+	REQUIRE(views.Publish(WorldId{1}, At(99.0f), LENS, ListOf(1, 7.0f), 3, 0.0f));
+	REQUIRE(views.Publish(WorldId{2}, At(0.0f), LENS, ListOf(1, 7.0f), 3, 0.0f));
+	views.Compose(0.0f);
+	CHECK(views.Instances()[0].Frame.Position.X == 7.0f);
+	CHECK(views.Instances()[1].Frame.Position.X == 7.0f);
+
+	// The camera comes from the first view. A compositor with one camera and
+	// several worlds has to choose; the first and framing the row shows
+	// something rather than the first world and a black gap.
+	CHECK(views.CameraFrame().Position.X == 11.0f);
 }
 
 TEST_CASE("composed skin palettes keep each world's adjusted offset", "[client][skinning]") {
@@ -135,37 +159,7 @@ TEST_CASE("composed skin palettes keep each world's adjusted offset", "[client][
 	CHECK(views.JointFrames()[2].Position.X == 3.0f);
 }
 
-TEST_CASE("views after the first are placed rather than overlaid", "[client]") {
-	// Two worlds' coordinates do not mean the same thing. Overlaying them would
-	// draw two scenes inside each other and call it one.
-	Compositor views;
-	views.Track(WorldId{0}, Name("a"), 8);
-	views.Track(WorldId{1}, Name("b"), 8);
-
-	REQUIRE(views.Publish(WorldId{0}, At(0.0f), LENS, ListOf(1, 0.0f), 1, 0.0f));
-	REQUIRE(views.Publish(WorldId{1}, At(0.0f), LENS, ListOf(1, 0.0f), 1, 0.0f));
-
-	views.Compose(50.0f);
-
-	REQUIRE(views.Instances().size() == 2);
-	REQUIRE(views.Instances()[0].Frame.Position.X == 0.0f);
-	REQUIRE(views.Instances()[1].Frame.Position.X == 50.0f);
-}
-
-TEST_CASE("zero spacing overlays them, which is what one view wants", "[client]") {
-	Compositor views;
-	views.Track(WorldId{0}, Name("a"), 8);
-	views.Track(WorldId{1}, Name("b"), 8);
-
-	REQUIRE(views.Publish(WorldId{0}, At(0.0f), LENS, ListOf(1, 7.0f), 1, 0.0f));
-	REQUIRE(views.Publish(WorldId{1}, At(0.0f), LENS, ListOf(1, 7.0f), 1, 0.0f));
-
-	views.Compose(0.0f);
-	REQUIRE(views.Instances()[0].Frame.Position.X == 7.0f);
-	REQUIRE(views.Instances()[1].Frame.Position.X == 7.0f);
-}
-
-TEST_CASE("a stalled producer keeps its last frame and is counted", "[client]") {
+TEST_CASE("a stalled producer keeps its last frame and a silent one adds nothing", "[client]") {
 	// A world flickering out of existence for one frame is worse than a world
 	// one frame behind. A compositor running faster than its producers is the
 	// normal case, not a fault - but a producer that has *stopped* looks
@@ -195,18 +189,13 @@ TEST_CASE("a stalled producer keeps its last frame and is counted", "[client]") 
 	views.Compose(0.0f);
 	views.Compose(0.0f);
 	REQUIRE(views.Views()[1].Stale == 3);
-}
 
-TEST_CASE("a view that never published contributes nothing", "[client]") {
-	Compositor views;
-	views.Track(WorldId{0}, Name("a"), 8);
-	views.Track(WorldId{1}, Name("silent"), 8);
-
-	REQUIRE(views.Publish(WorldId{0}, At(0.0f), LENS, ListOf(4, 0.0f), 1, 0.0f));
+	// A view that never published contributes nothing.
+	views.Track(WorldId{2}, Name("silent"), 8);
 	views.Compose(0.0f);
-
-	REQUIRE(views.Instances().size() == 4);
-	REQUIRE(views.Views()[1].Instances == 0);
+	REQUIRE(views.Count() == 3);
+	REQUIRE(views.Instances().size() == 5);
+	CHECK(views.Views()[2].Instances == 0);
 }
 
 TEST_CASE("an empty draw list is a legal frame", "[client]") {
@@ -224,7 +213,7 @@ TEST_CASE("an empty draw list is a legal frame", "[client]") {
 	REQUIRE(views.Views()[0].Header.SourceTick == 9);
 }
 
-TEST_CASE("a draw list past the channel's size grows it rather than being refused", "[client]") {
+TEST_CASE("a draw list past the channel's size grows it in steps rather than being refused", "[client]") {
 	// **The size passed to `Track` is a guess, not a ceiling.** On the client
 	// it is `--entities`, which is the demo scene's cube count and says nothing
 	// about what a script builds - so a world that outgrew it used to stop
@@ -246,41 +235,31 @@ TEST_CASE("a draw list past the channel's size grows it rather than being refuse
 	REQUIRE(views.Publish(WorldId{0}, At(0.0f), LENS, ListOf(4, 0.0f), 2, 0.0f));
 	views.Compose(0.0f);
 	REQUIRE(views.Instances().size() == 4);
-}
 
-TEST_CASE("growth is in steps, so a world that settles stops growing", "[client]") {
-	// A channel reserved at exactly what this frame needed would allocate
+	// Growth is in steps, so a world that settles stops growing. A channel reserved at exactly what this frame needed would allocate
 	// again on the next frame that added one instance - which is the
 	// per-frame allocation the reservation exists to avoid.
-	Compositor views;
-	views.Track(WorldId{0}, Name("a"), 4);
-
-	// Past the start, so this one grows.
-	REQUIRE(views.Publish(WorldId{0}, At(0.0f), LENS, ListOf(500, 0.0f), 1, 0.0f));
+	REQUIRE(views.Publish(WorldId{0}, At(0.0f), LENS, ListOf(500, 0.0f), 3, 0.0f));
 	views.Compose(0.0f);
 	REQUIRE(views.Instances().size() == 500);
 
 	// Inside the step it grew to. A frame that fits publishes without the
 	// channel moving again.
-	for (uint64_t tick = 2; tick < 8; tick++) {
+	for (uint64_t tick = 4; tick < 10; tick++) {
 		REQUIRE(views.Publish(WorldId{0}, At(0.0f), LENS, ListOf(500 + tick, 0.0f), tick, 0.0f));
 		views.Compose(0.0f);
 		REQUIRE(views.Instances().size() == 500 + tick);
 	}
 }
 
-TEST_CASE("publishing for an untracked world is refused", "[client]") {
+TEST_CASE("a world is tracked once and an untracked one cannot publish", "[client]") {
 	Compositor views;
 	views.Track(WorldId{0}, Name("a"), 8);
 
 	REQUIRE_FALSE(views.Publish(WorldId{9}, At(0.0f), LENS, ListOf(1, 0.0f), 1, 0.0f));
-}
 
-TEST_CASE("tracking the same world twice adds one view", "[client]") {
-	Compositor views;
+	// Tracking the same world twice adds one view.
 	views.Track(WorldId{0}, Name("a"), 8);
-	views.Track(WorldId{0}, Name("a"), 8);
-
 	REQUIRE(views.Count() == 1);
 }
 
@@ -299,21 +278,6 @@ TEST_CASE("only the newest frame of several is taken", "[client]") {
 	REQUIRE(views.Views()[0].Header.SourceTick == 3);
 	REQUIRE(views.Instances()[0].Frame.Position.X == 3.0f);
 	REQUIRE(views.Dropped() == 2);
-}
-
-TEST_CASE("the camera comes from the first view", "[client]") {
-	// A compositor with one camera and several worlds has to choose. Choosing
-	// the first and framing the row is the choice that shows something rather
-	// than the first world and a black gap.
-	Compositor views;
-	views.Track(WorldId{0}, Name("a"), 8);
-	views.Track(WorldId{1}, Name("b"), 8);
-
-	REQUIRE(views.Publish(WorldId{0}, At(11.0f), LENS, ListOf(1, 0.0f), 1, 0.0f));
-	REQUIRE(views.Publish(WorldId{1}, At(99.0f), LENS, ListOf(1, 0.0f), 1, 0.0f));
-
-	views.Compose(0.0f);
-	REQUIRE(views.CameraFrame().Position.X == 11.0f);
 }
 
 TEST_CASE("retiring a replica releases its old view before handle reuse", "[client][compositor]") {

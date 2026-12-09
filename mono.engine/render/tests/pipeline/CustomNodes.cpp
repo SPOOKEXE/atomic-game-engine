@@ -11,7 +11,10 @@ TEST_DEPENDS("engine.graph.pipelinecatalogue")
 
 namespace engine::render::tests {
 
-	TEST_CASE("a custom kind and native handler share one registration path", "[render][custom]") {
+	TEST_CASE(
+		"a custom kind and native handler share one registration path that cannot replace built-ins",
+		"[render][custom]"
+	) {
 		graph::RegisterRenderNodeKinds();
 		Renderer renderer;
 		const auto state = examples::InstallCustomNode(renderer);
@@ -38,11 +41,8 @@ namespace engine::render::tests {
 		REQUIRE(pipeline.AddNode(marker).IsValid());
 
 		CHECK(renderer.SetPipeline(core::Name("custom#1"), pipeline));
-	}
 
-	TEST_CASE("the custom handler door does not replace built-ins", "[render][custom]") {
-		graph::RegisterRenderNodeKinds();
-		Renderer renderer;
+		// The handler door refuses an unnamed kind and does not replace built-ins.
 		CHECK_FALSE(renderer.InstallNodeHandler({}, [](const graph::RunContext &) { return true; }));
 		CHECK_FALSE(renderer.InstallNodeHandler(core::Name("gbuffer"), [](const graph::RunContext &) {
 			return true;

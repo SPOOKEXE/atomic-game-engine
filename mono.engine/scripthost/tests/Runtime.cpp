@@ -1022,6 +1022,40 @@ TEST_CASE("Color3.fromRGB takes 0-255", "[script]") {
 	CHECK(store.Get<Visual>(part)->Tint.B == Approx(0.0f).margin(0.01));
 }
 
+TEST_CASE("Color3 reads and writes HSV and hex in both languages", "[script]") {
+	RegisterClasses();
+	Store store("script_test");
+
+	REQUIRE(MakeRuntime(store, Language::Luau)->Run(R"(
+		local orange = Color3.fromHSV(30 / 360, 1, 1)
+		assert(orange:ToHex() == 'ff8000', orange:ToHex())
+		local h, s, v = orange:ToHSV()
+		assert(math.abs(h - 30 / 360) < 1e-4 and s == 1 and v == 1, `{h} {s} {v}`)
+		local h2 = Color3.toHSV(orange)
+		assert(h2 == h)
+		assert(Color3.fromHex('#FF8000') == Color3.fromHex('ff8000'))
+		assert(Color3.fromHex('0f0') == Color3.new(0, 1, 0))
+		assert(not pcall(Color3.fromHex, 'nope'))
+		local grey = Color3.new(0, 0, 0):Lerp(Color3.new(1, 1, 1), 0.5)
+		assert(grey.R == 0.5 and grey:ToHex() == '808080', grey:ToHex())
+	)"));
+
+	REQUIRE(MakeRuntime(store, Language::JavaScript)->Run(R"(
+		const orange = Color3.fromHSV(30 / 360, 1, 1);
+		if (orange.ToHex() !== 'ff8000') throw new Error(orange.ToHex());
+		const [h, s, v] = orange.ToHSV();
+		if (Math.abs(h - 30 / 360) > 1e-4 || s !== 1 || v !== 1) throw new Error(`${h} ${s} ${v}`);
+		if (Color3.toHSV(orange)[0] !== h) throw new Error('toHSV');
+		if (!Color3.fromHex('#FF8000').Equals(Color3.fromHex('ff8000'))) throw new Error('hex case');
+		if (!Color3.fromHex('0f0').Equals(Color3.new(0, 1, 0))) throw new Error('short hex');
+		let refused = false;
+		try { Color3.fromHex('nope'); } catch (e) { refused = true; }
+		if (!refused) throw new Error('bad hex accepted');
+		const grey = Color3.new(0, 0, 0).Lerp(Color3.new(1, 1, 1), 0.5);
+		if (grey.R !== 0.5 || grey.ToHex() !== '808080') throw new Error(grey.ToHex());
+	)"));
+}
+
 // --- the Universe's services ------------------------------------------------
 //
 // `game` is the universe and `workspace` is the world a script runs on. A

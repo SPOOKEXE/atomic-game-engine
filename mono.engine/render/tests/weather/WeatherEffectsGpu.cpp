@@ -23,9 +23,8 @@ TEST_DEPENDS("engine.weather.runtime")
 
 using namespace engine;
 
-TEST_CASE("weather precipitation composes with authored GPU fields and freezes", "[weather][gpu][.]") {
-	render::test::FixtureDevice fixture;
-	fixture.Initialise();
+// Weather precipitation composes with authored GPU fields and freezes.
+static void CheckPrecipitationComposes(render::test::FixtureDevice &fixture) {
 	render::SceneTarget target{129, 97};
 	render::View view;
 	view.Target = &target;
@@ -111,7 +110,8 @@ TEST_CASE("weather precipitation composes with authored GPU fields and freezes",
 	fixture.Render.ForgetWorld(view.World, view.WorldName);
 }
 
-TEST_CASE("authoritative weather lightning renders distinct branches and expires", "[weather][gpu][.]") {
+// Authoritative weather lightning renders distinct branches and expires.
+static void CheckLightningBranches(render::test::FixtureDevice &fixture) {
 	ecs::Store store("weather.lightning.image");
 	scene::RegisterSceneClasses();
 	scene::RegisterWeatherClockComponents();
@@ -155,8 +155,6 @@ TEST_CASE("authoritative weather lightning renders distinct branches and expires
 	REQUIRE(event.StartMetres.Y == 110);
 	REQUIRE(event.EndMetres.Y == 0);
 
-	render::test::FixtureDevice fixture;
-	fixture.Initialise();
 	render::SceneTarget target{513, 385};
 	render::View view;
 	view.Target = &target;
@@ -267,4 +265,11 @@ TEST_CASE("authoritative weather lightning renders distinct branches and expires
 	const auto expired = capture();
 	CHECK(expired.Bytes == before.Bytes);
 	fixture.Render.ForgetWorld(view.World, view.WorldName);
+}
+
+TEST_CASE("weather precipitation and lightning render on the GPU", "[weather][gpu][.]") {
+	render::test::FixtureDevice fixture;
+	fixture.Initialise();
+	CheckPrecipitationComposes(fixture);
+	CheckLightningBranches(fixture);
 }

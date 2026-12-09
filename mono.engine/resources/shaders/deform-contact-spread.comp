@@ -1,0 +1,40 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// SkinContact, one Jacobi sweep of the dent's harmonic extension: each free
+// vertex moves `beta = 0.8` of the way to the clamped-cotangent mean of its
+// ring, fixed vertices keep theirs. One dispatch per sweep, reading the last.
+
+layout(local_size_x = 64) in;
+
+#include "deform-common.glsl"
+
+layout(set = 0, binding = 2, std430) readonly buffer Work {
+	vec4 rows[];
+} work;
+layout(set = 0, binding = 3, std430) readonly buffer Last {
+	vec4 rows[];
+} last;
+
+layout(set = 1, binding = 0, std430) writeonly buffer Next {
+	vec4 rows[];
+} next;
+
+void main() {
+	uint vertex = gl_GlobalInvocationID.x;
+	if (vertex >= deform.Counts.x) return;
+	vec3 u = last.rows[vertex].xyz;
+	if (work.rows[vertex * 3u].w != 2.0) {
+		next.rows[vertex] = vec4(u, 0.0);
+		return;
+	}
+	vec3 sum = vec3(0.0);
+	float total = 0.0;
+	uint first = TopologyWord(TOPOLOGY_NEIGHBOUR_START, vertex), end = TopologyWord(TOPOLOGY_NEIGHBOUR_START, vertex + 1u);
+	for (uint at = first; at < end; ++at) {
+		float weight = TopologyFloat(TOPOLOGY_NEIGHBOUR_WEIGHT, at);
+		sum += last.rows[TopologyWord(TOPOLOGY_NEIGHBOUR_RING, at)].xyz * weight;
+		total += weight;
+	}
+	next.rows[vertex] = vec4(total > 0.0 ? 0.2 * u + 0.8 * sum / total : u, 0.0);
+}

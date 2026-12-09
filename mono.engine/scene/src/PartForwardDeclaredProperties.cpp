@@ -106,6 +106,238 @@ namespace engine::scene::part_detail {
 		return property;
 	}
 
+	// What each property does, shown when Studio's name cell is hovered.
+	// One table per declaring class, applied after the declarations below.
+	constexpr ecs::PropertyDoc BONE_PROPERTY_DOCS[] = {
+		{"Transform", "What animation adds on top of the rest pose, in the parent joint's space."},
+		{"RestCFrame", "Where the joint sits when nothing plays, relative to its parent joint."},
+		{"InverseBindCFrame", "Where the mesh's vertices sit relative to this joint at bind time."},
+		{"TransformedWorldCFrame", "Read-only: the joint's current world frame, resolved when read."},
+	};
+
+	constexpr ecs::PropertyDoc RIG_KEYPOINT_PROPERTY_DOCS[] = {
+		{"KeypointId", "Stable label for this semantic rig point."},
+		{"CFrame", "The point's pose in the chosen joint's local space."},
+		{"Joint", "Palette slot of the joint the point follows; -1 for none."},
+	};
+
+	constexpr ecs::PropertyDoc SKINNED_MESH_PART_PROPERTY_DOCS[] = {
+		{"RigId",
+		 "Name of the skin this mesh was imported with; clips authored for another rig are refused."},
+		{"JointCount", "How many palette slots the mesh's joint indices may name."},
+	};
+
+	constexpr ecs::PropertyDoc ANIMATION_BUFFER_PROPERTY_DOCS[] = {
+		{"DataSize", "Read-only: size of the clip bytes held, in bytes."},
+		{"KeyframeBytes", "Read-only: size of one procedural keyframe record, in bytes."},
+	};
+
+	constexpr ecs::PropertyDoc ANIMATION_PROPERTY_DOCS[] = {
+		{"AnimationId", "The published clip to play."},
+		{"RigId", "The rig the clip was authored for; empty plays on any rig."},
+		{"AnimationBuffer", "A world-owned clip that takes precedence over AnimationId."},
+	};
+
+	constexpr ecs::PropertyDoc ANIMATOR_PROPERTY_DOCS[] = {
+		{"Rig", "The rig this animator poses; nil uses the nearest rig at or above its parent."},
+		{"RootMotion", "Lets the clip's root channel move the rig itself."},
+		{"RootMotionWeight",
+		 "Share of the root channel turned into rig movement, 0 in place to 1 fully driven."},
+		{"EvaluationThrottled", "Allows the pose to update less than once a tick when nobody is close."},
+	};
+
+	constexpr ecs::PropertyDoc ANIMATION_TRACK_PROPERTY_DOCS[] = {
+		{"Animation", "The Animation instance whose clip this track plays."},
+		{"TimePosition", "Play head position in the clip, in seconds."},
+		{"Speed", "Play rate as a multiple of real time; negative plays backwards."},
+		{"WeightCurrent", "How much of this track reaches the pose right now, 0 to 1."},
+		{"WeightTarget", "The weight the track fades towards, 0 to 1."},
+		{"FadeTime", "How long the current fade takes, in seconds, from whatever weight it starts; 0 snaps."},
+		{"Looped", "Wraps the play head at the end of the clip."},
+		{"IsPlaying", "Whether the play head is advancing."},
+		{"Priority", "Which layer the track's channels land on; higher layers win."},
+		{"BlendMode", "Override blends with the layer; Additive adds the clip's change on top."},
+		{"SyncGroup", "Tracks under one animator with the same group share a normalised phase."},
+		{"Length", "Read-only: the clip's length in seconds, or 0 while unknown."},
+	};
+
+	constexpr ecs::PropertyDoc ATMOSPHERE_PROPERTY_DOCS[] = {
+		{"Color", "Colour the air scatters, which distance fades towards."},
+		{"Decay", "Colour the air removes from light passing through it."},
+		{"Density", "How much air lies between the eye and everything, 0 vacuum to 1 thickest."},
+		{"Offset", "Pushes the haze away from the eye, -1 to 1; negative brings it onto near geometry."},
+		{"Glare", "How much the sun blooms through the air, 0 to 10."},
+		{"Haze", "How much the air whitens near the horizon, 0 to 10."},
+	};
+
+	constexpr ecs::PropertyDoc CLOUD_COMPUTE_PROPERTY_DOCS[] = {
+		{"Color", "Colour of the lit side of the cloud."},
+		{"Cover", "How much of the sky the layer covers, 0 to 1."},
+		{"Density", "How opaque the covered part is, 0 to 1."},
+		{"WindSpeed", "How fast the layer drifts, in metres per second."},
+		{"WindDirection", "Drift direction across the ground plane; X is world X and Y is world Z."},
+		{"Enabled", "Whether the cloud is drawn."},
+		{"CellSize", "Size of one noise cell; larger gives bigger cloud shapes."},
+		{"Detail", "How much fine noise breaks up the shapes, 0 to 1."},
+		{"Height", "Base of the cloud shell, 0 to 1."},
+		{"Thickness", "Depth of the cloud shell above its base, 0 to 1."},
+		{"Seed", "Seed for the cloud noise."},
+		{"Steps", "Ray-march samples through the shell, 1 to 64; more is smoother and slower."},
+		{"Shader", "Built-in cloud preset: Cumulus, Stratus, Storm or Voxel."},
+		{"Source",
+		 "A WeatherCompute whose field this cloud draws with its own look; nil draws its own volume."},
+		{"Effect", "Image grade applied to this cloud layer and its precipitation, such as thermal."},
+		{"ContentShader", "Shader script whose Content hook recolours the cloud."},
+	};
+
+	constexpr ecs::PropertyDoc SKYBOX_TEXTURES_PROPERTY_DOCS[] = {
+		{"Front", "Texture for the sky's front cube face."},
+		{"Back", "Texture for the sky's back cube face."},
+		{"Left", "Texture for the sky's left cube face."},
+		{"Right", "Texture for the sky's right cube face."},
+		{"Up", "Texture for the sky's top cube face."},
+		{"Down", "Texture for the sky's bottom cube face."},
+		{"Enabled", "Whether this textured sky may be selected."},
+	};
+
+	constexpr ecs::PropertyDoc SKYBOX_COMPUTE_PROPERTY_DOCS[] = {
+		{"ZenithColor", "Sky colour straight overhead."},
+		{"HorizonColor", "Sky colour at the horizon."},
+		{"GroundColor", "Colour below the horizon."},
+		{"SunSize", "Angular size of the sun disc, 0.001 to 0.25."},
+		{"Seed", "Seed for the generated sky's noise, such as the nebula."},
+		{"Shader", "Built-in sky preset: Gradient, Sunset, Night, Nebula or Voxel."},
+		{"Enabled", "Whether this generated sky may be selected."},
+	};
+
+	constexpr ecs::PropertyDoc CLOUD_SHADOWS_PROPERTY_DOCS[] = {
+		{"Strength", "How dark the cloud shadows are, 0 to 1."},
+		{"DistanceMetres", "How far from the camera cloud shadows reach, in metres."},
+		{"Resolution", "Width of the cloud shadow map, in texels."},
+		{"Cascades", "How many shadow cascades cover the distance."},
+		{"UpdateSeconds", "Seconds between cloud shadow refreshes."},
+		{"Enabled", "Whether the clouds cast shadows; off casts none."},
+	};
+
+	constexpr ecs::PropertyDoc VOLUME_PROPERTY_DOCS[] = {
+		{"Color", "Colour of the light the medium scatters."},
+		{"Bounds", "Half-size of the box or ellipsoid, in metres."},
+		{"Density", "Base density of the medium."},
+		{"Extinction", "How much light the medium absorbs per unit of distance."},
+		{"Falloff", "Density fade towards the edge, 0 hard edge to 1."},
+		{"NoiseScale", "Frequency of the density noise; higher gives smaller detail."},
+		{"NoiseStrength", "How much noise varies the density, 0 to 1."},
+		{"Steps", "Most ray-march samples through the volume per pixel."},
+		{"ShadowSteps", "Most samples per shadow ray through the volume."},
+		{"Seed", "Seed for the density noise."},
+		{"Shape", "Boundary shape: Box or Ellipsoid."},
+		{"Source", "A WeatherCompute whose sample at the centre scales the density; nil uses Density alone."},
+		{"SourceScale", "Multiplier on the sampled channel value."},
+		{"SourceChannel", "Which weather sample scales the density: Fog, Humidity, Condensate or Rain."},
+		{"Enabled", "Whether the volume is drawn."},
+	};
+
+	constexpr ecs::PropertyDoc PHYSICAL_PARTICLE_FIELD_PROPERTY_DOCS[] = {
+		{"Color", "Colour of the particles."},
+		{"Bounds", "Half-size of the spawn box, in metres; particles start on its top face."},
+		{"Velocity", "Starting velocity, in metres per second, before Jitter."},
+		{"Acceleration", "Constant acceleration, in metres per second squared."},
+		{"Rate", "Particles spawned per second, before a source scales it."},
+		{"Lifetime", "Seconds from spawn to removal, resting time included, at most 30."},
+		{"Radius", "Particle radius, in metres."},
+		{"Restitution", "Share of speed kept along the surface normal after a bounce, 0 to 1."},
+		{"Jitter", "Largest random change to the starting velocity per axis, in metres per second."},
+		{"MaxParticles", "Most live particles, at most 4096."},
+		{"Seed", "Seed for spawn positions and jitter, shared by server and clients."},
+		{"MaxEventsPerStep", "Collisions reported per step, at most 256; the rest still respond."},
+		{"Response", "What a particle does on hitting an anchored part: Bounce, Stick or Die."},
+		{"Enabled", "Whether new particles spawn."},
+		{"Source", "A WeatherCompute whose clock steps the particles and whose precipitation scales Rate."},
+		{"SourceScale", "Multiplier on the source's precipitation rate."},
+		{"SourceChannel", "Which precipitation scales the rate: Rain, Snow, Hail or All."},
+		{"Effect", "Image grade applied to the particles, such as thermal."},
+		{"Shader", "Surface shader the particles are drawn with; empty uses the engine's."},
+	};
+
+	constexpr ecs::PropertyDoc SHADER_LENS_PROPERTY_DOCS[] = {
+		{"Shader", "The lens program that warps the scene behind it."},
+		{"Radius", "Outer radius of the affected sphere, in metres."},
+		{"InnerRadius", "Radius of the opaque core, in metres, kept within Radius."},
+		{"Falloff", "Edge transition from the outer radius inward, 0 to 1."},
+		{"Strength", "Intensity handed to the lens program."},
+		{"Spin", "Rotation around the view ray, in radians per second."},
+		{"Priority", "Overlap order; higher lenses compose over lower ones."},
+		{"Shape", "Boundary shape; Sphere is the only one."},
+		{"Enabled", "Whether the lens is drawn."},
+	};
+
+	constexpr ecs::PropertyDoc GRAVITATIONAL_LENS_PROPERTY_DOCS[] = {
+		{"HorizonRadius", "Radius of the opaque core, in metres; the lens's InnerRadius."},
+		{"WarpRadius", "Radius within which the scene is bent, in metres; the lens's Radius."},
+	};
+
+	constexpr ecs::PropertyDoc ATMOSPHERE_PROCEDURAL_PROPERTY_DOCS[] = {
+		{"PlanetRadius", "Radius of the planet the atmosphere wraps, in metres."},
+		{"AtmosphereHeight", "Thickness of the atmosphere above the surface, in metres."},
+		{"Rayleigh", "Multiplier on scattered sky colour."},
+		{"Mie", "Multiplier on how much light the air removes through Decay."},
+		{"Samples", "Scattering samples per ray, 1 to 64."},
+		{"Shader", "Built-in scattering preset: Earth, Thin, Mars or Alien."},
+		{"ProceduralEnabled", "Whether procedural scattering replaces the plain atmosphere."},
+	};
+
+	constexpr ecs::PropertyDoc CONSTRAINT_PROPERTY_DOCS[] = {
+		{"Attachment0",
+		 "The attachment the joint is anchored at on the first body; it sets the joint's frame."},
+		{"Attachment1", "The attachment on the second body; nil pins the joint to the world."},
+		{"Enabled", "Whether the solver acts on this joint."},
+		{"Target", "The frame a driven joint pulls towards, in Attachment0's space."},
+		{"Stiffness", "How hard a driven axis pulls towards Target, in newtons per metre; 0 is undriven."},
+		{"Damping", "How much a driven axis resists its closing speed, in newton seconds per metre."},
+		{"MaxForce", "Most force a driven linear axis may apply, in newtons."},
+		{"MaxTorque", "Most torque a driven angular axis may apply, in newton metres."},
+		{"LowerLimit", "Lower travel limit on each limited linear axis, in metres."},
+		{"UpperLimit", "Upper travel limit on each limited linear axis, in metres."},
+		{"LowerAngle", "Lower limit on each limited angular axis, in degrees."},
+		{"UpperAngle", "Upper limit on each limited angular axis, in degrees."},
+		{"Active",
+		 "Read-only: enabled, Attachment0 on a part, all under Workspace, and within the joint cap."},
+	};
+
+	constexpr ecs::PropertyDoc JOINT_INSTANCE_PROPERTY_DOCS[] = {
+		{"Part0", "The first joined part."},
+		{"Part1", "The second joined part, held so Part0 * C0 equals Part1 * C1."},
+		{"C0", "The joint frame in Part0's local space."},
+		{"C1", "The joint frame in Part1's local space."},
+		{"Enabled", "Whether the joint holds the parts together."},
+		{"Active", "Read-only: enabled, both parts under Workspace, and within the joint cap."},
+	};
+
+	constexpr ecs::PropertyDoc WELD_CONSTRAINT_PROPERTY_DOCS[] = {
+		{"Part0", "The first welded part."},
+		{"Part1", "The second welded part; the pose between them is kept from when the weld first holds."},
+		{"Enabled", "Whether the weld holds the parts together."},
+		{"Active", "Read-only: enabled, both parts under Workspace, and within the joint cap."},
+	};
+
+	constexpr ecs::PropertyDoc MATERIAL_CONTENT_PROPERTY_DOCS[] = {
+		{"Effect", "Image grade applied to every part wearing this material, such as thermal."},
+	};
+
+	constexpr ecs::PropertyDoc GPU_PARTICLE_FIELD_CONTENT_PROPERTY_DOCS[] = {
+		{"Effect", "Image grade applied to the field's particles, such as thermal."},
+		{"ContentShader", "Shader script whose Content hook recolours the field's particles."},
+	};
+
+	constexpr ecs::PropertyDoc LIGHT_EMITTER_PROPERTY_DOCS[] = {
+		{"Color", "Colour of the glow, multiplied by Brightness."},
+		{"Brightness", "HDR intensity of the glow at its brightest point."},
+		{"Range", "How far from the centre the glow reaches, in metres."},
+		{"ShapeStyle",
+		 "Volume is brightest at the centre; Surface is brightest on the parent's inscribed sphere."},
+		{"Enabled", "Whether the glow is drawn and lights the scene."},
+	};
+
 	// Declares the forward-declared classes' properties and their tags.
 	void RegisterForwardDeclaredProperties(const PartClasses &classes) {
 		const ecs::ClassId pvInstance = classes.pvInstance;
@@ -625,6 +857,29 @@ namespace engine::scene::part_detail {
 		for (const std::string_view property : {"ZenithColor", "HorizonColor", "GroundColor"})
 			TagProperty(skyboxComputeClass, property, "Lighting");
 		TagProperty(volumeClass, "Bounds", "Geometry");
+
+		ecs::Classes::Document(boneClass, BONE_PROPERTY_DOCS);
+		ecs::Classes::Document(rigKeypointClass, RIG_KEYPOINT_PROPERTY_DOCS);
+		ecs::Classes::Document(skinnedMeshPart, SKINNED_MESH_PART_PROPERTY_DOCS);
+		ecs::Classes::Document(animationBufferClass, ANIMATION_BUFFER_PROPERTY_DOCS);
+		ecs::Classes::Document(animationClass, ANIMATION_PROPERTY_DOCS);
+		ecs::Classes::Document(animatorClass, ANIMATOR_PROPERTY_DOCS);
+		ecs::Classes::Document(trackClass, ANIMATION_TRACK_PROPERTY_DOCS);
+		ecs::Classes::Document(atmosphereClass, ATMOSPHERE_PROPERTY_DOCS);
+		ecs::Classes::Document(cloudComputeClass, CLOUD_COMPUTE_PROPERTY_DOCS);
+		ecs::Classes::Document(skyboxTexturesClass, SKYBOX_TEXTURES_PROPERTY_DOCS);
+		ecs::Classes::Document(skyboxComputeClass, SKYBOX_COMPUTE_PROPERTY_DOCS);
+		ecs::Classes::Document(cloudShadowsClass, CLOUD_SHADOWS_PROPERTY_DOCS);
+		ecs::Classes::Document(volumeClass, VOLUME_PROPERTY_DOCS);
+		ecs::Classes::Document(physicalParticleClass, PHYSICAL_PARTICLE_FIELD_PROPERTY_DOCS);
+		ecs::Classes::Document(shaderLensClass, SHADER_LENS_PROPERTY_DOCS);
+		ecs::Classes::Document(gravitationalLensClass, GRAVITATIONAL_LENS_PROPERTY_DOCS);
+		ecs::Classes::Document(atmosphereProceduralClass, ATMOSPHERE_PROCEDURAL_PROPERTY_DOCS);
+		ecs::Classes::Document(constraintClass, CONSTRAINT_PROPERTY_DOCS);
+		ecs::Classes::Document(jointInstanceClass, JOINT_INSTANCE_PROPERTY_DOCS);
+		ecs::Classes::Document(weldConstraintClass, WELD_CONSTRAINT_PROPERTY_DOCS);
+		ecs::Classes::Document(materialClass, MATERIAL_CONTENT_PROPERTY_DOCS);
+		ecs::Classes::Document(gpuParticleFieldClass, GPU_PARTICLE_FIELD_CONTENT_PROPERTY_DOCS);
 	}
 
 	void RegisterLightEmitterProperties(ecs::ClassId lightEmitterClass) {
@@ -643,5 +898,6 @@ namespace engine::scene::part_detail {
 		TagDeclaredProperties(lightEmitterClass, core::Name("Lighting"));
 		TagProperty(lightEmitterClass, "ShapeStyle", "Geometry");
 		TagProperty(lightEmitterClass, "Enabled", "Behavior");
+		ecs::Classes::Document(lightEmitterClass, LIGHT_EMITTER_PROPERTY_DOCS);
 	}
 }

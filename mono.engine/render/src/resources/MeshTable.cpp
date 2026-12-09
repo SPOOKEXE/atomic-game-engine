@@ -1,3 +1,4 @@
+#include "diagnostics/GpuTransfers.hpp"
 #include "resources/GpuHeap.hpp"
 
 #include <engine/assets/Builtin.hpp>
@@ -851,7 +852,7 @@ namespace engine::render {
 				static_cast<uint32_t>(span.Offset * sizeof(assets::MeshVertex)),
 				static_cast<uint32_t>(bytes)
 			};
-			SDL_UploadToGPUBuffer(copy, &source, &destination, false);
+			gpu::UploadBuffer(copy, &source, &destination, false, "mesh vertices");
 			read += bytes;
 		}
 
@@ -863,7 +864,7 @@ namespace engine::render {
 				static_cast<uint32_t>(span.Offset * sizeof(uint32_t)),
 				static_cast<uint32_t>(bytes)
 			};
-			SDL_UploadToGPUBuffer(copy, &source, &destination, false);
+			gpu::UploadBuffer(copy, &source, &destination, false, "mesh indices");
 			read += bytes;
 		}
 
@@ -872,7 +873,7 @@ namespace engine::render {
 			SDL_GPUBufferRegion destination{
 				PackedVertexBuffer, static_cast<uint32_t>(span.Offset), static_cast<uint32_t>(span.Count)
 			};
-			SDL_UploadToGPUBuffer(copy, &source, &destination, false);
+			gpu::UploadBuffer(copy, &source, &destination, false, "mesh packed vertices");
 			read += span.Count;
 		}
 
@@ -1080,7 +1081,7 @@ namespace engine::render {
 					static_cast<uint32_t>(piece.Offset * sizeof(uint32_t)),
 					static_cast<uint32_t>(piece.Count * sizeof(uint32_t))
 				};
-				SDL_UploadToGPUBuffer(copy, &location, &destination, whole);
+				gpu::UploadBuffer(copy, &location, &destination, whole, "mesh attributes");
 				at += piece.Count;
 			}
 			gpu::ReleaseTransferBuffer(Device, transfer);

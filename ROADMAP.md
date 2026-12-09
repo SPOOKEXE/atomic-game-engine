@@ -164,42 +164,46 @@ CHARACTER:
 - [x] Stress demos: a crowd of a few hundred animated, skinned characters, and long joint and weld chains where the 4,096 joint cap degrades instead of faulting. See [runtime](docs/system-plans/characters/runtime.md#stress-demos).
 
 STUDIO:
-- [_] Create a new "GPU Traffic" frame graph that shows upload and download from GPU with markers stating WHICH pipelines or whatever are actually doing the uploading. This finds always-copying issues and will help nail down residency and reduce cpu-gpu synchronisations to only necessary locations, and helps keeps gpu locking clean.
-- [_] Move the "frame graph", "heaps" and "profilers" from `View` dropdown to `Profilers` dropdown, located next to the `View` dropdown. Copy the dividers into `Dev`.
-- [_] Move the `UI 1.00` `Text 1.00` `en` and `State` boxes to `UI` dropdown from the viewport screen.
-- [_] Move the `Viewport` device selector dropdown into a new dropdown called `Emulation` in the topbar next to `Plugins`. Remove `Device` in the `View` dropdown as this replaces it.
-- [_] Move the `Home`, `Model`, `Scripts`, `View` and `Plugins` into a separate row above where it current sits. These are `category` tabs which swap the buttons below them.
-- [_] Remove the Frame Graph and Heap buttons from the View category tab.
-- [_] The `View` category tab in topbar needs slightly more Y height as the scrollbar cuts it off. Always add that padding in all categories when scrollbar appears so it autofits there.
-- [_] Move all buttons under `General` in the `View` dropdown, except Viewport buttons, and the `Render` buttons, and the `Engine` buttons, and the `Script` buttons, to a new dropdown called `Window` next to `View` in the topbar.
-- [_] Move `Plugin Widgets` from under `UI` to `Plugins` dropdown.
-- [_] Add scroll-wheel scrolling to the dock widget tabs so i can scroll through many of them.
-- [_] Revisit and redesign / polish the `UI Authoring` widget. Confused how its used.
-- [_] Create a list of hidden services in studio and add `ChangeHistoryService`, `GuiService` and `CharacterService` to them. Add a button in `View` dropdown that toggles making them visible called `View Hidden Services` with default false.
-- [_] When im dragging ui elements around in studio, it lags behind a little. Make it snappy.
-- [_] Improve the "command palette" like vscode/blender that lists all 'commands' like opening widgets, running game, wireframe toggle, etc.
-- [_] Move `faces` dropdown select, `lock`, `align` and `facing` to the model tab from home tab. Rename `Facing` to `View Orientation`
-- [_] Move `Insert Object` after all other buttons in `Home` tab.
-- [_] Add a `Wireframe` and `Direction Gizmo` toggle button in `Model` tab far right as well.
-- [_] Rename dropdown `Demo` to `Demos` and move out the `Create World From Demo` items under to under `Demos` instead (i want to remove the `Create World From Demo` and just have the demos listed there).
-- [_] Add horizontal scrolling to the `Plugins` plugin list as the `What is it doing` cuts off. Change `Default Studio` plugin description to `Default Widgets`.
-- [_] By default, have no default demo worlds. Make it an empty studio place with a baseplate of 512x1x512.
-- [_] Make any defined dock widget automatically have a keybind registered. Make any topbar dropdown button automatically have one as well (not second-order dropdown ones, just dropdown buttons in the topbar).
-- [_] Make keybind setting wait 1 second to register all held keys as the keybind itself. Its too instant (i can't set SHIFT+P as comamnd palette keybind). Also when i try it says `Shift+ModShift`, idk what ModShift is im only pressing left shift. Set `CTRL+SHIFT+F` as `Search-All-Replace-All` as default keybind.
+- [x] Create a new "GPU Traffic" frame graph that shows upload and download from GPU with markers stating WHICH pipelines or whatever are actually doing the uploading. This finds always-copying issues and will help nail down residency and reduce cpu-gpu synchronisations to only necessary locations, and helps keeps gpu locking clean.
+- [x] Move the "frame graph", "heaps" and "profilers" from `View` dropdown to `Profilers` dropdown, located next to the `View` dropdown. Copy the dividers into `Dev`.
+- [x] Move the `UI 1.00` `Text 1.00` `en` and `State` boxes to `UI` dropdown from the viewport screen.
+- [x] Move the `Viewport` device selector dropdown into a new dropdown called `Emulation` in the topbar next to `Plugins`. Remove `Device` in the `View` dropdown as this replaces it.
+- [x] Move the `Home`, `Model`, `Scripts`, `View` and `Plugins` into a separate row above where it current sits. These are `category` tabs which swap the buttons below them.
+- [x] Remove the Frame Graph and Heap buttons from the View category tab.
+- [x] The `View` category tab in topbar needs slightly more Y height as the scrollbar cuts it off. Always add that padding in all categories when scrollbar appears so it autofits there.
+- [x] Move all buttons under `General` in the `View` dropdown, except Viewport buttons, and the `Render` buttons, and the `Engine` buttons, and the `Script` buttons, to a new dropdown called `Window` next to `View` in the topbar.
+- [x] Move `Plugin Widgets` from under `UI` to `Plugins` dropdown.
+- [x] Add scroll-wheel scrolling to the dock widget tabs so i can scroll through many of them.
+- [x] Revisit and redesign / polish the `UI Authoring` widget. Confused how its used.
+- [x] Create a list of hidden services in studio and add `ChangeHistoryService`, `GuiService` and `CharacterService` to them. Add a button in `View` dropdown that toggles making them visible called `View Hidden Services` with default false.
+- [x] When im dragging ui elements around in studio, it lags behind a little. Make it snappy.
+- [x] Improve the "command palette" like vscode/blender that lists all 'commands' like opening widgets, running game, wireframe toggle, etc.
+- [x] Move `faces` dropdown select, `lock`, `align` and `facing` to the model tab from home tab. Rename `Facing` to `View Orientation`
+- [x] Move `Insert Object` after all other buttons in `Home` tab.
+- [x] Add a `Wireframe` and `Direction Gizmo` toggle button in `Model` tab far right as well.
+- [x] Rename dropdown `Demo` to `Demos` and move out the `Create World From Demo` items under to under `Demos` instead (i want to remove the `Create World From Demo` and just have the demos listed there).
+- [x] Add horizontal scrolling to the `Plugins` plugin list as the `What is it doing` cuts off. Change `Default Studio` plugin description to `Default Widgets`.
+- [x] By default, have no default demo worlds. Make it an empty studio place with a baseplate of 512x1x512.
+- [x] Make any defined dock widget automatically have a keybind registered. Make any topbar dropdown button automatically have one as well (not second-order dropdown ones, just dropdown buttons in the topbar).
+- [x] Make keybind setting wait 1 second to register all held keys as the keybind itself. Its too instant (i can't set SHIFT+P as comamnd palette keybind). Also when i try it says `Shift+ModShift`, idk what ModShift is im only pressing left shift. Set `CTRL+SHIFT+F` as `Search-All-Replace-All` as default keybind.
 
 ENGINE:
-- [_] In components viewer for a selected object, add a hover over property and hover-over-component-name that views a description of the component set by code documentation. Default to `No Description Set`. Create a mono.tools tool to find all components that don't have them set. Add descriptions to them all and check studio shows them.
-- [_] For each component in engine, add a `hidden` tag to those that users don't usually interact with, e.g. `ecs.InstanceClass`, `ecs.OutsideWorld`, `ecs.DirtyBits`, `gui.ResolvedStyle`, `studio.Selected` and `engine::scene::Unpresented`. Add a `View` button to toggle viewing these called `View Hidden Components`, default hidden.
-- [_] Might be worth to make a `ecs.InsideWorld` and then adapt that to all systems that need it. This makes memory contiguous and filtering far easier to work with by having both `ecs.InsideWorld` and `ecs.OutsideWorld` (being Workspace).
-- [_] Finish polishing the cloth physics, animation work, skinned meshes, etc.
-- [_] [replication] replication: 'scene.SurfaceWetnessStrokes' is 900 bytes stored and cannot fit a delta message. (Authoriy.cpp:684)
+- [x] In components viewer for a selected object, add a hover over property and hover-over-component-name that views a description of the component set by code documentation. Default to `No Description Set`. Create a mono.tools tool to find all components that don't have them set. Add descriptions to them all and check studio shows them.
+- [x] For each component in engine, add a `hidden` tag to those that users don't usually interact with, e.g. `ecs.InstanceClass`, `ecs.OutsideWorld`, `ecs.DirtyBits`, `gui.ResolvedStyle`, `studio.Selected` and `engine::scene::Unpresented`. Add a `View` button to toggle viewing these called `View Hidden Components`, default hidden.
+  (Descriptions are `ecs::ComponentDoc` / `ecs::PropertyDoc` tables in code; `just component-descriptions` lists gaps and `components-check` now fails on any. 168 components hidden.)
+- [x] Might be worth to make a `ecs.InsideWorld` and then adapt that to all systems that need it. This makes memory contiguous and filtering far easier to work with by having both `ecs.InsideWorld` and `ecs.OutsideWorld` (being Workspace).
+  (Added as `scene.InsideWorld` beside `scene.OutsideWorld`. No walk switched: both are archetype filters so neither is cheaper, storage rows were already in their own archetypes, and `With<InsideWorld>` would drop bare rows and instances created since the last sync.)
+- [x] Finish polishing the animation work and skinned meshes: markers at a clip's start fire, a replayed track fades in from zero, FadeTime is the whole fade's length, root motion blends by priority and mask and follows sync groups and ViewportFrames, IK refuses non-finite targets and handles zero-length bones; glTF skins keep the four heaviest of any number of influence sets, bind under non-joint parent nodes, degrade past 256 joints, and EditableMesh glTF round trips keep the skin.
+- [_] Finish polishing the cloth physics: on the `cloth-work`, `strands`, `lattice-modes` and `polish-gpu-deform` branches (another session), to merge into v0.26.2.
+- [x] [replication] replication: 'scene.SurfaceWetnessStrokes' is 900 bytes stored and cannot fit a delta message. (Authoriy.cpp:684)
 
 PLUGINS:
 - [_] Ensure the `Explorer/Properties plugin` is what adds the buttons to the `View` tab, the new `Windows` dropdown (previously in `View`), and auto-registers in the plugin-widgets dropdown. This way we know plugins can define these variety of buttons themselves.
 - [_] Create a new plugin called `Collection Tags` that makes a CollectionService tags viewer with color customisation and such. Ask user for reference plugin.
 
 TOOLS:
-- [_] Create a tool to find overlapping build locations that cause re-compilation of same files over and over. There should be something of the sort existing, but I want a more "static analyser" that can do a quicker check as its really slow right now (requiring a full build).
+- [x] Create a tool to find overlapping build locations that cause re-compilation of same files over and over. There should be something of the sort existing, but I want a more "static analyser" that can do a quicker check as its really slow right now (requiring a full build).
+  - `just build-overlap [trees...]` (`mono.tools/buildoverlap`): reads `ninja -t commands`, so it needs a configured tree, not a built one (about 2 s for all 7 trees). Lists sources compiled more than once inside a tree, and for each pair of trees how many sources share a ccache key and which flags keep the rest apart. First run: dev, ci, release and release-tests share almost nothing; release vs release-tests differ on 1119 vendor sources only by `-w`; luau-lsp compiles `AnalyzeCli.cpp` twice.
 
 TESTS:
 - [_] Prune unrequired tests from the codebase an merge groupable tests into more meaningful many-in-one verifications. Maybe categorise into "end-to-end" tests that test many features in a system at once instead of "unit" tests that test a specific part. We can have many overlapping tests as long as their goals are different (i.e. wormhole -> one end-to-end for checking travel through it, one end-to-end for traveling along the circumference but not in/entering, one end-to-end for sitting in the middle of the wormhole).

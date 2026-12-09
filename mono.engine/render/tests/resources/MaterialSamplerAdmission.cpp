@@ -106,7 +106,8 @@ TEST_CASE("cooked material sampler admission validates the bound texture type", 
 }
 
 TEST_CASE(
-	"cooked material admission rejects invalid modules and unbound image writes", "[render][shader-sampler]"
+	"cooked material admission refuses invalid modules and every unbound descriptor class",
+	"[render][shader-sampler]"
 ) {
 	using namespace engine::render;
 	CHECK(AdmitMaterialSamplers(std::span<const uint32_t>{}).has_value());
@@ -131,11 +132,8 @@ TEST_CASE(
 	const auto error = AdmitMaterialSamplers(storage.SpirV);
 	REQUIRE(error);
 	CHECK(error->find("storage images") != std::string::npos);
-}
 
-TEST_CASE("material draw rejects descriptor classes absent from its bindings", "[render][shader-sampler]") {
-	using namespace engine::render;
-	ShaderCompiler compiler;
+	// Descriptor classes the material draw never binds name themselves.
 	const std::array<std::pair<std::string_view, std::string_view>, 4> fragments{
 		{{"layout(set=2,binding=2)uniform texture2D colourTexture;layout(set=2,binding=3)uniform sampler "
 		  "colourSampler;void main(){colour=texture(sampler2D(colourTexture,colourSampler),vec2(0));}",
@@ -162,13 +160,7 @@ TEST_CASE("material draw rejects descriptor classes absent from its bindings", "
 		CHECK(error->find(diagnostic) != std::string::npos);
 		CHECK(AdmitCookedMaterialInterface(compiled.SpirV));
 	}
-}
 
-TEST_CASE(
-	"cooked fragments reject atomic acceleration and standalone uniform descriptors",
-	"[render][shader-sampler]"
-) {
-	using namespace engine::render;
 	// Compiled CPU fixture: glslc --target-env=opengl -fshader-stage=frag fixture.frag -o fixture.spv
 	// #version 450
 	// layout(binding=0,offset=0) uniform atomic_uint counter;

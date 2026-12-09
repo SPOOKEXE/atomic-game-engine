@@ -6,12 +6,14 @@
 
 #include <engine/assets/Mesh.hpp>
 #include <engine/core/Bytes.hpp>
+#include <engine/core/GpuTraffic.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Paths.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/deform/ClothSystem.hpp>
 #include <engine/deform/SoftBodySystem.hpp>
+#include <engine/deform/StrandSystem.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Instance.hpp>
 #include <engine/examples/DemosLoader.hpp>
@@ -347,7 +349,7 @@ namespace studio {
 			 "Orbiting rings of parts. The scene this engine has drawn since v0.1, "
 			 "and the "
 			 "cheapest thing on this list to open.",
-			 true},
+			 false},
 			{"meshgrid",
 			 "MeshGrid",
 			 "MeshGrid.luau",
@@ -355,7 +357,7 @@ namespace studio {
 			 "Every built-in mesh on a pedestal. Seeded from the six built-in ids, "
 			 "so it names "
 			 "no content and issues no fetch.",
-			 true},
+			 false},
 			{"hallway",
 			 "Hallway",
 			 "Hallway.luau",
@@ -363,7 +365,7 @@ namespace studio {
 			 "A lit corridor - the scene for looking at shadows and local lights "
 			 "without a "
 			 "skybox washing them out.",
-			 true},
+			 false},
 			{"skygrid",
 			 std::string_view(SKYGRID_WORLD),
 			 "SkyGrid.luau",
@@ -491,6 +493,27 @@ namespace studio {
 			 false},
 		}};
 		return catalogue;
+	}
+
+	engine::ecs::Entity LayBaseplate(Store &store) {
+		// Idempotent, so this is also how the Workspace is found.
+		const engine::ecs::Entity workspace = engine::scene::InstallServices(store);
+
+		engine::scene::PartDesc desc;
+		desc.Size = engine::core::Vector3{512.0f, 1.0f, 512.0f};
+		// Centred half a stud down, so the top face is the y = 0 plane that
+		// a part dropped at the origin rests on.
+		desc.Frame = engine::core::CFrame{engine::core::Vector3{0.0f, -0.5f, 0.0f}};
+		const engine::ecs::Entity baseplate = engine::scene::MakePart(store, desc);
+		if (baseplate == engine::ecs::NULL_ENTITY) return baseplate;
+
+		store.SetInstanceName(baseplate, "Baseplate");
+		// Roblox's "Dark stone grey", the colour of its Baseplate template.
+		if (auto *visual = store.GetMutable<engine::scene::Visual>(baseplate)) {
+			visual->Tint = engine::core::Color3::FromRGB(99, 95, 98);
+		}
+		store.SetParent(baseplate, workspace);
+		return baseplate;
 	}
 
 	// The engine log, teed into the Output panel.
@@ -621,7 +644,6 @@ namespace studio {
 		ViewportPresentations.resize(1 + extras);
 		ViewportParticleVisibility.resize(1 + extras);
 		GuiRouters.resize(1 + extras);
-		GuiPreviewControlsCapture.resize(1 + extras);
 		AdornmentRouters.resize(1 + extras);
 		GuiRouterWorlds.resize(1 + extras);
 
@@ -2390,6 +2412,12 @@ namespace studio {
 		const bool gpuGraph = GpuFrameGraphVisible && GpuFrameGraphEnabled && !GpuFrameGraphState.Paused;
 		engine::core::GpuFrameGraph::SetEnabled(gpuGraph);
 		engine::core::GpuFrameGraph::SetPrecise(GpuFrameGraphPrecise);
+
+		// **GPU traffic records only while its panel is drawn**, and one editor
+		// frame is one traffic frame: what the renderer moved since the last
+		// call closes here. Pausing the panel holds its reading, not this.
+		engine::core::GpuTraffic::SetEnabled(GpuTrafficVisible);
+		engine::core::GpuTraffic::EndFrame();
 		if (!ShowPipelineProfile) {
 			Renderer.SetProfiling(
 				gpuGraph || ShowRenderPipeline			? engine::render::ProfilingTier::Full
@@ -2550,10 +2578,14 @@ namespace studio {
 			viewport = *PendingSceneCaptureViewport;
 		} else if (Candidates.empty()) {
 			viewport = 0;
-		} else if (GuiRedrawViewport && !GuiRedrawServed &&
+		} else if (GuiRedrawViewport &&
+				   (!GuiRedrawServed ||
+					(GuiDragging.Instance != NULL_ENTITY && GuiDragging.Viewport == *GuiRedrawViewport)) &&
 				   std::find(Candidates.begin(), Candidates.end(), *GuiRedrawViewport) != Candidates.end()) {
 			// At most every other frame, so a GUI that changes every frame under
-			// the mouse cannot starve the other panels.
+			// the mouse cannot starve the other panels. A held GUI drag is the
+			// exception: the element follows the cursor, so its panel draws every
+			// frame until the release and the others wait.
 			viewport = *GuiRedrawViewport;
 			GuiRedrawServed = true;
 		} else {
@@ -4048,6 +4080,7 @@ namespace studio {
 		// The studio both simulates and draws, so it presents.
 		engine::deform::RegisterClothSystem(systems, true);
 		engine::deform::RegisterSoftBodySystem(systems, true);
+		engine::deform::RegisterStrandSystem(systems, true);
 		engine::scene::RegisterBoneControllerSystem(systems);
 
 		// **The studio is an authority too**, which is what makes this the right
@@ -4818,7 +4851,6 @@ namespace studio {
 			presentation.Reset();
 		for (auto &visibility : ViewportParticleVisibility)
 			visibility = {};
-		std::fill(GuiPreviewControlsCapture.begin(), GuiPreviewControlsCapture.end(), false);
 	}
 
 	void Editor::NewGame() {
@@ -4877,13 +4909,12 @@ namespace studio {
 		// set a property of this function and meant nobody could open with a
 		// different one without editing it. `DefaultWorldCatalogue` is that same
 		// list as a table, one row per world, the paragraphs kept as the note
-		// beside each row, and Preferences is where the ticking happens.
+		// beside each row, and Preferences is where the ticking happens. Every
+		// row is off until somebody ticks it, so a fresh install opens the plain
+		// place below; the demos are one click away in the menu.
 		//
-		// **No baseplate is laid for any of them**, which was already true of
-		// every world here and is worth saying once rather than eight times: the
-		// general rule an empty world came from - a black frame looks like a
-		// broken renderer - does not hold for one whose script lays a floor the
-		// moment it runs, and two coplanar surfaces is z-fighting.
+		// **No baseplate is laid in a ticked world**: its script lays its own
+		// floor the moment it runs, and two coplanar surfaces is z-fighting.
 		std::vector<WorldId> opened;
 		std::vector<std::string_view> names;
 
@@ -4921,13 +4952,18 @@ namespace studio {
 			PendingFrame.push_back(world);
 		}
 
-		// **A world regardless, because a universe with none cannot be edited.**
-		// Unticking every row is a thing somebody is allowed to want and an
-		// editor with nowhere to put a part is not what they meant by it, so the
-		// floor is one empty world under the name a new game has always used.
+		// **The default place: one world with a baseplate in it.** With no row
+		// ticked a universe would have no world, and one with none cannot be
+		// edited. A bare world draws as a black frame, which reads as a broken
+		// renderer, so it gets the floor a Roblox place starts with. Not under
+		// `--rojo`: that project is the whole content of the run and usually
+		// brings its own baseplate.
 		if (opened.empty()) {
 			const WorldId only = AddWorld(Name(DEFAULT_WORLD));
 			if (only.IsValid()) {
+				if (Settings.RojoProject.empty()) {
+					Universe->Enter(only, [](Store &store) { LayBaseplate(store); });
+				}
 				opened.push_back(only);
 				names.push_back(DEFAULT_WORLD);
 				ExpandWorldTree(only);
@@ -4943,9 +4979,9 @@ namespace studio {
 		SelectionWorld = Active;
 
 		// **Explicit, though it is also the default.** A universe that had
-		// loaded a game which set something else keeps that setting, and the
-		// whole reason this template opens several worlds is to show them
-		// running together. See `world::ExecutionMode`.
+		// loaded a game which set something else keeps that setting, and a
+		// template with several worlds ticked is there to show them running
+		// together. See `world::ExecutionMode`.
 		Universe->SetMode(engine::world::ExecutionMode::WorldParallel);
 
 		// Viewports are an editor layout choice, not a property of the new-place
@@ -7232,7 +7268,6 @@ namespace studio {
 				GuiRouterWorlds[index] = {};
 				GuiLists[index] = {};
 				GuiLocalizations[index] = {};
-				GuiPreviewControlsCapture[index] = false;
 			}
 			if (showing || routing || presented) {
 				Overlays[index].Presented = false;

@@ -43,62 +43,154 @@ namespace {
 	}
 }
 
-TEST_CASE("the Sub and Paeth filters are reversed correctly", "[imagecodec]") {
-	// The values below are the specification's arithmetic done by hand. A Paeth
+TEST_CASE("every png colour type and bit depth expands to RGBA8", "[imagecodec]") {
+	// Plain RGB, read in adapter byte order.
+	const Image rgb = Decoded(PNG_RGB);
+	CHECK(rgb.Width == 2);
+	CHECK(rgb.Height == 2);
+	CHECK(At(rgb, 0, 0) == Pixel{255, 0, 0, 255});
+	CHECK(At(rgb, 1, 0) == Pixel{0, 255, 0, 255});
+	CHECK(At(rgb, 0, 1) == Pixel{0, 0, 255, 255});
+	CHECK(At(rgb, 1, 1) == Pixel{255, 255, 0, 255});
+
+	// Sub and Paeth, with the specification's arithmetic done by hand. A Paeth
 	// predictor computed in bytes rather than in `int` wraps on the subtraction
-	// and produces a picture that decodes cleanly and looks like noise, so the
-	// second row is the one worth checking a number at a time.
-	const Image image = Decoded(PNG_RGBA_FILTERED);
+	// and produces a picture that decodes cleanly and looks like noise.
+	const Image filtered = Decoded(PNG_RGBA_FILTERED);
+	CHECK(At(filtered, 0, 0) == Pixel{10, 20, 30, 40});
+	CHECK(At(filtered, 1, 0) == Pixel{15, 25, 35, 45});
+	CHECK(At(filtered, 0, 1) == Pixel{11, 21, 31, 41});
+	CHECK(At(filtered, 1, 1) == Pixel{17, 27, 37, 47});
 
-	CHECK(At(image, 0, 0) == Pixel{10, 20, 30, 40});
-	CHECK(At(image, 1, 0) == Pixel{15, 25, 35, 45});
-	CHECK(At(image, 0, 1) == Pixel{11, 21, 31, 41});
-	CHECK(At(image, 1, 1) == Pixel{17, 27, 37, 47});
+	// A palette expands through its palette and its transparency.
+	const Image palette = Decoded(PNG_PALETTE);
+	CHECK(At(palette, 0, 0) == Pixel{9, 8, 7, 255});
+	CHECK(At(palette, 1, 0) == Pixel{6, 5, 4, 128});
+
+	// Sub-byte grey and palette samples unpack their bits across byte and row edges.
+	const Image oneBit = Decoded(PNG_GREY_ONE_BIT);
+	CHECK(At(oneBit, 0, 0) == Pixel{255, 255, 255, 255});
+	CHECK(At(oneBit, 1, 0) == Pixel{0, 0, 0, 0});
+	CHECK(At(oneBit, 8, 0) == Pixel{255, 255, 255, 255});
+	CHECK(At(oneBit, 7, 1) == Pixel{0, 0, 0, 0});
+	CHECK(At(oneBit, 8, 1) == Pixel{255, 255, 255, 255});
+	const Image twoBit = Decoded(PNG_PALETTE_TWO_BIT);
+	CHECK(At(twoBit, 0, 0) == Pixel{70, 80, 90, 255});
+	CHECK(At(twoBit, 1, 0) == Pixel{10, 20, 30, 255});
+	CHECK(At(twoBit, 2, 0) == Pixel{40, 50, 60, 255});
+
+	// Grey-alpha is widened rather than kept as two channels, so a renderer
+	// never has to ask how many channels an arbitrary texture has.
+	const Image greyAlpha = Decoded(PNG_GREY_ALPHA);
+	CHECK(At(greyAlpha, 0, 0) == Pixel{100, 100, 100, 200});
+	CHECK(At(greyAlpha, 1, 0) == Pixel{50, 50, 50, 25});
+
+	// Sixteen-bit samples keep their high byte.
+	CHECK(At(Decoded(PNG_SIXTEEN_BIT), 0, 0) == Pixel{0xAA, 0xCC, 0xEE, 255});
+
+	// Colour keys make exact matches transparent, and a 16-bit key compares
+	// the low bytes before the sample is reduced to eight bits.
+	const Image greyKey = Decoded(PNG_GREY_KEY);
+	CHECK(At(greyKey, 0, 0) == Pixel{128, 128, 128, 0});
+	CHECK(At(greyKey, 1, 0) == Pixel{127, 127, 127, 255});
+	const Image rgbKey = Decoded(PNG_RGB_KEY);
+	CHECK(At(rgbKey, 0, 0) == Pixel{128, 10, 20, 0});
+	CHECK(At(rgbKey, 1, 0) == Pixel{128, 10, 21, 255});
+	const Image grey16Key = Decoded(PNG_GREY16_KEY);
+	CHECK(At(grey16Key, 0, 0) == Pixel{128, 128, 128, 0});
+	CHECK(At(grey16Key, 1, 0) == Pixel{128, 128, 128, 255});
+	const Image rgb16Key = Decoded(PNG_RGB16_KEY);
+	CHECK(At(rgb16Key, 0, 0) == Pixel{0x12, 0x56, 0x9a, 0});
+	CHECK(At(rgb16Key, 1, 0) == Pixel{0x12, 0x56, 0x9a, 255});
 }
 
-TEST_CASE("a palette png expands through its palette and transparency", "[imagecodec]") {
-	const Image image = Decoded(PNG_PALETTE);
+TEST_CASE("baseline jpegs decode to within the transform's own rounding", "[imagecodec]") {
+	// The expected values are libjpeg's, through Pillow, and the tolerance is
+	// three levels: what an inverse DCT done in floats differs from one done in
+	// fixed point by. Wider would stop catching a chroma plane sampled the wrong
+	// way, which is tens of levels out on exactly these quadrant edges.
+	const auto near = [](Pixel measured, Pixel expected) {
+		CHECK(std::abs(measured.R - expected.R) <= 3);
+		CHECK(std::abs(measured.G - expected.G) <= 3);
+		CHECK(std::abs(measured.B - expected.B) <= 3);
+		CHECK(measured.A == 255);
+	};
 
-	CHECK(At(image, 0, 0) == Pixel{9, 8, 7, 255});
-	CHECK(At(image, 1, 0) == Pixel{6, 5, 4, 128});
+	const Image full = Decoded(JPEG_444);
+	CHECK(full.Width == 16);
+	CHECK(full.Height == 16);
+	near(At(full, 4, 4), {254, 0, 0, 255});
+	near(At(full, 12, 4), {0, 255, 1, 255});
+	near(At(full, 4, 12), {0, 0, 254, 255});
+	near(At(full, 12, 12), {255, 255, 0, 255});
+
+	// 4:2:0 chroma upsamples the way libjpeg does. Nearest-neighbour chroma
+	// passes a flat field and fails here by twenty-eight levels.
+	const Image subsampled = Decoded(JPEG_420);
+	near(At(subsampled, 4, 4), {251, 2, 0, 255});
+	near(At(subsampled, 12, 4), {1, 255, 1, 255});
+	near(At(subsampled, 4, 12), {2, 0, 252, 255});
+	near(At(subsampled, 12, 12), {255, 254, 0, 255});
+
+	// Greyscale widens to four equal channels: the BT.601 luma of pure red,
+	// green, blue and yellow.
+	const Image grey = Decoded(JPEG_GREY);
+	near(At(grey, 4, 4), {76, 76, 76, 255});
+	near(At(grey, 12, 4), {150, 150, 150, 255});
+	near(At(grey, 4, 12), {29, 29, 29, 255});
+	near(At(grey, 12, 12), {226, 226, 226, 255});
+	CHECK(At(grey, 4, 4).R == At(grey, 4, 4).G);
+	CHECK(At(grey, 4, 4).G == At(grey, 4, 4).B);
 }
 
-TEST_CASE("sub-byte grey and palette pngs unpack their bits", "[imagecodec]") {
-	const Image grey = Decoded(PNG_GREY_ONE_BIT);
-	CHECK(At(grey, 0, 0) == Pixel{255, 255, 255, 255});
-	CHECK(At(grey, 1, 0) == Pixel{0, 0, 0, 0});
-	CHECK(At(grey, 8, 0) == Pixel{255, 255, 255, 255});
-	CHECK(At(grey, 7, 1) == Pixel{0, 0, 0, 0});
-	CHECK(At(grey, 8, 1) == Pixel{255, 255, 255, 255});
-
-	const Image palette = Decoded(PNG_PALETTE_TWO_BIT);
-	CHECK(At(palette, 0, 0) == Pixel{70, 80, 90, 255});
-	CHECK(At(palette, 1, 0) == Pixel{10, 20, 30, 255});
-	CHECK(At(palette, 2, 0) == Pixel{40, 50, 60, 255});
-}
-
-TEST_CASE("a grey-alpha png widens to four channels", "[imagecodec]") {
-	const Image image = Decoded(PNG_GREY_ALPHA);
-
-	// Widened rather than kept as two channels, so a renderer never has to ask
-	// how many channels an arbitrary texture has.
-	CHECK(At(image, 0, 0) == Pixel{100, 100, 100, 200});
-	CHECK(At(image, 1, 0) == Pixel{50, 50, 50, 25});
-}
-
-TEST_CASE("sixteen-bit samples are truncated to their high byte", "[imagecodec]") {
-	const Image image = Decoded(PNG_SIXTEEN_BIT);
-	CHECK(At(image, 0, 0) == Pixel{0xAA, 0xCC, 0xEE, 255});
-}
-
-TEST_CASE("an interlaced png is refused by name", "[imagecodec]") {
+TEST_CASE("interlaced pngs and progressive jpegs are refused by name", "[imagecodec]") {
 	Image image;
 	std::string failure;
 
-	// Half-reading one produces a picture that is recognisably the right image
-	// and wrong everywhere, which is worse than not reading it.
+	// Half-reading an interlaced png produces the right picture wrong
+	// everywhere, and a progressive jpeg read as baseline looks like a quality
+	// setting rather than a bug. Both are worse than a refusal.
 	CHECK_FALSE(ReadImage(Bytes(PNG_INTERLACED), image, failure));
 	CHECK(failure.find("interlaced") != std::string::npos);
+	CHECK_FALSE(ReadImage(Bytes(JPEG_PROGRESSIVE), image, failure));
+	CHECK(failure.find("progressive") != std::string::npos);
+	CHECK(image.Pixels.empty());
+}
+
+TEST_CASE("every truncation and byte flip of a fixture is refused or whole, never half", "[imagecodec]") {
+	const Image original = Decoded(PNG_RGB);
+
+	// A prefix either decodes to the whole picture or refuses and leaves the
+	// caller's prior pixels in place.
+	const auto truncations = [&](std::span<const std::byte> bytes, Format format) {
+		for (size_t length = 0; length < bytes.size(); length++) {
+			Image out = original;
+			std::string failure;
+			CAPTURE(length);
+			if (Decode(bytes.first(length), format, out, failure)) {
+				REQUIRE(out.Width != 0);
+				REQUIRE(out.Height != 0);
+				CHECK(out.Pixels.size() == static_cast<size_t>(out.Width) * out.Height * 4);
+			} else {
+				CHECK(out.Pixels == original.Pixels);
+				CHECK_FALSE(failure.empty());
+			}
+		}
+	};
+	truncations(Bytes(JPEG_444), Format::Jpeg);
+	truncations(Bytes(JPEG_GREY), Format::Jpeg);
+
+	for (Format format : {Format::Png, Format::Jpeg}) {
+		const auto bytes = format == Format::Png ? fixtures::GreyPng(16, 16) : fixtures::GreyJpeg(16, 16);
+		truncations(bytes, format);
+		for (size_t offset = 0; offset < bytes.size(); offset++) {
+			auto corrupt = bytes;
+			corrupt[offset] ^= std::byte{0xff};
+			Image out = original;
+			std::string failure;
+			if (!Decode(corrupt, format, out, failure)) CHECK(out.Pixels == original.Pixels);
+		}
+	}
 }
 
 TEST_CASE("a corrupt png chunk is refused rather than decoded", "[imagecodec]") {
@@ -132,103 +224,6 @@ TEST_CASE("png inflation stops at the header size and still rejects short stream
 	CHECK(image.Width == original.Width);
 	CHECK(image.Height == original.Height);
 	CHECK(image.Pixels == original.Pixels);
-}
-
-TEST_CASE("a 4:4:4 jpeg decodes to within the transform's own rounding", "[imagecodec]") {
-	const Image image = Decoded(JPEG_444);
-
-	CHECK(image.Width == 16);
-	CHECK(image.Height == 16);
-
-	// The expected values are libjpeg's, through Pillow, and the tolerance is
-	// three levels - which is what an inverse DCT done in floats differs from
-	// one done in fixed point by. A wider tolerance here would stop catching
-	// the thing worth catching: a chroma plane sampled the wrong way, which is
-	// tens of levels out on exactly these edges.
-	const auto near = [](Pixel measured, Pixel expected) {
-		CHECK(std::abs(measured.R - expected.R) <= 3);
-		CHECK(std::abs(measured.G - expected.G) <= 3);
-		CHECK(std::abs(measured.B - expected.B) <= 3);
-		CHECK(measured.A == 255);
-	};
-
-	near(At(image, 4, 4), {254, 0, 0, 255});
-	near(At(image, 12, 4), {0, 255, 1, 255});
-	near(At(image, 4, 12), {0, 0, 254, 255});
-	near(At(image, 12, 12), {255, 255, 0, 255});
-}
-
-TEST_CASE("a 4:2:0 jpeg upsamples chroma the way libjpeg does", "[imagecodec]") {
-	// The case that made the first upsampling wrong. Nearest-neighbour chroma
-	// passes a flat-field test and fails here by twenty-eight levels, because
-	// the quadrant boundary is a chroma edge and nothing else in a test image
-	// is.
-	const Image image = Decoded(JPEG_420);
-
-	const auto near = [](Pixel measured, Pixel expected) {
-		CHECK(std::abs(measured.R - expected.R) <= 3);
-		CHECK(std::abs(measured.G - expected.G) <= 3);
-		CHECK(std::abs(measured.B - expected.B) <= 3);
-	};
-
-	near(At(image, 4, 4), {251, 2, 0, 255});
-	near(At(image, 12, 4), {1, 255, 1, 255});
-	near(At(image, 4, 12), {2, 0, 252, 255});
-	near(At(image, 12, 12), {255, 254, 0, 255});
-}
-
-TEST_CASE("a greyscale jpeg widens to four channels", "[imagecodec]") {
-	const Image image = Decoded(JPEG_GREY);
-
-	// The luma of pure red, green, blue and yellow under BT.601.
-	CHECK(std::abs(At(image, 4, 4).R - 76) <= 3);
-	CHECK(std::abs(At(image, 12, 4).R - 150) <= 3);
-	CHECK(std::abs(At(image, 4, 12).R - 29) <= 3);
-	CHECK(std::abs(At(image, 12, 12).R - 226) <= 3);
-
-	CHECK(At(image, 4, 4).R == At(image, 4, 4).G);
-	CHECK(At(image, 4, 4).G == At(image, 4, 4).B);
-	CHECK(At(image, 4, 4).A == 255);
-}
-
-TEST_CASE("a progressive jpeg is refused by name", "[imagecodec]") {
-	Image image;
-	std::string failure;
-
-	// Read as baseline it produces a blurred version of the right picture,
-	// which looks like a quality setting rather than a bug.
-	CHECK_FALSE(ReadImage(Bytes(JPEG_PROGRESSIVE), image, failure));
-	CHECK(failure.find("progressive") != std::string::npos);
-	CHECK(image.Pixels.empty());
-}
-
-TEST_CASE("a truncated jpeg is refused or whole, never half", "[imagecodec]") {
-	for (size_t length = 0; length < JPEG_444.size(); length++) {
-		Image image;
-		std::string failure;
-		if (ReadImage(Bytes(std::span(JPEG_444.data(), length)), image, failure)) {
-			// grug return whole image or refuse, never partly filled pixels.
-			REQUIRE(
-				(image.Width != 0 && image.Height != 0 &&
-				 image.Pixels.size() == static_cast<size_t>(image.Width) * image.Height * 4)
-			);
-			CHECK(image.Width == 16);
-			CHECK(image.Height == 16);
-		} else {
-			CHECK(image.Pixels.empty());
-			CHECK_FALSE(failure.empty());
-		}
-	}
-}
-
-TEST_CASE("shared PNG import preserves encoded colours and adapter byte order", "[imagecodec]") {
-	const Image image = Decoded(PNG_RGB);
-	CHECK(image.Width == 2);
-	CHECK(image.Height == 2);
-	CHECK(At(image, 0, 0) == Pixel{255, 0, 0, 255});
-	CHECK(At(image, 1, 0) == Pixel{0, 255, 0, 255});
-	CHECK(At(image, 0, 1) == Pixel{0, 0, 255, 255});
-	CHECK(At(image, 1, 1) == Pixel{255, 255, 0, 255});
 }
 
 TEST_CASE("base64 accepts canonical vectors and roundtrips every byte", "[imagecodec]") {
@@ -358,21 +353,6 @@ TEST_CASE("encoded imports check byte and RGBA8 ceilings and explicit format", "
 	CHECK(out.Width == original.Width);
 }
 
-TEST_CASE("truncated JPEG entropy refuses before committing pixels", "[imagecodec]") {
-	Image image = Decoded(PNG_RGB);
-	const auto original = image.Pixels;
-	std::string failure;
-	const auto bytes = Bytes(JPEG_GREY);
-	for (size_t length = 0; length < bytes.size(); length++) {
-		Image out = image;
-		const bool decoded = Decode(bytes.first(length), Format::Jpeg, out, failure);
-		if (!decoded)
-			CHECK(out.Pixels == original);
-		else
-			CHECK(out.Pixels.size() == static_cast<size_t>(out.Width) * out.Height * 4);
-	}
-}
-
 TEST_CASE("PNG and JPEG accept exact 1080p and refuse oversized headers", "[imagecodec]") {
 	for (Format format : {Format::Png, Format::Jpeg}) {
 		const auto pixels =
@@ -396,33 +376,11 @@ TEST_CASE("PNG and JPEG accept exact 1080p and refuse oversized headers", "[imag
 	}
 }
 
-TEST_CASE("malformed shared image streams preserve pixels under every fixture truncation", "[imagecodec]") {
-	const Image original = Decoded(PNG_RGB);
-	for (Format format : {Format::Png, Format::Jpeg}) {
-		const auto bytes = format == Format::Png ? fixtures::GreyPng(16, 16) : fixtures::GreyJpeg(16, 16);
-		for (size_t length = 0; length < bytes.size(); length++) {
-			Image out = original;
-			std::string failure;
-			if (!Decode(std::span(bytes).first(length), format, out, failure)) {
-				CHECK(out.Pixels == original.Pixels);
-				CHECK_FALSE(failure.empty());
-			}
-		}
-		for (size_t offset = 0; offset < bytes.size(); offset++) {
-			auto corrupt = bytes;
-			corrupt[offset] ^= std::byte{0xff};
-			Image out = original;
-			std::string failure;
-			if (!Decode(corrupt, format, out, failure)) CHECK(out.Pixels == original.Pixels);
-		}
-	}
-}
-
 TEST_CASE(
 	"JPEG entropy ending before declared blocks refuses instead of synthesizing zeroes", "[imagecodec]"
 ) {
 	auto bytes = fixtures::GreyJpeg(16, 16);
-	// grug four blocks need one entropy byte. remove byte and leave real EOI.
+	// Four blocks need one entropy byte; drop it and keep the real EOI.
 	bytes.erase(bytes.end() - 3);
 	Image out = Decoded(PNG_RGB);
 	const Image original = out;
@@ -434,7 +392,7 @@ TEST_CASE(
 
 TEST_CASE("JPEG overflowing DC coefficient is refused before transform", "[imagecodec]") {
 	auto bytes = fixtures::GreyJpeg(8, 8);
-	// grug maximum 16-bit DC and quantizer make product exceed int32.
+	// The maximum 16-bit DC times the quantizer exceeds int32.
 	std::vector<std::byte> quant(129, std::byte{0});
 	quant[0] = std::byte{0x10};
 	for (size_t index = 0; index < 64; index++)
@@ -495,24 +453,6 @@ TEST_CASE("PNG and JPEG need complete end markers before replacing output", "[im
 			CHECK(out.Width == original.Width);
 		}
 	}
-}
-
-TEST_CASE("PNG grey and RGB colour keys preserve exact 8-bit transparency", "[imagecodec]") {
-	const Image grey = Decoded(PNG_GREY_KEY);
-	CHECK(At(grey, 0, 0) == Pixel{128, 128, 128, 0});
-	CHECK(At(grey, 1, 0) == Pixel{127, 127, 127, 255});
-	const Image rgb = Decoded(PNG_RGB_KEY);
-	CHECK(At(rgb, 0, 0) == Pixel{128, 10, 20, 0});
-	CHECK(At(rgb, 1, 0) == Pixel{128, 10, 21, 255});
-}
-
-TEST_CASE("PNG 16-bit colour keys compare low bytes before channel reduction", "[imagecodec]") {
-	const Image grey = Decoded(PNG_GREY16_KEY);
-	CHECK(At(grey, 0, 0) == Pixel{128, 128, 128, 0});
-	CHECK(At(grey, 1, 0) == Pixel{128, 128, 128, 255});
-	const Image rgb = Decoded(PNG_RGB16_KEY);
-	CHECK(At(rgb, 0, 0) == Pixel{0x12, 0x56, 0x9a, 0});
-	CHECK(At(rgb, 1, 0) == Pixel{0x12, 0x56, 0x9a, 255});
 }
 
 TEST_CASE("PNG malformed transparency refuses complete CRC-valid chunks", "[imagecodec]") {

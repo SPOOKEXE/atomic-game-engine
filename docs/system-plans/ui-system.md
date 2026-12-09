@@ -711,6 +711,16 @@ and texture data, but not camera-specific targets or damage baselines.
 A `ViewportFrame` hidden by clipping, an inactive tab, zero opacity, or a closed
 collector does not render. Visibility is decided before target scheduling.
 
+`PhysicsEnabled` (engine extension, default false) makes the frame the root of
+its own physics world. Its parts fall, collide, joint and sleep with each other
+and never with Workspace, even at the same coordinates. The property is the
+`gui.ViewportPhysicsEnabled` tag, so it saves, replicates and is scriptable.
+`scene::SyncWorldMembership` derives `scene::PhysicsRoot` from it at the next
+sync. Setting it false drops the frame's physics world, and true again starts
+a fresh one. A raycast asks Workspace unless it names the frame as its root
+(`physics::RaycastFilter::Root`). See `mono.engine/physics/AGENTS.md`, "One
+physics world per physics root".
+
 ## Responsive displays and safe areas
 
 Each compile request carries a `DisplayProfile` value:

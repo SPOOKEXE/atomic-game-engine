@@ -201,11 +201,8 @@ namespace {
 	}
 }
 
-TEST_CASE(
-	"parallel weather summaries reduce complete and partial dense pages exactly", "[render][gpu][weather][.]"
-) {
-	test::FixtureDevice fixture;
-	fixture.Initialise();
+// Parallel weather summaries reduce complete and partial dense pages exactly.
+static void CheckDensePageReduction(test::FixtureDevice &fixture) {
 	auto *device = static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device);
 	const auto releasePipeline = [device](SDL_GPUComputePipeline *pipeline) {
 		SDL_ReleaseGPUComputePipeline(device, pipeline);
@@ -251,12 +248,8 @@ TEST_CASE(
 	}
 }
 
-TEST_CASE(
-	"parallel sparse summaries preserve dense compact empty and unsafe page semantics",
-	"[render][gpu][weather][.]"
-) {
-	test::FixtureDevice fixture;
-	fixture.Initialise();
+// Parallel sparse summaries preserve dense compact empty and unsafe page semantics.
+static void CheckSparseSummarySemantics(test::FixtureDevice &fixture) {
 	auto *device = static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device);
 	const auto releasePipeline = [device](SDL_GPUComputePipeline *pipeline) {
 		SDL_ReleaseGPUComputePipeline(device, pipeline);
@@ -311,4 +304,11 @@ TEST_CASE(
 		const auto actual = ReadSummaries(device, pipeline.get(), uniforms, words, descriptors);
 		CHECK(actual == expected);
 	}
+}
+
+TEST_CASE("parallel weather summaries match canonical page semantics", "[render][gpu][weather][.]") {
+	test::FixtureDevice fixture;
+	fixture.Initialise();
+	CheckSparseSummarySemantics(fixture);
+	CheckDensePageReduction(fixture);
 }

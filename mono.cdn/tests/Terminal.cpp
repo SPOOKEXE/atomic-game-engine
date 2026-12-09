@@ -90,7 +90,7 @@ namespace {
 	}
 }
 
-TEST_CASE("a typed byte decodes to what it means", "[cdn][terminal]") {
+TEST_CASE("typed bytes and escape sequences decode in order, whole or not at all", "[cdn][terminal]") {
 	CHECK(DecodeKey("q").Pressed == Key::Quit);
 	CHECK(DecodeKey("Q").Pressed == Key::Quit);
 	// Raw mode delivers Ctrl-C as a byte rather than as a signal, precisely so
@@ -107,9 +107,8 @@ TEST_CASE("a typed byte decodes to what it means", "[cdn][terminal]") {
 	const KeyPress unknown = DecodeKey("z");
 	CHECK(unknown.Pressed == Key::None);
 	CHECK(unknown.Consumed == 1);
-}
 
-TEST_CASE("an escape sequence decodes whole", "[cdn][terminal]") {
+	// An escape sequence decodes whole.
 	CHECK(DecodeKey("\x1b[A").Pressed == Key::Up);
 	CHECK(DecodeKey("\x1b[B").Pressed == Key::Down);
 	CHECK(DecodeKey("\x1b[5~").Pressed == Key::PageUp);
@@ -123,10 +122,8 @@ TEST_CASE("an escape sequence decodes whole", "[cdn][terminal]") {
 
 	CHECK(DecodeKey("\x1b[A").Consumed == 3);
 	CHECK(DecodeKey("\x1b[6~").Consumed == 4);
-}
 
-TEST_CASE("a half-arrived escape sequence is waited for, not eaten", "[cdn][terminal]") {
-	// Three bytes do not always arrive in one read. Consuming the prefix would
+	// A half-arrived escape sequence is waited for, not eaten. Three bytes do not always arrive in one read. Consuming the prefix would
 	// turn one arrow key into a stray bracket in the input, and the caller
 	// keeps the remainder for exactly this reason.
 	CHECK(DecodeKey("\x1b").Consumed == 0);
@@ -142,9 +139,8 @@ TEST_CASE("a half-arrived escape sequence is waited for, not eaten", "[cdn][term
 	CHECK(stray.Consumed == 1);
 	CHECK(stray.Pressed == Key::None);
 	CHECK(DecodeKey("q").Pressed == Key::Quit);
-}
 
-TEST_CASE("decoding a run of bytes takes them in order", "[cdn][terminal]") {
+	// A run of bytes decodes in order.
 	std::string typed = "\x1b[Bj\x1b[5~q";
 	std::vector<Key> pressed;
 	for (;;) {
@@ -164,7 +160,7 @@ TEST_CASE("decoding a run of bytes takes them in order", "[cdn][terminal]") {
 	CHECK(typed.empty());
 }
 
-TEST_CASE("the view cannot scroll past either end", "[cdn][terminal]") {
+TEST_CASE("the view pages with one line of overlap and never scrolls past either end", "[cdn][terminal]") {
 	Viewport view;
 	view.Apply(Key::Up, 100, 10);
 	CHECK(view.Top == 0);
@@ -179,10 +175,8 @@ TEST_CASE("the view cannot scroll past either end", "[cdn][terminal]") {
 
 	view.Apply(Key::Home, 100, 10);
 	CHECK(view.Top == 0);
-}
 
-TEST_CASE("a page keeps one line of what was being read", "[cdn][terminal]") {
-	Viewport view;
+	// A page keeps one line of what was being read.
 	view.Apply(Key::PageDown, 100, 10);
 	CHECK(view.Top == 9);
 
@@ -193,14 +187,13 @@ TEST_CASE("a page keeps one line of what was being read", "[cdn][terminal]") {
 	Viewport tiny;
 	tiny.Apply(Key::PageDown, 100, 1);
 	CHECK(tiny.Top == 1);
-}
 
-TEST_CASE("a document shorter than the screen does not scroll", "[cdn][terminal]") {
-	Viewport view;
-	view.Apply(Key::PageDown, 4, 20);
-	CHECK(view.Top == 0);
-	view.Apply(Key::End, 4, 20);
-	CHECK(view.Top == 0);
+	// A document shorter than the screen does not scroll.
+	Viewport shortDocument;
+	shortDocument.Apply(Key::PageDown, 4, 20);
+	CHECK(shortDocument.Top == 0);
+	shortDocument.Apply(Key::End, 4, 20);
+	CHECK(shortDocument.Top == 0);
 }
 
 TEST_CASE("trimming cuts on a character rather than on a byte", "[cdn][terminal]") {

@@ -71,7 +71,10 @@ TEST_CASE("unavailable stateful queries preserve saved store bytes", "[weather][
 	CHECK(std::ranges::equal(before.Bytes(), after.Bytes()));
 }
 
-TEST_CASE("fresh uninitialized stateful components survive store save and load", "[weather][stateful]") {
+TEST_CASE(
+	"fresh uninitialized stateful components survive save and load with deterministic bytes",
+	"[weather][stateful]"
+) {
 	Register();
 	ecs::Store store("uninitialized");
 	const auto provider = store.Create("weather");
@@ -100,10 +103,8 @@ TEST_CASE("fresh uninitialized stateful components survive store save and load",
 	CHECK_FALSE(weather::ValidateSimulation(state->Simulation));
 	weather::SimulationState physical;
 	CHECK_FALSE(weather::DecodeCheckpoint(checkpoint->Bytes, physical));
-}
 
-TEST_CASE("stateful default component arrays retain deterministic envelope bytes", "[weather][stateful]") {
-	Register();
+	// Arrays of defaults re-encode to the same envelope bytes.
 	const auto roundTrip = []<class Component>() {
 		const auto &descriptor = ecs::Components::Describe(ecs::Components::Assigned<Component>());
 		std::array<Component, 3> source{};

@@ -316,7 +316,51 @@ namespace engine::weather {
 		return DesiredLayerName(store, provider);
 	}
 
+	// What each component is for, shown on hover in Studio and written into
+	// `docs/engine/ECS_COMPONENTS.md` by `just components`. Hidden rows are
+	// bookkeeping the Components panel leaves out unless asked.
+	constexpr ecs::ComponentDoc WEATHER_COMPONENT_DOCS[] = {
+		{"weather.RuntimeState",
+		 "Persistent authoritative storm charge, hail growth and event sequence driven by canonical weather "
+		 "ticks.",
+		 true},
+		{"weather.Events",
+		 "Bounded copied authoritative lightning and hail journal with stable event identity, endpoints and "
+		 "delayed-thunder inputs.",
+		 true},
+		{"weather.RuntimeCache",
+		 "Disposable prepared weather arithmetic and changed-input epochs; definitions and timelines remain "
+		 "on their ECS rows.",
+		 true},
+		{"weather.Listener",
+		 "Local-only thunder listener cursor and bounded due events derived from accepted lightning "
+		 "observations.",
+		 true},
+		{"weather.StatefulState",
+		 "Authoritative full-precision canonical weather solver state with source budgets and forcing "
+		 "history; replicas reconstruct device-local state.",
+		 true},
+		{"weather.StatefulCheckpoint",
+		 "Complete versioned canonical stateful-weather checkpoint published at a bounded cadence for save, "
+		 "late join and replay.",
+		 true},
+		{"weather.GroundQuery",
+		 "Local host callback for authoritative storm impacts against accepted terrain and collider "
+		 "geometry; reset on load and excluded from replication.",
+		 true},
+		{"weather.EpochHistory",
+		 "Saved authoritative named-stream epoch high-water marks that prevent event identity reuse after "
+		 "provider deletion, recreation or renaming; excluded from replication.",
+		 true},
+		{"weather.StatefulInitializationFailure",
+		 "Saved authoritative initialization-refusal revision that allows corrective weather edits without "
+		 "publishing an invalid atmosphere or checkpoint; excluded from replication.",
+		 true},
+	};
+
 	void RegisterWeatherRuntimeComponents() {
+		ecs::Components::Document(WEATHER_COMPONENT_DOCS);
+
 		RegisterWeatherEpochHistory();
 		RegisterStatefulWeatherComponents();
 		ecs::Components::Register<WeatherRuntimeState>("weather.RuntimeState", WriteRuntime, ReadRuntime, 41);

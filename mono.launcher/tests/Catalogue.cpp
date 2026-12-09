@@ -58,8 +58,7 @@ TEST_CASE("a service mode is supervised and a session mode is not", "[launcher]"
 	REQUIRE(FindMode(modes, "studio") != nullptr);
 	CHECK(FindMode(modes, "play")->After == Lifetime::HandOver);
 	CHECK(FindMode(modes, "studio")->After == Lifetime::HandOver);
-}
 
-TEST_CASE("finding a mode that is not there answers null", "[launcher]") {
-	CHECK(FindMode(Modes(), "nonsense") == nullptr);
+	// A mode that is not there answers null.
+	CHECK(FindMode(modes, "nonsense") == nullptr);
 }

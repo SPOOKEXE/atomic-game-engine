@@ -50,6 +50,7 @@
 #include <algorithm>
 #include <array>
 #include <cfenv>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <initializer_list>
@@ -57,6 +58,11 @@
 
 namespace resource_image_test {
 	using namespace engine;
+
+	// How long a test polls for GPU work before failing. Completion is awaited,
+	// never timed: the limit only bounds a capture that will never finish, and a
+	// loaded machine can take many seconds to retire one.
+	inline constexpr auto AWAIT_LIMIT = std::chrono::seconds(60);
 
 	struct ForcedGBufferFailure {
 		ForcedGBufferFailure() {
@@ -225,7 +231,7 @@ namespace resource_image_test {
 
 	inline std::vector<render::ResourceImage> AwaitImages(render::Renderer &renderer, size_t wanted) {
 		std::vector<render::ResourceImage> images;
-		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+		const auto deadline = std::chrono::steady_clock::now() + AWAIT_LIMIT;
 		while (images.size() < wanted && std::chrono::steady_clock::now() < deadline) {
 			for (auto &image : render::TakeResourceImages(renderer)) {
 				images.push_back(std::move(image));
@@ -240,7 +246,7 @@ namespace resource_image_test {
 
 	inline std::vector<render::ResourceImage>
 	AwaitImageGroup(render::Renderer &renderer, std::span<const uint64_t> tokens) {
-		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+		const auto deadline = std::chrono::steady_clock::now() + AWAIT_LIMIT;
 		while (std::chrono::steady_clock::now() < deadline) {
 			if (auto images = render::TakeResourceImages(renderer, tokens)) return std::move(*images);
 			SDL_Delay(1);
@@ -250,7 +256,7 @@ namespace resource_image_test {
 	}
 
 	inline render::ResourceImage AwaitImage(render::Renderer &renderer, uint64_t token) {
-		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+		const auto deadline = std::chrono::steady_clock::now() + AWAIT_LIMIT;
 		while (std::chrono::steady_clock::now() < deadline) {
 			if (auto image = render::TakeResourceImage(renderer, token)) {
 				return std::move(*image);

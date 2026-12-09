@@ -6,14 +6,11 @@
 TEST_SUITE_ID("engine.render.portalimageruntimeproducer")
 TEST_DEPENDS("engine.render.portalimageruntime")
 
-TEST_CASE(
-	"portal producer pairs camera depth with a zero background",
-	"[render][gpu][portal-runtime][producer-depth][.]"
-) {
+// Portal producer pairs camera depth with a zero background.
+static void CheckDepthPairs(render::test::FixtureDevice &fixture, PortalImageProjection projection) {
+	CAPTURE(projection);
 	RuntimeWorlds worlds;
 	scene::RegisterSceneClasses();
-	render::test::FixtureDevice fixture;
-	fixture.Initialise();
 	worlds.Universe.Enter(worlds.Destination, [](ecs::Store &store) {
 		const auto workspace = scene::InstallServices(store);
 		scene::PartDesc wall;
@@ -25,7 +22,7 @@ TEST_CASE(
 	worlds.Universe.Tick(.01f);
 	PortalImageProducer producer(worlds.Universe, fixture.Render, worlds.Destination, worlds.Requests);
 	auto request = Request();
-	request.Projection = GENERATE(PortalImageProjection::Seam, PortalImageProjection::Eye);
+	request.Projection = projection;
 	if (request.Projection == PortalImageProjection::Eye) request.ClipPlane = {};
 	request.Key.RequestId = 1;
 	std::vector<std::byte> wire;
@@ -64,16 +61,11 @@ TEST_CASE(
 	CHECK(surfaces > 0);
 }
 
-TEST_CASE(
-	"producer terminal triggers cancel an in-flight copied capture once",
-	"[render][gpu][portal-runtime][producer-retirement][.]"
-) {
-	const int trigger = GENERATE(0, 1, 2);
+// Producer terminal triggers cancel an in-flight copied capture once.
+static void CheckTerminalTriggers(render::test::FixtureDevice &fixture, int trigger) {
 	CAPTURE(trigger);
 	RuntimeWorlds worlds;
 	scene::RegisterSceneClasses();
-	render::test::FixtureDevice fixture;
-	fixture.Initialise();
 	worlds.Universe.Enter(worlds.Destination, [](ecs::Store &store) {
 		const auto workspace = scene::InstallServices(store);
 		scene::PartDesc wall;
@@ -131,14 +123,10 @@ TEST_CASE(
 }
 
 #if ENGINE_ASSERTS_ENABLED
-TEST_CASE(
-	"producer timeout cancels a queued capture left pending by acquisition refusal",
-	"[render][gpu][portal-runtime][producer-retirement][.]"
-) {
+// Producer timeout cancels a queued capture left pending by acquisition refusal.
+static void CheckTimeoutCancels(render::test::FixtureDevice &fixture) {
 	RuntimeWorlds worlds;
 	scene::RegisterSceneClasses();
-	render::test::FixtureDevice fixture;
-	fixture.Initialise();
 	worlds.Universe.Enter(worlds.Destination, [](ecs::Store &store) {
 		const auto workspace = scene::InstallServices(store);
 		scene::PartDesc wall;
@@ -204,11 +192,9 @@ TEST_CASE(
 #if ENGINE_ASSERTS_ENABLED
 #endif
 
-TEST_CASE(
-	"seam captures exclude only the selected primary body",
-	"[render][gpu][portal-runtime][portal-primary-selection][.]"
-) {
-	const bool copied = GENERATE(false, true);
+// Seam captures exclude only the selected primary body.
+static void CheckPrimaryBodySelection(render::test::FixtureDevice &fixture, bool copied) {
+	CAPTURE(copied);
 	RuntimeWorlds worlds;
 	scene::RegisterSceneClasses();
 	worlds.Universe.Enter(worlds.Destination, [](ecs::Store &store) {
@@ -249,8 +235,6 @@ TEST_CASE(
 			REQUIRE(EncodePortalDraws(store, draws->Instances, draws->JointFrames, geometry, error));
 		}
 	});
-	render::test::FixtureDevice fixture;
-	fixture.Initialise();
 	PortalImageProducer producer(worlds.Universe, fixture.Render, worlds.Destination, worlds.Requests);
 	uint64_t sequence = 0;
 	for (const std::string selected : {"", "91", "92", ""}) {
@@ -299,10 +283,8 @@ TEST_CASE(
 	}
 }
 
-TEST_CASE(
-	"opaque portal lighting is independent of later spatial lenses",
-	"[render][gpu][portal-runtime][opaque-capture-profile][.]"
-) {
+// Opaque portal lighting is independent of later spatial lenses.
+static void CheckOpaqueLighting(render::test::FixtureDevice &fixture) {
 	RuntimeWorlds worlds;
 	scene::RegisterSceneClasses();
 	ecs::Entity lens;
@@ -326,8 +308,6 @@ TEST_CASE(
 		effect->InnerRadius = .5f;
 		effect->Strength = 2;
 	});
-	render::test::FixtureDevice fixture;
-	fixture.Initialise();
 	ShaderLibrary library;
 	worlds.Universe.Enter(worlds.Destination, [&](ecs::Store &store) {
 		REQUIRE(library.RefreshLenses(store) == 1);
@@ -434,11 +414,8 @@ TEST_CASE(
 	}
 }
 
-TEST_CASE(
-	"portal producer captures ordered layers and refuses visible overflow",
-	"[render][gpu][portal-runtime][producer-layers][.]"
-) {
-	const int layerMode = GENERATE(0, 1, 2, 3, 4, 5, 6, 7, 8, 9);
+// Portal producer captures ordered layers and refuses visible overflow.
+static void CheckOrderedLayers(render::test::FixtureDevice &fixture, int layerMode) {
 	const bool spatialLayers = layerMode != 0;
 	const bool topLayer = layerMode >= 6;
 	CAPTURE(layerMode);
@@ -462,8 +439,6 @@ TEST_CASE(
 		}
 		store.SetResource(DrawList{});
 	});
-	render::test::FixtureDevice fixture;
-	fixture.Initialise();
 	assets::MeshData plane;
 	plane.Vertices = {
 		{{-1, -1, 0}, {0, 0, 1}, {0, 1}},
@@ -691,13 +666,10 @@ TEST_CASE(
 	}
 }
 
-TEST_CASE(
-	"portal source publishes layer groups only after upload", "[render][gpu][portal-runtime][layer-source][.]"
-) {
-	const bool overlayFirst = GENERATE(false, true);
+// Portal source publishes layer groups only after upload.
+static void CheckLayerSourcePublishes(render::test::FixtureDevice &fixture, bool overlayFirst) {
+	CAPTURE(overlayFirst);
 	RuntimeWorlds worlds;
-	render::test::FixtureDevice fixture;
-	fixture.Initialise();
 #if ENGINE_ASSERTS_ENABLED
 	test_support::PortalRendererTerminalTrace rendererTerminals(fixture.Render);
 #endif
@@ -942,4 +914,25 @@ TEST_CASE(
 		) == 1
 	);
 #endif
+}
+
+TEST_CASE(
+	"portal producers capture depth, layers, lighting and bodies and retire once",
+	"[render][gpu][portal-runtime][.]"
+) {
+	render::test::FixtureDevice fixture;
+	fixture.Initialise();
+	for (const auto projection : {PortalImageProjection::Seam, PortalImageProjection::Eye})
+		CheckDepthPairs(fixture, projection);
+	for (const int trigger : {0, 1, 2})
+		CheckTerminalTriggers(fixture, trigger);
+	CheckTimeoutCancels(fixture);
+	for (const bool copied : {false, true})
+		CheckPrimaryBodySelection(fixture, copied);
+	CheckOpaqueLighting(fixture);
+	// Mode 0 has no spatial layers; modes 6 and up add a top layer; 2, 3, 8 and 9 cut the red layer.
+	for (int layerMode = 0; layerMode < 10; ++layerMode)
+		CheckOrderedLayers(fixture, layerMode);
+	for (const bool overlayFirst : {false, true})
+		CheckLayerSourcePublishes(fixture, overlayFirst);
 }

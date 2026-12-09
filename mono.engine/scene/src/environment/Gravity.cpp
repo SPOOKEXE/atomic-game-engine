@@ -40,17 +40,23 @@ namespace engine::scene {
 				// Never a body in storage: it is not integrated, so velocity
 				// added here would only pile up until a clone into Workspace
 				// set off with it.
-				store.Query<Motion, const RigidBody>().With<Simulated>().Without<OutsideWorld>().Each(
-					[acceleration, delta](ecs::Entity, Motion &motion, const RigidBody &body) {
-						// Dynamic only. A static or kinematic body is moved by
-						// whatever owns it, and accelerating it here would fight
-						// that owner rather than adding weight to it.
-						if (body.Kind != BodyKind::Dynamic) {
-							return;
-						}
-						motion.Linear = motion.Linear + acceleration * delta;
+				const auto fall = [acceleration, delta](ecs::Entity, Motion &motion, const RigidBody &body) {
+					// Dynamic only. A static or kinematic body is moved by
+					// whatever owns it, and accelerating it here would fight
+					// that owner rather than adding weight to it.
+					if (body.Kind != BodyKind::Dynamic) {
+						return;
 					}
-				);
+					motion.Linear = motion.Linear + acceleration * delta;
+				};
+				store.Query<Motion, const RigidBody>().With<Simulated>().Without<OutsideWorld>().Each(fall);
+				// Bodies in a physics-enabled ViewportFrame fall under the same
+				// gravity in their own physics world. The world's gravity is
+				// read-only configuration every root shares. A frame inside
+				// Workspace has its bodies in the walk above already.
+				store.Query<Motion, const RigidBody>()
+					.With<Simulated, PhysicsRootMember, OutsideWorld>()
+					.Each(fall);
 			},
 			ecs::SystemOrder{{}, {}, {}, {"character.step"}}
 		);

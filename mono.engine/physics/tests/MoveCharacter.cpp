@@ -3,7 +3,8 @@
 // Every case builds its own small world, indexes it, and moves a capsule the
 // size of the R6 root (radius 1, half segment 1.5) the way a motor would: a
 // constant walk, gravity while airborne, and the previous move's ground as the
-// next move's support.
+// next move's support. Walking a whole course of ledge, ramp and too-steep
+// face is `tests/e2e/CharacterCourse.cpp`.
 
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/Broadphase.hpp>
@@ -20,9 +21,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
-#include <cmath>
 #include <cstring>
-#include <numbers>
 
 TEST_SUITE_ID("engine.physics.movecharacter")
 TEST_TIER("fast")
@@ -202,36 +201,6 @@ TEST_CASE("a ledge one StepHeight tall is climbed and a taller one is not", "[ph
 	}
 }
 
-TEST_CASE("a slope below MaxSlopeAngle is walked up and one above it is not", "[physics][characters]") {
-	const float degrees = GENERATE(30.0f, 65.0f);
-	const float radians = degrees * std::numbers::pi_v<float> / 180.0f;
-	World world;
-	world.Floor();
-	// A ramp rising toward +X from x 4: a long box turned about Z, its top face
-	// passing through (4, 0, 0).
-	const float length = 40.0f;
-	const Vector3 up{-std::sin(radians), std::cos(radians), 0.0f};
-	const Vector3 along{std::cos(radians), std::sin(radians), 0.0f};
-	const Vector3 centre = Vector3{4.0f, 0.0f, 0.0f} + along * (length * 0.5f) - up * 1.0f;
-	world.Box(
-		Vector3{length, 2.0f, 20.0f},
-		CFrame(centre) * CFrame::FromAxisAngle(Vector3{0.0f, 0.0f, 1.0f}, radians)
-	);
-	world.Index();
-
-	CFrame frame = World::Standing(Vector3{0.0f, 0.0f, 0.0f});
-	const CharacterMoveResult result = Walk(world, frame, Vector3{6.0f, 0.0f, 0.0f}, 120);
-
-	if (degrees < 53.0f) {
-		CHECK(FeetOf(frame) > 2.0f);
-		CHECK(result.Grounded);
-		CHECK(result.GroundNormal.Y == Approx(std::cos(radians)).margin(1e-2f));
-	} else {
-		CHECK(FeetOf(frame) < 1.0f);
-		CHECK(frame.Position.X < 5.0f);
-	}
-}
-
 TEST_CASE("a ceiling takes a rise away and the capsule falls back", "[physics][characters]") {
 	World world;
 	world.Floor();
@@ -349,21 +318,4 @@ TEST_CASE("the same move twice gives the same bytes", "[physics][characters]") {
 	CHECK(std::memcmp(&a.Velocity, &b.Velocity, sizeof(Vector3)) == 0);
 	CHECK(a.GroundEntity == b.GroundEntity);
 	CHECK(a.HitCount == b.HitCount);
-}
-
-TEST_CASE("walking off a pad taller than the snap falls to the floor below", "[physics][characters]") {
-	World world;
-	world.Floor();
-	// A 1 m pad, twice the default GroundSnapDistance.
-	world.Box(Vector3{14.0f, 1.0f, 14.0f}, Vector3{0.0f, 0.5f, 0.0f});
-	world.Index();
-
-	CFrame frame = World::Standing(Vector3{0.0f, 1.0f, 0.0f});
-	CharacterMoveParams params;
-	params.GroundSnapDistance = 0.5f;
-	const CharacterMoveResult result = Walk(world, frame, Vector3{0.0f, 0.0f, -8.0f}, 120, params);
-
-	CHECK(frame.Position.Z < -12.0f);
-	CHECK(FeetOf(frame) == Approx(0.0f).margin(0.02f));
-	CHECK(result.Grounded);
 }

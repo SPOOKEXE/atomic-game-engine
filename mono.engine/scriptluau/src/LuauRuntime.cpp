@@ -8,12 +8,14 @@
 #include <engine/core/Profiling.hpp>
 #include <engine/scene/AuthoredAffordance.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/Tagging.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
 #include <engine/script/AffordanceService.hpp>
 #include <engine/script/DataScriptExecutor.hpp>
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/ParticleEvents.hpp>
+#include <engine/script/SkinContactEvents.hpp>
 #include <engine/script/RemoteEvent.hpp>
 #include <engine/script/RequirePath.hpp>
 #include <engine/script/Runtime.hpp>
@@ -1595,6 +1597,14 @@ namespace engine::script {
 			}
 		}
 		{
+			// Contactors that began pressing a SkinContact, as the presenting side read them back.
+			ENGINE_PROFILE_CAT("script skin contacts", core::ProfileCategory::Script);
+			for (const scene::SkinContactTouch &touch : TakeSkinContactTouches(Store, SkinContactCursor)) {
+				PushInstanceValue(State, touch.Contactor);
+				note(FireSignal(State, SignalKind::SkinContactTouched, touch.Contact, 1));
+			}
+		}
+		{
 			// Interactions `AffordanceService:Interact` accepted since the last barrier.
 			ENGINE_PROFILE_CAT("script affordance interactions", core::ProfileCategory::Script);
 			for (const scene::AffordanceInteraction &interaction :
@@ -1666,6 +1676,41 @@ namespace engine::script {
 			// they usually explain.
 			ENGINE_PROFILE_CAT("script character states", core::ProfileCategory::Script);
 			note(PumpCharacterStates(State, CharacterStateCursor));
+		}
+		{
+			// `CollectionService`'s tag edges, after the tree so a handler
+			// finds the instance where its tree signals already put it.
+			ENGINE_PROFILE_CAT("script tags", core::ProfileCategory::Script);
+			for (const scene::TagChange &change : scene::TakeTagChanges(Store, TagChangeCursor)) {
+				const std::string_view tag = change.Tag.Text();
+				switch (change.Kind) {
+				case scene::TagChangeKind::InstanceAdded:
+				case scene::TagChangeKind::InstanceRemoved:
+					// A handler earlier in this loop may have destroyed it.
+					if (!Store.Alive(change.Instance)) break;
+					PushInstanceValue(State, change.Instance);
+					note(FireSignal(
+						State,
+						change.Kind == scene::TagChangeKind::InstanceAdded ? SignalKind::CollectionInstanceAdded
+																		   : SignalKind::CollectionInstanceRemoved,
+						ecs::NULL_ENTITY,
+						1,
+						change.Tag
+					));
+					break;
+				case scene::TagChangeKind::TagRegistered:
+				case scene::TagChangeKind::TagReleased:
+					lua_pushlstring(State, tag.data(), tag.size());
+					note(FireSignal(
+						State,
+						change.Kind == scene::TagChangeKind::TagRegistered ? SignalKind::CollectionTagAdded
+																		   : SignalKind::CollectionTagRemoved,
+						ecs::NULL_ENTITY,
+						1
+					));
+					break;
+				}
+			}
 		}
 		{
 			// **Still inside step 2 - "what the previous barrier recorded" -

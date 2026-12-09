@@ -451,3 +451,100 @@ TEST_CASE("tracks in one sync group follow the heaviest track's phase", "[scene]
 	CHECK(Step(store, 0.3f).empty());
 	CHECK(store.Get<AnimationTrack>(follower)->TimePosition == Catch::Approx(1.8f));
 }
+
+// The default `Land` clip puts its footstep at time zero, so the step that
+// leaves the start has to report it; a looped clip's wrap reports it after.
+TEST_CASE("a marker at a clip's start fires as the track leaves it", "[scene][animation]") {
+	RegisterSceneClasses();
+	Store store("animation_test.start-marker");
+	using Kind = AnimationEventKind;
+	const TimedRig land = MakeTimedRig(store, "animation_test.start.land", 0.5f, {{Name("Footstep"), 0.0f}});
+	(void)MakeTrack(store, land, false, 1.0f);
+	CHECK(Step(store, 0.1f) == decltype(Step(store, 0.0f)){{Kind::MarkerReached, "Footstep", 0}});
+	CHECK(Step(store, 0.1f).empty());
+
+	Store looping("animation_test.start-marker.looped");
+	const TimedRig walk =
+		MakeTimedRig(looping, "animation_test.start.walk", 1.0f, {{Name("Footstep"), 0.0f}});
+	(void)MakeTrack(looping, walk, true, 1.0f);
+	CHECK(Step(looping, 0.5f) == decltype(Step(looping, 0.0f)){{Kind::MarkerReached, "Footstep", 0}});
+	CHECK(
+		Step(looping, 0.6f) ==
+		decltype(Step(store, 0.0f)){{Kind::DidLoop, "", 1}, {Kind::MarkerReached, "Footstep", 1}}
+	);
+}
+
+// `Animate` plays the unlooped `Jump` on every jump; a replay after the clip
+// ended at full weight must fade in again, not pop.
+TEST_CASE("a track replayed after it finished fades in from zero", "[scene][animation]") {
+	RegisterSceneClasses();
+	Store store("animation_test.replay");
+	const TimedRig jump = MakeTimedRig(store, "animation_test.replay.jump", 0.5f, {});
+	const Entity track = MakeTrack(store, jump, false, 1.0f);
+	(void)Step(store, 1.0f);
+	REQUIRE_FALSE(store.Get<AnimationTrack>(track)->Playing);
+	REQUIRE(engine::scene::PlayAnimationTrack(store, track, 0.4f, 1.0f, 1.0f));
+	(void)Step(store, 0.1f);
+	CHECK(store.Get<AnimationTrack>(track)->Weight == Catch::Approx(0.25f));
+
+	// A stopping track played again fades from where it is: a tenth of the
+	// way from 0.25 to zero.
+	REQUIRE(engine::scene::StopAnimationTrack(store, track, 1.0f));
+	(void)Step(store, 0.1f);
+	REQUIRE(engine::scene::PlayAnimationTrack(store, track, 1.0f, 1.0f, 1.0f));
+	CHECK(store.Get<AnimationTrack>(track)->Weight == Catch::Approx(0.225f));
+}
+
+// A fade takes its FadeTime from whatever weight it starts at, so a crossfade
+// interrupted half way to a third track keeps the weights summing to one
+// instead of sagging toward the bind pose.
+TEST_CASE(
+	"a fade takes its whole fade time and an interrupted crossfade keeps its total", "[scene][animation]"
+) {
+	RegisterSceneClasses();
+	Store store("animation_test.fade-time");
+	TimedRig rig = MakeTimedRig(store, "animation_test.fade.a", 1.0f, {});
+	const Entity first = MakeTrack(store, rig, true, 1.0f);
+	store.GetMutable<AnimationTrack>(first)->WeightTarget = 0.6f;
+	(void)Step(store, 0.1f);
+	REQUIRE(store.Get<AnimationTrack>(first)->Weight == Catch::Approx(0.6f));
+	REQUIRE(engine::scene::StopAnimationTrack(store, first, 0.5f));
+	(void)Step(store, 0.25f);
+	CHECK(store.Get<AnimationTrack>(first)->Weight == Catch::Approx(0.3f));
+	CHECK(store.Get<AnimationTrack>(first)->Playing);
+	(void)Step(store, 0.25f);
+	CHECK(store.Get<AnimationTrack>(first)->Weight == 0.0f);
+	CHECK_FALSE(store.Get<AnimationTrack>(first)->Playing);
+
+	// A at 0.6 and B at 0.4 when C takes over, all over 0.4 seconds.
+	const Entity a = MakeTrack(store, rig, true, 1.0f);
+	const Entity b = MakeTrack(store, rig, true, 1.0f);
+	const Entity c = MakeTrack(store, rig, true, 1.0f);
+	(void)Step(store, 0.1f);
+	REQUIRE(engine::scene::AdjustAnimationTrackWeight(store, a, 0.6f, 0.0f));
+	REQUIRE(engine::scene::AdjustAnimationTrackWeight(store, b, 0.4f, 0.0f));
+	REQUIRE(engine::scene::StopAnimationTrack(store, c, 0.0f));
+	(void)Step(store, 0.1f);
+	REQUIRE(engine::scene::StopAnimationTrack(store, a, 0.4f));
+	REQUIRE(engine::scene::StopAnimationTrack(store, b, 0.4f));
+	REQUIRE(engine::scene::PlayAnimationTrack(store, c, 0.4f, 1.0f, 1.0f));
+	const auto total = [&] {
+		float sum = 0.0f;
+		for (const Entity track : {a, b, c})
+			sum += store.Get<AnimationTrack>(track)->Weight;
+		return sum;
+	};
+	for (int tick = 0; tick < 4; tick++) {
+		(void)Step(store, 0.05f);
+		CHECK(total() == Catch::Approx(1.0f).margin(1e-4));
+	}
+	// Sending the target C is already fading to does not restart its fade.
+	REQUIRE(engine::scene::AdjustAnimationTrackWeight(store, c, 1.0f, 0.4f));
+	for (int tick = 0; tick < 4; tick++) {
+		(void)Step(store, 0.05f);
+		CHECK(total() == Catch::Approx(1.0f).margin(1e-4));
+	}
+	CHECK(store.Get<AnimationTrack>(c)->Weight == 1.0f);
+	CHECK_FALSE(store.Get<AnimationTrack>(a)->Playing);
+	CHECK_FALSE(store.Get<AnimationTrack>(b)->Playing);
+}

@@ -1,0 +1,222 @@
+// The Collection Tags plugin that ships with Studio, loaded headless from the
+// bundled plugin folder and driven through its own panel.
+
+#include <engine/ecs/Attributes.hpp>
+#include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Store.hpp>
+#include <engine/game/Game.hpp>
+#include <engine/gui/Services.hpp>
+#include <engine/parallel/Process.hpp>
+#include <engine/scene/Part.hpp>
+#include <engine/scene/Services.hpp>
+#include <engine/scene/Tagging.hpp>
+#include <engine/script/Runtime.hpp>
+#include <engine/testing/Suite.hpp>
+#include <engine/world/Universe.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <string>
+#include <studio/Config.hpp>
+#include <studio/Editor.hpp>
+#include <studio/Plugins.hpp>
+
+TEST_SUITE_ID("studio.collection_tags")
+TEST_DEPENDS("studio.plugins")
+
+using engine::core::Name;
+using engine::ecs::Entity;
+using engine::ecs::NULL_ENTITY;
+using engine::ecs::Store;
+using studio::LoadedPlugin;
+
+namespace {
+	// A bundled folder holding a copy of the plugin, and a config root of its own.
+	struct Install {
+		std::filesystem::path Root;
+
+		Install() {
+			Root = std::filesystem::temp_directory_path() /
+				   ("atomic-collection-tags-" + std::to_string(engine::parallel::CurrentProcessId()));
+			std::filesystem::remove_all(Root);
+			std::filesystem::create_directories(Root / "bundled");
+			std::filesystem::copy(
+				std::filesystem::path(STUDIO_EXAMPLE_PLUGINS) / "collection-tags",
+				Root / "bundled" / "collection-tags",
+				std::filesystem::copy_options::recursive
+			);
+			studio::SetConfigRoot(Root / "config");
+			studio::SetBundledPluginRoot(Root / "bundled");
+		}
+
+		~Install() {
+			studio::SetBundledPluginRoot({});
+			studio::SetConfigRoot({});
+			std::filesystem::remove_all(Root);
+		}
+	};
+
+	bool Run(LoadedPlugin &plugin, const std::string &source) {
+		const bool ran = plugin.Vm->Run(source, "test");
+		if (!ran) UNSCOPED_INFO(plugin.Vm->LastError());
+		return ran;
+	}
+
+	// Finds the tag's row in the panel, so each check reads what a person sees.
+	constexpr const char *PANEL = R"(
+		local CollectionService = game:GetService('CollectionService')
+		local Selection = game:GetService('Selection')
+		local TagManager = require(plugin:FindFirstChild('TagManager'))
+		local a = workspace:FindFirstChild('A')
+		local b = workspace:FindFirstChild('B')
+		local c = workspace:FindFirstChild('C')
+		local function row(name)
+			local widget = game:GetService('PluginGuiService'):FindFirstChild('CollectionTags', true)
+			assert(widget, 'no widget')
+			local found = widget:FindFirstChild('Root'):FindFirstChild('List'):FindFirstChild(name)
+			assert(found, 'no row for ' .. name)
+			return found
+		end
+	)";
+}
+
+TEST_CASE(
+	"the bundled Collection Tags plugin tags the selection and keeps its colours in the place",
+	"[studio][plugins][tags]"
+) {
+	engine::scene::EnsureClassTree();
+	Install install;
+	studio::Editor editor;
+	editor.Universe = std::make_unique<engine::world::Universe>();
+	editor.Active = editor.Universe->Create({.Name = Name("collection-tags")});
+	editor.SelectionWorld = editor.Active;
+	editor.Universe->Enter(editor.Active, [](Store &store) {
+		const Entity workspace = engine::scene::InstallServices(store);
+		(void)engine::gui::InstallGuiServices(store);
+		for (const char *name : {"A", "B", "C"})
+			REQUIRE(store.SetParent(store.CreateInstance(engine::scene::PartClass(), name), workspace));
+	});
+
+	editor.LoadPlugins();
+	REQUIRE(editor.ScriptPlugins.size() == 1);
+	LoadedPlugin &plugin = editor.ScriptPlugins.front();
+	INFO(plugin.Error);
+	REQUIRE(plugin.Running);
+	CHECK(plugin.Bundled);
+	CHECK(plugin.Manifest.Id == "atomic.collection-tags");
+	REQUIRE(plugin.Toolbars.size() == 1);
+	REQUIRE(plugin.Toolbars.front().Buttons.size() == 1);
+	REQUIRE(plugin.Widgets.size() == 1);
+	CHECK_FALSE(plugin.Widgets.front().Open);
+	// Its button joins Studio's View tab and its widget is a Window menu row.
+	CHECK(plugin.Toolbars.front().Tab == "atomic.default-studio/view");
+	CHECK(plugin.Widgets.front().WindowsMenuSection == "General");
+
+	// Opening it the way the Window menu does lights the button on the next beat.
+	const auto beat = [&] { editor.PumpPlugins(1.0f / 60.0f); };
+	plugin.Widgets.front().Open = true;
+	beat();
+	CHECK(plugin.Toolbars.front().Buttons.front().Active);
+	plugin.Widgets.front().Open = false;
+	beat();
+	CHECK_FALSE(plugin.Toolbars.front().Buttons.front().Active);
+
+	// Its toolbar button opens the panel.
+	REQUIRE(plugin.Vm->FireHostEvent(plugin.Toolbars.front().Buttons.front().Instance, "Click", {}));
+	beat();
+	REQUIRE(Run(plugin, std::string(PANEL) + R"(
+		assert(TagManager.Create('Door') == 'Door')
+		Selection:Set({ a, b })
+	)"));
+	beat();
+
+	// The row's box tags the whole selection, then shows a partial selection,
+	// then takes the tag off everything selected.
+	REQUIRE(Run(plugin, std::string(PANEL) + R"(
+		local apply = row('Door'):FindFirstChild('Apply')
+		assert(apply.Text == '', apply.Text)
+		apply:EmulateClick()
+		assert(CollectionService:HasTag(a, 'Door') and CollectionService:HasTag(b, 'Door'))
+		assert(not CollectionService:HasTag(c, 'Door'))
+	)"));
+	beat();
+	REQUIRE(Run(plugin, std::string(PANEL) + R"(
+		assert(row('Door'):FindFirstChild('Apply').Text == 'x')
+		Selection:Set({ a, c })
+	)"));
+	beat();
+	REQUIRE(Run(plugin, std::string(PANEL) + R"(
+		local apply = row('Door'):FindFirstChild('Apply')
+		assert(apply.Text == '-', apply.Text)
+		apply:EmulateClick()
+		assert(CollectionService:HasTag(c, 'Door'))
+		Selection:Set({ a, b, c })
+	)"));
+	beat();
+	REQUIRE(Run(plugin, std::string(PANEL) + R"(
+		local apply = row('Door'):FindFirstChild('Apply')
+		assert(apply.Text == 'x', apply.Text)
+		apply:EmulateClick()
+		for _, part in { a, b, c } do
+			assert(not CollectionService:HasTag(part, 'Door'))
+		end
+		assert(TagManager.Apply({ b }, 'Door', true) == 1)
+		TagManager.Set('Door', 'Color', Color3.fromRGB(10, 200, 30))
+		TagManager.Set('Door', 'DrawType', 'Sphere')
+	)"));
+	beat();
+	REQUIRE(Run(plugin, std::string(PANEL) + R"(
+		local swatch = row('Door'):FindFirstChild('Visible')
+		assert(swatch.BackgroundColor3:ToHex() == '0ac81e', swatch.BackgroundColor3:ToHex())
+		local drawn = plugin:FindFirstChild('Adornments'):GetChildren()
+		assert(#drawn == 1 and drawn[1]:IsA('SphereHandleAdornment'), #drawn)
+	)"));
+
+	// The settings live in the place: a document of ServerStorage carries the
+	// Configuration, its colour and the tag on the part.
+	std::string document;
+	editor.Universe->Enter(editor.Active, [&](Store &store) {
+		const Entity storage =
+			engine::scene::ServiceOf(store, engine::ecs::Classes::Find(Name("ServerStorage")));
+		REQUIRE(storage != NULL_ENTITY);
+		const Entity list = store.FindFirstChild(storage, "TagList");
+		REQUIRE(list != NULL_ENTITY);
+		const Entity part = store.FindFirstChild(engine::scene::WorkspaceOf(store), "B");
+		REQUIRE(store.SetParent(part, list));
+		document = engine::game::WriteInstanceDocument(store, list);
+	});
+	REQUIRE_FALSE(document.empty());
+
+	Store copy("collection-tags-copy");
+	std::string error;
+	const Entity list = engine::game::ReadInstanceDocument(copy, document, NULL_ENTITY, error);
+	INFO(error);
+	REQUIRE(copy.Alive(list));
+	const Entity config = copy.FindFirstChild(list, "Door");
+	REQUIRE(config != NULL_ENTITY);
+	CHECK(copy.IsA(config, engine::ecs::Classes::Find(Name("Configuration"))));
+	engine::ecs::AttributeValue color;
+	REQUIRE(engine::ecs::GetAttribute(copy, config, Name("Color"), color));
+	REQUIRE(color.Type == engine::ecs::PropertyType::Color3);
+	CHECK(color.Color3.ToHex() == "0ac81e");
+	engine::ecs::AttributeValue draw;
+	REQUIRE(engine::ecs::GetAttribute(copy, config, Name("DrawType"), draw));
+	CHECK(draw.String == "Sphere");
+	const Entity part = copy.FindFirstChild(list, "B");
+	REQUIRE(part != NULL_ENTITY);
+	CHECK(engine::scene::HasTag(copy, part, Name("Door")));
+
+	// An installed plugin with the same id takes the bundled one's place.
+	const auto installed = install.Root / "config" / "plugins" / "my-tags";
+	std::filesystem::create_directories(installed);
+	std::ofstream(installed / "plugin.json") << R"({"name":"My Tags","id":"atomic.collection-tags"})";
+	std::ofstream(installed / "main.luau") << "local x = 1\n";
+	editor.LoadPlugins();
+	REQUIRE(editor.ScriptPlugins.size() == 1);
+	CHECK_FALSE(editor.ScriptPlugins.front().Bundled);
+	CHECK(editor.ScriptPlugins.front().Manifest.Name == "My Tags");
+	CHECK(editor.ScriptPlugins.front().Shadows.filename() == "collection-tags");
+}

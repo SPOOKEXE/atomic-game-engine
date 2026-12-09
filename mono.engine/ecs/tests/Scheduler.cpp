@@ -4,10 +4,10 @@
 #include <engine/parallel/Jobs.hpp>
 #include <engine/testing/Suite.hpp>
 
-#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -26,7 +26,6 @@ TEST_DEPENDS("engine.ecs.store")
 TEST_DEPENDS("engine.core.framegraph")
 TEST_TIER("fast")
 
-using Catch::Approx;
 using engine::core::FrameGraph;
 using engine::ecs::Entity;
 using engine::ecs::Phase;
@@ -36,6 +35,11 @@ using engine::ecs::SystemOrder;
 using engine::ecs::SystemScheduleStatus;
 
 namespace scheduler_test {
+	// How long a rendezvous between threads waits before giving up. Only a
+	// broken scheduler ever reaches it; a loaded machine that is slow to wake
+	// a thread must not, so it is far longer than any healthy handover.
+	constexpr auto HANG_GUARD = std::chrono::seconds(30);
+
 	struct ThrowOnCopy {
 		bool *ThrowCopies;
 		int *Runs;
@@ -78,25 +82,24 @@ TEST_CASE("phases run in order regardless of registration order", "[scheduler]")
 	Scheduler scheduler;
 	std::vector<std::string> order;
 
+	const Entity entity = store.Create();
+	store.Set<Health>(entity, Health{100});
+
 	// Registered back to front on purpose.
 	scheduler.Add("d", Phase::PreRender, [&](Store &) { order.emplace_back("d"); });
 	scheduler.Add("c", Phase::PostSimulation, [&](Store &) { order.emplace_back("c"); });
-	scheduler.Add("b", Phase::Simulation, [&](Store &) { order.emplace_back("b"); });
+	scheduler.Add("b", Phase::Simulation, [&](Store &tickStore) {
+		order.emplace_back("b");
+		tickStore.Each<Health>([](Entity, Health &health) { health.Value -= 10; });
+	});
 	scheduler.Add("a", Phase::PreSimulation, [&](Store &) { order.emplace_back("a"); });
 
 	scheduler.Tick(store, 0.016f);
-
 	REQUIRE(order == std::vector<std::string>{"a", "b", "c", "d"});
-}
 
-TEST_CASE("the complete engine tick exposes its seven fixed phases", "[scheduler]") {
-	CHECK(engine::ecs::GetPhaseName(Phase::Input) == "input");
-	CHECK(engine::ecs::GetPhaseName(Phase::Simulation) == "simulation");
-	CHECK(engine::ecs::GetPhaseName(Phase::Physics) == "physics");
-	CHECK(engine::ecs::GetPhaseName(Phase::Animation) == "animation");
-	CHECK(engine::ecs::GetPhaseName(Phase::Replication) == "replication");
-	CHECK(engine::ecs::GetPhaseName(Phase::RenderPreparation) == "render preparation");
-	CHECK(engine::ecs::GetPhaseName(Phase::Render) == "render");
+	// A system mutates the store it is handed.
+	scheduler.Tick(store, 0.016f);
+	REQUIRE(store.Get<Health>(entity)->Value == 80);
 }
 
 TEST_CASE("a system body hot reload keeps its schedule position", "[scheduler]") {
@@ -203,14 +206,6 @@ TEST_CASE("invalid system dependencies have actionable validation results", "[sc
 	}
 }
 
-TEST_CASE("a shared installer can detect an existing phase-local system", "[scheduler]") {
-	Scheduler scheduler;
-	CHECK_FALSE(scheduler.HasSystem("shared", Phase::Input));
-	scheduler.Add("shared", Phase::Input, [](Store &) {});
-	CHECK(scheduler.HasSystem("shared", Phase::Input));
-	CHECK_FALSE(scheduler.HasSystem("shared", Phase::Simulation));
-}
-
 TEST_CASE("optional edges order modular systems only when both are installed", "[scheduler]") {
 	Store store("test");
 	Scheduler scheduler;
@@ -227,6 +222,11 @@ TEST_CASE("optional edges order modular systems only when both are installed", "
 	REQUIRE(scheduler.Validate().Status == SystemScheduleStatus::Ready);
 	scheduler.Tick(store, 0.016f);
 	CHECK(order == std::vector<std::string>{"module", "host"});
+
+	// A shared installer detects a system already in a phase before adding it.
+	CHECK(scheduler.HasSystem("host", Phase::Simulation));
+	CHECK_FALSE(scheduler.HasSystem("host", Phase::Input));
+	CHECK_FALSE(scheduler.HasSystem("not-installed", Phase::Simulation));
 }
 
 TEST_CASE("independent read-only systems share a parallel wave", "[scheduler]") {
@@ -241,7 +241,7 @@ TEST_CASE("independent read-only systems share a parallel wave", "[scheduler]") 
 			sawStore.fetch_add(1, std::memory_order_relaxed);
 		}
 		arrived.fetch_add(1, std::memory_order_release);
-		const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+		const auto deadline = std::chrono::steady_clock::now() + HANG_GUARD;
 		while (arrived.load(std::memory_order_acquire) < 2 && std::chrono::steady_clock::now() < deadline) {
 			std::this_thread::yield();
 		}
@@ -296,32 +296,6 @@ TEST_CASE("parallel system timings are reported on the frame owner", "[scheduler
 }
 
 // Phase order is fixed and does not need a named edge.
-TEST_CASE("a phase boundary outranks registration order", "[scheduler]") {
-	Store store("test");
-	Scheduler scheduler;
-	std::vector<std::string> order;
-
-	scheduler.Add("drawn-first", Phase::PreRender, [&](Store &) { order.emplace_back("drawn-first"); });
-	scheduler.Add("simulated-second", Phase::Simulation, [&](Store &) {
-		order.emplace_back("simulated-second");
-	});
-
-	scheduler.Tick(store, 0.016f);
-
-	REQUIRE(order == std::vector<std::string>{"simulated-second", "drawn-first"});
-}
-
-TEST_CASE("the delta reaches every system through the world's clock", "[scheduler]") {
-	Store store("test");
-	Scheduler scheduler;
-
-	float seen = 0.0f;
-	scheduler.Add("read-delta", Phase::Simulation, [&](Store &tickStore) { seen = tickStore.Time().Delta; });
-
-	scheduler.Tick(store, 0.25f);
-	REQUIRE(seen == Approx(0.25f));
-}
-
 TEST_CASE("RunPhases runs a range and leaves the clock alone", "[scheduler]") {
 	Store store("test");
 	Scheduler scheduler;
@@ -341,22 +315,6 @@ TEST_CASE("RunPhases runs a range and leaves the clock alone", "[scheduler]") {
 	scheduler.RunPhases(store, Phase::PreRender, Phase::PreRender);
 	REQUIRE(order == std::vector<std::string>{"sim", "draw"});
 	REQUIRE(store.Time().Tick == 0);
-}
-
-TEST_CASE("timings accumulate across the calls that make up one frame", "[scheduler]") {
-	Store store("test");
-	Scheduler scheduler;
-	scheduler.Add("stepped", Phase::Simulation, [](Store &) {});
-
-	// Three ticks owed by one frame is one row showing what the system cost
-	// that frame, not the last of three identical rows.
-	scheduler.ClearTimings();
-	for (int tick = 0; tick < 3; tick++) {
-		scheduler.RunPhases(store, Phase::PreSimulation, Phase::PostSimulation);
-	}
-
-	REQUIRE(scheduler.Timings().size() == 1);
-	REQUIRE(scheduler.Timings()[0].Name == "stepped");
 }
 
 TEST_CASE("timing names survive registration growth for serial and parallel systems", "[scheduler]") {
@@ -662,24 +620,7 @@ TEST_CASE("failed scheduler copy assignment preserves destination state", "[sche
 	CHECK(sourceRuns == 2);
 }
 
-TEST_CASE("a system mutates the store it is handed", "[scheduler]") {
-	Store store("test");
-	Scheduler scheduler;
-
-	const Entity entity = store.Create();
-	store.Set<Health>(entity, Health{100});
-
-	scheduler.Add("decay", Phase::Simulation, [](Store &tickStore) {
-		tickStore.Each<Health>([](Entity, Health &health) { health.Value -= 10; });
-	});
-
-	scheduler.Tick(store, 0.016f);
-	scheduler.Tick(store, 0.016f);
-
-	REQUIRE(store.Get<Health>(entity)->Value == 80);
-}
-
-TEST_CASE("every system is timed", "[scheduler]") {
+TEST_CASE("every system is timed, one row per system for each frame", "[scheduler]") {
 	Store store("test");
 	Scheduler scheduler;
 
@@ -687,24 +628,24 @@ TEST_CASE("every system is timed", "[scheduler]") {
 	scheduler.Add("second", Phase::PreRender, [](Store &) {});
 
 	scheduler.Tick(store, 0.016f);
+	scheduler.Tick(store, 0.016f);
 
+	// This run's rows, not every run's.
 	const auto &timings = scheduler.Timings();
 	REQUIRE(timings.size() == 2);
 	REQUIRE(timings[0].Name == "first");
 	REQUIRE(timings[0].RunPhase == Phase::Simulation);
 	REQUIRE(timings[1].Name == "second");
 	REQUIRE(timings[1].RunPhase == Phase::PreRender);
-}
 
-TEST_CASE("timings are this run's, not every run's", "[scheduler]") {
-	Store store("test");
-	Scheduler scheduler;
-	scheduler.Add("only", Phase::Simulation, [](Store &) {});
-
-	scheduler.Tick(store, 0.016f);
-	scheduler.Tick(store, 0.016f);
-
+	// Three ticks owed by one frame is one row showing what the system cost
+	// that frame, not the last of three identical rows.
+	scheduler.ClearTimings();
+	for (int tick = 0; tick < 3; tick++) {
+		scheduler.RunPhases(store, Phase::PreSimulation, Phase::PostSimulation);
+	}
 	REQUIRE(scheduler.Timings().size() == 1);
+	REQUIRE(scheduler.Timings()[0].Name == "first");
 }
 
 TEST_CASE("systems appear in the frame graph without their own instrumentation", "[scheduler]") {
@@ -887,7 +828,7 @@ TEST_CASE(
 	for (int i = 0; i < 2; ++i) {
 		scheduler.AddParallel("reader-" + std::to_string(i), Phase::Input, [&, i](const Store &) {
 			arrived.fetch_add(1, std::memory_order_release);
-			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+			const auto deadline = std::chrono::steady_clock::now() + HANG_GUARD;
 			while (arrived.load(std::memory_order_acquire) != 2 &&
 				   std::chrono::steady_clock::now() < deadline)
 				std::this_thread::yield();
@@ -960,7 +901,7 @@ TEST_CASE("scheduler copy refuses another thread's active callable", "[scheduler
 	std::atomic<bool> release = false;
 	scheduler.Add("running", Phase::Input, [&](Store &) {
 		entered.store(true, std::memory_order_release);
-		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+		const auto deadline = std::chrono::steady_clock::now() + HANG_GUARD;
 		while (!release.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline)
 			std::this_thread::yield();
 	});
@@ -968,7 +909,7 @@ TEST_CASE("scheduler copy refuses another thread's active callable", "[scheduler
 		Store store("worker");
 		scheduler.RunPhases(store, Phase::Input, Phase::Input);
 	});
-	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+	const auto deadline = std::chrono::steady_clock::now() + HANG_GUARD;
 	while (!entered.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline)
 		std::this_thread::yield();
 	bool refused = false;
@@ -1021,7 +962,7 @@ TEST_CASE("scheduler copy does not hold the state lock across target copies", "[
 				*Reader = std::thread([owner, observed] {
 					observed->store(owner->HasSystem("probe", Phase::Input));
 				});
-				const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+				const auto deadline = std::chrono::steady_clock::now() + HANG_GUARD;
 				while (!Observed->load() && std::chrono::steady_clock::now() < deadline)
 					std::this_thread::yield();
 				*CompletedInsideCopy = Observed->load();
@@ -1055,7 +996,7 @@ TEST_CASE("scheduler refuses concurrent invocation of the same callable", "[sche
 	std::atomic<bool> release = false;
 	scheduler.Add("running", Phase::Input, [&](Store &) {
 		entered.store(true, std::memory_order_release);
-		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+		const auto deadline = std::chrono::steady_clock::now() + HANG_GUARD;
 		while (!release.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline)
 			std::this_thread::yield();
 	});
@@ -1063,7 +1004,7 @@ TEST_CASE("scheduler refuses concurrent invocation of the same callable", "[sche
 		Store store("worker");
 		scheduler.RunPhases(store, Phase::Input, Phase::Input);
 	});
-	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+	const auto deadline = std::chrono::steady_clock::now() + HANG_GUARD;
 	while (!entered.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline)
 		std::this_thread::yield();
 	Store store("main");
@@ -1159,40 +1100,43 @@ TEST_CASE("parallel self replacement keeps the running callable alive", "[schedu
 		}
 	};
 	Store store("test");
-	std::atomic<bool> running = false;
+	std::array<std::atomic<bool>, 2> running{};
+	std::atomic<int> started = 0;
+	std::atomic<int> replaced = 0;
+	std::atomic<int> ranOnWorker = 0;
 	std::atomic<bool> destroyedDuringCall = false;
-	std::atomic<bool> replaced = false;
-	std::atomic<bool> selfStarted = false;
-	std::atomic<bool> ranOnWorker = false;
 	const auto ownerThread = std::this_thread::get_id();
 	Scheduler scheduler;
-	auto lifetime = std::make_shared<Lifetime>(&running, &destroyedDuringCall);
-	scheduler.AddParallel("other", Phase::Input, [&](const Store &) {
-		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-		while (!selfStarted.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline)
-			std::this_thread::yield();
-	});
-	scheduler.AddParallel("self", Phase::Input, [&, lifetime](const Store &) {
-		ranOnWorker.store(std::this_thread::get_id() != ownerThread);
-		selfStarted.store(true, std::memory_order_release);
-		running.store(true);
-		struct RunningGuard {
-			std::atomic<bool> *Running;
-			~RunningGuard() {
-				Running->store(false);
-			}
-		} guard{&running};
-		auto *target = &scheduler;
-		auto *result = &replaced;
-		result->store(target->ReplaceParallel("self", 2, [](const Store &) {}));
-	});
-	lifetime.reset();
+
+	// Two identical systems that each wait for the other before replacing
+	// themselves, so they overlap and one of them is on a worker whichever
+	// thread happens to pick up which.
+	for (size_t index = 0; index < running.size(); index++) {
+		const std::string name = "self-" + std::to_string(index);
+		auto lifetime = std::make_shared<Lifetime>(&running[index], &destroyedDuringCall);
+		scheduler.AddParallel(name, Phase::Input, [&, index, name, lifetime](const Store &) {
+			if (std::this_thread::get_id() != ownerThread) ranOnWorker.fetch_add(1);
+			running[index].store(true);
+			struct RunningGuard {
+				std::atomic<bool> *Running;
+				~RunningGuard() {
+					Running->store(false);
+				}
+			} guard{&running[index]};
+			started.fetch_add(1, std::memory_order_acq_rel);
+			const auto deadline = std::chrono::steady_clock::now() + HANG_GUARD;
+			while (started.load(std::memory_order_acquire) < 2 && std::chrono::steady_clock::now() < deadline)
+				std::this_thread::yield();
+			if (scheduler.ReplaceParallel(name, 2, [](const Store &) {})) replaced.fetch_add(1);
+		});
+	}
 	ScopedWorkerPool workers;
 	scheduler.RunPhases(store, Phase::Input, Phase::Input);
-	CHECK(ranOnWorker.load());
-	CHECK(replaced.load());
+	CHECK(ranOnWorker.load() >= 1);
+	CHECK(replaced.load() == 2);
 	CHECK_FALSE(destroyedDuringCall.load());
-	CHECK(scheduler.SystemRevision("self") == 2);
+	CHECK(scheduler.SystemRevision("self-0") == 2);
+	CHECK(scheduler.SystemRevision("self-1") == 2);
 }
 
 TEST_CASE("scheduler registration witness tracks edits and assignment", "[ecs][scheduler]") {

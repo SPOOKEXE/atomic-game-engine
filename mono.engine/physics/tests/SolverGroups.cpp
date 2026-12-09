@@ -968,9 +968,10 @@ TEST_CASE("a partitioned solve gives the same answer twice", "[solvergroups]") {
 	// twenty-three threads waiting on an object the process is about to destroy.
 	// `benchmarks/Integrate.cpp` pairs the two in a static guard for the same
 	// reason.
+	// A fixed three workers, so a one-CPU machine still dispatches.
 	struct Pool {
 		Pool() {
-			engine::parallel::Jobs::Start(0);
+			engine::parallel::Jobs::Start(3);
 		}
 		~Pool() {
 			engine::parallel::Jobs::Stop();

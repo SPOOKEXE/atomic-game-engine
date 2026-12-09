@@ -2,8 +2,6 @@
 
 #include "TissueLattice.hpp"
 
-#include "ParticleGeometry.hpp"
-
 #include <engine/deform/Lattice.hpp>
 
 #include <algorithm>
@@ -13,6 +11,10 @@
 namespace engine::deform::detail {
 
 	namespace {
+		float TissueLength(const Vector3 &v) {
+			return std::sqrt(v.MagnitudeSquared());
+		}
+
 		// The five tetrahedra of a cube's corners (0 to 7, bit 0 x, bit 1 y,
 		// bit 2 z). Only their sum is held, so neighbouring cells need not
 		// split the same way.
@@ -53,7 +55,7 @@ namespace engine::deform::detail {
 				c[2] = std::clamp(int(std::floor(local.Z)), 0, n - 1);
 			};
 			for (const Vector3 &p : rest) {
-				if (Length(p - input.Centre) >= input.Radius) continue;
+				if (TissueLength(p - input.Centre) >= input.Radius) continue;
 				int c[3];
 				cellOf(p, c);
 				kept[size_t((c[2] * n + c[1]) * n + c[0])] = 1;
@@ -84,7 +86,7 @@ namespace engine::deform::detail {
 			// Embed each vertex inside the sphere in its cell, blending out
 			// over the outer third of the radius.
 			for (size_t v = 0; v < rest.size(); ++v) {
-				const float distance = Length(rest[v] - input.Centre);
+				const float distance = TissueLength(rest[v] - input.Centre);
 				if (distance >= input.Radius) continue;
 				const float blend = std::clamp((1.0f - distance / input.Radius) * 3.0f, 0.0f, 1.0f);
 				if (blend <= lattice.Embeds[v].Blend) continue;

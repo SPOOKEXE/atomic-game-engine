@@ -10,6 +10,7 @@
 #include "../SecondSurfaceDepth.hpp"
 #include "TransparentLayerWork.hpp"
 #include "capture/ViewRecording.hpp"
+#include "diagnostics/GpuTransfers.hpp"
 #include "presentation/GpuDrawPackets.hpp"
 #include "resources/Tessellation.hpp"
 
@@ -170,7 +171,7 @@ namespace engine::render {
 			0,
 			static_cast<uint32_t>(plan.Entries.size() * sizeof(GpuTessellationPlan))
 		};
-		SDL_UploadToGPUBuffer(copy, &source, &destination, false);
+		gpu::UploadBuffer(copy, &source, &destination, false, "tessellation plans");
 		SDL_EndGPUCopyPass(copy);
 		if (State->Tessellation.Compute == nullptr)
 			State->Tessellation.Compute = State->LoadComputePipeline("tessellate.comp", 0, 3, 0, 3, 64, 1);
@@ -681,14 +682,16 @@ namespace engine::render {
 				encoder.VertexBuffers(0, &vertices, 1);
 				const SDL_GPUBufferBinding indices{State->Meshes.Indices(), 0};
 				encoder.IndexBuffer(indices, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+				SDL_GPUBuffer *deformed = State->MeshDeform ? State->MeshDeform->DrawBuffer() : nullptr;
 				SDL_GPUBuffer *const storage[]{
 					State->InstanceBuffer,
 					State->InstanceIndexBuffer,
 					State->SkinOffsetBuffer,
 					State->JointBuffer,
-					State->Meshes.Attributes()
+					State->Meshes.Attributes(),
+					deformed != nullptr ? deformed : State->Meshes.Attributes()
 				};
-				encoder.VertexStorage(0, storage, 5);
+				encoder.VertexStorage(0, storage, 6);
 				struct CaptureScope {
 					GpuDrawPacket *&Capture;
 					~CaptureScope() {

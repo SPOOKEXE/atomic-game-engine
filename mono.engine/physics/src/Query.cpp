@@ -1,6 +1,7 @@
 #include "ContactPairs.hpp"
 #include "ConvexQuery.hpp"
 #include "PipelineInternals.hpp"
+#include "RootScope.hpp"
 #include "ShapeRay.hpp"
 #include "ShapeSupport.hpp"
 #include "SolidShapes.hpp"
@@ -375,14 +376,17 @@ namespace engine::physics {
 			bool Valid = false;
 		};
 
-		Indexes IndexesOf(const ecs::Store &store) {
+		// The indexes of one physics root: a null `root`, or Workspace, is the
+		// primary root; a physics-enabled ViewportFrame is its own.
+		Indexes IndexesOf(const ecs::Store &store, ecs::Entity root = ecs::NULL_ENTITY) {
 			// **Through `PreparedWorld`, never `Store::Resource` directly.** A
 			// query is the one entry point a caller can reach before
 			// `PreparePhysicsWorld` has run, and the typed lookup would
 			// register the resource under the compiler's spelling in order to
 			// report that it was missing. `WorldResource.hpp` has the whole of
 			// it, including what that costs a snapshot.
-			const PhysicsWorld *world = PreparedWorld(store);
+			const PhysicsWorld *world =
+				root == ecs::NULL_ENTITY ? PreparedWorld(store) : WorldOfRoot(store, root);
 			if (world == nullptr) {
 				return Indexes{};
 			}
@@ -416,10 +420,11 @@ namespace engine::physics {
 			const ShapeInstance &volume,
 			const core::AABB &bound,
 			spatial::LayerMask mask,
-			std::span<ecs::Entity> found
+			std::span<ecs::Entity> found,
+			ecs::Entity root
 		) {
 			spatial::QueryResult result;
-			const Indexes indexes = IndexesOf(store);
+			const Indexes indexes = IndexesOf(store, root);
 			if (!indexes.Valid) {
 				return result;
 			}
@@ -453,7 +458,7 @@ namespace engine::physics {
 
 	std::optional<ColliderHit>
 	Raycast(const ecs::Store &store, const core::Ray &ray, float maxDistance, const RaycastFilter &filter) {
-		const Indexes indexes = IndexesOf(store);
+		const Indexes indexes = IndexesOf(store, filter.Root);
 		if (!indexes.Valid) {
 			return std::nullopt;
 		}
@@ -515,10 +520,14 @@ namespace engine::physics {
 	}
 
 	spatial::QueryResult OverlapBox(
-		const ecs::Store &store, const core::AABB &box, spatial::LayerMask mask, std::span<ecs::Entity> found
+		const ecs::Store &store,
+		const core::AABB &box,
+		spatial::LayerMask mask,
+		std::span<ecs::Entity> found,
+		ecs::Entity root
 	) {
 		const ShapeInstance volume{core::CFrame{box.Centre()}, box.Size() * 0.5f, scene::ShapeKind::Box};
-		return OverlapExact(store, volume, box, mask, found);
+		return OverlapExact(store, volume, box, mask, found, root);
 	}
 
 	void ColliderOccupancyBatch(
@@ -756,11 +765,12 @@ namespace engine::physics {
 		const core::CFrame &frame,
 		const core::Vector3 &halfExtent,
 		spatial::LayerMask mask,
-		std::span<ecs::Entity> found
+		std::span<ecs::Entity> found,
+		ecs::Entity root
 	) {
 		if (!(halfExtent.X >= 0.0f) || !(halfExtent.Y >= 0.0f) || !(halfExtent.Z >= 0.0f)) return {};
 		const ShapeInstance volume{frame, halfExtent, scene::ShapeKind::Box};
-		return OverlapExact(store, volume, core::OrientedBoxBounds(frame, halfExtent), mask, found);
+		return OverlapExact(store, volume, core::OrientedBoxBounds(frame, halfExtent), mask, found, root);
 	}
 
 	spatial::QueryResult OverlapSphere(
@@ -768,7 +778,8 @@ namespace engine::physics {
 		const core::Vector3 &centre,
 		float radius,
 		spatial::LayerMask mask,
-		std::span<ecs::Entity> found
+		std::span<ecs::Entity> found,
+		ecs::Entity root
 	) {
 		// `!(radius >= 0)` also refuses a NaN, which would otherwise build a
 		// bound that matches nothing while the exact test matched everything.
@@ -780,7 +791,12 @@ namespace engine::physics {
 			core::CFrame{centre}, core::Vector3{radius, radius, radius}, scene::ShapeKind::Sphere
 		};
 		return OverlapExact(
-			store, volume, core::AABB::FromCentre(centre, core::Vector3{radius, radius, radius}), mask, found
+			store,
+			volume,
+			core::AABB::FromCentre(centre, core::Vector3{radius, radius, radius}),
+			mask,
+			found,
+			root
 		);
 	}
 
@@ -790,7 +806,8 @@ namespace engine::physics {
 		const core::CFrame &from,
 		const core::Vector3 &motion,
 		spatial::LayerMask mask,
-		std::span<ecs::Entity> found
+		std::span<ecs::Entity> found,
+		ecs::Entity root
 	) {
 		// Zero motion is an overlap, and answering it as one keeps a caller
 		// that happened to pass a still frame from getting a different kind of
@@ -798,11 +815,11 @@ namespace engine::physics {
 		const core::AABB start = ShapeWorldBounds(collider, from);
 		if (motion == core::Vector3::Zero) {
 			const ShapeInstance volume{from, collider.Extent, collider.Shape};
-			return OverlapExact(store, volume, start, mask, found);
+			return OverlapExact(store, volume, start, mask, found, root);
 		}
 
 		spatial::QueryResult result;
-		const Indexes indexes = IndexesOf(store);
+		const Indexes indexes = IndexesOf(store, root);
 		if (!indexes.Valid) {
 			return result;
 		}
@@ -1023,7 +1040,7 @@ namespace engine::physics {
 		size_t count = 0;
 		bool unsupported = false;
 		store.Query<const scene::Transform, const scene::Collider, const scene::AuthoredAffordance>()
-			.Without<scene::OutsideWorld>()
+			.Without<scene::OutsideWorld, scene::PhysicsRootMember>()
 			.Each([&](ecs::Entity entity,
 					  const scene::Transform &transform,
 					  const scene::Collider &collider,

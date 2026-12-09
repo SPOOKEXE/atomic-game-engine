@@ -13,7 +13,8 @@
 // drift from the other - so this table has three
 // consumers rather than three implementations:
 //
-//   - the **command palette**, which walks it and filters,
+//   - the **command palette**, which lists it with the panel toggles through
+//     `studio/CommandList.hpp`,
 //   - the **menus**, which ask an operator's poll instead of writing the
 //     condition out again at the call site,
 //   - the **MCP surface**, which is the one this table is shaped for and the one
@@ -105,7 +106,7 @@ namespace studio {
 		std::function<void()> Run;
 	};
 
-	// The registry, and the palette's filtering over it.
+	// The registry. The palette lists it through `studio/CommandList.hpp`.
 	//
 	// @since v0.7
 	class OperatorTable {
@@ -149,21 +150,6 @@ namespace studio {
 		const std::vector<Operator> &All() const {
 			return Registered;
 		}
-
-		// The operators matching a palette query, best first.
-		//
-		// **Ranked by the same `FuzzyMatch` the explorer and the properties
-		// panel filter with**, because three different notions of "matches what
-		// I typed" in one program is three things to learn. An empty query
-		// matches everything, in registration order.
-		//
-		// Unavailable operators are **included**, so that the palette can show
-		// them greyed with their reason. Filtering them out would answer "why
-		// can I not find Delete" with silence.
-		//
-		// @param query What was typed.
-		// @return Pointers into `All`, stable until the next `Add`.
-		std::vector<const Operator *> Matching(std::string_view query) const;
 
 	  private:
 		std::vector<Operator> Registered;

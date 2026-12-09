@@ -1,4 +1,6 @@
+#include "JointsInternal.hpp"
 #include "PipelineInternals.hpp"
+#include "RootScope.hpp"
 #include "WorkBudgetInternal.hpp"
 #include "WorldResource.hpp"
 
@@ -20,19 +22,33 @@ namespace engine::physics {
 		using ecs::Entity;
 		using ecs::NULL_ENTITY;
 
-		// Whether `entity` is an instance in Workspace, read from the
-		// membership marker rather than an ancestor walk. The owner of a walked
-		// joint row is already known to be outside storage.
-		bool InWorld(ecs::Store &store, Entity entity) {
-			ChargePhysicsWork(store, PhysicsWorkStage::Welds, 1);
-			return store.Has<ecs::Hierarchy>(entity) && !store.Has<scene::OutsideWorld>(entity);
+		// Whether `entity` is an instance in the scope's physics root, read
+		// from the membership markers rather than an ancestor walk.
+		bool InRoot(ecs::Store &store, const PhysicsScope &scope, Entity entity) {
+			ChargePhysicsWork(scope, PhysicsWorkStage::Welds, 1);
+			return store.Has<ecs::Hierarchy>(entity) && InScope(store, entity, scope);
 		}
 
-		bool ActiveLink(ecs::Store &store, Entity workspace, Entity owner, Entity part0, Entity part1) {
-			return workspace != NULL_ENTITY && part0 != NULL_ENTITY && part1 != NULL_ENTITY &&
-				   part0 != part1 && store.Get<scene::Transform>(part0) != nullptr &&
-				   store.Get<scene::Transform>(part1) != nullptr && InWorld(store, owner) &&
-				   InWorld(store, part0) && InWorld(store, part1);
+		// Whether a link joins two parts of the scope's root. A link whose
+		// parts another root simulates is refused and reported once. The
+		// primary root of a world with no Workspace links nothing.
+		bool ActiveLink(
+			ecs::Store &store,
+			const PhysicsScope &scope,
+			Entity owner,
+			Entity part0,
+			Entity part1,
+			const char *kind
+		) {
+			if (scope.Root == NULL_ENTITY || part0 == NULL_ENTITY || part1 == NULL_ENTITY || part0 == part1 ||
+				store.Get<scene::Transform>(part0) == nullptr ||
+				store.Get<scene::Transform>(part1) == nullptr || !InRoot(store, scope, owner))
+				return false;
+			if (InRoot(store, scope, part0) && InRoot(store, scope, part1)) return true;
+			const bool simulated = store.Has<ecs::Hierarchy>(part0) && store.Has<ecs::Hierarchy>(part1) &&
+								   !scene::PhysicsInert(store, part0) && !scene::PhysicsInert(store, part1);
+			if (simulated) ReportCrossRootJoint(scope.Joints, owner, kind);
+			return false;
 		}
 
 		RigidNode *NodeOf(std::vector<RigidNode> &nodes, Entity part) {
@@ -45,10 +61,14 @@ namespace engine::physics {
 	}
 
 	void SolveRigidJoints(ecs::Store &store) {
-		ChargePhysicsWork(store, PhysicsWorkStage::Welds, 0);
+		SolveRigidJoints(store, PrimaryScope(store));
+	}
+
+	void SolveRigidJoints(ecs::Store &store, const PhysicsScope &scope) {
+		ChargePhysicsWork(scope, PhysicsWorkStage::Welds, 0);
 		ENGINE_PROFILE_CAT("physics.welds", core::ProfileCategory::Physics);
 
-		PhysicsWorld *world = PreparedWorldMutable(store);
+		PhysicsWorld *world = scope.World;
 		if (world == nullptr) {
 			return;
 		}
@@ -61,23 +81,23 @@ namespace engine::physics {
 		nodes.clear();
 		nextPoses.clear();
 
-		const Entity workspace = scene::WorkspaceOf(store);
-		// Joints in storage are never walked; see `scene/WorldMembership.hpp`.
-		store.Query<const scene::JointInstance>().Without<scene::OutsideWorld>().Each(
-			[&](Entity owner, const scene::JointInstance &joint) {
-				ChargePhysicsWork(store, PhysicsWorkStage::Welds, 1);
-				if (!joint.Enabled || !PhysicsJointAdmitted(store, owner) ||
-					!ActiveLink(store, workspace, owner, joint.Part0, joint.Part1)) {
+		// Only this root's joints; see `scene/WorldMembership.hpp`.
+		Scoped(store.Query<const scene::JointInstance>(), scope)
+			.Each([&](Entity owner, const scene::JointInstance &joint) {
+				if (!InScopeRow(store, owner, scope)) return;
+				ChargePhysicsWork(scope, PhysicsWorkStage::Welds, 1);
+				if (!joint.Enabled || !PhysicsJointAdmitted(store, scope, owner) ||
+					!ActiveLink(store, scope, owner, joint.Part0, joint.Part1, "joint")) {
 					return;
 				}
 				edges.push_back(RigidEdge{owner, joint.Part0, joint.Part1, joint.C0 * joint.C1.Inverse()});
-			}
-		);
+			});
 
-		store.Query<const scene::WeldConstraint>().Without<scene::OutsideWorld>().Each(
-			[&](Entity owner, const scene::WeldConstraint &joint) {
-				ChargePhysicsWork(store, PhysicsWorkStage::Welds, 1);
-				if (!ActiveLink(store, workspace, owner, joint.Part0, joint.Part1)) {
+		Scoped(store.Query<const scene::WeldConstraint>(), scope)
+			.Each([&](Entity owner, const scene::WeldConstraint &joint) {
+				if (!InScopeRow(store, owner, scope)) return;
+				ChargePhysicsWork(scope, PhysicsWorkStage::Welds, 1);
+				if (!ActiveLink(store, scope, owner, joint.Part0, joint.Part1, "weld")) {
 					return;
 				}
 
@@ -98,11 +118,10 @@ namespace engine::physics {
 				// A weld past the joint cap keeps its pose, as a disabled one does,
 				// so it snaps back to the same offset once admitted again.
 				nextPoses.push_back(pose);
-				if (joint.Enabled && PhysicsJointAdmitted(store, owner)) {
+				if (joint.Enabled && PhysicsJointAdmitted(store, scope, owner)) {
 					edges.push_back(RigidEdge{owner, joint.Part0, joint.Part1, pose.Part0ToPart1});
 				}
-			}
-		);
+			});
 
 		std::sort(nextPoses.begin(), nextPoses.end(), [](const WeldPose &a, const WeldPose &b) {
 			return a.Owner.Id < b.Owner.Id;
@@ -113,7 +132,7 @@ namespace engine::physics {
 		});
 
 		for (const RigidEdge &edge : edges) {
-			ChargePhysicsWork(store, PhysicsWorkStage::Welds, 1);
+			ChargePhysicsWork(scope, PhysicsWorkStage::Welds, 1);
 			nodes.push_back(RigidNode{edge.Part0, NULL_ENTITY, CFrame{}, false});
 			nodes.push_back(RigidNode{edge.Part1, NULL_ENTITY, CFrame{}, false});
 		}
@@ -131,9 +150,9 @@ namespace engine::physics {
 
 		// Disconnected assemblies must not rescan one another. Scratch is bounded
 		// by the admitted joint rows and never changes the public world layout.
-		ChargePhysicsWork(store, PhysicsWorkStage::Welds, nodes.size());
-		ChargePhysicsWork(store, PhysicsWorkStage::Welds, nodes.size());
-		ChargePhysicsWork(store, PhysicsWorkStage::Welds, nodes.size());
+		ChargePhysicsWork(scope, PhysicsWorkStage::Welds, nodes.size());
+		ChargePhysicsWork(scope, PhysicsWorkStage::Welds, nodes.size());
+		ChargePhysicsWork(scope, PhysicsWorkStage::Welds, nodes.size());
 		std::vector<size_t> parents(nodes.size());
 		std::vector<std::vector<size_t>> componentNodes(nodes.size());
 		std::vector<std::vector<size_t>> componentEdges(nodes.size());
@@ -142,11 +161,11 @@ namespace engine::physics {
 		const auto findComponent = [&](size_t node) {
 			size_t root = node;
 			while (parents[root] != root) {
-				ChargePhysicsWork(store, PhysicsWorkStage::Welds, 1);
+				ChargePhysicsWork(scope, PhysicsWorkStage::Welds, 1);
 				root = parents[root];
 			}
 			while (parents[node] != node) {
-				ChargePhysicsWork(store, PhysicsWorkStage::Welds, 1);
+				ChargePhysicsWork(scope, PhysicsWorkStage::Welds, 1);
 				const size_t parent = parents[node];
 				parents[node] = root;
 				node = parent;
@@ -157,17 +176,17 @@ namespace engine::physics {
 			return static_cast<size_t>(NodeOf(nodes, part) - nodes.data());
 		};
 		for (const RigidEdge &edge : edges) {
-			ChargePhysicsWork(store, PhysicsWorkStage::Welds, 1);
+			ChargePhysicsWork(scope, PhysicsWorkStage::Welds, 1);
 			const size_t first = findComponent(nodeIndex(edge.Part0));
 			const size_t second = findComponent(nodeIndex(edge.Part1));
 			if (first != second) parents[std::max(first, second)] = std::min(first, second);
 		}
 		for (size_t node = 0; node < nodes.size(); ++node) {
-			ChargePhysicsWork(store, PhysicsWorkStage::Welds, 1);
+			ChargePhysicsWork(scope, PhysicsWorkStage::Welds, 1);
 			componentNodes[findComponent(node)].push_back(node);
 		}
 		for (size_t edge = 0; edge < edges.size(); ++edge) {
-			ChargePhysicsWork(store, PhysicsWorkStage::Welds, 1);
+			ChargePhysicsWork(scope, PhysicsWorkStage::Welds, 1);
 			componentEdges[findComponent(nodeIndex(edges[edge].Part0))].push_back(edge);
 		}
 
@@ -175,13 +194,13 @@ namespace engine::physics {
 		// Appending sorted node and edge indices retains their order inside each
 		// assembly, including first-reach pose selection in inconsistent cycles.
 		for (size_t component = 0; component < componentNodes.size(); ++component) {
-			ChargePhysicsWork(store, PhysicsWorkStage::Welds, 1);
+			ChargePhysicsWork(scope, PhysicsWorkStage::Welds, 1);
 			const auto &members = componentNodes[component];
 			if (members.empty()) continue;
 			const auto &links = componentEdges[component];
 			Entity root = NULL_ENTITY;
 			for (size_t member : members) {
-				ChargePhysicsWork(store, PhysicsWorkStage::Welds, 1);
+				ChargePhysicsWork(scope, PhysicsWorkStage::Welds, 1);
 				const RigidNode &node = nodes[member];
 				const bool anchored = !store.Has<scene::Simulated>(node.Part);
 				const bool rootAnchored = root != NULL_ENTITY && !store.Has<scene::Simulated>(root);
@@ -192,7 +211,7 @@ namespace engine::physics {
 			}
 
 			for (size_t member : members) {
-				ChargePhysicsWork(store, PhysicsWorkStage::Welds, 1);
+				ChargePhysicsWork(scope, PhysicsWorkStage::Welds, 1);
 				RigidNode &node = nodes[member];
 				node.Root = root;
 				node.Placed = false;
@@ -205,7 +224,7 @@ namespace engine::physics {
 			while (expanded) {
 				expanded = false;
 				for (size_t link : links) {
-					ChargePhysicsWork(store, PhysicsWorkStage::Welds, 1);
+					ChargePhysicsWork(scope, PhysicsWorkStage::Welds, 1);
 					const RigidEdge &edge = edges[link];
 					RigidNode *first = NodeOf(nodes, edge.Part0);
 					RigidNode *second = NodeOf(nodes, edge.Part1);
@@ -225,7 +244,7 @@ namespace engine::physics {
 			const bool rootMoving = rootMotionRow != nullptr;
 			const scene::Motion rootMotion = rootMotionRow == nullptr ? scene::Motion{} : *rootMotionRow;
 			for (size_t member : members) {
-				ChargePhysicsWork(store, PhysicsWorkStage::Welds, 1);
+				ChargePhysicsWork(scope, PhysicsWorkStage::Welds, 1);
 				RigidNode &node = nodes[member];
 				if (!store.Has<scene::Simulated>(node.Part)) continue;
 				scene::Transform *transform = store.GetMutable<scene::Transform>(node.Part);

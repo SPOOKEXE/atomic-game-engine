@@ -117,11 +117,49 @@ namespace studio::detail {
 		ImGui::MarkIniSettingsDirty();
 	}
 
+	// Scrolls an overflowing dock tab bar with the vertical mouse wheel.
+	//
+	// ImGui's tab bar only reads the horizontal wheel (or a vertical one with
+	// Shift held), so a plain wheel over a crowded strip did nothing. This runs
+	// after `NewFrame` and before any dock node submits its tab bar, over every
+	// dock node in the context, so dockspace panels, floating stacks and plugin
+	// widgets all scroll the same way. It reads last frame's bar rectangle and
+	// claims the wheel the way ImGui's own tab bar does: ownership set this frame
+	// keeps the window under the strip from also scrolling on the next one.
+	inline void ScrollDockTabBarsWithWheel() {
+		ImGuiContext &context = *ImGui::GetCurrentContext();
+		const ImGuiIO &io = context.IO;
+		// Shift+wheel is swapped onto the horizontal axis, which ImGui already handles.
+		if (io.MouseWheelRequestAxisSwap) return;
+		if (context.HoveredWindow == nullptr || context.MovingWindow != nullptr || context.DragDropActive)
+			return;
+		const ImGuiWindow *hoveredTree = context.HoveredWindow->RootWindowDockTree;
+		for (const ImGuiStoragePair &pair : context.DockContext.Nodes.Data) {
+			const auto *node = static_cast<const ImGuiDockNode *>(pair.val_p);
+			if (node == nullptr || node->HostWindow == nullptr || node->TabBar == nullptr) continue;
+			if (node->IsHiddenTabBar() || node->IsNoTabBar()) continue;
+			ImGuiTabBar *bar = node->TabBar;
+			if (!bar->ScrollButtonEnabled || bar->CurrFrameVisible != context.FrameCount - 1) continue;
+			if (node->HostWindow->RootWindowDockTree != hoveredTree || !bar->BarRect.Contains(io.MousePos))
+				continue;
+			if (io.MouseWheel != 0.0f && ImGui::TestKeyOwner(ImGuiKey_MouseWheelY, bar->ID)) {
+				// A third of the strip per notch, ImGui's own horizontal step.
+				const float step = io.MouseWheel * bar->BarRect.GetWidth() / 3.0f;
+				const float limit = ImMax(bar->WidthAllTabs - bar->BarRect.GetWidth(), 0.0f);
+				bar->ScrollingTargetDistToVisibility = 0.0f;
+				bar->ScrollingTarget = ImClamp(bar->ScrollingTarget - step, 0.0f, limit);
+			}
+			ImGui::SetKeyOwner(ImGuiKey_MouseWheelY, bar->ID);
+			return;
+		}
+	}
+
 	inline void SubmitStudioDockSpace(ImGuiID dockspace, const ImGuiViewport *viewport = nullptr) {
 		// snap guides stay on host. a second copy moves inside dragged window.
 		ImGui::GetIO().ConfigDockingTransparentPayload = true;
 		// Dock bars use Mixed fitting. Preserve readable labels and scroll overflow.
 		ImGui::GetStyle().TabMinWidthShrink = FLT_MAX;
+		ScrollDockTabBarsWithWheel();
 		FillEmptyCentralDock(dockspace);
 		ImGui::DockSpaceOverViewport(dockspace, viewport);
 	}

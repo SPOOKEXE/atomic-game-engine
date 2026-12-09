@@ -10,7 +10,6 @@
 #include <engine/render/portal/PortalImageQueue.hpp>
 #include <engine/testing/Suite.hpp>
 
-#include <catch2/generators/catch_generators.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <array>
@@ -25,10 +24,9 @@ namespace {
 	uint8_t DisplayCode(engine::render::Renderer &renderer, double radiance);
 }
 
-TEST_CASE("whole-eye images fill the viewport and reject a different owner", "[render][gpu][eye-image][.]") {
+// Whole-eye images fill the viewport and reject a different owner.
+static void CheckWholeEyeImages(engine::render::test::FixtureDevice &fixture) {
 	using namespace engine;
-	render::test::FixtureDevice fixture;
-	fixture.Initialise();
 	const auto document = graph::DefaultEyeDocument();
 	graph::RenderGraph pipeline;
 	core::Name offender;
@@ -130,12 +128,8 @@ namespace {
 
 }
 
-TEST_CASE(
-	"portal image admission bounds owned pixels and validates the complete binding",
-	"[render][gpu][portal-import][.]"
-) {
-	FixtureDevice fixture;
-	fixture.Initialise();
+// Portal image admission bounds owned pixels and validates the complete binding.
+static void CheckAdmissionBounds(FixtureDevice &fixture) {
 #if ENGINE_ASSERTS_ENABLED
 	render::test_support::PortalRendererTerminalTrace terminals(fixture.Render);
 #endif
@@ -200,9 +194,8 @@ TEST_CASE(
 #endif
 }
 
-TEST_CASE("portal image shutdown retires the remaining import once", "[render][gpu][portal-import][.]") {
-	FixtureDevice fixture;
-	fixture.Initialise();
+// Portal image shutdown retires the remaining import once.
+static void CheckShutdownRetiresOnce(FixtureDevice &fixture) {
 #if ENGINE_ASSERTS_ENABLED
 	render::test_support::PortalRendererTerminalTrace terminals(fixture.Render);
 #endif
@@ -228,4 +221,16 @@ TEST_CASE("portal image shutdown retires the remaining import once", "[render][g
 		terminals.Count(render::test_support::PortalRendererTerminalKind::ReleasePortalImport, handle) == 1
 	);
 #endif
+}
+
+TEST_CASE(
+	"portal image imports admit bounded owned pixels and retire once",
+	"[render][gpu][portal-import][eye-image][.]"
+) {
+	FixtureDevice fixture;
+	fixture.Initialise();
+	// Admission ends with no imports and shutdown ends the renderer, so whole-eye runs between them.
+	CheckAdmissionBounds(fixture);
+	CheckWholeEyeImages(fixture);
+	CheckShutdownRetiresOnce(fixture);
 }

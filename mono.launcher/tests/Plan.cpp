@@ -101,7 +101,7 @@ namespace {
 	}
 }
 
-TEST_CASE("the launcher's own options never become fields", "[launcher]") {
+TEST_CASE("a new form holds the program's own rows with only the mode's presets on", "[launcher]") {
 	// `--help`, `--version`, `--describe` and `--flags` print and exit, so a row
 	// for one is a Launch button that starts nothing. `--flag` is how the
 	// settings tab is emitted, and a second hand-typed one would be two places
@@ -121,11 +121,8 @@ TEST_CASE("the launcher's own options never become fields", "[launcher]") {
 	CHECK(Row(form, "help") == nullptr);
 	CHECK(Row(form, "flag") == nullptr);
 	CHECK(Row(form, "game") != nullptr);
-}
 
-TEST_CASE("a mode's presets arrive switched on", "[launcher]") {
-	const Form form = NewForm(Join(), Client());
-
+	// A mode's presets arrive switched on.
 	REQUIRE(Row(form, "browse") != nullptr);
 	CHECK(Row(form, "browse")->Enabled);
 
@@ -133,31 +130,28 @@ TEST_CASE("a mode's presets arrive switched on", "[launcher]") {
 	// asked for is a launcher whose displayed command line is a lie.
 	REQUIRE(Row(form, "connect") != nullptr);
 	CHECK_FALSE(Row(form, "connect")->Enabled);
-}
 
-TEST_CASE("a preset naming an option the program lacks is ignored", "[launcher]") {
+	// Settings start at their declared defaults and switched off.
+	REQUIRE(form.Settings.size() == 3);
+	CHECK(form.Settings[0].Name == "content.gif");
+	CHECK(form.Settings[0].Value == "false");
+	CHECK_FALSE(form.Settings[0].Enabled);
+
+	// A preset naming an option the program lacks is ignored.
 	Mode mode = Join();
 	mode.Presets.push_back(ModePreset{.Option = "no-such-option", .Value = "1"});
 
 	// The catalogue is written against the programs in this tree; a launcher
 	// run beside an older staged client should offer the options that client
 	// has rather than refuse the mode outright.
-	const Form form = NewForm(mode, Client());
-	CHECK(Row(form, "no-such-option") == nullptr);
-	CHECK(Row(form, "browse")->Enabled);
+	const Form older = NewForm(mode, Client());
+	CHECK(Row(older, "no-such-option") == nullptr);
+	CHECK(Row(older, "browse")->Enabled);
 }
 
-TEST_CASE("settings start at their declared defaults and switched off", "[launcher]") {
-	const Form form = NewForm(Join(), Client());
-
-	REQUIRE(form.Settings.size() == 3);
-	CHECK(form.Settings[0].Name == "content.gif");
-	CHECK(form.Settings[0].Value == "false");
-	CHECK_FALSE(form.Settings[0].Enabled);
-}
-
-TEST_CASE("options group by the prefix their names already carry", "[launcher]") {
-	const auto groups = GroupOptions(Client());
+TEST_CASE("options group by their prefix and every option is in a group", "[launcher]") {
+	const Description description = Client();
+	const auto groups = GroupOptions(description);
 
 	// Three options share `session-`, so they get a header of their own.
 	CHECK(HasGroup(groups, "session"));
@@ -170,13 +164,8 @@ TEST_CASE("options group by the prefix their names already carry", "[launcher]")
 
 	// And that group is last, because it is the one with no theme.
 	CHECK(groups.back().Title == "Everything else");
-}
 
-TEST_CASE("the all-options grouping holds every option, pinned included", "[launcher]") {
-	const Description description = Client();
-	const auto groups = GroupOptions(description);
-
-	// The tab is called "All options", so it shows all of them. Both tabs edit
+	// The all-options grouping holds every option, pinned included. The tab is called "All options", so it shows all of them. Both tabs edit
 	// the same `FieldState`, so a row appearing on each is still one row.
 	std::set<std::string> grouped;
 	for (const OptionGroup &group : groups) {
@@ -197,7 +186,7 @@ TEST_CASE("the all-options grouping holds every option, pinned included", "[laun
 	CHECK(grouped.count("connect") == 1);
 }
 
-TEST_CASE("plus adds a row for the same option, switched on", "[launcher]") {
+TEST_CASE("plus adds a row switched on, minus removes it and clears the last", "[launcher]") {
 	const Description description = Client();
 	Form form = NewForm(Join(), description);
 
@@ -218,25 +207,11 @@ TEST_CASE("plus adds a row for the same option, switched on", "[launcher]") {
 	// An added row that arrived off is an empty row somebody has to notice.
 	CHECK(form.Options[added].Enabled);
 	CHECK(form.Options[added].Option == "game");
-}
 
-TEST_CASE("minus removes a duplicate row and clears the last one", "[launcher]") {
-	const Description description = Client();
-	Form form = NewForm(Join(), description);
-
-	const size_t game = std::distance(
-		form.Options.begin(),
-		std::find_if(form.Options.begin(), form.Options.end(), [](const FieldState &field) {
-			return field.Option == "game";
-		})
-	);
+	// Minus removes a duplicate row and clears the last one.
 	form.Options[game].Enabled = true;
 	form.Options[game].Value = "one";
-
-	AddRow(form, game);
-	REQUIRE(RowsFor(form, "game") == 2);
-
-	CHECK(RemoveRow(form, game + 1));
+	CHECK(RemoveRow(form, added));
 	CHECK(RowsFor(form, "game") == 1);
 
 	// **The last row stays and is cleared instead.** Every row is generated
@@ -247,9 +222,16 @@ TEST_CASE("minus removes a duplicate row and clears the last one", "[launcher]")
 	CHECK(RowsFor(form, "game") == 1);
 	CHECK_FALSE(form.Options[game].Enabled);
 	CHECK(form.Options[game].Value.empty());
+
+	// Row operations on an index that is not there do nothing.
+	const size_t before = form.Options.size();
+	CHECK(AddRow(form, before + 10) == before + 10);
+	CHECK_FALSE(RemoveRow(form, before + 10));
+	SetRows(form, before + 10, {"/a"});
+	CHECK(form.Options.size() == before);
 }
 
-TEST_CASE("several folders fill one row each, in the order picked", "[launcher]") {
+TEST_CASE("several folders fill one row each in order, and none picked keeps the row", "[launcher]") {
 	const Description description = Client();
 	Form form = NewForm(Join(), description);
 
@@ -280,18 +262,9 @@ TEST_CASE("several folders fill one row each, in the order picked", "[launcher]"
 	CHECK(*(first + 3) == "/b");
 	CHECK(*(first + 4) == "--cdn");
 	CHECK(*(first + 5) == "/c");
-}
 
-TEST_CASE("a cancelled multi-pick does not blank the row it came from", "[launcher]") {
-	const Description description = Client();
-	Form form = NewForm(Join(), description);
-
-	const size_t cdn = std::distance(
-		form.Options.begin(),
-		std::find_if(form.Options.begin(), form.Options.end(), [](const FieldState &field) {
-			return field.Option == "cdn";
-		})
-	);
+	// A cancelled multi-pick does not blank the row it came from.
+	form = NewForm(Join(), description);
 	form.Options[cdn].Enabled = true;
 	form.Options[cdn].Value = "already typed";
 
@@ -300,18 +273,6 @@ TEST_CASE("a cancelled multi-pick does not blank the row it came from", "[launch
 	SetRows(form, cdn, {});
 	CHECK(form.Options[cdn].Value == "already typed");
 	CHECK(RowsFor(form, "cdn") == 1);
-}
-
-TEST_CASE("row operations on an index that is not there do nothing", "[launcher]") {
-	const Description description = Client();
-	Form form = NewForm(Join(), description);
-	const size_t before = form.Options.size();
-
-	CHECK(AddRow(form, before + 10) == before + 10);
-	CHECK_FALSE(RemoveRow(form, before + 10));
-	SetRows(form, before + 10, {"/a"});
-
-	CHECK(form.Options.size() == before);
 }
 
 TEST_CASE("settings group by the part before the first dot", "[launcher]") {
@@ -323,16 +284,7 @@ TEST_CASE("settings group by the part before the first dot", "[launcher]") {
 	CHECK(groups[1].Title == "engine");
 }
 
-TEST_CASE("search matches a name or what it does", "[launcher]") {
-	CHECK(Matches("", "anything", "at all"));
-	CHECK(Matches("SESS", "session-name", "what to call it"));
-
-	// Half of what somebody is looking for they remember by what it does.
-	CHECK(Matches("call", "session-name", "What to call this session"));
-	CHECK_FALSE(Matches("physics", "session-name", "What to call this session"));
-}
-
-TEST_CASE("a browse button is offered off the declared value name", "[launcher]") {
+TEST_CASE("a browse button is offered off the declared value name, row and group alike", "[launcher]") {
 	const Description description = Client();
 
 	// `PATH` and `DIR` are what every program in the tree already spells a path
@@ -349,12 +301,8 @@ TEST_CASE("a browse button is offered off the declared value name", "[launcher]"
 
 	// A bare flag has no value to browse for, whatever its value name says.
 	CHECK(BrowseShapeOf(*description.Option("browse")) == BrowseShape::None);
-}
 
-TEST_CASE("a group knows whether any of it browses", "[launcher]") {
-	const Description description = Client();
-
-	// This is what sizes the actions column for a whole group, so it has to be
+	// A group knows whether any of it browses. This is what sizes the actions column for a whole group, so it has to be
 	// the same question the row asks - one `PATH` in the group widens all of
 	// them, and a group with none keeps the narrow column.
 	CHECK(AnyBrowses(description, {"connect", "game"}));
@@ -381,7 +329,14 @@ TEST_CASE("a boolean setting is the declared kind, not the default's spelling", 
 	CHECK_FALSE(IsBooleanSetting(text));
 }
 
-TEST_CASE("the search filters a name list to what stays on screen", "[launcher]") {
+TEST_CASE("search matches a name or what it does and keeps the list's order", "[launcher]") {
+	CHECK(Matches("", "anything", "at all"));
+	CHECK(Matches("SESS", "session-name", "what to call it"));
+
+	// Half of what somebody is looking for they remember by what it does.
+	CHECK(Matches("call", "session-name", "What to call this session"));
+	CHECK_FALSE(Matches("physics", "session-name", "What to call this session"));
+
 	const Description description = Client();
 	const std::vector<std::string> pinned = Join().Pinned;
 
@@ -395,10 +350,8 @@ TEST_CASE("the search filters a name list to what stays on screen", "[launcher]"
 	// A pinned name the program no longer declares is silently nothing, which
 	// is what lets this launcher work beside an older staged tree.
 	CHECK(MatchingOptions(description, {"no-such-option", "game"}, "") == std::vector<std::string>{"game"});
-}
 
-TEST_CASE("the settings search filters the same way", "[launcher]") {
-	const Description description = Client();
+	// The settings search filters the same way.
 	const std::vector<std::string> group = {"content.gif", "content.svg"};
 
 	CHECK(MatchingSettings(description, group, "") == group);
@@ -461,7 +414,7 @@ TEST_CASE("only enabled rows reach the command line", "[launcher]") {
 	CHECK(line[2] == "--browse");
 }
 
-TEST_CASE("a repeated option is two rows and two pairs", "[launcher]") {
+TEST_CASE("a repeated option is two pairs and an undeclared one is dropped", "[launcher]") {
 	const Description description = Client();
 	Form form;
 	form.Options = {
@@ -476,6 +429,13 @@ TEST_CASE("a repeated option is two rows and two pairs", "[launcher]") {
 	REQUIRE(line.size() == 4);
 	CHECK(line[1] == "one");
 	CHECK(line[3] == "two");
+
+	// An option the program never declared is dropped. `core::Arguments`
+	// treats an unknown option as an error rather than as silence, so passing
+	// this on would turn a launcher that starts what it understood into one
+	// that can start nothing at all.
+	form.Options = {FieldState{.Option = "invented", .Enabled = true, .Value = "x"}};
+	CHECK(CommandLine(form, description).empty());
 }
 
 TEST_CASE("settings are emitted as the source that outranks the others", "[launcher]") {
@@ -493,17 +453,6 @@ TEST_CASE("settings are emitted as the source that outranks the others", "[launc
 	CHECK(line[1] == "content.gif=true");
 }
 
-TEST_CASE("an option the program never declared is dropped", "[launcher]") {
-	const Description description = Client();
-	Form form;
-	form.Options = {FieldState{.Option = "invented", .Enabled = true, .Value = "x"}};
-
-	// `core::Arguments` treats an unknown option as an error rather than as
-	// silence, so passing this on would turn a launcher that starts what it
-	// understood into one that can start nothing at all.
-	CHECK(CommandLine(form, description).empty());
-}
-
 TEST_CASE("the displayed line is one a person can paste back", "[launcher]") {
 	const Description description = Client();
 	Form form;
@@ -515,15 +464,11 @@ TEST_CASE("the displayed line is one a person can paste back", "[launcher]") {
 	// pastes has to reproduce the run rather than half of it.
 	CHECK(line.find("'/games/my game.agame'") != std::string::npos);
 	CHECK(line.rfind("/stage/client/client", 0) == 0);
-}
 
-TEST_CASE("a value holding a quote survives being displayed", "[launcher]") {
-	const Description description = Client();
-	Form form;
+	// A value holding a quote, the one character single quotes cannot
+	// contain. Getting this wrong produces a line that looks right and pastes
+	// into something else.
 	form.Options = {FieldState{.Option = "session-name", .Enabled = true, .Value = "declan's game"}};
-
-	// The one character single quotes cannot contain. Getting this wrong
-	// produces a line that looks right and pastes into something else.
-	const std::string line = DisplayCommandLine("/stage/client/client", form, description);
-	CHECK(line.find(R"('declan'\''s game')") != std::string::npos);
+	const std::string quoted = DisplayCommandLine("/stage/client/client", form, description);
+	CHECK(quoted.find(R"('declan'\''s game')") != std::string::npos);
 }

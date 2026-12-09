@@ -10,6 +10,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <random>
 #include <span>
 #include <string>
 #include <string_view>
@@ -71,9 +72,11 @@ namespace {
 	struct Tree {
 		fs::path Root;
 
+		// Random rather than a per-process counter, so two processes running
+		// this suite at once never share a directory.
 		Tree() {
-			static int serial = 0;
-			Root = fs::temp_directory_path() / ("atomic-delivery-cache-" + std::to_string(++serial));
+			Root = fs::temp_directory_path() /
+				   ("atomic-delivery-cache-" + std::to_string(std::random_device{}()));
 			std::error_code failure;
 			fs::remove_all(Root, failure);
 		}
@@ -91,193 +94,234 @@ namespace {
 	};
 }
 
-TEST_CASE("content round-trips through the cache", "[delivery][cache]") {
-	Tree tree;
-	ContentCache cache = tree.Open();
-	const Content content("a.mesh", {"first-", "second-", "third"});
-
-	CHECK_FALSE(cache.Contains(content.Entry().Root));
-	CHECK_FALSE(cache.Find(content.Entry()).has_value());
-
-	REQUIRE(cache.Store(content.Entry(), content.Whole));
-	CHECK(cache.Contains(content.Entry().Root));
-	CHECK(cache.Count() == 1);
-
-	const auto found = cache.Find(content.Entry());
-	REQUIRE(found.has_value());
-	CHECK(*found == content.Whole);
-}
-
-TEST_CASE("a multi-chunk asset caches, and that is the regression", "[delivery][cache]") {
-	// **This is the bug the end-to-end run caught.** An asset root is a tree
-	// over chunk hashes, so a cache that compared `Hasher::Of(bytes)` against
-	// the root refused every asset cut into more than one chunk - silently, as
-	// a cache miss, so every fetch went to the network for ever and nothing
-	// said why. A single-chunk asset would have passed that broken check.
-	Tree tree;
-	ContentCache cache = tree.Open();
-
-	const Content single("one.mesh", {"only-one-chunk"});
-	const Content many("many.mesh", {"one", "two", "three", "four", "five"});
-
-	REQUIRE(single.Entry().Chunks.size() == 1);
-	REQUIRE(many.Entry().Chunks.size() == 5);
-	// The whole asset's digest is not its root once there is more than one
-	// chunk, which is exactly what the wrong check assumed.
-	CHECK(Hasher::Of(many.Whole) != many.Entry().Root);
-
-	REQUIRE(cache.Store(single.Entry(), single.Whole));
-	REQUIRE(cache.Store(many.Entry(), many.Whole));
-	CHECK(cache.Find(many.Entry()).has_value());
-}
-
-TEST_CASE("bytes that are not the asset are refused", "[delivery][cache]") {
-	// A caller bug rather than a cache failure: everything reaching here should
-	// already have been verified against the manifest.
-	Tree tree;
-	ContentCache cache = tree.Open();
-	const Content content("a.mesh", {"one", "two"});
-
-	CHECK_FALSE(cache.Store(content.Entry(), Bytes("something else entirely")));
-	// The right length and the wrong bytes is the case a length check alone
-	// would let through.
-	CHECK_FALSE(cache.Store(content.Entry(), Bytes("XXXXXX")));
-	CHECK_FALSE(cache.Contains(content.Entry().Root));
-}
-
-TEST_CASE("a corrupted entry is dropped rather than returned", "[delivery][cache]") {
-	// **The reason reads verify at all.** A cache lives in a directory a user,
-	// another program or a failing disk can write to, so trusting it is
-	// trusting the least protected thing in the delivery path.
-	Tree tree;
-	ContentCache cache = tree.Open();
-	const Content content("a.mesh", {"original", "content"});
-
-	REQUIRE(cache.Store(content.Entry(), content.Whole));
-
-	const std::string hex = content.Entry().Root.ToHex();
+TEST_CASE("single and multi-chunk content round-trips through the cache", "[delivery][cache]") {
+	// Content round-trips through the cache.
 	{
-		std::ofstream file(tree.Root / hex.substr(0, 2) / hex, std::ios::binary | std::ios::trunc);
-		file << "tamperedcontent";
-	}
-
-	CHECK_FALSE(cache.Find(content.Entry()).has_value());
-	// Deleted, not merely refused - leaving it would make every later run pay
-	// the same failed read.
-	CHECK_FALSE(cache.Contains(content.Entry().Root));
-}
-
-TEST_CASE("an entry larger than the whole capacity is refused", "[delivery][cache]") {
-	// One asset that evicts everything else on every store is worse than not
-	// caching that asset at all.
-	Tree tree;
-	ContentCache cache = tree.Open(16);
-	const Content content("big.mesh", {std::string(64, 'x')});
-
-	CHECK_FALSE(cache.Store(content.Entry(), content.Whole));
-	CHECK(cache.Count() == 0);
-}
-
-TEST_CASE("the cache evicts to stay under its capacity", "[delivery][cache]") {
-	Tree tree;
-	ContentCache cache = tree.Open(256);
-
-	for (int index = 0; index < 8; ++index) {
-		const Content content("a" + std::to_string(index), {std::string(64, static_cast<char>('a' + index))});
-		REQUIRE(cache.Store(content.Entry(), content.Whole));
-	}
-
-	CHECK(cache.Count() <= 4);
-	CHECK(cache.Bytes() <= 256);
-}
-
-TEST_CASE("the newest content survives eviction", "[delivery][cache]") {
-	Tree tree;
-	ContentCache cache = tree.Open(192);
-
-	for (int index = 0; index < 6; ++index) {
-		const Content content("a" + std::to_string(index), {std::string(64, static_cast<char>('a' + index))});
-		REQUIRE(cache.Store(content.Entry(), content.Whole));
-	}
-
-	const Content newest("newest", {std::string(64, 'z')});
-	REQUIRE(cache.Store(newest.Entry(), newest.Whole));
-	CHECK(cache.Contains(newest.Entry().Root));
-}
-
-TEST_CASE("a cache survives being reopened", "[delivery][cache]") {
-	// The whole reason it is on a disk: the second run of a game should not
-	// re-download its world.
-	Tree tree;
-	const Content content("persistent.mesh", {"one", "two", "three"});
-
-	{
+		Tree tree;
 		ContentCache cache = tree.Open();
+		const Content content("a.mesh", {"first-", "second-", "third"});
+
+		CHECK_FALSE(cache.Contains(content.Entry().Root));
+		CHECK_FALSE(cache.Find(content.Entry()).has_value());
+
 		REQUIRE(cache.Store(content.Entry(), content.Whole));
+		CHECK(cache.Contains(content.Entry().Root));
+		CHECK(cache.Count() == 1);
+
+		const auto found = cache.Find(content.Entry());
+		REQUIRE(found.has_value());
+		CHECK(*found == content.Whole);
 	}
 
-	ContentCache reopened = tree.Open();
-	const auto found = reopened.Find(content.Entry());
-	REQUIRE(found.has_value());
-	CHECK(*found == content.Whole);
+	// A multi-chunk asset caches, and that is the regression.
+	{
+		// **This is the bug the end-to-end run caught.** An asset root is a tree
+		// over chunk hashes, so a cache that compared `Hasher::Of(bytes)` against
+		// the root refused every asset cut into more than one chunk - silently, as
+		// a cache miss, so every fetch went to the network for ever and nothing
+		// said why. A single-chunk asset would have passed that broken check.
+		Tree tree;
+		ContentCache cache = tree.Open();
+
+		const Content single("one.mesh", {"only-one-chunk"});
+		const Content many("many.mesh", {"one", "two", "three", "four", "five"});
+
+		REQUIRE(single.Entry().Chunks.size() == 1);
+		REQUIRE(many.Entry().Chunks.size() == 5);
+		// The whole asset's digest is not its root once there is more than one
+		// chunk, which is exactly what the wrong check assumed.
+		CHECK(Hasher::Of(many.Whole) != many.Entry().Root);
+
+		REQUIRE(cache.Store(single.Entry(), single.Whole));
+		REQUIRE(cache.Store(many.Entry(), many.Whole));
+		CHECK(cache.Find(many.Entry()).has_value());
+	}
 }
 
-TEST_CASE("clearing empties the cache", "[delivery][cache]") {
-	Tree tree;
-	ContentCache cache = tree.Open();
-	const Content content("temporary", {"bytes"});
+TEST_CASE("the cache refuses or drops bytes it cannot trust", "[delivery][cache]") {
+	// Bytes that are not the asset are refused.
+	{
+		// A caller bug rather than a cache failure: everything reaching here should
+		// already have been verified against the manifest.
+		Tree tree;
+		ContentCache cache = tree.Open();
+		const Content content("a.mesh", {"one", "two"});
 
-	REQUIRE(cache.Store(content.Entry(), content.Whole));
-	REQUIRE(cache.Count() == 1);
+		CHECK_FALSE(cache.Store(content.Entry(), Bytes("something else entirely")));
+		// The right length and the wrong bytes is the case a length check alone
+		// would let through.
+		CHECK_FALSE(cache.Store(content.Entry(), Bytes("XXXXXX")));
+		CHECK_FALSE(cache.Contains(content.Entry().Root));
+	}
 
-	cache.Clear();
-	CHECK(cache.Count() == 0);
-	CHECK(cache.Bytes() == 0);
-}
+	// A corrupted entry is dropped rather than returned.
+	{
+		// **The reason reads verify at all.** A cache lives in a directory a user,
+		// another program or a failing disk can write to, so trusting it is
+		// trusting the least protected thing in the delivery path.
+		Tree tree;
+		ContentCache cache = tree.Open();
+		const Content content("a.mesh", {"original", "content"});
 
-TEST_CASE("no cache path means no cache rather than a failure", "[delivery][cache]") {
-	// An ordinary outcome on a read-only install: a client runs without one and
-	// every fetch simply costs the network.
-	CHECK_FALSE(ContentCache::Open({}, 1024).has_value());
-}
-
-TEST_CASE("the ceiling holds across many stores", "[delivery][cache]") {
-	// **The regression for the running total.** `MakeRoom` walks the directory
-	// only when the total it keeps says the ceiling is in reach, so a total that
-	// stopped being maintained would show up here and nowhere else: every store
-	// would succeed, nothing would ever be evicted and the cache would grow
-	// without bound. Sixty-four stores against a ceiling four of them fill.
-	Tree tree;
-	ContentCache cache = tree.Open(256);
-
-	for (int index = 0; index < 64; ++index) {
-		// Distinct content, so every store is a new entry rather than a rewrite
-		// of one already there - which is a different path and is pinned by the
-		// case below.
-		const Content content(
-			"a" + std::to_string(index), {std::string(60, 'x') + std::to_string(1000 + index)}
-		);
 		REQUIRE(cache.Store(content.Entry(), content.Whole));
+
+		const std::string hex = content.Entry().Root.ToHex();
+		{
+			std::ofstream file(tree.Root / hex.substr(0, 2) / hex, std::ios::binary | std::ios::trunc);
+			file << "tamperedcontent";
+		}
+
+		CHECK_FALSE(cache.Find(content.Entry()).has_value());
+		// Deleted, not merely refused - leaving it would make every later run pay
+		// the same failed read.
+		CHECK_FALSE(cache.Contains(content.Entry().Root));
+	}
+
+	// An entry larger than the whole capacity is refused.
+	{
+		// One asset that evicts everything else on every store is worse than not
+		// caching that asset at all.
+		Tree tree;
+		ContentCache cache = tree.Open(16);
+		const Content content("big.mesh", {std::string(64, 'x')});
+
+		CHECK_FALSE(cache.Store(content.Entry(), content.Whole));
+		CHECK(cache.Count() == 0);
+	}
+
+	// No cache path means no cache rather than a failure.
+	{
+		// An ordinary outcome on a read-only install: a client runs without one and
+		// every fetch simply costs the network.
+		CHECK_FALSE(ContentCache::Open({}, 1024).has_value());
+	}
+}
+
+TEST_CASE("eviction keeps the cache under its ceiling and keeps the newest content", "[delivery][cache]") {
+	// The cache evicts to stay under its capacity.
+	{
+		Tree tree;
+		ContentCache cache = tree.Open(256);
+
+		for (int index = 0; index < 8; ++index) {
+			const Content content(
+				"a" + std::to_string(index), {std::string(64, static_cast<char>('a' + index))}
+			);
+			REQUIRE(cache.Store(content.Entry(), content.Whole));
+		}
+
+		CHECK(cache.Count() <= 4);
 		CHECK(cache.Bytes() <= 256);
 	}
-}
 
-TEST_CASE("storing the same asset twice does not spend the ceiling twice", "[delivery][cache]") {
-	// A content address names one thing, so re-storing an entry writes the
-	// bytes that are already there. A total that counted them again would evict
-	// on a figure that only ever grows - and a group arriving with a member the
-	// cache already holds is ordinary rather than exotic.
-	Tree tree;
-	ContentCache cache = tree.Open(256);
-	const Content content("repeated", {std::string(64, 'r')});
+	// The newest content survives eviction.
+	{
+		Tree tree;
+		ContentCache cache = tree.Open(192);
 
-	for (int index = 0; index < 16; ++index) {
-		REQUIRE(cache.Store(content.Entry(), content.Whole));
+		for (int index = 0; index < 6; ++index) {
+			const Content content(
+				"a" + std::to_string(index), {std::string(64, static_cast<char>('a' + index))}
+			);
+			REQUIRE(cache.Store(content.Entry(), content.Whole));
+		}
+
+		const Content newest("newest", {std::string(64, 'z')});
+		REQUIRE(cache.Store(newest.Entry(), newest.Whole));
+		CHECK(cache.Contains(newest.Entry().Root));
 	}
 
-	CHECK(cache.Count() == 1);
-	CHECK(cache.Bytes() == 64);
-	CHECK(cache.Contains(content.Entry().Root));
+	// The ceiling holds across many stores.
+	{
+		// **The regression for the running total.** `MakeRoom` walks the directory
+		// only when the total it keeps says the ceiling is in reach, so a total that
+		// stopped being maintained would show up here and nowhere else: every store
+		// would succeed, nothing would ever be evicted and the cache would grow
+		// without bound. Sixty-four stores against a ceiling four of them fill.
+		Tree tree;
+		ContentCache cache = tree.Open(256);
+
+		for (int index = 0; index < 64; ++index) {
+			// Distinct content, so every store is a new entry rather than a rewrite
+			// of one already there - which is a different path and is pinned by the
+			// case below.
+			const Content content(
+				"a" + std::to_string(index), {std::string(60, 'x') + std::to_string(1000 + index)}
+			);
+			REQUIRE(cache.Store(content.Entry(), content.Whole));
+			CHECK(cache.Bytes() <= 256);
+		}
+	}
+
+	// Storing the same asset twice does not spend the ceiling twice.
+	{
+		// A content address names one thing, so re-storing an entry writes the
+		// bytes that are already there. A total that counted them again would evict
+		// on a figure that only ever grows - and a group arriving with a member the
+		// cache already holds is ordinary rather than exotic.
+		Tree tree;
+		ContentCache cache = tree.Open(256);
+		const Content content("repeated", {std::string(64, 'r')});
+
+		for (int index = 0; index < 16; ++index) {
+			REQUIRE(cache.Store(content.Entry(), content.Whole));
+		}
+
+		CHECK(cache.Count() == 1);
+		CHECK(cache.Bytes() == 64);
+		CHECK(cache.Contains(content.Entry().Root));
+	}
+}
+
+TEST_CASE("a reopened cache keeps its content and its total, and clearing empties it", "[delivery][cache]") {
+	// A cache survives being reopened.
+	{
+		// The whole reason it is on a disk: the second run of a game should not
+		// re-download its world.
+		Tree tree;
+		const Content content("persistent.mesh", {"one", "two", "three"});
+
+		{
+			ContentCache cache = tree.Open();
+			REQUIRE(cache.Store(content.Entry(), content.Whole));
+		}
+
+		ContentCache reopened = tree.Open();
+		const auto found = reopened.Find(content.Entry());
+		REQUIRE(found.has_value());
+		CHECK(*found == content.Whole);
+	}
+
+	// A reopened cache knows what it already holds.
+	{
+		// The total is seeded by one walk when the cache is opened. Without that a
+		// second run would believe it held nothing and would fill the directory to
+		// twice its ceiling before the first eviction - which is the failure a
+		// remembered figure has and a scan per store does not, so it is pinned here.
+		Tree tree;
+		for (int index = 0; index < 12; ++index) {
+			ContentCache cache = tree.Open(256);
+			const Content content(
+				"run" + std::to_string(index), {std::string(64, static_cast<char>('a' + index))}
+			);
+			REQUIRE(cache.Store(content.Entry(), content.Whole));
+			CHECK(cache.Bytes() <= 256);
+		}
+	}
+
+	// Clearing empties the cache.
+	{
+		Tree tree;
+		ContentCache cache = tree.Open();
+		const Content content("temporary", {"bytes"});
+
+		REQUIRE(cache.Store(content.Entry(), content.Whole));
+		REQUIRE(cache.Count() == 1);
+
+		cache.Clear();
+		CHECK(cache.Count() == 0);
+		CHECK(cache.Bytes() == 0);
+	}
 }
 
 TEST_CASE("eviction sees content this cache did not write", "[delivery][cache]") {
@@ -317,20 +361,4 @@ TEST_CASE("eviction sees content this cache did not write", "[delivery][cache]")
 	CHECK(cache.Bytes() <= 256);
 	// And the foreign entry is gone rather than merely uncounted.
 	CHECK_FALSE(fs::exists(foreign / std::string(64, 'f')));
-}
-
-TEST_CASE("a reopened cache knows what it already holds", "[delivery][cache]") {
-	// The total is seeded by one walk when the cache is opened. Without that a
-	// second run would believe it held nothing and would fill the directory to
-	// twice its ceiling before the first eviction - which is the failure a
-	// remembered figure has and a scan per store does not, so it is pinned here.
-	Tree tree;
-	for (int index = 0; index < 12; ++index) {
-		ContentCache cache = tree.Open(256);
-		const Content content(
-			"run" + std::to_string(index), {std::string(64, static_cast<char>('a' + index))}
-		);
-		REQUIRE(cache.Store(content.Entry(), content.Whole));
-		CHECK(cache.Bytes() <= 256);
-	}
 }

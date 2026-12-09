@@ -46,41 +46,29 @@ namespace resources_test {
 
 using namespace resources_test;
 
-TEST_CASE("a resource is null until it is set", "[resources]") {
+TEST_CASE("a resource is set, replaced, written in place and removed", "[resources]") {
 	Store store("test");
 
 	REQUIRE_FALSE(store.HasResource<Gravity>());
 	REQUIRE(store.Resource<Gravity>() == nullptr);
 
 	store.SetResource(Gravity{1.62f});
-
 	REQUIRE(store.HasResource<Gravity>());
 	REQUIRE(store.Resource<Gravity>()->Metres == Approx(1.62f));
-}
-
-TEST_CASE("setting a resource twice replaces it rather than adding one", "[resources]") {
-	Store store("test");
 
 	store.SetResource(Score{1});
 	store.SetResource(Score{2});
-
 	REQUIRE(store.Resource<Score>()->Points == 2);
-}
-
-TEST_CASE("a resource is mutable in place", "[resources]") {
-	Store store("test");
-	store.SetResource(Score{10});
 
 	store.ResourceMutable<Score>()->Points += 5;
+	REQUIRE(store.Resource<Score>()->Points == 7);
 
-	REQUIRE(store.Resource<Score>()->Points == 15);
-}
+	for (int index = 0; index < 64; index++) {
+		store.Set<Position>(store.Create(), Position{});
+	}
+	REQUIRE(store.Resource<Score>()->Points == 7);
 
-TEST_CASE("a removed resource is gone", "[resources]") {
-	Store store("test");
-	store.SetResource(Gravity{});
 	store.RemoveResource<Gravity>();
-
 	REQUIRE_FALSE(store.HasResource<Gravity>());
 	REQUIRE(store.Resource<Gravity>() == nullptr);
 }
@@ -104,12 +92,19 @@ TEST_CASE("a resource holding a container keeps its capacity", "[resources]") {
 
 // --- the separation from components ---------------------------------------
 
-TEST_CASE("a resource is not visited by a query for the same type", "[resources]") {
+TEST_CASE("a resource is neither visited nor counted by a query for its type", "[resources]") {
 	Store store("test");
 
-	const Entity entity = store.Create();
-	store.Set<Position>(entity, Position{1.0f});
+	// The count query is built on the first call and kept. Entities created
+	// after it still have to be counted, or a system calling this every tick
+	// would read whatever the world looked like the first time anybody asked.
+	REQUIRE(store.CountMatching<Position>() == 0);
+
+	for (int index = 0; index < 5; index++) {
+		store.Set<Position>(store.Create(), Position{1.0f});
+	}
 	store.SetResource(Position{99.0f});
+	store.SetResource(Gravity{});
 
 	int visited = 0;
 	float sum = 0.0f;
@@ -118,94 +113,39 @@ TEST_CASE("a resource is not visited by a query for the same type", "[resources]
 		sum += position.X;
 	});
 
-	// One entity has a Position. The world also has one, and it is not an
-	// entity - so a loop over positions sees exactly the entity's.
-	REQUIRE(visited == 1);
-	REQUIRE(sum == Approx(1.0f));
-}
-
-TEST_CASE("a resource is not counted as an entity", "[resources]") {
-	Store store("test");
-
-	for (int index = 0; index < 5; index++) {
-		store.Set<Position>(store.Create(), Position{});
-	}
-	store.SetResource(Position{});
-	store.SetResource(Gravity{});
-
+	// The world also has a Position, and it is not an entity - so a loop over
+	// positions sees exactly the entities'.
+	REQUIRE(visited == 5);
+	REQUIRE(sum == Approx(5.0f));
 	REQUIRE(store.CountMatching<Position>() == 5);
-}
-
-TEST_CASE("a cached count query is a live view, not a snapshot", "[resources]") {
-	Store store("test");
-
-	REQUIRE(store.CountMatching<Position>() == 0);
-
-	for (int index = 0; index < 3; index++) {
-		store.Set<Position>(store.Create(), Position{});
-	}
-
-	// The query is built on the first call and kept. Entities created after it
-	// still have to be counted, or a system calling this every tick would read
-	// whatever the world looked like the first time anybody asked.
-	REQUIRE(store.CountMatching<Position>() == 3);
-}
-
-TEST_CASE("a resource survives entities being created around it", "[resources]") {
-	Store store("test");
-	store.SetResource(Score{7});
-
-	for (int index = 0; index < 64; index++) {
-		store.Set<Position>(store.Create(), Position{});
-	}
-
-	REQUIRE(store.Resource<Score>()->Points == 7);
 }
 
 // --- the clock -------------------------------------------------------------
 
-TEST_CASE("a new world has a clock at zero", "[resources][time]") {
+TEST_CASE("ticks advance the simulation clock and frames do not", "[resources][time]") {
 	Store store("test");
 
 	REQUIRE(store.Time().Tick == 0);
 	REQUIRE(store.Time().Elapsed == Approx(0.0));
 	REQUIRE(store.Time().Alpha == Approx(0.0f));
-}
-
-TEST_CASE("advancing a tick moves elapsed and the tick count", "[resources][time]") {
-	Store store("test");
 
 	store.AdvanceTick(0.25f);
 	store.AdvanceTick(0.25f);
-
 	REQUIRE(store.Time().Tick == 2);
 	REQUIRE(store.Time().Elapsed == Approx(0.5));
 	REQUIRE(store.Time().Delta == Approx(0.25f));
-}
 
-TEST_CASE("the frame delta and the tick delta are separate fields", "[resources][time]") {
-	Store store("test");
-
-	store.AdvanceTick(1.0f / 60.0f);
 	store.SetFrame(1.0f / 240.0f, 0.5f);
+	store.SetFrame(1.0f / 240.0f, 0.75f);
 
 	// The whole reason the clock is a resource rather than a parameter: a
 	// system asking for the tick delta cannot be handed the frame's, because
 	// they are not the same question.
-	REQUIRE(store.Time().Delta == Approx(1.0f / 60.0f));
+	REQUIRE(store.Time().Tick == 2);
+	REQUIRE(store.Time().Elapsed == Approx(0.5));
+	REQUIRE(store.Time().Delta == Approx(0.25f));
 	REQUIRE(store.Time().FrameDelta == Approx(1.0f / 240.0f));
-	REQUIRE(store.Time().Alpha == Approx(0.5f));
-}
-
-TEST_CASE("setting a frame does not advance the simulation", "[resources][time]") {
-	Store store("test");
-	store.AdvanceTick(0.1f);
-
-	store.SetFrame(0.004f, 0.9f);
-	store.SetFrame(0.004f, 0.95f);
-
-	REQUIRE(store.Time().Tick == 1);
-	REQUIRE(store.Time().Elapsed == Approx(0.1));
+	REQUIRE(store.Time().Alpha == Approx(0.75f));
 }
 
 TEST_CASE("a system reads the clock out of the world it is handed", "[resources][time]") {

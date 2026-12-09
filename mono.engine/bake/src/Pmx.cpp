@@ -15,9 +15,9 @@ namespace engine::bake {
 		// fields decided by a header byte, so a hand-rolled `offset +=` at each
 		// field is exactly the shape that walks off the end of a truncated
 		// file. Every read goes through this and every one of them is bounded.
-		class Cursor {
+		class PmxCursor {
 		  public:
-			explicit Cursor(std::span<const std::byte> bytes) : Bytes(bytes) {}
+			explicit PmxCursor(std::span<const std::byte> bytes) : Bytes(bytes) {}
 
 			bool Failed() const {
 				return Broken;
@@ -172,7 +172,7 @@ namespace engine::bake {
 			return false;
 		}
 
-		Cursor cursor(bytes);
+		PmxCursor cursor(bytes);
 		cursor.Skip(4);
 
 		const float version = cursor.Real();

@@ -55,21 +55,43 @@ namespace {
 	}
 }
 
-TEST_CASE("a world with no atmosphere is clear air", "[scene][atmosphere]") {
-	// Not the struct's own defaults, which describe a hazy day: a place that
-	// never asked for haze must not acquire it on load.
+TEST_CASE(
+	"the sky is found below Lighting by class, and a world without one is clear air", "[scene][atmosphere]"
+) {
 	RegisterSceneClasses();
-	Store store("atmosphere_test.none");
+	Store store("atmosphere_test.lookup");
 	Lighting(store);
 
+	// Not the struct's own defaults, which describe a hazy day: a place that
+	// never asked for haze must not acquire it on load.
 	CHECK(AtmosphereOf(store).Density == Approx(0.0f));
 	CHECK_FALSE(CloudsOf(store).Enabled);
+
+	// A descendant walk rather than a child lookup, so a cloud layer under the
+	// atmosphere resolves too.
+	Atmosphere authored;
+	authored.Density = 0.6f;
+	const Entity air = AddAtmosphere(store, authored);
+	const Entity clouds = store.CreateInstance(Classes::Find(Name("CloudCompute")), "Clouds");
+	REQUIRE(store.SetParent(clouds, air));
+	Clouds layer;
+	layer.Cover = 0.75f;
+	store.Set(clouds, layer);
+	CHECK(CloudsOf(store).Cover == Approx(0.75f));
+
+	// This module's fixture rule: found by class and never by name, so a script
+	// renaming `Lighting` cannot make the sky disappear.
+	REQUIRE(store.SetInstanceName(store.FindFirstRoot("Lighting"), "Weather"));
+	CHECK(AtmosphereOf(store).Density == Approx(0.6f));
+	CHECK(CloudsOf(store).Cover == Approx(0.75f));
 }
 
-TEST_CASE("an atmosphere does not disturb the fog beside it", "[scene][atmosphere]") {
-	// The two are separate models and a world may author either.
+TEST_CASE("the resolved lighting carries the sky beside an undisturbed fog", "[scene][atmosphere]") {
+	// Resolved once, where the fog is resolved, so a portal's far half and the
+	// eye's own view read one answer rather than searching the tree twice. The
+	// fog and the atmosphere are separate models and a world may author either.
 	RegisterSceneClasses();
-	Store store("atmosphere_test.fog");
+	Store store("atmosphere_test.resolved");
 
 	const Entity fog = store.CreateInstance(Classes::Find(Name("FogEffect")), "Fog");
 	REQUIRE(store.SetParent(fog, Lighting(store)));
@@ -78,23 +100,6 @@ TEST_CASE("an atmosphere does not disturb the fog beside it", "[scene][atmospher
 	effect->Color = Color3{0.2f, 0.3f, 0.4f};
 	effect->Start = 25.0f;
 	effect->End = 90.0f;
-
-	Atmosphere air;
-	air.Density = 0.8f;
-	AddAtmosphere(store, air);
-
-	const WorldLighting resolved = LightingOf(store);
-	CHECK(resolved.FogStart == Approx(25.0f));
-	CHECK(resolved.FogEnd == Approx(90.0f));
-	CHECK(resolved.FogColor.B == Approx(0.4f));
-	CHECK(resolved.EnvironmentState.Air.Density == Approx(0.8f));
-}
-
-TEST_CASE("the resolved lighting carries the sky", "[scene][atmosphere]") {
-	// Resolved once, where the fog is resolved, so a portal's far half and the
-	// eye's own view read one answer rather than searching the tree twice.
-	RegisterSceneClasses();
-	Store store("atmosphere_test.resolved");
 
 	Atmosphere air;
 	air.Colour = Color3{0.9f, 0.5f, 0.2f};
@@ -112,6 +117,10 @@ TEST_CASE("the resolved lighting carries the sky", "[scene][atmosphere]") {
 	store.Set(clouds, layer);
 
 	const WorldLighting resolved = LightingOf(store);
+	CHECK(resolved.FogStart == Approx(25.0f));
+	CHECK(resolved.FogEnd == Approx(90.0f));
+	CHECK(resolved.FogColor.B == Approx(0.4f));
+	CHECK(resolved.EnvironmentState.Air.Density == Approx(0.25f));
 	CHECK(resolved.EnvironmentState.Air.Colour.R == Approx(0.9f));
 	CHECK(resolved.EnvironmentState.Air.Haze == Approx(3.0f));
 	CHECK(resolved.EnvironmentState.CloudLayer.Enabled);
@@ -169,7 +178,10 @@ TEST_CASE("only the first provider of each kind below Lighting resolves", "[scen
 	CHECK(environment.CloudProvider == firstCloud);
 }
 
-TEST_CASE("compute variants carry the common authored component", "[scene][atmosphere][compute]") {
+TEST_CASE(
+	"compute variants carry the common authored component and a closed shader choice",
+	"[scene][atmosphere][compute]"
+) {
 	RegisterSceneClasses();
 	Store store("atmosphere_test.compute");
 	const Entity lighting = Lighting(store);
@@ -194,6 +206,30 @@ TEST_CASE("compute variants carry the common authored component", "[scene][atmos
 	CHECK(environment.HasClouds);
 	CHECK(environment.CloudLayer.Cover == Approx(0.4f));
 	CHECK(environment.CloudVolume.Steps == 23);
+
+	// Each shader is a closed dropdown: a member name sets it and anything else
+	// is refused.
+	const Entity sky = store.CreateInstance(Classes::Find(Name("SkyboxCompute")), "Sky");
+	REQUIRE(store.SetParent(sky, lighting));
+	const Name nebula("Nebula");
+	const Name voxel("Voxel");
+	const Name mars("Mars");
+	REQUIRE(store.SetProperty(sky, Name("Shader"), &nebula, sizeof(nebula)));
+	REQUIRE(store.SetProperty(clouds, Name("Shader"), &voxel, sizeof(voxel)));
+	REQUIRE(store.SetProperty(air, Name("Shader"), &mars, sizeof(mars)));
+	CHECK(store.Get<engine::scene::SkyboxCompute>(sky)->Shader == engine::scene::SkyboxComputeShader::Nebula);
+	CHECK(store.Get<engine::scene::CloudCompute>(clouds)->Shader == engine::scene::CloudComputeShader::Voxel);
+	CHECK(
+		store.Get<engine::scene::AtmosphereProcedural>(air)->Shader ==
+		engine::scene::AtmosphereProceduralShader::Mars
+	);
+
+	const Name unknown("NotAComputeShader");
+	CHECK_FALSE(store.SetProperty(sky, Name("Shader"), &unknown, sizeof(unknown)));
+	CHECK(store.Get<engine::scene::SkyboxCompute>(sky)->Shader == engine::scene::SkyboxComputeShader::Nebula);
+	CHECK(engine::ecs::EnumTable::MembersOf(Name("SkyboxComputeShader")).size() == 5);
+	CHECK(engine::ecs::EnumTable::MembersOf(Name("CloudComputeShader")).size() == 4);
+	CHECK(engine::ecs::EnumTable::MembersOf(Name("AtmosphereProceduralShader")).size() == 4);
 }
 
 TEST_CASE("enabled properties preserve authored provider switches", "[scene][atmosphere][enabled]") {
@@ -285,56 +321,7 @@ TEST_CASE("CloudCompute is the one cloud class", "[scene][atmosphere][clouds]") 
 	CHECK(store.Get<engine::scene::CloudCompute>(cloud)->CellSize == Approx(4.0f));
 }
 
-TEST_CASE("cloud shape values out of range are clamped on resolve", "[scene][atmosphere][clouds]") {
-	RegisterSceneClasses();
-	Store store("atmosphere_test.cloud_clamp");
-	const Entity cloud = store.CreateInstance(Classes::Find(Name("CloudCompute")), "Clouds");
-	REQUIRE(store.SetParent(cloud, Lighting(store)));
-	engine::scene::CloudCompute shape;
-	shape.Steps = 500;
-	shape.Thickness = 0.0f;
-	shape.CellSize = -1.0f;
-	store.Set(cloud, shape);
-
-	const Environment environment = EnvironmentOf(store);
-	CHECK(environment.CloudVolume.Steps == 64);
-	CHECK(environment.CloudVolume.Thickness == Approx(0.001f));
-	CHECK(environment.CloudVolume.CellSize == Approx(0.001f));
-}
-
-TEST_CASE("compute shader choices are closed dropdowns", "[scene][atmosphere][compute][enum]") {
-	RegisterSceneClasses();
-	Store store("atmosphere_test.shaders");
-	const Entity lighting = Lighting(store);
-
-	const Entity sky = store.CreateInstance(Classes::Find(Name("SkyboxCompute")), "Sky");
-	const Entity clouds = store.CreateInstance(Classes::Find(Name("CloudCompute")), "Clouds");
-	const Entity air = store.CreateInstance(Classes::Find(Name("AtmosphereProcedural")), "Atmosphere");
-	REQUIRE(store.SetParent(sky, lighting));
-	REQUIRE(store.SetParent(clouds, lighting));
-	REQUIRE(store.SetParent(air, lighting));
-
-	const Name nebula("Nebula");
-	const Name voxel("Voxel");
-	const Name mars("Mars");
-	REQUIRE(store.SetProperty(sky, Name("Shader"), &nebula, sizeof(nebula)));
-	REQUIRE(store.SetProperty(clouds, Name("Shader"), &voxel, sizeof(voxel)));
-	REQUIRE(store.SetProperty(air, Name("Shader"), &mars, sizeof(mars)));
-	CHECK(store.Get<engine::scene::SkyboxCompute>(sky)->Shader == engine::scene::SkyboxComputeShader::Nebula);
-	CHECK(store.Get<engine::scene::CloudCompute>(clouds)->Shader == engine::scene::CloudComputeShader::Voxel);
-	CHECK(
-		store.Get<engine::scene::AtmosphereProcedural>(air)->Shader ==
-		engine::scene::AtmosphereProceduralShader::Mars
-	);
-
-	const Name unknown("NotAComputeShader");
-	CHECK_FALSE(store.SetProperty(sky, Name("Shader"), &unknown, sizeof(unknown)));
-	CHECK(engine::ecs::EnumTable::MembersOf(Name("SkyboxComputeShader")).size() == 5);
-	CHECK(engine::ecs::EnumTable::MembersOf(Name("CloudComputeShader")).size() == 4);
-	CHECK(engine::ecs::EnumTable::MembersOf(Name("AtmosphereProceduralShader")).size() == 4);
-}
-
-TEST_CASE("authored values out of range are clamped on read", "[scene][atmosphere]") {
+TEST_CASE("authored values out of range are clamped on resolve", "[scene][atmosphere]") {
 	// Raw component data can arrive from a file or wire, so resolve clamps it.
 	RegisterSceneClasses();
 	Store store("atmosphere_test.clamp");
@@ -351,37 +338,19 @@ TEST_CASE("authored values out of range are clamped on read", "[scene][atmospher
 	CHECK(resolved.Offset == Approx(-1.0f));
 	CHECK(resolved.Glare == Approx(10.0f));
 	CHECK(resolved.Haze == Approx(0.0f));
-}
 
-TEST_CASE("a cloud layer under the atmosphere resolves too", "[scene][atmosphere]") {
-	// A descendant walk rather than a child lookup, so an author following
-	// either arrangement gets a sky.
-	RegisterSceneClasses();
-	Store store("atmosphere_test.nested");
+	const Entity cloud = store.CreateInstance(Classes::Find(Name("CloudCompute")), "Clouds");
+	REQUIRE(store.SetParent(cloud, Lighting(store)));
+	engine::scene::CloudCompute shape;
+	shape.Steps = 500;
+	shape.Thickness = 0.0f;
+	shape.CellSize = -1.0f;
+	store.Set(cloud, shape);
 
-	const Entity air = AddAtmosphere(store, Atmosphere{});
-	const Entity clouds = store.CreateInstance(Classes::Find(Name("CloudCompute")), "Clouds");
-	REQUIRE(store.SetParent(clouds, air));
-
-	Clouds layer;
-	layer.Cover = 0.75f;
-	store.Set(clouds, layer);
-
-	CHECK(CloudsOf(store).Cover == Approx(0.75f));
-}
-
-TEST_CASE("a renamed lighting service still finds the sky", "[scene][atmosphere]") {
-	// This module's fixture rule: found by class and never by name, so a script
-	// renaming `Lighting` cannot make the sky disappear.
-	RegisterSceneClasses();
-	Store store("atmosphere_test.renamed");
-
-	Atmosphere air;
-	air.Density = 0.6f;
-	AddAtmosphere(store, air);
-
-	REQUIRE(store.SetInstanceName(store.FindFirstRoot("Lighting"), "Weather"));
-	CHECK(AtmosphereOf(store).Density == Approx(0.6f));
+	const Environment environment = EnvironmentOf(store);
+	CHECK(environment.CloudVolume.Steps == 64);
+	CHECK(environment.CloudVolume.Thickness == Approx(0.001f));
+	CHECK(environment.CloudVolume.CellSize == Approx(0.001f));
 }
 
 TEST_CASE(

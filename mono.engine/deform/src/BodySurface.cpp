@@ -1,7 +1,5 @@
 // See `engine/deform/BodySurface.hpp`.
 
-#include "ParticleGeometry.hpp"
-
 #include <engine/deform/BodySurface.hpp>
 #include <engine/scene/deform/MeshTracker.hpp>
 
@@ -13,12 +11,17 @@
 namespace engine::deform {
 
 	namespace {
-		using detail::Length;
-		using detail::Lerp;
+		float Length(const Vector3 &v) {
+			return std::sqrt(v.MagnitudeSquared());
+		}
 
 		Vector3 Normalised(const Vector3 &v) {
 			const float l = Length(v);
 			return l > 1e-12f ? v / l : Vector3(0, 1, 0);
+		}
+
+		Vector3 Lerp(const Vector3 &a, const Vector3 &b, float t) {
+			return a + (b - a) * t;
 		}
 
 		Vector3 Min(const Vector3 &a, const Vector3 &b) {
@@ -208,6 +211,9 @@ namespace engine::deform {
 					open.erase(found);
 				}
 			}
+		Open.assign(count, 0);
+		for (const auto &[edge, owner] : open)
+			Open[edge.first] = Open[edge.second] = 1;
 
 		// A median-split tree over the triangles as first posed.
 		std::vector<Vector3> centres(n);
@@ -328,12 +334,17 @@ namespace engine::deform {
 						  pc = Lerp(Was[oc], Now[oc], t);
 			return Normalised((pb - pa).Cross(pc - pa));
 		};
+		bool boundary = false;
 		if (feature >= 1 && feature <= 3) {
 			const uint32_t v = Triangles[base + size_t(feature - 1)];
 			pseudo = Normalised(Lerp(WasNormals[v], NowNormals[v], t));
+			boundary = v < Open.size() && Open[v];
 		} else if (feature >= 4) {
 			const uint32_t other = Across[base + size_t(feature - 4)];
-			if (other != UINT32_MAX) pseudo = Normalised(face + faceOf(other));
+			if (other != UINT32_MAX)
+				pseudo = Normalised(face + faceOf(other));
+			else
+				boundary = true;
 		}
 		const Vector3 offset = point - q;
 		const float distance = std::sqrt(squared);
@@ -349,6 +360,7 @@ namespace engine::deform {
 		const Vector3 was = Was[ia] * weights.X + Was[ib] * weights.Y + Was[ic] * weights.Z;
 		const Vector3 now = Now[ia] * weights.X + Now[ib] * weights.Y + Now[ic] * weights.Z;
 		hit.Motion = now - was;
+		hit.Boundary = boundary;
 		hit.Corners[0] = ia;
 		hit.Corners[1] = ib;
 		hit.Corners[2] = ic;

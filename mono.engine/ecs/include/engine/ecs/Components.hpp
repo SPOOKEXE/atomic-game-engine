@@ -21,9 +21,31 @@
 #include <engine/ecs/TypeDescriptor.hpp>
 
 #include <cstddef>
+#include <span>
 #include <string_view>
 
 namespace engine::ecs {
+
+	// What a person reading a component in Studio is told about it.
+	//
+	// Keyed by the component's registered name, so a module's table may be
+	// applied before or after the component itself registers. Both strings are
+	// held as views and must have static lifetime: write them as literals.
+	//
+	// Say what the component is and, where it matters, what reads or writes it.
+	// Call a per-world singleton one. Leave size and serialisation out, since
+	// `componentdoc` prints those, and keep it to one line without a bare `|`,
+	// because it lands in a markdown table cell.
+	//
+	// @since v0.26
+	struct ComponentDoc {
+		// The registered component name.
+		std::string_view Name;
+		// One or two sentences on what the component is for.
+		std::string_view Description;
+		// Internal bookkeeping that Studio leaves out unless asked.
+		bool Hidden = false;
+	};
 
 	// Interns component types and hands back dense ids.
 	//
@@ -207,6 +229,29 @@ namespace engine::ecs {
 		// @param name The registered name.
 		// @return The id, or an invalid id when nothing is registered under it.
 		static ComponentId Find(core::Name name);
+
+		// Records descriptions and hidden flags for components, by name.
+		//
+		// Order independent: a name documented before it registers is applied
+		// when it does. A second entry for one name replaces the first.
+		//
+		// @param docs Entries whose strings have static lifetime.
+		static void Document(std::span<const ComponentDoc> docs);
+
+		// The description documented for a component.
+		//
+		// @param id The component.
+		// @return The text, or empty when none was documented.
+		static std::string_view Description(ComponentId id);
+
+		// Reports whether a component was documented as hidden.
+		//
+		// Hidden components are internal bookkeeping a user rarely touches.
+		// Studio's Components panel leaves them out unless its View menu asks.
+		//
+		// @param id The component.
+		// @return `true` when its documentation marks it hidden.
+		static bool Hidden(ComponentId id);
 
 		// The number of registered types.
 		//

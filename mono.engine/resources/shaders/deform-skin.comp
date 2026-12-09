@@ -1,0 +1,107 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Post-skin stage, pass one: skins each source vertex of one drawn part into
+// world space, the arithmetic `opaque.vert` does (`ApplySkin`, then the
+// instance's scale, rotation and translation), and copies its four attribute
+// channels out of the mesh table. Normals and tangents are rebuilt later.
+
+layout(local_size_x = 64) in;
+
+#include "deform-common.glsl"
+
+struct MeshVertex {
+	uvec4 words[3];
+};
+layout(set = 0, binding = 2, std430) readonly buffer SourceVertices {
+	MeshVertex rows[];
+} sourceVertices;
+layout(set = 0, binding = 3, std430) readonly buffer EditableAttributeWords {
+	uint words[];
+} editableAttributes;
+// Two rows per joint: translation.xyz, then the rotation quaternion.
+layout(set = 0, binding = 4, std430) readonly buffer Palette {
+	vec4 rows[];
+} palette;
+
+layout(set = 1, binding = 0, std430) writeonly buffer Deformed {
+	vec4 rows[];
+} deformed;
+layout(set = 1, binding = 1, std430) writeonly buffer Attributes {
+	vec4 rows[];
+} attributes;
+
+// `editable-attributes.glsl`'s lookup, over the same table.
+void LoadChannels(uint vertex, out vec4 channels[4]) {
+	for (int channel = 0; channel < 4; channel++)
+		channels[channel] = vec4(0.0);
+	uint low = 0u;
+	uint high = editableAttributes.words[0];
+	while (low < high) {
+		uint middle = (low + high) / 2u;
+		uint row = 2u + middle * 4u;
+		uint first = editableAttributes.words[row];
+		if (vertex < first) {
+			high = middle;
+			continue;
+		}
+		uint local = vertex - first;
+		if (local >= editableAttributes.words[row + 1u]) {
+			low = middle + 1u;
+			continue;
+		}
+		uint mask = editableAttributes.words[row + 3u];
+		uint base = editableAttributes.words[1] + (editableAttributes.words[row + 2u] + local) * 16u;
+		for (uint channel = 0u; channel < 4u; channel++) {
+			if ((mask & (1u << channel)) == 0u) continue;
+			uint at = base + channel * 4u;
+			channels[channel] = uintBitsToFloat(uvec4(
+				editableAttributes.words[at],
+				editableAttributes.words[at + 1u],
+				editableAttributes.words[at + 2u],
+				editableAttributes.words[at + 3u]
+			));
+		}
+		return;
+	}
+}
+
+void main() {
+	uint vertex = gl_GlobalInvocationID.x;
+	if (vertex >= deform.Counts.x) return;
+	uint source = deform.Counts.z + vertex;
+	MeshVertex row = sourceVertices.rows[source];
+	vec3 position = uintBitsToFloat(row.words[0].xyz);
+	vec3 normal = vec3(uintBitsToFloat(row.words[0].w), uintBitsToFloat(row.words[1].xy));
+	uvec4 joints = uvec4(row.words[2].x & 0xFFFFu, row.words[2].x >> 16u, row.words[2].y & 0xFFFFu, row.words[2].y >> 16u);
+	vec4 weights = vec4(
+		float(row.words[2].z & 0xFFFFu), float(row.words[2].z >> 16u), float(row.words[2].w & 0xFFFFu),
+		float(row.words[2].w >> 16u)
+	) / 65535.0;
+	float total = dot(weights, vec4(1.0));
+	if (deform.Counts.w > 0u && total > 0.0) {
+		vec3 skinnedPosition = vec3(0.0);
+		vec3 skinnedNormal = vec3(0.0);
+		for (uint influence = 0u; influence < 4u; influence++) {
+			if (weights[influence] <= 0.0 || joints[influence] >= deform.Counts.w) continue;
+			vec3 translation = palette.rows[joints[influence] * 2u].xyz;
+			vec4 rotation = palette.rows[joints[influence] * 2u + 1u];
+			skinnedPosition += (RotateByQuaternion(rotation, position) + translation) * weights[influence];
+			skinnedNormal += RotateByQuaternion(rotation, normal) * weights[influence];
+		}
+		position = skinnedPosition / total;
+		normal = skinnedNormal / total;
+	}
+	vec3 scale = deform.Scale.xyz;
+	bvec3 usable = greaterThan(scale * scale, vec3(1e-12));
+	vec3 factor = mix(scale, 1.0 / mix(vec3(1.0), scale, usable), usable);
+	vec3 world = RotateByQuaternion(deform.Rotation, position * scale) + deform.Position.xyz;
+	vec3 worldNormal = SafeNormalize(RotateByQuaternion(deform.Rotation, normal * factor), vec3(0.0, 1.0, 0.0));
+	deformed.rows[vertex * 3u] = vec4(world, 1.0);
+	deformed.rows[vertex * 3u + 1u] = vec4(worldNormal, 0.0);
+	deformed.rows[vertex * 3u + 2u] = vec4(0.0);
+	vec4 channels[4];
+	LoadChannels(source, channels);
+	for (uint channel = 0u; channel < 4u; channel++)
+		attributes.rows[vertex * 4u + channel] = channels[channel];
+}

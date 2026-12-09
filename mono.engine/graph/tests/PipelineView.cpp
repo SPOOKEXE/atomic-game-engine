@@ -274,17 +274,18 @@ TEST_CASE("a disabled node is absent from the layout", "[graph]") {
 	CHECK_FALSE(Joined(graph, after, "surface-capture", "mirror-overlay", "mirror-views"));
 }
 
-TEST_CASE("an empty compile lays out to nothing", "[graph]") {
-	const RenderGraph graph;
-	const PipelineLayout layout = LayoutOf(graph);
+TEST_CASE("an empty compile lays out to nothing and every band has a description", "[graph]") {
+	{
+		const RenderGraph graph;
+		const PipelineLayout layout = LayoutOf(graph);
 
-	CHECK(layout.Nodes.empty());
-	CHECK(layout.Edges.empty());
-	CHECK(layout.Columns == 0);
-}
-
-TEST_CASE("every band has a description", "[graph]") {
-	for (const Band band : {Band::Shared, Band::PerView, Band::Final}) {
-		CHECK(std::string(Describe(band)) != "unknown");
+		CHECK(layout.Nodes.empty());
+		CHECK(layout.Edges.empty());
+		CHECK(layout.Columns == 0);
+	}
+	{
+		for (const Band band : {Band::Shared, Band::PerView, Band::Final}) {
+			CHECK(std::string(Describe(band)) != "unknown");
+		}
 	}
 }

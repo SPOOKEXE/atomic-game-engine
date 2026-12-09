@@ -153,7 +153,9 @@ namespace engine::scene {
 		ClothCollisionMode CollisionMode = ClothCollisionMode::Point;
 		// See ClothGroup; with VBD, SelfCollision keeps faces and edges apart.
 		ClothSolver Solver = ClothSolver::XPBD;
-		uint8_t Reserved[2] = {};
+		// Push back the unanchored parts it meets (see ClothGroup).
+		bool PushParts = false;
+		uint8_t Reserved[1] = {};
 		// Where the Body's regions come from, for cloth caught in a fold of
 		// it (a hip crease): the fourth component of that attribute channel
 		// (0 to 3), or -1 for the bone that moves each vertex most.

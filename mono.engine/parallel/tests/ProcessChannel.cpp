@@ -112,14 +112,14 @@ TEST_CASE("process channel echo child", "[.child]") {
 	channel->Close();
 }
 
-TEST_CASE("a spawned child receives, answers, and closes", "[parallel]") {
+TEST_CASE("a spawned child echoes every frame shape whole and in order, then closes", "[parallel]") {
 	ProcessChannel pair = MakeProcessChannel();
 	REQUIRE(pair.Valid());
 
 	Process child;
 	REQUIRE(child.Start(Self(), {"process channel echo child"}, std::move(pair.Remote)));
 
-	// Ordinary frames, in order.
+	// Ordinary frames, each answered before the next is sent.
 	for (int index = 0; index < 16; index++) {
 		const std::string sent = "frame-" + std::to_string(index);
 		REQUIRE(pair.Local->Send(Bytes(sent)) == ChannelStatus::Ok);
@@ -129,6 +129,42 @@ TEST_CASE("a spawned child receives, answers, and closes", "[parallel]") {
 		REQUIRE(Text(back) == sent);
 	}
 
+	// An empty frame: the case a length-prefixed stream gets wrong by treating
+	// zero as nothing to send. A heartbeat with no payload is exactly this.
+	{
+		REQUIRE(pair.Local->Send({}) == ChannelStatus::Ok);
+		std::vector<std::byte> back{std::byte{0xAB}}; // must be cleared by the receive
+		REQUIRE(Await(*pair.Local, back) == ChannelStatus::Ok);
+		REQUIRE(back.empty());
+	}
+
+	// A frame far past any socket buffer, so partial writes and reads must
+	// happen and the caller must never see them.
+	{
+		std::vector<std::byte> big(4u * 1024u * 1024u);
+		for (size_t index = 0; index < big.size(); index++) {
+			big[index] = static_cast<std::byte>(index * 31u);
+		}
+		REQUIRE(pair.Local->Send(big) == ChannelStatus::Ok);
+
+		std::vector<std::byte> back;
+		REQUIRE(Await(*pair.Local, back, std::chrono::seconds(30)) == ChannelStatus::Ok);
+		REQUIRE(back == big);
+	}
+
+	// Many frames sent without waiting, so the socket buffer fills and the
+	// implementation has to hold the rest without dropping or reordering.
+	constexpr int COUNT = 500;
+	for (int index = 0; index < COUNT; index++) {
+		const std::string sent = std::to_string(index) + std::string(index % 97, 'x');
+		REQUIRE(pair.Local->Send(Bytes(sent)) == ChannelStatus::Ok);
+	}
+	for (int index = 0; index < COUNT; index++) {
+		std::vector<std::byte> back;
+		REQUIRE(Await(*pair.Local, back, std::chrono::seconds(30)) == ChannelStatus::Ok);
+		REQUIRE(Text(back) == std::to_string(index) + std::string(index % 97, 'x'));
+	}
+
 	REQUIRE(pair.Local->Send(Bytes("bye")) == ChannelStatus::Ok);
 
 	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
@@ -136,75 +172,6 @@ TEST_CASE("a spawned child receives, answers, and closes", "[parallel]") {
 		std::this_thread::sleep_for(std::chrono::milliseconds(2));
 	}
 	REQUIRE_FALSE(child.Poll().Alive());
-}
-
-TEST_CASE("an empty frame arrives as an empty frame", "[parallel]") {
-	// The case a length-prefixed stream gets wrong by treating zero as nothing
-	// to send. A heartbeat with no payload is exactly this.
-	ProcessChannel pair = MakeProcessChannel();
-	REQUIRE(pair.Valid());
-
-	Process child;
-	REQUIRE(child.Start(Self(), {"process channel echo child"}, std::move(pair.Remote)));
-
-	REQUIRE(pair.Local->Send({}) == ChannelStatus::Ok);
-
-	std::vector<std::byte> back;
-	back.push_back(std::byte{0xAB}); // must be cleared by the receive
-	REQUIRE(Await(*pair.Local, back) == ChannelStatus::Ok);
-	REQUIRE(back.empty());
-
-	pair.Local->Send(Bytes("bye"));
-}
-
-TEST_CASE("a frame larger than the socket buffer crosses whole", "[parallel]") {
-	// The partial-write case, which is the one a stream socket forces and the
-	// one a caller must never see. A megabyte is far past any socket buffer, so
-	// this cannot pass by accident.
-	ProcessChannel pair = MakeProcessChannel();
-	REQUIRE(pair.Valid());
-
-	Process child;
-	REQUIRE(child.Start(Self(), {"process channel echo child"}, std::move(pair.Remote)));
-
-	std::vector<std::byte> big(4u * 1024u * 1024u);
-	for (size_t index = 0; index < big.size(); index++) {
-		big[index] = static_cast<std::byte>(index * 31u);
-	}
-
-	REQUIRE(pair.Local->Send(big) == ChannelStatus::Ok);
-
-	std::vector<std::byte> back;
-	REQUIRE(Await(*pair.Local, back, std::chrono::seconds(30)) == ChannelStatus::Ok);
-	REQUIRE(back.size() == big.size());
-	REQUIRE(back == big);
-
-	pair.Local->Send(Bytes("bye"));
-}
-
-TEST_CASE("many frames pipelined at once all arrive, in order", "[parallel]") {
-	// Sent without waiting for any answer, so the socket buffer fills and the
-	// implementation has to hold the rest. If the outbound buffer were dropped
-	// or reordered this is where it shows.
-	ProcessChannel pair = MakeProcessChannel();
-	REQUIRE(pair.Valid());
-
-	Process child;
-	REQUIRE(child.Start(Self(), {"process channel echo child"}, std::move(pair.Remote)));
-
-	constexpr int COUNT = 500;
-	for (int index = 0; index < COUNT; index++) {
-		const std::string sent = std::to_string(index) + std::string(index % 97, 'x');
-		REQUIRE(pair.Local->Send(Bytes(sent)) == ChannelStatus::Ok);
-	}
-
-	for (int index = 0; index < COUNT; index++) {
-		std::vector<std::byte> back;
-		REQUIRE(Await(*pair.Local, back, std::chrono::seconds(30)) == ChannelStatus::Ok);
-		REQUIRE(Text(back) == std::to_string(index) + std::string(index % 97, 'x'));
-	}
-
-	pair.Local->Send(Bytes("bye"));
 }
 
 TEST_CASE("a frame past the maximum is refused rather than truncated", "[parallel]") {

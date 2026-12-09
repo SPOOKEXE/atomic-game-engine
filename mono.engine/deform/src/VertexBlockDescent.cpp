@@ -22,6 +22,14 @@
 // a tangential multiplier clamped to the friction coefficient times the
 // normal force, so it holds (static) until the slope asks for more.
 //
+// Colliders are met swept from where they began the substep, as planes in
+// their own frame: by particles, by links (sphere and capsule cores, boxes
+// smaller than a cell) and with EdgeCollision by the faces (a shape's points
+// over a face). A collider with a mass is one more block: its offset (its
+// shove, `ColliderShoves`) takes a Newton step on its inertia and every
+// contact pressing it after each sweep, and every contact meets it there. A
+// particle a fixed shape presses (`Grounded`) gives a pushable one nothing.
+//
 // Volumes and clusters are projected the XPBD way after each iteration.
 //
 // Deterministic: a colour's particles read only committed positions and write
@@ -45,8 +53,8 @@ namespace engine::deform {
 		using detail::Descent;
 		using detail::Dual;
 		using detail::Enter;
-		using detail::Length;
-		using detail::Lerp;
+		using detail::ParticleLength;
+		using detail::ParticleLerp;
 		using detail::Touch;
 		using detail::TouchKind;
 
@@ -256,13 +264,23 @@ namespace engine::deform {
 			const uint32_t *p = touch.Particles;
 			Vector3 motion;
 			switch (touch.Kind) {
-			case TouchKind::Shape: {
-				const CFrame &end = atStart ? state.ShapeStart[touch.KeyB] : state.ShapeEnd[touch.KeyB];
-				const Vector3 surface = end.PointToWorldSpace(touch.Point);
-				now.Normal = end.VectorToWorldSpace(touch.Normal);
-				now.Depth = touch.Offset - now.Normal.Dot(positions[p[0]] - surface);
-				now.Shares[0] = 1.0f;
-				motion = surface - state.ShapeStart[touch.KeyB].PointToWorldSpace(touch.Point);
+			case TouchKind::Shape:
+			case TouchKind::Link:
+			case TouchKind::Face: {
+				// The shape where it stands, moved by what contacts gave it.
+				const uint32_t c = touch.Shape;
+				const CFrame &frame = atStart ? state.ShapeStart[c] : state.ShapeEnd[c];
+				const Vector3 surface =
+					frame.PointToWorldSpace(touch.Point) + (atStart ? state.StartShoves[c] : state.Shoves[c]);
+				Vector3 point;
+				for (int k = 0; k < touch.Count; ++k) {
+					point = point + positions[p[k]] * touch.Blend[k];
+					now.Shares[k] = touch.Blend[k];
+				}
+				now.Normal = frame.VectorToWorldSpace(touch.Normal);
+				now.Depth = touch.Offset - now.Normal.Dot(point - surface);
+				motion =
+					surface - (state.ShapeStart[c].PointToWorldSpace(touch.Point) + state.StartShoves[c]);
 				break;
 			}
 			case TouchKind::Plane:
@@ -273,16 +291,6 @@ namespace engine::deform {
 				now.Shares[0] = 1.0f;
 				motion = touch.Motion;
 				break;
-			case TouchKind::Link: {
-				const CFrame &end = atStart ? state.ShapeStart[touch.KeyB] : state.ShapeEnd[touch.KeyB];
-				const float s = touch.Along;
-				now.Normal = end.VectorToWorldSpace(touch.Normal);
-				const Vector3 along = Lerp(positions[p[0]], positions[p[1]], s);
-				now.Depth = touch.Offset - now.Normal.Dot(along - end.PointToWorldSpace(touch.Point));
-				now.Shares[0] = 1.0f - s;
-				now.Shares[1] = s;
-				return now;
-			}
 			case TouchKind::Feature: {
 				const Vector3 &x = positions[p[0]];
 				Vector3 nearest;
@@ -303,7 +311,7 @@ namespace engine::deform {
 					);
 				}
 				const Vector3 offset = x - nearest;
-				const float distance = Length(offset);
+				const float distance = ParticleLength(offset);
 				now.Normal = distance > 1e-7f ? offset / distance : touch.Normal;
 				now.Depth = touch.Offset - distance;
 				now.Shares[0] = 1.0f;
@@ -316,9 +324,9 @@ namespace engine::deform {
 				detail::ClosestSegments(
 					positions[p[0]], positions[p[1]], positions[p[2]], positions[p[3]], s, t
 				);
-				const Vector3 offset =
-					Lerp(positions[p[0]], positions[p[1]], s) - Lerp(positions[p[2]], positions[p[3]], t);
-				const float distance = Length(offset);
+				const Vector3 offset = ParticleLerp(positions[p[0]], positions[p[1]], s) -
+									   ParticleLerp(positions[p[2]], positions[p[3]], t);
+				const float distance = ParticleLength(offset);
 				now.Normal = distance > 1e-7f ? offset / distance : touch.Normal;
 				now.Depth = touch.Offset - distance;
 				now.Shares[0] = 1.0f - s;
@@ -344,7 +352,7 @@ namespace engine::deform {
 			if (touch.Friction <= 0.0f || normalForce <= 0.0f) return {};
 			const Vector3 grip = touch.Grip - now.Normal * touch.Grip.Dot(now.Normal);
 			const Vector3 wanted = now.Slide * touch.Penalty + grip;
-			const float most = touch.Friction * normalForce, size = Length(wanted);
+			const float most = touch.Friction * normalForce, size = ParticleLength(wanted);
 			stiffness = touch.Penalty;
 			if (size <= most) return wanted;
 			stiffness *= most / size;
@@ -371,7 +379,7 @@ namespace engine::deform {
 		if (selfContact) detail::PrepareSurface(*this, state);
 
 		auto targetAt = [](const Anchor &anchor, float t) {
-			return anchor.From ? Lerp(*anchor.From, anchor.Target, t) : anchor.Target;
+			return anchor.From ? ParticleLerp(*anchor.From, anchor.Target, t) : anchor.Target;
 		};
 		Weights.assign(InverseMasses.begin(), InverseMasses.end());
 		for (const Anchor &anchor : Anchors)
@@ -383,7 +391,7 @@ namespace engine::deform {
 		// on it rather than pressed into it.
 		const float keep = std::pow(std::clamp(settings.Damping, 0.0f, 1.0f), h);
 		const float drag = 1.0f - std::exp(-std::max(0.0f, settings.WindDrag) * h);
-		const float gravityLength = Length(settings.Gravity);
+		const float gravityLength = ParticleLength(settings.Gravity);
 		const Vector3 down = gravityLength > 0.0f ? settings.Gravity / gravityLength : Vector3();
 		const bool known = state.Moved.size() == n;
 		state.Moved.resize(n);
@@ -400,7 +408,7 @@ namespace engine::deform {
 			Vector3 velocity = (Positions[i] - Previous[i]) * keep;
 			velocity = velocity + (settings.Wind * h - velocity) * drag;
 			if (settings.MaxSpeed > 0.0f) {
-				const float most = settings.MaxSpeed * h, length = Length(velocity);
+				const float most = settings.MaxSpeed * h, length = ParticleLength(velocity);
 				if (length > most) velocity = velocity * (most / length);
 			}
 			const Vector3 extra = i < Accelerations.size() ? Accelerations[i] * h2 : Vector3();
@@ -451,6 +459,35 @@ namespace engine::deform {
 				collider.From ? Between(*collider.From, collider.Frame, from) : collider.Frame;
 			state.ShapeEnd[c] = collider.From ? Between(*collider.From, collider.Frame, to) : collider.Frame;
 		}
+		std::vector<Vector3> before = state.StartShoves;
+		state.StartShoves = SubstepShoves;
+		state.Shoves = ColliderShoves;
+		state.StartShoves.resize(colliders.size());
+		state.Shoves.resize(colliders.size());
+		before.resize(colliders.size());
+		state.ShoveAims = state.StartShoves;
+		if (from > 0.0f)
+			for (size_t c = 0; c < colliders.size(); ++c)
+				state.ShoveAims[c] = state.StartShoves[c] + (state.StartShoves[c] - before[c]);
+		// Whether particle i meets the colliders at all.
+		auto collides = [&](uint32_t i) { return i >= Collides.size() || Collides[i] != 0; };
+		// One over the mass of the shape a touch pushes, 0 for a fixed one or
+		// for contact that is not with a collider.
+		auto shoveWeightOf = [&](const Touch &touch) {
+			const bool shape = touch.Kind == TouchKind::Shape || touch.Kind == TouchKind::Link ||
+							   touch.Kind == TouchKind::Face;
+			return shape ? ShoveWeight(colliders[touch.Shape]) : 0.0f;
+		};
+		// A touch's inverse mass along its normal: its particles' by their
+		// shares (a particle a fixed shape holds gives a pushable one nothing)
+		// and its shape's.
+		auto inverseOf = [&](const Touch &touch, const TouchNow &now) {
+			const float shove = shoveWeightOf(touch);
+			float inverse = shove;
+			for (int k = 0; k < touch.Count; ++k)
+				inverse += now.Shares[k] * now.Shares[k] * WeightAgainst(touch.Particles[k], shove);
+			return inverse;
+		};
 
 		// Warm start: what links, tethers and contacts learned last substep,
 		// decayed a little so a multiplier left from a pull that has stopped
@@ -482,9 +519,9 @@ namespace engine::deform {
 			if (link.Rest < 1e-6f) {
 				dual.Error = d - dual.Lambda * complianceOf(link);
 			} else if (tether) {
-				dual.Error.X = std::max(0.0f, Length(d) - link.Rest);
+				dual.Error.X = std::max(0.0f, ParticleLength(d) - link.Rest);
 			} else {
-				dual.Error.X = Length(d) - link.Rest - dual.Lambda.X * complianceOf(link);
+				dual.Error.X = ParticleLength(d) - link.Rest - dual.Lambda.X * complianceOf(link);
 			}
 		};
 		for (size_t l = 0; l < Links.size(); ++l)
@@ -514,12 +551,13 @@ namespace engine::deform {
 			for (uint32_t c = 0; c < colliders.size(); ++c) {
 				const Collider &collider = colliders[c];
 				const CFrame &begin = state.ShapeStart[c], &end = state.ShapeEnd[c];
+				const float friction = collider.Friction >= 0.0f ? collider.Friction : mu;
 				for (uint32_t i = 0; i < n; ++i) {
-					if (Weights[i] == 0.0f) continue;
-					const Vector3 a = begin.PointToObjectSpace(state.Start[i]);
-					const Vector3 b = end.PointToObjectSpace(aim[i]);
+					if (Weights[i] == 0.0f || !collides(i)) continue;
+					const Vector3 a = begin.PointToObjectSpace(state.Start[i] - state.StartShoves[c]);
+					const Vector3 b = end.PointToObjectSpace(aim[i] - state.Shoves[c]);
 					// Anything the particle could reach this substep.
-					const float reach = 2.0f * thickness + 2.0f * Length(b - a);
+					const float reach = 2.0f * thickness + 2.0f * ParticleLength(b - a);
 					Vector3 surface, normal;
 					float depth = 0.0f;
 					ClosestLocal(collider.Shape, collider.Size, a, surface, normal, depth);
@@ -530,7 +568,7 @@ namespace engine::deform {
 						const float t = Enter(collider.Shape, collider.Size, thickness, a, b);
 						if (t >= 0.0f) {
 							ClosestLocal(
-								collider.Shape, collider.Size, Lerp(a, b, t), surface, normal, depth
+								collider.Shape, collider.Size, ParticleLerp(a, b, t), surface, normal, depth
 							);
 						} else {
 							ClosestLocal(collider.Shape, collider.Size, b, surface, normal, depth);
@@ -542,10 +580,11 @@ namespace engine::deform {
 					touch.Particles[0] = i;
 					touch.KeyA = i;
 					touch.KeyB = c;
+					touch.Shape = c;
 					touch.Point = surface;
 					touch.Normal = normal;
 					touch.Offset = thickness;
-					touch.Friction = mu;
+					touch.Friction = friction;
 					state.Touches.push_back(touch);
 				}
 			}
@@ -567,27 +606,30 @@ namespace engine::deform {
 						const Link &link = Links[l];
 						if (link.Torn || link.Kind != LinkKind::Stretch) continue;
 						if (Weights[link.A] + Weights[link.B] == 0.0f) continue;
-						const Vector3 a = end.PointToObjectSpace(aim[link.A]);
-						const Vector3 b = end.PointToObjectSpace(aim[link.B]);
+						if (!collides(link.A) || !collides(link.B)) continue;
+						const Vector3 a = end.PointToObjectSpace(aim[link.A] - state.Shoves[c]);
+						const Vector3 b = end.PointToObjectSpace(aim[link.B] - state.Shoves[c]);
 						float s = 0.0f, u = 0.0f;
 						detail::ClosestSegments(a, b, bottom, top, s, u);
 						if (s <= 0.0f || s >= 1.0f) continue;
-						const Vector3 core = Lerp(bottom, top, u);
+						const Vector3 core = ParticleLerp(bottom, top, u);
 						const float margin = reach + 2.0f * thickness;
-						if ((Lerp(a, b, s) - core).MagnitudeSquared() >= margin * margin) continue;
+						if ((ParticleLerp(a, b, s) - core).MagnitudeSquared() >= margin * margin) continue;
 						auto clear = [&](const Vector3 &point) {
 							float ps = 0.0f, pu = 0.0f;
 							detail::ClosestSegments(point, point, bottom, top, ps, pu);
-							return (point - Lerp(bottom, top, pu)).MagnitudeSquared() >
+							return (point - ParticleLerp(bottom, top, pu)).MagnitudeSquared() >
 								   reach * reach * 1.0001f;
 						};
 						if (!clear(a) || !clear(b)) continue;
-						const Vector3 pa = begin.PointToObjectSpace(state.Start[link.A]);
-						const Vector3 pb = begin.PointToObjectSpace(state.Start[link.B]);
+						const Vector3 pa =
+							begin.PointToObjectSpace(state.Start[link.A] - state.StartShoves[c]);
+						const Vector3 pb =
+							begin.PointToObjectSpace(state.Start[link.B] - state.StartShoves[c]);
 						float ps = 0.0f, pu = 0.0f;
 						detail::ClosestSegments(pa, pb, bottom, top, ps, pu);
-						Vector3 side = Lerp(pa, pb, ps) - Lerp(bottom, top, pu);
-						if (side.MagnitudeSquared() < 1e-12f) side = Lerp(a, b, s) - core;
+						Vector3 side = ParticleLerp(pa, pb, ps) - ParticleLerp(bottom, top, pu);
+						if (side.MagnitudeSquared() < 1e-12f) side = ParticleLerp(a, b, s) - core;
 						if (side.MagnitudeSquared() < 1e-18f) continue;
 						// A chord between two ends resting at the reach dips inside it
 						// by its sagitta; only deeper than that is pressing, so cloth
@@ -600,13 +642,180 @@ namespace engine::deform {
 						touch.Particles[1] = link.B;
 						touch.KeyA = l;
 						touch.KeyB = c;
+						touch.Shape = c;
 						touch.Point = core;
-						touch.Normal = side / Length(side);
-						touch.Along = s;
+						touch.Normal = side / ParticleLength(side);
+						touch.Blend[0] = 1.0f - s;
+						touch.Blend[1] = s;
 						touch.Offset = std::sqrt(std::max(reach * reach - half * half, 0.0f));
 						state.Touches.push_back(touch);
 					}
 				}
+				// A box smaller than the particle spacing (a brick) slips between
+				// two particles; the link between them is held off it. Distance to
+				// a convex box is convex along a line, so the link's nearest point
+				// is found by a ternary search; out is the side of the box the link
+				// was on when the substep began.
+				for (uint32_t c = 0; c < colliders.size(); ++c) {
+					const Collider &collider = colliders[c];
+					if (collider.Shape != ColliderShape::Box) continue;
+					const CFrame &begin = state.ShapeStart[c], &end = state.ShapeEnd[c];
+					const Vector3 &half = collider.Size;
+					auto distance = [&](const Vector3 &p) {
+						const Vector3 q(
+							std::abs(p.X) - half.X, std::abs(p.Y) - half.Y, std::abs(p.Z) - half.Z
+						);
+						const Vector3 outside(std::max(q.X, 0.0f), std::max(q.Y, 0.0f), std::max(q.Z, 0.0f));
+						return ParticleLength(outside) + std::min(std::max({q.X, q.Y, q.Z}), 0.0f);
+					};
+					auto nearest = [&](const Vector3 &a, const Vector3 &b) {
+						float lo = 0.0f, hi = 1.0f;
+						for (int k = 0; k < 24; ++k) {
+							const float m1 = lo + (hi - lo) / 3.0f, m2 = hi - (hi - lo) / 3.0f;
+							if (distance(ParticleLerp(a, b, m1)) <= distance(ParticleLerp(a, b, m2)))
+								hi = m2;
+							else
+								lo = m1;
+						}
+						return (lo + hi) * 0.5f;
+					};
+					for (uint32_t l = 0; l < Links.size(); ++l) {
+						const Link &link = Links[l];
+						if (link.Torn || link.Kind != LinkKind::Stretch) continue;
+						if (Weights[link.A] + Weights[link.B] == 0.0f) continue;
+						if (!collides(link.A) || !collides(link.B)) continue;
+						const Vector3 a = end.PointToObjectSpace(aim[link.A] - state.Shoves[c]);
+						const Vector3 b = end.PointToObjectSpace(aim[link.B] - state.Shoves[c]);
+						// Where an end touches, the particles' own contact holds it.
+						if (distance(a) <= thickness || distance(b) <= thickness) continue;
+						const float s = nearest(a, b);
+						const Vector3 point = ParticleLerp(a, b, s);
+						if (distance(point) >= 3.0f * thickness || s <= 0.0f || s >= 1.0f) continue;
+						const Vector3 pa =
+							begin.PointToObjectSpace(state.Start[link.A] - state.StartShoves[c]);
+						const Vector3 pb =
+							begin.PointToObjectSpace(state.Start[link.B] - state.StartShoves[c]);
+						Vector3 surface, normal;
+						float depth = 0.0f;
+						ClosestLocal(
+							collider.Shape,
+							half,
+							ParticleLerp(pa, pb, nearest(pa, pb)),
+							surface,
+							normal,
+							depth
+						);
+						if (depth > 0.0f) ClosestLocal(collider.Shape, half, point, surface, normal, depth);
+						Touch touch;
+						touch.Kind = TouchKind::Link;
+						touch.Count = 2;
+						touch.Particles[0] = link.A;
+						touch.Particles[1] = link.B;
+						touch.KeyA = l;
+						touch.KeyB = c;
+						touch.Shape = c;
+						touch.Point = surface;
+						touch.Normal = normal;
+						touch.Blend[0] = 1.0f - s;
+						touch.Blend[1] = s;
+						touch.Offset = thickness;
+						state.Touches.push_back(touch);
+					}
+				}
+				// Points of each shape (a sphere's centre, a capsule's core, a
+				// box's corners, edge middles, face middles and centre) are kept
+				// off each face, on the side of it they were on when the substep
+				// began, by the thickness plus their own radius, so a shape
+				// smaller than a cell meets the cloth there instead of passing
+				// through the hole between links. A point found on the other side,
+				// however far, crossed the face this substep and goes back.
+				if (!Faces.empty())
+					for (uint32_t c = 0; c < colliders.size(); ++c) {
+						const Collider &collider = colliders[c];
+						if (collider.Shape == ColliderShape::Plane) continue;
+						const CFrame &begin = state.ShapeStart[c], &end = state.ShapeEnd[c];
+						std::vector<std::pair<Vector3, float>> points;
+						const Vector3 &size = collider.Size;
+						float bound = 0.0f;
+						if (collider.Shape == ColliderShape::Sphere) {
+							points.push_back({Vector3(), size.X});
+							bound = size.X;
+						} else if (collider.Shape == ColliderShape::Capsule) {
+							for (int k = -2; k <= 2; ++k)
+								points.push_back({Vector3(0, size.Y * float(k) / 2.0f, 0), size.X});
+							bound = size.X + size.Y;
+						} else {
+							for (int x = -1; x <= 1; ++x)
+								for (int y = -1; y <= 1; ++y)
+									for (int z = -1; z <= 1; ++z)
+										points.push_back(
+											{Vector3(size.X * float(x), size.Y * float(y), size.Z * float(z)),
+											 0.0f}
+										);
+							bound = ParticleLength(size);
+						}
+						const float margin = 2.0f * thickness;
+						for (uint32_t f = 0; f < Faces.size(); ++f) {
+							const auto &face = Faces[f];
+							if (face[0] >= n || face[1] >= n || face[2] >= n) continue;
+							if (!collides(face[0]) || !collides(face[1]) || !collides(face[2])) continue;
+							if (Weights[face[0]] + Weights[face[1]] + Weights[face[2]] == 0.0f) continue;
+							Vector3 p[3], q[3];
+							for (int k = 0; k < 3; ++k) {
+								p[k] = end.PointToObjectSpace(aim[face[size_t(k)]] - state.Shoves[c]);
+								q[k] = begin.PointToObjectSpace(
+									state.Start[face[size_t(k)]] - state.StartShoves[c]
+								);
+							}
+							const Vector3 centre = (p[0] + p[1] + p[2]) / 3.0f;
+							const float span = std::max(
+								{ParticleLength(p[0] - centre),
+								 ParticleLength(p[1] - centre),
+								 ParticleLength(p[2] - centre)}
+							);
+							if (ParticleLength(centre) > bound + span + thickness + margin) continue;
+							Vector3 normal = (p[1] - p[0]).Cross(p[2] - p[0]);
+							const float area = ParticleLength(normal);
+							if (area < 1e-12f) continue;
+							normal = normal / area;
+							const Vector3 was = (q[1] - q[0]).Cross(q[2] - q[0]);
+							for (uint32_t k = 0; k < points.size(); ++k) {
+								const auto &[point, radius] = points[k];
+								// Inside the face's prism only: its edges and corners are
+								// the links' and particles' own contacts.
+								const Vector3 v0 = p[1] - p[0], v1 = p[2] - p[0], v2 = point - p[0];
+								const float d00 = v0.Dot(v0), d01 = v0.Dot(v1), d11 = v1.Dot(v1),
+											d20 = v2.Dot(v0), d21 = v2.Dot(v1);
+								const float denom = d00 * d11 - d01 * d01;
+								if (std::abs(denom) < 1e-18f) continue;
+								const float v = (d11 * d20 - d01 * d21) / denom,
+											u = (d00 * d21 - d01 * d20) / denom;
+								const float weights[3] = {1.0f - v - u, v, u};
+								if (weights[0] <= 0.0f || weights[1] <= 0.0f || weights[2] <= 0.0f) continue;
+								const float height = (point - p[0]).Dot(normal);
+								const float wanted = radius + thickness;
+								float side = (point - q[0]).Dot(was);
+								if (std::abs(side) < 1e-12f) side = height;
+								const float sign = side >= 0.0f ? 1.0f : -1.0f;
+								if (height * sign >= wanted + margin) continue;
+								Touch touch;
+								touch.Kind = TouchKind::Face;
+								touch.Count = 3;
+								for (int corner = 0; corner < 3; ++corner) {
+									touch.Particles[corner] = face[size_t(corner)];
+									touch.Blend[corner] = weights[corner];
+								}
+								touch.KeyA = f;
+								touch.KeyB = c * 32u + k;
+								touch.Shape = c;
+								touch.Point = point;
+								// Out of the shape, toward the face.
+								touch.Normal = normal * -sign;
+								touch.Offset = wanted;
+								state.Touches.push_back(touch);
+							}
+						}
+					}
 			}
 			if (planes) {
 				state.Planes.clear();
@@ -632,9 +841,7 @@ namespace engine::deform {
 			// Each touch's mass, its warm start, and each particle's touches.
 			for (Touch &touch : state.Touches) {
 				const TouchNow now = Measure(touch, Positions, state.Start, state);
-				float inverse = 0.0f;
-				for (int k = 0; k < touch.Count; ++k)
-					inverse += now.Shares[k] * now.Shares[k] * Weights[touch.Particles[k]];
+				const float inverse = inverseOf(touch, now);
 				const float unit = inverse > 0.0f ? 1.0f / (inverse * h2) : 0.0f;
 				touch.Penalty = PENALTY_START * unit;
 				touch.Error = std::max(0.0f, Measure(touch, state.Start, state.Start, state, true).Depth);
@@ -668,7 +875,7 @@ namespace engine::deform {
 		auto bounded = [&](uint32_t i, const Vector3 &wanted) {
 			const float bound = state.Bounds[i];
 			const Vector3 away = wanted - state.Found[i];
-			const float distance = Length(away);
+			const float distance = ParticleLength(away);
 			if (!(distance > bound)) return std::pair(wanted, false);
 			return std::pair(state.Found[i] + away * (bound / distance), true);
 		};
@@ -709,7 +916,7 @@ namespace engine::deform {
 				out.Force = ((d - dual.Error * hold) * dual.Penalty + dual.Lambda) * soft;
 				return out;
 			}
-			const float c = Length(d) - link.Rest - dual.Error.X * hold;
+			const float c = ParticleLength(d) - link.Rest - dual.Error.X * hold;
 			if (tether) {
 				out.Force.X = std::max(0.0f, dual.Penalty * c + dual.Lambda.X);
 				out.Stiffness = out.Force.X > 0.0f ? dual.Penalty : 0.0f;
@@ -743,7 +950,7 @@ namespace engine::deform {
 					hessian.AddDiagonal(pulled.Stiffness * (1.0f + damping));
 					return;
 				}
-				const float length = Length(d);
+				const float length = ParticleLength(d);
 				if (length < 1e-9f || pulled.Stiffness <= 0.0f) return;
 				// Toward the other end.
 				const Vector3 along = d * (sign / length);
@@ -767,6 +974,9 @@ namespace engine::deform {
 			}
 			for (uint32_t k = state.TouchStart[i]; k < state.TouchStart[i + 1]; ++k) {
 				const Touch &touch = state.Touches[state.TouchItems[k]];
+				// Held by a fixed shape, it gives a pushable one nothing: the shape
+				// takes the whole of their contact.
+				if (WeightAgainst(i, shoveWeightOf(touch)) == 0.0f) continue;
 				const TouchNow now = Measure(touch, Positions, state.Start, state);
 				const float pressure =
 					std::max(0.0f, touch.Penalty * (now.Depth - touch.Error * hold) + touch.Lambda);
@@ -797,12 +1007,13 @@ namespace engine::deform {
 				dual.Lambda = pulled.Force;
 				float error = 0.0f;
 				if (link.Rest < 1e-6f) {
-					error = Length(d - dual.Lambda * complianceOf(link)) /
-							std::max(Length(RestPositions[link.B] - RestPositions[link.A]), 1e-3f);
+					error = ParticleLength(d - dual.Lambda * complianceOf(link)) /
+							std::max(ParticleLength(RestPositions[link.B] - RestPositions[link.A]), 1e-3f);
 				} else {
 					if (tether && pulled.Force.X <= 0.0f) return;
 					// Off from where its compliance would have it for this force.
-					error = std::abs(Length(d) - link.Rest - dual.Lambda.X * complianceOf(link)) / link.Rest;
+					error = std::abs(ParticleLength(d) - link.Rest - dual.Lambda.X * complianceOf(link)) /
+							link.Rest;
 				}
 				dual.Penalty = std::min(dual.Penalty + PENALTY_GROWTH * unit * error, PENALTY_MOST * unit);
 			};
@@ -820,9 +1031,10 @@ namespace engine::deform {
 				}
 				float grip = 0.0f;
 				touch.Grip = FrictionOf(touch, now, touch.Lambda, grip);
-				float inverse = 0.0f;
-				for (int k = 0; k < touch.Count; ++k)
-					inverse += now.Shares[k] * now.Shares[k] * Weights[touch.Particles[k]];
+				// A particle a fixed shape presses is held by it.
+				if (touch.Kind == TouchKind::Shape && shoveWeightOf(touch) == 0.0f)
+					Grounded[touch.Particles[0]] = 1;
+				const float inverse = inverseOf(touch, now);
 				if (inverse <= 0.0f) continue;
 				const float unit = 1.0f / (inverse * h2);
 				const float error = std::abs(now.Depth) / std::max(touch.Offset, 1e-4f);
@@ -859,9 +1071,39 @@ namespace engine::deform {
 			}
 		};
 
+		// One Newton step for each shape with a mass on its inertia (toward
+		// `ShoveAims`) and every contact pressing it, each the opposite of what
+		// it gives its particles.
+		auto pushShapes = [&](float hold) {
+			for (size_t c = 0; c < colliders.size(); ++c) {
+				if (colliders[c].Mass <= 0.0f) continue;
+				const float inertia = colliders[c].Mass / h2;
+				Symmetric hessian;
+				hessian.AddDiagonal(inertia);
+				Vector3 force = (state.ShoveAims[c] - state.Shoves[c]) * inertia;
+				for (const Touch &touch : state.Touches) {
+					if (shoveWeightOf(touch) == 0.0f || touch.Shape != c) continue;
+					const TouchNow now = Measure(touch, Positions, state.Start, state);
+					const float pressure =
+						std::max(0.0f, touch.Penalty * (now.Depth - touch.Error * hold) + touch.Lambda);
+					if (pressure <= 0.0f) continue;
+					force = force - now.Normal * pressure;
+					hessian.AddOuter(now.Normal, touch.Penalty);
+					float grip = 0.0f;
+					const Vector3 friction = FrictionOf(touch, now, pressure, grip);
+					if (grip > 0.0f) {
+						force = force + friction;
+						hessian.AddAcross(now.Normal, grip);
+					}
+				}
+				state.Shoves[c] = state.Shoves[c] + SolveSymmetric(hessian, force);
+			}
+		};
+
 		const int iterations = std::clamp(settings.Iterations, 1, 64);
 		for (int iteration = 0; iteration < iterations; ++iteration) {
 			sweep(STABILISATION);
+			pushShapes(STABILISATION);
 			update();
 			if (shapes) ProjectShapes(h2);
 			if (iteration + 1 < iterations) {
@@ -894,7 +1136,7 @@ namespace engine::deform {
 		// What is pressing a shape or a plane is touching it.
 		for (const Touch &touch : state.Touches) {
 			if (touch.Kind != TouchKind::Shape && touch.Kind != TouchKind::Plane &&
-				touch.Kind != TouchKind::Link)
+				touch.Kind != TouchKind::Link && touch.Kind != TouchKind::Face)
 				continue;
 			if (touch.Lambda <= 0.0f) continue;
 			for (int k = 0; k < touch.Count; ++k)
@@ -904,22 +1146,26 @@ namespace engine::deform {
 		// only its thickness) goes out the nearest way.
 		for (size_t c = 0; c < colliders.size(); ++c) {
 			const CFrame &end = state.ShapeEnd[c];
-			for (size_t i = 0; i < n; ++i) {
-				if (Weights[i] == 0.0f) continue;
+			const Vector3 shove = state.Shoves[c];
+			for (uint32_t i = 0; i < n; ++i) {
+				if (Weights[i] == 0.0f || !collides(i)) continue;
 				Vector3 surface, normal;
 				float depth = 0.0f;
 				ClosestLocal(
 					colliders[c].Shape,
 					colliders[c].Size,
-					end.PointToObjectSpace(Positions[i]),
+					end.PointToObjectSpace(Positions[i] - shove),
 					surface,
 					normal,
 					depth
 				);
 				if (depth <= 0.0f) continue;
-				Positions[i] = end.PointToWorldSpace(surface + normal * thickness);
+				Positions[i] = end.PointToWorldSpace(surface + normal * thickness) + shove;
 				Touching[i] = 1;
 			}
 		}
+		// What the contacts moved each shape with a mass.
+		for (size_t c = 0; c < colliders.size() && c < ColliderShoves.size(); ++c)
+			ColliderShoves[c] = state.Shoves[c];
 	}
 }

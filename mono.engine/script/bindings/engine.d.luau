@@ -69,12 +69,22 @@ declare extern type Color3 with
 	R: number
 	G: number
 	B: number
+	-- Hue, saturation and value, each in `[0, 1]`.
+	function ToHSV(self): (number, number, number)
+	-- Six lower-case hex digits, no `#`.
+	function ToHex(self): string
+	function Lerp(self, goal: Color3, alpha: number): Color3
 end
 
 declare Color3: {
 	new: (r: number?, g: number?, b: number?) -> Color3,
 	-- 0-255, the way an author reads a colour off a palette.
 	fromRGB: (r: number?, g: number?, b: number?) -> Color3,
+	-- Hue, saturation and value in `[0, 1]`; hue wraps.
+	fromHSV: (hue: number, saturation: number, value: number) -> Color3,
+	-- `rrggbb` or `rgb`, with or without `#`. Raises for anything else.
+	fromHex: (hex: string) -> Color3,
+	toHSV: (color: Color3) -> (number, number, number),
 }
 
 -- `CFrame * Vector3` takes a point into the frame's space and is the other half
@@ -718,6 +728,12 @@ end
 declare extern type Enum_ClothSolver extends EnumItem with
 end
 
+declare extern type Enum_ClothStretchMode extends EnumItem with
+end
+
+declare extern type Enum_ClothUVMode extends EnumItem with
+end
+
 declare extern type Enum_CloudComputeShader extends EnumItem with
 end
 
@@ -925,6 +941,9 @@ end
 declare extern type Enum_TeleportRequestDecision extends EnumItem with
 end
 
+declare extern type Enum_TensionSource extends EnumItem with
+end
+
 declare extern type Enum_TextTruncate extends EnumItem with
 end
 
@@ -1083,6 +1102,14 @@ declare Enum: {
 	ClothSolver: {
 		XPBD: Enum_ClothSolver,
 		VBD: Enum_ClothSolver,
+	},
+	ClothStretchMode: {
+		Fixed: Enum_ClothStretchMode,
+		Spring: Enum_ClothStretchMode,
+	},
+	ClothUVMode: {
+		Rest: Enum_ClothUVMode,
+		Unrolled: Enum_ClothUVMode,
 	},
 	CloudComputeShader: {
 		Cumulus: Enum_CloudComputeShader,
@@ -1600,6 +1627,10 @@ declare Enum: {
 		NotProcessed: Enum_TeleportRequestDecision,
 		Denied: Enum_TeleportRequestDecision,
 		Processed: Enum_TeleportRequestDecision,
+	},
+	TensionSource: {
+		Rest: Enum_TensionSource,
+		Attribute: Enum_TensionSource,
 	},
 	TextTruncate: {
 		None: Enum_TextTruncate,
@@ -2234,6 +2265,9 @@ declare extern type Instance with
 	DidLoop: AnimationTrackSignal
 	Stopped: AnimationTrackSignal
 	function GetParticles(self): { Vector3 }
+	function SetPoints(self, points: { Vector3 }): ()
+	function GetPoints(self): { Vector3 }
+	function GetParticleUVs(self): { Vector3 }
 	function GetParticle(self, column: number, row: number): Vector3?
 	function PushParticle(self, column: number, row: number, velocity: Vector3): boolean
 	function PlaceParticle(self, column: number, row: number, position: Vector3): boolean
@@ -2260,6 +2294,12 @@ declare extern type Instance with
 	function GetVolumeRatio(self): number?
 	function GetLatticeNodes(self, region: number): { Vector3 }
 	function SetRestOffsets(self, region: number, direction: Vector3, offsets: { Vector3 }): boolean
+	function GetDeformedPositionsAsync(self): { Vector3 }
+	function GetDeformedAttributesAsync(self, channel: number): { number }
+	function GetDeformedReadTime(self): number
+	function GetContacts(self): { { Contactor: string, Point: Vector3, Normal: Vector3, Depth: number, Pressure: number } }
+	function GetContactors(self): { Instance }
+	Touched: InstanceSignal
 	function TrackVertex(self, vertex: number): Instance
 	function TrackTriangle(self, triangle: number, weights: Vector3?, normalOffset: number?): Instance
 	function TrackClosest(self, point: Vector3): Instance?
@@ -2357,6 +2397,9 @@ declare extern type Folder extends Instance with
 	Lod1Distance: number
 	Lod2Distance: number
 	Lod3Distance: number
+end
+
+declare extern type Configuration extends Instance with
 end
 
 declare extern type PVInstance extends Instance with
@@ -2504,6 +2547,7 @@ declare extern type MeshPart extends BasePart with
 	write AutoLod3MeshId: string?
 	read AutoLodBillboardTexture: string
 	write AutoLodBillboardTexture: string?
+	ContactField: number
 	read CustomLod1MeshId: string
 	write CustomLod1MeshId: string?
 	CustomLod1Ratio: number
@@ -3085,6 +3129,7 @@ declare extern type ClothGroup extends Instance with
 	Iterations: number
 	LocalInertia: number
 	ParticleSpeedLimit: number
+	PushParts: boolean
 	SelfCollision: boolean
 	ShowParticles: boolean
 	Solver: Enum_ClothSolver
@@ -3101,16 +3146,37 @@ declare extern type ClothGroup extends Instance with
 end
 
 declare extern type ClothLattice extends Instance with
+	BendStrength: number
 	CFrame: CFrame
+	CellHeight: number
+	CellWidth: number
+	CollideParticles: boolean
 	Color: Color3
 	Columns: number
 	Elasticity: number
+	read EmissiveMap: string
+	write EmissiveMap: string?
+	EmissiveStrength: number
 	Height: number
 	Mass: number
+	read MetalnessMap: string
+	write MetalnessMap: string?
+	read NormalMap: string
+	write NormalMap: string?
 	Rigidity: number
+	read RoughnessMap: string
+	write RoughnessMap: string?
 	Rows: number
+	ShearStrength: number
+	SpringDamping: number
+	StretchMode: Enum_ClothStretchMode
+	StretchStrength: number
 	TearStretch: number
+	read TextureID: string
+	write TextureID: string?
+	TextureScale: number
 	Transparency: number
+	UVMode: Enum_ClothUVMode
 	Width: number
 end
 
@@ -3239,6 +3305,7 @@ declare extern type MeshCloth extends Instance with
 	MaxDistance: number
 	ParticleSpeedLimit: number
 	ProxyEdge: number
+	PushParts: boolean
 	RegionAttribute: number
 	Resolution: number
 	Rigidity: number
@@ -3346,9 +3413,11 @@ declare extern type SpringBoneController extends Instance with
 	Gravity: Vector3
 	LocalInertia: number
 	ParticleSpeedLimit: number
+	Radius: number
 	RootBone: Instance
 	SkinMesh: Instance
 	Stiffness: number
+	Substeps: number
 	TeleportDistance: number
 	TeleportMode: Enum_DeformTeleportMode
 	TeleportRotation: number
@@ -3391,6 +3460,100 @@ declare extern type SurfaceWetness extends Instance with
 	Resolution: number
 	SoakTime: number
 	Tiles: number
+end
+
+declare extern type ClothStrand extends Instance with
+	AngleLimit: number
+	Bending: number
+	CentrifugalScale: number
+	CollideWithParts: boolean
+	read ColliderGroup: string
+	write ColliderGroup: string?
+	Color: Color3
+	Damping: number
+	Enabled: boolean
+	Gravity: Vector3
+	Held: number
+	LocalInertia: number
+	Mass: number
+	ParticleSpeedLimit: number
+	Radius: number
+	ShowParticles: boolean
+	Sides: number
+	TearStretch: number
+	TeleportDistance: number
+	TeleportMode: Enum_DeformTeleportMode
+	TeleportRotation: number
+	Transparency: number
+	Wind: Vector3
+	WindDrag: number
+	WorldInertia: number
+	WorldRotationLimit: number
+	WorldSpeedLimit: number
+end
+
+declare extern type Tension extends Instance with
+	Enabled: boolean
+	Memory: number
+	Order: number
+	OutputAttribute: number
+	read Slack: string
+	write Slack: string?
+	Smoothing: number
+	Source: Enum_TensionSource
+	SourceAttribute: number
+	SourceScale: number
+end
+
+declare extern type WrinkleMesh extends Instance with
+	Bending: number
+	Enabled: boolean
+	FabricStiffness: number
+	Iterations: number
+	PreStretch: number
+	Radius: number
+	read RadiusAttribute: string
+	write RadiusAttribute: string?
+	Seed: number
+	Sharpness: number
+	Subdivision: number
+	SubstrateStiffness: number
+	Wavelength: number
+end
+
+declare extern type SkinContact extends Instance with
+	Bulge: number
+	CollideWithParts: boolean
+	read ColliderGroup: string
+	write ColliderGroup: string?
+	Enabled: boolean
+	Falloff: number
+	Iterations: number
+	read MemoryAttribute: string
+	write MemoryAttribute: string?
+	MemoryTime: number
+	MinSoftness: number
+	Order: number
+	Overshoot: number
+	read PressureAttribute: string
+	write PressureAttribute: string?
+	Recovery: number
+	read RegionAttribute: string
+	write RegionAttribute: string?
+	SelfContact: boolean
+	SelfContactDistance: number
+	Softness: number
+	read SoftnessAttribute: string
+	write SoftnessAttribute: string?
+	SoftnessScale: number
+end
+
+declare extern type MeshDeformer extends Instance with
+	Enabled: boolean
+	Order: number
+	OutputAttribute: number
+	read Program: string
+	write Program: string?
 end
 
 declare extern type ShaderScript extends Instance with
@@ -3506,7 +3669,7 @@ declare extern type Plugin extends Instance with
 	read IsDebuggable: boolean
 	Deactivation: GuiSignal
 	Unloading: GuiSignal
-	function CreateToolbar(self, name: string): PluginToolbar
+	function CreateToolbar(self, name: string, tab: string?): PluginToolbar
 	function CreatePluginAction(self, actionId: string, text: string, statusTip: string, iconName: string?, allowBinding: boolean?): PluginAction
 	function CreateDockWidgetPluginGui(self, pluginGuiId: string, info: DockWidgetPluginGuiInfo): DockWidgetPluginGui
 	function CreateDockWidgetPluginGuiAsync(self, pluginGuiId: string, info: DockWidgetPluginGuiInfo): DockWidgetPluginGui
@@ -4085,6 +4248,7 @@ declare extern type ViewportFrame extends GuiObject with
 	InvalidationRevision: number
 	LightColor: Color3
 	LightDirection: Vector3
+	PhysicsEnabled: boolean
 	ResolutionScale: number
 	UpdateEveryFrames: number
 	UpdateMode: Enum_ViewportUpdateMode
@@ -4143,6 +4307,7 @@ end
 
 declare extern type DockWidgetPluginGui extends PluginGui with
 	Title: string
+	WindowsMenuSection: string
 	function BindToClose(self, callback: (() -> ())?): ()
 end
 
@@ -5245,20 +5410,20 @@ end
 -- door used to keep its own list beside the tags, and that list goes stale the
 -- first time one is destroyed.
 --
--- **`Tags` is a `BasePart` component**, so `AddTag` on a `Folder` answers
--- `false` rather than raising - the same answer `Instance:AddTag` gives.
+-- Any instance can carry tags, a `Folder` as much as a part.
 --
--- No `GetInstanceAddedSignal`: nothing records that a tag changed, so a signal
--- here would never fire, and one that never fires reads as a broken engine.
--- `CollectionService.cpp` says what closing that would take.
+-- The signals fire at the next frame barrier for edits made on this machine.
+-- A replica, an undo that restores a tag set and a destroyed instance fire
+-- nothing; `CollectionService.cpp` says why.
 declare extern type CollectionService with
 	-- The same call `Instance:AddTag` makes, so which side a script spells it
-	-- from cannot change what happens. `false` when the instance carries no
-	-- tags and when this world's thirty-two tags are all spoken for.
+	-- from cannot change what happens. `false` only when this world's
+	-- thirty-two tags are all held by something.
 	function AddTag(self, instance: Instance, tag: string): boolean
 
 	-- The tag's *name* stays registered in this world afterwards, so
-	-- `GetAllTags` still lists one nothing carries.
+	-- `GetAllTags` still lists one nothing carries, until a full table
+	-- reclaims it for a new name.
 	function RemoveTag(self, instance: Instance, tag: string): boolean
 	function HasTag(self, instance: Instance, tag: string): boolean
 
@@ -5275,6 +5440,21 @@ declare extern type CollectionService with
 
 	-- Every tag this world has registered, sorted, carried or not.
 	function GetAllTags(self): { string }
+
+	-- Fires with the instance when it gains or loses this one tag.
+	function GetInstanceAddedSignal(self, tag: string): InstanceSignal
+	function GetInstanceRemovedSignal(self, tag: string): InstanceSignal
+
+	-- Fire with the name when a tag is first registered, and when a full
+	-- table reclaims it.
+	TagAdded: TagSignal
+	TagRemoved: TagSignal
+end
+
+-- `CollectionService.TagAdded` and `TagRemoved`, called with the tag's name.
+declare extern type TagSignal with
+	function Connect(self, handler: (tag: string) -> ()): RBXScriptConnection
+	function Once(self, handler: (tag: string) -> ()): RBXScriptConnection
 end
 
 -- JSON, a GUID and a URL escape - and **no `RequestAsync`, `GetAsync` or
@@ -5904,6 +6084,7 @@ type Services = {
 
 type CreatableInstances = {
 	Folder: Folder,
+	Configuration: Configuration,
 	VectorField2D: VectorField2D,
 	VectorField3D: VectorField3D,
 	GpuParticleField: GpuParticleField,
@@ -5988,6 +6169,11 @@ type CreatableInstances = {
 	Wormhole: Wormhole,
 	DeformCollider: DeformCollider,
 	SurfaceWetness: SurfaceWetness,
+	ClothStrand: ClothStrand,
+	Tension: Tension,
+	WrinkleMesh: WrinkleMesh,
+	SkinContact: SkinContact,
+	MeshDeformer: MeshDeformer,
 	ShaderScript: ShaderScript,
 	ShaderModule: ShaderModule,
 	MaterialLayer: MaterialLayer,

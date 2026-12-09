@@ -7,6 +7,7 @@
 #include <engine/core/Random.hpp>
 #include <engine/deform/ClothSystem.hpp>
 #include <engine/deform/SoftBodySystem.hpp>
+#include <engine/deform/StrandSystem.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Instance.hpp>
@@ -864,6 +865,7 @@ namespace client {
 		engine::scene::RegisterGravitySystem(scheduler);
 		engine::deform::RegisterClothSystem(scheduler, true);
 		engine::deform::RegisterSoftBodySystem(scheduler, true);
+		engine::deform::RegisterStrandSystem(scheduler, true);
 		engine::scene::RegisterOwnershipSystem(scheduler);
 		engine::weather::RegisterWeatherClockSystem(scheduler);
 		engine::game::RegisterWeatherGroundSystem(scheduler);
@@ -1064,7 +1066,33 @@ namespace client {
 		return true;
 	}
 
+	// What each component is for, shown on hover in Studio. Hidden rows are
+	// bookkeeping the Components panel leaves out unless asked.
+	constexpr engine::ecs::ComponentDoc CLIENT_COMPONENT_DOCS[] = {
+		{"client.FallbackCameraState",
+		 "Whether the client's fallback camera holds its authored view, decided once after the world script "
+		 "has built the world.",
+		 true},
+		{"client.FallbackCameraMarker",
+		 "Tag on the camera the client's fallback orbit owns, so the orbit stops when a script makes another "
+		 "camera active.",
+		 true},
+		{"client.LocalPlayerPrediction",
+		 "Client-local prediction state for the one character this connection predicts, drawn as an overlay "
+		 "on the replica.",
+		 true},
+		{"client.PortalInputHistory",
+		 "The predicted character's submitted moves kept across a portal handoff until the destination "
+		 "confirms them.",
+		 true},
+		{"client.NativePlayerPrediction",
+		 "The replay clock and retained inputs the client reconciles its natively predicted player against.",
+		 true},
+	};
+
 	void RegisterClientComponents() {
+		engine::ecs::Components::Document(CLIENT_COMPONENT_DOCS);
+
 		engine::weather::RegisterWeatherRuntimeComponents();
 		// **The simulation's components, registered here because this program
 		// was the only one not doing it.** `mono.server` calls this from

@@ -177,6 +177,11 @@ PE-aware `x86_64-w64-mingw32-strip` for a cross-built Windows tree), so
 `.symtab` survives and a backtrace still names functions. No debug archive is
 published: the tag rebuilds the same binary with the same symbols.
 
+**MSL shaders are left out except on macOS.** The build writes a `.msl` beside
+every `.spv` so `just shader-check` can read it anywhere, but the renderer
+opens SDL's Vulkan backend, so Linux and Windows never load one. That is
+6.5 MB per program with shaders.
+
 ### Platform status
 
 Linux is the development platform, and a failure there fails the release.

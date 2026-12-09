@@ -29,43 +29,36 @@ TEST_CASE("seeded headings depend only on the session and submitted-input interv
 	REQUIRE(original != RandomHeadingRadians(43, 7, 3));
 }
 
-TEST_CASE("a session that has heard nothing stays where it is", "[loadtest]") {
-	REQUIRE(NextStage(Stage::Dialling, Progress{}, 1.0, 20.0) == Stage::Dialling);
-}
+TEST_CASE("progress moves a session forward and a refusal outranks it", "[loadtest]") {
+	CHECK(NextStage(Stage::Dialling, Progress{}, 1.0, 20.0) == Stage::Dialling);
 
-TEST_CASE("admission moves a session to streaming", "[loadtest]") {
 	const Progress admitted{.Admitted = true};
-	REQUIRE(NextStage(Stage::Dialling, admitted, 0.5, 20.0) == Stage::Streaming);
-}
+	CHECK(NextStage(Stage::Dialling, admitted, 0.5, 20.0) == Stage::Streaming);
 
-TEST_CASE("a join reached inside one poll skips streaming", "[loadtest]") {
 	// One `Poll` drains the socket and applies everything that was in it, so a
 	// small world admits and joins in the same call. A rule that only reached
 	// `Playing` from `Streaming` would leave those sessions looking stuck.
 	const Progress joined{.Admitted = true, .Joined = true};
-	REQUIRE(NextStage(Stage::Dialling, joined, 0.1, 20.0) == Stage::Playing);
-}
+	CHECK(NextStage(Stage::Dialling, joined, 0.1, 20.0) == Stage::Playing);
 
-TEST_CASE("a refusal outranks an admission", "[loadtest]") {
 	// A connector that was refused after being admitted is a client the server
 	// dropped. Reading the flags the other way round leaves it playing.
 	const Progress dropped{.Rejected = true, .Admitted = true, .Joined = true};
-	REQUIRE(NextStage(Stage::Playing, dropped, 0.0, 20.0) == Stage::Refused);
+	CHECK(NextStage(Stage::Playing, dropped, 0.0, 20.0) == Stage::Refused);
 }
 
-TEST_CASE("a stage that goes nowhere for long enough times out", "[loadtest]") {
-	REQUIRE(NextStage(Stage::Dialling, Progress{}, 21.0, 20.0) == Stage::TimedOut);
+TEST_CASE("a stage that goes nowhere times out, unless the deadline is zero", "[loadtest]") {
+	CHECK(NextStage(Stage::Dialling, Progress{}, 21.0, 20.0) == Stage::TimedOut);
 
 	// Admitted and streaming counts as progress, so the deadline only bites on a
 	// session that is not moving at all.
 	const Progress admitted{.Admitted = true};
-	REQUIRE(NextStage(Stage::Streaming, admitted, 900.0, 20.0) == Stage::Streaming);
-}
+	CHECK(NextStage(Stage::Streaming, admitted, 900.0, 20.0) == Stage::Streaming);
 
-TEST_CASE("a deadline of zero never times anything out", "[loadtest]") {
-	// What a run being debugged passes. A harness that wrote sessions off while
-	// somebody sat in a debugger on the server would report a server failure.
-	REQUIRE(NextStage(Stage::Dialling, Progress{}, 1e6, 0.0) == Stage::Dialling);
+	// Zero is what a run being debugged passes. A harness that wrote sessions
+	// off while somebody sat in a debugger on the server would report a server
+	// failure.
+	CHECK(NextStage(Stage::Dialling, Progress{}, 1e6, 0.0) == Stage::Dialling);
 }
 
 TEST_CASE("a terminal stage is terminal", "[loadtest]") {

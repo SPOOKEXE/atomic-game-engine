@@ -1,4 +1,5 @@
 #include "PipelineInternals.hpp"
+#include "RootScope.hpp"
 #include "WorkBudgetInternal.hpp"
 #include "WorldResource.hpp"
 
@@ -105,20 +106,24 @@ namespace engine::physics {
 	}
 
 	void Publish(ecs::Store &store) {
-		ChargePhysicsWork(store, PhysicsWorkStage::Solver, 0);
+		Publish(store, PrimaryScope(store));
+	}
+
+	void Publish(ecs::Store &store, const PhysicsScope &scope) {
+		ChargePhysicsWork(scope, PhysicsWorkStage::Solver, 0);
 		ENGINE_PROFILE_CAT("physics.publish", core::ProfileCategory::Physics);
 
-		PhysicsWorld *world = PreparedWorldMutable(store);
+		PhysicsWorld *world = scope.World;
 		if (world == nullptr) {
 			return;
 		}
 
 		// Reserve publication before any transform, sleep or event mutation,
 		// including retirement of contacts absent from this step's manifolds.
-		ChargePhysicsWork(store, PhysicsWorkStage::Solver, PipelineInternals::TouchingLast(*world).size());
-		ChargePhysicsWork(store, PhysicsWorkStage::Solver, world->Manifolds().size());
-		ChargePhysicsWork(store, PhysicsWorkStage::Solver, store.Query<const scene::Motion>().Count());
-		ChargePhysicsWork(store, PhysicsWorkStage::Solver, PipelineInternals::Bodies(*world).size());
+		ChargePhysicsWork(scope, PhysicsWorkStage::Solver, PipelineInternals::TouchingLast(*world).size());
+		ChargePhysicsWork(scope, PhysicsWorkStage::Solver, world->Manifolds().size());
+		ChargePhysicsWork(scope, PhysicsWorkStage::Solver, store.Query<const scene::Motion>().Count());
+		ChargePhysicsWork(scope, PhysicsWorkStage::Solver, PipelineInternals::Bodies(*world).size());
 
 		// --- overlaps --------------------------------------------------------
 		//
@@ -143,8 +148,8 @@ namespace engine::physics {
 			if (!bodies.empty() && delta > 0.0f) {
 				// Each row reads the solver's arrays and writes only its own
 				// Transform, so rows run on workers.
-				store.Query<scene::Transform, const scene::Motion>()
-					.Without<scene::OutsideWorld>()
+				// Rows of another root are not in this world's body index.
+				Scoped(store.Query<scene::Transform, const scene::Motion>(), scope)
 					.EachParallel(
 						[bodies,
 						 &bodyIndex,
@@ -232,10 +237,20 @@ namespace engine::physics {
 		{
 			ENGINE_PROFILE_CAT("physics.publish-structural", core::ProfileCategory::Physics);
 			// A parked body was not integrated, so its transform did not move.
-			const PhysicsWorkBudget *window = PhysicsWorkBudgetOf(store);
-			store.MarkChangedWhere<scene::Transform, scene::Motion, scene::OutsideWorld>(
-				[window](ecs::Entity entity) { return !PhysicsBodyParked(window, entity); }
-			);
+			const PhysicsWorkBudget *window = scope.Budget;
+			if (scope.Primary) {
+				store.MarkChangedWhere<scene::Transform, scene::Motion, scene::OutsideWorld>(
+					[window](ecs::Entity entity) { return !PhysicsBodyParked(window, entity); }
+				);
+			} else {
+				// A ViewportFrame's contents are never `Unpresented`, so the
+				// exclusion drops nothing; the root is checked per row.
+				store.MarkChangedWhere<scene::Transform, scene::PhysicsRootMember, scene::Unpresented>(
+					[&store, &scope](ecs::Entity entity) {
+						return store.Has<scene::Motion>(entity) && InScopeRow(store, entity, scope);
+					}
+				);
+			}
 		}
 
 		// --- events ----------------------------------------------------------

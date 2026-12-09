@@ -240,7 +240,7 @@ namespace engine::deform::detail {
 			faceBoxes[f] = BoxOf({a, b, c});
 			faceCentres[f] = (a + b + c) / 3.0f;
 			for (const Vector3 *corner : {&a, &b, &c})
-				faceReach = std::max(faceReach, Length(*corner - faceCentres[f]));
+				faceReach = std::max(faceReach, ParticleLength(*corner - faceCentres[f]));
 			++alive;
 		}
 		for (size_t e = 0; e < edges.size(); ++e) {
@@ -248,7 +248,7 @@ namespace engine::deform::detail {
 			const Vector3 &a = positions[edges[e][0]], &b = positions[edges[e][1]];
 			edgeBoxes[e] = BoxOf({a, b});
 			edgeCentres[e] = (a + b) * 0.5f;
-			edgeReach = std::max(edgeReach, Length(b - a) * 0.5f);
+			edgeReach = std::max(edgeReach, ParticleLength(b - a) * 0.5f);
 		}
 		if (alive == 0) return;
 		OffsetGrid grid;
@@ -280,14 +280,14 @@ namespace engine::deform::detail {
 					const Vector3 nearest = NearestOnTriangle(
 						x, positions[face[0]], positions[face[1]], positions[face[2]], w, corners
 					);
-					const float distance = Length(x - nearest);
+					const float distance = ParticleLength(x - nearest);
 					if (distance >= query) continue;
 					// Built within the radius of each other: the surface's own
 					// neighbours, which its links keep apart, not a contact.
 					float restWeights[3];
 					int restCorners = 0;
 					const Vector3 &rest = system.RestPositions[v];
-					if (Length(
+					if (ParticleLength(
 							rest - NearestOnTriangle(
 									   rest,
 									   system.RestPositions[face[0]],
@@ -405,15 +405,17 @@ namespace engine::deform::detail {
 						continue;
 					float s = 0.0f, t = 0.0f;
 					ClosestSegments(positions[a0], positions[a1], positions[b0], positions[b1], s, t);
-					const Vector3 offset =
-						Lerp(positions[a0], positions[a1], s) - Lerp(positions[b0], positions[b1], t);
-					const float distance = Length(offset);
+					const Vector3 offset = ParticleLerp(positions[a0], positions[a1], s) -
+										   ParticleLerp(positions[b0], positions[b1], t);
+					const float distance = ParticleLength(offset);
 					if (distance >= query) continue;
 					{
 						const auto &rest = system.RestPositions;
 						float rs = 0.0f, rt = 0.0f;
 						ClosestSegments(rest[a0], rest[a1], rest[b0], rest[b1], rs, rt);
-						if (Length(Lerp(rest[a0], rest[a1], rs) - Lerp(rest[b0], rest[b1], rt)) < radius)
+						if (ParticleLength(
+								ParticleLerp(rest[a0], rest[a1], rs) - ParticleLerp(rest[b0], rest[b1], rt)
+							) < radius)
 							continue;
 					}
 					state.NearestEdge[e] = std::min(state.NearestEdge[e], distance);

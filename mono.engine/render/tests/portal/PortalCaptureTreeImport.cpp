@@ -9,8 +9,6 @@
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/testing/Suite.hpp>
 
-#include <catch2/generators/catch_generators.hpp>
-
 TEST_SUITE_ID("engine.render.portalcapturetreeimport")
 TEST_DEPENDS("engine.render.portalcapturetree")
 
@@ -96,11 +94,8 @@ namespace {
 	}
 }
 
-TEST_CASE(
-	"capture tree imports publish and retire as one owned group", "[render][gpu][portal-tree-import][.]"
-) {
-	test::FixtureDevice fixture;
-	fixture.Initialise();
+// Capture tree imports publish and retire as one owned group.
+static void CheckGroupPublishAndRetire(test::FixtureDevice &fixture) {
 #if ENGINE_ASSERTS_ENABLED
 	test_support::PortalRendererTerminalTrace terminals(fixture.Render);
 #endif
@@ -283,12 +278,8 @@ TEST_CASE(
 	CHECK(render::PortalImageUsage(fixture.Render).Images == 0);
 }
 
-TEST_CASE(
-	"ordered capture replacement retains the complete old tree until publication",
-	"[render][gpu][portal-tree-import][portal-tree-replacement-capacity][.]"
-) {
-	test::FixtureDevice fixture;
-	fixture.Initialise();
+// Ordered capture replacement retains the complete old tree until publication.
+static void CheckReplacementRetainsOldTree(test::FixtureDevice &fixture, size_t nodes) {
 	ShaderCompiler compiler;
 	const auto compiled = compiler.Compile(
 		"#version 450\nlayout(location=0) out vec4 colour; void main(){colour=vec4(1);}",
@@ -300,7 +291,6 @@ TEST_CASE(
 	const PortalCaptureLensProgram program{
 		assets::Hasher::Of(std::as_bytes(std::span(compiled.SpirV))), compiled.SpirV
 	};
-	const size_t nodes = GENERATE(size_t{3}, MAX_PORTAL_CAPTURE_TREE_NODES);
 	CAPTURE(nodes);
 	const bool maximum = nodes == MAX_PORTAL_CAPTURE_TREE_NODES;
 	auto original = ImportTree(program, nodes, maximum);
@@ -401,4 +391,16 @@ TEST_CASE(
 	render::DropPortalCaptureTree(fixture.Render, newToken);
 	CHECK(render::PortalImageUsage(fixture.Render).Images == 0);
 	CHECK(render::PortalImageUsage(fixture.Render).TextureBytes == 0);
+}
+
+TEST_CASE(
+	"capture tree imports publish, replace and retire as one owned group",
+	"[render][gpu][portal-tree-import][.]"
+) {
+	test::FixtureDevice fixture;
+	fixture.Initialise();
+	for (const size_t nodes : {size_t{3}, MAX_PORTAL_CAPTURE_TREE_NODES})
+		CheckReplacementRetainsOldTree(fixture, nodes);
+	// Group publication counts absolute imports, so it runs after replacement has retired its own.
+	CheckGroupPublishAndRetire(fixture);
 }

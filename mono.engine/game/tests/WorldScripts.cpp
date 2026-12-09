@@ -119,14 +119,15 @@ game.GetService('RunService').Heartbeat.Connect(function(delta) {
 	};
 }
 
-TEST_CASE("restored world script startup preserves cadence", "[game][world-scripts][clock]") {
+TEST_CASE("script startup preserves, initialises or resets the script clock", "[game][world-scripts][clock]") {
 	using namespace world_scripts_test;
+	const script::ScriptClock restored{.Rate = 30.0, .Accumulator = 0.0125, .ObservedTick = 7};
+
+	// A restored world keeps its cadence, in both languages.
 	for (const auto language : {script::Language::Luau, script::Language::JavaScript}) {
 		Fixture fixture;
 		fixture.AddScript(language, "Runner", StartupSource(language));
-		fixture.Store.SetResource(
-			script::ScriptClock{.Rate = 30.0, .Accumulator = 0.0125, .ObservedTick = 7}
-		);
+		fixture.Store.SetResource(restored);
 		auto runtime = game::StartWorldScripts(
 			fixture.Store,
 			fixture.Scheduler,
@@ -145,39 +146,39 @@ TEST_CASE("restored world script startup preserves cadence", "[game][world-scrip
 		CHECK(clock->Accumulator == 0.0125);
 		CHECK(clock->ObservedTick == 7);
 	}
-}
 
-TEST_CASE("script startup initializes an absent restored clock", "[game][world-scripts][clock]") {
-	using namespace world_scripts_test;
-	Fixture fixture;
-	REQUIRE(fixture.Store.Resource<script::ScriptClock>() == nullptr);
-	auto runtime = game::StartWorldScripts(
-		fixture.Store,
-		fixture.Scheduler,
-		fixture.Limits,
-		fixture.Error,
-		nullptr,
-		30.0,
-		game::ScriptClockStart::Preserve
-	);
-	REQUIRE(runtime != nullptr);
-	const auto *clock = fixture.Store.Resource<script::ScriptClock>();
-	REQUIRE(clock != nullptr);
-	CHECK(clock->Rate == 30.0);
-	CHECK(clock->Accumulator == 0.0);
-}
+	// Preserving a clock that was never saved starts a fresh one.
+	{
+		Fixture fixture;
+		REQUIRE(fixture.Store.Resource<script::ScriptClock>() == nullptr);
+		auto runtime = game::StartWorldScripts(
+			fixture.Store,
+			fixture.Scheduler,
+			fixture.Limits,
+			fixture.Error,
+			nullptr,
+			30.0,
+			game::ScriptClockStart::Preserve
+		);
+		REQUIRE(runtime != nullptr);
+		const auto *clock = fixture.Store.Resource<script::ScriptClock>();
+		REQUIRE(clock != nullptr);
+		CHECK(clock->Rate == 30.0);
+		CHECK(clock->Accumulator == 0.0);
+	}
 
-TEST_CASE("ordinary script startup resets an existing clock", "[game][world-scripts][clock]") {
-	using namespace world_scripts_test;
-	Fixture fixture;
-	fixture.Store.SetResource(script::ScriptClock{.Rate = 30.0, .Accumulator = 0.0125, .ObservedTick = 7});
-	auto runtime = fixture.Start(60.0);
-	REQUIRE(runtime != nullptr);
-	const auto *clock = fixture.Store.Resource<script::ScriptClock>();
-	REQUIRE(clock != nullptr);
-	CHECK(clock->Rate == 60.0);
-	CHECK(clock->Accumulator == 0.0);
-	CHECK(clock->ObservedTick == std::numeric_limits<uint64_t>::max());
+	// An ordinary start resets whatever clock the world held.
+	{
+		Fixture fixture;
+		fixture.Store.SetResource(restored);
+		auto runtime = fixture.Start(60.0);
+		REQUIRE(runtime != nullptr);
+		const auto *clock = fixture.Store.Resource<script::ScriptClock>();
+		REQUIRE(clock != nullptr);
+		CHECK(clock->Rate == 60.0);
+		CHECK(clock->Accumulator == 0.0);
+		CHECK(clock->ObservedTick == std::numeric_limits<uint64_t>::max());
+	}
 }
 
 TEST_CASE(

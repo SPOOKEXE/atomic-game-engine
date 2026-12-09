@@ -287,6 +287,19 @@ if(MONO_SPLIT_DWARF)
 	add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:-gsplit-dwarf>)
 endif()
 
+# Drop the functions and data no program reaches from optimised Linux builds:
+# one section per function and per object, and the linker keeps only the
+# sections something refers to. Vendored code gets it too, since most of what a
+# program links and never calls is library code. Only optimised builds, so the
+# dev loop pays nothing; dev already has `-ffunction-sections` for
+# `just dead-code` but links everything.
+option(MONO_GC_SECTIONS "Remove unreferenced code and data from optimised Linux programs" ON)
+if(MONO_GC_SECTIONS AND MONO_OPTIMISE AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND
+	CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang)$")
+	add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:-ffunction-sections> $<$<COMPILE_LANGUAGE:C,CXX>:-fdata-sections>)
+	add_link_options(LINKER:--gc-sections)
+endif()
+
 # On: compile shaders with the glslc built from mono.vendor/shaderc. Off: find
 # one on PATH.
 #

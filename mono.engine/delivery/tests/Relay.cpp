@@ -20,6 +20,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <random>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -90,7 +91,9 @@ namespace {
 			bool twoBundles = false
 		) {
 			std::error_code failed;
-			Root = fs::temp_directory_path() / ("atomic-relay-" + std::string(name));
+			// The random suffix keeps two processes running this suite apart.
+			Root = fs::temp_directory_path() /
+				   ("atomic-relay-" + std::string(name) + "-" + std::to_string(std::random_device{}()));
 			fs::remove_all(Root, failed);
 
 			std::optional<ChunkStore> store = ChunkStore::Open(Root, true);
@@ -263,31 +266,37 @@ namespace {
 	}
 }
 
-TEST_CASE("a bundle route round-trips its hash", "[delivery][relay]") {
-	const ContentHash bundle = Hasher::Of(Bytes("a bundle"));
-	const std::string route = BundleRoute(bundle);
+TEST_CASE(
+	"only an origin's three routes are relayable and a bundle route round-trips its hash", "[delivery][relay]"
+) {
+	// A bundle route round-trips its hash.
+	{
+		const ContentHash bundle = Hasher::Of(Bytes("a bundle"));
+		const std::string route = BundleRoute(bundle);
 
-	CHECK(route == "/bundle/" + bundle.ToHex());
-	REQUIRE(BundleOfRoute(route).has_value());
-	CHECK(*BundleOfRoute(route) == bundle);
-}
+		CHECK(route == "/bundle/" + bundle.ToHex());
+		REQUIRE(BundleOfRoute(route).has_value());
+		CHECK(*BundleOfRoute(route) == bundle);
+	}
 
-TEST_CASE("only the three routes an origin serves may be relayed", "[delivery][relay]") {
-	CHECK(RelayableRoute("/manifest"));
-	CHECK(RelayableRoute("/dictionary"));
-	CHECK(RelayableRoute(BundleRoute(Hasher::Of(Bytes("x")))));
+	// Only the three routes an origin serves may be relayed.
+	{
+		CHECK(RelayableRoute("/manifest"));
+		CHECK(RelayableRoute("/dictionary"));
+		CHECK(RelayableRoute(BundleRoute(Hasher::Of(Bytes("x")))));
 
-	// **A closed list rather than a prefix test.** Every one of these is a route
-	// something in this engine serves or might, and none of them is a route a
-	// game link was ever meant to carry - an ingest hop through a relay would be
-	// a client publishing through somebody else's credentials.
-	CHECK_FALSE(RelayableRoute("/health"));
-	CHECK_FALSE(RelayableRoute("/catalogue"));
-	CHECK_FALSE(RelayableRoute("/ingest/thing"));
-	CHECK_FALSE(RelayableRoute("/bundle/not-a-hash"));
-	CHECK_FALSE(RelayableRoute("/bundle/"));
-	CHECK_FALSE(RelayableRoute(""));
-	CHECK_FALSE(RelayableRoute("/manifest/../ingest"));
+		// **A closed list rather than a prefix test.** Every one of these is a route
+		// something in this engine serves or might, and none of them is a route a
+		// game link was ever meant to carry - an ingest hop through a relay would be
+		// a client publishing through somebody else's credentials.
+		CHECK_FALSE(RelayableRoute("/health"));
+		CHECK_FALSE(RelayableRoute("/catalogue"));
+		CHECK_FALSE(RelayableRoute("/ingest/thing"));
+		CHECK_FALSE(RelayableRoute("/bundle/not-a-hash"));
+		CHECK_FALSE(RelayableRoute("/bundle/"));
+		CHECK_FALSE(RelayableRoute(""));
+		CHECK_FALSE(RelayableRoute("/manifest/../ingest"));
+	}
 }
 
 TEST_CASE("a route fetcher serves a store's three routes", "[delivery][relay]") {
@@ -643,7 +652,8 @@ TEST_CASE("an empty local store fails requests without logging an error", "[deli
 	settings.Publisher = signer.Publisher;
 
 	std::error_code failed;
-	const fs::path empty = fs::temp_directory_path() / "atomic-relay-empty-store";
+	const fs::path empty =
+		fs::temp_directory_path() / ("atomic-relay-empty-store-" + std::to_string(std::random_device{}()));
 	fs::remove_all(empty, failed);
 	REQUIRE(ChunkStore::Open(empty, true).has_value());
 

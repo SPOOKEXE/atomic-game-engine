@@ -60,48 +60,55 @@ namespace {
 	}
 }
 
-TEST_CASE("chunks tile the input exactly", "[assets][chunker]") {
-	const auto data = Content(200 * 1024, 1);
-	const Chunker chunker(Small());
+TEST_CASE(
+	"chunks tile the input inside the size envelope, cut the same way every time", "[assets][chunker]"
+) {
+	// Chunks tile the input exactly.
+	{
+		const auto data = Content(200 * 1024, 1);
+		const Chunker chunker(Small());
 
-	const auto chunks = chunker.Split(data);
+		const auto chunks = chunker.Split(data);
 
-	REQUIRE_FALSE(chunks.empty());
-	CHECK(Tiles(chunks, data.size()));
-}
+		REQUIRE_FALSE(chunks.empty());
+		CHECK(Tiles(chunks, data.size()));
+	}
 
-TEST_CASE("every chunk respects the size envelope", "[assets][chunker]") {
-	const auto data = Content(200 * 1024, 2);
-	const ChunkLimits limits = Small();
-	const Chunker chunker(limits);
+	// Every chunk respects the size envelope.
+	{
+		const auto data = Content(200 * 1024, 2);
+		const ChunkLimits limits = Small();
+		const Chunker chunker(limits);
 
-	const auto chunks = chunker.Split(data);
-	REQUIRE(chunks.size() > 4);
+		const auto chunks = chunker.Split(data);
+		REQUIRE(chunks.size() > 4);
 
-	for (size_t index = 0; index < chunks.size(); ++index) {
-		CHECK(chunks[index].Bytes <= limits.MaximumBytes);
-		// The last chunk is whatever is left and may be short; every other one
-		// was cut by the algorithm and must clear the floor.
-		if (index + 1 < chunks.size()) {
-			CHECK(chunks[index].Bytes >= limits.MinimumBytes);
+		for (size_t index = 0; index < chunks.size(); ++index) {
+			CHECK(chunks[index].Bytes <= limits.MaximumBytes);
+			// The last chunk is whatever is left and may be short; every other one
+			// was cut by the algorithm and must clear the floor.
+			if (index + 1 < chunks.size()) {
+				CHECK(chunks[index].Bytes >= limits.MinimumBytes);
+			}
 		}
 	}
-}
 
-TEST_CASE("the same bytes always cut the same way", "[assets][chunker]") {
-	const auto data = Content(200 * 1024, 3);
-	const Chunker first(Small());
-	const Chunker second(Small());
+	// The same bytes always cut the same way.
+	{
+		const auto data = Content(200 * 1024, 3);
+		const Chunker first(Small());
+		const Chunker second(Small());
 
-	// The requirement behind dedup: two peers that chunk differently share
-	// nothing, and nothing anywhere reports that they have stopped sharing.
-	const auto left = first.Split(data);
-	const auto right = second.Split(data);
+		// The requirement behind dedup: two peers that chunk differently share
+		// nothing, and nothing anywhere reports that they have stopped sharing.
+		const auto left = first.Split(data);
+		const auto right = second.Split(data);
 
-	REQUIRE(left.size() == right.size());
-	for (size_t index = 0; index < left.size(); ++index) {
-		CHECK(left[index].Offset == right[index].Offset);
-		CHECK(left[index].Bytes == right[index].Bytes);
+		REQUIRE(left.size() == right.size());
+		for (size_t index = 0; index < left.size(); ++index) {
+			CHECK(left[index].Offset == right[index].Offset);
+			CHECK(left[index].Bytes == right[index].Bytes);
+		}
 	}
 }
 
@@ -152,55 +159,64 @@ TEST_CASE("an insertion moves only the chunks around it", "[assets][chunker]") {
 	CHECK(shared > after.size() / 2);
 }
 
-TEST_CASE("an empty input produces no chunks", "[assets][chunker]") {
-	const Chunker chunker(Small());
+TEST_CASE(
+	"the envelope's edges: empty, below the minimum, forced at the maximum, invalid limits",
+	"[assets][chunker]"
+) {
+	// An empty input produces no chunks.
+	{
+		const Chunker chunker(Small());
 
-	// Not one empty chunk. A zero-length chunk is a hash, a manifest row and a
-	// fetch that transfers nothing.
-	CHECK(chunker.Split({}).empty());
-	CHECK(chunker.NextBoundary({}) == 0);
-}
-
-TEST_CASE("an input below the minimum is one chunk", "[assets][chunker]") {
-	const auto data = Content(100, 5);
-	const Chunker chunker(Small());
-
-	const auto chunks = chunker.Split(data);
-	REQUIRE(chunks.size() == 1);
-	CHECK(chunks[0].Offset == 0);
-	CHECK(chunks[0].Bytes == data.size());
-}
-
-TEST_CASE("a boundary is forced at the maximum", "[assets][chunker]") {
-	const ChunkLimits limits{16, 32, 64};
-	const Chunker chunker(limits);
-
-	// Content with no variety at all never satisfies the mask, so every cut
-	// here is the forced one. A chunker without that ceiling returns the whole
-	// input as one chunk and nothing bounds a group.
-	const std::vector<std::byte> flat(1000, std::byte{0});
-	const auto chunks = chunker.Split(flat);
-
-	REQUIRE(chunks.size() > 1);
-	CHECK(Tiles(chunks, flat.size()));
-	for (const ChunkSpan &chunk : chunks) {
-		CHECK(chunk.Bytes <= limits.MaximumBytes);
+		// Not one empty chunk. A zero-length chunk is a hash, a manifest row and a
+		// fetch that transfers nothing.
+		CHECK(chunker.Split({}).empty());
+		CHECK(chunker.NextBoundary({}) == 0);
 	}
-}
 
-TEST_CASE("invalid limits fall back to the defaults", "[assets][chunker]") {
-	// A bad envelope is a configuration mistake. Refusing to chunk would turn
-	// it into a failure a long way from its cause.
-	const Chunker inverted(ChunkLimits{4096, 1024, 256});
-	CHECK(inverted.Limits().MinimumBytes == ChunkLimits{}.MinimumBytes);
-	CHECK(inverted.Limits().TargetBytes == ChunkLimits{}.TargetBytes);
+	// An input below the minimum is one chunk.
+	{
+		const auto data = Content(100, 5);
+		const Chunker chunker(Small());
 
-	const Chunker zeroed(ChunkLimits{0, 0, 0});
-	CHECK(zeroed.Limits().MinimumBytes == ChunkLimits{}.MinimumBytes);
+		const auto chunks = chunker.Split(data);
+		REQUIRE(chunks.size() == 1);
+		CHECK(chunks[0].Offset == 0);
+		CHECK(chunks[0].Bytes == data.size());
+	}
 
-	CHECK(ChunkLimits{}.IsValid());
-	CHECK_FALSE(ChunkLimits{4096, 1024, 256}.IsValid());
-	CHECK_FALSE(ChunkLimits{0, 1024, 4096}.IsValid());
+	// A boundary is forced at the maximum.
+	{
+		const ChunkLimits limits{16, 32, 64};
+		const Chunker chunker(limits);
+
+		// Content with no variety at all never satisfies the mask, so every cut
+		// here is the forced one. A chunker without that ceiling returns the whole
+		// input as one chunk and nothing bounds a group.
+		const std::vector<std::byte> flat(1000, std::byte{0});
+		const auto chunks = chunker.Split(flat);
+
+		REQUIRE(chunks.size() > 1);
+		CHECK(Tiles(chunks, flat.size()));
+		for (const ChunkSpan &chunk : chunks) {
+			CHECK(chunk.Bytes <= limits.MaximumBytes);
+		}
+	}
+
+	// Invalid limits fall back to the defaults.
+	{
+		// A bad envelope is a configuration mistake. Refusing to chunk would turn
+		// it into a failure a long way from its cause.
+		const Chunker inverted(ChunkLimits{4096, 1024, 256});
+		CHECK(inverted.Limits().MinimumBytes == ChunkLimits{}.MinimumBytes);
+		CHECK(inverted.Limits().TargetBytes == ChunkLimits{}.TargetBytes);
+
+		const Chunker zeroed(ChunkLimits{0, 0, 0});
+		CHECK(zeroed.Limits().MinimumBytes == ChunkLimits{}.MinimumBytes);
+
+		CHECK(ChunkLimits{}.IsValid());
+		CHECK_FALSE(ChunkLimits{4096, 1024, 256}.IsValid());
+		CHECK_FALSE(ChunkLimits{0, 1024, 4096}.IsValid());
+	}
 }
 
 TEST_CASE("NextBoundary agrees with Split", "[assets][chunker]") {

@@ -23,7 +23,7 @@ using unified::Discovery;
 using unified::ParseArrangement;
 using unified::Transport;
 
-TEST_CASE("every arrangement's name reads back as that arrangement", "[unified][matrix]") {
+TEST_CASE("every arrangement in the whole matrix has a name that reads back as it", "[unified][matrix]") {
 	// **The name is the interface.** It is what `--arrangement` takes, what a
 	// report prints and what a failing row in the summary is identified by, so
 	// a name that does not round-trip is a run somebody cannot reproduce from
@@ -36,9 +36,8 @@ TEST_CASE("every arrangement's name reads back as that arrangement", "[unified][
 		REQUIRE(read.has_value());
 		CHECK(*read == arrangement);
 	}
-}
 
-TEST_CASE("the matrix is the whole cross product and holds no duplicates", "[unified][matrix]") {
+	// The matrix is the whole cross product and holds no duplicates.
 	const std::vector<Arrangement> all = AllArrangements();
 
 	// Five transports, two content modes, two discovery modes.
@@ -55,7 +54,7 @@ TEST_CASE("the matrix is the whole cross product and holds no duplicates", "[uni
 	CHECK(all.front().Name() == "direct");
 }
 
-TEST_CASE("a name that describes no arrangement is refused", "[unified][matrix]") {
+TEST_CASE("a name is refused unless it describes one arrangement, in any axis order", "[unified][matrix]") {
 	// **Refused rather than defaulted**, because this parses a command line: a
 	// typo that ran something else would be a matrix silently testing the
 	// wrong point, and the report would name the point it did not run.
@@ -71,11 +70,9 @@ TEST_CASE("a name that describes no arrangement is refused", "[unified][matrix]"
 	CHECK_FALSE(ParseArrangement("direct+relayed+relayed").has_value());
 	CHECK_FALSE(ParseArrangement("direct+").has_value());
 	CHECK_FALSE(ParseArrangement("direct++relayed").has_value());
-}
 
-TEST_CASE("the axes are named independently of their order", "[unified][matrix]") {
-	// A person types what they remember, and the two optional axes have no
-	// natural order between them.
+	// The axes are named independently of their order. A person types what they remember, and the two
+	// optional axes have no natural order between them.
 	const std::optional<Arrangement> one = ParseArrangement("lossy+relayed+advertised");
 	const std::optional<Arrangement> other = ParseArrangement("advertised+lossy+relayed");
 	REQUIRE(one.has_value());

@@ -1366,6 +1366,16 @@ namespace engine::gui {
 		uint8_t Reserved[8] = {};
 	};
 
+	// On a `ViewportFrame` while its `PhysicsEnabled` property is true (an
+	// engine extension; Roblox frames never simulate). `scene::SyncWorldMembership`
+	// then makes the frame a physics root, so the parts inside fall, collide and
+	// joint with each other in their own physics world and never with
+	// Workspace. The `PhysicsEnabled` property attaches and detaches this tag;
+	// nothing else writes it. Found by name from `scene`, which does not link `gui`.
+	//
+	// @since v0.26
+	struct ViewportPhysicsEnabled {};
+
 	// --- the modifiers ------------------------------------------------------
 	//
 	// Each is a component on a child instance rather than a field on the

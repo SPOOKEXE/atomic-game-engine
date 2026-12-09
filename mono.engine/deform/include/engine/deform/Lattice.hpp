@@ -9,14 +9,19 @@
 // per cell for drawing.
 //
 // Material is given the way an author thinks of cloth: `Elasticity` 0 to 1
-// (0 barely stretches) and `Rigidity` 0 to 1 (1 hardly folds), turned into
-// compliances here so every caller maps them the same way.
+// (0 barely stretches) and `Rigidity` 0 to 1 (1 hardly folds) for a lattice
+// that keeps its size, or spring strengths for one that stretches, turned
+// into compliances here so every caller maps them the same way. A built
+// lattice's rest lengths and compliances can be changed in place
+// (`ApplyMaterial`), so its cloth keeps moving while they change.
 //
 // @tier L9 · shared
 
+#include <engine/core/types/Vector2.hpp>
 #include <engine/deform/ParticleSystem.hpp>
 
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace engine::deform {
@@ -47,6 +52,11 @@ namespace engine::deform {
 		uint32_t First = 0;
 		uint32_t Columns = 0;
 		uint32_t Rows = 0;
+		// Its links are `Links[FirstLink, EndLink)` of the system.
+		uint32_t FirstLink = 0;
+		uint32_t EndLink = 0;
+		// Where it was built; its rest shape lies flat in this frame's XY plane.
+		CFrame Frame;
 		// Three particle indices per triangle, counter-clockwise seen from the
 		// frame's +Z.
 		std::vector<uint32_t> Triangles;
@@ -77,9 +87,94 @@ namespace engine::deform {
 	// the links failed to hold.
 	float TetherSlack(float elasticity);
 
-	// Adds a lattice's particles, links and faces to `system`. Columns and
-	// rows are clamped to 2..256.
+	// What a lattice's links hold: the rest length between neighbouring
+	// columns and rows, and a compliance per kind of link.
+	struct LatticeMaterial {
+		float CellWidth = 0.25f;
+		float CellHeight = 0.25f;
+		// Row links (along X), column links (along Y), cell diagonals and
+		// links over two cells.
+		float Across = 0.0f;
+		float Up = 0.0f;
+		float Diagonal = 0.0f;
+		float Bend = 0.0f;
+
+		bool operator==(const LatticeMaterial &) const = default;
+	};
+
+	// Links that keep their length: stretch from `elasticity` per
+	// SheetCompliance, diagonals half as stiff, bends from `rigidity`.
+	LatticeMaterial FixedMaterial(
+		float cellWidth, float cellHeight, size_t particles, float mass, float elasticity, float rigidity
+	);
+
+	// The stretch compliance before SheetCompliance that makes a sheet hung by
+	// one edge lengthen by about 1 / `strength` under its own weight at
+	// standard gravity.
+	float SpringCompliance(float strength);
+
+	// Soft springs: stretch from SpringCompliance(`stretch`), diagonals and
+	// bends `shear` and `bend` times as strong, each scaled to its rest by
+	// SheetCompliance so the sheet's give does not depend on its resolution.
+	LatticeMaterial SpringMaterial(
+		float cellWidth,
+		float cellHeight,
+		size_t particles,
+		float mass,
+		float stretch,
+		float shear,
+		float bend
+	);
+
+	// Sets every link of `lattice` to `material`'s rest lengths and
+	// compliances, and lays its particles' rest positions out at that cell
+	// size in its frame (what straight tethers and self collision measure).
+	// The particles themselves do not move.
+	void ApplyMaterial(ParticleSystem &system, const Lattice &lattice, const LatticeMaterial &material);
+
+	// Adds a lattice's particles, links and faces to `system`, with
+	// FixedMaterial's links at the shape's cell size. Columns and rows are
+	// clamped to 2..256.
 	Lattice BuildLattice(ParticleSystem &system, const LatticeShape &shape);
+
+	// A held particle of a lattice and where it is held.
+	struct LatticePin {
+		uint32_t Particle = 0;
+		Vector3 At;
+	};
+
+	// How far `pins` stretch `lattice` from cells of `cellWidth` by
+	// `cellHeight`: X the factor along its rows, Y along its columns. Fitted
+	// as the affine map from the pins' rest places in the grid to where they
+	// are held, so a sheet held at its corners and pulled wider, taller or
+	// sheared reads its new row and column lengths. Pins along one row (or
+	// column) give only X (or Y); pins along one slanted line give one factor
+	// for both; fewer than two places, or any it cannot read, give 1.
+	core::Vector2 PinnedStretch(
+		const Lattice &lattice, std::span<const LatticePin> pins, float cellWidth, float cellHeight
+	);
+
+	// How LatticeUVs lays texture coordinates.
+	enum class LatticeUVLayout : uint8_t {
+		// u = column / (Columns - 1), v = 1 - row / (Rows - 1): fixed, so the
+		// image stretches with the cloth.
+		Rest,
+		// From the lattice's centre, the current length along each row (u) and
+		// each column (v) divided by the studs one image covers, centred on
+		// (0.5, 0.5): every edge carries the same UV per stud however the
+		// cloth stretches, and the centre's texel never moves.
+		Unrolled,
+	};
+
+	// One texture coordinate per particle of a `columns` x `rows` grid laid
+	// out as `Lattice` (row by row from row 0), at its current `positions`.
+	std::vector<core::Vector2> LatticeUVs(
+		std::span<const Vector3> positions,
+		uint32_t columns,
+		uint32_t rows,
+		LatticeUVLayout layout,
+		float studsPerImage
+	);
 
 	// Seam links between two particle runs, matched by their fraction along
 	// each run (so runs of different lengths join end to end). `reversed` runs

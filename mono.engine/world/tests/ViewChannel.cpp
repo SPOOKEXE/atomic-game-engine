@@ -215,6 +215,16 @@ TEST_CASE("a borrowed frame stays in the channel and survives later publishes", 
 }
 
 // --- concurrency ----------------------------------------------------------
+//
+// Each contended case has the producer publish a fixed number of frames while
+// the consumer reads as fast as it can. The work is bounded by that count rather
+// than by how many frames the consumer manages to see, so a single-core or
+// heavily loaded machine finishes in the same time and only sees fewer
+// interleavings.
+
+namespace {
+	constexpr uint64_t CONTENDED_PUBLISHES = 200'000;
+}
 
 TEST_CASE("a producer and a consumer never tear a frame", "[world]") {
 	// The property the whole scheme rests on: the consumer either sees a frame
@@ -222,61 +232,62 @@ TEST_CASE("a producer and a consumer never tear a frame", "[world]") {
 	// would show up as a payload that does not match its own header.
 	ViewChannel channel(512);
 
-	std::atomic<bool> stop{false};
-	std::atomic<size_t> torn{0};
-	std::atomic<size_t> taken{0};
+	std::atomic<bool> done{false};
+	size_t torn = 0;
+	size_t taken = 0;
 
 	std::thread producer([&] {
-		for (uint64_t tick = 1; !stop.load(std::memory_order_acquire); tick++) {
+		for (uint64_t tick = 1; tick <= CONTENDED_PUBLISHES; tick++) {
 			// Every byte of the payload is derived from the tick, so a frame
 			// assembled from two different publishes is detectable.
 			std::vector<std::byte> payload(256, static_cast<std::byte>(tick & 0xFF));
 			channel.Publish(Frame(tick), payload);
 		}
+		done.store(true, std::memory_order_release);
 	});
 
 	ViewHeader header;
 	std::vector<std::byte> payload;
-
-	while (taken.load() < 20'000) {
-		if (!channel.Acquire(header, payload)) {
-			continue;
-		}
-		taken.fetch_add(1, std::memory_order_relaxed);
-
+	const auto take = [&] {
+		if (!channel.Acquire(header, payload)) return false;
+		taken++;
 		const auto expected = static_cast<std::byte>(header.SourceTick & 0xFF);
 		for (const std::byte value : payload) {
 			if (value != expected) {
-				torn.fetch_add(1, std::memory_order_relaxed);
+				torn++;
 				break;
 			}
 		}
+		return true;
+	};
+	while (!done.load(std::memory_order_acquire))
+		take();
+	producer.join();
+	while (take()) {
 	}
 
-	stop.store(true, std::memory_order_release);
-	producer.join();
-
-	REQUIRE(taken.load() >= 20'000);
-	REQUIRE(torn.load() == 0);
+	REQUIRE(taken > 0);
+	REQUIRE(torn == 0);
 }
 
 TEST_CASE("a producer cannot overwrite a borrowed frame", "[world]") {
 	ViewChannel channel(512);
 
-	std::atomic<bool> stop{false};
-	std::atomic<size_t> torn{0};
+	std::atomic<bool> done{false};
+	size_t torn = 0;
 
 	std::thread producer([&] {
-		for (uint64_t tick = 1; !stop.load(std::memory_order_acquire); tick++) {
+		for (uint64_t tick = 1; tick <= CONTENDED_PUBLISHES; tick++) {
 			std::vector<std::byte> payload(256, static_cast<std::byte>(tick & 0xFF));
 			channel.Publish(Frame(tick), payload);
 		}
+		done.store(true, std::memory_order_release);
 	});
 
 	ViewHeader header;
 	std::span<const std::byte> payload;
 	size_t seen = 0;
-	while (seen < 20'000) {
+	while (!done.load(std::memory_order_acquire)) {
 		if (!channel.Borrow(header, payload)) {
 			continue;
 		}
@@ -285,16 +296,16 @@ TEST_CASE("a producer cannot overwrite a borrowed frame", "[world]") {
 		const auto expected = static_cast<std::byte>(header.SourceTick & 0xFF);
 		for (const std::byte value : payload) {
 			if (value != expected) {
-				torn.fetch_add(1, std::memory_order_relaxed);
+				torn++;
 				break;
 			}
 		}
 	}
-
-	stop.store(true, std::memory_order_release);
 	producer.join();
 
-	REQUIRE(torn.load() == 0);
+	// A consumer that never got a turn while the producer ran still finds the last frame.
+	REQUIRE((seen > 0 || channel.Borrow(header, payload)));
+	REQUIRE(torn == 0);
 }
 
 TEST_CASE("serials never go backwards under contention", "[world]") {
@@ -302,11 +313,12 @@ TEST_CASE("serials never go backwards under contention", "[world]") {
 	// most likely to break if the slot bookkeeping is wrong.
 	ViewChannel channel(128);
 
-	std::atomic<bool> stop{false};
+	std::atomic<bool> done{false};
 	std::thread producer([&] {
-		for (uint64_t tick = 1; !stop.load(std::memory_order_acquire); tick++) {
+		for (uint64_t tick = 1; tick <= CONTENDED_PUBLISHES; tick++) {
 			channel.Publish(Frame(tick), std::vector<std::byte>(64));
 		}
+		done.store(true, std::memory_order_release);
 	});
 
 	ViewHeader header;
@@ -315,21 +327,20 @@ TEST_CASE("serials never go backwards under contention", "[world]") {
 	uint32_t previous = 0;
 	size_t backwards = 0;
 	size_t seen = 0;
-
-	while (seen < 10'000) {
-		if (!channel.Acquire(header, payload)) {
-			continue;
-		}
-		if (header.Serial <= previous) {
-			backwards++;
-		}
+	const auto take = [&] {
+		if (!channel.Acquire(header, payload)) return false;
+		if (header.Serial <= previous) backwards++;
 		previous = header.Serial;
 		seen++;
+		return true;
+	};
+	while (!done.load(std::memory_order_acquire))
+		take();
+	producer.join();
+	while (take()) {
 	}
 
-	stop.store(true, std::memory_order_release);
-	producer.join();
-
+	REQUIRE(seen > 0);
 	REQUIRE(backwards == 0);
 }
 

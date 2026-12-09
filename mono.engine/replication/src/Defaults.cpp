@@ -387,11 +387,13 @@ namespace engine::replication {
 			return true;
 		}
 
-		// The world-membership marker and its memo, for the same two reasons:
+		// The world-membership markers and their memo, for the same two reasons:
 		// every host derives its own from its own tree, and an arriving memo
 		// would let the first `SyncWorldMembership` skip a walk it owes.
-		if (component == "scene.OutsideWorld" || component == "scene.Unpresented" ||
-			component == "scene.WorldMembershipMemo" || component == "scene.SplitCollisionCell") {
+		if (component == "scene.OutsideWorld" || component == "scene.InsideWorld" ||
+			component == "scene.Unpresented" || component == "scene.WorldMembershipMemo" ||
+			component == "scene.PhysicsRoot" || component == "scene.PhysicsRootMember" ||
+			component == "scene.SplitCollisionCell") {
 			return true;
 		}
 

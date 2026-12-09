@@ -50,6 +50,11 @@ declare interface Color3 {
 	readonly G: number;
 	readonly B: number;
 	Equals(other: Color3): boolean;
+	// `[hue, saturation, value]`, each in `[0, 1]`.
+	ToHSV(): [number, number, number];
+	// Six lower-case hex digits, no `#`.
+	ToHex(): string;
+	Lerp(goal: Color3, alpha: number): Color3;
 }
 
 declare interface CFrame {
@@ -120,6 +125,11 @@ declare const Color3: {
 	new: (r?: number, g?: number, b?: number) => Color3;
 	// 0-255, the way an author reads a colour off a palette.
 	fromRGB: (r?: number, g?: number, b?: number) => Color3;
+	// Hue, saturation and value in `[0, 1]`; hue wraps.
+	fromHSV: (hue: number, saturation: number, value: number) => Color3;
+	// `rrggbb` or `rgb`, with or without `#`. Throws for anything else.
+	fromHex: (hex: string) => Color3;
+	toHSV: (color: Color3) => [number, number, number];
 };
 
 declare const CFrame: {
@@ -598,6 +608,8 @@ declare namespace Enum {
 	interface ClothCollisionMode extends EnumItem { readonly __enum: "ClothCollisionMode"; }
 	interface ClothEdge extends EnumItem { readonly __enum: "ClothEdge"; }
 	interface ClothSolver extends EnumItem { readonly __enum: "ClothSolver"; }
+	interface ClothStretchMode extends EnumItem { readonly __enum: "ClothStretchMode"; }
+	interface ClothUVMode extends EnumItem { readonly __enum: "ClothUVMode"; }
 	interface CloudComputeShader extends EnumItem { readonly __enum: "CloudComputeShader"; }
 	interface CollectorScaleMode extends EnumItem { readonly __enum: "CollectorScaleMode"; }
 	interface ConstraintMotion extends EnumItem { readonly __enum: "ConstraintMotion"; }
@@ -667,6 +679,7 @@ declare namespace Enum {
 	interface SurfaceEffect extends EnumItem { readonly __enum: "SurfaceEffect"; }
 	interface SurfaceSizingMode extends EnumItem { readonly __enum: "SurfaceSizingMode"; }
 	interface TeleportRequestDecision extends EnumItem { readonly __enum: "TeleportRequestDecision"; }
+	interface TensionSource extends EnumItem { readonly __enum: "TensionSource"; }
 	interface TextTruncate extends EnumItem { readonly __enum: "TextTruncate"; }
 	interface TextXAlignment extends EnumItem { readonly __enum: "TextXAlignment"; }
 	interface TextYAlignment extends EnumItem { readonly __enum: "TextYAlignment"; }
@@ -783,6 +796,14 @@ declare namespace Enum {
 	const ClothSolver: {
 		readonly XPBD: ClothSolver;
 		readonly VBD: ClothSolver;
+	};
+	const ClothStretchMode: {
+		readonly Fixed: ClothStretchMode;
+		readonly Spring: ClothStretchMode;
+	};
+	const ClothUVMode: {
+		readonly Rest: ClothUVMode;
+		readonly Unrolled: ClothUVMode;
 	};
 	const CloudComputeShader: {
 		readonly Cumulus: CloudComputeShader;
@@ -1300,6 +1321,10 @@ declare namespace Enum {
 		readonly NotProcessed: TeleportRequestDecision;
 		readonly Denied: TeleportRequestDecision;
 		readonly Processed: TeleportRequestDecision;
+	};
+	const TensionSource: {
+		readonly Rest: TensionSource;
+		readonly Attribute: TensionSource;
 	};
 	const TextTruncate: {
 		readonly None: TextTruncate;
@@ -2019,6 +2044,9 @@ declare interface Instance {
 	readonly DidLoop: AnimationTrackSignal;
 	readonly Stopped: AnimationTrackSignal;
 	GetParticles(): Vector3[];
+	SetPoints(points: Vector3[]): void;
+	GetPoints(): Vector3[];
+	GetParticleUVs(): Vector3[];
 	GetParticle(column: number, row: number): Vector3 | undefined;
 	PushParticle(column: number, row: number, velocity: Vector3): boolean;
 	PlaceParticle(column: number, row: number, position: Vector3): boolean;
@@ -2045,6 +2073,12 @@ declare interface Instance {
 	GetVolumeRatio(): number | undefined;
 	GetLatticeNodes(region: number): Vector3[];
 	SetRestOffsets(region: number, direction: Vector3, offsets: Vector3[]): boolean;
+	GetDeformedPositionsAsync(): Vector3[];
+	GetDeformedAttributesAsync(channel: number): number[];
+	GetDeformedReadTime(): number;
+	GetContacts(): { Contactor: string; Point: Vector3; Normal: Vector3; Depth: number; Pressure: number }[];
+	GetContactors(): Instance[];
+	readonly Touched: InstanceSignal;
 	TrackVertex(vertex: number): Instance;
 	TrackTriangle(triangle: number, weights?: Vector3, normalOffset?: number): Instance;
 	TrackClosest(point: Vector3): Instance | undefined;
@@ -2141,6 +2175,9 @@ declare interface Folder extends Instance {
 	Lod1Distance: number;
 	Lod2Distance: number;
 	Lod3Distance: number;
+}
+
+declare interface Configuration extends Instance {
 }
 
 declare interface PVInstance extends Instance {
@@ -2278,6 +2315,7 @@ declare interface MeshPart extends BasePart {
 	AutoLod2MeshId: string;
 	AutoLod3MeshId: string;
 	AutoLodBillboardTexture: string;
+	ContactField: number;
 	CustomLod1MeshId: string;
 	CustomLod1Ratio: number;
 	CustomLod2MeshId: string;
@@ -2816,6 +2854,7 @@ declare interface ClothGroup extends Instance {
 	Iterations: number;
 	LocalInertia: number;
 	ParticleSpeedLimit: number;
+	PushParts: boolean;
 	SelfCollision: boolean;
 	ShowParticles: boolean;
 	Solver: Enum.ClothSolver;
@@ -2832,16 +2871,32 @@ declare interface ClothGroup extends Instance {
 }
 
 declare interface ClothLattice extends Instance {
+	BendStrength: number;
 	CFrame: CFrame;
+	CellHeight: number;
+	CellWidth: number;
+	CollideParticles: boolean;
 	Color: Color3;
 	Columns: number;
 	Elasticity: number;
+	EmissiveMap: string;
+	EmissiveStrength: number;
 	Height: number;
 	Mass: number;
+	MetalnessMap: string;
+	NormalMap: string;
 	Rigidity: number;
+	RoughnessMap: string;
 	Rows: number;
+	ShearStrength: number;
+	SpringDamping: number;
+	StretchMode: Enum.ClothStretchMode;
+	StretchStrength: number;
 	TearStretch: number;
+	TextureID: string;
+	TextureScale: number;
 	Transparency: number;
+	UVMode: Enum.ClothUVMode;
 	Width: number;
 }
 
@@ -2969,6 +3024,7 @@ declare interface MeshCloth extends Instance {
 	MaxDistance: number;
 	ParticleSpeedLimit: number;
 	ProxyEdge: number;
+	PushParts: boolean;
 	RegionAttribute: number;
 	Resolution: number;
 	Rigidity: number;
@@ -3074,9 +3130,11 @@ declare interface SpringBoneController extends Instance {
 	Gravity: Vector3;
 	LocalInertia: number;
 	ParticleSpeedLimit: number;
+	Radius: number;
 	RootBone: Instance;
 	SkinMesh: Instance;
 	Stiffness: number;
+	Substeps: number;
 	TeleportDistance: number;
 	TeleportMode: Enum.DeformTeleportMode;
 	TeleportRotation: number;
@@ -3117,6 +3175,91 @@ declare interface SurfaceWetness extends Instance {
 	Resolution: number;
 	SoakTime: number;
 	Tiles: number;
+}
+
+declare interface ClothStrand extends Instance {
+	AngleLimit: number;
+	Bending: number;
+	CentrifugalScale: number;
+	CollideWithParts: boolean;
+	ColliderGroup: string;
+	Color: Color3;
+	Damping: number;
+	Enabled: boolean;
+	Gravity: Vector3;
+	Held: number;
+	LocalInertia: number;
+	Mass: number;
+	ParticleSpeedLimit: number;
+	Radius: number;
+	ShowParticles: boolean;
+	Sides: number;
+	TearStretch: number;
+	TeleportDistance: number;
+	TeleportMode: Enum.DeformTeleportMode;
+	TeleportRotation: number;
+	Transparency: number;
+	Wind: Vector3;
+	WindDrag: number;
+	WorldInertia: number;
+	WorldRotationLimit: number;
+	WorldSpeedLimit: number;
+}
+
+declare interface Tension extends Instance {
+	Enabled: boolean;
+	Memory: number;
+	Order: number;
+	OutputAttribute: number;
+	Slack: string;
+	Smoothing: number;
+	Source: Enum.TensionSource;
+	SourceAttribute: number;
+	SourceScale: number;
+}
+
+declare interface WrinkleMesh extends Instance {
+	Bending: number;
+	Enabled: boolean;
+	FabricStiffness: number;
+	Iterations: number;
+	PreStretch: number;
+	Radius: number;
+	RadiusAttribute: string;
+	Seed: number;
+	Sharpness: number;
+	Subdivision: number;
+	SubstrateStiffness: number;
+	Wavelength: number;
+}
+
+declare interface SkinContact extends Instance {
+	Bulge: number;
+	CollideWithParts: boolean;
+	ColliderGroup: string;
+	Enabled: boolean;
+	Falloff: number;
+	Iterations: number;
+	MemoryAttribute: string;
+	MemoryTime: number;
+	MinSoftness: number;
+	Order: number;
+	Overshoot: number;
+	PressureAttribute: string;
+	Recovery: number;
+	RegionAttribute: string;
+	SelfContact: boolean;
+	SelfContactDistance: number;
+	Softness: number;
+	SoftnessAttribute: string;
+	SoftnessScale: number;
+}
+
+declare interface MeshDeformer extends Instance {
+	Enabled: boolean;
+	Order: number;
+	OutputAttribute: number;
+	Program: string;
 }
 
 declare interface ShaderScript extends Instance {
@@ -3221,7 +3364,7 @@ declare interface Plugin extends Instance {
 	readonly IsDebuggable: boolean;
 	readonly Deactivation: GuiSignal;
 	readonly Unloading: GuiSignal;
-	CreateToolbar(name: string): PluginToolbar;
+	CreateToolbar(name: string, tab?: string): PluginToolbar;
 	CreatePluginAction(actionId: string, text: string, statusTip: string, iconName?: string, allowBinding?: boolean): PluginAction;
 	CreatePluginMenu(id: string, title?: string, icon?: string): PluginMenu;
 	CreateDockWidgetPluginGui(pluginGuiId: string, info: DockWidgetPluginGuiInfo): DockWidgetPluginGui;
@@ -3767,6 +3910,7 @@ declare interface ViewportFrame extends GuiObject {
 	InvalidationRevision: number;
 	LightColor: Color3;
 	LightDirection: Vector3;
+	PhysicsEnabled: boolean;
 	ResolutionScale: number;
 	UpdateEveryFrames: number;
 	UpdateMode: Enum.ViewportUpdateMode;
@@ -3825,6 +3969,7 @@ declare interface PluginGui extends LayerCollector {
 
 declare interface DockWidgetPluginGui extends PluginGui {
 	Title: string;
+	WindowsMenuSection: string;
 	BindToClose(callback?: () => void): void;
 }
 
@@ -4855,15 +5000,14 @@ declare interface DataSceneService {
 
 // What carries a tag, which is the half `Instance.AddTag` cannot answer.
 //
-// No `GetInstanceAddedSignal`: nothing records that a tag changed, so a signal
-// here would never fire, and one that never fires reads as a broken engine.
+// The signals fire at the next frame barrier for edits made on this machine,
+// matching the Luau half.
 declare interface CollectionService {
-	// False when the instance carries no tags and when this world's thirty-two
-	// tags are all spoken for.
+	// False only when this world's thirty-two tags are all held by something.
 	AddTag(instance: Instance, tag: string): boolean;
 
 	// The tag's name stays registered afterwards, so `GetAllTags` still lists
-	// one nothing carries.
+	// one nothing carries, until a full table reclaims it.
 	RemoveTag(instance: Instance, tag: string): boolean;
 	HasTag(instance: Instance, tag: string): boolean;
 
@@ -4873,6 +5017,17 @@ declare interface CollectionService {
 
 	GetTags(instance: Instance): string[];
 	GetAllTags(): string[];
+
+	GetInstanceAddedSignal(tag: string): InstanceSignal;
+	GetInstanceRemovedSignal(tag: string): InstanceSignal;
+	readonly TagAdded: TagSignal;
+	readonly TagRemoved: TagSignal;
+}
+
+// `CollectionService.TagAdded` and `TagRemoved`, called with the tag's name.
+declare interface TagSignal {
+	Connect(handler: (tag: string) => void): RBXScriptConnection;
+	Once(handler: (tag: string) => void): RBXScriptConnection;
 }
 
 // JSON, a GUID and a URL escape - and **no `RequestAsync`, `GetAsync` or
@@ -5398,6 +5553,7 @@ declare const game: {
 declare const Instance: {
 	new: {
 		(className: "Folder", parent?: Instance): Folder;
+		(className: "Configuration", parent?: Instance): Configuration;
 		(className: "VectorField2D", parent?: Instance): VectorField2D;
 		(className: "VectorField3D", parent?: Instance): VectorField3D;
 		(className: "GpuParticleField", parent?: Instance): GpuParticleField;
@@ -5482,6 +5638,11 @@ declare const Instance: {
 		(className: "Wormhole", parent?: Instance): Wormhole;
 		(className: "DeformCollider", parent?: Instance): DeformCollider;
 		(className: "SurfaceWetness", parent?: Instance): SurfaceWetness;
+		(className: "ClothStrand", parent?: Instance): ClothStrand;
+		(className: "Tension", parent?: Instance): Tension;
+		(className: "WrinkleMesh", parent?: Instance): WrinkleMesh;
+		(className: "SkinContact", parent?: Instance): SkinContact;
+		(className: "MeshDeformer", parent?: Instance): MeshDeformer;
 		(className: "ShaderScript", parent?: Instance): ShaderScript;
 		(className: "ShaderModule", parent?: Instance): ShaderModule;
 		(className: "MaterialLayer", parent?: Instance): MaterialLayer;

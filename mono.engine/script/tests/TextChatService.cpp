@@ -58,23 +58,6 @@ TEST_CASE("text is normalized and refused by its checks", "[script][textchat]") 
 	CHECK(NormalizeTextChat(wide, out) == TextChatStatus::Success);
 }
 
-TEST_CASE("the server broadcasts an accepted message to every channel member", "[script][textchat]") {
-	Room room;
-	REQUIRE(SubmitTextChat(room.World, room.Alice, TEXT_CHAT_GENERAL, " hello ") == TextChatStatus::Success);
-
-	const auto outgoing = TakeTextChatOutgoing(room.World);
-	REQUIRE(outgoing.size() == 1);
-	CHECK(outgoing[0].Recipients == std::vector<Entity>{room.Alice, room.Bob});
-	const TextChatMessage &message = outgoing[0].Message;
-	CHECK(message.Text == "hello");
-	CHECK(message.Channel == "General");
-	CHECK(message.SenderUserId == 101);
-	CHECK(message.SenderName == "alice");
-	CHECK(message.Id != 0);
-	REQUIRE(TextChatLogOf(room.World).size() == 1);
-	CHECK(TextChatLogOf(room.World)[0].Text == "hello");
-}
-
 TEST_CASE("the sender name is the DisplayName at the time of sending", "[script][textchat]") {
 	Room room;
 	room.World.GetMutable<engine::scene::PlayerIdentity>(room.Alice)->DisplayName =

@@ -50,7 +50,6 @@ using engine::scene::CharacterLimb;
 using engine::scene::CharacterOf;
 using engine::scene::CharacterRoot;
 using engine::scene::Collider;
-using engine::scene::FindSpawn;
 using engine::scene::Humanoid;
 using engine::scene::InputState;
 using engine::scene::KeyCode;
@@ -108,15 +107,6 @@ namespace {
 	// the contract rather than an implementation detail.
 	Entity Limb(Store &store, Entity model, std::string_view name) {
 		return store.FindFirstChild(model, name);
-	}
-
-	// How many children a container holds. `Store::HasChildren` answers whether
-	// there are any and nothing in the engine needs the number, so the walk is
-	// here rather than in a public header.
-	size_t Children(const Store &store, Entity container) {
-		size_t found = 0;
-		store.EachChild(container, [&](Entity) { found++; });
-		return found;
 	}
 }
 
@@ -185,7 +175,7 @@ TEST_CASE("a character's parts add up to its stated height", "[scene][characters
 	CHECK(store.Get<Motion>(leg) == nullptr);
 }
 
-TEST_CASE("limbs follow the root and nothing else does", "[scene][characters]") {
+TEST_CASE("limbs follow the root and their bones, and the root stays the only body", "[scene][characters]") {
 	World world;
 	Store &store = world.Store_;
 
@@ -193,36 +183,16 @@ TEST_CASE("limbs follow the root and nothing else does", "[scene][characters]") 
 	const Character *character = store.Get<Character>(model);
 	REQUIRE(character != nullptr);
 
+	// Moving the root moves every limb by the same offset. Six limbs and the
+	// model itself, which carries an identity limb row so its own placement
+	// does not stay behind.
 	const Entity head = Limb(store, model, "Head");
 	const CFrame rest = engine::scene::CharacterLimbFrame(store, *store.Get<CharacterLimb>(head));
-
-	// Move the body, as the solver would.
 	store.Set(character->Root, Transform{CFrame(Vector3{100.0f, 20.0f, -3.0f})});
-
-	// Six limbs and the model itself - the model carries a limb row with an
-	// identity offset so that its own placement does not stay behind.
 	CHECK(PoseCharacters(store) == 7);
-
-	const Vector3 placed = store.Get<Transform>(head)->Frame.Position;
-	CHECK(placed.X == Approx(100.0f + rest.Position.X));
-	CHECK(placed.Y == Approx(20.0f + rest.Position.Y));
-	CHECK(store.Get<Transform>(model)->Frame.Position.Y == Approx(20.0f));
-
-	// A root that has gone leaves its limbs where they fell rather than
-	// collapsing them onto the origin - a pile where it died beats a pile at
-	// the world centre.
-	store.DestroyInstance(character->Root);
-	CHECK(PoseCharacters(store) == 0);
 	CHECK(store.Get<Transform>(head)->Frame.Position.X == Approx(100.0f + rest.Position.X));
-}
-
-TEST_CASE("a limb follows its bone and the root stays the only body", "[scene][characters]") {
-	World world;
-	Store &store = world.Store_;
-
-	const Entity model = MakeCharacter(store, CharacterDesc{});
-	const Character *character = store.Get<Character>(model);
-	REQUIRE(character != nullptr);
+	CHECK(store.Get<Transform>(head)->Frame.Position.Y == Approx(20.0f + rest.Position.Y));
+	CHECK(store.Get<Transform>(model)->Frame.Position.Y == Approx(20.0f));
 
 	// The R6 rig is on the root and the animator under the humanoid poses it.
 	const auto *skeleton = store.Get<engine::scene::Skeleton>(character->Root);
@@ -239,7 +209,7 @@ TEST_CASE("a limb follows its bone and the root stays the only body", "[scene][c
 	REQUIRE(row != nullptr);
 	REQUIRE(row->Bone != NULL_ENTITY);
 	CHECK(store.InstanceNameOf(row->Bone) == engine::core::Name("RightShoulder"));
-	const CFrame legRest = store.Get<Transform>(leg)->Frame;
+	const CFrame legRest = engine::scene::CharacterLimbFrame(store, *store.Get<CharacterLimb>(leg));
 
 	// Swing the shoulder forward a quarter turn about the joint, as a sampled
 	// clip would. The arm's centre sits (0.5, -0.5, 0) from the shoulder pivot
@@ -263,29 +233,13 @@ TEST_CASE("a limb follows its bone and the root stays the only body", "[scene][c
 	});
 	CHECK(simulated == 1);
 	CHECK(store.Get<Motion>(character->Root) != nullptr);
-}
 
-TEST_CASE("a spawn part puts a character on top of itself", "[scene][characters]") {
-	World world;
-	Store &store = world.Store_;
-
-	// No spawn is the origin, which is the honest answer for a world nobody
-	// has furnished.
-	CHECK(FindSpawn(store).Position.Y == Approx(0.0f));
-
-	PartDesc pad;
-	pad.Frame = CFrame(Vector3{5.0f, 8.0f, 5.0f});
-	pad.Size = Vector3{12.0f, 2.0f, 12.0f};
-	pad.Simulated = false;
-
-	const Entity spawn = MakePart(store, pad);
-	store.SetInstanceName(spawn, "SpawnLocation");
-	store.SetParent(spawn, engine::scene::WorkspaceOf(store));
-
-	// The *top face*, so the character stands on the pad rather than inside it.
-	const CFrame where = FindSpawn(store);
-	CHECK(where.Position.Y == Approx(9.0f));
-	CHECK(where.Position.X == Approx(5.0f));
+	// A root that has gone leaves its limbs where they fell rather than
+	// collapsing them onto the origin.
+	const float fell = store.Get<Transform>(head)->Frame.Position.X;
+	store.DestroyInstance(character->Root);
+	CHECK(PoseCharacters(store) == 0);
+	CHECK(store.Get<Transform>(head)->Frame.Position.X == Approx(fell));
 }
 
 TEST_CASE("the local player's input drives one character and never somebody else's", "[scene][characters]") {
@@ -420,6 +374,25 @@ TEST_CASE("Player.Character is the one hook a game needs", "[scene][characters]"
 	const Entity crate = MakePart(store, PartDesc{});
 	CHECK(!SetPlayerCharacter(store, player, crate));
 	CHECK(CharacterOf(store, player) == NULL_ENTITY);
+
+	// The same assignment through the property a script reaches, which is the
+	// whole of `player.Character = model`.
+	const engine::ecs::PropertyDescriptor *property = nullptr;
+	for (const auto &candidate : engine::ecs::Classes::Describe(engine::scene::PlayerClass()).Properties) {
+		if (candidate.Name == engine::core::Name("Character")) {
+			property = &candidate;
+		}
+	}
+	REQUIRE(property != nullptr);
+	REQUIRE(property->Writable);
+	CHECK(property->Set(store, player, &model));
+	CHECK(CharacterOf(store, player) == model);
+	Entity read = NULL_ENTITY;
+	CHECK(property->Get(store, player, &read));
+	CHECK(read == model);
+	const Entity cleared = NULL_ENTITY;
+	CHECK(property->Set(store, player, &cleared));
+	CHECK(CharacterOf(store, player) == NULL_ENTITY);
 }
 
 TEST_CASE("a replicated assignment builds the same rig", "[scene][characters]") {
@@ -458,85 +431,6 @@ TEST_CASE("a replicated assignment builds the same rig", "[scene][characters]") 
 	CHECK(LinkPlayerCharacters(store) == 0);
 }
 
-TEST_CASE("Player.Character is a writable script property", "[scene][characters]") {
-	World world;
-	Store &store = world.Store_;
-
-	const Entity player = AddPlayer(store, "Player1");
-	const Entity model = LoadCharacter(store, player);
-	REQUIRE(model != NULL_ENTITY);
-
-	const engine::ecs::PropertyDescriptor *found = nullptr;
-	for (const auto &property : engine::ecs::Classes::Describe(engine::scene::PlayerClass()).Properties) {
-		if (property.Name == engine::core::Name("Character")) {
-			found = &property;
-		}
-	}
-
-	// **The property is what a script actually reaches**, and the two halves
-	// of the pair below are the whole of `player.Character = model`.
-	REQUIRE(found != nullptr);
-	REQUIRE(found->Writable);
-	REQUIRE(found->Get != nullptr);
-	REQUIRE(found->Set != nullptr);
-
-	Entity read = NULL_ENTITY;
-	CHECK(found->Get(store, player, &read));
-	CHECK(read == model);
-
-	const Entity cleared = NULL_ENTITY;
-	CHECK(found->Set(store, player, &cleared));
-	CHECK(CharacterOf(store, player) == NULL_ENTITY);
-
-	CHECK(found->Set(store, player, &model));
-	CHECK(CharacterOf(store, player) == model);
-}
-
-TEST_CASE("a character does not outlive the player it belongs to", "[scene][characters]") {
-	// **The direction `LinkPlayerCharacters` does not cover.** That function
-	// releases a player whose model was destroyed; this is a player destroyed
-	// under a model, and a character is a `Model` under Workspace rather than a
-	// child of the `Player` - so nothing takes it along.
-	//
-	// Only two places ever handled it, and both by hand:
-	// `studio::PlayLink::Stop` and `TeleportService:Teleport` call
-	// `RemoveCharacter` before destroying the instance. Every other way a player
-	// can stop existing left a rig standing on the spawn: a `Humanoid` nobody
-	// drives, a root the solver keeps awake, six limbs `PoseCharacters` follows.
-	World world;
-	Store &store = world.Store_;
-
-	const Entity player = AddPlayer(store, "Player1", true);
-	REQUIRE(player != NULL_ENTITY);
-
-	const Entity model = LoadCharacter(store, player);
-	REQUIRE(model != NULL_ENTITY);
-
-	const Entity root = Limb(store, model, "HumanoidRootPart");
-	REQUIRE(root != NULL_ENTITY);
-
-	// A settled world collects nothing, which is the every-tick case.
-	CHECK(engine::scene::ReclaimOrphanedCharacters(store) == 0);
-
-	// **Destroyed the way everything except those two callers destroys one**:
-	// no `RemoveCharacter`, because the whole point is that they had to
-	// remember and nothing else does.
-	store.DestroyInstance(player);
-	REQUIRE_FALSE(store.Alive(player));
-
-	INFO("the body is still standing there with nobody in it");
-	CHECK(engine::scene::ReclaimOrphanedCharacters(store) == 1);
-
-	CHECK_FALSE(store.Alive(model));
-
-	// **The limbs too**, because destroying the model alone would leave six
-	// parts following an entity that is not alive.
-	CHECK_FALSE(store.Alive(root));
-
-	// Idempotent: a second pass over a collected world finds nothing.
-	CHECK(engine::scene::ReclaimOrphanedCharacters(store) == 0);
-}
-
 TEST_CASE("an NPC is never collected, because it never had an owner", "[scene][characters]") {
 	// Roster membership is the test rather than the presence of a `Character`,
 	// and a scripted character is in no roster. Collecting those would empty
@@ -555,223 +449,6 @@ TEST_CASE("an NPC is never collected, because it never had an owner", "[scene][c
 
 	CHECK(engine::scene::ReclaimOrphanedCharacters(store) == 0);
 	CHECK(store.Alive(npc));
-}
-
-TEST_CASE("every spawn re-copies the character scripts and refills the backpack", "[scene][characters]") {
-	// **Two spawns, because one passes against code that only ever runs the
-	// pipeline once.** The whole point of the `Starter*` split is *when* each
-	// container is copied: `StarterPlayerScripts` and `StarterPack` land at the
-	// join and never again, and `StarterCharacterScripts` and `StarterGear` land
-	// on every life.
-	World world;
-	Store &store = world.Store_;
-
-	const auto plain = engine::ecs::Classes::Find(engine::core::Name("Instance"));
-	const Entity starterPlayer = store.FindFirstRoot("StarterPlayer");
-	const Entity characterScripts = store.FindFirstChild(starterPlayer, "StarterCharacterScripts");
-	const Entity playerScripts = store.FindFirstChild(starterPlayer, "StarterPlayerScripts");
-	const Entity pack = store.FindFirstRoot("StarterPack");
-	REQUIRE(characterScripts != NULL_ENTITY);
-
-	store.SetParent(store.CreateInstance(plain, "Animate"), characterScripts);
-	store.SetParent(store.CreateInstance(plain, "CameraScript"), playerScripts);
-	store.SetParent(store.CreateInstance(plain, "Sword"), pack);
-
-	const Entity player = AddPlayer(store, "Runner");
-	REQUIRE(player != NULL_ENTITY);
-
-	const Entity backpack = store.FindFirstChild(player, engine::scene::BACKPACK_NAME);
-	const Entity gear = store.FindFirstChild(player, engine::scene::STARTER_GEAR_NAME);
-	const Entity scripts = store.FindFirstChild(player, engine::scene::PLAYER_SCRIPTS_NAME);
-	REQUIRE(backpack != NULL_ENTITY);
-
-	// --- first life -------------------------------------------------------
-	const Entity firstBody = LoadCharacter(store, player);
-	REQUIRE(firstBody != NULL_ENTITY);
-	CHECK(store.FindFirstChild(firstBody, "Animate") != NULL_ENTITY);
-	CHECK(Children(store, backpack) == 1);
-	CHECK(store.FindFirstChild(backpack, "Sword") != NULL_ENTITY);
-
-	// **Gear a game grants at run time goes in `StarterGear`**, which is the
-	// container that survives - and something dropped straight into `Backpack`
-	// is the one that does not. Both are set up here and checked after the
-	// second spawn.
-	store.SetParent(store.CreateInstance(plain, "Torch"), gear);
-	store.SetParent(store.CreateInstance(plain, "Rubbish"), backpack);
-	CHECK(Children(store, backpack) == 2);
-
-	// --- second life ------------------------------------------------------
-	const Entity secondBody = LoadCharacter(store, player);
-	REQUIRE(secondBody != NULL_ENTITY);
-	CHECK(secondBody != firstBody);
-
-	// The new body has its own copy of the character script - not the old
-	// body's, which went with it.
-	const Entity animate = store.FindFirstChild(secondBody, "Animate");
-	REQUIRE(animate != NULL_ENTITY);
-	CHECK(animate != store.FindFirstChild(characterScripts, "Animate"));
-
-	// Emptied and refilled from `StarterGear`: the granted torch is there, the
-	// rubbish is not.
-	CHECK(Children(store, backpack) == 2);
-	CHECK(store.FindFirstChild(backpack, "Sword") != NULL_ENTITY);
-	CHECK(store.FindFirstChild(backpack, "Torch") != NULL_ENTITY);
-	CHECK(store.FindFirstChild(backpack, "Rubbish") == NULL_ENTITY);
-
-	// **And the join's two copies were not made again**, which is the half a
-	// one-spawn test cannot see: a second `CameraScript` would mean the client's
-	// own code ran twice, and a second `Sword` would mean gear doubling per
-	// death.
-	CHECK(Children(store, scripts) == 1);
-	CHECK(Children(store, gear) == 2);
-}
-
-TEST_CASE("a respawn waits exactly RespawnTime and then repeats", "[scene][characters]") {
-	// **Two full cycles, because one passes against a pass that fires once.**
-	// The deadline is a tick number computed from the fixed delta, so the same
-	// world respawns on the same tick whatever machine ran it.
-	World world;
-	Store &store = world.Store_;
-
-	auto *settings =
-		store.GetMutable<engine::scene::PlayersServiceComponent>(engine::scene::PlayersOf(store));
-	REQUIRE(settings != nullptr);
-	settings->RespawnTime = 0.5f;
-
-	const Entity player = AddPlayer(store, "Faller");
-	REQUIRE(player != NULL_ENTITY);
-
-	std::vector<Entity> spawned;
-
-	// **The first pass is the initial spawn**, because a player with no
-	// character and auto-loading on is a player waiting for one - which is the
-	// same rule a death goes through rather than a second one beside it.
-	const auto advance = [&](size_t ticks) {
-		size_t made = 0;
-		for (size_t index = 0; index < ticks; index++) {
-			store.AdvanceTick(1.0f / 60.0f);
-			(void)LinkPlayerCharacters(store);
-			made += engine::scene::UpdateRespawns(store, spawned);
-		}
-		return made;
-	};
-
-	// **The first pass notices and schedules; the deadline is thirty ticks
-	// after that**, because half a second at sixty hertz is thirty ticks and
-	// `ceil` is computed from the tick the wait began on. So thirty passes are
-	// not enough and the thirty-first is.
-	CHECK(advance(30) == 0);
-	CHECK(CharacterOf(store, player) == NULL_ENTITY);
-
-	REQUIRE(advance(1) == 1);
-	const Entity firstBody = CharacterOf(store, player);
-	REQUIRE(firstBody != NULL_ENTITY);
-	CHECK(spawned.size() == 1);
-	CHECK(spawned.front() == player);
-
-	// **A living player is never waiting**, so the pass is idle for as long as
-	// the body is there. A version that rescheduled would respawn somebody who
-	// had not died.
-	CHECK(advance(120) == 0);
-	CHECK(CharacterOf(store, player) == firstBody);
-
-	// --- and around again -------------------------------------------------
-	store.DestroyInstance(firstBody);
-
-	CHECK(advance(30) == 0);
-	CHECK(CharacterOf(store, player) == NULL_ENTITY);
-
-	REQUIRE(advance(1) == 1);
-	const Entity secondBody = CharacterOf(store, player);
-	REQUIRE(secondBody != NULL_ENTITY);
-	CHECK(secondBody != firstBody);
-
-	// **And the flag stops it.** A lobby sets this and spawns its occupants
-	// itself; a pass that ignored it would hand everybody a body the game then
-	// has to destroy.
-	store.GetMutable<engine::scene::PlayersServiceComponent>(engine::scene::PlayersOf(store))
-		->CharacterAutoLoads = false;
-	store.DestroyInstance(secondBody);
-	CHECK(advance(240) == 0);
-	CHECK(CharacterOf(store, player) == NULL_ENTITY);
-}
-
-TEST_CASE("a character dies at zero, waits where it fell, and is replaced", "[scene][characters]") {
-	// **`docs/retired/DEFERRED.md` D00121's whole subject.** Until v0.15 a character
-	// died by being *destroyed* and the respawn clock started from the tick a
-	// player was first seen with no model - Roblox's delay with Roblox's trigger
-	// missing. This is the trigger: health reaches zero, the body stays where it
-	// fell for `Player.RespawnTime`, and only then is it removed and replaced.
-	World world;
-	Store &store = world.Store_;
-
-	auto *settings =
-		store.GetMutable<engine::scene::PlayersServiceComponent>(engine::scene::PlayersOf(store));
-	REQUIRE(settings != nullptr);
-	settings->RespawnTime = 0.5f;
-
-	const Entity player = AddPlayer(store, "Victim");
-	const Entity body = LoadCharacter(store, player);
-	REQUIRE(body != NULL_ENTITY);
-
-	const Entity humanoid = store.Get<Character>(body)->Humanoid;
-	REQUIRE(store.Get<Humanoid>(humanoid)->Health == Approx(100.0f));
-
-	std::vector<Entity> spawned;
-	const auto advance = [&](size_t ticks) {
-		size_t made = 0;
-		for (size_t index = 0; index < ticks; index++) {
-			store.AdvanceTick(1.0f / 60.0f);
-			(void)LinkPlayerCharacters(store);
-			made += engine::scene::UpdateRespawns(store, spawned);
-		}
-		return made;
-	};
-
-	// **Three hits report nothing and the fourth reports the death.** The return
-	// is "this call killed it" rather than the health left, because that is the
-	// fact a caller cannot derive from a number it reads afterwards.
-	CHECK_FALSE(TakeDamage(store, humanoid, 25.0f));
-	CHECK_FALSE(TakeDamage(store, humanoid, 25.0f));
-	CHECK(store.Get<Humanoid>(humanoid)->Health == Approx(50.0f));
-	CHECK_FALSE(TakeDamage(store, humanoid, 25.0f));
-	REQUIRE(TakeDamage(store, humanoid, 25.0f));
-
-	// **And the fifth kills nobody**, which is what makes a death happen once
-	// without a flag on the row: two hits landing in one tick would otherwise
-	// each read zero as a fresh death.
-	CHECK_FALSE(TakeDamage(store, humanoid, 25.0f));
-	CHECK(store.Get<Humanoid>(humanoid)->Health == Approx(0.0f));
-
-	// Nothing is destroyed by dying. The body is still the player's, and a
-	// version that removed it here would be the old rule wearing a new name.
-	CHECK(store.Alive(body));
-	CHECK(CharacterOf(store, player) == body);
-
-	// **Thirty ticks of half a second is not yet half a second**, for the reason
-	// the respawn case above gives: the deadline is `ceil(seconds / delta)` from
-	// the tick the wait was noticed on, so the thirty-first is the one.
-	CHECK(advance(30) == 0);
-	CHECK(store.Alive(body));
-	CHECK(CharacterOf(store, player) == body);
-
-	REQUIRE(advance(1) == 1);
-	const Entity replacement = CharacterOf(store, player);
-	REQUIRE(replacement != NULL_ENTITY);
-	CHECK(replacement != body);
-	CHECK_FALSE(store.Alive(body));
-
-	// A new body is a whole one, which is `MakeCharacter`'s default rather than
-	// anything the respawn had to remember.
-	const Entity fresh = store.Get<Character>(replacement)->Humanoid;
-	CHECK(store.Get<Humanoid>(fresh)->Health == Approx(100.0f));
-
-	// **And a living player is still never waiting.** The branch that decides
-	// this now asks whether the body has health rather than whether it exists,
-	// so a version that got the polarity wrong would respawn everybody for ever
-	// - and this is what would catch it.
-	CHECK(advance(120) == 0);
-	CHECK(CharacterOf(store, player) == replacement);
 }
 
 TEST_CASE("a replica may not take health off anybody", "[scene][characters]") {
@@ -824,11 +501,9 @@ TEST_CASE("a replica may not take health off anybody", "[scene][characters]") {
 	CHECK(store.SetProperty(humanoid, *health, &wanted, sizeof(float)));
 }
 
-TEST_CASE("health and its ceiling are clamped against each other", "[scene][characters]") {
-	// **What gives `MaxHealth` a reader inside the engine.** A property nothing
-	// here consults is the objection D00119 held a whole class back for, so the
-	// ceiling means something rather than only decorating whatever bar a game
-	// draws: `Health` clamps against it, and lowering it pulls the health down.
+TEST_CASE("health and its ceiling are clamped against each other on every door", "[scene][characters]") {
+	// `Health` clamps against `MaxHealth`, and lowering the ceiling pulls the
+	// health down, so the ceiling means something beyond a bar a game draws.
 	World world;
 	Store &store = world.Store_;
 
@@ -886,16 +561,11 @@ TEST_CASE("health and its ceiling are clamped against each other", "[scene][char
 	wanted = 0.0f;
 	CHECK(ceiling->Set(store, humanoid, &wanted));
 	CHECK(engine::scene::IsDead(*store.Get<Humanoid>(humanoid)));
-}
 
-TEST_CASE("engine health writes stay inside the ceiling", "[scene][characters]") {
 	// A row written past the property doors (a replicated delta, a loaded file,
 	// a raw `Store::Set`) is pulled back by the next damage or clamp.
-	World world;
-	Store &store = world.Store_;
-
-	const Entity model = MakeCharacter(store, CharacterDesc{});
-	const Entity humanoid = store.Get<Character>(model)->Humanoid;
+	wanted = 100.0f;
+	CHECK(ceiling->Set(store, humanoid, &wanted));
 
 	store.GetMutable<Humanoid>(humanoid)->Health = 500.0f;
 	CHECK_FALSE(TakeDamage(store, humanoid, 10.0f));

@@ -20,6 +20,7 @@
 #include <engine/scene/content/RenderPasses.hpp>
 #include <engine/scene/content/ShaderLens.hpp>
 #include <engine/scene/content/Shaders.hpp>
+#include <engine/scene/deform/MeshDeformers.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
@@ -395,6 +396,9 @@ namespace engine::render {
 		}
 		view.RainSeconds =
 			view.RainMillimetresPerHour > 0.0f || frame.HasSurfaceWetness ? frame.Seconds : 0.0;
+		view.MeshDeformers = frame.MeshDeformers.Rows;
+		view.ContactBricks = frame.MeshDeformers.Bricks;
+		view.DeformSeconds = frame.Seconds;
 		view.EyeImage = 0;
 		view.EyeTransparentImages = {};
 		view.EyeSpatialOverlayImage = 0;
@@ -403,6 +407,38 @@ namespace engine::render {
 		view.LensContentOwner.reset();
 		view.LensTimeSeconds = static_cast<float>(frame.Seconds);
 		return true;
+	}
+
+	uint64_t
+	ApplyMeshDeformers(std::vector<scene::DrawInstance> &instances, const scene::MeshDeformRows &rows) {
+		uint64_t revision = 1;
+		if (rows.Rows.empty()) return revision;
+		for (scene::DrawInstance &instance : instances) {
+			const auto row = std::lower_bound(
+				rows.Rows.begin(),
+				rows.Rows.end(),
+				instance.Source,
+				[](const scene::MeshDeformRow &r, uint64_t part) { return r.Part < part; }
+			);
+			if (row == rows.Rows.end() || row->Part != instance.Source) continue;
+			// The stage replaces the drawn vertices, so no lower level may stand in.
+			instance.LodStrategyMode = scene::LodStrategy::None;
+			instance.LodLevels = 1;
+			revision = scene::MixSignature(revision, instance.Source);
+			// Idempotent: a host may apply this to rows a collect already marked.
+			if (row->Wrinkle && row->Wrinkle->Subdivision > 0 && instance.Mesh.IsValid() &&
+				instance.Mesh.Text().find("#wrinkle") == std::string_view::npos) {
+				instance.Mesh = WrinkleMeshName(instance.Mesh, row->Wrinkle->Subdivision);
+				revision = scene::MixSignature(revision, instance.Mesh.Id());
+			}
+		}
+		return revision;
+	}
+
+	core::Name WrinkleMeshName(core::Name source, int32_t subdivision) {
+		return core::Name(
+			std::string(source.Text()) + "#wrinkle" + std::to_string(std::clamp(subdivision, 1, 3))
+		);
 	}
 
 	void CollectWorldView(ecs::Store &store, core::Name owner, WorldViewFrame &frame) {
@@ -475,6 +511,8 @@ namespace engine::render {
 		}
 		scene::GatherSurfaceSlots(store, frame.Slots);
 		ApplySurfaceSlots(frame.Instances, frame.Slots, owner);
+		scene::CollectMeshDeformers(store, frame.MeshDeformers);
+		const uint64_t deformRevision = ApplyMeshDeformers(frame.Instances, frame.MeshDeformers);
 		// The copy's rows are the source rows plus this slot assignment, so the
 		// inputs it read join the revision.
 		if (frame.InstanceRevision != 0) {
@@ -484,6 +522,7 @@ namespace engine::render {
 				revision = scene::MixSignature(revision, slot.Camera.Id);
 				revision = scene::MixSignature(revision, static_cast<uint16_t>(slot.Index));
 			}
+			revision = scene::MixSignature(revision, deformRevision);
 			frame.InstanceRevision = revision | 1;
 		}
 		{

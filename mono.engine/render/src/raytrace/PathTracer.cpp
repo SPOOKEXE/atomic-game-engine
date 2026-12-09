@@ -1,6 +1,7 @@
 #include "RenderTypes.hpp"
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
+#include "diagnostics/GpuTransfers.hpp"
 
 #include <engine/assets/Mesh.hpp>
 #include <engine/core/Log.hpp>
@@ -105,7 +106,7 @@ namespace engine::render {
 			SDL_UnmapGPUTransferBuffer(device, transfer);
 			const SDL_GPUTransferBufferLocation source{transfer, 0};
 			const SDL_GPUBufferRegion destination{buffer, 0, static_cast<Uint32>(bytes)};
-			SDL_UploadToGPUBuffer(copy, &source, &destination, false);
+			gpu::UploadBuffer(copy, &source, &destination, false, "path tracer scene");
 			transfers.push_back(transfer);
 			return buffer;
 		}
@@ -451,11 +452,11 @@ namespace engine::render {
 		destination.transfer_buffer = readback;
 		destination.pixels_per_row = width;
 		destination.rows_per_layer = height;
-		SDL_DownloadFromGPUTexture(back, &region, &destination);
+		gpu::DownloadTexture(back, &region, &destination, bytes, "path tracer readback");
 		SDL_EndGPUCopyPass(back);
 		SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
 		if (fence != nullptr) {
-			SDL_WaitForGPUFences(device, true, &fence, 1);
+			gpu::WaitForFences(device, true, &fence, 1, "path tracer readback");
 			SDL_ReleaseGPUFence(device, fence);
 		}
 		for (SDL_GPUTransferBuffer *transfer : transfers)

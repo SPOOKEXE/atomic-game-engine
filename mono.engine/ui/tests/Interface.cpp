@@ -80,175 +80,181 @@ TEST_CASE(
 	CHECK(engine::ui::draw_signature_detail::DrawGeometrySignature(nullptr) == 0);
 }
 
-TEST_CASE("draw byte signatures preserve alignment and exact tails", "[ui][headless][signature]") {
-	constexpr uint64_t SEED = 1469598103934665603ull;
-	alignas(uint64_t) std::array<std::byte, 544> aligned{};
-	alignas(uint64_t) std::array<std::byte, 552> shifted{};
-	for (size_t index = 0; index < aligned.size(); ++index)
-		aligned[index] = static_cast<std::byte>((index * 29 + 17) & 255);
-	for (const size_t size : {0u,  1u,	2u,	 7u,   8u,	 9u,   15u,	 16u,  17u,	 31u,  32u,	 33u,
-							  63u, 64u, 65u, 127u, 128u, 129u, 255u, 256u, 257u, 511u, 512u, 513u}) {
-		const auto expected = engine::ui::draw_signature_detail::FoldBytes(SEED, aligned.data(), size);
-		for (size_t offset = 0; offset < sizeof(uint64_t); ++offset) {
-			INFO("bytes=" << size << " offset=" << offset);
-			std::copy_n(aligned.data(), size, shifted.data() + offset);
-			CHECK(
-				engine::ui::draw_signature_detail::FoldBytes(SEED, shifted.data() + offset, size) == expected
-			);
-			shifted[offset + size] ^= std::byte{1};
-			CHECK(
-				engine::ui::draw_signature_detail::FoldBytes(SEED, shifted.data() + offset, size) == expected
-			);
-			if (size > 0) {
-				shifted[offset + size - 1] ^= std::byte{1};
+TEST_CASE("draw byte signatures keep alignment, tails, lanes and chunk order", "[ui][headless][signature]") {
+	SECTION("draw byte signatures preserve alignment and exact tails") {
+		constexpr uint64_t SEED = 1469598103934665603ull;
+		alignas(uint64_t) std::array<std::byte, 544> aligned{};
+		alignas(uint64_t) std::array<std::byte, 552> shifted{};
+		for (size_t index = 0; index < aligned.size(); ++index)
+			aligned[index] = static_cast<std::byte>((index * 29 + 17) & 255);
+		for (const size_t size : {0u,  1u,	2u,	 7u,   8u,	 9u,   15u,	 16u,  17u,	 31u,  32u,	 33u,
+								  63u, 64u, 65u, 127u, 128u, 129u, 255u, 256u, 257u, 511u, 512u, 513u}) {
+			const auto expected = engine::ui::draw_signature_detail::FoldBytes(SEED, aligned.data(), size);
+			for (size_t offset = 0; offset < sizeof(uint64_t); ++offset) {
+				INFO("bytes=" << size << " offset=" << offset);
+				std::copy_n(aligned.data(), size, shifted.data() + offset);
 				CHECK(
-					engine::ui::draw_signature_detail::FoldBytes(SEED, shifted.data() + offset, size) !=
+					engine::ui::draw_signature_detail::FoldBytes(SEED, shifted.data() + offset, size) ==
 					expected
 				);
+				shifted[offset + size] ^= std::byte{1};
+				CHECK(
+					engine::ui::draw_signature_detail::FoldBytes(SEED, shifted.data() + offset, size) ==
+					expected
+				);
+				if (size > 0) {
+					shifted[offset + size - 1] ^= std::byte{1};
+					CHECK(
+						engine::ui::draw_signature_detail::FoldBytes(SEED, shifted.data() + offset, size) !=
+						expected
+					);
+				}
 			}
 		}
-	}
-	std::array<std::byte, 16> zeros{};
-	CHECK(
-		engine::ui::draw_signature_detail::FoldBytes(SEED, nullptr, 0) ==
-		engine::ui::draw_signature_detail::FoldBytes(SEED, zeros.data(), 0)
-	);
-	for (size_t size = 0; size < zeros.size(); ++size)
+		std::array<std::byte, 16> zeros{};
 		CHECK(
-			engine::ui::draw_signature_detail::FoldBytes(SEED, zeros.data(), size) !=
-			engine::ui::draw_signature_detail::FoldBytes(SEED, zeros.data(), size + 1)
+			engine::ui::draw_signature_detail::FoldBytes(SEED, nullptr, 0) ==
+			engine::ui::draw_signature_detail::FoldBytes(SEED, zeros.data(), 0)
 		);
-}
+		for (size_t size = 0; size < zeros.size(); ++size)
+			CHECK(
+				engine::ui::draw_signature_detail::FoldBytes(SEED, zeros.data(), size) !=
+				engine::ui::draw_signature_detail::FoldBytes(SEED, zeros.data(), size + 1)
+			);
+	}
 
-TEST_CASE("large draw signatures retain every lane and chunk order", "[ui][headless][signature]") {
-	constexpr uint64_t SEED = 1469598103934665603ull;
-	constexpr size_t CHUNK_BYTES = 4 * sizeof(uint64_t);
-	std::array<std::byte, 1027> bytes{};
-	for (size_t index = 0; index < bytes.size(); ++index)
-		bytes[index] = static_cast<std::byte>((index * 29 + index / 17 + 17) & 255);
-	const auto signature = [&] {
-		return engine::ui::draw_signature_detail::FoldBytes(SEED, bytes.data(), bytes.size());
-	};
-	const auto baseline = signature();
-	for (size_t lane = 0; lane < 4; ++lane) {
-		for (size_t chunk : {0u, 16u, 31u}) {
-			for (size_t byte : {0u, 3u, 7u}) {
-				INFO("lane=" << lane << " chunk=" << chunk << " byte=" << byte);
-				const size_t index = chunk * CHUNK_BYTES + lane * sizeof(uint64_t) + byte;
-				bytes[index] ^= std::byte{1};
-				CHECK(signature() != baseline);
-				bytes[index] ^= std::byte{1};
-				CHECK(signature() == baseline);
+	SECTION("large draw signatures retain every lane and chunk order") {
+		constexpr uint64_t SEED = 1469598103934665603ull;
+		constexpr size_t CHUNK_BYTES = 4 * sizeof(uint64_t);
+		std::array<std::byte, 1027> bytes{};
+		for (size_t index = 0; index < bytes.size(); ++index)
+			bytes[index] = static_cast<std::byte>((index * 29 + index / 17 + 17) & 255);
+		const auto signature = [&] {
+			return engine::ui::draw_signature_detail::FoldBytes(SEED, bytes.data(), bytes.size());
+		};
+		const auto baseline = signature();
+		for (size_t lane = 0; lane < 4; ++lane) {
+			for (size_t chunk : {0u, 16u, 31u}) {
+				for (size_t byte : {0u, 3u, 7u}) {
+					INFO("lane=" << lane << " chunk=" << chunk << " byte=" << byte);
+					const size_t index = chunk * CHUNK_BYTES + lane * sizeof(uint64_t) + byte;
+					bytes[index] ^= std::byte{1};
+					CHECK(signature() != baseline);
+					bytes[index] ^= std::byte{1};
+					CHECK(signature() == baseline);
+				}
 			}
 		}
+		const auto exchanged = [&](size_t first, size_t second, size_t count) {
+			INFO("swap=" << first << "," << second << " bytes=" << count);
+			std::swap_ranges(bytes.begin() + first, bytes.begin() + first + count, bytes.begin() + second);
+			CHECK(signature() != baseline);
+			std::swap_ranges(bytes.begin() + first, bytes.begin() + first + count, bytes.begin() + second);
+			CHECK(signature() == baseline);
+		};
+		exchanged(0, sizeof(uint64_t), sizeof(uint64_t));
+		exchanged(0, CHUNK_BYTES, CHUNK_BYTES);
+		exchanged(0, 16 * CHUNK_BYTES, CHUNK_BYTES);
+		exchanged(16 * CHUNK_BYTES, 31 * CHUNK_BYTES, CHUNK_BYTES);
+		for (size_t index = 1024; index < bytes.size(); ++index) {
+			bytes[index] ^= std::byte{1};
+			CHECK(signature() != baseline);
+			bytes[index] ^= std::byte{1};
+			CHECK(signature() == baseline);
+		}
+		CHECK(engine::ui::draw_signature_detail::FoldBytes(SEED + 1, bytes.data(), bytes.size()) != baseline);
 	}
-	const auto exchanged = [&](size_t first, size_t second, size_t count) {
-		INFO("swap=" << first << "," << second << " bytes=" << count);
-		std::swap_ranges(bytes.begin() + first, bytes.begin() + first + count, bytes.begin() + second);
-		CHECK(signature() != baseline);
-		std::swap_ranges(bytes.begin() + first, bytes.begin() + first + count, bytes.begin() + second);
-		CHECK(signature() == baseline);
-	};
-	exchanged(0, sizeof(uint64_t), sizeof(uint64_t));
-	exchanged(0, CHUNK_BYTES, CHUNK_BYTES);
-	exchanged(0, 16 * CHUNK_BYTES, CHUNK_BYTES);
-	exchanged(16 * CHUNK_BYTES, 31 * CHUNK_BYTES, CHUNK_BYTES);
-	for (size_t index = 1024; index < bytes.size(); ++index) {
-		bytes[index] ^= std::byte{1};
-		CHECK(signature() != baseline);
-		bytes[index] ^= std::byte{1};
-		CHECK(signature() == baseline);
-	}
-	CHECK(engine::ui::draw_signature_detail::FoldBytes(SEED + 1, bytes.data(), bytes.size()) != baseline);
 }
 
-TEST_CASE("headless interface accepts SDL pointer and keyboard events", "[ui][headless]") {
-	engine::render::Renderer renderer;
-	engine::ui::Interface interface;
-	engine::ui::InterfaceSettings settings;
-	settings.DisplayWidth = 640;
-	settings.DisplayHeight = 480;
-	REQUIRE(interface.Initialise(renderer, nullptr, settings));
+TEST_CASE("headless interfaces accept SDL and automation pointer events through a frame", "[ui][headless]") {
+	SECTION("headless interface accepts SDL pointer and keyboard events") {
+		engine::render::Renderer renderer;
+		engine::ui::Interface interface;
+		engine::ui::InterfaceSettings settings;
+		settings.DisplayWidth = 640;
+		settings.DisplayHeight = 480;
+		REQUIRE(interface.Initialise(renderer, nullptr, settings));
 
-	SDL_Event motion{};
-	motion.type = SDL_EVENT_MOUSE_MOTION;
-	motion.motion.x = 120.0f;
-	motion.motion.y = 80.0f;
-	interface.ProcessEvent(motion);
-	SDL_Event click{};
-	click.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
-	click.button.button = SDL_BUTTON_LEFT;
-	interface.ProcessEvent(click);
-	SDL_Event key{};
-	key.type = SDL_EVENT_KEY_DOWN;
-	key.key.key = SDLK_F5;
-	key.key.scancode = SDL_SCANCODE_F5;
-	interface.Begin(1.0f / 60.0f);
-	CHECK(ImGui::GetMousePos().x == 120.0f);
-	CHECK(ImGui::GetMousePos().y == 80.0f);
-	CHECK(ImGui::IsMouseDown(ImGuiMouseButton_Left));
-	interface.End();
+		SDL_Event motion{};
+		motion.type = SDL_EVENT_MOUSE_MOTION;
+		motion.motion.x = 120.0f;
+		motion.motion.y = 80.0f;
+		interface.ProcessEvent(motion);
+		SDL_Event click{};
+		click.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+		click.button.button = SDL_BUTTON_LEFT;
+		interface.ProcessEvent(click);
+		SDL_Event key{};
+		key.type = SDL_EVENT_KEY_DOWN;
+		key.key.key = SDLK_F5;
+		key.key.scancode = SDL_SCANCODE_F5;
+		interface.Begin(1.0f / 60.0f);
+		CHECK(ImGui::GetMousePos().x == 120.0f);
+		CHECK(ImGui::GetMousePos().y == 80.0f);
+		CHECK(ImGui::IsMouseDown(ImGuiMouseButton_Left));
+		interface.End();
 
-	click.type = SDL_EVENT_MOUSE_BUTTON_UP;
-	interface.ProcessEvent(click);
-	interface.Begin(1.0f / 60.0f);
-	CHECK_FALSE(ImGui::IsMouseDown(ImGuiMouseButton_Left));
-	interface.End();
+		click.type = SDL_EVENT_MOUSE_BUTTON_UP;
+		interface.ProcessEvent(click);
+		interface.Begin(1.0f / 60.0f);
+		CHECK_FALSE(ImGui::IsMouseDown(ImGuiMouseButton_Left));
+		interface.End();
 
-	interface.ProcessEvent(key);
-	interface.Begin(1.0f / 60.0f);
-	CHECK(ImGui::IsKeyDown(ImGuiKey_F5));
-	interface.End();
+		interface.ProcessEvent(key);
+		interface.Begin(1.0f / 60.0f);
+		CHECK(ImGui::IsKeyDown(ImGuiKey_F5));
+		interface.End();
 
-	key.type = SDL_EVENT_KEY_UP;
-	interface.ProcessEvent(key);
-	interface.Begin(1.0f / 60.0f);
-	CHECK_FALSE(ImGui::IsKeyDown(ImGuiKey_F5));
-	interface.End();
+		key.type = SDL_EVENT_KEY_UP;
+		interface.ProcessEvent(key);
+		interface.Begin(1.0f / 60.0f);
+		CHECK_FALSE(ImGui::IsKeyDown(ImGuiKey_F5));
+		interface.End();
 
-	std::string text = "original";
-	SDL_Event typed{};
-	typed.type = SDL_EVENT_TEXT_INPUT;
-	typed.text.text = text.c_str();
-	interface.ProcessEvent(typed);
-	text.assign("replaced");
-	interface.Begin(1.0f / 60.0f);
-	const ImVector<ImWchar> &characters = ImGui::GetIO().InputQueueCharacters;
-	REQUIRE(characters.Size >= 8);
-	CHECK(characters[0] == 'o');
-	CHECK(characters[7] == 'l');
-	interface.End();
-}
+		std::string text = "original";
+		SDL_Event typed{};
+		typed.type = SDL_EVENT_TEXT_INPUT;
+		typed.text.text = text.c_str();
+		interface.ProcessEvent(typed);
+		text.assign("replaced");
+		interface.Begin(1.0f / 60.0f);
+		const ImVector<ImWchar> &characters = ImGui::GetIO().InputQueueCharacters;
+		REQUIRE(characters.Size >= 8);
+		CHECK(characters[0] == 'o');
+		CHECK(characters[7] == 'l');
+		interface.End();
+	}
 
-TEST_CASE("automation events retain their pointer position through a frame", "[ui][headless]") {
-	engine::render::Renderer renderer;
-	engine::ui::Interface interface;
-	engine::ui::InterfaceSettings settings;
-	settings.DisplayWidth = 640;
-	settings.DisplayHeight = 480;
-	REQUIRE(interface.Initialise(renderer, nullptr, settings));
+	SECTION("automation events retain their pointer position through a frame") {
+		engine::render::Renderer renderer;
+		engine::ui::Interface interface;
+		engine::ui::InterfaceSettings settings;
+		settings.DisplayWidth = 640;
+		settings.DisplayHeight = 480;
+		REQUIRE(interface.Initialise(renderer, nullptr, settings));
 
-	SDL_Event physical{};
-	physical.type = SDL_EVENT_MOUSE_MOTION;
-	physical.motion.x = 10.0f;
-	physical.motion.y = 20.0f;
-	interface.ProcessEvent(physical);
+		SDL_Event physical{};
+		physical.type = SDL_EVENT_MOUSE_MOTION;
+		physical.motion.x = 10.0f;
+		physical.motion.y = 20.0f;
+		interface.ProcessEvent(physical);
 
-	SDL_Event syntheticMotion{};
-	syntheticMotion.type = SDL_EVENT_MOUSE_MOTION;
-	syntheticMotion.motion.x = 320.0f;
-	syntheticMotion.motion.y = 240.0f;
-	interface.QueueAutomationEvent(syntheticMotion);
-	SDL_Event syntheticDown{};
-	syntheticDown.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
-	syntheticDown.button.button = SDL_BUTTON_LEFT;
-	interface.QueueAutomationEvent(syntheticDown);
+		SDL_Event syntheticMotion{};
+		syntheticMotion.type = SDL_EVENT_MOUSE_MOTION;
+		syntheticMotion.motion.x = 320.0f;
+		syntheticMotion.motion.y = 240.0f;
+		interface.QueueAutomationEvent(syntheticMotion);
+		SDL_Event syntheticDown{};
+		syntheticDown.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+		syntheticDown.button.button = SDL_BUTTON_LEFT;
+		interface.QueueAutomationEvent(syntheticDown);
 
-	interface.Begin(1.0f / 60.0f);
-	CHECK(ImGui::GetMousePos().x == 320.0f);
-	CHECK(ImGui::GetMousePos().y == 240.0f);
-	CHECK(ImGui::IsMouseDown(ImGuiMouseButton_Left));
-	interface.End();
+		interface.Begin(1.0f / 60.0f);
+		CHECK(ImGui::GetMousePos().x == 320.0f);
+		CHECK(ImGui::GetMousePos().y == 240.0f);
+		CHECK(ImGui::IsMouseDown(ImGuiMouseButton_Left));
+		interface.End();
+	}
 }
 
 TEST_CASE("headless interfaces keep detached window requests on their virtual display", "[ui][headless]") {

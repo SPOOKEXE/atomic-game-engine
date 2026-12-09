@@ -62,107 +62,92 @@ namespace {
 	}
 }
 
-TEST_CASE("a translation that agrees with its module has nothing to report", "[shadercheck]") {
-	REQUIRE(Findings(GoodFragment(), GoodFragmentMsl()).empty());
+namespace {
+	std::string Replaced(std::string text, const std::string &from, const std::string &to) {
+		text.replace(text.find(from), from.size(), to);
+		return text;
+	}
 }
 
-TEST_CASE("an empty translation is a finding rather than a pass", "[shadercheck]") {
-	REQUIRE(Mentions(Findings(GoodFragment(), ""), "wrote a file and no shader"));
+// A resource declared and never sampled is dropped by the translator, and that
+// is correct rather than a gap: `unlit.frag` declares four textures and reads
+// one, and Metal binds by index whatever the shader names. A `fragment` or a
+// `[[texture(9)]]` in a comment is neither an entry point nor a binding.
+TEST_CASE("an agreeing translation, a dropped resource and comments report nothing", "[shadercheck]") {
+	CHECK(Findings(GoodFragment(), GoodFragmentMsl()).empty());
+
+	const std::string dropped = PREAMBLE +
+								"fragment main0_out main0(constant Flipbook& flipbook [[buffer(0)]])\n"
+								"{\n"
+								"}\n";
+	CHECK(Findings(GoodFragment(), dropped).empty());
+
+	std::string commented = GoodFragmentMsl();
+	commented += "// fragment main0_out main0(texture2d<float> ghost [[texture(9)]])\n";
+	commented += "/* fragment void main0() { */\n";
+	CHECK(Findings(GoodFragment(), commented).empty());
 }
 
-TEST_CASE("a translation with no metal preamble is reported", "[shadercheck]") {
-	std::string msl = GoodFragmentMsl();
-	msl.replace(msl.find("using namespace metal;"), std::string("using namespace metal;").size(), "");
+TEST_CASE("a translation that is not a whole Metal shader is reported", "[shadercheck]") {
+	CHECK(Mentions(Findings(GoodFragment(), ""), "wrote a file and no shader"));
+	CHECK(Mentions(
+		Findings(GoodFragment(), Replaced(GoodFragmentMsl(), "using namespace metal;", "")),
+		"Metal will not compile it"
+	));
 
-	REQUIRE(Mentions(Findings(GoodFragment(), msl), "Metal will not compile it"));
+	// The failure a truncated write produces, and the only thing "syntactically
+	// valid" can mean without a Metal compiler to ask.
+	std::string truncated = GoodFragmentMsl();
+	truncated.resize(truncated.size() - 3);
+	const std::vector<shadercheck::Finding> findings = Findings(GoodFragment(), truncated);
+	CHECK(Mentions(findings, "does not parse"));
+	CHECK(Mentions(findings, "never closed"));
 }
 
-// The failure a truncated write produces, and the only thing "syntactically
-// valid" can mean without a Metal compiler to ask.
-TEST_CASE("an unbalanced translation is reported with a line number", "[shadercheck]") {
-	std::string msl = GoodFragmentMsl();
-	msl.resize(msl.size() - 3);
-
-	const std::vector<shadercheck::Finding> findings = Findings(GoodFragment(), msl);
-	REQUIRE(Mentions(findings, "does not parse"));
-	REQUIRE(Mentions(findings, "never closed"));
+TEST_CASE("a translation has one main0 entry point qualified for its stage", "[shadercheck]") {
+	// MSL reserves `main`, so a translation that kept it is one SDL cannot be
+	// asked for the entry point of.
+	CHECK(
+		Mentions(Findings(GoodFragment(), Replaced(GoodFragmentMsl(), "main0(", "main(")), "asks for 'main0'")
+	);
+	CHECK(Mentions(
+		Findings(GoodFragment(), Replaced(GoodFragmentMsl(), "fragment main0_out", "vertex   main0_out")),
+		"not qualified `fragment`"
+	));
+	CHECK(Mentions(
+		Findings(GoodFragment(), GoodFragmentMsl() + "\nvertex void main0()\n{\n}\n"),
+		"declares 2 entry points"
+	));
 }
 
-// MSL reserves `main`, so a translation that kept it is one SDL cannot be asked
-// for the entry point of.
-TEST_CASE("an entry point that is not main0 is reported", "[shadercheck]") {
-	std::string msl = GoodFragmentMsl();
-	msl.replace(msl.find("main0("), std::string("main0(").size(), "main(");
-
-	REQUIRE(Mentions(Findings(GoodFragment(), msl), "asks for 'main0'"));
-}
-
-TEST_CASE("a translation qualified for the wrong stage is reported", "[shadercheck]") {
-	std::string msl = GoodFragmentMsl();
-	msl.replace(msl.find("fragment main0_out"), std::string("fragment").size(), "vertex  ");
-
-	REQUIRE(Mentions(Findings(GoodFragment(), msl), "not qualified `fragment`"));
-}
-
-TEST_CASE("two entry points in one translation are reported", "[shadercheck]") {
-	const std::string msl = GoodFragmentMsl() + "\nvertex void main0()\n{\n}\n";
-
-	REQUIRE(Mentions(Findings(GoodFragment(), msl), "declares 2 entry points"));
-}
-
-// The one that would otherwise be silent. Every texture is bound and none of
-// them to the resource the engine thinks it bound, which on a Mac is a surface
-// sampling its neighbour's map.
-TEST_CASE("a resource on the wrong metal index is reported", "[shadercheck]") {
+TEST_CASE("every binding sits at the Metal index the module gives it", "[shadercheck]") {
+	// The one that would otherwise be silent. Every texture is bound and none of
+	// them to the resource the engine thinks it bound, which on a Mac is a
+	// surface sampling its neighbour's map.
 	Builder builder;
 	builder.Instruction(OpCapability, {CapabilityShader});
 	builder.Entry(ModelFragment, "main");
 	builder.SampledTexture(10, 2, 0, "colourMap");
 	builder.SampledTexture(11, 2, 1, "surfaceMap");
+	const std::string swapped = PREAMBLE +
+								"fragment main0_out main0(texture2d<float> colourMap [[texture(1)]], "
+								"texture2d<float> surfaceMap [[texture(0)]])\n"
+								"{\n"
+								"}\n";
+	const std::vector<shadercheck::Finding> findings = CheckMsl(Reflect(builder.Words()), swapped);
+	CHECK(Mentions(findings, "'colourMap' is at [[texture(1)]] and belongs at [[texture(0)]]"));
+	CHECK(Mentions(findings, "'surfaceMap' is at [[texture(0)]] and belongs at [[texture(1)]]"));
 
-	const std::string msl = PREAMBLE + "fragment main0_out main0(texture2d<float> colourMap [[texture(1)]], "
-									   "texture2d<float> surfaceMap [[texture(0)]])\n"
-									   "{\n"
-									   "}\n";
+	// A sampler carries the index of the texture it belongs to.
+	CHECK(Mentions(
+		Findings(GoodFragment(), Replaced(GoodFragmentMsl(), "[[sampler(0)]]", "[[sampler(2)]]")),
+		"'interfaceTextureSmplr' is at [[sampler(2)]]"
+	));
 
-	const std::vector<shadercheck::Finding> findings = CheckMsl(Reflect(builder.Words()), msl);
-	REQUIRE(Mentions(findings, "'colourMap' is at [[texture(1)]] and belongs at [[texture(0)]]"));
-	REQUIRE(Mentions(findings, "'surfaceMap' is at [[texture(0)]] and belongs at [[texture(1)]]"));
-}
-
-TEST_CASE("a sampler carries the index of the texture it belongs to", "[shadercheck]") {
-	std::string msl = GoodFragmentMsl();
-	msl.replace(msl.find("[[sampler(0)]]"), std::string("[[sampler(0)]]").size(), "[[sampler(2)]]");
-
-	REQUIRE(Mentions(Findings(GoodFragment(), msl), "'interfaceTextureSmplr' is at [[sampler(2)]]"));
-}
-
-// A translation that renamed a resource is indistinguishable from one that
-// dropped it, unless the question is asked from the emitted side.
-TEST_CASE("a binding the module never declared is reported", "[shadercheck]") {
-	std::string msl = GoodFragmentMsl();
-	msl.replace(msl.find("interfaceTexture "), std::string("interfaceTexture ").size(), "somethingElse ");
-
-	REQUIRE(Mentions(Findings(GoodFragment(), msl), "is not a resource the SPIR-V declares"));
-}
-
-// A resource declared and never sampled is dropped by the translator, and that
-// is correct rather than a gap: `unlit.frag` declares four textures and reads
-// one, and Metal binds by index whatever the shader names.
-TEST_CASE("a resource the translation dropped is not a finding", "[shadercheck]") {
-	const std::string msl = PREAMBLE + "fragment main0_out main0(constant Flipbook& flipbook [[buffer(0)]])\n"
-									   "{\n"
-									   "}\n";
-
-	REQUIRE(CheckMsl(Reflect(GoodFragment().Words()), msl).empty());
-}
-
-// A `fragment` in a comment is not a second entry point, and a `[[texture(9)]]`
-// in one is not a binding. Both are what the blanking pass is for.
-TEST_CASE("comments are not read as code", "[shadercheck]") {
-	std::string msl = GoodFragmentMsl();
-	msl += "// fragment main0_out main0(texture2d<float> ghost [[texture(9)]])\n";
-	msl += "/* fragment void main0() { */\n";
-
-	REQUIRE(Findings(GoodFragment(), msl).empty());
+	// A translation that renamed a resource is indistinguishable from one that
+	// dropped it, unless the question is asked from the emitted side.
+	CHECK(Mentions(
+		Findings(GoodFragment(), Replaced(GoodFragmentMsl(), "interfaceTexture ", "somethingElse ")),
+		"is not a resource the SPIR-V declares"
+	));
 }

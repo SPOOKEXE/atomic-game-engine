@@ -4,6 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <filesystem>
+#include <random>
 #include <sqlite3.h>
 #include <string>
 #include <system_error>
@@ -18,9 +19,12 @@ namespace {
 	using engine::world::DataStoreStatus;
 	using engine::world::SharedStoreEntry;
 
+	// A fresh directory per call. The random suffix keeps two processes
+	// running this binary at once (agents, parallel runners) off one database.
 	std::filesystem::path Scratch() {
 		const std::filesystem::path root =
-			std::filesystem::temp_directory_path() / "atomic-sqlite-datastore-test";
+			std::filesystem::temp_directory_path() /
+			("atomic-sqlite-datastore-" + std::to_string(std::random_device{}()));
 		std::error_code ignored;
 		std::filesystem::remove_all(root, ignored);
 		return root;

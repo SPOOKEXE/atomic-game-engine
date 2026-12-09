@@ -10,6 +10,7 @@
 #include "DisplayColour.hpp"
 #include "RenderTypes.hpp"
 #include "RendererState.hpp"
+#include "diagnostics/GpuTransfers.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "presentation/GpuDrawPackets.hpp"
 #include "weather/RainGpu.hpp"
@@ -70,6 +71,7 @@ namespace engine::render {
 			skinOffsets != nullptr ? skinOffsets : SkinOffsetBuffer,
 			JointBuffer,
 			Meshes.Attributes(),
+			MeshDeform ? MeshDeform->DrawBuffer() : nullptr,
 		};
 		for (SDL_GPUBuffer *&buffer : storage) {
 			if (buffer != nullptr) continue;
@@ -87,7 +89,7 @@ namespace engine::render {
 			}
 			buffer = EmptyStorageBuffer;
 		}
-		encoder.VertexStorage(0, storage, 5);
+		encoder.VertexStorage(0, storage, 6);
 	}
 
 	uint32_t Renderer::Impl::DrawSlots(
@@ -1089,7 +1091,7 @@ namespace engine::render {
 		texelTarget.w = 1;
 		texelTarget.h = 1;
 		texelTarget.d = 1;
-		SDL_UploadToGPUTexture(copy, &texel, &texelTarget, false);
+		gpu::UploadTexture(copy, &texel, &texelTarget, false, sizeof(FALLBACK_TEXEL), "fallback texture");
 
 		SDL_EndGPUCopyPass(copy);
 		SDL_SubmitGPUCommandBuffer(command);

@@ -56,6 +56,7 @@
 #include "CharacterMethods.hpp"
 #include "ClothMethods.hpp"
 #include "ImageGraphReadback.hpp"
+#include "MeshDeformMethods.hpp"
 #include "MeshTrackerMethods.hpp"
 #include "WeatherMethods.hpp"
 #include "WetnessMethods.hpp"
@@ -457,8 +458,7 @@ namespace engine::script {
 		// so the instance surface was three quarters of a pair - which is the
 		// shape a script copied from a Roblox place trips over.
 		//
-		// Empty for an instance whose class has no `Tags` component, which is
-		// everything that is not a `BasePart`, and empty for a world nothing has
+		// Empty for an instance never tagged and for a world nothing has
 		// tagged. Both are "this instance carries nothing", which is what was
 		// asked.
 		void GetTags(ScriptCall &call) {
@@ -1637,7 +1637,9 @@ namespace engine::script {
 
 		// `editableMesh:ToGltf()` -> buffer?: the mesh (positions, normals, UVs,
 		// indices, and its skin where it has one) as a one-mesh `.glb`, or nil
-		// when it has no triangles.
+		// when it has no triangles. A skin's skeleton takes each slot's name,
+		// parent, rest and bind from the bones of the rig the mesh sits under;
+		// a slot no bone fills is a root at the origin.
 		void EditableMeshToGltf(ScriptCall &call) {
 			const scene::EditableMesh *mesh = call.World().Get<scene::EditableMesh>(call.Subject());
 			if (mesh == nullptr) call.Raise("ToGltf needs an EditableMesh");
@@ -1656,6 +1658,67 @@ namespace engine::script {
 					uvs.insert(uvs.end(), {uv.X, uv.Y});
 			for (const uint32_t i : mesh->Indices)
 				indices.push_back(float(i));
+
+			// The skeleton spans every slot a vertex weights and every slot the
+			// parent rig declares.
+			size_t jointCount = 0;
+			if (mesh->Joints.size() == mesh->Positions.size() &&
+				mesh->Weights.size() == mesh->Positions.size())
+				for (size_t v = 0; v < mesh->Joints.size(); ++v)
+					for (size_t slot = 0; slot < 4; ++slot)
+						if (mesh->Weights[v][slot] > 0.0f)
+							jointCount = std::max(jointCount, size_t(mesh->Joints[v][slot]) + 1);
+			const ecs::Entity rig = call.World().ParentOf(call.Subject());
+			const scene::Skeleton *rigSkeleton =
+				rig == ecs::NULL_ENTITY ? nullptr : call.World().Get<scene::Skeleton>(rig);
+			if (jointCount > 0 && rigSkeleton != nullptr)
+				jointCount = std::max<size_t>(jointCount, rigSkeleton->JointCount);
+			ScriptValue skeleton(ValueTag::Array);
+			if (jointCount > 0) {
+				for (size_t v = 0; v < mesh->Joints.size(); ++v) {
+					for (size_t slot = 0; slot < 4; ++slot) {
+						const float weight = mesh->Weights[v][slot];
+						joints.push_back(weight > 0.0f ? float(mesh->Joints[v][slot]) : 0.0f);
+						weights.push_back(weight > 0.0f ? weight : 0.0f);
+					}
+				}
+				auto joint = [](std::string jointName,
+								double parent,
+								const core::CFrame &rest,
+								const core::CFrame &world) {
+					ScriptValue out(ValueTag::Map);
+					ScriptValue text(ValueTag::String);
+					text.Text = std::move(jointName);
+					out.Entries.emplace_back("Name", std::move(text));
+					ScriptValue number(ValueTag::Number);
+					number.Number = parent;
+					out.Entries.emplace_back("Parent", std::move(number));
+					ScriptValue restFrame(ValueTag::CFrame);
+					restFrame.Frame = rest;
+					out.Entries.emplace_back("Rest", std::move(restFrame));
+					ScriptValue worldFrame(ValueTag::CFrame);
+					worldFrame.Frame = world;
+					out.Entries.emplace_back("World", std::move(worldFrame));
+					return out;
+				};
+				for (size_t slot = 0; slot < jointCount; ++slot)
+					skeleton.Items.push_back(joint("Joint" + std::to_string(slot), -1, {}, {}));
+				if (rigSkeleton != nullptr) {
+					call.World().EachDescendant(rig, [&](ecs::Entity descendant) {
+						const scene::Bone *bone = call.World().Get<scene::Bone>(descendant);
+						if (bone == nullptr || bone->Joint >= jointCount) return;
+						const double parent =
+							bone->ParentJoint < bone->Joint ? double(bone->ParentJoint) : -1.0;
+						skeleton.Items[bone->Joint] = joint(
+							std::string(call.World().InstanceNameOf(descendant).Text()),
+							parent,
+							bone->Rest,
+							bone->InverseBind.Inverse()
+						);
+					});
+				}
+			}
+
 			ScriptValue entry(ValueTag::Map);
 			ScriptValue name(ValueTag::String);
 			name.Text = std::string(call.World().InstanceNameOf(call.Subject()).Text());
@@ -1663,11 +1726,16 @@ namespace engine::script {
 			entry.Entries.emplace_back("Positions", NumberArray(positions));
 			if (!normals.empty()) entry.Entries.emplace_back("Normals", NumberArray(normals));
 			if (!uvs.empty()) entry.Entries.emplace_back("Uvs", NumberArray(uvs));
+			if (jointCount > 0) {
+				entry.Entries.emplace_back("Joints", NumberArray(joints));
+				entry.Entries.emplace_back("Weights", NumberArray(weights));
+			}
 			entry.Entries.emplace_back("Indices", NumberArray(indices));
 			ScriptValue meshes(ValueTag::Array);
 			meshes.Items.push_back(std::move(entry));
 			ScriptValue scene(ValueTag::Map);
 			scene.Entries.emplace_back("Meshes", std::move(meshes));
+			if (jointCount > 0) scene.Entries.emplace_back("Skeleton", std::move(skeleton));
 			std::vector<std::byte> out;
 			std::string failure;
 			if (!gltf::Encode(scene, out, failure)) {
@@ -1679,7 +1747,8 @@ namespace engine::script {
 
 		// `editableMesh:FromGltf(bytes, mesh?)` -> boolean: replaces the geometry
 		// with mesh `mesh` (from 0, default 0; one entry per primitive) of a
-		// `.glb`: positions, normals, UVs and indices.
+		// `.glb`: positions, normals, UVs, indices and its first skin set's
+		// joints and weights. A weighted joint past `MAX_JOINTS` refuses.
 		void EditableMeshFromGltf(ScriptCall &call) {
 			RequireOwnedMutation(call, call.Subject());
 			if (call.World().Get<scene::EditableMesh>(call.Subject()) == nullptr)
@@ -1718,7 +1787,8 @@ namespace engine::script {
 				return out;
 			};
 			const std::vector<double> positions = numbers("Positions"), normals = numbers("Normals"),
-									  uvs = numbers("Uvs"), indices = numbers("Indices");
+									  uvs = numbers("Uvs"), indices = numbers("Indices"),
+									  joints = numbers("Joints"), weights = numbers("Weights");
 			const size_t count = positions.size() / 3;
 			if (count == 0) {
 				call.ReturnBoolean(false);
@@ -1745,6 +1815,19 @@ namespace engine::script {
 			}
 			geometry.Colours.assign(count, core::Color3(1, 1, 1));
 			geometry.Alphas.assign(count, 0.0f);  // transparency: opaque
+			if (joints.size() == count * 4 && weights.size() == count * 4) {
+				geometry.Joints.resize(count);
+				geometry.Weights.resize(count);
+				for (size_t slot = 0; slot < count * 4; ++slot) {
+					const bool weighted = weights[slot] > 0;
+					if (weighted && !(joints[slot] >= 0 && joints[slot] < double(scene::MAX_JOINTS))) {
+						call.ReturnBoolean(false);
+						return;
+					}
+					geometry.Joints[slot / 4][slot % 4] = weighted ? uint16_t(joints[slot]) : 0;
+					geometry.Weights[slot / 4][slot % 4] = weighted ? float(weights[slot]) : 0.0f;
+				}
+			}
 			if (indices.empty())
 				for (uint32_t i = 0; i < count; ++i)
 					geometry.Indices.push_back(i);
@@ -2653,7 +2736,7 @@ namespace engine::script {
 		// catalogue: a method table is a map from a name to a callable and no
 		// entry can be reached before another. Grouped by what they do, so a
 		// reader can see that the four attribute calls arrived together.
-		constexpr std::array<InstanceMethod, 174> SCRIPT_METHODS{{
+		constexpr std::array<InstanceMethod, 182> SCRIPT_METHODS{{
 			{"TrackSurface", TrackerTrackSurface},
 			{"Splash", WetnessSplash},
 			{"Wipe", WetnessWipe},
@@ -2677,6 +2760,9 @@ namespace engine::script {
 			{"GetTriangleVertices", TrackerGetTriangleVertices},
 			{"GetTargetError", BoneControllerGetTargetError},
 			{"GetParticles", ClothGetParticles},
+			{"SetPoints", StrandSetPoints},
+			{"GetPoints", StrandGetPoints},
+			{"GetParticleUVs", ClothGetParticleUVs},
 			{"GetParticle", ClothGetParticle},
 			{"PushParticle", ClothPushParticle},
 			{"PlaceParticle", ClothPlaceParticle},
@@ -2690,6 +2776,11 @@ namespace engine::script {
 			{"GetVolumeRatio", SoftBodyGetVolumeRatio},
 			{"GetLatticeNodes", TissueGetLatticeNodes},
 			{"SetRestOffsets", TissueSetRestOffsets},
+			{"GetDeformedPositionsAsync", MeshDeformGetPositions},
+			{"GetDeformedAttributesAsync", MeshDeformGetAttributes},
+			{"GetDeformedReadTime", MeshDeformGetReadTime},
+			{"GetContacts", SkinContactGetContacts},
+			{"GetContactors", SkinContactGetContactors},
 			{"GetTornCount", DeformGetTornCount},
 			{"Mend", DeformMend},
 			{"Reset", DeformReset},

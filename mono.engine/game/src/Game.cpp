@@ -19,6 +19,7 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/Tagging.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/scene/content/Terrain.hpp>
@@ -376,12 +377,15 @@ namespace engine::game {
 			return false;
 		}
 
-		// Writes an instance's saved script components and its attributes.
+		// Writes an instance's saved script components, its attributes and its
+		// `CollectionService` tags.
 		//
 		// `<Component name>` holds one `<Field name type>` per field, in the
 		// property text form. A reference field is written as a document id
 		// and only when its target is in the same document, as a reference
-		// property is. `<Attribute name type>` holds one attribute each.
+		// property is. `<Attribute name type>` holds one attribute each, and
+		// `<Tag>` one tag name each, sorted, because a mask's bits mean nothing
+		// outside the world that numbered them.
 		void
 		WriteScriptState(XmlWriter &writer, const Store &store, Entity instance, const Numbering &numbering) {
 			for (const ecs::ComponentId component : SavedComponentsOf(store, instance)) {
@@ -425,6 +429,19 @@ namespace engine::game {
 				writer.Attribute("name", name.Text());
 				writer.Attribute("type", TypeTag(value.Type));
 				writer.Text(FormatValue(value));
+				writer.Close();
+			}
+
+			const scene::Tags *tags = store.Get<scene::Tags>(instance);
+			const scene::TagTable *table = store.Resource<scene::TagTable>();
+			if (tags == nullptr || table == nullptr) return;
+			std::vector<core::Name> names = table->Describe(tags->Mask);
+			std::sort(names.begin(), names.end(), [](core::Name left, core::Name right) {
+				return left.Text() < right.Text();
+			});
+			for (const core::Name name : names) {
+				writer.Open("Tag");
+				writer.Text(name.Text());
 				writer.Close();
 			}
 		}
@@ -928,6 +945,14 @@ namespace engine::game {
 								document, *child, store, instance, byId, pending, error, refusedComponents
 							)) {
 							return false;
+						}
+						continue;
+					}
+
+					if (child->Name == "Tag") {
+						if (aliases) continue;
+						if (!scene::AddTag(store, instance, core::Name(child->Text))) {
+							ENGINE_WARN("game file: tag '{}' refused, the tag table is full", child->Text);
 						}
 						continue;
 					}
@@ -1762,7 +1787,18 @@ namespace engine::game {
 		}
 	}
 
+	// What each component is for, shown on hover in Studio. Hidden rows are
+	// bookkeeping the Components panel leaves out unless asked.
+	constexpr ecs::ComponentDoc GAME_COMPONENT_DOCS[] = {
+		{"bake.PipelineSet",
+		 "Per-world singleton holding the asset bake pipelines a world document carries, written and read as "
+		 "one text block.",
+		 true},
+	};
+
 	void RegisterGameClasses() {
+		ecs::Components::Document(GAME_COMPONENT_DOCS);
+
 		// `scene` first: `script`'s tree derives from `Instance`, which `scene`
 		// registers, and `ScriptClass` reaches for it through `PartClass`
 		// anyway. Naming both is what makes the order impossible to get wrong

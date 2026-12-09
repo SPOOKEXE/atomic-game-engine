@@ -22,6 +22,11 @@ TEST_DEPENDS("engine.world.hostlink")
 
 using namespace engine;
 namespace {
+	// How long a child process may take to answer. A liveness bound rather than
+	// a timing check: it is only reached when the child hangs, so it sits far
+	// above a loaded machine's start-up time.
+	constexpr std::chrono::seconds CHILD_DEADLINE{30};
+
 	struct Probe {
 		int Inputs = 0;
 		int Integrations = 0;
@@ -122,7 +127,7 @@ namespace {
 namespace {
 	std::vector<std::byte> Receive(parallel::Channel &channel) {
 		std::vector<std::byte> bytes;
-		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+		const auto deadline = std::chrono::steady_clock::now() + CHILD_DEADLINE;
 		while (std::chrono::steady_clock::now() < deadline) {
 			const auto status = channel.Receive(bytes);
 			if (status == parallel::ChannelStatus::Ok) return bytes;
@@ -205,7 +210,7 @@ TEST_CASE(
 	REQUIRE(supervisor.Attach(remoteHost, std::move(channels.Local)));
 	const auto remote = [&](const world::TickExchangeCommand &command) {
 		REQUIRE(supervisor.SendTickExchange(remoteHost, command));
-		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+		const auto deadline = std::chrono::steady_clock::now() + CHILD_DEADLINE;
 		while (std::chrono::steady_clock::now() < deadline) {
 			supervisor.Pump(1.0);
 			if (auto result = supervisor.TakeTickExchange(remoteHost)) return *result;
@@ -246,7 +251,7 @@ TEST_CASE(
 	command.Round = 1;
 	REQUIRE(source.Send(command).Success);
 	REQUIRE(remote(command).Success);
-	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+	const auto deadline = std::chrono::steady_clock::now() + CHILD_DEADLINE;
 	while (child.Poll().Alive() && std::chrono::steady_clock::now() < deadline)
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));
 	const auto status = child.Poll();
@@ -427,7 +432,7 @@ TEST_CASE(
 	REQUIRE(driver.Start({{.Name = core::Name("destination"), .TickRate = 60}}) == 1);
 	const auto remote = driver.Hosts().Hosts().front().Name;
 	REQUIRE(driver.Hosts().Attach(remote, std::move(channels.Local)));
-	const auto readyDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+	const auto readyDeadline = std::chrono::steady_clock::now() + CHILD_DEADLINE;
 	while (!driver.Hosts().StatusOf(remote).Ready && std::chrono::steady_clock::now() < readyDeadline) {
 		driver.Hosts().Pump(0);
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -515,7 +520,7 @@ TEST_CASE(
 	REQUIRE(driver.Start({{.Name = core::Name("destination"), .TickRate = 60}}) == 1);
 	const auto remote = driver.Hosts().Hosts().front().Name;
 	REQUIRE(driver.Hosts().Attach(remote, std::move(channels.Local)));
-	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+	const auto deadline = std::chrono::steady_clock::now() + CHILD_DEADLINE;
 	while (!driver.Hosts().StatusOf(remote).Ready && std::chrono::steady_clock::now() < deadline) {
 		driver.Hosts().Pump(0);
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));

@@ -384,6 +384,8 @@ namespace studio {
 		Scale = JsonNumber(document, "scale", Scale);
 		ShowGrid = Flag(document, "showGrid", ShowGrid);
 		ShowParticleEmitters = Flag(document, "showParticleEmitters", ShowParticleEmitters);
+		ShowHiddenServices = Flag(document, "showHiddenServices", ShowHiddenServices);
+		ShowHiddenComponents = Flag(document, "showHiddenComponents", ShowHiddenComponents);
 		ShowDirectionGizmo = Flag(document, "showDirectionGizmo", ShowDirectionGizmo);
 		ShowCursor = Flag(document, "showCursor", ShowCursor);
 		OrbitCamera = Flag(document, "orbitCamera", OrbitCamera);
@@ -694,6 +696,8 @@ namespace studio {
 			{"scale", Scale},
 			{"showGrid", ShowGrid},
 			{"showParticleEmitters", ShowParticleEmitters},
+			{"showHiddenServices", ShowHiddenServices},
+			{"showHiddenComponents", ShowHiddenComponents},
 			{"showDirectionGizmo", ShowDirectionGizmo},
 			{"showCursor", ShowCursor},
 			{"orbitCamera", OrbitCamera},
@@ -852,6 +856,8 @@ namespace studio {
 
 		ShowGrid = Prefs.ShowGrid;
 		ShowParticleEmitters = Prefs.ShowParticleEmitters;
+		ShowHiddenServices = Prefs.ShowHiddenServices;
+		ShowHiddenComponents = Prefs.ShowHiddenComponents;
 		ShowDirectionGizmo = Prefs.ShowDirectionGizmo;
 		ShowCursor = Prefs.ShowCursor;
 		OrbitCamera = Prefs.OrbitCamera;
@@ -928,6 +934,8 @@ namespace studio {
 		// true without every toggle having to write a file.
 		Prefs.ShowGrid = ShowGrid;
 		Prefs.ShowParticleEmitters = ShowParticleEmitters;
+		Prefs.ShowHiddenServices = ShowHiddenServices;
+		Prefs.ShowHiddenComponents = ShowHiddenComponents;
 		Prefs.ShowDirectionGizmo = ShowDirectionGizmo;
 		Prefs.ShowCursor = ShowCursor;
 		Prefs.OrbitCamera = OrbitCamera;

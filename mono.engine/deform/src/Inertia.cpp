@@ -2,7 +2,7 @@
 
 #include "Inertia.hpp"
 
-#include "ParticleGeometry.hpp"
+#include <engine/scene/deform/InertiaShaping.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -10,12 +10,14 @@
 namespace engine::deform::detail {
 
 	namespace {
-		// Moves every particle, and where each moving anchor's target started
-		// this step, rigidly: none of it is felt.
-		void Carry(ParticleSystem &system, const CFrame &move, std::span<const uint32_t> only) {
+		// Moves every particle (or only those in `only`, sorted), and where
+		// each of their moving anchors' targets started this step, by `move`:
+		// rigidly, so none of it is felt.
+		template <typename Move>
+		void Carry(ParticleSystem &system, const Move &move, std::span<const uint32_t> only) {
 			auto carry = [&](size_t i) {
-				system.Positions[i] = move.PointToWorldSpace(system.Positions[i]);
-				system.Previous[i] = move.PointToWorldSpace(system.Previous[i]);
+				system.Positions[i] = move(system.Positions[i]);
+				system.Previous[i] = move(system.Previous[i]);
 			};
 			if (only.empty()) {
 				for (size_t i = 0; i < system.Count(); ++i)
@@ -27,7 +29,7 @@ namespace engine::deform::detail {
 			for (Anchor &anchor : system.Anchors)
 				if (anchor.From &&
 					(only.empty() || std::binary_search(only.begin(), only.end(), anchor.Particle)))
-					anchor.From = move.PointToWorldSpace(*anchor.From);
+					anchor.From = move(*anchor.From);
 		}
 	}
 
@@ -49,56 +51,27 @@ namespace engine::deform::detail {
 		}
 		const CFrame was = *last;
 		last = now;
-		const CFrame move = now * was.Inverse();
-		const float moved = Length(now.Position - was.Position);
-		Vector3 axis;
-		float angle = 0.0f;
-		move.ToAxisAngle(axis, angle);
-		angle = std::abs(angle);
-		const float degrees = angle * 180.0f / 3.14159265f;
-
-		const bool jumped = (inertia.TeleportDistance > 0.0f && moved > inertia.TeleportDistance) ||
-							(inertia.TeleportRotation > 0.0f && degrees > inertia.TeleportRotation);
-		if (jumped && inertia.TeleportMode != scene::DeformTeleportMode::None) {
+		const scene::InertiaMotion motion = scene::ShapeInertia(inertia, was, now, dt);
+		if (motion.Teleported && inertia.TeleportMode != scene::DeformTeleportMode::None) {
 			if (inertia.TeleportMode == scene::DeformTeleportMode::Reset) return InertiaOutcome::Reset;
-			Carry(system, move, only);
+			Carry(system, [&](const Vector3 &p) { return motion.Delta.PointToWorldSpace(p); }, only);
 			for (Vector3 &place : lastPlaces)
-				place = move.PointToWorldSpace(place);
+				place = motion.Delta.PointToWorldSpace(place);
 			return InertiaOutcome::Kept;
 		}
-
-		// The share of the move carried rigidly, for translation and rotation.
-		auto carried = [&](float speed, float limit) {
-			const float excess = limit > 0.0f && speed > limit ? 1.0f - limit / speed : 0.0f;
-			return excess + (1.0f - excess) * (1.0f - std::clamp(inertia.WorldInertia, 0.0f, 1.0f));
-		};
-		const float shareT = carried(moved / dt, inertia.WorldSpeedLimit);
-		const float shareR = carried(degrees / dt, inertia.WorldRotationLimit);
-		if (shareT > 0.0f || shareR > 0.0f) {
-			const CFrame partway(
-				was.Position + (now.Position - was.Position) * shareT, Between(was, now, shareR).Rotation()
-			);
-			Carry(system, partway * was.Inverse(), only);
-		}
-
+		if (scene::Carries(motion))
+			Carry(system, [&](const Vector3 &p) { return scene::CarryPoint(motion, p, 0.0f, 1.0f); }, only);
 		// A frame turning at w carries the cloth round with it; the pull out
 		// from the axis the cloth would feel, scaled.
-		if (inertia.CentrifugalScale > 0.0f && shareR > 0.0f && angle > 1e-6f) {
-			const Vector3 spin = axis.Unit() * (angle * shareR / dt);
-			const float rate = spin.MagnitudeSquared();
-			const Vector3 unit = axis.Unit();
+		if (motion.CentrifugalScale > 0.0f && motion.CarriedSpin != 0.0f) {
 			system.Accelerations.resize(system.Count());
-			auto pull = [&](size_t i) {
-				const Vector3 r = system.Positions[i] - now.Position;
-				const Vector3 out = r - unit * r.Dot(unit);
-				system.Accelerations[i] = out * (inertia.CentrifugalScale * rate);
-			};
 			if (only.empty()) {
 				for (size_t i = 0; i < system.Count(); ++i)
-					pull(i);
+					system.Accelerations[i] = scene::CentrifugalAt(motion, system.Positions[i], 1.0f);
 			} else {
 				for (const uint32_t i : only)
-					if (i < system.Count()) pull(i);
+					if (i < system.Count())
+						system.Accelerations[i] = scene::CentrifugalAt(motion, system.Positions[i], 1.0f);
 			}
 		}
 		return InertiaOutcome::Felt;

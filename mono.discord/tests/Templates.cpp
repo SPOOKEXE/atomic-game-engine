@@ -18,37 +18,30 @@ using discord::Clamp;
 using discord::Facts;
 using discord::Fill;
 
-TEST_CASE("a token is replaced by its fact", "[discord][templates]") {
-	const Facts facts{{"place", "Portals"}, {"parts", "412"}};
+TEST_CASE("a template fills tokens from facts and leaves the rest literal", "[discord][templates]") {
+	const Facts facts{{"place", "Portals"}, {"parts", "412"}, {"unused", "nothing"}};
 	CHECK(Fill("Editing {place}", facts, 128) == "Editing Portals");
 	CHECK(Fill("{parts} parts in {place}", facts, 128) == "412 parts in Portals");
-}
 
-TEST_CASE("an unknown token resolves to nothing", "[discord][templates]") {
-	// Somebody copied the server's line into the studio's box. Showing them
-	// `{capacity}` on their own profile is worse than showing them a gap.
-	const Facts facts{{"players", "3"}};
-	CHECK(Fill("{players}/{capacity} players", facts, 128) == "3/ players");
-}
+	// A fact nothing names is ignored.
+	CHECK(Fill("Editing", facts, 128) == "Editing");
 
-TEST_CASE("a brace with no partner is literal", "[discord][templates]") {
-	const Facts facts{{"world", "Start"}};
-	CHECK(Fill("in {world", facts, 128) == "in {world");
+	// An unknown token resolves to nothing. Somebody copied the server's line
+	// into the studio's box, and showing them `{capacity}` on their own
+	// profile is worse than showing them a gap.
+	CHECK(Fill("{parts}/{capacity} players", facts, 128) == "412/ players");
+
+	// A brace with no partner is literal.
+	CHECK(Fill("in {place", facts, 128) == "in {place");
 	CHECK(Fill("100% {", facts, 128) == "100% {");
 }
 
-TEST_CASE("a fact nothing names is ignored", "[discord][templates]") {
-	const Facts facts{{"world", "Start"}, {"unused", "nothing"}};
-	CHECK(Fill("Editing", facts, 128) == "Editing");
-}
-
-TEST_CASE("text under the limit is untouched", "[discord][templates]") {
+TEST_CASE("clamping counts characters and cuts on a boundary", "[discord][templates]") {
+	// Text under the limit is untouched.
 	CHECK(Clamp("Editing Portals", 128) == "Editing Portals");
 	CHECK(Clamp("", 128).empty());
-}
 
-TEST_CASE("truncation counts characters and cuts on a boundary", "[discord][templates]") {
-	// Four characters, seven bytes: 'a', then a two-byte, a three-byte and a
+	// Four characters, ten bytes: 'a', then a two-byte, a three-byte and a
 	// four-byte sequence.
 	const std::string mixed = "aé€\U0001F600";
 	REQUIRE(mixed.size() == 10);
@@ -61,10 +54,8 @@ TEST_CASE("truncation counts characters and cuts on a boundary", "[discord][temp
 	CHECK(Clamp(mixed, 2) == "aé");
 	CHECK(Clamp(mixed, 1) == "a");
 	CHECK(Clamp(mixed, 0).empty());
-}
 
-TEST_CASE("a filled template is clamped like any other text", "[discord][templates]") {
+	// A filled template is clamped like any other text.
 	const Facts facts{{"place", "a name far longer than the limit allows"}};
-	const std::string filled = Fill("{place}", facts, 6);
-	CHECK(filled == "a name");
+	CHECK(Fill("{place}", facts, 6) == "a name");
 }

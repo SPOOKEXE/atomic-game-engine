@@ -11,6 +11,7 @@
 // property of a whole program, and there is no way to produce one from inside a
 // program that already has them.
 
+#include <engine/core/Clock.hpp>
 #include <engine/core/HeapProfile.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -217,9 +218,20 @@ TEST_CASE("a leak has a slope and a fit and churn has neither", "[heap]") {
 	std::vector<std::unique_ptr<char[]>> kept;
 	std::unique_ptr<char[]> recycled;
 
+	// The leak holds one block per elapsed millisecond rather than one per
+	// step, so its bytes stay a straight line in time however the scheduler
+	// spaces the samples. Capped so a stalled machine cannot hold unbounded
+	// memory; the cap is far past the forty-odd milliseconds the loop takes.
+	constexpr size_t MAXIMUM_BLOCKS = 400;
+	const uint64_t start = engine::core::Clock::Nanoseconds();
 	HeapProfile::SetSamplingEnabled(true);
 	for (int step = 0; step < 40; step++) {
-		{
+		// The slope is per second, so the samples have to be spread over some.
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		const size_t target = std::min<size_t>(
+			MAXIMUM_BLOCKS, 1 + static_cast<size_t>((engine::core::Clock::Nanoseconds() - start) / 1'000'000)
+		);
+		while (kept.size() < target) {
 			ENGINE_HEAP_SCOPE("heaptest-leak");
 			kept.push_back(std::make_unique<char[]>(BLOCK));
 		}
@@ -228,11 +240,6 @@ TEST_CASE("a leak has a slope and a fit and churn has neither", "[heap]") {
 			recycled.reset();
 			recycled = std::make_unique<char[]>(BLOCK);
 		}
-
-		// The slope is per second, so the samples have to be spread over some.
-		// A millisecond apart is enough for the clock to separate them and
-		// keeps the case under a tenth of a second.
-		std::this_thread::sleep_for(std::chrono::milliseconds(1));
 		HeapProfile::Sample();
 	}
 
@@ -250,8 +257,8 @@ TEST_CASE("a leak has a slope and a fit and churn has neither", "[heap]") {
 	REQUIRE(leak->BytesPerSecond > 0.0);
 	REQUIRE(leak->LastBytes > leak->FirstBytes);
 
-	// A straight line fits a straight line. Not 1.0: the samples are spaced by
-	// a sleep the operating system rounds however it likes.
+	// A straight line fits a straight line. Not 1.0: bytes move in whole
+	// blocks while the clock does not.
 	REQUIRE(leak->Fit > 0.9);
 
 	const auto churn = find("heaptest-churn");

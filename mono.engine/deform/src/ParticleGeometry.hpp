@@ -13,7 +13,7 @@
 
 namespace engine::deform::detail {
 
-	inline float Length(const Vector3 &v) {
+	inline float ParticleLength(const Vector3 &v) {
 		return std::sqrt(v.MagnitudeSquared());
 	}
 
@@ -22,7 +22,7 @@ namespace engine::deform::detail {
 		return (b - a).Cross(c - a).Dot(d - a);
 	}
 
-	inline Vector3 Lerp(const Vector3 &a, const Vector3 &b, float t) {
+	inline Vector3 ParticleLerp(const Vector3 &a, const Vector3 &b, float t) {
 		return a + (b - a) * t;
 	}
 
@@ -42,7 +42,7 @@ namespace engine::deform::detail {
 			Vector3 centre;
 			if (shape == ColliderShape::Capsule) centre.Y = std::clamp(point.Y, -size.Y, size.Y);
 			const Vector3 offset = point - centre;
-			const float distance = Length(offset);
+			const float distance = ParticleLength(offset);
 			normal = distance > 1e-9f ? offset / distance : Vector3(0, 1, 0);
 			surface = centre + normal * size.X;
 			depth = size.X - distance;
@@ -80,7 +80,7 @@ namespace engine::deform::detail {
 				return;
 			}
 			const Vector3 offset = point - clamped;
-			const float distance = Length(offset);
+			const float distance = ParticleLength(offset);
 			surface = clamped;
 			normal = offset / distance;
 			depth = -distance;

@@ -109,17 +109,14 @@ TEST_CASE("process inheritance large output child", "[.process-helper]") {
 	REQUIRE(std::fflush(stdout) == 0);
 }
 
-TEST_CASE("a program that does not exist did not start", "[process]") {
+TEST_CASE("a program that does not exist, or no program at all, did not start", "[process]") {
 	const auto result = Run({"/nonexistent/definitely-not-a-program"});
 
 	// Distinct from a non-zero exit, which is the program running and
 	// disagreeing with you. Conflating the two turns a typo in a path into
 	// "your tests failed".
-	REQUIRE_FALSE(result.Started);
-}
-
-TEST_CASE("an empty argument list does nothing", "[process]") {
-	REQUIRE_FALSE(Run({}).Started);
+	CHECK_FALSE(result.Started);
+	CHECK_FALSE(Run({}).Started);
 }
 
 TEST_CASE("this test binary can list its own suites", "[process]") {

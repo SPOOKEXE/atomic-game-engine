@@ -16,7 +16,8 @@ using namespace engine::render;
 using engine::assets::Hasher;
 
 TEST_CASE(
-	"resident portal receipts are bounded exact metadata without device handles", "[render][portal-exchange]"
+	"resident portal receipts and renewals are bounded exact metadata without device handles",
+	"[render][portal-exchange]"
 ) {
 	PortalResidentReceipt receipt;
 	receipt.Key = {13, "Workspace/Door", 19, 23};
@@ -55,6 +56,23 @@ TEST_CASE(
 	CHECK(decoded == receipt);
 	receipt.Key.PortalKey.push_back('x');
 	CHECK_FALSE(EncodePortalResidentReceipt(receipt, wire, error));
+	{
+		// Renewals are a distinct, bounded message.
+		PortalResidentReceipt renewal;
+		renewal.Key = {1, "Door", 2, 3};
+		renewal.Width = 32;
+		renewal.Height = 16;
+		renewal.ContentRevision = 4;
+		renewal.LightingRevision = 5;
+		REQUIRE(EncodePortalImageRenewal(renewal, wire, error));
+		REQUIRE(DecodePortalImageRenewal(wire, decoded, error));
+		CHECK(decoded == renewal);
+		CHECK_FALSE(DecodePortalResidentReceipt(wire, decoded, error));
+		for (size_t size = 0; size < wire.size(); ++size) {
+			CHECK_FALSE(DecodePortalImageRenewal(std::span(wire).first(size), decoded, error));
+			CHECK(decoded == renewal);
+		}
+	}
 }
 
 namespace {
@@ -212,48 +230,6 @@ TEST_CASE("captured local lights and fog retain bounded shading inputs", "[rende
 	}
 }
 
-TEST_CASE("portal entrance metadata rejects invalid apertures", "[render][portal-exchange]") {
-	const PortalImageEntrance entrance{"source", {2, 3, 4}, {1, 0, 0}, {0, 2, 0}};
-	std::string error;
-	std::vector<std::byte> output{std::byte{123}};
-	for (int invalid = 0; invalid < 6; ++invalid) {
-		auto request = Request();
-		request.Entrance = entrance;
-		auto &bad = *request.Entrance;
-		if (invalid == 0) bad.SourceWorld.clear();
-		if (invalid == 1) bad.SourceWorld.assign(257, 'x');
-		if (invalid == 2) bad.SourceWorld.push_back('\0');
-		if (invalid == 3) bad.Centre[0] = std::numeric_limits<float>::infinity();
-		if (invalid == 4) bad.First = {};
-		if (invalid == 5) bad.Second = bad.First;
-		CHECK_FALSE(EncodePortalImageRequest(request, output, error));
-		CHECK(output == std::vector<std::byte>{std::byte{123}});
-	}
-}
-
-TEST_CASE("whole eye views have explicit bounded projection semantics", "[render][portal-exchange]") {
-	auto request = Request();
-	request.Projection = PortalImageProjection::Eye;
-	request.ClipPlane = {};
-	std::vector<std::byte> bytes;
-	std::string error;
-	REQUIRE(EncodePortalImageRequest(request, bytes, error));
-	PortalImageRequest decoded;
-	REQUIRE(DecodePortalImageRequest(bytes, decoded, error));
-	CHECK(decoded == request);
-	for (const auto invalid : {0, 1, 2}) {
-		auto bad = request;
-		if (invalid == 0) bad.Projection = static_cast<PortalImageProjection>(2);
-		if (invalid == 1) bad.ClipPlane = {0, 0, 1, 0};
-		if (invalid == 2) bad.Entrance = PortalImageEntrance{"Near", {}, {1, 0, 0}, {0, 1, 0}};
-		auto output = bytes;
-		CHECK_FALSE(EncodePortalImageRequest(bad, output, error));
-		CHECK(output == bytes);
-	}
-	request.Projection = PortalImageProjection::Seam;
-	CHECK_FALSE(EncodePortalImageRequest(request, bytes, error));
-}
-
 TEST_CASE(
 	"portal image messages preserve projection identity and linear half pixels", "[render][portal-exchange]"
 ) {
@@ -290,7 +266,7 @@ TEST_CASE(
 }
 
 TEST_CASE(
-	"portal requests reject malformed lenses poses budgets and framing transactionally",
+	"portal requests reject malformed lenses poses entrances projections budgets and framing transactionally",
 	"[render][portal-exchange]"
 ) {
 	std::string error;
@@ -371,6 +347,45 @@ TEST_CASE(
 		auto unchanged = bytes;
 		CHECK_FALSE(EncodePortalImageRequest(bad, unchanged, error));
 		CHECK(unchanged == bytes);
+	}
+	{
+		// Entrance metadata rejects invalid apertures.
+		const auto entrance = *request.Entrance;
+		std::vector<std::byte> untouched{std::byte{123}};
+		for (int invalid = 0; invalid < 6; ++invalid) {
+			auto bad = request;
+			auto &aperture = *bad.Entrance;
+			if (invalid == 0) aperture.SourceWorld.clear();
+			if (invalid == 1) aperture.SourceWorld.assign(257, 'x');
+			if (invalid == 2) aperture.SourceWorld.push_back('\0');
+			if (invalid == 3) aperture.Centre[0] = std::numeric_limits<float>::infinity();
+			if (invalid == 4) aperture.First = {};
+			if (invalid == 5) aperture.Second = entrance.First;
+			CHECK_FALSE(EncodePortalImageRequest(bad, untouched, error));
+			CHECK(untouched == std::vector<std::byte>{std::byte{123}});
+		}
+	}
+	{
+		// Whole eye views have explicit bounded projection semantics.
+		auto eye = Request();
+		eye.Projection = PortalImageProjection::Eye;
+		eye.ClipPlane = {};
+		std::vector<std::byte> eyeBytes;
+		REQUIRE(EncodePortalImageRequest(eye, eyeBytes, error));
+		PortalImageRequest decoded;
+		REQUIRE(DecodePortalImageRequest(eyeBytes, decoded, error));
+		CHECK(decoded == eye);
+		for (const auto invalid : {0, 1, 2}) {
+			auto bad = eye;
+			if (invalid == 0) bad.Projection = static_cast<PortalImageProjection>(2);
+			if (invalid == 1) bad.ClipPlane = {0, 0, 1, 0};
+			if (invalid == 2) bad.Entrance = PortalImageEntrance{"Near", {}, {1, 0, 0}, {0, 1, 0}};
+			auto unchanged = eyeBytes;
+			CHECK_FALSE(EncodePortalImageRequest(bad, unchanged, error));
+			CHECK(unchanged == eyeBytes);
+		}
+		eye.Projection = PortalImageProjection::Seam;
+		CHECK_FALSE(EncodePortalImageRequest(eye, eyeBytes, error));
 	}
 }
 
@@ -558,27 +573,6 @@ TEST_CASE("portal content scope is explicit and part of reply admission", "[rend
 	PortalImageReply image;
 	REQUIRE(DecodePortalImageReply(bytes, image, error));
 	CHECK(image == reply);
-}
-
-TEST_CASE("portal renewal metadata is distinct and bounded", "[render][portal-exchange]") {
-	using namespace engine::render;
-	PortalResidentReceipt receipt;
-	receipt.Key = {1, "Door", 2, 3};
-	receipt.Width = 32;
-	receipt.Height = 16;
-	receipt.ContentRevision = 4;
-	receipt.LightingRevision = 5;
-	std::vector<std::byte> wire;
-	std::string error;
-	REQUIRE(EncodePortalImageRenewal(receipt, wire, error));
-	PortalResidentReceipt decoded;
-	REQUIRE(DecodePortalImageRenewal(wire, decoded, error));
-	CHECK(decoded == receipt);
-	CHECK_FALSE(DecodePortalResidentReceipt(wire, decoded, error));
-	for (size_t size = 0; size < wire.size(); ++size) {
-		CHECK_FALSE(DecodePortalImageRenewal(std::span(wire).first(size), decoded, error));
-		CHECK(decoded == receipt);
-	}
 }
 
 TEST_CASE(

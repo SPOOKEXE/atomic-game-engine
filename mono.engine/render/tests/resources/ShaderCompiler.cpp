@@ -57,37 +57,43 @@ TEST_CASE("a valid fragment shader compiles to SPIR-V", "[shaderc]") {
 	CHECK(result.Capabilities.Resources[0].Binding == 0);
 }
 
-TEST_CASE("a malformed shader produces a non-empty error", "[shaderc]") {
+TEST_CASE("a failed compile says why and where, and the compiler stays usable", "[shaderc]") {
 	ShaderCompiler compiler;
 	const ShaderCompilation result = compiler.Compile(
 		"#version 450\nvoid main() { this is not glsl }\n", ShaderStage::Fragment, "broken.frag"
 	);
-
-	// This is the assertion that matters, and RENDER_PIPELINE.md §11.9.1 says
-	// so directly: an empty error on invalid input means nothing compiled it.
-	// A stub that reports success unconditionally passes every other test in
-	// this file and fails only this one.
+	// An empty error on invalid input means nothing compiled it. A stub that
+	// reports success unconditionally passes every other test in this file and
+	// fails only this one.
 	REQUIRE(result.Failed);
 	REQUIRE_FALSE(result.Error.empty());
 	REQUIRE(result.SpirV.empty());
-}
 
-TEST_CASE("the diagnostic names the shader and the line", "[shaderc]") {
-	ShaderCompiler compiler;
-	const ShaderCompilation result = compiler.Compile(
+	// The name is what a script author sees to locate the failure, so it has
+	// to survive into the message along with the line.
+	const ShaderCompilation named = compiler.Compile(
 		"#version 450\nvoid main() {\n\tundeclared_function();\n}\n", ShaderStage::Fragment, "named.frag"
 	);
+	REQUIRE(named.Failed);
+	REQUIRE(named.Error.find("named.frag") != std::string::npos);
+	REQUIRE(named.Error.find("3") != std::string::npos);
 
-	REQUIRE(result.Failed);
-	// The name is what a script author sees to locate the failure, so it has
-	// to survive into the message rather than being a label we drop.
-	REQUIRE(result.Error.find("named.frag") != std::string::npos);
-	REQUIRE(result.Error.find("3") != std::string::npos);
+	// An empty source fails rather than returning nothing.
+	const ShaderCompilation empty = compiler.Compile("", ShaderStage::Fragment, "empty");
+	REQUIRE(empty.Failed);
+	REQUIRE_FALSE(empty.Error.empty());
+
+	// Construction builds glslang's tables, so one compiler serves every
+	// compile, failed or not; one per shader would make a live edit noticeably
+	// slower than the compile it pays for.
+	for (int index = 0; index < 8; index++) {
+		REQUIRE_FALSE(compiler.Compile(VALID_FRAGMENT, ShaderStage::Fragment, "f").Failed);
+		REQUIRE(compiler.Compile("garbage", ShaderStage::Fragment, "g").Failed);
+	}
 }
 
-TEST_CASE("each stage compiles its own kind", "[shaderc]") {
+TEST_CASE("each stage compiles its own kind and the stage is honoured", "[shaderc]") {
 	ShaderCompiler compiler;
-
 	REQUIRE_FALSE(compiler.Compile(VALID_VERTEX, ShaderStage::Vertex, "v").Failed);
 	REQUIRE_FALSE(compiler.Compile(VALID_FRAGMENT, ShaderStage::Fragment, "f").Failed);
 	REQUIRE_FALSE(
@@ -97,31 +103,16 @@ TEST_CASE("each stage compiles its own kind", "[shaderc]") {
 			)
 			.Failed
 	);
-}
 
-TEST_CASE("the stage is honoured, not ignored", "[shaderc]") {
-	ShaderCompiler compiler;
-
-	// Deliberately not "the fragment shader as a vertex shader": that pair
-	// compiles, because a `in vec2` / `out vec4` pass-through is legal GLSL in
-	// either stage. The first version of this test asserted otherwise and was
-	// wrong about the language rather than about the compiler.
-	//
-	// These two are genuinely stage-specific. If the stage were being dropped
-	// on the way through, both would compile and the mismatch would surface
-	// later as a pipeline that will not create - much further from the cause.
+	// Not "the fragment shader as a vertex shader": that pair compiles, because
+	// a `in vec2` / `out vec4` pass-through is legal GLSL in either stage. These
+	// two are genuinely stage-specific. If the stage were dropped on the way
+	// through, both would compile and the mismatch would surface later as a
+	// pipeline that will not create, much further from the cause.
 	REQUIRE(compiler.Compile(VALID_VERTEX, ShaderStage::Fragment, "no-gl-position").Failed);
 	REQUIRE(
 		compiler.Compile("#version 450\nvoid main() { discard; }\n", ShaderStage::Vertex, "no-discard").Failed
 	);
-}
-
-TEST_CASE("an empty source fails rather than returning nothing", "[shaderc]") {
-	ShaderCompiler compiler;
-	const ShaderCompilation result = compiler.Compile("", ShaderStage::Fragment, "empty");
-
-	REQUIRE(result.Failed);
-	REQUIRE_FALSE(result.Error.empty());
 }
 
 TEST_CASE("optimising changes the output but not the outcome", "[shaderc]") {
@@ -174,15 +165,4 @@ void main() { imageStore(outputImage, ivec2(gl_GlobalInvocationID.xy), parameter
 			[](const auto &resource) { return resource.Kind == ShaderResourceKind::StorageTexture; }
 		)
 	);
-}
-
-TEST_CASE("one compiler can be reused", "[shaderc]") {
-	// Construction builds glslang's tables; doing it per shader would make a
-	// live edit noticeably slower than the compile it is paying for.
-	ShaderCompiler compiler;
-
-	for (int index = 0; index < 8; index++) {
-		REQUIRE_FALSE(compiler.Compile(VALID_FRAGMENT, ShaderStage::Fragment, "f").Failed);
-		REQUIRE(compiler.Compile("garbage", ShaderStage::Fragment, "g").Failed);
-	}
 }

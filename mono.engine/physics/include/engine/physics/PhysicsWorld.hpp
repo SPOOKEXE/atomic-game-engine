@@ -43,6 +43,10 @@
 #include <utility>
 #include <vector>
 
+namespace engine::ecs {
+	class Store;
+}
+
 namespace engine::physics {
 
 	// A direct WeldConstraint's captured relative frame.
@@ -1520,4 +1524,18 @@ namespace engine::physics {
 		// `GridInternals` and for the same reason.
 		friend struct PipelineInternals;
 	};
+
+	// The physics world of one physics root (`scene::PhysicsRoot`).
+	//
+	// Workspace's world is the `PhysicsWorld` resource; each ViewportFrame
+	// whose `PhysicsEnabled` is true has one of its own, created fresh when the
+	// frame becomes a root and dropped when it stops being one.
+	//
+	// @param store The world.
+	// @param root  Workspace, a physics-enabled ViewportFrame, or
+	//              `ecs::NULL_ENTITY` for Workspace's world.
+	// @return The world, or `nullptr` for an unprepared store or an instance
+	//         that is not a physics root.
+	// @since v0.26
+	const PhysicsWorld *PhysicsWorldOfRoot(const ecs::Store &store, ecs::Entity root);
 }

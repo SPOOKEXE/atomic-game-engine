@@ -1,9 +1,11 @@
 #include "Inertia.hpp"
 #include "JointsInternal.hpp"
+#include "RootScope.hpp"
 #include "WorkBudgetInternal.hpp"
 #include "WorldResource.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
@@ -26,20 +28,6 @@
 #include <vector>
 
 namespace engine::physics {
-
-	// The world frame a joint with a null `Attachment1` is pinned to, captured
-	// from `Attachment0` the first step the joint is seen on that attachment.
-	struct JointAnchor {
-		ecs::Entity Owner;
-		ecs::Entity Attachment0;
-		core::CFrame World;
-	};
-
-	// Per-world joint state. Only the world anchors outlive a step.
-	struct JointState {
-		std::vector<JointAnchor> Anchors;
-		std::vector<JointAnchor> AnchorsNext;
-	};
 
 	namespace {
 		using core::CFrame;
@@ -112,11 +100,16 @@ namespace engine::physics {
 			float Fixed = 0.0f;
 		};
 
-		// Whether `entity` is an instance in Workspace, read from the
-		// membership marker rather than an ancestor walk.
-		bool InWorld(ecs::Store &store, Entity entity) {
-			ChargePhysicsWork(store, PhysicsWorkStage::Welds, 1);
-			return store.Has<ecs::Hierarchy>(entity) && !store.Has<scene::OutsideWorld>(entity);
+		// Whether `entity` is an instance in the scope's physics root, read
+		// from the membership markers rather than an ancestor walk.
+		bool InRoot(ecs::Store &store, const PhysicsScope &scope, Entity entity) {
+			ChargePhysicsWork(scope, PhysicsWorkStage::Welds, 1);
+			return store.Has<ecs::Hierarchy>(entity) && InScope(store, entity, scope);
+		}
+
+		// Whether `entity` is an instance some physics root simulates.
+		bool Simulated(const ecs::Store &store, Entity entity) {
+			return store.Has<ecs::Hierarchy>(entity) && !scene::PhysicsInert(store, entity);
 		}
 
 		float JointComponent(const Vector3 &vector, size_t index) {
@@ -467,11 +460,29 @@ namespace engine::physics {
 			}
 		}
 
-		JointState &StateOf(ecs::Store &store) {
-			if (JointState *state = store.ResourceMutable<JointState>()) return *state;
-			store.SetResource(JointState{});
-			return *store.ResourceMutable<JointState>();
+	}
+
+	JointState *PreparedJointStateMutable(ecs::Store &store) {
+		static const core::Name name{"physics.JointState"};
+		if (!ecs::Components::Find(name).IsValid()) return nullptr;
+		if (JointState *state = store.ResourceMutable<JointState>()) return state;
+		store.SetResource(JointState{});
+		return store.ResourceMutable<JointState>();
+	}
+
+	void ReportCrossRootJoint(JointState *state, ecs::Entity joint, const char *kind) {
+		if (state != nullptr) {
+			auto &reported = state->CrossRootReported;
+			const auto at = std::lower_bound(reported.begin(), reported.end(), joint.Id);
+			if (at != reported.end() && *at == joint.Id) return;
+			reported.insert(at, joint.Id);
 		}
+		ENGINE_WARN(
+			"{} {} joins parts in different physics roots (Workspace and a ViewportFrame with "
+			"PhysicsEnabled, or two such frames); it is refused and does nothing",
+			kind,
+			joint.Id
+		);
 	}
 
 	void RegisterJointComponents() {
@@ -479,33 +490,45 @@ namespace engine::physics {
 	}
 
 	void SolveConstraintJoints(ecs::Store &store) {
-		ChargePhysicsWork(store, PhysicsWorkStage::Welds, 0);
+		SolveConstraintJoints(store, PrimaryScope(store));
+	}
+
+	void SolveConstraintJoints(ecs::Store &store, const PhysicsScope &scope) {
+		ChargePhysicsWork(scope, PhysicsWorkStage::Welds, 0);
 		ENGINE_PROFILE_CAT("physics.joints", core::ProfileCategory::Physics);
 
-		PhysicsWorld *world = PreparedWorldMutable(store);
+		PhysicsWorld *world = scope.World;
 		const float stepSeconds = PhysicsStepSeconds(store);
-		if (world == nullptr || !(stepSeconds > 0.0f)) {
+		if (world == nullptr || scope.Joints == nullptr || !(stepSeconds > 0.0f)) {
 			return;
 		}
-		const Entity workspace = scene::WorkspaceOf(store);
-		if (workspace == NULL_ENTITY) {
+		// The primary root solves joints only in a world with a Workspace.
+		if (scope.Root == NULL_ENTITY) {
 			return;
 		}
 
-		JointState &state = StateOf(store);
+		JointState &state = *scope.Joints;
 		state.AnchorsNext.clear();
 
 		std::vector<ActiveJoint> joints;
-		// Constraints in storage are never walked; see `scene/WorldMembership.hpp`.
-		store.Query<const scene::Constraint>().Without<scene::OutsideWorld>().Each(
-			[&](Entity owner, const scene::Constraint &joint) {
-				ChargePhysicsWork(store, PhysicsWorkStage::Welds, 1);
+		// Only this root's constraints; see `scene/WorldMembership.hpp`.
+		Scoped(store.Query<const scene::Constraint>(), scope)
+			.Each([&](Entity owner, const scene::Constraint &joint) {
+				if (!InScopeRow(store, owner, scope)) return;
+				ChargePhysicsWork(scope, PhysicsWorkStage::Welds, 1);
 				Entity part0;
 				Entity part1;
-				if (!joint.Enabled || !PhysicsJointAdmitted(store, owner) ||
+				if (!joint.Enabled || !PhysicsJointAdmitted(store, scope, owner) ||
 					!scene::JointBodies(store, joint, part0, part1) || part0 == part1 ||
-					!InWorld(store, owner) || !InWorld(store, part0) ||
-					(part1 != NULL_ENTITY && !InWorld(store, part1))) {
+					!InRoot(store, scope, owner)) {
+					return;
+				}
+				const bool inRoot =
+					InRoot(store, scope, part0) && (part1 == NULL_ENTITY || InRoot(store, scope, part1));
+				if (!inRoot) {
+					// A part another root simulates: the joint crosses roots.
+					if (Simulated(store, part0) && (part1 == NULL_ENTITY || Simulated(store, part1)))
+						ReportCrossRootJoint(scope.Joints, owner, "constraint");
 					return;
 				}
 				const scene::Attachment *attachment0 = store.Get<scene::Attachment>(joint.Attachment0);
@@ -520,8 +543,7 @@ namespace engine::physics {
 					active.Frame1 = store.Get<scene::Transform>(part1)->Frame * attachment1->Frame;
 				}
 				joints.push_back(active);
-			}
-		);
+			});
 		std::sort(joints.begin(), joints.end(), [](const ActiveJoint &a, const ActiveJoint &b) {
 			return a.Owner.Id < b.Owner.Id;
 		});
@@ -562,9 +584,9 @@ namespace engine::physics {
 			),
 			bodies.end()
 		);
-		const PhysicsWorkBudget *budget = PhysicsWorkBudgetOf(store);
+		const PhysicsWorkBudget *budget = scope.Budget;
 		for (size_t index = 1; index < bodies.size(); index++) {
-			ChargePhysicsWork(store, PhysicsWorkStage::Welds, 1);
+			ChargePhysicsWork(scope, PhysicsWorkStage::Welds, 1);
 			bodies[index] = LoadBody(store, bodies[index].Part, budget);
 		}
 
@@ -587,7 +609,7 @@ namespace engine::physics {
 			if (row.Fixed != 0.0f) Impart(bodies, row, row.Fixed);
 		}
 		for (int iteration = 0; iteration < JOINT_ITERATIONS; iteration++) {
-			ChargePhysicsWork(store, PhysicsWorkStage::Welds, rows.size());
+			ChargePhysicsWork(scope, PhysicsWorkStage::Welds, rows.size());
 			for (JointRow &row : rows) {
 				ApplyRow(bodies, row);
 			}

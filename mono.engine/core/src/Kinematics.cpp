@@ -111,6 +111,16 @@ namespace engine::core::kinematics {
 		const Vector3 toTarget = target - root;
 		const float wanted = Length(toTarget);
 		const Vector3 direction = Normalised(toTarget, Normalised(tip - root, Vector3(0, -1, 0)));
+		TwoBoneResult result;
+		// A zero-length bone leaves nothing to bend: the chain is one straight
+		// bone of the other's length, aimed at the target.
+		if (a <= EPSILON || b <= EPSILON) {
+			result.Mid = root + direction * a;
+			result.Tip = root + direction * (a + b);
+			result.Reached = std::abs(wanted - (a + b)) <= 1e-4f * std::max(1.0f, a + b);
+			if (result.Reached) result.Tip = target;
+			return result;
+		}
 		const float d = std::clamp(wanted, std::abs(a - b) + EPSILON, a + b - EPSILON);
 
 		// The bend side: the pole (or the current knee) off the root-target line.
@@ -120,7 +130,6 @@ namespace engine::core::kinematics {
 
 		const float cosine = std::clamp((a * a + d * d - b * b) / (2.0f * a * d), -1.0f, 1.0f);
 		const float sine = std::sqrt(std::max(0.0f, 1.0f - cosine * cosine));
-		TwoBoneResult result;
 		result.Mid = root + direction * (a * cosine) + bend * (a * sine);
 		result.Tip = root + direction * d;
 		result.Reached = std::abs(wanted - d) <= 1e-4f * std::max(1.0f, a + b);

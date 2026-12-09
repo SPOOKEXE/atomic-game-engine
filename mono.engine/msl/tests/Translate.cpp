@@ -53,31 +53,23 @@ namespace {
 	}
 }
 
-TEST_CASE("a compiled module translates to MSL", "[msl]") {
+TEST_CASE("a compiled module translates to MSL with main0 and SDL's resource indices", "[msl]") {
 	const Translation translation = Translate(FRAGMENT);
 
 	REQUIRE_FALSE(translation.Failed);
 	REQUIRE(translation.Error.empty());
 	REQUIRE(Mentions(translation.Source, "#include <metal_stdlib>"));
 	REQUIRE(Mentions(translation.Source, "using namespace metal;"));
-}
 
-// MSL reserves `main`. Every caller of SDL_CreateGPUShader on this format has to
-// ask for the name the translation produced, which is why the constant is
-// beside the function rather than typed out at each call site.
-TEST_CASE("the entry point is renamed to main0", "[msl]") {
-	const Translation translation = Translate(FRAGMENT);
-
+	// MSL reserves `main`. Every caller of SDL_CreateGPUShader on this format has
+	// to ask for the name the translation produced, which is why the constant is
+	// beside the function rather than typed out at each call site.
 	REQUIRE(Mentions(translation.Source, "fragment main0_out main0("));
 	REQUIRE(Mentions(translation.Source, engine::msl::ENTRY_POINT));
-}
 
-// The reason this module exists. SPIRV-Cross left to itself numbers resources in
-// id order, which for this shader puts `colourMap` at [[texture(0)]] - and SDL's
-// Metal backend binds the shadow map there.
-TEST_CASE("resources land on the indices SDL_CreateGPUShader documents", "[msl]") {
-	const Translation translation = Translate(FRAGMENT);
-
+	// The reason this module exists. SPIRV-Cross left to itself numbers resources
+	// in id order, which for this shader puts `colourMap` at [[texture(0)]] - and
+	// SDL's Metal backend binds the shadow map there.
 	REQUIRE(Mentions(translation.Source, "shadowMap [[texture(0)]]"));
 	REQUIRE(Mentions(translation.Source, "colourMap [[texture(1)]]"));
 	REQUIRE(Mentions(translation.Source, "shadowMapSmplr [[sampler(0)]]"));
@@ -87,18 +79,20 @@ TEST_CASE("resources land on the indices SDL_CreateGPUShader documents", "[msl]"
 
 // SPIRV-Cross reports by exception and one caller is a frame that has to keep
 // running. A failure is a string here or it is a crash there.
-TEST_CASE("bytes that are not SPIR-V are a diagnostic and not a throw", "[msl]") {
-	const std::vector<uint32_t> rubbish(64, 0xdeadbeefu);
-	const Translation translation = Translate(rubbish);
+TEST_CASE("bytes that are not SPIR-V, or none at all, are a diagnostic and not a throw", "[msl]") {
+	{
+		const std::vector<uint32_t> rubbish(64, 0xdeadbeefu);
+		const Translation translation = Translate(rubbish);
 
-	REQUIRE(translation.Failed);
-	REQUIRE_FALSE(translation.Error.empty());
-	REQUIRE(translation.Source.empty());
-}
+		REQUIRE(translation.Failed);
+		REQUIRE_FALSE(translation.Error.empty());
+		REQUIRE(translation.Source.empty());
+	}
 
-TEST_CASE("an empty module is refused rather than translated", "[msl]") {
-	const Translation translation = Translate({});
+	{
+		const Translation translation = Translate({});
 
-	REQUIRE(translation.Failed);
-	REQUIRE(translation.Error == "no SPIR-V to translate");
+		REQUIRE(translation.Failed);
+		REQUIRE(translation.Error == "no SPIR-V to translate");
+	}
 }

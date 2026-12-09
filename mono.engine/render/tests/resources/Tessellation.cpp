@@ -13,16 +13,14 @@ using engine::render::TessellationFactor;
 using engine::render::TessellationPlan;
 using engine::render::TessellationRequest;
 
-TEST_CASE("tessellation buffers have explicit std430-compatible layouts", "[render][tessellation]") {
+TEST_CASE("tessellation plans reserve bounded disjoint std430 output ranges", "[render][tessellation]") {
 	CHECK(sizeof(GpuTessellationVertex) == 48);
 	CHECK(sizeof(GpuTessellationPlan) == 36);
 	CHECK(TessellationPlan::VerticesPerTriangle(1) == 3);
 	CHECK(TessellationPlan::VerticesPerTriangle(4) == 15);
 	CHECK(TessellationPlan::IndicesPerTriangle(1) == 3);
 	CHECK(TessellationPlan::IndicesPerTriangle(4) == 48);
-}
 
-TEST_CASE("tessellation plans reserve bounded disjoint output ranges", "[render][tessellation]") {
 	TessellationPlan plan;
 	const TessellationCapacity capacity{18, 48, 2};
 	REQUIRE(plan.Add({12, 3, 7}, 4, 9, 2, capacity));

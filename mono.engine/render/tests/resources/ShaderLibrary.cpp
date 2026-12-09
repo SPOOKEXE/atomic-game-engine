@@ -222,21 +222,6 @@ TEST_CASE(
 	CHECK_FALSE(library.Find(name, owner)->Authored);
 }
 
-TEST_CASE(
-	"cooked material rejects fragment inputs incompatible with its fixed vertex stage",
-	"[render][shaderlibrary]"
-) {
-	ShaderLibrary library;
-	const auto wrongInput = CookedMaterial(
-		"#version 450\nlayout(location=4)in vec3 uv;layout(location=0)out vec4 c;void main(){c=vec4(uv,1.0);}"
-	);
-	const auto error =
-		library.InstallCooked(Name("wrong-input.ashader"), wrongInput, "material", Name("owner"));
-	REQUIRE(error);
-	CHECK(error->find("location 4") != std::string::npos);
-	CHECK(library.Size() == 0);
-}
-
 TEST_CASE("cooked material owner retirement releases bounded installed modules", "[render][shaderlibrary]") {
 	ShaderLibrary library;
 	const Name owner("bounded-cooked-owner");
@@ -261,21 +246,51 @@ TEST_CASE("cooked material owner retirement releases bounded installed modules",
 	CHECK_FALSE(library.InstallCooked(Name("after-retirement"), data, "material", owner));
 }
 
-TEST_CASE("cooked material rejects incompatible uniform block layouts", "[render][shaderlibrary]") {
+// A fragment that reads all four editable mesh channels at the locations
+// `opaque.vert` writes them.
+constexpr const char *CHANNELS = R"(#version 450
+layout(location = 11) in vec4 inAttribute0;
+layout(location = 12) in vec4 inAttribute1;
+layout(location = 13) in vec4 inAttribute2;
+layout(location = 14) in vec4 inAttribute3;
+layout(location = 0) out vec4 outColour;
+void main() { outColour = inAttribute0 + inAttribute1 * 0.5 + inAttribute2 * 0.25 + inAttribute3 * 0.125; }
+)";
+
+TEST_CASE(
+	"cooked material install checks its fragment against the fixed vertex stage and host blocks",
+	"[render][shaderlibrary]"
+) {
 	ShaderLibrary library;
-	const auto bad = CookedMaterial(
+	const Name owner("owner");
+
+	// An input the fixed vertex stage does not write is refused, naming the location.
+	const auto wrongInput = CookedMaterial(
+		"#version 450\nlayout(location=4)in vec3 uv;layout(location=0)out vec4 c;void main(){c=vec4(uv,1.0);}"
+	);
+	const auto inputError = library.InstallCooked(Name("wrong-input.ashader"), wrongInput, "material", owner);
+	REQUIRE(inputError);
+	CHECK(inputError->find("location 4") != std::string::npos);
+	CHECK(library.Size() == 0);
+
+	// The editable mesh channels are interpolated float4s, so a flat read is refused.
+	CHECK_FALSE(library.InstallCooked(Name("regions.ashader"), CookedMaterial(CHANNELS), "material", owner));
+	const auto flat = CookedMaterial(
+		"#version 450\nlayout(location=11)flat in vec4 a;layout(location=0)out vec4 c;void main(){c=a;}"
+	);
+	CHECK(library.InstallCooked(Name("flat.ashader"), flat, "material", owner));
+
+	const auto wrongLayout = CookedMaterial(
 		"#version 450\nlayout(set=3,binding=0)uniform Lighting{vec2 Direction;}lighting;"
 		"layout(location=0)out vec4 c;void main(){c=vec4(lighting.Direction,0,1);}"
 	);
-	const auto error = library.InstallCooked(Name("wrong-layout.ashader"), bad, "material", Name("owner"));
-	REQUIRE(error);
-	CHECK(error->find("uniform") != std::string::npos);
-}
+	const auto layoutError =
+		library.InstallCooked(Name("wrong-layout.ashader"), wrongLayout, "material", owner);
+	REQUIRE(layoutError);
+	CHECK(layoutError->find("uniform") != std::string::npos);
 
-TEST_CASE(
-	"cooked material uniform blocks match host prefix array and matrix packing", "[render][shaderlibrary]"
-) {
-	ShaderLibrary library;
+	// A prefix of the host blocks with their array and matrix packing is accepted;
+	// the same blocks with row-major matrices are not.
 	const std::string source =
 		"#version 450\nlayout(set=3,binding=0)uniform Lighting{vec4 Direction;}lighting;"
 		"layout(set=3,binding=1)uniform Lights{vec4 Position[" +
@@ -291,26 +306,28 @@ TEST_CASE(
 		"];vec4 Count;}beams;"
 		"layout(location=0)out vec4 c;void "
 		"main(){c=lighting.Direction+lights.Position[0]+beams.Light[0]*vec4(1);}";
-	const auto valid = CookedMaterial(source.c_str());
-	CHECK_FALSE(library.InstallCooked(Name("packed.ashader"), valid, "material", Name("owner")));
+	CHECK_FALSE(
+		library.InstallCooked(Name("packed.ashader"), CookedMaterial(source.c_str()), "material", owner)
+	);
 	std::string changed = source;
 	const auto matrix = changed.find("uniform Beams");
 	const auto layout = changed.rfind("layout(set=3,binding=2)", matrix);
 	changed.replace(
 		layout, std::string("layout(set=3,binding=2)").size(), "layout(set=3,binding=2,row_major)"
 	);
-	const auto wrongMatrix = CookedMaterial(changed.c_str());
-	CHECK(library.InstallCooked(Name("packed.ashader"), wrongMatrix, "material", Name("owner")));
+	CHECK(library.InstallCooked(Name("packed.ashader"), CookedMaterial(changed.c_str()), "material", owner));
 }
 
-TEST_CASE("a shader script in the world is compiled by name", "[render][shaders]") {
-	Store store = Fresh("library.script");
+TEST_CASE("every door that names a shader compiles it once by name", "[render][shaders]") {
+	Store store = Fresh("library.doors");
 	Author(store, "Toon", VALID);
-	Select(store, "Toon");
-
+	Author(store, "Regions", CHANNELS);
+	Author(store, "Sepia", VALID);
 	ShaderLibrary library;
-	REQUIRE(library.Refresh(store) == 1);
 
+	// An ImageLabel naming a shader directly is a door of its own.
+	SelectImage(store, "Toon");
+	REQUIRE(library.Refresh(store) == 1);
 	const ShaderModule *module = library.Find(Name("Toon"));
 	REQUIRE(module != nullptr);
 	REQUIRE(module->Error.empty());
@@ -319,40 +336,34 @@ TEST_CASE("a shader script in the world is compiled by name", "[render][shaders]
 	REQUIRE_FALSE(module->BuiltIn);
 	CHECK(module->Capabilities.Instructions > 0);
 	CHECK(module->Optimizations.size() == 2);
-}
 
-// A fragment that reads all four editable mesh channels at the locations
-// `opaque.vert` writes them.
-constexpr const char *CHANNELS = R"(#version 450
-layout(location = 11) in vec4 inAttribute0;
-layout(location = 12) in vec4 inAttribute1;
-layout(location = 13) in vec4 inAttribute2;
-layout(location = 14) in vec4 inAttribute3;
-layout(location = 0) out vec4 outColour;
-void main() { outColour = inAttribute0 + inAttribute1 * 0.5 + inAttribute2 * 0.25 + inAttribute3 * 0.125; }
-)";
+	// **One, not two.** A material asking for the shader its interface already
+	// asked for shares the module rather than compiling it again.
+	Select(store, "Toon");
+	REQUIRE(library.Refresh(store) == 0);
+	REQUIRE(library.Find(Name("Toon")) != nullptr);
 
-TEST_CASE("a shader script can read the editable mesh attribute channels", "[render][shaders]") {
-	Store store = Fresh("library.channels");
-	Author(store, "Regions", CHANNELS);
+	// A script may read the editable mesh attribute channels `opaque.vert` writes.
 	Select(store, "Regions");
-	ShaderLibrary library;
 	REQUIRE(library.Refresh(store) == 1);
-	const ShaderModule *module = library.Find(Name("Regions"));
+	module = library.Find(Name("Regions"));
 	REQUIRE(module != nullptr);
 	INFO(module->Error);
 	REQUIRE(module->Error.empty());
 	REQUIRE_FALSE(module->SpirV.empty());
 
-	// A cooked material is checked against the fixed vertex interface, which
-	// must name the channels as interpolated float4s.
-	CHECK_FALSE(
-		library.InstallCooked(Name("regions.ashader"), CookedMaterial(CHANNELS), "material", Name("owner"))
-	);
-	const auto flat = CookedMaterial(
-		"#version 450\nlayout(location=11)flat in vec4 a;layout(location=0)out vec4 c;void main(){c=a;}"
-	);
-	CHECK(library.InstallCooked(Name("flat.ashader"), flat, "material", Name("owner")));
+	// A world's postprocess shader goes through the same door, and switching
+	// away stops asking for it exactly as dropping a material's selection does.
+	engine::scene::SetPostProcessShader(store, Name("Sepia"));
+	REQUIRE(library.Refresh(store) == 1);
+	module = library.Find(Name("Sepia"));
+	REQUIRE(module != nullptr);
+	REQUIRE(module->Error.empty());
+	REQUIRE_FALSE(module->SpirV.empty());
+	REQUIRE_FALSE(module->BuiltIn);
+	engine::scene::SetPostProcessShader(store, Name{});
+	REQUIRE(library.Refresh(store) == 1);
+	CHECK(library.Find(Name("Sepia")) == nullptr);
 }
 
 TEST_CASE("worlds refreshed in turn keep their own shader modules", "[render][shaders]") {
@@ -372,76 +383,33 @@ TEST_CASE("worlds refreshed in turn keep their own shader modules", "[render][sh
 	CHECK(library.Find(Name("Toon"), second) == nullptr);
 }
 
-TEST_CASE("a world's postprocess shader is compiled the same door a material uses", "[render][shaders]") {
-	Store store = Fresh("library.postprocess");
-	Author(store, "Sepia", VALID);
-	engine::scene::SetPostProcessShader(store, Name("Sepia"));
+TEST_CASE("a script compiles once per edit, whichever store holds it", "[render][shaders]") {
+	Store authority = Fresh("library.authority");
+	Store replica = Fresh("library.replica");
+	const Entity toon = Author(authority, "Toon", VALID);
+	Select(authority, "Toon");
 
 	ShaderLibrary library;
-	REQUIRE(library.Refresh(store) == 1);
-
-	const ShaderModule *module = library.Find(Name("Sepia"));
-	REQUIRE(module != nullptr);
-	REQUIRE(module->Error.empty());
-	REQUIRE_FALSE(module->SpirV.empty());
-	REQUIRE_FALSE(module->BuiltIn);
-
-	// Switching away stops asking for it, exactly as dropping a material's
-	// selection does.
-	engine::scene::SetPostProcessShader(store, Name{});
-	REQUIRE(library.Refresh(store) == 1);
-	CHECK(library.Find(Name("Sepia")) == nullptr);
-}
-
-TEST_CASE(
-	"an ImageLabel's own shader is compiled by name, the same door a material uses", "[render][shaders]"
-) {
-	Store store = Fresh("library.picture");
-	Author(store, "Toon", VALID);
-	SelectImage(store, "Toon");
-
-	ShaderLibrary library;
-	REQUIRE(library.Refresh(store) == 1);
-
-	const ShaderModule *module = library.Find(Name("Toon"));
-	REQUIRE(module != nullptr);
-	REQUIRE(module->Error.empty());
-	REQUIRE_FALSE(module->SpirV.empty());
-	REQUIRE_FALSE(module->BuiltIn);
-}
-
-TEST_CASE("a material and an ImageLabel naming the same shader share one module", "[render][shaders]") {
-	Store store = Fresh("library.shared");
-	Author(store, "Toon", VALID);
-	Select(store, "Toon");
-	SelectImage(store, "Toon");
-
-	ShaderLibrary library;
-
-	// **One, not two** - the whole point of resolving both through one name
-	// space is that a scene and its interface asking for the same shader
-	// compile it once.
-	REQUIRE(library.Refresh(store) == 1);
-	REQUIRE(library.Find(Name("Toon")) != nullptr);
-}
-
-TEST_CASE("an unchanged script is not compiled twice", "[render][shaders]") {
-	Store store = Fresh("library.revision");
-	const Entity toon = Author(store, "Toon", VALID);
-	Select(store, "Toon");
-
-	ShaderLibrary library;
-	REQUIRE(library.Refresh(store) == 1);
-
+	REQUIRE(library.Refresh(authority) == 1);
 	// **The whole reason `ShaderSource::Revision` exists.** A refresh that
 	// recompiled every named shader every frame would put a GLSL front end in
 	// the frame loop, which is what the revision compare is there to avoid.
-	REQUIRE(library.Refresh(store) == 0);
+	REQUIRE(library.Refresh(authority) == 0);
+	REQUIRE(SetShaderSource(authority, toon, VALID));
+	REQUIRE(library.Refresh(authority) == 1);
 
-	REQUIRE(SetShaderSource(store, toon, VALID));
-	REQUIRE(library.Refresh(store) == 1);
+	// A replica holding identical text reuses the authority's compile, however
+	// often the two are refreshed in turn.
+	const Entity copy = Author(replica, "Toon", VALID);
+	Select(replica, "Toon");
+	for (int round = 0; round < 3; ++round) {
+		CHECK(library.Refresh(replica) == 0);
+		CHECK(library.Refresh(authority) == 0);
+	}
+	// An edit is still an edit, whichever store holds it.
+	REQUIRE(SetShaderSource(replica, copy, std::string(VALID) + "\n// edited\n"));
+	CHECK(library.Refresh(replica) == 1);
 }
-
 TEST_CASE("a broken script keeps its diagnostic and does not stop the rest", "[render][shaders]") {
 	Store store = Fresh("library.broken");
 	Author(store, "Broken", "#version 450\nvoid main() { this is not glsl }\n");
@@ -678,7 +646,7 @@ TEST_CASE(
 	}
 }
 
-TEST_CASE("a built-in is what a name resolves to when no script holds it", "[render][shaders]") {
+TEST_CASE("a built-in is the fallback for a name no script holds", "[render][shaders][reload]") {
 	const Staged staged("atomic-shaderlibrary-builtin");
 
 	// Every name the engine ships has a file, and the list is what makes those
@@ -695,57 +663,19 @@ TEST_CASE("a built-in is what a name resolves to when no script holds it", "[ren
 
 	ShaderLibrary library;
 	REQUIRE(library.Refresh(store) == 1);
-
 	const ShaderModule *module = library.Find(Name(first));
 	REQUIRE(module != nullptr);
 	REQUIRE(module->BuiltIn);
 	REQUIRE(module->Error.empty());
 	REQUIRE(module->SpirV.front() == SPIRV_MAGIC);
-
-	// A built-in cannot change while the engine runs - `glslc` compiled it
-	// during the build - so a second refresh reloads nothing.
+	const auto accepted = module->SpirV;
+	// `glslc` compiled the built-in during the build, so a second refresh reloads nothing.
 	REQUIRE(library.Refresh(store) == 0);
-}
 
-TEST_CASE("a script overrides the built-in of the same name", "[render][shaders]") {
-	const Staged staged("atomic-shaderlibrary-override");
-
-	const std::string first(BuiltInShaderNames().front());
-	staged.Write((first + ".frag").c_str(), SPIRV_MAGIC);
-
-	Store store = Fresh("library.override");
-	Select(store, first.c_str());
-
-	ShaderLibrary library;
-	REQUIRE(library.Refresh(store) == 1);
-	REQUIRE(library.Find(Name(first))->BuiltIn);
-
-	// **The order is the design.** An author's script replaces the engine's
-	// shader of that name and nothing else changes - which is what makes a
-	// built-in a default rather than a separate mechanism.
-	Author(store, first.c_str(), VALID);
-	REQUIRE(library.Refresh(store) == 1);
-
-	const ShaderModule *module = library.Find(Name(first));
-	REQUIRE(module != nullptr);
-	REQUIRE_FALSE(module->BuiltIn);
-	REQUIRE(module->SpirV.front() == SPIRV_MAGIC);
-}
-
-TEST_CASE(
-	"a failed built-in override retains its fallback and caches the attempt", "[render][shaders][reload]"
-) {
-	const Staged staged("atomic-shaderlibrary-failed-override");
-	const std::string name(BuiltInShaderNames().front());
-	staged.Write((name + ".frag").c_str(), SPIRV_MAGIC);
-	Store store = Fresh("library.failed-override");
-	Select(store, name.c_str());
-	ShaderLibrary library;
-	REQUIRE(library.Refresh(store) == 1);
-	const auto accepted = library.Find(Name(name))->SpirV;
-	const Entity source = Author(store, name.c_str(), "#version 450\ninvalid source\n");
+	// A failed override keeps the built-in and caches the attempt.
+	const Entity source = Author(store, first.c_str(), "#version 450\ninvalid source\n");
 	CHECK(library.Refresh(store) == 0);
-	const ShaderModule *module = library.Find(Name(name));
+	module = library.Find(Name(first));
 	REQUIRE(module != nullptr);
 	CHECK(module->BuiltIn);
 	CHECK(module->Authored);
@@ -753,40 +683,39 @@ TEST_CASE(
 	CHECK_FALSE(module->AttemptError.empty());
 	CHECK(module->SpirV == accepted);
 	CHECK(library.Refresh(store) == 0);
+
+	// **The order is the design.** An author's script replaces the engine's
+	// shader of that name and nothing else changes, which is what makes a
+	// built-in a default rather than a separate mechanism.
+	REQUIRE(SetShaderSource(store, source, VALID));
+	REQUIRE(library.Refresh(store) == 1);
+	module = library.Find(Name(first));
+	REQUIRE(module != nullptr);
+	REQUIRE_FALSE(module->BuiltIn);
+	REQUIRE(module->SpirV.front() == SPIRV_MAGIC);
+
 	store.Destroy(source);
 	CHECK(library.Refresh(store) == 1);
-	module = library.Find(Name(name));
+	module = library.Find(Name(first));
 	REQUIRE(module != nullptr);
 	CHECK(module->BuiltIn);
 	CHECK_FALSE(module->Authored);
 	CHECK(module->AttemptError.empty());
 	CHECK(module->SpirV == accepted);
 	CHECK(library.Refresh(store) == 0);
-}
 
-TEST_CASE("a name nothing holds is reported rather than ignored", "[render][shaders]") {
-	const Staged staged("atomic-shaderlibrary-missing");
-
-	Store store = Fresh("library.missing");
-	Select(store, "Nonexistent");
-
-	ShaderLibrary library;
-	REQUIRE(library.Refresh(store) == 1);
-
-	// **A misspelled shader is a diagnostic, not silence.** The same argument
-	// `render::MissingTexture` makes for geometry: a typo and a shader somebody
+	// **A misspelled shader is a diagnostic, not silence.** A typo and a shader
 	// deliberately left as the engine's default look identical from the frame,
-	// so the one that is a mistake has to say so somewhere.
-	const ShaderModule *module = library.Find(Name("Nonexistent"));
+	// so the one that is a mistake has to say so, and only once: a refresh per
+	// frame that re-reported it would be a log line per frame for one typo.
+	Select(store, "Nonexistent");
+	REQUIRE(library.Refresh(store) == 1);
+	module = library.Find(Name("Nonexistent"));
 	REQUIRE(module != nullptr);
 	REQUIRE(module->SpirV.empty());
 	REQUIRE_FALSE(module->Error.empty());
-
-	// Reported once. A refresh per frame that re-reported it would be a log
-	// line per frame for one typo.
 	REQUIRE(library.Refresh(store) == 0);
 }
-
 TEST_CASE("the library holds what the world asks for and nothing else", "[render][shaders]") {
 	Store store = Fresh("library.demand");
 	Author(store, "Toon", VALID);
@@ -929,26 +858,6 @@ TEST_CASE("shader owners retain independent material and lens modules", "[render
 	CHECK(library.LensSize() == 1);
 	CHECK(library.Find(name) != nullptr);
 	CHECK(library.FindLens(name) != nullptr);
-}
-
-TEST_CASE("a replica holding the same script reuses the authority's compile", "[render][shaders]") {
-	Store authority = Fresh("library.authority");
-	Store replica = Fresh("library.replica");
-	Author(authority, "Toon", VALID);
-	Select(authority, "Toon");
-	const Entity copy = Author(replica, "Toon", VALID);
-	Select(replica, "Toon");
-
-	ShaderLibrary library;
-	REQUIRE(library.Refresh(authority) == 1);
-	// Alternating stores with identical text used to recompile on every call.
-	for (int round = 0; round < 3; ++round) {
-		CHECK(library.Refresh(replica) == 0);
-		CHECK(library.Refresh(authority) == 0);
-	}
-	// An edit is still an edit, whichever store holds it.
-	REQUIRE(SetShaderSource(replica, copy, std::string(VALID) + "\n// edited\n"));
-	CHECK(library.Refresh(replica) == 1);
 }
 
 TEST_CASE("a material graph keeps its last good shader after a bad edit", "[render][shader]") {

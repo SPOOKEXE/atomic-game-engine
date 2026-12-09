@@ -11,8 +11,9 @@ Code: `mono.studio/include/studio/DeviceEmulator.hpp` (decisions),
 
 ## Using it
 
-- View > Device picks the focused panel's device. View > GUI Preview Controls
-  shows the same picker over each panel, with a Device... button for options.
+- The Emulation menu picks the device of the viewport last worked in, with
+  its options under the presets. UI > Preview sets that viewport's interface
+  scale, text scale, locale and interaction state.
 - Options: landscape (phones and tablets), native resolution, guides, recenter
   (headsets), and which input kinds the game is told it has.
 - The Viewport preset is the panel itself and emulates nothing.

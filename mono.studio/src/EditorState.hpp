@@ -11,6 +11,7 @@
 //
 // @tier L13 · client
 
+#include <engine/core/GpuTraffic.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/gui/Compile.hpp>
 #include <engine/gui/Input.hpp>
@@ -176,5 +177,8 @@ namespace studio {
 		engine::game::PreparedWorldImport PreparedWorld;
 		engine::game::GameInfo PendingUniverseOpenInfo;
 		engine::render::ShaderCompiler MaterialPreviewCompiler;
+		// The GPU Traffic panel's copy of `core::GpuTraffic`, refreshed each
+		// frame it draws unless paused.
+		engine::core::GpuTrafficSample GpuTraffic;
 	};
 }

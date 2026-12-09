@@ -61,7 +61,7 @@ namespace {
 	}
 }
 
-TEST_CASE("an announcement becomes a listing", "[network][directory]") {
+TEST_CASE("an announcement becomes a listing that dials its sender", "[network][directory]") {
 	std::vector<std::unique_ptr<Transport>> ends = Subnet();
 	const Advert advert = Sample();
 
@@ -78,15 +78,6 @@ TEST_CASE("an announcement becomes a listing", "[network][directory]") {
 	CHECK(row.Joinable());
 	CHECK(table.Find(advert.Session) != nullptr);
 	CHECK(table.Counters().Listed == 1);
-}
-
-TEST_CASE("a row dials the address the datagram came from", "[network][directory]") {
-	std::vector<std::unique_ptr<Transport>> ends = Subnet();
-	Beacon beacon(*ends[0], Sample());
-	Directory table;
-
-	beacon.Pump(0.0);
-	REQUIRE(table.Observe(*ends[1], 0.0) == 1);
 
 	// The host announced 0.0.0.0:7777 - every interface, which is a promise
 	// about nothing in particular. What it is dialed on is the address the
@@ -171,7 +162,7 @@ TEST_CASE("a session that stops announcing is forgotten", "[network][directory]"
 	CHECK(table.Counters().Forgotten == 1);
 }
 
-TEST_CASE("a private session is listed and not joinable without the key", "[network][directory]") {
+TEST_CASE("a private or full session is listed and not joinable", "[network][directory]") {
 	std::vector<std::unique_ptr<Transport>> ends = Subnet();
 
 	Advert advert = Sample();
@@ -200,18 +191,14 @@ TEST_CASE("a private session is listed and not joinable without the key", "[netw
 	CHECK(holding.Listings()[0].Authenticated);
 	CHECK(holding.Listings()[0].Joinable());
 	CHECK(holding.Counters().Locked == 0);
-}
 
-TEST_CASE("a full session is listed and not joinable", "[network][directory]") {
+	// A full session is shown rather than hidden too: somebody waiting for a
+	// slot wants to see the session is there and full.
 	Directory table;
-
-	Advert advert = Sample();
-	advert.Peers = 8;
-	advert.PeerLimit = 8;
-	REQUIRE(table.Offer(advert, Reach::Remote, {}, 0.0));
-
-	// Shown rather than hidden: somebody waiting for a slot wants to see the
-	// session is there and full.
+	Advert full = Sample();
+	full.Peers = 8;
+	full.PeerLimit = 8;
+	REQUIRE(table.Offer(full, Reach::Remote, {}, 0.0));
 	CHECK(table.Listings().size() == 1);
 	CHECK_FALSE(table.Listings()[0].Joinable());
 }

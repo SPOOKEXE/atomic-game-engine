@@ -26,6 +26,8 @@
 //   engine/raindrops ApplyRainDrops, drops drawn as lenses (brings engine/wet)
 //
 // The last three are included only when asked, since each declares a sampler.
+//   engine/wrinkle   folds shaded from a Tension channel (`WrinkleHeight`,
+//                    `WrinkleNormal`, `TensionAxis`, `TensionDebugColour`)
 //
 // Text in, text out: nothing here touches a device or a store.
 //

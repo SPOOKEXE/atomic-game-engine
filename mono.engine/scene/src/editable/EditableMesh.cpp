@@ -1,8 +1,8 @@
 #include "editable/EditablePackingProperties.hpp"
+#include "editable/SavedBlob.hpp"
 
 #include <engine/collision/ConvexHull.hpp>
 #include <engine/collision/TriangleMesh.hpp>
-#include <engine/core/Base64.hpp>
 #include <engine/core/Bytes.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
@@ -231,8 +231,10 @@ namespace engine::scene {
 		//
 		// A mesh built by a script is rebuilt by the script, but one written by
 		// a tool - an imported terrain - has no script to rebuild it, so its
-		// arrays are saved as one property. The text is `atomic-mesh-1:` and the
-		// base64 of: vertex count, index count, a flags byte (bit 0 normals,
+		// arrays are saved as one property. The text is `atomic-mesh-2:` and the
+		// base64 of a zstd frame of the bytes below, and `atomic-mesh-1:` and the
+		// base64 of the bytes themselves is read too (see SavedBlob.hpp). The
+		// bytes are: vertex count, index count, a flags byte (bit 0 normals,
 		// 1 UVs, 2 colours, 3 alphas, 4 skin, 5 to 7 attribute channels 0 to 2),
 		// then each present array as little-endian floats and the indices as
 		// u32. Skin is four u16 slots then four f32 weights per vertex. Sections
@@ -240,6 +242,12 @@ namespace engine::scene {
 		// tag byte: 1 is channel 3, 2 is one u32 weld per vertex.
 
 		constexpr std::string_view GEOMETRY_PREFIX = "atomic-mesh-1:";
+		constexpr std::string_view PACKED_GEOMETRY_PREFIX = "atomic-mesh-2:";
+		// The largest decoded geometry: the 9-byte header, every per-vertex
+		// array (30 floats, four u16 joints counted as two), channel 3 and a
+		// weld per vertex, the indices and the two section tags.
+		constexpr size_t MAXIMUM_GEOMETRY_BYTES = 9 + size_t(MAXIMUM_EDITABLE_MESH_VERTICES) * (30 * 4 + 16 + 4) +
+												  size_t(MAXIMUM_EDITABLE_MESH_INDICES) * 4 + 2;
 		std::string EncodeGeometry(const EditableMesh &mesh) {
 			const size_t vertices = mesh.Positions.size();
 			const bool normals = mesh.Normals.size() == vertices;
@@ -321,13 +329,13 @@ namespace engine::scene {
 				for (const uint32_t weld : mesh.Welds)
 					writer.WriteUInt32(weld);
 			}
-			return std::string(GEOMETRY_PREFIX) + core::EncodeBase64(writer.Bytes());
+			return detail::EncodeSavedBlob(PACKED_GEOMETRY_PREFIX, writer.Bytes());
 		}
 
 		bool DecodeGeometry(std::string_view text, EditableMeshGeometry &out, std::vector<uint32_t> &welds) {
-			if (!text.starts_with(GEOMETRY_PREFIX)) return false;
 			std::vector<std::byte> bytes;
-			if (!core::DecodeBase64(text.substr(GEOMETRY_PREFIX.size()), bytes)) return false;
+			if (!detail::DecodeSavedBlob(text, GEOMETRY_PREFIX, PACKED_GEOMETRY_PREFIX, MAXIMUM_GEOMETRY_BYTES, bytes))
+				return false;
 			core::ByteReader reader(bytes);
 			const uint32_t vertices = reader.ReadUInt32();
 			const uint32_t indices = reader.ReadUInt32();
@@ -513,6 +521,21 @@ namespace engine::scene {
 			for (const ecs::PropertyDescriptor &property : ecs::Classes::Describe(editableMesh).Properties)
 				(void)ecs::Classes::SetPropertiesTag(editableMesh, property.Spelling, core::Name("Geometry"));
 			(void)ecs::Classes::SetPropertiesTag(editableMesh, "ContentId", core::Name("Identity"));
+			constexpr ecs::PropertyDoc MESH_PROPERTY_DOCS[] = {
+				{"VertexCount", "Vertices in the mesh, read-only."},
+				{"TriangleCount", "Triangles in the mesh, read-only."},
+				{"ContentId", "The content name a MeshPart's MeshId uses to draw this mesh, read-only."},
+				{"Geometry", "The whole mesh as saved text, for documents; scripts use SetGeometry."},
+				{"PackingFormat",
+				 "Encoding of the selected vertex attributes in the draw copy; collision keeps full floats."},
+				{"PackingAttributes",
+				 "Bit set of attributes PackingFormat applies to: 1 position, 2 normal, 4 UV, 8 colour, 16 "
+				 "alpha."},
+				{"PackingMinimum", "Value mapped to an integer format's lowest code; lower values saturate."},
+				{"PackingMaximum",
+				 "Value mapped to an integer format's highest code; higher values saturate."},
+			};
+			ecs::Classes::Document(editableMesh, MESH_PROPERTY_DOCS);
 			return editableMesh;
 		}
 	}

@@ -16,7 +16,9 @@
 #include <engine/scene/characters/Skinning.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <optional>
 #include <vector>
 
 namespace engine::game {
@@ -26,6 +28,28 @@ namespace engine::game {
 			ecs::Entity Rig;
 			core::CFrame Local;
 		};
+
+		constexpr size_t PRIORITIES = static_cast<size_t>(scene::AnimationPriority::Override) + 1;
+
+		// The weighted movement of one priority's tracks this tick.
+		struct PriorityMove {
+			core::Vector3 Translation;
+			float Yaw = 0.0f;
+			float Weight = 0.0f;
+		};
+
+		// Whether a track's mask, if it has one, reaches the root joint. A
+		// mask naming a bone the rig lacks reaches nothing, as the pose
+		// evaluator reads it.
+		bool ReachesRoot(const ecs::Store &store, ecs::Entity track, ecs::Entity rig) {
+			const scene::AnimationTrackLayer *layer = store.Get<scene::AnimationTrackLayer>(track);
+			if (layer == nullptr || layer->Mask.empty()) {
+				return true;
+			}
+			const std::optional<scene::AnimationJointMask> mask =
+				scene::CompileAnimationMask(store, rig, layer->Mask, layer->MaskDescendants);
+			return mask.has_value() && mask->test(0);
+		}
 
 		// Decodes a world-owned clip once per revision into its root curve and
 		// timeline, or null when the buffer holds nothing readable.
@@ -210,8 +234,9 @@ namespace engine::game {
 
 		// Gathered first and applied after, so no placement changes under the walk.
 		std::vector<RigMove> moves;
-		// Root motion moves a rig in Workspace; a template in storage holds still.
-		store.Query<const scene::Animator>().Without<scene::OutsideWorld>().Each([&](ecs::Entity animator,
+		// Root motion moves exactly the rigs the pose evaluator samples: one in
+		// Workspace or a ViewportFrame moves, a template in storage holds still.
+		store.Query<const scene::Animator>().Without<scene::Unpresented>().Each([&](ecs::Entity animator,
 																					 const scene::Animator
 																						 &driver) {
 			if (!driver.RootMotion || !(driver.RootMotionWeight > 0.0f)) {
@@ -223,11 +248,12 @@ namespace engine::game {
 				return;
 			}
 
-			// Tracks blend by weight, normalised once their weights pass one, the
-			// way a single layer of the pose evaluator blends them.
-			core::Vector3 translation;
-			float yaw = 0.0f;
-			float total = 0.0f;
+			// Tracks blend as the pose evaluator blends joint 0: normalised
+			// within a priority, each priority over the ones below it in
+			// proportion to its weight, and a track whose mask leaves joint 0
+			// out moves nothing.
+			std::array<PriorityMove, PRIORITIES> layers{};
+			bool any = false;
 			store.EachDescendant(animator, [&](ecs::Entity entity) {
 				const scene::AnimationTrack *track = store.Get<scene::AnimationTrack>(entity);
 				// An additive track offsets a pose and never moves the body.
@@ -237,24 +263,36 @@ namespace engine::game {
 				}
 				const float weight = std::clamp(track->Weight, 0.0f, 1.0f);
 				const scene::AnimationClip *reference = store.Get<scene::AnimationClip>(track->Clip);
-				if (!(weight > 0.0f) || reference == nullptr || !scene::ClipFitsRig(*reference, *skeleton)) {
+				if (!(weight > 0.0f) || reference == nullptr || !scene::ClipFitsRig(*reference, *skeleton) ||
+					!ReachesRoot(store, entity, rig)) {
 					return;
 				}
 				const scene::RootMotionCurve *curve = CurveFor(store, clips, *reference);
 				if (curve == nullptr) {
 					return;
 				}
-				const scene::AnimationTrack next = scene::AdvancedAnimationTrack(*track, delta);
-				const core::CFrame moved =
-					scene::RootMotionBetween(*curve, track->Looped, track->TimePosition, next.TimePosition);
-				translation = translation + moved.Position * weight;
-				yaw += scene::RootMotionYaw(moved) * weight;
-				total += weight;
+				const scene::AnimationTrackStep step = scene::PlannedAnimationTrackStep(store, entity, delta);
+				const core::CFrame moved = scene::RootMotionBetween(*curve, track->Looped, step.From, step.To);
+				PriorityMove &layer = layers[static_cast<size_t>(track->Priority) % PRIORITIES];
+				layer.Translation = layer.Translation + moved.Position * weight;
+				layer.Yaw += scene::RootMotionYaw(moved) * weight;
+				layer.Weight += weight;
+				any = true;
 			});
-			if (!(total > 0.0f)) {
+			if (!any) {
 				return;
 			}
-			const float scale = std::clamp(driver.RootMotionWeight, 0.0f, 1.0f) / std::max(total, 1.0f);
+			core::Vector3 translation;
+			float yaw = 0.0f;
+			for (const PriorityMove &layer : layers) {
+				if (!(layer.Weight > 0.0f)) {
+					continue;
+				}
+				const float share = std::min(layer.Weight, 1.0f);
+				translation = translation + (layer.Translation * (1.0f / layer.Weight) - translation) * share;
+				yaw += (layer.Yaw / layer.Weight - yaw) * share;
+			}
+			const float scale = std::clamp(driver.RootMotionWeight, 0.0f, 1.0f);
 			core::CFrame local = core::CFrame::FromAxisAngle(core::Vector3::YAxis, yaw * scale);
 			local.Position = translation * (scale * skeleton->PoseScale);
 			moves.push_back(RigMove{rig, local});

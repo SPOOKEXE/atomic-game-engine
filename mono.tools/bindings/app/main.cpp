@@ -674,12 +674,22 @@ declare extern type Color3 with
 	R: number
 	G: number
 	B: number
+	-- Hue, saturation and value, each in `[0, 1]`.
+	function ToHSV(self): (number, number, number)
+	-- Six lower-case hex digits, no `#`.
+	function ToHex(self): string
+	function Lerp(self, goal: Color3, alpha: number): Color3
 end
 
 declare Color3: {
 	new: (r: number?, g: number?, b: number?) -> Color3,
 	-- 0-255, the way an author reads a colour off a palette.
 	fromRGB: (r: number?, g: number?, b: number?) -> Color3,
+	-- Hue, saturation and value in `[0, 1]`; hue wraps.
+	fromHSV: (hue: number, saturation: number, value: number) -> Color3,
+	-- `rrggbb` or `rgb`, with or without `#`. Raises for anything else.
+	fromHex: (hex: string) -> Color3,
+	toHSV: (color: Color3) -> (number, number, number),
 }
 
 -- `CFrame * Vector3` takes a point into the frame's space and is the other half
@@ -2458,20 +2468,20 @@ end
 -- door used to keep its own list beside the tags, and that list goes stale the
 -- first time one is destroyed.
 --
--- **`Tags` is a `BasePart` component**, so `AddTag` on a `Folder` answers
--- `false` rather than raising - the same answer `Instance:AddTag` gives.
+-- Any instance can carry tags, a `Folder` as much as a part.
 --
--- No `GetInstanceAddedSignal`: nothing records that a tag changed, so a signal
--- here would never fire, and one that never fires reads as a broken engine.
--- `CollectionService.cpp` says what closing that would take.
+-- The signals fire at the next frame barrier for edits made on this machine.
+-- A replica, an undo that restores a tag set and a destroyed instance fire
+-- nothing; `CollectionService.cpp` says why.
 declare extern type CollectionService with
 	-- The same call `Instance:AddTag` makes, so which side a script spells it
-	-- from cannot change what happens. `false` when the instance carries no
-	-- tags and when this world's thirty-two tags are all spoken for.
+	-- from cannot change what happens. `false` only when this world's
+	-- thirty-two tags are all held by something.
 	function AddTag(self, instance: Instance, tag: string): boolean
 
 	-- The tag's *name* stays registered in this world afterwards, so
-	-- `GetAllTags` still lists one nothing carries.
+	-- `GetAllTags` still lists one nothing carries, until a full table
+	-- reclaims it for a new name.
 	function RemoveTag(self, instance: Instance, tag: string): boolean
 	function HasTag(self, instance: Instance, tag: string): boolean
 
@@ -2488,6 +2498,21 @@ declare extern type CollectionService with
 
 	-- Every tag this world has registered, sorted, carried or not.
 	function GetAllTags(self): { string }
+
+	-- Fires with the instance when it gains or loses this one tag.
+	function GetInstanceAddedSignal(self, tag: string): InstanceSignal
+	function GetInstanceRemovedSignal(self, tag: string): InstanceSignal
+
+	-- Fire with the name when a tag is first registered, and when a full
+	-- table reclaims it.
+	TagAdded: TagSignal
+	TagRemoved: TagSignal
+end
+
+-- `CollectionService.TagAdded` and `TagRemoved`, called with the tag's name.
+declare extern type TagSignal with
+	function Connect(self, handler: (tag: string) -> ()): RBXScriptConnection
+	function Once(self, handler: (tag: string) -> ()): RBXScriptConnection
 end
 
 -- JSON, a GUID and a URL escape - and **no `RequestAsync`, `GetAsync` or
@@ -3236,7 +3261,8 @@ declare task: {
 				out << "\tread IsDebuggable: boolean\n";
 				out << "\tDeactivation: GuiSignal\n";
 				out << "\tUnloading: GuiSignal\n";
-				out << "\tfunction CreateToolbar(self, name: string): PluginToolbar\n";
+				// `tab` joins another plugin's toolbar tab: "<plugin id>/<toolbar id>".
+				out << "\tfunction CreateToolbar(self, name: string, tab: string?): PluginToolbar\n";
 				out << "\tfunction CreatePluginAction(self, actionId: string, text: string, statusTip: "
 					   "string, "
 					   "iconName: string?, allowBinding: boolean?): PluginAction\n";
@@ -3312,6 +3338,8 @@ declare task: {
 			}
 			if (name == "DockWidgetPluginGui") {
 				out << "\tTitle: string\n";
+				// A section name lists the widget in Studio's Window menu.
+				out << "\tWindowsMenuSection: string\n";
 				out << "\tfunction BindToClose(self, callback: (() -> ())?): ()\n";
 			}
 
@@ -3617,6 +3645,10 @@ declare task: {
 				// ClothLattice: particles counted from column 0, row 0; push and
 				// place change this side's simulation only.
 				out << "\tfunction GetParticles(self): { Vector3 }\n";
+				// ClothStrand: its points in its parent's frame, at most 64.
+				out << "\tfunction SetPoints(self, points: { Vector3 }): ()\n";
+				out << "\tfunction GetPoints(self): { Vector3 }\n";
+				out << "\tfunction GetParticleUVs(self): { Vector3 }\n";
 				out << "\tfunction GetParticle(self, column: number, row: number): Vector3?\n";
 				out << "\tfunction PushParticle(self, column: number, row: number, velocity: Vector3): "
 					   "boolean\n";
@@ -3656,6 +3688,16 @@ declare task: {
 				out << "\tfunction GetLatticeNodes(self, region: number): { Vector3 }\n";
 				out << "\tfunction SetRestOffsets(self, region: number, direction: Vector3, offsets: { Vector3 }): "
 					   "boolean\n";
+				// The post-skin stage: a part's drawn vertices after its deformers,
+				// and a SkinContact's contacts, as last read back.
+				out << "\tfunction GetDeformedPositionsAsync(self): { Vector3 }\n";
+				out << "\tfunction GetDeformedAttributesAsync(self, channel: number): { number }\n";
+				out << "\tfunction GetDeformedReadTime(self): number\n";
+				out << "\tfunction GetContacts(self): { { Contactor: string, Point: Vector3, "
+					   "Normal: Vector3, Depth: number, Pressure: number } }\n";
+				out << "\tfunction GetContactors(self): { Instance }\n";
+				// Fires on a SkinContact with each contactor that begins pressing it.
+				out << "\tTouched: InstanceSignal\n";
 				// MeshTracker: indices count from 0; Track* creates the child.
 				out << "\tfunction TrackVertex(self, vertex: number): Instance\n";
 				out << "\tfunction TrackTriangle(self, triangle: number, weights: Vector3?, normalOffset: "
@@ -4245,6 +4287,11 @@ declare interface Color3 {
 	readonly G: number;
 	readonly B: number;
 	Equals(other: Color3): boolean;
+	// `[hue, saturation, value]`, each in `[0, 1]`.
+	ToHSV(): [number, number, number];
+	// Six lower-case hex digits, no `#`.
+	ToHex(): string;
+	Lerp(goal: Color3, alpha: number): Color3;
 }
 
 declare interface CFrame {
@@ -4315,6 +4362,11 @@ declare const Color3: {
 	new: (r?: number, g?: number, b?: number) => Color3;
 	// 0-255, the way an author reads a colour off a palette.
 	fromRGB: (r?: number, g?: number, b?: number) => Color3;
+	// Hue, saturation and value in `[0, 1]`; hue wraps.
+	fromHSV: (hue: number, saturation: number, value: number) => Color3;
+	// `rrggbb` or `rgb`, with or without `#`. Throws for anything else.
+	fromHex: (hex: string) => Color3;
+	toHSV: (color: Color3) => [number, number, number];
 };
 
 declare const CFrame: {
@@ -5962,15 +6014,14 @@ declare interface DataSceneService {
 
 // What carries a tag, which is the half `Instance.AddTag` cannot answer.
 //
-// No `GetInstanceAddedSignal`: nothing records that a tag changed, so a signal
-// here would never fire, and one that never fires reads as a broken engine.
+// The signals fire at the next frame barrier for edits made on this machine,
+// matching the Luau half.
 declare interface CollectionService {
-	// False when the instance carries no tags and when this world's thirty-two
-	// tags are all spoken for.
+	// False only when this world's thirty-two tags are all held by something.
 	AddTag(instance: Instance, tag: string): boolean;
 
 	// The tag's name stays registered afterwards, so `GetAllTags` still lists
-	// one nothing carries.
+	// one nothing carries, until a full table reclaims it.
 	RemoveTag(instance: Instance, tag: string): boolean;
 	HasTag(instance: Instance, tag: string): boolean;
 
@@ -5980,6 +6031,17 @@ declare interface CollectionService {
 
 	GetTags(instance: Instance): string[];
 	GetAllTags(): string[];
+
+	GetInstanceAddedSignal(tag: string): InstanceSignal;
+	GetInstanceRemovedSignal(tag: string): InstanceSignal;
+	readonly TagAdded: TagSignal;
+	readonly TagRemoved: TagSignal;
+}
+
+// `CollectionService.TagAdded` and `TagRemoved`, called with the tag's name.
+declare interface TagSignal {
+	Connect(handler: (tag: string) => void): RBXScriptConnection;
+	Once(handler: (tag: string) => void): RBXScriptConnection;
 }
 
 // JSON, a GUID and a URL escape - and **no `RequestAsync`, `GetAsync` or
@@ -6734,6 +6796,9 @@ declare const task: {
 
 				// ClothLattice, matching the Luau half.
 				out << "\tGetParticles(): Vector3[];\n";
+				out << "\tSetPoints(points: Vector3[]): void;\n";
+				out << "\tGetPoints(): Vector3[];\n";
+				out << "\tGetParticleUVs(): Vector3[];\n";
 				out << "\tGetParticle(column: number, row: number): Vector3 | undefined;\n";
 				out << "\tPushParticle(column: number, row: number, velocity: Vector3): boolean;\n";
 				out << "\tPlaceParticle(column: number, row: number, position: Vector3): boolean;\n";
@@ -6766,6 +6831,14 @@ declare const task: {
 				out << "\tGetVolumeRatio(): number | undefined;\n";
 				out << "\tGetLatticeNodes(region: number): Vector3[];\n";
 				out << "\tSetRestOffsets(region: number, direction: Vector3, offsets: Vector3[]): boolean;\n";
+				// The post-skin stage, matching the Luau half.
+				out << "\tGetDeformedPositionsAsync(): Vector3[];\n";
+				out << "\tGetDeformedAttributesAsync(channel: number): number[];\n";
+				out << "\tGetDeformedReadTime(): number;\n";
+				out << "\tGetContacts(): { Contactor: string; Point: Vector3; Normal: Vector3; "
+					   "Depth: number; Pressure: number }[];\n";
+				out << "\tGetContactors(): Instance[];\n";
+				out << "\treadonly Touched: InstanceSignal;\n";
 				// MeshTracker, matching the Luau half.
 				out << "\tTrackVertex(vertex: number): Instance;\n";
 				out << "\tTrackTriangle(triangle: number, weights?: Vector3, normalOffset?: number): "
@@ -7049,7 +7122,7 @@ declare const task: {
 				out << "\treadonly IsDebuggable: boolean;\n";
 				out << "\treadonly Deactivation: GuiSignal;\n";
 				out << "\treadonly Unloading: GuiSignal;\n";
-				out << "\tCreateToolbar(name: string): PluginToolbar;\n";
+				out << "\tCreateToolbar(name: string, tab?: string): PluginToolbar;\n";
 				out << "\tCreatePluginAction(actionId: string, text: string, statusTip: string, iconName?: "
 					   "string, allowBinding?: boolean): PluginAction;\n";
 				out << "\tCreatePluginMenu(id: string, title?: string, icon?: string): PluginMenu;\n";
@@ -7111,6 +7184,7 @@ declare const task: {
 			}
 			if (name == "DockWidgetPluginGui") {
 				out << "\tTitle: string;\n";
+				out << "\tWindowsMenuSection: string;\n";
 				out << "\tBindToClose(callback?: () => void): void;\n";
 			}
 			if (name == "PluginMenu") {

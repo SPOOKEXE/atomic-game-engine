@@ -116,87 +116,97 @@ TEST_CASE("a real MPEG stream decodes to its own shape", "[engine][audio][mp3]")
 	CHECK(decoded->Peak() < 0.0892f);
 }
 
-TEST_CASE("an ID3v2 tag in front of the audio is skipped", "[engine][audio][mp3]") {
-	// The case this is really about: a tag carrying cover art carries a JPEG,
-	// and a JPEG contains frame syncs. A decoder hunting for its first sync
-	// through one would sometimes start decoding an image.
-	std::vector<uint8_t> tagged = Id3v2(64);
-	tagged.resize(tagged.size() + 64, 0xFF); // A body that is nothing but syncs.
-	tagged.insert(tagged.end(), TONE.begin(), TONE.end());
+TEST_CASE("an ID3v2 tag is skipped by the length it really has", "[engine][audio][mp3]") {
+	// An ID3v2 tag in front of the audio is skipped.
+	{
+		// The case this is really about: a tag carrying cover art carries a JPEG,
+		// and a JPEG contains frame syncs. A decoder hunting for its first sync
+		// through one would sometimes start decoding an image.
+		std::vector<uint8_t> tagged = Id3v2(64);
+		tagged.resize(tagged.size() + 64, 0xFF); // A body that is nothing but syncs.
+		tagged.insert(tagged.end(), TONE.begin(), TONE.end());
 
-	CHECK(IsMp3(Bytes(tagged)));
-	const auto decoded = DecodeMp3(Bytes(tagged));
-	REQUIRE(decoded.has_value());
-	CHECK(decoded->Format().SampleRate == 44100);
-	CHECK(decoded->Frames() == 8064);
-}
+		CHECK(IsMp3(Bytes(tagged)));
+		const auto decoded = DecodeMp3(Bytes(tagged));
+		REQUIRE(decoded.has_value());
+		CHECK(decoded->Format().SampleRate == 44100);
+		CHECK(decoded->Frames() == 8064);
+	}
 
-TEST_CASE("an ID3v2 footer flag adds a second header to the skip", "[engine][audio][mp3]") {
-	std::vector<uint8_t> tagged = Id3v2(16, 0x10);
-	tagged.resize(tagged.size() + 16, 0x00);
-	tagged.resize(tagged.size() + 10, 0x00); // The footer itself.
-	tagged.insert(tagged.end(), TONE.begin(), TONE.end());
+	// An ID3v2 footer flag adds a second header to the skip.
+	{
+		std::vector<uint8_t> tagged = Id3v2(16, 0x10);
+		tagged.resize(tagged.size() + 16, 0x00);
+		tagged.resize(tagged.size() + 10, 0x00); // The footer itself.
+		tagged.insert(tagged.end(), TONE.begin(), TONE.end());
 
-	const auto decoded = DecodeMp3(Bytes(tagged));
-	REQUIRE(decoded.has_value());
-	CHECK(decoded->Frames() == 8064);
-}
+		const auto decoded = DecodeMp3(Bytes(tagged));
+		REQUIRE(decoded.has_value());
+		CHECK(decoded->Frames() == 8064);
+	}
 
-TEST_CASE("a tag length that is not syncsafe is not believed", "[engine][audio][mp3]") {
-	// A high bit set in a length byte means this is not a syncsafe integer, so
-	// it is not a length. Jumping by it would skip up to twice as far as the
-	// tag actually runs - which on a real file lands inside the audio.
-	std::vector<uint8_t> tagged{'I', 'D', '3', 4, 0, 0, 0x80, 0x00, 0x00, 0x00};
-	tagged.insert(tagged.end(), TONE.begin(), TONE.end());
+	// A tag length that is not syncsafe is not believed.
+	{
+		// A high bit set in a length byte means this is not a syncsafe integer, so
+		// it is not a length. Jumping by it would skip up to twice as far as the
+		// tag actually runs - which on a real file lands inside the audio.
+		std::vector<uint8_t> tagged{'I', 'D', '3', 4, 0, 0, 0x80, 0x00, 0x00, 0x00};
+		tagged.insert(tagged.end(), TONE.begin(), TONE.end());
 
-	const auto decoded = DecodeMp3(Bytes(tagged));
-	REQUIRE(decoded.has_value());
-	CHECK(decoded->Frames() == 8064);
-}
+		const auto decoded = DecodeMp3(Bytes(tagged));
+		REQUIRE(decoded.has_value());
+		CHECK(decoded->Frames() == 8064);
+	}
 
-TEST_CASE("a tag that runs past the end leaves nothing to decode", "[engine][audio][mp3]") {
-	std::vector<uint8_t> tagged = Id3v2(1024 * 1024);
-	tagged.insert(tagged.end(), TONE.begin(), TONE.end());
+	// A tag that runs past the end leaves nothing to decode.
+	{
+		std::vector<uint8_t> tagged = Id3v2(1024 * 1024);
+		tagged.insert(tagged.end(), TONE.begin(), TONE.end());
 
-	// Refused rather than clamped back to somewhere inside the audio: a file
-	// that is a truncated tag and no audio has no sound in it, and inventing a
-	// start offset would decode from the middle of a frame.
-	CHECK_FALSE(DecodeMp3(Bytes(tagged)).has_value());
+		// Refused rather than clamped back to somewhere inside the audio: a file
+		// that is a truncated tag and no audio has no sound in it, and inventing a
+		// start offset would decode from the middle of a frame.
+		CHECK_FALSE(DecodeMp3(Bytes(tagged)).has_value());
+	}
 }
 
 TEST_CASE("what is not an MPEG stream is refused", "[engine][audio][mp3]") {
-	const std::vector<uint8_t> empty;
-	CHECK_FALSE(IsMp3(Bytes(empty)));
-	CHECK_FALSE(DecodeMp3(Bytes(empty)).has_value());
+	// What is not an MPEG stream is refused.
+	{
+		const std::vector<uint8_t> empty;
+		CHECK_FALSE(IsMp3(Bytes(empty)));
+		CHECK_FALSE(DecodeMp3(Bytes(empty)).has_value());
 
-	// A WAV. The two decoders sit beside each other and a caller picking the
-	// wrong one must get nothing rather than noise at full volume.
-	const std::vector<uint8_t> riff{'R', 'I', 'F', 'F', 4, 0, 0, 0, 'W', 'A', 'V', 'E'};
-	CHECK_FALSE(IsMp3(Bytes(riff)));
-	CHECK_FALSE(DecodeMp3(Bytes(riff)).has_value());
+		// A WAV. The two decoders sit beside each other and a caller picking the
+		// wrong one must get nothing rather than noise at full volume.
+		const std::vector<uint8_t> riff{'R', 'I', 'F', 'F', 4, 0, 0, 0, 'W', 'A', 'V', 'E'};
+		CHECK_FALSE(IsMp3(Bytes(riff)));
+		CHECK_FALSE(DecodeMp3(Bytes(riff)).has_value());
 
-	const std::vector<uint8_t> text(4096, 'a');
-	CHECK_FALSE(IsMp3(Bytes(text)));
-	CHECK_FALSE(DecodeMp3(Bytes(text)).has_value());
-}
+		const std::vector<uint8_t> text(4096, 'a');
+		CHECK_FALSE(IsMp3(Bytes(text)));
+		CHECK_FALSE(DecodeMp3(Bytes(text)).has_value());
+	}
 
-TEST_CASE("a sync word alone is not a stream", "[engine][audio][mp3]") {
-	// Eleven set bits occur once in every 2048 random byte pairs, so the sync
-	// test alone finds one in any few kilobytes of anything. The reserved
-	// version and layer encodings are most of what separates a frame from a
-	// coincidence.
-	const std::vector<uint8_t> reservedVersion{0xFF, 0xE8, 0x00, 0x00};
-	CHECK_FALSE(IsMp3(Bytes(reservedVersion)));
+	// A sync word alone is not a stream.
+	{
+		// Eleven set bits occur once in every 2048 random byte pairs, so the sync
+		// test alone finds one in any few kilobytes of anything. The reserved
+		// version and layer encodings are most of what separates a frame from a
+		// coincidence.
+		const std::vector<uint8_t> reservedVersion{0xFF, 0xE8, 0x00, 0x00};
+		CHECK_FALSE(IsMp3(Bytes(reservedVersion)));
 
-	const std::vector<uint8_t> reservedLayer{0xFF, 0xF9, 0x00, 0x00};
-	CHECK_FALSE(IsMp3(Bytes(reservedLayer)));
+		const std::vector<uint8_t> reservedLayer{0xFF, 0xF9, 0x00, 0x00};
+		CHECK_FALSE(IsMp3(Bytes(reservedLayer)));
 
-	// A plausible header and nothing behind it decodes to no samples, which is
-	// a refusal rather than an empty buffer - an empty sound plays silently
-	// and looks like a working one.
-	const std::vector<uint8_t> headerOnly{0xFF, 0xFB, 0x10, 0x64};
-	CHECK(IsMp3(Bytes(headerOnly)));
-	CHECK_FALSE(DecodeMp3(Bytes(headerOnly)).has_value());
+		// A plausible header and nothing behind it decodes to no samples, which is
+		// a refusal rather than an empty buffer - an empty sound plays silently
+		// and looks like a working one.
+		const std::vector<uint8_t> headerOnly{0xFF, 0xFB, 0x10, 0x64};
+		CHECK(IsMp3(Bytes(headerOnly)));
+		CHECK_FALSE(DecodeMp3(Bytes(headerOnly)).has_value());
+	}
 }
 
 TEST_CASE("a truncated stream keeps the frames that arrived whole", "[engine][audio][mp3]") {

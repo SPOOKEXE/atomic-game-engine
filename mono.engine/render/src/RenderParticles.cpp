@@ -9,6 +9,7 @@
 #include "RenderTypes.hpp"
 #include "RendererState.hpp"
 #include "RendererTestHooks.hpp"
+#include "diagnostics/GpuTransfers.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "presentation/ParticleWork.hpp"
 #include "weather/RainGpu.hpp"
@@ -440,7 +441,7 @@ namespace engine::render {
 		if (Particles.States != nullptr) {
 			// A changed declared capacity is exceptional, but the old pool can still
 			// be referenced by queued frames. Drain it before replacing either half.
-			SDL_WaitForGPUIdle(Device);
+			gpu::WaitForIdle(Device, "particle pool growth");
 			gpu::ReleaseBuffer(Device, Particles.States);
 			if (Particles.StateStaging != nullptr) {
 				gpu::ReleaseTransferBuffer(Device, Particles.StateStaging);
@@ -497,7 +498,7 @@ namespace engine::render {
 		if (SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(command)) {
 			const SDL_GPUTransferBufferLocation source{Particles.StateStaging, 0};
 			const SDL_GPUBufferRegion destination{Particles.States, 0, info.size};
-			SDL_UploadToGPUBuffer(copy, &source, &destination, false);
+			gpu::UploadBuffer(copy, &source, &destination, false, "particle states");
 			SDL_EndGPUCopyPass(copy);
 		} else {
 			ENGINE_ERROR("particle state pool: could not begin clear pass: {}", SDL_GetError());
@@ -593,7 +594,7 @@ namespace engine::render {
 		}
 		const SDL_GPUTransferBufferLocation source{runtimeStaging, 0};
 		const SDL_GPUBufferRegion destination{emitterRuntime, 0, info.size};
-		SDL_UploadToGPUBuffer(copy, &source, &destination, false);
+		gpu::UploadBuffer(copy, &source, &destination, false, "particle emitter runtime");
 
 		// Runtime counters are authored by the device. Re-uploading the parameter
 		// tables after growth is safe because the host owns them, but clearing these
@@ -807,7 +808,7 @@ namespace engine::render {
 		}
 		const SDL_GPUTransferBufferLocation source{staging, 0};
 		const SDL_GPUBufferRegion destination{next, 0, bytes};
-		SDL_UploadToGPUBuffer(copy, &source, &destination, false);
+		gpu::UploadBuffer(copy, &source, &destination, false, "particle timelines");
 		SDL_EndGPUCopyPass(copy);
 		gpu::ReleaseTransferBuffer(Device, staging);
 		if (pool.Timeline != nullptr) gpu::ReleaseBuffer(Device, pool.Timeline);
@@ -907,7 +908,7 @@ namespace engine::render {
 				}
 				const SDL_GPUTransferBufferLocation source{from, offset};
 				const SDL_GPUBufferRegion destination{to, offset, bytes};
-				SDL_UploadToGPUBuffer(copy, &source, &destination, cycle);
+				gpu::UploadBuffer(copy, &source, &destination, cycle, metric);
 				core::Metrics::Count(metric, bytes);
 			};
 
@@ -2071,7 +2072,7 @@ namespace engine::render {
 			}
 			const SDL_GPUTransferBufferLocation input{staging, 0};
 			const SDL_GPUBufferRegion output{replacement, 0, bytes};
-			SDL_UploadToGPUBuffer(copy, &input, &output, false);
+			gpu::UploadBuffer(copy, &input, &output, false, "particle spawn samples");
 			core::Metrics::Count("render.gpu_particle_field.sample_upload_bytes", bytes);
 			SDL_EndGPUCopyPass(copy);
 			if (state.Samples) gpu::ReleaseBuffer(Device, state.Samples);

@@ -39,111 +39,63 @@ TEST_CASE("allocation failure leaves the directory and snapshot recovery usable"
 }
 #endif
 
-TEST_CASE("a fresh directory is empty", "[ecs]") {
+TEST_CASE("a fresh directory is empty and allocates upward from the first generation", "[ecs]") {
 	SparseSet set;
 	REQUIRE(set.LiveCount() == 0);
 	REQUIRE(set.Capacity() == 0);
 	REQUIRE_FALSE(set.Live(0));
 	REQUIRE(set.Locate(0) == nullptr);
 	REQUIRE(set.Generation(0) == 0);
-}
-
-TEST_CASE("allocation counts up from zero", "[ecs]") {
-	SparseSet set;
 
 	REQUIRE(set.Allocate() == 0);
 	REQUIRE(set.Allocate() == 1);
 	REQUIRE(set.Allocate() == 2);
-
 	REQUIRE(set.LiveCount() == 3);
 	REQUIRE(set.Capacity() == 3);
-}
 
-TEST_CASE("a fresh index starts at the first generation", "[ecs]") {
 	// Never zero, because an entity handle packs the generation into its high
 	// bits and index zero at generation zero would be indistinguishable from
 	// the null handle.
-	SparseSet set;
-	const uint32_t index = set.Allocate();
-
-	REQUIRE(index == 0);
-	REQUIRE(set.Generation(index) == SparseSet::FIRST_GENERATION);
-	REQUIRE(set.Generation(index) != 0);
+	REQUIRE(set.Generation(0) == SparseSet::FIRST_GENERATION);
+	REQUIRE(set.Generation(0) != 0);
 }
 
-TEST_CASE("freeing invalidates every handle at the old generation", "[ecs]") {
-	SparseSet set;
-	const uint32_t index = set.Allocate();
-	const uint32_t generation = set.Generation(index);
-
-	REQUIRE(set.Alive(index, generation));
-
-	set.Free(index);
-
-	REQUIRE_FALSE(set.Alive(index, generation));
-	REQUIRE_FALSE(set.Live(index));
-	REQUIRE(set.LiveCount() == 0);
-	REQUIRE(set.Locate(index) == nullptr);
-}
-
-TEST_CASE("a recycled index does not answer to the old generation", "[ecs]") {
-	// The whole reason generations exist: without the bump, a handle to a
-	// destroyed entity would silently name whatever spawned into its slot.
-	SparseSet set;
-
-	const uint32_t first = set.Allocate();
-	const uint32_t stale = set.Generation(first);
-	set.Free(first);
-
-	const uint32_t second = set.Allocate();
-	REQUIRE(second == first); // the index was reused
-	REQUIRE(set.Generation(second) != stale);
-
-	REQUIRE(set.Alive(second, set.Generation(second)));
-	REQUIRE_FALSE(set.Alive(first, stale));
-}
-
-TEST_CASE("reuse is last in, first out", "[ecs]") {
+TEST_CASE("freeing kills the old generation and reuse is last in, first out", "[ecs]") {
 	SparseSet set;
 	for (int index = 0; index < 4; index++) {
 		set.Allocate();
 	}
+	const uint32_t stale = set.Generation(1);
+	REQUIRE(set.Alive(1, stale));
 
 	set.Free(1);
+	REQUIRE_FALSE(set.Alive(1, stale));
+	REQUIRE_FALSE(set.Live(1));
+	REQUIRE(set.LiveCount() == 3);
+	REQUIRE(set.Locate(1) == nullptr);
+
+	// Freeing twice, or an index that never existed, is a no-op: one entry on
+	// the free list, not two - otherwise the next two allocations would hand
+	// the same index out twice.
+	set.Free(1);
+	set.Free(1'000'000);
 	set.Free(3);
+	REQUIRE(set.LiveCount() == 2);
 
 	// A spawn-despawn cycle staying in one page is worth more than any
 	// ordering property here, and LIFO is what keeps it there.
 	REQUIRE(set.Allocate() == 3);
 	REQUIRE(set.Allocate() == 1);
 	REQUIRE(set.Allocate() == 4); // free list exhausted, so a new index
+
+	// The whole reason generations exist: without the bump, a handle to a
+	// destroyed entity would silently name whatever spawned into its slot.
+	REQUIRE(set.Generation(1) != stale);
+	REQUIRE(set.Alive(1, set.Generation(1)));
+	REQUIRE_FALSE(set.Alive(1, stale));
 }
 
-TEST_CASE("freeing twice is a no-op", "[ecs]") {
-	SparseSet set;
-	const uint32_t index = set.Allocate();
-
-	set.Free(index);
-	set.Free(index);
-
-	// One entry on the free list, not two - otherwise the next two allocations
-	// would hand the same index out twice.
-	REQUIRE(set.LiveCount() == 0);
-	const uint32_t first = set.Allocate();
-	const uint32_t second = set.Allocate();
-	REQUIRE(first != second);
-}
-
-TEST_CASE("freeing an index that never existed is a no-op", "[ecs]") {
-	SparseSet set;
-	set.Free(0);
-	set.Free(1'000'000);
-
-	REQUIRE(set.LiveCount() == 0);
-	REQUIRE(set.Allocate() == 0);
-}
-
-TEST_CASE("location round-trips", "[ecs]") {
+TEST_CASE("a location round-trips and does not outlive its index", "[ecs]") {
 	SparseSet set;
 	const uint32_t index = set.Allocate();
 
@@ -152,58 +104,18 @@ TEST_CASE("location round-trips", "[ecs]") {
 	REQUIRE(set.Locate(index)->Archetype == EntityLocation::NO_ARCHETYPE);
 
 	set.Relocate(index, EntityLocation{7, 42});
-
 	REQUIRE(set.Locate(index)->Archetype == 7);
 	REQUIRE(set.Locate(index)->Row == 42);
-}
 
-TEST_CASE("relocating a dead index does nothing", "[ecs]") {
-	SparseSet set;
-	const uint32_t index = set.Allocate();
 	set.Free(index);
-
 	set.Relocate(index, EntityLocation{1, 1});
 	REQUIRE(set.Locate(index) == nullptr);
-}
 
-TEST_CASE("a reallocated index forgets where it was", "[ecs]") {
 	// A recycled slot carrying the previous entity's location would put a new
 	// entity's components at somebody else's row.
-	SparseSet set;
-
-	const uint32_t first = set.Allocate();
-	set.Relocate(first, EntityLocation{3, 9});
-	set.Free(first);
-
-	const uint32_t second = set.Allocate();
-	REQUIRE(second == first);
-	REQUIRE(set.Locate(second)->Archetype == EntityLocation::NO_ARCHETYPE);
-	REQUIRE(set.Locate(second)->Row == 0);
-}
-
-TEST_CASE("indices past the first page work", "[ecs]") {
-	SparseSet set;
-
-	// Three pages' worth, so the paging maths is exercised at both boundaries
-	// rather than only within the first block. The first page is deliberately
-	// smaller than the rest, so the two boundaries are at different strides -
-	// which is exactly the arithmetic worth testing.
-	const uint32_t count = SparseSet::FIRST_PAGE_SIZE + SparseSet::PAGE_SIZE * 2 + 5;
-	for (uint32_t index = 0; index < count; index++) {
-		REQUIRE(set.Allocate() == index);
-	}
-
-	REQUIRE(set.LiveCount() == count);
-
-	set.Relocate(SparseSet::FIRST_PAGE_SIZE - 1, EntityLocation{1, 1});
-	set.Relocate(SparseSet::FIRST_PAGE_SIZE, EntityLocation{2, 2});
-	set.Relocate(SparseSet::FIRST_PAGE_SIZE + SparseSet::PAGE_SIZE - 1, EntityLocation{3, 3});
-	set.Relocate(SparseSet::FIRST_PAGE_SIZE + SparseSet::PAGE_SIZE, EntityLocation{4, 4});
-
-	REQUIRE(set.Locate(SparseSet::FIRST_PAGE_SIZE - 1)->Archetype == 1);
-	REQUIRE(set.Locate(SparseSet::FIRST_PAGE_SIZE)->Archetype == 2);
-	REQUIRE(set.Locate(SparseSet::FIRST_PAGE_SIZE + SparseSet::PAGE_SIZE - 1)->Archetype == 3);
-	REQUIRE(set.Locate(SparseSet::FIRST_PAGE_SIZE + SparseSet::PAGE_SIZE)->Archetype == 4);
+	REQUIRE(set.Allocate() == index);
+	REQUIRE(set.Locate(index)->Archetype == EntityLocation::NO_ARCHETYPE);
+	REQUIRE(set.Locate(index)->Row == 0);
 }
 
 TEST_CASE("every index in the first three pages is its own slot", "[ecs]") {
@@ -248,7 +160,7 @@ TEST_CASE("a location pointer survives an unrelated allocation", "[ecs]") {
 	REQUIRE(location == set.Locate(held));
 }
 
-TEST_CASE("clear frees everything without reviving old handles", "[ecs]") {
+TEST_CASE("clear empties both regions without reviving old handles", "[ecs]") {
 	SparseSet set;
 
 	std::vector<std::pair<uint32_t, uint32_t>> handles;
@@ -256,15 +168,19 @@ TEST_CASE("clear frees everything without reviving old handles", "[ecs]") {
 		const uint32_t allocated = set.Allocate();
 		handles.emplace_back(allocated, set.Generation(allocated));
 	}
+	const uint32_t mine = set.Allocate(EntityRange::Predicted);
+	handles.emplace_back(mine, set.Generation(mine));
 
 	set.Clear();
 	REQUIRE(set.LiveCount() == 0);
 	REQUIRE(set.Capacity() == 0);
+	REQUIRE(set.PredictedCapacity() == 0);
 
-	// The index counter restarts, so the same indices come back - and every
-	// handle taken before the clear must still be dead against them.
-	const uint32_t reissued = set.Allocate();
-	REQUIRE(reissued == 0);
+	// The index counters restart from the base of each region, so the same
+	// indices come back - and every handle taken before the clear must still
+	// be dead against them.
+	REQUIRE(set.Allocate() == 0);
+	REQUIRE(set.Allocate(EntityRange::Predicted) == mine);
 
 	size_t revived = 0;
 	for (const auto &[index, generation] : handles) {
@@ -447,25 +363,6 @@ TEST_CASE("a page still holding one live index is kept", "[ecs]") {
 	REQUIRE(set.ResidentSlots(EntityRange::Authoritative) == count);
 	REQUIRE(location == set.Locate(survivor));
 	REQUIRE(location->Archetype == 7);
-}
-
-TEST_CASE("a store that predicts nothing pays nothing for the predicted region", "[ecs]") {
-	// **The entry fee, per region.** A page is allocated whole on the first
-	// index that needs it, so a second region that is never used must allocate
-	// no page at all - otherwise every world in a thousand-world host would pay
-	// the predicted range's entry fee for a feature only a client uses.
-	SparseSet set;
-	for (uint32_t index = 0; index < 100; index++) {
-		set.Allocate();
-	}
-
-	REQUIRE(set.ResidentSlots(EntityRange::Predicted) == 0);
-
-	// And the moment one is minted, it costs exactly one page, and that page is
-	// the small one - 8 KB rather than the 64 KB entry fee the first-page rule
-	// exists to have removed.
-	set.Allocate(EntityRange::Predicted);
-	REQUIRE(set.ResidentSlots(EntityRange::Predicted) == SparseSet::FIRST_PAGE_SIZE);
 }
 
 TEST_CASE("the small first page survives in both regions", "[ecs]") {
@@ -808,25 +705,6 @@ TEST_CASE("adopt preserves restore state and future allocation in both regions",
 		}
 	}
 	CheckAdoptParity(actual, reference);
-}
-
-TEST_CASE("clear empties both regions", "[ecs]") {
-	SparseSet set;
-	const uint32_t theirs = set.Allocate();
-	const uint32_t mine = set.Allocate(EntityRange::Predicted);
-	const uint32_t was = set.Generation(mine);
-
-	set.Clear();
-
-	REQUIRE(set.LiveCount() == 0);
-	REQUIRE(set.Capacity() == 0);
-	REQUIRE(set.PredictedCapacity() == 0);
-	REQUIRE_FALSE(set.Live(theirs));
-	REQUIRE_FALSE(set.Alive(mine, was));
-
-	// Reissued from the base of each region, and the old handle stays dead.
-	REQUIRE(set.Allocate(EntityRange::Predicted) == mine);
-	REQUIRE_FALSE(set.Alive(mine, was));
 }
 
 TEST_CASE("live indices are never handed out twice", "[ecs]") {

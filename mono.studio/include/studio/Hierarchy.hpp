@@ -39,7 +39,7 @@
 // | `InstanceName` | Drawn on the row, and what the filter matches |
 // | `InstanceClass` | Drawn on the row |
 // | Script-side GUI visibility | Client copies and server sources are distinct views |
-// | The filter text, open set and reveal set | Inputs, so they change the rows |
+// | The filter text, open set, reveal set and hidden-service toggle | Inputs, so they change the rows |
 //
 // `LastChild` and `PreviousSibling` are absent because nothing here reads them.
 // A field added to the flatten has to be added here, and the failure if it is
@@ -71,6 +71,7 @@
 #include <engine/ecs/Entity.hpp>
 #include <engine/ecs/Instance.hpp>
 
+#include <array>
 #include <cstdint>
 #include <span>
 #include <string_view>
@@ -149,7 +150,31 @@ namespace studio {
 		// Instances whose ancestors must be opened whatever else is asked -
 		// the selection, when something outside this panel chose it.
 		std::span<const engine::ecs::Entity> Reveal;
+
+		// Whether the services in `HIDDEN_SERVICES` are listed. See there.
+		bool ShowHiddenServices = false;
 	};
+
+	// The services the Explorer leaves out unless View > View Hidden Services
+	// is on.
+	//
+	// **Not listed, nothing more.** They are still in the world, still found by
+	// `GetService` and `FindFirstChild`, and an instance inside one can still be
+	// selected and edited from code or a plugin. They are plumbing an author
+	// does not place anything in, so the default tree is shorter without them.
+	inline constexpr std::array<std::string_view, 3> HIDDEN_SERVICES{
+		"ChangeHistoryService",
+		"GuiService",
+		"CharacterService",
+	};
+
+	// Whether the Explorer leaves a class out of its tree.
+	//
+	// @param className  The instance's class name.
+	// @param showHidden Whether View Hidden Services is on.
+	// @return `true` when rows of this class, and everything under them, are
+	//         not listed.
+	bool IsHiddenService(std::string_view className, bool showHidden);
 
 	// The Explorer's view of one world's tree.
 	//
@@ -260,7 +285,7 @@ namespace studio {
 			// Where this instance ended up in `RowList`, or `NO_ROW`.
 			size_t Row = NO_ROW;
 
-			// `MATCH`, `KEEP`, `OPEN` and `HIDDEN`.
+			// `MATCH`, `KEEP`, `OPEN`, `HIDDEN` and `CONCEALED`.
 			uint8_t Flags = 0;
 		};
 
@@ -277,6 +302,10 @@ namespace studio {
 
 		// Opposite-side GUI rows retain traversal links but cannot be drawn or picked.
 		static constexpr uint8_t HIDDEN = 1u << 3;
+
+		// A hidden service: it and its subtree are not drawn, but stay held and
+		// selectable. See `HIDDEN_SERVICES`.
+		static constexpr uint8_t CONCEALED = 1u << 4;
 
 		// One entry of the flatten's own stack.
 		struct Pending {
@@ -319,6 +348,12 @@ namespace studio {
 		// @param from  Whose parents to mark. Not itself marked.
 		// @param flags What to set on each.
 		void MarkAncestors(engine::ecs::Entity from, uint8_t flags);
+
+		// Whether an instance is a concealed service or sits inside one.
+		//
+		// @param instance The instance to test.
+		// @return `true` when it or an ancestor carries `CONCEALED`.
+		bool InConcealed(engine::ecs::Entity instance) const;
 
 		// Appends a subtree to `RowList`, in display order.
 		//

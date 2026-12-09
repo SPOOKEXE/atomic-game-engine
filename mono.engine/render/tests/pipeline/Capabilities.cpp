@@ -9,7 +9,9 @@ TEST_DEPENDS("engine.graph.pipelinecatalogue")
 
 namespace engine::render::tests {
 
-	TEST_CASE("capability checks name each mandatory feature", "[render][capabilities]") {
+	TEST_CASE(
+		"capability checks name each mandatory feature and accept missing timestamps", "[render][capabilities]"
+	) {
 		DeviceCaps caps;
 		graph::NodeRequirements needs;
 
@@ -36,13 +38,9 @@ namespace engine::render::tests {
 
 		caps.Formats.push_back(graph::ResourceFormat::RGBA16F);
 		CHECK(CheckCapabilities(caps, needs).Accepted());
-	}
 
-	TEST_CASE("timestamps are useful rather than mandatory", "[render][capabilities]") {
-		DeviceCaps caps;
-		graph::NodeRequirements needs;
+		// Timestamps are useful rather than mandatory.
 		needs.TimestampsUseful = true;
-
 		CHECK_FALSE(caps.HasTimestamps);
 		CHECK(CheckCapabilities(caps, needs).Accepted());
 	}

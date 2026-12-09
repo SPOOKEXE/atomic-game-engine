@@ -79,7 +79,9 @@ TEST_CASE("empty page proofs include all reconstruction neighbours across ticks"
 	}
 }
 
-TEST_CASE("packed GPU assembly preserves five byte-code totals and every child wind", "[render][weather]") {
+TEST_CASE(
+	"packed GPU assembly preserves every total and child wind and refuses invalid words", "[render][weather]"
+) {
 	using namespace engine;
 	for (uint32_t seed = 0; seed < 256; ++seed) {
 		std::array<weather::EncodedCell, weather::ASSEMBLY_CHILDREN> cells{};
@@ -108,30 +110,8 @@ TEST_CASE("packed GPU assembly preserves five byte-code totals and every child w
 		CHECK(reconstructed->ChildWind == original->ChildWind);
 		CHECK(render::PackWeatherAssembly(*restored) == packed);
 	}
-	CHECK(render::WEATHER_COMPRESSED_PAGE_BYTES == 2048);
-	CHECK(weather::BRICK_PAYLOAD_BYTES == 4096);
-}
 
-TEST_CASE(
-	"spatial assembly indexing maps all 512 cells to 64 aligned eight-child groups", "[render][weather]"
-) {
-	std::array<uint8_t, 512> visits{};
-	for (uint32_t z = 0; z < 8; ++z)
-		for (uint32_t y = 0; y < 8; ++y)
-			for (uint32_t x = 0; x < 8; ++x) {
-				const auto address = engine::render::WeatherAssemblyIndex(x, y, z);
-				REQUIRE(address[0] < 64);
-				REQUIRE(address[1] < 8);
-				++visits[address[0] * 8 + address[1]];
-			}
-	for (const auto visitsAtAddress : visits)
-		CHECK(visitsAtAddress == 1);
-}
-
-TEST_CASE(
-	"packed assembly rejects reserved codes unused bits and impossible exact totals", "[render][weather]"
-) {
-	using namespace engine;
+	// Reserved codes, unused bits and impossible exact totals are refused.
 	std::array<weather::EncodedCell, weather::ASSEMBLY_CHILDREN> cells{};
 	weather::CellValues sample;
 	sample.Condensate = 255;
@@ -152,4 +132,20 @@ TEST_CASE(
 	CHECK_FALSE(render::UnpackWeatherAssembly(invalid));
 	cells[0].Codes[1] = 255;
 	CHECK_FALSE(render::PackWeatherAssembly(cells));
+}
+
+TEST_CASE(
+	"spatial assembly indexing maps all 512 cells to 64 aligned eight-child groups", "[render][weather]"
+) {
+	std::array<uint8_t, 512> visits{};
+	for (uint32_t z = 0; z < 8; ++z)
+		for (uint32_t y = 0; y < 8; ++y)
+			for (uint32_t x = 0; x < 8; ++x) {
+				const auto address = engine::render::WeatherAssemblyIndex(x, y, z);
+				REQUIRE(address[0] < 64);
+				REQUIRE(address[1] < 8);
+				++visits[address[0] * 8 + address[1]];
+			}
+	for (const auto visitsAtAddress : visits)
+		CHECK(visitsAtAddress == 1);
 }

@@ -43,46 +43,30 @@ using namespace archetypeedges_test;
 
 // --- the cache on its own --------------------------------------------------
 
-TEST_CASE("an unrecorded edge is absent rather than zero", "[ecs]") {
+TEST_CASE("an edge is keyed by epoch, table, component and direction", "[ecs]") {
 	ArchetypeEdges edges;
 	const ComponentId flag = Components::Of<Flag>();
+	const ComponentId speed = Components::Of<Speed>();
 
 	// Table zero is the first table any world creates, so "no edge" and "the
 	// edge leads to table zero" have to be different answers.
 	REQUIRE(edges.Added(0, 0, flag) == ArchetypeEdges::NO_TABLE);
 	REQUIRE(edges.Removed(0, 0, flag) == ArchetypeEdges::NO_TABLE);
-
 	edges.RecordAddition(0, 0, flag, 0);
 	REQUIRE(edges.Added(0, 0, flag) == 0);
-}
-
-TEST_CASE("adding and removing are separate directions", "[ecs]") {
-	ArchetypeEdges edges;
-	const ComponentId flag = Components::Of<Flag>();
 
 	edges.RecordAddition(0, 1, flag, 2);
-
 	REQUIRE(edges.Added(0, 1, flag) == 2);
 	REQUIRE(edges.Removed(0, 1, flag) == ArchetypeEdges::NO_TABLE);
+	REQUIRE(edges.Added(0, 1, speed) == ArchetypeEdges::NO_TABLE);
+	REQUIRE(edges.Added(0, 3, flag) == ArchetypeEdges::NO_TABLE);
 
 	edges.RecordRemoval(0, 2, flag, 1);
 	REQUIRE(edges.Removed(0, 2, flag) == 1);
-}
+	REQUIRE(edges.Count() == 3);
 
-TEST_CASE("an edge belongs to one table and one component", "[ecs]") {
-	ArchetypeEdges edges;
-	const ComponentId flag = Components::Of<Flag>();
-	const ComponentId speed = Components::Of<Speed>();
-
-	edges.RecordAddition(0, 1, flag, 2);
-
-	REQUIRE(edges.Added(0, 1, speed) == ArchetypeEdges::NO_TABLE);
-	REQUIRE(edges.Added(0, 3, flag) == ArchetypeEdges::NO_TABLE);
-}
-
-TEST_CASE("a moved epoch wipes what was recorded under the old one", "[ecs]") {
-	ArchetypeEdges edges;
-	const ComponentId flag = Components::Of<Flag>();
+	edges.Forget();
+	REQUIRE(edges.Count() == 0);
 
 	edges.RecordAddition(0, 1, flag, 2);
 	REQUIRE(edges.Count() == 1);
@@ -94,16 +78,6 @@ TEST_CASE("a moved epoch wipes what was recorded under the old one", "[ecs]") {
 	REQUIRE(edges.Count() == 0);
 }
 
-TEST_CASE("forgetting drops every table's edges", "[ecs]") {
-	ArchetypeEdges edges;
-	edges.RecordAddition(0, 0, Components::Of<Flag>(), 1);
-	edges.RecordRemoval(0, 1, Components::Of<Flag>(), 0);
-	REQUIRE(edges.Count() == 2);
-
-	edges.Forget();
-	REQUIRE(edges.Count() == 0);
-}
-
 // --- the cache under a store -----------------------------------------------
 //
 // The cache is not observable from `Store`, and should not be: what a suite can
@@ -111,7 +85,7 @@ TEST_CASE("forgetting drops every table's edges", "[ecs]") {
 // its kind or the thousandth. A wrong edge would show as a row in the wrong
 // table, which is a missing component or an unreported change.
 
-TEST_CASE("a repeated transition lands where the first one did", "[ecs]") {
+TEST_CASE("repeated additions and removals land where the first one did", "[ecs]") {
 	Store store("edges");
 
 	std::vector<Entity> entities;
@@ -126,36 +100,22 @@ TEST_CASE("a repeated transition lands where the first one did", "[ecs]") {
 	for (const Entity entity : entities) {
 		store.Set<Flag>(entity, Flag{7});
 	}
-
 	for (const Entity entity : entities) {
-		REQUIRE(store.Has<Flag>(entity));
 		REQUIRE(store.Get<Flag>(entity)->Value == 7);
 		REQUIRE(store.Has<Place>(entity));
 		REQUIRE(store.Has<Speed>(entity));
 	}
 	REQUIRE(store.CountMatching<Place, Speed, Flag>() == entities.size());
-}
-
-TEST_CASE("a repeated removal lands where the first one did", "[ecs]") {
-	Store store("edges");
-
-	std::vector<Entity> entities;
-	for (int index = 0; index < 64; index++) {
-		const Entity entity = store.Create();
-		store.Set<Place>(entity, Place{static_cast<float>(index)});
-		store.Set<Flag>(entity, Flag{1});
-		entities.push_back(entity);
-	}
 
 	for (const Entity entity : entities) {
 		store.Remove<Flag>(entity);
 	}
-
 	for (const Entity entity : entities) {
 		REQUIRE_FALSE(store.Has<Flag>(entity));
 		REQUIRE(store.Has<Place>(entity));
+		REQUIRE(store.Has<Speed>(entity));
 	}
-	REQUIRE(store.CountMatching<Place>() == entities.size());
+	REQUIRE(store.CountMatching<Place, Speed>() == entities.size());
 	REQUIRE(store.CountMatching<Flag>() == 0);
 }
 

@@ -706,15 +706,6 @@ TEST_CASE("a detached particle frame stops pointing into the world", "[client][p
 	});
 }
 
-TEST_CASE("a world with presentation installed publishes what it holds", "[client][presentation]") {
-	Universe universe;
-	const WorldId world = AddWorld(universe, "presentation.basic");
-	AddPart(universe, world, "One");
-	AddPart(universe, world, "Two");
-
-	CHECK(Drawn(universe, world) == 2);
-}
-
 // **The rule the renderer had never been told**, and the reason
 // `scene/Visibility.hpp` exists: a draw list is the `Workspace` subtree, not
 // every entity that happens to carry the right components.
@@ -727,9 +718,11 @@ TEST_CASE("only the Workspace subtree is published", "[client][presentation]") {
 	const WorldId world = AddWorld(universe, "presentation.gate");
 
 	AddPart(universe, world, "InScene");
+	AddPart(universe, world, "AlsoInScene");
 	AddOrphan(universe, world, "Orphan");
 
-	CHECK(Drawn(universe, world) == 1);
+	// A world with presentation installed publishes what its scene holds.
+	CHECK(Drawn(universe, world) == 2);
 
 	// Parenting it in is what makes it appear, and nothing else has to happen:
 	// no component is added, no flag is set by the caller, and the part was
@@ -740,7 +733,7 @@ TEST_CASE("only the Workspace subtree is published", "[client][presentation]") {
 		REQUIRE(store.SetParent(orphan, engine::scene::WorkspaceOf(store)));
 	});
 
-	CHECK(Drawn(universe, world) == 2);
+	CHECK(Drawn(universe, world) == 3);
 
 	// And taking it out again removes it, which is the half a set of hooks on
 	// the *parenting* side would most easily get wrong - the gate is derived
@@ -752,7 +745,7 @@ TEST_CASE("only the Workspace subtree is published", "[client][presentation]") {
 		REQUIRE(store.SetParent(orphan, engine::ecs::NULL_ENTITY));
 	});
 
-	CHECK(Drawn(universe, world) == 1);
+	CHECK(Drawn(universe, world) == 2);
 }
 
 // A whole model moving is the case a per-instance hook cannot answer: nothing
@@ -811,21 +804,7 @@ TEST_CASE("an invisible part in the Workspace is not published", "[client][prese
 	});
 }
 
-TEST_CASE("a universe survives a snapshot with a draw list in it", "[client][presentation]") {
-	// **`DrawList` had no registration at all before v0.7**, so
-	// `Store::SetResource` minted one under the compiler's spelling of the type
-	// and `Store::Save` refused it for having no serialisation. Nothing noticed
-	// until the studio tried to snapshot a world in order to restore it later.
-	Universe universe;
-	const WorldId world = AddWorld(universe, "presentation.snapshot");
-	AddPart(universe, world, "One");
-
-	engine::core::ByteWriter writer;
-	REQUIRE(universe.Save(writer));
-	CHECK(writer.Bytes().size() > 0);
-}
-
-TEST_CASE("what a restore puts back is still drawable", "[client][presentation]") {
+TEST_CASE("a universe with a draw list saves and what a restore puts back is drawable", "[client][presentation]") {
 	// The studio's Stop, in a test: snapshot, change the world, restore, and
 	// ask whether the renderer would see anything. The instances coming back is
 	// half the answer and the half a tree view can show; the draw list being
@@ -836,8 +815,12 @@ TEST_CASE("what a restore puts back is still drawable", "[client][presentation]"
 
 	REQUIRE(Drawn(universe, world) == 1);
 
+	// **`DrawList` had no registration at all before v0.7**, so
+	// `Store::SetResource` minted one under the compiler's spelling of the
+	// type and `Store::Save` refused the universe for having no serialisation.
 	engine::core::ByteWriter writer;
 	REQUIRE(universe.Save(writer));
+	REQUIRE(writer.Bytes().size() > 0);
 
 	std::vector<std::byte> snapshot(writer.Bytes().begin(), writer.Bytes().end());
 

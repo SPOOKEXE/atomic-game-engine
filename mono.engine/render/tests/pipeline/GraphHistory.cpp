@@ -31,18 +31,10 @@ namespace {
 	}
 }
 
-TEST_CASE("stable graph history inputs reuse their signature", "[render][graph-history]") {
-	const CameraMatrices matrices = Matrices();
-	const uint64_t first = GraphHistorySignature(31, matrices, 640, 480);
-	const uint64_t second = GraphHistorySignature(31, matrices, 640, 480);
-
-	CHECK(first == second);
-	CHECK(GraphHistoryReadable(PresentationDamage{}));
-}
-
-TEST_CASE("graph history signatures change with camera content and dimensions", "[render][graph-history]") {
+TEST_CASE("graph history signatures are stable and change with camera, content and dimensions", "[render][graph-history]") {
 	const CameraMatrices matrices = Matrices();
 	const uint64_t baseline = GraphHistorySignature(31, matrices, 640, 480);
+	CHECK(GraphHistorySignature(31, matrices, 640, 480) == baseline);
 
 	auto changedMatrices = matrices;
 	changedMatrices.ViewProjection[0][3] = 1.0f;
@@ -52,7 +44,11 @@ TEST_CASE("graph history signatures change with camera content and dimensions", 
 	CHECK(GraphHistorySignature(31, matrices, 640, 481) != baseline);
 }
 
-TEST_CASE("radiance damage resets graph history reads", "[render][graph-history]") {
+TEST_CASE(
+	"graph history reads follow radiance damage, direct producers and command ownership", "[render][graph-history]"
+) {
+	// Radiance damage resets history reads; interface damage does not.
+	CHECK(GraphHistoryReadable(PresentationDamage{}));
 	for (PresentationDamage damage : {
 			 PresentationDamage{.Scene = true},
 			 PresentationDamage{.Objects = true},
@@ -63,40 +59,31 @@ TEST_CASE("radiance damage resets graph history reads", "[render][graph-history]
 		CHECK_FALSE(GraphHistoryReadable(damage));
 	}
 	CHECK(GraphHistoryReadable(PresentationDamage{.GameInterface = true}));
-}
 
-TEST_CASE("graph-owned history reads validate the completed generation", "[render][graph-history]") {
-	ResourceDesc history;
-	history.Lifetime = ResourceLifetime::History;
-	CHECK(GraphHistoryReadNeedsValidation(history, false));
-	CHECK_FALSE(GraphHistoryReadNeedsValidation(history, true));
-
-	// Path tracing owns its accumulation image, so it is not an external graph input.
-	history.External = false;
-	CHECK(GraphHistoryReadNeedsValidation(history, false));
-}
-
-TEST_CASE("a direct producer outranks temporal history during graph damage", "[render][graph-history]") {
+	// A direct producer outranks temporal history during damage. A failed or
+	// cancelled submission clears its scheduled writer, so with no completed
+	// generation valid for a damaged frame the reader must refuse.
 	CHECK(
 		SelectGraphHistoryRead(true, PresentationDamage{.Scene = true}) ==
 		GraphHistoryReadSource::CurrentProducer
 	);
 	CHECK(SelectGraphHistoryRead(false, PresentationDamage{}) == GraphHistoryReadSource::PreviousGeneration);
-}
-
-TEST_CASE("current graph history observes command ownership", "[render][graph-history]") {
-	CHECK(GraphHistoryCurrentProducer(true, true, false));
-	CHECK_FALSE(GraphHistoryCurrentProducer(true, false, false));
-	CHECK(GraphHistoryCurrentProducer(false, false, true));
-}
-
-TEST_CASE("discarded graph history writes cannot become readable", "[render][graph-history]") {
-	// A failed or cancelled submission clears its scheduled writer. With no
-	// completed generation valid for this damaged frame, the reader must refuse.
 	CHECK(
 		SelectGraphHistoryRead(false, PresentationDamage{.Environment = true}) ==
 		GraphHistoryReadSource::Unavailable
 	);
+
+	CHECK(GraphHistoryCurrentProducer(true, true, false));
+	CHECK_FALSE(GraphHistoryCurrentProducer(true, false, false));
+	CHECK(GraphHistoryCurrentProducer(false, false, true));
+
+	// Graph-owned history, including path tracing's own accumulation image,
+	// validates the completed generation unless the read is already validated.
+	ResourceDesc history;
+	history.Lifetime = ResourceLifetime::History;
+	history.External = false;
+	CHECK(GraphHistoryReadNeedsValidation(history, false));
+	CHECK_FALSE(GraphHistoryReadNeedsValidation(history, true));
 }
 
 TEST_CASE("command-owned environment generations commit independently", "[render][graph-history]") {

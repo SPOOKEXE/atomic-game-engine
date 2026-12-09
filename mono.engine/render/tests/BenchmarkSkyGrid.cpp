@@ -21,7 +21,7 @@
 #include <string>
 
 TEST_SUITE_ID("engine.render.benchmark-skygrid")
-TEST_DEPENDS("engine.examples.benchmark-skygrid")
+TEST_DEPENDS("engine.examples.e2e.benchmark-skygrid")
 
 namespace {
 	struct StagedAssets {

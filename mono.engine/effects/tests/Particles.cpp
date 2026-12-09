@@ -595,44 +595,6 @@ TEST_CASE("device emitters retain timers without a host planning walk", "[effect
 	CHECK(system->RuntimeStates.back().Spawned == 0);
 }
 
-TEST_CASE("a flipbook plays only the cells that hold a frame", "[effects]") {
-	Store store("effects_test");
-	const Entity emitter = MakeEmitter(store);
-
-	Settings(store, emitter).Rate = 60.0f;
-	Settings(store, emitter).Lifetime = NumberRange{1.0f, 1.0f};
-	Settings(store, emitter).Speed = NumberRange{0.0f, 0.0f};
-	Settings(store, emitter).Flipbook = FlipbookLayout::Grid8x8;
-
-	// **Twenty-four of the grid's sixty-four cells.** The grid is the next square
-	// power of two that fits a source's frames, so a sheet that does not fill it
-	// would otherwise spend the difference showing nothing - an effect that
-	// flashes on and vanishes rather than one that plays.
-	//
-	// A flat number here rather than `fox_dance.gif`'s own, because this suite
-	// has no content: what it pins is that the count is honoured, and the count
-	// arriving from a texture is `scene::TextureCatalogue`'s to answer for.
-	Settings(store, emitter).FlipbookFrames = 24;
-
-	const auto cellOf = [](uint32_t packed) { return packed >> 16; };
-	const auto *system = store.Resource<ParticleSystem>();
-
-	Frame(store, 1.0f / 60.0f);
-	REQUIRE(cellOf(system->Instances[0].RotationAndCell) == 0);
-
-	// The oldest particle is at the front of the block, because retirement is a
-	// swap and nothing has retired yet. Walk it to the end of its life.
-	uint32_t highest = 0;
-	for (int step = 0; step < 59; step++) {
-		Frame(store, 1.0f / 60.0f);
-		highest = std::max(highest, cellOf(system->Instances[0].RotationAndCell));
-	}
-
-	// **Never past the last frame that holds anything**, which is the whole
-	// point: cell 24 through 63 are empty and drawing one is a blank quad.
-	REQUIRE(highest == 23);
-}
-
 TEST_CASE("acceleration moves a particle and drag slows it", "[effects]") {
 	Store store("effects_test");
 	const Entity emitter = MakeEmitter(store);
@@ -733,7 +695,7 @@ TEST_CASE("distance emission follows parent travel rather than frame time", "[ef
 	CHECK(Frame(store, 0.0f).Emitted == 6);
 }
 
-TEST_CASE("reparenting refreshes an emitter's cached frame", "[effects]") {
+TEST_CASE("an emitter's cached frame follows reparenting and a moved attachment", "[effects]") {
 	Store store("effects_test");
 	const Entity emitter = MakeEmitter(store);
 	Frame(store, 0.0f);
@@ -749,30 +711,24 @@ TEST_CASE("reparenting refreshes an emitter's cached frame", "[effects]") {
 
 	const uint32_t slot = store.Get<EmitterSlot>(emitter)->Index;
 	REQUIRE(slot != NO_SLOT);
-	const auto &frame = store.Resource<ParticleSystem>()->Blocks[slot].Frame;
-	CHECK(frame.Position == desc.Frame.Position);
-}
+	CHECK(store.Resource<ParticleSystem>()->Blocks[slot].Frame.Position == desc.Frame.Position);
 
-TEST_CASE("moving an attachment refreshes its emitter's cached frame", "[effects]") {
-	Store store("effects_test");
-	const Entity emitter = MakeEmitter(store);
-	const Entity part = store.ParentOf(emitter);
+	// An attachment under the part: moving the part moves the emitter through it.
 	const Entity point = store.CreateInstance(engine::scene::AttachmentClass(), "EmitterPoint");
-	REQUIRE(store.SetParent(point, part));
+	REQUIRE(store.SetParent(point, destination));
 	store.GetMutable<engine::scene::Attachment>(point)->Frame = CFrame{Vector3{0.0f, 2.0f, 0.0f}};
 	REQUIRE(store.SetParent(emitter, point));
 	Frame(store, 0.0f);
 
 	store.ClearChanges();
-	auto *transform = store.GetMutable<engine::scene::Transform>(part);
+	auto *transform = store.GetMutable<engine::scene::Transform>(destination);
 	REQUIRE(transform != nullptr);
-	transform->Frame.Position.X = 9.0f;
+	transform->Frame.Position = Vector3{9.0f, 0.0f, 0.0f};
 	Frame(store, 0.0f);
 
-	const uint32_t slot = store.Get<EmitterSlot>(emitter)->Index;
-	REQUIRE(slot != NO_SLOT);
-	const auto &frame = store.Resource<ParticleSystem>()->Blocks[slot].Frame;
-	CHECK(frame.Position == Vector3{9.0f, 2.0f, 0.0f});
+	const uint32_t moved = store.Get<EmitterSlot>(emitter)->Index;
+	REQUIRE(moved != NO_SLOT);
+	CHECK(store.Resource<ParticleSystem>()->Blocks[moved].Frame.Position == Vector3{9.0f, 2.0f, 0.0f});
 }
 
 TEST_CASE("a disabled emitter accepts a burst and clear invalidates its block", "[effects]") {
@@ -793,7 +749,7 @@ TEST_CASE("a disabled emitter accepts a burst and clear invalidates its block", 
 	CHECK(store.Get<EmitterSlot>(emitter)->Index == NO_SLOT);
 }
 
-TEST_CASE("changing MaxParticles reclaims the block at the new capacity", "[effects]") {
+TEST_CASE("changing MaxParticles reclaims the block at the new capacity and keeps its row", "[effects]") {
 	Store store("effects_test");
 	const Entity emitter = MakeEmitter(store);
 
@@ -815,21 +771,14 @@ TEST_CASE("changing MaxParticles reclaims the block at the new capacity", "[effe
 	REQUIRE(grownSlot != NO_SLOT);
 	CHECK(grownSlot == firstSlot);
 	CHECK(store.Resource<ParticleSystem>()->Blocks[grownSlot].Capacity == 6);
-}
 
-TEST_CASE("capacity edits reuse the emitter runtime row", "[effects]") {
-	Store store("effects_test");
-	const Entity emitter = MakeEmitter(store);
-
-	Settings(store, emitter).Enabled = false;
-	Settings(store, emitter).Rate = 0.0f;
+	// Repeated capacity edits keep reusing the one runtime row.
 	for (int edit = 0; edit < 32; edit++) {
 		Settings(store, emitter).MaxParticles = edit % 2 == 0 ? 2 : 3;
 		REQUIRE(engine::effects::EmitParticles(store, emitter, 3));
 		Frame(store, 0.0f);
 		REQUIRE(store.Get<EmitterSlot>(emitter)->Index != NO_SLOT);
 	}
-
 	CHECK(store.Resource<ParticleSystem>()->Blocks.size() == 1);
 }
 
@@ -1043,52 +992,6 @@ TEST_CASE("the pool holds the scale the roadmap asks for", "[effects]") {
 
 // --- what a flipbook takes from its texture, added at v0.10 -------------------
 
-TEST_CASE("an emitter adopts the frame count its texture states", "[effects]") {
-	// **The bug this closes played half a dance and looked fine.**
-	// `fox_dance.gif` has forty-eight frames and the scene using it said
-	// twenty-four, so the animation stopped at the halfway pose and held it -
-	// which on screen is indistinguishable from a shorter animation. The number
-	// is in the baked texture; the client records it into the world; an emitter
-	// that says nothing adopts it, and nobody has to keep two copies in step.
-	Store store("effects_test");
-	const Entity emitter = MakeEmitter(store);
-
-	const engine::core::Name texture("effects/fox_dance.atex");
-	REQUIRE(
-		engine::scene::RecordTexture(
-			store,
-			texture,
-			engine::scene::FlipbookFacts{
-				.Side = 8, .Frames = 24, .FrameRate = 24.0f, .FrameDurations = {}, .CumulativeEnds = {}
-			}
-		)
-	);
-
-	Settings(store, emitter).Texture = texture;
-	Settings(store, emitter).Rate = 60.0f;
-	Settings(store, emitter).Lifetime = NumberRange{1.0f, 1.0f};
-	Settings(store, emitter).Speed = NumberRange{0.0f, 0.0f};
-	Settings(store, emitter).Flipbook = FlipbookLayout::Grid8x8;
-
-	// Said nothing, which is the case under test.
-	REQUIRE(Settings(store, emitter).FlipbookFrames == 0);
-
-	const auto cellOf = [](uint32_t packed) { return packed >> 16; };
-	const auto *system = store.Resource<ParticleSystem>();
-
-	Frame(store, 1.0f / 60.0f);
-
-	uint32_t highest = 0;
-	for (int step = 0; step < 59; step++) {
-		Frame(store, 1.0f / 60.0f);
-		highest = std::max(highest, cellOf(system->Instances[0].RotationAndCell));
-	}
-
-	// Twenty-four cells hold a frame, so the last one drawn is 23 - not 63,
-	// which is what the grid would give.
-	CHECK(highest == 23);
-}
-
 TEST_CASE("an existing emitter adopts texture facts when content arrives", "[effects]") {
 	Store store("effects_test");
 	const Entity emitter = MakeEmitter(store);
@@ -1122,42 +1025,65 @@ TEST_CASE("an existing emitter adopts texture facts when content arrives", "[eff
 	CHECK(system->Blocks[slot].FlipbookRate == 30.0f);
 }
 
-TEST_CASE("what the emitter says beats what the texture says", "[effects]") {
-	// **An author overriding a number means it.** The texture is the default,
-	// not the authority - a scene deliberately playing the first eight cells of
-	// a sheet is a legitimate thing to want.
-	Store store("effects_test");
-	const Entity emitter = MakeEmitter(store);
+namespace {
+	// The highest flipbook cell the oldest particle shows over a one-second life
+	// on an 8x8 grid, given the emitter's own frame count and an optional texture.
+	uint32_t HighestCellOverALife(uint32_t emitterFrames, uint16_t textureFrames) {
+		Store store("effects_test");
+		const Entity emitter = MakeEmitter(store);
+		if (textureFrames > 0) {
+			const engine::core::Name texture("effects/fox_dance.atex");
+			REQUIRE(
+				engine::scene::RecordTexture(
+					store,
+					texture,
+					engine::scene::FlipbookFacts{
+						.Side = 8,
+						.Frames = textureFrames,
+						.FrameRate = 24.0f,
+						.FrameDurations = {},
+						.CumulativeEnds = {}
+					}
+				)
+			);
+			Settings(store, emitter).Texture = texture;
+		}
+		Settings(store, emitter).Rate = 60.0f;
+		Settings(store, emitter).Lifetime = NumberRange{1.0f, 1.0f};
+		Settings(store, emitter).Speed = NumberRange{0.0f, 0.0f};
+		Settings(store, emitter).Flipbook = FlipbookLayout::Grid8x8;
+		Settings(store, emitter).FlipbookFrames = emitterFrames;
 
-	const engine::core::Name texture("effects/fox_dance.atex");
-	REQUIRE(
-		engine::scene::RecordTexture(
-			store,
-			texture,
-			engine::scene::FlipbookFacts{
-				.Side = 8, .Frames = 48, .FrameRate = 24.0f, .FrameDurations = {}, .CumulativeEnds = {}
-			}
-		)
-	);
-
-	Settings(store, emitter).Texture = texture;
-	Settings(store, emitter).Rate = 60.0f;
-	Settings(store, emitter).Lifetime = NumberRange{1.0f, 1.0f};
-	Settings(store, emitter).Speed = NumberRange{0.0f, 0.0f};
-	Settings(store, emitter).Flipbook = FlipbookLayout::Grid8x8;
-	Settings(store, emitter).FlipbookFrames = 8;
-
-	const auto cellOf = [](uint32_t packed) { return packed >> 16; };
-	const auto *system = store.Resource<ParticleSystem>();
-
-	Frame(store, 1.0f / 60.0f);
-
-	uint32_t highest = 0;
-	for (int step = 0; step < 59; step++) {
+		const auto *system = store.Resource<ParticleSystem>();
 		Frame(store, 1.0f / 60.0f);
-		highest = std::max(highest, cellOf(system->Instances[0].RotationAndCell));
+		REQUIRE((system->Instances[0].RotationAndCell >> 16) == 0);
+
+		// The oldest particle is at the front of the block, because retirement is a
+		// swap and nothing has retired yet. Walk it to the end of its life.
+		uint32_t highest = 0;
+		for (int step = 0; step < 59; step++) {
+			Frame(store, 1.0f / 60.0f);
+			highest = std::max(highest, system->Instances[0].RotationAndCell >> 16);
+		}
+		return highest;
 	}
-	CHECK(highest == 7);
+}
+
+TEST_CASE("a flipbook plays only the cells its emitter or texture says hold a frame", "[effects]") {
+	// **Twenty-four of the grid's sixty-four cells.** A sheet that does not fill
+	// its power-of-two grid would otherwise spend the difference drawing blank
+	// quads: an effect that flashes on and vanishes rather than one that plays.
+	CHECK(HighestCellOverALife(24, 0) == 23);
+
+	// **The bug this closes played half a dance and looked fine.**
+	// `fox_dance.gif` has forty-eight frames and the scene said twenty-four, so
+	// the animation held its halfway pose. An emitter that says nothing adopts
+	// the count its baked texture states.
+	CHECK(HighestCellOverALife(0, 24) == 23);
+
+	// An author overriding the number means it: the texture is the default, not
+	// the authority.
+	CHECK(HighestCellOverALife(8, 48) == 7);
 }
 
 TEST_CASE("a looping flipbook runs at the rate its texture was drawn at", "[effects]") {
@@ -1199,13 +1125,8 @@ TEST_CASE("a looping flipbook runs at the rate its texture was drawn at", "[effe
 		Frame(store, 1.0f / 60.0f);
 		highest = std::max(highest, cellOf(system->Instances[0].RotationAndCell));
 	}
+	// The twelve-a-second fallback would put the same age at cell 5.
 	CHECK(highest == 1);
-
-	// **And the number that would have been wrong.** The twelve-a-second
-	// fallback puts the same age at 5.8, so this is not a test that would pass
-	// whatever rate was used - which is the only thing that makes the one above
-	// worth asserting.
-	CHECK(static_cast<uint32_t>((29.0f / 60.0f) * 12.0f) == 5);
 }
 
 TEST_CASE("a 16 by 16 particle atlas reaches frame 65 without wrapping at 64", "[effects]") {

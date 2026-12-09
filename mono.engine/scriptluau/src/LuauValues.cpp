@@ -262,6 +262,49 @@ namespace engine::script {
 			return 1;
 		}
 
+		// Hue, saturation and value in `[0, 1]`, stored as is like `fromRGB`.
+		int Color3FromHsv(lua_State *state) {
+			*PushColor3(state) = Color3::FromHSV(
+				static_cast<float>(luaL_checknumber(state, 1)),
+				static_cast<float>(luaL_checknumber(state, 2)),
+				static_cast<float>(luaL_checknumber(state, 3))
+			);
+			return 1;
+		}
+
+		int Color3FromHex(lua_State *state) {
+			const char *text = luaL_checkstring(state, 1);
+			Color3 value;
+			if (!Color3::FromHex(text, value)) {
+				luaL_errorL(state, "Color3.fromHex: '%s' is not rrggbb or rgb", text);
+			}
+			*PushColor3(state) = value;
+			return 1;
+		}
+
+		// Both `Color3.toHSV(c)` and `c:ToHSV()`: three numbers.
+		int Color3ToHsv(lua_State *state) {
+			float hue = 0.0f, saturation = 0.0f, value = 0.0f;
+			CheckColor3(state, 1).ToHSV(hue, saturation, value);
+			lua_pushnumber(state, hue);
+			lua_pushnumber(state, saturation);
+			lua_pushnumber(state, value);
+			return 3;
+		}
+
+		int Color3ToHex(lua_State *state) {
+			const std::string text = CheckColor3(state, 1).ToHex();
+			lua_pushlstring(state, text.data(), text.size());
+			return 1;
+		}
+
+		int Color3Lerp(lua_State *state) {
+			const Color3 self = CheckColor3(state, 1);
+			const Color3 goal = CheckColor3(state, 2);
+			*PushColor3(state) = self.Lerp(goal, static_cast<float>(luaL_checknumber(state, 3)));
+			return 1;
+		}
+
 		int Color3Index(lua_State *state) {
 			const Color3 &value = CheckColor3(state, 1);
 			const char *field = luaL_checkstring(state, 2);
@@ -282,6 +325,18 @@ namespace engine::script {
 				return 1;
 			default:
 				break;
+			}
+
+			static const luaL_Reg METHODS[] = {
+				{"ToHSV", Color3ToHsv},
+				{"ToHex", Color3ToHex},
+				{"Lerp", Color3Lerp},
+			};
+			for (const luaL_Reg &method : METHODS) {
+				if (std::strcmp(field, method.name) == 0) {
+					lua_pushcfunction(state, method.func, method.name);
+					return 1;
+				}
 			}
 
 			luaL_errorL(state, "Color3 has no member '%s'", field);
@@ -1143,7 +1198,12 @@ namespace engine::script {
 			{nullptr, nullptr}
 		};
 		static const luaL_Reg colorConstructors[] = {
-			{"new", Color3New}, {"fromRGB", Color3FromRgb}, {nullptr, nullptr}
+			{"new", Color3New},
+			{"fromRGB", Color3FromRgb},
+			{"fromHSV", Color3FromHsv},
+			{"fromHex", Color3FromHex},
+			{"toHSV", Color3ToHsv},
+			{nullptr, nullptr}
 		};
 		static const luaL_Reg frameConstructors[] = {
 			{"new", CFrameNew},

@@ -39,7 +39,7 @@ namespace {
 	}
 }
 
-TEST_CASE("a key round-trips through its own text", "[network][sessionkey]") {
+TEST_CASE("a key reads back from its own text or bytes and nothing else", "[network][sessionkey]") {
 	auto drawn = SessionKey::Draw();
 	REQUIRE(drawn.has_value());
 
@@ -62,9 +62,8 @@ TEST_CASE("a key round-trips through its own text", "[network][sessionkey]") {
 	auto loud = SessionKey::FromText(shouted);
 	REQUIRE(loud.has_value());
 	CHECK(loud->Text() == text);
-}
 
-TEST_CASE("hostile text is refused rather than half-read", "[network][sessionkey]") {
+	// Hostile text is refused rather than half-read.
 	CHECK_FALSE(SessionKey::FromText("").has_value());
 	CHECK_FALSE(SessionKey::FromText(std::string(63, 'a')).has_value());
 	CHECK_FALSE(SessionKey::FromText(std::string(65, 'a')).has_value());
@@ -75,9 +74,8 @@ TEST_CASE("hostile text is refused rather than half-read", "[network][sessionkey
 	std::string nearly(63, 'a');
 	nearly.push_back('z');
 	CHECK_FALSE(SessionKey::FromText(nearly).has_value());
-}
 
-TEST_CASE("secret material has to be exactly the right length", "[network][sessionkey]") {
+	// Secret material has to be exactly the right length.
 	const std::vector<std::byte> exact(SessionKey::BYTES, std::byte{0x11});
 	CHECK(SessionKey::FromSecret(exact).has_value());
 
@@ -90,7 +88,7 @@ TEST_CASE("secret material has to be exactly the right length", "[network][sessi
 	CHECK_FALSE(SessionKey::FromSecret({}).has_value());
 }
 
-TEST_CASE("the same words make the same key on both machines", "[network][sessionkey]") {
+TEST_CASE("the same words make the same pinned key on both machines", "[network][sessionkey]") {
 	const SessionKey first = FromWords("the quick brown fox");
 	const SessionKey second = FromWords("the quick brown fox");
 	CHECK(first.Text() == second.Text());
@@ -102,11 +100,8 @@ TEST_CASE("the same words make the same key on both machines", "[network][sessio
 	CHECK(FromWords("The Quick Brown Fox").Text() != first.Text());
 
 	CHECK_FALSE(SessionKey::FromPassphrase("").has_value());
-}
 
-TEST_CASE(
-	"the passphrase derivation is a commitment, not an implementation detail", "[network][sessionkey]"
-) {
+	// The derivation is a commitment, not an implementation detail.
 	// **This vector is the point of the suite.** The salt and the round count
 	// are part of the key: changing either changes every key ever derived from
 	// a passphrase, and the symptom is a private session nobody can join with

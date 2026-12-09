@@ -212,6 +212,7 @@ namespace engine::scene {
 			else if constexpr (std::is_same_v<T, AnimationTrack>)
 				return Finite(value.TimePosition) && Finite(value.Speed) && Finite(value.Weight) &&
 					   Finite(value.WeightTarget) && Finite(value.FadeTime) && value.FadeTime >= 0 &&
+					   Finite(value.FadeRemaining) && value.FadeRemaining >= 0 &&
 					   value.Weight >= 0 && value.Weight <= 1 && value.WeightTarget >= 0 &&
 					   value.WeightTarget <= 1 && value.Priority <= AnimationPriority::Override;
 			else if constexpr (std::is_same_v<T, AnimationTrackLayer>)
@@ -314,6 +315,7 @@ namespace engine::scene {
 				   id == ecs::Components::Assigned<Rendered>() ||
 				   id == ecs::Components::Assigned<RenderedSignature>() ||
 				   id == ecs::Components::Assigned<OutsideWorld>() ||
+				   id == ecs::Components::Assigned<InsideWorld>() ||
 				   id == ecs::Components::Assigned<Unpresented>() ||
 				   id == ecs::Components::Assigned<SplitCollisionCell>() ||
 				   id == ecs::Components::Assigned<WorldMembershipMemo>() ||

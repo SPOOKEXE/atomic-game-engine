@@ -73,6 +73,11 @@
 				{"kind":"method","name":"GetChildren","parameters":[],"returns":"{Instance}"},
 				{"kind":"method","name":"GetComponent","parameters":[{"name":"component","type":"string"}],"returns":"{ [string]: any }?"},
 				{"kind":"method","name":"GetComponents","parameters":[],"returns":"{string}"},
+				{"kind":"method","name":"GetContactors","parameters":[],"returns":"{Instance}"},
+				{"kind":"method","name":"GetContacts","parameters":[],"returns":"{{ Contactor: string, Depth: number, Normal: Vector3, Point: Vector3, Pressure: number }}"},
+				{"kind":"method","name":"GetDeformedAttributesAsync","parameters":[{"name":"channel","type":"number"}],"returns":"{number}"},
+				{"kind":"method","name":"GetDeformedPositionsAsync","parameters":[],"returns":"{Vector3}"},
+				{"kind":"method","name":"GetDeformedReadTime","parameters":[],"returns":"number"},
 				{"kind":"method","name":"GetDeformedVertices","parameters":[],"returns":"{Vector3}"},
 				{"kind":"method","name":"GetDescendants","parameters":[],"returns":"{Instance}"},
 				{"kind":"method","name":"GetDisplacements","parameters":[],"returns":"{number}"},
@@ -88,12 +93,14 @@
 				{"kind":"method","name":"GetMask","parameters":[],"returns":"{string}"},
 				{"kind":"method","name":"GetNetworkOwner","parameters":[],"returns":"Instance?"},
 				{"kind":"method","name":"GetParticle","parameters":[{"name":"column","type":"number"},{"name":"row","type":"number"}],"returns":"Vector3?"},
+				{"kind":"method","name":"GetParticleUVs","parameters":[],"returns":"{Vector3}"},
 				{"kind":"method","name":"GetParticleVelocity","parameters":[{"name":"column","type":"number"},{"name":"row","type":"number"}],"returns":"Vector3?"},
 				{"kind":"method","name":"GetParticles","parameters":[],"returns":"{Vector3}"},
 				{"kind":"method","name":"GetPivot","parameters":[],"returns":"CFrame"},
 				{"kind":"method","name":"GetPlayerByUserId","parameters":[{"name":"userId","type":"number"}],"returns":"Instance?"},
 				{"kind":"method","name":"GetPlayerFromCharacter","parameters":[{"name":"character","type":"Instance"}],"returns":"Instance?"},
 				{"kind":"method","name":"GetPlayers","parameters":[],"returns":"{Instance}"},
+				{"kind":"method","name":"GetPoints","parameters":[],"returns":"{Vector3}"},
 				{"kind":"method","name":"GetPortalTransit","parameters":[],"returns":"(number, CFrame, number)"},
 				{"kind":"method","name":"GetPropertyChangedSignal","parameters":[{"name":"property","type":"string"}],"returns":"PropertyChangedSignal"},
 				{"kind":"method","name":"GetRenderCFrame","parameters":[],"returns":"CFrame"},
@@ -180,6 +187,7 @@
 				{"kind":"method","name":"SetMaterialParameter","parameters":[{"name":"name","type":"string"},{"name":"value","type":"(Color3 | Rect | Vector2 | Vector3 | number)?"}],"returns":"()"},
 				{"kind":"method","name":"SetMaterialTexture","parameters":[{"name":"name","type":"string"},{"name":"content","type":"(string | {string})?"}],"returns":"()"},
 				{"kind":"method","name":"SetNetworkOwner","parameters":[{"name":"player","type":"Instance?"}],"returns":"()"},
+				{"kind":"method","name":"SetPoints","parameters":[{"name":"points","type":"{Vector3}"}],"returns":"()"},
 				{"kind":"method","name":"SetRestOffsets","parameters":[{"name":"region","type":"number"},{"name":"direction","type":"Vector3"},{"name":"offsets","type":"{Vector3}"}],"returns":"boolean"},
 				{"kind":"method","name":"SetSpawnSamples","parameters":[{"name":"samples","type":"buffer"}],"returns":"boolean"},
 				{"kind":"method","name":"SetTileTextures","parameters":[{"name":"slot","type":"string"},{"name":"tiles","type":"{string}?"}],"returns":"()"},
@@ -198,6 +206,7 @@
 				{"kind":"method","name":"ToBuffer","parameters":[],"returns":"buffer"},
 				{"kind":"method","name":"ToEncodedBuffer","parameters":[{"name":"format","type":"\"png\"?"}],"returns":"buffer?"},
 				{"kind":"method","name":"ToGltf","parameters":[],"returns":"buffer?"},
+				{"kind":"event","name":"Touched","type":"InstanceSignal","parameters":[{"name":"instance","type":"Instance"}]},
 				{"kind":"method","name":"TrackClosest","parameters":[{"name":"point","type":"Vector3"}],"returns":"Instance?"},
 				{"kind":"method","name":"TrackSurface","parameters":[{"name":"count","type":"number"},{"name":"seed","type":"number?"}],"returns":"{Instance}"},
 				{"kind":"method","name":"TrackTriangle","parameters":[{"name":"triangle","type":"number"},{"name":"weights","type":"Vector3?"},{"name":"normalOffset","type":"number?"}],"returns":"Instance"},
@@ -226,6 +235,12 @@
 				{"kind":"property","name":"Lod2Distance","type":"number","writable":true,"valueType":"float","storage":"structural"},
 				{"kind":"property","name":"Lod3Distance","type":"number","writable":true,"valueType":"float","storage":"structural"}
 			]
+		},
+		{
+			"name": "Configuration",
+			"superclass": "Instance",
+			"tags": [],
+			"members": []
 		},
 		{
 			"name": "PVInstance",
@@ -414,6 +429,7 @@
 				{"kind":"property","name":"AutoLod2MeshId","type":"string","writable":true,"valueType":"Name","storage":"structural"},
 				{"kind":"property","name":"AutoLod3MeshId","type":"string","writable":true,"valueType":"Name","storage":"structural"},
 				{"kind":"property","name":"AutoLodBillboardTexture","type":"string","writable":true,"valueType":"Name","storage":"structural"},
+				{"kind":"property","name":"ContactField","type":"number","writable":true,"valueType":"int32","storage":"structural"},
 				{"kind":"property","name":"CustomLod1MeshId","type":"string","writable":true,"valueType":"Name","storage":"structural"},
 				{"kind":"property","name":"CustomLod1Ratio","type":"number","writable":true,"valueType":"float","storage":"structural"},
 				{"kind":"property","name":"CustomLod2MeshId","type":"string","writable":true,"valueType":"Name","storage":"structural"},
@@ -1172,6 +1188,7 @@
 				{"kind":"property","name":"Iterations","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"LocalInertia","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"ParticleSpeedLimit","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"PushParts","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"SelfCollision","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"ShowParticles","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"Solver","type":"Enum.ClothSolver","writable":true,"valueType":"Enum.ClothSolver","storage":"field"},
@@ -1192,16 +1209,32 @@
 			"superclass": "Instance",
 			"tags": [],
 			"members": [
+				{"kind":"property","name":"BendStrength","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"CFrame","type":"CFrame","writable":true,"valueType":"CFrame","storage":"field"},
+				{"kind":"property","name":"CellHeight","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"CellWidth","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"CollideParticles","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"Color","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
 				{"kind":"property","name":"Columns","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"Elasticity","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"EmissiveMap","type":"string","writable":true,"valueType":"Name","storage":"field"},
+				{"kind":"property","name":"EmissiveStrength","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Height","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Mass","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"MetalnessMap","type":"string","writable":true,"valueType":"Name","storage":"field"},
+				{"kind":"property","name":"NormalMap","type":"string","writable":true,"valueType":"Name","storage":"field"},
 				{"kind":"property","name":"Rigidity","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"RoughnessMap","type":"string","writable":true,"valueType":"Name","storage":"field"},
 				{"kind":"property","name":"Rows","type":"number","writable":true,"valueType":"int32","storage":"field"},
+				{"kind":"property","name":"ShearStrength","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"SpringDamping","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"StretchMode","type":"Enum.ClothStretchMode","writable":true,"valueType":"Enum.ClothStretchMode","storage":"field"},
+				{"kind":"property","name":"StretchStrength","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"TearStretch","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"TextureID","type":"string","writable":true,"valueType":"Name","storage":"field"},
+				{"kind":"property","name":"TextureScale","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Transparency","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"UVMode","type":"Enum.ClothUVMode","writable":true,"valueType":"Enum.ClothUVMode","storage":"field"},
 				{"kind":"property","name":"Width","type":"number","writable":true,"valueType":"float","storage":"field"}
 			]
 		},
@@ -1361,6 +1394,7 @@
 				{"kind":"property","name":"MaxDistance","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"ParticleSpeedLimit","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"ProxyEdge","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"PushParts","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"RegionAttribute","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"Resolution","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"Rigidity","type":"number","writable":true,"valueType":"float","storage":"field"},
@@ -1494,9 +1528,11 @@
 				{"kind":"property","name":"Gravity","type":"Vector3","writable":true,"valueType":"Vector3","storage":"field"},
 				{"kind":"property","name":"LocalInertia","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"ParticleSpeedLimit","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Radius","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"RootBone","type":"Instance","writable":true,"valueType":"Instance","storage":"field"},
 				{"kind":"property","name":"SkinMesh","type":"Instance","writable":true,"valueType":"Instance","storage":"field"},
 				{"kind":"property","name":"Stiffness","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Substeps","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"TeleportDistance","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"TeleportMode","type":"Enum.DeformTeleportMode","writable":true,"valueType":"Enum.DeformTeleportMode","storage":"field"},
 				{"kind":"property","name":"TeleportRotation","type":"number","writable":true,"valueType":"float","storage":"field"},
@@ -1549,6 +1585,111 @@
 				{"kind":"property","name":"Resolution","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"SoakTime","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Tiles","type":"number","writable":true,"valueType":"int32","storage":"field"}
+			]
+		},
+		{
+			"name": "ClothStrand",
+			"superclass": "Instance",
+			"tags": [],
+			"members": [
+				{"kind":"property","name":"AngleLimit","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Bending","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"CentrifugalScale","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"CollideWithParts","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"ColliderGroup","type":"string","writable":true,"valueType":"Name","storage":"field"},
+				{"kind":"property","name":"Color","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
+				{"kind":"property","name":"Damping","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"Gravity","type":"Vector3","writable":true,"valueType":"Vector3","storage":"field"},
+				{"kind":"property","name":"Held","type":"number","writable":true,"valueType":"int32","storage":"field"},
+				{"kind":"property","name":"LocalInertia","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Mass","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"ParticleSpeedLimit","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Radius","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"ShowParticles","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"Sides","type":"number","writable":true,"valueType":"int32","storage":"field"},
+				{"kind":"property","name":"TearStretch","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"TeleportDistance","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"TeleportMode","type":"Enum.DeformTeleportMode","writable":true,"valueType":"Enum.DeformTeleportMode","storage":"field"},
+				{"kind":"property","name":"TeleportRotation","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Transparency","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Wind","type":"Vector3","writable":true,"valueType":"Vector3","storage":"field"},
+				{"kind":"property","name":"WindDrag","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"WorldInertia","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"WorldRotationLimit","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"WorldSpeedLimit","type":"number","writable":true,"valueType":"float","storage":"field"}
+			]
+		},
+		{
+			"name": "Tension",
+			"superclass": "Instance",
+			"tags": [],
+			"members": [
+				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"Memory","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Order","type":"number","writable":true,"valueType":"int32","storage":"field"},
+				{"kind":"property","name":"OutputAttribute","type":"number","writable":true,"valueType":"int32","storage":"field"},
+				{"kind":"property","name":"Slack","type":"string","writable":true,"valueType":"Name","storage":"field"},
+				{"kind":"property","name":"Smoothing","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Source","type":"Enum.TensionSource","writable":true,"valueType":"Enum.TensionSource","storage":"field"},
+				{"kind":"property","name":"SourceAttribute","type":"number","writable":true,"valueType":"int32","storage":"field"},
+				{"kind":"property","name":"SourceScale","type":"number","writable":true,"valueType":"float","storage":"field"}
+			]
+		},
+		{
+			"name": "WrinkleMesh",
+			"superclass": "Instance",
+			"tags": [],
+			"members": [
+				{"kind":"property","name":"Bending","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"FabricStiffness","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Iterations","type":"number","writable":true,"valueType":"int32","storage":"field"},
+				{"kind":"property","name":"PreStretch","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Radius","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"RadiusAttribute","type":"string","writable":true,"valueType":"Name","storage":"field"},
+				{"kind":"property","name":"Seed","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Sharpness","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Subdivision","type":"number","writable":true,"valueType":"int32","storage":"field"},
+				{"kind":"property","name":"SubstrateStiffness","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Wavelength","type":"number","writable":true,"valueType":"float","storage":"field"}
+			]
+		},
+		{
+			"name": "SkinContact",
+			"superclass": "Instance",
+			"tags": [],
+			"members": [
+				{"kind":"property","name":"Bulge","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"CollideWithParts","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"ColliderGroup","type":"string","writable":true,"valueType":"Name","storage":"field"},
+				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"Falloff","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Iterations","type":"number","writable":true,"valueType":"int32","storage":"field"},
+				{"kind":"property","name":"MemoryAttribute","type":"string","writable":true,"valueType":"Name","storage":"field"},
+				{"kind":"property","name":"MemoryTime","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"MinSoftness","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Order","type":"number","writable":true,"valueType":"int32","storage":"field"},
+				{"kind":"property","name":"Overshoot","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"PressureAttribute","type":"string","writable":true,"valueType":"Name","storage":"field"},
+				{"kind":"property","name":"Recovery","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"RegionAttribute","type":"string","writable":true,"valueType":"Name","storage":"field"},
+				{"kind":"property","name":"SelfContact","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"SelfContactDistance","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Softness","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"SoftnessAttribute","type":"string","writable":true,"valueType":"Name","storage":"field"},
+				{"kind":"property","name":"SoftnessScale","type":"number","writable":true,"valueType":"float","storage":"field"}
+			]
+		},
+		{
+			"name": "MeshDeformer",
+			"superclass": "Instance",
+			"tags": [],
+			"members": [
+				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"Order","type":"number","writable":true,"valueType":"int32","storage":"field"},
+				{"kind":"property","name":"OutputAttribute","type":"number","writable":true,"valueType":"int32","storage":"field"},
+				{"kind":"property","name":"Program","type":"string","writable":true,"valueType":"Name","storage":"field"}
 			]
 		},
 		{
@@ -1717,7 +1858,7 @@
 				{"kind":"method","name":"CreateDockWidgetPluginGuiAsync","parameters":[{"name":"pluginGuiId","type":"string"},{"name":"info","type":"DockWidgetPluginGuiInfo"}],"returns":"DockWidgetPluginGui"},
 				{"kind":"method","name":"CreatePluginAction","parameters":[{"name":"actionId","type":"string"},{"name":"text","type":"string"},{"name":"statusTip","type":"string"},{"name":"iconName","type":"string?"},{"name":"allowBinding","type":"boolean?"}],"returns":"PluginAction"},
 				{"kind":"method","name":"CreatePluginMenu","parameters":[{"name":"id","type":"string"},{"name":"title","type":"string?"},{"name":"icon","type":"string?"}],"returns":"PluginMenu"},
-				{"kind":"method","name":"CreateToolbar","parameters":[{"name":"name","type":"string"}],"returns":"PluginToolbar"},
+				{"kind":"method","name":"CreateToolbar","parameters":[{"name":"name","type":"string"},{"name":"tab","type":"string?"}],"returns":"PluginToolbar"},
 				{"kind":"method","name":"Deactivate","parameters":[],"returns":"()"},
 				{"kind":"event","name":"Deactivation","type":"GuiSignal","parameters":[]},
 				{"kind":"method","name":"GetClipboard","parameters":[],"returns":"string"},
@@ -2437,6 +2578,7 @@
 				{"kind":"property","name":"InvalidationRevision","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"LightColor","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
 				{"kind":"property","name":"LightDirection","type":"Vector3","writable":true,"valueType":"Vector3","storage":"field"},
+				{"kind":"property","name":"PhysicsEnabled","type":"boolean","writable":true,"valueType":"bool","storage":"computed"},
 				{"kind":"property","name":"ResolutionScale","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"UpdateEveryFrames","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"UpdateMode","type":"Enum.ViewportUpdateMode","writable":true,"valueType":"Enum.ViewportUpdateMode","storage":"field"}
@@ -2518,7 +2660,8 @@
 			"tags": ["PluginSecurity"],
 			"members": [
 				{"kind":"method","name":"BindToClose","parameters":[{"name":"callback","type":"(() -> ())?"}],"returns":"()"},
-				{"kind":"property","name":"Title","type":"string","writable":true}
+				{"kind":"property","name":"Title","type":"string","writable":true},
+				{"kind":"property","name":"WindowsMenuSection","type":"string","writable":true}
 			]
 		},
 		{
@@ -3152,10 +3295,14 @@
 			"members": [
 				{"kind":"method","name":"AddTag","parameters":[{"name":"instance","type":"Instance"},{"name":"tag","type":"string"}],"returns":"boolean"},
 				{"kind":"method","name":"GetAllTags","parameters":[],"returns":"{string}"},
+				{"kind":"method","name":"GetInstanceAddedSignal","parameters":[{"name":"tag","type":"string"}],"returns":"InstanceSignal"},
+				{"kind":"method","name":"GetInstanceRemovedSignal","parameters":[{"name":"tag","type":"string"}],"returns":"InstanceSignal"},
 				{"kind":"method","name":"GetTagged","parameters":[{"name":"tag","type":"string"}],"returns":"{Instance}"},
 				{"kind":"method","name":"GetTags","parameters":[{"name":"instance","type":"Instance"}],"returns":"{string}"},
 				{"kind":"method","name":"HasTag","parameters":[{"name":"instance","type":"Instance"},{"name":"tag","type":"string"}],"returns":"boolean"},
-				{"kind":"method","name":"RemoveTag","parameters":[{"name":"instance","type":"Instance"},{"name":"tag","type":"string"}],"returns":"boolean"}
+				{"kind":"method","name":"RemoveTag","parameters":[{"name":"instance","type":"Instance"},{"name":"tag","type":"string"}],"returns":"boolean"},
+				{"kind":"event","name":"TagAdded","type":"TagSignal","parameters":[{"name":"tag","type":"string"}]},
+				{"kind":"event","name":"TagRemoved","type":"TagSignal","parameters":[{"name":"tag","type":"string"}]}
 			],
 			"tags": ["Service"]
 		},
@@ -3164,11 +3311,17 @@
 			"members": [
 				{"kind":"property","name":"B","type":"number","writable":true},
 				{"kind":"property","name":"G","type":"number","writable":true},
-				{"kind":"property","name":"R","type":"number","writable":true}
+				{"kind":"method","name":"Lerp","parameters":[{"name":"goal","type":"Color3"},{"name":"alpha","type":"number"}],"returns":"Color3"},
+				{"kind":"property","name":"R","type":"number","writable":true},
+				{"kind":"method","name":"ToHSV","parameters":[],"returns":"(number, number, number)"},
+				{"kind":"method","name":"ToHex","parameters":[],"returns":"string"}
 			],
 			"constructors": [
+				{"name":"fromHSV","parameters":[{"name":"hue","type":"number"},{"name":"saturation","type":"number"},{"name":"value","type":"number"}],"returns":"Color3"},
+				{"name":"fromHex","parameters":[{"name":"hex","type":"string"}],"returns":"Color3"},
 				{"name":"fromRGB","parameters":[{"name":"r","type":"number?"},{"name":"g","type":"number?"},{"name":"b","type":"number?"}],"returns":"Color3"},
-				{"name":"new","parameters":[{"name":"r","type":"number?"},{"name":"g","type":"number?"},{"name":"b","type":"number?"}],"returns":"Color3"}
+				{"name":"new","parameters":[{"name":"r","type":"number?"},{"name":"g","type":"number?"},{"name":"b","type":"number?"}],"returns":"Color3"},
+				{"name":"toHSV","parameters":[{"name":"color","type":"Color3"}],"returns":"(number, number, number)"}
 			],
 			"constants": []
 		},
@@ -3954,6 +4107,14 @@
 			]
 		},
 		{
+			"name": "TagSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(tag: string) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(tag: string) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
 			"name": "TeleportInitFailedSignal",
 			"tags": ["Signal"],
 			"members": [
@@ -4384,6 +4545,20 @@
 			"items": [
 				{"name":"XPBD","value":0},
 				{"name":"VBD","value":1}
+			]
+		},
+		{
+			"name": "ClothStretchMode",
+			"items": [
+				{"name":"Fixed","value":0},
+				{"name":"Spring","value":1}
+			]
+		},
+		{
+			"name": "ClothUVMode",
+			"items": [
+				{"name":"Rest","value":0},
+				{"name":"Unrolled","value":1}
 			]
 		},
 		{
@@ -5111,6 +5286,13 @@
 			]
 		},
 		{
+			"name": "TensionSource",
+			"items": [
+				{"name":"Rest","value":0},
+				{"name":"Attribute","value":1}
+			]
+		},
+		{
 			"name": "TextTruncate",
 			"items": [
 				{"name":"None","value":0},
@@ -5756,7 +5938,7 @@
 			"name": "Instance",
 			"kind": "library",
 			"functions": [
-				{"name":"new","parameters":[{"name":"className","type":"(\"Accessory\" | \"Animation\" | \"AnimationBuffer\" | \"AnimationTrack\" | \"Animator\" | \"ArcHandles\" | \"Atmosphere\" | \"AtmosphereComponent\" | \"AtmosphereProcedural\" | \"Attachment\" | \"BallSocketConstraint\" | \"Beam\" | \"BillboardGui\" | \"BindableEvent\" | \"BloomEffect\" | \"Bone\" | \"BoolValue\" | \"BoxHandleAdornment\" | \"BreakGroup\" | \"CFrameValue\" | \"Camera\" | \"CanvasGroup\" | \"ChatChannel\" | \"ChatMember\" | \"ClothAnchor\" | \"ClothGroup\" | \"ClothLattice\" | \"ClothPin\" | \"ClothSeam\" | \"CloudCompute\" | \"CloudShadows\" | \"Color3Value\" | \"ConeHandleAdornment\" | \"CylinderHandleAdornment\" | \"CylindricalConstraint\" | \"Decal\" | \"DeformCollider\" | \"DepthOfFieldEffect\" | \"DockWidgetPluginGui\" | \"EditableImage\" | \"EditableMesh\" | \"FaceInstance\" | \"FogEffect\" | \"Folder\" | \"Frame\" | \"GodRaysEffect\" | \"GpuParticleField\" | \"GravitationalLens\" | \"Handles\" | \"HingeConstraint\" | \"Humanoid\" | \"IKCustomBoneController\" | \"IKHierarchyBoneController\" | \"ImageButton\" | \"ImageGraph\" | \"ImageLabel\" | \"IntValue\" | \"LensShader\" | \"Light\" | \"LightEmitter\" | \"LineHandleAdornment\" | \"LocalScript\" | \"LocalizationTable\" | \"Material\" | \"MaterialGraph\" | \"MaterialLayer\" | \"MeshCloth\" | \"MeshPart\" | \"MeshSoftBody\" | \"MeshTracker\" | \"Model\" | \"ModuleScript\" | \"NodeCanvas\" | \"NodeCanvasGroup\" | \"NodeCanvasLink\" | \"NodeCanvasNode\" | \"NodeCanvasPort\" | \"NodeCanvasWaypoint\" | \"NodeCanvasWidget\" | \"NumberValue\" | \"ObjectValue\" | \"Part\" | \"ParticleEmitter\" | \"PhysicalParticleField\" | \"Player\" | \"PointLight\" | \"PrismaticConstraint\" | \"RemoteEvent\" | \"RenderPass\" | \"RigKeypoint\" | \"RopeConstraint\" | \"ScreenGui\" | \"Script\" | \"ScrollingFrame\" | \"SelectionBox\" | \"SelectionSphere\" | \"ShaderLens\" | \"ShaderModule\" | \"ShaderScript\" | \"SkinnedMeshPart\" | \"SkyboxCompute\" | \"SkyboxTextures\" | \"SoftBody\" | \"SoftBodyLayer\" | \"SoftTissue\" | \"SoftTissueRegion\" | \"Sound\" | \"SoundGroup\" | \"SpawnLocation\" | \"SphereHandleAdornment\" | \"SpotLight\" | \"SpringBoneController\" | \"SpringConstraint\" | \"StarsEffect\" | \"StringValue\" | \"SurfaceCamera\" | \"SurfaceGui\" | \"SurfaceLight\" | \"SurfaceWetness\" | \"Team\" | \"TextBox\" | \"TextButton\" | \"TextLabel\" | \"Texture\" | \"Tool\" | \"TrackedTriangle\" | \"TrackedVertex\" | \"Trail\" | \"UIAnimation\" | \"UIAspectRatioConstraint\" | \"UIBinding\" | \"UICorner\" | \"UIDragDetector\" | \"UIFlexItem\" | \"UIGradient\" | \"UIGridLayout\" | \"UIListLayout\" | \"UIMask\" | \"UIModalScope\" | \"UIPadding\" | \"UIPageLayout\" | \"UIScale\" | \"UISizeConstraint\" | \"UIStroke\" | \"UIStyle\" | \"UITableLayout\" | \"UITextSizeConstraint\" | \"UITheme\" | \"UIVirtualCollection\" | \"Vector3Value\" | \"VectorField2D\" | \"VectorField3D\" | \"ViewportFrame\" | \"Volume\" | \"WeatherCompute\" | \"Weld\" | \"WeldConstraint\" | \"WorldModel\" | \"Wormhole\") & T"},{"name":"parent","type":"Instance?"}],"returns":"index<CreatableInstances, T>"}
+				{"name":"new","parameters":[{"name":"className","type":"(\"Accessory\" | \"Animation\" | \"AnimationBuffer\" | \"AnimationTrack\" | \"Animator\" | \"ArcHandles\" | \"Atmosphere\" | \"AtmosphereComponent\" | \"AtmosphereProcedural\" | \"Attachment\" | \"BallSocketConstraint\" | \"Beam\" | \"BillboardGui\" | \"BindableEvent\" | \"BloomEffect\" | \"Bone\" | \"BoolValue\" | \"BoxHandleAdornment\" | \"BreakGroup\" | \"CFrameValue\" | \"Camera\" | \"CanvasGroup\" | \"ChatChannel\" | \"ChatMember\" | \"ClothAnchor\" | \"ClothGroup\" | \"ClothLattice\" | \"ClothPin\" | \"ClothSeam\" | \"ClothStrand\" | \"CloudCompute\" | \"CloudShadows\" | \"Color3Value\" | \"ConeHandleAdornment\" | \"Configuration\" | \"CylinderHandleAdornment\" | \"CylindricalConstraint\" | \"Decal\" | \"DeformCollider\" | \"DepthOfFieldEffect\" | \"DockWidgetPluginGui\" | \"EditableImage\" | \"EditableMesh\" | \"FaceInstance\" | \"FogEffect\" | \"Folder\" | \"Frame\" | \"GodRaysEffect\" | \"GpuParticleField\" | \"GravitationalLens\" | \"Handles\" | \"HingeConstraint\" | \"Humanoid\" | \"IKCustomBoneController\" | \"IKHierarchyBoneController\" | \"ImageButton\" | \"ImageGraph\" | \"ImageLabel\" | \"IntValue\" | \"LensShader\" | \"Light\" | \"LightEmitter\" | \"LineHandleAdornment\" | \"LocalScript\" | \"LocalizationTable\" | \"Material\" | \"MaterialGraph\" | \"MaterialLayer\" | \"MeshCloth\" | \"MeshDeformer\" | \"MeshPart\" | \"MeshSoftBody\" | \"MeshTracker\" | \"Model\" | \"ModuleScript\" | \"NodeCanvas\" | \"NodeCanvasGroup\" | \"NodeCanvasLink\" | \"NodeCanvasNode\" | \"NodeCanvasPort\" | \"NodeCanvasWaypoint\" | \"NodeCanvasWidget\" | \"NumberValue\" | \"ObjectValue\" | \"Part\" | \"ParticleEmitter\" | \"PhysicalParticleField\" | \"Player\" | \"PointLight\" | \"PrismaticConstraint\" | \"RemoteEvent\" | \"RenderPass\" | \"RigKeypoint\" | \"RopeConstraint\" | \"ScreenGui\" | \"Script\" | \"ScrollingFrame\" | \"SelectionBox\" | \"SelectionSphere\" | \"ShaderLens\" | \"ShaderModule\" | \"ShaderScript\" | \"SkinContact\" | \"SkinnedMeshPart\" | \"SkyboxCompute\" | \"SkyboxTextures\" | \"SoftBody\" | \"SoftBodyLayer\" | \"SoftTissue\" | \"SoftTissueRegion\" | \"Sound\" | \"SoundGroup\" | \"SpawnLocation\" | \"SphereHandleAdornment\" | \"SpotLight\" | \"SpringBoneController\" | \"SpringConstraint\" | \"StarsEffect\" | \"StringValue\" | \"SurfaceCamera\" | \"SurfaceGui\" | \"SurfaceLight\" | \"SurfaceWetness\" | \"Team\" | \"Tension\" | \"TextBox\" | \"TextButton\" | \"TextLabel\" | \"Texture\" | \"Tool\" | \"TrackedTriangle\" | \"TrackedVertex\" | \"Trail\" | \"UIAnimation\" | \"UIAspectRatioConstraint\" | \"UIBinding\" | \"UICorner\" | \"UIDragDetector\" | \"UIFlexItem\" | \"UIGradient\" | \"UIGridLayout\" | \"UIListLayout\" | \"UIMask\" | \"UIModalScope\" | \"UIPadding\" | \"UIPageLayout\" | \"UIScale\" | \"UISizeConstraint\" | \"UIStroke\" | \"UIStyle\" | \"UITableLayout\" | \"UITextSizeConstraint\" | \"UITheme\" | \"UIVirtualCollection\" | \"Vector3Value\" | \"VectorField2D\" | \"VectorField3D\" | \"ViewportFrame\" | \"Volume\" | \"WeatherCompute\" | \"Weld\" | \"WeldConstraint\" | \"WorldModel\" | \"Wormhole\" | \"WrinkleMesh\") & T"},{"name":"parent","type":"Instance?"}],"returns":"index<CreatableInstances, T>"}
 			],
 			"values": []
 		},
@@ -6256,10 +6438,12 @@
 				{"name":"ClothLattice","type":"ClothLattice"},
 				{"name":"ClothPin","type":"ClothPin"},
 				{"name":"ClothSeam","type":"ClothSeam"},
+				{"name":"ClothStrand","type":"ClothStrand"},
 				{"name":"CloudCompute","type":"CloudCompute"},
 				{"name":"CloudShadows","type":"CloudShadows"},
 				{"name":"Color3Value","type":"Color3Value"},
 				{"name":"ConeHandleAdornment","type":"ConeHandleAdornment"},
+				{"name":"Configuration","type":"Configuration"},
 				{"name":"CylinderHandleAdornment","type":"CylinderHandleAdornment"},
 				{"name":"CylindricalConstraint","type":"CylindricalConstraint"},
 				{"name":"Decal","type":"Decal"},
@@ -6294,6 +6478,7 @@
 				{"name":"MaterialGraph","type":"MaterialGraph"},
 				{"name":"MaterialLayer","type":"MaterialLayer"},
 				{"name":"MeshCloth","type":"MeshCloth"},
+				{"name":"MeshDeformer","type":"MeshDeformer"},
 				{"name":"MeshPart","type":"MeshPart"},
 				{"name":"MeshSoftBody","type":"MeshSoftBody"},
 				{"name":"MeshTracker","type":"MeshTracker"},
@@ -6326,6 +6511,7 @@
 				{"name":"ShaderLens","type":"ShaderLens"},
 				{"name":"ShaderModule","type":"ShaderModule"},
 				{"name":"ShaderScript","type":"ShaderScript"},
+				{"name":"SkinContact","type":"SkinContact"},
 				{"name":"SkinnedMeshPart","type":"SkinnedMeshPart"},
 				{"name":"SkyboxCompute","type":"SkyboxCompute"},
 				{"name":"SkyboxTextures","type":"SkyboxTextures"},
@@ -6347,6 +6533,7 @@
 				{"name":"SurfaceLight","type":"SurfaceLight"},
 				{"name":"SurfaceWetness","type":"SurfaceWetness"},
 				{"name":"Team","type":"Team"},
+				{"name":"Tension","type":"Tension"},
 				{"name":"TextBox","type":"TextBox"},
 				{"name":"TextButton","type":"TextButton"},
 				{"name":"TextLabel","type":"TextLabel"},
@@ -6385,7 +6572,8 @@
 				{"name":"Weld","type":"Weld"},
 				{"name":"WeldConstraint","type":"WeldConstraint"},
 				{"name":"WorldModel","type":"WorldModel"},
-				{"name":"Wormhole","type":"Wormhole"}
+				{"name":"Wormhole","type":"Wormhole"},
+				{"name":"WrinkleMesh","type":"WrinkleMesh"}
 			]
 		},
 		{

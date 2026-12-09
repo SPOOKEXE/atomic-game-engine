@@ -115,17 +115,61 @@ TEST_CASE("typing appends at the caret", "[gui][typing]") {
 	CHECK(world.Cursor() == 4);
 }
 
-TEST_CASE("nothing is typed into a world where nothing has focus", "[gui][typing]") {
-	// **The ordinary frame**, which is every frame in a game with no text field
-	// on screen: the host calls this unconditionally and it has to be a lookup
-	// and a return rather than anything that touches a component.
-	World world("gui_typing.unfocused", "hi");
-	REQUIRE(Focus(world.Data, NULL_ENTITY));
+TEST_CASE("a locked, unfocused or destroyed box takes no text", "[gui][typing]") {
+	SECTION("nothing is typed into a world where nothing has focus") {
+		// **The ordinary frame**, which is every frame in a game with no text field
+		// on screen: the host calls this unconditionally and it has to be a lookup
+		// and a return rather than anything that touches a component.
+		World world("gui_typing.unfocused", "hi");
+		REQUIRE(Focus(world.Data, NULL_ENTITY));
 
-	const TypeResult typed = world.Send("x");
-	CHECK(typed.Instance == NULL_ENTITY);
-	CHECK_FALSE(typed.Changed);
-	CHECK(world.Text() == "hi");
+		const TypeResult typed = world.Send("x");
+		CHECK(typed.Instance == NULL_ENTITY);
+		CHECK_FALSE(typed.Changed);
+		CHECK(world.Text() == "hi");
+	}
+
+	SECTION("a locked box takes no text and still moves and releases") {
+		// `TextEditable` is what a game sets on a box it fills in itself. Roblox's
+		// meaning is that the *text* is not a person's to change, not that the box
+		// stops being one.
+		World world("gui_typing.locked", "fixed");
+		world.Data.GetMutable<Entry>(world.Box)->TextEditable = false;
+
+		CHECK_FALSE(world.Send("x").Changed);
+		CHECK(world.Text() == "fixed");
+
+		Typing typing;
+		typing.Backspace = true;
+		CHECK_FALSE(world.Send(typing).Changed);
+		CHECK(world.Text() == "fixed");
+
+		Typing left;
+		left.Caret = -1;
+		world.Send(left);
+		CHECK(world.Cursor() == 5);
+
+		Typing submit;
+		submit.Submit = true;
+		CHECK(world.Send(submit).Released);
+		CHECK(FocusedTextBox(world.Data) == NULL_ENTITY);
+	}
+
+	SECTION("a destroyed box takes no typing") {
+		// The dangling case from the typing side. `FocusedTextBox` validates the
+		// handle on the way out, so this is a lookup that answers null rather than a
+		// write through a recycled row.
+		World world("gui_typing.destroyed", "hi");
+		const Entity box = world.Box;
+
+		world.Data.DestroyInstance(box);
+
+		Typing typing;
+		typing.Text = "x";
+		const TypeResult typed = Type(world.Data, typing);
+		CHECK(typed.Instance == NULL_ENTITY);
+		CHECK_FALSE(typed.Changed);
+	}
 }
 
 TEST_CASE("IME preedit resolves at the caret without changing authored text", "[gui][typing]") {
@@ -166,97 +210,99 @@ TEST_CASE("IME preedit resolves at the caret without changing authored text", "[
 	CHECK(ResolveText(world.Data, world.Box, *label, {}) == world.Text());
 }
 
-TEST_CASE("a multi-byte character arrives whole", "[gui][typing]") {
-	// **The failure this pins is one byte of a letter.** `Translator::TypedText`
-	// hands over composed UTF-8 - two bytes for `é` and four for an emoji - and
-	// anything on this path that measured the string in bytes would place the
-	// next character inside the previous one.
-	World world("gui_typing.utf8");
+TEST_CASE("editing counts characters and grapheme clusters, never bytes", "[gui][typing]") {
+	SECTION("a multi-byte character arrives whole") {
+		// **The failure this pins is one byte of a letter.** `Translator::TypedText`
+		// hands over composed UTF-8 - two bytes for `é` and four for an emoji - and
+		// anything on this path that measured the string in bytes would place the
+		// next character inside the previous one.
+		World world("gui_typing.utf8");
 
-	world.Send("H");
-	world.Send(ACCENT);
-	world.Send(EMOJI);
+		world.Send("H");
+		world.Send(ACCENT);
+		world.Send(EMOJI);
 
-	CHECK(world.Text() == std::string("H") + std::string(ACCENT) + std::string(EMOJI));
-	CHECK(world.Text().size() == 7);
+		CHECK(world.Text() == std::string("H") + std::string(ACCENT) + std::string(EMOJI));
+		CHECK(world.Text().size() == 7);
 
-	// Three characters in seven bytes, so the caret is 4 and not 8.
-	CHECK(world.Cursor() == 4);
+		// Three characters in seven bytes, so the caret is 4 and not 8.
+		CHECK(world.Cursor() == 4);
 
-	// And an insertion between two of them lands on the boundary rather than
-	// inside the emoji.
-	world.PlaceCaret(3);
-	world.Send("-");
-	CHECK(world.Text() == std::string("H") + std::string(ACCENT) + "-" + std::string(EMOJI));
-}
+		// And an insertion between two of them lands on the boundary rather than
+		// inside the emoji.
+		world.PlaceCaret(3);
+		world.Send("-");
+		CHECK(world.Text() == std::string("H") + std::string(ACCENT) + "-" + std::string(EMOJI));
+	}
 
-TEST_CASE("caret and backspace follow grapheme clusters", "[gui][typing]") {
-	World world("gui_typing.graphemes", "e\xCC\x81");
-	REQUIRE(world.Cursor() == 2);
-	world.Send("!");
-	CHECK(world.Text() == "e\xCC\x81!");
-	CHECK(world.Cursor() == 3);
+	SECTION("caret and backspace follow grapheme clusters") {
+		World world("gui_typing.graphemes", "e\xCC\x81");
+		REQUIRE(world.Cursor() == 2);
+		world.Send("!");
+		CHECK(world.Text() == "e\xCC\x81!");
+		CHECK(world.Cursor() == 3);
 
-	Typing backspace;
-	backspace.Backspace = true;
-	world.Send(backspace);
-	world.Send(backspace);
-	CHECK(world.Text().empty());
-	CHECK(world.Cursor() == 1);
+		Typing backspace;
+		backspace.Backspace = true;
+		world.Send(backspace);
+		world.Send(backspace);
+		CHECK(world.Text().empty());
+		CHECK(world.Cursor() == 1);
 
-	world.Send("e");
-	world.Send("\xCC\x81");
-	CHECK(world.Text() == "e\xCC\x81");
-	CHECK(world.Cursor() == 2);
-}
+		world.Send("e");
+		world.Send("\xCC\x81");
+		CHECK(world.Text() == "e\xCC\x81");
+		CHECK(world.Cursor() == 2);
+	}
 
-TEST_CASE("joined emoji is one editable grapheme", "[gui][typing]") {
-	const std::string joined = "\xF0\x9F\x91\xA9\xE2\x80\x8D\xF0\x9F\x92\xBB";
-	World world("gui_typing.joined_emoji", joined);
-	REQUIRE(world.Cursor() == 2);
-	Typing backspace;
-	backspace.Backspace = true;
-	CHECK(world.Send(backspace).Changed);
-	CHECK(world.Text().empty());
-	CHECK(world.Cursor() == 1);
-}
+	SECTION("joined emoji is one editable grapheme") {
+		const std::string joined = "\xF0\x9F\x91\xA9\xE2\x80\x8D\xF0\x9F\x92\xBB";
+		World world("gui_typing.joined_emoji", joined);
+		REQUIRE(world.Cursor() == 2);
+		Typing backspace;
+		backspace.Backspace = true;
+		CHECK(world.Send(backspace).Changed);
+		CHECK(world.Text().empty());
+		CHECK(world.Cursor() == 1);
+	}
 
-TEST_CASE("backspace removes one character and not one byte", "[gui][typing]") {
-	// Five characters in nine bytes: `h`, `é`, `l`, `l`, `😀`.
-	World world("gui_typing.backspace", "h" + std::string(ACCENT) + "ll" + std::string(EMOJI));
-	REQUIRE(world.Text().size() == 9);
-	REQUIRE(world.Cursor() == 6);
+	SECTION("backspace removes one character and not one byte") {
+		// Five characters in nine bytes: `h`, `é`, `l`, `l`, `😀`.
+		World world("gui_typing.backspace", "h" + std::string(ACCENT) + "ll" + std::string(EMOJI));
+		REQUIRE(world.Text().size() == 9);
+		REQUIRE(world.Cursor() == 6);
 
-	Typing typing;
-	typing.Backspace = true;
+		Typing typing;
+		typing.Backspace = true;
 
-	// The emoji goes as one thing. A byte-wise delete would leave three bytes of
-	// it behind, which is not text in any encoding.
-	CHECK(world.Send(typing).Changed);
-	CHECK(world.Text() == "h" + std::string(ACCENT) + "ll");
-	CHECK(world.Text().size() == 5);
-	CHECK(world.Cursor() == 5);
+		// The emoji goes as one thing. A byte-wise delete would leave three bytes of
+		// it behind, which is not text in any encoding.
+		CHECK(world.Send(typing).Changed);
+		CHECK(world.Text() == "h" + std::string(ACCENT) + "ll");
+		CHECK(world.Text().size() == 5);
+		CHECK(world.Cursor() == 5);
 
-	world.Send(typing);
-	world.Send(typing);
-	CHECK(world.Text() == "h" + std::string(ACCENT));
-	CHECK(world.Text().size() == 3);
-	CHECK(world.Cursor() == 3);
+		world.Send(typing);
+		world.Send(typing);
+		CHECK(world.Text() == "h" + std::string(ACCENT));
+		CHECK(world.Text().size() == 3);
+		CHECK(world.Cursor() == 3);
 
-	// And the accented letter, which is the two-byte case.
-	world.Send(typing);
-	CHECK(world.Text() == "h");
-	CHECK(world.Cursor() == 2);
+		// And the accented letter, which is the two-byte case.
+		world.Send(typing);
+		CHECK(world.Text() == "h");
+		CHECK(world.Cursor() == 2);
 
-	// At the start of the text it does nothing rather than under-running.
-	world.Send(typing);
-	CHECK(world.Text().empty());
-	CHECK(world.Cursor() == 1);
+		// At the start of the text it does nothing rather than under-running.
+		world.Send(typing);
+		CHECK(world.Text().empty());
+		CHECK(world.Cursor() == 1);
 
-	const TypeResult typed = world.Send(typing);
-	CHECK_FALSE(typed.Changed);
-	CHECK(world.Text().empty());
-	CHECK(world.Cursor() == 1);
+		const TypeResult typed = world.Send(typing);
+		CHECK_FALSE(typed.Changed);
+		CHECK(world.Text().empty());
+		CHECK(world.Cursor() == 1);
+	}
 }
 
 TEST_CASE("a script setting shorter text does not walk the caret off the end", "[gui][typing]") {
@@ -393,32 +439,6 @@ TEST_CASE("Return releases a single-line box and breaks a line in a multi-line o
 	CHECK(FocusedTextBox(world.Data) == world.Box);
 }
 
-TEST_CASE("a locked box takes no text and still moves and releases", "[gui][typing]") {
-	// `TextEditable` is what a game sets on a box it fills in itself. Roblox's
-	// meaning is that the *text* is not a person's to change, not that the box
-	// stops being one.
-	World world("gui_typing.locked", "fixed");
-	world.Data.GetMutable<Entry>(world.Box)->TextEditable = false;
-
-	CHECK_FALSE(world.Send("x").Changed);
-	CHECK(world.Text() == "fixed");
-
-	Typing typing;
-	typing.Backspace = true;
-	CHECK_FALSE(world.Send(typing).Changed);
-	CHECK(world.Text() == "fixed");
-
-	Typing left;
-	left.Caret = -1;
-	world.Send(left);
-	CHECK(world.Cursor() == 5);
-
-	Typing submit;
-	submit.Submit = true;
-	CHECK(world.Send(submit).Released);
-	CHECK(FocusedTextBox(world.Data) == NULL_ENTITY);
-}
-
 TEST_CASE("one frame's keystrokes are applied in the order a person meant", "[gui][typing]") {
 	// A frame carries a state rather than a stream - `Typing`'s own note - so
 	// the order is this module's to state: characters, then Backspace, then the
@@ -443,22 +463,6 @@ TEST_CASE("one frame's keystrokes are applied in the order a person meant", "[gu
 	CHECK(typed.Changed);
 	CHECK(typed.Released);
 	CHECK(world.Text() == "ab!");
-}
-
-TEST_CASE("a destroyed box takes no typing", "[gui][typing]") {
-	// The dangling case from the typing side. `FocusedTextBox` validates the
-	// handle on the way out, so this is a lookup that answers null rather than a
-	// write through a recycled row.
-	World world("gui_typing.destroyed", "hi");
-	const Entity box = world.Box;
-
-	world.Data.DestroyInstance(box);
-
-	Typing typing;
-	typing.Text = "x";
-	const TypeResult typed = Type(world.Data, typing);
-	CHECK(typed.Instance == NULL_ENTITY);
-	CHECK_FALSE(typed.Changed);
 }
 
 TEST_CASE("removing a separator updates grapheme boundaries before moving the caret", "[gui][typing]") {

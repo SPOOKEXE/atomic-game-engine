@@ -48,245 +48,340 @@ namespace {
 	}
 }
 
-TEST_CASE("every scalar round-trips", "[codec]") {
-	const ScriptValue values[] = {
-		ScriptValue{ValueTag::Nil},
-		ScriptValue{ValueTag::False},
-		Number(0.0),
-		Number(-1.5),
-		Number(1e300),
-		Text(""),
-		Text("hello"),
-	};
+TEST_CASE("every value kind round-trips exactly", "[codec]") {
+	// Every scalar round-trips.
+	{
+		const ScriptValue values[] = {
+			ScriptValue{ValueTag::Nil},
+			ScriptValue{ValueTag::False},
+			Number(0.0),
+			Number(-1.5),
+			Number(1e300),
+			Text(""),
+			Text("hello"),
+		};
 
-	for (ScriptValue value : values) {
+		for (ScriptValue value : values) {
+			std::vector<std::byte> bytes;
+			REQUIRE(Encode(value, bytes) == CodecStatus::Ok);
+
+			ScriptValue back;
+			REQUIRE(Decode(bytes, back) == CodecStatus::Ok);
+			CHECK(back == value);
+		}
+	}
+
+	// A boolean keeps its value through both tags.
+	{
+		ScriptValue truth{ValueTag::True};
+		truth.Boolean = true;
+
 		std::vector<std::byte> bytes;
-		REQUIRE(Encode(value, bytes) == CodecStatus::Ok);
+		REQUIRE(Encode(truth, bytes) == CodecStatus::Ok);
 
 		ScriptValue back;
 		REQUIRE(Decode(bytes, back) == CodecStatus::Ok);
-		CHECK(back == value);
+		CHECK(back.Tag == ValueTag::True);
+		CHECK(back.Boolean);
 	}
-}
 
-TEST_CASE("a boolean keeps its value through both tags", "[codec]") {
-	ScriptValue truth{ValueTag::True};
-	truth.Boolean = true;
+	// Arrays and maps nest and round-trip.
+	{
+		ScriptValue inner{ValueTag::Array};
+		inner.Items.push_back(Number(1.0));
+		inner.Items.push_back(Text("two"));
+		inner.Items.push_back(ScriptValue{ValueTag::Nil});
 
-	std::vector<std::byte> bytes;
-	REQUIRE(Encode(truth, bytes) == CodecStatus::Ok);
+		ScriptValue outer{ValueTag::Map};
+		outer.Entries.emplace_back("items", inner);
+		outer.Entries.emplace_back("count", Number(3.0));
 
-	ScriptValue back;
-	REQUIRE(Decode(bytes, back) == CodecStatus::Ok);
-	CHECK(back.Tag == ValueTag::True);
-	CHECK(back.Boolean);
-}
-
-TEST_CASE("a whole number stays eight bytes", "[codec]") {
-	// The format must not shorten `1.0` to an integer and leave `1.5` a double.
-	// That would make the bytes depend on the value's history rather than on
-	// the value, and two VMs would disagree the first time one of them held a
-	// number that happened to be whole.
-	const std::vector<std::byte> whole = Bytes(Number(1.0));
-	const std::vector<std::byte> fractional = Bytes(Number(1.5));
-
-	CHECK(whole.size() == fractional.size());
-	CHECK(whole.size() == 1 + sizeof(double));
-}
-
-TEST_CASE("map keys are sorted by bytes, whatever order they arrived in", "[codec]") {
-	// **The determinism guarantee, and the whole reason `Encode` takes a
-	// mutable reference.** A binding walks its table in whatever order its VM
-	// offers; the sort is part of the format so neither binding has to
-	// remember.
-	ScriptValue forwards{ValueTag::Map};
-	forwards.Entries.emplace_back("alpha", Number(1.0));
-	forwards.Entries.emplace_back("beta", Number(2.0));
-	forwards.Entries.emplace_back("gamma", Number(3.0));
-
-	ScriptValue backwards{ValueTag::Map};
-	backwards.Entries.emplace_back("gamma", Number(3.0));
-	backwards.Entries.emplace_back("alpha", Number(1.0));
-	backwards.Entries.emplace_back("beta", Number(2.0));
-
-	CHECK(Bytes(forwards) == Bytes(backwards));
-
-	// And the sort is applied in place, so the tree comes back in written order.
-	std::vector<std::byte> out;
-	REQUIRE(Encode(backwards, out) == CodecStatus::Ok);
-	CHECK(backwards.Entries[0].first == "alpha");
-	CHECK(backwards.Entries[2].first == "gamma");
-}
-
-TEST_CASE("two entries with one key are refused rather than sorted together", "[codec]") {
-	// **A binding can build one**, which is why this is `Encode`'s problem and
-	// not the caller's: Lua's `[1]` and `["1"]` are two table keys and one name
-	// once a key becomes a string. Writing both leaves a payload whose decode
-	// keeps whichever the sort put second, and `std::sort` does not promise
-	// which that is - so the value a receiver ends up with would depend on the
-	// order the VM walked the table in. That is exactly the determinism §1 of
-	// `Codec.hpp` exists to protect, arriving through a case the sort alone does
-	// not cover.
-	ScriptValue collided{ValueTag::Map};
-	collided.Entries.emplace_back("1", Text("from the number"));
-	collided.Entries.emplace_back("1", Text("from the string"));
-
-	std::vector<std::byte> out;
-	CHECK(Encode(collided, out) == CodecStatus::DuplicateKey);
-
-	// Nested, so the refusal is not only checked at the top of a tree.
-	ScriptValue outer{ValueTag::Map};
-	outer.Entries.emplace_back("inner", collided);
-	CHECK(Encode(outer, out) == CodecStatus::DuplicateKey);
-
-	// And two keys that merely sort next to each other are fine.
-	ScriptValue neighbours{ValueTag::Map};
-	neighbours.Entries.emplace_back("1", Number(1.0));
-	neighbours.Entries.emplace_back("10", Number(2.0));
-	neighbours.Entries.emplace_back("2", Number(3.0));
-	CHECK(Encode(neighbours, out) == CodecStatus::Ok);
-}
-
-TEST_CASE("one sort serves the bus and the JSON document", "[codec]") {
-	// `SortEntries` is public because `HttpService` writes the same tree as text
-	// and the two orders have to be one order. A caller sorting for itself is
-	// how the guarantee ends up living in two places and drifting.
-	std::vector<std::pair<std::string, ScriptValue>> entries;
-	entries.emplace_back("z", Number(1.0));
-	entries.emplace_back("\xC3\xA9", Number(2.0)); // "é" in UTF-8
-	entries.emplace_back("a", Number(3.0));
-
-	REQUIRE(engine::script::SortEntries(entries) == CodecStatus::Ok);
-	CHECK(entries[0].first == "a");
-	CHECK(entries[1].first == "z");
-	CHECK(entries[2].first == "\xC3\xA9");
-
-	entries.emplace_back("a", Number(4.0));
-	CHECK(engine::script::SortEntries(entries) == CodecStatus::DuplicateKey);
-}
-
-TEST_CASE("the sort is by bytes and not by any language's collation", "[codec]") {
-	// Lua compares with `strcoll` and JavaScript compares UTF-16 code units, so
-	// a non-ASCII key is orderable two ways and neither VM's answer may reach
-	// the wire. Byte order is the third answer, and it is the one both agree to.
-	ScriptValue first{ValueTag::Map};
-	first.Entries.emplace_back("z", Number(1.0));
-	first.Entries.emplace_back("\xC3\xA9", Number(2.0)); // "é" in UTF-8
-
-	ScriptValue second{ValueTag::Map};
-	second.Entries.emplace_back("\xC3\xA9", Number(2.0));
-	second.Entries.emplace_back("z", Number(1.0));
-
-	CHECK(Bytes(first) == Bytes(second));
-
-	// 0x7A ('z') sorts below 0xC3, so "z" comes first by bytes - which is the
-	// opposite of what a locale-aware comparison would usually say.
-	ScriptValue sorted = first;
-	std::vector<std::byte> ignored;
-	REQUIRE(Encode(sorted, ignored) == CodecStatus::Ok);
-	CHECK(sorted.Entries[0].first == "z");
-}
-
-TEST_CASE("arrays and maps nest and round-trip", "[codec]") {
-	ScriptValue inner{ValueTag::Array};
-	inner.Items.push_back(Number(1.0));
-	inner.Items.push_back(Text("two"));
-	inner.Items.push_back(ScriptValue{ValueTag::Nil});
-
-	ScriptValue outer{ValueTag::Map};
-	outer.Entries.emplace_back("items", inner);
-	outer.Entries.emplace_back("count", Number(3.0));
-
-	std::vector<std::byte> bytes;
-	REQUIRE(Encode(outer, bytes) == CodecStatus::Ok);
-
-	ScriptValue back;
-	REQUIRE(Decode(bytes, back) == CodecStatus::Ok);
-	CHECK(back == outer);
-}
-
-TEST_CASE("the three value types round-trip exactly", "[codec]") {
-	ScriptValue vector{ValueTag::Vector3};
-	vector.Vector = engine::core::Vector3{1.5f, -2.25f, 3.0f};
-
-	ScriptValue colour{ValueTag::Color3};
-	colour.Colour = engine::core::Color3{0.25f, 0.5f, 0.75f};
-
-	ScriptValue frame{ValueTag::CFrame};
-	frame.Frame = engine::core::CFrame::Angles(0.3f, 0.4f, 0.5f);
-
-	for (const ScriptValue &value : {vector, colour, frame}) {
 		std::vector<std::byte> bytes;
-		ScriptValue copy = value;
-		REQUIRE(Encode(copy, bytes) == CodecStatus::Ok);
+		REQUIRE(Encode(outer, bytes) == CodecStatus::Ok);
 
 		ScriptValue back;
 		REQUIRE(Decode(bytes, back) == CodecStatus::Ok);
-		CHECK(back == value);
+		CHECK(back == outer);
+	}
+
+	// The three value types round-trip exactly.
+	{
+		ScriptValue vector{ValueTag::Vector3};
+		vector.Vector = engine::core::Vector3{1.5f, -2.25f, 3.0f};
+
+		ScriptValue colour{ValueTag::Color3};
+		colour.Colour = engine::core::Color3{0.25f, 0.5f, 0.75f};
+
+		ScriptValue frame{ValueTag::CFrame};
+		frame.Frame = engine::core::CFrame::Angles(0.3f, 0.4f, 0.5f);
+
+		for (const ScriptValue &value : {vector, colour, frame}) {
+			std::vector<std::byte> bytes;
+			ScriptValue copy = value;
+			REQUIRE(Encode(copy, bytes) == CodecStatus::Ok);
+
+			ScriptValue back;
+			REQUIRE(Decode(bytes, back) == CodecStatus::Ok);
+			CHECK(back == value);
+		}
 	}
 }
 
-TEST_CASE("a CFrame is written field by field rather than as its bytes", "[codec]") {
-	// Seven floats and a tag. A memcpy of the struct would be the same size
-	// today and would change meaning the day a field moved or padding appeared,
-	// which would silently reinterpret every old recording.
-	ScriptValue frame{ValueTag::CFrame};
-	frame.Frame = engine::core::CFrame{};
+TEST_CASE("a value's encoded width does not depend on its history or layout", "[codec]") {
+	// A whole number stays eight bytes.
+	{
+		// The format must not shorten `1.0` to an integer and leave `1.5` a double.
+		// That would make the bytes depend on the value's history rather than on
+		// the value, and two VMs would disagree the first time one of them held a
+		// number that happened to be whole.
+		const std::vector<std::byte> whole = Bytes(Number(1.0));
+		const std::vector<std::byte> fractional = Bytes(Number(1.5));
 
-	CHECK(Bytes(frame).size() == 1 + 7 * sizeof(float));
-}
-
-TEST_CASE("nesting past the limit is refused rather than truncated", "[codec]") {
-	ScriptValue deep{ValueTag::Nil};
-	for (uint32_t level = 0; level <= CODEC_MAX_DEPTH + 1; level++) {
-		ScriptValue wrapper{ValueTag::Array};
-		wrapper.Items.push_back(deep);
-		deep = wrapper;
+		CHECK(whole.size() == fractional.size());
+		CHECK(whole.size() == 1 + sizeof(double));
 	}
 
-	std::vector<std::byte> bytes;
-	CHECK(Encode(deep, bytes) == CodecStatus::TooDeep);
+	// A CFrame is written field by field rather than as its bytes.
+	{
+		// Seven floats and a tag. A memcpy of the struct would be the same size
+		// today and would change meaning the day a field moved or padding appeared,
+		// which would silently reinterpret every old recording.
+		ScriptValue frame{ValueTag::CFrame};
+		frame.Frame = engine::core::CFrame{};
 
-	// And nothing partial is left behind: a caller that ignored the status must
-	// not find half a message it could send.
-	CHECK(bytes.empty());
+		CHECK(Bytes(frame).size() == 1 + 7 * sizeof(float));
+	}
 }
 
-TEST_CASE("a payload past the size limit is refused", "[codec]") {
-	ScriptValue big{ValueTag::Array};
-	for (size_t index = 0; index < CODEC_MAX_BYTES; index++) {
-		big.Items.push_back(Number(static_cast<double>(index)));
+TEST_CASE("map keys are sorted by bytes, once for every consumer, and the bytes are stable", "[codec]") {
+	// Map keys are sorted by bytes, whatever order they arrived in.
+	{
+		// **The determinism guarantee, and the whole reason `Encode` takes a
+		// mutable reference.** A binding walks its table in whatever order its VM
+		// offers; the sort is part of the format so neither binding has to
+		// remember.
+		ScriptValue forwards{ValueTag::Map};
+		forwards.Entries.emplace_back("alpha", Number(1.0));
+		forwards.Entries.emplace_back("beta", Number(2.0));
+		forwards.Entries.emplace_back("gamma", Number(3.0));
+
+		ScriptValue backwards{ValueTag::Map};
+		backwards.Entries.emplace_back("gamma", Number(3.0));
+		backwards.Entries.emplace_back("alpha", Number(1.0));
+		backwards.Entries.emplace_back("beta", Number(2.0));
+
+		CHECK(Bytes(forwards) == Bytes(backwards));
+
+		// And the sort is applied in place, so the tree comes back in written order.
+		std::vector<std::byte> out;
+		REQUIRE(Encode(backwards, out) == CodecStatus::Ok);
+		CHECK(backwards.Entries[0].first == "alpha");
+		CHECK(backwards.Entries[2].first == "gamma");
 	}
 
-	std::vector<std::byte> bytes;
-	CHECK(Encode(big, bytes) == CodecStatus::TooLarge);
-	CHECK(bytes.empty());
-}
+	// One sort serves the bus and the JSON document.
+	{
+		// `SortEntries` is public because `HttpService` writes the same tree as text
+		// and the two orders have to be one order. A caller sorting for itself is
+		// how the guarantee ends up living in two places and drifting.
+		std::vector<std::pair<std::string, ScriptValue>> entries;
+		entries.emplace_back("z", Number(1.0));
+		entries.emplace_back("\xC3\xA9", Number(2.0)); // "é" in UTF-8
+		entries.emplace_back("a", Number(3.0));
 
-TEST_CASE("a truncated payload is malformed rather than a partial value", "[codec]") {
-	ScriptValue value{ValueTag::Map};
-	value.Entries.emplace_back("key", Text("a reasonably long string"));
+		REQUIRE(engine::script::SortEntries(entries) == CodecStatus::Ok);
+		CHECK(entries[0].first == "a");
+		CHECK(entries[1].first == "z");
+		CHECK(entries[2].first == "\xC3\xA9");
 
-	std::vector<std::byte> bytes = Bytes(value);
-	bytes.resize(bytes.size() - 4);
-
-	ScriptValue back;
-	CHECK(Decode(bytes, back) == CodecStatus::Malformed);
-	CHECK(back.Tag == ValueTag::Nil);
-}
-
-TEST_CASE("a lying length is refused before anything is reserved", "[codec]") {
-	// A corrupt payload claiming four billion entries must fail on the check
-	// rather than in the allocator. One byte is the least an encoded value can
-	// be, so a count larger than the bytes remaining is a lie.
-	std::vector<std::byte> bytes;
-	bytes.push_back(static_cast<std::byte>(ValueTag::Array));
-	for (int index = 0; index < 4; index++) {
-		bytes.push_back(static_cast<std::byte>(0xFF));
+		entries.emplace_back("a", Number(4.0));
+		CHECK(engine::script::SortEntries(entries) == CodecStatus::DuplicateKey);
 	}
 
-	ScriptValue back;
-	CHECK(Decode(bytes, back) == CodecStatus::Malformed);
+	// The sort is by bytes and not by any language's collation.
+	{
+		// Lua compares with `strcoll` and JavaScript compares UTF-16 code units, so
+		// a non-ASCII key is orderable two ways and neither VM's answer may reach
+		// the wire. Byte order is the third answer, and it is the one both agree to.
+		ScriptValue first{ValueTag::Map};
+		first.Entries.emplace_back("z", Number(1.0));
+		first.Entries.emplace_back("\xC3\xA9", Number(2.0)); // "é" in UTF-8
+
+		ScriptValue second{ValueTag::Map};
+		second.Entries.emplace_back("\xC3\xA9", Number(2.0));
+		second.Entries.emplace_back("z", Number(1.0));
+
+		CHECK(Bytes(first) == Bytes(second));
+
+		// 0x7A ('z') sorts below 0xC3, so "z" comes first by bytes - which is the
+		// opposite of what a locale-aware comparison would usually say.
+		ScriptValue sorted = first;
+		std::vector<std::byte> ignored;
+		REQUIRE(Encode(sorted, ignored) == CodecStatus::Ok);
+		CHECK(sorted.Entries[0].first == "z");
+	}
+
+	// Encoding is stable across repeated calls.
+	{
+		// What `just determinism` ultimately rests on: the same value produces the
+		// same bytes every time, with no dependence on allocation addresses or on
+		// how many times the encoder has run.
+		ScriptValue value{ValueTag::Map};
+		value.Entries.emplace_back("b", Number(2.0));
+		value.Entries.emplace_back("a", Text("one"));
+
+		const std::vector<std::byte> first = Bytes(value);
+		for (int attempt = 0; attempt < 8; attempt++) {
+			CHECK(Bytes(value) == first);
+		}
+	}
+}
+
+TEST_CASE("duplicate map keys are refused on both sides and decoded maps are canonical", "[codec]") {
+	// Two entries with one key are refused rather than sorted together.
+	{
+		// **A binding can build one**, which is why this is `Encode`'s problem and
+		// not the caller's: Lua's `[1]` and `["1"]` are two table keys and one name
+		// once a key becomes a string. Writing both leaves a payload whose decode
+		// keeps whichever the sort put second, and `std::sort` does not promise
+		// which that is - so the value a receiver ends up with would depend on the
+		// order the VM walked the table in. That is exactly the determinism §1 of
+		// `Codec.hpp` exists to protect, arriving through a case the sort alone does
+		// not cover.
+		ScriptValue collided{ValueTag::Map};
+		collided.Entries.emplace_back("1", Text("from the number"));
+		collided.Entries.emplace_back("1", Text("from the string"));
+
+		std::vector<std::byte> out;
+		CHECK(Encode(collided, out) == CodecStatus::DuplicateKey);
+
+		// Nested, so the refusal is not only checked at the top of a tree.
+		ScriptValue outer{ValueTag::Map};
+		outer.Entries.emplace_back("inner", collided);
+		CHECK(Encode(outer, out) == CodecStatus::DuplicateKey);
+
+		// And two keys that merely sort next to each other are fine.
+		ScriptValue neighbours{ValueTag::Map};
+		neighbours.Entries.emplace_back("1", Number(1.0));
+		neighbours.Entries.emplace_back("10", Number(2.0));
+		neighbours.Entries.emplace_back("2", Number(3.0));
+		CHECK(Encode(neighbours, out) == CodecStatus::Ok);
+	}
+
+	// Decoded maps are canonical and duplicate-free.
+	{
+		std::vector<std::byte> bytes;
+		bytes.push_back(static_cast<std::byte>(ValueTag::Map));
+		AppendU32(bytes, 2);
+		AppendU32(bytes, 1);
+		bytes.push_back(std::byte{'z'});
+		bytes.push_back(static_cast<std::byte>(ValueTag::Nil));
+		AppendU32(bytes, 1);
+		bytes.push_back(std::byte{'a'});
+		bytes.push_back(static_cast<std::byte>(ValueTag::Nil));
+
+		ScriptValue sorted;
+		REQUIRE(Decode(bytes, sorted) == CodecStatus::Ok);
+		REQUIRE(sorted.Entries.size() == 2);
+		CHECK(sorted.Entries[0].first == "a");
+		CHECK(sorted.Entries[1].first == "z");
+
+		bytes[9] = std::byte{'a'};
+		ScriptValue duplicate = Number(42.0);
+		CHECK(Decode(bytes, duplicate) == CodecStatus::DuplicateKey);
+		CHECK(duplicate.Tag == ValueTag::Nil);
+	}
+}
+
+TEST_CASE("Encode refuses past its nesting and size limits and leaves nothing behind", "[codec]") {
+	// Nesting past the limit is refused rather than truncated.
+	{
+		ScriptValue deep{ValueTag::Nil};
+		for (uint32_t level = 0; level <= CODEC_MAX_DEPTH + 1; level++) {
+			ScriptValue wrapper{ValueTag::Array};
+			wrapper.Items.push_back(deep);
+			deep = wrapper;
+		}
+
+		std::vector<std::byte> bytes;
+		CHECK(Encode(deep, bytes) == CodecStatus::TooDeep);
+
+		// And nothing partial is left behind: a caller that ignored the status must
+		// not find half a message it could send.
+		CHECK(bytes.empty());
+	}
+
+	// A payload past the size limit is refused.
+	{
+		ScriptValue big{ValueTag::Array};
+		for (size_t index = 0; index < CODEC_MAX_BYTES; index++) {
+			big.Items.push_back(Number(static_cast<double>(index)));
+		}
+
+		std::vector<std::byte> bytes;
+		CHECK(Encode(big, bytes) == CodecStatus::TooLarge);
+		CHECK(bytes.empty());
+	}
+}
+
+TEST_CASE("Decode refuses malformed payloads rather than returning part of a value", "[codec]") {
+	// A truncated payload is malformed rather than a partial value.
+	{
+		ScriptValue value{ValueTag::Map};
+		value.Entries.emplace_back("key", Text("a reasonably long string"));
+
+		std::vector<std::byte> bytes = Bytes(value);
+		bytes.resize(bytes.size() - 4);
+
+		ScriptValue back;
+		CHECK(Decode(bytes, back) == CodecStatus::Malformed);
+		CHECK(back.Tag == ValueTag::Nil);
+	}
+
+	// A lying length is refused before anything is reserved.
+	{
+		// A corrupt payload claiming four billion entries must fail on the check
+		// rather than in the allocator. One byte is the least an encoded value can
+		// be, so a count larger than the bytes remaining is a lie.
+		std::vector<std::byte> bytes;
+		bytes.push_back(static_cast<std::byte>(ValueTag::Array));
+		for (int index = 0; index < 4; index++) {
+			bytes.push_back(static_cast<std::byte>(0xFF));
+		}
+
+		ScriptValue back;
+		CHECK(Decode(bytes, back) == CodecStatus::Malformed);
+	}
+
+	// Trailing bytes are refused.
+	{
+		// Accepting them would let a sender append anything it liked to a
+		// well-formed message and have it ignored - a channel, and one nobody
+		// audits.
+		std::vector<std::byte> bytes = Bytes(Number(1.0));
+		bytes.push_back(std::byte{0});
+
+		ScriptValue back;
+		CHECK(Decode(bytes, back) == CodecStatus::Malformed);
+	}
+
+	// An unknown tag is malformed rather than skipped.
+	{
+		// This format carries no length in front of a value, so there is no way to
+		// step over something unknown. Guessing would decode the rest of the
+		// payload as garbage that looks like data.
+		std::vector<std::byte> bytes;
+		bytes.push_back(static_cast<std::byte>(0x7F));
+
+		ScriptValue back;
+		CHECK(Decode(bytes, back) == CodecStatus::Malformed);
+	}
+
+	// An empty payload is malformed.
+	{
+		ScriptValue back;
+		CHECK(Decode({}, back) == CodecStatus::Malformed);
+	}
 }
 
 TEST_CASE("a decoder refuses values past its depth and byte limits", "[codec]") {
@@ -311,29 +406,6 @@ TEST_CASE("a decoder refuses values past its depth and byte limits", "[codec]") 
 	}
 }
 
-TEST_CASE("decoded maps are canonical and duplicate-free", "[codec]") {
-	std::vector<std::byte> bytes;
-	bytes.push_back(static_cast<std::byte>(ValueTag::Map));
-	AppendU32(bytes, 2);
-	AppendU32(bytes, 1);
-	bytes.push_back(std::byte{'z'});
-	bytes.push_back(static_cast<std::byte>(ValueTag::Nil));
-	AppendU32(bytes, 1);
-	bytes.push_back(std::byte{'a'});
-	bytes.push_back(static_cast<std::byte>(ValueTag::Nil));
-
-	ScriptValue sorted;
-	REQUIRE(Decode(bytes, sorted) == CodecStatus::Ok);
-	REQUIRE(sorted.Entries.size() == 2);
-	CHECK(sorted.Entries[0].first == "a");
-	CHECK(sorted.Entries[1].first == "z");
-
-	bytes[9] = std::byte{'a'};
-	ScriptValue duplicate = Number(42.0);
-	CHECK(Decode(bytes, duplicate) == CodecStatus::DuplicateKey);
-	CHECK(duplicate.Tag == ValueTag::Nil);
-}
-
 TEST_CASE("hostile codec payloads leave a defined result", "[.][sandbox][fuzz]") {
 	constexpr uint32_t ITERATIONS = 2'000;
 	for (uint32_t iteration = 0; iteration < ITERATIONS; iteration++) {
@@ -353,47 +425,6 @@ TEST_CASE("hostile codec payloads leave a defined result", "[.][sandbox][fuzz]")
 		} else {
 			CHECK(value.Tag == ValueTag::Nil);
 		}
-	}
-}
-
-TEST_CASE("trailing bytes are refused", "[codec]") {
-	// Accepting them would let a sender append anything it liked to a
-	// well-formed message and have it ignored - a channel, and one nobody
-	// audits.
-	std::vector<std::byte> bytes = Bytes(Number(1.0));
-	bytes.push_back(std::byte{0});
-
-	ScriptValue back;
-	CHECK(Decode(bytes, back) == CodecStatus::Malformed);
-}
-
-TEST_CASE("an unknown tag is malformed rather than skipped", "[codec]") {
-	// This format carries no length in front of a value, so there is no way to
-	// step over something unknown. Guessing would decode the rest of the
-	// payload as garbage that looks like data.
-	std::vector<std::byte> bytes;
-	bytes.push_back(static_cast<std::byte>(0x7F));
-
-	ScriptValue back;
-	CHECK(Decode(bytes, back) == CodecStatus::Malformed);
-}
-
-TEST_CASE("an empty payload is malformed", "[codec]") {
-	ScriptValue back;
-	CHECK(Decode({}, back) == CodecStatus::Malformed);
-}
-
-TEST_CASE("encoding is stable across repeated calls", "[codec]") {
-	// What `just determinism` ultimately rests on: the same value produces the
-	// same bytes every time, with no dependence on allocation addresses or on
-	// how many times the encoder has run.
-	ScriptValue value{ValueTag::Map};
-	value.Entries.emplace_back("b", Number(2.0));
-	value.Entries.emplace_back("a", Text("one"));
-
-	const std::vector<std::byte> first = Bytes(value);
-	for (int attempt = 0; attempt < 8; attempt++) {
-		CHECK(Bytes(value) == first);
 	}
 }
 

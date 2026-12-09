@@ -80,7 +80,7 @@ TEST_CASE("a session id round-trips through its own text", "[network][advert]") 
 	CHECK_FALSE(SessionId::Parse(std::string(31, 'a') + "z").has_value());
 }
 
-TEST_CASE("an advert survives its own encoding", "[network][advert]") {
+TEST_CASE("every advert field survives its own encoding", "[network][advert]") {
 	const Advert sent = Sample();
 	const std::vector<std::byte> datagram = network::Encode(sent, nullptr);
 
@@ -102,24 +102,42 @@ TEST_CASE("an advert survives its own encoding", "[network][advert]") {
 	// Nothing was signed, so nothing is authenticated. A public session has
 	// nothing to prove and a signature on it would be one nobody could check.
 	CHECK_FALSE(decoded->Authenticated);
-}
 
-TEST_CASE("a v6 endpoint and an unbound one both survive", "[network][advert]") {
+	// A v6 endpoint survives too.
 	Advert advert = Sample();
 	advert.At = Endpoint::FromIPv6({0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}, 7777);
-
-	std::optional<DecodedAdvert> decoded = network::Decode(network::Encode(advert, nullptr), {});
-	REQUIRE(decoded.has_value());
-	CHECK(decoded->Session.At == advert.At);
+	std::optional<DecodedAdvert> v6 = network::Decode(network::Encode(advert, nullptr), {});
+	REQUIRE(v6.has_value());
+	CHECK(v6->Session.At == advert.At);
 
 	// The wildcard case, which is what a host that bound 0.0.0.0 announces. It
 	// has to survive, because `Listing::Dial` is what fixes it up and it needs
 	// the port.
 	advert.At = Endpoint::FromIPv4({0, 0, 0, 0}, 7777);
-	decoded = network::Decode(network::Encode(advert, nullptr), {});
-	REQUIRE(decoded.has_value());
-	CHECK(decoded->Session.At == advert.At);
-	CHECK(decoded->Session.At.Port == 7777);
+	const std::optional<DecodedAdvert> unbound = network::Decode(network::Encode(advert, nullptr), {});
+	REQUIRE(unbound.has_value());
+	CHECK(unbound->Session.At == advert.At);
+	CHECK(unbound->Session.At.Port == 7777);
+
+	// An advert says which transports the host answers.
+	//
+	// **What it saves is one refusal round trip and nothing else.** The server
+	// decides the transport either way; a client that heard this opens on the
+	// stack the server serves instead of being turned away first, and a client
+	// that heard nothing falls back exactly as it would have.
+	for (const engine::net::WireMode mode :
+		 {engine::net::WireMode::Quic, engine::net::WireMode::Datagram, engine::net::WireMode::Both}) {
+		Advert answering = Sample();
+		answering.Transports = mode;
+
+		const std::optional<DecodedAdvert> read = network::Decode(network::Encode(answering, nullptr), {});
+		REQUIRE(read.has_value());
+		CHECK(read->Session.Transports == mode);
+	}
+
+	// The default is what a host that says nothing about it announces, and it
+	// is the same default `replication::ListenerSettings` serves on.
+	CHECK(Advert{}.Transports == engine::net::WireMode::Quic);
 }
 
 TEST_CASE("a tagged advert authenticates only under the key that made it", "[network][advert]") {
@@ -238,26 +256,6 @@ TEST_CASE("hostile bytes are refused whole", "[network][advert]") {
 	std::vector<std::byte> unknownTransports = good;
 	unknownTransports[9 + SessionId::BYTES] = static_cast<std::byte>(0x7F);
 	CHECK_FALSE(network::Decode(unknownTransports, {}).has_value());
-}
-
-TEST_CASE("an advert says which transports the host answers", "[network][advert]") {
-	// **What it saves is one refusal round trip and nothing else.** The server
-	// decides the transport either way; a client that heard this opens on the
-	// stack the server serves instead of being turned away first, and a client
-	// that heard nothing falls back exactly as it would have.
-	for (const engine::net::WireMode mode :
-		 {engine::net::WireMode::Quic, engine::net::WireMode::Datagram, engine::net::WireMode::Both}) {
-		Advert advert = Sample();
-		advert.Transports = mode;
-
-		const std::optional<DecodedAdvert> decoded = network::Decode(network::Encode(advert, nullptr), {});
-		REQUIRE(decoded.has_value());
-		CHECK(decoded->Session.Transports == mode);
-	}
-
-	// The default is what a host that says nothing about it announces, and it
-	// is the same default `replication::ListenerSettings` serves on.
-	CHECK(Advert{}.Transports == engine::net::WireMode::Quic);
 }
 
 TEST_CASE("an advert with no session is not one", "[network][advert]") {

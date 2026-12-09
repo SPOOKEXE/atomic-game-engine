@@ -226,8 +226,16 @@ namespace engine::scene {
 		// game's fade slightly different.
 		float WeightTarget = 1.0f;
 
-		// How long the current fade takes, in seconds. Zero snaps.
+		// How long the current fade takes, in seconds, whatever weight it
+		// started from. Zero snaps.
 		float FadeTime = 0.1f;
+
+		// Seconds left in the current fade. The clock moves `Weight` the rest
+		// of the way to `WeightTarget` over them, so an interrupted crossfade
+		// stays linear. Zero while `Weight` is away from its target starts a
+		// fade of `FadeTime`, which is how a target written straight to the
+		// row fades.
+		float FadeRemaining = 0.0f;
 
 		// How many times the play head has wrapped since the track last
 		// started. Marker events carry it as their loop index.
@@ -256,7 +264,7 @@ namespace engine::scene {
 		bool Stopping = false;
 
 		// Explicit padding, for the reason `Components.hpp` opens with.
-		uint8_t Reserved[3] = {};
+		uint8_t Reserved[7] = {};
 	};
 
 	// Which bones a track reaches and which tracks it keeps time with, on an
@@ -318,13 +326,22 @@ namespace engine::scene {
 
 	// Starts or retargets a track the way Roblox's `AnimationTrack:Play` does.
 	// A track that was not playing, or was stopping, restarts at time zero with
-	// its loop count cleared; a playing one keeps its time.
+	// its loop count cleared; a playing one keeps its time. A track that was
+	// not playing fades in from weight zero, a stopping one from its weight,
+	// and a playing one asked for the weight it is fading to keeps that fade.
 	// @return `false` when the entity is not a track.
 	bool PlayAnimationTrack(ecs::Store &store, ecs::Entity track, float fadeTime, float weight, float speed);
 
 	// Fades a playing track out over `fadeTime`; the clock stops it at zero.
 	// @return `false` when the entity is not a track.
 	bool StopAnimationTrack(ecs::Store &store, ecs::Entity track, float fadeTime);
+
+	// Fades a track's weight to `weight` over `fadeTime`, as Roblox's
+	// `AnimationTrack:AdjustWeight` does, without starting or stopping it. The
+	// target a fade is already heading for keeps its progress, so a blend
+	// sending the same weight every tick does not restart its fade.
+	// @return `false` when the entity is not a track.
+	bool AdjustAnimationTrackWeight(ecs::Store &store, ecs::Entity track, float weight, float fadeTime);
 
 	// Whether a track is this client's own: a predicted, client-local row that
 	// a script on this machine loaded (`LoadAnimation` on a replica makes
@@ -432,7 +449,8 @@ namespace engine::scene {
 	// A track whose clip timeline is known wraps or ends here: a looped head
 	// stays within [0, Length) and counts each wrap, an unlooped one stops at
 	// either end. Every marker occurrence the head crosses this tick is
-	// reported once, forward or reverse and across several wraps, and a write
+	// reported once, forward or reverse and across several wraps (a marker at
+	// time zero when the head first leaves the clip's start), and a write
 	// to `TimePosition` between ticks moves the head without reporting what it
 	// skipped. Tracks sharing a sync group under one animator follow the
 	// playing track with the highest weight (ties to the lower entity), taking
@@ -442,6 +460,20 @@ namespace engine::scene {
 	// is unknown advances without wrapping, as the sampler wraps it.
 	// @return The number of track rows changed.
 	size_t AdvanceAnimationTracks(ecs::Store &store);
+
+	// Where a track's head travels in one clock step, in unwrapped clip seconds.
+	struct AnimationTrackStep {
+		float From = 0.0f;
+		float To = 0.0f;
+	};
+
+	// The step `AdvanceAnimationTracks` will take this track through over
+	// `delta` seconds: from its stored head placed inside the clip, at its own
+	// speed, or for a sync group follower from the leader's phase before the
+	// step to its phase after it. Root motion reads it so a follower moves the
+	// body as far as its clip actually travels. A track that is not playing
+	// stays put; a negative or non-finite delta is zero.
+	AnimationTrackStep PlannedAnimationTrackStep(const ecs::Store &store, ecs::Entity track, float delta);
 
 	// One track's play head and fade weight moved on by `delta` seconds, which
 	// `AdvanceAnimationTracks` applies to every row. A negative or non-finite

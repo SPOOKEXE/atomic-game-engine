@@ -38,7 +38,7 @@ TEST_CASE("a plugin folder is its plugin, and only its plugin") {
 	}
 }
 
-TEST_CASE("a type error crosses a string require") {
+TEST_CASE("a type error crosses a string require and a script.Parent require") {
 	const fixture::Plugin plugin;
 	scriptcheck::Checker checker;
 	Load(checker);
@@ -50,13 +50,6 @@ TEST_CASE("a type error crosses a string require") {
 	CHECK(found[0].Line == 3);
 	CHECK(found[0].File == std::filesystem::absolute(plugin.At("plugin/src/main.luau")).lexically_normal());
 	CHECK(checker.Check(plugin.At("plugin/src/core/Add.luau")).empty());
-}
-
-TEST_CASE("a type error crosses a script.Parent require") {
-	const fixture::Plugin plugin;
-	scriptcheck::Checker checker;
-	Load(checker);
-	checker.SetRoots(scriptcheck::Discover(plugin.Folder).Roots);
 
 	CHECK(Has(checker.Check(plugin.At("plugin/src/Chain.luau")), "TypeError", 3));
 }

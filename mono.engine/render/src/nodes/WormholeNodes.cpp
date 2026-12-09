@@ -58,6 +58,7 @@
 
 #include "../RendererTestHooks.hpp"
 #include "capture/ViewRecording.hpp"
+#include "diagnostics/GpuTransfers.hpp"
 #include "portal/SurfaceCapturePlan.hpp"
 #include "portal/WormholeLens.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
@@ -432,7 +433,7 @@ namespace engine::render {
 			destination.w = info.width;
 			destination.h = info.height;
 			destination.d = 1;
-			SDL_UploadToGPUTexture(copy, &source, &destination, false);
+			gpu::UploadTexture(copy, &source, &destination, false, bytes, "wormhole lens table");
 			SDL_EndGPUCopyPass(copy);
 			// Released after the submission that reads it, which SDL defers.
 			gpu::ReleaseTransferBuffer(resources.Device, transfer);

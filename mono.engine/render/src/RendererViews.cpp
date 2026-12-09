@@ -7,6 +7,7 @@
 #include "RendererState.hpp"
 #include "SurfaceScale.hpp"
 #include "capture/ViewRecording.hpp"
+#include "diagnostics/GpuTransfers.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "portal/PortalRendererTerminalObserver.hpp"
 #include "presentation/FrameBatch.hpp"
@@ -680,6 +681,7 @@ namespace engine::render {
 			}
 		} completeCaptures{*State};
 		State->RunSurfaceBakes(views);
+		if (State->MeshDeform) State->MeshDeform->Run(views);
 		for (const View &view : views)
 			State->RequestTextureDetail(view);
 		State->Textures.UpdateStreaming();
@@ -698,7 +700,7 @@ namespace engine::render {
 		while (HeadlessFrames.size() > AllowedFramesInFlight) {
 			SDL_GPUFence *oldest = HeadlessFrames.front();
 			HeadlessFrames.pop_front();
-			(void)SDL_WaitForGPUFences(Device, true, &oldest, 1);
+			(void)gpu::WaitForFences(Device, true, &oldest, 1, "headless frames in flight");
 			SDL_ReleaseGPUFence(Device, oldest);
 		}
 	}

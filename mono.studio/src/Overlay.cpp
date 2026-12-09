@@ -2913,9 +2913,7 @@ namespace studio {
 		// item active through a click here is this panel's own `##surface`, so
 		// this panel's drag (`driving`) is the one blocked item seen through.
 		const bool driving = viewport != nullptr ? viewport->Active : ViewportActive;
-		const bool previewControlsCapture =
-			index < GuiPreviewControlsCapture.size() && GuiPreviewControlsCapture[index];
-		pointer.Inside = !previewControlsCapture && (ImGui::IsWindowHovered() || driving) &&
+		pointer.Inside = (ImGui::IsWindowHovered() || driving) &&
 						 ImGui::IsMouseHoveringRect(
 							 ImVec2(slot.X, slot.Y), ImVec2(slot.X + slot.Width, slot.Y + slot.Height), false
 						 );
@@ -2923,8 +2921,44 @@ namespace studio {
 		// The same notches the client hands over, so a `ScrollingFrame` moves by
 		// the same amount in the editor as in the game.
 		pointer.Wheel = pointer.Inside ? ImGui::GetIO().MouseWheel : 0.0f;
+
+		// A held GUI drag takes this frame's pointer motion before the layout
+		// below runs, so the list rendered this frame and the outline drawn over
+		// it both put the element under the cursor. Applying it after the
+		// compile, through `PendingGuiEdit`, drew every drag a frame behind.
+		// The release still goes through `PendingGuiEdit`, which records undo.
+		bool previewGuiDrag = false;
+		if (GuiDragging.Instance != NULL_ENTITY && GuiDragging.World == shown &&
+			GuiDragging.Viewport == index && ImGui::IsMouseDown(ImGuiMouseButton_Left) &&
+			!ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+			const ImVec2 delta = ImGui::GetIO().MouseDelta;
+			if (delta.x != 0.0f || delta.y != 0.0f) {
+				const float canvasX = delta.x * request.Display.Width / slot.Width;
+				const float canvasY = delta.y * request.Display.Height / slot.Height;
+				if (GuiDragging.Resize) {
+					GuiDragging.Size.X.Offset = std::max(0.0f, GuiDragging.Size.X.Offset + canvasX);
+					GuiDragging.Size.Y.Offset = std::max(0.0f, GuiDragging.Size.Y.Offset + canvasY);
+				} else {
+					GuiDragging.Position.X.Offset += canvasX;
+					GuiDragging.Position.Y.Offset += canvasY;
+				}
+				GuiDragging.Moved = true;
+				previewGuiDrag = AuthorityOf(shown) == EditAuthority::Authoritative;
+			}
+		}
 		std::vector<engine::gui::GuiEvent> events;
 		Universe->Enter(shown, [&](Store &store) {
+			if (previewGuiDrag && store.Identity() == GuiDragging.StoreIdentity &&
+				store.Alive(GuiDragging.Instance)) {
+				const engine::core::UDim2 &value =
+					GuiDragging.Resize ? GuiDragging.Size : GuiDragging.Position;
+				(void)store.SetPropertyAuthored(
+					GuiDragging.Instance,
+					engine::core::Name(GuiDragging.Resize ? "Size" : "Position"),
+					&value,
+					sizeof(value)
+				);
+			}
 			if (index < GuiLocalizations.size()) {
 				request.Catalogue = GuiLocalizations[index].Refresh(store);
 				request.Locale = editablePreview.Locale.data();
@@ -3125,53 +3159,22 @@ namespace studio {
 			}
 
 			if (GuiDragging.Instance != NULL_ENTITY && GuiDragging.World == shown &&
-				GuiDragging.Viewport == index) {
-				if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-					const ImVec2 delta = ImGui::GetIO().MouseDelta;
-					if (!ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
-						(delta.x != 0.0f || delta.y != 0.0f)) {
-						if (GuiDragging.Resize) {
-							const float canvasX = delta.x * request.Display.Width / slot.Width;
-							const float canvasY = delta.y * request.Display.Height / slot.Height;
-							GuiDragging.Size.X.Offset = std::max(0.0f, GuiDragging.Size.X.Offset + canvasX);
-							GuiDragging.Size.Y.Offset = std::max(0.0f, GuiDragging.Size.Y.Offset + canvasY);
-						} else {
-							GuiDragging.Position.X.Offset += delta.x * request.Display.Width / slot.Width;
-							GuiDragging.Position.Y.Offset += delta.y * request.Display.Height / slot.Height;
-						}
-						GuiDragging.Moved = true;
-					}
-
-					if (GuiDragging.Moved) {
-						PendingGuiEdit = {
-							.World = GuiDragging.World,
-							.StoreIdentity = GuiDragging.StoreIdentity,
-							.Instance = GuiDragging.Instance,
-							.Position = GuiDragging.Position,
-							.Size = GuiDragging.Size,
-							.BeforePosition = GuiDragging.BeforePosition,
-							.BeforeSize = GuiDragging.BeforeSize,
-							.Resize = GuiDragging.Resize,
-							.Wanted = true,
-						};
-					}
-				} else {
-					if (GuiDragging.Moved) {
-						PendingGuiEdit = {
-							.World = GuiDragging.World,
-							.StoreIdentity = GuiDragging.StoreIdentity,
-							.Instance = GuiDragging.Instance,
-							.Position = GuiDragging.Position,
-							.Size = GuiDragging.Size,
-							.BeforePosition = GuiDragging.BeforePosition,
-							.BeforeSize = GuiDragging.BeforeSize,
-							.Resize = GuiDragging.Resize,
-							.Commit = true,
-							.Wanted = true,
-						};
-					}
-					GuiDragging = GuiCanvasDrag{};
+				GuiDragging.Viewport == index && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+				if (GuiDragging.Moved) {
+					PendingGuiEdit = {
+						.World = GuiDragging.World,
+						.StoreIdentity = GuiDragging.StoreIdentity,
+						.Instance = GuiDragging.Instance,
+						.Position = GuiDragging.Position,
+						.Size = GuiDragging.Size,
+						.BeforePosition = GuiDragging.BeforePosition,
+						.BeforeSize = GuiDragging.BeforeSize,
+						.Resize = GuiDragging.Resize,
+						.Commit = true,
+						.Wanted = true,
+					};
 				}
+				GuiDragging = GuiCanvasDrag{};
 			}
 			draw->PopClipRect();
 		}
@@ -3344,45 +3347,23 @@ namespace studio {
 		}
 	}
 
-	bool Editor::DrawViewportGuiControls(size_t index, glm::vec2 position) {
-		if (index >= GuiPreviewControlsCapture.size()) {
-			return false;
-		}
-
-		GuiPreviewControlsCapture[index] = false;
-		if (!ShowGuiPreviewControls) {
-			return false;
-		}
-
-		GuiPreviewSettings &preview = PanelPreview(index);
+	void Editor::DrawGuiPreviewItems() {
+		// The viewport last worked in, which is the one a person is looking at
+		// while this menu holds the focus.
+		GuiPreviewSettings &preview = PanelPreview(FocusedViewport);
 		const char *states[] = {"State", "Hover", "Pressed"};
-		bool capturesPointer = false;
-		const auto capture = [&] {
-			capturesPointer = capturesPointer || ImGui::IsItemHovered() || ImGui::IsItemActive();
-		};
 
-		ImGui::SetCursorScreenPos(ImVec2(position.x, position.y));
-		capturesPointer = DrawDeviceControls(index);
-		ImGui::SetNextItemWidth(70.0f);
+		ImGui::TextDisabled("viewport %zu", FocusedViewport + 1);
+		ImGui::SetNextItemWidth(160.0f);
 		ImGui::DragFloat("##gui-interface-scale", &preview.InterfaceScale, 0.01f, 0.1f, 4.0f, "UI %.2f");
-		capture();
-		ImGui::SameLine();
-		ImGui::SetNextItemWidth(70.0f);
+		ImGui::SetNextItemWidth(160.0f);
 		ImGui::DragFloat("##gui-text-scale", &preview.TextScale, 0.01f, 0.1f, 4.0f, "Text %.2f");
-		capture();
-		ImGui::SameLine();
-		ImGui::SetNextItemWidth(80.0f);
+		ImGui::SetNextItemWidth(160.0f);
 		ImGui::InputText("##gui-preview-locale", preview.Locale.data(), preview.Locale.size());
-		capture();
-		ImGui::SameLine();
-		ImGui::SetNextItemWidth(72.0f);
+		ImGui::SetNextItemWidth(160.0f);
 		int previewState = static_cast<int>(preview.State);
 		if (ImGui::Combo("##gui-preview-state", &previewState, states, 3)) {
 			preview.State = static_cast<GuiPreviewState>(previewState);
 		}
-		capture();
-
-		GuiPreviewControlsCapture[index] = capturesPointer;
-		return capturesPointer;
 	}
 } // namespace studio

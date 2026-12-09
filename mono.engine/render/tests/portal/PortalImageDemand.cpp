@@ -24,7 +24,10 @@ TEST_SUITE_ID("engine.render.portalimagedemand")
 TEST_DEPENDS("engine.scene.surfacecameras")
 TEST_DEPENDS("engine.render.portalexchange")
 
-TEST_CASE("nested portal budgets split the pixels evenly between children", "[render][portal-demand]") {
+TEST_CASE(
+	"nested portal budgets split pixels evenly and each child extent fits its slice",
+	"[render][portal-demand]"
+) {
 	using namespace engine::render;
 	std::array children{PortalChildBudget{.Pixels = 32 * 32}, PortalChildBudget{.Pixels = 64 * 64}};
 	uint32_t childBudget = 0;
@@ -36,10 +39,8 @@ TEST_CASE("nested portal budgets split the pixels evenly between children", "[re
 
 	std::array oversized{PortalChildBudget{.Pixels = 512 * 288}};
 	CHECK_FALSE(PlanPortalChildBudgets(oversized, 262144 - 512 * 288, false, childBudget, localPixels));
-}
 
-TEST_CASE("nested portal image extent fits a fair slice within pixel rounding", "[render][portal-demand]") {
-	using namespace engine::render;
+	// Each child's extent fits its fair slice within pixel rounding.
 	PortalChildExtentFit fit;
 	REQUIRE(FitPortalChildExtent(512, 288, 114688, 1, fit));
 	CHECK(fit.Width == 451);
@@ -208,8 +209,8 @@ TEST_CASE("whole-eye requests preserve off-axis cameras and bound pixels", "[ren
 }
 
 TEST_CASE(
-	"whole-eye capture follows the behavior frame while the visible camera moves",
-	"[render][portal-eye-demand][camera-lock]"
+	"whole-eye capture follows the behavior frame and the selected player, not the visible camera",
+	"[render][portal-eye-demand][camera-lock][eye-body]"
 ) {
 	auto eye = Viewer();
 	const core::CFrame behaviour = eye.CameraFrame;
@@ -237,23 +238,16 @@ TEST_CASE(
 	CHECK(moved.Request.Key.CameraRevision != inspected.Request.Key.CameraRevision);
 	CHECK(moved.Request.Position[0] == Catch::Approx(2.0f));
 	CHECK(moved.Request.Position[1] == Catch::Approx(3.0f));
-}
 
-#include <engine/render/presentation/WorldPresentation.hpp>
-#include <engine/scene/Part.hpp>
-
-TEST_CASE(
-	"whole-eye player changes invalidate the requested camera", "[render][portal-eye-demand][eye-body]"
-) {
-	auto eye = Viewer();
-	PortalImageDemand initial, selected;
+	// A whole-eye player change invalidates the requested camera.
+	eye = Viewer();
+	PortalImageDemand initial, selected, changed;
 	REQUIRE(BuildPortalEyeDemand(core::Name("eye"), eye, SETTINGS, initial) == PortalDemandStatus::Ready);
 	eye.EyePlayer = 91;
 	REQUIRE(BuildPortalEyeDemand(core::Name("eye"), eye, SETTINGS, selected) == PortalDemandStatus::Ready);
 	CHECK(selected.Request.EyePlayer == "91");
 	CHECK(selected.Request.Key.CameraRevision != initial.Request.Key.CameraRevision);
 	eye.EyePlayer = 92;
-	PortalImageDemand changed;
 	REQUIRE(BuildPortalEyeDemand(core::Name("eye"), eye, SETTINGS, changed) == PortalDemandStatus::Ready);
 	CHECK(changed.Request.Key.CameraRevision != selected.Request.Key.CameraRevision);
 }

@@ -272,8 +272,9 @@ namespace studio {
 			error = "C++ plugin '" + definition.Manifest.Name + "' has an unknown run target";
 			return {};
 		}
-		if (definition.Manifest.Id == "atomic.default-studio") {
-			error = "plugin id 'atomic.default-studio' is reserved";
+		if (definition.Manifest.Id == "atomic.default-studio" ||
+			definition.Manifest.Id == "atomic.explorer-properties") {
+			error = "plugin id '" + definition.Manifest.Id + "' is reserved";
 			return {};
 		}
 

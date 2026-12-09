@@ -217,14 +217,10 @@ TEST_CASE(
 	CHECK(worlds.Universe.PresentationQueueUsage().Messages == 0);
 }
 
-TEST_CASE(
-	"portal sources publish recursive captures atomically after upload",
-	"[render][gpu][portal-runtime][tree-source][.]"
-) {
-	const bool explicitInvalidation = GENERATE(false, true);
+// Portal sources publish recursive captures atomically after upload.
+static void CheckTreeSourcePublishes(render::test::FixtureDevice &fixture, bool explicitInvalidation) {
+	CAPTURE(explicitInvalidation);
 	RuntimeWorlds worlds;
-	render::test::FixtureDevice fixture;
-	fixture.Initialise();
 	PortalImageSource source(worlds.Universe, fixture.Render, worlds.Source, worlds.Replies);
 	auto request = Request();
 	request.OrderedLayers = true;
@@ -382,6 +378,16 @@ TEST_CASE(
 	CHECK_FALSE(render::FindPortalCaptureTree(fixture.Render, captured->Tree));
 	CHECK(render::PortalImageUsage(fixture.Render).Images == 0);
 	CHECK(render::PortalImageUsage(fixture.Render).PendingCpuBytes == 0);
+}
+
+TEST_CASE(
+	"portal sources publish recursive captures atomically after upload",
+	"[render][gpu][portal-runtime][tree-source][.]"
+) {
+	render::test::FixtureDevice fixture;
+	fixture.Initialise();
+	for (const bool explicitInvalidation : {false, true})
+		CheckTreeSourcePublishes(fixture, explicitInvalidation);
 }
 
 TEST_CASE(

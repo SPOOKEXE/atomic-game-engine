@@ -331,9 +331,11 @@ TEST_CASE("a CFrame survives position and rotation together", "[control][marshal
 	CHECK(read["Position"]["X"].get<double>() == Approx(5.0));
 	CHECK(read["Position"]["Y"].get<double>() == Approx(6.0));
 	CHECK(read["Position"]["Z"].get<double>() == Approx(7.0));
-	CHECK(read["Rotation"]["X"].get<double>() == Approx(0.0));
+	// The quaternion is read back out of a rotation matrix, so every component
+	// carries float rounding and gets the same absolute margin.
+	CHECK(read["Rotation"]["X"].get<double>() == Approx(0.0).margin(1e-6));
 	CHECK(read["Rotation"]["Y"].get<double>() == Approx(HALF_ROOT_TWO).margin(1e-6));
-	CHECK(read["Rotation"]["Z"].get<double>() == Approx(0.0));
+	CHECK(read["Rotation"]["Z"].get<double>() == Approx(0.0).margin(1e-6));
 	CHECK(read["Rotation"]["W"].get<double>() == Approx(HALF_ROOT_TWO).margin(1e-6));
 
 	// And writing what was read leaves it where it was, which is the editor's
@@ -354,7 +356,7 @@ TEST_CASE("a CFrame written with no rotation is upright rather than degenerate",
 
 	const json read = fixture.Read()["Frame"];
 	CHECK(read["Rotation"]["W"].get<double>() == Approx(1.0));
-	CHECK(read["Rotation"]["X"].get<double>() == Approx(0.0));
+	CHECK(read["Rotation"]["X"].get<double>() == Approx(0.0).margin(1e-6));
 }
 
 TEST_CASE("a sequence survives its keypoints", "[control][marshalling]") {
@@ -409,13 +411,6 @@ TEST_CASE(
 	CHECK(refusal.find("20 keypoints") != std::string::npos);
 }
 
-TEST_CASE("a sequence that is not an array is refused", "[control][marshalling]") {
-	Fixture fixture;
-
-	const std::string refusal = fixture.Refuse("Curve", json{{"Keypoints", 3.0}});
-	CHECK(refusal.find("Keypoints") != std::string::npos);
-}
-
 TEST_CASE("a string property takes a string and nothing else", "[control][marshalling]") {
 	// The one type that does not go through the byte buffer, which is why it
 	// has a refusal of its own to get wrong.
@@ -467,30 +462,25 @@ TEST_CASE("a field name the type does not have is refused rather than read as ze
 	CHECK_FALSE(fixture.Refuse("Point", json::array({1.0, 2.0, 3.0})).empty());
 }
 
-TEST_CASE("a property that is not on the class is a refusal naming it", "[control][marshalling]") {
+TEST_CASE("a write the target cannot take is refused rather than half-applied", "[control][marshalling]") {
 	Fixture fixture;
 
-	const std::string refusal = fixture.Refuse("NotAProperty", 1);
-	CHECK(refusal.find("NotAProperty") != std::string::npos);
-}
+	// A sequence that is not an array, naming the field.
+	CHECK(fixture.Refuse("Curve", json{{"Keypoints", 3.0}}).find("Keypoints") != std::string::npos);
 
-TEST_CASE("a read-only property is refused rather than silently ignored", "[control][marshalling]") {
-	Fixture fixture;
+	// A property that is not on the class, naming it.
+	CHECK(fixture.Refuse("NotAProperty", 1).find("NotAProperty") != std::string::npos);
 
-	// `Instance.Parent` is writable, so the read-only one to reach for is
-	// declared here: the same descriptor with the flag cleared.
+	// A read-only property is refused rather than silently ignored. `Instance.Parent`
+	// is writable, so the read-only one is declared here: the same descriptor
+	// with the flag cleared.
 	PropertyDescriptor frozen = EnumProperty();
 	frozen.Name = Name("FrozenFace");
 	frozen.Writable = false;
 	Classes::Computed(ProbeClass(), frozen);
+	CHECK(fixture.Refuse("FrozenFace", "Back").find("read-only") != std::string::npos);
 
-	const std::string refusal = fixture.Refuse("FrozenFace", "Back");
-	CHECK(refusal.find("read-only") != std::string::npos);
-}
-
-TEST_CASE("an instance that is not alive is a refusal rather than a write", "[control][marshalling]") {
-	Fixture fixture;
-
+	// An instance that is not alive is a refusal rather than a write.
 	bool failed = false;
 	Called(
 		fixture.Panel,

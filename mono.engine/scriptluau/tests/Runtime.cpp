@@ -91,18 +91,43 @@ namespace {
 	}
 }
 
-TEST_CASE("the luau adapter opens a runtime on its own", "[scriptluau]") {
-	RegisterClasses();
-	Store store("scriptluau_test");
+TEST_CASE("the luau adapter opens a runtime on its own and builds into the world it was handed", "[scriptluau]") {
+	// The luau adapter opens a runtime on its own.
+	{
+		RegisterClasses();
+		Store store("scriptluau_test");
 
-	const auto runtime = MakeLuauRuntime(store);
-	REQUIRE(runtime != nullptr);
-	CHECK(runtime->Which() == Language::Luau);
-	CHECK(runtime->CanDiscardForWorldSwap());
-	CHECK(runtime->Heartbeat(1.0f / 60.0f));
-	CHECK(runtime->CanDiscardForWorldSwap());
-	CHECK(runtime->Run("local x = 1 + 1 assert(x == 2, 'arithmetic')"));
-	CHECK_FALSE(runtime->CanDiscardForWorldSwap());
+		const auto runtime = MakeLuauRuntime(store);
+		REQUIRE(runtime != nullptr);
+		CHECK(runtime->Which() == Language::Luau);
+		CHECK(runtime->CanDiscardForWorldSwap());
+		CHECK(runtime->Heartbeat(1.0f / 60.0f));
+		CHECK(runtime->CanDiscardForWorldSwap());
+		CHECK(runtime->Run("local x = 1 + 1 assert(x == 2, 'arithmetic')"));
+		CHECK_FALSE(runtime->CanDiscardForWorldSwap());
+	}
+
+	// The luau adapter builds into the world it was handed.
+	{
+		RegisterClasses();
+		Store store("scriptluau_test");
+
+		const auto runtime = MakeLuauRuntime(store);
+		REQUIRE(runtime->Run("Instance.new('Part').Name = 'FromLuau'"));
+
+		// Found by walking the world rather than by being handed a handle, because
+		// what is being checked is that the adapter reached `script`'s object model
+		// with no factory and no second VM in the process.
+		engine::ecs::Entity part = engine::ecs::NULL_ENTITY;
+		store.Each<const engine::scene::Transform, const engine::scene::Bounds>(
+			[&](engine::ecs::Entity entity, const engine::scene::Transform &, const engine::scene::Bounds &) {
+				part = entity;
+			}
+		);
+
+		REQUIRE(part != engine::ecs::NULL_ENTITY);
+		CHECK(store.InstanceNameOf(part).Text() == "FromLuau");
+	}
 }
 
 TEST_CASE("the luau adapter exposes requested-byte allocator accounting", "[scriptluau][memory]") {
@@ -184,27 +209,6 @@ TEST_CASE("Luau collects garbage before a heap near its limit refuses", "[script
 	CHECK(runtime->MemorySnapshot().LiveBytes <= limits.MemoryBytes);
 	// The limit still holds for memory that is live.
 	CHECK_FALSE(runtime->Run("local keep = {} for i = 1, 80 do keep[i] = buffer.create(1024 * 1024) end"));
-}
-
-TEST_CASE("the luau adapter builds into the world it was handed", "[scriptluau]") {
-	RegisterClasses();
-	Store store("scriptluau_test");
-
-	const auto runtime = MakeLuauRuntime(store);
-	REQUIRE(runtime->Run("Instance.new('Part').Name = 'FromLuau'"));
-
-	// Found by walking the world rather than by being handed a handle, because
-	// what is being checked is that the adapter reached `script`'s object model
-	// with no factory and no second VM in the process.
-	engine::ecs::Entity part = engine::ecs::NULL_ENTITY;
-	store.Each<const engine::scene::Transform, const engine::scene::Bounds>(
-		[&](engine::ecs::Entity entity, const engine::scene::Transform &, const engine::scene::Bounds &) {
-			part = entity;
-		}
-	);
-
-	REQUIRE(part != engine::ecs::NULL_ENTITY);
-	CHECK(store.InstanceNameOf(part).Text() == "FromLuau");
 }
 
 TEST_CASE("a data package can set a detached RigKeypoint joint", "[scriptluau][data-script-package]") {

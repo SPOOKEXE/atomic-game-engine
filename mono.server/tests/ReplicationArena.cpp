@@ -21,6 +21,17 @@ TEST_CASE("Arena Luau validates shots and replicates hits", "[server][replicatio
 	Remote victim;
 	REQUIRE(victim.Connect(shooter.Port));
 	REQUIRE(victim.Join(400));
+	// Waited for rather than assumed after a fixed number of ticks: the far
+	// side is a process sharing the machine's cores.
+	REQUIRE(shooter.Wait(
+		[&] {
+			victim.Tick();
+			return victim.Mine != engine::ecs::NULL_ENTITY &&
+				   engine::scene::CharacterOf(shooter.World, victim.Mine) != engine::ecs::NULL_ENTITY &&
+				   engine::scene::CharacterOf(shooter.World, shooter.Mine) != engine::ecs::NULL_ENTITY;
+		},
+		2000
+	));
 	Settle(shooter);
 	Settle(victim);
 
@@ -182,6 +193,13 @@ TEST_CASE(
 	Remote viewer;
 	REQUIRE(viewer.Start(0, engine::examples::ExamplePath("Arena.luau")));
 	REQUIRE(viewer.Join(400));
+	REQUIRE(viewer.Wait(
+		[&] {
+			return viewer.Mine != engine::ecs::NULL_ENTITY &&
+				   engine::scene::CharacterOf(viewer.World, viewer.Mine) != engine::ecs::NULL_ENTITY;
+		},
+		2000
+	));
 	Settle(viewer);
 	const Entity character = engine::scene::CharacterOf(viewer.World, viewer.Mine);
 	const Character *rig = viewer.World.Get<Character>(character);
@@ -415,6 +433,20 @@ end)
 	Remote second;
 	REQUIRE(second.Connect(first.Port));
 	REQUIRE(second.Join(400));
+	for (Remote *client : {&first, &second}) {
+		Remote &other = client == &first ? second : first;
+		REQUIRE(client->Wait(
+			[&] {
+				other.Tick();
+				const Entity gui = client->Mine == engine::ecs::NULL_ENTITY
+									   ? engine::ecs::NULL_ENTITY
+									   : client->World.FindFirstChild(client->Mine, "PlayerGui");
+				return gui != engine::ecs::NULL_ENTITY &&
+					   engine::scene::CharacterOf(client->World, client->Mine) != engine::ecs::NULL_ENTITY;
+			},
+			2000
+		));
+	}
 	Settle(first);
 	Settle(second);
 	std::array<Remote *, 2> clients{&first, &second};

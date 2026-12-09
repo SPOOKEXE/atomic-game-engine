@@ -1,5 +1,6 @@
 #include "weather/WeatherSimulationGpu.hpp"
 
+#include "diagnostics/GpuTransfers.hpp"
 #include "resources/GpuHeap.hpp"
 
 #include <engine/core/FrameGraph.hpp>
@@ -90,7 +91,7 @@ namespace engine::render {
 			}
 			const SDL_GPUTransferBufferLocation source{transfer, 0};
 			const SDL_GPUBufferRegion destination{buffer, 0, info.size};
-			SDL_UploadToGPUBuffer(pass, &source, &destination, false);
+			gpu::UploadBuffer(pass, &source, &destination, false, "weather simulation");
 			SDL_EndGPUCopyPass(pass);
 			gpu::ReleaseTransferBuffer(device, transfer);
 			core::Metrics::Count("render.weather.stateful.upload_bytes", info.size);
@@ -400,7 +401,7 @@ namespace engine::render {
 		const uint32_t diagnosticBytes = ((state.CellCount + 63) / 64) * 32;
 		const SDL_GPUBufferRegion source{state.Scratch[1], 0, diagnosticBytes};
 		const SDL_GPUTransferBufferLocation destination{state.Readback, 0};
-		SDL_DownloadFromGPUBuffer(pass, &source, &destination);
+		gpu::DownloadBuffer(pass, &source, &destination, "weather diagnostics readback");
 		SDL_EndGPUCopyPass(pass);
 		if (recordHook) recordHook(command, WeatherSimulationRecordEvent::End);
 		if (state.TimingSlot != VulkanTimestamps::NO_SLOT) (void)state.Timings->Mark(command);
@@ -467,7 +468,7 @@ namespace engine::render {
 			!SDL_QueryGPUFence(device, state.Fence)) {
 			// Native query pools cannot use SDL's deferred buffer destruction. Retirement waits only here.
 			ENGINE_PROFILE_CAT("weather timestamp retirement wait", core::ProfileCategory::Idle);
-			(void)SDL_WaitForGPUFences(device, true, &state.Fence, 1);
+			(void)gpu::WaitForFences(device, true, &state.Fence, 1, "weather timestamp retirement");
 		}
 		if (state.Fence) SDL_ReleaseGPUFence(device, state.Fence);
 		gpu::ReleaseBuffer(device, state.PublishedCells);

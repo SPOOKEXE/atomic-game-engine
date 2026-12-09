@@ -36,7 +36,9 @@
 --   antenna    a stiff spring chain with its own Gravity on a sliding base
 --   tail       a spring chain with a SkinMesh: a tube whose vertices carry
 --              Joints and Weights (EditableMesh:SetVertexSkin) to the chain's
---              bones, dual-quaternion skinned onto the swinging chain
+--              bones, dual-quaternion skinned onto the swinging chain; two
+--              capsule legs (DeformColliders of its ColliderGroup) stand
+--              either side of it and the swinging tail stops at them
 --   arm        an IKHierarchyBoneController (FABRIK, with a Pole, solved by
 --              hand) reaching for a circling ball that turns green while the
 --              tip holds it (GetTargetError)
@@ -47,7 +49,10 @@
 -- Beads sit on each bone's TransformedWorldCFrame so the chains can be seen.
 -- Every soft body here is the soft copy of a mesh built with GeometryService.
 --
--- Run with `client --script examples/scripts/SoftBodies.luau`.
+-- Run with `client --script examples/scripts/SoftBodies.luau`. `VIEW` picks
+-- the camera: "overview" or "tail".
+
+local VIEW = "overview"
 
 local Lighting = game:GetService("Lighting")
 local RunService = game:GetService("RunService")
@@ -611,9 +616,57 @@ tail.SkinMesh = tailPart
 tail.Stiffness = 0.03
 tail.Damping = 0.1
 tail.AngleLimit = 50
+-- Each joint a sphere as wide as the tube, kept out of the legs.
+tail.Radius = 0.35
+tail.ColliderGroup = "TailLegs"
 tail.Parent = workspace
 local tailRoot = Marker("TailRoot", 0.8, STONE)
 tailRoot.Position = TAIL
+-- The legs: two capsules either side of the tail, carried by the rig. They
+-- and the chain share a model, which is where a ColliderGroup looks.
+local LEG_RADIUS, LEG_LENGTH = 0.4, 3
+local LEG_OFFSETS = { CFrame.new(-0.85, -2.6, 0), CFrame.new(0.85, -2.6, 0) }
+local tailCreature = Instance.new("Model")
+tailCreature.Name = "TailCreature"
+tailCreature.Parent = workspace
+tailRig.Parent = tailCreature
+tailPart.Parent = tailCreature
+tail.Parent = tailCreature
+local tailLegs: { MeshPart } = {}
+for i, offset in LEG_OFFSETS do
+	local leg = Instance.new("MeshPart")
+	leg.Name = `TailLeg{i}`
+	leg.MeshId = "engine.Cylinder"
+	leg.Anchored = true
+	leg.CanCollide = false
+	leg.Size = Vector3.new(LEG_RADIUS * 2, LEG_LENGTH + LEG_RADIUS * 2, LEG_RADIUS * 2)
+	leg.CFrame = tailRig.CFrame * offset
+	leg.Color = Color3.fromRGB(150, 120, 90)
+	leg.Parent = tailCreature
+	local capsule = Instance.new("DeformCollider")
+	capsule.Shape = Enum.DeformColliderShape.Capsule
+	capsule.Radius = LEG_RADIUS
+	capsule.Length = LEG_LENGTH
+	capsule.Group = "TailLegs"
+	capsule.Parent = leg
+	table.insert(tailLegs, leg)
+end
+-- The deepest any tail joint's centre, and its tube, went into a leg since
+-- the last print.
+local tailDeepest, tailOverlap = -math.huge, -math.huge
+local function MeasureTail()
+	for _, leg in tailLegs do
+		local a, b = leg.CFrame:PointToWorldSpace(Vector3.new(0, -LEG_LENGTH / 2, 0)), leg.CFrame:PointToWorldSpace(Vector3.new(0, LEG_LENGTH / 2, 0))
+		local d = b - a
+		for i = 2, #tailBones do
+			local p = (tailBones[i] :: any).TransformedWorldCFrame.Position
+			local t = math.clamp((p - a):Dot(d) / d:Dot(d), 0, 1)
+			local distance = (p - (a + d * t)).Magnitude
+			tailDeepest = math.max(tailDeepest, LEG_RADIUS - distance)
+			tailOverlap = math.max(tailOverlap, LEG_RADIUS + tail.Radius - distance)
+		end
+	end
+end
 
 -- The arm: a rig part and four bones up +Y, two studs apart.
 local ARM = Vector3.new(0, 0.5, PENS)
@@ -710,7 +763,7 @@ for i in tracked do
 end
 local vertexMarker = Marker("VertexZero", 0.4, Color3.fromRGB(255, 255, 255))
 
-local elapsed, poked, struck, mended = 0, 0, 0, 0
+local elapsed, poked, struck, mended, tailPrinted = 0, 0, 0, 0, 0
 RunService.Heartbeat:Connect(function(dt: number)
 	elapsed += dt
 
@@ -766,10 +819,24 @@ RunService.Heartbeat:Connect(function(dt: number)
 	local slide = 3 * math.sin(math.min((elapsed % 3) / 2, 1) * math.pi * 2)
 	base.Position = ANTENNA + Vector3.new(slide, 0.3, 0)
 	antennaRig.Position = ANTENNA + Vector3.new(slide, 0.6, 0)
-	-- The tail's rig sways and turns, its skin part kept on its frame.
+	-- The tail's rig sways and turns, its skin part and legs kept on its
+	-- frame. The joints read now were swung with the legs where they were.
+	MeasureTail()
+	if elapsed - tailPrinted > 2 then
+		tailPrinted = elapsed
+		local inside = if tailDeepest > 0 then string.format("%.3f", tailDeepest) else "none"
+		local spheres = if tailOverlap > 0
+			then `joint spheres {string.format("%.3f", tailOverlap)} into a leg`
+			else `joint spheres {string.format("%.3f", -tailOverlap)} clear of the legs`
+		print(`tail: deepest joint inside a leg {inside}; {spheres} (radius {string.format("%.2f", tail.Radius)})`)
+		tailDeepest, tailOverlap = -math.huge, -math.huge
+	end
 	tailRig.CFrame = CFrame.new(TAIL + Vector3.new(3 * math.sin(elapsed * 2.5), 0, 1.5 * math.sin(elapsed * 0.9)))
 		* CFrame.Angles(0, elapsed * 0.5, 0)
 	tailPart.CFrame = tailRig.CFrame * partOffset
+	for i, leg in tailLegs do
+		leg.CFrame = tailRig.CFrame * LEG_OFFSETS[i]
+	end
 	tailRoot.Position = tailRig.Position
 	for _, entry in beads do
 		entry.Bead.Position = entry.Bone.TransformedWorldCFrame.Position
@@ -800,4 +867,8 @@ assert(starterPlayerScripts ~= nil, "the starter player scripts container is mis
 local eye = assert(starterPlayerScripts:FindFirstChild("DemoCamera"), "the demo camera companion is missing")
 eye:SetAttribute("Name", "LabCamera")
 eye:SetAttribute("FieldOfView", 70)
-eye:SetAttribute("CFrame", CFrame.lookAt(Vector3.new(0, 17, 40), Vector3.new(0, 2, -3)))
+local VIEWS = {
+	overview = CFrame.lookAt(Vector3.new(0, 17, 40), Vector3.new(0, 2, -3)),
+	tail = CFrame.lookAt(TAIL + Vector3.new(0, 0, 8), TAIL + Vector3.new(0, -2.5, 0)),
+}
+eye:SetAttribute("CFrame", VIEWS[VIEW] or VIEWS.overview)

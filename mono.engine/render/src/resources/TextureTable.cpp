@@ -1,3 +1,4 @@
+#include "diagnostics/GpuTransfers.hpp"
 #include "resources/GpuHeap.hpp"
 #include "resources/TextureFormatSupport.hpp"
 
@@ -271,7 +272,14 @@ namespace engine::render {
 			region.h = height;
 			region.d = 1;
 
-			SDL_UploadToGPUTexture(copy, &source, &region, false);
+			gpu::UploadTexture(
+				copy,
+				&source,
+				&region,
+				false,
+				static_cast<uint64_t>(width) * height * format->UploadBytesPerPixel,
+				"texture mips"
+			);
 			offset += static_cast<size_t>(width) * height * format->UploadBytesPerPixel;
 		}
 
@@ -516,7 +524,9 @@ namespace engine::render {
 			region.w = image.Width;
 			region.h = rows;
 			region.d = 1;
-			SDL_UploadToGPUTexture(copy, &source, &region, false);
+			gpu::UploadTexture(
+				copy, &source, &region, false, static_cast<uint64_t>(rowBytes) * rows, "texture bands"
+			);
 			SDL_EndGPUCopyPass(copy);
 			copied = SDL_SubmitGPUCommandBuffer(command);
 		}

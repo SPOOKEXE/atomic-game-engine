@@ -38,8 +38,12 @@ namespace engine::deform::detail {
 		Feature,
 		// Two edges of the surface passing near each other.
 		Edges,
-		// A link passing near a sphere's centre or a capsule's core.
+		// A link passing near a sphere's centre or a capsule's core, or
+		// through a box's thickness.
 		Link,
+		// A point of a shape (a sphere's centre, points along a capsule's
+		// core, a box's corners and middles) over a face of the cloth.
+		Face,
 	};
 
 	// One contact. The normal force is `max(0, Penalty * C + Lambda)` with
@@ -54,17 +58,22 @@ namespace engine::deform::detail {
 		// collider, surface, feature or second edge.
 		uint32_t KeyA = 0;
 		uint32_t KeyB = 0;
-		// Shape and Link: the surface point and outward normal in the shape's
-		// frame. Plane: in the world, at the substep's end. Feature and Edges:
-		// the direction found when searching, for when the two meet exactly.
+		// Shape, Link and Face: the surface point and outward normal in the
+		// shape's frame (the point kept off is the particles blended by
+		// `Blend`). Plane: in the world, at the substep's end. Feature and
+		// Edges: the direction found when searching, for when the two meet
+		// exactly.
 		Vector3 Point;
 		Vector3 Normal;
 		// Plane: how far the surface point moves over the substep.
 		Vector3 Motion;
 		// How far apart the two sides are kept.
 		float Offset = 0.0f;
-		// Link: where along the link the shape was nearest.
-		float Along = 0.0f;
+		// Shape, Link and Face: the collider, and each particle's share of
+		// the point kept off it (1; the link's ends either side of where the
+		// shape was nearest; the face's corners at the shape's point).
+		uint32_t Shape = 0;
+		float Blend[3] = {1.0f, 0.0f, 0.0f};
 		float Friction = 0.0f;
 		float Penalty = 0.0f;
 		float Lambda = 0.0f;
@@ -116,6 +125,15 @@ namespace engine::deform::detail {
 		// Each collider's frame at the substep's start and end.
 		std::vector<CFrame> ShapeStart;
 		std::vector<CFrame> ShapeEnd;
+		// How far contacts have moved each collider with a mass this step, as
+		// the substep began and as it stands (`ColliderShoves`): a shape is
+		// met at its frame moved by these.
+		std::vector<Vector3> StartShoves;
+		std::vector<Vector3> Shoves;
+		// Where each such shape is headed with no contact: its shove carried
+		// on at the speed contacts gave it over the substeps before (none at
+		// a step's start, the scene having given the shape the last step's).
+		std::vector<Vector3> ShoveAims;
 
 		// Contacts, and each particle's (in the same layout as links).
 		std::vector<Touch> Touches;
