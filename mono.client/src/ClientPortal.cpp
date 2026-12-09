@@ -900,7 +900,11 @@ namespace client {
 			const auto *rig = store.Get<scene::Character>(scene::CharacterOf(store, player->Instance));
 			const auto *subject = store.Get<scene::CameraSubject>(active->Entity);
 			if (!subject) return;
-			const bool bound = rig && (subject->Target == rig->Humanoid || subject->Target == rig->Root);
+			// An automatic subject follows the local character, so a camera script
+			// that has not yet written it is following this rig already.
+			const bool awaiting = rig && subject->Automatic && subject->Target == ecs::NULL_ENTITY;
+			const bool bound =
+				rig && (awaiting || subject->Target == rig->Humanoid || subject->Target == rig->Root);
 			// Automatic follow clears a retired subject; explicit selection keeps its
 			// dead handle. An explicit null is an author's change and must stay excluded.
 			const bool holdsRetired = subject->Target == next.SourceSubject ||
@@ -916,7 +920,7 @@ namespace client {
 			if (camera && scene::MapCameraContinuation(*camera, next.Offer.Through)) {
 				if (bound) {
 					next.SourceCamera = active->Entity;
-					next.SourceSubject = subject->Target;
+					next.SourceSubject = awaiting ? rig->Humanoid : subject->Target;
 				}
 				next.Camera = std::move(camera);
 			}
