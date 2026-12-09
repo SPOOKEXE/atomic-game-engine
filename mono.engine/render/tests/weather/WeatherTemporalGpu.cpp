@@ -213,12 +213,8 @@ namespace {
 	}
 }
 
-TEST_CASE(
-	"GPU weather reconstruction keeps opacity and rejects depth silhouettes",
-	"[render][gpu][weather][temporal][.]"
-) {
-	test::FixtureDevice fixture;
-	fixture.Initialise();
+// GPU weather reconstruction keeps opacity and rejects depth silhouettes.
+static void CheckKeepsOpacityRejectsDepth(test::FixtureDevice &fixture) {
 	auto *device = static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device);
 	const auto releaseTexture = [device](SDL_GPUTexture *texture) { gpu::ReleaseTexture(device, texture); };
 	const auto releasePipeline = [device](SDL_GPUComputePipeline *pipeline) {
@@ -425,12 +421,8 @@ namespace {
 	};
 }
 
-TEST_CASE(
-	"GPU weather reconstruction blends clouds at different distances across a silhouette",
-	"[render][gpu][weather][temporal][.]"
-) {
-	test::FixtureDevice fixture;
-	fixture.Initialise();
+// GPU weather reconstruction blends clouds at different distances across a silhouette.
+static void CheckBlendsAcrossSilhouette(test::FixtureDevice &fixture) {
 	SilhouetteDevice gpu(static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device), 4, 2);
 	REQUIRE(EnsureWeatherTemporalHistory(gpu.Device, gpu.History, 2, 2));
 	WeatherReconstructionUniforms uniforms;
@@ -452,11 +444,8 @@ TEST_CASE(
 	CHECK(pixel[1] == Catch::Approx(.25f).margin(.01));
 }
 
-TEST_CASE(
-	"GPU weather temporal pass accumulates a jittered cloud silhouette", "[render][gpu][weather][temporal][.]"
-) {
-	test::FixtureDevice fixture;
-	fixture.Initialise();
+// GPU weather temporal pass accumulates a jittered cloud silhouette.
+static void CheckAccumulatesJitter(test::FixtureDevice &fixture) {
 	SilhouetteDevice gpu(static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device), 4, 4);
 	REQUIRE(EnsureWeatherTemporalHistory(gpu.Device, gpu.History, 4, 4));
 	WeatherReconstructionUniforms uniforms;
@@ -488,4 +477,14 @@ TEST_CASE(
 	const auto open = gpu.Pixel(3, 1, true);
 	CHECK(open[0] == Catch::Approx(0).margin(.002));
 	CHECK(open[3] == Catch::Approx(1).margin(.002));
+}
+
+TEST_CASE(
+	"GPU weather temporal reconstruction keeps silhouettes and opacity", "[render][gpu][weather][temporal][.]"
+) {
+	test::FixtureDevice fixture;
+	fixture.Initialise();
+	CheckBlendsAcrossSilhouette(fixture);
+	CheckAccumulatesJitter(fixture);
+	CheckKeepsOpacityRejectsDepth(fixture);
 }

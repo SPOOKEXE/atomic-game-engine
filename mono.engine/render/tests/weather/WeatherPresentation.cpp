@@ -65,7 +65,8 @@ TEST_CASE(
 }
 
 TEST_CASE(
-	"raw weather recipe edits invalidate the cloud image without a revision bump", "[render][weather][cache]"
+	"raw weather recipe and stateful boundary edits invalidate without a revision bump",
+	"[render][weather][cache]"
 ) {
 	const auto initial = ActiveWeather();
 	const auto original = Signature(initial);
@@ -100,38 +101,34 @@ TEST_CASE(
 	changed = initial;
 	changed.Lighting.EnvironmentState.CloudVolume.Seed++;
 	CHECK(Signature(changed) == original);
-}
 
-TEST_CASE(
-	"stateful boundary and surface edits invalidate unchanged reflection revisions",
-	"[render][weather][cache]"
-) {
-	auto initial = ActiveWeather();
-	initial.Lighting.EnvironmentState.Weather.Mode = scene::WeatherMode::Stateful;
-	const auto original = Signature(initial);
+	// Stateful boundary and surface edits invalidate with unchanged reflection revisions.
+	auto stateful = initial;
+	stateful.Lighting.EnvironmentState.Weather.Mode = scene::WeatherMode::Stateful;
+	const auto statefulOriginal = Signature(stateful);
 	for (const auto member :
 		 {&scene::WeatherCompute::GroundVapourFluxKilogramsPerSquareMetreSecond,
 		  &scene::WeatherCompute::RainFallSpeedMetresPerSecond}) {
-		auto changed = initial;
+		changed = stateful;
 		changed.Lighting.EnvironmentState.Weather.*member += 0.125f;
-		CHECK(Signature(changed) != original);
+		CHECK(Signature(changed) != statefulOriginal);
 	}
-	auto changed = initial;
+	changed = stateful;
 	changed.Lighting.EnvironmentState.Weather.BoundaryX = scene::WeatherBoundary::Closed;
-	CHECK(Signature(changed) != original);
-	changed = initial;
+	CHECK(Signature(changed) != statefulOriginal);
+	changed = stateful;
 	changed.Lighting.EnvironmentState.Weather.BoundaryZ = scene::WeatherBoundary::Closed;
-	CHECK(Signature(changed) != original);
-	changed = initial;
+	CHECK(Signature(changed) != statefulOriginal);
+	changed = stateful;
 	changed.Lighting.EnvironmentState.Weather.TopBoundary = scene::WeatherTopBoundary::Escape;
-	CHECK(Signature(changed) != original);
-	changed = initial;
+	CHECK(Signature(changed) != statefulOriginal);
+	changed = stateful;
 	changed.Lighting.EnvironmentState.Weather.TerrainRevision++;
-	CHECK(Signature(changed) != original);
+	CHECK(Signature(changed) != statefulOriginal);
 	render::View view;
-	const auto terrain = render::ScenePresentationSignaturesOf(view, initial).Environment;
+	const auto terrain = render::ScenePresentationSignaturesOf(view, stateful).Environment;
 	view.WeatherTerrainRevision++;
-	CHECK(render::ScenePresentationSignaturesOf(view, initial).Environment != terrain);
+	CHECK(render::ScenePresentationSignaturesOf(view, stateful).Environment != terrain);
 }
 
 TEST_CASE("disabled weather controls do not invalidate the remaining sky", "[render][weather][cache]") {

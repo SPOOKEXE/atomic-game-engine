@@ -283,12 +283,8 @@ namespace {
 	}
 }
 
-TEST_CASE(
-	"weather volume preserves sharp clouds across packed page seams eviction and refill",
-	"[render][gpu][weather][cloud-seams][.]"
-) {
-	test::FixtureDevice fixture;
-	fixture.Initialise();
+// Weather volume preserves sharp clouds across packed page seams eviction and refill.
+static void CheckPackedPageSeams(test::FixtureDevice &fixture) {
 	CloudDevice gpu{static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device)};
 	gpu.Initialise();
 	scene::WeatherCompute controls;
@@ -380,12 +376,8 @@ TEST_CASE(
 	}
 }
 
-TEST_CASE(
-	"a camera inside a cloud sees it on the first frame across a long layer",
-	"[render][gpu][weather][cloud-seams][.]"
-) {
-	test::FixtureDevice fixture;
-	fixture.Initialise();
+// A camera inside a cloud sees it on the first frame across a long layer.
+static void CheckCameraInsideCloud(test::FixtureDevice &fixture) {
 	CloudDevice gpu{static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device)};
 	gpu.Initialise();
 	scene::WeatherCompute controls;
@@ -466,11 +458,8 @@ namespace {
 	}
 }
 
-TEST_CASE(
-	"baked clouds stay smooth across voxel borders up close", "[render][gpu][weather][cloud-seams][.]"
-) {
-	test::FixtureDevice fixture;
-	fixture.Initialise();
+// Baked clouds stay smooth across voxel borders up close.
+static void CheckBakedCloudsSmooth(test::FixtureDevice &fixture) {
 	CloudDevice gpu{static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device)};
 	gpu.Initialise();
 	scene::WeatherCompute controls;
@@ -534,4 +523,15 @@ TEST_CASE(
 	const float bakedStep = LargestStep(baked);
 	INFO("direct largest step=" << directStep << " baked largest step=" << bakedStep);
 	CHECK(bakedStep <= directStep * 2);
+}
+
+TEST_CASE(
+	"weather clouds stay sharp and smooth across page seams, voxel borders and long layers",
+	"[render][gpu][weather][cloud-seams][.]"
+) {
+	test::FixtureDevice fixture;
+	fixture.Initialise();
+	CheckPackedPageSeams(fixture);
+	CheckCameraInsideCloud(fixture);
+	CheckBakedCloudsSmooth(fixture);
 }
