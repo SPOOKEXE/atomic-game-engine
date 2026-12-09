@@ -28,7 +28,7 @@ TEST_CASE("benchmark runner accepts complete selected-suite rows", "[benchrunner
 	CHECK(measurements[0].Unit == "call");
 }
 
-TEST_CASE("benchmark runner refuses an empty selected-suite report", "[benchrunner]") {
+TEST_CASE("benchmark runner refuses empty or malformed reports and keeps earlier rows", "[benchrunner]") {
 	std::vector<benchrunner::Measurement> measurements;
 	std::string error;
 	CHECK_FALSE(
@@ -36,28 +36,11 @@ TEST_CASE("benchmark runner refuses an empty selected-suite report", "[benchrunn
 	);
 	CHECK(error == "benchmark suite emitted no benchmark rows");
 	CHECK(measurements.empty());
-}
 
-TEST_CASE("benchmark runner refuses malformed selected-suite rows", "[benchrunner]") {
-	std::vector<benchrunner::Measurement> measurements;
-	std::string error;
-	CHECK_FALSE(
-		benchrunner::ParseBenchmarkReport(
-			"bench\ttools.benchrunner.report\tno-time\t0\t1\t1\tcall\tbroken\n",
-			"tools.benchrunner.report",
-			measurements,
-			error
-		)
-	);
-	CHECK(error.starts_with("malformed benchmark row:"));
-	CHECK(measurements.empty());
-}
-
-TEST_CASE("benchmark runner preserves prior measurements when a later row is malformed", "[benchrunner]") {
-	std::vector<benchrunner::Measurement> measurements{
-		{.Suite = "earlier", .Name = "kept", .Nanoseconds = 1, .Unit = ""}
-	};
-	std::string error;
+	// A malformed row after a valid one adds neither, and what the caller
+	// already held survives.
+	measurements = {{.Suite = "earlier", .Name = "kept", .Nanoseconds = 1, .Unit = ""}};
+	error.clear();
 	CHECK_FALSE(
 		benchrunner::ParseBenchmarkReport(
 			"bench\ttools.benchrunner.report\t17\t2\t3\t8\tcall\tvalid first\n"
