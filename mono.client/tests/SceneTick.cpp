@@ -1343,16 +1343,17 @@ TEST_CASE("the panels render a real tick's data", "[demo]") {
 	// run after physics, before collection. Visibility syncs once at the end
 	// of the tick and once before collection. World membership syncs before
 	// physics, again at the end of the tick and once before collection. Wormhole frames precede
-	// simulation, riders follow physics and the eye follows the camera; cloth
-	// and soft bodies step with simulation. Scripts get RenderStepped, where
+	// simulation, riders follow physics and the eye follows the camera; cloth,
+	// soft bodies and strands step with simulation. Scripts get RenderStepped, where
 	// the camera script places the eye. Clip timelines, root motion and terrain
 	// streaming precede simulation, and the character controller's tier, step
 	// and animate run beside the script runtime.
-	REQUIRE(timings.size() == 49);
+	REQUIRE(timings.size() == 50);
 	const auto hasTiming = [&timings](const std::string_view name) {
 		return std::ranges::any_of(timings, [name](const auto &timing) { return timing.Name == name; });
 	};
 	CHECK(hasTiming("advance-animation-tracks"));
+	CHECK(hasTiming("deform.strands"));
 	CHECK(hasTiming("evaluate-animations"));
 	CHECK(hasTiming("resolve-bones"));
 	CHECK(hasTiming("sync-rendered-tick"));
