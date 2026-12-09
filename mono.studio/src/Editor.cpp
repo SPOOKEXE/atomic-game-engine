@@ -2549,10 +2549,14 @@ namespace studio {
 			viewport = *PendingSceneCaptureViewport;
 		} else if (Candidates.empty()) {
 			viewport = 0;
-		} else if (GuiRedrawViewport && !GuiRedrawServed &&
+		} else if (GuiRedrawViewport &&
+				   (!GuiRedrawServed ||
+					(GuiDragging.Instance != NULL_ENTITY && GuiDragging.Viewport == *GuiRedrawViewport)) &&
 				   std::find(Candidates.begin(), Candidates.end(), *GuiRedrawViewport) != Candidates.end()) {
 			// At most every other frame, so a GUI that changes every frame under
-			// the mouse cannot starve the other panels.
+			// the mouse cannot starve the other panels. A held GUI drag is the
+			// exception: the element follows the cursor, so its panel draws every
+			// frame until the release and the others wait.
 			viewport = *GuiRedrawViewport;
 			GuiRedrawServed = true;
 		} else {

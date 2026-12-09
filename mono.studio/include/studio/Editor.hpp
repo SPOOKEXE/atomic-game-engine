@@ -5152,8 +5152,9 @@ namespace studio {
 		// Active direct manipulation of a GUI rectangle.
 		GuiCanvasDrag GuiDragging;
 
-		// A canvas drag writes after the viewport left Universe::Enter. Its final
-		// update commits one grouped undo step for Position and Size.
+		// A held canvas drag is written by `DrawViewportGui` before its layout.
+		// This carries the release, which records one undo step for Position or
+		// Size, and the restores of a drag that lost its viewport or selection.
 		struct PendingGuiCanvasEdit {
 			// World containing the edited GUI instance.
 			WorldId World;
@@ -5177,7 +5178,7 @@ namespace studio {
 			bool Wanted = false;
 		};
 
-		// Pending GUI edit applied after viewport rendering.
+		// Pending GUI edit applied by `ApplyPendingActions`.
 		PendingGuiCanvasEdit PendingGuiEdit;
 
 		// An Alt-click waiting to place the editor's 3D cursor after projection

@@ -2756,6 +2756,82 @@ TEST_CASE("GUI resize owns its drag and preserves selection", "[studio][viewport
 	});
 }
 
+// The frame's layout, which is what the renderer draws and what the selection
+// outline reads, must already hold this frame's pointer motion. Nothing else
+// runs between the viewport's layout and the render, so a write applied after
+// it is a frame of lag.
+TEST_CASE("a held GUI drag lays out under the cursor in the same frame", "[studio][viewports][gui][input]") {
+	using namespace engine;
+	GuiContext context;
+	studio::Editor editor;
+	scene::RegisterSceneClasses();
+	gui::RegisterGuiClasses();
+	editor.Universe = std::make_unique<world::Universe>();
+	editor.Commands = std::make_unique<studio::CommandLog>(*editor.Universe);
+	const auto world = editor.Universe->Create({.Name = core::Name("viewport.gui.same-frame")});
+	ecs::Entity frame;
+	editor.Universe->Enter(world, [&](ecs::Store &store) {
+		scene::InstallServices(store);
+		const auto screen = store.CreateInstance(gui::GuiClass("ScreenGui"), "Screen");
+		store.SetParent(screen, store.FindFirstRoot("StarterGui"));
+		frame = store.CreateInstance(gui::GuiClass("Frame"), "Frame");
+		store.SetParent(frame, screen);
+	});
+	studio::ViewportGuiControlsProbe::PrepareAuthoring(editor, world, frame);
+	const auto draw = [&](float x, float y, bool down) {
+		auto &io = ImGui::GetIO();
+		io.AddMousePosEvent(x, y);
+		io.AddMouseButtonEvent(ImGuiMouseButton_Left, down);
+		ImGui::NewFrame();
+		ImGui::SetNextWindowPos(ImVec2(0, 0), ImGuiCond_Always);
+		ImGui::SetNextWindowSize(ImVec2(400, 300), ImGuiCond_Always);
+		ImGui::Begin("GUI same-frame drag");
+		ImGui::SetCursorScreenPos(ImVec2(20, 20));
+		ImGui::InvisibleButton("##surface", ImVec2(300, 220));
+		studio::ViewportGuiControlsProbe::DrawAuthoring(editor, world);
+		ImGui::End();
+		ImGui::Render();
+	};
+	const auto laidOut = [&] {
+		core::Vector2 position;
+		editor.Universe->Enter(world, [&](const ecs::Store &store) {
+			const auto *resolved = store.Get<gui::Resolved>(frame);
+			REQUIRE(resolved != nullptr);
+			position = resolved->AbsolutePosition;
+		});
+		return position;
+	};
+	for (int idle = 0; idle < 3; ++idle) {
+		draw(50, 50, false);
+		studio::ViewportGuiControlsProbe::Apply(editor);
+	}
+	draw(50, 50, true);
+	studio::ViewportGuiControlsProbe::Apply(editor);
+	REQUIRE(studio::ViewportGuiControlsProbe::Dragging(editor));
+	const core::Vector2 start = laidOut();
+
+	draw(80, 70, true);
+	CHECK(laidOut().X == Catch::Approx(start.X + 30.0f));
+	CHECK(laidOut().Y == Catch::Approx(start.Y + 20.0f));
+	studio::ViewportGuiControlsProbe::Apply(editor);
+	draw(90, 75, true);
+	CHECK(laidOut().X == Catch::Approx(start.X + 40.0f));
+	CHECK(laidOut().Y == Catch::Approx(start.Y + 25.0f));
+	studio::ViewportGuiControlsProbe::Apply(editor);
+	CHECK(editor.Commands->Undoable().empty());
+
+	draw(90, 75, false);
+	studio::ViewportGuiControlsProbe::Apply(editor);
+	CHECK_FALSE(studio::ViewportGuiControlsProbe::Dragging(editor));
+	CHECK(editor.Commands->Undoable().size() == 1);
+	editor.Universe->Enter(world, [&](const ecs::Store &store) {
+		const auto *element = store.Get<gui::Element>(frame);
+		REQUIRE(element != nullptr);
+		CHECK(element->Position.X.Offset == Catch::Approx(40.0f));
+		CHECK(element->Position.Y.Offset == Catch::Approx(25.0f));
+	});
+}
+
 TEST_CASE(
 	"phone preview selects and resizes GUI in displayed coordinates", "[studio][viewports][gui][input]"
 ) {
