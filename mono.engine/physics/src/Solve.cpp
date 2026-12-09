@@ -1,6 +1,7 @@
 #include "ImpulseCacheCursor.hpp"
 #include "Inertia.hpp"
 #include "PipelineInternals.hpp"
+#include "RootScope.hpp"
 #include "WorkBudgetInternal.hpp"
 #include "WorldResource.hpp"
 
@@ -753,18 +754,22 @@ namespace engine::physics {
 	}
 
 	void Solve(ecs::Store &store) {
-		ChargePhysicsWork(store, PhysicsWorkStage::Solver, 0);
+		Solve(store, PrimaryScope(store));
+	}
+
+	void Solve(ecs::Store &store, const PhysicsScope &scope) {
+		ChargePhysicsWork(scope, PhysicsWorkStage::Solver, 0);
 		ENGINE_PROFILE_CAT("physics.solve", core::ProfileCategory::Physics);
 
-		PhysicsWorld *world = PreparedWorldMutable(store);
+		PhysicsWorld *world = scope.World;
 		if (world == nullptr) {
 			return;
 		}
 
 		// Retired rows still cost work when the new contact set is empty.
-		ChargePhysicsWork(store, PhysicsWorkStage::Solver, PipelineInternals::Bodies(*world).size());
-		ChargePhysicsWork(store, PhysicsWorkStage::Solver, PipelineInternals::Resting(*world).size());
-		ChargePhysicsWork(store, PhysicsWorkStage::Solver, PipelineInternals::ImpulseCache(*world).size());
+		ChargePhysicsWork(scope, PhysicsWorkStage::Solver, PipelineInternals::Bodies(*world).size());
+		ChargePhysicsWork(scope, PhysicsWorkStage::Solver, PipelineInternals::Resting(*world).size());
+		ChargePhysicsWork(scope, PhysicsWorkStage::Solver, PipelineInternals::ImpulseCache(*world).size());
 		const float delta = PhysicsStepSeconds(store);
 		const SolverManifoldView manifolds{
 			PipelineInternals::Manifolds(*world),
@@ -774,7 +779,7 @@ namespace engine::physics {
 		// Reserve every point and sweep on the owner before parallel kernels.
 		for (size_t at = 0; at < manifolds.size(); ++at) {
 			ChargePhysicsWork(
-				store,
+				scope,
 				PhysicsWorkStage::Solver,
 				1 + static_cast<uint64_t>(manifolds[at].PointCount) * (SOLVER_ITERATIONS + 1)
 			);
@@ -899,24 +904,26 @@ namespace engine::physics {
 				ENGINE_PROFILE_CAT("physics.solve-bodies-archetype", core::ProfileCategory::Physics);
 				// Parts in storage are never bodies, so they neither count
 				// toward the choice of path nor get walked.
-				const size_t baseParts = store
-											 .Query<
+				const size_t baseParts = Scoped(
+											 store.Query<
 												 const scene::Transform,
 												 const scene::Collider,
 												 const scene::RigidBody,
 												 const scene::Surface,
-												 const scene::PhysicsProperties>()
-											 .Without<scene::OutsideWorld>()
+												 const scene::PhysicsProperties>(),
+											 scope
+				)
 											 .Count();
 				if (bodies.size() >= (baseParts + 1) / 2) {
-					store
-						.Query<
+					Scoped(
+						store.Query<
 							const scene::Transform,
 							const scene::Collider,
 							const scene::RigidBody,
 							const scene::Surface,
-							const scene::PhysicsProperties>()
-						.Without<scene::OutsideWorld>()
+							const scene::PhysicsProperties>(),
+						scope
+					)
 						.Each([&bodies, &loaded, &bodyIndex, &reader, surfaces](
 								  ecs::Entity entity,
 								  const scene::Transform &transform,
@@ -1065,7 +1072,7 @@ namespace engine::physics {
 				body.CorrectionLinear = core::Vector3::Zero;
 			}
 
-			const PhysicsWorkBudget *window = PhysicsWorkBudgetOf(store);
+			const PhysicsWorkBudget *window = scope.Budget;
 			for (SolverBody &body : bodies) {
 				body.Parked = body.Movable && !body.Asleep && PhysicsBodyParked(window, body.Owner);
 				if (!body.Asleep && !body.Parked) {
@@ -2265,7 +2272,7 @@ namespace engine::physics {
 			restingNext.clear();
 
 			size_t carried = 0;
-			const PhysicsWorkBudget *window = PhysicsWorkBudgetOf(store);
+			const PhysicsWorkBudget *window = scope.Budget;
 			const auto carryUntil = [&](uint64_t limit) {
 				while (carried < resting.size() && resting[carried].Owner.Id < limit) {
 					const RestingBody &existing = resting[carried];

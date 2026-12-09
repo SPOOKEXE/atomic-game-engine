@@ -1,6 +1,7 @@
 #include "ContactPairs.hpp"
 #include "FaceManifold.hpp"
 #include "PipelineInternals.hpp"
+#include "RootScope.hpp"
 #include "ShapeSupport.hpp"
 #include "WorkBudgetInternal.hpp"
 #include "WorldResource.hpp"
@@ -238,26 +239,30 @@ namespace engine::physics {
 	}
 
 	void NarrowPhase(ecs::Store &store) {
-		ChargePhysicsWork(store, PhysicsWorkStage::Narrowphase, 0);
+		NarrowPhase(store, PrimaryScope(store));
+	}
+
+	void NarrowPhase(ecs::Store &store, const PhysicsScope &scope) {
+		ChargePhysicsWork(scope, PhysicsWorkStage::Narrowphase, 0);
 		ENGINE_PROFILE_CAT("physics.narrowphase", core::ProfileCategory::Physics);
 
-		PhysicsWorld *world = PreparedWorldMutable(store);
+		PhysicsWorld *world = scope.World;
 		if (world == nullptr) {
 			return;
 		}
 
 		// Sparse new pairs can still retire an entire previous contact cache.
 		ChargePhysicsWork(
-			store, PhysicsWorkStage::Narrowphase, PipelineInternals::PersistentManifolds(*world).size()
+			scope, PhysicsWorkStage::Narrowphase, PipelineInternals::PersistentManifolds(*world).size()
 		);
 		ChargePhysicsWork(
-			store, PhysicsWorkStage::Narrowphase, PipelineInternals::PersistentCandidates(*world).size()
+			scope, PhysicsWorkStage::Narrowphase, PipelineInternals::PersistentCandidates(*world).size()
 		);
 		ChargePhysicsWork(
-			store, PhysicsWorkStage::Narrowphase, PipelineInternals::PersistentManifoldBatches(*world).size()
+			scope, PhysicsWorkStage::Narrowphase, PipelineInternals::PersistentManifoldBatches(*world).size()
 		);
 		ChargePhysicsWork(
-			store, PhysicsWorkStage::Narrowphase, PipelineInternals::PersistentCandidateBatches(*world).size()
+			scope, PhysicsWorkStage::Narrowphase, PipelineInternals::PersistentCandidateBatches(*world).size()
 		);
 
 		// Refilled, never freed - this step owns both lists. Manifolds keep their
@@ -331,7 +336,7 @@ namespace engine::physics {
 			if (source.FirstIndex() >= firstTable.size() || source.SecondIndex() >= secondTable.size())
 				continue;
 			ChargePhysicsPairWork(
-				store,
+				scope,
 				PhysicsWorkStage::Narrowphase,
 				firstTable[source.FirstIndex()].Shape,
 				secondTable[source.SecondIndex()].Shape

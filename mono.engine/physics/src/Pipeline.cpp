@@ -1,6 +1,7 @@
 #include "JointsInternal.hpp"
 #include "ObservationInternal.hpp"
 #include "PipelineInternals.hpp"
+#include "RootScope.hpp"
 #include "WorkBudgetInternal.hpp"
 #include "WorldResource.hpp"
 
@@ -142,6 +143,10 @@ namespace engine::physics {
 		 "Per-world deterministic scheduled physics work limits, shared tick accounting and sticky overload "
 		 "status.",
 		 true},
+		{"physics.PhysicsRootWorlds",
+		 "Per-world physics state of each ViewportFrame whose PhysicsEnabled is true: its own broadphase, "
+		 "contacts, solver arrays, joint anchors and work budget, apart from Workspace's.",
+		 true},
 		{"physics.PhysicsWorld",
 		 "Per-world singleton holding the broadphase grids, collider proxies, contact manifolds and solver "
 		 "arrays that one physics step builds and walks.",
@@ -171,6 +176,7 @@ namespace engine::physics {
 		);
 
 		RegisterJointComponents();
+		RegisterPhysicsRootWorlds();
 		RegisterPhysicsObservations();
 		RegisterPhysicsWorkBudget();
 
@@ -191,6 +197,7 @@ namespace engine::physics {
 		// say gets what physics did before the clock existed.
 		store.SetResource(PhysicsClock{});
 		PreparePhysicsObservations(store);
+		(void)PreparedJointStateMutable(store);
 
 		// Declared when the world is built, per `Store::Observe`: observing
 		// later moves every row already carrying the component into an

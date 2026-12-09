@@ -1,5 +1,6 @@
 #include "ConvexQuery.hpp"
 #include "PipelineInternals.hpp"
+#include "RootScope.hpp"
 #include "WorkBudgetInternal.hpp"
 #include "WorldResource.hpp"
 
@@ -85,10 +86,14 @@ namespace engine::physics {
 	}
 
 	void SweepFastBodies(ecs::Store &store) {
-		ChargePhysicsWork(store, PhysicsWorkStage::Continuous, 0);
+		SweepFastBodies(store, PrimaryScope(store));
+	}
+
+	void SweepFastBodies(ecs::Store &store, const PhysicsScope &scope) {
+		ChargePhysicsWork(scope, PhysicsWorkStage::Continuous, 0);
 		ENGINE_PROFILE_CAT("physics.continuous", core::ProfileCategory::Physics);
 
-		PhysicsWorld *world = PreparedWorldMutable(store);
+		PhysicsWorld *world = scope.World;
 		if (world == nullptr) {
 			return;
 		}
@@ -111,12 +116,18 @@ namespace engine::physics {
 		// still resolves an active body that reaches it. A character root
 		// (`scene::CharacterRoot`) was swept by its own step and is left out
 		// too: rewinding it here would undo a move this pass never made.
-		const PhysicsWorkBudget *budget = PhysicsWorkBudgetOf(store);
+		// A ViewportFrame root's walk also visits other such roots' rows,
+		// which are parked here like a windowed tick's.
+		const PhysicsWorkBudget *budget = scope.Budget;
 		const bool windowed = budget != nullptr && budget->InProgress && budget->Windowed;
+		const bool sharedRows = !scope.Primary;
 		const size_t rowCount =
-			store.Query<const scene::Transform, const scene::Motion, const scene::Collider>()
-				.With<scene::Simulated>()
-				.Without<scene::OutsideWorld, scene::CharacterRoot>()
+			Scoped(
+				store.Query<const scene::Transform, const scene::Motion, const scene::Collider>()
+					.With<scene::Simulated>()
+					.Without<scene::CharacterRoot>(),
+				scope
+			)
 				.Count();
 
 		// Each row's packed slot, or `PARKED`. Bodies keep row order, so the
@@ -125,10 +136,13 @@ namespace engine::physics {
 		static thread_local std::vector<uint32_t> ownerSlots;
 		std::vector<uint32_t> &slots = ownerSlots;
 		slots.resize(rowCount);
-		if (windowed) {
-			store.Query<const scene::Transform, const scene::Motion, const scene::Collider>()
-				.With<scene::Simulated>()
-				.Without<scene::OutsideWorld, scene::CharacterRoot>()
+		if (windowed || sharedRows) {
+			Scoped(
+				store.Query<const scene::Transform, const scene::Motion, const scene::Collider>()
+					.With<scene::Simulated>()
+					.Without<scene::CharacterRoot>(),
+				scope
+			)
 				.EachBatchEntitiesParallel(
 					[&](size_t first,
 						size_t rows,
@@ -137,7 +151,10 @@ namespace engine::physics {
 						const scene::Motion *,
 						const scene::Collider *) {
 						for (size_t row = 0; row < rows; row++)
-							slots[first + row] = PhysicsBodyParked(budget, entities[row]) ? PARKED : 0;
+							slots[first + row] = PhysicsBodyParked(budget, entities[row]) ||
+														 !InScopeRow(store, entities[row], scope)
+													 ? PARKED
+													 : 0;
 					},
 					CONTINUOUS_ROW_GRAIN
 				);
@@ -148,7 +165,7 @@ namespace engine::physics {
 		for (uint32_t &slot : slots) {
 			if (slot != PARKED) slot = static_cast<uint32_t>(bodyCount++);
 		}
-		ChargePhysicsWork(store, PhysicsWorkStage::Continuous, bodyCount);
+		ChargePhysicsWork(scope, PhysicsWorkStage::Continuous, bodyCount);
 		// Exact reserves first: `resize` alone may double the capacity, and the
 		// world reports what it retains.
 		records.reserve(bodyCount);
@@ -161,9 +178,12 @@ namespace engine::physics {
 		reaches.resize(bodyCount);
 		angularLinearSpeeds.resize(bodyCount);
 
-		store.Query<const scene::Transform, const scene::Motion, const scene::Collider>()
-			.With<scene::Simulated>()
-			.Without<scene::OutsideWorld, scene::CharacterRoot>()
+		Scoped(
+			store.Query<const scene::Transform, const scene::Motion, const scene::Collider>()
+				.With<scene::Simulated>()
+				.Without<scene::CharacterRoot>(),
+			scope
+		)
 			.EachBatchEntitiesParallel(
 				[&](size_t first,
 					size_t rows,
@@ -245,7 +265,7 @@ namespace engine::physics {
 
 		spatial::HashGrid &movingIndex = PipelineInternals::ContinuousIndex(*world);
 		if (dynamicSweep) {
-			RebuildPhysicsGridParallel(store, movingIndex, proxies, GRID_DISPATCHER);
+			RebuildPhysicsGridParallel(scope, movingIndex, proxies, GRID_DISPATCHER);
 		}
 		std::vector<uint64_t> &candidates = PipelineInternals::CandidateBuffer(*world);
 		const size_t widest = std::max(bodyCount, staticRecords.size());
@@ -282,8 +302,8 @@ namespace engine::physics {
 			const size_t batchCount = (bodyCount + CONTINUOUS_GATHER_BATCH - 1) / CONTINUOUS_GATHER_BATCH;
 			if (batches.size() < batchCount) batches.resize(batchCount);
 
-			const bool limited = PhysicsWorkActive(store);
-			const PhysicsWorkBudget *status = PhysicsWorkBudgetOf(store);
+			const bool limited = PhysicsWorkActive(scope);
+			const PhysicsWorkBudget *status = scope.Budget;
 			std::atomic<size_t> reservoir{
 				limited ? static_cast<size_t>(status->Limits.WorkPerTick - status->Used) : 0
 			};
@@ -460,10 +480,10 @@ namespace engine::physics {
 			);
 
 			ChargePhysicsWork(
-				store, PhysicsWorkStage::Continuous, leasedInitial - reservoir.load(std::memory_order_relaxed)
+				scope, PhysicsWorkStage::Continuous, leasedInitial - reservoir.load(std::memory_order_relaxed)
 			);
 			for (size_t batch = 0; batch < batchCount; batch++) {
-				if (batches[batch].Exhausted) FailPhysicsWork(store, PhysicsWorkStage::Continuous);
+				if (batches[batch].Exhausted) FailPhysicsWork(scope, PhysicsWorkStage::Continuous);
 			}
 			for (size_t batch = 0; batch < batchCount; batch++) {
 				events.insert(events.end(), batches[batch].Static.begin(), batches[batch].Static.end());
@@ -616,8 +636,8 @@ namespace engine::physics {
 
 		{
 			ENGINE_PROFILE_CAT("physics.continuous.events", core::ProfileCategory::Physics);
-			const bool limited = PhysicsWorkActive(store);
-			const PhysicsWorkBudget *status = PhysicsWorkBudgetOf(store);
+			const bool limited = PhysicsWorkActive(scope);
+			const PhysicsWorkBudget *status = scope.Budget;
 			std::atomic<size_t> reservoir{
 				limited ? static_cast<size_t>(status->Limits.WorkPerTick - status->Used) : 0
 			};
@@ -789,10 +809,10 @@ namespace engine::physics {
 			});
 
 			ChargePhysicsWork(
-				store, PhysicsWorkStage::Continuous, leasedInitial - reservoir.load(std::memory_order_relaxed)
+				scope, PhysicsWorkStage::Continuous, leasedInitial - reservoir.load(std::memory_order_relaxed)
 			);
 			for (size_t index = 0; index < islandCount; index++) {
-				if (islands[index].Exhausted) FailPhysicsWork(store, PhysicsWorkStage::Continuous);
+				if (islands[index].Exhausted) FailPhysicsWork(scope, PhysicsWorkStage::Continuous);
 				advanceFallbacks += islands[index].Fallbacks;
 				resweeps += islands[index].Resweeps;
 			}
@@ -804,9 +824,12 @@ namespace engine::physics {
 		uint64_t swept = 0;
 		for (size_t body = 0; body < bodyCount; body++)
 			swept += fractions[body] < 1.0f ? 1 : 0;
-		store.Query<scene::Transform, const scene::Motion, const scene::Collider>()
-			.With<scene::Simulated>()
-			.Without<scene::OutsideWorld, scene::CharacterRoot>()
+		Scoped(
+			store.Query<scene::Transform, const scene::Motion, const scene::Collider>()
+				.With<scene::Simulated>()
+				.Without<scene::CharacterRoot>(),
+			scope
+		)
 			.EachBatchEntitiesParallel(
 				[&](size_t first,
 					size_t rows,

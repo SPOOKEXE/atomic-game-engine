@@ -1,4 +1,5 @@
 #include "PipelineInternals.hpp"
+#include "RootScope.hpp"
 #include "ShapeSupport.hpp"
 #include "WorkBudgetInternal.hpp"
 #include "WorldResource.hpp"
@@ -35,31 +36,31 @@ namespace engine::physics {
 			size_t Dynamic = 0;
 		};
 
-		bool ClientLocalForPhysics(ecs::Store &store, ecs::Entity entity) {
+		bool ClientLocalForPhysics(ecs::Store &store, const PhysicsScope &scope, ecs::Entity entity) {
 			// ECS already caps this locality kernel's ancestry depth. Preserve its
 			// marker and RuntimeLocal rules rather than copying them here.
-			ChargePhysicsWork(store, PhysicsWorkStage::BroadphaseSync, 1);
+			ChargePhysicsWork(scope, PhysicsWorkStage::BroadphaseSync, 1);
 			// A terrain chunk is runtime-local, but every host builds the same one
 			// from the replicated recipe, so it collides as world geometry.
 			if (store.Has<scene::TerrainChunk>(entity)) return false;
 			return ecs::IsClientLocalInstance(store, entity);
 		}
 
-		LocalColliderCounts CountLocalColliders(ecs::Store &store) {
+		LocalColliderCounts CountLocalColliders(ecs::Store &store, const PhysicsScope &scope) {
 			LocalColliderCounts counts;
 			if (store.AdoptOnly()) return counts;
 			const auto count = [&](ecs::Entity entity) {
-				ChargePhysicsWork(store, PhysicsWorkStage::BroadphaseSync, 1);
+				ChargePhysicsWork(scope, PhysicsWorkStage::BroadphaseSync, 1);
 				if (!store.Has<scene::Transform>(entity) || !store.Has<scene::Collider>(entity) ||
-					store.Has<scene::OutsideWorld>(entity) || store.Has<scene::TerrainChunk>(entity))
+					!InScope(store, entity, scope) || store.Has<scene::TerrainChunk>(entity))
 					return;
 				counts.Total++;
 				counts.Dynamic += store.Has<scene::Motion>(entity);
 			};
 			store.Each<const ecs::ClientLocal>([&](ecs::Entity root, const ecs::ClientLocal &) {
-				if (ClientLocalForPhysics(store, store.ParentOf(root))) return;
+				if (ClientLocalForPhysics(store, scope, store.ParentOf(root))) return;
 				count(root);
-				if (!PhysicsWorkActive(store)) {
+				if (!PhysicsWorkActive(scope)) {
 					store.EachDescendant(root, count);
 					return;
 				}
@@ -68,7 +69,7 @@ namespace engine::physics {
 				std::vector<ecs::Entity> pending;
 				const auto descend = [&](ecs::Entity parent) {
 					store.EachChild(parent, [&](ecs::Entity child) {
-						ChargePhysicsWork(store, PhysicsWorkStage::BroadphaseSync, 1);
+						ChargePhysicsWork(scope, PhysicsWorkStage::BroadphaseSync, 1);
 						pending.push_back(child);
 					});
 				};
@@ -193,12 +194,14 @@ namespace engine::physics {
 		// in it. With the count unchanged, all old members present means the set
 		// is the same set, however the tree around them was relinked.
 		template <class Admitted>
-		bool StaticMembersHold(const ecs::Store &store, PhysicsWorld &world, const Admitted &admitted) {
+		bool StaticMembersHold(
+			const ecs::Store &store, const PhysicsScope &scope, PhysicsWorld &world, const Admitted &admitted
+		) {
 			for (const ColliderRecord &record : PipelineInternals::StaticRecords(world)) {
 				const ecs::Entity entity = record.Owner;
 				if (!store.Alive(entity) || !store.Has<scene::Transform>(entity) ||
 					!store.Has<scene::Collider>(entity) || store.Has<scene::Motion>(entity) ||
-					store.Has<scene::OutsideWorld>(entity) || !admitted(entity)) {
+					!InScope(store, entity, scope) || !admitted(entity)) {
 					return false;
 				}
 			}
@@ -227,6 +230,7 @@ namespace engine::physics {
 		template <class Admitted>
 		StaticChange StaticSetChanged(
 			ecs::Store &store,
+			const PhysicsScope &scope,
 			PhysicsWorld &world,
 			size_t staticCount,
 			const Admitted &admitted,
@@ -245,17 +249,17 @@ namespace engine::physics {
 			}
 			PipelineInternals::StaticChangeVersion(world) = version;
 			bool ownershipChanged = false;
-			const bool limited = PhysicsWorkActive(store);
+			const bool limited = PhysicsWorkActive(scope);
 			if (limited)
 				ChargePhysicsWork(
-					store, PhysicsWorkStage::BroadphaseSync, store.Query<const ecs::Hierarchy>().Count()
+					scope, PhysicsWorkStage::BroadphaseSync, store.Query<const ecs::Hierarchy>().Count()
 				);
 			store.EachChanged<const ecs::Hierarchy>([&](ecs::Entity, const ecs::Hierarchy &) {
 				ownershipChanged = true;
 			});
 			if (limited)
 				ChargePhysicsWork(
-					store, PhysicsWorkStage::BroadphaseSync, store.Query<const ecs::ClientLocal>().Count()
+					scope, PhysicsWorkStage::BroadphaseSync, store.Query<const ecs::ClientLocal>().Count()
 				);
 			store.EachChanged<const ecs::ClientLocal>([&](ecs::Entity, const ecs::ClientLocal &) {
 				ownershipChanged = true;
@@ -265,11 +269,11 @@ namespace engine::physics {
 			if (ownershipChanged) {
 				if (limited)
 					ChargePhysicsWork(
-						store,
+						scope,
 						PhysicsWorkStage::BroadphaseSync,
 						PipelineInternals::StaticRecords(world).size()
 					);
-				if (!StaticMembersHold(store, world, admitted)) return StaticChange::Rebuild;
+				if (!StaticMembersHold(store, scope, world, admitted)) return StaticChange::Rebuild;
 			}
 
 			// A row with a `Motion` is in the other index and its change is
@@ -278,20 +282,20 @@ namespace engine::physics {
 			// it rebuilt every static collider each tick.
 			if (limited)
 				ChargePhysicsWork(
-					store, PhysicsWorkStage::BroadphaseSync, store.Query<const scene::Transform>().Count()
+					scope, PhysicsWorkStage::BroadphaseSync, store.Query<const scene::Transform>().Count()
 				);
 			store.EachChanged<const scene::Transform>([&](ecs::Entity entity, const scene::Transform &) {
 				if (!store.Has<scene::Motion>(entity) && store.Has<scene::Collider>(entity) &&
-					!store.Has<scene::OutsideWorld>(entity))
+					InScope(store, entity, scope))
 					moved.push_back(entity);
 			});
 
 			if (limited)
 				ChargePhysicsWork(
-					store, PhysicsWorkStage::BroadphaseSync, store.Query<const scene::Collider>().Count()
+					scope, PhysicsWorkStage::BroadphaseSync, store.Query<const scene::Collider>().Count()
 				);
 			store.EachChanged<const scene::Collider>([&](ecs::Entity entity, const scene::Collider &) {
-				if (!store.Has<scene::Motion>(entity) && !store.Has<scene::OutsideWorld>(entity))
+				if (!store.Has<scene::Motion>(entity) && InScope(store, entity, scope))
 					moved.push_back(entity);
 			});
 			return moved.empty() ? StaticChange::None : StaticChange::Moved;
@@ -299,12 +303,17 @@ namespace engine::physics {
 	}
 
 	void SyncBroadphase(ecs::Store &store) {
-		ChargePhysicsWork(store, PhysicsWorkStage::BroadphaseSync, 0);
+		SyncBroadphase(store, PrimaryScope(store));
+	}
+
+	void SyncBroadphase(ecs::Store &store, const PhysicsScope &scope) {
+		ChargePhysicsWork(scope, PhysicsWorkStage::BroadphaseSync, 0);
 		ENGINE_PROFILE_CAT("physics.sync-broadphase", core::ProfileCategory::Physics);
 
-		PhysicsWorld *world = PreparedWorldMutable(store);
+		PhysicsWorld *world = scope.World;
 		if (world == nullptr) return;
-		if (const auto *budget = PhysicsWorkBudgetOf(store); budget != nullptr && budget->InProgress)
+		// The collider cap is counted once, for the world, by the primary root.
+		if (const auto *budget = scope.Budget; scope.Primary && budget != nullptr && budget->InProgress)
 			AdmitPhysicsCount(
 				store,
 				PhysicsWorkStage::BroadphaseSync,
@@ -335,9 +344,13 @@ namespace engine::physics {
 		// Resolved once for the walk rather than per collider, which is the same
 		// decision the solver makes about `scene::SurfaceTable`.
 		const scene::CollisionShapes *baked = scene::CollisionShapesOf(store);
-		const LocalColliderCounts localCounts = CountLocalColliders(store);
+		const LocalColliderCounts localCounts = CountLocalColliders(store, scope);
+		// A ViewportFrame root's walks also visit other such roots' rows, so it
+		// admits row by row and never takes the positional parallel fill.
+		const bool exactRows = scope.Primary;
 		const auto admitted = [&](ecs::Entity entity) {
-			return localCounts.Total == 0 || !ClientLocalForPhysics(store, entity);
+			return InScopeRow(store, entity, scope) &&
+				   (localCounts.Total == 0 || !ClientLocalForPhysics(store, scope, entity));
 		};
 
 		{
@@ -364,9 +377,14 @@ namespace engine::physics {
 			// this costs a rebuild that was not already happening.
 			spatial::DynamicBvh &tree = PipelineInternals::DynamicTree(*world);
 			const size_t dynamicCount =
-				store.Query<const scene::Transform, const scene::Collider, const scene::Motion>()
-					.Without<scene::OutsideWorld>()
-					.Count() -
+				CountScoped(
+					store,
+					scope,
+					[&] {
+						return store
+							.Query<const scene::Transform, const scene::Collider, const scene::Motion>();
+					}
+				) -
 				localCounts.Dynamic;
 			const bool recoveryProbe =
 				!treeWasActive && PipelineInternals::DynamicTreeSettledFrames(*world) <= 1;
@@ -390,13 +408,15 @@ namespace engine::physics {
 					// With no client-local collider every row is admitted, so a row's
 					// place in the iteration is its proxy index and rows fill on
 					// workers. The result is the same arrays the serial walk writes.
-					if (localCounts.Total == 0) {
+					if (localCounts.Total == 0 && exactRows) {
 						dynamicRecords.reserve(dynamicCount);
 						dynamicShapes.reserve(dynamicCount);
 						dynamicRecords.resize(dynamicCount);
 						dynamicShapes.resize(dynamicCount);
-						store.Query<const scene::Transform, const scene::Collider, const scene::Motion>()
-							.Without<scene::OutsideWorld>()
+						Scoped(
+							store.Query<const scene::Transform, const scene::Collider, const scene::Motion>(),
+							scope
+						)
 							.EachBatchEntitiesParallel(
 								[&](size_t first,
 									size_t rows,
@@ -426,8 +446,10 @@ namespace engine::physics {
 						return;
 					}
 					size_t written = 0;
-					store.Query<const scene::Transform, const scene::Collider, const scene::Motion>()
-						.Without<scene::OutsideWorld>()
+					Scoped(
+						store.Query<const scene::Transform, const scene::Collider, const scene::Motion>(),
+						scope
+					)
 						.Each([&](ecs::Entity entity,
 								  const scene::Transform &transform,
 								  const scene::Collider &collider,
@@ -451,19 +473,20 @@ namespace engine::physics {
 				};
 				if (parallel::Jobs::WorkerCount() != 0) {
 					RebuildPhysicsGridGeneratedParallel(
-						store, grid, dynamicCount, fillGrid, GRID_DISPATCHER, world->CellSizeMeasured()
+						scope, grid, dynamicCount, fillGrid, GRID_DISPATCHER, world->CellSizeMeasured()
 					);
 				} else {
 					RebuildPhysicsGridGenerated(
-						store, grid, dynamicCount, fillGrid, world->CellSizeMeasured()
+						scope, grid, dynamicCount, fillGrid, world->CellSizeMeasured()
 					);
 				}
 			}
 			const auto gather = [&](auto &&writeProxy) {
 				ENGINE_PROFILE_CAT("physics.gather-dynamic", core::ProfileCategory::Physics);
 				size_t written = 0;
-				store.Query<const scene::Transform, const scene::Collider, const scene::Motion>()
-					.Without<scene::OutsideWorld>()
+				Scoped(
+					store.Query<const scene::Transform, const scene::Collider, const scene::Motion>(), scope
+				)
 					.Each([&](ecs::Entity entity,
 							  const scene::Transform &transform,
 							  const scene::Collider &collider,
@@ -515,7 +538,7 @@ namespace engine::physics {
 				bool recovered = false;
 				std::span<const spatial::Proxy> recoveredProxies;
 				RebuildPhysicsGridGenerated(
-					store,
+					scope,
 					grid,
 					dynamicCount,
 					[&](std::span<spatial::Proxy> proxies) {
@@ -532,7 +555,7 @@ namespace engine::physics {
 					world->CellSizeMeasured()
 				);
 				if (recovered) {
-					RebuildPhysicsTree(store, tree, recoveredProxies);
+					RebuildPhysicsTree(scope, tree, recoveredProxies);
 					PipelineInternals::DynamicTreeActive(*world) = true;
 					PipelineInternals::DynamicTreeSettledFrames(*world) = 0;
 				}
@@ -558,7 +581,7 @@ namespace engine::physics {
 				}
 				PipelineInternals::DynamicTreeSettledFrames(*world) = 0;
 			} else if (tree.ProxyCount() == 0) {
-				RebuildPhysicsTree(store, tree, dynamicProxies);
+				RebuildPhysicsTree(scope, tree, dynamicProxies);
 				useTree = true;
 			} else if (treeWasActive && !topologyChanged) {
 				preflight = tree.Preflight(dynamicProxies);
@@ -568,7 +591,7 @@ namespace engine::physics {
 					preflight.EscapedLeaves * spatial::DynamicBvh::MAXIMUM_INCREMENTAL_DENOMINATOR <
 						dynamicProxies.size();
 				if (incremental) {
-					useTree = SyncPhysicsTree(store, tree, dynamicProxies, preflight);
+					useTree = SyncPhysicsTree(scope, tree, dynamicProxies, preflight);
 				}
 				if (!useTree) {
 					PipelineInternals::DynamicTreeSettledFrames(*world) = DYNAMIC_TREE_SETTLED_FRAMES;
@@ -578,7 +601,7 @@ namespace engine::physics {
 			} else if (!topologyChanged &&
 					   recoveryChanges * spatial::DynamicBvh::MAXIMUM_INCREMENTAL_DENOMINATOR <=
 						   dynamicBounds.size()) {
-				RebuildPhysicsTree(store, tree, dynamicProxies);
+				RebuildPhysicsTree(scope, tree, dynamicProxies);
 				useTree = true;
 				PipelineInternals::DynamicTreeSettledFrames(*world) = 0;
 			} else {
@@ -597,9 +620,9 @@ namespace engine::physics {
 				}
 				spatial::HashGrid &grid = PipelineInternals::DynamicIndex(*world);
 				if (parallel::Jobs::WorkerCount() != 0) {
-					RebuildPhysicsGridParallel(store, grid, dynamicProxies, GRID_DISPATCHER);
+					RebuildPhysicsGridParallel(scope, grid, dynamicProxies, GRID_DISPATCHER);
 				} else {
-					RebuildPhysicsGrid(store, grid, dynamicProxies);
+					RebuildPhysicsGrid(scope, grid, dynamicProxies);
 				}
 			}
 			PipelineInternals::DynamicTreeActive(*world) = useTree;
@@ -647,15 +670,16 @@ namespace engine::physics {
 		size_t colliders = 0;
 		{
 			ENGINE_PROFILE_CAT("physics.count-colliders", core::ProfileCategory::Physics);
-			colliders = store.Query<const scene::Transform, const scene::Collider>()
-							.Without<scene::OutsideWorld>()
-							.Count() -
-						localCounts.Total;
+			colliders =
+				CountScoped(
+					store, scope, [&] { return store.Query<const scene::Transform, const scene::Collider>(); }
+				) -
+				localCounts.Total;
 		}
 		const size_t staticCount = colliders - dynamicRecords.size();
 
 		static thread_local std::vector<ecs::Entity> moved;
-		StaticChange change = StaticSetChanged(store, *world, staticCount, admitted, moved);
+		StaticChange change = StaticSetChanged(store, scope, *world, staticCount, admitted, moved);
 
 		std::vector<ColliderRecord> &staticRecords = PipelineInternals::StaticRecords(*world);
 		std::vector<PlacedCollider> &staticShapes = PipelineInternals::StaticShapes(*world);
@@ -732,7 +756,7 @@ namespace engine::physics {
 					ENGINE_PROFILE_CAT("physics.index-kinematic", core::ProfileCategory::Physics);
 					if (world->CellSizeMeasured())
 						kinematicIndex.SetCellSize(spatial::SuggestCellSize(kinematic));
-					RebuildPhysicsGrid(store, kinematicIndex, std::span<const spatial::Proxy>(kinematic));
+					RebuildPhysicsGrid(scope, kinematicIndex, std::span<const spatial::Proxy>(kinematic));
 					PipelineInternals::KinematicRebuildCount(*world)++;
 				}
 				PipelineInternals::StaticPatchCount(*world)++;
@@ -765,15 +789,14 @@ namespace engine::physics {
 			// the same dynamic proxies, and a query costs what the *index* it
 			// walks costs rather than what the querying box is.
 			RebuildPhysicsGridGenerated(
-				store,
+				scope,
 				staticIndex,
 				staticCount,
-				[&store, &staticRecords, &staticShapes, &staticSlots, &admitted, baked](
+				[&store, &scope, &staticRecords, &staticShapes, &staticSlots, &admitted, baked](
 					std::span<spatial::Proxy> proxies
 				) {
 					size_t written = 0;
-					store.Query<const scene::Transform, const scene::Collider>()
-						.Without<scene::OutsideWorld>()
+					Scoped(store.Query<const scene::Transform, const scene::Collider>(), scope)
 						.Each([&](ecs::Entity entity,
 								  const scene::Transform &transform,
 								  const scene::Collider &collider) {

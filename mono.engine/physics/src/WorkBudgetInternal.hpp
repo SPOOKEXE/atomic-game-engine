@@ -2,6 +2,12 @@
 
 // Owner-thread admission and charging. Direct stages outside a scheduled tick
 // retain their existing unlimited behavior, but never bypass a blocked store.
+//
+// A stage charges the budget of the physics root it works on, through its
+// `PhysicsScope`. The store overloads charge the primary root's budget, for the
+// admission and editable-mesh work that belongs to the world as a whole.
+
+#include "RootScope.hpp"
 
 #include <engine/ecs/Entity.hpp>
 #include <engine/physics/WorkBudget.hpp>
@@ -28,6 +34,13 @@ namespace engine::physics {
 	void ChargePhysicsWork(ecs::Store &store, PhysicsWorkStage stage, uint64_t units);
 	// @param limit Names the exceeded count cap and its values, or empty for work units.
 	[[noreturn]] void FailPhysicsWork(ecs::Store &store, PhysicsWorkStage stage, std::string_view limit = {});
+	// The same three against one root's budget.
+	inline bool PhysicsWorkActive(const PhysicsScope &scope) {
+		return scope.Budget != nullptr && scope.Budget->InProgress;
+	}
+	void ChargePhysicsWork(const PhysicsScope &scope, PhysicsWorkStage stage, uint64_t units);
+	[[noreturn]] void
+	FailPhysicsWork(const PhysicsScope &scope, PhysicsWorkStage stage, std::string_view limit = {});
 	// @param what Names the counted rows in a refusal.
 	void AdmitPhysicsCount(
 		ecs::Store &store,
@@ -45,17 +58,24 @@ namespace engine::physics {
 	// Whether a joint row is solved in the scheduled tick in progress: inside
 	// the cap `BeginPhysicsWorkTick` counted. Always true outside a tick, so
 	// direct stage calls solve every joint.
-	inline bool PhysicsJointAdmitted(const ecs::Store &store, ecs::Entity joint) {
-		return !PhysicsWorkActive(store) || scene::JointAdmitted(store, joint);
+	// The joint cap is the primary root's; a ViewportFrame root solves every joint.
+	inline bool PhysicsJointAdmitted(const ecs::Store &store, const PhysicsScope &scope, ecs::Entity joint) {
+		return !scope.Primary || !PhysicsWorkActive(scope) || scene::JointAdmitted(store, joint);
 	}
-	spatial::TraversalBudget PhysicsTraversalBudget(ecs::Store &store);
-	size_t RemainingPhysicsGridEntries(ecs::Store &store);
+	spatial::TraversalBudget PhysicsTraversalBudget(const PhysicsScope &scope);
+	size_t RemainingPhysicsGridEntries(const PhysicsScope &scope);
 	void FinishPhysicsTraversal(
-		ecs::Store &store, PhysicsWorkStage stage, const spatial::TraversalBudget &budget, size_t initial
+		const PhysicsScope &scope,
+		PhysicsWorkStage stage,
+		const spatial::TraversalBudget &budget,
+		size_t initial
 	);
 	uint64_t PhysicsShapeWork(const ShapeInstance &shape);
 	void ChargePhysicsPairWork(
-		ecs::Store &store, PhysicsWorkStage stage, const ShapeInstance &first, const ShapeInstance &second
+		const PhysicsScope &scope,
+		PhysicsWorkStage stage,
+		const ShapeInstance &first,
+		const ShapeInstance &second
 	);
 	// The units `ChargePhysicsPairWork` would charge, saturating, without touching a
 	// store. Worker threads total this and the owner charges the sum.
@@ -63,100 +83,102 @@ namespace engine::physics {
 	// Keep unlimited direct calls on their original overload. Scheduled builds
 	// charge the actual spatial traversal and admit generated entries in spatial.
 	template <class... Arguments>
-	void RebuildPhysicsGrid(ecs::Store &store, spatial::HashGrid &grid, Arguments &&...arguments) {
-		if (!PhysicsWorkActive(store)) {
+	void RebuildPhysicsGrid(const PhysicsScope &scope, spatial::HashGrid &grid, Arguments &&...arguments) {
+		if (!PhysicsWorkActive(scope)) {
 			grid.Rebuild(std::forward<Arguments>(arguments)...);
 			return;
 		}
-		auto budget = PhysicsTraversalBudget(store);
+		auto budget = PhysicsTraversalBudget(scope);
 		const size_t initial = budget.Remaining;
-		grid.Rebuild(std::forward<Arguments>(arguments)..., budget, RemainingPhysicsGridEntries(store));
-		FinishPhysicsTraversal(store, PhysicsWorkStage::BroadphaseSync, budget, initial);
+		grid.Rebuild(std::forward<Arguments>(arguments)..., budget, RemainingPhysicsGridEntries(scope));
+		FinishPhysicsTraversal(scope, PhysicsWorkStage::BroadphaseSync, budget, initial);
 	}
 	template <class... Arguments>
-	void RebuildPhysicsGridParallel(ecs::Store &store, spatial::HashGrid &grid, Arguments &&...arguments) {
-		if (!PhysicsWorkActive(store)) {
+	void
+	RebuildPhysicsGridParallel(const PhysicsScope &scope, spatial::HashGrid &grid, Arguments &&...arguments) {
+		if (!PhysicsWorkActive(scope)) {
 			grid.RebuildParallel(std::forward<Arguments>(arguments)...);
 			return;
 		}
-		auto budget = PhysicsTraversalBudget(store);
+		auto budget = PhysicsTraversalBudget(scope);
 		const size_t initial = budget.Remaining;
 		grid.RebuildParallel(
-			std::forward<Arguments>(arguments)..., budget, RemainingPhysicsGridEntries(store)
+			std::forward<Arguments>(arguments)..., budget, RemainingPhysicsGridEntries(scope)
 		);
-		FinishPhysicsTraversal(store, PhysicsWorkStage::BroadphaseSync, budget, initial);
+		FinishPhysicsTraversal(scope, PhysicsWorkStage::BroadphaseSync, budget, initial);
 	}
 	template <class... Arguments>
-	void RebuildPhysicsGridGenerated(ecs::Store &store, spatial::HashGrid &grid, Arguments &&...arguments) {
-		if (!PhysicsWorkActive(store)) {
+	void RebuildPhysicsGridGenerated(
+		const PhysicsScope &scope, spatial::HashGrid &grid, Arguments &&...arguments
+	) {
+		if (!PhysicsWorkActive(scope)) {
 			grid.RebuildGenerated(std::forward<Arguments>(arguments)...);
 			return;
 		}
-		auto budget = PhysicsTraversalBudget(store);
+		auto budget = PhysicsTraversalBudget(scope);
 		const size_t initial = budget.Remaining;
 		grid.RebuildGenerated(
-			std::forward<Arguments>(arguments)..., budget, RemainingPhysicsGridEntries(store)
+			std::forward<Arguments>(arguments)..., budget, RemainingPhysicsGridEntries(scope)
 		);
-		FinishPhysicsTraversal(store, PhysicsWorkStage::BroadphaseSync, budget, initial);
+		FinishPhysicsTraversal(scope, PhysicsWorkStage::BroadphaseSync, budget, initial);
 	}
 	template <class... Arguments>
 	void RebuildPhysicsGridGeneratedParallel(
-		ecs::Store &store, spatial::HashGrid &grid, Arguments &&...arguments
+		const PhysicsScope &scope, spatial::HashGrid &grid, Arguments &&...arguments
 	) {
-		if (!PhysicsWorkActive(store)) {
+		if (!PhysicsWorkActive(scope)) {
 			grid.RebuildGeneratedParallel(std::forward<Arguments>(arguments)...);
 			return;
 		}
-		auto budget = PhysicsTraversalBudget(store);
+		auto budget = PhysicsTraversalBudget(scope);
 		const size_t initial = budget.Remaining;
 		grid.RebuildGeneratedParallel(
-			std::forward<Arguments>(arguments)..., budget, RemainingPhysicsGridEntries(store)
+			std::forward<Arguments>(arguments)..., budget, RemainingPhysicsGridEntries(scope)
 		);
-		FinishPhysicsTraversal(store, PhysicsWorkStage::BroadphaseSync, budget, initial);
+		FinishPhysicsTraversal(scope, PhysicsWorkStage::BroadphaseSync, budget, initial);
 	}
 	inline void RebuildPhysicsTree(
-		ecs::Store &store, spatial::DynamicBvh &tree, std::span<const spatial::Proxy> proxies
+		const PhysicsScope &scope, spatial::DynamicBvh &tree, std::span<const spatial::Proxy> proxies
 	) {
-		if (!PhysicsWorkActive(store)) {
+		if (!PhysicsWorkActive(scope)) {
 			tree.Rebuild(proxies);
 			return;
 		}
-		auto budget = PhysicsTraversalBudget(store);
+		auto budget = PhysicsTraversalBudget(scope);
 		const size_t initial = budget.Remaining;
 		tree.Rebuild(proxies, budget);
-		FinishPhysicsTraversal(store, PhysicsWorkStage::BroadphaseSync, budget, initial);
+		FinishPhysicsTraversal(scope, PhysicsWorkStage::BroadphaseSync, budget, initial);
 	}
 	inline bool SyncPhysicsTree(
-		ecs::Store &store,
+		const PhysicsScope &scope,
 		spatial::DynamicBvh &tree,
 		std::span<const spatial::Proxy> proxies,
 		const spatial::DynamicBvhPreflight &preflight
 	) {
-		if (!PhysicsWorkActive(store)) return tree.Sync(proxies, preflight);
-		auto budget = PhysicsTraversalBudget(store);
+		if (!PhysicsWorkActive(scope)) return tree.Sync(proxies, preflight);
+		auto budget = PhysicsTraversalBudget(scope);
 		const size_t initial = budget.Remaining;
 		const bool synchronized = tree.Sync(proxies, preflight, budget);
-		FinishPhysicsTraversal(store, PhysicsWorkStage::BroadphaseSync, budget, initial);
+		FinishPhysicsTraversal(scope, PhysicsWorkStage::BroadphaseSync, budget, initial);
 		return synchronized;
 	}
 
 	template <class... Arguments>
-	spatial::QueryResult QueryPhysicsOverlap(ecs::Store &store, Arguments &&...arguments) {
-		if (!PhysicsWorkActive(store)) return spatial::OverlapBox(std::forward<Arguments>(arguments)...);
-		auto budget = PhysicsTraversalBudget(store);
+	spatial::QueryResult QueryPhysicsOverlap(const PhysicsScope &scope, Arguments &&...arguments) {
+		if (!PhysicsWorkActive(scope)) return spatial::OverlapBox(std::forward<Arguments>(arguments)...);
+		auto budget = PhysicsTraversalBudget(scope);
 		const size_t initial = budget.Remaining;
 		const auto found = spatial::OverlapBox(std::forward<Arguments>(arguments)..., budget);
-		FinishPhysicsTraversal(store, PhysicsWorkStage::Continuous, budget, initial);
+		FinishPhysicsTraversal(scope, PhysicsWorkStage::Continuous, budget, initial);
 		return found;
 	}
 	template <class... Arguments>
-	spatial::QueryResult QueryPhysicsShapeCast(ecs::Store &store, Arguments &&...arguments) {
-		if (!PhysicsWorkActive(store)) return spatial::ShapeCast(std::forward<Arguments>(arguments)...);
-		auto budget = PhysicsTraversalBudget(store);
+	spatial::QueryResult QueryPhysicsShapeCast(const PhysicsScope &scope, Arguments &&...arguments) {
+		if (!PhysicsWorkActive(scope)) return spatial::ShapeCast(std::forward<Arguments>(arguments)...);
+		auto budget = PhysicsTraversalBudget(scope);
 		const size_t initial = budget.Remaining;
 		const auto found = spatial::ShapeCast(std::forward<Arguments>(arguments)..., budget);
-		FinishPhysicsTraversal(store, PhysicsWorkStage::Continuous, budget, initial);
+		FinishPhysicsTraversal(scope, PhysicsWorkStage::Continuous, budget, initial);
 		return found;
 	}
-
 }
