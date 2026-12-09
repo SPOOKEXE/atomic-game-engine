@@ -146,6 +146,8 @@ namespace engine::deform {
 		// its contacts gave the particles in `ColliderImpulses`, for the caller
 		// to give the shape the opposite.
 		float Mass = 0.0f;
+		// The friction against this shape; below 0 takes Settings::Friction.
+		float Friction = -1.0f;
 	};
 
 	// Forces, damping, substeps and contact rules for one ParticleSystem::Step.
@@ -194,6 +196,10 @@ namespace engine::deform {
 		// started within two thicknesses plus their link length.
 		std::vector<Vector3> RestPositions;
 		std::vector<Link> Links;
+		// The cloth's triangles, for `EdgeCollision`'s face test: a shape
+		// smaller than a cell (a brick) is kept off the faces as well as the
+		// links and particles. Empty for none.
+		std::vector<std::array<uint32_t, 3>> Faces;
 		// Long-range limits, built by `Tether`: each pulls only when longer
 		// than its rest.
 		std::vector<Link> Tethers;
@@ -264,6 +270,9 @@ namespace engine::deform {
 		);
 		void
 		CollideEdges(const Settings &settings, std::span<const Collider> colliders, float from, float to);
+		void CollideEdgesWithBox(const Settings &settings, const Collider &collider, float from, float to);
+		void
+		CollideFaces(const Settings &settings, std::span<const Collider> colliders, float from, float to);
 		void CollideSelf(float thickness, float friction);
 		// One pass over the held region volumes.
 		void SolveVolumeGroups(float h2);

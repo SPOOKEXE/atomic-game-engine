@@ -60,6 +60,9 @@ namespace engine::deform {
 			// points.
 			uint32_t Corners[3] = {};
 			Vector3 Weights;
+			// The nearest feature is on an open edge of the surface (a hem):
+			// the point is beside the surface, not under it.
+			bool Boundary = false;
 		};
 
 		// Where labels come from: an attribute channel's fourth component
@@ -143,6 +146,8 @@ namespace engine::deform {
 		// Per triangle, the triangle across each edge (ab, bc, ca), or
 		// UINT32_MAX at an open edge.
 		std::vector<uint32_t> Across;
+		// Per welded vertex, whether it is on an open edge.
+		std::vector<uint8_t> Open;
 		std::vector<uint16_t> TriangleRegions;
 		size_t Regions = 1;
 		std::vector<Vector3> Was, Now;

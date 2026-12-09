@@ -191,6 +191,11 @@ namespace engine::deform {
 					slot.TriangleLinks.push_back(links);
 				}
 				slot.Drawn = slot.Grid.Triangles;
+				// Its faces, for shapes smaller than a cell.
+				for (size_t t = 0; t + 2 < slot.Grid.Triangles.size(); t += 3)
+					state.System.Faces.push_back(
+						{slot.Grid.Triangles[t], slot.Grid.Triangles[t + 1], slot.Grid.Triangles[t + 2]}
+					);
 				state.Lattices.push_back(std::move(slot));
 			}
 			auto slotOf = [&](ecs::Entity e) -> const LatticeSlot * {
@@ -270,6 +275,7 @@ namespace engine::deform {
 			GroupState &state,
 			float margin,
 			bool push,
+			float friction,
 			std::vector<Collider> &out,
 			std::vector<ecs::Entity> &bodies
 		) {
@@ -337,6 +343,12 @@ namespace engine::deform {
 						if (const scene::RigidBody *body = store.Get<scene::RigidBody>(entity);
 							body != nullptr && body->Kind == scene::BodyKind::Dynamic)
 							shape.Mass = std::max(body->Mass, 1e-6f);
+					// A part with its own friction meets the cloth with the mean of
+					// the two (a slippery table, a grippy cup).
+					if (const scene::PhysicsProperties *props = store.Get<scene::PhysicsProperties>(entity);
+						props != nullptr && props->Custom)
+						shape.Friction =
+							std::sqrt(std::max(friction, 0.0f) * std::max(props->Friction, 0.0f));
 					out.push_back(shape);
 					bodies.push_back(entity);
 				}
@@ -556,6 +568,7 @@ namespace engine::deform {
 					state,
 					2.0f + settingsRow.Thickness,
 					settingsRow.PushParts,
+					settingsRow.Friction,
 					colliders,
 					colliderParts
 				);

@@ -57,6 +57,9 @@
 
 local VIEW = "overview"
 local SHOW_PARTICLES = true
+-- Only simulate what is near the viewed station, so a run studying one
+-- station is not slowed by the rest.
+local FOCUS = false
 
 local Lighting = game:GetService("Lighting")
 local RunService = game:GetService("RunService")
@@ -411,7 +414,11 @@ end
 -- Tablecloth: a cloth on a table, four cups resting on it; one edge pulled.
 local TABLE = Vector3.new(-8, 0, 40)
 local TABLE_TOP = 4
-Block("Table", TABLE + Vector3.new(0, TABLE_TOP / 2, 0), Vector3.new(8, TABLE_TOP, 5), Color3.fromRGB(120, 90, 60))
+-- A polished table (the cloth slides on it) under grippy cups (the cups ride
+-- the cloth): each part's own friction meets the cloth's.
+local tableTop = Block("Table", TABLE + Vector3.new(0, TABLE_TOP / 2, 0), Vector3.new(8, TABLE_TOP, 5), Color3.fromRGB(120, 90, 60))
+tableTop.CustomPhysicalProperties = true
+tableTop.Friction = 0.02
 local tableGroup = Group("Tablecloth")
 tableGroup.PushParts = true
 tableGroup.Friction = 0.8
@@ -433,6 +440,8 @@ local function PlaceCups()
 			cup.Size = Vector3.new(1, 0.8, 0.8)
 			cup.Color = Color3.fromRGB(240, 210, 90)
 			cup.Anchored = false
+			cup.CustomPhysicalProperties = true
+			cup.Friction = 1
 			cup.Parent = workspace
 			cups[k] = cup
 		end
@@ -1075,3 +1084,22 @@ local eye = assert(starterPlayerScripts:FindFirstChild("DemoCamera"), "the demo 
 eye:SetAttribute("Name", "ClothBenchCamera")
 eye:SetAttribute("FieldOfView", 60)
 eye:SetAttribute("CFrame", VIEWS[VIEW] or VIEWS.overview)
+
+if FOCUS and VIEWS[VIEW] then
+	-- The point the view looks at: a little ahead of the eye along its look.
+	local view = VIEWS[VIEW] :: CFrame
+	local target = view.Position + view.LookVector * 14
+	for _, item in workspace:GetDescendants() do
+		local place: Vector3? = nil
+		if item:IsA("ClothGroup") then
+			local lattice = item:FindFirstChildWhichIsA("ClothLattice")
+			place = if lattice then (lattice :: any).CFrame.Position else nil
+		elseif item:IsA("MeshCloth") or item:IsA("MeshSoftBody") or item:IsA("SoftTissue") or item:IsA("ClothStrand") then
+			local parent = item.Parent
+			place = if parent and parent:IsA("BasePart") then parent.Position else nil
+		end
+		if place and (place - target).Magnitude > 15 then
+			(item :: any).Enabled = false
+		end
+	end
+end

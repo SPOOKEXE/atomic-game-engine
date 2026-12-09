@@ -420,6 +420,20 @@ namespace engine::deform {
 					state.TriangleLinks[t + k] =
 						edgeLinks[{std::min(c[k], c[(k + 1) % 3]), std::max(c[k], c[(k + 1) % 3])}];
 			}
+			// A cloth's faces, for shapes smaller than a cell (each once, by
+			// its welded corners).
+			if (state.Cloth) {
+				std::set<std::array<uint32_t, 3>> seen;
+				for (size_t t = 0; t + 2 < indices.size(); t += 3) {
+					std::array<uint32_t, 3> c{
+						state.Weld[indices[t]], state.Weld[indices[t + 1]], state.Weld[indices[t + 2]]
+					};
+					if (c[0] == c[1] || c[1] == c[2] || c[0] == c[2]) continue;
+					std::array<uint32_t, 3> key = c;
+					std::sort(key.begin(), key.end());
+					if (seen.insert(key).second) system.Faces.push_back(c);
+				}
+			}
 			// A cloth vertex no edge holds (a bounds marker, a stray point)
 			// rides the part instead of falling on its own.
 			if (state.Cloth) {
@@ -474,6 +488,7 @@ namespace engine::deform {
 			std::map<uint64_t, CFrame> &last,
 			ecs::Entity skip,
 			bool push,
+			float friction,
 			std::vector<ecs::Entity> &parts
 		) {
 			std::vector<Collider> out;
@@ -531,6 +546,12 @@ namespace engine::deform {
 						if (const scene::RigidBody *rigid = store.Get<scene::RigidBody>(entity);
 							rigid != nullptr && rigid->Kind == scene::BodyKind::Dynamic)
 							shape.Mass = std::max(rigid->Mass, 1e-6f);
+					// A part with its own friction meets the cloth with the mean of
+					// the two (a slippery table, a grippy cup).
+					if (const scene::PhysicsProperties *props = store.Get<scene::PhysicsProperties>(entity);
+						props != nullptr && props->Custom)
+						shape.Friction =
+							std::sqrt(std::max(friction, 0.0f) * std::max(props->Friction, 0.0f));
 					out.push_back(shape);
 					parts.push_back(entity);
 				}
@@ -801,14 +822,11 @@ namespace engine::deform {
 				if (hit->Distance >= 0.0f) sewn[p] = 0;
 				if (hit->Distance >= thickness) continue;
 				if (sewn[p]) continue;
-				// An open surface keeps sides: a particle already well under it (past
-				// the thickness) when the substep began is left there, so one that
-				// crossed is not shoved back through from the far side; one only
-				// pressed into the thickness is still on top and comes back out.
-				if (std::isfinite(reach)) {
-					const auto before = surface.Nearest(system.Previous[p], from, hit->Triangle, -1, reach);
-					if (before && before->Distance < -thickness) continue;
-				}
+				// A cloth under this one (a finite reach) is always under it, the
+				// layers' order says so: what is inside it comes out whatever side
+				// it was on, except beside its open edges (past a hem), where
+				// nothing is under it.
+				if (std::isfinite(reach) && hit->Boundary) continue;
 				float push = thickness - hit->Distance;
 				Vector3 placed = x + hit->Normal * push;
 				if (surface.RegionCount() > 1) {
@@ -820,7 +838,12 @@ namespace engine::deform {
 					const std::optional<BodySurface::Hit> other =
 						surface.Nearest(x, to, UINT32_MAX, int(hit->Region), reach);
 					if (other && other->Distance < thickness && hit->Normal.Dot(other->Normal) < -0.3f) {
-						placed = (hit->Point + other->Point) * 0.5f;
+						// Across the fold only, onto the middle; along the fold it
+						// keeps its place (moving it to the middle of the two nearest
+						// points would spread it out to the fold's rim).
+						const Vector3 across = (hit->Normal - other->Normal).Unit();
+						const Vector3 middle = (hit->Point + other->Point) * 0.5f;
+						placed = x + across * (middle - x).Dot(across);
 						push = Length(placed - x);
 					}
 				}
@@ -1293,6 +1316,7 @@ namespace engine::deform {
 					state.LastFrames,
 					row.Mesh,
 					job.PushParts,
+					row.Friction,
 					colliderParts
 				);
 			}

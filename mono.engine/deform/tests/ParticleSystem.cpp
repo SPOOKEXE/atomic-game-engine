@@ -325,3 +325,47 @@ TEST_CASE("a collider with mass is told the momentum its contacts gave the parti
 	system.Step(1.0f / 60.0f, settings, std::span(&ball, 1));
 	CHECK(system.ColliderImpulses[0].MagnitudeSquared() == 0.0f);
 }
+
+TEST_CASE("a brick smaller than a cell is caught by the faces", "[deform]") {
+	// A 0.2 thick slab falling through a sheet of 0.5 spacing at 30 studs a
+	// second, between particles: with links tested it never passes.
+	ParticleSystem system;
+	const int side = 11;
+	for (int r = 0; r < side; ++r)
+		for (int c = 0; c < side; ++c) {
+			const bool rim = r == 0 || c == 0 || r == side - 1 || c == side - 1;
+			system.AddParticle(
+				Vector3(float(c - 5) * 0.5f + 0.25f, 0, float(r - 5) * 0.5f + 0.25f), rim ? 0.0f : 50.0f
+			);
+		}
+	for (int r = 0; r < side; ++r)
+		for (int c = 0; c < side; ++c) {
+			const uint32_t p = uint32_t(r * side + c);
+			if (c + 1 < side) system.Connect(p, p + 1, 1e-3f, LinkKind::Stretch);
+			if (r + 1 < side) system.Connect(p, p + uint32_t(side), 1e-3f, LinkKind::Stretch);
+		}
+	for (int r = 0; r + 1 < side; ++r)
+		for (int c = 0; c + 1 < side; ++c) {
+			const uint32_t a = uint32_t(r * side + c);
+			system.Faces.push_back({a, a + 1, a + uint32_t(side) + 1});
+			system.Faces.push_back({a, a + uint32_t(side) + 1, a + uint32_t(side)});
+		}
+	Collider brick;
+	brick.Shape = ColliderShape::Box;
+	brick.Size = Vector3(0.1f, 0.1f, 0.15f);
+	brick.Frame = CFrame(Vector3(0, 1, 0));
+	Settings settings;
+	settings.Gravity = Vector3();
+	settings.Substeps = 12;
+	settings.EdgeCollision = true;
+	for (int i = 0; i < 6; ++i) {
+		brick.From = brick.Frame;
+		brick.Frame = CFrame(brick.Frame.Position - Vector3(0, 0.3f, 0));
+		system.Step(1.0f / 60.0f, settings, std::span(&brick, 1));
+	}
+	// The brick is 0.8 below where the sheet was; the sheet is under it.
+	float lowest = 1e9f;
+	for (const Vector3 &p : system.Positions)
+		if (std::abs(p.X) < 0.5f && std::abs(p.Z) < 0.5f) lowest = std::min(lowest, p.Y);
+	CHECK(lowest < brick.Frame.Position.Y - 0.1f);
+}
