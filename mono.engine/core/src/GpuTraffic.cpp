@@ -53,7 +53,7 @@ namespace engine::core {
 			return state;
 		}
 
-		std::atomic<bool> Enabled{false};
+		std::atomic<bool> TrafficEnabled{false};
 
 		uint64_t HashLabel(std::string_view label) {
 			uint64_t hash = 1469598103934665603ull;
@@ -151,14 +151,14 @@ namespace engine::core {
 	}
 
 	void GpuTraffic::SetEnabled(bool enabled) {
-		if (Enabled.exchange(enabled) == enabled) return;
+		if (TrafficEnabled.exchange(enabled) == enabled) return;
 		TrafficState &state = Shared();
 		std::lock_guard lock(state.Lock);
 		Clear(state);
 	}
 
 	bool GpuTraffic::IsEnabled() {
-		return Enabled.load(std::memory_order_relaxed);
+		return TrafficEnabled.load(std::memory_order_relaxed);
 	}
 
 	void GpuTraffic::Record(std::string_view label, GpuTransfer kind, uint64_t amount) {
