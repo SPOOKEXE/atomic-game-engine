@@ -25,7 +25,9 @@ namespace {
 	constexpr uint32_t HEIGHT = 13;
 	constexpr uint32_t ROW_BYTES = WIDTH * 4;
 	constexpr uint32_t READBACK_ROW_BYTES = 256;
-	constexpr auto FENCE_TIMEOUT = std::chrono::seconds(10);
+	// Bounds a fence that never signals. A loaded machine can take seconds to
+	// retire a small submission, so this is a hang guard, not a timing check.
+	constexpr auto FENCE_TIMEOUT = std::chrono::seconds(60);
 
 	using Command = std::unique_ptr<SDL_GPUCommandBuffer, std::function<void(SDL_GPUCommandBuffer *)>>;
 	using Fence = std::unique_ptr<SDL_GPUFence, std::function<void(SDL_GPUFence *)>>;
@@ -165,14 +167,9 @@ namespace {
 		return pixels;
 	}
 
-	void RunCancellation(CycleOperation operation) {
-		test::FixtureDevice fixture;
-		REQUIRE(fixture.VideoReady);
-		REQUIRE(fixture.Render.Initialise(nullptr, 2, true));
-		REQUIRE(fixture.Render.IsHeadless());
-		INFO("SDL GPU backend: " << fixture.Render.BackendName());
-		auto *device = static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device);
-		REQUIRE(device != nullptr);
+	// Cancels a cycling write to a fresh target while another buffer holds its
+	// prior contents, then checks the active backing still takes a write.
+	void RunCancellation(SDL_GPUDevice *device, CycleOperation operation) {
 		GpuResources resources(device);
 		resources.Target = MakeTexture(device);
 		resources.Sentinel = MakeTexture(device);
@@ -232,14 +229,16 @@ namespace {
 }
 
 TEST_CASE(
-	"canceling a cycling texture upload leaves its active backing writable", "[render][gpu][texture-cancel]"
-) {
-	RunCancellation(CycleOperation::Upload);
-}
-
-TEST_CASE(
-	"canceling a cycling render-pass clear leaves its active backing writable",
+	"canceling a cycling upload or render-pass clear leaves its active backing writable",
 	"[render][gpu][texture-cancel]"
 ) {
-	RunCancellation(CycleOperation::RenderPassClear);
+	test::FixtureDevice fixture;
+	REQUIRE(fixture.VideoReady);
+	REQUIRE(fixture.Render.Initialise(nullptr, 2, true));
+	REQUIRE(fixture.Render.IsHeadless());
+	INFO("SDL GPU backend: " << fixture.Render.BackendName());
+	auto *device = static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device);
+	REQUIRE(device != nullptr);
+	RunCancellation(device, CycleOperation::Upload);
+	RunCancellation(device, CycleOperation::RenderPassClear);
 }
