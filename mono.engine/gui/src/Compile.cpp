@@ -2616,6 +2616,7 @@ namespace engine::gui {
 			}
 			stamp = Fold(stamp, request.Viewer);
 			stamp = Fold(stamp, request.ScreenGuis);
+			stamp = Fold(stamp, request.PluginOverlays);
 
 			store.Each<const Element, const InstanceName>(
 				[&](Entity entity, const Element &, const InstanceName &label) {
@@ -2728,6 +2729,7 @@ namespace engine::gui {
 			stamp = Fold(stamp, request.Display.TopInset);
 			stamp = Fold(stamp, request.Locale);
 			stamp = Fold(stamp, request.StudioMissingLocalizationMarker);
+			stamp = Fold(stamp, request.PluginOverlays);
 			stamp = Fold(stamp, request.Catalogue != nullptr ? request.Catalogue->Revision() : uint64_t{0});
 			stamp = Fold(stamp, request.Fonts != nullptr ? request.Fonts->Signature() : uint64_t{0});
 			store.Each<const Element, const InstanceName>(
@@ -2917,7 +2919,7 @@ namespace engine::gui {
 		};
 		if (layoutChanged) {
 			WorkDone.Layouts++;
-			Layout(store, request.Display, request.Seconds, resolution);
+			Layout(store, request.Display, request.Seconds, resolution, request.PluginOverlays);
 		}
 
 		List.Commands.clear();
@@ -2947,7 +2949,8 @@ namespace engine::gui {
 				continue;
 			}
 			if (store.IsA(collector, ids.Screen) &&
-				!ScreenGuiAllowed(store, collector, request.ScreenGuis, request.Viewer)) {
+				(!ScreenGuiAllowed(store, collector, request.ScreenGuis, request.Viewer) ||
+				 (!request.PluginOverlays && IsPluginOverlay(store, collector)))) {
 				continue;
 			}
 

@@ -2564,7 +2564,28 @@ namespace engine::gui {
 		}
 	}
 
-	size_t Layout(Store &store, const Screen &screen, double seconds, const TextResolutionRequest &text) {
+	bool IsPluginOverlay(const Store &store, Entity collector) {
+		const LayoutIds &ids = LayoutClasses();
+		if (!store.Alive(collector) || !store.IsA(collector, ids.ScreenGui)) return false;
+		const LayoutContainers &roots = LayoutRoots();
+		bool nested = false;
+		for (Entity above = store.ParentOf(collector); above != ecs::NULL_ENTITY;
+			 above = store.ParentOf(above)) {
+			const core::Name name = store.InstanceNameOf(above);
+			if (name == roots.StarterGui || name == roots.PlayerGui) return false;
+			if (name == roots.PluginGuiService && store.ParentOf(above) == ecs::NULL_ENTITY) return !nested;
+			nested = nested || store.IsA(above, ids.Collector);
+		}
+		return false;
+	}
+
+	size_t Layout(
+		Store &store,
+		const Screen &screen,
+		double seconds,
+		const TextResolutionRequest &text,
+		bool pluginOverlays
+	) {
 		ENGINE_PROFILE_CAT("gui layout", engine::core::ProfileCategory::ECS);
 
 		// Forces the class table up before the first `IsA` below, which is
@@ -2601,8 +2622,23 @@ namespace engine::gui {
 		// **Only the flag is cleared.** The rectangles stay, so an element
 		// scrolled out of view is distinguishable from one never laid out -
 		// `Resolved`'s own comment gives the reason.
+		//
+		// Plugin overlays left out of this pass keep their flags too: another
+		// view of this world lays them out and draws them.
+		std::vector<Entity> keptOverlays;
+		if (!pluginOverlays) {
+			store.Each<const Layer>([&](Entity entity, const Layer &) {
+				if (IsPluginOverlay(store, entity)) keptOverlays.push_back(entity);
+			});
+		}
+		const auto kept = [&](Entity entity) {
+			return std::any_of(keptOverlays.begin(), keptOverlays.end(), [&](Entity overlay) {
+				return entity == overlay || store.IsDescendantOf(entity, overlay);
+			});
+		};
 		store.Each<Resolved>([&](Entity entity, Resolved &resolved) {
-			if (!IsPlayerGuiSource(store, entity)) resolved.Rendered = false;
+			if (!IsPlayerGuiSource(store, entity) && (keptOverlays.empty() || !kept(entity)))
+				resolved.Rendered = false;
 		});
 
 		// **Collected before anything is written.** `Place` writes `Resolved`,
@@ -2646,6 +2682,7 @@ namespace engine::gui {
 				store.IsA(collector, ids.SurfaceGui) || store.IsA(collector, ids.BillboardGui);
 
 			const bool drawn = layer != nullptr && layer->Enabled && Contained(store, collector, spatial) &&
+							   (pluginOverlays || !IsPluginOverlay(store, collector)) &&
 							   CanvasFor(store, collector, screen, canvas, clip, transform);
 
 			if (!drawn) {

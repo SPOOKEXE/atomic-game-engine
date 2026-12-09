@@ -147,7 +147,8 @@ namespace engine::gui {
 	//     so it is Roblox's `CoreGui` for this purpose.
 	//   - a `ScreenGui` under `PLUGIN_GUI_SERVICE` that no other collector
 	//     holds is a plugin's overlay, drawn over the view that shows
-	//     `STARTER_GUI`.
+	//     `STARTER_GUI`. A host with several such views picks one with
+	//     `CompileRequest::PluginOverlays`.
 	//
 	// **These are `scene`'s service names, spelled again here**, because
 	// `gui/AGENTS.md` refuses an edge to `scene` - the same refusal that made
@@ -181,10 +182,26 @@ namespace engine::gui {
 	//        Defaulted so every caller that lays out a still interface - which
 	//        is most tests - says nothing about time and gets a settled one.
 	// @param text      Viewer-local inputs for resolving and scaling text.
+	// @param pluginOverlays Whether plugin overlays (`IsPluginOverlay`) lay
+	//        out against this screen. False leaves their `Resolved` rows as
+	//        another view of the same world last wrote them, so a host with
+	//        several views lays an overlay out only for the view it draws in.
 	// @return How many nodes were reached and marked rendered.
 	size_t Layout(
-		ecs::Store &store, const Screen &screen, double seconds = 0.0, const TextResolutionRequest &text = {}
+		ecs::Store &store,
+		const Screen &screen,
+		double seconds = 0.0,
+		const TextResolutionRequest &text = {},
+		bool pluginOverlays = true
 	);
+
+	// Whether a collector is a plugin's overlay: a `ScreenGui` under a root
+	// `PLUGIN_GUI_SERVICE` that no other collector holds.
+	//
+	// @param store     The world.
+	// @param collector The collector being asked about.
+	// @return True for an overlay, false for anything else.
+	bool IsPluginOverlay(const ecs::Store &store, ecs::Entity collector);
 
 	// Resolves one host-provided collector against its own pixel canvas.
 	//

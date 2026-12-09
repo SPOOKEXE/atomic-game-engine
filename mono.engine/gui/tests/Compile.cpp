@@ -685,6 +685,47 @@ TEST_CASE("a plugin overlay screen draws over the edit view and nowhere else", "
 	CHECK(world.List.Commands().Elements == 0);
 }
 
+TEST_CASE("a view that leaves plugin overlays out keeps another view's layout of them", "[gui][compile]") {
+	World world("gui_compile.plugin-overlay-views");
+	const engine::ecs::ClassId instance = engine::ecs::Classes::Find(engine::core::Name("Instance"));
+	const Entity plugins = world.Data.CreateInstance(instance, std::string(PLUGIN_GUI_SERVICE));
+	const Entity overlay = world.Make("ScreenGui", plugins);
+	const Entity half = world.Make("Frame", overlay);
+	Element element;
+	element.Size = UDim2{0.5f, 0.0f, 0.5f, 0.0f};
+	world.Data.Set(half, element);
+	world.Make("Frame", world.Make("ScreenGui"));
+	CHECK(IsPluginOverlay(world.Data, overlay));
+
+	// Two views of one store: the second is twice the size and leaves the
+	// overlay out, so it draws only the authored screen.
+	Compiled other;
+	CompileRequest wide = world.Request;
+	wide.Display.Width = 1600.0f;
+	wide.Display.Height = 1200.0f;
+	wide.PluginOverlays = false;
+	REQUIRE(world.Rebuild());
+	CHECK(world.List.Commands().Elements == 2);
+	REQUIRE(other.Rebuild(world.Data, wide));
+	CHECK(other.Commands().Elements == 1);
+
+	// The overlay keeps the first view's rectangle and stays rendered, so the
+	// first view compiling again without a layout still draws it.
+	const Resolved *resolved = world.Data.Get<Resolved>(half);
+	REQUIRE(resolved != nullptr);
+	CHECK(resolved->Rendered);
+	CHECK(resolved->AbsoluteSize.X == Approx(400.0f));
+
+	// Moving the overlay to the wide view lays it out there.
+	world.Request.PluginOverlays = false;
+	wide.PluginOverlays = true;
+	REQUIRE(world.Rebuild());
+	CHECK(world.List.Commands().Elements == 1);
+	REQUIRE(other.Rebuild(world.Data, wide));
+	CHECK(other.Commands().Elements == 2);
+	CHECK(world.Data.Get<Resolved>(half)->AbsoluteSize.X == Approx(800.0f));
+}
+
 TEST_CASE(
 	"PlayerGui source trees stay untouched while only their copy draws and routes", "[gui][compile][input]"
 ) {

@@ -134,6 +134,15 @@ namespace engine::gui {
 		// selects the template only while editing.
 		ScreenGuiSource ScreenGuis = ScreenGuiSource::All;
 
+		// Whether plugin overlays (`IsPluginOverlay`) lay out and draw here.
+		//
+		// A host showing one world in several views sets it in the one view a
+		// plugin's overlay belongs to, which in Studio is the view the pointer
+		// is over. The other views leave the overlay's layout alone, so the
+		// rectangles a plugin reads are the drawn view's. Part of both
+		// signatures, so moving the overlay between views rebuilds each.
+		bool PluginOverlays = true;
+
 		// The caller's monotonic clock, in seconds.
 		//
 		// **Passed in, never read**, which is the standing rule
