@@ -51,6 +51,7 @@
 #include <imgui_internal.h>
 #include <nlohmann/json.hpp>
 #include <optional>
+#include <set>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -1361,7 +1362,7 @@ namespace studio {
 		}
 
 		static void DrawViewMenu(Editor &editor) {
-			editor.DrawViewMenu();
+			editor.DrawTopbarMenu("View");
 		}
 
 		static bool UiAuthoringOpen(const Editor &editor) {
@@ -2064,6 +2065,52 @@ TEST_CASE("view menu shows and hides all panels", "[studio][tools][view_menu]") 
 	studio::ToolsProbe::InvalidateClientViewport(editor);
 	click(2);
 	CHECK_FALSE(studio::ToolsProbe::ExtraViewportOpen(editor));
+}
+
+TEST_CASE("top bar rows come in bar order and name each binding once", "[studio][tools][view_menu]") {
+	studio::Editor editor;
+	const std::vector<studio::TopbarItem> rows = editor.TopbarItems();
+
+	const auto menuIndex = [](std::string_view menu) {
+		const auto found = std::find(std::begin(studio::TOPBAR_MENUS), std::end(studio::TOPBAR_MENUS), menu);
+		return found - std::begin(studio::TOPBAR_MENUS);
+	};
+	std::set<std::pair<std::string, std::string>> bindable;
+	ptrdiff_t previous = 0;
+	for (const studio::TopbarItem &row : rows) {
+		const ptrdiff_t index = menuIndex(row.Menu);
+		REQUIRE(index < std::ssize(studio::TOPBAR_MENUS));
+		CHECK(index >= previous);
+		previous = index;
+		const int kinds = (row.Toggle != nullptr) + row.Command.has_value() + bool(row.Run) + bool(row.Draw);
+		CHECK(kinds == 1);
+		if (!row.Draw) {
+			CHECK(bindable.insert({row.Menu, row.Label}).second);
+		}
+	}
+
+	const auto find = [&](std::string_view menu, std::string_view label) -> const studio::TopbarItem * {
+		for (const studio::TopbarItem &row : rows) {
+			if (row.Menu == menu && row.Label == label) return &row;
+		}
+		return nullptr;
+	};
+	REQUIRE(find("Profilers", "GPU FrameGraph") != nullptr);
+	CHECK(std::string_view(find("Profilers", "GPU FrameGraph")->Section) == "Frame Graphs");
+	CHECK(std::string_view(find("Profilers", "GPU Heap")->Section) == "Heaps");
+	CHECK(std::string_view(find("Profilers", "Asset Profiler")->Section) == "Profilers");
+	CHECK(find("View", "Explorer") == nullptr);
+	CHECK(find("View", "Viewport") != nullptr);
+	CHECK(std::string_view(find("Window", "Debugger")->Section) == "Script");
+	CHECK(find("Window", "Preferences") != nullptr);
+	CHECK(find("Plugins", "Plugin Widgets") != nullptr);
+	CHECK(find("UI", "Plugin Widgets") == nullptr);
+
+	// One dropdown's rows are that dropdown's rows and no others.
+	const std::vector<studio::TopbarItem> window = editor.TopbarItems("Window");
+	CHECK(window.size() == size_t(std::count_if(rows.begin(), rows.end(), [](const studio::TopbarItem &row) {
+			  return std::string_view(row.Menu) == "Window";
+		  })));
 }
 
 TEST_CASE("new game asks before discarding unsaved work", "[studio][tools][unsaved]") {

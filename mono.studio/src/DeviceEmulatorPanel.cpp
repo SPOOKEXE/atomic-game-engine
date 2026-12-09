@@ -102,7 +102,7 @@ namespace studio {
 			}
 		}
 
-		// The options shared by the panel controls and the View menu.
+		// The selected device's options, under the presets in the Emulation menu.
 		void OptionItems(DeviceEmulation &device) {
 			const DevicePreset &preset = device.Selected();
 			if (Rotatable(preset)) {
@@ -185,36 +185,6 @@ namespace studio {
 		}
 	}
 
-	bool Editor::DrawDeviceControls(size_t index) {
-		DeviceEmulation &device = PanelPreview(index).Device;
-		bool capturesPointer = false;
-		const auto capture = [&] {
-			capturesPointer = capturesPointer || ImGui::IsItemHovered() || ImGui::IsItemActive();
-		};
-
-		ImGui::SetNextItemWidth(200.0f);
-		const std::string current = PresetLabel(device.Selected());
-		if (ImGui::BeginCombo("##device-preset", current.c_str(), ImGuiComboFlags_HeightLarge)) {
-			capturesPointer = true;
-			PresetItems(device);
-			ImGui::EndCombo();
-		}
-		capture();
-		if (device.Active()) {
-			ImGui::SameLine();
-			if (ImGui::Button("Device...")) {
-				ImGui::OpenPopup("##device-options");
-			}
-			capture();
-			if (ImGui::BeginPopup("##device-options")) {
-				capturesPointer = true;
-				OptionItems(device);
-				ImGui::EndPopup();
-			}
-		}
-		return capturesPointer;
-	}
-
 	void Editor::EmulateTouch(size_t index, bool owns) {
 		DeviceEmulation &device = PanelPreview(index).Device;
 		const bool touch =
@@ -271,17 +241,15 @@ namespace studio {
 		}
 	}
 
-	void Editor::DrawDeviceMenu() {
-		const size_t index = FocusedIsViewport ? FocusedViewport : 0;
-		DeviceEmulation &device = PanelPreview(index).Device;
-		if (!ImGui::BeginMenu("Device")) {
-			return;
-		}
+	void Editor::DrawEmulationMenu() {
+		// The viewport last worked in. An open menu holds the focus, so
+		// `FocusedIsViewport` says nothing useful here.
+		DeviceEmulation &device = PanelPreview(FocusedViewport).Device;
+		ImGui::TextDisabled("viewport %zu", FocusedViewport + 1);
 		PresetItems(device);
 		if (device.Active()) {
 			ImGui::Separator();
 			OptionItems(device);
 		}
-		ImGui::EndMenu();
 	}
 }

@@ -225,7 +225,7 @@ namespace studio {
 
 		// --- the panels -----------------------------------------------------
 
-		// Toggles, like the View menu's rows for the same panels, so the key
+		// Toggles, like the Profilers menu's rows for the same panels, so the key
 		// that opens one also closes it.
 		Operators.Add(
 			{Action::ShowStatistics, "Statistics", "Show or hide the frame rate panel", always, [this] {

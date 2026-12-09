@@ -121,17 +121,16 @@ That is the same property the properties panel has, for the same reason.
 
 ## The example menu never hard-codes a scene either
 
-`New Scene from Example` lists whatever `examples::ExampleScenes` found in the
-staged directory, sorted. A scene added to `mono.engine/examples` is in the menu
-after a build, with nothing here changing.
+The `Demos` menu lists whatever `examples::DemosLoader` found in the staged
+directory. A scene added to `mono.engine/examples` is in the menu after a build,
+with nothing here changing.
 
-**Three places offer it and one function submits it.** The `World` menu, the
-universe's context menu in the explorer and the Worlds panel all offer "add a
-world" already, so all three offer this too - through `DrawExampleSceneItems`,
-because three copies of a list read off a directory would be three chances to
-filter it differently. The rows sit in a scrolling child: there are more than
-forty scenes and an imgui menu that does not fit is clamped rather than
-scrolled, so the bottom of the list would be unreachable.
+**One function submits it.** `DrawExampleSceneItems` is the Demos menu's rows,
+and any other place that offers a demo world draws them too, because two copies
+of a list read off a directory would be two chances to filter it differently.
+The rows sit in a scrolling child: there are more than forty scenes and an imgui
+menu that does not fit is clamped rather than scrolled, so the bottom of the
+list would be unreachable.
 
 The ten scenes named by hand in `RecreateDefaultWorlds` are a different thing
 and stay one: those are what a *new place* opens with, which is a choice about
@@ -209,10 +208,11 @@ The cost is honest and unchanged: `PresentWorld` round-robins one panel per
 frame, so N open panels each refresh at a Nth of the frame rate. That is the
 person opening them deciding to pay it, which is why the count is theirs.
 
-## Every panel is closable, and the View menu is the only way back
+## Every panel is closable, and the top bar is the only way back
 
 A closable panel with no way back is a panel somebody loses permanently.
-Anything added to the layout goes in `DrawViewMenu` in the same change.
+Anything added to the layout gets a row in `Editor::TopbarItems` (Window,
+Profilers or View) in the same change.
 
 ## Bump the dockspace version when you add a panel
 

@@ -621,7 +621,6 @@ namespace studio {
 		ViewportPresentations.resize(1 + extras);
 		ViewportParticleVisibility.resize(1 + extras);
 		GuiRouters.resize(1 + extras);
-		GuiPreviewControlsCapture.resize(1 + extras);
 		AdornmentRouters.resize(1 + extras);
 		GuiRouterWorlds.resize(1 + extras);
 
@@ -4818,7 +4817,6 @@ namespace studio {
 			presentation.Reset();
 		for (auto &visibility : ViewportParticleVisibility)
 			visibility = {};
-		std::fill(GuiPreviewControlsCapture.begin(), GuiPreviewControlsCapture.end(), false);
 	}
 
 	void Editor::NewGame() {
@@ -7232,7 +7230,6 @@ namespace studio {
 				GuiRouterWorlds[index] = {};
 				GuiLists[index] = {};
 				GuiLocalizations[index] = {};
-				GuiPreviewControlsCapture[index] = false;
 			}
 			if (showing || routing || presented) {
 				Overlays[index].Presented = false;

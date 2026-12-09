@@ -2913,9 +2913,7 @@ namespace studio {
 		// item active through a click here is this panel's own `##surface`, so
 		// this panel's drag (`driving`) is the one blocked item seen through.
 		const bool driving = viewport != nullptr ? viewport->Active : ViewportActive;
-		const bool previewControlsCapture =
-			index < GuiPreviewControlsCapture.size() && GuiPreviewControlsCapture[index];
-		pointer.Inside = !previewControlsCapture && (ImGui::IsWindowHovered() || driving) &&
+		pointer.Inside = (ImGui::IsWindowHovered() || driving) &&
 						 ImGui::IsMouseHoveringRect(
 							 ImVec2(slot.X, slot.Y), ImVec2(slot.X + slot.Width, slot.Y + slot.Height), false
 						 );
@@ -3344,45 +3342,23 @@ namespace studio {
 		}
 	}
 
-	bool Editor::DrawViewportGuiControls(size_t index, glm::vec2 position) {
-		if (index >= GuiPreviewControlsCapture.size()) {
-			return false;
-		}
-
-		GuiPreviewControlsCapture[index] = false;
-		if (!ShowGuiPreviewControls) {
-			return false;
-		}
-
-		GuiPreviewSettings &preview = PanelPreview(index);
+	void Editor::DrawGuiPreviewItems() {
+		// The viewport last worked in, which is the one a person is looking at
+		// while this menu holds the focus.
+		GuiPreviewSettings &preview = PanelPreview(FocusedViewport);
 		const char *states[] = {"State", "Hover", "Pressed"};
-		bool capturesPointer = false;
-		const auto capture = [&] {
-			capturesPointer = capturesPointer || ImGui::IsItemHovered() || ImGui::IsItemActive();
-		};
 
-		ImGui::SetCursorScreenPos(ImVec2(position.x, position.y));
-		capturesPointer = DrawDeviceControls(index);
-		ImGui::SetNextItemWidth(70.0f);
+		ImGui::TextDisabled("viewport %zu", FocusedViewport + 1);
+		ImGui::SetNextItemWidth(160.0f);
 		ImGui::DragFloat("##gui-interface-scale", &preview.InterfaceScale, 0.01f, 0.1f, 4.0f, "UI %.2f");
-		capture();
-		ImGui::SameLine();
-		ImGui::SetNextItemWidth(70.0f);
+		ImGui::SetNextItemWidth(160.0f);
 		ImGui::DragFloat("##gui-text-scale", &preview.TextScale, 0.01f, 0.1f, 4.0f, "Text %.2f");
-		capture();
-		ImGui::SameLine();
-		ImGui::SetNextItemWidth(80.0f);
+		ImGui::SetNextItemWidth(160.0f);
 		ImGui::InputText("##gui-preview-locale", preview.Locale.data(), preview.Locale.size());
-		capture();
-		ImGui::SameLine();
-		ImGui::SetNextItemWidth(72.0f);
+		ImGui::SetNextItemWidth(160.0f);
 		int previewState = static_cast<int>(preview.State);
 		if (ImGui::Combo("##gui-preview-state", &previewState, states, 3)) {
 			preview.State = static_cast<GuiPreviewState>(previewState);
 		}
-		capture();
-
-		GuiPreviewControlsCapture[index] = capturesPointer;
-		return capturesPointer;
 	}
 } // namespace studio
