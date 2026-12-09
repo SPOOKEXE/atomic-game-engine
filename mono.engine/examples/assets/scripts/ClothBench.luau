@@ -556,7 +556,7 @@ pinchSheetPart.Name = "PinchSheet"
 pinchSheetPart.MeshId = "engine.Plane"
 pinchSheetPart.Anchored = true
 pinchSheetPart.CanCollide = false
-pinchSheetPart.Size = Vector3.new(2.4, 0.05, 2.4)
+pinchSheetPart.Size = Vector3.new(4, 0.05, 4)
 pinchSheetPart.CFrame = CFrame.new(PINCH_CENTRE) * CFrame.Angles(0, 0, math.pi / 2)
 pinchSheetPart.Color = Color3.fromRGB(90, 140, 230)
 pinchSheetPart.Parent = workspace
@@ -570,7 +570,8 @@ pinchCloth.Thickness = 0.04
 pinchCloth.Substeps = 8
 pinchCloth.ShowParticles = SHOW_PARTICLES
 pinchCloth.Parent = pinchSheetPart
-for _, y in { -1.2, 1.2 } do
+-- Wider than the halves, held past them, so its edges show either side.
+for _, y in { -1.9, 1.9 } do
 	local pin = Instance.new("ClothPin")
 	pin.Center = Vector3.new(y, 0, 0)
 	pin.Radius = 0.15
@@ -1315,7 +1316,7 @@ local VIEWS = {
 	trampoline = CFrame.lookAt(TRAMPOLINE + Vector3.new(12, 12, 14), TRAMPOLINE + Vector3.new(0, 4, 0)),
 	tablecloth = CFrame.lookAt(TABLE + Vector3.new(8, 9, 9), TABLE + Vector3.new(0, 4, 0)),
 	layers = CFrame.lookAt(LAYERS + Vector3.new(0, 7, 10), LAYERS + Vector3.new(0, 3, 0)),
-	pinch = CFrame.lookAt(PINCH_CENTRE + Vector3.new(0, 3, 6), PINCH_CENTRE),
+	pinch = CFrame.lookAt(PINCH_CENTRE + Vector3.new(-3.5, 3, 5), PINCH_CENTRE),
 	turntable = CFrame.lookAt(TURN + Vector3.new(0, 7.5, 7), TURN + Vector3.new(0, 4.5, 0)),
 	fringe = CFrame.lookAt(FRINGE + Vector3.new(0, 6.5, 6), FRINGE + Vector3.new(0, 5.5, 0)),
 	stretchy = CFrame.lookAt(STRETCHY + Vector3.new(0, 9, 24), STRETCHY + Vector3.new(0, 9.5, 0)),
