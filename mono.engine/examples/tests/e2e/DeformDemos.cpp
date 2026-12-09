@@ -176,17 +176,41 @@ TEST_CASE(
 	// tie, bunting, six sails and the torn sail.
 	CHECK(lattices == 19);
 
-	// A corner held by one pinned particle concentrates the load there, so
-	// the stress bench's bound is "nothing blew up", not "nothing stretched".
+	// The stress bench's bound is "nothing blew up", not "nothing stretched":
+	// every particle stays near the square its four corner pins span. The
+	// banners are Fixed lattices, tethered at their rest distances to the
+	// corner pin nearest each particle, which the deform ClothSystem case "a
+	// Fixed lattice dragged by its corners to twice its size keeps its size"
+	// holds the engine to. So the banners whose corners are drawn apart
+	// (tension a tenth wider, shear's diagonal a sixth longer) put all of that
+	// spread into the links where two corners' tethers meet, about 3.2 and 4.8
+	// rest cells, and only the banners whose corners keep or close their
+	// spacing are held to a link stretch.
 	const ecs::Entity bench = Named(store, "StressBanners");
 	REQUIRE(bench != ecs::NULL_ENTITY);
+	const ecs::Entity tension = store.FindFirstChild(bench, "tension");
+	const ecs::Entity shear = store.FindFirstChild(bench, "shear");
+	REQUIRE(tension != ecs::NULL_ENTITY);
+	REQUIRE(shear != ecs::NULL_ENTITY);
 	size_t banners = 0;
 	store.EachChild(bench, [&](ecs::Entity e) {
 		if (store.Get<scene::ClothLattice>(e) == nullptr) return;
 		++banners;
 		const auto particles = deform::ParticlesOf(store, e);
 		REQUIRE(particles);
-		CHECK(WorstRowStretch(*particles, 4.0f / 23.0f) < 2.5f);
+		const float stretch = WorstRowStretch(*particles, 4.0f / 23.0f);
+		if (e != tension && e != shear) CHECK(stretch < 2.5f);
+		const uint32_t last = particles->Columns * particles->Rows - 1;
+		const core::Vector3 centre =
+			(particles->Positions[0] + particles->Positions[particles->Columns - 1] +
+			 particles->Positions[last - (particles->Columns - 1)] + particles->Positions[last]) *
+			0.25f;
+		float farthest = 0.0f;
+		for (const core::Vector3 &p : particles->Positions)
+			farthest = std::max(farthest, Distance(p, centre));
+		// Half the square's diagonal is 2.8 studs, and shear carries its top
+		// corners another 1.3 sideways.
+		CHECK(farthest < 4.0f);
 	});
 	CHECK(banners == 5);
 
