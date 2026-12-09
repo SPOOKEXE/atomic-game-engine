@@ -695,9 +695,10 @@ namespace studio {
 		// their VM callback.
 		BuiltinStudioPanel BuiltinPanel = BuiltinStudioPanel::None;
 
-		// The last open state shared with the native panel flag. This resolves
-		// changes from either side, including toolbar actions and window closes,
-		// without making two independent owners of the setting.
+		// The last open state shared with the native panel flag, or with a
+		// script widget's `Enabled`. This resolves changes from either side,
+		// including menus, toolbar actions and window closes, without making two
+		// independent owners of the setting.
 		bool SynchronizedOpen = false;
 
 		// The retained content root created with this dock widget, plus the host

@@ -151,8 +151,11 @@ local info = DockWidgetPluginGuiInfo.new(
 )
 local widget = plugin:CreateDockWidgetPluginGui("CollectionTags", info)
 widget.Title = "Collection Tags"
+-- Listed as a toggle in Studio's Window menu, beside Explorer and Properties.
+widget.WindowsMenuSection = "General"
 
-local toolbar = plugin:CreateToolbar("Collection Tags")
+-- The button joins Studio's View tab rather than making a tab of its own.
+local toolbar = plugin:CreateToolbar("Collection Tags", "atomic.default-studio/view")
 local toggle = toolbar:CreateButton("collection-tags", "Show or hide Collection Tags", "", "Tags")
 toggle:SetActive(widget.Enabled)
 
@@ -716,7 +719,18 @@ end)
 -- Edits made outside this panel are found by comparing the signature once a
 -- second; the panel's own edits and the signals above redraw on the next beat.
 local sincePoll = 0
+local shownOpen = widget.Enabled
 RunService.Heartbeat:Connect(function(delta: number)
+	-- The Window menu and the dock's close box change Enabled without the
+	-- button, so the button and saved setting follow the widget here.
+	if widget.Enabled ~= shownOpen then
+		shownOpen = widget.Enabled
+		toggle:SetActive(shownOpen)
+		plugin:SetSetting("open", shownOpen)
+		if shownOpen then
+			state.dirty = true
+		end
+	end
 	sincePoll += delta
 	if sincePoll >= 1 then
 		sincePoll = 0

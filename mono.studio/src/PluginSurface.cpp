@@ -327,6 +327,7 @@ namespace studio {
 				if (engine::gui::Layer *layer = World.GetMutable<engine::gui::Layer>(widget.Gui)) {
 					layer->Enabled = widget.Open;
 				}
+				widget.SynchronizedOpen = widget.Open;
 				Plugin.Widgets.push_back(std::move(widget));
 				result = HostValue::Of(static_cast<double>(Plugin.Widgets.size()));
 				return true;
@@ -2131,6 +2132,7 @@ namespace studio {
 			}
 			if (name == "SetWidgetOpen") {
 				Plugin.Widgets[widget].Open = At(arguments, 1).AsBoolean();
+				Plugin.Widgets[widget].SynchronizedOpen = Plugin.Widgets[widget].Open;
 				if (engine::gui::Layer *layer =
 						World.GetMutable<engine::gui::Layer>(Plugin.Widgets[widget].Gui)) {
 					layer->Enabled = Plugin.Widgets[widget].Open;
