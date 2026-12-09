@@ -2630,10 +2630,13 @@ namespace engine::script {
 			if (!call.World().Has<scene::Transform>(call.Subject())) {
 				call.Raise("GetPortalTransit needs a BasePart");
 			}
-			const auto *went = call.World().Get<scene::PortalTransit>(call.Subject());
-			call.ReturnNumber(went == nullptr ? 0.0 : static_cast<double>(went->Serial));
-			call.ReturnCFrame(went == nullptr ? core::CFrame{} : went->Frame);
-			call.ReturnNumber(went == nullptr ? 1.0 : static_cast<double>(went->Scale));
+			// As drawn: a predicting client's own root reports the crossings
+			// its prediction made before the authority's row holds them.
+			scene::PortalTransit went;
+			const bool crossed = scene::DrawnTransitOf(call.World(), call.Subject(), went);
+			call.ReturnNumber(crossed ? static_cast<double>(went.Serial) : 0.0);
+			call.ReturnCFrame(crossed ? went.Frame : core::CFrame{});
+			call.ReturnNumber(crossed ? static_cast<double>(went.Scale) : 1.0);
 		}
 
 		// `part:GetRenderCFrame()` -> CFrame: where the part is drawn this frame.

@@ -176,6 +176,13 @@ around the far mouth (`WormholeLightWorlds.luau`).
   transform, its physics body unparked with mapped linear and angular velocity.
 - Camera: the eye has its own `l_eye`. Inside `R` the whole frame is the lens
   pass, so there is no camera route switch to pop.
+- A rider's character is not stepped while parked, and the ticks it rode are
+  not owed: its first step out covers one tick.
+- A connected client predicts its own character through a throat with the
+  same rider rules (`physics::StepPredictedThroat`, `CapturePredictedThroat`),
+  seeded from the authority's `WormholeRiding` at each reconcile, held at a
+  stand-in's edge until the handoff, and drawn and turned from its prediction
+  (`mono.client/AGENTS.md`).
 
 ## What is kept
 
@@ -264,6 +271,7 @@ Traversal and network:
 | Fast body through a 1 mm throat | Arrives on side B, mapped velocity matches |
 | Hit the thin frame | Bounces, never becomes a rider |
 | Observer watches a rider | One drawn copy, never two |
+| Client predicts its walk through a throat | Reconciles move the prediction under 0.1 studs and the drawn pose not at all; drawn once; held at a cross-world handoff |
 | Cross-world at 30, 60, 144, 240 FPS; 0 to 300 ms RTT; loss and reorder | Same fences as `portals.md`; pass (`script/tests/WormholeTransfer.cpp`) |
 
 Cost: release build at 4K with 4 visible mouths of mixed shape, record march
@@ -343,6 +351,7 @@ its durations in seconds. Results on 2026-12-04 (dev build, RTX 4090):
 | Ball into resting balls (no overlap past 1 cm, never passed) | `physics` behaviour, 20 and 40 m/s into one and two balls at rest | Pass | Pass | Pass | Pass |
 | Hit the thin frame, WormholeBalls demo | frame shots bounced per framed lane (needs 2) | 2 | 2 | 2 | 2 |
 | Observer watches a rider | `physics` and `client` replica, one drawn copy | Pass | Pass | Pass | Pass |
+| Client predicts its walk through a throat (0 and 100 ms RTT, square and turned mouth B, cross-world held) | `client` replica built by `BuildReplicatedWorld` alone | Pass | Pass | Pass | Pass |
 | Rider shrink (GPU, green pixels, one blob) | `render` rider sinking over half a second | 144 to 4 | 144 to 4 | 144 to 4 | 144 to 4 |
 | Cross-world, 0 to 300 ms RTT, loss and reorder | `script` matrix | Pass | Pass | Pass | Pass |
 | No seam, 512 by 512 (seam, gap, duplicate, opening matching) | `render` gate after a half-second walk | 1339, 0, 0, 97.6% | same | same | same |

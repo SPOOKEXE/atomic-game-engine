@@ -74,9 +74,29 @@ namespace engine::scene {
 		// Where it is drawn.
 		core::CFrame Frame;
 
+		// The root's `PortalTransit` as drawn: the row's, with the crossings
+		// the prediction made that the row does not hold yet composed on.
+		// Meaningful when `PredictedTransits` is not zero.
+		core::CFrame TransitFrame;
+		float TransitScale = 1.0f;
+		uint32_t TransitSerial = 0;
+
+		// How many crossings the drawn pose is ahead of the row.
+		uint32_t PredictedTransits = 0;
+
 		// Explicit padding.
 		uint32_t Reserved = 0;
 	};
+
+	struct PortalTransit;
+
+	// A part's `PortalTransit` as it is drawn: the `RenderPose` one for the
+	// drawn root while it is ahead of its row, else the row's. What a camera
+	// script turns by and what a move is stamped against, so both follow the
+	// body the player sees.
+	//
+	// @return False for a part that never crossed.
+	bool DrawnTransitOf(const ecs::Store &store, ecs::Entity part, PortalTransit &out);
 
 	// The active character's humanoid of the world's `LocalPlayer`, or null.
 	ecs::Entity LocalActiveHumanoid(const ecs::Store &store);

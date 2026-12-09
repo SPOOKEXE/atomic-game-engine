@@ -34,6 +34,10 @@
 // Observers: the authority publishes each body rider as `scene::WormholeRiding`;
 // a replica adopts one for a body it predicts (simulates, owns through
 // `NetworkOwner`, or drives as its local character) and has no rider for.
+// A replica that simulates nothing predicts its own character through a
+// throat with `StepPredictedThroat` and `CapturePredictedThroat`, the same
+// rules without a store write, reconciled from the riding
+// (`AdoptPredictedThroat`).
 //
 // @tier L8 · shared
 
@@ -144,7 +148,75 @@ namespace engine::physics {
 	// looks through in its own world.
 	void RaycastWormholeFarCast(const ecs::Store &far, scene::WormholeFarCast &cast);
 
-	// Installs the three systems above.
+	// One predicted step of a riding character, by the rule `wormhole.ride`
+	// steps a character rider on the authority: `move` (world, read in the
+	// entry chart) steers it at its length times `walkSpeed`, and no move
+	// stands it still. A rider that would leave through a stand-in is held
+	// inside the throat, as the authority holds it for the handoff, so a
+	// prediction never crosses worlds. On leaving through a mouth of this
+	// world, `frame` is placed through it, turned by the trip, and `linear` is
+	// the mapped velocity. While riding, `frame` is the throat projection with
+	// its rotation kept and `linear` the projection's velocity.
+	// Nothing in the store is written.
+	//
+	// @return The crossing's map when it left this step, composed onto a
+	//         body's `scene::PortalTransit::Frame` as the authority composes
+	//         it (`map * frame`); empty otherwise.
+	std::optional<core::CFrame> StepPredictedThroat(
+		const ecs::Store &store,
+		scene::PredictedThroat &throat,
+		core::CFrame &frame,
+		core::Vector3 &linear,
+		const core::Vector3 &move,
+		float walkSpeed,
+		double seconds
+	);
+
+	// After the caller's own step moved a predicted character from `before` to
+	// `frame` over `seconds` at `linear`: a step whose segment entered a mouth
+	// makes it a rider there, carried for the rest of `seconds`, as the
+	// authority captures a character. Nothing enters through a stand-in.
+	// Does nothing while already riding.
+	//
+	// @return The crossing's map when the rest of the step already took it out
+	//         of the far mouth (a thin throat); empty otherwise.
+	std::optional<core::CFrame> CapturePredictedThroat(
+		const ecs::Store &store,
+		scene::PredictedThroat &throat,
+		const core::CFrame &before,
+		core::CFrame &frame,
+		core::Vector3 &linear,
+		double seconds
+	);
+
+	// Takes the authority's published riding of a predicted character as its
+	// throat state, so a replay from the authority's pose continues through
+	// the throat from where the authority is. `placed` is that pose.
+	//
+	// @return False, with `throat` not riding, when the pair is not in this world.
+	bool AdoptPredictedThroat(
+		const ecs::Store &store,
+		scene::PredictedThroat &throat,
+		const scene::WormholeRiding &riding,
+		const core::CFrame &placed
+	);
+
+	// How far a predicted character at `fromPosition` is from a replay of it
+	// at `toPosition`, as a vector at `toPosition`. Two poses in one throat on
+	// either side of its centre project through different mouths, so they are
+	// compared in one side's chart and the difference is turned into the
+	// other's; a replay that lands a hair across the centre is then a hair, not
+	// the distance between the mouths. Any other two poses are their difference.
+	core::Vector3 PredictedThroatDifference(
+		const ecs::Store &store,
+		const scene::PredictedThroat &from,
+		const core::Vector3 &fromPosition,
+		const scene::PredictedThroat &to,
+		const core::Vector3 &toPosition
+	);
+
+	// Installs `wormhole.frames` (`PlaceWormholeFrames`), `wormhole.ride`
+	// (`StepWormholeRiders`) and `wormhole.camera` (`TraverseWormholeCameras`).
 	void RegisterWormholeSystems(ecs::Scheduler &scheduler);
 
 	// Installs `wormhole.camera` (`TraverseWormholeCameras`) alone, unless the

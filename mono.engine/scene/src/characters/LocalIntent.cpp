@@ -61,10 +61,23 @@ namespace engine::scene {
 
 		// Stamped with the crossing this direction was read against, which the
 		// host uses to turn it if the body has crossed again since.
-		const auto *went = store.Get<PortalTransit>(LocalActiveRoot(store));
-		intent->HasTransit = went != nullptr;
-		intent->TransitSerial = went == nullptr ? 0 : went->Serial;
-		intent->TransitFrame = went == nullptr ? CFrame{} : went->Frame;
+		PortalTransit went;
+		intent->HasTransit = DrawnTransitOf(store, LocalActiveRoot(store), went);
+		intent->TransitSerial = intent->HasTransit ? went.Serial : 0;
+		intent->TransitFrame = intent->HasTransit ? went.Frame : CFrame{};
+		return true;
+	}
+
+	bool DrawnTransitOf(const ecs::Store &store, ecs::Entity part, PortalTransit &out) {
+		if (const auto *drawn = store.Resource<RenderPose>(); drawn != nullptr && drawn->Root == part &&
+															  part != ecs::NULL_ENTITY &&
+															  drawn->PredictedTransits != 0) {
+			out = {drawn->TransitFrame, drawn->TransitScale, drawn->TransitSerial};
+			return true;
+		}
+		const auto *went = store.Get<PortalTransit>(part);
+		if (went == nullptr) return false;
+		out = *went;
 		return true;
 	}
 

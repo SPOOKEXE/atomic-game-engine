@@ -111,6 +111,18 @@ namespace engine::scene {
 		bool Offered = false;
 	};
 
+	// The throat state of a character a client predicts for itself without
+	// simulating it: a replica's local player (`client::LocalPlayerPrediction`).
+	// The pose and velocity stay with the prediction; this holds the rider
+	// while the prediction rides a throat. `physics::StepPredictedThroat`
+	// steps it. Mouths are entity ids, which a replica shares with its authority.
+	//
+	// @since v0.26
+	struct PredictedThroat {
+		WormholeRider Rider;
+		bool Riding = false;
+	};
+
 	// Copies a rider into its replicated view.
 	WormholeRiding RidingOf(const WormholeRider &rider);
 

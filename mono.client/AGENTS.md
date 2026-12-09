@@ -214,10 +214,37 @@ surface cameras, presented membership) are left out.
 | `character.link` | yes | no | `scene.Character` arrives linked; reclaiming an orphan destroys an authority row. |
 | `move-camera` | fallback eye only | no | The replica has no fallback eye. |
 | `physics.simulation`, `physics.contacts`, `physics.editable-mesh`, `scene.world-membership`, `scene.world-membership.late`, `scene.gravity` | yes | no | Bodies are the server's. `RecordReplicatedTick` syncs the broadphase for camera queries. |
-| `wormhole.ride` | yes | no | Steps simulated bodies. No replica simulates, so the local character's prediction does not ride a throat: it is corrected to the authority's pose. |
+| `wormhole.ride` | yes | no | Steps simulated bodies. The local character's prediction rides a throat in its own steps instead (below). |
 | `wormhole.frames`, `scene.terrain` | yes | no | Frame boxes and terrain chunks are authority rows that arrive. |
 | `scene.ownership` | yes | no | Ownership is the host's answer (`scene/Ownership.hpp`). |
 | `teleport.admit`, `wormhole.transfer`, `portal.transfer.pump`, `portal.transfer.motion` | yes | no | Transfers are the authority's. |
+
+### The local character through a wormhole throat
+
+The prediction (`LocalPlayerPrediction`) carries its own throat state,
+`Throat`, and steps it with the rules `wormhole.ride` applies to a character
+rider, without a store write: a predicted step whose segment enters a mouth
+makes it a rider (`physics::CapturePredictedThroat`), and a riding prediction is
+steered along the throat by the move instead of stepped
+(`physics::StepPredictedThroat`). Through a stand-in it is held at the throat's
+edge, as the authority holds it for the handoff; it never crosses worlds.
+
+- **Reconcile.** The replay starts from the authority's pose and its published
+  `scene::WormholeRiding` of the root (`physics::AdoptPredictedThroat`). A replay
+  that lands in the same throat within 0.1 studs of the prediction keeps the
+  prediction (`KeepAgreeingThroat`): a throat point is drawn through the mouth on
+  its side of the centre, so a replay a hair across the centre would flash the
+  body to the other mouth for a tick.
+- **Drawn once.** `replica-camera` mirrors the riding prediction onto the root as
+  a client-local `scene::WormholeRider`, which the lens draws and a following
+  camera marches from; the authority's riding of a `RenderPose` root is not drawn.
+- **Turned with it.** Crossings the prediction made ahead of the row are composed
+  onto the row's `PortalTransit` in `RenderPose`; `scene::DrawnTransitOf` answers
+  `GetPortalTransit` and stamps the move, so the camera turns and a held key is
+  read when the body is drawn through.
+
+`tests/WormholeReplica.cpp` walks a character through a doorway pair and up to a
+cross-world doorway's handoff over a delayed loopback link.
 
 ## A replica runs the client's own scripts, and only those
 

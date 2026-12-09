@@ -82,6 +82,7 @@
 #include <engine/scene/characters/CharacterState.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/script/Runtime.hpp>
 
 #include <array>
@@ -124,6 +125,16 @@ namespace client {
 		engine::core::Vector3 PositionCorrection;
 		// Duration over which the presentation correction is blended.
 		float CorrectionSeconds = 0;
+		// The throat the predicted character is riding, if any: stepped by
+		// the same rules the authority's `wormhole.ride` uses, seeded from the
+		// authority's `scene::WormholeRiding` at each reconcile.
+		engine::scene::PredictedThroat Throat;
+		// Crossings this prediction made that the authority's
+		// `scene::PortalTransit` does not hold yet, and their composed map.
+		// The drawn root reports them (`scene::RenderPose::Transit`), so the
+		// camera turns, and a move is read, when the body is drawn through.
+		engine::core::CFrame PendingTransit;
+		uint32_t PendingTransits = 0;
 		// Whether this state is currently active.
 		bool Active = false;
 	};

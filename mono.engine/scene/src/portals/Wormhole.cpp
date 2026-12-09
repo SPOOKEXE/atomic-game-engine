@@ -12,6 +12,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/wormhole/Shape.hpp>
@@ -329,8 +330,13 @@ namespace engine::scene {
 				state.Position[index] = static_cast<float>(rider.Position[index]);
 		});
 		// An observer's bodies ride on the authority: their published ridings.
+		// A root drawn away from its row (a predicting client's own character,
+		// `RenderPose`) is drawn where its prediction is, which the riding of
+		// its row does not describe; a predicted rider of it is mirrored above.
+		const auto *drawn = store.Resource<RenderPose>();
+		const ecs::Entity predicted = drawn == nullptr ? ecs::NULL_ENTITY : drawn->Root;
 		mutableStore.Each<const WormholeRiding>([&](ecs::Entity entity, const WormholeRiding &riding) {
-			if (count == riders.size() || store.Has<WormholeRider>(entity)) return;
+			if (count == riders.size() || store.Has<WormholeRider>(entity) || entity == predicted) return;
 			for (size_t index = 0; index < pairs.size(); ++index) {
 				if (pairs[index].EntityA != riding.MouthA.Id || pairs[index].EntityB != riding.MouthB.Id)
 					continue;

@@ -132,7 +132,13 @@ namespace client {
 		// coordinates), or with no controller bound, the pose carries on at its
 		// velocity: there is no second movement policy here.
 		//
-		// @return Whether the bound `Step` advanced it.
+		// **Through a wormhole throat as the authority goes**, with a store: a
+		// step that enters a mouth makes the prediction a rider, and a riding
+		// prediction is steered along the throat by the move instead of
+		// stepped (`physics::StepPredictedThroat`), held at a stand-in's edge
+		// for the authority's handoff. Without a store a riding pose holds.
+		//
+		// @return Whether the bound `Step`, or the throat, advanced it.
 		bool AdvanceLocalPlayerPrediction(
 			LocalPlayerPrediction &prediction,
 			const engine::game::MoveInput &move,
@@ -142,6 +148,37 @@ namespace client {
 			// The move as the authority's intent row will hold it.
 			const engine::scene::IntentCommand command{move.Direction, move.FacingDirection, move.Jump};
 			prediction.Humanoid.MoveDirection = move.Direction;
+			const auto crossed = [&prediction](const std::optional<CFrame> &map) {
+				if (!map) return;
+				prediction.PendingTransit = (*map * prediction.PendingTransit).Orthonormalize();
+				++prediction.PendingTransits;
+			};
+			if (prediction.Throat.Riding) {
+				if (store == nullptr) return false;
+				prediction.Angular = {};
+				crossed(
+					engine::physics::StepPredictedThroat(
+						*store,
+						prediction.Throat,
+						prediction.Frame,
+						prediction.Linear,
+						move.Direction,
+						prediction.Humanoid.WalkSpeed,
+						delta
+					)
+				);
+				return true;
+			}
+			const CFrame before = prediction.Frame;
+			const auto enter = [&](bool stepped) {
+				if (store != nullptr)
+					crossed(
+						engine::physics::CapturePredictedThroat(
+							*store, prediction.Throat, before, prediction.Frame, prediction.Linear, delta
+						)
+					);
+				return stepped;
+			};
 			if (store != nullptr) {
 				engine::script::PredictedCharacter character{
 					prediction.Frame,
@@ -156,12 +193,24 @@ namespace client {
 					prediction.Angular = character.Angular;
 					prediction.Humanoid = character.Humanoid;
 					prediction.State = character.State;
-					return true;
+					return enter(true);
 				}
 			}
 			prediction.Frame =
 				engine::physics::Advanced(prediction.Frame, prediction.Linear, prediction.Angular, delta);
-			return false;
+			return enter(false);
+		}
+
+		// Takes the authority's riding of the predicted root, if it publishes
+		// one, as the prediction's throat, so the replay that follows starts in
+		// the throat where the authority is. A root that is not riding there
+		// starts outside, and its replay captures it again where it enters.
+		void SeedPredictedThroat(const Store &store, LocalPlayerPrediction &prediction) {
+			prediction.Throat = {};
+			if (const auto *riding = store.Get<engine::scene::WormholeRiding>(prediction.Root))
+				(void)engine::physics::AdoptPredictedThroat(
+					store, prediction.Throat, *riding, prediction.Frame
+				);
 		}
 
 		bool ReplayLocalPlayerInput(
@@ -251,6 +300,39 @@ namespace client {
 			replay.Held.reset();
 		}
 
+		// How near a replay inside a throat must land to the prediction it
+		// replaces for the prediction to stand, in studs.
+		constexpr float THROAT_AGREEMENT = .1f;
+
+		// Keeps the previous prediction's throat state when a replay of the
+		// same inputs lands in the same throat within `THROAT_AGREEMENT` of it.
+		//
+		// **Why keep rather than blend.** A throat point is drawn through the
+		// mouth on its side of the centre, so a replay a hair across the
+		// centre from the prediction is drawn at the other mouth: a blend in
+		// world space cannot hide that, and the body would flash to the other
+		// mouth for a tick. Both answer the same inputs, so either is right to
+		// within the tolerance, and the one already drawn is kept. Each later
+		// reconcile tests again against the authority's newer pose, so the
+		// kept state never drifts further than the tolerance.
+		void KeepAgreeingThroat(
+			const Store &store, const LocalPlayerPrediction &previous, LocalPlayerPrediction &next
+		) {
+			if (!previous.Active || previous.Player != next.Player || previous.Root != next.Root ||
+				!previous.Throat.Riding || !next.Throat.Riding)
+				return;
+			const float apart =
+				engine::physics::PredictedThroatDifference(
+					store, previous.Throat, previous.Frame.Position, next.Throat, next.Frame.Position
+				)
+					.Magnitude();
+			if (!(apart <= THROAT_AGREEMENT)) return;
+			next.Throat = previous.Throat;
+			next.Frame = previous.Frame;
+			next.Linear = previous.Linear;
+			next.Angular = previous.Angular;
+		}
+
 		// The longest blend a correction gets, two studs at the default walk.
 		// A longer one is a teleport or a respawn rather than a misprediction,
 		// and is snapped instead of drawn sliding there.
@@ -325,13 +407,47 @@ namespace client {
 		// is the prediction rather than the authority's row, so the camera script
 		// (through `BasePart:GetRenderCFrame`) keeps the eye on the body it sees
 		// and a portal arm is mapped from the drawn pose.
+		//
+		// **And what the drawn root's throat and crossings are.** While the
+		// prediction rides a throat its rider is mirrored onto the root as a
+		// client-local `scene::WormholeRider` (no wire form), so the lens draws
+		// it at its predicted throat point and a following camera marches from
+		// it; the authority's riding of that root, which lags, is not drawn
+		// (`scene::ResolveWormholeRiders`). Crossings the prediction made ahead
+		// of the row are composed onto the row's `PortalTransit`, so the camera
+		// script turns when the body is drawn through, not a round trip later.
 		void PublishRenderPose(Store &store) {
 			engine::scene::RenderPose drawn;
-			if (const auto *prediction = store.Resource<LocalPlayerPrediction>();
-				prediction != nullptr && prediction->Active) {
+			const Entity before = store.HasResource<engine::scene::RenderPose>()
+									  ? store.Resource<engine::scene::RenderPose>()->Root
+									  : engine::ecs::NULL_ENTITY;
+			const auto *prediction = store.Resource<LocalPlayerPrediction>();
+			const bool riding = prediction != nullptr && prediction->Active && prediction->Throat.Riding &&
+								store.Alive(prediction->Root);
+			if (prediction != nullptr && prediction->Active) {
 				drawn.Root = prediction->Root;
 				drawn.Frame = PredictionPresentationFrame(store, *prediction);
+				if (prediction->PendingTransits != 0) {
+					engine::scene::PortalTransit row;
+					if (const auto *went = store.Get<engine::scene::PortalTransit>(prediction->Root))
+						row = *went;
+					drawn.TransitFrame = (prediction->PendingTransit * row.Frame).Orthonormalize();
+					drawn.TransitScale = row.Scale;
+					drawn.TransitSerial = row.Serial + prediction->PendingTransits;
+					drawn.PredictedTransits = prediction->PendingTransits;
+				}
 			}
+			const auto unmirror = [&store](Entity root) {
+				if (const auto *mirrored = store.Get<engine::scene::WormholeRider>(root);
+					mirrored != nullptr && mirrored->Kind == engine::scene::WormholeRiderKind::Character)
+					store.Remove<engine::scene::WormholeRider>(root);
+			};
+			if (before != engine::ecs::NULL_ENTITY && before != drawn.Root && store.Alive(before))
+				unmirror(before);
+			if (riding)
+				store.Set(prediction->Root, prediction->Throat.Rider);
+			else if (drawn.Root != engine::ecs::NULL_ENTITY && store.Alive(drawn.Root))
+				unmirror(drawn.Root);
 			store.SetResource(drawn);
 		}
 
@@ -1080,6 +1196,7 @@ namespace client {
 			prediction.Linear = motion->Linear;
 			prediction.Angular = motion->Angular;
 		}
+		SeedPredictedThroat(store, prediction);
 
 		if (auto *buffer = store.ResourceMutable<SnapshotBuffer>(); buffer != nullptr) {
 			buffer->Predict(prediction.Root);
@@ -1098,6 +1215,7 @@ namespace client {
 				(void)ReplayLocalPlayerInput(prediction, move, delta, &store);
 			}
 		}
+		KeepAgreeingThroat(store, previousPrediction, prediction);
 		RetainPositionCorrection(previousPrediction, prediction);
 	}
 
@@ -1392,6 +1510,7 @@ namespace client {
 			prediction.State = *state;
 		prediction.AuthorityTick = sample.Motion.DestinationTick;
 		prediction.Active = true;
+		SeedPredictedThroat(store, prediction);
 		double acknowledgedSeconds = 0;
 		uint64_t acknowledgedThrough = native->Clock.InputTick;
 		for (const auto &input : inputs) {
@@ -1422,8 +1541,10 @@ namespace client {
 		validated.Frame = prediction.Frame;
 		validated.Linear = prediction.Linear;
 		if (!engine::script::ValidPortalTransferMotion(validated)) return refused("invalid-replay");
-		if (const auto *previous = store.Resource<LocalPlayerPrediction>())
+		if (const auto *previous = store.Resource<LocalPlayerPrediction>()) {
+			KeepAgreeingThroat(store, *previous, prediction);
 			RetainPositionCorrection(*previous, prediction);
+		}
 		store.SetResource(prediction);
 		if (auto *buffer = store.ResourceMutable<SnapshotBuffer>()) buffer->Predict(prediction.Root);
 		native->AppliedPoseTick = sample.Motion.DestinationTick;

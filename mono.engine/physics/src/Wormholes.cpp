@@ -11,6 +11,7 @@
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/wormhole/Traverse.hpp>
@@ -301,26 +302,35 @@ namespace engine::physics {
 		// once past the band on the offered side, a Cancel when it comes back
 		// across w = 0 first. The band scales with the depth, so a 1 mm throat
 		// commits within a fraction of a millimetre.
-		void UpdateAuthority(
-			ecs::Store &store, ecs::Entity entity, scene::WormholeRider &stored, const Pair &pair
-		) {
+		//
+		// `record` takes each step as it is made; a prediction passes none.
+		template <class Recorder>
+		void StepAuthority(scene::WormholeRider &stored, const Pair &pair, Recorder &&record) {
 			const double w = stored.Position[3];
 			const double band = AUTHORITY_BAND * wormhole::EffectiveDepth(pair.Shape);
 			const uint8_t onSide = w < 0.0 ? 0 : 1;
 			if (!stored.Offered) {
 				if (onSide != stored.AuthoritySide) {
 					stored.Offered = true;
-					Record(store, entity, scene::WormholeCrossingKind::Offer, onSide);
+					record(scene::WormholeCrossingKind::Offer, onSide);
 				}
 			} else if (onSide == stored.AuthoritySide) {
 				stored.Offered = false;
-				Record(store, entity, scene::WormholeCrossingKind::Cancel, stored.AuthoritySide);
+				record(scene::WormholeCrossingKind::Cancel, stored.AuthoritySide);
 			}
 			if (stored.Offered && std::abs(w) >= band && onSide != stored.AuthoritySide) {
 				stored.AuthoritySide = onSide;
 				stored.Offered = false;
-				Record(store, entity, scene::WormholeCrossingKind::Commit, onSide);
+				record(scene::WormholeCrossingKind::Commit, onSide);
 			}
+		}
+
+		void UpdateAuthority(
+			ecs::Store &store, ecs::Entity entity, scene::WormholeRider &stored, const Pair &pair
+		) {
+			StepAuthority(stored, pair, [&](scene::WormholeCrossingKind kind, uint8_t side) {
+				Record(store, entity, kind, side);
+			});
 		}
 
 		// The humanoid driving a root body, if any.
@@ -475,6 +485,13 @@ namespace engine::physics {
 			}
 		}
 
+		// The map a crossing applies, as `scene::PortalTransit::Frame` composes
+		// it: the trip's turn, and the offset that takes the entry point to
+		// where the body was placed.
+		CFrame TransitMap(const glm::quat &rotation, const Vector3 &from, const Vector3 &to) {
+			return CFrame(to - Rotate(rotation, from), rotation);
+		}
+
 		// Tells the presenting host the body went through, the way a planar
 		// crossing does, so a following camera turns with it and the drawn pose
 		// does not streak from the entry mouth.
@@ -487,11 +504,37 @@ namespace engine::physics {
 		) {
 			scene::PortalTransit went;
 			if (const auto *previous = store.Get<scene::PortalTransit>(entity)) went = *previous;
-			const Vector3 offset = to - Rotate(rotation, from);
-			went.Frame = (CFrame(offset, rotation) * went.Frame).Orthonormalize();
+			went.Frame = (TransitMap(rotation, from, to) * went.Frame).Orthonormalize();
 			++went.Serial;
 			store.Set(entity, went);
 			store.Set(entity, scene::PortalTransitSeen{went.Serial});
+		}
+
+		// Where a body rider that left is placed, and how it moves: its pose
+		// turned by the trip from `rotation`, its velocity mapped.
+		struct Release {
+			CFrame Placed;
+			Vector3 Linear;
+			glm::quat Turn{1, 0, 0, 0};
+		};
+
+		Release ReleaseOf(
+			const scene::WormholeRider &stored,
+			const Pair &pair,
+			const wormhole::RiderStep &step,
+			const wormhole::RiderAxes &axes,
+			const glm::quat &rotation
+		) {
+			const MouthSide entry = SideFromIndex(stored.EntrySide);
+			const glm::quat turn = TripRotation(pair, entry, step.LeftSide, axes);
+			// The chart velocity is relative to the exit mouth; a moving mouth
+			// adds its own: vB = uB + R (vA - uA), with uA taken off at entry.
+			const MouthMotion &exit = pair.Motion[IndexOf(step.LeftSide)];
+			Vector3 position = PointFromChart(pair, step.LeftSide, step.Position);
+			const Vector3 velocity = VectorFromChart(pair, step.LeftSide, step.Velocity) +
+									 CarriedVelocity(exit, FrameOf(pair, step.LeftSide), position);
+			position = position + velocity * float(step.RemainingSeconds);
+			return {CFrame(position, glm::normalize(turn * rotation)), velocity, turn};
 		}
 
 		// Finishes a body rider that left: placed in world, unparked, mapped.
@@ -503,24 +546,16 @@ namespace engine::physics {
 			const wormhole::RiderStep &step,
 			const wormhole::RiderAxes &axes
 		) {
-			const MouthSide entry = SideFromIndex(stored.EntrySide);
-			const glm::quat turn = TripRotation(pair, entry, step.LeftSide, axes);
-			// The chart velocity is relative to the exit mouth; a moving mouth
-			// adds its own: vB = uB + R (vA - uA), with uA taken off at entry.
-			const MouthMotion &exit = pair.Motion[IndexOf(step.LeftSide)];
-			Vector3 position = PointFromChart(pair, step.LeftSide, step.Position);
-			const Vector3 velocity = VectorFromChart(pair, step.LeftSide, step.Velocity) +
-									 CarriedVelocity(exit, FrameOf(pair, step.LeftSide), position);
-			position = position + velocity * float(step.RemainingSeconds);
 			const scene::Transform *now = store.Get<scene::Transform>(entity);
 			const glm::quat rotation = now == nullptr ? glm::quat{1, 0, 0, 0} : now->Frame.Rotation();
-			const CFrame placed(position, glm::normalize(turn * rotation));
+			const Release out = ReleaseOf(stored, pair, step, axes, rotation);
+			const MouthMotion &exit = pair.Motion[IndexOf(step.LeftSide)];
 			store.Remove<scene::WormholeRider>(entity);
-			store.Set(entity, scene::Transform{placed});
-			store.Set(entity, scene::PreviousTransform{placed});
+			store.Set(entity, scene::Transform{out.Placed});
+			store.Set(entity, scene::PreviousTransform{out.Placed});
 			// wB = omegaB + R (wA - omegaA), with omegaA taken off at entry.
-			Unpark(store, entity, stored, velocity, Rotate(turn, stored.Angular) + exit.Angular);
-			MarkTransit(store, entity, turn, stored.Entry.Position, placed.Position);
+			Unpark(store, entity, stored, out.Linear, Rotate(out.Turn, stored.Angular) + exit.Angular);
+			MarkTransit(store, entity, out.Turn, stored.Entry.Position, out.Placed.Position);
 		}
 
 		// Gives up on a rider whose step failed or whose mouth went away: it is
@@ -747,6 +782,25 @@ namespace engine::physics {
 				   HumanoidOf(store, body) != nullptr;
 		}
 
+		// The rider a published riding describes, entered at `entry`.
+		scene::WormholeRider
+		RiderOf(const scene::WormholeRiding &riding, const Pair &pair, const CFrame &entry) {
+			scene::WormholeRider stored;
+			stored.MouthA = riding.MouthA;
+			stored.MouthB = riding.MouthB;
+			std::copy(std::begin(riding.Position), std::end(riding.Position), stored.Position);
+			std::copy(std::begin(riding.Direction), std::end(riding.Direction), stored.Direction);
+			std::copy(std::begin(riding.Axes), std::end(riding.Axes), stored.Axes);
+			stored.Speed = riding.Speed;
+			stored.Kind = riding.Kind;
+			stored.EntrySide = riding.EntrySide;
+			stored.AuthoritySide = riding.AuthoritySide;
+			stored.Offered = riding.Offered;
+			stored.Entry = entry;
+			StoreShape(stored, pair);
+			return stored;
+		}
+
 		// A body this replica predicts that the authority says is riding, and
 		// that is not riding here yet: it takes the authority's state and is
 		// parked, so prediction carries on through the throat, including after
@@ -765,20 +819,9 @@ namespace engine::physics {
 			for (const auto &[entity, riding] : adopt) {
 				const Pair *pair = FindPair(pairs, riding.MouthA, riding.MouthB);
 				if (pair == nullptr) continue;
-				scene::WormholeRider stored;
-				stored.MouthA = riding.MouthA;
-				stored.MouthB = riding.MouthB;
-				std::copy(std::begin(riding.Position), std::end(riding.Position), stored.Position);
-				std::copy(std::begin(riding.Direction), std::end(riding.Direction), stored.Direction);
-				std::copy(std::begin(riding.Axes), std::end(riding.Axes), stored.Axes);
-				stored.Speed = riding.Speed;
-				stored.Kind = riding.Kind;
-				stored.EntrySide = riding.EntrySide;
-				stored.AuthoritySide = riding.AuthoritySide;
-				stored.Offered = riding.Offered;
-				if (const scene::Transform *placed = store.Get<scene::Transform>(entity))
-					stored.Entry = placed->Frame;
-				StoreShape(stored, *pair);
+				const scene::Transform *placed = store.Get<scene::Transform>(entity);
+				scene::WormholeRider stored =
+					RiderOf(riding, *pair, placed == nullptr ? CFrame{} : placed->Frame);
 				Park(store, entity, stored);
 				store.Set(entity, stored);
 			}
@@ -1059,12 +1102,17 @@ namespace engine::physics {
 		// A subject riding a throat itself
 		// marches from its own throat point. Stateless, so it cannot drift from
 		// the body.
+		// A subject drawn away from its row (a predicting client's own
+		// character) is followed where it is drawn.
 		store.Remove<scene::WormholeTraveller>(camera);
 		const CFrame intended = placed->Frame;
+		CFrame followed = subjectPlaced->Frame;
+		if (const auto *drawn = store.Resource<scene::RenderPose>();
+			drawn != nullptr && drawn->Root == subject)
+			followed = drawn->Frame;
 		const Vector3 root = store.Has<scene::WormholeRider>(subject)
-								 ? subjectPlaced->Frame.Position
-								 : subjectPlaced->Frame.Position +
-									   subjectPlaced->Frame.UpVector() * CameraHeadHeight(store, subject);
+								 ? followed.Position
+								 : followed.Position + followed.UpVector() * CameraHeadHeight(store, subject);
 		const Vector3 arm = intended.Position - root;
 		const double length = arm.Magnitude();
 		std::optional<wormhole::WormholeRider> rider;
@@ -1346,6 +1394,162 @@ namespace engine::physics {
 		}
 		ride.Written = CFrame(position, rotation);
 		return ride.Written;
+	}
+
+	namespace {
+		// How fast a rider's throat projection moves in world: its surface
+		// velocity's XYZ in the chart of the side it is on.
+		Vector3 ProjectionVelocity(const Pair &pair, const wormhole::WormholeRider &rider) {
+			const Double3 spatial = rider.State.Direction.Spatial();
+			return VectorFromChart(
+				pair,
+				wormhole::SideOf(rider.State.Position),
+				{spatial.X * rider.Speed, spatial.Y * rider.Speed, spatial.Z * rider.Speed}
+			);
+		}
+
+		// Ends a predicted throat step: out of the far mouth, lost, or still inside.
+		std::optional<CFrame> SettlePredicted(
+			scene::PredictedThroat &throat,
+			scene::WormholeRider &stored,
+			const Pair &pair,
+			const wormhole::WormholeRider &rider,
+			const wormhole::RiderAxes &axes,
+			const wormhole::RiderStep &step,
+			CFrame &frame,
+			Vector3 &linear
+		) {
+			StoreRider(stored, rider, axes);
+			StepAuthority(stored, pair, [](scene::WormholeCrossingKind, uint8_t) {});
+			if (step.Lost) {
+				// As the authority ejects it: left where it is drawn, at rest.
+				throat.Riding = false;
+				frame = CFrame(Projection(pair, rider), frame.Rotation());
+				linear = Vector3::Zero;
+				return std::nullopt;
+			}
+			if (step.Left && !Remote(pair, step.LeftSide)) {
+				const Release out = ReleaseOf(stored, pair, step, axes, frame.Rotation());
+				throat.Riding = false;
+				frame = out.Placed;
+				linear = out.Linear;
+				return TransitMap(out.Turn, stored.Entry.Position, out.Placed.Position);
+			}
+			throat.Rider = stored;
+			throat.Riding = true;
+			frame = CFrame(Projection(pair, rider), frame.Rotation());
+			linear = ProjectionVelocity(pair, rider);
+			return std::nullopt;
+		}
+	}
+
+	std::optional<CFrame> StepPredictedThroat(
+		const ecs::Store &store,
+		scene::PredictedThroat &throat,
+		CFrame &frame,
+		Vector3 &linear,
+		const Vector3 &move,
+		float walkSpeed,
+		double seconds
+	) {
+		if (!throat.Riding) return std::nullopt;
+		const std::vector<Pair> pairs = ResolvePairs(store);
+		scene::WormholeRider stored = throat.Rider;
+		const Pair *pair = FindPair(pairs, stored.MouthA, stored.MouthB);
+		if (pair == nullptr || !FollowEdits(stored, *pair)) {
+			throat.Riding = false;
+			linear = Vector3::Zero;
+			return std::nullopt;
+		}
+		wormhole::WormholeRider rider = LoadRider(stored);
+		wormhole::RiderAxes axes = LoadAxes(stored);
+		// Steered as `StepWormholeRiders` steers a character rider.
+		const MouthSide entry = SideFromIndex(stored.EntrySide);
+		const Double4 wanted = wormhole::AlongAxes(axes, VectorToChart(*pair, entry, move));
+		const double input = move.Magnitude();
+		if (input > 0.0 && wormhole::SteerRider(pair->Shape, rider, wanted))
+			rider.Speed = input * walkSpeed;
+		else
+			rider.Speed = 0.0;
+		const wormhole::RiderStep step = AdvanceHeld(*pair, rider, axes, seconds);
+		return SettlePredicted(throat, stored, *pair, rider, axes, step, frame, linear);
+	}
+
+	std::optional<CFrame> CapturePredictedThroat(
+		const ecs::Store &store,
+		scene::PredictedThroat &throat,
+		const CFrame &before,
+		CFrame &frame,
+		Vector3 &linear,
+		double seconds
+	) {
+		if (throat.Riding) return std::nullopt;
+		const std::vector<Pair> pairs = ResolvePairs(store);
+		if (pairs.empty()) return std::nullopt;
+		const Capture capture = FirstCaptureOf(pairs, before.Position, frame.Position);
+		if (capture.Into == nullptr) return std::nullopt;
+		// The authority's capture of a character: heading and speed from its
+		// velocity, or its segment when it has none.
+		const double speed = linear.Magnitude();
+		const Vector3 heading = speed > 0.0 ? linear : frame.Position - before.Position;
+		auto started = StartRider(capture, capture.At, heading, speed);
+		if (!started) return std::nullopt;
+		scene::WormholeRider stored;
+		stored.MouthA = capture.Into->A;
+		stored.MouthB = capture.Into->B;
+		stored.Kind = scene::WormholeRiderKind::Character;
+		stored.EntrySide = IndexOf(capture.Side);
+		stored.AuthoritySide = stored.EntrySide;
+		stored.Entry = CFrame(capture.At, frame.Rotation());
+		StoreShape(stored, *capture.Into);
+		wormhole::WormholeRider rider = started->first;
+		wormhole::RiderAxes axes = started->second;
+		const wormhole::RiderStep step =
+			AdvanceHeld(*capture.Into, rider, axes, seconds * (1.0 - capture.Fraction));
+		// A capture whose first step is lost stays a rider, as on the authority,
+		// and the next step decides.
+		wormhole::RiderStep settled = step;
+		settled.Lost = false;
+		return SettlePredicted(throat, stored, *capture.Into, rider, axes, settled, frame, linear);
+	}
+
+	bool AdoptPredictedThroat(
+		const ecs::Store &store,
+		scene::PredictedThroat &throat,
+		const scene::WormholeRiding &riding,
+		const CFrame &placed
+	) {
+		throat.Riding = false;
+		const std::vector<Pair> pairs = ResolvePairs(store);
+		const Pair *pair = FindPair(pairs, riding.MouthA, riding.MouthB);
+		if (pair == nullptr) return false;
+		throat.Rider = RiderOf(riding, *pair, placed);
+		throat.Riding = true;
+		return true;
+	}
+
+	Vector3 PredictedThroatDifference(
+		const ecs::Store &store,
+		const scene::PredictedThroat &from,
+		const Vector3 &fromPosition,
+		const scene::PredictedThroat &to,
+		const Vector3 &toPosition
+	) {
+		const Vector3 plain = fromPosition - toPosition;
+		if (!from.Riding || !to.Riding || from.Rider.MouthA != to.Rider.MouthA ||
+			from.Rider.MouthB != to.Rider.MouthB)
+			return plain;
+		const Double4 a = LoadRider(from.Rider).State.Position;
+		const Double4 b = LoadRider(to.Rider).State.Position;
+		const MouthSide fromSide = wormhole::SideOf(a);
+		const MouthSide toSide = wormhole::SideOf(b);
+		if (fromSide == toSide) return plain;
+		const std::vector<Pair> pairs = ResolvePairs(store);
+		const Pair *pair = FindPair(pairs, from.Rider.MouthA, from.Rider.MouthB);
+		if (pair == nullptr) return plain;
+		const Vector3 across =
+			PointFromChart(*pair, fromSide, a.Spatial()) - PointFromChart(*pair, fromSide, b.Spatial());
+		return VectorFromChart(*pair, toSide, VectorToChart(*pair, fromSide, across));
 	}
 
 	void RegisterWormholeSystems(ecs::Scheduler &scheduler) {
