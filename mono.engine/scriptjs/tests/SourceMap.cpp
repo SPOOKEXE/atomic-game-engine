@@ -127,77 +127,82 @@ TEST_CASE("an unreadable map is nothing rather than a failure", "[script][source
 	CHECK_FALSE(LoadSourceMap(directory / "junk.js.map").has_value());
 }
 
-TEST_CASE("stack frames are rewritten only where a map exists", "[script][sourcemap]") {
-	const std::filesystem::path directory = Scratch("frames");
-	const std::filesystem::path mapped = directory / "mapped.js";
-	const std::filesystem::path plain = directory / "plain.js";
+TEST_CASE("stack frames are rewritten to the source line only where a map covers them", "[script][sourcemap]") {
+	// Stack frames are rewritten only where a map exists.
+	{
+		const std::filesystem::path directory = Scratch("frames");
+		const std::filesystem::path mapped = directory / "mapped.js";
+		const std::filesystem::path plain = directory / "plain.js";
 
-	Write(
-		std::filesystem::path(mapped.string() + ".map"),
-		R"({"version":3,"file":"mapped.js","sources":["mapped.ts"],"names":[],)"
-		R"("mappings":"AAAA;AACA;AACA"})"
-	);
+		Write(
+			std::filesystem::path(mapped.string() + ".map"),
+			R"({"version":3,"file":"mapped.js","sources":["mapped.ts"],"names":[],)"
+			R"("mappings":"AAAA;AACA;AACA"})"
+		);
 
-	const std::string text = "Error: broke\n"
-							 "    at go (" +
-							 mapped.string() + ":3)\n" + "    at <eval> (" + plain.string() + ":7)\n";
+		const std::string text = "Error: broke\n"
+								 "    at go (" +
+								 mapped.string() + ":3)\n" + "    at <eval> (" + plain.string() + ":7)\n";
 
-	const std::string rewritten = MapStackFrames(text);
+		const std::string rewritten = MapStackFrames(text);
 
-	// The mapped frame names the TypeScript file and its line.
-	CHECK(rewritten.find((directory / "mapped.ts").string() + ":3") != std::string::npos);
-	CHECK(rewritten.find("mapped.js:3") == std::string::npos);
+		// The mapped frame names the TypeScript file and its line.
+		CHECK(rewritten.find((directory / "mapped.ts").string() + ":3") != std::string::npos);
+		CHECK(rewritten.find("mapped.js:3") == std::string::npos);
 
-	// **The unmapped frame is untouched**, which is what makes it safe to run
-	// this over every exception rather than only over transpiled ones.
-	CHECK(rewritten.find(plain.string() + ":7") != std::string::npos);
+		// **The unmapped frame is untouched**, which is what makes it safe to run
+		// this over every exception rather than only over transpiled ones.
+		CHECK(rewritten.find(plain.string() + ":7") != std::string::npos);
 
-	// Everything that is not a frame survives, including the message.
-	CHECK(rewritten.find("Error: broke") != std::string::npos);
-	CHECK(rewritten.find("at go (") != std::string::npos);
-	CHECK(rewritten.find("at <eval> (") != std::string::npos);
-}
+		// Everything that is not a frame survives, including the message.
+		CHECK(rewritten.find("Error: broke") != std::string::npos);
+		CHECK(rewritten.find("at go (") != std::string::npos);
+		CHECK(rewritten.find("at <eval> (") != std::string::npos);
+	}
 
-TEST_CASE("a rewritten frame drops the generated column", "[script][sourcemap]") {
-	const std::filesystem::path directory = Scratch("columns");
-	const std::filesystem::path mapped = directory / "col.js";
-	const std::filesystem::path plain = directory / "raw.js";
+	// A rewritten frame drops the generated column.
+	{
+		const std::filesystem::path directory = Scratch("columns");
+		const std::filesystem::path mapped = directory / "col.js";
+		const std::filesystem::path plain = directory / "raw.js";
 
-	Write(
-		std::filesystem::path(mapped.string() + ".map"),
-		R"({"version":3,"file":"col.js","sources":["col.ts"],"names":[],)"
-		R"("mappings":"AAAA;AACA;AACA"})"
-	);
+		Write(
+			std::filesystem::path(mapped.string() + ".map"),
+			R"({"version":3,"file":"col.js","sources":["col.ts"],"names":[],)"
+			R"("mappings":"AAAA;AACA;AACA"})"
+		);
 
-	// QuickJS prints `file:line:column`. **The column belongs to the generated
-	// file**, so carrying it onto a source line names a character that is
-	// somewhere else - which reads as precision and is not.
-	const std::string text =
-		"    at go (" + mapped.string() + ":3:15)\n" + "    at raw (" + plain.string() + ":4:22)\n";
+		// QuickJS prints `file:line:column`. **The column belongs to the generated
+		// file**, so carrying it onto a source line names a character that is
+		// somewhere else - which reads as precision and is not.
+		const std::string text =
+			"    at go (" + mapped.string() + ":3:15)\n" + "    at raw (" + plain.string() + ":4:22)\n";
 
-	const std::string rewritten = MapStackFrames(text);
+		const std::string rewritten = MapStackFrames(text);
 
-	CHECK(rewritten.find((directory / "col.ts").string() + ":3)") != std::string::npos);
-	CHECK(rewritten.find(":3:15") == std::string::npos);
+		CHECK(rewritten.find((directory / "col.ts").string() + ":3)") != std::string::npos);
+		CHECK(rewritten.find(":3:15") == std::string::npos);
 
-	// The frame that was not rewritten keeps its column, because nothing about
-	// it has moved.
-	CHECK(rewritten.find(plain.string() + ":4:22") != std::string::npos);
-}
+		// The frame that was not rewritten keeps its column, because nothing about
+		// it has moved.
+		CHECK(rewritten.find(plain.string() + ":4:22") != std::string::npos);
+	}
 
-TEST_CASE("a line the map does not cover keeps the frame it had", "[script][sourcemap]") {
-	const std::filesystem::path directory = Scratch("uncovered");
-	const std::filesystem::path generated = directory / "sparse.js";
+	// A line the map does not cover keeps the frame it had.
+	{
+		const std::filesystem::path directory = Scratch("uncovered");
+		const std::filesystem::path generated = directory / "sparse.js";
 
-	// Two generated lines mapped, and the frame below asks about the ninth.
-	Write(
-		std::filesystem::path(generated.string() + ".map"),
-		R"({"version":3,"file":"sparse.js","sources":["sparse.ts"],"names":[],)"
-		R"("mappings":"AAAA;AACA"})"
-	);
+		// Two generated lines mapped, and the frame below asks about the ninth.
+		Write(
+			std::filesystem::path(generated.string() + ".map"),
+			R"({"version":3,"file":"sparse.js","sources":["sparse.ts"],"names":[],)"
+			R"("mappings":"AAAA;AACA"})"
+		);
 
-	const std::string text = "    at <eval> (" + generated.string() + ":9)";
-	CHECK(MapStackFrames(text) == text);
+		const std::string text = "    at <eval> (" + generated.string() + ":9)";
+		CHECK(MapStackFrames(text) == text);
+	}
 }
 
 TEST_CASE("a TypeScript scene that throws names its own line", "[script][sourcemap][js]") {
