@@ -1196,6 +1196,49 @@ TEST_CASE("native heartbeat reload waits for plugin iteration", "[studio][plugin
 	CHECK(opened == 2);
 }
 
+// Stop destroys the active world and restores it from the snapshot. A Studio
+// plugin's Unloading handler must still see the world it ran against, which
+// holds a part the snapshot does not.
+TEST_CASE("stopping the active world unloads Studio plugins before destroying it", "[studio][plugins]") {
+	engine::scene::EnsureClassTree();
+	engine::parallel::Jobs::Start(1);
+	Folder folder;
+	const auto path = folder.Root / "config" / "plugins" / "stop-unload";
+	std::filesystem::create_directories(path);
+	std::ofstream(path / "plugin.json") << R"({"name":"Stop Unload"})";
+	std::ofstream(path / "main.luau")
+		<< "plugin.Unloading:Connect(function()\n"
+		   "\tplugin:SetSetting('runOnly', workspace:FindFirstChild('RunOnly') ~= nil)\n"
+		   "end)\n";
+
+	studio::Editor editor;
+	editor.Universe = std::make_unique<engine::world::Universe>();
+	editor.Active = editor.Universe->Create({.Name = Name("stop-unload")});
+	editor.SelectionWorld = editor.Active;
+	editor.Universe->Enter(editor.Active, [](Store &store) {
+		(void)engine::scene::InstallServices(store);
+		(void)engine::gui::InstallGuiServices(store);
+	});
+	editor.LoadPlugins();
+	REQUIRE(editor.ScriptPlugins.size() == 1);
+	INFO(editor.ScriptPlugins.front().Error);
+	REQUIRE(editor.ScriptPlugins.front().Running);
+
+	REQUIRE(editor.BeginRun(editor.Active, studio::RunMode::Server));
+	editor.Universe->Enter(editor.Active, [](Store &store) {
+		REQUIRE(store.SetParent(
+			store.CreateInstance(engine::scene::PartClass(), "RunOnly"), engine::scene::WorkspaceOf(store)
+		));
+	});
+	editor.EndRun(editor.Active);
+
+	REQUIRE(editor.ScriptPlugins.size() == 1);
+	CHECK(editor.ScriptPlugins.front().Running);
+	std::ifstream settings(studio::PluginSettingsPath(editor.ScriptPlugins.front()));
+	REQUIRE(settings);
+	CHECK(nlohmann::json::parse(settings).at("runOnly") == true);
+}
+
 TEST_CASE("playtest plugin close reload waits for world removal", "[studio][plugins]") {
 	engine::scene::EnsureClassTree();
 	Folder folder;
