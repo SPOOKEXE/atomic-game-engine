@@ -29,69 +29,55 @@ TEST_CASE("a face normal is Roblox's, including which way front points", "[scene
 	CHECK(NormalOf(NormalId::Bottom) == Vector3{0.0f, -1.0f, 0.0f});
 }
 
-TEST_CASE("the camera is mirrored through the face it is parented to", "[scene][surfacecameras]") {
-	Mirror mirror;
+TEST_CASE("aiming mirrors the camera through the face it is parented to, and slots the pane", "[scene][surfacecameras]") {
+	{
+		Mirror mirror;
+		// Requiring `Surface` to be set by hand as well as parenting the camera
+		// would record one fact twice, and its failure is a camera rendering
+		// into a texture nothing samples.
+		REQUIRE(mirror.World.Get<Visual>(mirror.Pane)->Surface == -1);
+		REQUIRE(AimSurfaceCameras(mirror.World) == 1);
+		CHECK(mirror.World.Get<Visual>(mirror.Pane)->Surface == 0);
 
-	REQUIRE(AimSurfaceCameras(mirror.World) == 1);
+		// The pane is at the origin with a half extent of 0.2 along Z, facing
+		// -Z, so the face is at z = -0.2 and the eye at z = 20 is 20.2 in front
+		// of it: the reflection lands 20.2 behind at z = -20.4. Worked through
+		// by hand, not copied from a run.
+		const Vector3 placed = mirror.Placed();
+		CHECK_THAT(placed.X, Catch::Matchers::WithinAbs(0.0f, TOLERANCE));
+		CHECK_THAT(placed.Y, Catch::Matchers::WithinAbs(0.0f, TOLERANCE));
+		CHECK_THAT(placed.Z, Catch::Matchers::WithinAbs(-20.4f, TOLERANCE));
 
-	// The pane is at the origin with a *half* extent of 0.2 along Z, facing -Z.
-	// So the face is at z = -0.2 and the eye at z = 20 is 20.2 in front of it,
-	// which puts the reflection 20.2 behind at z = -20.4.
-	//
-	// Worked through rather than copied from the run: this expectation was
-	// written as -20.2 first, by halving the half extent again. A number taken
-	// from what the code printed would have agreed with the code about a mistake
-	// they were both making.
-	const Vector3 placed = mirror.Placed();
-	CHECK_THAT(placed.X, Catch::Matchers::WithinAbs(0.0f, TOLERANCE));
-	CHECK_THAT(placed.Y, Catch::Matchers::WithinAbs(0.0f, TOLERANCE));
-	CHECK_THAT(placed.Z, Catch::Matchers::WithinAbs(-20.4f, TOLERANCE));
+		// Aimed, not merely placed: identity looks down -Z, so a camera behind
+		// the pane would face away from it. It must look back at the face.
+		CHECK(mirror.World.Get<Transform>(mirror.Reflection)->Frame.LookVector().Z > 0.9f);
 
-	// **Aimed, not merely placed.** Identity rotation looks down -Z, so a camera
-	// put behind the pane would face *away* from it and render empty space -
-	// which is what the first hand-written version of this did. It must look
-	// back towards the face.
-	const CFrame &frame = mirror.World.Get<Transform>(mirror.Reflection)->Frame;
-	CHECK(frame.LookVector().Z > 0.9f);
-}
-
-TEST_CASE("a temporary view eye aims mirrors without moving the camera", "[scene][surfacecameras]") {
-	Mirror mirror;
-	mirror.World.SetResource(engine::scene::ViewEye{mirror.Eye, CFrame(Vector3{2.0f, 0.0f, 10.0f})});
-	REQUIRE(AimSurfaceCameras(mirror.World) == 1);
-	CHECK_THAT(mirror.Placed().X, Catch::Matchers::WithinAbs(2.0f, TOLERANCE));
-	CHECK_THAT(mirror.Placed().Z, Catch::Matchers::WithinAbs(-10.4f, TOLERANCE));
-	CHECK(mirror.World.Get<Transform>(mirror.Eye)->Frame.Position == Vector3{0.0f, 0.0f, 20.0f});
-	CHECK(mirror.World.Resource<ActiveCamera>()->Entity == mirror.Eye);
-}
-
-TEST_CASE("the plane sits at the half extent, not the full one", "[scene][surfacecameras]") {
-	// `Bounds::HalfExtent` is half of a full extent - the whole reason `Size` is
-	// a conversion rather than a member pointer. A plane placed at the full
-	// extent sits a whole part outside the part it belongs to, and the
-	// reflection lands nowhere near the pane.
-	Mirror mirror(NormalId::Top);
-
-	REQUIRE(AimSurfaceCameras(mirror.World) == 1);
-
-	// Face at y = +4.5, eye at y = 0 - so 4.5 below it, and the reflection 4.5
-	// above at y = 9. A full-extent plane would put it at y = 18.
-	CHECK_THAT(mirror.Placed().Y, Catch::Matchers::WithinAbs(9.0f, TOLERANCE));
-}
-
-TEST_CASE("aiming tells the part which surface it shows", "[scene][surfacecameras]") {
-	Mirror mirror;
-
-	// **The step that makes this an instance rather than a configuration.**
-	// Requiring `Surface` to be set by hand as well as parenting the camera is
-	// one fact recorded twice, and its failure mode is a camera rendering
-	// perfectly into a texture nothing samples - which looks exactly like a
-	// mirror that does not work.
-	REQUIRE(mirror.World.Get<Visual>(mirror.Pane)->Surface == -1);
-
-	AimSurfaceCameras(mirror.World);
-
-	CHECK(mirror.World.Get<Visual>(mirror.Pane)->Surface == 0);
+		// A temporary view eye aims mirrors without moving the camera.
+		mirror.World.SetResource(engine::scene::ViewEye{mirror.Eye, CFrame(Vector3{2.0f, 0.0f, 10.0f})});
+		REQUIRE(AimSurfaceCameras(mirror.World) == 1);
+		CHECK_THAT(mirror.Placed().X, Catch::Matchers::WithinAbs(2.0f, TOLERANCE));
+		CHECK_THAT(mirror.Placed().Z, Catch::Matchers::WithinAbs(-10.4f, TOLERANCE));
+		CHECK(mirror.World.Get<Transform>(mirror.Eye)->Frame.Position == Vector3{0.0f, 0.0f, 20.0f});
+		CHECK(mirror.World.Resource<ActiveCamera>()->Entity == mirror.Eye);
+	}
+	{
+		// The plane sits at the half extent. Face at y = +4.5, eye at y = 0, so
+		// the reflection is at y = 9; a full-extent plane would put it at 18.
+		Mirror mirror(NormalId::Top);
+		REQUIRE(AimSurfaceCameras(mirror.World) == 1);
+		CHECK_THAT(mirror.Placed().Y, Catch::Matchers::WithinAbs(9.0f, TOLERANCE));
+	}
+	{
+		// A pane turned a quarter turn about Y faces -X, and the reflection
+		// follows the part's own axis. The eye is in front of the turned face
+		// at x = -20; the face is at x = -0.2, so the reflection lands at
+		// -20 + 2 * 19.8, and nothing moves along Z.
+		Mirror mirror(NormalId::Front, CFrame(Vector3::Zero, CFrame::Angles(0.0f, 1.5707963f, 0.0f).Rotation()));
+		mirror.World.GetMutable<Transform>(mirror.Eye)->Frame = CFrame(Vector3{-20.0f, 0.0f, 0.0f});
+		REQUIRE(AimSurfaceCameras(mirror.World) == 1);
+		CHECK_THAT(mirror.Placed().X, Catch::Matchers::WithinAbs(19.6f, TOLERANCE));
+		CHECK_THAT(mirror.Placed().Z, Catch::Matchers::WithinAbs(0.0f, TOLERANCE));
+	}
 }
 
 TEST_CASE("the clip plane is the pane itself, not a near plane pushed out to it", "[scene][surfacecameras]") {
@@ -624,214 +610,115 @@ TEST_CASE(
 	CHECK_THAT(square->Left + square->Right, Catch::Matchers::WithinAbs(0.0f, TOLERANCE));
 }
 
-TEST_CASE("a pane in the plane of the viewer draws nothing", "[scene][surfacecameras]") {
-	// **D00027's closure, and it replaces what this case used to assert.** It
-	// used to put the viewer exactly in the glass and require a *clamped* frustum
-	// - a reflection covering half a turn, which no projection covers and which
-	// `tan` answers with infinity. Clamping produced a finite matrix for a view
-	// nobody can see: a pane edge-on subtends no pixels.
-	//
-	// So the answer is now that there is no reflection to draw, which is what
-	// removes the flash rather than bounding it - see `EDGE_ON_MARGIN`.
-	Mirror mirror;
-	mirror.World.GetMutable<Transform>(mirror.Eye)->Frame = CFrame(Vector3{0.0f, 0.0f, -0.2f});
-
-	CHECK(AimSurfaceCameras(mirror.World) == 0);
-
-	// **The pane has to be told, not merely the camera.** A surface left holding
-	// its slot goes on sampling whatever was last rendered into it, which is a
-	// frozen reflection rather than a blank one - worse than the bug, because it
-	// is a picture of somewhere the viewer is no longer standing.
-	const Visual *pane = mirror.World.Get<Visual>(mirror.Pane);
-	REQUIRE(pane != nullptr);
-	CHECK(pane->Surface == -1);
-}
-
-TEST_CASE("a pane whose camera is gone stops sampling its slot", "[scene][surfacecameras]") {
-	// **A mirror deleted in the editor leaves its pane behind.** The walk only
-	// visits live `SurfaceCamera` rows, so nothing would visit that pane again
-	// and the slot it was handed would be the last thing it was told - while the
-	// renderer's texture for that slot still holds the frame the camera drew.
-	// The result is a frozen reflection of a room the viewer has walked out of,
-	// standing exactly where the mirror was. Same failure as the edge-on band
-	// above, by a different route.
-	Mirror mirror;
-
-	REQUIRE(AimSurfaceCameras(mirror.World) == 1);
-	REQUIRE(mirror.World.Get<Visual>(mirror.Pane)->Surface == 0);
-
-	mirror.World.DestroyInstance(mirror.Reflection);
-
-	CHECK(AimSurfaceCameras(mirror.World) == 0);
-
-	const Visual *pane = mirror.World.Get<Visual>(mirror.Pane);
-	REQUIRE(pane != nullptr);
-	CHECK(pane->Surface == -1);
-}
-
-TEST_CASE("a pane whose camera component was removed stops sampling", "[scene][surfacecameras]") {
-	// The other route to the same state, and it is the one `Part.cpp` takes when
-	// a script drops `SurfaceSize` below a texel: the instance stays, the
-	// `SurfaceCamera` row goes. Nothing is destroyed, so a fix that hung off
-	// entity destruction would miss this entirely.
-	Mirror mirror;
-
-	REQUIRE(AimSurfaceCameras(mirror.World) == 1);
-	REQUIRE(mirror.World.Get<Visual>(mirror.Pane)->Surface == 0);
-
-	mirror.World.Remove<SurfaceCamera>(mirror.Reflection);
-
-	CHECK(AimSurfaceCameras(mirror.World) == 0);
-	CHECK(mirror.World.Get<Visual>(mirror.Pane)->Surface == -1);
-}
-
-TEST_CASE("a world that loses its viewer leaves its panes alone", "[scene][surfacecameras]") {
-	// **The deliberate hole in the sweep, asserted so it stays deliberate.**
-	// With no active camera the aim returns before it can hand anything out, and
-	// it does *not* release the panes: a world with no viewer draws nothing, so
-	// there is no picture for a pane to be stuck showing. A replica between
-	// connecting and spawning its camera sits in exactly this state while the
-	// authority is still sending it `Visual` rows carrying the slot, and a clear
-	// here would fight the wire once per snapshot for a frame nobody renders.
-	// `RenderView` will not sample a slot nothing claimed, which is what covers
-	// a world that never gets a viewer back.
-	Mirror mirror;
-
-	REQUIRE(AimSurfaceCameras(mirror.World) == 1);
-	REQUIRE(mirror.World.Get<Visual>(mirror.Pane)->Surface == 0);
-
-	mirror.World.DestroyInstance(mirror.Eye);
-
-	CHECK(AimSurfaceCameras(mirror.World) == 0);
-	CHECK(mirror.World.Get<Visual>(mirror.Pane)->Surface == 0);
-}
-
-TEST_CASE("a live mirror keeps its slot across repeated aims", "[scene][surfacecameras]") {
-	// The other half of the release, and the reason it is counted before it
-	// sweeps: a pane that is still aimed at must survive every frame. A sweep
-	// that cleared on the strength of "this pane holds a slot" alone would blank
-	// every working mirror in the engine on the frame after it started drawing.
-	Mirror mirror;
-
-	for (int frame = 0; frame < 4; frame++) {
+TEST_CASE("a pane edge-on to the viewer draws nothing, and one just clear stays finite", "[scene][surfacecameras]") {
+	{
+		// A viewer in the glass sees a pane that subtends no pixels, and `tan`
+		// answers the half-turn reflection with infinity, so there is no
+		// reflection to draw (see `EDGE_ON_MARGIN`). The pane is told too: a
+		// pane left holding its slot shows a frozen reflection.
+		Mirror mirror;
+		mirror.World.GetMutable<Transform>(mirror.Eye)->Frame = CFrame(Vector3{0.0f, 0.0f, -0.2f});
+		CHECK(AimSurfaceCameras(mirror.World) == 0);
+		CHECK(mirror.World.Get<Visual>(mirror.Pane)->Surface == -1);
+	}
+	{
+		// Just outside the band the subtended angle is enormous, and the fit
+		// has to stay finite rather than spread infinities into every bound.
+		Mirror mirror;
+		mirror.World.GetMutable<Transform>(mirror.Eye)->Frame = CFrame(Vector3{0.0f, 0.0f, -0.55f});
 		REQUIRE(AimSurfaceCameras(mirror.World) == 1);
-		CHECK(mirror.World.Get<Visual>(mirror.Pane)->Surface == 0);
-		CHECK(mirror.World.Get<SurfaceCamera>(mirror.Reflection)->Surface == 0);
+		const Camera *lens = mirror.World.Get<Camera>(mirror.Reflection);
+		REQUIRE(lens != nullptr);
+		CHECK(std::isfinite(lens->FieldOfViewRadians));
+		CHECK(lens->FieldOfViewRadians > 0.0f);
+		CHECK(lens->FieldOfViewRadians < 3.1415926f);
 	}
 }
 
-TEST_CASE("a pane just clear of the plane still fits a finite frustum", "[scene][surfacecameras]") {
-	// The other side of `EDGE_ON_MARGIN`, so the clamp that case used to test is
-	// still covered where it still applies. Just outside the band the viewer is
-	// nearly level with the pane, the subtended angle is enormous, and the fit
-	// has to stay finite rather than spreading infinities into every bound
-	// derived from it.
-	Mirror mirror;
-	mirror.World.GetMutable<Transform>(mirror.Eye)->Frame = CFrame(Vector3{0.0f, 0.0f, -0.55f});
+TEST_CASE("a pane holds its slot while aimed and releases it when its camera goes", "[scene][surfacecameras]") {
+	{
+		// A pane still aimed at survives every frame. A sweep that cleared on
+		// "this pane holds a slot" alone would blank every working mirror.
+		Mirror mirror;
+		for (int frame = 0; frame < 4; frame++) {
+			REQUIRE(AimSurfaceCameras(mirror.World) == 1);
+			CHECK(mirror.World.Get<Visual>(mirror.Pane)->Surface == 0);
+			CHECK(mirror.World.Get<SurfaceCamera>(mirror.Reflection)->Surface == 0);
+		}
 
-	REQUIRE(AimSurfaceCameras(mirror.World) == 1);
-
-	const Camera *lens = mirror.World.Get<Camera>(mirror.Reflection);
-	REQUIRE(lens != nullptr);
-	CHECK(std::isfinite(lens->FieldOfViewRadians));
-	CHECK(lens->FieldOfViewRadians > 0.0f);
-	CHECK(lens->FieldOfViewRadians < 3.1415926f);
+		// A mirror deleted in the editor leaves its pane behind, and nothing
+		// else visits that pane again. Left holding the slot it would show a
+		// frozen reflection of a room the viewer has walked out of.
+		mirror.World.DestroyInstance(mirror.Reflection);
+		CHECK(AimSurfaceCameras(mirror.World) == 0);
+		CHECK(mirror.World.Get<Visual>(mirror.Pane)->Surface == -1);
+	}
+	{
+		// The other route: a script drops `SurfaceSize` below a texel, the
+		// instance stays and the `SurfaceCamera` row goes. Nothing is destroyed.
+		Mirror mirror;
+		REQUIRE(AimSurfaceCameras(mirror.World) == 1);
+		mirror.World.Remove<SurfaceCamera>(mirror.Reflection);
+		CHECK(AimSurfaceCameras(mirror.World) == 0);
+		CHECK(mirror.World.Get<Visual>(mirror.Pane)->Surface == -1);
+	}
+	{
+		// A world that loses its viewer leaves its panes alone, deliberately: it
+		// draws nothing, so no picture is stuck, and a replica waiting for its
+		// camera would otherwise fight the wire's `Visual` rows every snapshot.
+		Mirror mirror;
+		REQUIRE(AimSurfaceCameras(mirror.World) == 1);
+		mirror.World.DestroyInstance(mirror.Eye);
+		CHECK(AimSurfaceCameras(mirror.World) == 0);
+		CHECK(mirror.World.Get<Visual>(mirror.Pane)->Surface == 0);
+	}
+	{
+		// With no active camera at all there is nothing to reflect, rather than
+		// a reflection aimed somewhere arbitrary.
+		Mirror mirror;
+		mirror.World.SetResource(ActiveCamera{});
+		CHECK(AimSurfaceCameras(mirror.World) == 0);
+	}
 }
 
-TEST_CASE("a camera with no part parent is left where it was put", "[scene][surfacecameras]") {
-	Mirror mirror;
-
-	// The script-authored arrangement, which still works: this adds a way to
-	// place a surface camera and takes none away.
-	const CFrame placed(Vector3{3.0f, 4.0f, 5.0f});
-	mirror.World.SetParent(mirror.Reflection, engine::ecs::NULL_ENTITY);
-	mirror.World.Set<Transform>(mirror.Reflection, Transform{placed});
-
-	CHECK(AimSurfaceCameras(mirror.World) == 0);
-	CHECK(mirror.Placed() == placed.Position);
-}
-
-TEST_CASE("a rotated pane reflects along the way it actually faces", "[scene][surfacecameras]") {
-	// Turned a quarter turn about Y, so the front face now looks down -X and the
-	// reflection has to follow it. A version that used the world axis rather
-	// than the part's own would put the camera behind where the pane used to be.
-	Mirror mirror(NormalId::Front, CFrame(Vector3::Zero, CFrame::Angles(0.0f, 1.5707963f, 0.0f).Rotation()));
-
-	// **The eye is moved in front of the turned pane, which the original of this
-	// case did not do.** It left the viewer at +Z, and the rotated normal is -X -
-	// so the eye was exactly *level* with the plane, the mirrored position was
-	// the eye itself, and the assertion "Z did not move" passed for a reflection
-	// that was never computed. Since `EDGE_ON_MARGIN` that arrangement draws
-	// nothing, which is what turned this into a failure and showed up the
-	// fixture.
-	mirror.World.GetMutable<Transform>(mirror.Eye)->Frame = CFrame(Vector3{-20.0f, 0.0f, 0.0f});
-
-	REQUIRE(AimSurfaceCameras(mirror.World) == 1);
-
-	// The face is at x = -0.2 and the eye 19.8 in front of it, so the reflection
-	// lands the same distance behind: -20 + 2 × 19.8. **The real assertion is
-	// still that nothing moved along Z** - a version reflecting through the world
-	// axis rather than the part's own would have swung the camera along it.
-	CHECK_THAT(mirror.Placed().X, Catch::Matchers::WithinAbs(19.6f, TOLERANCE));
-	CHECK_THAT(mirror.Placed().Z, Catch::Matchers::WithinAbs(0.0f, TOLERANCE));
-}
-
-TEST_CASE("the face marker lies on the face the camera projects off", "[scene][surfacecameras]") {
+TEST_CASE("the face marker lies on the face the camera projects off, and only when it has one", "[scene][surfacecameras]") {
 	Mirror mirror;
 
 	std::vector<engine::scene::DrawInstance> list;
 	REQUIRE(engine::scene::AppendSurfaceFaceMarkers(mirror.World, list) == 1);
 	REQUIRE(list.size() == 1);
 
-	// The same plane the reflection is computed through - face at z = -0.2 -
-	// pushed one thickness clear of it so the two do not z-fight. **The sign is
-	// the whole assertion**: a marker at z = +0.2 would be sitting on the back
-	// of the pane, which is a debugging aid that points at the wrong face and is
-	// worse than none at all.
+	// The plane the reflection is computed through, face at z = -0.2, pushed
+	// one thickness clear so the two do not z-fight. A marker at z = +0.2 would
+	// sit on the back of the pane and point at the wrong face.
 	const engine::scene::DrawInstance &marker = list.front();
 	CHECK_THAT(marker.Frame.Position.X, Catch::Matchers::WithinAbs(0.0f, TOLERANCE));
 	CHECK_THAT(marker.Frame.Position.Y, Catch::Matchers::WithinAbs(0.0f, TOLERANCE));
 	CHECK(marker.Frame.Position.Z < -0.2f);
 
-	// Along the pane's *longer* in-plane axis - 8 wide against 4.5 tall - and
-	// thin on the other two. A bar across the short axis is a dash somebody has
-	// to look for.
+	// Along the pane's longer in-plane axis, 8 wide against 4.5 tall, and thin
+	// on the other two.
 	CHECK(marker.HalfExtent.X > marker.HalfExtent.Y);
 	CHECK(marker.HalfExtent.X > marker.HalfExtent.Z);
 	CHECK(marker.HalfExtent.X < 8.0f);
 
-	// Blended, and that is load-bearing rather than cosmetic: the surface pass
-	// draws only the opaque head, so an opaque marker would appear across the
-	// glass inside every other mirror in the scene. It casts nothing for the
-	// matching reason - a bar on the floor describes the scene it is meant to be
-	// describing.
+	// Blended, because the surface pass draws only the opaque head and an
+	// opaque marker would appear inside every other mirror; and it casts
+	// nothing.
 	CHECK(marker.Transparency > 0.0f);
 	CHECK(marker.Surface == -1);
 	CHECK_FALSE(marker.CastShadow);
-}
 
-TEST_CASE("a camera with no face gets no marker", "[scene][surfacecameras]") {
-	Mirror mirror;
+	// A camera with no part parent is the script-authored arrangement: it is
+	// left where it was put, and has no face to mark.
+	const CFrame placed(Vector3{3.0f, 4.0f, 5.0f});
 	mirror.World.SetParent(mirror.Reflection, engine::ecs::NULL_ENTITY);
-
-	// The same answer `AimSurfaceCameras` gives for the same arrangement, and it
-	// has to be: a marker drawn for a camera that is not projecting off anything
-	// would be describing a face that does not exist.
-	std::vector<engine::scene::DrawInstance> list;
+	mirror.World.Set<Transform>(mirror.Reflection, Transform{placed});
+	CHECK(AimSurfaceCameras(mirror.World) == 0);
+	CHECK(mirror.Placed() == placed.Position);
+	list.clear();
 	CHECK(engine::scene::AppendSurfaceFaceMarkers(mirror.World, list) == 0);
 	CHECK(list.empty());
-}
-
-TEST_CASE("a world with no active camera has nothing to reflect", "[scene][surfacecameras]") {
-	Mirror mirror;
-
-	// A mirror shows the viewer's world, so a world nobody is looking at has no
-	// reflection to compute rather than a default one. Refusing to guess is what
-	// stops a surface camera being aimed somewhere arbitrary and then looking
-	// like it was aimed wrong.
-	mirror.World.SetResource(ActiveCamera{});
-
-	CHECK(AimSurfaceCameras(mirror.World) == 0);
 }
 
 TEST_CASE("the reflection follows the eye that is live when it is aimed", "[scene][surfacecameras]") {
