@@ -2422,6 +2422,7 @@
 				{"kind":"property","name":"InvalidationRevision","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"LightColor","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
 				{"kind":"property","name":"LightDirection","type":"Vector3","writable":true,"valueType":"Vector3","storage":"field"},
+				{"kind":"property","name":"PhysicsEnabled","type":"boolean","writable":true,"valueType":"bool","storage":"computed"},
 				{"kind":"property","name":"ResolutionScale","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"UpdateEveryFrames","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"UpdateMode","type":"Enum.ViewportUpdateMode","writable":true,"valueType":"Enum.ViewportUpdateMode","storage":"field"}

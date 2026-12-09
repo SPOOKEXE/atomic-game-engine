@@ -3751,6 +3751,7 @@ declare interface ViewportFrame extends GuiObject {
 	InvalidationRevision: number;
 	LightColor: Color3;
 	LightDirection: Vector3;
+	PhysicsEnabled: boolean;
 	ResolutionScale: number;
 	UpdateEveryFrames: number;
 	UpdateMode: Enum.ViewportUpdateMode;

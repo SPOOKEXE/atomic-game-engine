@@ -4013,6 +4013,7 @@
 				{"name": "NextSelectionRight", "type": "Instance", "kind": "field", "bytes": 8, "writable": true, "nullable": false, "reads": ["gui.Selection"], "writes": ["gui.Selection"]},
 				{"name": "NextSelectionUp", "type": "Instance", "kind": "field", "bytes": 8, "writable": true, "nullable": false, "reads": ["gui.Selection"], "writes": ["gui.Selection"]},
 				{"name": "Parent", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["ecs.Hierarchy"], "writes": ["ecs.Hierarchy"]},
+				{"name": "PhysicsEnabled", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["gui.ViewportPhysicsEnabled"], "writes": ["gui.ViewportPhysicsEnabled"]},
 				{"name": "Position", "type": "UDim2", "kind": "field", "bytes": 16, "writable": true, "nullable": false, "reads": ["gui.Element"], "writes": ["gui.Element"]},
 				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
 				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
