@@ -12,6 +12,8 @@
 
 #include "SurfaceCamerasFixture.hpp"
 
+#include <engine/scene/WorldMembership.hpp>
+
 TEST_SUITE_ID("engine.scene.surfacecameras")
 
 TEST_CASE("a face normal is Roblox's, including which way front points", "[scene][surfacecameras]") {
@@ -1114,4 +1116,40 @@ TEST_CASE("a one-sided mirror renders nothing for a viewer behind its face", "[s
 	mirror.World.GetMutable<Transform>(mirror.Eye)->Frame = CFrame(Vector3{0.0f, 0.0f, -20.0f});
 	CHECK(AimSurfaceCameras(mirror.World) == 1);
 	CHECK(engine::scene::ReflectCamera(panes[0], CFrame(Vector3{0.0f, 0.0f, -20.0f}), {}).Renders);
+}
+
+// A mirror kept in storage is a template: it takes no slot and no pane, so a
+// game's stored copies never push a Workspace mirror past the slot limit.
+TEST_CASE("a surface camera in storage takes no slot and no pane", "[scene][surfacecameras]") {
+	Mirror mirror;
+	const Entity workspace = engine::scene::InstallServices(mirror.World);
+	REQUIRE(mirror.World.SetParent(mirror.Pane, workspace));
+	const Entity storage = engine::scene::ServiceOf(
+		mirror.World, engine::ecs::Classes::Find(engine::core::Name("ServerStorage"))
+	);
+
+	const Entity stored =
+		mirror.World.CreateInstance(engine::ecs::Classes::Find(engine::core::Name("Part")), "Stored");
+	mirror.World.Set<Transform>(stored, Transform{CFrame(Vector3::Zero)});
+	mirror.World.Set<Bounds>(stored, Bounds{Vector3{8.0f, 4.5f, 0.2f}});
+	REQUIRE(mirror.World.SetParent(stored, storage));
+	const Entity camera = mirror.World.CreateInstance(
+		engine::ecs::Classes::Find(engine::core::Name("SurfaceCamera")), "Template"
+	);
+	mirror.World.Set<SurfaceCamera>(camera, SurfaceCamera{});
+	REQUIRE(mirror.World.SetParent(camera, stored));
+	engine::scene::SyncWorldMembership(mirror.World);
+
+	std::vector<engine::scene::SurfaceSlot> slots;
+	CHECK(engine::scene::GatherSurfaceSlots(mirror.World, slots) == 1);
+	CHECK(slots.front().Camera == mirror.Reflection);
+	std::vector<engine::scene::SurfacePane> panes;
+	CHECK(engine::scene::GatherSurfacePanes(mirror.World, panes) == 1);
+	CHECK(AimSurfaceCameras(mirror.World) == 1);
+	CHECK(mirror.World.Get<Visual>(stored)->Surface == -1);
+
+	// Brought into Workspace, it is a mirror like any other.
+	REQUIRE(mirror.World.SetParent(stored, workspace));
+	engine::scene::SyncWorldMembership(mirror.World);
+	CHECK(engine::scene::GatherSurfaceSlots(mirror.World, slots) == 2);
 }

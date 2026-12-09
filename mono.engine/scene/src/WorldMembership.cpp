@@ -253,6 +253,7 @@ namespace engine::scene {
 				 "collect-instances",
 				 "collect-replicated",
 				 "evaluate-animations",
+				 "resolve-attachments",
 				 "resolve-bones"},
 				{"script-render-stepped"}
 			}
