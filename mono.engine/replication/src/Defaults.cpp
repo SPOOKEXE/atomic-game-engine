@@ -354,6 +354,17 @@ namespace engine::replication {
 			return true;
 		}
 
+		// **A wet surface's runtime state, kept by each machine.** The strokes
+		// ring, the scripted drops and the reading are written by this machine's
+		// own `Splash`, `Wipe`, `SetDrops` and wetness sampling, and their
+		// serialisers write nothing ("never saved and never sent"). The strokes
+		// ring is 900 bytes, more than a delta message holds, so treating it as
+		// shared logged a refusal on every change.
+		if (component == "scene.SurfaceWetnessStrokes" || component == "scene.SurfaceWetnessDrops" ||
+			component == "scene.SurfaceWetnessReading") {
+			return true;
+		}
+
 		// **Derived every frame on whichever machine draws.** A previous
 		// transform is what interpolation is measured from and the client builds
 		// its own in `replication::SnapshotBuffer`; the render gate is computed
@@ -379,8 +390,8 @@ namespace engine::replication {
 		// The world-membership marker and its memo, for the same two reasons:
 		// every host derives its own from its own tree, and an arriving memo
 		// would let the first `SyncWorldMembership` skip a walk it owes.
-		if (component == "scene.OutsideWorld" || component == "scene.WorldMembershipMemo" ||
-			component == "scene.SplitCollisionCell") {
+		if (component == "scene.OutsideWorld" || component == "scene.Unpresented" ||
+			component == "scene.WorldMembershipMemo" || component == "scene.SplitCollisionCell") {
 			return true;
 		}
 

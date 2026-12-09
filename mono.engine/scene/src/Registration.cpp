@@ -2140,6 +2140,7 @@ namespace engine::scene {
 		// carries the same argument from the receiving end.
 		ecs::Components::Register<Rendered>("scene.Rendered");
 		ecs::Components::Register<OutsideWorld>("scene.OutsideWorld");
+		ecs::Components::Register<Unpresented>("scene.Unpresented");
 		// Cut from the owner's mesh on every host; see `SyncSplitCollision`.
 		ecs::Components::Register<SplitCollisionCell>("scene.SplitCollisionCell");
 

@@ -365,6 +365,7 @@ state until v0.19.
 | `scene.TrackedVertex` | 4 | 4 | yes | yes | . | . | One vertex index of its parent MeshTracker's mesh. Its world position, normal, UV, colour and PBR values are computed when read. |
 | `scene.Transform` | 28 | 4 | yes | yes | . | 10 | Where a thing is: a world-space CFrame, never relative to a parent. The component almost every system reads. |
 | `scene.Transient` | 0 | 1 | . | . | . | . | Marks a viewer-owned subtree omitted from authored game saves, so local viewport state cannot become shared world content. |
+| `scene.Unpresented` | 0 | 1 | . | . | . | . | Tag on an instance that is neither in `Workspace` nor a `ViewportFrame` or inside one: never shown, so nothing animates or skins it. Derived by `SyncWorldMembership` on each host; never authored, saved or replicated. |
 | `scene.UpdateCadence` | 64 | 8 | yes | . | yes | . | Per-subject fixed-tick intervals and maximum staleness for each update domain, with stable phase identity, owner, revision and criticality policy. |
 | `scene.UpdateCadenceState` | 224 | 8 | yes | . | . | . | Authority-owned last-commit state for each update domain, including consumed revisions, generation, interval, phase and demotion hold. |
 | `scene.Vector3Value` | 12 | 4 | yes | yes | . | . | The vector stored by a `Vector3Value` instance. |
@@ -454,4 +455,4 @@ state until v0.19.
 
 ---
 
-367 components registered by the engine, 0 without a purpose line.
+368 components registered by the engine, 0 without a purpose line.

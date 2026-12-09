@@ -9,6 +9,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/game/RootMotion.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
@@ -209,7 +210,10 @@ namespace engine::game {
 
 		// Gathered first and applied after, so no placement changes under the walk.
 		std::vector<RigMove> moves;
-		store.Each<const scene::Animator>([&](ecs::Entity animator, const scene::Animator &driver) {
+		// Root motion moves a rig in Workspace; a template in storage holds still.
+		store.Query<const scene::Animator>().Without<scene::OutsideWorld>().Each([&](ecs::Entity animator,
+																					 const scene::Animator
+																						 &driver) {
 			if (!driver.RootMotion || !(driver.RootMotionWeight > 0.0f)) {
 				return;
 			}

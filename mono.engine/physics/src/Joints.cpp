@@ -14,6 +14,7 @@
 #include <engine/scene/Constraints.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/WorldMembership.hpp>
 
 #include <glm/gtc/quaternion.hpp>
 
@@ -111,12 +112,11 @@ namespace engine::physics {
 			float Fixed = 0.0f;
 		};
 
-		bool UnderWorkspace(ecs::Store &store, Entity entity, Entity workspace) {
-			for (Entity parent = entity; parent != NULL_ENTITY; parent = store.ParentOf(parent)) {
-				ChargePhysicsWork(store, PhysicsWorkStage::Welds, 1);
-				if (parent == workspace) return true;
-			}
-			return false;
+		// Whether `entity` is an instance in Workspace, read from the
+		// membership marker rather than an ancestor walk.
+		bool InWorld(ecs::Store &store, Entity entity) {
+			ChargePhysicsWork(store, PhysicsWorkStage::Welds, 1);
+			return store.Has<ecs::Hierarchy>(entity) && !store.Has<scene::OutsideWorld>(entity);
 		}
 
 		float JointComponent(const Vector3 &vector, size_t index) {
@@ -496,29 +496,32 @@ namespace engine::physics {
 		state.AnchorsNext.clear();
 
 		std::vector<ActiveJoint> joints;
-		store.Each<const scene::Constraint>([&](Entity owner, const scene::Constraint &joint) {
-			ChargePhysicsWork(store, PhysicsWorkStage::Welds, 1);
-			Entity part0;
-			Entity part1;
-			if (!joint.Enabled || !PhysicsJointAdmitted(store, owner) ||
-				!scene::JointBodies(store, joint, part0, part1) || part0 == part1 ||
-				!UnderWorkspace(store, owner, workspace) || !UnderWorkspace(store, part0, workspace) ||
-				(part1 != NULL_ENTITY && !UnderWorkspace(store, part1, workspace))) {
-				return;
+		// Constraints in storage are never walked; see `scene/WorldMembership.hpp`.
+		store.Query<const scene::Constraint>().Without<scene::OutsideWorld>().Each(
+			[&](Entity owner, const scene::Constraint &joint) {
+				ChargePhysicsWork(store, PhysicsWorkStage::Welds, 1);
+				Entity part0;
+				Entity part1;
+				if (!joint.Enabled || !PhysicsJointAdmitted(store, owner) ||
+					!scene::JointBodies(store, joint, part0, part1) || part0 == part1 ||
+					!InWorld(store, owner) || !InWorld(store, part0) ||
+					(part1 != NULL_ENTITY && !InWorld(store, part1))) {
+					return;
+				}
+				const scene::Attachment *attachment0 = store.Get<scene::Attachment>(joint.Attachment0);
+				const scene::Attachment *attachment1 =
+					part1 == NULL_ENTITY ? nullptr : store.Get<scene::Attachment>(joint.Attachment1);
+				if (attachment0 == nullptr || (part1 != NULL_ENTITY && attachment1 == nullptr)) {
+					return;
+				}
+				ActiveJoint active{owner, joint, part0, part1, {}, {}};
+				active.Frame0 = store.Get<scene::Transform>(part0)->Frame * attachment0->Frame;
+				if (part1 != NULL_ENTITY) {
+					active.Frame1 = store.Get<scene::Transform>(part1)->Frame * attachment1->Frame;
+				}
+				joints.push_back(active);
 			}
-			const scene::Attachment *attachment0 = store.Get<scene::Attachment>(joint.Attachment0);
-			const scene::Attachment *attachment1 =
-				part1 == NULL_ENTITY ? nullptr : store.Get<scene::Attachment>(joint.Attachment1);
-			if (attachment0 == nullptr || (part1 != NULL_ENTITY && attachment1 == nullptr)) {
-				return;
-			}
-			ActiveJoint active{owner, joint, part0, part1, {}, {}};
-			active.Frame0 = store.Get<scene::Transform>(part0)->Frame * attachment0->Frame;
-			if (part1 != NULL_ENTITY) {
-				active.Frame1 = store.Get<scene::Transform>(part1)->Frame * attachment1->Frame;
-			}
-			joints.push_back(active);
-		});
+		);
 		std::sort(joints.begin(), joints.end(), [](const ActiveJoint &a, const ActiveJoint &b) {
 			return a.Owner.Id < b.Owner.Id;
 		});

@@ -9,6 +9,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/Enums.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/CameraContinuation.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
@@ -763,7 +764,7 @@ namespace engine::scene {
 
 		panes.clear();
 
-		store.Each<const SurfaceCamera, const Camera, const Transform>(
+		store.Query<const SurfaceCamera, const Camera, const Transform>().Without<OutsideWorld>().Each(
 			[&](Entity entity, const SurfaceCamera &target, const Camera &lens, const Transform &) {
 				Face face;
 				if (!FaceOf(store, entity, target.Face, face)) {
@@ -823,7 +824,10 @@ namespace engine::scene {
 	size_t GatherSurfaceSlots(Store &store, std::vector<SurfaceSlot> &slots) {
 		ENGINE_PROFILE("gather surface slots");
 		slots.clear();
-		store.Each<const SurfaceCamera, const Camera, const Transform>(
+		// A surface camera in storage takes no slot, so templates never push a
+		// Workspace mirror past `MAX_SURFACES`. Every walk here skips the same
+		// rows, which keeps the panes, aims, slots and markers numbered alike.
+		store.Query<const SurfaceCamera, const Camera, const Transform>().Without<OutsideWorld>().Each(
 			[&](Entity entity, const SurfaceCamera &surface, const Camera &, const Transform &) {
 				Face face;
 				if (FaceOf(store, entity, surface.Face, face)) {
@@ -890,7 +894,7 @@ namespace engine::scene {
 				FrustumCorners(eyeFrame, eyeLens->FieldOfViewRadians, active->AspectRatio, eyeCorners);
 		}
 
-		store.Each<const SurfaceCamera, const Camera, const Transform>(
+		store.Query<const SurfaceCamera, const Camera, const Transform>().Without<OutsideWorld>().Each(
 			[&](Entity entity, const SurfaceCamera &target, const Camera &lens, const Transform &) {
 				Face face;
 				if (!FaceOf(store, entity, target.Face, face)) {
@@ -1064,7 +1068,7 @@ namespace engine::scene {
 
 		size_t appended = 0;
 
-		store.Each<const SurfaceCamera, const Camera, const Transform>(
+		store.Query<const SurfaceCamera, const Camera, const Transform>().Without<OutsideWorld>().Each(
 			[&](Entity entity, const SurfaceCamera &target, const Camera &, const Transform &) {
 				Face face;
 				if (!FaceOf(store, entity, target.Face, face)) {

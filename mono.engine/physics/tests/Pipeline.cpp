@@ -501,7 +501,10 @@ TEST_CASE("parts stored outside Workspace are neither indexed nor moved", "[phys
 		Collider collider;
 		collider.Extent = Vector3{0.5f, 0.5f, 0.5f};
 		store.Set<Collider>(entity, collider);
-		if (moving) store.Set<Motion>(entity, Motion{Vector3{0.0f, -5.0f, 0.0f}, Vector3::Zero});
+		if (moving) {
+			store.Set<Motion>(entity, Motion{Vector3{0.0f, -5.0f, 0.0f}, Vector3::Zero});
+			store.Set(entity, engine::scene::Simulated{});
+		}
 		REQUIRE(store.SetParent(entity, parent));
 		return entity;
 	};
@@ -511,6 +514,7 @@ TEST_CASE("parts stored outside Workspace are neither indexed nor moved", "[phys
 
 	Scheduler scheduler;
 	RegisterPhysicsSystems(scheduler);
+	engine::scene::RegisterGravitySystem(scheduler);
 	for (int tick = 0; tick < 10; tick++)
 		scheduler.Tick(store, TICK);
 
@@ -518,6 +522,9 @@ TEST_CASE("parts stored outside Workspace are neither indexed nor moved", "[phys
 	CHECK(world.StaticColliders() == 1);
 	CHECK(world.DynamicColliders() == 0);
 	CHECK(store.Get<Transform>(stored)->Frame.Position.Y == Approx(5.0f));
+	// Gravity adds nothing to a body it never moves, so it does not leave
+	// storage carrying the speed of ten ticks of falling.
+	CHECK(store.Get<Motion>(stored)->Linear.Y == Approx(-5.0f));
 
 	// Brought into the world, it simulates from the next tick.
 	REQUIRE(store.SetParent(stored, workspace));

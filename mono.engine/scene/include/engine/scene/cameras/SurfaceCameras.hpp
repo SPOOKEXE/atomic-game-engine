@@ -361,7 +361,8 @@ namespace engine::scene {
 	// shared edges of the picture.
 	inline constexpr float MIRROR_CLIP_BIAS = 0.002f;
 
-	// Every mirror pane in the world: a `SurfaceCamera` parented to a `BasePart`.
+	// Every mirror pane in the world: a `SurfaceCamera` parented to a `BasePart`
+	// and not in storage (`OutsideWorld`).
 	//
 	// **Walk order, which is archetype order, and deliberately not sorted.**
 	// `SurfacePane::Surface` is what names a pane, and it is stable across a
@@ -389,6 +390,7 @@ namespace engine::scene {
 	};
 
 	// Enumerates valid part-parented cameras in entity order without ECS writes.
+	// Cameras in storage (`OutsideWorld`) take no slot.
 	size_t GatherSurfaceSlots(ecs::Store &store, std::vector<SurfaceSlot> &slots);
 
 	// What a world says when it would rather the frame worked the depth out

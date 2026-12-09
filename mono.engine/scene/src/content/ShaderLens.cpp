@@ -94,15 +94,18 @@ namespace engine::scene {
 	size_t DemandedLensShaders(const ecs::Store &store, std::vector<core::Name> &out) {
 		out.clear();
 		auto &mutableStore = const_cast<ecs::Store &>(store);
-		mutableStore.Each<const ShaderLens>([&](ecs::Entity, const ShaderLens &lens) {
+		// Lenses and emitters in storage are never drawn, so they demand no
+		// shader compile.
+		mutableStore.Query<const ShaderLens>().Without<OutsideWorld>().Each([&](ecs::Entity,
+																				const ShaderLens &lens) {
 			if (lens.Enabled && lens.Shader.IsValid()) {
 				out.push_back(lens.Shader);
 			}
 		});
 		bool glows = false;
-		mutableStore.Each<const LightEmitter>([&](ecs::Entity, const LightEmitter &emitter) {
-			glows = glows || emitter.Enabled;
-		});
+		mutableStore.Query<const LightEmitter>().Without<OutsideWorld>().Each(
+			[&](ecs::Entity, const LightEmitter &emitter) { glows = glows || emitter.Enabled; }
+		);
 		if (glows) {
 			out.push_back(LightFieldShader());
 		}

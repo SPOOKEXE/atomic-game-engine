@@ -1210,7 +1210,25 @@ namespace engine::effects {
 		{
 			ENGINE_PROFILE_CAT("emitters.claim", core::ProfileCategory::Simulation);
 
-			store.Each<EmitterSlot>([&](ecs::Entity entity, EmitterSlot &slot) {
+			// An emitter that has left Workspace gives its block back at once,
+			// particles in the air included, as Roblox stops drawing it. Its
+			// queued `Emit` requests are dropped. Only rows that hold a block or
+			// a request are touched, and only on a membership or slot change, so
+			// templates in storage cost nothing on a quiet tick.
+			if (membershipChanged || queuedOperations) {
+				store.Query<EmitterSlot>().With<scene::OutsideWorld>().Each([&](ecs::Entity,
+																				EmitterSlot &slot) {
+					if (slot.Index != NO_SLOT) {
+						if (slot.Index < system->Blocks.size()) system->Blocks[slot.Index].Generation++;
+						releaseBlock(slot);
+					}
+					slot.Requested = 0;
+					slot.ClearRequested = false;
+				});
+			}
+
+			store.Query<EmitterSlot>().Without<scene::OutsideWorld>().Each([&](ecs::Entity entity,
+																			   EmitterSlot &slot) {
 				if (!slot.Configured) {
 					const ParticleEmitter *emitter = store.Get<ParticleEmitter>(entity);
 					if (emitter == nullptr) {
@@ -1220,8 +1238,7 @@ namespace engine::effects {
 					slot.Configured = true;
 				}
 
-				const bool eligible = !store.Has<scene::OutsideWorld>(entity) &&
-									  (activation == nullptr || activation(store, entity));
+				const bool eligible = activation == nullptr || activation(store, entity);
 				const bool continuouslyEnabled = slot.Enabled && eligible;
 
 				// An emitter that is off and has nothing left alive gives its

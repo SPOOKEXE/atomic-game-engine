@@ -3,6 +3,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/UpdateCadence.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Fidelity.hpp>
@@ -293,7 +294,11 @@ namespace engine::render {
 		std::vector<PlayingTrack> tracks;
 		// Clips this client's own tracks hold under the animator being posed.
 		std::vector<ecs::Entity> localClips;
-		store.Each<const scene::Animator>([&](ecs::Entity animator, const scene::Animator &driver) {
+		// A rig in storage, neither in Workspace nor in a ViewportFrame, is
+		// never shown, so its tracks are not sampled.
+		store.Query<const scene::Animator>().Without<scene::Unpresented>().Each([&](ecs::Entity animator,
+																					const scene::Animator
+																						&driver) {
 			const ecs::Entity rig = scene::RigFor(store, animator);
 			const scene::Skeleton *skeleton = store.Get<scene::Skeleton>(rig);
 			if (skeleton == nullptr || !std::isfinite(skeleton->PoseScale) || skeleton->PoseScale <= 0) {
