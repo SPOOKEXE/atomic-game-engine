@@ -145,65 +145,57 @@ TEST_CASE("a furnished world has every fixture, once", "[scene][services]") {
 	CHECK(store.Resource<engine::scene::ActiveCamera>()->Entity == camera);
 }
 
-TEST_CASE("installing twice furnishes nothing twice", "[scene][services]") {
+TEST_CASE("reinstalling services finds every fixture and changes nothing", "[scene][services]") {
 	services_test::Ready();
 
 	Store store("services.twice");
-	const Entity first = InstallServices(store);
-
-	// Something an author put in the workspace, which is what a duplicate
-	// `Workspace` would strand.
-	store.SetParent(store.CreateInstance(engine::scene::PartClass(), "Floor"), first);
-
-	const Entity second = InstallServices(store);
-
-	CHECK(first == second);
-	CHECK(services_test::RootsNamed(store, "Workspace") == 1);
-	CHECK(services_test::RootsNamed(store, "Lighting") == 1);
-	CHECK(store.FindFirstChild(first, "Floor") != NULL_ENTITY);
-
-	// Installing the services again keeps the same world camera.
-	size_t cameras = 0;
-	store.EachChild(first, [&](Entity child) {
-		if (store.InstanceNameOf(child) == Name("Camera")) {
-			cameras++;
-		}
-	});
-	CHECK(cameras == 1);
-}
-
-TEST_CASE("installing services leaves the tree columns trackable", "[scene][services]") {
-	services_test::Ready();
-
-	// A mutable pointer to these columns turns off, for the store's lifetime,
-	// the locality memo every script property read uses, and reads get several
-	// times slower with nothing failing.
-	Store store("services.escape");
-	(void)InstallServices(store);
-	(void)InstallServices(store);
-	CHECK_FALSE(store.ComponentMutationEscaped(engine::ecs::Components::Of<engine::ecs::Hierarchy>()));
-	CHECK_FALSE(store.ComponentMutationEscaped(engine::ecs::Components::Of<engine::ecs::InstanceClass>()));
-}
-
-TEST_CASE("installing existing services does not mark them changed", "[scene][services]") {
-	services_test::Ready();
-	Store store("services.unchanged");
 	const Entity workspace = InstallServices(store);
 	REQUIRE(workspace != NULL_ENTITY);
 	const Entity terrain = store.FindFirstChild(workspace, "Terrain");
+	const Entity lighting = store.FindFirstRoot("Lighting");
 	REQUIRE(terrain != NULL_ENTITY);
+	REQUIRE(lighting != NULL_ENTITY);
+
+	// Something an author put in the workspace, which is what a duplicate
+	// `Workspace` would strand.
+	store.SetParent(store.CreateInstance(engine::scene::PartClass(), "Floor"), workspace);
+
 	store.Observe<ServiceComponent>();
 	store.Observe<engine::ecs::InstanceName>();
 	store.ClearChanges();
 	const auto version = store.ComponentChangeVersion<ServiceComponent>();
 	const auto nameVersion = store.ComponentChangeVersion<engine::ecs::InstanceName>();
 
+	// A second install is what a reopened world gets: everything is found, not
+	// created, and nothing found is marked changed.
 	REQUIRE(InstallServices(store) == workspace);
+	CHECK(services_test::RootsNamed(store, "Workspace") == 1);
+	CHECK(services_test::RootsNamed(store, "Lighting") == 1);
+	CHECK(store.FindFirstChild(workspace, "Floor") != NULL_ENTITY);
+	size_t cameras = 0;
+	store.EachChild(workspace, [&](Entity child) {
+		if (store.InstanceNameOf(child) == Name("Camera")) {
+			cameras++;
+		}
+	});
+	CHECK(cameras == 1);
+
 	CHECK(store.ComponentChangeVersion<ServiceComponent>() == version);
 	CHECK_FALSE(store.Changed<ServiceComponent>(workspace));
 	CHECK(store.ComponentChangeVersion<engine::ecs::InstanceName>() == nameVersion);
 	CHECK_FALSE(store.Changed<engine::ecs::InstanceName>(terrain));
+
+	// Protection holds on found fixtures as well as minted ones, so a saved
+	// world is guarded as a new one is.
 	CHECK(store.Protected(workspace));
+	CHECK(store.Protected(lighting));
+	CHECK_FALSE(store.DestroyAuthored(lighting));
+
+	// A mutable pointer to the tree columns turns off, for the store's
+	// lifetime, the locality memo every script property read uses, and reads
+	// get several times slower with nothing failing.
+	CHECK_FALSE(store.ComponentMutationEscaped(engine::ecs::Components::Of<engine::ecs::Hierarchy>()));
+	CHECK_FALSE(store.ComponentMutationEscaped(engine::ecs::Components::Of<engine::ecs::InstanceClass>()));
 }
 
 TEST_CASE("world cameras stay local to their authority", "[scene][services][camera]") {
@@ -231,26 +223,21 @@ TEST_CASE("world cameras stay local to their authority", "[scene][services][came
 	CHECK(accepted[2] == 0);
 }
 
-TEST_CASE(
-	"reinstalling services preserves an explicitly cleared current camera", "[scene][services][camera]"
-) {
+TEST_CASE("reinstalling services keeps a cleared current camera and replaces a destroyed one", "[scene][services][camera]") {
 	services_test::Ready();
-	Store store("services.camera.cleared");
+	Store store("services.camera.reinstall");
 	const Entity workspace = InstallServices(store);
 	const Entity camera = engine::scene::WorldCameraOf(store);
 	REQUIRE(camera != NULL_ENTITY);
+
+	// Cleared on purpose is a choice the install respects.
 	REQUIRE(store.SetProperty(workspace, Name("CurrentCamera"), &NULL_ENTITY, sizeof(Entity)));
 	REQUIRE(store.Resource<engine::scene::ActiveCamera>()->Entity == NULL_ENTITY);
 	InstallServices(store);
 	CHECK(engine::scene::WorldCameraOf(store) == camera);
 	CHECK(store.Resource<engine::scene::ActiveCamera>()->Entity == NULL_ENTITY);
-}
 
-TEST_CASE("reinstalling services replaces a destroyed current camera", "[scene][services][camera]") {
-	services_test::Ready();
-	Store store("services.camera.destroyed");
-	const Entity workspace = InstallServices(store);
-	const Entity fallback = engine::scene::WorldCameraOf(store);
+	// A destroyed selection is not, so the world camera stands in.
 	const Entity selected = store.CreateInstance(engine::scene::CameraClass(), "OtherCamera");
 	REQUIRE(selected != NULL_ENTITY);
 	REQUIRE(store.SetParent(selected, workspace));
@@ -258,7 +245,7 @@ TEST_CASE("reinstalling services replaces a destroyed current camera", "[scene][
 	store.DestroyInstance(selected);
 	REQUIRE_FALSE(store.Alive(selected));
 	InstallServices(store);
-	CHECK(store.Resource<engine::scene::ActiveCamera>()->Entity == fallback);
+	CHECK(store.Resource<engine::scene::ActiveCamera>()->Entity == camera);
 }
 
 TEST_CASE("a service carries its scope and Lighting carries more", "[scene][services]") {
@@ -350,39 +337,26 @@ TEST_CASE("fixture identity is read-only and Lighting inputs are bounded", "[sce
 	REQUIRE(store.SetProperty(lighting, Name("RenderFeatureDisableMask"), &post, sizeof(post)));
 	CHECK(state->RenderFeatures.Enable == engine::scene::ALL_RENDER_FEATURES);
 	CHECK(state->RenderFeatures.Disable == post);
-}
 
-TEST_CASE("Lighting chooses its ambient occlusion quality by name", "[scene][services]") {
-	services_test::Ready();
-	Store store("services.ambient-occlusion");
-	InstallServices(store);
-	const Entity lighting = store.FindFirstRoot("Lighting");
-	REQUIRE(lighting != NULL_ENTITY);
-
+	// Ambient occlusion quality is chosen by name, and an unknown name is
+	// refused.
 	Name quality;
 	REQUIRE(store.GetProperty(lighting, Name("AmbientOcclusionQuality"), &quality, sizeof(quality)));
 	CHECK(quality == Name("Full"));
 	CHECK_FALSE(engine::scene::LightingOf(store).HalfResolutionAmbientOcclusion);
-
 	const Name half("Half");
 	REQUIRE(store.SetProperty(lighting, Name("AmbientOcclusionQuality"), &half, sizeof(half)));
 	REQUIRE(store.GetProperty(lighting, Name("AmbientOcclusionQuality"), &quality, sizeof(quality)));
 	CHECK(quality == half);
 	CHECK(engine::scene::LightingOf(store).HalfResolutionAmbientOcclusion);
-
 	const Name unknown("Quarter");
 	CHECK_FALSE(store.SetProperty(lighting, Name("AmbientOcclusionQuality"), &unknown, sizeof(unknown)));
-	const Name full("Full");
-	REQUIRE(store.SetProperty(lighting, Name("AmbientOcclusionQuality"), &full, sizeof(full)));
-	CHECK_FALSE(engine::scene::LightingOf(store).HalfResolutionAmbientOcclusion);
+	CHECK(engine::scene::LightingOf(store).HalfResolutionAmbientOcclusion);
 }
 
 TEST_CASE("a server-scoped service and everything under it is hidden from clients", "[scene][services]") {
-	// **The thing `ServiceComponent::Scope` was declared for in v0.7 and that
-	// nothing did until v0.15.** It round-tripped through save files and showed
-	// in the properties panel while the wire ignored it, so a game's server
-	// scripts and its unreleased content were replicated to every client. This
-	// is the rule; `replication::Authority::Interest` is where a host hangs it.
+	// The rule that keeps a game's server scripts and unreleased content off
+	// every client; `replication::Authority::Interest` is where a host hangs it.
 	services_test::Ready();
 
 	Store store("services.scope");
@@ -421,6 +395,15 @@ TEST_CASE("a server-scoped service and everything under it is hidden from client
 
 	// A sync that finds nothing to change changes nothing.
 	CHECK(engine::scene::SyncReplicate(store) == 0);
+
+	// An orphan a script has not parented yet reads as Shared, which looks
+	// backwards: calling it Server would hide it, and a client that skipped it
+	// would still miss it once parented into Workspace, since nothing changed
+	// on the row. It is not replicated until it is somewhere.
+	const Entity loose = store.CreateInstance(Classes::Find(Name("Part")), "Loose");
+	REQUIRE(loose != NULL_ENTITY);
+	CHECK(engine::scene::ScopeOfInstance(store, loose) == ServiceScope::Shared);
+	CHECK_FALSE(engine::scene::VisibleToClients(store, loose));
 }
 
 TEST_CASE("Replicates false keeps an instance and its subtree on the server", "[scene][services]") {
@@ -572,26 +555,6 @@ TEST_CASE("ReplicateDescendants false keeps a subtree on the server", "[scene][s
 	write(gate, true);
 	shown({1, 1, 1, 1});
 	CHECK(engine::scene::SyncReplicate(store) == 0);
-}
-
-TEST_CASE("an orphan is not replicated outside a service", "[scene][services]") {
-	// **The safe answer is the permissive one here, which is worth stating
-	// because it reads backwards.** An instance a script has created and not yet
-	// parented is under no service, so it has no scope to read. Calling that
-	// `Server` would hide it - and a client that skipped it while it was an
-	// orphan would still be missing it after the script parented it into
-	// `Workspace`, because the wire sends what changed and nothing changed on
-	// the row. A missing part is a bug nobody can find; an orphan is not secret
-	// yet, and becomes so the moment it is parented somewhere that says so.
-	services_test::Ready();
-
-	Store store("services.orphan");
-	REQUIRE(InstallServices(store) != NULL_ENTITY);
-
-	const Entity loose = store.CreateInstance(Classes::Find(Name("Part")), "Loose");
-	REQUIRE(loose != NULL_ENTITY);
-	CHECK(engine::scene::ScopeOfInstance(store, loose) == ServiceScope::Shared);
-	CHECK_FALSE(engine::scene::VisibleToClients(store, loose));
 }
 
 TEST_CASE("an unscoped visibility survey clears restrictions and reuses capacity", "[scene][services]") {
@@ -826,19 +789,16 @@ TEST_CASE("batched player visibility preserves scopes and private ownership", "[
 	const auto accepted = services_test::SelectWithScalarParity(store, mine, instances);
 	CHECK(accepted[0] == 0);
 	CHECK(accepted[1] == 0);
-}
 
-TEST_CASE("batched player visibility clears mismatched output spans", "[scene][services]") {
-	services_test::Ready();
-	Store store("services.visibility-batch-size");
-	const std::array instances{InstallServices(store)};
-	std::array<uint8_t, 2> accepted{0xff, 0xff};
-	engine::scene::SelectVisibleToPlayer(store, NULL_ENTITY, instances, accepted);
-	CHECK(accepted == std::array<uint8_t, 2>{0, 0});
-	accepted.fill(0xff);
-	engine::scene::SelectVisibleToPlayer(store, NULL_ENTITY, {}, accepted);
-	CHECK(accepted == std::array<uint8_t, 2>{0, 0});
-	engine::scene::SelectVisibleToPlayer(store, NULL_ENTITY, instances, {});
+	// An output span of the wrong length is cleared rather than half written.
+	std::array<uint8_t, 2> mismatched{0xff, 0xff};
+	const std::array single{workspace};
+	engine::scene::SelectVisibleToPlayer(store, NULL_ENTITY, single, mismatched);
+	CHECK(mismatched == std::array<uint8_t, 2>{0, 0});
+	mismatched.fill(0xff);
+	engine::scene::SelectVisibleToPlayer(store, NULL_ENTITY, {}, mismatched);
+	CHECK(mismatched == std::array<uint8_t, 2>{0, 0});
+	engine::scene::SelectVisibleToPlayer(store, NULL_ENTITY, single, {});
 	engine::scene::SelectVisibleToPlayer(store, NULL_ENTITY, {}, {});
 }
 
@@ -988,53 +948,59 @@ TEST_CASE(
 	}
 }
 
-TEST_CASE("what is under a player belongs to that player", "[scene][services]") {
-	// **Scope cannot say this, and that is why there are two predicates.**
-	// `Players` is `Shared` because both halves of a game need the list of who
-	// is connected - so the service is visible to everyone and what is under one
-	// player's row is not. A second client shown somebody else's `PlayerGui`
-	// gets an interface it cannot interact with, and a script writing into one
-	// would be writing into everybody's.
+TEST_CASE("what is under a player belongs to that player alone", "[scene][services]") {
+	// Scope cannot say this, which is why there are two predicates. `Players`
+	// is Shared because both halves of a game need the list of who is
+	// connected, but a second client shown somebody else's `PlayerGui` gets an
+	// interface it cannot use. Asserted in both directions, since a predicate
+	// that let everybody see everything would pass the one-sided check.
 	services_test::Ready();
 
 	Store store("services.owned");
 	REQUIRE(InstallServices(store) != NULL_ENTITY);
+	const Entity mine = engine::scene::AddPlayer(store, "Mine");
+	const Entity theirs = engine::scene::AddPlayer(store, "Theirs");
+	REQUIRE(mine != NULL_ENTITY);
+	REQUIRE(theirs != NULL_ENTITY);
 
-	const Entity first = engine::scene::AddPlayer(store, "First");
-	const Entity second = engine::scene::AddPlayer(store, "Second");
-	REQUIRE(first != NULL_ENTITY);
-	REQUIRE(second != NULL_ENTITY);
+	// A player's own row is nobody's private business: `GetPlayers` is how a
+	// game knows who is in it.
+	CHECK(engine::scene::PlayerOwning(store, mine) == mine);
+	CHECK(engine::scene::PlayerOwning(store, theirs) == theirs);
 
-	CHECK(engine::scene::PlayerOwning(store, first) == first);
-	CHECK(engine::scene::PlayerOwning(store, second) == second);
+	(void)engine::scene::SyncReplicate(store);
+	for (const std::string_view container :
+		 {engine::scene::PLAYER_GUI_NAME,
+		  engine::scene::PLAYER_SCRIPTS_NAME,
+		  engine::scene::BACKPACK_NAME,
+		  engine::scene::STARTER_GEAR_NAME}) {
+		const Entity ours = store.FindFirstChild(mine, container);
+		const Entity other = store.FindFirstChild(theirs, container);
+		REQUIRE(ours != NULL_ENTITY);
+		REQUIRE(other != NULL_ENTITY);
+		CHECK(engine::scene::PlayerOwning(store, ours) == mine);
+		CHECK(engine::scene::PlayerOwning(store, other) == theirs);
+		// Still shared scope, because the service is: the two rules answer
+		// different questions and both hold.
+		CHECK(engine::scene::VisibleToClients(store, ours));
+	}
 
-	// The container `AddPlayer` makes beside every player, which is the whole
-	// reason this predicate exists - see `Player.PlayerGui`.
-	const Entity gui = store.FindFirstChild(first, engine::scene::PLAYER_GUI_NAME);
-	REQUIRE(gui != NULL_ENTITY);
-	CHECK(engine::scene::PlayerOwning(store, gui) == first);
-
+	const Entity gui = store.FindFirstChild(mine, engine::scene::PLAYER_GUI_NAME);
 	const Entity label = store.CreateInstance(Classes::Find(Name("Instance")), "Label");
 	REQUIRE(label != NULL_ENTITY);
 	store.SetParent(label, gui);
-	CHECK(engine::scene::PlayerOwning(store, label) == first);
+	CHECK(engine::scene::PlayerOwning(store, label) == mine);
 
-	// **Everything else answers nobody**, which is almost everything: a part in
-	// `Workspace` is not any player's, and a predicate that said otherwise would
-	// hide the world from every client but one.
+	// Everything else answers nobody, or the world would be hidden from every
+	// client but one.
 	CHECK(engine::scene::PlayerOwning(store, WorkspaceOf(store)) == NULL_ENTITY);
 	CHECK(engine::scene::PlayerOwning(store, store.FindFirstRoot("Players")) == NULL_ENTITY);
 }
 
 TEST_CASE("a renamed fixture is still the fixture", "[scene][services]") {
-	// **The bug this closes, and it was live from v0.7 to v0.17.** Every fixture
-	// lookup was `FindFirstRoot(name)`, so a script renaming the workspace made
-	// `WorkspaceOf` answer nothing - and `InstallServices`, which used that same
-	// lookup to decide what a world was missing, then minted a *second*
-	// `Workspace` beside the one holding the scene. Two workspaces, one of which
-	// holds everything and neither of which a script can be sure it has.
-	//
-	// Against the class instead of the name, the rename is a rename.
+	// Fixtures are found by class, not by name. By name, a script renaming the
+	// workspace would make `WorkspaceOf` answer nothing and `InstallServices`
+	// mint a second `Workspace` beside the one holding the scene.
 	services_test::Ready();
 
 	Store store("services.renamed");
@@ -1169,11 +1135,10 @@ TEST_CASE("a player has an identity and the world is bounded", "[scene][services
 }
 
 TEST_CASE("only ReplicatedFirst is replicated first", "[scene][services]") {
-	// **The container had no reader at all**, so a loading screen in it arrived
-	// somewhere in the middle of the world it was meant to cover. The predicate
-	// is containment rather than a flag, for `ScopeOfInstance`'s reason: moving
-	// something out of the service has to change the answer with nothing else
-	// being edited.
+	// A loading screen in ReplicatedFirst has to arrive before the world it
+	// covers. The predicate is containment rather than a flag, for
+	// `ScopeOfInstance`'s reason: moving something out of the service changes
+	// the answer with nothing else being edited.
 	services_test::Ready();
 
 	Store store("services.first");
@@ -1255,123 +1220,38 @@ TEST_CASE("only ReplicatedFirst is replicated first", "[scene][services]") {
 	CHECK(engine::scene::InReplicatedFirst(store, deep));
 }
 
-TEST_CASE("every player container is that player's alone", "[scene][services]") {
-	// **The scoping rule, asserted in both directions.** A test that only
-	// checked a player can see their own container would pass against a
-	// predicate that let everybody see everything, which is exactly the failure
-	// this exists to prevent.
-	services_test::Ready();
-
-	Store store("services.private");
-	REQUIRE(InstallServices(store) != NULL_ENTITY);
-
-	const Entity mine = engine::scene::AddPlayer(store, "Mine");
-	const Entity theirs = engine::scene::AddPlayer(store, "Theirs");
-	REQUIRE(mine != NULL_ENTITY);
-	REQUIRE(theirs != NULL_ENTITY);
-
-	for (const std::string_view container :
-		 {engine::scene::PLAYER_GUI_NAME,
-		  engine::scene::PLAYER_SCRIPTS_NAME,
-		  engine::scene::BACKPACK_NAME,
-		  engine::scene::STARTER_GEAR_NAME}) {
-		const Entity ours = store.FindFirstChild(mine, container);
-		const Entity other = store.FindFirstChild(theirs, container);
-		REQUIRE(ours != NULL_ENTITY);
-		REQUIRE(other != NULL_ENTITY);
-
-		CHECK(engine::scene::PlayerOwning(store, ours) == mine);
-		CHECK(engine::scene::PlayerOwning(store, other) == theirs);
-
-		// The half that fails if the predicate is too generous.
-		CHECK(engine::scene::PlayerOwning(store, other) != mine);
-
-		// Every one of them is still shared-scope, because the *service* is -
-		// the two rules answer different questions and both have to hold.
-		(void)engine::scene::SyncReplicate(store);
-		CHECK(engine::scene::VisibleToClients(store, ours));
-	}
-
-	// A player's own row is nobody's private business: `GetPlayers` is how a
-	// game knows who is in it, and a client shown only its own row would think
-	// it was alone.
-	CHECK(engine::scene::PlayerOwning(store, mine) == mine);
-	CHECK(engine::scene::PlayerOwning(store, theirs) == theirs);
-}
-
-TEST_CASE("an author may not destroy or reparent a fixture", "[scene][services][fixture]") {
-	// **`ServiceComponent::Fixture` refused nothing until v0.15.** The field
-	// carried the sentence - a world with no `Workspace` is not a world an
-	// author meant to build, and deleting one turns every `game:GetService` in
-	// the place into a runtime error a long way from the delete that caused it -
-	// and a script could still `Destroy()` `Lighting`, and the editor could
-	// still delete it with the Delete key. That is rule 6 in its plainest form:
-	// the constraint was documentation.
+TEST_CASE("an author may not destroy or reparent a fixture, and may remove anything else", "[scene][services][fixture]") {
+	// A world with no `Workspace` turns every `game:GetService` into a runtime
+	// error a long way from the delete that caused it, so the authored doors
+	// refuse a fixture. The guard is narrow: a part is not a fixture.
 	services_test::Ready();
 
 	Store store("fixtures");
 	const Entity workspace = InstallServices(store);
 	REQUIRE(workspace != NULL_ENTITY);
-
 	const Entity lighting = store.FindFirstRoot("Lighting");
 	REQUIRE(lighting != NULL_ENTITY);
-
-	CHECK(store.Protected(workspace));
-	CHECK(store.Protected(lighting));
-
-	// The authored doors refuse and change nothing.
-	CHECK_FALSE(store.DestroyAuthored(lighting));
-	CHECK(store.Alive(lighting));
-
-	CHECK_FALSE(store.SetParentAuthored(lighting, workspace));
-	CHECK(store.ParentOf(lighting) == NULL_ENTITY);
-
-	// **And the engine's own move still goes through**, which is the half a
-	// blanket guard would have broken: `studio::PlayLink` destroying a player,
-	// `Debris` draining its queue and `RojoSync` rebuilding a subtree are all
-	// this call, and every one of them is the engine moving its own furniture.
-	store.DestroyInstance(lighting);
-	CHECK_FALSE(store.Alive(lighting));
-}
-
-TEST_CASE("anything an author made is theirs to remove", "[scene][services][fixture]") {
-	// The other direction, and the one that says the guard is narrow: a part is
-	// not a fixture and nothing about this may make it feel like one.
-	services_test::Ready();
-
-	Store store("fixtures.ordinary");
-	const Entity workspace = InstallServices(store);
-	REQUIRE(workspace != NULL_ENTITY);
 
 	const Entity part = store.CreateInstance(engine::scene::PartClass(), "Block");
 	REQUIRE(part != NULL_ENTITY);
 	REQUIRE(store.SetParentAuthored(part, workspace));
-
 	CHECK_FALSE(store.Protected(part));
 	CHECK(store.SetParentAuthored(part, NULL_ENTITY));
 	CHECK(store.DestroyAuthored(part));
 	CHECK_FALSE(store.Alive(part));
-}
 
-TEST_CASE("a world read out of a file is protected too", "[scene][services][fixture]") {
-	// **The half that would have been missing, and the worst one to miss.** The
-	// install loop *finds* a saved world's services rather than making them, so
-	// protection applied only where an instance was minted would hold in a new
-	// game and not in a saved one - and a rule that silently does not apply is
-	// the failure this guard is about wearing a different hat.
-	services_test::Ready();
-
-	Store store("fixtures.reopened");
-	REQUIRE(InstallServices(store) != NULL_ENTITY);
-
-	const Entity lighting = store.FindFirstRoot("Lighting");
-	REQUIRE(lighting != NULL_ENTITY);
-
-	// A second install is what a reopened world gets: everything is found, not
-	// created. Nothing new is protected and everything still is.
-	REQUIRE(InstallServices(store) != NULL_ENTITY);
+	CHECK(store.Protected(workspace));
 	CHECK(store.Protected(lighting));
 	CHECK_FALSE(store.DestroyAuthored(lighting));
+	CHECK(store.Alive(lighting));
+	CHECK_FALSE(store.SetParentAuthored(lighting, workspace));
+	CHECK(store.ParentOf(lighting) == NULL_ENTITY);
+
+	// The engine's own move still goes through: `studio::PlayLink` destroying a
+	// player, `Debris` draining its queue and `RojoSync` rebuilding a subtree
+	// are all this call.
+	store.DestroyInstance(lighting);
+	CHECK_FALSE(store.Alive(lighting));
 }
 
 TEST_CASE(
