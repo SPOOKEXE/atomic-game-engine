@@ -67,31 +67,28 @@ TEST_CASE("slow discovery metadata is conservative when absent or invalid", "[ex
 	CHECK(suites[3].MayHaveSlowCases());
 }
 
-TEST_CASE("failed discovery never returns a partial registry", "[execution][discovery]") {
+TEST_CASE(
+	"failed discovery returns no partial registry and keeps the child's diagnostics", "[execution][discovery]"
+) {
 	testrunner::ReportScratchDirectory scratch(fs::temp_directory_path());
 	REQUIRE_FALSE(scratch.Path().empty());
 	const auto missing = scratch.Path() / "missing-binary";
 	CHECK_THROWS_AS(testrunner::ReadSuites(missing, scratch.Path()), std::runtime_error);
 
 	const fs::path self = "/proc/self/exe";
-	if (!fs::exists(self)) return;
-	for (const size_t jobs : {size_t{0}, size_t{1}, size_t{2}, size_t{8}}) {
-		CHECK_THROWS_AS(
-			testrunner::ReadSuites(std::vector<fs::path>{self, missing, self}, scratch.Path(), jobs),
-			std::runtime_error
-		);
+	if (fs::exists(self)) {
+		for (const size_t jobs : {size_t{0}, size_t{1}, size_t{2}, size_t{8}}) {
+			CHECK_THROWS_AS(
+				testrunner::ReadSuites(std::vector<fs::path>{self, missing, self}, scratch.Path(), jobs),
+				std::runtime_error
+			);
+		}
 	}
-}
 
-TEST_CASE(
-	"discovery retains failed child diagnostics and accepts an empty registry", "[execution][discovery]"
-) {
 	if (!fs::exists("/bin/sh")) {
 		SUCCEED("no shell fixture on this platform");
 		return;
 	}
-	testrunner::ReportScratchDirectory scratch(fs::temp_directory_path());
-	REQUIRE_FALSE(scratch.Path().empty());
 	const auto binary = scratch.Path() / "discovery-child";
 	{
 		std::ofstream child(binary);

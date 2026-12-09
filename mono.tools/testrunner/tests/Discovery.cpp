@@ -38,14 +38,13 @@ TEST_CASE("suite discovery requires every ordinary and hidden source", "[discove
 		declared[0], engine::testing::Suite{"hidden", "/second/Shared.cpp", {}, {}, {}}
 	};
 	CHECK(engine::testing::detail::MissingSuiteSources(cases, complete).empty());
-}
 
-TEST_CASE("suite discovery permits declared sources without cases", "[discovery]") {
-	const std::array declared{
+	// A declared source with no cases, or a suite with no source, is allowed.
+	const std::array empty{
 		engine::testing::Suite{"empty", "/tests/Empty.cpp", {}, {}, {}},
 		engine::testing::Suite{"no-source", "", {}, {}, {}},
 	};
-	CHECK(engine::testing::detail::MissingSuiteSources({}, declared).empty());
+	CHECK(engine::testing::detail::MissingSuiteSources({}, empty).empty());
 }
 
 TEST_CASE("slow discovery keeps hidden GPU and same-stem cases eligible", "[discovery]") {
