@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <random>
 #include <span>
 #include <string>
 #include <string_view>
@@ -54,7 +55,10 @@ namespace {
 	struct Scratch {
 		fs::path Root;
 		explicit Scratch(std::string_view label)
-			: Root(fs::temp_directory_path() / ("assetc-procedural-" + std::string(label))) {
+			: Root(
+				  fs::temp_directory_path() /
+				  ("assetc-procedural-" + std::string(label) + "-" + std::to_string(std::random_device{}()))
+			  ) {
 			std::error_code error;
 			fs::remove_all(Root, error);
 			fs::create_directories(Root / "raw", error);
