@@ -664,10 +664,10 @@ namespace studio {
 
 	void Editor::DrawViewTools() {
 		const bool all = DrawingBuiltinTool == BuiltinStudioTool::None;
-		// **The panels somebody flips while working**, which is a subset of the
-		// View menu rather than a copy of it: a menu is where you go to find
-		// something once, and this is where you go to toggle the same three
-		// things all afternoon.
+		// **The view options and panels somebody flips while working**, a subset
+		// of the View and Window menus rather than a copy of them: a menu is
+		// where you go to find something once, and this is where you go to
+		// toggle the same few things all afternoon.
 		if (all || DrawingBuiltinTool == BuiltinStudioTool::Grid) {
 			ImGui::Checkbox("Grid", &ShowGrid);
 		}
@@ -720,13 +720,6 @@ namespace studio {
 			if (ImGui::IsItemHovered()) {
 				ImGui::SetTooltip("keep the camera on its current direction");
 			}
-		}
-		if (all || DrawingBuiltinTool == BuiltinStudioTool::ExplorerPanel) {
-			ImGui::Checkbox("Explorer", &ShowExplorer);
-		}
-		if (all || DrawingBuiltinTool == BuiltinStudioTool::PropertiesPanel) {
-			if (all) ImGui::SameLine();
-			ImGui::Checkbox("Properties", &ShowProperties);
 		}
 		if (all || DrawingBuiltinTool == BuiltinStudioTool::OutputPanel) {
 			if (all) ImGui::SameLine();

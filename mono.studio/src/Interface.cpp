@@ -618,21 +618,11 @@ namespace studio {
 			DrawPluginMenuPopups();
 
 			// **Drawn here when no running plugin hosts them**, which is what a
-			// disabled Default Studio leaves. The View and File menus still
-			// toggle these, and a toggle that opened nothing would be a dead
-			// row with no reason given.
+			// disabled Default Studio or Explorer/Properties leaves. The Window
+			// and File menus still toggle these, and a toggle that opened
+			// nothing would be a dead row with no reason given.
 			const auto hosted = [this](BuiltinStudioPanel panel) {
-				for (const PluginPresentation *plugin : Plugins) {
-					if (plugin == nullptr || !plugin->Running) {
-						continue;
-					}
-					for (const PluginWidget &widget : plugin->Widgets) {
-						if (widget.BuiltinPanel == panel) {
-							return true;
-						}
-					}
-				}
-				return false;
+				return HostsBuiltinPanel(Plugins, panel);
 			};
 			if (!hosted(BuiltinStudioPanel::Explorer)) {
 				Skinned("Explorer", [&] { DrawExplorer(); });

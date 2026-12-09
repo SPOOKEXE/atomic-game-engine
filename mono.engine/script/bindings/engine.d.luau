@@ -3478,7 +3478,7 @@ declare extern type Plugin extends Instance with
 	read IsDebuggable: boolean
 	Deactivation: GuiSignal
 	Unloading: GuiSignal
-	function CreateToolbar(self, name: string): PluginToolbar
+	function CreateToolbar(self, name: string, tab: string?): PluginToolbar
 	function CreatePluginAction(self, actionId: string, text: string, statusTip: string, iconName: string?, allowBinding: boolean?): PluginAction
 	function CreateDockWidgetPluginGui(self, pluginGuiId: string, info: DockWidgetPluginGuiInfo): DockWidgetPluginGui
 	function CreateDockWidgetPluginGuiAsync(self, pluginGuiId: string, info: DockWidgetPluginGuiInfo): DockWidgetPluginGui
@@ -4115,6 +4115,7 @@ end
 
 declare extern type DockWidgetPluginGui extends PluginGui with
 	Title: string
+	WindowsMenuSection: string
 	function BindToClose(self, callback: (() -> ())?): ()
 end
 

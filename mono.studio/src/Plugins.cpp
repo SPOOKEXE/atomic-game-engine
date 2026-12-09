@@ -315,12 +315,34 @@ namespace studio {
 		}
 	}
 
+	// Length-prefixed so no plugin or toolbar id can forge another pair's key.
+	static std::string TabKeyOf(std::string_view pluginId, std::string_view toolbarId) {
+		return std::to_string(pluginId.size()) + ":" + std::string(pluginId) +
+			   std::to_string(toolbarId.size()) + ":" + std::string(toolbarId);
+	}
+
 	std::string
 	PluginToolbarKey(const PluginPresentation &plugin, const PluginToolbar &toolbar, size_t index) {
-		const std::string pluginId = PluginIdentity(plugin);
-		const std::string toolbarId = toolbar.Id.empty() ? std::to_string(index + 1) : toolbar.Id;
-		return std::to_string(pluginId.size()) + ":" + pluginId + std::to_string(toolbarId.size()) + ":" +
-			   toolbarId;
+		return TabKeyOf(PluginIdentity(plugin), toolbar.Id.empty() ? std::to_string(index + 1) : toolbar.Id);
+	}
+
+	bool HostsBuiltinPanel(const std::vector<PluginPresentation *> &plugins, BuiltinStudioPanel panel) {
+		return std::any_of(plugins.begin(), plugins.end(), [panel](const PluginPresentation *plugin) {
+			return plugin != nullptr && plugin->Running &&
+				   std::any_of(
+					   plugin->Widgets.begin(), plugin->Widgets.end(), [panel](const PluginWidget &widget) {
+						   return widget.BuiltinPanel == panel;
+					   }
+				   );
+		});
+	}
+
+	std::string PluginTabKey(std::string_view target) {
+		const size_t slash = target.find('/');
+		if (slash == std::string_view::npos || slash == 0 || slash + 1 == target.size()) {
+			return {};
+		}
+		return TabKeyOf(target.substr(0, slash), target.substr(slash + 1));
 	}
 
 	std::string PluginToolKey(
@@ -375,8 +397,6 @@ namespace studio {
 		case BuiltinStudioTool::Grid:
 		case BuiltinStudioTool::Particles:
 			return "viewport";
-		case BuiltinStudioTool::ExplorerPanel:
-		case BuiltinStudioTool::PropertiesPanel:
 		case BuiltinStudioTool::OutputPanel:
 		case BuiltinStudioTool::AssetsPanel:
 		case BuiltinStudioTool::StatisticsPanel:
@@ -397,10 +417,51 @@ namespace studio {
 		return plugin.Native ? nullptr : static_cast<LoadedPlugin *>(&plugin);
 	}
 
+	// Column order offset for controls that join another toolbar, so they sort
+	// after every column the target declares.
+	static constexpr size_t JOINED_COLUMN_ORDER = size_t{1} << 20;
+
+	// The toolbars a `PluginToolbar::Tab` may name: running, and with a tab of
+	// their own, keyed by `PluginToolbarKey`.
+	static std::unordered_map<std::string, const PluginToolbar *>
+	JoinableToolbars(const std::vector<const PluginPresentation *> &plugins) {
+		std::unordered_map<std::string, const PluginToolbar *> joinable;
+		for (const PluginPresentation *plugin : plugins) {
+			if (plugin == nullptr || !plugin->Running) {
+				continue;
+			}
+			for (size_t index = 0; index < plugin->Toolbars.size(); index++) {
+				const PluginToolbar &toolbar = plugin->Toolbars[index];
+				if (toolbar.Tab.empty()) {
+					joinable.emplace(PluginToolbarKey(*plugin, toolbar, index), &toolbar);
+				}
+			}
+		}
+		return joinable;
+	}
+
+	// The tab key a toolbar's controls go to: its `Tab` target when that is
+	// joinable, otherwise its own key.
+	static std::string HomeTabOf(
+		const PluginPresentation &plugin,
+		const PluginToolbar &toolbar,
+		size_t index,
+		const std::unordered_map<std::string, const PluginToolbar *> &joinable
+	) {
+		if (!toolbar.Tab.empty()) {
+			std::string target = PluginTabKey(toolbar.Tab);
+			if (joinable.contains(target)) {
+				return target;
+			}
+		}
+		return PluginToolbarKey(plugin, toolbar, index);
+	}
+
 	static ToolbarLayoutView ComposeToolbarImpl(
 		const std::vector<const PluginPresentation *> &plugins, const ToolbarPreferences &preferences
 	) {
 		ToolbarLayoutView layout;
+		const std::unordered_map<std::string, const PluginToolbar *> joinable = JoinableToolbars(plugins);
 		std::vector<bool> tabVisible;
 		std::vector<size_t> tabOrder;
 		std::unordered_map<std::string, const ToolbarTabPreference *> tabPreferences;
@@ -506,24 +567,31 @@ namespace studio {
 
 			for (size_t toolbarIndex = 0; toolbarIndex < plugin.Toolbars.size(); toolbarIndex++) {
 				const PluginToolbar &toolbar = plugin.Toolbars[toolbarIndex];
-				const std::string defaultTab = PluginToolbarKey(plugin, toolbar, toolbarIndex);
-				if (toolbar.Rows.empty()) {
+				const std::string ownTab = PluginToolbarKey(plugin, toolbar, toolbarIndex);
+				// A joined toolbar's rows are the target's rows of the same id,
+				// and its columns stay its own so they never share a target cell.
+				const std::string defaultTab = HomeTabOf(plugin, toolbar, toolbarIndex, joinable);
+				const bool joined = defaultTab != ownTab;
+				const PluginToolbar &home = joined ? *joinable.at(defaultTab) : toolbar;
+				if (!joined && toolbar.Rows.empty()) {
 					rowOrders.insert_or_assign(defaultTab + "/row-1", 0);
-				} else {
-					for (size_t row = 0; row < toolbar.Rows.size(); row++) {
-						rowOrders.insert_or_assign(defaultTab + "/" + toolbar.Rows[row].Id, row);
-					}
+				}
+				for (size_t row = 0; !joined && row < toolbar.Rows.size(); row++) {
+					rowOrders.insert_or_assign(defaultTab + "/" + toolbar.Rows[row].Id, row);
 				}
 				for (size_t column = 0; column < toolbar.Columns.size(); column++) {
-					columnOrders.insert_or_assign(defaultTab + "/" + toolbar.Columns[column].Id, column);
+					columnOrders.insert_or_assign(
+						ownTab + "/" + toolbar.Columns[column].Id,
+						joined ? JOINED_COLUMN_ORDER + column : column
+					);
 				}
-				PluginToolbarPlacement placement = toolbar.Placement;
+				PluginToolbarPlacement placement = home.Placement;
 				if (const auto found = tabPreferences.find(defaultTab); found != tabPreferences.end()) {
 					placement = found->second->Placement;
 				}
 				size_t tabIndex = 0;
 				if (placement == PluginToolbarPlacement::Tabbed) {
-					tabIndex = ensureTab(defaultTab, toolbar.Name, toolbar.Visible, false);
+					tabIndex = ensureTab(defaultTab, home.Name, home.Visible, false);
 				}
 
 				for (size_t itemIndex = 0; itemIndex < toolbar.Buttons.size(); itemIndex++) {
@@ -532,6 +600,14 @@ namespace studio {
 					const auto foundPreference = itemPreferences.find(key);
 					const ToolbarItemPreference *preference =
 						foundPreference == itemPreferences.end() ? nullptr : foundPreference->second;
+					for (const std::string &former : button.FormerKeys) {
+						if (preference != nullptr) {
+							break;
+						}
+						if (const auto found = itemPreferences.find(former); found != itemPreferences.end()) {
+							preference = found->second;
+						}
+					}
 					if (preference == nullptr && plugin.Builtin) {
 						if (const char *legacyId = LegacyBuiltinToolId(button.Builtin); legacyId != nullptr) {
 							PluginButton legacy;
@@ -575,7 +651,7 @@ namespace studio {
 												: defaultTab + "/" + declaredRow;
 					const std::string column = preference != nullptr && !preference->Column.empty()
 												   ? preference->Column
-												   : defaultTab + "/" + declaredColumn;
+												   : ownTab + "/" + declaredColumn;
 					const size_t order = preference == nullptr ? itemIndex : preference->Order;
 					ToolbarItemLocation location{
 						pluginIndex,
@@ -941,8 +1017,6 @@ namespace studio {
 					{"cursor", "3D Cursor", BuiltinStudioTool::Cursor3D},
 					{"orbit", "Orbit Around Cursor", BuiltinStudioTool::OrbitAroundCursor},
 					{"direction-lock", "Lock Direction", BuiltinStudioTool::DirectionLock},
-					{"explorer", "Explorer", BuiltinStudioTool::ExplorerPanel},
-					{"properties", "Properties", BuiltinStudioTool::PropertiesPanel},
 					{"output", "Output", BuiltinStudioTool::OutputPanel},
 					{"assets", "Assets", BuiltinStudioTool::AssetsPanel},
 					{"statistics", "Statistics", BuiltinStudioTool::StatisticsPanel},
@@ -976,8 +1050,6 @@ namespace studio {
 				widget.Dock = dock;
 				plugin.Widgets.push_back(std::move(widget));
 			};
-			addPanel("explorer", "Explorer", BuiltinStudioPanel::Explorer, PluginDock::Left);
-			addPanel("properties", "Properties", BuiltinStudioPanel::Properties, PluginDock::Right);
 			addPanel(
 				"component-inspector", "Components", BuiltinStudioPanel::ComponentInspector, PluginDock::Right
 			);
@@ -992,6 +1064,98 @@ namespace studio {
 				"roblox-import", "Roblox Import", BuiltinStudioPanel::RobloxImport, PluginDock::Bottom, false
 			);
 			error.clear();
+			return true;
+		};
+		return definition;
+	}
+
+	CppPluginDefinition MakeExplorerPropertiesPlugin() {
+		CppPluginDefinition definition;
+		definition.Manifest.Name = "Explorer/Properties";
+		definition.Manifest.Description = "The Explorer and Properties panels";
+		definition.Manifest.Id = "atomic.explorer-properties";
+		definition.Manifest.Version = "1";
+		definition.Manifest.Author = "Atomic Game Engine";
+		definition.Manifest.Runs = PluginTarget(PluginRunTarget::Studio);
+		definition.Open = [](CppPluginContext &context, std::string &error) {
+			if (context.Presentation == nullptr) {
+				error = "Explorer/Properties has no presentation";
+				return false;
+			}
+			PluginPresentation &plugin = *context.Presentation;
+			plugin.Root = "@builtin/explorer-properties";
+
+			// Default Studio's View tab held these toggles before this plugin
+			// did, under its own keys and, before that, the shared "panels" key.
+			PluginPresentation defaultStudio;
+			defaultStudio.Manifest.Id = "atomic.default-studio";
+			PluginToolbar defaultView;
+			defaultView.Id = "view";
+			const auto formerKey = [&](const char *id) {
+				PluginButton former;
+				former.Id = id;
+				return PluginToolKey(defaultStudio, defaultView, 0, former, 0);
+			};
+
+			PluginToolbar toolbar;
+			toolbar.Id = "panels";
+			toolbar.Name = "Panels";
+			toolbar.Tab = "atomic.default-studio/view";
+			toolbar.Rows.push_back(PluginToolbarTrack{"row-1"});
+			using Panel = std::tuple<const char *, const char *, BuiltinStudioPanel, PluginDock>;
+			for (const auto &[id, title, panel, dock] : {
+					 Panel{"explorer", "Explorer", BuiltinStudioPanel::Explorer, PluginDock::Left},
+					 Panel{"properties", "Properties", BuiltinStudioPanel::Properties, PluginDock::Right},
+				 }) {
+				PluginWidget widget;
+				widget.Id = id;
+				widget.Title = title;
+				widget.Open = true;
+				widget.SynchronizedOpen = true;
+				widget.BuiltinPanel = panel;
+				widget.Dock = dock;
+				widget.WindowsMenuSection = "General";
+				plugin.Widgets.push_back(std::move(widget));
+
+				PluginButton toggle;
+				toggle.Id = id;
+				toggle.Name = title;
+				toggle.Kind = PluginControlKind::Toggle;
+				toggle.Active = true;
+				toggle.Row = "row-1";
+				toggle.Column = id;
+				toggle.FormerKeys = {formerKey(id), formerKey("panels")};
+				PluginPresentation *owner = &plugin;
+				const std::string widgetId = id;
+				toggle.NativeOnChanged = [owner, widgetId](engine::script::HostArguments arguments) {
+					for (PluginWidget &shown : owner->Widgets) {
+						if (shown.Id == widgetId && !arguments.empty()) {
+							shown.Open = arguments[0].AsBoolean();
+						}
+					}
+				};
+				toolbar.Columns.push_back(PluginToolbarTrack{id});
+				toolbar.Buttons.push_back(std::move(toggle));
+			}
+			plugin.Toolbars.push_back(std::move(toolbar));
+			error.clear();
+			return true;
+		};
+		// A person closes a panel with its window button too, so each toggle
+		// follows its widget's open state rather than holding its own.
+		definition.Heartbeat = [](CppPluginContext &context, float, std::string &) {
+			if (context.Presentation == nullptr) {
+				return true;
+			}
+			for (PluginToolbar &toolbar : context.Presentation->Toolbars) {
+				for (PluginButton &button : toolbar.Buttons) {
+					for (const PluginWidget &widget : context.Presentation->Widgets) {
+						if (widget.Id == button.Id) {
+							button.Active = widget.Open;
+						}
+					}
+				}
+			}
 			return true;
 		};
 		return definition;
@@ -1720,6 +1884,7 @@ namespace studio {
 
 		std::vector<CppPluginDefinition> native;
 		native.push_back(MakeDefaultStudioPlugin());
+		native.push_back(MakeExplorerPropertiesPlugin());
 		const uint64_t registryRevision = CppPluginRegistryRevision();
 		std::vector<CppPluginDefinition> registered = RegisteredCppPlugins();
 		native.insert(native.end(), registered.begin(), registered.end());
@@ -2650,8 +2815,6 @@ namespace studio {
 			break;
 		case BuiltinStudioTool::Grid:
 		case BuiltinStudioTool::Particles:
-		case BuiltinStudioTool::ExplorerPanel:
-		case BuiltinStudioTool::PropertiesPanel:
 		case BuiltinStudioTool::OutputPanel:
 		case BuiltinStudioTool::AssetsPanel:
 		case BuiltinStudioTool::StatisticsPanel:
@@ -3242,11 +3405,16 @@ namespace studio {
 		for (const ToolbarTabPreference &tab : ToolbarPrefs.Tabs) {
 			choices.push_back(TabChoice{tab.Id, tab.Name});
 		}
+		const std::unordered_map<std::string, const PluginToolbar *> joinable =
+			JoinableToolbars(std::vector<const PluginPresentation *>(Plugins.begin(), Plugins.end()));
 		for (const PluginPresentation *pluginPointer : Plugins) {
 			const PluginPresentation &plugin = *pluginPointer;
 			for (size_t toolbarIndex = 0; toolbarIndex < plugin.Toolbars.size(); toolbarIndex++) {
 				const PluginToolbar &toolbar = plugin.Toolbars[toolbarIndex];
 				const std::string id = PluginToolbarKey(plugin, toolbar, toolbarIndex);
+				if (HomeTabOf(plugin, toolbar, toolbarIndex, joinable) != id) {
+					continue;
+				}
 				if (std::none_of(choices.begin(), choices.end(), [&](const TabChoice &choice) {
 						return choice.Id == id;
 					})) {
@@ -3271,7 +3439,10 @@ namespace studio {
 				PluginPresentation &plugin = *Plugins[pluginIndex];
 				for (size_t toolbarIndex = 0; toolbarIndex < plugin.Toolbars.size(); toolbarIndex++) {
 					PluginToolbar &toolbar = plugin.Toolbars[toolbarIndex];
-					const std::string defaultTab = PluginToolbarKey(plugin, toolbar, toolbarIndex);
+					// Columns are keyed by the toolbar's own tab even when it joins
+					// another, as `ComposeToolbar` keys them.
+					const std::string ownTab = PluginToolbarKey(plugin, toolbar, toolbarIndex);
+					const std::string defaultTab = HomeTabOf(plugin, toolbar, toolbarIndex, joinable);
 					for (size_t itemIndex = 0; itemIndex < toolbar.Buttons.size(); itemIndex++) {
 						PluginButton &button = toolbar.Buttons[itemIndex];
 						const std::string key =
@@ -3282,7 +3453,20 @@ namespace studio {
 							[&](const ToolbarItemPreference &item) { return item.Key == key; }
 						);
 						const ToolbarItemPreference *inherited = nullptr;
-						if (found == ToolbarPrefs.Items.end() && plugin.Builtin) {
+						for (const std::string &former : button.FormerKeys) {
+							if (found != ToolbarPrefs.Items.end() || inherited != nullptr) {
+								break;
+							}
+							const auto formerPreference = std::find_if(
+								ToolbarPrefs.Items.begin(),
+								ToolbarPrefs.Items.end(),
+								[&](const ToolbarItemPreference &item) { return item.Key == former; }
+							);
+							if (formerPreference != ToolbarPrefs.Items.end()) {
+								inherited = &*formerPreference;
+							}
+						}
+						if (found == ToolbarPrefs.Items.end() && inherited == nullptr && plugin.Builtin) {
 							if (const char *legacyId = LegacyBuiltinToolId(button.Builtin);
 								legacyId != nullptr) {
 								PluginButton legacy;
@@ -3319,7 +3503,7 @@ namespace studio {
 								created.Row =
 									button.Row.empty() ? std::string{} : defaultTab + "/" + button.Row;
 								created.Column =
-									button.Column.empty() ? std::string{} : defaultTab + "/" + button.Column;
+									button.Column.empty() ? std::string{} : ownTab + "/" + button.Column;
 								created.Order = itemIndex;
 								ToolbarPrefs.Items.push_back(std::move(created));
 								found = std::prev(ToolbarPrefs.Items.end());

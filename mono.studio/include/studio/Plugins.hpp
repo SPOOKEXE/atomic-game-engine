@@ -335,8 +335,6 @@ namespace studio {
 		Cursor3D,
 		OrbitAroundCursor,
 		DirectionLock,
-		ExplorerPanel,
-		PropertiesPanel,
 		OutputPanel,
 		AssetsPanel,
 		StatisticsPanel,
@@ -457,7 +455,8 @@ namespace studio {
 		std::unordered_map<uintptr_t, engine::core::Name> Unavailable;
 	};
 
-	// One native panel declared by the Default Studio plugin.
+	// One native panel declared by an engine-owned native plugin: Default
+	// Studio, or Explorer/Properties for those two.
 	//
 	// The declaration belongs to the plugin layer, while the body remains the
 	// native adapter that already owns its ECS and editor interactions.
@@ -610,6 +609,11 @@ namespace studio {
 		std::string Row;
 		std::string Column;
 		//@}
+
+		// Item keys a person's toolbar layout may hold for this control from
+		// before it moved to this plugin or toolbar. When the control's own key
+		// has no saved preference, the first of these that has one applies.
+		std::vector<std::string> FormerKeys;
 	};
 
 	// One named row or column in a plugin toolbar grid.
@@ -640,6 +644,13 @@ namespace studio {
 		// Pinned toolbars share the permanent first row. Tabbed toolbars appear in
 		// the selectable ribbon below it.
 		PluginToolbarPlacement Placement = PluginToolbarPlacement::Tabbed;
+
+		// Another toolbar whose tab or pinned row these controls join, written
+		// `<plugin id>/<toolbar id>`, such as `atomic.default-studio/view`.
+		// Empty gives the toolbar a tab of its own, as does a target that no
+		// running plugin declares or that itself joins another toolbar.
+		// Controls append after the target's own columns. See `PluginTabKey`.
+		std::string Tab;
 
 		// Stable grid declarations. Empty vectors produce an implicit row and one
 		// automatic column per control.
@@ -679,8 +690,9 @@ namespace studio {
 		// Shared so this header needs only the declaration.
 		std::shared_ptr<PluginImageGraphEditor> ImageGraph;
 
-		// Native dispatch for widgets contributed by Default Studio. Installed
-		// plugins leave this as `None` and render through their VM callback.
+		// Native dispatch for widgets contributed by the engine-owned native
+		// plugins. Installed plugins leave this as `None` and render through
+		// their VM callback.
 		BuiltinStudioPanel BuiltinPanel = BuiltinStudioPanel::None;
 
 		// The last open state shared with the native panel flag. This resolves
@@ -737,6 +749,11 @@ namespace studio {
 		float MaximumWidth = 0.0f;
 		float MaximumHeight = 0.0f;
 		//@}
+
+		// The Window menu section that lists this widget as an open toggle,
+		// such as `General` or a new name of the plugin's own. Empty leaves it
+		// out of the Window menu; Plugins > Plugin Widgets lists it either way.
+		std::string WindowsMenuSection;
 	};
 
 	// Presentation shared by native and script plugins. Runtime ownership stays
@@ -1409,6 +1426,15 @@ namespace studio {
 
 	std::string
 	PluginToolbarKey(const PluginPresentation &plugin, const PluginToolbar &toolbar, size_t index);
+
+	// Whether a running plugin declares the widget that draws `panel`.
+	bool HostsBuiltinPanel(const std::vector<PluginPresentation *> &plugins, BuiltinStudioPanel panel);
+
+	// Turns a `PluginToolbar::Tab` target into the tab key `PluginToolbarKey`
+	// gives that toolbar, splitting `<plugin id>/<toolbar id>` at the first `/`.
+	//
+	// @return The key, or empty when either half is missing.
+	std::string PluginTabKey(std::string_view target);
 	std::string PluginToolKey(
 		const PluginPresentation &plugin,
 		const PluginToolbar &toolbar,
@@ -1431,6 +1457,13 @@ namespace studio {
 	// ribbon and the converted native panel adapters.
 	// @since v0.21
 	CppPluginDefinition MakeDefaultStudioPlugin();
+
+	// Creates the engine-owned native plugin `atomic.explorer-properties`. It
+	// owns the Explorer and Properties dock widgets, their toggles in Default
+	// Studio's View tab, and their rows in the Window menu, all declared as
+	// plugin data rather than Default Studio built-ins.
+	// @since v0.26
+	CppPluginDefinition MakeExplorerPropertiesPlugin();
 
 	// How many times a plugin may raise before it is switched off.
 	//

@@ -3195,7 +3195,7 @@ declare interface Plugin extends Instance {
 	readonly IsDebuggable: boolean;
 	readonly Deactivation: GuiSignal;
 	readonly Unloading: GuiSignal;
-	CreateToolbar(name: string): PluginToolbar;
+	CreateToolbar(name: string, tab?: string): PluginToolbar;
 	CreatePluginAction(actionId: string, text: string, statusTip: string, iconName?: string, allowBinding?: boolean): PluginAction;
 	CreatePluginMenu(id: string, title?: string, icon?: string): PluginMenu;
 	CreateDockWidgetPluginGui(pluginGuiId: string, info: DockWidgetPluginGuiInfo): DockWidgetPluginGui;
@@ -3799,6 +3799,7 @@ declare interface PluginGui extends LayerCollector {
 
 declare interface DockWidgetPluginGui extends PluginGui {
 	Title: string;
+	WindowsMenuSection: string;
 	BindToClose(callback?: () => void): void;
 }
 

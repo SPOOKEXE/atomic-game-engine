@@ -1696,7 +1696,7 @@
 				{"kind":"method","name":"CreateDockWidgetPluginGuiAsync","parameters":[{"name":"pluginGuiId","type":"string"},{"name":"info","type":"DockWidgetPluginGuiInfo"}],"returns":"DockWidgetPluginGui"},
 				{"kind":"method","name":"CreatePluginAction","parameters":[{"name":"actionId","type":"string"},{"name":"text","type":"string"},{"name":"statusTip","type":"string"},{"name":"iconName","type":"string?"},{"name":"allowBinding","type":"boolean?"}],"returns":"PluginAction"},
 				{"kind":"method","name":"CreatePluginMenu","parameters":[{"name":"id","type":"string"},{"name":"title","type":"string?"},{"name":"icon","type":"string?"}],"returns":"PluginMenu"},
-				{"kind":"method","name":"CreateToolbar","parameters":[{"name":"name","type":"string"}],"returns":"PluginToolbar"},
+				{"kind":"method","name":"CreateToolbar","parameters":[{"name":"name","type":"string"},{"name":"tab","type":"string?"}],"returns":"PluginToolbar"},
 				{"kind":"method","name":"Deactivate","parameters":[],"returns":"()"},
 				{"kind":"event","name":"Deactivation","type":"GuiSignal","parameters":[]},
 				{"kind":"method","name":"GetClipboard","parameters":[],"returns":"string"},
@@ -2497,7 +2497,8 @@
 			"tags": ["PluginSecurity"],
 			"members": [
 				{"kind":"method","name":"BindToClose","parameters":[{"name":"callback","type":"(() -> ())?"}],"returns":"()"},
-				{"kind":"property","name":"Title","type":"string","writable":true}
+				{"kind":"property","name":"Title","type":"string","writable":true},
+				{"kind":"property","name":"WindowsMenuSection","type":"string","writable":true}
 			]
 		},
 		{

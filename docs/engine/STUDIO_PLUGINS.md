@@ -181,10 +181,10 @@ plugin.
 
 | Member | Notes |
 |---|---|
-| `plugin:CreateToolbar(name)` | Returns a `PluginToolbar`. |
+| `plugin:CreateToolbar(name, tab?)` | Returns a `PluginToolbar`. With `tab`, its buttons join that existing tab instead of a new one. See below. |
 | `toolbar:CreateButton(id, tooltip, icon, text?)` | Returns a `PluginToolbarButton`. `Click`, `SetActive`, `Enabled`, `Icon`, `ClickableWhenViewportHidden`. |
 | `plugin:CreatePluginAction(id, text, statusTip, icon?, allowBinding?)` | Listed in the Plugins menu. Choosing it fires `Triggered`. |
-| `plugin:CreateDockWidgetPluginGui(id, info)` | `info` is `DockWidgetPluginGuiInfo.new(state, enabled, override, w, h, minW, minH)`. The widget has `Title`, `Enabled` and `BindToClose`. `Top` docks in the centre. |
+| `plugin:CreateDockWidgetPluginGui(id, info)` | `info` is `DockWidgetPluginGuiInfo.new(state, enabled, override, w, h, minW, minH)`. The widget has `Title`, `Enabled`, `WindowsMenuSection` and `BindToClose`. `Top` docks in the centre. Every widget is listed under Plugins > Plugin Widgets. |
 | `widget:SetImageGraph(json)`, `widget:GetImageGraph()`, `widget.ImageGraphChanged` | Hosts the Image Composer node editor in the widget over an ImageGraph document. Each valid edit fires `ImageGraphChanged(json)`. `nil` removes the editor. See below. |
 | `plugin:GetSetting(key)`, `plugin:SetSetting(key, value)` | Persisted per plugin id in `ConfigRoot()/plugin-settings/<id>.json`. Booleans, numbers, strings and tables of them. |
 | `plugin:Activate(exclusiveMouse)`, `:Deactivate()`, `:IsActivated()`, `:IsActivatedWithExclusiveMouse()` | One plugin is active at a time. Activating another fires `Deactivation`. An exclusive mouse stops viewport selection. |
@@ -224,6 +224,42 @@ calls also accept in place of an index. `menu.ShowAsync()` returns a promise.
 `.js` files mirror like `.luau` ones, and `require` takes a `ModuleScript` or
 a relative path; a module's value is what its file `return`s. Only scripts in
 the main file's language run.
+
+## Buttons in an existing tab, and the Window menu
+
+A toolbar can put its buttons into another plugin's tab instead of adding a
+tab of its own. Name the tab as `<plugin id>/<toolbar id>`. Studio's own tabs
+belong to Default Studio (`atomic.default-studio`): `transport` (the pinned
+row), `home`, `model`, `script`, `view` and `plugins`.
+
+```luau
+local toolbar = plugin:CreateToolbar("Tags", "atomic.default-studio/view")
+local button = toolbar:CreateButton("tags", "Show the tag editor", "", "Tags")
+
+local widget = plugin:CreateDockWidgetPluginGui("Tags", DockWidgetPluginGuiInfo.new(Enum.InitialDockState.Right, false))
+widget.Title = "Tags"
+widget.WindowsMenuSection = "General"
+button.Click:Connect(function()
+	widget.Enabled = not widget.Enabled
+end)
+```
+
+- The buttons come after the tab's own controls, on the tab's row of the same
+  name (the first row unless the toolbar declares others).
+- When the tab is not there, for example because its plugin is switched off,
+  the toolbar gets a tab of its own named after it. A tab that itself joins
+  another tab cannot be joined.
+- The Toolbar Editor and the saved layout treat the buttons like any other.
+- A malformed `tab` (no `/`, or an empty half) raises an error.
+
+`widget.WindowsMenuSection` lists the widget in Studio's Window menu as a
+toggle under that section heading. `General`, `Script`, `Render` and `Engine`
+add it to Studio's own sections. Any other name makes a new section after them.
+An empty string, the default, leaves it out.
+
+The Explorer and Properties panels are made the same way, by the built-in
+native plugin `atomic.explorer-properties`. Its toolbar joins
+`atomic.default-studio/view` and its two widgets use the `General` section.
 
 ## Image graph editor
 
