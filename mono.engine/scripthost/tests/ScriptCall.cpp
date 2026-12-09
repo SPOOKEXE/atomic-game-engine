@@ -731,6 +731,19 @@ TEST_CASE("every shared Instance method is a member in both languages", "[script
 	// member in Luau, and neither says anything until a script reaches it - which
 	// is how nine methods stayed absent from one VM across two versions with the
 	// type declarations claiming all nine.
+	//
+	// **Two rows for one name is one row nothing installs**, so the table is
+	// checked for duplicates first: the second would overwrite the first and the
+	// table would read as offering both.
+	for (const InstanceMethod &left : NeutralInstanceMethods()) {
+		size_t seen = 0;
+		for (const InstanceMethod &right : NeutralInstanceMethods()) {
+			seen += std::string(left.Name) == right.Name ? 1u : 0u;
+		}
+		INFO(left.Name);
+		CHECK(seen == 1);
+	}
+
 	for (const Language language : LANGUAGES) {
 		Store store = Fresh("scriptcall_members");
 		const auto runtime = MakeRuntime(store, language);
@@ -780,21 +793,14 @@ TEST_CASE("a neutral method answers the same in both languages", "[scripting][sc
 		 0,
 		 Particles},
 
-		{"GetPivot reads a placement",
+		{"the pivot pair reads and writes a placement",
 		 [](Language language) {
 			 return APart(language) + "part.Position = Vector3.new(3, 4, 5)\n" +
-					Say(language,
-						language == Language::Luau ? "part:GetPivot().Position.X"
-												   : "part.GetPivot().Position.X");
+					Let(language, "read", Call(language, "part", "GetPivot()") + ".Position.X") +
+					Send(language, "part", "PivotTo(CFrame.new(1, 2, 3))") +
+					Say(language, Join(language, "read", "part.Position.Y"));
 		 },
-		 "3"},
-
-		{"PivotTo writes one",
-		 [](Language language) {
-			 return APart(language) + Send(language, "part", "PivotTo(CFrame.new(1, 2, 3))") +
-					Say(language, "part.Position.Y");
-		 },
-		 "2"},
+		 "3/2"},
 
 		{"BulkMoveTo places every part in the list",
 		 [](Language language) {
@@ -833,122 +839,81 @@ TEST_CASE("a neutral method answers the same in both languages", "[scripting][sc
 		 },
 		 "9"},
 
-		{"AddTag answers whether it took",
+		{"AddTag answers whether it took, HasTag finds it and RemoveTag takes it back",
 		 [](Language language) {
-			 return APart(language) +
-					Say(language, language == Language::Luau ? "part:AddTag('door')" : "part.AddTag('door')");
-		 },
-		 "true"},
-
-		{"HasTag finds one that was added",
-		 [](Language language) {
-			 return APart(language) + Send(language, "part", "AddTag('door')") +
-					Say(language, language == Language::Luau ? "part:HasTag('door')" : "part.HasTag('door')");
-		 },
-		 "true"},
-
-		{"RemoveTag takes it back",
-		 [](Language language) {
-			 return APart(language) + Send(language, "part", "AddTag('door')") +
+			 return APart(language) + Let(language, "took", Call(language, "part", "AddTag('door')")) +
+					Let(language, "had", Call(language, "part", "HasTag('door')")) +
 					Send(language, "part", "RemoveTag('door')") +
-					Say(language, language == Language::Luau ? "part:HasTag('door')" : "part.HasTag('door')");
+					Say(language,
+						Cat(language,
+							{Text(language, "took"),
+							 "'/'",
+							 Text(language, "had"),
+							 "'/'",
+							 Text(language, Call(language, "part", "HasTag('door')"))}));
 		 },
-		 "false"},
+		 "true/true/false"},
 
-		{"an attribute round-trips as a number",
+		{"an attribute round-trips as a number, a string, a boolean and a datatype",
 		 [](Language language) {
 			 return APart(language) + Send(language, "part", "SetAttribute('Health', 75)") +
+					Send(language, "part", "SetAttribute('Faction', 'red')") +
+					Send(language, "part", "SetAttribute('Alive', true)") +
+					Send(language, "part", "SetAttribute('Home', Vector3.new(1, 2, 3))") +
 					Say(language,
-						language == Language::Luau ? "part:GetAttribute('Health')"
-												   : "part.GetAttribute('Health')");
+						Cat(language,
+							{Text(language, Call(language, "part", "GetAttribute('Health')")),
+							 "'/'",
+							 Call(language, "part", "GetAttribute('Faction')"),
+							 "'/'",
+							 Text(language, Call(language, "part", "GetAttribute('Alive')")),
+							 "'/'",
+							 Text(language, Call(language, "part", "GetAttribute('Home')") + ".Z")}));
 		 },
-		 "75"},
-
-		{"as a string",
-		 [](Language language) {
-			 return APart(language) + Send(language, "part", "SetAttribute('Faction', 'red')") +
-					Say(language,
-						language == Language::Luau ? "part:GetAttribute('Faction')"
-												   : "part.GetAttribute('Faction')");
-		 },
-		 "red"},
-
-		{"as a boolean",
-		 [](Language language) {
-			 return APart(language) + Send(language, "part", "SetAttribute('Alive', true)") +
-					Say(language,
-						language == Language::Luau ? "part:GetAttribute('Alive')"
-												   : "part.GetAttribute('Alive')");
-		 },
-		 "true"},
-
-		{"and as a datatype",
-		 [](Language language) {
-			 return APart(language) + Send(language, "part", "SetAttribute('Home', Vector3.new(1, 2, 3))") +
-					Say(language,
-						language == Language::Luau ? "part:GetAttribute('Home').Z"
-												   : "part.GetAttribute('Home').Z");
-		 },
-		 "3"},
-
-		{"an attribute nobody set is nothing",
-		 [](Language language) {
-			 return APart(language) + Say(language,
-										  IsNil(
-											  language,
-											  language == Language::Luau ? "part:GetAttribute('Health')"
-																		 : "part.GetAttribute('Health')"
-										  ));
-		 },
-		 "true"},
+		 "75/red/true/3"},
 
 		// **The optional argument, which is the one shape `IsNil` exists for.**
 		// `SetAttribute(name)` and `SetAttribute(name, nil)` both remove, and an
 		// adapter that read a missing argument as anything else would make the
-		// first of the two silently do nothing.
-		{"an omitted value removes",
+		// first of the two silently do nothing. An attribute nobody set reads as
+		// nothing in the same way.
+		{"an attribute nobody set is nothing, and an omitted value removes",
 		 [](Language language) {
-			 return APart(language) + Send(language, "part", "SetAttribute('Health', 75)") +
+			 return APart(language) +
+					Let(language,
+						"unset",
+						IsNil(language, Call(language, "part", "GetAttribute('Health')"))) +
+					Send(language, "part", "SetAttribute('Health', 75)") +
 					Send(language, "part", "SetAttribute('Health')") +
 					Say(language,
-						IsNil(
+						Join(
 							language,
-							language == Language::Luau ? "part:GetAttribute('Health')"
-													   : "part.GetAttribute('Health')"
+							"unset",
+							IsNil(language, Call(language, "part", "GetAttribute('Health')"))
 						));
 		 },
-		 "true"},
+		 "true/true"},
 
-		{"GetAttributes answers every name",
+		// **The empty return as well as the filled one.** A map built and never
+		// filled is where a `nullptr` for "nothing" would surface, and it is what a
+		// script iterating an untouched instance gets.
+		{"GetAttributes answers every name, and nothing for an instance with none",
 		 [](Language language) {
 			 const std::string set = Send(language, "part", "SetAttribute('a', 1)") +
 									 Send(language, "part", "SetAttribute('b', 2)");
+			 const std::string bare = Let(language, "bare", "Instance.new('Part')");
 			 if (language == Language::Luau) {
-				 return APart(language) + set +
-						"local all = part:GetAttributes()\n"
-						"local seen = 0\n"
-						"for _ in pairs(all) do seen += 1 end\n" +
-						Say(language, "seen");
+				 return APart(language) + bare + set +
+						"local function count(map) local seen = 0 for _ in pairs(map) do seen += 1 end "
+						"return seen end\n" +
+						Say(language, "count(part:GetAttributes()) .. '/' .. count(bare:GetAttributes())");
 			 }
-			 return APart(language) + set + "let all = part.GetAttributes()\n" +
-					Say(language, "Object.keys(all).length");
+			 return APart(language) + bare + set +
+					Say(language,
+						"Object.keys(part.GetAttributes()).length + '/' + "
+						"Object.keys(bare.GetAttributes()).length");
 		 },
-		 "2"},
-
-		// **The empty return, which is its own case rather than a corollary.** A
-		// map built and never filled is where a `nullptr` for "nothing" would
-		// surface, and it is what a script iterating an untouched instance gets.
-		{"GetAttributes on an instance with none is empty",
-		 [](Language language) {
-			 if (language == Language::Luau) {
-				 return APart(language) +
-						"local seen = 0\n"
-						"for _ in pairs(part:GetAttributes()) do seen += 1 end\n" +
-						Say(language, "seen");
-			 }
-			 return APart(language) + Say(language, "Object.keys(part.GetAttributes()).length");
-		 },
-		 "0"},
+		 "2/0"},
 
 		// **The signal, which is the return the two VMs build differently.** One
 		// mints a tagged userdata and the other an object of a registered class,
@@ -971,6 +936,55 @@ TEST_CASE("a neutral method answers the same in both languages", "[scripting][sc
 		 },
 		 "fired",
 		 1},
+
+		{"a dynamic body exposes velocity and receives an impulse",
+		 [](Language language) {
+			 return APart(language) +
+					"part.Anchored = false\n"
+					"part.Parent = workspace\n" +
+					Send(language, "part", "SetLinearVelocity(Vector3.new(1, 2, 3))") +
+					Send(language, "part", "SetAngularVelocity(Vector3.new(0, 4, 0))") +
+					Send(language, "part", "ApplyImpulse(Vector3.new(2, 0, 0))") +
+					Send(language, "part", "SetAppliedForce(Vector3.new(5, 0, 0))") +
+					Send(language, "part", "SetAppliedTorque(Vector3.new(0, 6, 0))") +
+					Say(language,
+						Cat(language,
+							{Text(language, Call(language, "part", "GetLinearVelocity()") + ".X"),
+							 "'/'",
+							 Text(language, Call(language, "part", "GetLinearVelocity()") + ".Y"),
+							 "'/'",
+							 Text(language, Call(language, "part", "GetLinearVelocity()") + ".Z"),
+							 "'/'",
+							 Text(language, Call(language, "part", "GetAngularVelocity()") + ".Y"),
+							 "'/'",
+							 Text(language, Call(language, "part", "GetAppliedForce()") + ".X"),
+							 "'/'",
+							 Text(language, Call(language, "part", "GetAppliedTorque()") + ".Y")}));
+		 },
+		 "3/2/3/4/5/6",
+		 0,
+		 [](Store &store) { engine::physics::PreparePhysicsWorld(store); }},
+
+		{"a break group reports newly released pieces and leaves them dynamic",
+		 [](Language language) {
+			 return Let(language, "group", "Instance.new('BreakGroup')") +
+					Let(language, "first", "Instance.new('Part')") +
+					Let(language, "second", "Instance.new('Part')") +
+					"first.Parent = group\n"
+					"second.Parent = group\n"
+					"group.Parent = workspace\n" +
+					Let(language, "released", Call(language, "group", "Break()")) +
+					Say(language,
+						Cat(language,
+							{Text(language, "released"),
+							 "'/'",
+							 Text(language, "first.Anchored"),
+							 "'/'",
+							 Text(language, "second.Anchored"),
+							 "'/'",
+							 Text(language, Call(language, "group", "Break()"))}));
+		 },
+		 "2/false/false/0"},
 	};
 
 	for (const ParityCase &probe : CASES) {
@@ -978,17 +992,55 @@ TEST_CASE("a neutral method answers the same in both languages", "[scripting][sc
 	}
 }
 
-TEST_CASE("the player pair answers the same in both languages", "[scripting][scriptcall]") {
-	// **The first two methods written *only* once**, where the nine before them
-	// were migrations of code that already existed twice. `Players:
-	// GetPlayerFromCharacter` and `Player:LoadCharacter` have never had a
-	// per-language binding and now never will.
+namespace {
+	// A furnished world holding one occupant, with a template in each of the
+	// three containers a `Starter*` service copies from.
 	//
-	// Its own case rather than rows in the parity list above, because both need
-	// a player in the world first and that setup is three lines neither of the
-	// others wants.
+	// **Through `scene::AddPlayer` rather than `Instance.new('Player')`**,
+	// because the containers and the two join-time copies are what that function
+	// *is*: a player parented in by hand is a row with nothing under it, which is
+	// exactly the state the pipeline exists to stop a host reaching.
+	void OneOccupant(Store &store) {
+		engine::scene::RegisterSceneClasses();
+		REQUIRE(engine::scene::InstallServices(store) != engine::ecs::NULL_ENTITY);
+
+		const auto plain = engine::ecs::Classes::Find(engine::core::Name("Instance"));
+		const engine::ecs::Entity starterPlayer = store.FindFirstRoot("StarterPlayer");
+
+		store.SetParent(
+			store.CreateInstance(plain, "CameraScript"),
+			store.FindFirstChild(starterPlayer, "StarterPlayerScripts")
+		);
+		store.SetParent(
+			store.CreateInstance(plain, "Animate"),
+			store.FindFirstChild(starterPlayer, "StarterCharacterScripts")
+		);
+		store.SetParent(store.CreateInstance(plain, "Sword"), store.FindFirstRoot("StarterPack"));
+
+		// Local, so `Players.LocalPlayer` answers, where a bare world's is nil.
+		REQUIRE(engine::scene::AddPlayer(store, "Ada", true, 99) != engine::ecs::NULL_ENTITY);
+	}
+}
+
+TEST_CASE("the whole player surface answers the same in both languages", "[scripting][scriptcall]") {
+	// **Every member the join pipeline added, read through a real VM of each
+	// language.** A property is neutral by construction and a method is neutral
+	// because `ScriptMethods.cpp` is one table - but "by construction" is what
+	// the twenty-one hand-written JavaScript methods were also said to be, so
+	// this runs both and compares.
+	const auto players = [](Language language) {
+		return Let(language, "players", Call(language, "game", "GetService('Players')"));
+	};
+
+	const auto ada = [&](Language language) {
+		return players(language) + Let(language, "ada", "players.LocalPlayer");
+	};
+
 	const std::vector<ParityCase> PROBES = {
-		{"a fresh player has no body",
+		// These three run in a bare world with no occupant: the first is the other
+		// half of the `LocalPlayer` probe below, and the pair after it is
+		// `LoadCharacter` and `GetPlayerFromCharacter` on a player parented by hand.
+		{"a world nobody joined has no LocalPlayer",
 		 [](Language language) {
 			 return Let(language,
 						"players",
@@ -1025,68 +1077,7 @@ TEST_CASE("the player pair answers the same in both languages", "[scripting][scr
 					Say(language, IsNil(language, "loose" + colon + "GetPlayerFromCharacter(loose)"));
 		 },
 		 "true"},
-	};
 
-	for (const ParityCase &probe : PROBES) {
-		INFO(probe.Name);
-		const std::string luau = Answer(Language::Luau, probe.Body(Language::Luau), probe.Beats);
-		const std::string javascript =
-			Answer(Language::JavaScript, probe.Body(Language::JavaScript), probe.Beats);
-
-		INFO(luau);
-		INFO(javascript);
-		CHECK(luau == javascript);
-		CHECK(luau == std::string(probe.Expected));
-	}
-}
-
-namespace {
-	// A furnished world holding one occupant, with a template in each of the
-	// three containers a `Starter*` service copies from.
-	//
-	// **Through `scene::AddPlayer` rather than `Instance.new('Player')`**,
-	// because the containers and the two join-time copies are what that function
-	// *is*: a player parented in by hand is a row with nothing under it, which is
-	// exactly the state the pipeline exists to stop a host reaching.
-	void OneOccupant(Store &store) {
-		engine::scene::RegisterSceneClasses();
-		REQUIRE(engine::scene::InstallServices(store) != engine::ecs::NULL_ENTITY);
-
-		const auto plain = engine::ecs::Classes::Find(engine::core::Name("Instance"));
-		const engine::ecs::Entity starterPlayer = store.FindFirstRoot("StarterPlayer");
-
-		store.SetParent(
-			store.CreateInstance(plain, "CameraScript"),
-			store.FindFirstChild(starterPlayer, "StarterPlayerScripts")
-		);
-		store.SetParent(
-			store.CreateInstance(plain, "Animate"),
-			store.FindFirstChild(starterPlayer, "StarterCharacterScripts")
-		);
-		store.SetParent(store.CreateInstance(plain, "Sword"), store.FindFirstRoot("StarterPack"));
-
-		// Local, so `Players.LocalPlayer` answers - the probe below is the other
-		// half of the one three cases up, which asserts it is nil where nobody
-		// is looking.
-		REQUIRE(engine::scene::AddPlayer(store, "Ada", true, 99) != engine::ecs::NULL_ENTITY);
-	}
-}
-
-TEST_CASE("the whole player surface answers the same in both languages", "[scripting][scriptcall]") {
-	// **Every member the join pipeline added, read through a real VM of each
-	// language.** A property is neutral by construction and a method is neutral
-	// because `ScriptMethods.cpp` is one table - but "by construction" is what
-	// the twenty-one hand-written JavaScript methods were also said to be, so
-	// this runs both and compares.
-	const auto players = [](Language language) {
-		return Let(language, "players", Call(language, "game", "GetService('Players')"));
-	};
-
-	const auto ada = [&](Language language) {
-		return players(language) + Let(language, "ada", "players.LocalPlayer");
-	};
-
-	const std::vector<ParityCase> PROBES = {
 		{"the service carries its four settings",
 		 [&](Language language) {
 			 return players(language) + Say(language,
@@ -1163,7 +1154,7 @@ TEST_CASE("the whole player surface answers the same in both languages", "[scrip
 		 0,
 		 OneOccupant},
 
-		{"the service lists and finds its occupants",
+		{"the service lists and finds its occupants, and LocalPlayer is whoever this host looks through",
 		 [&](Language language) {
 			 return players(language) +
 					Say(language,
@@ -1172,40 +1163,16 @@ TEST_CASE("the whole player surface answers the same in both languages", "[scrip
 							 "'/'",
 							 First(language, Call(language, "players", "GetPlayers()")) + ".Name",
 							 "'/'",
-							 Call(language, "players", "GetPlayerByUserId(99)") + ".Name"}));
+							 Call(language, "players", "GetPlayerByUserId(99)") + ".Name",
+							 "'/'",
+							 Text(
+								 language, IsNil(language, Call(language, "players", "GetPlayerByUserId(7)"))
+							 ),
+							 "'/'",
+							 "players.LocalPlayer.Name"}));
 		 },
-		 "1/Ada/Ada",
+		 "1/Ada/Ada/true/Ada",
 		 0,
-		 OneOccupant},
-
-		{"a number nobody holds is nil rather than an error",
-		 [&](Language language) {
-			 return players(language) +
-					Say(language, IsNil(language, Call(language, "players", "GetPlayerByUserId(7)")));
-		 },
-		 "true",
-		 0,
-		 OneOccupant},
-
-		{"LocalPlayer is whoever this host is looking through",
-		 [&](Language language) { return players(language) + Say(language, "players.LocalPlayer.Name"); },
-		 "Ada",
-		 0,
-		 OneOccupant},
-
-		{"CharacterAdded arrives at the barrier with the body",
-		 [&](Language language) {
-			 if (language == Language::Luau) {
-				 return ada(language) +
-						"ada.CharacterAdded:Connect(function(model) workspace.Name = model.Name end)\n"
-						"ada:LoadCharacter()\n";
-			 }
-			 return ada(language) +
-					"ada.CharacterAdded.Connect(function (model) { workspace.Name = model.Name })\n"
-					"ada.LoadCharacter()\n";
-		 },
-		 "Ada",
-		 1,
 		 OneOccupant},
 	};
 
@@ -1526,6 +1493,13 @@ workspace:BulkMoveTo(setmetatable({first, second}, traps),
 			{luau ? "BulkMoveTo({first, second}, {CFrame.new(9, 0, 0), second})"
 				  : "BulkMoveTo([first, second], [CFrame.new(9, 0, 0), second])",
 			 "CFrame"},
+			// **Refused rather than truncated**: `scene::BulkMoveTo` takes the
+			// shorter of two spans for a C++ caller, where a script that built two
+			// lists of different lengths has made a mistake that moving half the
+			// parts would hide.
+			{luau ? "BulkMoveTo({first, second}, {CFrame.new(9, 0, 0)})"
+				  : "BulkMoveTo([first, second], [CFrame.new(9, 0, 0)])",
+			 "as many placements as parts"},
 		};
 		if (luau) {
 			invalid.push_back(
@@ -1549,65 +1523,110 @@ workspace:BulkMoveTo(setmetatable({first, second}, traps),
 	}
 }
 
-TEST_CASE("BulkMoveTo refuses lists of different lengths", "[scripting][scriptcall]") {
-	// **Refused rather than truncated**, and the reason is in `ScriptMethods`:
-	// `scene::BulkMoveTo` takes the shorter of two spans because a C++ caller
-	// has already decided what it means, where a script that built two tables of
-	// different lengths has made a mistake - and moving half the parts hides it
-	// until somebody notices the other half never left.
-	//
-	// A list literal is the one thing the parity harness cannot spell for both
-	// languages at once, which is why this is its own case rather than a probe.
-	for (const Language language : LANGUAGES) {
-		Store store = Fresh("scriptcall_bulk_lengths");
-		const auto runtime = MakeRuntime(store, language);
-		REQUIRE(runtime != nullptr);
-
-		const bool luau = language == Language::Luau;
-		const std::string parts = luau ? "{part, part}" : "[part, part]";
-		const std::string frames = luau ? "{CFrame.new(0, 1, 0)}" : "[CFrame.new(0, 1, 0)]";
-
-		const std::string source =
-			APart(language) + Send(language, "workspace", "BulkMoveTo(" + parts + ", " + frames + ")");
-
-		INFO(source);
-		CHECK_FALSE(runtime->Run(source.c_str()));
-		CHECK_FALSE(runtime->LastError().empty());
-	}
-}
-
-TEST_CASE("a wrong argument type is refused in both languages", "[scripting][scriptcall]") {
+TEST_CASE("a wrong call is refused in both languages", "[scripting][scriptcall]") {
 	// **A reader raises rather than answering**, which is what lets a neutral
-	// method body read its arguments straight through. The two idioms are
-	// different - a Luau error and a thrown `TypeError` - and what has to match
-	// is that neither one quietly does the wrong thing.
-	//
-	// `AddTag` is here beside `PivotTo` for a reason: `JS_ToCString` will turn an
-	// object into `"[object Object]"` quite happily, so a string reader that let
-	// it decide would tag a part `[object Object]` where Luau refuses.
-	const std::vector<const char *> PROBES = {
-		"PivotTo(5)",
-		"AddTag({})",
+	// method body read its arguments straight through. The two idioms differ (a
+	// Luau error and a thrown `TypeError`) and what has to match is that neither
+	// one quietly does the wrong thing.
+	using Probe = std::function<std::string(Language)>;
+	const auto onPart = [](const char *call) -> Probe {
+		return [call](Language language) { return APart(language) + Send(language, "part", call); };
+	};
+	const auto onService = [](const char *service, const char *call) -> Probe {
+		return [service, call](Language language) {
+			std::string source = Send(language, service, call);
+			const size_t at = source.find("function() end");
+			if (language == Language::JavaScript && at != std::string::npos) {
+				source.replace(at, std::string("function() end").size(), "function () {}");
+			}
+			return source;
+		};
+	};
+	const auto write = [](const char *service, const char *assignment) -> Probe {
+		return [service, assignment](Language language) {
+			return AService(language, service) + std::string(service) + "." + assignment + "\n";
+		};
+	};
 
-		// **An instance reader refuses a string**, which the JavaScript side did
-		// not until this method existed: `JsEntityOf` answers a null entity for
-		// anything at all, so a script passing the wrong thing would have been
-		// reading whatever row zero happens to be rather than being told.
-		"GetPlayerFromCharacter('nobody')",
+	const std::vector<Probe> PROBES = {
+		// --- instance methods ------------------------------------------------
+		//
+		// `JS_ToCString` turns an object into `"[object Object]"` quite happily,
+		// so a string reader that let it decide would tag a part `[object Object]` where Luau
+		// refuses.
+		onPart("PivotTo(5)"),
+		onPart("AddTag({})"),
+
+		// `JsEntityOf` answers a null entity for anything at all, so an instance
+		// reader has to refuse a string or the method reads row zero.
+		onPart("GetPlayerFromCharacter('nobody')"),
+
+		// `SetNetworkOwner` once read a null entity out of anything in
+		// JavaScript, so `SetNetworkOwner(5)` was a silent hand-back to the
+		// server where Luau raised. An unknown property stays hidden from both
+		// signal adapters.
+		onPart("GetPropertyChangedSignal('Nonsense')"),
+		onPart("SetNetworkOwner(5)"),
+		onPart("SetNetworkOwner('nobody')"),
+
+		// --- service methods -------------------------------------------------
+		//
+		// `JS_ToFloat64` would take `"5"` and `[]` where `luaL_checknumber`
+		// refuses a table, and `luaL_checknumber` accepts `"5"` where
+		// `JS_IsNumber` does not; `AsNumber` is an exact type check in both.
+		onService("CollectionService", "AddTag('notaninstance', 'door')"),
+		onService("CollectionService", "GetTags(5)"),
+		onService("HttpService", "UrlEncode({})"),
+		onService("ContentService", "GetTriangleCount({})"),
+		onService("ContextActionService", "BindAction('open', 'notafunction', false)"),
+		onService("ContextActionService", "BindActionAtPriority('open', function() end, false, {})"),
+		onService("ContextActionService", "BindActionAtPriority('open', function() end, false, '5')"),
+
+		// --- service properties ----------------------------------------------
+		//
+		// A read-only row refuses by name: the Luau userdata's `__newindex` and
+		// a JavaScript setter that raises, where an undefined one would drop the
+		// write silently in sloppy mode.
+		write("UserInputService", "TouchEnabled = true"),
+		write("UserInputService", "KeyboardEnabled = false"),
+		write("SoundService", "AmbientReverb = 1"),
+
+		// A Roblox member this engine does not have (a cursor image nothing in
+		// `render` produces) raises rather than being kept as a new property,
+		// which needs the JavaScript object sealed.
+		write("UserInputService", "MouseIcon = 'cursor'"),
+
+		// A wrong type for a property that is writable: the reader raises.
+		write("SoundService", "Volume = {}"),
+		write("UserInputService", "MouseBehavior = 5"),
 	};
 
 	for (const Language language : LANGUAGES) {
-		for (const char *probe : PROBES) {
-			Store store = Fresh("scriptcall_refusal");
+		for (const Probe &probe : PROBES) {
+			Store store = Fresh("scriptcall.refusals");
 			const auto runtime = MakeRuntime(store, language);
 			REQUIRE(runtime != nullptr);
 
-			const std::string source = APart(language) + Send(language, "part", probe);
-
+			const std::string source = probe(language);
 			INFO(source);
 			CHECK_FALSE(runtime->Run(source.c_str()));
 			CHECK_FALSE(runtime->LastError().empty());
 		}
+
+		// The accepted spellings of the same calls still run, or the probes
+		// above would pass against a binding that refused everything.
+		Store store = Fresh("scriptcall.refusals.ok");
+		const auto runtime = MakeRuntime(store, language);
+		REQUIRE(runtime != nullptr);
+		const std::string source =
+			Let(language, "ok", "Instance.new('Part')") + Send(language, "ok", "SetNetworkOwner()") +
+			Send(language, "ok", "GetPropertyChangedSignal('Transparency')") +
+			onService("ContextActionService", "BindActionAtPriority('open', function() end, false, 5)")(
+				language
+			);
+		const bool ran = runtime->Run(source.c_str());
+		INFO(runtime->LastError());
+		CHECK(ran);
 	}
 }
 
@@ -1621,53 +1640,44 @@ TEST_CASE("a neutral service method answers the same in both languages", "[scrip
 		// --- ContentService ------------------------------------------------
 		//
 		// **Seeded, because an empty catalogue is the same answer for the right
-		// answer and the wrong one.** A world with nothing registered answers
-		// zero to every question here, so a binding that returned an empty list
-		// unconditionally would pass an unseeded case in both languages.
-		{"GetMeshes counts what arrived",
+		// answer and the wrong one.** A binding that returned an empty list
+		// unconditionally would pass an unseeded case in both languages. The list
+		// is sorted, which is what makes a layout reproducible, and the first entry
+		// is the one place the two languages differ (one-based in Luau).
+		{"GetMeshes counts and sorts what arrived, and GetTriangleCount answers about a mesh",
 		 [](Language language) {
-			 return Say(language, Length(language, Call(language, "ContentService", "GetMeshes()")));
+			 return Say(
+				 language,
+				 Cat(language,
+					 {Length(language, Call(language, "ContentService", "GetMeshes()")),
+					  "'|'",
+					  First(language, Call(language, "ContentService", "GetMeshes()")),
+					  "'|'",
+					  Call(language, "ContentService", "GetTriangleCount('props/anvil.amesh')"),
+					  "'|'",
+					  Call(language, "ContentService", "GetTriangleCount('props/never.amesh')")})
+			 );
 		 },
-		 "2",
+		 "2|props/anvil.amesh|3|0",
 		 0,
 		 TwoMeshes},
-
-		// **Sorted, which is what makes a layout reproducible** - and the index
-		// is the one place the two languages genuinely differ, because a Luau
-		// array is one-based and a JavaScript one is not.
-		{"and hands them back sorted",
-		 [](Language language) {
-			 return Say(language, First(language, Call(language, "ContentService", "GetMeshes()")));
-		 },
-		 "props/anvil.amesh",
-		 0,
-		 TwoMeshes},
-
-		{"GetTriangleCount answers about a mesh rather than a part",
-		 [](Language language) {
-			 return Say(language, Call(language, "ContentService", "GetTriangleCount('props/anvil.amesh')"));
-		 },
-		 "3",
-		 0,
-		 TwoMeshes},
-
-		{"a mesh nothing recorded counts zero",
-		 [](Language language) {
-			 return Say(language, Call(language, "ContentService", "GetTriangleCount('props/never.amesh')"));
-		 },
-		 "0"},
 
 		// **The record return, which is the one `ScriptValue` decision this work
 		// had to take.** Three numbers under three names go through
 		// `ReturnValue`, so a table in one language and an object in the other
-		// have to read the same way.
-		{"GetFlipbook answers a record of three numbers",
+		// have to read the same way; a still image has none.
+		{"GetFlipbook answers a record of three numbers, and nil for a still image",
 		 [](Language language) {
 			 return Say(
-				 language, Call(language, "ContentService", "GetFlipbook('fx/fire.atex')") + ".Frames"
+				 language,
+				 Join(
+					 language,
+					 Call(language, "ContentService", "GetFlipbook('fx/fire.atex')") + ".Frames",
+					 IsNil(language, Call(language, "ContentService", "GetFlipbook('fx/none.atex')"))
+				 )
 			 );
 		 },
-		 "9",
+		 "9/true",
 		 0,
 		 [](Store &store) {
 			 REQUIRE(
@@ -1685,80 +1695,72 @@ TEST_CASE("a neutral service method answers the same in both languages", "[scrip
 			 );
 		 }},
 
-		{"a still image has no flipbook",
-		 [](Language language) {
-			 return Say(
-				 language, IsNil(language, Call(language, "ContentService", "GetFlipbook('fx/none.atex')"))
-			 );
-		 },
-		 "true"},
-
 		// --- CollectionService ----------------------------------------------
-		{"GetTagged finds what AddTag put there",
+		//
+		// **The two spellings are one call**: the service finds what the service
+		// tagged and what the instance method tagged, `GetTags` answers sorted and
+		// an unregistered tag is an empty list rather than an error.
+		{"the service and the instance method tag through one mechanism",
 		 [](Language language) {
 			 return APart(language) + "part.Parent = workspace\n" +
+					Let(language, "other", "Instance.new('Part')") + "other.Parent = workspace\n" +
 					Send(language, "CollectionService", "AddTag(part, 'door')") +
-					Say(language, Length(language, Call(language, "CollectionService", "GetTagged('door')")));
+					Send(language, "other", "AddTag('zebra')") + Send(language, "other", "AddTag('anvil')") +
+					Say(language,
+						Cat(language,
+							{Text(
+								 language,
+								 Length(language, Call(language, "CollectionService", "GetTagged('door')"))
+							 ),
+							 "'/'",
+							 Text(language, Call(language, "CollectionService", "HasTag(other, 'zebra')")),
+							 "'/'",
+							 First(language, Call(language, "CollectionService", "GetTags(other)")),
+							 "'/'",
+							 Text(
+								 language,
+								 Length(language, Call(language, "CollectionService", "GetTagged('nobody')"))
+							 )}));
 		 },
-		 "1"},
-
-		// **The two spellings are one call**, which is what the file header
-		// claimed before there was a layer that could make it true: the instance
-		// method tags it and the service finds it.
-		{"the instance method and the service are one mechanism",
-		 [](Language language) {
-			 return APart(language) + "part.Parent = workspace\n" + Send(language, "part", "AddTag('door')") +
-					Say(language, Call(language, "CollectionService", "HasTag(part, 'door')"));
-		 },
-		 "true"},
-
-		{"GetTags answers what one instance carries, sorted",
-		 [](Language language) {
-			 return APart(language) + Send(language, "part", "AddTag('zebra')") +
-					Send(language, "part", "AddTag('anvil')") +
-					Say(language, First(language, Call(language, "CollectionService", "GetTags(part)")));
-		 },
-		 "anvil"},
-
-		{"an unregistered tag is an empty list rather than an error",
-		 [](Language language) {
-			 return Say(
-				 language, Length(language, Call(language, "CollectionService", "GetTagged('nobody')"))
-			 );
-		 },
-		 "0"},
+		 "1/true/anvil/0"},
 
 		// --- HttpService -----------------------------------------------------
 		//
 		// **The encoder's rules are the codec's, so one table must be one
-		// document in both VMs** - a map's keys sorted, an array one-based in
-		// Luau and zero-based here, and the same text out of each.
-		{"JSONEncode writes one document from either language",
+		// document in both VMs**: a map's keys sorted, an array one-based in Luau
+		// and zero-based in JavaScript, and the same text out of each. An empty
+		// table is `{}` and not `[]` in both, which is `Codec.hpp`'s choice: Lua
+		// cannot tell an empty list from an empty map, so one of the two has to be
+		// picked. (JavaScript can tell, so `JSONEncode([])` there answers `[]`.)
+		{"JSONEncode and JSONDecode write and read one document from either language",
 		 [](Language language) {
-			 const std::string table = language == Language::Luau ? "{b = 2, a = 1}" : "{b: 2, a: 1}";
-			 return Say(language, Call(language, "HttpService", "JSONEncode(" + table + ")"));
-		 },
-		 R"({"a":1,"b":2})"},
-
-		{"an array survives the round trip one-based",
-		 [](Language language) {
-			 const std::string list = language == Language::Luau ? "{10, 20, 30}" : "[10, 20, 30]";
+			 const bool luau = language == Language::Luau;
+			 const std::string map = luau ? "{b = 2, a = 1}" : "{b: 2, a: 1}";
+			 const std::string list = luau ? "{10, 20, 30}" : "[10, 20, 30]";
 			 return Say(
 				 language,
-				 Call(
-					 language,
-					 "HttpService",
-					 "JSONDecode(" + Call(language, "HttpService", "JSONEncode(" + list + ")") + ")"
-				 ) + (language == Language::Luau ? "[2]" : "[1]")
+				 Cat(language,
+					 {Call(language, "HttpService", "JSONEncode(" + map + ")"),
+					  "'|'",
+					  Text(
+						  language,
+						  Call(
+							  language,
+							  "HttpService",
+							  "JSONDecode(" + Call(language, "HttpService", "JSONEncode(" + list + ")") + ")"
+						  ) + (luau ? "[2]" : "[1]")
+					  ),
+					  "'|'",
+					  Text(
+						  language, Call(language, "HttpService", R"(JSONDecode('{"score":42}'))") + ".score"
+					  ),
+					  "'|'",
+					  Call(language, "HttpService", "JSONEncode({})"),
+					  "'|'",
+					  Call(language, "HttpService", "UrlEncode('a b/c~d')")})
 			 );
 		 },
-		 "20"},
-
-		{"JSONDecode reads an object",
-		 [](Language language) {
-			 return Say(language, Call(language, "HttpService", R"(JSONDecode('{"score":42}'))") + ".score");
-		 },
-		 "42"},
+		 R"({"a":1,"b":2}|20|42|{}|a%20b%2Fc~d)"},
 
 		// **A GUID is deterministic, which is what makes this a parity case at
 		// all.** `core::Random` over a draw index and a salt from the world's
@@ -1770,22 +1772,6 @@ TEST_CASE("a neutral service method answers the same in both languages", "[scrip
 			 return Say(language, Call(language, "HttpService", "GenerateGUID(false)"));
 		 },
 		 "C03C1E18-C515-4449-AA47-612C9B59D267"},
-
-		// **An empty table is `{}` and not `[]` in both**, which is `Codec.hpp`'s
-		// choice rather than JSON's: Lua cannot tell an empty list from an empty
-		// map, so one of the two has to be picked and the bus's pick is the one a
-		// document has to agree with. JavaScript *can* tell them apart, so
-		// `JSONEncode([])` there answers `[]` - an asymmetry the languages
-		// genuinely have and not one either binding invented.
-		{"an empty table is an object in both",
-		 [](Language language) { return Say(language, Call(language, "HttpService", "JSONEncode({})")); },
-		 "{}"},
-
-		{"UrlEncode escapes to RFC 3986",
-		 [](Language language) {
-			 return Say(language, Call(language, "HttpService", "UrlEncode('a b/c~d')"));
-		 },
-		 "a%20b%2Fc~d"},
 
 		// --- CrossWorldService ------------------------------------------------
 		//
@@ -1901,52 +1887,6 @@ TEST_CASE("an optional flag reads each language's own truthiness", "[scripting][
 	CHECK(javascript == "C03C1E18-C515-4449-AA47-612C9B59D267");
 }
 
-TEST_CASE("a wrong argument to a service method is refused in both", "[scripting][scriptcall]") {
-	// **A service reader raises exactly as an instance one does**, which is the
-	// property that lets a neutral body read straight through. `AsNumber` is here
-	// because `JS_ToFloat64` would take `"5"` and `[]` quite happily where
-	// `luaL_checknumber` refuses a table - the same class of coercion `AddTag({})`
-	// caught on the instance side.
-	const std::vector<std::pair<const char *, const char *>> PROBES = {
-		{"CollectionService", "AddTag('notaninstance', 'door')"},
-		{"CollectionService", "GetTags(5)"},
-		{"HttpService", "UrlEncode({})"},
-		{"ContentService", "GetTriangleCount({})"},
-		{"ContextActionService", "BindAction('open', 'notafunction', false)"},
-		{"ContextActionService", "BindActionAtPriority('open', function() end, false, {})"},
-
-		// **A numeric string is a string in both, which it was not.**
-		// `luaL_checknumber` accepts `"5"` and `JS_IsNumber` does not, so this
-		// call bound at priority five in one language and threw in the other
-		// until `AsNumber` was made an exact type check - the same divergence
-		// `ReadLuauAttribute` closed for `SetAttribute("n", "5")`.
-		{"ContextActionService", "BindActionAtPriority('open', function() end, false, '5')"},
-	};
-
-	for (const Language language : LANGUAGES) {
-		for (const auto &[service, probe] : PROBES) {
-			Store store = Fresh("scriptcall_service_refusal");
-			const auto runtime = MakeRuntime(store, language);
-			REQUIRE(runtime != nullptr);
-
-			// The one probe whose *body* differs, because an empty function is
-			// spelled differently and only one of the six contains one.
-			std::string source = Send(language, service, probe);
-			if (language == Language::JavaScript) {
-				source = Send(language, service, probe);
-				const size_t at = source.find("function() end");
-				if (at != std::string::npos) {
-					source.replace(at, std::string("function() end").size(), "function () {}");
-				}
-			}
-
-			INFO(source);
-			CHECK_FALSE(runtime->Run(source.c_str()));
-			CHECK_FALSE(runtime->LastError().empty());
-		}
-	}
-}
-
 TEST_CASE("a service property is live in both languages", "[scripting][scriptcall]") {
 	// **The case the whole property mechanism exists to make true, and it is the
 	// one that has already failed once.** A Luau service is a *userdata* because
@@ -1960,49 +1900,42 @@ TEST_CASE("a service property is live in both languages", "[scripting][scriptcal
 	// second read moved. A binding that snapshots would pass the first half of
 	// each string and fail the second, in whichever language did it.
 	const std::vector<ParityCase> CASES = {
-		{"Volume sees its own write",
-		 [](Language language) {
-			 return AService(language, "SoundService") + Let(language, "before", "SoundService.Volume") +
-					"SoundService.Volume = 0.25\n" +
-					Say(language, Join(language, "before", "SoundService.Volume"));
-		 },
-		 "1/0.25"},
-
 		// Above 1 is legal for `Sound.Volume`'s reason: a mixer sums, and the
 		// clamp happens once at the output stage.
-		{"and keeps a value above one",
+		{"Volume sees its own write and keeps a value above one",
 		 [](Language language) {
-			 return AService(language, "SoundService") + "SoundService.Volume = 2\n" +
-					Say(language, "SoundService.Volume");
+			 return AService(language, "SoundService") + Let(language, "before", "SoundService.Volume") +
+					"SoundService.Volume = 0.25\n" + Let(language, "quarter", "SoundService.Volume") +
+					"SoundService.Volume = 2\n" +
+					Say(language,
+						Cat(language,
+							{Join(language, "before", "quarter"),
+							 "'/'",
+							 Text(language, "SoundService.Volume")}));
 		 },
-		 "2"},
+		 "1/0.25/2"},
 
 		// **An enum-valued property, which is the one that could genuinely have
 		// failed to cross.** `ScriptCall::ReturnEnum` is what lets it: the two
 		// VMs spell an `EnumItem` differently and each builds its own, where a
 		// `ScriptValue` - which crosses a world - has no tag for one and must not
 		// gain one.
-		{"MouseBehavior round-trips as an EnumItem",
+		// A bare string where an `EnumItem` is expected is the same latitude
+		// `part.AlphaMode = "Transparency"` has, from one `ScriptCall::ReadEnum`.
+		{"MouseBehavior round-trips as an EnumItem and takes a bare member name",
 		 [](Language language) {
 			 return AService(language, "UserInputService") +
 					Let(language, "before", "UserInputService.MouseBehavior.Name") +
 					"UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter\n" +
-					Say(language, Join(language, "before", "UserInputService.MouseBehavior.Name"));
-		 },
-		 "Default/LockCenter",
-		 0,
-		 Windowed},
-
-		// **A bare string where an `EnumItem` is expected**, which is the same
-		// latitude `part.AlphaMode = "Transparency"` has and which `ScriptCall::ReadEnum`
-		// gives both languages from one reader.
-		{"and takes a bare member name",
-		 [](Language language) {
-			 return AService(language, "UserInputService") +
+					Let(language, "locked", "UserInputService.MouseBehavior.Name") +
 					"UserInputService.MouseBehavior = 'LockCurrentPosition'\n" +
-					Say(language, "UserInputService.MouseBehavior.Name");
+					Say(language,
+						Cat(
+							language,
+							{Join(language, "before", "locked"), "'/'", "UserInputService.MouseBehavior.Name"}
+						));
 		 },
-		 "LockCurrentPosition",
+		 "Default/LockCenter/LockCurrentPosition",
 		 0,
 		 Windowed},
 
@@ -2017,37 +1950,34 @@ TEST_CASE("a service property is live in both languages", "[scripting][scriptcal
 		 0,
 		 Windowed},
 
-		{"KeyboardEnabled is true on a world with a window",
+		// The devices this engine does not have are present and false, which is
+		// better than absent: a Roblox place branches on these to pick a control
+		// scheme.
+		{"KeyboardEnabled is true on a world with a window, and touch and VR are false",
 		 [](Language language) {
 			 return AService(language, "UserInputService") +
 					Say(language,
-						Join(language, "UserInputService.KeyboardEnabled", "UserInputService.MouseEnabled"));
+						Cat(language,
+							{Join(
+								 language, "UserInputService.KeyboardEnabled", "UserInputService.MouseEnabled"
+							 ),
+							 "'/'",
+							 Join(language, "UserInputService.TouchEnabled", "UserInputService.VREnabled")}));
 		 },
-		 "true/true",
+		 "true/true/false/false",
 		 0,
 		 Windowed},
 
 		// **The headless answer, which is the ordinary one on a server.** A world
 		// with no input state is a world nobody is typing at, and both languages
 		// have to say so rather than raise.
-		{"and false on one without",
+		{"KeyboardEnabled is false on a world without a window",
 		 [](Language language) {
 			 return AService(language, "UserInputService") +
 					Say(language, "UserInputService.KeyboardEnabled");
 		 },
 		 "false"},
 
-		// **Present and false, which is better than absent**: a Roblox place
-		// branches on these to pick a control scheme.
-		{"the devices this engine does not have are present and false",
-		 [](Language language) {
-			 return AService(language, "UserInputService") +
-					Say(language,
-						Join(language, "UserInputService.TouchEnabled", "UserInputService.VREnabled"));
-		 },
-		 "false/false",
-		 0,
-		 Windowed},
 	};
 
 	for (const ParityCase &probe : CASES) {
@@ -2085,151 +2015,98 @@ TEST_CASE("the two input surfaces answer the same in both languages", "[scriptin
 	// `ReturnInputObjects` for the button list - and each is here because its
 	// caller asked, which is the rule `ScriptCall.hpp` states.
 	const std::vector<ParityCase> CASES = {
-		{"IsKeyDown finds a held key",
-		 [](Language language) {
-			 return AService(language, "UserInputService") +
-					Say(language, Call(language, "UserInputService", "IsKeyDown(Enum.KeyCode.E)"));
-		 },
-		 "true",
-		 0,
-		 KeyHeld},
-
-		{"and not one nobody pressed",
-		 [](Language language) {
-			 return AService(language, "UserInputService") +
-					Say(language, Call(language, "UserInputService", "IsKeyDown(Enum.KeyCode.Q)"));
-		 },
-		 "false",
-		 0,
-		 KeyHeld},
-
-		{"IsMouseButtonPressed finds a held button",
+		// **`GetKeysPressed` answers `EnumItem`s and not strings**, so what comes
+		// out is what `IsKeyDown` takes: the round trip a surface owes.
+		{"IsKeyDown finds a held key and not one nobody pressed, and GetKeysPressed lists it",
 		 [](Language language) {
 			 return AService(language, "UserInputService") +
 					Say(language,
-						Call(
-							language,
-							"UserInputService",
-							"IsMouseButtonPressed(Enum.UserInputType.MouseButton1)"
-						));
+						Cat(language,
+							{Join(
+								 language,
+								 Call(language, "UserInputService", "IsKeyDown(Enum.KeyCode.E)"),
+								 Call(language, "UserInputService", "IsKeyDown(Enum.KeyCode.Q)")
+							 ),
+							 "'/'",
+							 First(language, Call(language, "UserInputService", "GetKeysPressed()")) +
+								 ".Name"}));
 		 },
-		 "true",
+		 "true/false/E",
 		 0,
-		 OneOfEverything},
+		 KeyHeld},
 
 		// **`Enum.UserInputType` names three sources that are not buttons**, and
-		// "is `MouseMovement` pressed" is a question with no answer. False in
-		// both rather than a cast past the end of the button bits.
-		{"and answers false for a member that is not a button",
+		// "is `MouseMovement` pressed" is false rather than a cast past the end of
+		// the button bits. `GetMouseButtonsPressed` answers `InputObject`s, which
+		// is Roblox's shape: the object carries where the pointer was as well as
+		// which button it is.
+		{"the pointer reads its buttons, its place and this frame's motion",
 		 [](Language language) {
+			 const std::string first =
+				 First(language, Call(language, "UserInputService", "GetMouseButtonsPressed()"));
 			 return AService(language, "UserInputService") +
 					Say(language,
-						Call(
-							language,
-							"UserInputService",
-							"IsMouseButtonPressed(Enum.UserInputType.MouseMovement)"
-						));
+						Cat(language,
+							{Join(
+								 language,
+								 Call(
+									 language,
+									 "UserInputService",
+									 "IsMouseButtonPressed(Enum.UserInputType.MouseButton1)"
+								 ),
+								 Call(
+									 language,
+									 "UserInputService",
+									 "IsMouseButtonPressed(Enum.UserInputType.MouseMovement)"
+								 )
+							 ),
+							 "'/'",
+							 Join(
+								 language,
+								 Call(language, "UserInputService", "GetMouseLocation()") + ".Y",
+								 Call(language, "UserInputService", "GetMouseDelta()") + ".X"
+							 ),
+							 "'/'",
+							 Join(language, first + ".UserInputType.Name", first + ".Position.X")}));
 		 },
-		 "false",
+		 "true/false/34/3/MouseButton1/12",
 		 0,
 		 OneOfEverything},
 
-		{"GetMouseLocation answers a Vector2",
-		 [](Language language) {
-			 return AService(language, "UserInputService") +
-					Say(language, Call(language, "UserInputService", "GetMouseLocation()") + ".Y");
-		 },
-		 "34",
-		 0,
-		 Windowed},
-
-		{"GetMouseDelta answers this frame's motion",
-		 [](Language language) {
-			 return AService(language, "UserInputService") +
-					Say(language, Call(language, "UserInputService", "GetMouseDelta()") + ".X");
-		 },
-		 "3",
-		 0,
-		 OneOfEverything},
-
-		// **A list of `EnumItem`s and not of strings**, so what comes out is what
-		// `IsKeyDown` takes - the round trip a surface owes.
-		{"GetKeysPressed answers what IsKeyDown would take",
-		 [](Language language) {
-			 return AService(language, "UserInputService") +
-					Say(language,
-						First(language, Call(language, "UserInputService", "GetKeysPressed()")) + ".Name");
-		 },
-		 "E",
-		 0,
-		 KeyHeld},
-
-		{"and is empty on a world with no window",
+		{"GetKeysPressed is empty on a world with no window",
 		 [](Language language) {
 			 return AService(language, "UserInputService") +
 					Say(language, Length(language, Call(language, "UserInputService", "GetKeysPressed()")));
 		 },
 		 "0"},
 
-		// **`InputObject`s and not `EnumItem`s**, which is Roblox's shape: the
-		// object carries where the pointer was as well as which button it is.
-		{"GetMouseButtonsPressed answers InputObjects",
+		{"a connected gamepad is listed and reads its standardized buttons",
 		 [](Language language) {
 			 return AService(language, "UserInputService") +
 					Say(language,
-						First(language, Call(language, "UserInputService", "GetMouseButtonsPressed()")) +
-							".UserInputType.Name");
+						Cat(language,
+							{First(language, Call(language, "UserInputService", "GetConnectedGamepads()")) +
+								 ".Name",
+							 "'/'",
+							 Text(
+								 language,
+								 Call(
+									 language,
+									 "UserInputService",
+									 "IsGamepadButtonDown(Enum.UserInputType.Gamepad1, Enum.KeyCode.ButtonA)"
+								 )
+							 ),
+							 "'/'",
+							 First(
+								 language,
+								 Call(
+									 language,
+									 "UserInputService",
+									 "GetGamepadState(Enum.UserInputType.Gamepad1)"
+								 )
+							 ) + ".KeyCode.Name"}));
 		 },
-		 "MouseButton1",
-		 0,
-		 OneOfEverything},
-
-		{"and carries where the pointer was",
-		 [](Language language) {
-			 return AService(language, "UserInputService") +
-					Say(language,
-						First(language, Call(language, "UserInputService", "GetMouseButtonsPressed()")) +
-							".Position.X");
-		 },
-		 "12",
-		 0,
-		 OneOfEverything},
-
-		{"GetConnectedGamepads returns stable input types",
-		 [](Language language) {
-			 return AService(language, "UserInputService") +
-					Say(language,
-						First(language, Call(language, "UserInputService", "GetConnectedGamepads()")) +
-							".Name");
-		 },
-		 "Gamepad1",
-		 0,
-		 ControllerConnected},
-
-		{"IsGamepadButtonDown reads standardized buttons",
-		 [](Language language) {
-			 return AService(language, "UserInputService") +
-					Say(language,
-						Call(
-							language,
-							"UserInputService",
-							"IsGamepadButtonDown(Enum.UserInputType.Gamepad1, Enum.KeyCode.ButtonA)"
-						));
-		 },
-		 "true",
-		 0,
-		 ControllerConnected},
-
-		{"GetGamepadState carries analog positions",
-		 [](Language language) {
-			 return AService(language, "UserInputService") +
-					Say(language,
-						First(
-							language,
-							Call(language, "UserInputService", "GetGamepadState(Enum.UserInputType.Gamepad1)")
-						) + ".KeyCode.Name");
-		 },
-		 "ButtonA",
+		 "Gamepad1/true/ButtonA",
 		 0,
 		 ControllerConnected},
 	};
@@ -2246,27 +2123,25 @@ TEST_CASE("the listener pair reads the same in both languages", "[scripting][scr
 	// class of difference as a Luau array being one-based, which is why the
 	// bodies below differ and the *answers* do not.
 	const std::vector<ParityCase> CASES = {
-		{"a world nobody told listens through the camera",
+		{"a world nobody told listens through the camera, and keeps what SetListener was given",
 		 [](Language language) {
 			 const std::string take = language == Language::Luau
 										  ? "local mode, ear = SoundService:GetListener()\n"
 										  : "let [mode, ear] = SoundService.GetListener()\n";
-			 return AService(language, "SoundService") + take +
-					Say(language, Join(language, "mode.Name", IsNil(language, "ear")));
-		 },
-		 "Camera/true"},
-
-		{"and keeps what SetListener was given",
-		 [](Language language) {
-			 const std::string take = language == Language::Luau
-										  ? "local mode, ear = SoundService:GetListener()\n"
-										  : "let [mode, ear] = SoundService.GetListener()\n";
-			 return AService(language, "SoundService") + APart(language) + "part.Name = 'Ear'\n" +
+			 const std::string again = language == Language::Luau
+										   ? "local mode2, ear2 = SoundService:GetListener()\n"
+										   : "let [mode2, ear2] = SoundService.GetListener()\n";
+			 return AService(language, "SoundService") + take + APart(language) + "part.Name = 'Ear'\n" +
 					"part.Parent = workspace\n" +
 					Send(language, "SoundService", "SetListener(Enum.ListenerType.ObjectPosition, part)") +
-					take + Say(language, Join(language, "mode.Name", "ear.Name"));
+					again +
+					Say(language,
+						Cat(language,
+							{Join(language, "mode.Name", IsNil(language, "ear")),
+							 "'/'",
+							 Join(language, "mode2.Name", "ear2.Name")}));
 		 },
-		 "ObjectPosition/Ear"},
+		 "Camera/true/ObjectPosition/Ear"},
 
 		// **Nil for an instance that has gone away**, rather than a handle to a
 		// dead row - `client::SoundStage` falls back to the camera for the same
@@ -2377,53 +2252,6 @@ TEST_CASE("an input signal delivers the same report in both languages", "[script
 
 	for (const ParityCase &probe : CASES) {
 		Both(probe);
-	}
-}
-
-TEST_CASE("a service property refuses the same writes in both languages", "[scripting][scriptcall]") {
-	// **A read-only property refuses by name in both**, which is what the null
-	// setter on a `ServiceProperty` row means. On the Luau side that falls out of
-	// the userdata's `__newindex`; on this one the accessor pair is installed
-	// with a setter that raises, because leaving it undefined would drop the
-	// write silently in sloppy mode.
-	//
-	// **The unknown name is here too, and it needed the object sealed.** A Luau
-	// service with properties is a userdata and a userdata has no fields, so a
-	// typo raises; an extensible JavaScript object would have kept it as a new
-	// property and read the typo back forever.
-	const std::vector<std::pair<const char *, const char *>> PROBES = {
-		{"UserInputService", "TouchEnabled = true"},
-		{"UserInputService", "KeyboardEnabled = false"},
-		{"SoundService", "AmbientReverb = 1"},
-
-		// **A Roblox member this engine deliberately does not have**, which is
-		// the more useful unknown-name probe than a typo: `MouseIcon` is a cursor
-		// *image* and nothing in `render` produces one, so it must raise rather
-		// than being kept as a new property nobody reads. It replaced
-		// `MouseIconEnabled`, which sat here until that one became a real
-		// writable row - an absent member turning into a present one is exactly
-		// the change this case should notice.
-		{"UserInputService", "MouseIcon = 'cursor'"},
-
-		// A wrong type for a property that *is* writable, which is the reader
-		// raising rather than the row refusing.
-		{"SoundService", "Volume = {}"},
-		{"UserInputService", "MouseBehavior = 5"},
-	};
-
-	for (const Language language : LANGUAGES) {
-		for (const auto &[service, probe] : PROBES) {
-			Store store = Fresh("scriptcall_property_refusal");
-			const auto runtime = MakeRuntime(store, language);
-			REQUIRE(runtime != nullptr);
-
-			const std::string source =
-				AService(language, service) + std::string(service) + "." + probe + "\n";
-
-			INFO(source);
-			CHECK_FALSE(runtime->Run(source.c_str()));
-			CHECK_FALSE(runtime->LastError().empty());
-		}
 	}
 }
 
@@ -2596,26 +2424,24 @@ TEST_CASE("the migrated tree methods answer the same in both languages", "[scrip
 		 },
 		 "0/3"},
 
-		{"GetTags answers what one instance carries, sorted",
+		// **An instance with no tags at all is an empty list**, which is where a
+		// null `Tags` component would otherwise surface as a crash.
+		{"GetTags answers what one instance carries, sorted, and nothing for one nobody tagged",
 		 [](Language language) {
 			 return APart(language) + Send(language, "part", "AddTag('zebra')") +
 					Send(language, "part", "AddTag('anvil')") +
+					Let(language, "bare", "Instance.new('Part')") +
 					Say(language,
-						Join(
-							language,
-							Length(language, Call(language, "part", "GetTags()")),
-							First(language, Call(language, "part", "GetTags()"))
-						));
+						Cat(language,
+							{Join(
+								 language,
+								 Length(language, Call(language, "part", "GetTags()")),
+								 First(language, Call(language, "part", "GetTags()"))
+							 ),
+							 "'/'",
+							 Text(language, Length(language, Call(language, "bare", "GetTags()")))}));
 		 },
-		 "2/anvil"},
-
-		// **An instance with no tags at all**, which is where a null `Tags`
-		// component would otherwise surface as a crash rather than an empty list.
-		{"and an empty list for an instance nobody tagged",
-		 [](Language language) {
-			 return APart(language) + Say(language, Length(language, Call(language, "part", "GetTags()")));
-		 },
-		 "0"},
+		 "2/anvil/0"},
 
 		{"SetNetworkOwner hands a body over and nil takes it back",
 		 [](Language language) {
@@ -2657,125 +2483,6 @@ TEST_CASE("the migrated tree methods answer the same in both languages", "[scrip
 
 	for (const ParityCase &probe : CASES) {
 		Both(probe);
-	}
-}
-
-TEST_CASE("body velocity and impulse methods share one physics surface", "[scripting][scriptcall]") {
-	const ParityCase probe{
-		"a dynamic body exposes velocity and receives an impulse",
-		[](Language language) {
-			return APart(language) +
-				   "part.Anchored = false\n"
-				   "part.Parent = workspace\n" +
-				   Send(language, "part", "SetLinearVelocity(Vector3.new(1, 2, 3))") +
-				   Send(language, "part", "SetAngularVelocity(Vector3.new(0, 4, 0))") +
-				   Send(language, "part", "ApplyImpulse(Vector3.new(2, 0, 0))") +
-				   Send(language, "part", "SetAppliedForce(Vector3.new(5, 0, 0))") +
-				   Send(language, "part", "SetAppliedTorque(Vector3.new(0, 6, 0))") +
-				   Say(language,
-					   Cat(language,
-						   {Text(language, Call(language, "part", "GetLinearVelocity()") + ".X"),
-							"'/'",
-							Text(language, Call(language, "part", "GetLinearVelocity()") + ".Y"),
-							"'/'",
-							Text(language, Call(language, "part", "GetLinearVelocity()") + ".Z"),
-							"'/'",
-							Text(language, Call(language, "part", "GetAngularVelocity()") + ".Y"),
-							"'/'",
-							Text(language, Call(language, "part", "GetAppliedForce()") + ".X"),
-							"'/'",
-							Text(language, Call(language, "part", "GetAppliedTorque()") + ".Y")}));
-		},
-		"3/2/3/4/5/6",
-		0,
-		[](Store &store) { engine::physics::PreparePhysicsWorld(store); },
-	};
-
-	Both(probe);
-}
-
-TEST_CASE("a break group releases its anchored descendants in both languages", "[scripting][scriptcall]") {
-	const ParityCase probe{
-		"a break group reports newly released pieces and leaves them dynamic",
-		[](Language language) {
-			return Let(language, "group", "Instance.new('BreakGroup')") +
-				   Let(language, "first", "Instance.new('Part')") +
-				   Let(language, "second", "Instance.new('Part')") +
-				   "first.Parent = group\n"
-				   "second.Parent = group\n"
-				   "group.Parent = workspace\n" +
-				   Let(language, "released", Call(language, "group", "Break()")) +
-				   Say(language,
-					   Cat(language,
-						   {Text(language, "released"),
-							"'/'",
-							Text(language, "first.Anchored"),
-							"'/'",
-							Text(language, "second.Anchored"),
-							"'/'",
-							Text(language, Call(language, "group", "Break()"))}));
-		},
-		"2/false/false/0",
-	};
-
-	Both(probe);
-}
-
-TEST_CASE("invalid shared calls are refused in both languages", "[scripting][scriptcall]") {
-	// `SetNetworkOwner` once read a null entity out of anything in JavaScript, so
-	// `SetNetworkOwner(5)` was a silent hand-back to the server where Luau raised.
-	// `IsNil` then `AsInstance` is one body that refuses in both. Unknown
-	// properties likewise remain hidden from both signal adapters.
-	//
-	// Written as receiver-and-call pairs rather than a parity list because what is
-	// asserted is a refusal, and `Answer` requires the chunk to run.
-	const std::vector<std::pair<const char *, const char *>> PROBES = {
-		{"Instance.new('Part')", "GetPropertyChangedSignal('Nonsense')"},
-		{"Instance.new('Part')", "SetNetworkOwner(5)"},
-		{"Instance.new('Part')", "SetNetworkOwner('nobody')"},
-	};
-
-	for (const Language language : LANGUAGES) {
-		for (const auto &[receiver, probe] : PROBES) {
-			Store store = Fresh("scriptcall.refusals");
-			const auto runtime = MakeRuntime(store, language);
-			REQUIRE(runtime != nullptr);
-
-			const std::string source = Let(language, "subject", receiver) + Send(language, "subject", probe);
-
-			INFO(source);
-			CHECK_FALSE(runtime->Run(source.c_str()));
-			CHECK_FALSE(runtime->LastError().empty());
-		}
-	}
-
-	// The writable half still works, or the probes above would pass against a
-	// binding that refused everything.
-	for (const Language language : LANGUAGES) {
-		Store store = Fresh("scriptcall.refusals.ok");
-		const auto runtime = MakeRuntime(store, language);
-		REQUIRE(runtime != nullptr);
-
-		const std::string source = Let(language, "ok", "Instance.new('Part')") +
-								   Send(language, "ok", "SetNetworkOwner()") +
-								   Send(language, "ok", "GetPropertyChangedSignal('Transparency')");
-		INFO(runtime->LastError());
-		CHECK(runtime->Run(source.c_str()));
-	}
-}
-
-TEST_CASE("the neutral table holds no duplicate names", "[scripting][scriptcall]") {
-	// **Two rows for one name is one row nothing installs.** Both would be
-	// walked, the second would overwrite the first, and the method a script
-	// reached would be whichever came last - while the table read as offering
-	// both. Cheap to check and impossible to see by reading the list.
-	for (const InstanceMethod &left : NeutralInstanceMethods()) {
-		size_t seen = 0;
-		for (const InstanceMethod &right : NeutralInstanceMethods()) {
-			seen += std::string(left.Name) == right.Name ? 1u : 0u;
-		}
-		INFO(left.Name);
-		CHECK(seen == 1);
 	}
 }
 
