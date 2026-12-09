@@ -34,6 +34,8 @@
 #include <engine/scene/characters/Input.hpp>
 #include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/content/Materials.hpp>
+#include <engine/scene/deform/Cloth.hpp>
+#include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/script/CharacterController.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
@@ -1091,6 +1093,42 @@ TEST_CASE("a replica resolves the attachments that arrived", "[client][replicati
 	REQUIRE(resolved != nullptr);
 	CHECK(resolved->WorldFrame.Position.X == Approx(7.0f));
 	CHECK(resolved->WorldFrame.Position.Y == Approx(2.0f));
+}
+
+TEST_CASE("a replica steps and draws the cloth that arrived", "[client][replication][deform]") {
+	// The authority steps cloth for its own queries and publishes no mesh, so
+	// the lattice a replica receives has no vertices until the replica steps
+	// it as presenting. A lattice six by six, anchored to a pole at Y 11.
+	Replica replica;
+	engine::scene::RegisterSceneClasses();
+	const Entity workspace = engine::scene::WorkspaceOf(replica.World);
+	const Entity group = replica.World.CreateInstance(engine::scene::ClothGroupClass(), "Flag");
+	REQUIRE(replica.World.SetParent(group, workspace));
+	replica.World.GetMutable<engine::scene::ClothGroup>(group)->CollideWithParts = false;
+	const Entity lattice = replica.World.CreateInstance(engine::scene::ClothLatticeClass(), "Sheet");
+	REQUIRE(replica.World.SetParent(lattice, group));
+	auto &sheet = *replica.World.GetMutable<engine::scene::ClothLattice>(lattice);
+	sheet.Columns = sheet.Rows = 6;
+	sheet.Width = sheet.Height = 2;
+	sheet.Origin = CFrame(Vector3{0.0f, 10.0f, 0.0f});
+	const Entity pole = replica.World.CreateInstance(engine::scene::PartClass(), "Pole");
+	REQUIRE(replica.World.SetParent(pole, workspace));
+	replica.World.GetMutable<Transform>(pole)->Frame = CFrame(Vector3{0.0f, 11.0f, 0.0f});
+	const Entity anchor = replica.World.CreateInstance(engine::scene::ClothAnchorClass(), "Top");
+	REQUIRE(replica.World.SetParent(anchor, lattice));
+	replica.World.GetMutable<engine::scene::ClothAnchor>(anchor)->Target = pole;
+	REQUIRE(replica.World.Get<engine::scene::EditableMesh>(lattice)->Positions.empty());
+
+	for (int tick = 0; tick < 60; ++tick)
+		replica.Systems.Tick(replica.World, FRAME_SECONDS);
+
+	CHECK(replica.World.Get<engine::scene::EditableMesh>(lattice)->Positions.size() == 72);
+	// Hanging from its anchor, below the pole.
+	CHECK(replica.World.Get<Transform>(lattice)->Frame.Position.Y < 11.0f);
+	const auto &drawn = replica.Instances();
+	CHECK(std::ranges::any_of(drawn, [&](const engine::scene::DrawInstance &instance) {
+		return instance.Mesh == replica.World.Get<Visual>(lattice)->Mesh;
+	}));
 }
 
 TEST_CASE(

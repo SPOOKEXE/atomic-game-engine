@@ -183,29 +183,41 @@ Four things about it are deliberate and each hides a real failure:
   render-rate quantity written to a `Transform` would make the world this
   process replicates depend on the frame rate of whoever was watching it.
   `D00010`.
-- **It has no camera of its own and is looked at through the demo's.** A camera
-  is an entity, and an entity minted in a replica collides exactly with one the
-  authority minted - the collision `Store::SetAdoptOnly` refuses. A local row in
-  a replicated world is safe once the predicted-entity index range exists, and
-  not before.
-
-  **This is why a replicated world can be fully drawn and still not visible,
-  and it has cost somebody an afternoon.** The composited camera is world zero's
-  and is placed from *that* world's `WorldBounds`: the demo scene is about
-  twenty-four metres across, so the camera orbits roughly ten to twenty-four
-  metres out with a far plane of three times that. The server's placeholder
-  world is a hundred and twenty-eight metres across of one-metre cubes, offset
-  along X by `--view-spacing`. Most of it is past the far plane and the rest is
-  sub-pixel. `--view-spacing 0` overlays the two and brings it into view, which
-  is a workaround rather than the fix; the fix is the camera above.
-
-  The F4 panel and the `replica:` line at exit exist so this is one reading
-  rather than an afternoon: rows arrived, rows were drawn, and the scene is
-  still empty means it is being drawn and not being looked at.
+- **Its camera is its own, in the predicted-entity range.** `AimReplicaViewer`
+  makes it there, so it never collides with an index the authority mints, and
+  `ParentReplicaCamera` puts it under the Workspace that arrives. The client's
+  camera script places it each frame, and `wormhole.camera` carries it through
+  a throat like any presenting world's.
 
 Its view channel is tracked at the join rather than at connect, because a
 channel allocates its slots once and the only size this process has is what
 actually arrived.
+
+### What a replica registers, against a single-player world
+
+`BuildReplicatedWorld` is the only builder, and Studio's Play client, a
+`--connect` client and the portal approach and handoff copies add nothing
+after it. A single-player world is `InstallPresentation` plus
+`InstallClientWorldSystems` plus the script runtime. The systems both run
+(scripts, animation, effects, weather presentation, attachments, materials,
+surface cameras, presented membership) are left out.
+
+| System | Single-player | Replica | Why |
+| --- | --- | --- | --- |
+| `wormhole.camera` | yes | yes | The camera is this machine's; a scripted or following eye crosses a throat. |
+| `deform.cloth`, `deform.softbody`, `deform.strands` (presenting) | yes | yes | Secondary motion each presenter steps; the authority publishes no mesh. |
+| `replica-camera`, `replica-gui-services`, `replica-default-chat` | no | yes | The replica's own camera, `GuiService` and chat. |
+| `collect-instances`, `character.pose` | yes | as `collect-replicated`, `pose-characters` | The same work from received ticks. |
+| `capture-previous`, `snap-portal-transit` | yes | no | A replica draws between two received ticks with their chart, not from `PreviousTransform`. |
+| `sync-rendered`, `sync-rendered-tick` | yes | no | `collect-replicated` tests `Visual::Visible` and Workspace itself. |
+| `character-control` | yes | no | The host submits the move and predicts it (`PredictLocalPlayerMove`). |
+| `character.link` | yes | no | `scene.Character` arrives linked; reclaiming an orphan destroys an authority row. |
+| `move-camera` | fallback eye only | no | The replica has no fallback eye. |
+| `physics.simulation`, `physics.contacts`, `physics.editable-mesh`, `scene.world-membership`, `scene.world-membership.late`, `scene.gravity` | yes | no | Bodies are the server's. `RecordReplicatedTick` syncs the broadphase for camera queries. |
+| `wormhole.ride` | yes | no | Steps simulated bodies. No replica simulates, so the local character's prediction does not ride a throat: it is corrected to the authority's pose. |
+| `wormhole.frames`, `scene.terrain` | yes | no | Frame boxes and terrain chunks are authority rows that arrive. |
+| `scene.ownership` | yes | no | Ownership is the host's answer (`scene/Ownership.hpp`). |
+| `teleport.admit`, `wormhole.transfer`, `portal.transfer.pump`, `portal.transfer.motion` | yes | no | Transfers are the authority's. |
 
 ## A replica runs the client's own scripts, and only those
 

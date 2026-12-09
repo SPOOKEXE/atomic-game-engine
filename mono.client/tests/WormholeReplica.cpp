@@ -1,9 +1,10 @@
 // Wormhole riders over a real connection: an authority world steps a ball
 // through a mouth pair, and a replica receives it through a `Listener` and a
 // `Connector` on a loopback transport. An observer draws the rider once from
-// its published `scene::WormholeRiding`; a replica whose player owns the body
-// adopts that riding as its own rider, though the same delta takes the body's
-// `Simulated` away, and carries it out of mouth B.
+// its published `scene::WormholeRiding`; a replica that simulates the body its
+// player owns adopts that riding as its own rider, though the same delta takes
+// the body's `Simulated` away, and carries it out of mouth B; and a replica's
+// own scripted camera flies through the pair.
 
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Scheduler.hpp>
@@ -70,10 +71,11 @@ namespace {
 		Entity Ball = NULL_ENTITY;
 		Entity Ada = NULL_ENTITY;
 
-		// `characterSystems` adds physics and the character systems to the
-		// replica, as these riding cases need; without it the replica has only
-		// what `BuildReplicatedWorld` installs, as Studio's Play client does.
-		explicit Link(int rate, bool characterSystems = true) : Rate(rate), FrameSeconds(1.0f / float(rate)) {
+		// The replica has what `BuildReplicatedWorld` installs and nothing
+		// more, as in Studio's Play client and a `--connect` client. `simulates`
+		// adds physics and the character systems, for a host that steps the
+		// bodies it owns; no shipped replica does.
+		explicit Link(int rate, bool simulates = false) : Rate(rate), FrameSeconds(1.0f / float(rate)) {
 			engine::parallel::Jobs::Start(1);
 			engine::scene::EnsureClassTree();
 			engine::scene::RegisterSceneComponents();
@@ -125,9 +127,7 @@ namespace {
 					Server->Authority().SuppressWhenTagged(Name(component.Name), Name(component.Suppressor));
 			}
 			REQUIRE(client::BuildReplicatedWorld(Replica, ReplicaSystems, {}) != nullptr);
-			// What a client installs on a world it presents: physics and the
-			// character systems, which carry the wormhole riders.
-			if (characterSystems) {
+			if (simulates) {
 				engine::physics::PreparePhysicsWorld(Replica);
 				engine::physics::RegisterPhysicsSystems(ReplicaSystems);
 				engine::physics::RegisterCharacterSystems(ReplicaSystems);
@@ -241,7 +241,9 @@ TEST_CASE(
 ) {
 	const int rate = GENERATE(30, 60, 144, 240);
 	CAPTURE(rate);
-	Link link(rate);
+	// Adopting and stepping a rider is `wormhole.ride`, which only a world
+	// that simulates runs.
+	Link link(rate, true);
 	link.Join();
 	// This client predicts the ball: the authority hands it to Ada.
 	REQUIRE(engine::scene::SetNetworkOwner(link.World, link.Ball, link.Ada));
@@ -278,7 +280,7 @@ TEST_CASE(
 	// pose is inside a mouth.
 	const int rate = GENERATE(30, 60, 144);
 	CAPTURE(rate);
-	Link link(rate, false);
+	Link link(rate);
 	CHECK(link.ReplicaSystems.HasSystem("wormhole.camera", Phase::PreRender));
 	link.Join();
 	engine::scene::Camera lens;

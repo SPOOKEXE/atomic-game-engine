@@ -4,6 +4,9 @@
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/deform/ClothSystem.hpp>
+#include <engine/deform/SoftBodySystem.hpp>
+#include <engine/deform/StrandSystem.hpp>
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/Game.hpp>
@@ -684,6 +687,13 @@ namespace client {
 		engine::weather::RegisterWeatherClockSystem(scheduler);
 		engine::game::RegisterWeatherGroundSystem(scheduler);
 		engine::game::RegisterPhysicalParticleSystem(scheduler);
+		// **Cloth, soft bodies and strands are secondary motion every presenting
+		// machine steps for itself.** The authority steps them only for its own
+		// queries and publishes no mesh, so without these a replica would draw
+		// every lattice and strand without vertices and every soft body rigid.
+		engine::deform::RegisterClothSystem(scheduler, true);
+		engine::deform::RegisterSoftBodySystem(scheduler, true);
+		engine::deform::RegisterStrandSystem(scheduler, true);
 		// Clip timelines for every track, and the clock for this client's own
 		// tracks: the predicted character's locomotion advances and fires its
 		// markers here, while the authority's tracks keep what was sent.
