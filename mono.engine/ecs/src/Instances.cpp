@@ -79,11 +79,14 @@ namespace engine::ecs {
 		// @param state  The world it is happening in.
 		// @param leaving The subtree root that is going.
 		// @param from   The parent it is leaving, for a reparent.
+		// @param to     The parent it is joining, for a reparent, or nothing.
+		//               The walk stops at the first ancestor `to` shares, which
+		//               keeps the subject and so loses nothing.
 		// @param ownChain Whether each subject announces to its *own* ancestors
 		//                 rather than to `from`'s. True for a destroy, where the
 		//                 ancestors inside the subtree lose their children too;
 		//                 false for a reparent, where they move along with it.
-		void NotifyRemoving(StoreState &state, Entity leaving, Entity from, bool ownChain) {
+		void NotifyRemoving(StoreState &state, Entity leaving, Entity from, Entity to, bool ownChain) {
 			if (!state.BeforeRemoving || state.SilentRemoval || state.Announcing >= MAXIMUM_ANNOUNCING) {
 				return;
 			}
@@ -110,6 +113,12 @@ namespace engine::ecs {
 				for (Entity above = start; above != NULL_ENTITY && steps < MAXIMUM_DEPTH;
 					 above = ParentOf(state, above), steps++) {
 					if (!IsEntityAlive(state, above)) {
+						break;
+					}
+					// Moving between two parents inside `Workspace` leaves it
+					// a descendant of `Workspace`, so neither it nor anything
+					// above it hears a removal.
+					if (to != NULL_ENTITY && IsDescendantOf(state, to, above)) {
 						break;
 					}
 					auto listener = state.BeforeRemoving;
@@ -1082,7 +1091,7 @@ namespace engine::ecs {
 
 		// **Announced here, before the first link moves.** See `NotifyRemoving`.
 		if (node->Parent != NULL_ENTITY) {
-			NotifyRemoving(state, instance, node->Parent, false);
+			NotifyRemoving(state, instance, node->Parent, parent, false);
 
 			// **Everything read above is re-read, because a handler ran.** It
 			// may have destroyed either end, moved the instance somewhere else,
@@ -1282,13 +1291,13 @@ namespace engine::ecs {
 			nested->Handling = true;
 			if (nested->Prepare != nullptr && !nested->Prepare(nested->Context, instance, false)) return;
 			call.Prepared = true;
-			NotifyRemoving(state, instance, ParentOf(state, instance), true);
+			NotifyRemoving(state, instance, ParentOf(state, instance), NULL_ENTITY, true);
 			if (IsEntityAlive(state, instance)) DestroyAnnouncedInstance(state, instance);
 			return;
 		}
 
 		// The subtree and its own ancestors are announced once before destruction.
-		NotifyRemoving(state, instance, ParentOf(state, instance), true);
+		NotifyRemoving(state, instance, ParentOf(state, instance), NULL_ENTITY, true);
 		if (!IsEntityAlive(state, instance)) return;
 		DestroyAnnouncedInstance(state, instance);
 	}
@@ -1322,7 +1331,7 @@ namespace engine::ecs {
 		// that never settles instead of looping forever.
 		constexpr size_t MAX_PARENT_CHANGES = 64;
 		for (size_t attempts = 0;; ++attempts) {
-			NotifyRemoving(state, instance, notifiedParent, true);
+			NotifyRemoving(state, instance, notifiedParent, NULL_ENTITY, true);
 			if (!IsEntityAlive(state, instance) || NodeOf(state, instance) == nullptr ||
 				state.DeferDepth != 0 || state.Protected.contains(instance.Id))
 				return false;
