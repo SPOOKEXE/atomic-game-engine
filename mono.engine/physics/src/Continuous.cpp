@@ -43,6 +43,18 @@ namespace engine::physics {
 
 		const spatial::HashGrid::RangeDispatcher GRID_DISPATCHER{nullptr, &DispatchGridRanges};
 
+		// The calling thread's id buffer for the continuous pass's index queries,
+		// at least `width` long so a query never overflows. The gather, overlap
+		// and island walks share it: they run one after another and none of their
+		// bodies starts a nested dispatch, so a thread never needs two at once.
+		// One buffer instead of three holds worker scratch at 25 MiB rather than
+		// 60 MiB with 100,000 bodies on 24 threads (StressPhysics, dev).
+		std::span<uint64_t> WorkerFoundScratch(size_t width) {
+			static thread_local std::vector<uint64_t> found;
+			if (found.size() < width) found.resize(width);
+			return found;
+		}
+
 		// Bodies per gather batch: enough to amortise a dispatch, small enough
 		// that a clustered corner of the world spreads over several workers.
 		constexpr size_t CONTINUOUS_GATHER_BATCH = 256;
@@ -440,8 +452,7 @@ namespace engine::physics {
 				batchCount,
 				1,
 				[&](size_t firstBatch, size_t lastBatch) {
-					static thread_local std::vector<uint64_t> found;
-					if (found.size() < candidateWidth) found.resize(candidateWidth);
+					const std::span<uint64_t> found = WorkerFoundScratch(candidateWidth);
 					for (size_t batch = firstBatch; batch < lastBatch; batch++)
 						gather(batch, found);
 				},
@@ -545,8 +556,7 @@ namespace engine::physics {
 				overlapBatches,
 				1,
 				[&](size_t firstBatch, size_t lastBatch) {
-					static thread_local std::vector<uint64_t> found;
-					if (found.size() < candidateWidth) found.resize(candidateWidth);
+					const std::span<uint64_t> found = WorkerFoundScratch(candidateWidth);
 					for (size_t batch = firstBatch; batch < lastBatch; batch++) {
 						std::vector<std::pair<uint32_t, uint32_t>> &pairs = overlaps[batch].Pairs;
 						pairs.clear();
@@ -767,8 +777,7 @@ namespace engine::physics {
 				}
 			};
 			parallel::Jobs::For(islandCount, 1, [&](size_t begin, size_t end) {
-				static thread_local std::vector<uint64_t> found;
-				if (found.size() < candidateWidth) found.resize(candidateWidth);
+				const std::span<uint64_t> found = WorkerFoundScratch(candidateWidth);
 				for (size_t index = begin; index < end; index++) {
 					spatial::TraversalBudget budget;
 					budget.Context = &reservoir;
