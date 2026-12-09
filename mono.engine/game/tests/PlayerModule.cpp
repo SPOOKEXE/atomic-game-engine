@@ -234,7 +234,9 @@ TEST_CASE("the default camera orbits, clamps its pitch and zooms into first pers
 	CHECK(client.Store.Resource<scene::LocalMoveIntent>()->Facing.Magnitude() == 0.0f);
 }
 
-TEST_CASE("the first character starts the camera behind it, not where the host left the eye", "[game][playermodule]") {
+TEST_CASE(
+	"the first character starts the camera behind it, not where the host left the eye", "[game][playermodule]"
+) {
 	// Studio hands a client panel the editor's view, 30 m up and looking down
 	// at the spawn, which is within the adopt distance of a continuation.
 	using namespace game_player_module_test;
@@ -319,7 +321,8 @@ TEST_CASE(
 		const CFrame near = CFrame::LookAt(client.Head() + along * 2.5f, client.Head() + along * 3.5f);
 		const CFrame far(near.Position + Vector3{100.0f, 0.0f, 0.0f}, near.Rotation());
 		const auto mouth = [&](const CFrame &frame) {
-			const Entity made = client.Store.CreateInstance(ecs::Classes::Find(core::Name("Wormhole")), "Mouth");
+			const Entity made =
+				client.Store.CreateInstance(ecs::Classes::Find(core::Name("Wormhole")), "Mouth");
 			client.Store.SetParent(made, scene::WorkspaceOf(client.Store));
 			client.Store.Set(made, scene::Transform{frame});
 			return made;
@@ -334,8 +337,9 @@ TEST_CASE(
 
 		// A wall two metres past the near mouth in this space is behind the
 		// doorway, so the arm, which goes through, is not pulled in.
-		const Entity behind =
-			client.Part(CFrame::LookAt(near.Position + along * 2.0f, near.Position), Vector3{20.0f, 20.0f, 0.2f});
+		const Entity behind = client.Part(
+			CFrame::LookAt(near.Position + along * 2.0f, near.Position), Vector3{20.0f, 20.0f, 0.2f}
+		);
 		physics::SyncBroadphase(client.Store);
 		client.Frames(120);
 		CHECK((client.Eye().Position - client.Head()).Magnitude() == Approx(clear).margin(0.05f));
@@ -348,7 +352,8 @@ TEST_CASE(
 		const Vector3 wall = far.Position + along * 3.0f;
 		const Entity past = client.Part(CFrame::LookAt(wall, far.Position), Vector3{20.0f, 20.0f, 0.2f});
 		physics::SyncBroadphase(client.Store);
-		const auto traced = physics::TraceWormholeArm(client.Store, client.Head(), client.Head() + along * clear);
+		const auto traced =
+			physics::TraceWormholeArm(client.Store, client.Head(), client.Head() + along * clear);
 		REQUIRE(traced.has_value());
 		REQUIRE(traced->Exits);
 		CHECK(traced->EntryDistance < 2.5f);
@@ -399,7 +404,8 @@ TEST_CASE(
 		physics::SyncBroadphase(far);
 
 		const auto mouth = [&](const CFrame &frame) {
-			const Entity made = client.Store.CreateInstance(ecs::Classes::Find(core::Name("Wormhole")), "Mouth");
+			const Entity made =
+				client.Store.CreateInstance(ecs::Classes::Find(core::Name("Wormhole")), "Mouth");
 			client.Store.SetParent(made, scene::WorkspaceOf(client.Store));
 			client.Store.Set(made, scene::Transform{frame});
 			return made;
@@ -427,7 +433,8 @@ TEST_CASE(
 			}
 		};
 
-		const auto traced = physics::TraceWormholeArm(client.Store, client.Head(), client.Head() + along * clear);
+		const auto traced =
+			physics::TraceWormholeArm(client.Store, client.Head(), client.Head() + along * clear);
 		REQUIRE(traced.has_value());
 		REQUIRE(traced->Exits);
 		CHECK(traced->ExitWorld == farName);
@@ -443,7 +450,8 @@ TEST_CASE(
 		// world's answer, a frame behind, pulls the arm in.
 		frames(3);
 		CHECK(answered > 0);
-		const auto asked = physics::AskWormholeArm(client.Store, client.Head(), client.Head() + along * clear);
+		const auto asked =
+			physics::AskWormholeArm(client.Store, client.Head(), client.Head() + along * clear);
 		REQUIRE(asked.has_value());
 		REQUIRE(asked->FarDistance.has_value());
 		CHECK(*asked->FarDistance == Approx(toWall).margin(1e-3f));
@@ -459,7 +467,10 @@ TEST_CASE(
 	}
 }
 
-TEST_CASE("a thumb on the left half walks and the jump button jumps", "[game][playermodule][touch]") {
+TEST_CASE(
+	"a thumb on the left half walks, the jump button jumps, a pinch zooms and a right-half drag turns",
+	"[game][playermodule][touch]"
+) {
 	using namespace game_player_module_test;
 	Client client(true);
 
@@ -497,11 +508,8 @@ TEST_CASE("a thumb on the left half walks and the jump button jumps", "[game][pl
 	scene::ConsumeLocalJump(client.Store);
 	client.Frames(1);
 	CHECK_FALSE(game::ReadLocalMove(client.Store, client.Player).Jump);
-}
 
-TEST_CASE("a pinch zooms and a drag on the right half turns the camera", "[game][playermodule][touch]") {
-	using namespace game_player_module_test;
-	Client client(true);
+	// The camera half of the same screen.
 	const float start = (client.Eye().Position - client.Head()).Magnitude();
 	const CFrame facing = client.Eye();
 
