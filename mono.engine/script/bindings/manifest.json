@@ -2385,11 +2385,11 @@
 			"name": "SkinContact",
 			"parent": "Instance",
 			"constructible": true,
-			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.SkinContact"],
+			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.DeformColliderGroup", "scene.SkinContact"],
 			"properties": [
 				{"name": "Bulge", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SkinContact"], "writes": ["scene.SkinContact"]},
 				{"name": "CollideWithParts", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.SkinContact"], "writes": ["scene.SkinContact"]},
-				{"name": "ColliderGroup", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SkinContact"], "writes": ["scene.SkinContact"]},
+				{"name": "ColliderGroup", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.DeformColliderGroup"], "writes": ["scene.DeformColliderGroup"]},
 				{"name": "Enabled", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.SkinContact"], "writes": ["scene.SkinContact"]},
 				{"name": "Falloff", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SkinContact"], "writes": ["scene.SkinContact"]},
 				{"name": "Iterations", "type": "int32", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SkinContact"], "writes": ["scene.SkinContact"]},

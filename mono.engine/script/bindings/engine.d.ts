@@ -2042,6 +2042,7 @@ declare interface Instance {
 	GetDeformedReadTime(): number;
 	GetContacts(): { Contactor: string; Point: Vector3; Normal: Vector3; Depth: number; Pressure: number }[];
 	GetContactors(): Instance[];
+	readonly Touched: InstanceSignal;
 	TrackVertex(vertex: number): Instance;
 	TrackTriangle(triangle: number, weights?: Vector3, normalOffset?: number): Instance;
 	TrackClosest(point: Vector3): Instance | undefined;

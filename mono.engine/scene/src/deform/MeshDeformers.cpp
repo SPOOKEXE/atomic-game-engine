@@ -10,6 +10,7 @@
 #include <engine/ecs/Property.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/deform/DeformCollider.hpp>
 #include <engine/scene/deform/MeshDeformKernels.hpp>
 #include <engine/scene/deform/MeshDeformers.hpp>
 #include <engine/scene/deform/MeshTracker.hpp>
@@ -86,7 +87,6 @@ namespace engine::scene {
 				writer.WriteBool(row.CollideWithParts);
 				writer.WriteBool(row.SelfContact);
 				writer.WriteBool(row.Enabled);
-				writer.WriteName(row.ColliderGroup);
 			}
 		}
 
@@ -118,7 +118,6 @@ namespace engine::scene {
 				row.CollideWithParts = reader.ReadBool();
 				row.SelfContact = reader.ReadBool();
 				row.Enabled = reader.ReadBool();
-				row.ColliderGroup = reader.ReadName();
 			}
 		}
 
@@ -207,21 +206,6 @@ namespace engine::scene {
 				const core::Vector3 p = (rest.Local[v] - rest.Centre) * rest.Scale;
 				out[v] = {p.X, p.Y, p.Z};
 			}
-			return out;
-		}
-
-		// One attribute component per vertex of the editable mesh a rest pose came from.
-		std::vector<float>
-		AttributeColumn(const ecs::Store &store, const RestPose &rest, AttributeRef reference) {
-			std::vector<float> out;
-			if (!reference.IsValid() || !store.Alive(rest.Editable)) return out;
-			const EditableMesh *mesh = store.Get<EditableMesh>(rest.Editable);
-			if (mesh == nullptr) return out;
-			const auto &channel = mesh->Attributes[size_t(reference.Channel)];
-			if (channel.size() != rest.Local.size()) return out;
-			out.resize(channel.size());
-			for (size_t v = 0; v < out.size(); ++v)
-				out[v] = channel[v][size_t(reference.Component)];
 			return out;
 		}
 	}
@@ -330,8 +314,11 @@ namespace engine::scene {
 		ecs::Classes::Property<&WrinkleMesh::Enabled>(wrinkle, "Enabled");
 		TagDeclaredProperties(wrinkle, core::Name("Appearance"));
 
-		const ecs::ClassId contact =
-			ecs::Classes::Register("SkinContact", instance, std::array{ecs::Components::Of<SkinContact>()});
+		const ecs::ClassId contact = ecs::Classes::Register(
+			"SkinContact",
+			instance,
+			std::array{ecs::Components::Of<SkinContact>(), ecs::Components::Of<DeformColliderGroup>()}
+		);
 		ecs::Classes::Property<&SkinContact::Order>(contact, "Order");
 		ecs::Classes::Property<&SkinContact::Iterations>(contact, "Iterations");
 		ecs::Classes::ClampedProperty<&SkinContact::Softness, 0.0f, 1000.0f>(contact, "Softness");
@@ -361,7 +348,7 @@ namespace engine::scene {
 		);
 		ecs::Classes::Property<&SkinContact::CollideWithParts>(contact, "CollideWithParts");
 		ecs::Classes::Property<&SkinContact::SelfContact>(contact, "SelfContact");
-		ecs::Classes::Property<&SkinContact::ColliderGroup>(contact, "ColliderGroup");
+		RegisterColliderGroupProperty(contact);
 		ecs::Classes::Property<&SkinContact::Enabled>(contact, "Enabled");
 		TagDeclaredProperties(contact, core::Name("Physics"));
 
@@ -484,6 +471,40 @@ namespace engine::scene {
 				contactor.Brick = static_cast<uint32_t>(found - bricks.begin());
 				out.push_back(contactor);
 			}
+		}
+		if (const DeformColliderGroup *group = store.Get<DeformColliderGroup>(contact);
+			group != nullptr && group->Group.IsValid()) {
+			// Every shape of the group in this model, wherever it is: the group is
+			// what the author chose, and a plane has no extent to test.
+			const ecs::Entity model = DeformModelOf(store, part);
+			store.Query<const DeformCollider>().Each([&](ecs::Entity entity, const DeformCollider &row) {
+				if (!row.Enabled || row.Group != group->Group) return;
+				if (DeformModelOf(store, entity) != model) return;
+				const std::optional<core::CFrame> frame = DeformColliderFrame(store, entity);
+				if (!frame) return;
+				Contactor contactor;
+				contactor.Source = entity.Id;
+				contactor.Frame = *frame;
+				switch (row.Shape) {
+				case DeformColliderShape::Sphere:
+					contactor.Shape = ContactorShape::Sphere;
+					contactor.Radius = row.Radius;
+					break;
+				case DeformColliderShape::Capsule:
+					contactor.Shape = ContactorShape::Capsule;
+					contactor.Radius = row.Radius;
+					contactor.HalfLength = std::max(0.0f, row.Length * 0.5f);
+					break;
+				case DeformColliderShape::Box:
+					contactor.Shape = ContactorShape::Box;
+					contactor.HalfExtent = row.Size * 0.5f;
+					break;
+				case DeformColliderShape::Plane:
+					contactor.Shape = ContactorShape::Plane;
+					break;
+				}
+				out.push_back(contactor);
+			});
 		}
 		std::sort(out.begin(), out.end(), [](const Contactor &l, const Contactor &r) {
 			return l.Source < r.Source;

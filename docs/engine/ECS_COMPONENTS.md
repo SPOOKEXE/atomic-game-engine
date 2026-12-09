@@ -322,7 +322,7 @@ state until v0.19.
 | `scene.ShaderSource` | 40 | 8 | yes | . | . | . | The fragment-stage GLSL a `ShaderScript` holds, verbatim and not interned, with a revision bumped on every write so a compiler knows when to rebuild. |
 | `scene.Simulated` | 0 | 1 | . | . | . | . | Tag meaning physics owns this body's motion. `Anchored = false` adds it and `Anchored = true` removes it; every dynamic query filters on its presence. |
 | `scene.Skeleton` | 12 | 4 | yes | . | . | . | On a skinned drawable: what the file called the rig, and how many palette slots the mesh's vertex joint indices may name. `Bone` rows under it are the joints. |
-| `scene.SkinContact` | 60 | 4 | yes | . | . | . | Makes its parent part's skin dent where contactors press it: softness, falloff, rim bulge, recovery, self contact and the pressure and memory channels it writes. |
+| `scene.SkinContact` | 56 | 4 | yes | . | . | . | Makes its parent part's skin dent where contactors press it: softness, falloff, rim bulge, recovery, self contact and the pressure and memory channels it writes. |
 | `scene.SkinContactLog` | 32 | 8 | . | . | . | . | Resource: contactors that began touching a SkinContact, numbered so every script runtime fires `Touched` once for each. Not saved. |
 | `scene.SkinContactState` | 56 | 8 | . | . | . | . | A SkinContact's contacts as the presenting side last read them back, and the contactors then in touch, for `GetContacts`. Not saved. |
 | `scene.SkyboxCompute` | 48 | 4 | yes | . | . | . | Procedural sky controls on a `SkyboxCompute` instance: zenith, horizon and ground colours, deterministic stars and sun size, generated into one resident environment texture. |

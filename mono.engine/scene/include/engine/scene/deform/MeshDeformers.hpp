@@ -11,7 +11,9 @@
 //   SkinContact   under a part: dents the surface where contactors press it,
 //                 spreads the dent over the one-ring, returns the displaced
 //                 volume in a rim, springs back, and writes pressure and
-//                 memory channels
+//                 memory channels. Its `ColliderGroup` (the shared
+//                 `DeformColliderGroup` row) adds the DeformColliders of that
+//                 Group in the same model to the part shapes it meets
 //   MeshDeformer  under a part: runs a `ComputeService` graph (named by
 //                 `Program`, defined in the same world) over the stage's
 //                 buffers. Buffers the graph declares by these names are the
@@ -154,8 +156,6 @@ namespace engine::scene {
 		bool SelfContact = false;
 		bool Enabled = true;
 		uint8_t Reserved[1] = {};
-		// `DeformCollider`s with this Group in the same model press too.
-		core::Name ColliderGroup;
 	};
 
 	// The MeshDeformer row.
@@ -251,9 +251,11 @@ namespace engine::scene {
 	// Size). Parts with no enabled deformer are left out.
 	void CollectMeshDeformers(ecs::Store &store, MeshDeformRows &out);
 
-	// Every contactor of `contact` (a SkinContact entity) this frame: part
-	// shapes near its part when `CollideWithParts`, contact fields in place of
-	// their box. Bricks a field needs are appended to `bricks` once.
+	// Every contactor of `contact` (a SkinContact entity) this frame, sorted by
+	// source entity: part shapes near its part when `CollideWithParts`, contact
+	// fields in place of their box, and the enabled DeformColliders of its
+	// `ColliderGroup` in the same model. Bricks a field needs are appended to
+	// `bricks` once.
 	void GatherContactors(
 		ecs::Store &store,
 		ecs::Entity contact,

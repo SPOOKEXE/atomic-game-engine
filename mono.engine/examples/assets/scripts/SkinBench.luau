@@ -20,7 +20,8 @@
 --               release every offset is under 1% of its peak
 --   cushion     a box pressed into a slab whose SkinContact keeps a memory
 --               channel (MemoryTime 20 s), then lifted; prints how the memory
---               decays against e^-t/20
+--               decays against e^-t/20. The box presses as a DeformCollider
+--               of the cushion's ColliderGroup, not as a part
 --   stress ball a hand mesh pressing by a ContactField brick into a soft ball;
 --               prints the ball's volume ratio and the bulge between fingers
 --   extreme     (built only when VIEW is "extreme") a 30k-vertex head pressed
@@ -684,7 +685,11 @@ cushion.MeshId = cushionMesh.ContentId
 cushion.Size = Vector3.new(CUSHION_SIZE, 0.3, CUSHION_SIZE)
 cushion.Position = CUSHION + Vector3.new(0, 0.15, 0)
 cushion.Color = Color3.fromRGB(120, 140, 200)
-cushion.Parent = workspace
+-- One model, so the box's DeformCollider and the cushion's SkinContact meet.
+local cushionStation = Instance.new("Model")
+cushionStation.Name = "CushionStation"
+cushionStation.Parent = workspace
+cushion.Parent = cushionStation
 cushionMesh.Parent = cushion
 local cushionContact = Instance.new("SkinContact")
 cushionContact.Softness = 0.1
@@ -692,11 +697,21 @@ cushionContact.Bulge = 0.5
 cushionContact.Recovery = 3
 cushionContact.MemoryTime = 20
 cushionContact.MemoryAttribute = "@attribute1.x"
+cushionContact.CollideWithParts = false
+cushionContact.ColliderGroup = "CushionPress"
 cushionContact.Parent = cushion
 Shade(cushion, cushionShader)
-Block("CushionBase", CUSHION - Vector3.new(0, 0.5, 0), Vector3.new(CUSHION_SIZE, 1, CUSHION_SIZE), Color3.fromRGB(80, 90, 120))
+local cushionBase =
+	Block("CushionBase", CUSHION - Vector3.new(0, 0.5, 0), Vector3.new(CUSHION_SIZE, 1, CUSHION_SIZE), Color3.fromRGB(80, 90, 120))
+cushionBase.Parent = cushionStation
 local cushionTop = cushion.Position.Y + 0.15
 local box = Block("CushionBox", CUSHION + Vector3.new(0, 4, 0), Vector3.new(1.6, 1, 1.6), IRON)
+box.Parent = cushionStation
+local boxCollider = Instance.new("DeformCollider")
+boxCollider.Shape = Enum.DeformColliderShape.Box
+boxCollider.Size = box.Size
+boxCollider.Group = "CushionPress"
+boxCollider.Parent = box
 local CUSHION_PRESS = 3
 local CUSHION_PERIOD = 30
 local cushionCentre = 0
@@ -975,7 +990,7 @@ RunService.Heartbeat:Connect(function()
 
 	-- Extreme: a deep fast press and a fast bend.
 	local deepHead, deepBall = extremeHead, extremeBall
-	if deepHead and deepBall and extremeShape and extremeRest and extremeAreas then
+	if deepHead and deepBall and extremeShape and extremeRest and extremeAreas and extremeVolume then
 		local t = elapsed % 2
 		local touching = EXTREME.X + HEAD_RX + 0.7 - 0.9
 		deepBall.Position = Vector3.new(touching, EXTREME.Y + 0.8 * math.sin(t * math.pi * 2), EXTREME.Z)

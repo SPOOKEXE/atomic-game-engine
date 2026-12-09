@@ -198,6 +198,7 @@
 				{"kind":"method","name":"ToBuffer","parameters":[],"returns":"buffer"},
 				{"kind":"method","name":"ToEncodedBuffer","parameters":[{"name":"format","type":"\"png\"?"}],"returns":"buffer?"},
 				{"kind":"method","name":"ToGltf","parameters":[],"returns":"buffer?"},
+				{"kind":"event","name":"Touched","type":"InstanceSignal","parameters":[{"name":"instance","type":"Instance"}]},
 				{"kind":"method","name":"TrackClosest","parameters":[{"name":"point","type":"Vector3"}],"returns":"Instance?"},
 				{"kind":"method","name":"TrackSurface","parameters":[{"name":"count","type":"number"},{"name":"seed","type":"number?"}],"returns":"{Instance}"},
 				{"kind":"method","name":"TrackTriangle","parameters":[{"name":"triangle","type":"number"},{"name":"weights","type":"Vector3?"},{"name":"normalOffset","type":"number?"}],"returns":"Instance"},

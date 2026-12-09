@@ -3657,9 +3657,11 @@ declare task: {
 				out << "\tfunction GetDeformedPositionsAsync(self): { Vector3 }\n";
 				out << "\tfunction GetDeformedAttributesAsync(self, channel: number): { number }\n";
 				out << "\tfunction GetDeformedReadTime(self): number\n";
-				out << "\tfunction GetContacts(self): { { Contactor: string, Point: Vector3, Normal: Vector3, "
-					   "Depth: number, Pressure: number } }\n";
+				out << "\tfunction GetContacts(self): { { Contactor: string, Point: Vector3, "
+					   "Normal: Vector3, Depth: number, Pressure: number } }\n";
 				out << "\tfunction GetContactors(self): { Instance }\n";
+				// Fires on a SkinContact with each contactor that begins pressing it.
+				out << "\tTouched: InstanceSignal\n";
 				// MeshTracker: indices count from 0; Track* creates the child.
 				out << "\tfunction TrackVertex(self, vertex: number): Instance\n";
 				out << "\tfunction TrackTriangle(self, triangle: number, weights: Vector3?, normalOffset: "
@@ -6762,9 +6764,10 @@ declare const task: {
 				out << "\tGetDeformedPositionsAsync(): Vector3[];\n";
 				out << "\tGetDeformedAttributesAsync(channel: number): number[];\n";
 				out << "\tGetDeformedReadTime(): number;\n";
-				out << "\tGetContacts(): { Contactor: string; Point: Vector3; Normal: Vector3; Depth: number; "
-					   "Pressure: number }[];\n";
+				out << "\tGetContacts(): { Contactor: string; Point: Vector3; Normal: Vector3; "
+					   "Depth: number; Pressure: number }[];\n";
 				out << "\tGetContactors(): Instance[];\n";
+				out << "\treadonly Touched: InstanceSignal;\n";
 				// MeshTracker, matching the Luau half.
 				out << "\tTrackVertex(vertex: number): Instance;\n";
 				out << "\tTrackTriangle(triangle: number, weights?: Vector3, normalOffset?: number): "
