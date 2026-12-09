@@ -131,28 +131,26 @@ namespace engine::render {
 		);
 	}
 
-	TEST_CASE("DataFactoryHookBind invalidates batches on disconnect", "[render]") {
-		Renderer renderer;
-		DataFactoryHookBind bind(renderer);
-		const HookHandle colour =
-			bind.RegisterHook(Spec("data_capture.batch_colour", DataCaptureChannel::RgbLinearHdr));
-		const ConnectHooksResult connected = bind.ConnectHooks(Connection(renderer), std::array{colour});
-		REQUIRE(connected.Status == HookBindStatus::Ok);
-		DataCaptureRequest request = Request();
-		const auto batch = bind.ArmDataCapture(connected.Connection, request);
-		REQUIRE(batch);
-		bind.DisconnectHooks(std::array{connected.Connection});
-		CHECK(bind.CallHooks(connected.Connection, *batch, {}).Status == HookBindStatus::Stale);
-		CHECK_FALSE(bind.TakeCompleted(*batch));
-	}
-
-	TEST_CASE("DataFactoryHookBind bounds batches and rejects stale generations", "[render]") {
+	TEST_CASE("DataFactoryHookBind refuses mismatched, excess and stale batches", "[render]") {
 		Renderer renderer;
 		DataFactoryHookBind bind(renderer);
 		const HookHandle colour =
 			bind.RegisterHook(Spec("data_capture.capacity_colour", DataCaptureChannel::RgbLinearHdr));
 		const ConnectHooksResult connected = bind.ConnectHooks(Connection(renderer), std::array{colour});
 		REQUIRE(connected.Status == HookBindStatus::Ok);
+
+		// A request that changes the connection identity is refused.
+		DataCaptureRequest mismatched = Request();
+		mismatched.Pipeline = core::Name("wrong-pipeline");
+		CHECK_FALSE(bind.ArmDataCapture(connected.Connection, mismatched));
+		mismatched.Pipeline = core::Name("hook-test-pipeline");
+		mismatched.CaptureNode = core::Name("wrong-node");
+		CHECK_FALSE(bind.ArmDataCapture(connected.Connection, mismatched));
+		mismatched.CaptureNode = core::Name("data-capture");
+		mismatched.ViewSlot = 1;
+		CHECK_FALSE(bind.ArmDataCapture(connected.Connection, mismatched));
+
+		// Batches are bounded and a reused slot rejects its stale generation.
 		const DataCaptureRequest request = Request();
 		std::array<BatchHandle, MAX_DATA_FACTORY_BATCHES> batches{};
 		for (BatchHandle &batch : batches) {
@@ -167,6 +165,11 @@ namespace engine::render {
 		CHECK(reused->Slot == batches.front().Slot);
 		CHECK(reused->Generation != batches.front().Generation);
 		CHECK(bind.CallHooks(connected.Connection, batches.front(), {}).Status == HookBindStatus::Stale);
+
+		// Disconnecting invalidates armed batches.
+		bind.DisconnectHooks(std::array{connected.Connection});
+		CHECK(bind.CallHooks(connected.Connection, *reused, {}).Status == HookBindStatus::Stale);
+		CHECK_FALSE(bind.TakeCompleted(*reused));
 	}
 
 	TEST_CASE("DataFactoryHookBind publishes shutdown as terminal", "[render]") {
@@ -198,24 +201,6 @@ namespace engine::render {
 		CHECK(completed->Capture.Planes.front().Channel == DataCaptureChannel::RgbLinearHdr);
 		CHECK(completed->Capture.Planes.front().CaptureNode == core::Name("data-capture"));
 		CHECK_FALSE(bind.TakeCompleted(*batch));
-	}
-
-	TEST_CASE("DataFactoryHookBind refuses an armed request that changes connection identity", "[render]") {
-		Renderer renderer;
-		DataFactoryHookBind bind(renderer);
-		const HookHandle colour =
-			bind.RegisterHook(Spec("data_capture.identity_colour", DataCaptureChannel::RgbLinearHdr));
-		const ConnectHooksResult connected = bind.ConnectHooks(Connection(renderer), std::array{colour});
-		REQUIRE(connected.Status == HookBindStatus::Ok);
-		DataCaptureRequest request = Request();
-		request.Pipeline = core::Name("wrong-pipeline");
-		CHECK_FALSE(bind.ArmDataCapture(connected.Connection, request));
-		request.Pipeline = core::Name("hook-test-pipeline");
-		request.CaptureNode = core::Name("wrong-node");
-		CHECK_FALSE(bind.ArmDataCapture(connected.Connection, request));
-		request.CaptureNode = core::Name("data-capture");
-		request.ViewSlot = 1;
-		CHECK_FALSE(bind.ArmDataCapture(connected.Connection, request));
 	}
 
 	TEST_CASE("DataFactoryHookBind rejects a replaced pipeline revision before submission", "[render]") {

@@ -20,10 +20,26 @@ namespace {
 	}
 }
 
-TEST_CASE("visibility observations distinguish submission from missing evidence", "[render][visibility]") {
+TEST_CASE(
+	"visibility observations record each state, and a main draw outranks culling and eligibility",
+	"[render][visibility]"
+) {
+	using engine::render::VisibilityCause;
+	using engine::render::VisibilityState;
+	// A completed submission with nothing observed is still a valid snapshot.
+	engine::render::VisibilityObservations empty;
+	empty.Begin(12, 5, engine::core::Name("empty.world"));
+	const auto emptySnapshot = empty.Snapshot();
+	REQUIRE(emptySnapshot.Valid);
+	CHECK(emptySnapshot.Frame == 12);
+	CHECK(emptySnapshot.ViewSlot == 5);
+	CHECK(emptySnapshot.World == engine::core::Name("empty.world"));
+	CHECK(emptySnapshot.Observations.empty());
+	CHECK(emptySnapshot.Dropped == 0);
+
+	// Submission is distinguished from missing evidence.
 	engine::render::VisibilityObservations observations;
 	observations.Begin(7, 3, engine::core::Name("visibility.world"));
-
 	observations.Observe(Instance(4));
 	observations.Observe(Instance(8));
 	observations.Submitted(Instance(8));
@@ -31,48 +47,43 @@ TEST_CASE("visibility observations distinguish submission from missing evidence"
 	observations.Submitted(Instance(12, 0.25f));
 	observations.Observe(Instance(16));
 	observations.FrustumCulled(Instance(16));
-
 	const auto snapshot = observations.Snapshot();
 	REQUIRE(snapshot.Valid);
 	CHECK(snapshot.Frame == 7);
 	CHECK(snapshot.ViewSlot == 3);
 	const auto &rows = snapshot.Observations;
 	REQUIRE(rows.size() == 4);
-	CHECK(rows[0].State == engine::render::VisibilityState::Unavailable);
-	CHECK(rows[0].Cause == engine::render::VisibilityCause::Unavailable);
-	CHECK(rows[1].State == engine::render::VisibilityState::SubmittedOpaqueOrMasked);
-	CHECK(rows[1].Cause == engine::render::VisibilityCause::OpaqueOrMaskedDraw);
-	CHECK(rows[2].State == engine::render::VisibilityState::SubmittedBlended);
-	CHECK(rows[2].Cause == engine::render::VisibilityCause::BlendedDraw);
-	CHECK(rows[3].State == engine::render::VisibilityState::FrustumCulled);
-	CHECK(rows[3].Cause == engine::render::VisibilityCause::Frustum);
-}
+	CHECK(rows[0].State == VisibilityState::Unavailable);
+	CHECK(rows[0].Cause == VisibilityCause::Unavailable);
+	CHECK(rows[1].State == VisibilityState::SubmittedOpaqueOrMasked);
+	CHECK(rows[1].Cause == VisibilityCause::OpaqueOrMaskedDraw);
+	CHECK(rows[2].State == VisibilityState::SubmittedBlended);
+	CHECK(rows[2].Cause == VisibilityCause::BlendedDraw);
+	CHECK(rows[3].State == VisibilityState::FrustumCulled);
+	CHECK(rows[3].Cause == VisibilityCause::Frustum);
 
-TEST_CASE("visibility observations retain first source order up to their bound", "[render][visibility]") {
-	engine::render::VisibilityObservations observations;
-	observations.Begin(1, 0, engine::core::Name("visibility.world"));
-	for (uint64_t entity = 1; entity <= engine::render::MAX_VISIBILITY_OBSERVATIONS + 1; entity++) {
-		observations.Observe(Instance(entity));
-	}
+	// An authored opaque submission survives later occlusion eligibility.
+	engine::render::VisibilityObservations authored;
+	authored.Begin(1, 0, engine::core::Name("view.world"));
+	const auto authoredOpaque = Instance(24);
+	authored.Observe(authoredOpaque);
+	authored.Submitted(authoredOpaque);
+	authored.GpuIndirectCandidate(authoredOpaque);
+	const auto authoredSnapshot = authored.Snapshot();
+	const auto &row = authoredSnapshot.Observations.front();
+	CHECK(row.State == VisibilityState::SubmittedOpaqueOrMasked);
+	CHECK(row.Cause == VisibilityCause::OpaqueOrMaskedDraw);
 
-	const auto snapshot = observations.Snapshot();
-	const auto &rows = snapshot.Observations;
-	REQUIRE(snapshot.Valid);
-	REQUIRE(rows.size() == engine::render::MAX_VISIBILITY_OBSERVATIONS);
-	CHECK(rows.front().Entity == 1);
-	CHECK(rows.back().Entity == engine::render::MAX_VISIBILITY_OBSERVATIONS);
-	CHECK(snapshot.Dropped == 1);
-}
-
-TEST_CASE("overflow rows are counted once before later visibility updates", "[render][visibility]") {
-	engine::render::VisibilityObservations observations;
-	observations.Begin(1, 0, engine::core::Name("visibility.world"));
-	for (uint64_t entity = 1; entity <= engine::render::MAX_VISIBILITY_OBSERVATIONS + 1; entity++)
-		observations.Observe(Instance(entity));
-	observations.Observe(Instance(engine::render::MAX_VISIBILITY_OBSERVATIONS + 1));
-	observations.FrustumCulled(Instance(engine::render::MAX_VISIBILITY_OBSERVATIONS + 1));
-	observations.Submitted(Instance(engine::render::MAX_VISIBILITY_OBSERVATIONS + 1));
-	CHECK(observations.Snapshot().Dropped == 1);
+	// Exact frustum culling beats indirect eligibility until a main draw.
+	engine::render::VisibilityObservations culled;
+	culled.Begin(1, 0, engine::core::Name("view.world"));
+	const auto candidate = Instance(25);
+	culled.Observe(candidate);
+	culled.GpuIndirectCandidate(candidate);
+	culled.FrustumCulled(candidate);
+	CHECK(culled.Snapshot().Observations.front().State == VisibilityState::FrustumCulled);
+	culled.Submitted(candidate);
+	CHECK(culled.Snapshot().Observations.front().State == VisibilityState::SubmittedOpaqueOrMasked);
 }
 
 TEST_CASE("visibility observations keep variants together and worlds apart", "[render][visibility]") {
@@ -98,75 +109,47 @@ TEST_CASE("visibility observations keep variants together and worlds apart", "[r
 	CHECK(snapshot.Observations[1].Cause == engine::render::VisibilityCause::Frustum);
 }
 
-TEST_CASE("authored opaque submission survives later occlusion eligibility", "[render][visibility]") {
-	engine::render::VisibilityObservations observations;
-	observations.Begin(1, 0, engine::core::Name("view.world"));
-	const auto authoredOpaque = Instance(24);
-	observations.Observe(authoredOpaque);
-	observations.Submitted(authoredOpaque);
-	observations.GpuIndirectCandidate(authoredOpaque);
-
-	const auto snapshot = observations.Snapshot();
-	const auto &row = snapshot.Observations.front();
-	CHECK(row.State == engine::render::VisibilityState::SubmittedOpaqueOrMasked);
-	CHECK(row.Cause == engine::render::VisibilityCause::OpaqueOrMaskedDraw);
-}
-
-TEST_CASE("exact frustum culling beats indirect eligibility until a main draw", "[render][visibility]") {
-	engine::render::VisibilityObservations observations;
-	observations.Begin(1, 0, engine::core::Name("view.world"));
-	const auto candidate = Instance(25);
-	observations.Observe(candidate);
-	observations.GpuIndirectCandidate(candidate);
-	observations.FrustumCulled(candidate);
-	CHECK(
-		observations.Snapshot().Observations.front().State == engine::render::VisibilityState::FrustumCulled
-	);
-	observations.Submitted(candidate);
-	CHECK(
-		observations.Snapshot().Observations.front().State ==
-		engine::render::VisibilityState::SubmittedOpaqueOrMasked
-	);
-}
-
-TEST_CASE("visibility observation overflow reports saturation honestly", "[render][visibility]") {
-	engine::render::VisibilityObservations observations;
-	observations.Begin(1, 0, engine::core::Name("overflow.world"));
-	for (uint64_t entity = 1; entity <= engine::render::MAX_VISIBILITY_OBSERVATIONS * 3; entity++)
-		observations.Observe(Instance(entity));
-
-	const auto snapshot = observations.Snapshot();
-	CHECK(snapshot.Dropped == engine::render::MAX_VISIBILITY_OBSERVATIONS);
-	CHECK_FALSE(snapshot.DroppedExact);
-}
-
-TEST_CASE("overflow observations count distinct sources across repeated variants", "[render][visibility]") {
-	engine::render::VisibilityObservations observations;
-	observations.Begin(1, 0, engine::core::Name("overflow.variants"));
-	for (uint64_t entity = 1; entity <= engine::render::MAX_VISIBILITY_OBSERVATIONS; entity++)
-		observations.Observe(Instance(entity));
-	for (uint64_t entity = engine::render::MAX_VISIBILITY_OBSERVATIONS + 1;
-		 entity <= engine::render::MAX_VISIBILITY_OBSERVATIONS + 2000;
-		 entity++) {
-		observations.Observe(Instance(entity));
-		observations.Observe(Instance(entity));
-	}
-	const auto snapshot = observations.Snapshot();
-	CHECK(snapshot.Dropped == 2000);
-	CHECK(snapshot.DroppedExact);
-}
-
-TEST_CASE("visibility observations preserve completed empty submissions", "[render][visibility]") {
-	engine::render::VisibilityObservations observations;
-	observations.Begin(12, 5, engine::core::Name("empty.world"));
-
-	const auto snapshot = observations.Snapshot();
+TEST_CASE(
+	"visibility overflow keeps first source order and counts each dropped source once", "[render][visibility]"
+) {
+	constexpr uint64_t BOUND = engine::render::MAX_VISIBILITY_OBSERVATIONS;
+	// Rows keep first source order up to the bound, and later updates to a
+	// dropped source do not count it again.
+	engine::render::VisibilityObservations bounded;
+	bounded.Begin(1, 0, engine::core::Name("visibility.world"));
+	for (uint64_t entity = 1; entity <= BOUND + 1; entity++)
+		bounded.Observe(Instance(entity));
+	bounded.Observe(Instance(BOUND + 1));
+	bounded.FrustumCulled(Instance(BOUND + 1));
+	bounded.Submitted(Instance(BOUND + 1));
+	const auto snapshot = bounded.Snapshot();
+	const auto &rows = snapshot.Observations;
 	REQUIRE(snapshot.Valid);
-	CHECK(snapshot.Frame == 12);
-	CHECK(snapshot.ViewSlot == 5);
-	CHECK(snapshot.World == engine::core::Name("empty.world"));
-	CHECK(snapshot.Observations.empty());
-	CHECK(snapshot.Dropped == 0);
+	REQUIRE(rows.size() == BOUND);
+	CHECK(rows.front().Entity == 1);
+	CHECK(rows.back().Entity == BOUND);
+	CHECK(snapshot.Dropped == 1);
+
+	// Repeated variants of a dropped source count once, exactly.
+	engine::render::VisibilityObservations variants;
+	variants.Begin(1, 0, engine::core::Name("overflow.variants"));
+	for (uint64_t entity = 1; entity <= BOUND; entity++)
+		variants.Observe(Instance(entity));
+	for (uint64_t entity = BOUND + 1; entity <= BOUND + 2000; entity++) {
+		variants.Observe(Instance(entity));
+		variants.Observe(Instance(entity));
+	}
+	CHECK(variants.Snapshot().Dropped == 2000);
+	CHECK(variants.Snapshot().DroppedExact);
+
+	// Past what the dropped-source set can track, the count saturates and
+	// says it is no longer exact.
+	engine::render::VisibilityObservations saturated;
+	saturated.Begin(1, 0, engine::core::Name("overflow.world"));
+	for (uint64_t entity = 1; entity <= BOUND * 3; entity++)
+		saturated.Observe(Instance(entity));
+	CHECK(saturated.Snapshot().Dropped == BOUND);
+	CHECK_FALSE(saturated.Snapshot().DroppedExact);
 }
 
 TEST_CASE(

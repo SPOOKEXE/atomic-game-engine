@@ -10,7 +10,9 @@ TEST_SUITE_ID("engine.render.readback")
 
 using namespace engine::render;
 
-TEST_CASE("BGRA pixels are reduced into channel histograms", "[render][readback]") {
+TEST_CASE(
+	"BGRA and RGBA pixels reduce into channel histograms that tell empty from uniform", "[render][readback]"
+) {
 	const std::array<uint32_t, 4> pixels = {
 		0xFF000000u,
 		0xFF102040u,
@@ -34,14 +36,20 @@ TEST_CASE("BGRA pixels are reduced into channel histograms", "[render][readback]
 	CHECK(histogram.Red.Buckets[1] == 1);
 	CHECK(histogram.Red.Buckets[8] == 1);
 	CHECK(histogram.Red.Buckets[15] == 1);
-}
 
-TEST_CASE("empty and uniform images remain distinguishable", "[render][readback]") {
+	// RGBA graph targets retain their channel order.
+	const std::array<uint32_t, 1> rgba = {0x40302010u};
+	const ImageHistogram ordered = HistogramRgba(rgba);
+	CHECK(ordered.Red.Minimum == 0x10);
+	CHECK(ordered.Green.Minimum == 0x20);
+	CHECK(ordered.Blue.Minimum == 0x30);
+	CHECK(ordered.Alpha.Minimum == 0x40);
+
+	// An empty image is neither uniform nor constant; an all-black one is both.
 	const ImageHistogram empty = Histogram({});
 	CHECK_FALSE(empty.Uniform());
 	CHECK_FALSE(empty.Red.Constant());
 	CHECK(empty.Red.Counted == 0);
-
 	const std::array<uint32_t, 3> black = {0u, 0u, 0u};
 	const ImageHistogram uniform = Histogram(black);
 	CHECK(uniform.Uniform());
@@ -49,15 +57,6 @@ TEST_CASE("empty and uniform images remain distinguishable", "[render][readback]
 	CHECK(uniform.Green.Blank());
 	CHECK(uniform.Blue.Blank());
 	CHECK(uniform.Alpha.Blank());
-}
-
-TEST_CASE("RGBA graph targets retain their channel order", "[render][readback]") {
-	const std::array<uint32_t, 1> pixels = {0x40302010u};
-	const ImageHistogram histogram = HistogramRgba(pixels);
-	CHECK(histogram.Red.Minimum == 0x10);
-	CHECK(histogram.Green.Minimum == 0x20);
-	CHECK(histogram.Blue.Minimum == 0x30);
-	CHECK(histogram.Alpha.Minimum == 0x40);
 }
 
 TEST_CASE("readback requests never overlap and retain their source frame", "[render][readback]") {
