@@ -624,6 +624,7 @@ declare namespace Enum {
 	interface FillDirection extends EnumItem { readonly __enum: "FillDirection"; }
 	interface FinishRecordingOperation extends EnumItem { readonly __enum: "FinishRecordingOperation"; }
 	interface Font extends EnumItem { readonly __enum: "Font"; }
+	interface HighlightDepthMode extends EnumItem { readonly __enum: "HighlightDepthMode"; }
 	interface HorizontalAlignment extends EnumItem { readonly __enum: "HorizontalAlignment"; }
 	interface IKSolver extends EnumItem { readonly __enum: "IKSolver"; }
 	interface InitialDockState extends EnumItem { readonly __enum: "InitialDockState"; }
@@ -887,6 +888,10 @@ declare namespace Enum {
 		readonly Bold: Font;
 		readonly Italic: Font;
 		readonly Code: Font;
+	};
+	const HighlightDepthMode: {
+		readonly AlwaysOnTop: HighlightDepthMode;
+		readonly Occluded: HighlightDepthMode;
 	};
 	const HorizontalAlignment: {
 		readonly Left: HorizontalAlignment;
@@ -3603,6 +3608,16 @@ declare interface ArcHandles extends PVAdornment {
 	Axes: number;
 }
 
+declare interface Highlight extends Instance {
+	Adornee: Instance;
+	DepthMode: Enum.HighlightDepthMode;
+	Enabled: boolean;
+	FillColor: Color3;
+	FillTransparency: number;
+	OutlineColor: Color3;
+	OutlineTransparency: number;
+}
+
 declare interface GuiBase2d extends GuiBase {
 	readonly AbsolutePosition: Vector2;
 	readonly AbsoluteRotation: number;
@@ -5668,6 +5683,7 @@ declare const Instance: {
 		(className: "ConeHandleAdornment", parent?: Instance): ConeHandleAdornment;
 		(className: "Handles", parent?: Instance): Handles;
 		(className: "ArcHandles", parent?: Instance): ArcHandles;
+		(className: "Highlight", parent?: Instance): Highlight;
 		(className: "Frame", parent?: Instance): Frame;
 		(className: "CanvasGroup", parent?: Instance): CanvasGroup;
 		(className: "ScrollingFrame", parent?: Instance): ScrollingFrame;

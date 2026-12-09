@@ -3447,6 +3447,26 @@
 			]
 		},
 		{
+			"name": "Highlight",
+			"parent": "Instance",
+			"constructible": true,
+			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "gui.Highlight"],
+			"properties": [
+				{"name": "Adornee", "type": "Instance", "kind": "field", "bytes": 8, "writable": true, "nullable": false, "reads": ["gui.Highlight"], "writes": ["gui.Highlight"]},
+				{"name": "ClassName", "type": "Name", "kind": "computed", "bytes": 4, "writable": false, "nullable": false, "reads": ["ecs.InstanceClass"], "writes": []},
+				{"name": "DepthMode", "type": "enum", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "enum": "HighlightDepthMode", "reads": ["gui.Highlight"], "writes": ["gui.Highlight"]},
+				{"name": "Enabled", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["gui.Highlight"], "writes": ["gui.Highlight"]},
+				{"name": "FillColor", "type": "Color3", "kind": "field", "bytes": 12, "writable": true, "nullable": false, "reads": ["gui.Highlight"], "writes": ["gui.Highlight"]},
+				{"name": "FillTransparency", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["gui.Highlight"], "writes": ["gui.Highlight"]},
+				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
+				{"name": "OutlineColor", "type": "Color3", "kind": "field", "bytes": 12, "writable": true, "nullable": false, "reads": ["gui.Highlight"], "writes": ["gui.Highlight"]},
+				{"name": "OutlineTransparency", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["gui.Highlight"], "writes": ["gui.Highlight"]},
+				{"name": "Parent", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["ecs.Hierarchy"], "writes": ["ecs.Hierarchy"]},
+				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
+				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]}
+			]
+		},
+		{
 			"name": "GuiBase2d",
 			"parent": "GuiBase",
 			"constructible": false,
@@ -5486,6 +5506,7 @@
 		{"name": "FillDirection", "members": ["Horizontal", "Vertical"]},
 		{"name": "FinishRecordingOperation", "members": ["Commit", "Cancel", "Append"]},
 		{"name": "Font", "members": ["Regular", "Bold", "Italic", "Code"]},
+		{"name": "HighlightDepthMode", "members": ["AlwaysOnTop", "Occluded"]},
 		{"name": "HorizontalAlignment", "members": ["Left", "Center", "Right"]},
 		{"name": "IKSolver", "members": ["TwoBone", "Fabrik", "Ccd"]},
 		{"name": "InitialDockState", "members": ["Top", "Bottom", "Left", "Right", "Float"]},

@@ -94,6 +94,7 @@ state until v0.19.
 | `gui.GuiServiceState` | 24 | 8 | yes | . | . | . | yes | `GuiService`'s own state: the selected element, the focused `TextBox`, whether a platform menu covers the game, and whether selection may seed itself. |
 | `gui.HandleShape` | 40 | 4 | yes | yes | . | . | . | Where a `HandleAdornment` sits relative to its adornee, as a local `CFrame` and size-relative offset. |
 | `gui.HandlesShape` | 4 | 4 | yes | yes | . | . | . | The face mask drawn by a `Handles` instance. |
+| `gui.Highlight` | 48 | 8 | yes | yes | . | . | . | What a `Highlight` draws over its adornee and everything under it: the fill tint, the silhouette outline, their transparencies, and whether it shows through what is in front. |
 | `gui.Label` | 88 | 8 | yes | . | . | . | . | The text a `TextLabel`, `TextButton` or `TextBox` shows: the string, font, size, colour and alignment, with the wrap, scale and rich-text flags. |
 | `gui.LabelLocalizationArguments` | 456 | 8 | yes | . | . | . | . | Named string, number and date values substituted into a localized label message. |
 | `gui.LabelPresentation` | 4 | 4 | yes | . | . | . | . | Optional text presentation metadata: a stable localization key and style class, plus the explicit choice to use the style text colour. |

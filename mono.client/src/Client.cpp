@@ -5245,6 +5245,8 @@ namespace client {
 			LastPostProcessShader = Renderer.PostProcessShaderName(owner);
 			engine::scene::CollectMeshDeformers(store, deformRows);
 			deformSeconds = store.Time().Elapsed;
+			// Rows of this world carry no `SourceWorld`, so the sources name none.
+			engine::gui::CollectHighlights(store, {}, Highlights);
 		});
 		if (!deformRows.Rows.empty()) {
 			deformedDrawn.assign(drawn.begin(), drawn.end());
@@ -5274,6 +5276,8 @@ namespace client {
 		view.MeshDeformers = deformRows.Rows;
 		view.ContactBricks = deformRows.Bricks;
 		view.DeformSeconds = deformSeconds;
+		view.Highlights = Highlights.Styles;
+		view.HighlightSources = Highlights.Sources;
 		if (Settings.EnableParticles) {
 			const auto &particles =
 				displayedActiveScene == nullptr ? Particles : displayedActiveScene->Frame->Particles;

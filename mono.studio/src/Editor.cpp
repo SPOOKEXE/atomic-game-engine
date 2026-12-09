@@ -3531,6 +3531,21 @@ namespace studio {
 			view.World = visual.IsValid() ? visual.Index : 0;
 			view.WorldName = visual.IsValid() ? Universe->NameOf(visual) : engine::core::Name{};
 			view.ImageGraphWorldName = IsReplicaWorld(shown) ? Universe->NameOf(shown) : view.WorldName;
+			// Highlights in the drawn world, and in a replica whose rows are
+			// drawn under its own name.
+			State->Highlights.Clear();
+			if (visual.IsValid() && !remoteEye)
+				Universe->Enter(visual, [&](Store &store) {
+					engine::gui::CollectHighlights(store, {}, State->Highlights);
+				});
+			if (shown.IsValid() && shown != visual && !Universe->IsRemote(shown)) {
+				Universe->Enter(shown, [&](Store &store) {
+					engine::gui::CollectHighlights(store, Universe->NameOf(shown), State->ReplicaHighlights);
+				});
+				engine::gui::AppendHighlights(State->Highlights, State->ReplicaHighlights);
+			}
+			view.Highlights = State->Highlights.Styles;
+			view.HighlightSources = State->Highlights.Sources;
 			if (IsReplicaWorld(shown)) {
 				Universe->Enter(shown, [&](const Store &store) {
 					engine::render::SelectFirstPersonBody(store, view);

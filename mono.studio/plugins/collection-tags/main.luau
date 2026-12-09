@@ -653,13 +653,14 @@ local function renderDetail(tags: { TagInfo })
 	y += ROW + 2
 
 	line(y, "Draw")
+	local drawCount = #TagManager.DRAW_TYPES
 	for index, draw in TagManager.DRAW_TYPES do
 		local chosen = tag.DrawType == draw
 		button({
 			Name = "Draw " .. draw,
 			Text = draw,
-			Position = UDim2.new((index - 1) / 5, 60 - (index - 1) * 68 / 5, 0, y),
-			Size = UDim2.new(0.2, -68 / 5 - 2, 0, 20),
+			Position = UDim2.new((index - 1) / drawCount, 60 - (index - 1) * 68 / drawCount, 0, y),
+			Size = UDim2.new(1 / drawCount, -68 / drawCount - 2, 0, 20),
 			BackgroundColor3 = if chosen then WHITE else RAISED,
 			TextColor3 = if chosen then BLACK else WHITE,
 			TextSize = 12,

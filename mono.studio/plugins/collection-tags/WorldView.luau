@@ -106,6 +106,20 @@ local function adorn(part: Instance, tag: TagInfo, parent: Instance)
 	end
 end
 
+-- One Highlight over a whole carrier: it tints and outlines every part under
+-- it, so it is not drawn part by part.
+local function highlight(carrier: Instance, tag: TagInfo, parent: Instance)
+	local made = Instance.new("Highlight")
+	made.Name = tag.Name
+	made.Adornee = carrier
+	made.FillColor = tag.Color
+	made.OutlineColor = tag.Color
+	made.DepthMode = if tag.AlwaysOnTop
+		then Enum.HighlightDepthMode.AlwaysOnTop
+		else Enum.HighlightDepthMode.Occluded
+	made.Parent = parent
+end
+
 -- Rebuilds every adornment. `enabled` false clears them; hidden tags are
 -- drawn only with `showHidden`, as the list shows them.
 function WorldView.Refresh(enabled: boolean, showHidden: boolean?): number
@@ -118,6 +132,14 @@ function WorldView.Refresh(enabled: boolean, showHidden: boolean?): number
 	for _, tag in TagManager.List(showHidden) do
 		if tag.Visible then
 			for _, carrier in TagManager.Tagged(tag.Name) do
+				if tag.DrawType == "Highlight" then
+					if drawn >= WorldView.LIMIT then
+						return drawn
+					end
+					highlight(carrier, tag, parent)
+					drawn += 1
+					continue
+				end
 				for _, part in partsOf(carrier) do
 					if drawn >= WorldView.LIMIT then
 						return drawn

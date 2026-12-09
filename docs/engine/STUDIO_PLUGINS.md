@@ -360,17 +360,19 @@ A dock panel for `CollectionService` tags, opened by its Tags toolbar button.
   it or ungroups them. The square on a group row switches its drawing too.
 - Clicking a name opens its settings: rename, group (with a button for each
   existing group), icon (one or two characters), draw type (Box, Outline,
-  Sphere, Text, Icon), depth testing, colour (hex, hue, saturation and value
-  strips, presets), Select (every carrier), Delete, and the carriers by full
-  name, up to 200. Clicking a carrier selects it. Selected carriers are bright.
+  Sphere, Text, Icon, Highlight), depth testing, colour (hex, hue, saturation
+  and value strips, presets), Select (every carrier), Delete, and the carriers
+  by full name, up to 200. Clicking a carrier selects it. Selected carriers are bright.
 - The switches are saved in plugin settings: `tooltip` and `showHidden`.
 
 The settings are saved in the place, one `Configuration` per tag under
 `ServerStorage/TagList` with the attributes `Color`, `Icon`, `Group`,
 `DrawType`, `Visible` and `AlwaysOnTop`, which is the layout Roblox's Tag
-Editor uses. A `Highlight` draw type from such a place draws as `Outline`.
-The viewport drawing is adornments under the plugin's own instance, which are
-not saved.
+Editor uses. The viewport drawing is adornments under the plugin's own
+instance, which are not saved. The Highlight draw type puts one `Highlight` on
+each carrier, which tints and outlines every part under it. With depth testing
+off it uses `AlwaysOnTop`, otherwise `Occluded`. At most 31 highlights draw in
+a world at once, as in Roblox.
 
 Limits:
 

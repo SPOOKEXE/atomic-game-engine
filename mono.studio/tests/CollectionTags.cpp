@@ -183,6 +183,22 @@ TEST_CASE(
 		assert(#drawn == 1 and drawn[1]:IsA('SphereHandleAdornment'), #drawn)
 	)"));
 
+	// The Highlight draw type is one real Highlight over the carrier, depth
+	// tested while the tag is not drawn on top.
+	REQUIRE(Run(plugin, std::string(PANEL) + R"(
+		TagManager.Set('Door', 'DrawType', 'Highlight')
+	)"));
+	beat();
+	REQUIRE(Run(plugin, std::string(PANEL) + R"(
+		local drawn = plugin:FindFirstChild('Adornments'):GetChildren()
+		assert(#drawn == 1 and drawn[1]:IsA('Highlight'), #drawn)
+		assert(drawn[1].Adornee == b)
+		assert(drawn[1].FillColor:ToHex() == '0ac81e', drawn[1].FillColor:ToHex())
+		assert(drawn[1].DepthMode == Enum.HighlightDepthMode.Occluded, tostring(drawn[1].DepthMode))
+		TagManager.Set('Door', 'DrawType', 'Sphere')
+	)"));
+	beat();
+
 	// A tag starting with "." stays out of the list until Hidden is on.
 	REQUIRE(Run(plugin, std::string(PANEL) + R"(
 		assert(CollectionService:AddTag(a, '.internal'))

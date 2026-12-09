@@ -776,6 +776,9 @@ end
 declare extern type Enum_Font extends EnumItem with
 end
 
+declare extern type Enum_HighlightDepthMode extends EnumItem with
+end
+
 declare extern type Enum_HorizontalAlignment extends EnumItem with
 end
 
@@ -1191,6 +1194,10 @@ declare Enum: {
 		Bold: Enum_Font,
 		Italic: Enum_Font,
 		Code: Enum_Font,
+	},
+	HighlightDepthMode: {
+		AlwaysOnTop: Enum_HighlightDepthMode,
+		Occluded: Enum_HighlightDepthMode,
 	},
 	HorizontalAlignment: {
 		Left: Enum_HorizontalAlignment,
@@ -3912,6 +3919,16 @@ declare extern type ArcHandles extends PVAdornment with
 	Axes: number
 end
 
+declare extern type Highlight extends Instance with
+	Adornee: Instance
+	DepthMode: Enum_HighlightDepthMode
+	Enabled: boolean
+	FillColor: Color3
+	FillTransparency: number
+	OutlineColor: Color3
+	OutlineTransparency: number
+end
+
 declare extern type GuiBase2d extends GuiBase with
 	read AbsolutePosition: Vector2
 	read AbsoluteRotation: number
@@ -6197,6 +6214,7 @@ type CreatableInstances = {
 	ConeHandleAdornment: ConeHandleAdornment,
 	Handles: Handles,
 	ArcHandles: ArcHandles,
+	Highlight: Highlight,
 	Frame: Frame,
 	CanvasGroup: CanvasGroup,
 	ScrollingFrame: ScrollingFrame,

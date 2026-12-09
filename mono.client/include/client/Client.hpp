@@ -21,6 +21,7 @@
 #include <engine/game/PortalSession.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/gui/Compile.hpp>
+#include <engine/gui/Highlights.hpp>
 #include <engine/gui/Input.hpp>
 #include <engine/gui/InputContinuity.hpp>
 #include <engine/imagegraph/Content.hpp>
@@ -1319,6 +1320,10 @@ namespace client {
 		// refills the buffer in the next `PreRender`, which runs after `Render`.
 		std::span<const engine::effects::RibbonVertex> RibbonVertices;
 		std::span<const engine::effects::RibbonRun> RibbonRuns;
+
+		// The drawn world's highlights, collected beside its deformers each
+		// frame and kept so the lists keep their capacity.
+		engine::gui::HighlightFrame Highlights;
 
 		// The point and spot lights nearest this frame's eye.
 		//

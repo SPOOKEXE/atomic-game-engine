@@ -16,7 +16,7 @@ local CollectionService = game:GetService("CollectionService")
 local ServerStorage = game:GetService("ServerStorage")
 local ChangeHistoryService = game:GetService("ChangeHistoryService")
 
-export type DrawType = "Box" | "Outline" | "Sphere" | "Text" | "Icon"
+export type DrawType = "Box" | "Outline" | "Sphere" | "Text" | "Icon" | "Highlight"
 
 export type TagInfo = {
 	Name: string,
@@ -35,7 +35,7 @@ export type Membership = "all" | "some" | "none"
 local TagManager = {}
 
 TagManager.FOLDER_NAME = "TagList"
-TagManager.DRAW_TYPES = { "Box", "Outline", "Sphere", "Text", "Icon" } :: { DrawType }
+TagManager.DRAW_TYPES = { "Box", "Outline", "Sphere", "Text", "Icon", "Highlight" } :: { DrawType }
 
 -- Roblox's Tag Editor marks its folder with this tag. It is bookkeeping, not
 -- a tag anybody applies, so the list leaves it out.
@@ -58,10 +58,6 @@ local function validDraw(value: any): DrawType
 		if value == draw then
 			return draw
 		end
-	end
-	-- The reference's Highlight has no class here; Outline is its nearest look.
-	if value == "Highlight" then
-		return "Outline"
 	end
 	return DEFAULT_DRAW
 end

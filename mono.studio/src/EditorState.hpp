@@ -14,6 +14,7 @@
 #include <engine/core/GpuTraffic.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/gui/Compile.hpp>
+#include <engine/gui/Highlights.hpp>
 #include <engine/gui/Input.hpp>
 #include <engine/imagegraph/Content.hpp>
 #include <engine/render/Renderer.hpp>
@@ -159,6 +160,10 @@ namespace studio {
 		std::vector<Editor::FreeEye> FreeEyes;
 		std::vector<engine::scene::DrawInstance> DrawnInstances;
 		std::vector<engine::scene::DrawInstance> FrozenVisibleInstances;
+		// The drawn viewport's highlights, and a replica's before they are
+		// merged in. Rebuilt per viewport; kept for their capacity.
+		engine::gui::HighlightFrame Highlights;
+		engine::gui::HighlightFrame ReplicaHighlights;
 		engine::render::LightPathGeometry LightPathProbes;
 		std::unordered_map<std::string, Editor::PreviewBounds> PreviewMeshBounds;
 		std::unordered_map<uint32_t, engine::scene::FlipbookFacts> ContentTextureFacts;
