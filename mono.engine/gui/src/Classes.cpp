@@ -663,10 +663,517 @@ namespace engine::gui {
 			"ArcHandles",
 		};
 
-		// The tree, built once for the process.
-		//
-		// A function-local static in `RegisterGuiClasses`, exactly as
-		// `scene::RegisterTree` is: the tree exists before the first caller
+		// What each property does, shown when Studio's name cell is hovered.
+		// One table per declaring class, applied by `BuildTree` after the
+		// declarations. A table shared by sibling classes is applied to each.
+		constexpr ecs::PropertyDoc GUI_BASE_2D_PROPERTY_DOCS[] = {
+			{"AbsolutePosition", "Top-left corner the layout resolved, in canvas pixels. Read-only."},
+			{"AbsoluteSize", "Size the layout resolved, in canvas pixels. Read-only."},
+			{"AbsoluteRotation",
+			 "Total clockwise rotation including every ancestor's, in degrees. Read-only."},
+		};
+
+		constexpr ecs::PropertyDoc GUI_OBJECT_PROPERTY_DOCS[] = {
+			{"Position", "Where the anchor point sits in the parent, as scale of its size plus pixels."},
+			{"Size", "Size as scale of the parent's size plus pixels."},
+			{"AnchorPoint",
+			 "Which point Position places, as a fraction of own size; (0.5, 0.5) is the centre."},
+			{"Rotation", "Clockwise rotation about the centre, in degrees. Does not change layout."},
+			{"ZIndex", "Draw order among siblings; higher draws on top."},
+			{"LayoutOrder", "Sort key a parent's layout uses when its SortOrder is LayoutOrder."},
+			{"Visible", "Whether this element and everything under it is drawn."},
+			{"ClipsDescendants", "Cuts what children draw to this element's rectangle."},
+			{"Active",
+			 "Stops pointer input here instead of passing it to what is behind; buttons always do."},
+			{"Selectable", "Whether gamepad or keyboard selection may land on this element."},
+			{"Interactable",
+			 "Whether the element reacts to the pointer; off greys a button out but still swallows clicks."},
+			{"NextSelectionUp", "Element selection moves to on up; empty lets geometry decide."},
+			{"NextSelectionDown", "Element selection moves to on down; empty lets geometry decide."},
+			{"NextSelectionLeft", "Element selection moves to on left; empty lets geometry decide."},
+			{"NextSelectionRight", "Element selection moves to on right; empty lets geometry decide."},
+			{"SelectionImageObject",
+			 "GuiObject drawn over this element while selected; empty uses the default highlight."},
+			{"SelectionOrder", "Priority when selection starts from nothing; lower is picked first."},
+			{"SizeConstraint",
+			 "Which parent axes a scale resolves against; RelativeXX uses the parent's width for both."},
+			{"AutomaticSize", "Which axes grow to fit the content."},
+			{"BackgroundColor3", "Fill colour of the element's box."},
+			{"BackgroundTransparency", "How see-through the fill is, 0 solid to 1 invisible."},
+			{"BorderColor3", "Outline colour."},
+			{"BorderSizePixel", "Outline thickness, in pixels; 0 draws none."},
+			{"BorderMode", "Whether the outline grows outward, straddles the edge or eats inward."},
+		};
+
+		// On TextButton, TextLabel and TextBox alike.
+		constexpr ecs::PropertyDoc TEXT_PROPERTY_DOCS[] = {
+			{"Text", "The string shown; read as markup when RichText is on."},
+			{"LocalizationKey", "Catalogue key looked up in the viewer's locale; Text is the fallback."},
+			{"LocalizationArgumentCount", "How many localization arguments the message uses, 0 to 8."},
+			{"TextColor3", "Glyph colour."},
+			{"TextTransparency", "How see-through the glyphs are, 0 solid to 1 invisible."},
+			{"TextSize", "Text size, in pixels; with TextScaled on it is the largest size tried."},
+			{"TextWrapped", "Breaks long text onto further lines."},
+			{"TextScaled", "Shrinks the text until it fits, with TextSize as the largest size."},
+			{"TextStrokeColor3", "Colour of the outline drawn behind the glyphs."},
+			{"TextStrokeTransparency", "How see-through the glyph outline is; 1, the default, draws none."},
+			{"LineHeight", "Line spacing as a multiple of the text size."},
+			{"MaxVisibleGraphemes", "How many characters are shown, counted as codepoints; -1 shows all."},
+			{"RichText", "Reads Text as markup tags rather than literal characters."},
+			{"ContentText", "Text with its markup stripped, as a person sees it. Read-only."},
+			{"TextBounds", "Room the text takes at its drawn size, in pixels. Read-only."},
+			{"TextFits", "Whether the text fits inside the element. Read-only."},
+			{"Font", "Font face by role: Regular, Bold, Italic or Code."},
+			{"TextXAlignment", "Horizontal placement of the text inside the element."},
+			{"TextYAlignment", "Vertical placement of the text inside the element."},
+			{"TextTruncate", "What happens to text that still does not fit; AtEnd cuts it off at the end."},
+		};
+
+		constexpr ecs::PropertyDoc TEXT_BOX_PROPERTY_DOCS[] = {
+			{"PlaceholderText", "Shown while the text is empty."},
+			{"PlaceholderColor3", "Colour of the placeholder text."},
+			{"ClearTextOnFocus", "Empties the text when the box takes focus."},
+			{"MultiLine", "Return inserts a line break instead of releasing focus."},
+			{"TextEditable", "Whether a person may type into the box."},
+			{"Password", "Draws every character as an asterisk and keeps the text out of accessibility."},
+			{"CursorPosition", "Caret position in characters, starting at 1; -1 while unfocused."},
+			{"SelectionStart", "Where the selection started, counted like CursorPosition; -1 for none."},
+		};
+
+		// On ImageButton and ImageLabel alike.
+		constexpr ecs::PropertyDoc IMAGE_PROPERTY_DOCS[] = {
+			{"Image", "Content id of the image shown."},
+			{"ImageColor3", "Tint multiplied into the image; white leaves it unchanged."},
+			{"ImageTransparency", "How see-through the image is, 0 solid to 1 invisible."},
+			{"SliceCenter",
+			 "Nine-slice centre rectangle, in image pixels. Read only when ScaleType is Slice."},
+			{"SliceScale", "Magnification of the nine-slice corners."},
+			{"TileSize", "Size of one tile, as scale of the element plus pixels. Read only for Tile."},
+			{"ImageRectOffset", "Top-left of the sampled part of the image, in image pixels."},
+			{"ImageRectSize", "Size of the sampled part of the image, in image pixels; 0 uses all of it."},
+			{"ScaleType", "How the image fills the element: Stretch, Slice, Tile, Fit or Crop."},
+			{"ResampleMode", "Texel filtering when drawn at another size; Pixelated keeps hard edges."},
+			{"Shader",
+			 "ShaderScript or built-in shader that samples and colours the image; empty uses the default."},
+		};
+
+		constexpr ecs::PropertyDoc IMAGE_BUTTON_PROPERTY_DOCS[] = {
+			{"HoverImage", "Image shown under the pointer; empty keeps Image."},
+			{"PressedImage", "Image shown while the button is held; empty keeps Image."},
+		};
+
+		constexpr ecs::PropertyDoc GUI_BUTTON_PROPERTY_DOCS[] = {
+			{"AutoButtonColor", "Shifts the background colour on hover, and further on press."},
+			{"Modal", "Keeps pointer, focus and selection inside this button's subtree while it draws."},
+			{"Selected", "Whether this button is GuiService.SelectedObject; writing it selects or clears."},
+		};
+
+		constexpr ecs::PropertyDoc SCROLLING_FRAME_PROPERTY_DOCS[] = {
+			{"CanvasSize", "Scrollable area, as scale of the frame's size plus pixels."},
+			{"CanvasPosition", "How far the canvas is scrolled, in pixels."},
+			{"ScrollBarThickness", "Scroll bar width, in pixels; 0 hides the bars."},
+			{"ScrollBarImageColor3", "Scroll bar colour."},
+			{"ScrollBarImageTransparency", "How see-through the bars are, 0 solid to 1 invisible."},
+			{"ScrollingEnabled", "Whether wheel and drag scroll; scripts can still set CanvasPosition."},
+			{"TopImage", "Image for the bar's top cap; with no images the bar is a plain rounded strip."},
+			{"MidImage", "Image stretched along the bar between its caps."},
+			{"BottomImage", "Image for the bar's bottom cap."},
+			{"ScrollingDirection", "Which axes may scroll: X, Y or XY."},
+			{"AutomaticCanvasSize",
+			 "Which canvas axes grow to fit the content, replacing CanvasSize on that axis."},
+			{"ElasticBehavior", "Whether a drag may pull the canvas past its end before it springs back."},
+			{"HorizontalScrollBarInset",
+			 "Whether the horizontal bar takes room from the content: never, while shown, or always."},
+			{"VerticalScrollBarInset",
+			 "Whether the vertical bar takes room from the content: never, while shown, or always."},
+			{"VerticalScrollBarPosition", "Which side the vertical bar sits on."},
+			{"AbsoluteCanvasSize", "Scrollable extent the layout resolved, in pixels. Read-only."},
+			{"AbsoluteWindowSize", "Visible extent after bar insets, in pixels. Read-only."},
+		};
+
+		constexpr ecs::PropertyDoc NODE_CANVAS_PROPERTY_DOCS[] = {
+			{"CanvasPosition", "Canvas coordinate shown at the top-left corner; panning moves it."},
+			{"Zoom", "View scale, kept between MinimumZoom and MaximumZoom."},
+			{"MinimumZoom", "Lowest zoom a person can reach."},
+			{"MaximumZoom", "Highest zoom a person can reach."},
+			{"GridSize", "Spacing between background grid marks, in canvas pixels."},
+			{"GridVisible", "Draws the background grid."},
+			{"SnapToGrid", "Dragged and resized nodes land on the grid."},
+			{"GridStyle", "Grid drawn as dots at each point or as lines."},
+			{"GridColor3", "Colour of the grid marks; every fourth mark draws stronger."},
+			{"GridTransparency", "How see-through the grid marks are, 0 solid to 1 invisible."},
+			{"SelectionColor3", "Outline and glow colour of a selected node with no accent of its own."},
+		};
+
+		constexpr ecs::PropertyDoc NODE_CANVAS_NODE_PROPERTY_DOCS[] = {
+			{"NodeId", "Stable id that links and groups use to find this node."},
+			{"NodeType", "Node type name that picks its editor presentation."},
+			{"Title", "Text shown in the header."},
+			{"Enabled", "Whether the graph's runtime executes this node."},
+			{"BypassMode", "Bypass passes BypassInput straight to BypassOutput instead of running the node."},
+			{"BypassInput", "Input port forwarded while bypassed."},
+			{"BypassOutput", "Output port that receives the bypassed input."},
+			{"MinimumSize", "Smallest node size, in canvas pixels."},
+			{"Resizable", "Whether a person may resize the node in the editor."},
+			{"InputPortLayout",
+			 "How ports without manual positions are placed; Rows lays out the whole node."},
+			{"State", "Run state shown as the outline colour; Idle draws none."},
+			{"Progress", "Fill of the progress bar along the bottom edge, 0 to 1; negative hides it."},
+			{"StatusText", "One line under the node, coloured by State; empty draws nothing."},
+			{"AccentColor3", "Node colour for its icon, progress fill and selected or running outline."},
+			{"TitleColor3", "Title text colour."},
+			{"Icon", "Built-in icon name or image content id in the header; empty draws none."},
+			{"Subtitle", "One line under the header, in code type."},
+			{"Footer", "One dim line along the bottom."},
+			{"Badge", "Short tag beside the title, such as a timing."},
+			{"CornerRadius", "Body corner radius, in canvas pixels; a UICorner child overrides it."},
+			{"ShowHeader", "Draws the header row: icon, title, badge and state glyph."},
+			{"Collapsed", "Draws only the header, with every port on that row."},
+		};
+
+		constexpr ecs::PropertyDoc NODE_CANVAS_GROUP_PROPERTY_DOCS[] = {
+			{"GroupId", "Stable id of this group."},
+			{"Title", "Caption drawn on the group."},
+			{"Padding", "Inset between the group border and its nodes, in canvas pixels."},
+			{"Layout",
+			 "How the rectangle follows its nodes: Manual, AroundEdge with Padding, or SmallestSpace."},
+		};
+
+		constexpr ecs::PropertyDoc NODE_CANVAS_PORT_PROPERTY_DOCS[] = {
+			{"PortId", "Port id, unique among the node's ports of the same direction."},
+			{"ValueType", "Value type name checked for compatibility when linking."},
+			{"Direction", "Whether the port takes a value in or sends one out."},
+			{"Edge", "Node edge the port is drawn on when it has no manual position."},
+			{"MaxConnections", "Most links the port keeps; 0 allows any and 1 replaces the old link."},
+			{"Label", "Text beside the dot; empty shows the port id."},
+			{"Shape", "Dot shape: circle, square or diamond."},
+			{"ShowLabel", "Draws the label."},
+		};
+
+		constexpr ecs::PropertyDoc NODE_CANVAS_LINK_PROPERTY_DOCS[] = {
+			{"FromNode", "Id of the node the link starts at."},
+			{"FromPort", "Id of the port the link starts at."},
+			{"FromDirection", "Direction the start port must have when the link is validated."},
+			{"ToNode", "Id of the node the link ends at."},
+			{"ToPort", "Id of the port the link ends at."},
+			{"ToDirection", "Direction the end port must have when the link is validated."},
+			{"LineColor3", "Wire colour."},
+			{"LineTransparency", "How see-through the wire is, 0 solid to 1 invisible."},
+			{"LineThickness", "Wire width, in display pixels."},
+			{"Route", "Wire path: bezier curve, straight or orthogonal."},
+			{"Dashed", "Draws the wire dashed."},
+			{"ShowInsertButton", "Shows a + on the wire that fires the canvas's InsertRequested."},
+			{"BlendPortColors", "Fades the wire from its output port's colour to its input port's."},
+			{"ValueText", "Value travelling the wire, shown as a tag; written by a runner."},
+			{"ShowValue", "Draws ValueText."},
+		};
+
+		constexpr ecs::PropertyDoc NODE_CANVAS_WAYPOINT_PROPERTY_DOCS[] = {
+			{"Position", "Point the wire is routed through, in canvas coordinates."},
+			{"ShowValue", "Shows the link's ValueText at this point."},
+		};
+
+		constexpr ecs::PropertyDoc NODE_CANVAS_WIDGET_PROPERTY_DOCS[] = {
+			{"Kind", "What the control edits and how it draws, such as Slider, Toggle or Dropdown."},
+			{"Key", "Stable key a script reads the value by, such as a parameter name."},
+			{"Caption", "Name drawn on the left of the row."},
+			{"Value", "Slider or number value."},
+			{"Minimum", "Lowest Value."},
+			{"Maximum", "Highest Value."},
+			{"Step", "Increment Value snaps to; 0 does not snap."},
+			{"Precision", "Decimal places a number shows, 0 to 6."},
+			{"Checked", "A toggle's state."},
+			{"Text", "Text field value, or the chosen dropdown option."},
+			{"Color", "Colour value."},
+			{"Options", "Dropdown options, one per line."},
+			{"TextColor3", "Colour of the value text."},
+			{"TextSize", "Size of the value text, in pixels."},
+		};
+
+		constexpr ecs::PropertyDoc CANVAS_GROUP_PROPERTY_DOCS[] = {
+			{"GroupColor3", "Tint multiplied into the whole subtree."},
+			{"GroupTransparency",
+			 "Fades the subtree as one image, 0 solid to 1 invisible, so overlaps do not show."},
+		};
+
+		constexpr ecs::PropertyDoc UI_MASK_PROPERTY_DOCS[] = {
+			{"CornerRadius", "Corner radius of the rounded clip, as scale of the parent plus pixels."},
+			{"Enabled", "Whether the mask clips the parent and its subtree."},
+		};
+
+		constexpr ecs::PropertyDoc VIEWPORT_FRAME_PROPERTY_DOCS[] = {
+			{"CurrentCamera", "Camera the frame renders from; empty renders nothing."},
+			{"Ambient", "Ambient light colour inside the frame."},
+			{"LightColor", "Colour of the frame's own directional light."},
+			{"LightDirection", "Direction of that light, in the frame's own space."},
+			{"ImageColor3", "Tint multiplied into the rendered image."},
+			{"ImageTransparency", "How see-through the rendered image is, 0 solid to 1 invisible."},
+			{"ResolutionScale", "Render target scale against the frame's size; clamped to device limits."},
+			{"UpdateMode",
+			 "When the frame renders again: on change, every frame, at a fixed rate, or manually."},
+			{"UpdateEveryFrames", "Frames between renders when UpdateMode is FixedRate."},
+			{"InvalidationRevision", "Change this number to request a new render when UpdateMode is Manual."},
+			{"PhysicsEnabled", "Makes the frame the root of its own physics world."},
+		};
+
+		constexpr ecs::PropertyDoc LAYER_COLLECTOR_PROPERTY_DOCS[] = {
+			{"Enabled", "Whether this collector and its subtree are drawn."},
+			{"DisplayOrder", "Which collector draws on top; higher draws later."},
+			{"ResetOnSpawn", "Rebuilds the tree when the player respawns."},
+			{"ZIndexBehavior", "Whether ZIndex orders siblings only or compares across the whole collector."},
+			{"ReferenceResolution", "Design canvas size, in pixels; 0 on an axis uses the available canvas."},
+			{"ScaleMode", "How ReferenceResolution maps to the screen: Stretch, Fit, Fill, Integer or None."},
+			{"Theme", "UITheme whose tokens style this collector's tree."},
+		};
+
+		constexpr ecs::PropertyDoc SCREEN_GUI_PROPERTY_DOCS[] = {
+			{"IgnoreGuiInset", "Covers the top bar's strip as well."},
+		};
+
+		constexpr ecs::PropertyDoc SURFACE_GUI_PROPERTY_DOCS[] = {
+			{"Adornee", "Part it is drawn on; empty uses the parent."},
+			{"PixelsPerStud", "Canvas pixels per stud when SizingMode is PixelsPerStud."},
+			{"CanvasSize", "Canvas size, in pixels, when SizingMode is FixedSize."},
+			{"AlwaysOnTop", "Draws over geometry in front of it."},
+			{"LightInfluence", "How much scene lighting tints it, 0 fullbright to 1 fully lit."},
+			{"Brightness", "Multiplier on the fullbright part of the colour."},
+			{"ZOffset", "Extra distance the canvas floats off the face, in studs."},
+			{"MaxDistance", "Beyond this many studs from the camera it is not drawn; 0 means no limit."},
+			{"ClipsDescendants", "Cuts what the subtree draws to the canvas."},
+			{"Active", "Whether a pointer in the world can land on it."},
+			{"Face", "Which face of the part it is on."},
+			{"SizingMode", "Whether the canvas is CanvasSize pixels or the face size times PixelsPerStud."},
+		};
+
+		constexpr ecs::PropertyDoc BILLBOARD_GUI_PROPERTY_DOCS[] = {
+			{"Adornee", "Part it hangs off; empty uses the parent."},
+			{"PlayerToHideFrom", "Player who does not see it; empty shows it to everyone."},
+			{"Size", "Billboard size; scale is in studs and offset in pixels."},
+			{"StudsOffset", "Offset in the camera's own axes, in studs."},
+			{"StudsOffsetWorldSpace", "Offset in world axes, in studs."},
+			{"ExtentsOffset", "Offset in multiples of the adornee's size, in the adornee's axes."},
+			{"ExtentsOffsetWorldSpace", "Offset in multiples of the adornee's size, in world axes."},
+			{"SizeOffset",
+			 "Shift in multiples of the billboard's own size; (0, 0) centres it on the anchor."},
+			{"AlwaysOnTop", "Draws over geometry in front of it."},
+			{"LightInfluence", "How much scene lighting tints it, 0 fullbright to 1 fully lit."},
+			{"Brightness", "Multiplier on the fullbright part of the colour."},
+			{"MaxDistance", "Beyond this many studs from the camera it is not drawn; 0 means no limit."},
+			{"DistanceStep",
+			 "Rounds the distance used for sizing to this many studs, so size changes in steps."},
+			{"ClipsDescendants", "Cuts what the subtree draws to the canvas."},
+			{"Active", "Whether a pointer in the world can land on it."},
+			{"CurrentDistance",
+			 "Distance from the camera that last placed it, in studs; 0 before any did. Read-only."},
+		};
+
+		constexpr ecs::PropertyDoc UI_PADDING_PROPERTY_DOCS[] = {
+			{"PaddingTop", "Space inside the top edge, as scale of the parent's size plus pixels."},
+			{"PaddingBottom", "Space inside the bottom edge, as scale of the parent's size plus pixels."},
+			{"PaddingLeft", "Space inside the left edge, as scale of the parent's size plus pixels."},
+			{"PaddingRight", "Space inside the right edge, as scale of the parent's size plus pixels."},
+		};
+
+		constexpr ecs::PropertyDoc UI_LIST_LAYOUT_PROPERTY_DOCS[] = {
+			{"Padding", "Space between one child and the next, as scale plus pixels."},
+			{"Wraps", "Starts a new line instead of overflowing the fill axis."},
+			{"FillDirection", "Whether children stack horizontally or vertically."},
+			{"HorizontalAlignment", "Where the stack sits horizontally in the parent."},
+			{"VerticalAlignment", "Where the stack sits vertically in the parent."},
+			{"SortOrder", "What order children are placed in."},
+			{"HorizontalFlex", "How spare horizontal room is spent: none, growing children, or spacing."},
+			{"VerticalFlex", "How spare vertical room is spent: none, growing children, or spacing."},
+			{"ItemLineAlignment", "Where each child sits across its line; Automatic follows the alignment."},
+		};
+
+		constexpr ecs::PropertyDoc UI_GRID_LAYOUT_PROPERTY_DOCS[] = {
+			{"CellSize", "Size of each cell, as scale of the parent plus pixels."},
+			{"CellPadding", "Space between cells, as scale plus pixels."},
+			{"FillDirectionMaxCells",
+			 "Cells before wrapping to the next line; 0 fits as many as the parent holds."},
+			{"FillDirection", "Whether cells fill along rows or down columns first."},
+			{"StartCorner", "Corner the fill starts from."},
+			{"HorizontalAlignment", "Where the grid sits horizontally in the parent."},
+			{"VerticalAlignment", "Where the grid sits vertically in the parent."},
+			{"SortOrder", "What order children are placed in."},
+		};
+
+		constexpr ecs::PropertyDoc UI_TABLE_LAYOUT_PROPERTY_DOCS[] = {
+			{"Padding", "Space between rows and between cells, as scale plus pixels."},
+			{"FillEmptySpaceColumns", "Shares spare width among the columns instead of ending short."},
+			{"FillEmptySpaceRows", "Shares spare height among the rows instead of ending short."},
+			{"FillDirection",
+			 "Whether the parent's children are rows stacked down or columns stacked across."},
+			{"HorizontalAlignment", "Where the table sits horizontally in the parent."},
+			{"VerticalAlignment", "Where the table sits vertically in the parent."},
+			{"SortOrder", "What order rows and cells are placed in."},
+		};
+
+		constexpr ecs::PropertyDoc UI_PAGE_LAYOUT_PROPERTY_DOCS[] = {
+			{"CurrentPage", "Child page shown; empty shows the first. Setting it moves to that page."},
+			{"Padding", "Space between pages along the fill direction, as scale plus pixels."},
+			{"Circular", "Wraps the strip so the last page's neighbour is the first."},
+			{"FillDirection", "Which way the pages are stacked."},
+			{"SortOrder", "What order the pages are in."},
+			{"Animated", "Slides to a new page instead of cutting."},
+			{"TweenTime", "Slide duration, in seconds; 0 or less cuts."},
+			{"EasingStyle", "Curve the slide follows."},
+			{"EasingDirection", "Which end of the curve is eased."},
+		};
+
+		constexpr ecs::PropertyDoc UI_ASPECT_PROPERTY_DOCS[] = {
+			{"AspectRatio", "Width divided by height that the parent is held to."},
+			{"AspectType", "Whether the ratio fits inside the parent's size or scales with its parent's."},
+			{"DominantAxis", "Which axis the other is derived from."},
+		};
+
+		constexpr ecs::PropertyDoc UI_SIZE_PROPERTY_DOCS[] = {
+			{"MinSize", "Smallest size the parent may resolve to, in pixels."},
+			{"MaxSize", "Largest size the parent may resolve to, in pixels."},
+		};
+
+		constexpr ecs::PropertyDoc UI_TEXT_SIZE_PROPERTY_DOCS[] = {
+			{"MinTextSize", "Smallest text size a scaled label may pick, in pixels."},
+			{"MaxTextSize", "Largest text size a scaled label may pick, in pixels."},
+		};
+
+		constexpr ecs::PropertyDoc UI_CORNER_PROPERTY_DOCS[] = {
+			{"CornerRadius", "Corner radius, as scale of the parent's smaller side plus pixels."},
+		};
+
+		constexpr ecs::PropertyDoc UI_STROKE_PROPERTY_DOCS[] = {
+			{"Color", "Outline colour."},
+			{"Thickness", "Outline width, in pixels or scaled per StrokeSizingMode."},
+			{"Transparency",
+			 "How see-through the outline is, 0 solid to 1 invisible, independent of the parent."},
+			{"Enabled", "Whether the outline is drawn."},
+			{"ApplyStrokeMode",
+			 "Outlines the rectangle (Border) or the content, such as text glyphs (Contextual)."},
+			{"LineJoinMode", "How corners are turned: Round, Bevel or Miter."},
+			{"StrokeSizingMode", "Whether Thickness is pixels or a fraction of the element's smaller side."},
+		};
+
+		constexpr ecs::PropertyDoc UI_SCALE_PROPERTY_DOCS[] = {
+			{"Scale", "Multiplier on the parent's resolved size and text size, applied after layout."},
+		};
+
+		constexpr ecs::PropertyDoc UI_GRADIENT_PROPERTY_DOCS[] = {
+			{"Color", "Colour ramp multiplied into what the parent draws."},
+			{"Transparency", "Transparency ramp added to the parent's own."},
+			{"Offset", "Slides the ramp, in multiples of the parent's size."},
+			{"Rotation", "Clockwise rotation of the ramp, in degrees; 0 runs left to right."},
+			{"Enabled", "Whether the ramp is applied."},
+		};
+
+		constexpr ecs::PropertyDoc UI_DRAG_DETECTOR_PROPERTY_DOCS[] = {
+			{"BoundingUI", "Element the dragged one is kept inside; empty for no bound."},
+			{"DragAxis", "Direction a TranslateLine drag runs along; only its direction matters."},
+			{"MinDragTranslation",
+			 "Furthest the element may move left and up from the drag start, in pixels."},
+			{"MaxDragTranslation",
+			 "Furthest the element may move right and down from the drag start, in pixels."},
+			{"Enabled", "Whether dragging works."},
+			{"DragStyle", "What a drag does: move freely, along a line, rotate, or leave it to a script."},
+			{"ResponseStyle",
+			 "Whether the drag writes Position's offset or scale, or leaves it to a script."},
+		};
+
+		constexpr ecs::PropertyDoc UI_BINDING_PROPERTY_DOCS[] = {
+			{"SourcePath", "Relative path to the instance whose attribute is read."},
+			{"Attribute", "Attribute read from the source."},
+			{"Target", "Property on the parent that receives the value."},
+			{"Fallback", "Value used when the source or attribute cannot be resolved."},
+			{"Value", "Last resolved text value. Read-only."},
+			{"Valid", "Whether Value came from a valid source. Read-only."},
+		};
+
+		constexpr ecs::PropertyDoc UI_MODAL_SCOPE_PROPERTY_DOCS[] = {
+			{"Enabled", "Keeps pointer, focus and selection inside the parent's subtree."},
+		};
+
+		constexpr ecs::PropertyDoc UI_ANIMATION_PROPERTY_DOCS[] = {
+			{"StartTime",
+			 "Timeline time playback began, in seconds; negative starts on the first local sample."},
+			{"Playing", "Whether the clip advances from StartTime."},
+		};
+
+		constexpr ecs::PropertyDoc UI_VIRTUAL_COLLECTION_PROPERTY_DOCS[] = {
+			{"ItemCount", "Total number of source items, including those outside the current page."},
+			{"FixedExtent", "Height of each record under the Fixed extent policy, in pixels."},
+			{"Revision", "Source revision that produced the current page."},
+		};
+
+		constexpr ecs::PropertyDoc UI_FLEX_ITEM_PROPERTY_DOCS[] = {
+			{"GrowRatio",
+			 "Share of spare room this element takes against its siblings, when FlexMode is Custom."},
+			{"ShrinkRatio", "Share of an overflow this element absorbs, when FlexMode is Custom."},
+			{"FlexMode", "Preset grow and shrink behaviour, or Custom to use the two ratios."},
+			{"ItemLineAlignment", "Where this element sits across its line, overriding the layout's."},
+		};
+
+		constexpr ecs::PropertyDoc PV_ADORNMENT_PROPERTY_DOCS[] = {
+			{"Adornee", "What it is drawn around; empty uses the parent."},
+			{"Color3", "Adornment colour."},
+			{"Transparency", "How see-through it is, 0 solid to 1 invisible."},
+			{"Visible", "Whether it is drawn."},
+			{"AlwaysOnTop", "Draws over the world instead of being hidden by it."},
+			{"ZIndex", "Draw order among adornments; higher draws on top."},
+			{"InteractionEnabled", "Whether the adornment receives pointer hit tests."},
+		};
+
+		// On SelectionBox and SelectionSphere alike.
+		constexpr ecs::PropertyDoc SELECTION_OUTLINE_PROPERTY_DOCS[] = {
+			{"LineThickness", "Width of the outline lines, in studs."},
+			{"SurfaceColor3", "Colour of the filled faces."},
+			{"SurfaceTransparency", "How see-through the filled faces are; 1, the default, omits them."},
+		};
+
+		constexpr ecs::PropertyDoc HANDLE_ADORNMENT_PROPERTY_DOCS[] = {
+			{"CFrame", "Offset from the adornee's own frame."},
+			{"SizeRelativeOffset",
+			 "Position offset in multiples of the adornee's half size, so 1 reaches a face."},
+		};
+
+		constexpr ecs::PropertyDoc BOX_HANDLE_PROPERTY_DOCS[] = {
+			{"Size", "Full width, height and depth, in studs."},
+		};
+
+		constexpr ecs::PropertyDoc SPHERE_HANDLE_PROPERTY_DOCS[] = {
+			{"Radius", "Radius, in studs."},
+		};
+
+		constexpr ecs::PropertyDoc CYLINDER_HANDLE_PROPERTY_DOCS[] = {
+			{"Radius", "Outer radius, in studs."},
+			{"InnerRadius", "Inner radius, in studs; 0 makes it solid."},
+			{"Height", "Length along its local Z axis, in studs."},
+			{"Angle", "How much of the circle is drawn, in degrees."},
+		};
+
+		constexpr ecs::PropertyDoc LINE_HANDLE_PROPERTY_DOCS[] = {
+			{"Length", "Length along its local Z axis, in studs."},
+			{"Thickness", "Width of the drawn line."},
+		};
+
+		constexpr ecs::PropertyDoc CONE_HANDLE_PROPERTY_DOCS[] = {
+			{"Height", "Length from base to tip, in studs."},
+			{"Radius", "Radius of the base, in studs."},
+			{"Hollow", "Leaves off the base cap."},
+		};
+
+		constexpr ecs::PropertyDoc HANDLES_PROPERTY_DOCS[] = {
+			{"Faces", "Bit mask of faces that get a handle, in NormalId order in the low six bits."},
+		};
+
+		constexpr ecs::PropertyDoc ARC_HANDLES_PROPERTY_DOCS[] = {
+			{"Axes", "Bit mask of rotation rings drawn: X, Y and Z in the low three bits."},
+		};
+
+		constexpr ecs::PropertyDoc GUI_SERVICE_PROPERTY_DOCS[] = {
+			{"SelectedObject", "Element gamepad or keyboard selection is on; empty for none."},
+			{"MenuIsOpen", "Whether a platform menu covers the game; set by the host."},
+			{"AutoSelectGuiEnabled", "Lets moving the selection pick an element when nothing is selected."},
+		};
+
 		// The node canvas classes start dark, rounded and laid out, so one made
 		// by hand in Studio or by `Instance.new` looks like a node editor
 		// without a script styling it. Saved instances keep what they saved.
@@ -719,6 +1226,10 @@ namespace engine::gui {
 			Classes::Default<Entry>(widget, field);
 		}
 
+		// The tree, built once for the process.
+		//
+		// A function-local static in `RegisterGuiClasses`, exactly as
+		// `scene::RegisterTree` is: the tree exists before the first caller
 		// reads an id from it and cannot be registered twice.
 		ClassId BuildTree() {
 			RegisterGuiComponents();
@@ -1354,6 +1865,31 @@ namespace engine::gui {
 			Classes::Property<&Viewport::UpdateEveryFrames>(viewportFrame, "UpdateEveryFrames");
 			Classes::Property<&Viewport::InvalidationRevision>(viewportFrame, "InvalidationRevision");
 
+			// Engine extension: true makes the frame the root of its own
+			// physics world. The answer is the `ViewportPhysicsEnabled` tag,
+			// so a save, a replica and a script all see one fact.
+			PropertyDescriptor physicsEnabled;
+			physicsEnabled.Name = core::Name("PhysicsEnabled");
+			physicsEnabled.Type = PropertyType::Bool;
+			physicsEnabled.Size = sizeof(bool);
+			physicsEnabled.Kind = PropertyKind::Computed;
+			physicsEnabled.Reads = &ComponentSet::Intern({Components::Of<ViewportPhysicsEnabled>()});
+			physicsEnabled.Writes = physicsEnabled.Reads;
+			physicsEnabled.Get = [](const ecs::Store &store, ecs::Entity subject, void *out) -> bool {
+				*static_cast<bool *>(out) = store.Has<ViewportPhysicsEnabled>(subject);
+				return true;
+			};
+			physicsEnabled.Set = [](ecs::Store &store, ecs::Entity subject, const void *value) -> bool {
+				const bool wanted = *static_cast<const bool *>(value);
+				if (wanted == store.Has<ViewportPhysicsEnabled>(subject)) return true;
+				if (wanted)
+					store.Set(subject, ViewportPhysicsEnabled{});
+				else
+					store.Remove<ViewportPhysicsEnabled>(subject);
+				return true;
+			};
+			Classes::Computed(viewportFrame, physicsEnabled);
+
 			Classes::Property<&Layer::Enabled>(layerCollector, "Enabled");
 			Classes::Property<&Layer::DisplayOrder>(layerCollector, "DisplayOrder");
 			Classes::Property<&Layer::ResetOnSpawn>(layerCollector, "ResetOnSpawn");
@@ -1723,6 +2259,7 @@ namespace engine::gui {
 			for (const std::string_view property :
 				 {"UpdateMode", "UpdateEveryFrames", "InvalidationRevision"})
 				TagProperty(viewportFrame, property, "Rendering");
+			TagProperty(viewportFrame, "PhysicsEnabled", "Behavior");
 			for (const std::string_view property : {"AlwaysOnTop", "LightInfluence", "Brightness"}) {
 				TagProperty(surfaceGui, property, "Lighting");
 				TagProperty(billboardGui, property, "Lighting");
@@ -1746,6 +2283,61 @@ namespace engine::gui {
 				  "MaxDistance",
 				  "DistanceStep"})
 				TagProperty(billboardGui, property, "Layout");
+
+			Classes::Document(guiBase2d, GUI_BASE_2D_PROPERTY_DOCS);
+			Classes::Document(guiObject, GUI_OBJECT_PROPERTY_DOCS);
+			for (const ClassId owner : {textButton, textLabel, textBox})
+				Classes::Document(owner, TEXT_PROPERTY_DOCS);
+			Classes::Document(textBox, TEXT_BOX_PROPERTY_DOCS);
+			for (const ClassId owner : {imageButton, imageLabel})
+				Classes::Document(owner, IMAGE_PROPERTY_DOCS);
+			Classes::Document(imageButton, IMAGE_BUTTON_PROPERTY_DOCS);
+			Classes::Document(guiButton, GUI_BUTTON_PROPERTY_DOCS);
+			Classes::Document(scrollingFrame, SCROLLING_FRAME_PROPERTY_DOCS);
+			Classes::Document(nodeCanvasClass, NODE_CANVAS_PROPERTY_DOCS);
+			Classes::Document(nodeCanvasNode, NODE_CANVAS_NODE_PROPERTY_DOCS);
+			Classes::Document(nodeCanvasGroup, NODE_CANVAS_GROUP_PROPERTY_DOCS);
+			Classes::Document(nodeCanvasPort, NODE_CANVAS_PORT_PROPERTY_DOCS);
+			Classes::Document(nodeCanvasLink, NODE_CANVAS_LINK_PROPERTY_DOCS);
+			Classes::Document(nodeCanvasWaypoint, NODE_CANVAS_WAYPOINT_PROPERTY_DOCS);
+			Classes::Document(nodeCanvasWidget, NODE_CANVAS_WIDGET_PROPERTY_DOCS);
+			Classes::Document(canvasGroup, CANVAS_GROUP_PROPERTY_DOCS);
+			Classes::Document(uiMask, UI_MASK_PROPERTY_DOCS);
+			Classes::Document(viewportFrame, VIEWPORT_FRAME_PROPERTY_DOCS);
+			Classes::Document(layerCollector, LAYER_COLLECTOR_PROPERTY_DOCS);
+			Classes::Document(screenGui, SCREEN_GUI_PROPERTY_DOCS);
+			Classes::Document(surfaceGui, SURFACE_GUI_PROPERTY_DOCS);
+			Classes::Document(billboardGui, BILLBOARD_GUI_PROPERTY_DOCS);
+			Classes::Document(uiPadding, UI_PADDING_PROPERTY_DOCS);
+			Classes::Document(uiListLayout, UI_LIST_LAYOUT_PROPERTY_DOCS);
+			Classes::Document(uiGridLayout, UI_GRID_LAYOUT_PROPERTY_DOCS);
+			Classes::Document(uiTableLayout, UI_TABLE_LAYOUT_PROPERTY_DOCS);
+			Classes::Document(uiPageLayout, UI_PAGE_LAYOUT_PROPERTY_DOCS);
+			Classes::Document(uiAspect, UI_ASPECT_PROPERTY_DOCS);
+			Classes::Document(uiSize, UI_SIZE_PROPERTY_DOCS);
+			Classes::Document(uiTextSize, UI_TEXT_SIZE_PROPERTY_DOCS);
+			Classes::Document(uiCorner, UI_CORNER_PROPERTY_DOCS);
+			Classes::Document(uiStroke, UI_STROKE_PROPERTY_DOCS);
+			Classes::Document(uiScale, UI_SCALE_PROPERTY_DOCS);
+			Classes::Document(uiGradient, UI_GRADIENT_PROPERTY_DOCS);
+			Classes::Document(uiDragDetector, UI_DRAG_DETECTOR_PROPERTY_DOCS);
+			Classes::Document(uiBinding, UI_BINDING_PROPERTY_DOCS);
+			Classes::Document(uiModalScope, UI_MODAL_SCOPE_PROPERTY_DOCS);
+			Classes::Document(uiAnimation, UI_ANIMATION_PROPERTY_DOCS);
+			Classes::Document(uiVirtualCollection, UI_VIRTUAL_COLLECTION_PROPERTY_DOCS);
+			Classes::Document(uiFlexItem, UI_FLEX_ITEM_PROPERTY_DOCS);
+			Classes::Document(pvAdornment, PV_ADORNMENT_PROPERTY_DOCS);
+			for (const ClassId owner : {selectionBox, selectionSphere})
+				Classes::Document(owner, SELECTION_OUTLINE_PROPERTY_DOCS);
+			Classes::Document(handleAdornment, HANDLE_ADORNMENT_PROPERTY_DOCS);
+			Classes::Document(boxHandle, BOX_HANDLE_PROPERTY_DOCS);
+			Classes::Document(sphereHandle, SPHERE_HANDLE_PROPERTY_DOCS);
+			Classes::Document(cylinderHandle, CYLINDER_HANDLE_PROPERTY_DOCS);
+			Classes::Document(lineHandle, LINE_HANDLE_PROPERTY_DOCS);
+			Classes::Document(coneHandle, CONE_HANDLE_PROPERTY_DOCS);
+			Classes::Document(handles, HANDLES_PROPERTY_DOCS);
+			Classes::Document(arcHandles, ARC_HANDLES_PROPERTY_DOCS);
+			Classes::Document(guiService, GUI_SERVICE_PROPERTY_DOCS);
 
 			return guiObject;
 		}

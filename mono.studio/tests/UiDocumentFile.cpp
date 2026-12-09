@@ -24,45 +24,47 @@
 
 TEST_SUITE_ID("studio.ui_document_file")
 
-TEST_CASE("Studio reads and writes bounded canonical UI documents", "[studio][ui_document]") {
-	const auto suffix = std::chrono::steady_clock::now().time_since_epoch().count();
-	const std::filesystem::path path =
-		std::filesystem::temp_directory_path() / ("atomic-ui-document-" + std::to_string(suffix) + ".aui");
-	engine::gui::UiDocument document;
-	engine::gui::DocumentNode root;
-	root.Id = "root";
-	root.Class = "Frame";
-	root.Name = "Panel";
-	document.Roots.push_back(root);
-	engine::gui::DocumentReport report;
-	REQUIRE(studio::WriteUiDocumentFile(path, document, report));
-	engine::gui::UiDocument read;
-	REQUIRE(studio::ReadUiDocumentFile(path, read, report));
-	REQUIRE(read.Roots.size() == 1);
-	CHECK(read.Roots.front().Name == "Panel");
-	std::filesystem::remove(path);
-}
-
-TEST_CASE("Studio refuses an oversized UI document before decoding", "[studio][ui_document]") {
-	const auto suffix = std::chrono::steady_clock::now().time_since_epoch().count();
-	const std::filesystem::path path = std::filesystem::temp_directory_path() /
-									   ("atomic-ui-document-limit-" + std::to_string(suffix) + ".aui");
-	{
-		std::ofstream output(path, std::ios::binary);
-		output.seekp(engine::gui::DocumentLimits::HARD_MAXIMUM_BINARY_BYTES);
-		output.put('x');
+TEST_CASE("UI documents are read and written bounded", "[studio][ui_document]") {
+	SECTION("Studio reads and writes bounded canonical UI documents") {
+		const auto suffix = std::chrono::steady_clock::now().time_since_epoch().count();
+		const std::filesystem::path path = std::filesystem::temp_directory_path() /
+										   ("atomic-ui-document-" + std::to_string(suffix) + ".aui");
+		engine::gui::UiDocument document;
+		engine::gui::DocumentNode root;
+		root.Id = "root";
+		root.Class = "Frame";
+		root.Name = "Panel";
+		document.Roots.push_back(root);
+		engine::gui::DocumentReport report;
+		REQUIRE(studio::WriteUiDocumentFile(path, document, report));
+		engine::gui::UiDocument read;
+		REQUIRE(studio::ReadUiDocumentFile(path, read, report));
+		REQUIRE(read.Roots.size() == 1);
+		CHECK(read.Roots.front().Name == "Panel");
+		std::filesystem::remove(path);
 	}
-	engine::gui::UiDocument out;
-	engine::gui::DocumentNode existing;
-	existing.Id = "keep";
-	existing.Class = "Frame";
-	existing.Name = "Keep";
-	out.Roots.push_back(existing);
-	engine::gui::DocumentReport report;
-	CHECK_FALSE(studio::ReadUiDocumentFile(path, out, report));
-	REQUIRE(out.Roots.size() == 1);
-	CHECK(out.Roots.front().Name == "Keep");
-	std::filesystem::remove(path);
+
+	SECTION("Studio refuses an oversized UI document before decoding") {
+		const auto suffix = std::chrono::steady_clock::now().time_since_epoch().count();
+		const std::filesystem::path path = std::filesystem::temp_directory_path() /
+										   ("atomic-ui-document-limit-" + std::to_string(suffix) + ".aui");
+		{
+			std::ofstream output(path, std::ios::binary);
+			output.seekp(engine::gui::DocumentLimits::HARD_MAXIMUM_BINARY_BYTES);
+			output.put('x');
+		}
+		engine::gui::UiDocument out;
+		engine::gui::DocumentNode existing;
+		existing.Id = "keep";
+		existing.Class = "Frame";
+		existing.Name = "Keep";
+		out.Roots.push_back(existing);
+		engine::gui::DocumentReport report;
+		CHECK_FALSE(studio::ReadUiDocumentFile(path, out, report));
+		REQUIRE(out.Roots.size() == 1);
+		CHECK(out.Roots.front().Name == "Keep");
+		std::filesystem::remove(path);
+	}
 }
 
 TEST_CASE("Studio UI document import attaches to StarterGui as one undo step", "[studio][ui_document]") {

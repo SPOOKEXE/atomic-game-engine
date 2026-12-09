@@ -10,11 +10,11 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
-#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <limits>
 #include <memory>
+#include <string>
 #include <utility>
 
 TEST_SUITE_ID("engine.render.interfacepass")
@@ -216,11 +216,8 @@ namespace {
 		);
 		REQUIRE(fence != nullptr);
 		interface.CompleteFrame(true);
-		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-		while (!SDL_QueryGPUFence(device, fence.get()) && std::chrono::steady_clock::now() < deadline)
-			SDL_Delay(1);
-		INFO("interface pixel capture deadline");
-		REQUIRE(SDL_QueryGPUFence(device, fence.get()));
+		SDL_GPUFence *const fences[] = {fence.get()};
+		REQUIRE(SDL_WaitForGPUFences(device, true, fences, 1));
 		const auto *mapped =
 			static_cast<const std::byte *>(SDL_MapGPUTransferBuffer(device, transfer.get(), false));
 		REQUIRE(mapped != nullptr);
@@ -241,169 +238,196 @@ namespace {
 }
 
 TEST_CASE(
-	"interface sampling preserves screen bytes and spatial linear colour", "[render][gpu][interfacepass][.]"
-) {
-	render::test::FixtureDevice fixture;
-	fixture.Initialise();
-	assets::TextureFormat sourceFormat = assets::TextureFormat::RGBA8;
-	SDL_GPUTextureFormat targetFormat = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-	bool spatial = false;
-	SECTION("sRGB image into UNORM screen restores authored orange") {}
-	SECTION("linear image into UNORM screen keeps raw orange") {
-		sourceFormat = assets::TextureFormat::RGBA8_LINEAR;
-	}
-	SECTION("sRGB image into sRGB screen relies on hardware target encoding") {
-		targetFormat = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB;
-	}
-	SECTION("sRGB spatial image into HDR keeps sampled linear orange") {
-		targetFormat = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-		spatial = true;
-	}
-	const core::Name name("interface.orange"), owner("interface.colour-owner"),
-		other("interface.other-owner");
-	assets::TextureData image;
-	image.Width = image.Height = 1;
-	image.Format = sourceFormat;
-	image.Pixels = {std::byte{255}, std::byte{64}, std::byte{0}, std::byte{255}};
-	REQUIRE(fixture.Render.AddTexture(name, image, owner));
-	CHECK(fixture.Render.TextureSamplesSRGB(name, owner) == (sourceFormat == assets::TextureFormat::RGBA8));
-	CHECK_FALSE(fixture.Render.TextureSamplesSRGB(name, other));
-	CHECK(fixture.Render.TextureHandle(name, other) == nullptr);
-	InterfacePass interface;
-	REQUIRE(interface.Initialise(fixture.Render.Backend().Device, static_cast<uint32_t>(targetFormat)));
-	interface.SetImageSource([&](const core::Name &requested) {
-		CHECK(requested == name);
-		InterfaceImage resolved;
-		resolved.Texture = fixture.Render.TextureHandle(requested, owner);
-		resolved.Width = resolved.Height = 1;
-		resolved.SampledSRGB = fixture.Render.TextureSamplesSRGB(requested, owner);
-		return resolved;
-	});
-	ecs::Store world("interface.gamma-fixture");
-	gui::DrawCommand picture;
-	picture.Kind = gui::DrawKind::Image;
-	picture.Bounds = {{0, 0}, {8, 8}};
-	picture.Clip = picture.Bounds;
-	picture.Image = name;
-	if (spatial) {
-		gui::RegisterGuiClasses();
-		const auto collector = world.CreateInstance(gui::GuiClass("SurfaceGui"), "Orange");
-		gui::SpatialCanvas canvas;
-		canvas.Size = {8, 8};
-		canvas.Origin = {-1, 1, .5f};
-		canvas.AxisX = {2, 0, 0};
-		canvas.AxisY = {0, -2, 0};
-		canvas.Normal = {0, 0, 1};
-		canvas.AlwaysOnTop = true;
-		world.Set(collector, canvas);
-		picture.Collector = collector;
-		picture.Spatial = true;
-	}
-	gui::DrawList list;
-	list.Commands.push_back(picture);
-	interface.Submit(list, {8, 8}, {8, 8}, world);
-	const auto sampled = InterfacePixel(fixture.Render, interface, targetFormat, spatial);
-	CHECK(std::abs(sampled[0] - 1) < .001f);
-	CHECK(std::abs(sampled[1] - (spatial ? .05126946f : 64.0f / 255)) < (spatial ? .0001f : .5f / 255));
-	CHECK(sampled[2] == 0);
-	CHECK(std::abs(sampled[3] - 1) < .001f);
-}
-
-TEST_CASE(
-	"retained collector ranges keep paint order and resolve live images", "[render][gpu][interfacepass][.]"
-) {
-	render::test::FixtureDevice fixture;
-	fixture.Initialise();
-	const core::Name imageName("interface.live-range"), owner("interface.live-range-owner");
-	for (const auto &[name, colour] : std::array{
-			 std::pair{core::Name("interface.live-blue"), std::array<uint8_t, 4>{0, 0, 255, 255}},
-			 std::pair{core::Name("interface.live-green"), std::array<uint8_t, 4>{0, 255, 0, 255}},
-		 }) {
-		assets::TextureData image;
-		image.Width = image.Height = 1;
-		image.Format = assets::TextureFormat::RGBA8;
-		for (uint8_t channel : colour)
-			image.Pixels.push_back(std::byte{channel});
-		REQUIRE(fixture.Render.AddTexture(name, image, owner));
-	}
-
-	core::Name currentImage("interface.live-blue");
-	InterfacePass interface;
-	REQUIRE(interface.Initialise(fixture.Render.Backend().Device, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM));
-	interface.SetImageSource([&](const core::Name &) {
-		InterfaceImage resolved;
-		resolved.Texture = fixture.Render.TextureHandle(currentImage, owner);
-		resolved.Width = resolved.Height = 1;
-		resolved.SampledSRGB = true;
-		return resolved;
-	});
-	ecs::Store world("interface.live-range-fixture");
-	const ecs::Entity cachedCollector(1), directCollector(2);
-	gui::DrawCommand cached;
-	cached.Kind = gui::DrawKind::Rectangle;
-	cached.Collector = cachedCollector;
-	cached.Bounds = cached.Clip = {{0, 0}, {8, 8}};
-	cached.Tint = {1, 0, 0};
-	gui::DrawCommand direct;
-	direct.Kind = gui::DrawKind::Image;
-	direct.Collector = directCollector;
-	direct.Bounds = direct.Clip = {{0, 0}, {8, 8}};
-	direct.Image = imageName;
-	gui::DrawList list;
-	list.Commands = {cached, direct};
-	list.CollectorRanges = {
-		{.Collector = cachedCollector, .First = 0, .Count = 1},
-		{.Collector = directCollector, .First = 1, .Count = 1},
-	};
-
-	interface.Submit(list, {8, 8}, {8, 8}, world, 1, true, {});
-	const auto blue =
-		InterfacePixel(fixture.Render, interface, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, false, 2);
-	CHECK(blue[0] == 0);
-	CHECK(blue[1] == 0);
-	CHECK(blue[2] == 1);
-
-	currentImage = core::Name("interface.live-green");
-	interface.Submit(list, {8, 8}, {8, 8}, world, 1, true, {});
-	const auto green =
-		InterfacePixel(fixture.Render, interface, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, false, 2);
-	CHECK(green[0] == 0);
-	CHECK(green[1] == 1);
-	CHECK(green[2] == 0);
-}
-
-TEST_CASE(
-	"a retained range on a canvas larger than its target draws past the target's size",
+	"the interface pass samples images in the target's colour space and draws retained ranges in order",
 	"[render][gpu][interfacepass][.]"
 ) {
-	// An emulated phone lays out on its 852 x 393 canvas and draws into a
-	// panel a little over half that. The retained target is canvas-sized, so
-	// its scissor must be too, or only its top-left corner survives.
+	// One device for every check; each check builds its own InterfacePass.
 	render::test::FixtureDevice fixture;
 	fixture.Initialise();
-	InterfacePass interface;
-	REQUIRE(interface.Initialise(fixture.Render.Backend().Device, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM));
-	ecs::Store world("interface.downscaled-fixture");
-	const ecs::Entity collector(1);
-	gui::DrawCommand corner;
-	corner.Kind = gui::DrawKind::Rectangle;
-	corner.Collector = collector;
-	corner.Bounds = corner.Clip = {{8, 8}, {16, 16}};
-	corner.Tint = {1, 0, 0};
-	gui::DrawList list;
-	list.Commands = {corner};
-	list.CollectorRanges = {{.Collector = collector, .First = 0, .Count = 1}};
 
-	interface.Submit(list, {16, 16}, {8, 8}, world, 1, true, {});
-	for (int frame = 0; frame < 2; frame++) {
-		INFO("frame " << frame);
-		const auto red = InterfacePixel(fixture.Render, interface, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, false);
-		CHECK(red[0] == 1);
-		CHECK(red[3] == 1);
+	// An orange 1 x 1 image through each pairing of source encoding and target. Screen targets
+	// keep the authored bytes (the sRGB target relies on hardware encoding); a spatial HDR target
+	// keeps the sampled linear value.
+	struct Sampling {
+		const char *Label;
+		assets::TextureFormat Source;
+		SDL_GPUTextureFormat Target;
+		bool Spatial;
+	};
+	const std::array<Sampling, 4> samplings{{
+		{"sRGB image into UNORM screen",
+		 assets::TextureFormat::RGBA8,
+		 SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
+		 false},
+		{"linear image into UNORM screen",
+		 assets::TextureFormat::RGBA8_LINEAR,
+		 SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
+		 false},
+		{"sRGB image into sRGB screen",
+		 assets::TextureFormat::RGBA8,
+		 SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB,
+		 false},
+		{"sRGB spatial image into HDR",
+		 assets::TextureFormat::RGBA8,
+		 SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
+		 true},
+	}};
+	const core::Name owner("interface.colour-owner"), other("interface.other-owner");
+	gui::RegisterGuiClasses();
+	for (size_t index = 0; index < samplings.size(); index++) {
+		const Sampling &sampling = samplings[index];
+		INFO(sampling.Label);
+		const core::Name name("interface.orange." + std::to_string(index));
+		assets::TextureData image;
+		image.Width = image.Height = 1;
+		image.Format = sampling.Source;
+		image.Pixels = {std::byte{255}, std::byte{64}, std::byte{0}, std::byte{255}};
+		REQUIRE(fixture.Render.AddTexture(name, image, owner));
+		CHECK(
+			fixture.Render.TextureSamplesSRGB(name, owner) ==
+			(sampling.Source == assets::TextureFormat::RGBA8)
+		);
+		// Another owner neither sees the texture nor its encoding.
+		CHECK_FALSE(fixture.Render.TextureSamplesSRGB(name, other));
+		CHECK(fixture.Render.TextureHandle(name, other) == nullptr);
+
+		InterfacePass interface;
+		REQUIRE(
+			interface.Initialise(fixture.Render.Backend().Device, static_cast<uint32_t>(sampling.Target))
+		);
+		interface.SetImageSource([&](const core::Name &requested) {
+			CHECK(requested == name);
+			InterfaceImage resolved;
+			resolved.Texture = fixture.Render.TextureHandle(requested, owner);
+			resolved.Width = resolved.Height = 1;
+			resolved.SampledSRGB = fixture.Render.TextureSamplesSRGB(requested, owner);
+			return resolved;
+		});
+		ecs::Store world("interface.gamma-fixture");
+		gui::DrawCommand picture;
+		picture.Kind = gui::DrawKind::Image;
+		picture.Bounds = {{0, 0}, {8, 8}};
+		picture.Clip = picture.Bounds;
+		picture.Image = name;
+		if (sampling.Spatial) {
+			const auto collector = world.CreateInstance(gui::GuiClass("SurfaceGui"), "Orange");
+			gui::SpatialCanvas canvas;
+			canvas.Size = {8, 8};
+			canvas.Origin = {-1, 1, .5f};
+			canvas.AxisX = {2, 0, 0};
+			canvas.AxisY = {0, -2, 0};
+			canvas.Normal = {0, 0, 1};
+			canvas.AlwaysOnTop = true;
+			world.Set(collector, canvas);
+			picture.Collector = collector;
+			picture.Spatial = true;
+		}
+		gui::DrawList list;
+		list.Commands.push_back(picture);
+		interface.Submit(list, {8, 8}, {8, 8}, world);
+		const auto sampled = InterfacePixel(fixture.Render, interface, sampling.Target, sampling.Spatial);
+		CHECK(std::abs(sampled[0] - 1) < .001f);
+		// 64 / 255 decoded from sRGB is 0.0513 linear. The UNORM tolerance is half a step.
+		CHECK(
+			std::abs(sampled[1] - (sampling.Spatial ? .05126946f : 64.0f / 255)) <
+			(sampling.Spatial ? .0001f : .5f / 255)
+		);
+		CHECK(sampled[2] == 0);
+		CHECK(std::abs(sampled[3] - 1) < .001f);
+	}
+
+	{
+		// A retained range is painted beneath a direct range that follows it, and the direct
+		// range resolves its image live on every submit.
+		const core::Name imageName("interface.live-range"), liveOwner("interface.live-range-owner");
+		for (const auto &[name, colour] : std::array{
+				 std::pair{core::Name("interface.live-blue"), std::array<uint8_t, 4>{0, 0, 255, 255}},
+				 std::pair{core::Name("interface.live-green"), std::array<uint8_t, 4>{0, 255, 0, 255}},
+			 }) {
+			assets::TextureData image;
+			image.Width = image.Height = 1;
+			image.Format = assets::TextureFormat::RGBA8;
+			for (uint8_t channel : colour)
+				image.Pixels.push_back(std::byte{channel});
+			REQUIRE(fixture.Render.AddTexture(name, image, liveOwner));
+		}
+		core::Name currentImage("interface.live-blue");
+		InterfacePass interface;
+		REQUIRE(interface.Initialise(fixture.Render.Backend().Device, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM));
+		interface.SetImageSource([&](const core::Name &) {
+			InterfaceImage resolved;
+			resolved.Texture = fixture.Render.TextureHandle(currentImage, liveOwner);
+			resolved.Width = resolved.Height = 1;
+			resolved.SampledSRGB = true;
+			return resolved;
+		});
+		ecs::Store world("interface.live-range-fixture");
+		const ecs::Entity cachedCollector(1), directCollector(2);
+		gui::DrawCommand cached;
+		cached.Kind = gui::DrawKind::Rectangle;
+		cached.Collector = cachedCollector;
+		cached.Bounds = cached.Clip = {{0, 0}, {8, 8}};
+		cached.Tint = {1, 0, 0};
+		gui::DrawCommand direct;
+		direct.Kind = gui::DrawKind::Image;
+		direct.Collector = directCollector;
+		direct.Bounds = direct.Clip = {{0, 0}, {8, 8}};
+		direct.Image = imageName;
+		gui::DrawList list;
+		list.Commands = {cached, direct};
+		list.CollectorRanges = {
+			{.Collector = cachedCollector, .First = 0, .Count = 1},
+			{.Collector = directCollector, .First = 1, .Count = 1},
+		};
+
+		interface.Submit(list, {8, 8}, {8, 8}, world, 1, true, {});
+		const auto blue =
+			InterfacePixel(fixture.Render, interface, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, false, 2);
+		CHECK(blue[0] == 0);
+		CHECK(blue[1] == 0);
+		CHECK(blue[2] == 1);
+
+		currentImage = core::Name("interface.live-green");
+		interface.Submit(list, {8, 8}, {8, 8}, world, 1, true, {});
+		const auto green =
+			InterfacePixel(fixture.Render, interface, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, false, 2);
+		CHECK(green[0] == 0);
+		CHECK(green[1] == 1);
+		CHECK(green[2] == 0);
+	}
+
+	{
+		// An emulated phone lays out on its canvas and draws into a smaller panel. The retained
+		// target is canvas-sized, so its scissor must be too, or only its top-left corner
+		// survives: a 16 x 16 canvas into an 8 x 8 target keeps its bottom-right quadrant, on
+		// the frame that fills the target and on the one that reuses it.
+		InterfacePass interface;
+		REQUIRE(interface.Initialise(fixture.Render.Backend().Device, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM));
+		ecs::Store world("interface.downscaled-fixture");
+		const ecs::Entity collector(1);
+		gui::DrawCommand corner;
+		corner.Kind = gui::DrawKind::Rectangle;
+		corner.Collector = collector;
+		corner.Bounds = corner.Clip = {{8, 8}, {16, 16}};
+		corner.Tint = {1, 0, 0};
+		gui::DrawList list;
+		list.Commands = {corner};
+		list.CollectorRanges = {{.Collector = collector, .First = 0, .Count = 1}};
+		interface.Submit(list, {16, 16}, {8, 8}, world, 1, true, {});
+		for (int frame = 0; frame < 2; frame++) {
+			INFO("frame " << frame);
+			const auto red =
+				InterfacePixel(fixture.Render, interface, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, false);
+			CHECK(red[0] == 1);
+			CHECK(red[3] == 1);
+		}
 	}
 }
 
-TEST_CASE("canvas group target bounds are clipped before device sizing", "[render][interfacepass]") {
+TEST_CASE(
+	"canvas group targets are clipped before device sizing and refuse hostile coordinates",
+	"[render][interfacepass]"
+) {
 	const auto target = InterfaceGroupTargetFor(
 		{{20.0f, -10.0f}, {180.0f, 70.0f}},
 		{{40.0f, 10.0f}, {300.0f, 90.0f}},
@@ -417,9 +441,7 @@ TEST_CASE("canvas group target bounds are clipped before device sizing", "[rende
 	CHECK(target->Bounds.Max.Y == 70.0f);
 	CHECK(target->Width == 120);
 	CHECK(target->Height == 120);
-}
 
-TEST_CASE("canvas group target sizing refuses hostile coordinates", "[render][interfacepass]") {
 	const core::Rect canvas{{0.0f, 0.0f}, {100.0f, 80.0f}};
 	const core::Vector2 targetPixels{200.0f, 160.0f};
 	CHECK_FALSE(InterfaceGroupTargetFor(

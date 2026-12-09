@@ -9,7 +9,6 @@
 #include <engine/world/Universe.hpp>
 
 #include <catch2/catch_test_macros.hpp>
-#include <catch2/generators/catch_generators.hpp>
 
 #include <array>
 #include <chrono>
@@ -97,219 +96,235 @@ TEST_CASE("portal host shares producers while retaining viewport endpoints", "[r
 	);
 }
 
-TEST_CASE("renaming an unrelated world preserves a pending portal request", "[render][portal-host]") {
-	Worlds worlds;
-	const auto unrelated = worlds.Universe.Create({.Name = core::Name("unrelated")});
-	Renderer renderer;
-	PortalImageHost host(worlds.Universe, renderer);
-	const auto demand = worlds.Demand();
-	const auto route = worlds.Route();
-	REQUIRE(host.Submit(worlds.Source, 0, std::span(&demand, 1), std::span(&route, 1), START) == 1);
-	const auto producer = worlds.Universe.LookupPresentation(worlds.Destination, PORTAL_REQUEST_CHANNEL);
-	REQUIRE(worlds.Universe.TakePresentation(producer).size() == 1);
-	std::vector<world::PresentationAddress> receipts;
-	CHECK_FALSE(host.RenameReceipts(worlds.Destination, receipts));
-	receipts.clear();
-	REQUIRE(host.RenameReceipts(unrelated, receipts));
-	REQUIRE(worlds.Universe.Rename(unrelated, core::Name("renamed"), receipts) == world::WorldStatus::Ok);
-	host.RemoveWorld(unrelated, core::Name("unrelated"));
-	CHECK(worlds.Universe.LookupPresentation(worlds.Destination, PORTAL_REQUEST_CHANNEL) == producer);
-	CHECK(host.Submit(worlds.Source, 0, std::span(&demand, 1), std::span(&route, 1), START) == 0);
-	CHECK(worlds.Universe.PresentationQueueUsage().Messages == 0);
-}
-
-TEST_CASE("recursive pending portal guards undiscovered world dependencies", "[render][portal-host]") {
-	Worlds worlds;
-	const auto unrelated = worlds.Universe.Create({.Name = core::Name("pending-unrelated")});
-	Renderer renderer;
-	PortalImageHost host(worlds.Universe, renderer);
-	auto demand = worlds.Demand();
-	demand.Request.RecursionDepth = 1;
-	demand.Request.PixelBudget = 1024;
-	const auto route = worlds.Route();
-	REQUIRE(host.Submit(worlds.Source, 0, std::span(&demand, 1), std::span(&route, 1), START) == 1);
-	const auto producer = worlds.Universe.LookupPresentation(worlds.Destination, PORTAL_REQUEST_CHANNEL);
-	REQUIRE(worlds.Universe.TakePresentation(producer).size() == 1);
-	std::vector<world::PresentationAddress> receipts;
-	CHECK_FALSE(host.RenameReceipts(unrelated, receipts));
-}
-
-TEST_CASE("world rename rejects a foreign content binding", "[render][portal-host]") {
-	Worlds worlds;
-	const auto foreign = worlds.Universe.Create({.Name = core::Name("foreign")});
-	Renderer renderer;
-	PortalImageHost host(worlds.Universe, renderer);
-	const std::array bindings{WorldContentOwner{core::Name("foreign"), core::Name("owner")}};
-	host.SetContentOwner(worlds.Destination, core::Name("far replica"), bindings);
-	std::vector<world::PresentationAddress> receipts;
-	CHECK_FALSE(host.RenameReceipts(foreign, receipts));
-}
-
-TEST_CASE("renaming an idle portal destination preserves another pending portal", "[render][portal-host]") {
-	Worlds worlds;
-	const auto idle = worlds.Universe.Create({.Name = core::Name("idle destination")});
-	Renderer renderer;
-	PortalImageHost host(worlds.Universe, renderer);
-	auto pendingDemand = worlds.Demand();
-	auto idleDemand = worlds.Demand();
-	idleDemand.DestinationWorld = core::Name("idle");
-	idleDemand.Request.Key.PortalKey = "Other";
-	idleDemand.Binding.Portal = core::Name("Other");
-	const std::array demands{pendingDemand, idleDemand};
-	const std::array routes{worlds.Route(), PortalImageDestination{core::Name("idle"), idle}};
-	REQUIRE(host.Submit(worlds.Source, 0, demands, routes, START) == 2);
-	const auto producer = worlds.Universe.LookupPresentation(worlds.Destination, PORTAL_REQUEST_CHANNEL);
-	REQUIRE(worlds.Universe.TakePresentation(producer).size() == 1);
-	const auto result = host.Pump(0, 0, START);
-	CHECK(result.Requests == 1);
-	CHECK(result.Sent == 1);
-	(void)host.Pump(0, 0, START);
-	REQUIRE(worlds.Universe.PresentationQueueUsage().Messages == 0);
-	REQUIRE(host.InboxUsage().PendingCount == 1);
-	std::vector<world::PresentationAddress> receipts;
-	CHECK_FALSE(host.RenameReceipts(worlds.Destination, receipts));
-	receipts.clear();
-	REQUIRE(host.RenameReceipts(idle, receipts));
-	REQUIRE(worlds.Universe.Rename(idle, core::Name("renamed"), receipts) == world::WorldStatus::Ok);
-	host.RemoveWorld(idle, core::Name("idle destination"));
-	CHECK(worlds.Universe.LookupPresentation(worlds.Destination, PORTAL_REQUEST_CHANNEL) == producer);
-	CHECK(
-		host.Submit(worlds.Source, 0, std::span(&pendingDemand, 1), std::span(routes).first(1), START) == 0
-	);
-	CHECK(worlds.Universe.PresentationQueueUsage().Messages == 0);
+TEST_CASE(
+	"renaming an unrelated world preserves pending, queued and failed portal work", "[render][portal-host]"
+) {
+	{
+		// Renaming an unrelated world preserves a pending portal request.
+		Worlds worlds;
+		const auto unrelated = worlds.Universe.Create({.Name = core::Name("unrelated")});
+		Renderer renderer;
+		PortalImageHost host(worlds.Universe, renderer);
+		const auto demand = worlds.Demand();
+		const auto route = worlds.Route();
+		REQUIRE(host.Submit(worlds.Source, 0, std::span(&demand, 1), std::span(&route, 1), START) == 1);
+		const auto producer = worlds.Universe.LookupPresentation(worlds.Destination, PORTAL_REQUEST_CHANNEL);
+		REQUIRE(worlds.Universe.TakePresentation(producer).size() == 1);
+		std::vector<world::PresentationAddress> receipts;
+		CHECK_FALSE(host.RenameReceipts(worlds.Destination, receipts));
+		receipts.clear();
+		REQUIRE(host.RenameReceipts(unrelated, receipts));
+		REQUIRE(worlds.Universe.Rename(unrelated, core::Name("renamed"), receipts) == world::WorldStatus::Ok);
+		host.RemoveWorld(unrelated, core::Name("unrelated"));
+		CHECK(worlds.Universe.LookupPresentation(worlds.Destination, PORTAL_REQUEST_CHANNEL) == producer);
+		CHECK(host.Submit(worlds.Source, 0, std::span(&demand, 1), std::span(&route, 1), START) == 0);
+		CHECK(worlds.Universe.PresentationQueueUsage().Messages == 0);
+	}
+	{
+		// Renaming an unrelated world preserves a queued portal request.
+		Worlds worlds;
+		const auto unrelated = worlds.Universe.Create({.Name = core::Name("unrelated")});
+		Renderer renderer;
+		PortalImageHost host(worlds.Universe, renderer);
+		const auto demand = worlds.Demand();
+		const auto route = worlds.Route();
+		REQUIRE(host.Submit(worlds.Source, 0, std::span(&demand, 1), std::span(&route, 1), START) == 1);
+		const auto producer = worlds.Universe.LookupPresentation(worlds.Destination, PORTAL_REQUEST_CHANNEL);
+		REQUIRE(worlds.Universe.PresentationQueueUsage().Messages == 1);
+		std::vector<world::PresentationAddress> receipts;
+		REQUIRE(host.RenameReceipts(unrelated, receipts));
+		REQUIRE(worlds.Universe.Rename(unrelated, core::Name("renamed"), receipts) == world::WorldStatus::Ok);
+		host.RemoveWorld(unrelated, core::Name("unrelated"));
+		const auto delivered = worlds.Universe.TakePresentation(producer);
+		REQUIRE(delivered.size() == 1);
+		PortalImageRequest request;
+		std::string error;
+		REQUIRE(DecodePortalImageRequest(delivered.front().Payload, request, error));
+		CHECK(request.Key.PortalKey == "Door");
+	}
+	{
+		// Renaming an idle portal destination preserves another pending portal.
+		Worlds worlds;
+		const auto idle = worlds.Universe.Create({.Name = core::Name("idle destination")});
+		Renderer renderer;
+		PortalImageHost host(worlds.Universe, renderer);
+		auto pendingDemand = worlds.Demand();
+		auto idleDemand = worlds.Demand();
+		idleDemand.DestinationWorld = core::Name("idle");
+		idleDemand.Request.Key.PortalKey = "Other";
+		idleDemand.Binding.Portal = core::Name("Other");
+		const std::array demands{pendingDemand, idleDemand};
+		const std::array routes{worlds.Route(), PortalImageDestination{core::Name("idle"), idle}};
+		REQUIRE(host.Submit(worlds.Source, 0, demands, routes, START) == 2);
+		const auto producer = worlds.Universe.LookupPresentation(worlds.Destination, PORTAL_REQUEST_CHANNEL);
+		REQUIRE(worlds.Universe.TakePresentation(producer).size() == 1);
+		const auto result = host.Pump(0, 0, START);
+		CHECK(result.Requests == 1);
+		CHECK(result.Sent == 1);
+		(void)host.Pump(0, 0, START);
+		REQUIRE(worlds.Universe.PresentationQueueUsage().Messages == 0);
+		REQUIRE(host.InboxUsage().PendingCount == 1);
+		std::vector<world::PresentationAddress> receipts;
+		CHECK_FALSE(host.RenameReceipts(worlds.Destination, receipts));
+		receipts.clear();
+		REQUIRE(host.RenameReceipts(idle, receipts));
+		REQUIRE(worlds.Universe.Rename(idle, core::Name("renamed"), receipts) == world::WorldStatus::Ok);
+		host.RemoveWorld(idle, core::Name("idle destination"));
+		CHECK(worlds.Universe.LookupPresentation(worlds.Destination, PORTAL_REQUEST_CHANNEL) == producer);
+		CHECK(
+			host.Submit(worlds.Source, 0, std::span(&pendingDemand, 1), std::span(routes).first(1), START) ==
+			0
+		);
+		CHECK(worlds.Universe.PresentationQueueUsage().Messages == 0);
+	}
+	{
+		// Renaming an unrelated world preserves a producer failure retry.
+		Worlds worlds;
+		world::PresentationLimits limits;
+		limits.MessagesPerEndpoint = 1;
+		REQUIRE(worlds.Universe.ConfigurePresentation(124, limits));
+		const auto unrelated = worlds.Universe.Create({.Name = core::Name("unrelated")});
+		Renderer renderer;
+		PortalImageHost host(worlds.Universe, renderer);
+		const auto demand = worlds.Demand();
+		const auto route = worlds.Route();
+		REQUIRE(host.Submit(worlds.Source, 0, std::span(&demand, 1), std::span(&route, 1), START) == 1);
+		const auto producer = worlds.Universe.LookupPresentation(worlds.Destination, PORTAL_REQUEST_CHANNEL);
+		const auto replies = worlds.Universe.LookupPresentation(worlds.Source, PORTAL_REPLY_CHANNEL);
+		const std::array junk{std::byte{0}};
+		REQUIRE(
+			worlds.Universe.SendPresentation(worlds.Destination, producer, replies, 999, junk) ==
+			world::PresentationStatus::Ok
+		);
+		const auto first = host.Pump(0, 0, START);
+		CHECK(first.Refused == 1);
+		CHECK(first.Sent == 0);
+		CHECK(worlds.Universe.PresentationQueueUsage().Messages == 0);
+		std::vector<world::PresentationAddress> receipts;
+		CHECK_FALSE(host.RenameReceipts(worlds.Source, receipts));
+		CHECK_FALSE(host.RenameReceipts(worlds.Destination, receipts));
+		receipts.clear();
+		REQUIRE(host.RenameReceipts(unrelated, receipts));
+		REQUIRE(worlds.Universe.Rename(unrelated, core::Name("renamed"), receipts) == world::WorldStatus::Ok);
+		host.RemoveWorld(unrelated, core::Name("unrelated"));
+		CHECK(worlds.Universe.LookupPresentation(worlds.Destination, PORTAL_REQUEST_CHANNEL) == producer);
+		const auto retry = host.Pump(0, 0, START + std::chrono::milliseconds(1));
+		CHECK(retry.Sent == 1);
+		CHECK(host.InboxUsage().PendingCount == 0);
+	}
 }
 
 TEST_CASE(
-	"renaming an idle portal destination rejects uncertain pending dependencies", "[render][portal-host]"
+	"world renames refuse worlds that pending, queued or bound portal work may depend on",
+	"[render][portal-host]"
 ) {
-	Worlds worlds;
-	const auto idle = worlds.Universe.Create({.Name = core::Name("idle destination")});
-	Renderer renderer;
-	PortalImageHost host(worlds.Universe, renderer);
-	auto pendingDemand = worlds.Demand();
-	if (GENERATE(false, true))
-		pendingDemand.Request.RecursionDepth = 1;
-	else
-		pendingDemand.Request.Entrance = PortalImageEntrance{"idle destination", {}, {1, 0, 0}, {0, 1, 0}};
-	auto idleDemand = worlds.Demand();
-	idleDemand.DestinationWorld = core::Name("idle");
-	idleDemand.Request.Key.PortalKey = "Other";
-	idleDemand.Binding.Portal = core::Name("Other");
-	const std::array demands{pendingDemand, idleDemand};
-	const std::array routes{worlds.Route(), PortalImageDestination{core::Name("idle"), idle}};
-	REQUIRE(host.Submit(worlds.Source, 0, demands, routes, START) == 2);
-	const auto producer = worlds.Universe.LookupPresentation(worlds.Destination, PORTAL_REQUEST_CHANNEL);
-	REQUIRE(worlds.Universe.TakePresentation(producer).size() == 1);
-	CHECK(host.Pump(0, 0, START).Sent == 1);
-	(void)host.Pump(0, 0, START);
-	REQUIRE(host.InboxUsage().PendingCount == 1);
-	std::vector<world::PresentationAddress> receipts;
-	CHECK_FALSE(host.RenameReceipts(idle, receipts));
-}
-
-TEST_CASE("renaming an unrelated world preserves a queued portal request", "[render][portal-host]") {
-	Worlds worlds;
-	const auto unrelated = worlds.Universe.Create({.Name = core::Name("unrelated")});
-	Renderer renderer;
-	PortalImageHost host(worlds.Universe, renderer);
-	const auto demand = worlds.Demand();
-	const auto route = worlds.Route();
-	REQUIRE(host.Submit(worlds.Source, 0, std::span(&demand, 1), std::span(&route, 1), START) == 1);
-	const auto producer = worlds.Universe.LookupPresentation(worlds.Destination, PORTAL_REQUEST_CHANNEL);
-	REQUIRE(worlds.Universe.PresentationQueueUsage().Messages == 1);
-	std::vector<world::PresentationAddress> receipts;
-	REQUIRE(host.RenameReceipts(unrelated, receipts));
-	REQUIRE(worlds.Universe.Rename(unrelated, core::Name("renamed"), receipts) == world::WorldStatus::Ok);
-	host.RemoveWorld(unrelated, core::Name("unrelated"));
-	const auto delivered = worlds.Universe.TakePresentation(producer);
-	REQUIRE(delivered.size() == 1);
-	PortalImageRequest request;
-	std::string error;
-	REQUIRE(DecodePortalImageRequest(delivered.front().Payload, request, error));
-	CHECK(request.Key.PortalKey == "Door");
-}
-
-TEST_CASE("queued portal entrance prevents renaming its referenced world", "[render][portal-host]") {
-	Worlds worlds;
-	const auto referenced = worlds.Universe.Create({.Name = core::Name("entrance-world")});
-	Renderer renderer;
-	PortalImageHost host(worlds.Universe, renderer);
-	auto demand = worlds.Demand();
-	demand.Request.Entrance = PortalImageEntrance{"entrance-world", {}, {1, 0, 0}, {0, 1, 0}};
-	const auto route = worlds.Route();
-	REQUIRE(host.Submit(worlds.Source, 0, std::span(&demand, 1), std::span(&route, 1), START) == 1);
-	std::vector<world::PresentationAddress> receipts;
-	CHECK_FALSE(host.RenameReceipts(referenced, receipts));
-	CHECK(worlds.Universe.Rename(referenced, core::Name("renamed"), receipts) == world::WorldStatus::Busy);
-	CHECK(worlds.Universe.PresentationQueueUsage().Messages == 1);
-}
-
-TEST_CASE("renaming an unrelated world preserves a producer failure retry", "[render][portal-host]") {
-	Worlds worlds;
-	world::PresentationLimits limits;
-	limits.MessagesPerEndpoint = 1;
-	REQUIRE(worlds.Universe.ConfigurePresentation(124, limits));
-	const auto unrelated = worlds.Universe.Create({.Name = core::Name("unrelated")});
-	Renderer renderer;
-	PortalImageHost host(worlds.Universe, renderer);
-	const auto demand = worlds.Demand();
-	const auto route = worlds.Route();
-	REQUIRE(host.Submit(worlds.Source, 0, std::span(&demand, 1), std::span(&route, 1), START) == 1);
-	const auto producer = worlds.Universe.LookupPresentation(worlds.Destination, PORTAL_REQUEST_CHANNEL);
-	const auto replies = worlds.Universe.LookupPresentation(worlds.Source, PORTAL_REPLY_CHANNEL);
-	const std::array junk{std::byte{0}};
-	REQUIRE(
-		worlds.Universe.SendPresentation(worlds.Destination, producer, replies, 999, junk) ==
-		world::PresentationStatus::Ok
-	);
-	const auto first = host.Pump(0, 0, START);
-	CHECK(first.Refused == 1);
-	CHECK(first.Sent == 0);
-	CHECK(worlds.Universe.PresentationQueueUsage().Messages == 0);
-	std::vector<world::PresentationAddress> receipts;
-	CHECK_FALSE(host.RenameReceipts(worlds.Source, receipts));
-	CHECK_FALSE(host.RenameReceipts(worlds.Destination, receipts));
-	receipts.clear();
-	REQUIRE(host.RenameReceipts(unrelated, receipts));
-	REQUIRE(worlds.Universe.Rename(unrelated, core::Name("renamed"), receipts) == world::WorldStatus::Ok);
-	host.RemoveWorld(unrelated, core::Name("unrelated"));
-	CHECK(worlds.Universe.LookupPresentation(worlds.Destination, PORTAL_REQUEST_CHANNEL) == producer);
-	const auto retry = host.Pump(0, 0, START + std::chrono::milliseconds(1));
-	CHECK(retry.Sent == 1);
-	CHECK(host.InboxUsage().PendingCount == 0);
-}
-
-TEST_CASE("queued capture refusals retain only their referenced worlds", "[render][portal-host]") {
-	Worlds worlds;
-	const auto target = worlds.Universe.Create({.Name = core::Name("capture-target")});
-	const auto unrelated = worlds.Universe.Create({.Name = core::Name("capture-unrelated")});
-	Renderer renderer;
-	PortalImageHost host(worlds.Universe, renderer);
-	const auto producer = host.Serve(worlds.Destination);
-	const auto replies = worlds.Universe.OpenPresentation(worlds.Source, core::Name(PORTAL_REPLY_CHANNEL));
-	REQUIRE(producer.Generation != 0);
-	REQUIRE(replies.Status == world::PresentationStatus::Ok);
-	auto request = worlds.Demand().Request;
-	request.Key.RequestId = 1;
-	request.Entrance = PortalImageEntrance{"capture-target", {}, {1, 0, 0}, {0, 1, 0}};
-	std::vector<std::byte> wire;
-	std::string error;
-	REQUIRE(EncodePortalImageRequest(request, wire, error));
-	const std::array<std::string_view, 1> references{"capture-target"};
-	REQUIRE(
-		worlds.Universe.SendPresentation(
-			worlds.Source,
-			replies.Address,
-			producer,
-			1,
-			wire,
-			world::PresentationPriority::Routine,
-			references
-		) == world::PresentationStatus::Ok
-	);
-	REQUIRE(host.Pump(0, 0, START).Sent == 1);
-	CHECK(worlds.Universe.Rename(target, core::Name("target-renamed")) == world::WorldStatus::Busy);
-	CHECK(worlds.Universe.Rename(unrelated, core::Name("unrelated-renamed")) == world::WorldStatus::Ok);
+	{
+		// Recursive pending portal guards undiscovered world dependencies.
+		Worlds worlds;
+		const auto unrelated = worlds.Universe.Create({.Name = core::Name("pending-unrelated")});
+		Renderer renderer;
+		PortalImageHost host(worlds.Universe, renderer);
+		auto demand = worlds.Demand();
+		demand.Request.RecursionDepth = 1;
+		demand.Request.PixelBudget = 1024;
+		const auto route = worlds.Route();
+		REQUIRE(host.Submit(worlds.Source, 0, std::span(&demand, 1), std::span(&route, 1), START) == 1);
+		const auto producer = worlds.Universe.LookupPresentation(worlds.Destination, PORTAL_REQUEST_CHANNEL);
+		REQUIRE(worlds.Universe.TakePresentation(producer).size() == 1);
+		std::vector<world::PresentationAddress> receipts;
+		CHECK_FALSE(host.RenameReceipts(unrelated, receipts));
+	}
+	{
+		// World rename rejects a foreign content binding.
+		Worlds worlds;
+		const auto foreign = worlds.Universe.Create({.Name = core::Name("foreign")});
+		Renderer renderer;
+		PortalImageHost host(worlds.Universe, renderer);
+		const std::array bindings{WorldContentOwner{core::Name("foreign"), core::Name("owner")}};
+		host.SetContentOwner(worlds.Destination, core::Name("far replica"), bindings);
+		std::vector<world::PresentationAddress> receipts;
+		CHECK_FALSE(host.RenameReceipts(foreign, receipts));
+	}
+	for (const bool recursive : {false, true}) {
+		// Renaming an idle portal destination rejects uncertain pending dependencies: a recursive
+		// capture or an entrance that names it.
+		CAPTURE(recursive);
+		Worlds worlds;
+		const auto idle = worlds.Universe.Create({.Name = core::Name("idle destination")});
+		Renderer renderer;
+		PortalImageHost host(worlds.Universe, renderer);
+		auto pendingDemand = worlds.Demand();
+		if (recursive)
+			pendingDemand.Request.RecursionDepth = 1;
+		else
+			pendingDemand.Request.Entrance =
+				PortalImageEntrance{"idle destination", {}, {1, 0, 0}, {0, 1, 0}};
+		auto idleDemand = worlds.Demand();
+		idleDemand.DestinationWorld = core::Name("idle");
+		idleDemand.Request.Key.PortalKey = "Other";
+		idleDemand.Binding.Portal = core::Name("Other");
+		const std::array demands{pendingDemand, idleDemand};
+		const std::array routes{worlds.Route(), PortalImageDestination{core::Name("idle"), idle}};
+		REQUIRE(host.Submit(worlds.Source, 0, demands, routes, START) == 2);
+		const auto producer = worlds.Universe.LookupPresentation(worlds.Destination, PORTAL_REQUEST_CHANNEL);
+		REQUIRE(worlds.Universe.TakePresentation(producer).size() == 1);
+		CHECK(host.Pump(0, 0, START).Sent == 1);
+		(void)host.Pump(0, 0, START);
+		REQUIRE(host.InboxUsage().PendingCount == 1);
+		std::vector<world::PresentationAddress> receipts;
+		CHECK_FALSE(host.RenameReceipts(idle, receipts));
+	}
+	{
+		// Queued portal entrance prevents renaming its referenced world.
+		Worlds worlds;
+		const auto referenced = worlds.Universe.Create({.Name = core::Name("entrance-world")});
+		Renderer renderer;
+		PortalImageHost host(worlds.Universe, renderer);
+		auto demand = worlds.Demand();
+		demand.Request.Entrance = PortalImageEntrance{"entrance-world", {}, {1, 0, 0}, {0, 1, 0}};
+		const auto route = worlds.Route();
+		REQUIRE(host.Submit(worlds.Source, 0, std::span(&demand, 1), std::span(&route, 1), START) == 1);
+		std::vector<world::PresentationAddress> receipts;
+		CHECK_FALSE(host.RenameReceipts(referenced, receipts));
+		CHECK(
+			worlds.Universe.Rename(referenced, core::Name("renamed"), receipts) == world::WorldStatus::Busy
+		);
+		CHECK(worlds.Universe.PresentationQueueUsage().Messages == 1);
+	}
+	{
+		// Queued capture refusals retain only their referenced worlds.
+		Worlds worlds;
+		const auto target = worlds.Universe.Create({.Name = core::Name("capture-target")});
+		const auto unrelated = worlds.Universe.Create({.Name = core::Name("capture-unrelated")});
+		Renderer renderer;
+		PortalImageHost host(worlds.Universe, renderer);
+		const auto producer = host.Serve(worlds.Destination);
+		const auto replies =
+			worlds.Universe.OpenPresentation(worlds.Source, core::Name(PORTAL_REPLY_CHANNEL));
+		REQUIRE(producer.Generation != 0);
+		REQUIRE(replies.Status == world::PresentationStatus::Ok);
+		auto request = worlds.Demand().Request;
+		request.Key.RequestId = 1;
+		request.Entrance = PortalImageEntrance{"capture-target", {}, {1, 0, 0}, {0, 1, 0}};
+		std::vector<std::byte> wire;
+		std::string error;
+		REQUIRE(EncodePortalImageRequest(request, wire, error));
+		const std::array<std::string_view, 1> references{"capture-target"};
+		REQUIRE(
+			worlds.Universe.SendPresentation(
+				worlds.Source,
+				replies.Address,
+				producer,
+				1,
+				wire,
+				world::PresentationPriority::Routine,
+				references
+			) == world::PresentationStatus::Ok
+		);
+		REQUIRE(host.Pump(0, 0, START).Sent == 1);
+		CHECK(worlds.Universe.Rename(target, core::Name("target-renamed")) == world::WorldStatus::Busy);
+		CHECK(worlds.Universe.Rename(unrelated, core::Name("unrelated-renamed")) == world::WorldStatus::Ok);
+	}
 }
 
 TEST_CASE(
@@ -432,15 +447,11 @@ TEST_CASE("portal host keeps a producer through world store replacement", "[rend
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
 
-TEST_CASE(
-	"portal host delivers distinct resident images and retires hidden viewports",
-	"[render][gpu][portal-host][.]"
-) {
+// Portal host delivers distinct resident images and retires hidden viewports.
+static void CheckDistinctResidentImages(render::test::FixtureDevice &fixture) {
 	Worlds worlds;
 	scene::RegisterSceneClasses();
 	worlds.Universe.Enter(worlds.Destination, [](ecs::Store &store) { (void)scene::InstallServices(store); });
-	render::test::FixtureDevice fixture;
-	fixture.Initialise();
 	PortalImageHost host(worlds.Universe, fixture.Render);
 	auto first = worlds.Demand();
 	auto second = worlds.Demand(2);
@@ -534,16 +545,12 @@ TEST_CASE(
 	host.Clear();
 }
 
-TEST_CASE(
-	"resident portal images stay bounded through world replacement", "[slow][render][gpu][portal-host][.]"
-) {
-	const bool reuseName = GENERATE(false, true);
-	const bool retireSourceFirst = GENERATE(false, true);
+// Resident portal images stay bounded through world replacement.
+static void
+CheckBoundedThroughReplacement(render::test::FixtureDevice &fixture, bool reuseName, bool retireSourceFirst) {
 	CAPTURE(reuseName, retireSourceFirst);
 	Worlds worlds;
 	scene::RegisterSceneClasses();
-	render::test::FixtureDevice fixture;
-	fixture.Initialise();
 	PortalImageHost host(worlds.Universe, fixture.Render);
 	SceneTarget target{8, 8};
 	View eye;
@@ -632,10 +639,8 @@ TEST_CASE(
 	host.Clear();
 }
 
-TEST_CASE(
-	"portal host presents a speculative replica before its resident image capture",
-	"[render][gpu][portal-host][.]"
-) {
+// Portal host presents a speculative replica before its resident image capture.
+static void CheckSpeculativeReplica(render::test::FixtureDevice &fixture) {
 	Worlds worlds;
 	scene::RegisterSceneClasses();
 	size_t sourcePresentations = 0, destinationPresentations = 0;
@@ -676,8 +681,6 @@ TEST_CASE(
 	REQUIRE(worlds.Universe.Present(worlds.Source, .0625f, .25f) == world::WorldStatus::Ok);
 	REQUIRE(sourcePresentations == 1);
 
-	render::test::FixtureDevice fixture;
-	fixture.Initialise();
 	PortalImageHost host(worlds.Universe, fixture.Render);
 	REQUIRE(host.Serve(worlds.Source).Generation != 0);
 	SceneTarget target{65, 65};
@@ -878,17 +881,14 @@ TEST_CASE("portal image producer process child", "[.portal-image-child]") {
 	FAIL("portal image process did not receive stop before its deadline");
 }
 
-TEST_CASE(
-	"portal host receives captured pixels and renewal from a real process", "[render][gpu][portal-host][.]"
-) {
+// Portal host receives captured pixels and renewal from a real process.
+static void CheckRealProcess(render::test::FixtureDevice &fixture, bool wholeEye) {
 	using namespace engine;
-	const bool wholeEye = GENERATE(false, true);
+	CAPTURE(wholeEye);
 	world::Universe universe;
 	const auto source = universe.Create({.Name = core::Name("near")});
 	const auto destination = universe.CreateRemote({.Name = core::Name("far")}, core::Name("child"));
 	REQUIRE(universe.ConfigurePresentation(123));
-	render::test::FixtureDevice fixture;
-	fixture.Initialise();
 	InstallProcessPlane(fixture.Render, universe.NameOf(source));
 	PortalImageHost host(universe, fixture.Render);
 	CHECK(host.Serve(destination).World.empty());
@@ -1143,8 +1143,11 @@ TEST_CASE("portal host discovers registered remote endpoint generations", "[rend
 	}
 }
 
-TEST_CASE("remote eyes exclude only their selected player body", "[render][gpu][portal-host][eye-body][.]") {
-	const bool blended = GENERATE(false, true);
+// Remote eyes exclude only their selected player body.
+static void CheckRemoteEyeBody(render::test::FixtureDevice &fixture, bool blended) {
+	CAPTURE(blended);
+	// Upload bytes accumulate per renderer; this check must add none.
+	const auto uploadedAtStart = render::PortalImageUsage(fixture.Render).UploadedBytes;
 	Worlds worlds;
 	scene::RegisterSceneClasses();
 	worlds.Universe.Enter(worlds.Destination, [&](ecs::Store &store) {
@@ -1172,8 +1175,6 @@ TEST_CASE("remote eyes exclude only their selected player body", "[render][gpu][
 		scene::CapturePreviousTransforms(store);
 		store.SetResource(scene::Sun{{0, 0, 1}, {.5f, .5f, .5f}});
 	});
-	render::test::FixtureDevice fixture;
-	fixture.Initialise();
 	PortalImageHost host(worlds.Universe, fixture.Render);
 	SceneTarget target{65, 65};
 	View eye;
@@ -1234,26 +1235,27 @@ TEST_CASE("remote eyes exclude only their selected player body", "[render][gpu][
 		CHECK((selected == 91 ? centre[0] > centre[2] : centre[2] > centre[0]));
 		CHECK((selected == 92 ? other[0] > other[1] : other[1] > other[0]));
 		CHECK(render::PortalImageUsage(fixture.Render).Images == 1);
-		CHECK(render::PortalImageUsage(fixture.Render).UploadedBytes == 0);
+		CHECK(render::PortalImageUsage(fixture.Render).UploadedBytes == uploadedAtStart);
 	}
 }
 
 namespace {
+	// Two linked worlds and a host on a shared headless renderer, demanding an ordered opaque capture.
 	struct LayeredOwnerFixture {
 		Worlds WorldState;
-		render::test::FixtureDevice Device;
+		render::test::FixtureDevice &Device;
 		std::unique_ptr<PortalImageHost> Host;
 		PortalImageDemand Demand;
 		PortalImageDestination Route;
 		SceneTarget Target{8, 8};
 		OverlayImage Overlay;
 
-		LayeredOwnerFixture() : Demand(WorldState.Demand(2)), Route(WorldState.Route()) {
+		explicit LayeredOwnerFixture(render::test::FixtureDevice &device)
+			: Device(device), Demand(WorldState.Demand(2)), Route(WorldState.Route()) {
 			scene::RegisterSceneClasses();
 			WorldState.Universe.Enter(WorldState.Destination, [](ecs::Store &store) {
 				(void)scene::InstallServices(store);
 			});
-			Device.Initialise();
 			Host = std::make_unique<PortalImageHost>(WorldState.Universe, Device.Render);
 			Demand.Request.OrderedLayers = true;
 			Demand.Request.Scope = PortalImageScope::OpaqueLighting;
@@ -1282,10 +1284,9 @@ namespace {
 	};
 }
 
-TEST_CASE(
-	"renaming an unrelated world preserves an in-flight leaf capture", "[render][gpu][portal-host][.]"
-) {
-	LayeredOwnerFixture fixture;
+// Renaming an unrelated world preserves an in-flight leaf capture.
+static void CheckRenameKeepsInFlightCapture(render::test::FixtureDevice &device) {
+	LayeredOwnerFixture fixture{device};
 	const auto unrelated = fixture.WorldState.Universe.Create({.Name = core::Name("leaf-unrelated")});
 	REQUIRE(fixture.Submit() == 1);
 	const auto progress = fixture.Host->Pump(0, 0, START);
@@ -1308,11 +1309,9 @@ TEST_CASE(
 	CHECK(sent == 1);
 }
 
-TEST_CASE(
-	"portal host isolates a staged local source from the displayed capture slot",
-	"[render][gpu][portal-host][staged-source-slot][.]"
-) {
-	LayeredOwnerFixture fixture;
+// Portal host isolates a staged local source from the displayed capture slot.
+static void CheckStagedSourceSlotIsolation(render::test::FixtureDevice &device) {
+	LayeredOwnerFixture fixture{device};
 	REQUIRE(fixture.Submit() == 1);
 	const auto displayed = fixture.Complete();
 	const auto stagedWorld = fixture.WorldState.Universe.Create({.Name = core::Name("staged-local")});
@@ -1336,4 +1335,20 @@ TEST_CASE(
 	fixture.Host->RemoveViewport(2);
 	CHECK(fixture.Host->Image(2, core::Name("Door")) == 0);
 	CHECK(render::PortalImageUsage(fixture.Device.Render).Images == 0);
+}
+
+TEST_CASE("portal host delivers, renews and retires resident images", "[render][gpu][portal-host][slow][.]") {
+	render::test::FixtureDevice fixture;
+	fixture.Initialise();
+	CheckDistinctResidentImages(fixture);
+	for (const bool reuseName : {false, true})
+		for (const bool retireSourceFirst : {false, true})
+			CheckBoundedThroughReplacement(fixture, reuseName, retireSourceFirst);
+	CheckSpeculativeReplica(fixture);
+	for (const bool wholeEye : {false, true})
+		CheckRealProcess(fixture, wholeEye);
+	for (const bool blended : {false, true})
+		CheckRemoteEyeBody(fixture, blended);
+	CheckRenameKeepsInFlightCapture(fixture);
+	CheckStagedSourceSlotIsolation(fixture);
 }

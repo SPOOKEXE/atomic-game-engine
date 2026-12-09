@@ -61,55 +61,24 @@ namespace {
 	};
 }
 
-TEST_CASE("a capture with no device is refused rather than attempted", "[render]") {
-	// No `Initialise`, so there is no device - the same arrangement
-	// `tests/Passes.cpp` uses to exercise a contract on a build machine with no
-	// GPU.
+// No `Initialise`, so there is no device: the same arrangement
+// `tests/Passes.cpp` uses to exercise a contract on a build machine with no
+// GPU. A headless studio asks for a capture from inside its draw, so every
+// capture is refused rather than attempted, and file requests still record and
+// clear their pending state.
+TEST_CASE("captures without a device are refused and file requests stay pending", "[render]") {
 	engine::render::Renderer renderer;
-
-	// **Refused, not crashed.** This is reachable in a real editor: the studio
-	// asks for a capture from inside its draw, and a headless run has no device
-	// at all.
 	CHECK_FALSE(
 		engine::render::CaptureSceneTexture(renderer, 0, engine::core::Name("studio.thumbnail/fox.amesh"))
 	);
-}
 
-TEST_CASE("owned captures refuse an unavailable device and unknown tickets", "[render]") {
-	engine::render::Renderer renderer;
 	CHECK(engine::render::RequestSceneCapture(renderer, engine::render::SceneCaptureRequest{}) == 0);
 	CHECK_FALSE(engine::render::TakeSceneCapture(renderer, 0));
 	CHECK_FALSE(engine::render::TakeSceneCapture(renderer, 1));
 	CHECK_FALSE(engine::render::CancelSceneCapture(renderer, 0));
 	CHECK_FALSE(engine::render::CancelSceneCapture(renderer, 1));
-}
 
-TEST_CASE("a capture under an invalid name is refused", "[render]") {
-	engine::render::Renderer renderer;
-
-	// A default `Name` is the "nothing" value, and publishing a texture under it
-	// would put an entry in the table that no lookup could ever name again -
-	// device memory with no way to reach it and no way to drop it.
-	CHECK_FALSE(engine::render::CaptureSceneTexture(renderer, 0, engine::core::Name()));
-}
-
-TEST_CASE("a capture from a slot that was never drawn into is refused", "[render]") {
-	engine::render::Renderer renderer;
-
-	// **A slot index past the end is the ordinary case rather than an error.**
-	// Slots are created as they are drawn into, so asking about one the frame
-	// never used is what a caller does when a preview has not had its turn in
-	// the rotation yet - and the honest answer is "nothing to copy" rather than
-	// a blank texture, which would cache an empty picture for ever.
-	CHECK_FALSE(
-		engine::render::CaptureSceneTexture(renderer, 64, engine::core::Name("studio.thumbnail/late.amesh"))
-	);
-}
-
-TEST_CASE("file capture requests expose and clear their pending state without a device", "[render]") {
-	engine::render::Renderer renderer;
 	CHECK_FALSE(engine::render::CapturePending(renderer));
-
 	engine::render::RequestSceneCapture(renderer, "scene.bmp", 3);
 	CHECK(engine::render::CapturePending(renderer));
 	engine::render::RequestSceneCapture(renderer, std::filesystem::path{});
@@ -235,6 +204,12 @@ TEST_CASE("headless Vulkan runs resource, particle, capture, and readback paths"
 
 	const core::Name captureName("headless-gpu-capture");
 	const uint64_t texturesBeforeCapture = renderer.MemoryStatistics().Textures;
+	// A default `Name` is the "nothing" value: a texture published under it
+	// could never be named again. A slot the frame never drew into has nothing
+	// to copy, and a blank texture would cache an empty picture for ever.
+	CHECK_FALSE(engine::render::CaptureSceneTexture(renderer, 0, core::Name()));
+	CHECK_FALSE(engine::render::CaptureSceneTexture(renderer, 64, core::Name("headless-gpu-late")));
+	CHECK(renderer.MemoryStatistics().Textures == texturesBeforeCapture);
 	REQUIRE(engine::render::CaptureSceneTexture(renderer, 0, captureName));
 	CHECK(renderer.TextureHandle(captureName) != nullptr);
 	CHECK_FALSE(renderer.TextureSamplesSRGB(captureName));

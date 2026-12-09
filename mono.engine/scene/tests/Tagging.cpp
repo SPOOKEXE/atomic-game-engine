@@ -295,9 +295,11 @@ TEST_CASE("a filter that overflows the table applies none of itself", "[scene][t
 	engine::scene::RegisterSceneComponents();
 	engine::scene::RegisterSceneClasses();
 
-	// One slot left.
+	// One slot left, and every name held by a part, so a full table has
+	// nothing to reclaim.
+	const Entity holder = MadePart(store);
 	for (size_t index = 0; index + 1 < TagTable::MAXIMUM; index++) {
-		REQUIRE(TagsOf(store).Register(Name("tag_overflow_test.Fill" + std::to_string(index))) != 0);
+		REQUIRE(AddTag(store, holder, Name("tag_overflow_test.Fill" + std::to_string(index))));
 	}
 
 	const Entity camera = store.CreateInstance(Classes::Find(Name("SurfaceCamera")), "Redirect");
@@ -308,4 +310,104 @@ TEST_CASE("a filter that overflows the table applies none of itself", "[scene][t
 	// harder to notice than one drawing none of it.
 	CHECK_FALSE(store.SetProperty(camera, Name("TagFilter"), &two, sizeof(Name)));
 	CHECK(store.Get<SurfaceCamera>(camera)->TagFilter == 0);
+}
+
+TEST_CASE("any instance can carry several tags, and each edge is logged once", "[scene][tagging]") {
+	Store store("tagging_test");
+	engine::scene::RegisterSceneComponents();
+	const Entity part = MadePart(store);
+	REQUIRE(part != engine::ecs::NULL_ENTITY);
+
+	// Removing a tag the world never heard of registers nothing.
+	REQUIRE(RemoveTag(store, part, Name("tagging_test.Unknown")));
+	CHECK(TagsOf(store).Names.empty());
+
+	uint64_t cursor = engine::scene::FirstTagChange(store);
+	CHECK_FALSE(HasTag(store, part, Name("tagging_test.Reflective")));
+	REQUIRE(AddTag(store, part, Name("tagging_test.Reflective")));
+	REQUIRE(AddTag(store, part, Name("tagging_test.Reflective")));
+	REQUIRE(AddTag(store, part, Name("tagging_test.Interactive")));
+	CHECK(HasTag(store, part, Name("tagging_test.Reflective")));
+	CHECK(HasTag(store, part, Name("tagging_test.Interactive")));
+	// Every `BasePart` has a `Tags` from the start.
+	REQUIRE(store.Get<Tags>(part) != nullptr);
+	CHECK(store.Get<Tags>(part)->Mask == 0b11);
+
+	REQUIRE(RemoveTag(store, part, Name("tagging_test.Reflective")));
+	REQUIRE(RemoveTag(store, part, Name("tagging_test.Reflective")));
+	CHECK_FALSE(HasTag(store, part, Name("tagging_test.Reflective")));
+	CHECK(HasTag(store, part, Name("tagging_test.Interactive")));
+	// The name stays in the table; only a full table reclaims a slot.
+	CHECK(TagsOf(store).Find(Name("tagging_test.Reflective")) == 1u);
+
+	// A repeated add or remove is not a second edge.
+	using engine::scene::TagChangeKind;
+	const auto changes = engine::scene::TakeTagChanges(store, cursor);
+	REQUIRE(changes.size() == 5);
+	CHECK(changes[0].Kind == TagChangeKind::TagRegistered);
+	CHECK(changes[1].Kind == TagChangeKind::InstanceAdded);
+	CHECK(changes[1].Instance == part);
+	CHECK(changes[2].Kind == TagChangeKind::TagRegistered);
+	CHECK(changes[3].Kind == TagChangeKind::InstanceAdded);
+	CHECK(changes[4].Kind == TagChangeKind::InstanceRemoved);
+	CHECK(changes[4].Tag == Name("tagging_test.Reflective"));
+	// The cursor moved past them, so a second read hears nothing.
+	CHECK(engine::scene::TakeTagChanges(store, cursor).empty());
+
+	// A container has no `Tags` until it is first tagged.
+	engine::scene::RegisterSceneClasses();
+	const Entity folder = store.CreateInstance(Classes::Find(Name("Folder")), "Doors");
+	REQUIRE(folder != engine::ecs::NULL_ENTITY);
+	CHECK(store.Get<Tags>(folder) == nullptr);
+	REQUIRE(AddTag(store, folder, Name("tagging_test.Group")));
+	CHECK(HasTag(store, folder, Name("tagging_test.Group")));
+	REQUIRE(RemoveTag(store, folder, Name("tagging_test.Group")));
+	CHECK_FALSE(HasTag(store, folder, Name("tagging_test.Group")));
+
+	// Something that is not an instance fails rather than aborting.
+	const Entity bare = store.Create();
+	CHECK_FALSE(AddTag(store, bare, Name("tagging_test.Anything")));
+	CHECK_FALSE(RemoveTag(store, bare, Name("tagging_test.Anything")));
+	CHECK_FALSE(HasTag(store, bare, Name("tagging_test.Anything")));
+}
+
+TEST_CASE("a full table reclaims only names nothing holds", "[scene][tagging]") {
+	Store store("tagging_test");
+	engine::scene::RegisterSceneComponents();
+	engine::scene::RegisterSceneClasses();
+	const Entity part = MadePart(store);
+	const Entity camera = store.CreateInstance(Classes::Find(Name("SurfaceCamera")), "Filter");
+
+	for (size_t index = 0; index < TagTable::MAXIMUM; index++) {
+		REQUIRE(AddTag(store, part, Name("tagging_test.Slot" + std::to_string(index))));
+	}
+
+	// Slot 3 is dropped by the part but held by a camera filter; slot 7 is
+	// dropped and held by nothing.
+	const Name filtered("tagging_test.Slot3");
+	REQUIRE(store.SetProperty(camera, Name("TagFilter"), &filtered, sizeof(Name)));
+	REQUIRE(RemoveTag(store, part, filtered));
+	REQUIRE(RemoveTag(store, part, Name("tagging_test.Slot7")));
+
+	uint64_t cursor = engine::scene::FirstTagChange(store);
+	const uint32_t bit = engine::scene::RegisterTag(store, Name("tagging_test.Late"));
+
+	// The freed slot is reused, and nothing that still carried a bit lost it.
+	CHECK(bit == (1u << 7));
+	CHECK(TagsOf(store).Find(filtered) == (1u << 3));
+	CHECK(TagsOf(store).Find(Name("tagging_test.Slot7")) == 0);
+	CHECK(HasTag(store, part, Name("tagging_test.Slot0")));
+	CHECK(store.Get<SurfaceCamera>(camera)->TagFilter == (1u << 3));
+
+	const auto changes = engine::scene::TakeTagChanges(store, cursor);
+	REQUIRE(changes.size() == 2);
+	CHECK(changes[0].Kind == engine::scene::TagChangeKind::TagReleased);
+	CHECK(changes[0].Tag == Name("tagging_test.Slot7"));
+	CHECK(changes[1].Kind == engine::scene::TagChangeKind::TagRegistered);
+	CHECK(changes[1].Tag == Name("tagging_test.Late"));
+
+	// Full again with every bit held: refused rather than aliased.
+	REQUIRE(AddTag(store, part, Name("tagging_test.Late")));
+	REQUIRE(AddTag(store, part, filtered));
+	CHECK(engine::scene::RegisterTag(store, Name("tagging_test.OneTooMany")) == 0);
 }

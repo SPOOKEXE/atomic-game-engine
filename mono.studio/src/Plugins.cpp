@@ -7,6 +7,7 @@
 #include <engine/assets/TexturePixel.hpp>
 #include <engine/core/Clock.hpp>
 #include <engine/core/Log.hpp>
+#include <engine/core/Paths.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Schema.hpp>
 #include <engine/ecs/Store.hpp>
@@ -1187,6 +1188,46 @@ namespace studio {
 		return ConfigPath("plugins");
 	}
 
+	namespace {
+		std::filesystem::path &BundledPluginRootOverride() {
+			static std::filesystem::path root;
+			return root;
+		}
+
+		// Plugin folders that hold a manifest, in name order.
+		std::vector<std::filesystem::path> PluginFoldersUnder(const std::filesystem::path &root) {
+			std::vector<std::filesystem::path> folders;
+			std::error_code error;
+			for (std::filesystem::directory_iterator entry(root, error), end; !error && entry != end;
+				 entry.increment(error)) {
+				if (entry->is_directory(error) &&
+					std::filesystem::is_regular_file(entry->path() / "plugin.json", error)) {
+					folders.push_back(entry->path().lexically_normal());
+				}
+			}
+			std::sort(folders.begin(), folders.end());
+			return folders;
+		}
+	}
+
+	std::filesystem::path BundledPluginRoot() {
+		if (!BundledPluginRootOverride().empty()) {
+			return BundledPluginRootOverride();
+		}
+		const std::filesystem::path preferred = engine::core::Paths::Assets() / "plugins";
+		std::error_code failure;
+		if (std::filesystem::is_directory(preferred, failure)) {
+			return preferred;
+		}
+		const std::filesystem::path sibling = engine::core::Paths::Base().parent_path() / "assets" / "plugins";
+		failure.clear();
+		return std::filesystem::is_directory(sibling, failure) ? sibling : preferred;
+	}
+
+	void SetBundledPluginRoot(const std::filesystem::path &root) {
+		BundledPluginRootOverride() = root;
+	}
+
 	bool ParsePluginManifest(std::string_view json_, PluginManifest &out, std::string &error) {
 		const json document = json::parse(json_, nullptr, false);
 		if (document.is_discarded() || !document.is_object()) {
@@ -1359,6 +1400,25 @@ namespace studio {
 			found.push_back(std::move(plugin));
 		}
 
+		return found;
+	}
+
+	std::vector<LoadedPlugin> DiscoverStudioPlugins() {
+		std::vector<LoadedPlugin> found = DiscoverPlugins(BundledPluginRoot());
+		for (LoadedPlugin &plugin : found) {
+			plugin.Bundled = true;
+		}
+		for (LoadedPlugin &installed : DiscoverPlugins(PluginRoot())) {
+			const auto bundled = std::find_if(found.begin(), found.end(), [&](const LoadedPlugin &other) {
+				return other.Bundled && PluginIdentity(other) == PluginIdentity(installed);
+			});
+			if (bundled != found.end()) {
+				installed.Shadows = bundled->Root;
+				*bundled = std::move(installed);
+			} else {
+				found.push_back(std::move(installed));
+			}
+		}
 		return found;
 	}
 
@@ -1700,7 +1760,7 @@ namespace studio {
 		auto set = std::make_unique<PluginRuntimeSet>(target, world);
 
 		std::vector<CppPluginDefinition> native = RegisteredCppPlugins();
-		set->Scripts = DiscoverPlugins(PluginRoot());
+		set->Scripts = DiscoverStudioPlugins();
 		BlockCppOwnedPluginIdentities(set->Scripts, native);
 		std::erase_if(native, [&](const CppPluginDefinition &definition) {
 			return !RunsIn(definition.Manifest.Runs, target);
@@ -1868,7 +1928,7 @@ namespace studio {
 		}
 
 		RegisterSelectionComponent();
-		ScriptPlugins = DiscoverPlugins(PluginRoot());
+		ScriptPlugins = DiscoverStudioPlugins();
 		for (LoadedPlugin &plugin : ScriptPlugins) {
 			if (PluginIdentity(plugin) == "atomic.default-studio") {
 				plugin.Error = "plugin id is reserved by Default Studio";
@@ -1880,6 +1940,11 @@ namespace studio {
 			PluginReloadRoots.push_back(
 				PluginReloadRoot{plugin.Root.lexically_normal().generic_string(), plugin.Root}
 			);
+			if (!plugin.Shadows.empty()) {
+				PluginReloadRoots.push_back(
+					PluginReloadRoot{plugin.Shadows.lexically_normal().generic_string(), plugin.Shadows}
+				);
+			}
 		}
 
 		std::vector<CppPluginDefinition> native;
@@ -2039,14 +2104,9 @@ namespace studio {
 		const double nowSeconds = engine::core::Clock::Seconds();
 		if (nowSeconds >= NextPluginRootScanSeconds) {
 			NextPluginRootScanSeconds = nowSeconds + 0.25;
-			std::vector<std::filesystem::path> onDisk;
-			std::error_code error;
-			for (std::filesystem::directory_iterator entry(PluginRoot(), error), end; !error && entry != end;
-				 entry.increment(error)) {
-				if (entry->is_directory(error) &&
-					std::filesystem::is_regular_file(entry->path() / "plugin.json", error)) {
-					onDisk.push_back(entry->path().lexically_normal());
-				}
+			std::vector<std::filesystem::path> onDisk = PluginFoldersUnder(BundledPluginRoot());
+			for (std::filesystem::path &installed : PluginFoldersUnder(PluginRoot())) {
+				onDisk.push_back(std::move(installed));
 			}
 			std::sort(onDisk.begin(), onDisk.end());
 			std::vector<std::filesystem::path> loaded;
@@ -2055,7 +2115,7 @@ namespace studio {
 				loaded.push_back(root.Path.lexically_normal());
 			}
 			std::sort(loaded.begin(), loaded.end());
-			if (!error && onDisk != loaded) {
+			if (onDisk != loaded) {
 				PluginReloader.RequestRescan(nowSeconds);
 			}
 		}

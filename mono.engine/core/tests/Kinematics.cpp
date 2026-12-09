@@ -54,6 +54,14 @@ TEST_CASE("two-bone keeps lengths, reaches and bends toward the pole", "[kinemat
 	const auto far = kin::TwoBone(root, mid, tip, Vector3(10, 0, 0), std::nullopt);
 	CHECK_FALSE(far.Reached);
 	CHECK(far.Tip.X == Approx(2).margin(1e-3));
+	// A zero-length upper bone leaves one straight bone aimed at the target.
+	const auto folded = kin::TwoBone(root, root, tip, Vector3(2, 0, 0), std::nullopt);
+	CHECK(folded.Reached);
+	CHECK(Distance(folded.Mid, root) < 1e-5f);
+	CHECK(Distance(folded.Tip, Vector3(2, 0, 0)) < 1e-5f);
+	const auto inside = kin::TwoBone(root, root, tip, Vector3(0, 0, 1), std::nullopt);
+	CHECK_FALSE(inside.Reached);
+	CHECK(Distance(inside.Tip, Vector3(0, 0, 2)) < 1e-5f);
 }
 
 TEST_CASE("FABRIK reaches a target in reach and keeps every segment", "[kinematics]") {

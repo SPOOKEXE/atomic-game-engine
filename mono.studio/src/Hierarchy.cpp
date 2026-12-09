@@ -3,6 +3,7 @@
 #include <engine/script/InstanceShim.hpp>
 
 #include <algorithm>
+#include <array>
 #include <studio/Hierarchy.hpp>
 #include <studio/Widgets.hpp>
 
@@ -140,6 +141,7 @@ namespace studio {
 		for (const Entity reveal : request.Reveal) {
 			stamp = Fold(stamp, reveal.Id);
 		}
+		stamp = Fold(stamp, request.ShowHiddenServices ? 1u : 0u);
 
 		if (Stamped && stamp == Stamp) {
 			return false;
@@ -159,6 +161,16 @@ namespace studio {
 		Narrowed = !request.Filter.empty();
 		Matches = 0;
 
+		// Resolved per compile rather than cached: a class registered after the
+		// first compile still gets hidden, and three lookups are nothing beside
+		// the pass below.
+		std::array<engine::ecs::ClassId, HIDDEN_SERVICES.size()> concealed{};
+		for (size_t index = 0; index < HIDDEN_SERVICES.size(); index++) {
+			if (IsHiddenService(HIDDEN_SERVICES[index], request.ShowHiddenServices)) {
+				concealed[index] = engine::ecs::Classes::Find(Name(HIDDEN_SERVICES[index]));
+			}
+		}
+
 		// --- the second pass, which only a frame that changed something pays --
 		store.Each<const Hierarchy, const InstanceName, const InstanceClass>(
 			[&](
@@ -173,6 +185,9 @@ namespace studio {
 				copied.Class = declared.Class;
 				// Keep hidden nodes' sibling links, so the following local copy is reachable.
 				if (!engine::script::InstanceVisibleToScript(store, entity)) copied.Flags |= HIDDEN;
+				for (const engine::ecs::ClassId service : concealed) {
+					if (service.IsValid() && service == declared.Class) copied.Flags |= CONCEALED;
+				}
 				Nodes.push_back(copied);
 			}
 		);
@@ -201,7 +216,7 @@ namespace studio {
 		if (Narrowed) {
 			for (Node &node : Nodes) {
 				int score = 0;
-				if ((node.Flags & HIDDEN) == 0 && node.Name.IsValid() &&
+				if ((node.Flags & HIDDEN) == 0 && node.Name.IsValid() && !InConcealed(Entity{node.Id}) &&
 					FuzzyMatch(request.Filter, Label(node.Name), score)) {
 					node.Flags |= MATCH | KEEP;
 					Matches++;
@@ -231,6 +246,17 @@ namespace studio {
 		for (const Entity root : RootList) {
 			Flatten(root, 0);
 		}
+	}
+
+	bool HierarchyView::InConcealed(Entity instance) const {
+		Entity walk = instance;
+		for (size_t step = 0; step <= Nodes.size() && walk != NULL_ENTITY; step++) {
+			const Node *node = Find(walk);
+			if (node == nullptr) return false;
+			if ((node->Flags & CONCEALED) != 0) return true;
+			walk = node->Parent;
+		}
+		return false;
 	}
 
 	void HierarchyView::MarkAncestors(Entity from, uint8_t flags) {
@@ -271,7 +297,7 @@ namespace studio {
 			if (node == nullptr) {
 				continue;
 			}
-			if ((node->Flags & HIDDEN) != 0) continue;
+			if ((node->Flags & (HIDDEN | CONCEALED)) != 0) continue;
 			if (Narrowed && (node->Flags & KEEP) == 0) {
 				continue;
 			}
@@ -289,7 +315,7 @@ namespace studio {
 					// it, because the links *out of* that row went with it.
 					break;
 				}
-				if ((link->Flags & HIDDEN) == 0 && (!Narrowed || (link->Flags & KEEP) != 0)) {
+				if ((link->Flags & (HIDDEN | CONCEALED)) == 0 && (!Narrowed || (link->Flags & KEEP) != 0)) {
 					hasChildren = true;
 					break;
 				}
@@ -412,6 +438,11 @@ namespace studio {
 			walk = node->Parent;
 		}
 		return false;
+	}
+
+	bool IsHiddenService(std::string_view className, bool showHidden) {
+		if (showHidden) return false;
+		return std::find(HIDDEN_SERVICES.begin(), HIDDEN_SERVICES.end(), className) != HIDDEN_SERVICES.end();
 	}
 
 	std::span<const HierarchyRow> RowsBetween(const HierarchyView &view, Entity anchor, Entity to) {

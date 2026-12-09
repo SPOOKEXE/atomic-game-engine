@@ -1,3 +1,4 @@
+#include "diagnostics/GpuTransfers.hpp"
 #include "resources/GpuHeap.hpp"
 #include "resources/Primitives.hpp"
 #include "resources/ShaderBinary.hpp"
@@ -810,7 +811,7 @@ namespace engine::render {
 		region.h = Glyphs.Height();
 		region.d = 1;
 
-		SDL_UploadToGPUTexture(copy, &source, &region, false);
+		gpu::UploadTexture(copy, &source, &region, false, pixels.size(), "glyph atlas");
 		SDL_EndGPUCopyPass(copy);
 
 		AtlasUploaded = true;
@@ -887,7 +888,7 @@ namespace engine::render {
 			target.w = ShapedGlyphAtlas::PAGE_EXTENT;
 			target.h = ShapedGlyphAtlas::PAGE_EXTENT;
 			target.d = 1;
-			SDL_UploadToGPUTexture(copy, &source, &target, false);
+			gpu::UploadTexture(copy, &source, &target, false, coverage.size() * 4, "shaped glyph atlas");
 			LastUploadBytes += coverage.size() * 4;
 		}
 		SDL_EndGPUCopyPass(copy);
@@ -953,11 +954,11 @@ namespace engine::render {
 		SDL_GPUBufferRegion target{};
 		target.buffer = static_cast<SDL_GPUBuffer *>(CompositeVertexBuffer);
 		target.size = sizeof(vertices);
-		SDL_UploadToGPUBuffer(copy, &source, &target, true);
+		gpu::UploadBuffer(copy, &source, &target, true, "interface composite");
 		source.offset = sizeof(vertices);
 		target.buffer = static_cast<SDL_GPUBuffer *>(CompositeIndexBuffer);
 		target.size = sizeof(indices);
-		SDL_UploadToGPUBuffer(copy, &source, &target, true);
+		gpu::UploadBuffer(copy, &source, &target, true, "interface composite");
 		SDL_EndGPUCopyPass(copy);
 		CompositeCanvas = Canvas;
 		LastUploadBytes += sizeof(vertices) + sizeof(indices);
@@ -1146,12 +1147,12 @@ namespace engine::render {
 		to.buffer = static_cast<SDL_GPUBuffer *>(VertexBuffer);
 		to.offset = 0;
 		to.size = vertexBytes;
-		SDL_UploadToGPUBuffer(copy, &from, &to, true);
+		gpu::UploadBuffer(copy, &from, &to, true, "interface vertices");
 
 		from.offset = vertexBytes;
 		to.buffer = static_cast<SDL_GPUBuffer *>(IndexBuffer);
 		to.size = indexBytes;
-		SDL_UploadToGPUBuffer(copy, &from, &to, true);
+		gpu::UploadBuffer(copy, &from, &to, true, "interface indices");
 
 		SDL_EndGPUCopyPass(copy);
 		MeshDirty = false;

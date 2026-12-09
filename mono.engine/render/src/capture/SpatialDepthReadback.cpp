@@ -1,5 +1,6 @@
 #include "capture/SpatialDepthReadback.hpp"
 
+#include "diagnostics/GpuTransfers.hpp"
 #include "resources/GpuHeap.hpp"
 
 #include <algorithm>
@@ -60,7 +61,7 @@ namespace engine::render {
 		target.transfer_buffer = slot.Transfer;
 		target.pixels_per_row = 64; // 256-byte row pitch for D32.
 		target.rows_per_layer = 1;
-		SDL_DownloadFromGPUTexture(pass, &region, &target);
+		gpu::DownloadTexture(pass, &region, &target, 4, "spatial depth readback");
 		SDL_EndGPUCopyPass(pass);
 		slot.Fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
 		if (!slot.Fence) return 0;

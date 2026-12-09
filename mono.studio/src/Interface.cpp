@@ -61,7 +61,7 @@ namespace studio {
 		// layout is rebuilt once and then owned by the ini again. **Bump this
 		// when a panel is added or the arrangement changes**, and not otherwise
 		// - every bump costs everybody their layout.
-		constexpr const char *DOCKSPACE = "StudioDockSpace.v22";
+		constexpr const char *DOCKSPACE = "StudioDockSpace.v23";
 
 		constexpr const char *VIEWPORT = "Viewport 1";
 		constexpr const char *VIEWPORT2 = "Viewport 2";
@@ -83,6 +83,7 @@ namespace studio {
 		constexpr const char *STATISTICS = "Statistics";
 		constexpr const char *FRAMEGRAPH = "CPU FrameGraph###Frame Graph";
 		constexpr const char *GPU_FRAMEGRAPH = "GPU FrameGraph";
+		constexpr const char *GPU_TRAFFIC = "GPU Traffic";
 		constexpr const char *HEAP = "CPU Heap###Heap";
 		constexpr const char *GPU_HEAP = "GPU Heap";
 		constexpr const char *ROJO_SYNC = "Sync Rojo";
@@ -109,6 +110,7 @@ namespace studio {
 			{STATISTICS, PluginDock::Right},
 			{FRAMEGRAPH, PluginDock::Bottom},
 			{GPU_FRAMEGRAPH, PluginDock::Bottom},
+			{GPU_TRAFFIC, PluginDock::Bottom},
 			{HEAP, PluginDock::Bottom},
 			{GPU_HEAP, PluginDock::Bottom},
 			{ROJO_SYNC, PluginDock::Right},
@@ -572,6 +574,7 @@ namespace studio {
 			ENGINE_PROFILE_CAT("frame graph", engine::core::ProfileCategory::Render);
 			Skinned(FRAMEGRAPH, [&] { DrawFrameGraph(); });
 			Skinned(GPU_FRAMEGRAPH, [&] { DrawGpuFrameGraph(); });
+			Skinned(GPU_TRAFFIC, [&] { DrawGpuTraffic(); });
 		}
 
 		// Beside it, and the same argument: a panel that walks the tag tree and
@@ -1643,6 +1646,7 @@ namespace studio {
 			{"statistics", "Statistics", &ShowStatistics},
 			{"frameGraph", "CPU FrameGraph", &ShowFrameGraph},
 			{"gpuFrameGraph", "GPU FrameGraph", &ShowGpuFrameGraph},
+			{"gpuTraffic", "GPU Traffic", &ShowGpuTraffic},
 			{"heap", "CPU Heap", &ShowHeap},
 			{"gpuHeap", "GPU Heap", &ShowGpuHeap},
 			{"callStack", "Call Stack", &ShowCallStack},

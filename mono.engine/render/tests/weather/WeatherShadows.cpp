@@ -153,7 +153,8 @@ TEST_CASE("weather shadows fall from the band a cloud's look draws", "[render][w
 }
 
 TEST_CASE(
-	"weather shadow updates obey cadence and immediate semantic changes", "[render][weather][shadows]"
+	"weather shadow updates obey cadence, semantic changes, subtexel stability and the sunrise cap",
+	"[render][weather][shadows]"
 ) {
 	scene::WeatherCompute controls;
 	const std::array views{ViewAt({0, 5, 0})};
@@ -185,24 +186,21 @@ TEST_CASE(
 	CHECK_FALSE(BuildWeatherShadowPlan(controls, Inputs(controls), {1, 0, 0}, 1, 1, views).Enabled);
 	CHECK_FALSE(BuildWeatherShadowPlan(controls, Inputs(controls), {1, .5f, 0}, 1, 1, views).Enabled);
 	CHECK_FALSE(BuildWeatherShadowPlan(controls, Inputs(controls), {}, 1, 1, views).Enabled);
-}
 
-TEST_CASE(
-	"weather shadow map keeps subtexel cameras stable and caps sunrise footprint",
-	"[render][weather][shadows]"
-) {
-	scene::WeatherCompute controls;
+	// Subtexel camera moves keep the map; a teleport does not.
+	controls = {};
 	const auto inputs = Inputs(controls);
 	const std::array firstViews{ViewAt({1, 5, 1})};
 	const std::array nearbyViews{ViewAt({2, 5, 2})};
-	const auto first = BuildWeatherShadowPlan(controls, inputs, {0, -1, 0}, 1, 1, firstViews);
+	const auto subtexel = BuildWeatherShadowPlan(controls, inputs, {0, -1, 0}, 1, 1, firstViews);
 	const auto nearby = BuildWeatherShadowPlan(controls, inputs, {0, -1, 0}, 1, 1, nearbyViews);
-	CHECK(first.Signature == nearby.Signature);
+	CHECK(subtexel.Signature == nearby.Signature);
 	const std::array teleportedViews{ViewAt({500, 5, 0})};
 	CHECK(
-		first.Signature !=
+		subtexel.Signature !=
 		BuildWeatherShadowPlan(controls, inputs, {0, -1, 0}, 1, 1, teleportedViews).Signature
 	);
+	// A sunrise footprint is capped.
 	controls.ShadowDistanceMetres = 32;
 	const auto sunrise = BuildWeatherShadowPlan(controls, inputs, {-.999f, -.03f, 0}, 1, 1, firstViews);
 	CHECK_FALSE(sunrise.Enabled);
@@ -233,11 +231,8 @@ TEST_CASE("weather shadows only publish maps from accepted commands", "[render][
 	CHECK(cache.LightingFor(&firstCommand) == nullptr);
 }
 
-TEST_CASE(
-	"weather GPU shadow bands integrate only canonical resident water", "[render][gpu][weather][shadows][.]"
-) {
-	test::FixtureDevice fixture;
-	fixture.Initialise();
+// Weather GPU shadow bands integrate only canonical resident water.
+static void CheckBandsIntegrateResidentWater(test::FixtureDevice &fixture) {
 	auto *device = static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device);
 	const auto releasePipeline = [device](SDL_GPUComputePipeline *pipeline) {
 		SDL_ReleaseGPUComputePipeline(device, pipeline);
@@ -352,12 +347,8 @@ TEST_CASE(
 	CHECK(second.y == Catch::Approx(extinction * .5f).epsilon(.002));
 }
 
-TEST_CASE(
-	"weather GPU shadow coarse unsafe fallback respects the canonical optical error bound",
-	"[render][gpu][weather][shadows][.]"
-) {
-	test::FixtureDevice fixture;
-	fixture.Initialise();
+// Weather GPU shadow coarse unsafe fallback respects the canonical optical error bound.
+static void CheckCoarseUnsafeFallback(test::FixtureDevice &fixture) {
 	auto *device = static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device);
 	const auto releasePipeline = [device](SDL_GPUComputePipeline *pipeline) {
 		SDL_ReleaseGPUComputePipeline(device, pipeline);
@@ -545,12 +536,8 @@ TEST_CASE(
 	}
 }
 
-TEST_CASE(
-	"weather GPU shadows attenuate direct sunlight and preserve ambient and emissive",
-	"[render][gpu][weather][shadows][.]"
-) {
-	test::FixtureDevice fixture;
-	fixture.Initialise();
+// Weather GPU shadows attenuate direct sunlight and preserve ambient and emissive.
+static void CheckShadowsAttenuateSunlight(test::FixtureDevice &fixture) {
 	graph::PipelineDocument document;
 	document.Record(
 		{.Kind = graph::EditKind::AddResource,
@@ -709,4 +696,14 @@ TEST_CASE(
 	const auto unavailable = ReadCentre(fixture.Render, EXTENT);
 	for (uint32_t channel = 0; channel < 4; ++channel)
 		CHECK(unavailable[channel] == Catch::Approx(direct[channel]).margin(.00001));
+}
+
+TEST_CASE(
+	"weather GPU shadows attenuate sunlight within the canonical bounds", "[render][gpu][weather][shadows][.]"
+) {
+	test::FixtureDevice fixture;
+	fixture.Initialise();
+	CheckShadowsAttenuateSunlight(fixture);
+	CheckCoarseUnsafeFallback(fixture);
+	CheckBandsIntegrateResidentWater(fixture);
 }

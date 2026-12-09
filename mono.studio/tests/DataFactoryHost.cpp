@@ -146,163 +146,6 @@ TEST_CASE("Studio factory startup refuses an occupied required control port", "[
 	CHECK_FALSE(editor.Initialise(options));
 }
 
-TEST_CASE("Studio factory host owns an isolated lifecycle", "[studio][data-factory]") {
-	engine::world::Universe worlds;
-	studio::DataFactoryHost host;
-	std::string detail;
-	REQUIRE(host.Start(worlds, Callbacks(), detail));
-	REQUIRE(host.Session() != nullptr);
-
-	auto created = host.Session()->CreateWorld(Request("episode", "create"));
-	REQUIRE(created.Status == engine::world::DataFactoryStatus::Ok);
-	CHECK(worlds.Count() == 1);
-	CHECK(host.Session()->AllSystemsPaused("episode"));
-
-	auto reset = Request("episode", "reset");
-	reset.ExpectedWorldEpoch = created.WorldEpoch;
-	reset.ExpectedWorldVersion = created.WorldVersion;
-	reset.ExpectedTick = created.Clock.Tick;
-	auto replaced = host.Session()->ResetWorld(reset);
-	REQUIRE(replaced.Status == engine::world::DataFactoryStatus::Ok);
-	CHECK(replaced.WorldEpoch > created.WorldEpoch);
-	CHECK(worlds.Count() == 1);
-
-	auto retired = Request("episode", "retire");
-	retired.ExpectedWorldEpoch = replaced.WorldEpoch;
-	retired.ExpectedWorldVersion = replaced.WorldVersion;
-	retired.ExpectedTick = replaced.Clock.Tick;
-	const auto removed = host.Session()->RetireWorld(retired);
-	CHECK(removed.Status == engine::world::DataFactoryStatus::Ok);
-	CHECK(removed.Tombstone);
-	CHECK(worlds.Count() == 0);
-}
-
-TEST_CASE("Studio factory host validates the final replacement candidate", "[studio][data-factory]") {
-	engine::world::Universe worlds;
-	studio::DataFactoryHost host;
-	std::string detail;
-	bool rejectReset = false;
-	unsigned calls = 0;
-	auto callbacks = Callbacks();
-	callbacks.CandidateFinal = [&](engine::world::Universe &,
-								   engine::core::Name,
-								   engine::world::DataFactoryCandidateFinalOperation operation,
-								   std::string &failure) {
-		++calls;
-		if (rejectReset && operation == engine::world::DataFactoryCandidateFinalOperation::Reset) {
-			failure = "history staging refused";
-			return false;
-		}
-		return true;
-	};
-	REQUIRE(host.Start(worlds, std::move(callbacks), detail));
-	const auto created = host.Session()->CreateWorld(Request("episode", "create"));
-	REQUIRE(created.Status == engine::world::DataFactoryStatus::Ok);
-	const auto world = worlds.Find(engine::core::Name("episode"));
-	uint64_t identity = 0;
-	worlds.Enter(world, [&](const engine::ecs::Store &store) { identity = store.Identity(); });
-	auto reset = Request("episode", "reset");
-	reset.ExpectedWorldEpoch = created.WorldEpoch;
-	reset.ExpectedWorldVersion = created.WorldVersion;
-	reset.ExpectedTick = created.Clock.Tick;
-	rejectReset = true;
-	const auto refused = host.Session()->ResetWorld(reset);
-	CHECK(refused.Status == engine::world::DataFactoryStatus::RestoreIncomplete);
-	CHECK(refused.Detail == "history staging refused");
-	CHECK(calls == 2);
-	uint64_t current = 0;
-	worlds.Enter(world, [&](const engine::ecs::Store &store) { current = store.Identity(); });
-	CHECK(current == identity);
-	CHECK(host.Session()->Inspect("episode").WorldVersion == created.WorldVersion);
-}
-
-TEST_CASE("Studio factory runner advances only a resumed lifecycle world", "[studio][data-factory]") {
-	engine::world::Universe worlds;
-	studio::DataFactoryHost host;
-	std::string detail;
-	REQUIRE(host.Start(worlds, Callbacks(), detail));
-
-	const auto created = host.Session()->CreateWorld(Request("episode", "create"));
-	REQUIRE(created.Status == engine::world::DataFactoryStatus::Ok);
-	CHECK_FALSE(host.Tick(1.0F / 60.0F));
-
-	const auto resumed = host.Session()->Resume("episode", created.Clock.Tick);
-	REQUIRE(resumed.Status == engine::world::DataFactoryStatus::Ok);
-	CHECK(host.Tick(1.0F / 60.0F));
-	const auto live = host.Session()->Inspect("episode");
-	REQUIRE(live.Status == engine::world::DataFactoryStatus::Ok);
-	CHECK(live.Clock.Tick == created.Clock.Tick + 1);
-
-	const auto paused =
-		host.Session()->Pause("episode", engine::world::DataFactoryPauseScope::AllSystems, live.Clock.Tick);
-	REQUIRE(paused.Status == engine::world::DataFactoryStatus::Ok);
-	CHECK_FALSE(host.Tick(1.0F / 60.0F));
-	CHECK(host.Session()->Inspect("episode").Clock.Tick == live.Clock.Tick);
-}
-
-TEST_CASE(
-	"Studio factory reset preserves old residency when candidate setup fails", "[studio][data-factory]"
-) {
-	engine::world::Universe worlds;
-	struct Residency {
-		bool Renderer = true;
-		bool Portal = true;
-		bool Particles = true;
-	} residency;
-	bool rejectReset = false;
-	studio::DataFactoryHostCallbacks callbacks = Callbacks();
-	callbacks.Lifecycle = [&residency, &rejectReset](
-							  engine::world::DataFactoryWorldOperation operation,
-							  engine::world::Universe &,
-							  engine::world::WorldId,
-							  bool committed,
-							  std::string &
-						  ) {
-		if (operation == engine::world::DataFactoryWorldOperation::Reset && !committed && rejectReset)
-			return false;
-		if (operation == engine::world::DataFactoryWorldOperation::Reset && committed) {
-			residency.Renderer = false;
-			residency.Portal = false;
-			residency.Particles = false;
-		}
-		return true;
-	};
-
-	studio::DataFactoryHost host;
-	std::string detail;
-	REQUIRE(host.Start(worlds, std::move(callbacks), detail));
-	const auto created = host.Session()->CreateWorld(Request("episode", "create"));
-	REQUIRE(created.Status == engine::world::DataFactoryStatus::Ok);
-	const auto before = host.Session()->Inspect("episode");
-
-	rejectReset = true;
-	auto reset = Request("episode", "reset-refused");
-	reset.ExpectedWorldEpoch = before.WorldEpoch;
-	reset.ExpectedWorldVersion = before.WorldVersion;
-	reset.ExpectedTick = before.Clock.Tick;
-	const auto refused = host.Session()->ResetWorld(reset);
-	CHECK(refused.Status == engine::world::DataFactoryStatus::RestoreIncomplete);
-	const auto after = host.Session()->Inspect("episode");
-	CHECK(after.WorldEpoch == before.WorldEpoch);
-	CHECK(after.WorldVersion == before.WorldVersion);
-	CHECK(after.Clock.Tick == before.Clock.Tick);
-	CHECK(residency.Renderer);
-	CHECK(residency.Portal);
-	CHECK(residency.Particles);
-}
-
-TEST_CASE("Studio factory host refuses an existing compatibility world", "[studio][data-factory]") {
-	engine::world::Universe worlds;
-	engine::world::WorldSettings settings;
-	settings.Name = engine::core::Name("author-scene");
-	REQUIRE(worlds.Create(settings).IsValid());
-
-	studio::DataFactoryHost host;
-	std::string detail;
-	CHECK_FALSE(host.Start(worlds, Callbacks(), detail));
-	CHECK(detail == "Studio data-factory mode requires an empty universe");
-}
-
 TEST_CASE("Studio factory tools omit unavailable render work", "[studio][data-factory]") {
 	engine::world::Universe worlds;
 	studio::DataFactoryHost host;
@@ -360,17 +203,176 @@ TEST_CASE("Studio factory tools omit unavailable render work", "[studio][data-fa
 	CHECK(selection->Tools == std::vector<std::string>{"world_select"});
 }
 
-TEST_CASE("Studio factory host closes every session-bound control hook", "[studio][data-factory]") {
-	engine::world::Universe worlds;
-	engine::control::Surface surface("studio-test", "test");
-	{
+TEST_CASE(
+	"the Studio factory host owns an isolated lifecycle and refuses bad candidates", "[studio][data-factory]"
+) {
+	SECTION("Studio factory host owns an isolated lifecycle") {
+		engine::world::Universe worlds;
 		studio::DataFactoryHost host;
 		std::string detail;
 		REQUIRE(host.Start(worlds, Callbacks(), detail));
-		host.InstallTools({.Surface = surface, .RendererReady = true});
-		CHECK_FALSE(surface.Hooks().Active().empty());
+		REQUIRE(host.Session() != nullptr);
+
+		auto created = host.Session()->CreateWorld(Request("episode", "create"));
+		REQUIRE(created.Status == engine::world::DataFactoryStatus::Ok);
+		CHECK(worlds.Count() == 1);
+		CHECK(host.Session()->AllSystemsPaused("episode"));
+
+		auto reset = Request("episode", "reset");
+		reset.ExpectedWorldEpoch = created.WorldEpoch;
+		reset.ExpectedWorldVersion = created.WorldVersion;
+		reset.ExpectedTick = created.Clock.Tick;
+		auto replaced = host.Session()->ResetWorld(reset);
+		REQUIRE(replaced.Status == engine::world::DataFactoryStatus::Ok);
+		CHECK(replaced.WorldEpoch > created.WorldEpoch);
+		CHECK(worlds.Count() == 1);
+
+		auto retired = Request("episode", "retire");
+		retired.ExpectedWorldEpoch = replaced.WorldEpoch;
+		retired.ExpectedWorldVersion = replaced.WorldVersion;
+		retired.ExpectedTick = replaced.Clock.Tick;
+		const auto removed = host.Session()->RetireWorld(retired);
+		CHECK(removed.Status == engine::world::DataFactoryStatus::Ok);
+		CHECK(removed.Tombstone);
+		CHECK(worlds.Count() == 0);
 	}
-	CHECK(surface.Hooks().Active().empty());
+
+	SECTION("Studio factory host validates the final replacement candidate") {
+		engine::world::Universe worlds;
+		studio::DataFactoryHost host;
+		std::string detail;
+		bool rejectReset = false;
+		unsigned calls = 0;
+		auto callbacks = Callbacks();
+		callbacks.CandidateFinal = [&](engine::world::Universe &,
+									   engine::core::Name,
+									   engine::world::DataFactoryCandidateFinalOperation operation,
+									   std::string &failure) {
+			++calls;
+			if (rejectReset && operation == engine::world::DataFactoryCandidateFinalOperation::Reset) {
+				failure = "history staging refused";
+				return false;
+			}
+			return true;
+		};
+		REQUIRE(host.Start(worlds, std::move(callbacks), detail));
+		const auto created = host.Session()->CreateWorld(Request("episode", "create"));
+		REQUIRE(created.Status == engine::world::DataFactoryStatus::Ok);
+		const auto world = worlds.Find(engine::core::Name("episode"));
+		uint64_t identity = 0;
+		worlds.Enter(world, [&](const engine::ecs::Store &store) { identity = store.Identity(); });
+		auto reset = Request("episode", "reset");
+		reset.ExpectedWorldEpoch = created.WorldEpoch;
+		reset.ExpectedWorldVersion = created.WorldVersion;
+		reset.ExpectedTick = created.Clock.Tick;
+		rejectReset = true;
+		const auto refused = host.Session()->ResetWorld(reset);
+		CHECK(refused.Status == engine::world::DataFactoryStatus::RestoreIncomplete);
+		CHECK(refused.Detail == "history staging refused");
+		CHECK(calls == 2);
+		uint64_t current = 0;
+		worlds.Enter(world, [&](const engine::ecs::Store &store) { current = store.Identity(); });
+		CHECK(current == identity);
+		CHECK(host.Session()->Inspect("episode").WorldVersion == created.WorldVersion);
+	}
+
+	SECTION("Studio factory runner advances only a resumed lifecycle world") {
+		engine::world::Universe worlds;
+		studio::DataFactoryHost host;
+		std::string detail;
+		REQUIRE(host.Start(worlds, Callbacks(), detail));
+
+		const auto created = host.Session()->CreateWorld(Request("episode", "create"));
+		REQUIRE(created.Status == engine::world::DataFactoryStatus::Ok);
+		CHECK_FALSE(host.Tick(1.0F / 60.0F));
+
+		const auto resumed = host.Session()->Resume("episode", created.Clock.Tick);
+		REQUIRE(resumed.Status == engine::world::DataFactoryStatus::Ok);
+		CHECK(host.Tick(1.0F / 60.0F));
+		const auto live = host.Session()->Inspect("episode");
+		REQUIRE(live.Status == engine::world::DataFactoryStatus::Ok);
+		CHECK(live.Clock.Tick == created.Clock.Tick + 1);
+
+		const auto paused =
+			host.Session()->Pause("episode", engine::world::DataFactoryPauseScope::AllSystems, live.Clock.Tick);
+		REQUIRE(paused.Status == engine::world::DataFactoryStatus::Ok);
+		CHECK_FALSE(host.Tick(1.0F / 60.0F));
+		CHECK(host.Session()->Inspect("episode").Clock.Tick == live.Clock.Tick);
+	}
+
+	SECTION("Studio factory reset preserves old residency when candidate setup fails") {
+		engine::world::Universe worlds;
+		struct Residency {
+			bool Renderer = true;
+			bool Portal = true;
+			bool Particles = true;
+		} residency;
+		bool rejectReset = false;
+		studio::DataFactoryHostCallbacks callbacks = Callbacks();
+		callbacks.Lifecycle = [&residency, &rejectReset](
+								  engine::world::DataFactoryWorldOperation operation,
+								  engine::world::Universe &,
+								  engine::world::WorldId,
+								  bool committed,
+								  std::string &
+							  ) {
+			if (operation == engine::world::DataFactoryWorldOperation::Reset && !committed && rejectReset)
+				return false;
+			if (operation == engine::world::DataFactoryWorldOperation::Reset && committed) {
+				residency.Renderer = false;
+				residency.Portal = false;
+				residency.Particles = false;
+			}
+			return true;
+		};
+
+		studio::DataFactoryHost host;
+		std::string detail;
+		REQUIRE(host.Start(worlds, std::move(callbacks), detail));
+		const auto created = host.Session()->CreateWorld(Request("episode", "create"));
+		REQUIRE(created.Status == engine::world::DataFactoryStatus::Ok);
+		const auto before = host.Session()->Inspect("episode");
+
+		rejectReset = true;
+		auto reset = Request("episode", "reset-refused");
+		reset.ExpectedWorldEpoch = before.WorldEpoch;
+		reset.ExpectedWorldVersion = before.WorldVersion;
+		reset.ExpectedTick = before.Clock.Tick;
+		const auto refused = host.Session()->ResetWorld(reset);
+		CHECK(refused.Status == engine::world::DataFactoryStatus::RestoreIncomplete);
+		const auto after = host.Session()->Inspect("episode");
+		CHECK(after.WorldEpoch == before.WorldEpoch);
+		CHECK(after.WorldVersion == before.WorldVersion);
+		CHECK(after.Clock.Tick == before.Clock.Tick);
+		CHECK(residency.Renderer);
+		CHECK(residency.Portal);
+		CHECK(residency.Particles);
+	}
+
+	SECTION("Studio factory host refuses an existing compatibility world") {
+		engine::world::Universe worlds;
+		engine::world::WorldSettings settings;
+		settings.Name = engine::core::Name("author-scene");
+		REQUIRE(worlds.Create(settings).IsValid());
+
+		studio::DataFactoryHost host;
+		std::string detail;
+		CHECK_FALSE(host.Start(worlds, Callbacks(), detail));
+		CHECK(detail == "Studio data-factory mode requires an empty universe");
+	}
+
+	SECTION("Studio factory host closes every session-bound control hook") {
+		engine::world::Universe worlds;
+		engine::control::Surface surface("studio-test", "test");
+		{
+			studio::DataFactoryHost host;
+			std::string detail;
+			REQUIRE(host.Start(worlds, Callbacks(), detail));
+			host.InstallTools({.Surface = surface, .RendererReady = true});
+			CHECK_FALSE(surface.Hooks().Active().empty());
+		}
+		CHECK(surface.Hooks().Active().empty());
+	}
 }
 
 TEST_CASE("Studio factory lifecycle replay survives hook reactivation", "[studio][data-factory][control]") {

@@ -39,53 +39,66 @@ namespace changechannel_test {
 
 using namespace changechannel_test;
 
-TEST_CASE("bits pack and read back by position", "[ecs]") {
+TEST_CASE("bits pack by position and a position past the mask is ignored", "[ecs]") {
 	DirtyBits bits;
 	REQUIRE(bits.Quiet());
 	REQUIRE_FALSE(bits.Test(0));
 
 	bits.Mark(0);
 	bits.Mark(63);
-
 	REQUIRE_FALSE(bits.Quiet());
 	REQUIRE(bits.Test(0));
 	REQUIRE(bits.Test(63));
 	REQUIRE_FALSE(bits.Test(1));
-}
 
-TEST_CASE("a position past the mask is ignored rather than wrapping", "[ecs]") {
 	// A shift by 64 or more is undefined, and an archetype wider than the mask
 	// is a real possibility. Refusing quietly beats wrapping onto bit zero and
 	// reporting a change to an unrelated component.
-	DirtyBits bits;
-	bits.Mark(DirtyBits::CAPACITY);
-	bits.Mark(DirtyBits::CAPACITY + 100);
-
-	REQUIRE(bits.Quiet());
-	REQUIRE_FALSE(bits.Test(DirtyBits::CAPACITY));
+	DirtyBits wide;
+	wide.Mark(DirtyBits::CAPACITY);
+	wide.Mark(DirtyBits::CAPACITY + 100);
+	REQUIRE(wide.Quiet());
+	REQUIRE_FALSE(wide.Test(DirtyBits::CAPACITY));
 }
 
-TEST_CASE("nothing is tracked until something is observed", "[ecs]") {
+TEST_CASE("an observed write, appearance or mutable access is a change and a read is not", "[ecs]") {
 	Store store("test");
 
-	const Entity entity = store.Create();
-	store.Set<Spot>(entity, Spot{1.0f});
+	const Entity early = store.Create();
+	store.Set<Spot>(early, Spot{1.0f});
 
 	// The honest answer for an unobserved component is false: nothing recorded
 	// the write, so nothing can claim it happened.
 	REQUIRE_FALSE(store.Observed<Spot>());
-	REQUIRE_FALSE(store.Changed<Spot>(entity));
-}
+	REQUIRE_FALSE(store.Changed<Spot>(early));
 
-TEST_CASE("an observed write is recorded", "[ecs]") {
-	Store store("test");
+	store.Observe<Spot>();
 	store.Observe<Spot>();
 	REQUIRE(store.Observed<Spot>());
 
+	// A consumer rebuilding from a delta needs the row that just gained the
+	// component as much as the one that was overwritten.
 	const Entity entity = store.Create();
-	store.Set<Spot>(entity, Spot{1.0f});
-
+	store.Set<Drift>(entity, Drift{});
+	REQUIRE_FALSE(store.Changed<Spot>(entity));
+	store.Set<Spot>(entity, Spot{2.0f});
 	REQUIRE(store.Changed<Spot>(entity));
+
+	// A const read is not a write.
+	store.ClearChanges();
+	const Store &reading = store;
+	REQUIRE(reading.Get<Spot>(entity)->X == 2.0f);
+	REQUIRE_FALSE(store.Changed<Spot>(entity));
+
+	// Whether the caller used a mutable pointer cannot be known from here.
+	// Reporting a change that did not happen costs a consumer one wasted
+	// rebuild; missing one costs it correctness, so the cheap direction is the
+	// safe one.
+	store.GetMutable<Spot>(entity)->X = 4.0f;
+	REQUIRE(store.Changed<Spot>(entity));
+
+	store.Destroy(entity);
+	REQUIRE_FALSE(store.Changed<Spot>(entity));
 }
 
 TEST_CASE("reserving change entries preserves tracked writes", "[ecs]") {
@@ -115,71 +128,36 @@ TEST_CASE("reserving change entries preserves tracked writes", "[ecs]") {
 		CHECK(store.Changed<Spot>(entity));
 }
 
-TEST_CASE("observing is idempotent", "[ecs]") {
-	Store store("test");
-	store.Observe<Spot>();
-	store.Observe<Spot>();
-	store.Observe<Spot>();
-
-	const Entity entity = store.Create();
-	store.Set<Spot>(entity, Spot{});
-
-	REQUIRE(store.Changed<Spot>(entity));
-	REQUIRE(store.Observed<Spot>());
-}
-
-TEST_CASE("a component appearing counts as a change", "[ecs]") {
-	// A consumer rebuilding from a delta needs the row that just gained the
-	// component as much as the one that was overwritten.
-	Store store("test");
-	store.Observe<Spot>();
-
-	const Entity entity = store.Create();
-	store.Set<Drift>(entity, Drift{});
-	REQUIRE_FALSE(store.Changed<Spot>(entity));
-
-	store.Set<Spot>(entity, Spot{2.0f});
-	REQUIRE(store.Changed<Spot>(entity));
-}
-
-TEST_CASE("changes are per entity, not per component type", "[ecs]") {
+TEST_CASE("changes are per entity and per component, across archetypes", "[ecs]") {
 	// The distinction the whole mechanism exists for: a script wants to know
 	// that *this* part moved, not that some part did.
 	Store store("test");
 	store.Observe<Spot>();
+	store.Observe<Drift>();
 
+	// Two tables hold Spot: one with Drift and one without. A delta that only
+	// walked the first would silently drop half a world.
 	const Entity moved = store.Create();
 	const Entity still = store.Create();
 	store.Set<Spot>(moved, Spot{});
 	store.Set<Spot>(still, Spot{});
+	store.Set<Drift>(still, Drift{});
+	REQUIRE(ChangedSpots(store).size() == 2);
 	store.ClearChanges();
 
 	store.Set<Spot>(moved, Spot{5.0f});
-
 	REQUIRE(store.Changed<Spot>(moved));
 	REQUIRE_FALSE(store.Changed<Spot>(still));
 	REQUIRE(ChangedSpots(store) == std::vector<Entity>{moved});
-}
 
-TEST_CASE("changes are per component, not per entity", "[ecs]") {
 	// And the other axis: an entity whose Drift moved has not had its Spot
 	// changed, even though both live in the same row.
-	Store store("test");
-	store.Observe<Spot>();
-	store.Observe<Drift>();
-
-	const Entity entity = store.Create();
-	store.Set<Spot>(entity, Spot{});
-	store.Set<Drift>(entity, Drift{});
-	store.ClearChanges();
-
-	store.Set<Drift>(entity, Drift{9.0f});
-
-	REQUIRE(store.Changed<Drift>(entity));
-	REQUIRE_FALSE(store.Changed<Spot>(entity));
+	store.Set<Drift>(still, Drift{9.0f});
+	REQUIRE(store.Changed<Drift>(still));
+	REQUIRE_FALSE(store.Changed<Spot>(still));
 }
 
-TEST_CASE("clearing quiets everything at once", "[ecs]") {
+TEST_CASE("repeated writes list an entity once and clearing quiets everything", "[ecs]") {
 	// Cleared at a phase boundary rather than per read, so every consumer in a
 	// tick sees the same set - and a property written three times signals once.
 	Store store("test");
@@ -191,133 +169,46 @@ TEST_CASE("clearing quiets everything at once", "[ecs]") {
 		store.Set<Spot>(entity, Spot{});
 		entities.push_back(entity);
 	}
-
 	REQUIRE(ChangedSpots(store).size() == 32);
 
 	store.ClearChanges();
 	REQUIRE(ChangedSpots(store).empty());
-
 	for (const Entity entity : entities) {
 		REQUIRE_FALSE(store.Changed<Spot>(entity));
 	}
-}
 
-TEST_CASE("writing the same component three times signals once", "[ecs]") {
-	Store store("test");
-	store.Observe<Spot>();
-
-	const Entity entity = store.Create();
-	store.Set<Spot>(entity, Spot{1.0f});
-	store.Set<Spot>(entity, Spot{2.0f});
-	store.Set<Spot>(entity, Spot{3.0f});
-
-	REQUIRE(ChangedSpots(store) == std::vector<Entity>{entity});
-	REQUIRE(store.Get<Spot>(entity)->X == 3.0f);
-}
-
-TEST_CASE("row-wise changes are journalled once per entity", "[ecs]") {
-	Store store("test");
-	store.Observe<Spot>();
-
-	const Entity first = store.Create();
-	const Entity second = store.Create();
-	store.Set<Spot>(first, Spot{1.0f});
-	store.Set<Spot>(second, Spot{2.0f});
-	store.ClearChanges();
-
+	const Entity second = entities[1];
 	store.Set<Spot>(second, Spot{3.0f});
 	store.Set<Spot>(second, Spot{4.0f});
-	store.Set<Spot>(second, Spot{5.0f});
+	store.Set<Spot>(second, Spot{7.0f});
 
 	std::vector<Entity> changed;
-	store.EachChanged<Spot>([&](Entity entity, Spot &) { changed.push_back(entity); });
-	REQUIRE(changed == std::vector<Entity>{second});
-}
-
-TEST_CASE("EachChanged hands out the live value", "[ecs]") {
-	Store store("test");
-	store.Observe<Spot>();
-
-	const Entity entity = store.Create();
-	store.Set<Spot>(entity, Spot{7.0f});
-
 	float seen = 0.0f;
-	store.EachChanged<Spot>([&](Entity, Spot &spot) {
+	store.EachChanged<Spot>([&](Entity entity, Spot &spot) {
+		changed.push_back(entity);
 		seen = spot.X;
 		spot.X = 8.0f; // and it is the store's own row, not a copy
 	});
-
+	REQUIRE(changed == std::vector<Entity>{second});
 	REQUIRE(seen == 7.0f);
-	REQUIRE(store.Get<Spot>(entity)->X == 8.0f);
+	REQUIRE(store.Get<Spot>(second)->X == 8.0f);
 }
 
-TEST_CASE("EachChanged spans archetypes", "[ecs]") {
-	// Two tables hold Spot: one with Drift and one without. A delta that only
-	// walked the first would silently drop half a world.
-	Store store("test");
-	store.Observe<Spot>();
-
-	const Entity plain = store.Create();
-	store.Set<Spot>(plain, Spot{});
-
-	const Entity drifting = store.Create();
-	store.Set<Spot>(drifting, Spot{});
-	store.Set<Drift>(drifting, Drift{});
-
-	const std::vector<Entity> changed = ChangedSpots(store);
-	REQUIRE(changed.size() == 2);
-}
-
-TEST_CASE("a mutable pointer counts as a write", "[ecs]") {
-	// Whether the caller used it cannot be known from here. Reporting a change
-	// that did not happen costs a consumer one wasted rebuild; missing one
-	// costs it correctness, so the cheap direction is the safe one.
-	Store store("test");
-	store.Observe<Spot>();
-
-	const Entity entity = store.Create();
-	store.Set<Spot>(entity, Spot{});
-	store.ClearChanges();
-
-	store.GetMutable<Spot>(entity)->X = 4.0f;
-	REQUIRE(store.Changed<Spot>(entity));
-}
-
-TEST_CASE("a const read does not count as a write", "[ecs]") {
-	Store store("test");
-	store.Observe<Spot>();
-
-	const Entity entity = store.Create();
-	store.Set<Spot>(entity, Spot{});
-	store.ClearChanges();
-
-	const Store &reading = store;
-	REQUIRE(reading.Get<Spot>(entity)->X == 0.0f);
-	REQUIRE_FALSE(store.Changed<Spot>(entity));
-}
-
-TEST_CASE("an unobserved component costs no bits", "[ecs]") {
+TEST_CASE("a table carries change bits only when one of its components is observed", "[ecs]") {
 	// Tracking is per type because most components have nobody asking, and a
 	// world that observes nothing must carry no DirtyBits column at all.
-	Store store("test");
+	Store quiet("test");
+	const Entity alone = quiet.Create();
+	quiet.Set<Quiet>(alone, Quiet{1});
+	REQUIRE_FALSE(quiet.Has<DirtyBits>(alone));
+	REQUIRE(quiet.TableCount() == 1);
 
-	const Entity entity = store.Create();
-	store.Set<Quiet>(entity, Quiet{1});
-
-	REQUIRE_FALSE(store.Has<DirtyBits>(entity));
-	REQUIRE(store.TableCount() == 1);
-}
-
-TEST_CASE("a table gains the bits only when one of its components is observed", "[ecs]") {
 	Store store("test");
 	store.Observe<Spot>();
-
 	const Entity watched = store.Create();
 	store.Set<Spot>(watched, Spot{});
-
 	const Entity ignored = store.Create();
 	store.Set<Quiet>(ignored, Quiet{});
-
 	REQUIRE(store.Has<DirtyBits>(watched));
 	REQUIRE_FALSE(store.Has<DirtyBits>(ignored));
 }
@@ -348,17 +239,6 @@ TEST_CASE("observing after the fact migrates what already exists", "[ecs]") {
 	store.ClearChanges();
 	store.Set<Spot>(entities[3], Spot{99.0f});
 	REQUIRE(ChangedSpots(store) == std::vector<Entity>{entities[3]});
-}
-
-TEST_CASE("a destroyed entity reports no change", "[ecs]") {
-	Store store("test");
-	store.Observe<Spot>();
-
-	const Entity entity = store.Create();
-	store.Set<Spot>(entity, Spot{});
-	store.Destroy(entity);
-
-	REQUIRE_FALSE(store.Changed<Spot>(entity));
 }
 
 TEST_CASE("the coarse counter moves on every recorded write", "[ecs]") {
@@ -407,6 +287,14 @@ TEST_CASE("component change epochs ignore unrelated writes", "[ecs]") {
 	const uint64_t held = store.ComponentChangeVersion<Drift>();
 	store.ClearChanges();
 	REQUIRE(store.ComponentChangeVersion<Drift>() == held);
+
+	// The runtime-keyed form reads the same epoch the typed one does.
+	const auto spot = Components::Of<Spot>();
+	REQUIRE(store.ComponentChangeVersion(spot) == store.ComponentChangeVersion<Spot>());
+	store.Set<Quiet>(entity, Quiet{});
+	REQUIRE(store.ComponentChangeVersion(spot) == spotAfter);
+	store.Set<Spot>(entity, Spot{3.0f});
+	REQUIRE(store.ComponentChangeVersion(spot) > spotAfter);
 }
 
 TEST_CASE("cleared component epochs identify discarded change records", "[ecs]") {
@@ -478,55 +366,31 @@ TEST_CASE("component membership epochs follow structural changes", "[ecs]") {
 	REQUIRE(
 		store.ComponentMembershipVersion(Components::Of<Spot>()) == store.ComponentMembershipVersion<Spot>()
 	);
-}
 
-TEST_CASE("component membership epoch detects equal-count replacement", "[ecs]") {
-	Store store("test");
-	store.Observe<Spot>();
-
+	// An equal-count replacement still moves the epoch, so a consumer cannot
+	// mistake it for nothing having happened.
 	const Entity removed = store.Create();
 	const Entity added = store.Create();
 	store.Set<Spot>(removed, Spot{});
-	const uint64_t before = store.ComponentMembershipVersion<Spot>();
+	const uint64_t beforeSwap = store.ComponentMembershipVersion<Spot>();
 	REQUIRE(store.CountMatching<Spot>() == 1);
-
 	store.Remove<Spot>(removed);
 	store.Set<Spot>(added, Spot{});
+	REQUIRE(store.CountMatching<Spot>() == 1);
+	REQUIRE(store.ComponentMembershipVersion<Spot>() > beforeSwap);
 
-	CHECK(store.CountMatching<Spot>() == 1);
-	CHECK(store.ComponentMembershipVersion<Spot>() > before);
+	const uint64_t beforeDestroy = store.ComponentMembershipVersion<Spot>();
+	store.Destroy(added);
+	REQUIRE(store.ComponentMembershipVersion<Spot>() > beforeDestroy);
 }
 
-TEST_CASE("destroying an entity changes observed component membership", "[ecs]") {
-	Store store("test");
-	store.Observe<Spot>();
-
-	const Entity entity = store.Create();
-	store.Set<Spot>(entity, Spot{});
-	const uint64_t before = store.ComponentMembershipVersion<Spot>();
-
-	store.Destroy(entity);
-
-	CHECK(store.ComponentMembershipVersion<Spot>() > before);
-}
-
-TEST_CASE("runtime component epochs match typed observation", "[ecs]") {
-	Store store("test");
-	const auto spot = Components::Of<Spot>();
-	store.Observe(spot);
-	const uint64_t before = store.ComponentChangeVersion(spot);
-	const Entity entity = store.Create();
-	store.Set<Quiet>(entity, Quiet{});
-	CHECK(store.ComponentChangeVersion(spot) == before);
-	store.Set<Spot>(entity, Spot{});
-	CHECK(store.ComponentChangeVersion(spot) > before);
-}
-
-TEST_CASE("a batch write sets no bit and moves no counter", "[ecs]") {
-	// The documented gap. EachBatch hands out raw column pointers precisely to
-	// avoid a per-row check, so a write through one cannot set a bit - and a
-	// content signature is what closes it for a consumer that needs row
-	// granularity over batch-written data. `gui::Compiled` folds one.
+TEST_CASE("a write through Each or EachBatch sets no bit and moves no counter", "[ecs]") {
+	// The documented gap. Each and EachBatch hand out references and raw
+	// column pointers precisely to avoid a per-row check, so a write through
+	// one cannot set a bit - and a content signature is what closes it for a
+	// consumer that needs row granularity over batch-written data.
+	// `gui::Compiled` folds one. Pinned rather than lamented: the day the
+	// engine starts marking on iteration this test says so.
 	Store store("test");
 	store.Observe<Spot>();
 
@@ -535,14 +399,18 @@ TEST_CASE("a batch write sets no bit and moves no counter", "[ecs]") {
 	store.ClearChanges();
 	const uint64_t before = store.ChangeVersion();
 
+	store.Each<Spot>([](Entity, Spot &spot) { spot.X = 2.0f; });
+	REQUIRE(store.Get<Spot>(entity)->X == 2.0f);
+
 	store.EachBatch<Spot>([](size_t rows, Spot *spots) {
 		for (size_t row = 0; row < rows; row++) {
 			spots[row].X = 3.0f;
 		}
 	});
-
 	REQUIRE(store.Get<Spot>(entity)->X == 3.0f);
+
 	REQUIRE_FALSE(store.Changed<Spot>(entity));
+	REQUIRE(ChangedSpots(store).empty());
 	REQUIRE(store.ChangeVersion() == before);
 }
 
@@ -617,6 +485,11 @@ TEST_CASE("changed runs arrive as contiguous blocks", "[ecs]") {
 	}
 	store.ClearChanges();
 
+	// Nothing changed means no runs at all.
+	size_t calls = 0;
+	store.EachChangedBatch<Quiet>([&calls](const Entity *, Quiet *, size_t) { calls++; });
+	REQUIRE(calls == 0);
+
 	// Two separate runs, so the batching has something to get wrong. Both sit
 	// inside one chunk on purpose: a run is clipped at a chunk boundary, so
 	// what is being measured here is the coalescing rather than the storage's
@@ -641,34 +514,6 @@ TEST_CASE("changed runs arrive as contiguous blocks", "[ecs]") {
 	REQUIRE(runs[1].first == 3);
 	REQUIRE(runs[1].second == 225);
 	REQUIRE(total == 8);
-}
-
-TEST_CASE("a run's entities and values line up", "[ecs]") {
-	// The whole point of a run is that both arrays are contiguous and parallel,
-	// so a delta can copy the values as a block and still say which entities
-	// they belong to.
-	Store store("runs");
-	store.Observe<Quiet>();
-
-	std::vector<Entity> entities;
-	for (int index = 0; index < 8; index++) {
-		const Entity entity = store.Create();
-		store.Set<Quiet>(entity, Quiet{index});
-		entities.push_back(entity);
-	}
-
-	store.EachChangedBatch<Quiet>([](const Entity *found, Quiet *values, size_t rows) {
-		for (size_t row = 0; row < rows; row++) {
-			// Each entity was set to its own index, so this holds only if the
-			// two arrays are in step.
-			REQUIRE(values[row].Value >= 0);
-			REQUIRE(found[row].Id != 0);
-		}
-	});
-
-	size_t seen = 0;
-	store.EachChangedBatch<Quiet>([&seen](const Entity *, Quiet *, size_t rows) { seen += rows; });
-	REQUIRE(seen == 8);
 }
 
 TEST_CASE("a run stops at a chunk boundary and never straddles one", "[ecs]") {
@@ -770,17 +615,6 @@ TEST_CASE("the runtime-keyed run form clips where the typed one does", "[ecs]") 
 	REQUIRE(wrongValue == 0);
 }
 
-TEST_CASE("nothing changed means no runs at all", "[ecs]") {
-	Store store("runs");
-	store.Observe<Quiet>();
-	store.Set<Quiet>(store.Create(), Quiet{1});
-	store.ClearChanges();
-
-	size_t calls = 0;
-	store.EachChangedBatch<Quiet>([&calls](const Entity *, Quiet *, size_t) { calls++; });
-	REQUIRE(calls == 0);
-}
-
 TEST_CASE("runs and rows agree on what changed", "[ecs][fuzz]") {
 	// The batched form is an optimisation of the row form, so the two must
 	// always name the same set. Scattered writes, so runs of every length turn
@@ -832,27 +666,10 @@ TEST_CASE("runs and rows agree on what changed", "[ecs][fuzz]") {
 // engine's fastest write path and the one a replication delta most needs to
 // know about, so there is a primitive for saying so afterwards.
 
-TEST_CASE("iterating and writing marks nothing on its own", "[ecs]") {
+TEST_CASE("MarkAllChanged reports every row holding one observed component", "[ecs]") {
 	Store store("changes");
 	store.Observe<Spot>();
-
-	const Entity entity = store.Create();
-	store.Set<Spot>(entity, Spot{1.0f});
-	store.ClearChanges();
-
-	store.Each<Spot>([](Entity, Spot &spot) { spot.X = 2.0f; });
-
-	// The value moved and nothing recorded it. Pinned rather than lamented: a
-	// delta built from the bits would carry none of this, and the day the
-	// engine starts marking on iteration this test says so.
-	REQUIRE(store.Get<Spot>(entity)->X == 2.0f);
-	REQUIRE_FALSE(store.Changed<Spot>(entity));
-	REQUIRE(ChangedSpots(store).empty());
-}
-
-TEST_CASE("MarkAllChanged reports every row holding the component", "[ecs]") {
-	Store store("changes");
-	store.Observe<Spot>();
+	store.Observe<Drift>();
 
 	std::vector<Entity> marked;
 	for (int index = 0; index < 8; index++) {
@@ -874,60 +691,28 @@ TEST_CASE("MarkAllChanged reports every row holding the component", "[ecs]") {
 	store.Set<Drift>(other, Drift{1.0f});
 
 	store.ClearChanges();
+	const uint64_t before = store.ChangeVersion();
 	store.Each<Spot>([](Entity, Spot &spot) { spot.X += 1.0f; });
 	store.MarkAllChanged<Spot>();
 
 	std::vector<Entity> reported = ChangedSpots(store);
 	std::sort(marked.begin(), marked.end(), [](Entity left, Entity right) { return left.Id < right.Id; });
-
 	REQUIRE(reported == marked);
 	REQUIRE_FALSE(store.Changed<Spot>(other));
-}
-
-TEST_CASE("MarkAllChanged marks one component and not its neighbours", "[ecs]") {
-	Store store("changes");
-	store.Observe<Spot>();
-	store.Observe<Drift>();
-
-	const Entity entity = store.Create();
-	store.Set<Spot>(entity, Spot{1.0f});
-	store.Set<Drift>(entity, Drift{1.0f});
-	store.ClearChanges();
-
-	store.MarkAllChanged<Spot>();
 
 	// The bit index is a position in the table's sorted set, so marking the
 	// wrong one is an off-by-one that reports a component nobody touched.
-	REQUIRE(store.Changed<Spot>(entity));
-	REQUIRE_FALSE(store.Changed<Drift>(entity));
-}
+	REQUIRE_FALSE(store.Changed<Drift>(marked.back()));
 
-TEST_CASE("MarkAllChanged on an unobserved component does nothing", "[ecs]") {
-	Store store("changes");
+	// A consumer watching the version to decide whether to rebuild has to see
+	// a batch write the same way it sees that many individual ones.
+	REQUIRE(store.ChangeVersion() == before + marked.size());
 
-	const Entity entity = store.Create();
-	store.Set<Quiet>(entity, Quiet{1});
-
-	// No table has a bits column, so there is nowhere to record it. Silent
-	// rather than an error, matching `Changed` answering false for the same
-	// reason: nothing recorded it, so nothing can say.
+	// An unobserved component has no bits column anywhere, so there is nowhere
+	// to record it. Silent rather than an error, matching `Changed` answering
+	// false for the same reason.
+	store.Set<Quiet>(other, Quiet{1});
 	store.MarkAllChanged<Quiet>();
-	REQUIRE_FALSE(store.Changed<Quiet>(entity));
+	REQUIRE_FALSE(store.Changed<Quiet>(other));
 }
 
-TEST_CASE("MarkAllChanged moves the coarse counter by the row count", "[ecs]") {
-	Store store("changes");
-	store.Observe<Spot>();
-
-	for (int index = 0; index < 5; index++) {
-		store.Set<Spot>(store.Create(), Spot{1.0f});
-	}
-	store.ClearChanges();
-
-	const uint64_t before = store.ChangeVersion();
-	store.MarkAllChanged<Spot>();
-
-	// A consumer watching the version to decide whether to rebuild has to see a
-	// batch write the same way it sees that many individual ones.
-	REQUIRE(store.ChangeVersion() == before + 5);
-}

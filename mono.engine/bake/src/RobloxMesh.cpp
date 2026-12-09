@@ -10,9 +10,6 @@
 namespace engine::bake {
 
 	namespace {
-		using detail::Colour;
-		using detail::Cursor;
-
 		// `version X.YY\n`, the line every version starts with.
 		constexpr size_t VERSION_LINE = 13;
 		// The shortest text a version 1 vertex can take: `[0,0,0][0,0,0][0,0,0]`.
@@ -63,7 +60,7 @@ namespace engine::bake {
 				mesh.Positions.push_back({position[0] * scale, position[1] * scale, position[2] * scale});
 				mesh.Normals.push_back({normal[0], normal[1], normal[2]});
 				mesh.UVs.push_back({uv[0], 1.0f - uv[1]});
-				Colour(mesh, 255, 255, 255, 255);
+				detail::Colour(mesh, 255, 255, 255, 255);
 				mesh.Indices.push_back(static_cast<uint32_t>(i));
 			}
 			return true;
@@ -71,7 +68,7 @@ namespace engine::bake {
 
 		// Versions 2 to 5. The header states its own size, so the fields a
 		// version adds at its end are skipped by that size rather than read.
-		bool ReadBinary(Cursor &cursor, uint32_t version, RobloxMesh &mesh, std::string &failure) {
+		bool ReadBinary(detail::Cursor &cursor, uint32_t version, RobloxMesh &mesh, std::string &failure) {
 			const size_t headerStart = cursor.Position();
 			const uint16_t headerSize = cursor.Half();
 			uint32_t vertexSize = 40;
@@ -112,9 +109,9 @@ namespace engine::bake {
 				cursor.Skip(4);  // tangent
 				if (vertexSize == 40) {
 					const uint8_t r = cursor.Byte(), g = cursor.Byte(), b = cursor.Byte(), a = cursor.Byte();
-					Colour(mesh, r, g, b, a);
+					detail::Colour(mesh, r, g, b, a);
 				} else {
-					Colour(mesh, 255, 255, 255, 255);
+					detail::Colour(mesh, 255, 255, 255, 255);
 				}
 			}
 			if (bones > 0) {
@@ -164,7 +161,7 @@ namespace engine::bake {
 		} else if (version == 200 || version == 300 || version == 301 || version == 400 || version == 401 ||
 				   version == 500) {
 			if (text[12] != '\n') return Fail(failure, "version line is not terminated");
-			Cursor cursor(std::span(reinterpret_cast<const uint8_t *>(bytes.data()), bytes.size()), VERSION_LINE);
+			detail::Cursor cursor(std::span(reinterpret_cast<const uint8_t *>(bytes.data()), bytes.size()), VERSION_LINE);
 			read = ReadBinary(cursor, version, mesh, failure);
 		} else {
 			return Fail(failure, "unsupported version " + std::string(text.substr(8, 4)));

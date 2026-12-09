@@ -45,3 +45,33 @@ TEST_CASE("arithmetic is component-wise and lerp hits both ends", "[color3]") {
 	REQUIRE(black.Lerp(white, 1.0f) == white);
 	REQUIRE(black.Lerp(white, 0.5f).R == Approx(0.5f));
 }
+
+TEST_CASE("HSV and hex round-trip the stored channels", "[color3]") {
+	// The six hue sectors land on the primaries and secondaries.
+	CHECK(Color3::FromHSV(0.0f, 1.0f, 1.0f) == Color3(1.0f, 0.0f, 0.0f));
+	CHECK(Color3::FromHSV(1.0f / 3.0f, 1.0f, 1.0f).G == Approx(1.0f));
+	CHECK(Color3::FromHSV(1.0f / 3.0f, 1.0f, 1.0f).R == Approx(0.0f).margin(1e-6));
+	CHECK(Color3::FromHSV(5.0f / 6.0f, 1.0f, 1.0f).B == Approx(1.0f));
+	CHECK(Color3::FromHSV(1.0f, 1.0f, 1.0f) == Color3::FromHSV(0.0f, 1.0f, 1.0f));
+	CHECK(Color3::FromHSV(0.3f, 0.0f, 0.5f) == Color3(0.5f, 0.5f, 0.5f));
+
+	float hue = -1.0f, saturation = -1.0f, value = -1.0f;
+	Color3::FromHSV(0.7f, 0.4f, 0.9f).ToHSV(hue, saturation, value);
+	CHECK(hue == Approx(0.7f));
+	CHECK(saturation == Approx(0.4f));
+	CHECK(value == Approx(0.9f));
+	Color3(0.5f, 0.5f, 0.5f).ToHSV(hue, saturation, value);
+	CHECK(hue == 0.0f);
+	CHECK(saturation == 0.0f);
+
+	CHECK(Color3(1.0f, 0.5f, 0.0f).ToHex() == "ff8000");
+	CHECK(Color3(2.0f, -1.0f, 0.0f).ToHex() == "ff0000");
+	Color3 read;
+	REQUIRE(Color3::FromHex("#FF8000", read));
+	CHECK(read.ToHex() == "ff8000");
+	REQUIRE(Color3::FromHex("0f0", read));
+	CHECK(read == Color3(0.0f, 1.0f, 0.0f));
+	CHECK_FALSE(Color3::FromHex("#12345", read));
+	CHECK_FALSE(Color3::FromHex("zzzzzz", read));
+	CHECK(read == Color3(0.0f, 1.0f, 0.0f));
+}

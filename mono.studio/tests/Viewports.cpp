@@ -660,6 +660,11 @@ namespace studio {
 			return editor.Viewers[viewport].World;
 		}
 
+		// Points the second panel at a world of its own; a new place opens one.
+		static void ShowSecondWorld(Editor &editor) {
+			editor.Extras[0].World = editor.AddWorld(engine::core::Name("second"));
+		}
+
 		static float PresentedFieldOfView(const Editor &editor, size_t viewport) {
 			return editor.Overlays[viewport].PresentedFieldOfView;
 		}
@@ -2319,648 +2324,305 @@ TEST_CASE("descending asset sorts preserve equal-key order", "[studio][assets][s
 	CHECK(multi == std::vector<const engine::assets::RawEntry *>{&mixed[2], &mixed[0], &mixed[3], &mixed[1]});
 }
 
-TEST_CASE("script toolbar inserts into the selected world", "[studio][viewports][toolbar]") {
-	using namespace engine;
-	GuiContext context;
-	studio::Editor editor;
-	editor.Universe = std::make_unique<world::Universe>();
-	const auto main = editor.Universe->Create({.Name = core::Name("toolbar.main")});
-	const auto extra = editor.Universe->Create({.Name = core::Name("toolbar.extra")});
-	scene::RegisterSceneClasses();
-	script::ScriptClass();
-	ecs::Entity parent;
-	editor.Universe->Enter(main, [&](ecs::Store &store) { scene::InstallServices(store); });
-	editor.Universe->Enter(extra, [&](ecs::Store &store) {
-		scene::InstallServices(store);
-		parent = store.CreateInstance(scene::PartClass(), "SelectedParent");
-		store.SetParent(parent, scene::WorkspaceOf(store));
-	});
-	SECTION("an instance in an extra viewport is selected") {
-		studio::ViewportCameraProbe::SelectInExtraViewport(editor, main, extra, parent);
-	}
-	SECTION("a world row is selected") {
-		studio::ViewportCameraProbe::SelectWorldRow(editor, main, extra);
-		editor.Universe->Enter(extra, [&](const ecs::Store &store) { parent = scene::WorkspaceOf(store); });
-	}
-	const auto draw = [&](ImVec2 mouse, bool down) {
-		ImGuiIO &io = ImGui::GetIO();
-		io.AddMousePosEvent(mouse.x, mouse.y);
-		io.AddMouseButtonEvent(ImGuiMouseButton_Left, down);
-		ImGui::NewFrame();
-		ImGui::SetNextWindowPos(ImVec2(20, 20), ImGuiCond_Always);
-		ImGui::SetNextWindowSize(ImVec2(300, 120), ImGuiCond_Always);
-		ImGui::Begin("Script toolbar test");
-		studio::ViewportCameraProbe::DrawScriptTool(editor);
-		const ImVec2 lo = ImGui::GetItemRectMin();
-		const ImVec2 hi = ImGui::GetItemRectMax();
-		ImGui::End();
-		ImGui::Render();
-		return ImVec2((lo.x + hi.x) * 0.5f, (lo.y + hi.y) * 0.5f);
-	};
-	const ImVec2 point = draw(ImVec2(-1, -1), false);
-	draw(point, false);
-	draw(point, true);
-	draw(point, false);
-	studio::ViewportCameraProbe::ApplyPending(editor);
-	editor.Universe->Enter(extra, [&](const ecs::Store &store) {
-		const auto created = store.FindFirstChild(parent, "Script");
-		REQUIRE(created != ecs::NULL_ENTITY);
-		CHECK(store.IsA(created, script::ScriptClass()));
-	});
-}
-
-TEST_CASE("object insertion targets the selected world", "[studio][viewports][toolbar]") {
-	using namespace engine;
-	GuiContext context;
-	studio::Editor editor;
-	editor.Universe = std::make_unique<world::Universe>();
-	const auto main = editor.Universe->Create({.Name = core::Name("object.main")});
-	const auto extra = editor.Universe->Create({.Name = core::Name("object.extra")});
-	scene::RegisterSceneClasses();
-	ecs::Entity parent;
-	editor.Universe->Enter(main, [&](ecs::Store &store) { scene::InstallServices(store); });
-	editor.Universe->Enter(extra, [&](ecs::Store &store) {
-		scene::InstallServices(store);
-		parent = store.CreateInstance(scene::PartClass(), "SelectedParent");
-		store.SetParent(parent, scene::WorkspaceOf(store));
-	});
-	const bool selectedRow = GENERATE(false, true);
-	const bool menu = GENERATE(false, true);
-	if (!selectedRow) {
-		studio::ViewportCameraProbe::SelectInExtraViewport(editor, main, extra, parent);
-	} else {
-		studio::ViewportCameraProbe::SelectWorldRow(editor, main, extra);
-		editor.Universe->Enter(extra, [&](const ecs::Store &store) { parent = scene::WorkspaceOf(store); });
-	}
-	const auto frame = [&](bool open, bool type, ImVec2 mouse, bool down) {
-		ImGuiIO &io = ImGui::GetIO();
-		io.AddMousePosEvent(mouse.x, mouse.y);
-		io.AddMouseButtonEvent(ImGuiMouseButton_Left, down);
-		if (type) io.AddInputCharactersUTF8("Part");
-		ImGui::NewFrame();
-		if (menu) {
-			if (open && ImGui::BeginMainMenuBar()) {
-				ImGui::OpenPopup("Insert");
-				ImGui::EndMainMenuBar();
-			}
-			studio::ViewportCameraProbe::DrawMenuBar(editor);
-		} else {
+TEST_CASE("toolbar insertion targets the selected world", "[studio][viewports][toolbar]") {
+	SECTION("script toolbar inserts into the selected world") {
+		using namespace engine;
+		GuiContext context;
+		studio::Editor editor;
+		editor.Universe = std::make_unique<world::Universe>();
+		const auto main = editor.Universe->Create({.Name = core::Name("toolbar.main")});
+		const auto extra = editor.Universe->Create({.Name = core::Name("toolbar.extra")});
+		scene::RegisterSceneClasses();
+		script::ScriptClass();
+		ecs::Entity parent;
+		editor.Universe->Enter(main, [&](ecs::Store &store) { scene::InstallServices(store); });
+		editor.Universe->Enter(extra, [&](ecs::Store &store) {
+			scene::InstallServices(store);
+			parent = store.CreateInstance(scene::PartClass(), "SelectedParent");
+			store.SetParent(parent, scene::WorkspaceOf(store));
+		});
+		SECTION("an instance in an extra viewport is selected") {
+			studio::ViewportCameraProbe::SelectInExtraViewport(editor, main, extra, parent);
+		}
+		SECTION("a world row is selected") {
+			studio::ViewportCameraProbe::SelectWorldRow(editor, main, extra);
+			editor.Universe->Enter(extra, [&](const ecs::Store &store) {
+				parent = scene::WorkspaceOf(store);
+			});
+		}
+		const auto draw = [&](ImVec2 mouse, bool down) {
+			ImGuiIO &io = ImGui::GetIO();
+			io.AddMousePosEvent(mouse.x, mouse.y);
+			io.AddMouseButtonEvent(ImGuiMouseButton_Left, down);
+			ImGui::NewFrame();
 			ImGui::SetNextWindowPos(ImVec2(20, 20), ImGuiCond_Always);
 			ImGui::SetNextWindowSize(ImVec2(300, 120), ImGuiCond_Always);
-			ImGui::Begin("Insert toolbar test");
-			if (open) ImGui::OpenPopup("insert-object");
-			studio::ViewportCameraProbe::DrawInsertTool(editor);
+			ImGui::Begin("Script toolbar test");
+			studio::ViewportCameraProbe::DrawScriptTool(editor);
+			const ImVec2 lo = ImGui::GetItemRectMin();
+			const ImVec2 hi = ImGui::GetItemRectMax();
 			ImGui::End();
-		}
-		ImVec2 item(-1, -1);
-		for (ImGuiWindow *window : ImGui::GetCurrentContext()->Windows) {
-			if (window->Active &&
-				std::string_view(window->Name).find("##class-list") != std::string_view::npos) {
-				item = ImVec2(
-					window->DC.CursorStartPos.x + 10.0f,
-					window->DC.CursorStartPos.y + ImGui::GetTextLineHeight() * 0.5f
-				);
-			}
-		}
-		ImGui::Render();
-		return item;
-	};
-	frame(true, false, ImVec2(-1, -1), false);
-	frame(false, false, ImVec2(-1, -1), false);
-	frame(false, true, ImVec2(-1, -1), false);
-	REQUIRE(std::string_view(ImGui::GetCurrentContext()->InputTextState.GetText()) == "Part");
-	const ImVec2 item = frame(false, false, ImVec2(-1, -1), false);
-	REQUIRE(item.x >= 0.0f);
-	frame(false, false, item, false);
-	frame(false, false, item, true);
-	frame(false, false, item, false);
-	studio::ViewportCameraProbe::ApplyPending(editor);
-	editor.Universe->Enter(main, [&](const ecs::Store &store) {
-		CHECK(store.FindFirstChild(scene::WorkspaceOf(store), "Part") == ecs::NULL_ENTITY);
-	});
-	editor.Universe->Enter(extra, [&](const ecs::Store &store) {
-		CHECK(store.FindFirstChild(parent, "Part") != ecs::NULL_ENTITY);
-	});
-}
-
-TEST_CASE("command bar marks saved content dirty even when scripts fail", "[studio][command]") {
-	using namespace engine;
-	studio::Editor editor;
-	editor.Universe = std::make_unique<world::Universe>();
-	world::WorldSettings settings;
-	settings.Name = core::Name("command.dirty");
-	const auto world = editor.Universe->Create(settings);
-	editor.Universe->Enter(world, [&](ecs::Store &store) { scene::InstallServices(store); });
-	studio::ViewportCameraProbe::PrepareCommand(editor, world);
-
-	CHECK(studio::ViewportCameraProbe::Command(editor, "print(workspace.Name)"));
-	CHECK_FALSE(studio::ViewportCameraProbe::Modified(editor));
-	CHECK(
-		studio::ViewportCameraProbe::Command(
-			editor, "local p = Instance.new('Part'); p.Name = 'Created'; p.Parent = workspace"
-		)
-	);
-	CHECK(studio::ViewportCameraProbe::Modified(editor));
-
-	studio::ViewportCameraProbe::ClearModified(editor);
-	CHECK_FALSE(
-		studio::ViewportCameraProbe::Command(editor, "workspace.Created.Name = 'Renamed'; error('stop')")
-	);
-	CHECK(studio::ViewportCameraProbe::Modified(editor));
-}
-
-TEST_CASE("command queries preserve redo while edits discard it", "[studio][command]") {
-	using namespace engine;
-	studio::Editor editor;
-	editor.Universe = std::make_unique<world::Universe>();
-	world::WorldSettings settings;
-	settings.Name = core::Name("command.redo");
-	const auto world = editor.Universe->Create(settings);
-	editor.Universe->Enter(world, [&](ecs::Store &store) { scene::InstallServices(store); });
-	studio::ViewportCameraProbe::PrepareCommand(editor, world);
-	studio::ViewportCameraProbe::RecordPart(editor, world);
-	REQUIRE(studio::ViewportCameraProbe::Undo(editor));
-	REQUIRE(studio::ViewportCameraProbe::CanRedo(editor));
-	studio::ViewportCameraProbe::MarkModified(editor);
-
-	CHECK(studio::ViewportCameraProbe::Command(editor, "print(workspace.Name)"));
-	CHECK(studio::ViewportCameraProbe::CanRedo(editor));
-	CHECK(
-		studio::ViewportCameraProbe::Command(editor, "local p = Instance.new('Part'); p.Parent = workspace")
-	);
-	CHECK_FALSE(studio::ViewportCameraProbe::CanRedo(editor));
-}
-
-TEST_CASE("command edits invalidate an open comparison even when already modified", "[studio][command]") {
-	using namespace engine;
-	studio::Editor editor;
-	editor.Universe = std::make_unique<world::Universe>();
-	world::WorldSettings settings;
-	settings.Name = core::Name("command.diff");
-	const auto world = editor.Universe->Create(settings);
-	editor.Universe->Enter(world, [&](ecs::Store &store) { scene::InstallServices(store); });
-	studio::ViewportCameraProbe::PrepareCommand(editor, world);
-	studio::ViewportCameraProbe::MarkModified(editor);
-	studio::ViewportCameraProbe::PrepareDiff(editor);
-	CHECK(studio::ViewportCameraProbe::Command(editor, "print(workspace.Name)"));
-	CHECK(studio::ViewportCameraProbe::DiffLoaded(editor));
-	CHECK(
-		studio::ViewportCameraProbe::Command(editor, "local p = Instance.new('Part'); p.Parent = workspace")
-	);
-	CHECK_FALSE(studio::ViewportCameraProbe::DiffLoaded(editor));
-}
-
-TEST_CASE("overlay frame reset retains the camera of the displayed image", "[studio][viewports][camera]") {
-	using namespace engine;
-	studio::Editor editor;
-	editor.Universe = std::make_unique<world::Universe>();
-	const auto world = editor.Universe->Create({.Name = core::Name("overlay.camera")});
-	const core::CFrame recorded(core::Vector3{2.0f, 3.0f, 4.0f});
-	studio::ViewportCameraProbe::ResetPresentedOverlay(editor, world, recorded);
-	studio::ViewportCameraProbe::SetOverlayRectangle(editor, 0, 0.0f, 0.0f, 800.0f, 400.0f, 800, 400);
-	const auto projection = studio::ViewportCameraProbe::Projection(editor, 0);
-	CHECK(projection.Eye == recorded.Position);
-	scene::Camera lens;
-	lens.FieldOfViewRadians = 0.5f;
-	const auto expected = scene::ResolveCamera(recorded, lens, 2.0f);
-	CHECK(projection.Matrix[0][0] == expected.ViewProjection[0][0]);
-}
-
-TEST_CASE("an unpresented viewport projects through its world camera lens", "[studio][viewports][camera]") {
-	using namespace engine;
-	scene::RegisterSceneClasses();
-	studio::Editor editor;
-	editor.Universe = std::make_unique<world::Universe>();
-	const auto world = editor.Universe->Create({.Name = core::Name("overlay.world.camera")});
-	editor.Active = world;
-	editor.Universe->Enter(world, [&](ecs::Store &store) {
-		scene::InstallServices(store);
-		auto *lens = store.GetMutable<scene::Camera>(scene::WorldCameraOf(store));
-		REQUIRE(lens != nullptr);
-		lens->FieldOfViewRadians = 0.73f;
-		lens->NearPlane = 0.3f;
-		lens->FarPlane = 450.0f;
-	});
-	studio::ViewportCameraProbe::SetOverlayRectangle(editor, 0, 0, 0, 800, 400, 800, 400);
-	const auto projection = studio::ViewportCameraProbe::Projection(editor, 0);
-	CHECK(projection.FieldOfViewRadians == 0.73f);
-	CHECK(projection.Near == 0.3f);
-	CHECK(projection.Far == 450.0f);
-	const auto other = editor.Universe->Create({.Name = core::Name("overlay.other.camera")});
-	editor.Universe->Enter(other, [&](ecs::Store &store) {
-		scene::InstallServices(store);
-		auto *lens = store.GetMutable<scene::Camera>(scene::WorldCameraOf(store));
-		REQUIRE(lens != nullptr);
-		lens->FieldOfViewRadians = 0.91f;
-	});
-	editor.Active = other;
-	CHECK(studio::ViewportCameraProbe::Projection(editor, 0).FieldOfViewRadians == 0.91f);
-}
-
-TEST_CASE("an unpresented viewport projects from its followed camera", "[studio][viewports][camera]") {
-	using namespace engine;
-	scene::RegisterSceneClasses();
-	studio::Editor editor;
-	editor.Universe = std::make_unique<world::Universe>();
-	const auto world = editor.Universe->Create({.Name = core::Name("overlay.follow.camera")});
-	editor.Active = world;
-	const core::CFrame followed(core::Vector3{13.0f, 7.0f, -5.0f});
-	ecs::Entity camera;
-	editor.Universe->Enter(world, [&](ecs::Store &store) {
-		scene::InstallServices(store);
-		camera = scene::WorldCameraOf(store);
-		REQUIRE(camera != ecs::NULL_ENTITY);
-		store.GetMutable<scene::Transform>(camera)->Frame = followed;
-		store.GetMutable<scene::Camera>(camera)->FieldOfViewRadians = 0.83f;
-	});
-	studio::ViewportCameraProbe::SetFollows(editor, camera, ecs::NULL_ENTITY);
-	studio::ViewportCameraProbe::SetOverlayRectangle(editor, 0, 0, 0, 800, 400, 800, 400);
-	const auto projection = studio::ViewportCameraProbe::Projection(editor, 0);
-	CHECK(projection.CameraFrame.Position == followed.Position);
-	CHECK(projection.FieldOfViewRadians == 0.83f);
-}
-
-TEST_CASE("an unpresented runtime viewport ignores an old follow lens", "[studio][viewports][camera]") {
-	using namespace engine;
-	scene::RegisterSceneClasses();
-	studio::Editor editor;
-	editor.Universe = std::make_unique<world::Universe>();
-	const auto world = editor.Universe->Create({.Name = core::Name("overlay.runtime.camera")});
-	editor.Active = world;
-	editor.Runs.emplace_back().World = world;
-	ecs::Entity camera;
-	editor.Universe->Enter(world, [&](ecs::Store &store) {
-		camera = store.CreateInstance(scene::CameraClass(), "Follow");
-		REQUIRE(camera != ecs::NULL_ENTITY);
-		auto *lens = store.GetMutable<scene::Camera>(camera);
-		REQUIRE(lens != nullptr);
-		lens->FieldOfViewRadians = 0.83f;
-		CHECK(scene::WorldCameraOf(store) == ecs::NULL_ENTITY);
-	});
-	studio::ViewportCameraProbe::SetFollows(editor, camera, ecs::NULL_ENTITY);
-	studio::ViewportCameraProbe::SetOverlayRectangle(editor, 0, 0, 0, 800, 400, 800, 400);
-	const auto projection = studio::ViewportCameraProbe::Projection(editor, 0);
-	CHECK(projection.FieldOfViewRadians == scene::Camera{}.FieldOfViewRadians);
-}
-
-TEST_CASE("spatial GUI picking uses each viewport's presented camera", "[studio][viewports][gui][input]") {
-	using namespace engine;
-	studio::Editor editor;
-	scene::RegisterSceneClasses();
-	gui::RegisterGuiClasses();
-	editor.Universe = std::make_unique<world::Universe>();
-	const auto world = editor.Universe->Create({.Name = core::Name("viewport.gui.eyes")});
-	const core::CFrame first(core::Vector3{0, 0, 0});
-	const core::CFrame second(core::Vector3{4, 0, 0});
-	studio::ViewportCameraProbe::SetPresentedPair(editor, world, first, second);
-	const auto left = studio::ViewportCameraProbe::Projection(editor, 0);
-	const auto right = studio::ViewportCameraProbe::Projection(editor, 1);
-	CHECK(left.CameraFrame.Position == first.Position);
-	CHECK(right.CameraFrame.Position == second.Position);
-	CHECK(left.FieldOfViewRadians == 0.7f);
-	CHECK(right.FieldOfViewRadians == 1.1f);
-	CHECK(left.Near == 0.25f);
-	CHECK(right.Near == 0.5f);
-	CHECK(left.Far == 200.0f);
-	CHECK(right.Far == 400.0f);
-
-	editor.Universe->Enter(world, [&](ecs::Store &store) {
-		const auto workspace = scene::InstallServices(store);
-		gui::InstallGuiServices(store);
-		const auto surface = store.CreateInstance(gui::GuiClass("SurfaceGui"), "Surface");
-		store.SetParent(surface, workspace);
-		const auto button = store.CreateInstance(gui::GuiClass("TextButton"), "Button");
-		store.SetParent(button, surface);
-		gui::SpatialCanvas canvas;
-		canvas.Size = {100, 100};
-		canvas.Origin = {-1, 1, -5};
-		canvas.AxisX = {2, 0, 0};
-		canvas.AxisY = {0, -2, 0};
-		canvas.Normal = {0, 0, 1};
-		canvas.Visible = true;
-		canvas.Interactive = true;
-		store.Set(surface, canvas);
-		gui::Resolved resolved;
-		resolved.AbsoluteSize = {100, 100};
-		resolved.Clip = core::Rect{0, 0, 100, 100};
-		resolved.Rendered = true;
-		store.Set(button, resolved);
-		gui::DrawList list;
-		gui::DrawCommand command;
-		command.Source = button;
-		command.Collector = surface;
-		command.Spatial = true;
-		command.Bounds = resolved.Clip;
-		command.Clip = resolved.Clip;
-		list.Commands.push_back(command);
-		gui::Screen screen;
-		screen.Width = 390;
-		screen.Height = 844;
-		gui::Pointer pointer;
-		pointer.Position = {195, 422};
-		pointer.Down = true;
-		pointer.ScreenOnly = true;
-		gui::Router router;
-		const auto route = [&](const studio::PanelProjection &panel, const core::CFrame *geometry = nullptr) {
-			scene::Camera camera;
-			camera.FieldOfViewRadians = panel.FieldOfViewRadians;
-			camera.NearPlane = panel.Near;
-			camera.FarPlane = panel.Far;
-			return render::RouteGuiPointer(
-				store,
-				list,
-				screen,
-				router,
-				pointer,
-				&camera,
-				&panel.CameraFrame,
-				panel.RenderSize.x / panel.RenderSize.y,
-				geometry
-			);
+			ImGui::Render();
+			return ImVec2((lo.x + hi.x) * 0.5f, (lo.y + hi.y) * 0.5f);
 		};
-		CHECK(route(left).Collector == surface);
-		CHECK(route(right).Collector == ecs::NULL_ENTITY);
-		canvas.MaxDistance = 10.0f;
-		store.Set(surface, canvas);
-		studio::ViewportDiagnostics diagnostics;
-		diagnostics.LockFrustum(core::CFrame(core::Vector3{100, 0, 0}));
-		const core::CFrame behaviourEye = diagnostics.EffectiveFrustum(left.CameraFrame);
-		CHECK(route(left).Collector == surface);
-		CHECK(route(left, &behaviourEye).Collector == ecs::NULL_ENTITY);
-	});
-}
-
-TEST_CASE("GUI resize owns its drag and preserves selection", "[studio][viewports][gui][input]") {
-	using namespace engine;
-	GuiContext context;
-	studio::Editor editor;
-	scene::RegisterSceneClasses();
-	gui::RegisterGuiClasses();
-	editor.Universe = std::make_unique<world::Universe>();
-	world::WorldSettings settings;
-	settings.Name = core::Name("viewport.gui.resize");
-	const auto world = editor.Universe->Create(settings);
-	ecs::Entity frame;
-	editor.Universe->Enter(world, [&](ecs::Store &store) {
-		scene::InstallServices(store);
-		const auto screen = store.CreateInstance(gui::GuiClass("ScreenGui"), "Screen");
-		store.SetParent(screen, store.FindFirstRoot("StarterGui"));
-		frame = store.CreateInstance(gui::GuiClass("Frame"), "Frame");
-		store.SetParent(frame, screen);
-	});
-	studio::ViewportGuiControlsProbe::PrepareAuthoring(editor, world, frame);
-
-	const auto draw = [&](float x, float y, bool down) {
-		auto &io = ImGui::GetIO();
-		io.AddMousePosEvent(x, y);
-		io.AddMouseButtonEvent(ImGuiMouseButton_Left, down);
-		ImGui::NewFrame();
-		ImGui::SetNextWindowPos(ImVec2(0, 0), ImGuiCond_Always);
-		ImGui::SetNextWindowSize(ImVec2(400, 300), ImGuiCond_Always);
-		ImGui::Begin("GUI authoring");
-		ImGui::SetCursorScreenPos(ImVec2(20, 20));
-		ImGui::InvisibleButton("##surface", ImVec2(300, 220));
-		studio::ViewportGuiControlsProbe::DrawAuthoring(editor, world);
-		ImGui::End();
-		ImGui::Render();
-		studio::ViewportGuiControlsProbe::Apply(editor);
-	};
-	for (int idle = 0; idle < 3; ++idle)
-		draw(123, 123, false);
-	draw(70, 70, true);
-	REQUIRE(studio::ViewportGuiControlsProbe::Dragging(editor));
-	CHECK_FALSE(studio::ViewportGuiControlsProbe::Resizing(editor));
-	CHECK_FALSE(studio::ViewportGuiControlsProbe::SurfaceGestureActive(editor));
-	editor.Universe->Enter(world, [&](const ecs::Store &store) {
-		const auto *element = store.Get<gui::Element>(frame);
-		REQUIRE(element != nullptr);
-		CHECK(element->Position.X.Offset == 0.0f);
-		CHECK(element->Position.Y.Offset == 0.0f);
-	});
-	draw(70, 70, false);
-	CHECK(studio::ViewportGuiControlsProbe::Selected(editor, frame));
-	CHECK_FALSE(studio::ViewportGuiControlsProbe::Dragging(editor));
-	draw(123, 123, false);
-	draw(123, 123, true);
-	REQUIRE(studio::ViewportGuiControlsProbe::Resizing(editor));
-	CHECK_FALSE(studio::ViewportGuiControlsProbe::SurfaceGestureActive(editor));
-	draw(163, 153, true);
-	CHECK_FALSE(studio::ViewportGuiControlsProbe::SurfaceGestureActive(editor));
-	draw(163, 153, false);
-	CHECK(studio::ViewportGuiControlsProbe::Selected(editor, frame));
-	editor.Universe->Enter(world, [&](const ecs::Store &store) {
-		const auto *element = store.Get<gui::Element>(frame);
-		REQUIRE(element != nullptr);
-		CHECK(element->Size.X.Offset == 140.0f);
-		CHECK(element->Size.Y.Offset == 130.0f);
-	});
-}
-
-// The frame's layout, which is what the renderer draws and what the selection
-// outline reads, must already hold this frame's pointer motion. Nothing else
-// runs between the viewport's layout and the render, so a write applied after
-// it is a frame of lag.
-TEST_CASE("a held GUI drag lays out under the cursor in the same frame", "[studio][viewports][gui][input]") {
-	using namespace engine;
-	GuiContext context;
-	studio::Editor editor;
-	scene::RegisterSceneClasses();
-	gui::RegisterGuiClasses();
-	editor.Universe = std::make_unique<world::Universe>();
-	editor.Commands = std::make_unique<studio::CommandLog>(*editor.Universe);
-	const auto world = editor.Universe->Create({.Name = core::Name("viewport.gui.same-frame")});
-	ecs::Entity frame;
-	editor.Universe->Enter(world, [&](ecs::Store &store) {
-		scene::InstallServices(store);
-		const auto screen = store.CreateInstance(gui::GuiClass("ScreenGui"), "Screen");
-		store.SetParent(screen, store.FindFirstRoot("StarterGui"));
-		frame = store.CreateInstance(gui::GuiClass("Frame"), "Frame");
-		store.SetParent(frame, screen);
-	});
-	studio::ViewportGuiControlsProbe::PrepareAuthoring(editor, world, frame);
-	const auto draw = [&](float x, float y, bool down) {
-		auto &io = ImGui::GetIO();
-		io.AddMousePosEvent(x, y);
-		io.AddMouseButtonEvent(ImGuiMouseButton_Left, down);
-		ImGui::NewFrame();
-		ImGui::SetNextWindowPos(ImVec2(0, 0), ImGuiCond_Always);
-		ImGui::SetNextWindowSize(ImVec2(400, 300), ImGuiCond_Always);
-		ImGui::Begin("GUI same-frame drag");
-		ImGui::SetCursorScreenPos(ImVec2(20, 20));
-		ImGui::InvisibleButton("##surface", ImVec2(300, 220));
-		studio::ViewportGuiControlsProbe::DrawAuthoring(editor, world);
-		ImGui::End();
-		ImGui::Render();
-	};
-	const auto laidOut = [&] {
-		core::Vector2 position;
-		editor.Universe->Enter(world, [&](const ecs::Store &store) {
-			const auto *resolved = store.Get<gui::Resolved>(frame);
-			REQUIRE(resolved != nullptr);
-			position = resolved->AbsolutePosition;
+		const ImVec2 point = draw(ImVec2(-1, -1), false);
+		draw(point, false);
+		draw(point, true);
+		draw(point, false);
+		studio::ViewportCameraProbe::ApplyPending(editor);
+		editor.Universe->Enter(extra, [&](const ecs::Store &store) {
+			const auto created = store.FindFirstChild(parent, "Script");
+			REQUIRE(created != ecs::NULL_ENTITY);
+			CHECK(store.IsA(created, script::ScriptClass()));
 		});
-		return position;
-	};
-	for (int idle = 0; idle < 3; ++idle) {
-		draw(50, 50, false);
-		studio::ViewportGuiControlsProbe::Apply(editor);
 	}
-	draw(50, 50, true);
-	studio::ViewportGuiControlsProbe::Apply(editor);
-	REQUIRE(studio::ViewportGuiControlsProbe::Dragging(editor));
-	const core::Vector2 start = laidOut();
 
-	draw(80, 70, true);
-	CHECK(laidOut().X == Catch::Approx(start.X + 30.0f));
-	CHECK(laidOut().Y == Catch::Approx(start.Y + 20.0f));
-	studio::ViewportGuiControlsProbe::Apply(editor);
-	draw(90, 75, true);
-	CHECK(laidOut().X == Catch::Approx(start.X + 40.0f));
-	CHECK(laidOut().Y == Catch::Approx(start.Y + 25.0f));
-	studio::ViewportGuiControlsProbe::Apply(editor);
-	CHECK(editor.Commands->Undoable().empty());
+	SECTION("object insertion targets the selected world") {
+		using namespace engine;
+		GuiContext context;
+		studio::Editor editor;
+		editor.Universe = std::make_unique<world::Universe>();
+		const auto main = editor.Universe->Create({.Name = core::Name("object.main")});
+		const auto extra = editor.Universe->Create({.Name = core::Name("object.extra")});
+		scene::RegisterSceneClasses();
+		ecs::Entity parent;
+		editor.Universe->Enter(main, [&](ecs::Store &store) { scene::InstallServices(store); });
+		editor.Universe->Enter(extra, [&](ecs::Store &store) {
+			scene::InstallServices(store);
+			parent = store.CreateInstance(scene::PartClass(), "SelectedParent");
+			store.SetParent(parent, scene::WorkspaceOf(store));
+		});
+		const bool selectedRow = GENERATE(false, true);
+		const bool menu = GENERATE(false, true);
+		if (!selectedRow) {
+			studio::ViewportCameraProbe::SelectInExtraViewport(editor, main, extra, parent);
+		} else {
+			studio::ViewportCameraProbe::SelectWorldRow(editor, main, extra);
+			editor.Universe->Enter(extra, [&](const ecs::Store &store) {
+				parent = scene::WorkspaceOf(store);
+			});
+		}
+		const auto frame = [&](bool open, bool type, ImVec2 mouse, bool down) {
+			ImGuiIO &io = ImGui::GetIO();
+			io.AddMousePosEvent(mouse.x, mouse.y);
+			io.AddMouseButtonEvent(ImGuiMouseButton_Left, down);
+			if (type) io.AddInputCharactersUTF8("Part");
+			ImGui::NewFrame();
+			if (menu) {
+				if (open && ImGui::BeginMainMenuBar()) {
+					ImGui::OpenPopup("Insert");
+					ImGui::EndMainMenuBar();
+				}
+				studio::ViewportCameraProbe::DrawMenuBar(editor);
+			} else {
+				ImGui::SetNextWindowPos(ImVec2(20, 20), ImGuiCond_Always);
+				ImGui::SetNextWindowSize(ImVec2(300, 120), ImGuiCond_Always);
+				ImGui::Begin("Insert toolbar test");
+				if (open) ImGui::OpenPopup("insert-object");
+				studio::ViewportCameraProbe::DrawInsertTool(editor);
+				ImGui::End();
+			}
+			ImVec2 item(-1, -1);
+			for (ImGuiWindow *window : ImGui::GetCurrentContext()->Windows) {
+				if (window->Active &&
+					std::string_view(window->Name).find("##class-list") != std::string_view::npos) {
+					item = ImVec2(
+						window->DC.CursorStartPos.x + 10.0f,
+						window->DC.CursorStartPos.y + ImGui::GetTextLineHeight() * 0.5f
+					);
+				}
+			}
+			ImGui::Render();
+			return item;
+		};
+		frame(true, false, ImVec2(-1, -1), false);
+		frame(false, false, ImVec2(-1, -1), false);
+		frame(false, true, ImVec2(-1, -1), false);
+		REQUIRE(std::string_view(ImGui::GetCurrentContext()->InputTextState.GetText()) == "Part");
+		const ImVec2 item = frame(false, false, ImVec2(-1, -1), false);
+		REQUIRE(item.x >= 0.0f);
+		frame(false, false, item, false);
+		frame(false, false, item, true);
+		frame(false, false, item, false);
+		studio::ViewportCameraProbe::ApplyPending(editor);
+		editor.Universe->Enter(main, [&](const ecs::Store &store) {
+			CHECK(store.FindFirstChild(scene::WorkspaceOf(store), "Part") == ecs::NULL_ENTITY);
+		});
+		editor.Universe->Enter(extra, [&](const ecs::Store &store) {
+			CHECK(store.FindFirstChild(parent, "Part") != ecs::NULL_ENTITY);
+		});
+	}
+}
 
-	draw(90, 75, false);
-	studio::ViewportGuiControlsProbe::Apply(editor);
-	CHECK_FALSE(studio::ViewportGuiControlsProbe::Dragging(editor));
-	CHECK(editor.Commands->Undoable().size() == 1);
-	editor.Universe->Enter(world, [&](const ecs::Store &store) {
-		const auto *element = store.Get<gui::Element>(frame);
-		REQUIRE(element != nullptr);
-		CHECK(element->Position.X.Offset == Catch::Approx(40.0f));
-		CHECK(element->Position.Y.Offset == Catch::Approx(25.0f));
-	});
+TEST_CASE("the command bar keeps dirt, redo and comparisons honest", "[studio][command]") {
+	SECTION("command bar marks saved content dirty even when scripts fail") {
+		using namespace engine;
+		studio::Editor editor;
+		editor.Universe = std::make_unique<world::Universe>();
+		world::WorldSettings settings;
+		settings.Name = core::Name("command.dirty");
+		const auto world = editor.Universe->Create(settings);
+		editor.Universe->Enter(world, [&](ecs::Store &store) { scene::InstallServices(store); });
+		studio::ViewportCameraProbe::PrepareCommand(editor, world);
+
+		CHECK(studio::ViewportCameraProbe::Command(editor, "print(workspace.Name)"));
+		CHECK_FALSE(studio::ViewportCameraProbe::Modified(editor));
+		CHECK(
+			studio::ViewportCameraProbe::Command(
+				editor, "local p = Instance.new('Part'); p.Name = 'Created'; p.Parent = workspace"
+			)
+		);
+		CHECK(studio::ViewportCameraProbe::Modified(editor));
+
+		studio::ViewportCameraProbe::ClearModified(editor);
+		CHECK_FALSE(
+			studio::ViewportCameraProbe::Command(editor, "workspace.Created.Name = 'Renamed'; error('stop')")
+		);
+		CHECK(studio::ViewportCameraProbe::Modified(editor));
+	}
+
+	SECTION("command queries preserve redo while edits discard it") {
+		using namespace engine;
+		studio::Editor editor;
+		editor.Universe = std::make_unique<world::Universe>();
+		world::WorldSettings settings;
+		settings.Name = core::Name("command.redo");
+		const auto world = editor.Universe->Create(settings);
+		editor.Universe->Enter(world, [&](ecs::Store &store) { scene::InstallServices(store); });
+		studio::ViewportCameraProbe::PrepareCommand(editor, world);
+		studio::ViewportCameraProbe::RecordPart(editor, world);
+		REQUIRE(studio::ViewportCameraProbe::Undo(editor));
+		REQUIRE(studio::ViewportCameraProbe::CanRedo(editor));
+		studio::ViewportCameraProbe::MarkModified(editor);
+
+		CHECK(studio::ViewportCameraProbe::Command(editor, "print(workspace.Name)"));
+		CHECK(studio::ViewportCameraProbe::CanRedo(editor));
+		CHECK(
+			studio::ViewportCameraProbe::Command(
+				editor, "local p = Instance.new('Part'); p.Parent = workspace"
+			)
+		);
+		CHECK_FALSE(studio::ViewportCameraProbe::CanRedo(editor));
+	}
+
+	SECTION("command edits invalidate an open comparison even when already modified") {
+		using namespace engine;
+		studio::Editor editor;
+		editor.Universe = std::make_unique<world::Universe>();
+		world::WorldSettings settings;
+		settings.Name = core::Name("command.diff");
+		const auto world = editor.Universe->Create(settings);
+		editor.Universe->Enter(world, [&](ecs::Store &store) { scene::InstallServices(store); });
+		studio::ViewportCameraProbe::PrepareCommand(editor, world);
+		studio::ViewportCameraProbe::MarkModified(editor);
+		studio::ViewportCameraProbe::PrepareDiff(editor);
+		CHECK(studio::ViewportCameraProbe::Command(editor, "print(workspace.Name)"));
+		CHECK(studio::ViewportCameraProbe::DiffLoaded(editor));
+		CHECK(
+			studio::ViewportCameraProbe::Command(
+				editor, "local p = Instance.new('Part'); p.Parent = workspace"
+			)
+		);
+		CHECK_FALSE(studio::ViewportCameraProbe::DiffLoaded(editor));
+	}
 }
 
 TEST_CASE(
-	"phone preview selects and resizes GUI in displayed coordinates", "[studio][viewports][gui][input]"
+	"an unpresented viewport projects through the camera of its displayed image",
+	"[studio][viewports][camera]"
 ) {
-	using namespace engine;
-	GuiContext context;
-	studio::Editor editor;
-	scene::RegisterSceneClasses();
-	gui::RegisterGuiClasses();
-	editor.Universe = std::make_unique<world::Universe>();
-	const auto world = editor.Universe->Create({.Name = core::Name("viewport.gui.phone")});
-	ecs::Entity frame;
-	editor.Universe->Enter(world, [&](ecs::Store &store) {
-		scene::InstallServices(store);
-		const auto screen = store.CreateInstance(gui::GuiClass("ScreenGui"), "Screen");
-		store.SetParent(screen, store.FindFirstRoot("StarterGui"));
-		frame = store.CreateInstance(gui::GuiClass("Frame"), "Frame");
-		store.SetParent(frame, screen);
-		auto element = *store.Get<gui::Element>(frame);
-		element.Position = {0.5f, 0.0f, 0.5f, 0.0f};
-		store.Set(frame, element);
-	});
-	studio::ViewportGuiControlsProbe::PrepareAuthoring(editor, world, frame);
-	studio::ViewportGuiControlsProbe::SetDevice(editor, "phone-notch");
-	const auto draw = [&](float x, float y, bool down) {
-		auto &io = ImGui::GetIO();
-		io.AddMousePosEvent(x, y);
-		io.AddMouseButtonEvent(ImGuiMouseButton_Left, down);
-		ImGui::NewFrame();
-		ImGui::SetNextWindowPos(ImVec2(0, 0), ImGuiCond_Always);
-		ImGui::SetNextWindowSize(ImVec2(400, 300), ImGuiCond_Always);
-		ImGui::Begin("Phone authoring");
-		ImGui::SetCursorScreenPos(ImVec2(20, 20));
-		ImGui::InvisibleButton("##surface", ImVec2(300, 220));
-		studio::ViewportGuiControlsProbe::DrawAuthoring(editor, world);
-		ImGui::End();
-		ImGui::Render();
-		studio::ViewportGuiControlsProbe::Apply(editor);
-	};
-	for (int idle = 0; idle < 3; ++idle)
-		draw(20, 20, false);
-	gui::Resolved resolved;
-	editor.Universe->Enter(world, [&](const ecs::Store &store) {
-		const auto *found = store.Get<gui::Resolved>(frame);
-		REQUIRE(found != nullptr);
-		resolved = *found;
-	});
-	const float scaleX = 300.0f / 390.0f;
-	const float scaleY = 220.0f / 844.0f;
-	const float centerX = 20.0f + (resolved.AbsolutePosition.X + resolved.AbsoluteSize.X * 0.5f) * scaleX;
-	const float centerY = 20.0f + (resolved.AbsolutePosition.Y + resolved.AbsoluteSize.Y * 0.5f) * scaleY;
-	studio::ViewportGuiControlsProbe::Pick(editor, centerX, centerY);
-	REQUIRE(studio::ViewportGuiControlsProbe::Selected(editor, frame));
-	const float handleX = 20.0f + (resolved.AbsolutePosition.X + resolved.AbsoluteSize.X) * scaleX;
-	const float handleY = 20.0f + (resolved.AbsolutePosition.Y + resolved.AbsoluteSize.Y) * scaleY;
-	draw(handleX, handleY, false);
-	draw(handleX, handleY, true);
-	REQUIRE(studio::ViewportGuiControlsProbe::Resizing(editor));
-	draw(handleX + 10.0f, handleY + 10.0f, true);
-	draw(handleX + 10.0f, handleY + 10.0f, false);
-	editor.Universe->Enter(world, [&](const ecs::Store &store) {
-		const auto *element = store.Get<gui::Element>(frame);
-		REQUIRE(element != nullptr);
-		CHECK(element->Size.X.Offset == Catch::Approx(113.0f));
-		CHECK(element->Size.Y.Offset == Catch::Approx(100.0f + 8440.0f / 220.0f));
-	});
-}
+	SECTION("overlay frame reset retains the camera of the displayed image") {
+		using namespace engine;
+		studio::Editor editor;
+		editor.Universe = std::make_unique<world::Universe>();
+		const auto world = editor.Universe->Create({.Name = core::Name("overlay.camera")});
+		const core::CFrame recorded(core::Vector3{2.0f, 3.0f, 4.0f});
+		studio::ViewportCameraProbe::ResetPresentedOverlay(editor, world, recorded);
+		studio::ViewportCameraProbe::SetOverlayRectangle(editor, 0, 0.0f, 0.0f, 800.0f, 400.0f, 800, 400);
+		const auto projection = studio::ViewportCameraProbe::Projection(editor, 0);
+		CHECK(projection.Eye == recorded.Position);
+		scene::Camera lens;
+		lens.FieldOfViewRadians = 0.5f;
+		const auto expected = scene::ResolveCamera(recorded, lens, 2.0f);
+		CHECK(projection.Matrix[0][0] == expected.ViewProjection[0][0]);
+	}
 
-TEST_CASE("viewport cancels spatial capture when its surface disappears", "[studio][viewports][gui][input]") {
-	using namespace engine;
-	scene::RegisterSceneClasses();
-	gui::RegisterGuiClasses();
-	ecs::Store store("viewport.gui.capture");
-	const auto workspace = scene::InstallServices(store);
-	gui::InstallGuiServices(store);
-	const auto surface = store.CreateInstance(gui::GuiClass("SurfaceGui"), "Surface");
-	store.SetParent(surface, workspace);
-	const auto button = store.CreateInstance(gui::GuiClass("TextButton"), "Button");
-	store.SetParent(button, surface);
-	gui::SpatialCanvas canvas;
-	canvas.Size = {100, 100};
-	canvas.Origin = {-1, 1, -5};
-	canvas.AxisX = {2, 0, 0};
-	canvas.AxisY = {0, -2, 0};
-	canvas.Normal = {0, 0, 1};
-	canvas.Visible = true;
-	canvas.Interactive = true;
-	store.Set(surface, canvas);
-	gui::Resolved resolved;
-	resolved.AbsoluteSize = {100, 100};
-	resolved.Clip = core::Rect{0, 0, 100, 100};
-	resolved.Rendered = true;
-	store.Set(button, resolved);
-	gui::DrawList list;
-	gui::DrawCommand command;
-	command.Source = button;
-	command.Collector = surface;
-	command.Spatial = true;
-	command.Bounds = resolved.Clip;
-	command.Clip = resolved.Clip;
-	list.Commands.push_back(command);
-	gui::Router router;
-	gui::Pointer pressed;
-	pressed.Position = {50, 50};
-	pressed.Collector = surface;
-	pressed.Down = true;
-	(void)router.Update(store, list, pressed);
-	REQUIRE(router.CapturedCollector(store) == surface);
+	SECTION("an unpresented viewport projects through its world camera lens") {
+		using namespace engine;
+		scene::RegisterSceneClasses();
+		studio::Editor editor;
+		editor.Universe = std::make_unique<world::Universe>();
+		const auto world = editor.Universe->Create({.Name = core::Name("overlay.world.camera")});
+		editor.Active = world;
+		editor.Universe->Enter(world, [&](ecs::Store &store) {
+			scene::InstallServices(store);
+			auto *lens = store.GetMutable<scene::Camera>(scene::WorldCameraOf(store));
+			REQUIRE(lens != nullptr);
+			lens->FieldOfViewRadians = 0.73f;
+			lens->NearPlane = 0.3f;
+			lens->FarPlane = 450.0f;
+		});
+		studio::ViewportCameraProbe::SetOverlayRectangle(editor, 0, 0, 0, 800, 400, 800, 400);
+		const auto projection = studio::ViewportCameraProbe::Projection(editor, 0);
+		CHECK(projection.FieldOfViewRadians == 0.73f);
+		CHECK(projection.Near == 0.3f);
+		CHECK(projection.Far == 450.0f);
+		const auto other = editor.Universe->Create({.Name = core::Name("overlay.other.camera")});
+		editor.Universe->Enter(other, [&](ecs::Store &store) {
+			scene::InstallServices(store);
+			auto *lens = store.GetMutable<scene::Camera>(scene::WorldCameraOf(store));
+			REQUIRE(lens != nullptr);
+			lens->FieldOfViewRadians = 0.91f;
+		});
+		editor.Active = other;
+		CHECK(studio::ViewportCameraProbe::Projection(editor, 0).FieldOfViewRadians == 0.91f);
+	}
 
-	gui::Screen screen;
-	screen.Width = 300;
-	screen.Height = 220;
-	gui::Pointer windowPointer;
-	windowPointer.Position = {150, 110};
-	windowPointer.ScreenOnly = true;
-	windowPointer.Down = true;
-	const auto captured = render::RouteGuiPointer(store, list, screen, router, windowPointer);
-	CHECK(captured.Collector == surface);
-	CHECK_FALSE(captured.Cancelled);
+	SECTION("an unpresented viewport projects from its followed camera") {
+		using namespace engine;
+		scene::RegisterSceneClasses();
+		studio::Editor editor;
+		editor.Universe = std::make_unique<world::Universe>();
+		const auto world = editor.Universe->Create({.Name = core::Name("overlay.follow.camera")});
+		editor.Active = world;
+		const core::CFrame followed(core::Vector3{13.0f, 7.0f, -5.0f});
+		ecs::Entity camera;
+		editor.Universe->Enter(world, [&](ecs::Store &store) {
+			scene::InstallServices(store);
+			camera = scene::WorldCameraOf(store);
+			REQUIRE(camera != ecs::NULL_ENTITY);
+			store.GetMutable<scene::Transform>(camera)->Frame = followed;
+			store.GetMutable<scene::Camera>(camera)->FieldOfViewRadians = 0.83f;
+		});
+		studio::ViewportCameraProbe::SetFollows(editor, camera, ecs::NULL_ENTITY);
+		studio::ViewportCameraProbe::SetOverlayRectangle(editor, 0, 0, 0, 800, 400, 800, 400);
+		const auto projection = studio::ViewportCameraProbe::Projection(editor, 0);
+		CHECK(projection.CameraFrame.Position == followed.Position);
+		CHECK(projection.FieldOfViewRadians == 0.83f);
+	}
 
-	store.Remove<gui::SpatialCanvas>(surface);
-	const auto cancelled = render::RouteGuiPointer(store, list, screen, router, windowPointer);
-	CHECK(cancelled.Cancelled);
-	CHECK_FALSE(cancelled.Inside);
-	const auto produced = router.Update(store, list, cancelled);
-	const std::vector<gui::GuiEvent> events(produced.begin(), produced.end());
-	CHECK(router.CapturedCollector(store) == ecs::NULL_ENTITY);
-	CHECK(std::none_of(events.begin(), events.end(), [](const gui::GuiEvent &event) {
-		return event.Kind == gui::EventKind::Activated;
-	}));
+	SECTION("an unpresented runtime viewport ignores an old follow lens") {
+		using namespace engine;
+		scene::RegisterSceneClasses();
+		studio::Editor editor;
+		editor.Universe = std::make_unique<world::Universe>();
+		const auto world = editor.Universe->Create({.Name = core::Name("overlay.runtime.camera")});
+		editor.Active = world;
+		editor.Runs.emplace_back().World = world;
+		ecs::Entity camera;
+		editor.Universe->Enter(world, [&](ecs::Store &store) {
+			camera = store.CreateInstance(scene::CameraClass(), "Follow");
+			REQUIRE(camera != ecs::NULL_ENTITY);
+			auto *lens = store.GetMutable<scene::Camera>(camera);
+			REQUIRE(lens != nullptr);
+			lens->FieldOfViewRadians = 0.83f;
+			CHECK(scene::WorldCameraOf(store) == ecs::NULL_ENTITY);
+		});
+		studio::ViewportCameraProbe::SetFollows(editor, camera, ecs::NULL_ENTITY);
+		studio::ViewportCameraProbe::SetOverlayRectangle(editor, 0, 0, 0, 800, 400, 800, 400);
+		const auto projection = studio::ViewportCameraProbe::Projection(editor, 0);
+		CHECK(projection.FieldOfViewRadians == scene::Camera{}.FieldOfViewRadians);
+	}
 }
 
 TEST_CASE(
@@ -3298,288 +2960,15 @@ entry.Parent = script.Parent
 	editor.Runs.clear();
 }
 
-TEST_CASE("a floating panel blocks viewport GUI wheel input", "[studio][viewports][gui][input]") {
-	using namespace engine;
-	GuiContext context;
-	studio::Editor editor;
-	scene::RegisterSceneClasses();
-	gui::RegisterGuiClasses();
-	editor.Universe = std::make_unique<world::Universe>();
-	world::WorldSettings settings;
-	settings.Name = core::Name("viewport.gui.occlusion");
-	const auto world = editor.Universe->Create(settings);
-	ecs::Entity frame;
-	editor.Universe->Enter(world, [&](ecs::Store &store) {
-		scene::InstallServices(store);
-		const auto screen = store.CreateInstance(gui::GuiClass("ScreenGui"), "Screen");
-		REQUIRE(store.SetParent(screen, store.FindFirstRoot("StarterGui")));
-		frame = store.CreateInstance(gui::GuiClass("ScrollingFrame"), "Scroll");
-		REQUIRE(store.SetParent(frame, screen));
-	});
-
-	const auto draw = [&](int cover, bool nested, float wheel) {
-		auto &io = ImGui::GetIO();
-		io.AddMousePosEvent(60, 60);
-		if (wheel != 0.0f) io.AddMouseWheelEvent(0.0f, wheel);
-		ImGui::NewFrame();
-		ImGui::SetNextWindowPos(ImVec2(0, 0), ImGuiCond_Always);
-		ImGui::SetNextWindowSize(ImVec2(400, 300), ImGuiCond_Always);
-		ImGui::Begin("viewport");
-		ImGui::SetCursorScreenPos(ImVec2(20, 20));
-		if (nested) ImGui::BeginChild("viewport child", ImVec2(300, 220));
-		ImGui::InvisibleButton("##surface", ImVec2(300, 220));
-		studio::ViewportGuiControlsProbe::DrawInput(editor, world);
-		if (nested) ImGui::EndChild();
-		if (cover == 2) {
-			ImGui::SetCursorScreenPos(ImVec2(30, 30));
-			ImGui::BeginChild(
-				"panel child", ImVec2(160, 160), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollWithMouse
-			);
-			ImGui::TextUnformatted("Cover");
-			ImGui::EndChild();
-		}
-		ImGui::End();
-		if (cover == 1) {
-			ImGui::SetNextWindowPos(ImVec2(30, 30), ImGuiCond_Always);
-			ImGui::SetNextWindowSize(ImVec2(160, 160), ImGuiCond_Always);
-			ImGui::Begin("floating panel", nullptr, ImGuiWindowFlags_NoScrollWithMouse);
-			ImGui::TextUnformatted("Cover");
-			ImGui::End();
-		}
-		ImGui::Render();
-	};
-	const auto position = [&] {
-		float result = 0.0f;
-		editor.Universe->Enter(world, [&](const ecs::Store &store) {
-			const auto *scroll = store.Get<gui::Scrolling>(frame);
-			REQUIRE(scroll != nullptr);
-			result = scroll->CanvasPosition.Y;
-		});
-		return result;
-	};
-	for (int idle = 0; idle < 3; ++idle)
-		draw(0, false, 0.0f);
-	draw(0, false, -1.0f);
-	REQUIRE(position() > 0.0f);
-	const float before = position();
-	for (int idle = 0; idle < 3; ++idle)
-		draw(1, false, 0.0f);
-	draw(1, false, -1.0f);
-	CHECK(position() == before);
-	for (int idle = 0; idle < 3; ++idle)
-		draw(2, false, 0.0f);
-	draw(2, false, -1.0f);
-	CHECK(position() == before);
-	editor.Universe->Enter(world, [&](ecs::Store &store) {
-		auto *scroll = store.GetMutable<gui::Scrolling>(frame);
-		REQUIRE(scroll != nullptr);
-		scroll->CanvasPosition.Y = 0.0f;
-	});
-	for (int idle = 0; idle < 3; ++idle)
-		draw(0, true, 0.0f);
-	draw(0, true, -1.0f);
-	CHECK(position() > 0.0f);
-}
-
-TEST_CASE(
-	"typing in a viewport text box does not drive or frame the editor camera",
-	"[studio][viewports][gui][input]"
-) {
-	using namespace engine;
-	GuiContext context;
-	studio::Editor editor;
-	scene::RegisterSceneClasses();
-	gui::RegisterGuiClasses();
-	editor.Universe = std::make_unique<world::Universe>();
-	world::WorldSettings settings;
-	settings.Name = core::Name("viewport.typing.camera");
-	const auto world = editor.Universe->Create(settings);
-	ecs::Entity part;
-	ecs::Entity box;
-	editor.Universe->Enter(world, [&](ecs::Store &store) {
-		scene::InstallServices(store);
-		gui::InstallGuiServices(store);
-		part = store.CreateInstance(scene::PartClass(), "Target");
-		REQUIRE(store.SetParent(part, scene::WorkspaceOf(store)));
-		const auto screen = store.CreateInstance(gui::GuiClass("ScreenGui"), "Screen");
-		REQUIRE(store.SetParent(screen, store.FindFirstRoot("StarterGui")));
-		box = store.CreateInstance(gui::GuiClass("TextBox"), "Entry");
-		REQUIRE(store.SetParent(box, screen));
-		REQUIRE(gui::Focus(store, box));
-	});
-	studio::ViewportCameraProbe::PrepareTypingCamera(editor, world, part);
-	const auto frame = [&](const char *text) {
-		ImGui::GetIO().AddMousePosEvent(60, 60);
-		ImGui::GetIO().AddInputCharactersUTF8(text);
-		ImGui::NewFrame();
-		ImGui::SetNextWindowPos(ImVec2(0, 0), ImGuiCond_Always);
-		ImGui::SetNextWindowSize(ImVec2(400, 300), ImGuiCond_Always);
-		ImGui::Begin("authoring input");
-		ImGui::SetCursorScreenPos(ImVec2(20, 20));
-		ImGui::InvisibleButton("##surface", ImVec2(300, 220));
-		studio::ViewportGuiControlsProbe::DrawInput(editor, world);
-		ImGui::End();
-		studio::ViewportCameraProbe::Drive(editor);
-		const bool captured = studio::ViewportCameraProbe::TextInputCaptured(editor);
-		ImGui::Render();
-		return captured;
-	};
-	REQUIRE(frame(""));
-	auto &io = ImGui::GetIO();
-	const auto beforeW = studio::ViewportCameraProbe::Camera(editor).Position;
-	io.AddKeyEvent(ImGuiKey_W, true);
-	CHECK(frame("w"));
-	CHECK(studio::ViewportCameraProbe::Camera(editor).Position == beforeW);
-	io.AddKeyEvent(ImGuiKey_W, false);
-	frame("");
-	const auto beforeF = studio::ViewportCameraProbe::Camera(editor).Position;
-	io.AddKeyEvent(ImGuiKey_F, true);
-	CHECK(frame("f"));
-	CHECK(studio::ViewportCameraProbe::Camera(editor).Position == beforeF);
-	io.AddKeyEvent(ImGuiKey_F, false);
-	frame("");
-	editor.Universe->Enter(world, [&](ecs::Store &store) {
-		const auto *label = store.Get<gui::Label>(box);
-		REQUIRE(label != nullptr);
-		CHECK(label->Text == "wf");
-		REQUIRE(gui::Focus(store, ecs::NULL_ENTITY));
-	});
-	const auto beforeControl = studio::ViewportCameraProbe::Camera(editor).Position;
-	io.AddKeyEvent(ImGuiKey_W, true);
-	CHECK_FALSE(frame(""));
-	CHECK(studio::ViewportCameraProbe::Camera(editor).Position != beforeControl);
-	io.AddKeyEvent(ImGuiKey_W, false);
-	frame("");
-	const auto beforeFrameControl = studio::ViewportCameraProbe::Camera(editor).Position;
-	io.AddKeyEvent(ImGuiKey_F, true);
-	CHECK_FALSE(frame(""));
-	CHECK(studio::ViewportCameraProbe::Camera(editor).Position != beforeFrameControl);
-	io.AddKeyEvent(ImGuiKey_F, false);
-	frame("");
-}
-
-TEST_CASE(
-	"game UI uses each panel's logical size instead of its GPU allocation", "[studio][viewports][gui]"
-) {
-	const studio::ViewportCanvas left = CanvasForViewport(12.0f, 30.0f, 841.0f, 674.0f, 432.0f, 367.0f);
-	CHECK(left.Width == 841.0f);
-	CHECK(left.Height == 674.0f);
-	CHECK(left.PointerX == 420.0f);
-	CHECK(left.PointerY == 337.0f);
-
-	const studio::ViewportCanvas right = CanvasForViewport(853.0f, 30.0f, 729.0f, 674.0f, 1217.5f, 367.0f);
-	CHECK(right.Width == 729.0f);
-	CHECK(right.Height == 674.0f);
-	CHECK(right.PointerX == 364.5f);
-	CHECK(right.PointerY == 337.0f);
-}
-
-TEST_CASE("each viewport has an explicit game UI owner", "[studio][viewports][gui]") {
-	// Two edit viewports may both author the template. A client viewport owns
-	// its PlayerGui, while the running server view has neither UI nor input.
-	CHECK(ViewportGuiSourceFor(false, false) == ViewportGuiSource::StarterGui);
-	CHECK(ViewportGuiSourceFor(false, true) == ViewportGuiSource::PlayerGui);
-	CHECK(ViewportGuiSourceFor(true, false) == ViewportGuiSource::None);
-	CHECK(ViewportGuiSourceFor(true, true) == ViewportGuiSource::PlayerGui);
-}
-
-TEST_CASE("runtime worlds keep separate generated cameras", "[studio][viewports][camera]") {
-	engine::scene::RegisterSceneClasses();
-	engine::ecs::Store server("viewport_runtime_server");
-	engine::ecs::Store client("viewport_runtime_client");
-	engine::scene::InstallServices(server);
-	engine::scene::InstallServices(client);
-
-	ViewportCameraPose serverPose = DefaultViewportCamera();
-	serverPose.Frame.Position = {10.0f, 20.0f, 30.0f};
-	ViewportCameraPose clientPose = DefaultViewportCamera();
-	clientPose.Frame.Position = {-10.0f, 4.0f, 8.0f};
-
-	const engine::ecs::Entity serverCamera = CreateRuntimeCamera(server, serverPose);
-	const engine::ecs::Entity clientCamera = CreateRuntimeCamera(client, clientPose);
-	REQUIRE(serverCamera != engine::ecs::NULL_ENTITY);
-	REQUIRE(clientCamera != engine::ecs::NULL_ENTITY);
-	CHECK(RuntimeCameraOf(server) == serverCamera);
-	CHECK(RuntimeCameraOf(client) == clientCamera);
-	CHECK(server.Get<engine::scene::Transform>(serverCamera)->Frame.Position == serverPose.Frame.Position);
-	CHECK(client.Get<engine::scene::Transform>(clientCamera)->Frame.Position == clientPose.Frame.Position);
-	CHECK(server.Get<engine::scene::TransientComponent>(serverCamera) != nullptr);
-	CHECK(client.Get<engine::scene::TransientComponent>(clientCamera) != nullptr);
-	CHECK(engine::ecs::Store::IsPredicted(serverCamera));
-	CHECK(engine::ecs::Store::IsPredicted(clientCamera));
-	CHECK(server.InstanceNameOf(serverCamera) == engine::core::Name("Camera"));
-	CHECK(client.InstanceNameOf(clientCamera) == engine::core::Name("Camera"));
-	CHECK(server.Has<engine::ecs::ClientLocal>(serverCamera));
-	CHECK(client.Has<engine::ecs::ClientLocal>(clientCamera));
-}
-
-TEST_CASE("editor viewports share their world's camera", "[studio][viewports][camera]") {
-	engine::scene::RegisterSceneClasses();
-	studio::Editor editor;
-	editor.Universe = std::make_unique<engine::world::Universe>();
-	const WorldId world = editor.Universe->Create({.Name = engine::core::Name("ViewportCameraWorld")});
-	const engine::core::CFrame authored(engine::core::Vector3{42.0f, 7.0f, -5.0f});
-	editor.Universe->Enter(world, [&](engine::ecs::Store &store) {
-		engine::scene::InstallServices(store);
-		store.GetMutable<engine::scene::Transform>(engine::scene::WorldCameraOf(store))->Frame = authored;
-	});
-
-	const auto cameras = studio::ViewportCameraProbe::CreateTwo(editor, world);
-	REQUIRE(cameras[0] != engine::ecs::NULL_ENTITY);
-	REQUIRE(cameras[1] != engine::ecs::NULL_ENTITY);
-	CHECK(cameras[0] == cameras[1]);
-	studio::ViewportCameraProbe::SetFieldOfView(editor, 0, 0.7f);
-	CHECK(studio::ViewportCameraProbe::CreateTwo(editor, world) == cameras);
-	const auto child =
-		studio::ViewportCameraProbe::Insert(editor, world, engine::scene::PartClass(), cameras[0]);
-	REQUIRE(child != engine::ecs::NULL_ENTITY);
-	editor.Universe->Enter(world, [&](const engine::ecs::Store &store) {
-		CHECK_FALSE(engine::ecs::Store::IsPredicted(child));
-		CHECK_FALSE(store.Has<engine::ecs::ClientLocal>(child));
-		CHECK(store.ParentOf(child) == cameras[0]);
-		CHECK(store.Get<engine::scene::Camera>(cameras[0])->FieldOfViewRadians == 0.7f);
-		CHECK(store.Get<engine::scene::Transform>(cameras[0])->Frame.Position == authored.Position);
-		for (const auto camera : cameras) {
-			CHECK_FALSE(engine::ecs::Store::IsPredicted(camera));
-			CHECK(store.InstanceNameOf(camera) == engine::core::Name("Camera"));
-			CHECK_FALSE(store.Has<engine::ecs::ClientLocal>(camera));
-			CHECK_FALSE(store.Has<engine::scene::TransientComponent>(camera));
-		}
-	});
-	studio::ViewportCameraProbe::Release(editor, 0);
-	studio::ViewportCameraProbe::Release(editor, 1);
-	editor.Universe->Enter(world, [&](const engine::ecs::Store &store) {
-		CHECK(store.Alive(cameras[0]));
-		CHECK(store.Resource<engine::scene::ActiveCamera>()->Entity == cameras[0]);
-	});
-	engine::scene::Camera borrowedLens;
-	borrowedLens.FieldOfViewRadians = 1.1f;
-	const auto borrowed = studio::ViewportCameraProbe::Borrow(editor, world, borrowedLens);
-	REQUIRE(borrowed != engine::ecs::NULL_ENTITY);
-	CHECK(borrowed != cameras[0]);
-	editor.Universe->Enter(world, [&](const engine::ecs::Store &store) {
-		CHECK(store.ParentOf(borrowed) == engine::ecs::NULL_ENTITY);
-		CHECK(store.Get<engine::scene::Camera>(borrowed)->FieldOfViewRadians == 1.1f);
-		CHECK(store.Get<engine::scene::Camera>(cameras[0])->FieldOfViewRadians == 0.7f);
-	});
-	studio::ViewportCameraProbe::Release(editor, 0);
-	editor.Universe->Enter(world, [&](const engine::ecs::Store &store) {
-		CHECK_FALSE(store.Alive(borrowed));
-		CHECK(store.Resource<engine::scene::ActiveCamera>()->Entity == cameras[0]);
-	});
-
-	studio::ViewportCameraProbe::SetFollows(editor, cameras[0], cameras[1]);
-	CHECK(studio::ViewportCameraProbe::Follows(editor) == cameras);
-}
-
 TEST_CASE(
 	"authored field of view reaches each viewport render projection",
 	"[studio][viewports][camera][render][gpu]"
 ) {
 	studio::Editor editor;
 	REQUIRE(studio::ViewportCameraProbe::Initialise(editor, 2));
+	studio::ViewportCameraProbe::ShowSecondWorld(editor);
 
-	// Start-up panels show different worlds, so each projects its own world camera.
+	// The panels show different worlds, so each projects its own world camera.
 	studio::ViewportCameraProbe::Present(editor, 0);
 	studio::ViewportCameraProbe::Present(editor, 1);
 	studio::ViewportCameraProbe::SetFieldOfView(editor, 0, 0.61f);
@@ -3940,214 +3329,177 @@ TEST_CASE(
 	CHECK(overlayPoint.y == recordedPoint.y);
 }
 
-TEST_CASE("viewport target ceilings preserve the panel aspect", "[studio][viewports][render]") {
-	const studio::ViewportTargetSize wide = ResolveViewportTargetSize(3200, 1200, 0, 0, 1920, 1080);
-	CHECK(wide.Width == 1920);
-	CHECK(wide.Height == 720);
+TEST_CASE(
+	"viewport render targets keep the panel aspect within their ceilings",
+	"[studio][viewports][render][overlay]"
+) {
+	SECTION("viewport target ceilings preserve the panel aspect") {
+		const studio::ViewportTargetSize wide = ResolveViewportTargetSize(3200, 1200, 0, 0, 1920, 1080);
+		CHECK(wide.Width == 1920);
+		CHECK(wide.Height == 720);
 
-	const studio::ViewportTargetSize tall = ResolveViewportTargetSize(900, 2400, 0, 0, 1920, 1080);
-	CHECK(tall.Width == 405);
-	CHECK(tall.Height == 1080);
+		const studio::ViewportTargetSize tall = ResolveViewportTargetSize(900, 2400, 0, 0, 1920, 1080);
+		CHECK(tall.Width == 405);
+		CHECK(tall.Height == 1080);
 
-	const studio::ViewportTargetSize unbounded =
-		ResolveViewportTargetSize(UINT32_MAX, UINT32_MAX, 0, 0, 0, 0);
-	CHECK(unbounded.Width == UINT32_MAX);
-	CHECK(unbounded.Height == UINT32_MAX);
-}
+		const studio::ViewportTargetSize unbounded =
+			ResolveViewportTargetSize(UINT32_MAX, UINT32_MAX, 0, 0, 0, 0);
+		CHECK(unbounded.Width == UINT32_MAX);
+		CHECK(unbounded.Height == UINT32_MAX);
+	}
 
-TEST_CASE("wireframe toggle sits below the viewport direction gizmo", "[studio][viewports][overlay]") {
-	const studio::ViewportDirectionControls controls =
-		ResolveViewportDirectionControls(100.0f, 50.0f, 800.0f, 1.0f);
+	SECTION("crossing either viewport ceiling scales both axes together") {
+		const studio::ViewportTargetSize horizontal = ResolveViewportTargetSize(2400, 720, 0, 0, 1920, 1080);
+		CHECK(horizontal.Width == 1920);
+		CHECK(horizontal.Height == 576);
 
-	CHECK(controls.CentreX == 852.0f);
-	CHECK(controls.CentreY == 98.0f);
-	CHECK(controls.WireframeTop > controls.CentreY + controls.Radius);
-	CHECK((controls.WireframeLeft + controls.WireframeRight) * 0.5f == controls.CentreX);
-	CHECK(controls.WireframeRight - controls.WireframeLeft == 88.0f);
-	CHECK(controls.WireframeBottom - controls.WireframeTop == 24.0f);
-	CHECK(controls.WireframeContains(controls.CentreX, controls.WireframeTop));
-	CHECK_FALSE(controls.WireframeContains(controls.WireframeRight + 1.0f, controls.WireframeTop));
-}
+		const studio::ViewportTargetSize vertical = ResolveViewportTargetSize(720, 1350, 0, 0, 1920, 1080);
+		CHECK(vertical.Width == 576);
+		CHECK(vertical.Height == 1080);
+	}
 
-TEST_CASE("wireframe toggle follows Studio interface scale", "[studio][viewports][overlay]") {
-	const studio::ViewportDirectionControls controls =
-		ResolveViewportDirectionControls(0.0f, 0.0f, 1000.0f, 2.0f);
+	SECTION("explicit camera image sizes remain one bounded pair") {
+		const studio::ViewportTargetSize capture =
+			ResolveViewportTargetSize(800, 600, 4000, 1000, 1920, 1080);
+		CHECK(capture.Width == 1920);
+		CHECK(capture.Height == 480);
 
-	CHECK(controls.Radius == 56.0f);
-	CHECK(controls.WireframeRight - controls.WireframeLeft == 176.0f);
-	CHECK(controls.WireframeBottom - controls.WireframeTop == 48.0f);
-}
+		// An incomplete override is ignored as a pair, matching Camera's contract.
+		const studio::ViewportTargetSize incomplete =
+			ResolveViewportTargetSize(800, 600, 4000, 0, 1920, 1080);
+		CHECK(incomplete.Width == 800);
+		CHECK(incomplete.Height == 600);
+	}
 
-TEST_CASE("crossing either viewport ceiling scales both axes together", "[studio][viewports][render]") {
-	const studio::ViewportTargetSize horizontal = ResolveViewportTargetSize(2400, 720, 0, 0, 1920, 1080);
-	CHECK(horizontal.Width == 1920);
-	CHECK(horizontal.Height == 576);
+	SECTION("each viewport resolves its own target extent") {
+		const studio::ViewportTargetSize left = ResolveViewportTargetSize(1050, 507, 0, 0, 1920, 1080);
+		const studio::ViewportTargetSize right = ResolveViewportTargetSize(729, 674, 0, 0, 1920, 1080);
 
-	const studio::ViewportTargetSize vertical = ResolveViewportTargetSize(720, 1350, 0, 0, 1920, 1080);
-	CHECK(vertical.Width == 576);
-	CHECK(vertical.Height == 1080);
-}
+		CHECK(left.Width == 1050);
+		CHECK(left.Height == 507);
+		CHECK(right.Width == 729);
+		CHECK(right.Height == 674);
+	}
 
-TEST_CASE("explicit camera image sizes remain one bounded pair", "[studio][viewports][render]") {
-	const studio::ViewportTargetSize capture = ResolveViewportTargetSize(800, 600, 4000, 1000, 1920, 1080);
-	CHECK(capture.Width == 1920);
-	CHECK(capture.Height == 480);
+	SECTION("wireframe toggle sits below the viewport direction gizmo") {
+		const studio::ViewportDirectionControls controls =
+			ResolveViewportDirectionControls(100.0f, 50.0f, 800.0f, 1.0f);
 
-	// An incomplete override is ignored as a pair, matching Camera's contract.
-	const studio::ViewportTargetSize incomplete = ResolveViewportTargetSize(800, 600, 4000, 0, 1920, 1080);
-	CHECK(incomplete.Width == 800);
-	CHECK(incomplete.Height == 600);
-}
+		CHECK(controls.CentreX == 852.0f);
+		CHECK(controls.CentreY == 98.0f);
+		CHECK(controls.WireframeTop > controls.CentreY + controls.Radius);
+		CHECK((controls.WireframeLeft + controls.WireframeRight) * 0.5f == controls.CentreX);
+		CHECK(controls.WireframeRight - controls.WireframeLeft == 88.0f);
+		CHECK(controls.WireframeBottom - controls.WireframeTop == 24.0f);
+		CHECK(controls.WireframeContains(controls.CentreX, controls.WireframeTop));
+		CHECK_FALSE(controls.WireframeContains(controls.WireframeRight + 1.0f, controls.WireframeTop));
+	}
 
-TEST_CASE("each viewport resolves its own target extent", "[studio][viewports][render]") {
-	const studio::ViewportTargetSize left = ResolveViewportTargetSize(1050, 507, 0, 0, 1920, 1080);
-	const studio::ViewportTargetSize right = ResolveViewportTargetSize(729, 674, 0, 0, 1920, 1080);
+	SECTION("wireframe toggle follows Studio interface scale") {
+		const studio::ViewportDirectionControls controls =
+			ResolveViewportDirectionControls(0.0f, 0.0f, 1000.0f, 2.0f);
 
-	CHECK(left.Width == 1050);
-	CHECK(left.Height == 507);
-	CHECK(right.Width == 729);
-	CHECK(right.Height == 674);
-}
-
-TEST_CASE("a world already on screen is found rather than opened twice", "[studio][viewports]") {
-	const std::array<PanelView, 2> panels{PanelView{CLIENT, true}, PanelView{OTHER, true}};
-
-	// The extra that is pinned to it. Index 1 here is panel 2, which is the
-	// numbering `Editor::ExtraAt` uses and the one an off-by-one would swap.
-	CHECK(ChooseViewportFor(CLIENT, SCENE, true, panels) == 1);
-	CHECK(ChooseViewportFor(OTHER, SCENE, true, panels) == 2);
-
-	// The main panel, which is not pinned to anything - it draws the active
-	// scene, so "showing SCENE" is a fact about `mainWorld` rather than about
-	// the panel.
-	CHECK(ChooseViewportFor(SCENE, SCENE, true, panels) == 0);
-
-	// **Closed and it is still the panel this world belongs in.** A server view
-	// shut from its title bar comes back as the main panel rather than as an
-	// extra pinned over the top of it, which is the whole reason the closed case
-	// is separate from the free-panel search below.
-	CHECK(ChooseViewportFor(SCENE, SCENE, false, panels) == 0);
-
-	// And nothing has a panel for a world that is not one.
-	CHECK(ChooseViewportFor(WorldId{}, SCENE, true, panels) == NO_VIEWPORT);
-}
-
-TEST_CASE("a panel somebody pinned is never taken", "[studio][viewports]") {
-	// One free panel: closed. A closed panel is free whatever it is pinned to -
-	// nobody is looking at it.
-	const std::array<PanelView, 3> panels{
-		PanelView{OTHER, true}, PanelView{CLIENT, false}, PanelView{SCENE, true}
-	};
-
-	// **Not panel 1 and not panel 3**, which are showing scenes of their own,
-	// and not the main panel, which is showing a third.
-	CHECK(ChooseViewportFor(WorldId{7}, SCENE, true, panels) == 2);
-
-	// An open panel following the active scene rather than pinned to one is
-	// free too: nobody has said it must show anything in particular.
-	const std::array<PanelView, 2> loose{PanelView{OTHER, true}, PanelView{WorldId{}, true}};
-	CHECK(ChooseViewportFor(CLIENT, SCENE, true, loose) == 2);
-
-	// With every panel spoken for the honest answer is "make one" rather than
-	// evicting somebody - `Editor::ShowWorldInViewport` is what mints it.
-	const std::array<PanelView, 2> full{PanelView{OTHER, true}, PanelView{CLIENT, true}};
-	CHECK(ChooseViewportFor(WorldId{7}, SCENE, true, full) == NO_VIEWPORT);
-
-	// Including when there are no extras at all, which is what a fresh editor
-	// with one panel open looks like.
-	CHECK(ChooseViewportFor(CLIENT, SCENE, true, std::span<const PanelView>{}) == NO_VIEWPORT);
-}
-
-TEST_CASE("new worlds start above the scene looking at the origin", "[studio][viewports][camera]") {
-	const ViewportCameraPose pose = DefaultViewportCamera();
-	CHECK(pose.Frame.Position == engine::core::Vector3{0.0f, 30.0f, 30.0f});
-	CHECK(pose.Frame.LookVector().Dot((engine::core::Vector3::Zero - pose.Frame.Position).Unit()) > 0.9999f);
-	const engine::core::CFrame rebuilt = engine::core::CFrame::Angles(pose.Pitch, pose.Yaw, 0.0f);
-	CHECK(rebuilt.LookVector().Dot(pose.Frame.LookVector()) > 0.9999f);
-}
-
-TEST_CASE("fly movement uses the camera's full basis", "[studio][viewports][camera]") {
-	const engine::core::CFrame rotation = engine::core::CFrame::Angles(0.65f, -0.4f, 0.0f);
-
-	CHECK(CameraRelativeMovement(rotation, 1.0f, 0.0f, 0.0f) == rotation.LookVector());
-	CHECK(CameraRelativeMovement(rotation, 0.0f, 1.0f, 0.0f) == rotation.RightVector());
-	CHECK(CameraRelativeMovement(rotation, 0.0f, 0.0f, 1.0f) == rotation.UpVector());
-	CHECK(CameraRelativeMovement(rotation, 0.0f, 0.0f, -1.0f) == rotation.UpVector() * -1.0f);
-
-	const engine::core::Vector3 combined = CameraRelativeMovement(rotation, 1.0f, -1.0f, 1.0f);
-	CHECK(combined == rotation.LookVector() - rotation.RightVector() + rotation.UpVector());
-}
-
-TEST_CASE("selecting the current direction gizmo axis flips the view", "[studio][viewports][camera]") {
-	using engine::core::CFrame;
-	using engine::core::Vector3;
-
-	const Vector3 position{4.0f, 5.0f, 6.0f};
-	const std::array<Vector3, 3> axes{Vector3::XAxis, Vector3::YAxis, Vector3::ZAxis};
-	const std::array<Vector3, 3> upDirections{Vector3::YAxis, Vector3::ZAxis, Vector3::YAxis};
-
-	for (size_t index = 0; index < axes.size(); index++) {
-		const CFrame positive = CFrame::LookAt(position, position + axes[index], upDirections[index]);
-		const CFrame negative = SnapViewportCameraDirection(positive, axes[index]);
-		CHECK(negative.Position == position);
-		CHECK(negative.LookVector().Dot(-axes[index]) > 0.9999f);
-		CHECK(negative.UpVector().Dot(positive.UpVector()) > 0.9999f);
-
-		const CFrame positiveAgain = SnapViewportCameraDirection(negative, axes[index]);
-		CHECK(positiveAgain.Position == position);
-		CHECK(positiveAgain.LookVector().Dot(axes[index]) > 0.9999f);
-		CHECK(positiveAgain.UpVector().Dot(negative.UpVector()) > 0.9999f);
+		CHECK(controls.Radius == 56.0f);
+		CHECK(controls.WireframeRight - controls.WireframeLeft == 176.0f);
+		CHECK(controls.WireframeBottom - controls.WireframeTop == 48.0f);
 	}
 }
 
-TEST_CASE("each viewport remembers an independent camera per world", "[studio][viewports][camera]") {
-	ViewportCameraMemory left;
-	ViewportCameraMemory right;
-	ViewportCameraPose leftPose = DefaultViewportCamera();
-	ViewportCameraPose rightPose = DefaultViewportCamera();
-	left.Use(SCENE, leftPose);
-	right.Use(SCENE, rightPose);
+TEST_CASE("a world on screen is found again and a pinned panel is never taken", "[studio][viewports]") {
+	SECTION("a world already on screen is found rather than opened twice") {
+		const std::array<PanelView, 2> panels{PanelView{CLIENT, true}, PanelView{OTHER, true}};
 
-	leftPose.Frame.Position = {1.0f, 2.0f, 3.0f};
-	leftPose.Yaw = 0.25f;
-	left.Use(OTHER, leftPose);
-	CHECK(leftPose.Frame.Position == engine::core::Vector3{0.0f, 30.0f, 30.0f});
+		// The extra that is pinned to it. Index 1 here is panel 2, which is the
+		// numbering `Editor::ExtraAt` uses and the one an off-by-one would swap.
+		CHECK(ChooseViewportFor(CLIENT, SCENE, true, panels) == 1);
+		CHECK(ChooseViewportFor(OTHER, SCENE, true, panels) == 2);
 
-	rightPose.Frame.Position = {40.0f, 50.0f, 60.0f};
-	right.Use(OTHER, rightPose);
-	left.Use(SCENE, leftPose);
-	right.Use(SCENE, rightPose);
+		// The main panel, which is not pinned to anything - it draws the active
+		// scene, so "showing SCENE" is a fact about `mainWorld` rather than about
+		// the panel.
+		CHECK(ChooseViewportFor(SCENE, SCENE, true, panels) == 0);
 
-	CHECK(leftPose.Frame.Position == engine::core::Vector3{1.0f, 2.0f, 3.0f});
-	CHECK(leftPose.Yaw == 0.25f);
-	CHECK(rightPose.Frame.Position == engine::core::Vector3{40.0f, 50.0f, 60.0f});
+		// **Closed and it is still the panel this world belongs in.** A server view
+		// shut from its title bar comes back as the main panel rather than as an
+		// extra pinned over the top of it, which is the whole reason the closed case
+		// is separate from the free-panel search below.
+		CHECK(ChooseViewportFor(SCENE, SCENE, false, panels) == 0);
 
-	// Closing a panel has no world to use, but it must retain the pose of the
-	// world that was visible. Reopening the same world restores that pose from
-	// session memory rather than starting a new camera.
-	leftPose.Frame.Position = {7.0f, 8.0f, 9.0f};
-	left.Use(WorldId{}, leftPose);
-	leftPose = DefaultViewportCamera();
-	left.Use(SCENE, leftPose);
-	CHECK(leftPose.Frame.Position == engine::core::Vector3{7.0f, 8.0f, 9.0f});
+		// And nothing has a panel for a world that is not one.
+		CHECK(ChooseViewportFor(WorldId{}, SCENE, true, panels) == NO_VIEWPORT);
+	}
+
+	SECTION("a panel somebody pinned is never taken") {
+		// One free panel: closed. A closed panel is free whatever it is pinned to -
+		// nobody is looking at it.
+		const std::array<PanelView, 3> panels{
+			PanelView{OTHER, true}, PanelView{CLIENT, false}, PanelView{SCENE, true}
+		};
+
+		// **Not panel 1 and not panel 3**, which are showing scenes of their own,
+		// and not the main panel, which is showing a third.
+		CHECK(ChooseViewportFor(WorldId{7}, SCENE, true, panels) == 2);
+
+		// An open panel following the active scene rather than pinned to one is
+		// free too: nobody has said it must show anything in particular.
+		const std::array<PanelView, 2> loose{PanelView{OTHER, true}, PanelView{WorldId{}, true}};
+		CHECK(ChooseViewportFor(CLIENT, SCENE, true, loose) == 2);
+
+		// With every panel spoken for the honest answer is "make one" rather than
+		// evicting somebody - `Editor::ShowWorldInViewport` is what mints it.
+		const std::array<PanelView, 2> full{PanelView{OTHER, true}, PanelView{CLIENT, true}};
+		CHECK(ChooseViewportFor(WorldId{7}, SCENE, true, full) == NO_VIEWPORT);
+
+		// Including when there are no extras at all, which is what a fresh editor
+		// with one panel open looks like.
+		CHECK(ChooseViewportFor(CLIENT, SCENE, true, std::span<const PanelView>{}) == NO_VIEWPORT);
+	}
 }
 
-TEST_CASE("GUI preview profiles resolve viewer-local screen metrics", "[studio][viewports]") {
-	studio::GuiPreviewSettings phone;
-	phone.Device.Select(*studio::FindDevicePreset("phone-notch"));
-	phone.InterfaceScale = 1.5f;
-	phone.TextScale = 1.25f;
-	const engine::gui::Screen screen = studio::ResolveGuiPreviewScreen(phone, 800.0f, 600.0f);
-	CHECK(screen.Width == 390.0f);
-	CHECK(screen.Height == 844.0f);
-	CHECK(screen.SafeArea.Top == 47.0f);
-	CHECK(screen.InterfaceScale == 1.5f);
-	CHECK(screen.TextScale == 1.25f);
-	CHECK(phone.State == studio::GuiPreviewState::None);
-	studio::GuiPreviewSettings secondViewport;
-	secondViewport.State = studio::GuiPreviewState::Pressed;
-	CHECK(phone.State == studio::GuiPreviewState::None);
-	CHECK(secondViewport.State == studio::GuiPreviewState::Pressed);
+TEST_CASE(
+	"each viewport owns its game UI at its logical size and preview profile", "[studio][viewports][gui]"
+) {
+	SECTION("game UI uses each panel's logical size instead of its GPU allocation") {
+		const studio::ViewportCanvas left = CanvasForViewport(12.0f, 30.0f, 841.0f, 674.0f, 432.0f, 367.0f);
+		CHECK(left.Width == 841.0f);
+		CHECK(left.Height == 674.0f);
+		CHECK(left.PointerX == 420.0f);
+		CHECK(left.PointerY == 337.0f);
+
+		const studio::ViewportCanvas right =
+			CanvasForViewport(853.0f, 30.0f, 729.0f, 674.0f, 1217.5f, 367.0f);
+		CHECK(right.Width == 729.0f);
+		CHECK(right.Height == 674.0f);
+		CHECK(right.PointerX == 364.5f);
+		CHECK(right.PointerY == 337.0f);
+	}
+
+	SECTION("each viewport has an explicit game UI owner") {
+		// Two edit viewports may both author the template. A client viewport owns
+		// its PlayerGui, while the running server view has neither UI nor input.
+		CHECK(ViewportGuiSourceFor(false, false) == ViewportGuiSource::StarterGui);
+		CHECK(ViewportGuiSourceFor(false, true) == ViewportGuiSource::PlayerGui);
+		CHECK(ViewportGuiSourceFor(true, false) == ViewportGuiSource::None);
+		CHECK(ViewportGuiSourceFor(true, true) == ViewportGuiSource::PlayerGui);
+	}
+
+	SECTION("GUI preview profiles resolve viewer-local screen metrics") {
+		studio::GuiPreviewSettings phone;
+		phone.Device.Select(*studio::FindDevicePreset("phone-notch"));
+		phone.InterfaceScale = 1.5f;
+		phone.TextScale = 1.25f;
+		const engine::gui::Screen screen = studio::ResolveGuiPreviewScreen(phone, 800.0f, 600.0f);
+		CHECK(screen.Width == 390.0f);
+		CHECK(screen.Height == 844.0f);
+		CHECK(screen.SafeArea.Top == 47.0f);
+		CHECK(screen.InterfaceScale == 1.5f);
+		CHECK(screen.TextScale == 1.25f);
+		CHECK(phone.State == studio::GuiPreviewState::None);
+		studio::GuiPreviewSettings secondViewport;
+		secondViewport.State = studio::GuiPreviewState::Pressed;
+		CHECK(phone.State == studio::GuiPreviewState::None);
+		CHECK(secondViewport.State == studio::GuiPreviewState::Pressed);
+	}
 }
 
 TEST_CASE("opening a saved game refocuses Worlds after Live Instances", "[studio][viewports][worlds][gpu]") {
@@ -4599,126 +3951,820 @@ TEST_CASE(
 	CHECK_FALSE(studio::ViewportCameraProbe::RetiredProceduralTexture(editor, second));
 }
 
-TEST_CASE("a new world does not inherit a deleted world's viewport camera", "[studio][viewports][camera]") {
-	using namespace engine;
-	studio::Editor editor;
-	editor.Universe = std::make_unique<world::Universe>();
-	const auto removed = editor.Universe->Create({.Name = core::Name("camera-old-world")});
-	const auto other = editor.Universe->Create({.Name = core::Name("camera-surviving-world")});
-	editor.Active = other;
-	studio::ViewportCameraPose mainPose = studio::DefaultViewportCamera();
-	studio::ViewportCameraPose extraPose = studio::DefaultViewportCamera();
-	bool switchAway = false;
-	SECTION("retired world was still current") {}
-	SECTION("retired world was remembered") {
-		switchAway = true;
+TEST_CASE(
+	"viewport cameras are per world, per viewport and start looking at the origin",
+	"[studio][viewports][camera]"
+) {
+	SECTION("runtime worlds keep separate generated cameras") {
+		engine::scene::RegisterSceneClasses();
+		engine::ecs::Store server("viewport_runtime_server");
+		engine::ecs::Store client("viewport_runtime_client");
+		engine::scene::InstallServices(server);
+		engine::scene::InstallServices(client);
+
+		ViewportCameraPose serverPose = DefaultViewportCamera();
+		serverPose.Frame.Position = {10.0f, 20.0f, 30.0f};
+		ViewportCameraPose clientPose = DefaultViewportCamera();
+		clientPose.Frame.Position = {-10.0f, 4.0f, 8.0f};
+
+		const engine::ecs::Entity serverCamera = CreateRuntimeCamera(server, serverPose);
+		const engine::ecs::Entity clientCamera = CreateRuntimeCamera(client, clientPose);
+		REQUIRE(serverCamera != engine::ecs::NULL_ENTITY);
+		REQUIRE(clientCamera != engine::ecs::NULL_ENTITY);
+		CHECK(RuntimeCameraOf(server) == serverCamera);
+		CHECK(RuntimeCameraOf(client) == clientCamera);
+		CHECK(
+			server.Get<engine::scene::Transform>(serverCamera)->Frame.Position == serverPose.Frame.Position
+		);
+		CHECK(
+			client.Get<engine::scene::Transform>(clientCamera)->Frame.Position == clientPose.Frame.Position
+		);
+		CHECK(server.Get<engine::scene::TransientComponent>(serverCamera) != nullptr);
+		CHECK(client.Get<engine::scene::TransientComponent>(clientCamera) != nullptr);
+		CHECK(engine::ecs::Store::IsPredicted(serverCamera));
+		CHECK(engine::ecs::Store::IsPredicted(clientCamera));
+		CHECK(server.InstanceNameOf(serverCamera) == engine::core::Name("Camera"));
+		CHECK(client.InstanceNameOf(clientCamera) == engine::core::Name("Camera"));
+		CHECK(server.Has<engine::ecs::ClientLocal>(serverCamera));
+		CHECK(client.Has<engine::ecs::ClientLocal>(clientCamera));
 	}
-	for (size_t index = 0; index < 2; ++index) {
-		auto &pose = index == 0 ? mainPose : extraPose;
-		studio::ViewportCameraProbe::UseRememberedCamera(editor, index, removed, pose);
-		pose.Frame.Position = {11.0f, 12.0f, 13.0f};
-		if (switchAway) {
-			studio::ViewportCameraProbe::UseRememberedCamera(editor, index, other, pose);
-			pose.Frame.Position = {21.0f, 22.0f, 23.0f};
+
+	SECTION("editor viewports share their world's camera") {
+		engine::scene::RegisterSceneClasses();
+		studio::Editor editor;
+		editor.Universe = std::make_unique<engine::world::Universe>();
+		const WorldId world = editor.Universe->Create({.Name = engine::core::Name("ViewportCameraWorld")});
+		const engine::core::CFrame authored(engine::core::Vector3{42.0f, 7.0f, -5.0f});
+		editor.Universe->Enter(world, [&](engine::ecs::Store &store) {
+			engine::scene::InstallServices(store);
+			store.GetMutable<engine::scene::Transform>(engine::scene::WorldCameraOf(store))->Frame = authored;
+		});
+
+		const auto cameras = studio::ViewportCameraProbe::CreateTwo(editor, world);
+		REQUIRE(cameras[0] != engine::ecs::NULL_ENTITY);
+		REQUIRE(cameras[1] != engine::ecs::NULL_ENTITY);
+		CHECK(cameras[0] == cameras[1]);
+		studio::ViewportCameraProbe::SetFieldOfView(editor, 0, 0.7f);
+		CHECK(studio::ViewportCameraProbe::CreateTwo(editor, world) == cameras);
+		const auto child =
+			studio::ViewportCameraProbe::Insert(editor, world, engine::scene::PartClass(), cameras[0]);
+		REQUIRE(child != engine::ecs::NULL_ENTITY);
+		editor.Universe->Enter(world, [&](const engine::ecs::Store &store) {
+			CHECK_FALSE(engine::ecs::Store::IsPredicted(child));
+			CHECK_FALSE(store.Has<engine::ecs::ClientLocal>(child));
+			CHECK(store.ParentOf(child) == cameras[0]);
+			CHECK(store.Get<engine::scene::Camera>(cameras[0])->FieldOfViewRadians == 0.7f);
+			CHECK(store.Get<engine::scene::Transform>(cameras[0])->Frame.Position == authored.Position);
+			for (const auto camera : cameras) {
+				CHECK_FALSE(engine::ecs::Store::IsPredicted(camera));
+				CHECK(store.InstanceNameOf(camera) == engine::core::Name("Camera"));
+				CHECK_FALSE(store.Has<engine::ecs::ClientLocal>(camera));
+				CHECK_FALSE(store.Has<engine::scene::TransientComponent>(camera));
+			}
+		});
+		studio::ViewportCameraProbe::Release(editor, 0);
+		studio::ViewportCameraProbe::Release(editor, 1);
+		editor.Universe->Enter(world, [&](const engine::ecs::Store &store) {
+			CHECK(store.Alive(cameras[0]));
+			CHECK(store.Resource<engine::scene::ActiveCamera>()->Entity == cameras[0]);
+		});
+		engine::scene::Camera borrowedLens;
+		borrowedLens.FieldOfViewRadians = 1.1f;
+		const auto borrowed = studio::ViewportCameraProbe::Borrow(editor, world, borrowedLens);
+		REQUIRE(borrowed != engine::ecs::NULL_ENTITY);
+		CHECK(borrowed != cameras[0]);
+		editor.Universe->Enter(world, [&](const engine::ecs::Store &store) {
+			CHECK(store.ParentOf(borrowed) == engine::ecs::NULL_ENTITY);
+			CHECK(store.Get<engine::scene::Camera>(borrowed)->FieldOfViewRadians == 1.1f);
+			CHECK(store.Get<engine::scene::Camera>(cameras[0])->FieldOfViewRadians == 0.7f);
+		});
+		studio::ViewportCameraProbe::Release(editor, 0);
+		editor.Universe->Enter(world, [&](const engine::ecs::Store &store) {
+			CHECK_FALSE(store.Alive(borrowed));
+			CHECK(store.Resource<engine::scene::ActiveCamera>()->Entity == cameras[0]);
+		});
+
+		studio::ViewportCameraProbe::SetFollows(editor, cameras[0], cameras[1]);
+		CHECK(studio::ViewportCameraProbe::Follows(editor) == cameras);
+	}
+
+	SECTION("new worlds start above the scene looking at the origin") {
+		const ViewportCameraPose pose = DefaultViewportCamera();
+		CHECK(pose.Frame.Position == engine::core::Vector3{0.0f, 30.0f, 30.0f});
+		CHECK(
+			pose.Frame.LookVector().Dot((engine::core::Vector3::Zero - pose.Frame.Position).Unit()) > 0.9999f
+		);
+		const engine::core::CFrame rebuilt = engine::core::CFrame::Angles(pose.Pitch, pose.Yaw, 0.0f);
+		CHECK(rebuilt.LookVector().Dot(pose.Frame.LookVector()) > 0.9999f);
+	}
+
+	SECTION("fly movement uses the camera's full basis") {
+		const engine::core::CFrame rotation = engine::core::CFrame::Angles(0.65f, -0.4f, 0.0f);
+
+		CHECK(CameraRelativeMovement(rotation, 1.0f, 0.0f, 0.0f) == rotation.LookVector());
+		CHECK(CameraRelativeMovement(rotation, 0.0f, 1.0f, 0.0f) == rotation.RightVector());
+		CHECK(CameraRelativeMovement(rotation, 0.0f, 0.0f, 1.0f) == rotation.UpVector());
+		CHECK(CameraRelativeMovement(rotation, 0.0f, 0.0f, -1.0f) == rotation.UpVector() * -1.0f);
+
+		const engine::core::Vector3 combined = CameraRelativeMovement(rotation, 1.0f, -1.0f, 1.0f);
+		CHECK(combined == rotation.LookVector() - rotation.RightVector() + rotation.UpVector());
+	}
+
+	SECTION("selecting the current direction gizmo axis flips the view") {
+		using engine::core::CFrame;
+		using engine::core::Vector3;
+
+		const Vector3 position{4.0f, 5.0f, 6.0f};
+		const std::array<Vector3, 3> axes{Vector3::XAxis, Vector3::YAxis, Vector3::ZAxis};
+		const std::array<Vector3, 3> upDirections{Vector3::YAxis, Vector3::ZAxis, Vector3::YAxis};
+
+		for (size_t index = 0; index < axes.size(); index++) {
+			const CFrame positive = CFrame::LookAt(position, position + axes[index], upDirections[index]);
+			const CFrame negative = SnapViewportCameraDirection(positive, axes[index]);
+			CHECK(negative.Position == position);
+			CHECK(negative.LookVector().Dot(-axes[index]) > 0.9999f);
+			CHECK(negative.UpVector().Dot(positive.UpVector()) > 0.9999f);
+
+			const CFrame positiveAgain = SnapViewportCameraDirection(negative, axes[index]);
+			CHECK(positiveAgain.Position == position);
+			CHECK(positiveAgain.LookVector().Dot(axes[index]) > 0.9999f);
+			CHECK(positiveAgain.UpVector().Dot(negative.UpVector()) > 0.9999f);
 		}
 	}
-	studio::ViewportCameraProbe::RemoveWorld(editor, removed);
-	const auto replacement = editor.Universe->Create({.Name = core::Name("camera-new-world")});
-	REQUIRE(replacement == removed);
-	for (size_t index = 0; index < 2; ++index) {
-		auto &pose = index == 0 ? mainPose : extraPose;
-		studio::ViewportCameraProbe::UseRememberedCamera(editor, index, replacement, pose);
-		CHECK(pose.Frame.Position == studio::DefaultViewportCamera().Frame.Position);
-		if (switchAway) {
-			studio::ViewportCameraProbe::UseRememberedCamera(editor, index, other, pose);
-			CHECK(pose.Frame.Position == core::Vector3{21.0f, 22.0f, 23.0f});
+
+	SECTION("each viewport remembers an independent camera per world") {
+		ViewportCameraMemory left;
+		ViewportCameraMemory right;
+		ViewportCameraPose leftPose = DefaultViewportCamera();
+		ViewportCameraPose rightPose = DefaultViewportCamera();
+		left.Use(SCENE, leftPose);
+		right.Use(SCENE, rightPose);
+
+		leftPose.Frame.Position = {1.0f, 2.0f, 3.0f};
+		leftPose.Yaw = 0.25f;
+		left.Use(OTHER, leftPose);
+		CHECK(leftPose.Frame.Position == engine::core::Vector3{0.0f, 30.0f, 30.0f});
+
+		rightPose.Frame.Position = {40.0f, 50.0f, 60.0f};
+		right.Use(OTHER, rightPose);
+		left.Use(SCENE, leftPose);
+		right.Use(SCENE, rightPose);
+
+		CHECK(leftPose.Frame.Position == engine::core::Vector3{1.0f, 2.0f, 3.0f});
+		CHECK(leftPose.Yaw == 0.25f);
+		CHECK(rightPose.Frame.Position == engine::core::Vector3{40.0f, 50.0f, 60.0f});
+
+		// Closing a panel has no world to use, but it must retain the pose of the
+		// world that was visible. Reopening the same world restores that pose from
+		// session memory rather than starting a new camera.
+		leftPose.Frame.Position = {7.0f, 8.0f, 9.0f};
+		left.Use(WorldId{}, leftPose);
+		leftPose = DefaultViewportCamera();
+		left.Use(SCENE, leftPose);
+		CHECK(leftPose.Frame.Position == engine::core::Vector3{7.0f, 8.0f, 9.0f});
+	}
+
+	SECTION("a new world does not inherit a deleted world's viewport camera") {
+		using namespace engine;
+		studio::Editor editor;
+		editor.Universe = std::make_unique<world::Universe>();
+		const auto removed = editor.Universe->Create({.Name = core::Name("camera-old-world")});
+		const auto other = editor.Universe->Create({.Name = core::Name("camera-surviving-world")});
+		editor.Active = other;
+		studio::ViewportCameraPose mainPose = studio::DefaultViewportCamera();
+		studio::ViewportCameraPose extraPose = studio::DefaultViewportCamera();
+		bool switchAway = false;
+		SECTION("retired world was still current") {}
+		SECTION("retired world was remembered") {
+			switchAway = true;
+		}
+		for (size_t index = 0; index < 2; ++index) {
+			auto &pose = index == 0 ? mainPose : extraPose;
+			studio::ViewportCameraProbe::UseRememberedCamera(editor, index, removed, pose);
+			pose.Frame.Position = {11.0f, 12.0f, 13.0f};
+			if (switchAway) {
+				studio::ViewportCameraProbe::UseRememberedCamera(editor, index, other, pose);
+				pose.Frame.Position = {21.0f, 22.0f, 23.0f};
+			}
+		}
+		studio::ViewportCameraProbe::RemoveWorld(editor, removed);
+		const auto replacement = editor.Universe->Create({.Name = core::Name("camera-new-world")});
+		REQUIRE(replacement == removed);
+		for (size_t index = 0; index < 2; ++index) {
+			auto &pose = index == 0 ? mainPose : extraPose;
+			studio::ViewportCameraProbe::UseRememberedCamera(editor, index, replacement, pose);
+			CHECK(pose.Frame.Position == studio::DefaultViewportCamera().Frame.Position);
+			if (switchAway) {
+				studio::ViewportCameraProbe::UseRememberedCamera(editor, index, other, pose);
+				CHECK(pose.Frame.Position == core::Vector3{21.0f, 22.0f, 23.0f});
+			}
 		}
 	}
 }
 
-TEST_CASE("viewport clicks and typing reach the GUI on the frame they happen", "[studio][viewports][gui]") {
-	using namespace engine;
-	GuiContext context;
-	studio::Editor editor;
-	scene::RegisterSceneClasses();
-	gui::RegisterGuiClasses();
-	editor.Universe = std::make_unique<world::Universe>();
-	world::WorldSettings settings;
-	settings.Name = core::Name("viewport.producer.input");
-	const auto world = editor.Universe->Create(settings);
-	ecs::Entity entry;
-	editor.Universe->Enter(world, [&](ecs::Store &store) {
-		scene::InstallServices(store);
+TEST_CASE(
+	"viewport GUI input reaches the displayed GUI and owns its drags", "[studio][viewports][gui][input]"
+) {
+	SECTION("spatial GUI picking uses each viewport's presented camera") {
+		using namespace engine;
+		studio::Editor editor;
+		scene::RegisterSceneClasses();
+		gui::RegisterGuiClasses();
+		editor.Universe = std::make_unique<world::Universe>();
+		const auto world = editor.Universe->Create({.Name = core::Name("viewport.gui.eyes")});
+		const core::CFrame first(core::Vector3{0, 0, 0});
+		const core::CFrame second(core::Vector3{4, 0, 0});
+		studio::ViewportCameraProbe::SetPresentedPair(editor, world, first, second);
+		const auto left = studio::ViewportCameraProbe::Projection(editor, 0);
+		const auto right = studio::ViewportCameraProbe::Projection(editor, 1);
+		CHECK(left.CameraFrame.Position == first.Position);
+		CHECK(right.CameraFrame.Position == second.Position);
+		CHECK(left.FieldOfViewRadians == 0.7f);
+		CHECK(right.FieldOfViewRadians == 1.1f);
+		CHECK(left.Near == 0.25f);
+		CHECK(right.Near == 0.5f);
+		CHECK(left.Far == 200.0f);
+		CHECK(right.Far == 400.0f);
+
+		editor.Universe->Enter(world, [&](ecs::Store &store) {
+			const auto workspace = scene::InstallServices(store);
+			gui::InstallGuiServices(store);
+			const auto surface = store.CreateInstance(gui::GuiClass("SurfaceGui"), "Surface");
+			store.SetParent(surface, workspace);
+			const auto button = store.CreateInstance(gui::GuiClass("TextButton"), "Button");
+			store.SetParent(button, surface);
+			gui::SpatialCanvas canvas;
+			canvas.Size = {100, 100};
+			canvas.Origin = {-1, 1, -5};
+			canvas.AxisX = {2, 0, 0};
+			canvas.AxisY = {0, -2, 0};
+			canvas.Normal = {0, 0, 1};
+			canvas.Visible = true;
+			canvas.Interactive = true;
+			store.Set(surface, canvas);
+			gui::Resolved resolved;
+			resolved.AbsoluteSize = {100, 100};
+			resolved.Clip = core::Rect{0, 0, 100, 100};
+			resolved.Rendered = true;
+			store.Set(button, resolved);
+			gui::DrawList list;
+			gui::DrawCommand command;
+			command.Source = button;
+			command.Collector = surface;
+			command.Spatial = true;
+			command.Bounds = resolved.Clip;
+			command.Clip = resolved.Clip;
+			list.Commands.push_back(command);
+			gui::Screen screen;
+			screen.Width = 390;
+			screen.Height = 844;
+			gui::Pointer pointer;
+			pointer.Position = {195, 422};
+			pointer.Down = true;
+			pointer.ScreenOnly = true;
+			gui::Router router;
+			const auto route = [&](const studio::PanelProjection &panel,
+								   const core::CFrame *geometry = nullptr) {
+				scene::Camera camera;
+				camera.FieldOfViewRadians = panel.FieldOfViewRadians;
+				camera.NearPlane = panel.Near;
+				camera.FarPlane = panel.Far;
+				return render::RouteGuiPointer(
+					store,
+					list,
+					screen,
+					router,
+					pointer,
+					&camera,
+					&panel.CameraFrame,
+					panel.RenderSize.x / panel.RenderSize.y,
+					geometry
+				);
+			};
+			CHECK(route(left).Collector == surface);
+			CHECK(route(right).Collector == ecs::NULL_ENTITY);
+			canvas.MaxDistance = 10.0f;
+			store.Set(surface, canvas);
+			studio::ViewportDiagnostics diagnostics;
+			diagnostics.LockFrustum(core::CFrame(core::Vector3{100, 0, 0}));
+			const core::CFrame behaviourEye = diagnostics.EffectiveFrustum(left.CameraFrame);
+			CHECK(route(left).Collector == surface);
+			CHECK(route(left, &behaviourEye).Collector == ecs::NULL_ENTITY);
+		});
+	}
+
+	SECTION("GUI resize owns its drag and preserves selection") {
+		using namespace engine;
+		GuiContext context;
+		studio::Editor editor;
+		scene::RegisterSceneClasses();
+		gui::RegisterGuiClasses();
+		editor.Universe = std::make_unique<world::Universe>();
+		world::WorldSettings settings;
+		settings.Name = core::Name("viewport.gui.resize");
+		const auto world = editor.Universe->Create(settings);
+		ecs::Entity frame;
+		editor.Universe->Enter(world, [&](ecs::Store &store) {
+			scene::InstallServices(store);
+			const auto screen = store.CreateInstance(gui::GuiClass("ScreenGui"), "Screen");
+			store.SetParent(screen, store.FindFirstRoot("StarterGui"));
+			frame = store.CreateInstance(gui::GuiClass("Frame"), "Frame");
+			store.SetParent(frame, screen);
+		});
+		studio::ViewportGuiControlsProbe::PrepareAuthoring(editor, world, frame);
+
+		const auto draw = [&](float x, float y, bool down) {
+			auto &io = ImGui::GetIO();
+			io.AddMousePosEvent(x, y);
+			io.AddMouseButtonEvent(ImGuiMouseButton_Left, down);
+			ImGui::NewFrame();
+			ImGui::SetNextWindowPos(ImVec2(0, 0), ImGuiCond_Always);
+			ImGui::SetNextWindowSize(ImVec2(400, 300), ImGuiCond_Always);
+			ImGui::Begin("GUI authoring");
+			ImGui::SetCursorScreenPos(ImVec2(20, 20));
+			ImGui::InvisibleButton("##surface", ImVec2(300, 220));
+			studio::ViewportGuiControlsProbe::DrawAuthoring(editor, world);
+			ImGui::End();
+			ImGui::Render();
+			studio::ViewportGuiControlsProbe::Apply(editor);
+		};
+		for (int idle = 0; idle < 3; ++idle)
+			draw(123, 123, false);
+		draw(70, 70, true);
+		REQUIRE(studio::ViewportGuiControlsProbe::Dragging(editor));
+		CHECK_FALSE(studio::ViewportGuiControlsProbe::Resizing(editor));
+		CHECK_FALSE(studio::ViewportGuiControlsProbe::SurfaceGestureActive(editor));
+		editor.Universe->Enter(world, [&](const ecs::Store &store) {
+			const auto *element = store.Get<gui::Element>(frame);
+			REQUIRE(element != nullptr);
+			CHECK(element->Position.X.Offset == 0.0f);
+			CHECK(element->Position.Y.Offset == 0.0f);
+		});
+		draw(70, 70, false);
+		CHECK(studio::ViewportGuiControlsProbe::Selected(editor, frame));
+		CHECK_FALSE(studio::ViewportGuiControlsProbe::Dragging(editor));
+		draw(123, 123, false);
+		draw(123, 123, true);
+		REQUIRE(studio::ViewportGuiControlsProbe::Resizing(editor));
+		CHECK_FALSE(studio::ViewportGuiControlsProbe::SurfaceGestureActive(editor));
+		draw(163, 153, true);
+		CHECK_FALSE(studio::ViewportGuiControlsProbe::SurfaceGestureActive(editor));
+		draw(163, 153, false);
+		CHECK(studio::ViewportGuiControlsProbe::Selected(editor, frame));
+		editor.Universe->Enter(world, [&](const ecs::Store &store) {
+			const auto *element = store.Get<gui::Element>(frame);
+			REQUIRE(element != nullptr);
+			CHECK(element->Size.X.Offset == 140.0f);
+			CHECK(element->Size.Y.Offset == 130.0f);
+		});
+	}
+
+	// The frame's layout, which is what the renderer draws and what the selection
+	// outline reads, must already hold this frame's pointer motion. Nothing else
+	// runs between the viewport's layout and the render, so a write applied after
+	// it is a frame of lag.
+	SECTION("a held GUI drag lays out under the cursor in the same frame") {
+		using namespace engine;
+		GuiContext context;
+		studio::Editor editor;
+		scene::RegisterSceneClasses();
+		gui::RegisterGuiClasses();
+		editor.Universe = std::make_unique<world::Universe>();
+		editor.Commands = std::make_unique<studio::CommandLog>(*editor.Universe);
+		const auto world = editor.Universe->Create({.Name = core::Name("viewport.gui.same-frame")});
+		ecs::Entity frame;
+		editor.Universe->Enter(world, [&](ecs::Store &store) {
+			scene::InstallServices(store);
+			const auto screen = store.CreateInstance(gui::GuiClass("ScreenGui"), "Screen");
+			store.SetParent(screen, store.FindFirstRoot("StarterGui"));
+			frame = store.CreateInstance(gui::GuiClass("Frame"), "Frame");
+			store.SetParent(frame, screen);
+		});
+		studio::ViewportGuiControlsProbe::PrepareAuthoring(editor, world, frame);
+		const auto draw = [&](float x, float y, bool down) {
+			auto &io = ImGui::GetIO();
+			io.AddMousePosEvent(x, y);
+			io.AddMouseButtonEvent(ImGuiMouseButton_Left, down);
+			ImGui::NewFrame();
+			ImGui::SetNextWindowPos(ImVec2(0, 0), ImGuiCond_Always);
+			ImGui::SetNextWindowSize(ImVec2(400, 300), ImGuiCond_Always);
+			ImGui::Begin("GUI same-frame drag");
+			ImGui::SetCursorScreenPos(ImVec2(20, 20));
+			ImGui::InvisibleButton("##surface", ImVec2(300, 220));
+			studio::ViewportGuiControlsProbe::DrawAuthoring(editor, world);
+			ImGui::End();
+			ImGui::Render();
+		};
+		const auto laidOut = [&] {
+			core::Vector2 position;
+			editor.Universe->Enter(world, [&](const ecs::Store &store) {
+				const auto *resolved = store.Get<gui::Resolved>(frame);
+				REQUIRE(resolved != nullptr);
+				position = resolved->AbsolutePosition;
+			});
+			return position;
+		};
+		for (int idle = 0; idle < 3; ++idle) {
+			draw(50, 50, false);
+			studio::ViewportGuiControlsProbe::Apply(editor);
+		}
+		draw(50, 50, true);
+		studio::ViewportGuiControlsProbe::Apply(editor);
+		REQUIRE(studio::ViewportGuiControlsProbe::Dragging(editor));
+		const core::Vector2 start = laidOut();
+
+		draw(80, 70, true);
+		CHECK(laidOut().X == Catch::Approx(start.X + 30.0f));
+		CHECK(laidOut().Y == Catch::Approx(start.Y + 20.0f));
+		studio::ViewportGuiControlsProbe::Apply(editor);
+		draw(90, 75, true);
+		CHECK(laidOut().X == Catch::Approx(start.X + 40.0f));
+		CHECK(laidOut().Y == Catch::Approx(start.Y + 25.0f));
+		studio::ViewportGuiControlsProbe::Apply(editor);
+		CHECK(editor.Commands->Undoable().empty());
+
+		draw(90, 75, false);
+		studio::ViewportGuiControlsProbe::Apply(editor);
+		CHECK_FALSE(studio::ViewportGuiControlsProbe::Dragging(editor));
+		CHECK(editor.Commands->Undoable().size() == 1);
+		editor.Universe->Enter(world, [&](const ecs::Store &store) {
+			const auto *element = store.Get<gui::Element>(frame);
+			REQUIRE(element != nullptr);
+			CHECK(element->Position.X.Offset == Catch::Approx(40.0f));
+			CHECK(element->Position.Y.Offset == Catch::Approx(25.0f));
+		});
+	}
+
+	SECTION("phone preview selects and resizes GUI in displayed coordinates") {
+		using namespace engine;
+		GuiContext context;
+		studio::Editor editor;
+		scene::RegisterSceneClasses();
+		gui::RegisterGuiClasses();
+		editor.Universe = std::make_unique<world::Universe>();
+		const auto world = editor.Universe->Create({.Name = core::Name("viewport.gui.phone")});
+		ecs::Entity frame;
+		editor.Universe->Enter(world, [&](ecs::Store &store) {
+			scene::InstallServices(store);
+			const auto screen = store.CreateInstance(gui::GuiClass("ScreenGui"), "Screen");
+			store.SetParent(screen, store.FindFirstRoot("StarterGui"));
+			frame = store.CreateInstance(gui::GuiClass("Frame"), "Frame");
+			store.SetParent(frame, screen);
+			auto element = *store.Get<gui::Element>(frame);
+			element.Position = {0.5f, 0.0f, 0.5f, 0.0f};
+			store.Set(frame, element);
+		});
+		studio::ViewportGuiControlsProbe::PrepareAuthoring(editor, world, frame);
+		studio::ViewportGuiControlsProbe::SetDevice(editor, "phone-notch");
+		const auto draw = [&](float x, float y, bool down) {
+			auto &io = ImGui::GetIO();
+			io.AddMousePosEvent(x, y);
+			io.AddMouseButtonEvent(ImGuiMouseButton_Left, down);
+			ImGui::NewFrame();
+			ImGui::SetNextWindowPos(ImVec2(0, 0), ImGuiCond_Always);
+			ImGui::SetNextWindowSize(ImVec2(400, 300), ImGuiCond_Always);
+			ImGui::Begin("Phone authoring");
+			ImGui::SetCursorScreenPos(ImVec2(20, 20));
+			ImGui::InvisibleButton("##surface", ImVec2(300, 220));
+			studio::ViewportGuiControlsProbe::DrawAuthoring(editor, world);
+			ImGui::End();
+			ImGui::Render();
+			studio::ViewportGuiControlsProbe::Apply(editor);
+		};
+		for (int idle = 0; idle < 3; ++idle)
+			draw(20, 20, false);
+		gui::Resolved resolved;
+		editor.Universe->Enter(world, [&](const ecs::Store &store) {
+			const auto *found = store.Get<gui::Resolved>(frame);
+			REQUIRE(found != nullptr);
+			resolved = *found;
+		});
+		const float scaleX = 300.0f / 390.0f;
+		const float scaleY = 220.0f / 844.0f;
+		const float centerX = 20.0f + (resolved.AbsolutePosition.X + resolved.AbsoluteSize.X * 0.5f) * scaleX;
+		const float centerY = 20.0f + (resolved.AbsolutePosition.Y + resolved.AbsoluteSize.Y * 0.5f) * scaleY;
+		studio::ViewportGuiControlsProbe::Pick(editor, centerX, centerY);
+		REQUIRE(studio::ViewportGuiControlsProbe::Selected(editor, frame));
+		const float handleX = 20.0f + (resolved.AbsolutePosition.X + resolved.AbsoluteSize.X) * scaleX;
+		const float handleY = 20.0f + (resolved.AbsolutePosition.Y + resolved.AbsoluteSize.Y) * scaleY;
+		draw(handleX, handleY, false);
+		draw(handleX, handleY, true);
+		REQUIRE(studio::ViewportGuiControlsProbe::Resizing(editor));
+		draw(handleX + 10.0f, handleY + 10.0f, true);
+		draw(handleX + 10.0f, handleY + 10.0f, false);
+		editor.Universe->Enter(world, [&](const ecs::Store &store) {
+			const auto *element = store.Get<gui::Element>(frame);
+			REQUIRE(element != nullptr);
+			CHECK(element->Size.X.Offset == Catch::Approx(113.0f));
+			CHECK(element->Size.Y.Offset == Catch::Approx(100.0f + 8440.0f / 220.0f));
+		});
+	}
+
+	SECTION("viewport cancels spatial capture when its surface disappears") {
+		using namespace engine;
+		scene::RegisterSceneClasses();
+		gui::RegisterGuiClasses();
+		ecs::Store store("viewport.gui.capture");
+		const auto workspace = scene::InstallServices(store);
 		gui::InstallGuiServices(store);
-		const auto screen = store.CreateInstance(gui::GuiClass("ScreenGui"), "Screen");
-		REQUIRE(store.SetParent(screen, store.FindFirstRoot("StarterGui")));
-		entry = store.CreateInstance(gui::GuiClass("TextBox"), "Entry");
-		REQUIRE(store.SetParent(entry, screen));
-		store.GetMutable<gui::Label>(entry)->Text.clear();
-	});
-	const auto frame = [&](bool down, const char *text = "") {
+		const auto surface = store.CreateInstance(gui::GuiClass("SurfaceGui"), "Surface");
+		store.SetParent(surface, workspace);
+		const auto button = store.CreateInstance(gui::GuiClass("TextButton"), "Button");
+		store.SetParent(button, surface);
+		gui::SpatialCanvas canvas;
+		canvas.Size = {100, 100};
+		canvas.Origin = {-1, 1, -5};
+		canvas.AxisX = {2, 0, 0};
+		canvas.AxisY = {0, -2, 0};
+		canvas.Normal = {0, 0, 1};
+		canvas.Visible = true;
+		canvas.Interactive = true;
+		store.Set(surface, canvas);
+		gui::Resolved resolved;
+		resolved.AbsoluteSize = {100, 100};
+		resolved.Clip = core::Rect{0, 0, 100, 100};
+		resolved.Rendered = true;
+		store.Set(button, resolved);
+		gui::DrawList list;
+		gui::DrawCommand command;
+		command.Source = button;
+		command.Collector = surface;
+		command.Spatial = true;
+		command.Bounds = resolved.Clip;
+		command.Clip = resolved.Clip;
+		list.Commands.push_back(command);
+		gui::Router router;
+		gui::Pointer pressed;
+		pressed.Position = {50, 50};
+		pressed.Collector = surface;
+		pressed.Down = true;
+		(void)router.Update(store, list, pressed);
+		REQUIRE(router.CapturedCollector(store) == surface);
+
+		gui::Screen screen;
+		screen.Width = 300;
+		screen.Height = 220;
+		gui::Pointer windowPointer;
+		windowPointer.Position = {150, 110};
+		windowPointer.ScreenOnly = true;
+		windowPointer.Down = true;
+		const auto captured = render::RouteGuiPointer(store, list, screen, router, windowPointer);
+		CHECK(captured.Collector == surface);
+		CHECK_FALSE(captured.Cancelled);
+
+		store.Remove<gui::SpatialCanvas>(surface);
+		const auto cancelled = render::RouteGuiPointer(store, list, screen, router, windowPointer);
+		CHECK(cancelled.Cancelled);
+		CHECK_FALSE(cancelled.Inside);
+		const auto produced = router.Update(store, list, cancelled);
+		const std::vector<gui::GuiEvent> events(produced.begin(), produced.end());
+		CHECK(router.CapturedCollector(store) == ecs::NULL_ENTITY);
+		CHECK(std::none_of(events.begin(), events.end(), [](const gui::GuiEvent &event) {
+			return event.Kind == gui::EventKind::Activated;
+		}));
+	}
+
+	SECTION("a floating panel blocks viewport GUI wheel input") {
+		using namespace engine;
+		GuiContext context;
+		studio::Editor editor;
+		scene::RegisterSceneClasses();
+		gui::RegisterGuiClasses();
+		editor.Universe = std::make_unique<world::Universe>();
+		world::WorldSettings settings;
+		settings.Name = core::Name("viewport.gui.occlusion");
+		const auto world = editor.Universe->Create(settings);
+		ecs::Entity frame;
+		editor.Universe->Enter(world, [&](ecs::Store &store) {
+			scene::InstallServices(store);
+			const auto screen = store.CreateInstance(gui::GuiClass("ScreenGui"), "Screen");
+			REQUIRE(store.SetParent(screen, store.FindFirstRoot("StarterGui")));
+			frame = store.CreateInstance(gui::GuiClass("ScrollingFrame"), "Scroll");
+			REQUIRE(store.SetParent(frame, screen));
+		});
+
+		const auto draw = [&](int cover, bool nested, float wheel) {
+			auto &io = ImGui::GetIO();
+			io.AddMousePosEvent(60, 60);
+			if (wheel != 0.0f) io.AddMouseWheelEvent(0.0f, wheel);
+			ImGui::NewFrame();
+			ImGui::SetNextWindowPos(ImVec2(0, 0), ImGuiCond_Always);
+			ImGui::SetNextWindowSize(ImVec2(400, 300), ImGuiCond_Always);
+			ImGui::Begin("viewport");
+			ImGui::SetCursorScreenPos(ImVec2(20, 20));
+			if (nested) ImGui::BeginChild("viewport child", ImVec2(300, 220));
+			ImGui::InvisibleButton("##surface", ImVec2(300, 220));
+			studio::ViewportGuiControlsProbe::DrawInput(editor, world);
+			if (nested) ImGui::EndChild();
+			if (cover == 2) {
+				ImGui::SetCursorScreenPos(ImVec2(30, 30));
+				ImGui::BeginChild(
+					"panel child", ImVec2(160, 160), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollWithMouse
+				);
+				ImGui::TextUnformatted("Cover");
+				ImGui::EndChild();
+			}
+			ImGui::End();
+			if (cover == 1) {
+				ImGui::SetNextWindowPos(ImVec2(30, 30), ImGuiCond_Always);
+				ImGui::SetNextWindowSize(ImVec2(160, 160), ImGuiCond_Always);
+				ImGui::Begin("floating panel", nullptr, ImGuiWindowFlags_NoScrollWithMouse);
+				ImGui::TextUnformatted("Cover");
+				ImGui::End();
+			}
+			ImGui::Render();
+		};
+		const auto position = [&] {
+			float result = 0.0f;
+			editor.Universe->Enter(world, [&](const ecs::Store &store) {
+				const auto *scroll = store.Get<gui::Scrolling>(frame);
+				REQUIRE(scroll != nullptr);
+				result = scroll->CanvasPosition.Y;
+			});
+			return result;
+		};
+		for (int idle = 0; idle < 3; ++idle)
+			draw(0, false, 0.0f);
+		draw(0, false, -1.0f);
+		REQUIRE(position() > 0.0f);
+		const float before = position();
+		for (int idle = 0; idle < 3; ++idle)
+			draw(1, false, 0.0f);
+		draw(1, false, -1.0f);
+		CHECK(position() == before);
+		for (int idle = 0; idle < 3; ++idle)
+			draw(2, false, 0.0f);
+		draw(2, false, -1.0f);
+		CHECK(position() == before);
+		editor.Universe->Enter(world, [&](ecs::Store &store) {
+			auto *scroll = store.GetMutable<gui::Scrolling>(frame);
+			REQUIRE(scroll != nullptr);
+			scroll->CanvasPosition.Y = 0.0f;
+		});
+		for (int idle = 0; idle < 3; ++idle)
+			draw(0, true, 0.0f);
+		draw(0, true, -1.0f);
+		CHECK(position() > 0.0f);
+	}
+
+	SECTION("typing in a viewport text box does not drive or frame the editor camera") {
+		using namespace engine;
+		GuiContext context;
+		studio::Editor editor;
+		scene::RegisterSceneClasses();
+		gui::RegisterGuiClasses();
+		editor.Universe = std::make_unique<world::Universe>();
+		world::WorldSettings settings;
+		settings.Name = core::Name("viewport.typing.camera");
+		const auto world = editor.Universe->Create(settings);
+		ecs::Entity part;
+		ecs::Entity box;
+		editor.Universe->Enter(world, [&](ecs::Store &store) {
+			scene::InstallServices(store);
+			gui::InstallGuiServices(store);
+			part = store.CreateInstance(scene::PartClass(), "Target");
+			REQUIRE(store.SetParent(part, scene::WorkspaceOf(store)));
+			const auto screen = store.CreateInstance(gui::GuiClass("ScreenGui"), "Screen");
+			REQUIRE(store.SetParent(screen, store.FindFirstRoot("StarterGui")));
+			box = store.CreateInstance(gui::GuiClass("TextBox"), "Entry");
+			REQUIRE(store.SetParent(box, screen));
+			REQUIRE(gui::Focus(store, box));
+		});
+		studio::ViewportCameraProbe::PrepareTypingCamera(editor, world, part);
+		const auto frame = [&](const char *text) {
+			ImGui::GetIO().AddMousePosEvent(60, 60);
+			ImGui::GetIO().AddInputCharactersUTF8(text);
+			ImGui::NewFrame();
+			ImGui::SetNextWindowPos(ImVec2(0, 0), ImGuiCond_Always);
+			ImGui::SetNextWindowSize(ImVec2(400, 300), ImGuiCond_Always);
+			ImGui::Begin("authoring input");
+			ImGui::SetCursorScreenPos(ImVec2(20, 20));
+			ImGui::InvisibleButton("##surface", ImVec2(300, 220));
+			studio::ViewportGuiControlsProbe::DrawInput(editor, world);
+			ImGui::End();
+			studio::ViewportCameraProbe::Drive(editor);
+			const bool captured = studio::ViewportCameraProbe::TextInputCaptured(editor);
+			ImGui::Render();
+			return captured;
+		};
+		REQUIRE(frame(""));
 		auto &io = ImGui::GetIO();
-		io.AddMousePosEvent(60, 60);
-		io.AddMouseButtonEvent(ImGuiMouseButton_Left, down);
-		io.AddInputCharactersUTF8(text);
-		ImGui::NewFrame();
-		ImGui::SetNextWindowPos(ImVec2(0, 0), ImGuiCond_Always);
-		ImGui::SetNextWindowSize(ImVec2(400, 300), ImGuiCond_Always);
-		ImGui::Begin("viewport producer");
-		ImGui::SetCursorScreenPos(ImVec2(20, 20));
-		ImGui::InvisibleButton("surface", ImVec2(300, 220));
-		studio::ViewportGuiControlsProbe::DrawInput(editor, world, true, false);
-		ImGui::End();
-		ImGui::Render();
-	};
-	for (int i = 0; i < 3; ++i)
+		const auto beforeW = studio::ViewportCameraProbe::Camera(editor).Position;
+		io.AddKeyEvent(ImGuiKey_W, true);
+		CHECK(frame("w"));
+		CHECK(studio::ViewportCameraProbe::Camera(editor).Position == beforeW);
+		io.AddKeyEvent(ImGuiKey_W, false);
+		frame("");
+		const auto beforeF = studio::ViewportCameraProbe::Camera(editor).Position;
+		io.AddKeyEvent(ImGuiKey_F, true);
+		CHECK(frame("f"));
+		CHECK(studio::ViewportCameraProbe::Camera(editor).Position == beforeF);
+		io.AddKeyEvent(ImGuiKey_F, false);
+		frame("");
+		editor.Universe->Enter(world, [&](ecs::Store &store) {
+			const auto *label = store.Get<gui::Label>(box);
+			REQUIRE(label != nullptr);
+			CHECK(label->Text == "wf");
+			REQUIRE(gui::Focus(store, ecs::NULL_ENTITY));
+		});
+		const auto beforeControl = studio::ViewportCameraProbe::Camera(editor).Position;
+		io.AddKeyEvent(ImGuiKey_W, true);
+		CHECK_FALSE(frame(""));
+		CHECK(studio::ViewportCameraProbe::Camera(editor).Position != beforeControl);
+		io.AddKeyEvent(ImGuiKey_W, false);
+		frame("");
+		const auto beforeFrameControl = studio::ViewportCameraProbe::Camera(editor).Position;
+		io.AddKeyEvent(ImGuiKey_F, true);
+		CHECK_FALSE(frame(""));
+		CHECK(studio::ViewportCameraProbe::Camera(editor).Position != beforeFrameControl);
+		io.AddKeyEvent(ImGuiKey_F, false);
+		frame("");
+	}
+
+	SECTION("viewport clicks and typing reach the GUI on the frame they happen") {
+		using namespace engine;
+		GuiContext context;
+		studio::Editor editor;
+		scene::RegisterSceneClasses();
+		gui::RegisterGuiClasses();
+		editor.Universe = std::make_unique<world::Universe>();
+		world::WorldSettings settings;
+		settings.Name = core::Name("viewport.producer.input");
+		const auto world = editor.Universe->Create(settings);
+		ecs::Entity entry;
+		editor.Universe->Enter(world, [&](ecs::Store &store) {
+			scene::InstallServices(store);
+			gui::InstallGuiServices(store);
+			const auto screen = store.CreateInstance(gui::GuiClass("ScreenGui"), "Screen");
+			REQUIRE(store.SetParent(screen, store.FindFirstRoot("StarterGui")));
+			entry = store.CreateInstance(gui::GuiClass("TextBox"), "Entry");
+			REQUIRE(store.SetParent(entry, screen));
+			store.GetMutable<gui::Label>(entry)->Text.clear();
+		});
+		const auto frame = [&](bool down, const char *text = "") {
+			auto &io = ImGui::GetIO();
+			io.AddMousePosEvent(60, 60);
+			io.AddMouseButtonEvent(ImGuiMouseButton_Left, down);
+			io.AddInputCharactersUTF8(text);
+			ImGui::NewFrame();
+			ImGui::SetNextWindowPos(ImVec2(0, 0), ImGuiCond_Always);
+			ImGui::SetNextWindowSize(ImVec2(400, 300), ImGuiCond_Always);
+			ImGui::Begin("viewport producer");
+			ImGui::SetCursorScreenPos(ImVec2(20, 20));
+			ImGui::InvisibleButton("surface", ImVec2(300, 220));
+			studio::ViewportGuiControlsProbe::DrawInput(editor, world, true, false);
+			ImGui::End();
+			ImGui::Render();
+		};
+		for (int i = 0; i < 3; ++i)
+			frame(false);
+		frame(true);
 		frame(false);
-	frame(true);
-	frame(false);
-	frame(false, "x");
-	editor.Universe->Enter(world, [&](const ecs::Store &store) {
-		CHECK(gui::FocusedTextBox(store) == entry);
-		CHECK(store.Get<gui::Label>(entry)->Text == "x");
-	});
-}
+		frame(false, "x");
+		editor.Universe->Enter(world, [&](const ecs::Store &store) {
+			CHECK(gui::FocusedTextBox(store) == entry);
+			CHECK(store.Get<gui::Label>(entry)->Text == "x");
+		});
+	}
 
-TEST_CASE("an unselected viewport still hovers the GUI under the mouse", "[studio][viewports][gui]") {
-	using namespace engine;
-	GuiContext context;
-	studio::Editor editor;
-	scene::RegisterSceneClasses();
-	gui::RegisterGuiClasses();
-	editor.Universe = std::make_unique<world::Universe>();
-	world::WorldSettings settings;
-	settings.Name = core::Name("viewport.hover");
-	const auto world = editor.Universe->Create(settings);
-	ecs::Entity button;
-	editor.Universe->Enter(world, [&](ecs::Store &store) {
-		scene::InstallServices(store);
-		gui::InstallGuiServices(store);
-		const auto screen = store.CreateInstance(gui::GuiClass("ScreenGui"), "Screen");
-		REQUIRE(store.SetParent(screen, store.FindFirstRoot("StarterGui")));
-		button = store.CreateInstance(gui::GuiClass("TextButton"), "Button");
-		REQUIRE(store.SetParent(button, screen));
-	});
-	const auto frame = [&](float x) {
-		auto &io = ImGui::GetIO();
-		io.AddMousePosEvent(x, 60);
-		ImGui::NewFrame();
-		ImGui::SetNextWindowPos(ImVec2(0, 0), ImGuiCond_Always);
-		ImGui::SetNextWindowSize(ImVec2(400, 300), ImGuiCond_Always);
-		ImGui::Begin("viewport hover");
-		ImGui::SetCursorScreenPos(ImVec2(20, 20));
-		ImGui::InvisibleButton("surface", ImVec2(300, 220));
-		studio::ViewportGuiControlsProbe::DrawInput(editor, world, false);
-		ImGui::End();
-		ImGui::Render();
-	};
-	for (int i = 0; i < 3; ++i)
-		frame(60);
-	CHECK(studio::ViewportGuiControlsProbe::Hovered(editor) == button);
-	frame(390);
-	CHECK(studio::ViewportGuiControlsProbe::Hovered(editor) == ecs::NULL_ENTITY);
+	SECTION("an unselected viewport still hovers the GUI under the mouse") {
+		using namespace engine;
+		GuiContext context;
+		studio::Editor editor;
+		scene::RegisterSceneClasses();
+		gui::RegisterGuiClasses();
+		editor.Universe = std::make_unique<world::Universe>();
+		world::WorldSettings settings;
+		settings.Name = core::Name("viewport.hover");
+		const auto world = editor.Universe->Create(settings);
+		ecs::Entity button;
+		editor.Universe->Enter(world, [&](ecs::Store &store) {
+			scene::InstallServices(store);
+			gui::InstallGuiServices(store);
+			const auto screen = store.CreateInstance(gui::GuiClass("ScreenGui"), "Screen");
+			REQUIRE(store.SetParent(screen, store.FindFirstRoot("StarterGui")));
+			button = store.CreateInstance(gui::GuiClass("TextButton"), "Button");
+			REQUIRE(store.SetParent(button, screen));
+		});
+		const auto frame = [&](float x) {
+			auto &io = ImGui::GetIO();
+			io.AddMousePosEvent(x, 60);
+			ImGui::NewFrame();
+			ImGui::SetNextWindowPos(ImVec2(0, 0), ImGuiCond_Always);
+			ImGui::SetNextWindowSize(ImVec2(400, 300), ImGuiCond_Always);
+			ImGui::Begin("viewport hover");
+			ImGui::SetCursorScreenPos(ImVec2(20, 20));
+			ImGui::InvisibleButton("surface", ImVec2(300, 220));
+			studio::ViewportGuiControlsProbe::DrawInput(editor, world, false);
+			ImGui::End();
+			ImGui::Render();
+		};
+		for (int i = 0; i < 3; ++i)
+			frame(60);
+		CHECK(studio::ViewportGuiControlsProbe::Hovered(editor) == button);
+		frame(390);
+		CHECK(studio::ViewportGuiControlsProbe::Hovered(editor) == ecs::NULL_ENTITY);
+	}
 }
 
 TEST_CASE("Weather demo Play keeps retained resident slots valid", "[studio][viewports][render][gpu][slow]") {

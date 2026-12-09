@@ -68,66 +68,56 @@ namespace replication_test {
 
 using namespace replication_test;
 
-TEST_CASE("applying to an empty world brings everything across", "[ecs]") {
+TEST_CASE("an authoritative apply brings a world across and corrects it in place", "[ecs]") {
 	Store authority("authority");
-	for (int index = 0; index < 16; index++) {
+	for (int index = 0; index < 12; index++) {
 		authority.Set<Spot>(authority.Create(), Spot{static_cast<float>(index)});
 	}
-
-	Store replica("replica");
-	REQUIRE(ApplyTo(replica, SnapshotOf(authority), ApplyMode::Authoritative));
-
-	REQUIRE(SpotsIn(replica) == SpotsIn(authority));
-}
-
-TEST_CASE("applying updates entities in place rather than recreating them", "[ecs]") {
-	// The property the whole seam exists for. A destroy-and-recreate would give
-	// the entity a new generation, and every handle the client held - including
-	// ones inside its own components - would go stale on every correction.
-	Store authority("authority");
-	const Entity tracked = authority.Create();
-	authority.Set<Spot>(tracked, Spot{1.0f});
-
-	Store replica("replica");
-	REQUIRE(ApplyTo(replica, SnapshotOf(authority), ApplyMode::Authoritative));
-	REQUIRE(replica.Alive(tracked));
-
-	authority.GetMutable<Spot>(tracked)->X = 99.0f;
-	REQUIRE(ApplyTo(replica, SnapshotOf(authority), ApplyMode::Authoritative));
-
-	// Same handle, new value.
-	REQUIRE(replica.Alive(tracked));
-	REQUIRE(replica.Get<Spot>(tracked)->X == 99.0f);
-}
-
-TEST_CASE("a handle stored inside a component survives every correction", "[ecs]") {
-	Store authority("authority");
 	const Entity first = authority.Create();
 	const Entity second = authority.Create();
 	authority.Set<Spot>(first, Spot{1.0f});
 	authority.Set<Spot>(second, Spot{2.0f});
 	authority.Set<Target>(first, Target{second});
+	authority.AdvanceTick(1.0f / 60.0f);
+	authority.AdvanceTick(1.0f / 60.0f);
+	authority.AdvanceTick(1.0f / 60.0f);
 
 	Store replica("replica");
+	const std::vector<std::byte> snapshot = SnapshotOf(authority);
+	REQUIRE(ApplyTo(replica, snapshot, ApplyMode::Authoritative));
+	REQUIRE(SpotsIn(replica) == SpotsIn(authority));
+
+	// The clock comes across, so a replica knows which tick it holds.
+	REQUIRE(replica.Time().Tick == 3);
+	REQUIRE(replica.Time().Elapsed == authority.Time().Elapsed);
+
+	// Idempotence. A replica that received a duplicate packet must not drift.
+	REQUIRE(ApplyTo(replica, snapshot, ApplyMode::Authoritative));
+	REQUIRE(SpotsIn(replica) == SpotsIn(authority));
+
+	// The property the whole seam exists for. A destroy-and-recreate would give
+	// the entity a new generation, and every handle the client held - including
+	// ones inside its own components - would go stale on every correction.
 	for (int correction = 0; correction < 10; correction++) {
-		authority.GetMutable<Spot>(second)->X = static_cast<float>(correction);
+		authority.GetMutable<Spot>(second)->X = static_cast<float>(100 + correction);
 		REQUIRE(ApplyTo(replica, SnapshotOf(authority), ApplyMode::Authoritative));
 
 		const Entity pointed = replica.Get<Target>(first)->Other;
 		REQUIRE(pointed == second);
 		REQUIRE(replica.Alive(pointed));
-		REQUIRE(replica.Get<Spot>(pointed)->X == static_cast<float>(correction));
+		REQUIRE(replica.Get<Spot>(pointed)->X == static_cast<float>(100 + correction));
 	}
 }
 
 TEST_CASE("authoritative mode removes what the sender no longer has", "[ecs]") {
 	// The sender is saying "this is the whole world", so anything else the
-	// receiver believes is stale.
+	// receiver believes is stale - whole entities and single components alike.
 	Store authority("authority");
 	std::vector<Entity> entities;
 	for (int index = 0; index < 8; index++) {
 		const Entity entity = authority.Create();
 		authority.Set<Spot>(entity, Spot{static_cast<float>(index)});
+		authority.Set<Drift>(entity, Drift{2.0f});
 		entities.push_back(entity);
 	}
 
@@ -135,11 +125,26 @@ TEST_CASE("authoritative mode removes what the sender no longer has", "[ecs]") {
 	REQUIRE(ApplyTo(replica, SnapshotOf(authority), ApplyMode::Authoritative));
 	REQUIRE(replica.CountMatching<Spot>() == 8);
 
+	// Otherwise a replica accumulates state the authority no longer believes
+	// in, and nothing ever removes it.
 	authority.Destroy(entities[3]);
-	REQUIRE(ApplyTo(replica, SnapshotOf(authority), ApplyMode::Authoritative));
+	authority.Remove<Drift>(entities[5]);
 
-	REQUIRE(replica.CountMatching<Spot>() == 7);
+	// Matched by index *and* generation. Matching on the index alone would let
+	// a recycled slot arrive wearing the old entity's identity.
+	const Entity replacement = authority.Create(); // reuses the index
+	authority.Set<Spot>(replacement, Spot{30.0f});
+	REQUIRE(replacement != entities[3]);
+
+	REQUIRE(ApplyTo(replica, SnapshotOf(authority), ApplyMode::Authoritative));
+	REQUIRE(replica.CountMatching<Spot>() == 8);
 	REQUIRE_FALSE(replica.Alive(entities[3]));
+	REQUIRE(replica.Alive(replacement));
+	REQUIRE(replica.Get<Spot>(replacement)->X == 30.0f);
+	REQUIRE_FALSE(replica.Has<Drift>(replacement));
+	REQUIRE(replica.Has<Spot>(entities[5]));
+	REQUIRE_FALSE(replica.Has<Drift>(entities[5]));
+	REQUIRE(replica.Has<Drift>(entities[4]));
 }
 
 // Builds a snapshot that mentions only some of a world's entities, the way a
@@ -162,10 +167,12 @@ PartialOf(Store &authority, const std::vector<Entity> &all, const std::vector<En
 	return SnapshotOf(partial);
 }
 
-TEST_CASE("overlay mode leaves what the sender did not mention", "[ecs]") {
+TEST_CASE("overlay leaves what a partial snapshot did not mention and authoritative empties it", "[ecs]") {
 	// For a delta, or the slice of a world one client can perceive. Removing
-	// everything outside the part that was sent is the failure this mode
-	// exists to avoid.
+	// everything outside the part that was sent is the failure overlay mode
+	// exists to avoid. The mode is the whole difference, on identical bytes:
+	// sending a delta and reading it as full state is the mistake `ApplyMode`
+	// exists to make impossible to commit silently.
 	Store authority("authority");
 	std::vector<Entity> entities;
 	for (int index = 0; index < 5; index++) {
@@ -180,12 +187,18 @@ TEST_CASE("overlay mode leaves what the sender did not mention", "[ecs]") {
 
 	// One entity moved. That is all the sender says.
 	authority.GetMutable<Spot>(entities[2])->X = 42.0f;
-	REQUIRE(ApplyTo(replica, PartialOf(authority, entities, {entities[2]}), ApplyMode::Overlay));
+	const std::vector<std::byte> partial = PartialOf(authority, entities, {entities[2]});
 
+	REQUIRE(ApplyTo(replica, partial, ApplyMode::Overlay));
 	REQUIRE(replica.CountMatching<Spot>() == 5);
 	REQUIRE(replica.Get<Spot>(entities[2])->X == 42.0f);
 	REQUIRE(replica.Get<Spot>(entities[0])->X == 0.0f);
 	REQUIRE(replica.Get<Spot>(entities[4])->X == 4.0f);
+
+	REQUIRE(ApplyTo(replica, partial, ApplyMode::Authoritative));
+	REQUIRE(replica.CountMatching<Spot>() == 1);
+	REQUIRE(replica.Alive(entities[2]));
+	REQUIRE_FALSE(replica.Alive(entities[0]));
 }
 
 TEST_CASE("overlay preserves receiver dirty tracking", "[ecs]") {
@@ -209,29 +222,6 @@ TEST_CASE("overlay preserves receiver dirty tracking", "[ecs]") {
 	REQUIRE(replica.Get<Spot>(entity)->X == 2.0f);
 }
 
-TEST_CASE("the same partial snapshot read as authoritative empties the rest", "[ecs]") {
-	// The mode is the whole difference, on identical bytes. Sending a delta and
-	// reading it as full state is the mistake `ApplyMode` exists to make
-	// impossible to commit silently.
-	Store authority("authority");
-	std::vector<Entity> entities;
-	for (int index = 0; index < 5; index++) {
-		const Entity entity = authority.Create();
-		authority.Set<Spot>(entity, Spot{static_cast<float>(index)});
-		entities.push_back(entity);
-	}
-
-	const std::vector<std::byte> partial = PartialOf(authority, entities, {entities[2]});
-
-	Store replica("replica");
-	REQUIRE(ApplyTo(replica, SnapshotOf(authority), ApplyMode::Authoritative));
-	REQUIRE(ApplyTo(replica, partial, ApplyMode::Authoritative));
-
-	REQUIRE(replica.CountMatching<Spot>() == 1);
-	REQUIRE(replica.Alive(entities[2]));
-	REQUIRE_FALSE(replica.Alive(entities[0]));
-}
-
 TEST_CASE("two stores allocate the same indices, and apply cannot tell them apart", "[ecs]") {
 	// **A constraint the replication version has to solve, recorded here
 	// rather than discovered later.**
@@ -247,12 +237,12 @@ TEST_CASE("two stores allocate the same indices, and apply cannot tell them apar
 	// carries it with that trigger. This case pins the current behaviour so the
 	// day it changes, something says so.
 	//
-	// **What has changed is that a replica no longer has to walk into this.**
-	// `SetAdoptOnly` refuses an authoritative mint, and `CreatePredicted` gives
-	// a replica a range of its own - the case below is the same scenario taken
-	// that way. This one reaches the collision by minting authoritatively in
-	// both stores, which is what makes it still the pinned behaviour of the
-	// storage rather than of a replica.
+	// **A replica does not have to walk into this.** `SetAdoptOnly` refuses an
+	// authoritative mint, and `CreatePredicted` gives a replica a range of its
+	// own - `engine.ecs.prediction` takes the same scenario that way. This case
+	// reaches the collision by minting authoritatively in both stores, which is
+	// what makes it the pinned behaviour of the storage rather than of a
+	// replica.
 	Store authority("authority");
 	const Entity theirs = authority.Create();
 	authority.Set<Spot>(theirs, Spot{1.0f});
@@ -270,84 +260,6 @@ TEST_CASE("two stores allocate the same indices, and apply cannot tell them apar
 	// there was only ever one entity.
 	REQUIRE(replica.Has<Spot>(mine));
 	REQUIRE_FALSE(replica.Has<Owned>(mine));
-}
-
-TEST_CASE("the same scenario through the predicted range keeps both entities", "[ecs]") {
-	// The case above, changed in exactly one place: the replica mints with
-	// `CreatePredicted` instead of `Create`. Kept beside it so the difference is
-	// one line rather than one file - `engine.ecs.prediction` covers the range
-	// itself, and this is the before-and-after.
-	Store authority("authority");
-	const Entity theirs = authority.Create();
-	authority.Set<Spot>(theirs, Spot{1.0f});
-
-	Store replica("replica");
-	const Entity mine = replica.CreatePredicted();
-	replica.Set<Owned>(mine, Owned{7});
-
-	REQUIRE(mine != theirs);
-
-	REQUIRE(ApplyTo(replica, SnapshotOf(authority), ApplyMode::Overlay));
-
-	// Two entities, each with what its own side gave it.
-	REQUIRE(replica.Has<Spot>(theirs));
-	REQUIRE_FALSE(replica.Has<Owned>(theirs));
-	REQUIRE(replica.Has<Owned>(mine));
-	REQUIRE_FALSE(replica.Has<Spot>(mine));
-}
-
-TEST_CASE("a component the sender dropped is dropped here too", "[ecs]") {
-	// Otherwise a replica accumulates state the authority no longer believes
-	// in, and nothing ever removes it.
-	Store authority("authority");
-	const Entity entity = authority.Create();
-	authority.Set<Spot>(entity, Spot{1.0f});
-	authority.Set<Drift>(entity, Drift{2.0f});
-
-	Store replica("replica");
-	REQUIRE(ApplyTo(replica, SnapshotOf(authority), ApplyMode::Authoritative));
-	REQUIRE(replica.Has<Drift>(entity));
-
-	authority.Remove<Drift>(entity);
-	REQUIRE(ApplyTo(replica, SnapshotOf(authority), ApplyMode::Authoritative));
-
-	REQUIRE(replica.Has<Spot>(entity));
-	REQUIRE_FALSE(replica.Has<Drift>(entity));
-}
-
-TEST_CASE("an entity destroyed and recreated by the sender is a different entity", "[ecs]") {
-	// Matched by index *and* generation. Matching on the index alone would let
-	// a recycled slot arrive wearing the old entity's identity.
-	Store authority("authority");
-	const Entity original = authority.Create();
-	authority.Set<Spot>(original, Spot{1.0f});
-
-	Store replica("replica");
-	REQUIRE(ApplyTo(replica, SnapshotOf(authority), ApplyMode::Authoritative));
-
-	authority.Destroy(original);
-	const Entity replacement = authority.Create(); // reuses the index
-	authority.Set<Spot>(replacement, Spot{2.0f});
-	REQUIRE(replacement != original);
-
-	REQUIRE(ApplyTo(replica, SnapshotOf(authority), ApplyMode::Authoritative));
-
-	REQUIRE(replica.Alive(replacement));
-	REQUIRE_FALSE(replica.Alive(original));
-	REQUIRE(replica.Get<Spot>(replacement)->X == 2.0f);
-}
-
-TEST_CASE("the clock comes across, so a replica knows which tick it holds", "[ecs]") {
-	Store authority("authority");
-	authority.AdvanceTick(1.0f / 60.0f);
-	authority.AdvanceTick(1.0f / 60.0f);
-	authority.AdvanceTick(1.0f / 60.0f);
-
-	Store replica("replica");
-	REQUIRE(ApplyTo(replica, SnapshotOf(authority), ApplyMode::Authoritative));
-
-	REQUIRE(replica.Time().Tick == 3);
-	REQUIRE(replica.Time().Elapsed == authority.Time().Elapsed);
 }
 
 TEST_CASE("a corrupt snapshot leaves the live world as it was", "[ecs]") {
@@ -368,22 +280,6 @@ TEST_CASE("a corrupt snapshot leaves the live world as it was", "[ecs]") {
 	REQUIRE(replica.Alive(kept));
 	REQUIRE(replica.Get<Spot>(kept)->X == 5.0f);
 	REQUIRE(replica.CountMatching<Spot>() == 1);
-}
-
-TEST_CASE("applying the same snapshot twice changes nothing the second time", "[ecs]") {
-	// Idempotence. A replica that received a duplicate packet must not drift.
-	Store authority("authority");
-	for (int index = 0; index < 12; index++) {
-		authority.Set<Spot>(authority.Create(), Spot{static_cast<float>(index)});
-	}
-	const std::vector<std::byte> snapshot = SnapshotOf(authority);
-
-	Store replica("replica");
-	REQUIRE(ApplyTo(replica, snapshot, ApplyMode::Authoritative));
-	const auto once = SpotsIn(replica);
-
-	REQUIRE(ApplyTo(replica, snapshot, ApplyMode::Authoritative));
-	REQUIRE(SpotsIn(replica) == once);
 }
 
 TEST_CASE("a replica converges however far it has drifted", "[ecs][fuzz]") {
@@ -449,19 +345,14 @@ TEST_CASE("an adopt-only store refuses to mint and still adopts", "[ecs]") {
 	REQUIRE(replica.Alive(theirs));
 	REQUIRE(ApplyTo(replica, SnapshotOf(authority), ApplyMode::Authoritative));
 	REQUIRE(replica.Get<Spot>(theirs)->X == 4.0f);
-}
 
-TEST_CASE("adopt-only is a switch, not a one-way door", "[ecs]") {
-	// A world promoted out of being a replica - single-player taking over a
-	// session, a test building a fixture - has to be able to mint again.
-	Store store("world");
-	store.SetAdoptOnly(true);
-	REQUIRE(store.Create() == engine::ecs::NULL_ENTITY);
-
-	store.SetAdoptOnly(false);
-	const Entity entity = store.Create();
-	REQUIRE(entity != engine::ecs::NULL_ENTITY);
-	REQUIRE(store.Alive(entity));
+	// A switch, not a one-way door: a world promoted out of being a replica -
+	// single-player taking over a session, a test building a fixture - has to
+	// be able to mint again.
+	replica.SetAdoptOnly(false);
+	const Entity minted = replica.Create();
+	REQUIRE(minted != engine::ecs::NULL_ENTITY);
+	REQUIRE(replica.Alive(minted));
 }
 
 TEST_CASE("a snapshot import moves the revision of a changed attribute", "[ecs][attributes]") {

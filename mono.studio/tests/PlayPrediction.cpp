@@ -220,188 +220,186 @@ namespace {
 }
 
 TEST_CASE(
-	"a play client draws its own walk on the frame the key goes down", "[studio][playlink][prediction]"
-) {
-	Session session;
-	for (int frame = 0; frame < 45; frame++) {
-		session.Frame();
-	}
-	const Vector3 authorityStart = session.AuthorityRoot();
-	const std::optional<Vector3> drawnStart = session.DrawnLimb();
-	REQUIRE(drawnStart.has_value());
-
-	// Frames until each side has moved a few centimetres, counted from the
-	// frame the key was first read.
-	session.Hold(true);
-	std::optional<int> authorityMoved;
-	std::optional<int> drawnMoved;
-	for (int frame = 1; frame <= 30; frame++) {
-		session.Frame();
-		const Vector3 authority = session.AuthorityRoot();
-		const std::optional<Vector3> drawn = session.DrawnLimb();
-		REQUIRE(drawn.has_value());
-		if (!authorityMoved && (authority - authorityStart).Magnitude() > 0.05f) authorityMoved = frame;
-		if (!drawnMoved && (*drawn - *drawnStart).Magnitude() > 0.05f) drawnMoved = frame;
-	}
-	REQUIRE(authorityMoved.has_value());
-	REQUIRE(drawnMoved.has_value());
-	INFO("authority moved on frame " << *authorityMoved << ", client drew it on frame " << *drawnMoved);
-	CHECK(*drawnMoved <= *authorityMoved);
-
-	// Walking steadily, the drawn character is where the authority is, not a
-	// snapshot buffer behind it. Half a tick of walking either way, plus the
-	// wire's own position error.
-	const Vector3 authority = session.AuthorityRoot() - authorityStart;
-	const Vector3 drawn = *session.DrawnLimb() - *drawnStart;
-	INFO("authority walked " << authority.Magnitude() << ", client drew " << drawn.Magnitude());
-	CHECK(std::abs(drawn.Magnitude() - authority.Magnitude()) < 16.0f * FRAME_SECONDS * 1.5f);
-
-	// And it stops on the frame the key comes up.
-	session.Hold(false);
-	session.Frame();
-	const Vector3 released = *session.DrawnLimb();
-	for (int frame = 0; frame < 10; frame++) {
-		session.Frame();
-	}
-	const Vector3 rest = *session.DrawnLimb();
-	INFO("drawn moved " << (rest - released).Magnitude() << " after the key came up");
-	CHECK((rest - released).Magnitude() < 16.0f * FRAME_SECONDS * 1.5f);
-}
-
-TEST_CASE(
-	"a play client walking into a wall is held at it by the authority", "[studio][playlink][prediction]"
-) {
-	Session session;
-	const float startZ = session.AuthorityRoot().Z;
-	session.Worlds.Enter(session.Authority, [&](Store &store) {
-		engine::scene::PartDesc wall;
-		wall.Size = Vector3{40.0f, 10.0f, 1.0f};
-		wall.Frame = CFrame(Vector3{0.0f, 5.0f, startZ - 6.0f});
-		wall.Simulated = false;
-		store.SetParent(engine::scene::MakePart(store, wall), engine::scene::WorkspaceOf(store));
-	});
-	for (int frame = 0; frame < 45; frame++) {
-		session.Frame();
-	}
-	const std::optional<Vector3> drawnStart = session.DrawnLimb();
-	REQUIRE(drawnStart.has_value());
-
-	// Two seconds pressed against the wall. The client clips its predicted
-	// walk the way the authority clips the real one, so the two agree and no
-	// correction builds up while the key is held.
-	session.Hold(true);
-	for (int frame = 0; frame < 120; frame++) {
-		session.Frame();
-	}
-	const Vector3 authority = session.AuthorityRoot();
-	const Vector3 drawn = *session.DrawnLimb();
-	INFO("authority z " << authority.Z << ", drawn z " << drawn.Z << ", start z " << startZ);
-	CHECK(authority.Z > startZ - 6.0f);
-	CHECK(std::abs((drawn.Z - drawnStart->Z) - (authority.Z - startZ)) < 16.0f * FRAME_SECONDS);
-}
-
-TEST_CASE(
-	"a play client falls off a ledge, lands and jumps with the authority", "[studio][playlink][prediction]"
-) {
-	// One tick of the fastest motion here: a walk plus a four stud fall.
-	const float tick = Vector3{16.0f, 9.0f, 0.0f}.Magnitude() * FRAME_SECONDS;
-
-	Session session(4.0f);
-	for (int frame = 0; frame < 45; frame++) {
-		session.Frame();
-	}
-	const Vector3 authorityStart = session.AuthorityRoot();
-	const std::optional<Vector3> drawnStart = session.DrawnLimb();
-	REQUIRE(drawnStart.has_value());
-	REQUIRE(authorityStart.Y > 4.0f);
-
-	// Off the edge, ten studs away, and down four studs onto the floor.
-	session.Hold(true);
-	std::optional<int> authorityFell;
-	std::optional<int> drawnFell;
-	float worst = 0.0f;
-	for (int frame = 1; frame <= 90; frame++) {
-		session.Frame();
-		const Vector3 authority = session.AuthorityRoot() - authorityStart;
-		const Vector3 drawn = *session.DrawnLimb() - *drawnStart;
-		if (!authorityFell && authority.Y < -0.05f) authorityFell = frame;
-		if (!drawnFell && drawn.Y < -0.05f) drawnFell = frame;
-		worst = std::max(worst, (drawn - authority).Magnitude());
-	}
-	REQUIRE(authorityFell.has_value());
-	REQUIRE(drawnFell.has_value());
-	INFO("authority fell on frame " << *authorityFell << ", client drew it on frame " << *drawnFell);
-	CHECK(*drawnFell <= *authorityFell);
-	INFO("drawn strayed " << worst << " from the authority, a tick is " << tick);
-	CHECK(worst <= tick);
-
-	// Landed on the floor four studs down, and drawn there.
-	session.Hold(false);
-	for (int frame = 0; frame < 20; frame++) {
-		session.Frame();
-	}
-	const Vector3 landed = session.AuthorityRoot() - authorityStart;
-	const Vector3 drawnLanded = *session.DrawnLimb() - *drawnStart;
-	CHECK(std::abs(landed.Y + 4.0f) < 0.1f);
-	CHECK((drawnLanded - landed).Magnitude() < 0.1f);
-
-	// A jump rises on the frame it is pressed, and its whole arc stays with
-	// the authority's.
-	const Vector3 jumpStart = session.AuthorityRoot();
-	const Vector3 drawnJumpStart = *session.DrawnLimb();
-	session.Jump();
-	std::optional<int> authorityRose;
-	std::optional<int> drawnRose;
-	worst = 0.0f;
-	for (int frame = 1; frame <= 90; frame++) {
-		session.Frame();
-		const Vector3 authority = session.AuthorityRoot() - jumpStart;
-		const Vector3 drawn = *session.DrawnLimb() - drawnJumpStart;
-		if (!authorityRose && authority.Y > 0.05f) authorityRose = frame;
-		if (!drawnRose && drawn.Y > 0.05f) drawnRose = frame;
-		worst = std::max(worst, (drawn - authority).Magnitude());
-	}
-	REQUIRE(authorityRose.has_value());
-	REQUIRE(drawnRose.has_value());
-	INFO("authority rose on frame " << *authorityRose << ", client drew it on frame " << *drawnRose);
-	CHECK(*drawnRose <= *authorityRose);
-	INFO("drawn strayed " << worst << " from the authority during the jump");
-	CHECK(worst <= tick);
-	CHECK((*session.DrawnLimb() - drawnJumpStart - (session.AuthorityRoot() - jumpStart)).Magnitude() < 0.1f);
-}
-
-TEST_CASE(
-	"workspace gravity reaches a play client before and after it joins, and its fall follows",
+	"a play client predicts its walk, wall, ledge and fall with the authority",
 	"[studio][playlink][prediction]"
 ) {
-	// Set before the join: the snapshot carries it.
-	Session session(4.0f, 20.0f);
-	for (int frame = 0; frame < 45; frame++) {
-		session.Frame();
-	}
-	CHECK(session.GravityIn(session.Link.ReplicaWorld()) == 20.0f);
+	SECTION("a play client draws its own walk on the frame the key goes down") {
+		Session session;
+		for (int frame = 0; frame < 45; frame++) {
+			session.Frame();
+		}
+		const Vector3 authorityStart = session.AuthorityRoot();
+		const std::optional<Vector3> drawnStart = session.DrawnLimb();
+		REQUIRE(drawnStart.has_value());
 
-	// The fall off the ledge under it stays within a tick of the authority.
-	const float tick = Vector3{16.0f, std::sqrt(2.0f * 20.0f * 4.0f), 0.0f}.Magnitude() * FRAME_SECONDS;
-	const Vector3 authorityStart = session.AuthorityRoot();
-	const Vector3 drawnStart = *session.DrawnLimb();
-	session.Hold(true);
-	float worst = 0.0f;
-	for (int frame = 0; frame < 90; frame++) {
-		session.Frame();
+		// Frames until each side has moved a few centimetres, counted from the
+		// frame the key was first read.
+		session.Hold(true);
+		std::optional<int> authorityMoved;
+		std::optional<int> drawnMoved;
+		for (int frame = 1; frame <= 30; frame++) {
+			session.Frame();
+			const Vector3 authority = session.AuthorityRoot();
+			const std::optional<Vector3> drawn = session.DrawnLimb();
+			REQUIRE(drawn.has_value());
+			if (!authorityMoved && (authority - authorityStart).Magnitude() > 0.05f) authorityMoved = frame;
+			if (!drawnMoved && (*drawn - *drawnStart).Magnitude() > 0.05f) drawnMoved = frame;
+		}
+		REQUIRE(authorityMoved.has_value());
+		REQUIRE(drawnMoved.has_value());
+		INFO("authority moved on frame " << *authorityMoved << ", client drew it on frame " << *drawnMoved);
+		CHECK(*drawnMoved <= *authorityMoved);
+
+		// Walking steadily, the drawn character is where the authority is, not a
+		// snapshot buffer behind it. Half a tick of walking either way, plus the
+		// wire's own position error.
 		const Vector3 authority = session.AuthorityRoot() - authorityStart;
-		worst = std::max(worst, (*session.DrawnLimb() - drawnStart - authority).Magnitude());
-	}
-	session.Hold(false);
-	REQUIRE(session.AuthorityRoot().Y < authorityStart.Y - 3.9f);
-	INFO("drawn strayed " << worst << ", a tick is " << tick);
-	CHECK(worst <= tick);
+		const Vector3 drawn = *session.DrawnLimb() - *drawnStart;
+		INFO("authority walked " << authority.Magnitude() << ", client drew " << drawn.Magnitude());
+		CHECK(std::abs(drawn.Magnitude() - authority.Magnitude()) < 16.0f * FRAME_SECONDS * 1.5f);
 
-	// Turned mid-game: only the change crosses, and the client follows.
-	for (int frame = 0; frame < 10; frame++) {
+		// And it stops on the frame the key comes up.
+		session.Hold(false);
 		session.Frame();
+		const Vector3 released = *session.DrawnLimb();
+		for (int frame = 0; frame < 10; frame++) {
+			session.Frame();
+		}
+		const Vector3 rest = *session.DrawnLimb();
+		INFO("drawn moved " << (rest - released).Magnitude() << " after the key came up");
+		CHECK((rest - released).Magnitude() < 16.0f * FRAME_SECONDS * 1.5f);
 	}
-	session.SetGravity(session.Authority, 5.0f);
-	session.Frame();
-	CHECK(session.GravityIn(session.Link.ReplicaWorld()) == 5.0f);
+
+	SECTION("a play client walking into a wall is held at it by the authority") {
+		Session session;
+		const float startZ = session.AuthorityRoot().Z;
+		session.Worlds.Enter(session.Authority, [&](Store &store) {
+			engine::scene::PartDesc wall;
+			wall.Size = Vector3{40.0f, 10.0f, 1.0f};
+			wall.Frame = CFrame(Vector3{0.0f, 5.0f, startZ - 6.0f});
+			wall.Simulated = false;
+			store.SetParent(engine::scene::MakePart(store, wall), engine::scene::WorkspaceOf(store));
+		});
+		for (int frame = 0; frame < 45; frame++) {
+			session.Frame();
+		}
+		const std::optional<Vector3> drawnStart = session.DrawnLimb();
+		REQUIRE(drawnStart.has_value());
+
+		// Two seconds pressed against the wall. The client clips its predicted
+		// walk the way the authority clips the real one, so the two agree and no
+		// correction builds up while the key is held.
+		session.Hold(true);
+		for (int frame = 0; frame < 120; frame++) {
+			session.Frame();
+		}
+		const Vector3 authority = session.AuthorityRoot();
+		const Vector3 drawn = *session.DrawnLimb();
+		INFO("authority z " << authority.Z << ", drawn z " << drawn.Z << ", start z " << startZ);
+		CHECK(authority.Z > startZ - 6.0f);
+		CHECK(std::abs((drawn.Z - drawnStart->Z) - (authority.Z - startZ)) < 16.0f * FRAME_SECONDS);
+	}
+
+	SECTION("a play client falls off a ledge, lands and jumps with the authority") {
+		// One tick of the fastest motion here: a walk plus a four stud fall.
+		const float tick = Vector3{16.0f, 9.0f, 0.0f}.Magnitude() * FRAME_SECONDS;
+
+		Session session(4.0f);
+		for (int frame = 0; frame < 45; frame++) {
+			session.Frame();
+		}
+		const Vector3 authorityStart = session.AuthorityRoot();
+		const std::optional<Vector3> drawnStart = session.DrawnLimb();
+		REQUIRE(drawnStart.has_value());
+		REQUIRE(authorityStart.Y > 4.0f);
+
+		// Off the edge, ten studs away, and down four studs onto the floor.
+		session.Hold(true);
+		std::optional<int> authorityFell;
+		std::optional<int> drawnFell;
+		float worst = 0.0f;
+		for (int frame = 1; frame <= 90; frame++) {
+			session.Frame();
+			const Vector3 authority = session.AuthorityRoot() - authorityStart;
+			const Vector3 drawn = *session.DrawnLimb() - *drawnStart;
+			if (!authorityFell && authority.Y < -0.05f) authorityFell = frame;
+			if (!drawnFell && drawn.Y < -0.05f) drawnFell = frame;
+			worst = std::max(worst, (drawn - authority).Magnitude());
+		}
+		REQUIRE(authorityFell.has_value());
+		REQUIRE(drawnFell.has_value());
+		INFO("authority fell on frame " << *authorityFell << ", client drew it on frame " << *drawnFell);
+		CHECK(*drawnFell <= *authorityFell);
+		INFO("drawn strayed " << worst << " from the authority, a tick is " << tick);
+		CHECK(worst <= tick);
+
+		// Landed on the floor four studs down, and drawn there.
+		session.Hold(false);
+		for (int frame = 0; frame < 20; frame++) {
+			session.Frame();
+		}
+		const Vector3 landed = session.AuthorityRoot() - authorityStart;
+		const Vector3 drawnLanded = *session.DrawnLimb() - *drawnStart;
+		CHECK(std::abs(landed.Y + 4.0f) < 0.1f);
+		CHECK((drawnLanded - landed).Magnitude() < 0.1f);
+
+		// A jump rises on the frame it is pressed, and its whole arc stays with
+		// the authority's.
+		const Vector3 jumpStart = session.AuthorityRoot();
+		const Vector3 drawnJumpStart = *session.DrawnLimb();
+		session.Jump();
+		std::optional<int> authorityRose;
+		std::optional<int> drawnRose;
+		worst = 0.0f;
+		for (int frame = 1; frame <= 90; frame++) {
+			session.Frame();
+			const Vector3 authority = session.AuthorityRoot() - jumpStart;
+			const Vector3 drawn = *session.DrawnLimb() - drawnJumpStart;
+			if (!authorityRose && authority.Y > 0.05f) authorityRose = frame;
+			if (!drawnRose && drawn.Y > 0.05f) drawnRose = frame;
+			worst = std::max(worst, (drawn - authority).Magnitude());
+		}
+		REQUIRE(authorityRose.has_value());
+		REQUIRE(drawnRose.has_value());
+		INFO("authority rose on frame " << *authorityRose << ", client drew it on frame " << *drawnRose);
+		CHECK(*drawnRose <= *authorityRose);
+		INFO("drawn strayed " << worst << " from the authority during the jump");
+		CHECK(worst <= tick);
+		CHECK(
+			(*session.DrawnLimb() - drawnJumpStart - (session.AuthorityRoot() - jumpStart)).Magnitude() < 0.1f
+		);
+	}
+
+	SECTION("workspace gravity reaches a play client before and after it joins, and its fall follows") {
+		// Set before the join: the snapshot carries it.
+		Session session(4.0f, 20.0f);
+		for (int frame = 0; frame < 45; frame++) {
+			session.Frame();
+		}
+		CHECK(session.GravityIn(session.Link.ReplicaWorld()) == 20.0f);
+
+		// The fall off the ledge under it stays within a tick of the authority.
+		const float tick = Vector3{16.0f, std::sqrt(2.0f * 20.0f * 4.0f), 0.0f}.Magnitude() * FRAME_SECONDS;
+		const Vector3 authorityStart = session.AuthorityRoot();
+		const Vector3 drawnStart = *session.DrawnLimb();
+		session.Hold(true);
+		float worst = 0.0f;
+		for (int frame = 0; frame < 90; frame++) {
+			session.Frame();
+			const Vector3 authority = session.AuthorityRoot() - authorityStart;
+			worst = std::max(worst, (*session.DrawnLimb() - drawnStart - authority).Magnitude());
+		}
+		session.Hold(false);
+		REQUIRE(session.AuthorityRoot().Y < authorityStart.Y - 3.9f);
+		INFO("drawn strayed " << worst << ", a tick is " << tick);
+		CHECK(worst <= tick);
+
+		// Turned mid-game: only the change crosses, and the client follows.
+		for (int frame = 0; frame < 10; frame++) {
+			session.Frame();
+		}
+		session.SetGravity(session.Authority, 5.0f);
+		session.Frame();
+		CHECK(session.GravityIn(session.Link.ReplicaWorld()) == 5.0f);
+	}
 }

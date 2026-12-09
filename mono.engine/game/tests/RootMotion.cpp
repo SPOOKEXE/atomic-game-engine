@@ -14,6 +14,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <array>
 #include <numbers>
 
 TEST_SUITE_ID("engine.game.root-motion")
@@ -130,4 +131,95 @@ TEST_CASE("root motion drives a character through its humanoid", "[game][animati
 	REQUIRE(drives != nullptr);
 	REQUIRE(drives->Bodies.contains(body));
 	CHECK(drives->Bodies.at(body).Linear.Z == Catch::Approx(-2).margin(1e-3));
+}
+
+// The body moves as joint 0 is posed: a higher priority overrides the walk in
+// proportion to its weight, and a track masked away from the root moves nothing.
+TEST_CASE("root motion layers priorities and honours masks as the pose does", "[game][animation]") {
+	using namespace engine;
+	const auto walked = [](scene::AnimationPriority priority, bool masked) {
+		ecs::Store store("root-motion.layers");
+		const WalkingRig rig = MakeWalkingRig(store, true, 1.0f);
+		const ecs::Entity arm = store.CreateInstance(scene::BoneClass(), "Arm");
+		ecs::Entity rootBone = ecs::NULL_ENTITY;
+		store.EachChild(rig.Rig, [&](ecs::Entity child) {
+			if (store.Get<scene::Bone>(child) != nullptr) rootBone = child;
+		});
+		REQUIRE(store.SetParent(arm, rootBone));
+		store.GetMutable<scene::Bone>(arm)->Joint = 1;
+
+		// A second clip whose root walks four studs along +X per second.
+		const ecs::Entity clip = store.CreateInstance(ecs::Classes::Find(Name("Animation")), "Strafe");
+		store.Set(clip, scene::AnimationClip{Name("strafe.clip"), Name("walk.rig")});
+		scene::RootMotionCurve curve;
+		curve.Duration = 1;
+		curve.Keys = {{0, {}}, {1, core::CFrame(core::Vector3{4, 0, 0})}};
+		scene::RecordRootMotion(store, Name("strafe.clip"), curve);
+		const ecs::Entity track = store.CreateInstance(ecs::Classes::Find(Name("AnimationTrack")), "Strafe");
+		REQUIRE(store.SetParent(track, rig.Animator));
+		scene::AnimationTrack playing;
+		playing.Clip = clip;
+		playing.Weight = 1;
+		playing.FadeTime = 0;
+		playing.Looped = true;
+		playing.Playing = true;
+		playing.Priority = priority;
+		store.Set(track, playing);
+		if (masked) {
+			const std::array bones{Name("Arm")};
+			REQUIRE(scene::SetAnimationTrackMask(store, track, bones, false));
+		}
+		Walk(store);
+		return store.Get<scene::Transform>(rig.Model)->Frame.Position;
+	};
+
+	// Same priority: the two blend half and half.
+	const core::Vector3 blended = walked(scene::AnimationPriority::Core, false);
+	CHECK(blended.X == Catch::Approx(3).margin(1e-3));
+	CHECK(blended.Z == Catch::Approx(-3).margin(1e-3));
+	// Higher priority at full weight: the strafe alone.
+	const core::Vector3 action = walked(scene::AnimationPriority::Action, false);
+	CHECK(action.X == Catch::Approx(6).margin(1e-3));
+	CHECK(action.Z == Catch::Approx(0).margin(1e-3));
+	// Masked to the arm: the walk alone.
+	const core::Vector3 masked = walked(scene::AnimationPriority::Action, true);
+	CHECK(masked.X == Catch::Approx(0).margin(1e-3));
+	CHECK(masked.Z == Catch::Approx(-6).margin(1e-3));
+}
+
+// A sync group follower travels at its leader's phase, not its own speed, so
+// its root motion must follow the same step.
+TEST_CASE("a sync group follower moves the body as far as its clip travels", "[game][animation]") {
+	using namespace engine;
+	ecs::Store store("root-motion.sync");
+	const WalkingRig rig = MakeWalkingRig(store, true, 1.0f);
+	scene::RecordClipTimeline(store, Name("walk.clip"), {1.0f, {}});
+
+	// A two-second clip covering eight studs a cycle, which at the leader's
+	// one cycle a second is eight studs a second whatever its own speed says.
+	const ecs::Entity clip = store.CreateInstance(ecs::Classes::Find(Name("Animation")), "Run");
+	store.Set(clip, scene::AnimationClip{Name("run.clip"), Name("walk.rig")});
+	scene::RootMotionCurve curve;
+	curve.Duration = 2;
+	curve.Keys = {{0, {}}, {2, core::CFrame(core::Vector3{0, 0, -8})}};
+	scene::RecordRootMotion(store, Name("run.clip"), curve);
+	scene::RecordClipTimeline(store, Name("run.clip"), {2.0f, {}});
+	const ecs::Entity run = store.CreateInstance(ecs::Classes::Find(Name("AnimationTrack")), "Run");
+	REQUIRE(store.SetParent(run, rig.Animator));
+	scene::AnimationTrack playing;
+	playing.Clip = clip;
+	playing.Weight = 0.5f;
+	playing.WeightTarget = 0.5f;
+	playing.FadeTime = 0;
+	playing.Speed = 3;
+	playing.Looped = true;
+	playing.Playing = true;
+	store.Set(run, playing);
+	store.EachChild(rig.Animator, [&](ecs::Entity track) {
+		REQUIRE(scene::SetAnimationTrackSyncGroup(store, track, Name("Locomotion")));
+	});
+
+	Walk(store);
+	// (4 * 1 + 8 * 0.5) / 1.5 studs a second for 1.5 seconds.
+	CHECK(store.Get<scene::Transform>(rig.Model)->Frame.Position.Z == Catch::Approx(-8).margin(1e-3));
 }

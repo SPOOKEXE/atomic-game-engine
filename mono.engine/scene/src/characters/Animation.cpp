@@ -58,7 +58,8 @@ namespace engine::scene {
 		// the direction of travel, each wrap, and an unlooped track's end.
 		// `from` is already inside the clip. Occurrences in (from, to] going
 		// forward and [to, from) going back, so consecutive steps never report
-		// one twice.
+		// one twice. A head leaving the clip's start on its first loop also
+		// reports a marker at time zero, which no earlier step can have reached.
 		void TravelTrack(
 			AnimationTrack &next,
 			ecs::Entity entity,
@@ -69,11 +70,15 @@ namespace engine::scene {
 		) {
 			const float length = timeline.Duration;
 			const bool forward = to >= from;
+			const bool leavesStart = forward && to > from && from == 0.0f && next.LoopCount == 0;
+			const auto ahead = [&](float at, float end) {
+				return (at > from || (leavesStart && at == 0.0f)) && at <= end;
+			};
 			if (!next.Looped) {
 				const float end = std::clamp(to, 0.0f, length);
 				for (const ClipMarker &marker : timeline.Markers) {
-					const bool crossed = forward ? marker.Time > from && marker.Time <= end
-												 : marker.Time >= end && marker.Time < from;
+					const bool crossed =
+						forward ? ahead(marker.Time, end) : marker.Time >= end && marker.Time < from;
 					if (crossed) {
 						ReportTrackEvent(
 							events, entity, AnimationEventKind::MarkerReached, marker.Name, next.LoopCount
@@ -117,7 +122,7 @@ namespace engine::scene {
 				const float base = static_cast<float>(cycle) * length;
 				const auto visit = [&](const ClipMarker &marker) {
 					const float at = base + marker.Time;
-					const bool crossed = forward ? at > from && at <= to : at >= to && at < from;
+					const bool crossed = forward ? ahead(at, to) : at >= to && at < from;
 					if (crossed) {
 						ReportTrackEvent(
 							events, entity, AnimationEventKind::MarkerReached, marker.Name, loopOf(cycle)
@@ -165,6 +170,48 @@ namespace engine::scene {
 			AnimationTrack Track;
 			const ClipTimeline *Timeline = nullptr;
 		};
+
+		// Whether `left` leads its group over `right`: the heavier, ties to the
+		// lower entity id.
+		bool LeadsGroup(const SyncGroupMember &left, const SyncGroupMember &right) {
+			if (left.Track.Weight != right.Track.Weight) return left.Track.Weight > right.Track.Weight;
+			return left.Entity.Id < right.Entity.Id;
+		}
+
+		// A group member's step in its own clip: the leader travels at its own
+		// speed, and a follower moves from the leader's phase before the step
+		// to its phase after it.
+		AnimationTrackStep
+		GroupStep(const SyncGroupMember &leader, const SyncGroupMember &member, float delta) {
+			const float leaderLength = leader.Timeline->Duration;
+			const float leaderFrom = NormalisedTrackTime(leader.Track, leaderLength);
+			const float leaderTo =
+				leaderFrom + (std::isfinite(leader.Track.Speed) ? delta * leader.Track.Speed : 0.0f);
+			if (member.Entity == leader.Entity) {
+				return {leaderFrom, leaderTo};
+			}
+			const auto inCycles = [&](float time) {
+				return leader.Track.Looped ? time / leaderLength
+										   : std::clamp(time, 0.0f, leaderLength) / leaderLength;
+			};
+			const float length = member.Timeline->Duration;
+			return {inCycles(leaderFrom) * length, inCycles(leaderTo) * length};
+		}
+
+		// The sync group a playing track with a known timeline keeps time
+		// with, keyed by its animator, or nothing.
+		std::optional<std::pair<ecs::Entity, core::Name>>
+		SyncGroupOf(const ecs::Store &store, ecs::Entity entity, const AnimationTrack &track) {
+			const AnimationTrackLayer *layer = store.Get<AnimationTrackLayer>(entity);
+			if (!track.Playing || layer == nullptr || !layer->SyncGroup.IsValid()) {
+				return std::nullopt;
+			}
+			const ecs::Entity animator = AnimatorOfTrack(store, entity);
+			if (animator == ecs::NULL_ENTITY) {
+				return std::nullopt;
+			}
+			return std::make_pair(animator, layer->SyncGroup);
+		}
 	}
 
 	bool LocalAnimationTrack(const ecs::Store &store, ecs::Entity track) {
@@ -289,6 +336,12 @@ namespace engine::scene {
 		if (!next.Playing || next.Stopping) {
 			next.TimePosition = 0.0f;
 			next.LoopCount = 0;
+		}
+		// A track that is not playing draws nothing, so it fades in from zero
+		// even when it ended at full weight. A stopping one fades from where
+		// it is.
+		if (!next.Playing) {
+			next.Weight = 0.0f;
 		}
 		next.Playing = true;
 		next.Stopping = false;
@@ -454,16 +507,12 @@ namespace engine::scene {
 				commit(entity, track, next);
 				return;
 			}
-			const AnimationTrackLayer *layer = store.Get<AnimationTrackLayer>(entity);
-			if (track.Playing && layer != nullptr && layer->SyncGroup.IsValid()) {
-				const ecs::Entity animator = AnimatorOfTrack(store, entity);
-				if (animator != ecs::NULL_ENTITY) {
-					const auto key = std::make_pair(animator.Id, layer->SyncGroup.Id());
-					const auto [slot, added] = groupIndex.try_emplace(key, groups.size());
-					if (added) groups.emplace_back();
-					groups[slot->second].push_back(SyncGroupMember{entity, track, timeline});
-					return;
-				}
+			if (const auto group = SyncGroupOf(store, entity, track)) {
+				const auto key = std::make_pair(group->first.Id, group->second.Id());
+				const auto [slot, added] = groupIndex.try_emplace(key, groups.size());
+				if (added) groups.emplace_back();
+				groups[slot->second].push_back(SyncGroupMember{entity, track, timeline});
+				return;
 			}
 			const float from = NormalisedTrackTime(track, timeline->Duration);
 			next.TimePosition = from;
@@ -475,40 +524,55 @@ namespace engine::scene {
 		});
 
 		for (const std::vector<SyncGroupMember> &members : groups) {
-			// The heaviest playing track leads, ties to the lower entity id.
-			const auto leader = std::ranges::min_element(members, [](const auto &left, const auto &right) {
-				if (left.Track.Weight != right.Track.Weight) return left.Track.Weight > right.Track.Weight;
-				return left.Entity.Id < right.Entity.Id;
-			});
-			const float leaderLength = leader->Timeline->Duration;
-			const float leaderFrom = NormalisedTrackTime(leader->Track, leaderLength);
-			const float leaderTo =
-				leaderFrom + (std::isfinite(leader->Track.Speed) ? delta * leader->Track.Speed : 0.0f);
-			// The leader's head before and after the step in cycles, which every
-			// follower takes in its own clip.
-			const auto inCycles = [&](float time) {
-				return leader->Track.Looped ? time / leaderLength
-											: std::clamp(time, 0.0f, leaderLength) / leaderLength;
-			};
-			const float start = inCycles(leaderFrom);
-			const float cycles = inCycles(leaderTo);
+			const SyncGroupMember &leader = *std::ranges::min_element(members, LeadsGroup);
 			for (const SyncGroupMember &member : members) {
 				AnimationTrack next = member.Track;
-				const float length = member.Timeline->Duration;
-				const bool leads = &member == &*leader;
 				// A follower is placed at the leader's phase without reports (a
 				// phase correction, a track joining the group, a new leader),
 				// then travels the leader's step, so the group reports exactly
 				// the occurrences its phase crossed, each at the matched time.
-				const float from = leads ? NormalisedTrackTime(member.Track, length) : start * length;
-				next.TimePosition = from;
-				const float target = leads ? leaderTo : cycles * length;
-				TravelTrack(next, member.Entity, *member.Timeline, from, target, events);
+				const AnimationTrackStep step = GroupStep(leader, member, delta);
+				next.TimePosition = step.From;
+				TravelTrack(next, member.Entity, *member.Timeline, step.From, step.To, events);
 				FadeTrack(next, member.Entity, delta, &events);
 				commit(member.Entity, member.Track, next);
 			}
 		}
 		return changed;
+	}
+
+	AnimationTrackStep PlannedAnimationTrackStep(const ecs::Store &store, ecs::Entity track, float delta) {
+		if (!std::isfinite(delta) || delta < 0.0f) delta = 0.0f;
+		const AnimationTrack *held = store.Get<AnimationTrack>(track);
+		if (held == nullptr) {
+			return {};
+		}
+		const float speed = held->Playing && std::isfinite(held->Speed) ? held->Speed : 0.0f;
+		const ClipTimeline *timeline =
+			held->Clip != ecs::NULL_ENTITY ? ClipTimelineOf(store, held->Clip) : nullptr;
+		if (timeline == nullptr || !(timeline->Duration > 0.0f)) {
+			const float from = std::isfinite(held->TimePosition) ? held->TimePosition : 0.0f;
+			return {from, from + delta * speed};
+		}
+		const SyncGroupMember self{track, *held, timeline};
+		const auto group = SyncGroupOf(store, track, *held);
+		if (!group) {
+			const float from = NormalisedTrackTime(*held, timeline->Duration);
+			return {from, from + delta * speed};
+		}
+		// The group's leader among the animator's tracks, as the clock picks it.
+		SyncGroupMember leader = self;
+		store.EachDescendant(group->first, [&](ecs::Entity entity) {
+			const AnimationTrack *other = store.Get<AnimationTrack>(entity);
+			if (other == nullptr || entity == track) return;
+			const auto otherGroup = SyncGroupOf(store, entity, *other);
+			if (!otherGroup || *otherGroup != *group || other->Clip == ecs::NULL_ENTITY) return;
+			const ClipTimeline *otherTimeline = ClipTimelineOf(store, other->Clip);
+			if (otherTimeline == nullptr || !(otherTimeline->Duration > 0.0f)) return;
+			const SyncGroupMember candidate{entity, *other, otherTimeline};
+			if (LeadsGroup(candidate, leader)) leader = candidate;
+		});
+		return GroupStep(leader, self, delta);
 	}
 
 	AnimationTrack AdvancedAnimationTrack(const AnimationTrack &track, float delta) {

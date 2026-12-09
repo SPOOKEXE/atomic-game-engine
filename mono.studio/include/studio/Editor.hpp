@@ -1129,6 +1129,9 @@ namespace studio {
 		void DrawGpuFrameGraph();
 		// The body both frame graph panels share; `gpu` picks the source.
 		void DrawFrameGraphPanel(bool gpu);
+		// "GPU Traffic": bytes up and down and CPU waits per frame, by source,
+		// from `core::GpuTraffic`.
+		void DrawGpuTraffic();
 
 		// Draws the "CPU Heap" panel. Coarse: process resident bytes and each
 		// world's ECS storage, in any build. Precise: the allocator tag tree,
@@ -5856,6 +5859,10 @@ namespace studio {
 		// decision and cannot modify the game being authored.
 		bool ShowParticleEmitters = true;
 
+		// Whether the Explorer lists `studio::HIDDEN_SERVICES`. View > View
+		// Hidden Services.
+		bool ShowHiddenServices = false;
+
 		// Whether every nearby part's collider is outlined.
 		//
 		// **Off by default, which the grid is not**, and the difference is what
@@ -7320,6 +7327,7 @@ namespace studio {
 		bool ShowStatistics = false;
 		bool ShowFrameGraph = false;
 		bool ShowGpuFrameGraph = false;
+		bool ShowGpuTraffic = false;
 		// How many more frames an explicit `--graph` should select the dock tab.
 		// A few frames outlast the first-run dock rebuild, as `FocusWorlds` does.
 		int FocusFrameGraphFrames = 0;
@@ -7563,12 +7571,15 @@ namespace studio {
 		std::vector<engine::core::FrameSpan> GpuFrameSpans;
 		bool GpuFrameGraphEnabled = true;
 		bool GpuFrameGraphPrecise = false;
+		// Holds the GPU Traffic panel's last reading while recording carries on.
+		bool GpuTrafficPaused = false;
 
 		// Whether each profiling panel drew its body last frame: open and not
 		// a hidden dock tab. Recording follows these, not the Show flags, so a
 		// panel tucked behind another tab costs nothing.
 		bool FrameGraphVisible = false;
 		bool GpuFrameGraphVisible = false;
+		bool GpuTrafficVisible = false;
 		bool HeapVisible = false;
 		bool GpuHeapVisible = false;
 
@@ -7900,4 +7911,12 @@ namespace studio {
 	// definition in `Editor.cpp` for what a row means and why the keys are
 	// fixed.
 	const std::array<Editor::DefaultWorldEntry, 19> &DefaultWorldCatalogue();
+
+	// Lays the default place's floor: an anchored 512 by 1 by 512 `Part` named
+	// `Baseplate` in Workspace, its top face at y = 0. Installs the services
+	// first if the world has none.
+	//
+	// @param store The world to furnish.
+	// @return The baseplate, or a null entity when the store refused a part.
+	engine::ecs::Entity LayBaseplate(engine::ecs::Store &store);
 } // namespace studio

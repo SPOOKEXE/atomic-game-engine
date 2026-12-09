@@ -18,7 +18,7 @@
 #include <string>
 
 TEST_SUITE_ID("engine.render.lighting-stress")
-TEST_DEPENDS("engine.examples.lighting-stress")
+TEST_DEPENDS("engine.examples.e2e.lighting-stress")
 
 namespace {
 	struct StagedAssets {

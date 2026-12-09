@@ -30,28 +30,25 @@ using engine::ecs::Store;
 
 using namespace ecs_test;
 
-TEST_CASE("a class is a name, a parent and a component set", "[ecs]") {
+TEST_CASE("a class is a name, a parent and a component set, and IsA walks its ancestry", "[ecs]") {
 	const Tree &tree = ClassTree();
 
 	REQUIRE(Classes::Describe(tree.Part).Name == Name("test.Part"));
 	REQUIRE(Classes::Describe(tree.Part).Parent == tree.BasePart);
 	REQUIRE(Classes::Find(Name("test.Part")) == tree.Part);
-}
+	REQUIRE(Classes::Register("test.Part", {}) == tree.Part);
 
-TEST_CASE("a derived class's set contains its base's", "[ecs]") {
 	// Inheritance is set inclusion, which is what makes :IsA an ancestor test
 	// and lets a query for the base match every derived instance.
-	const Tree &tree = ClassTree();
-
 	const auto &base = *Classes::Describe(tree.BasePart).Set;
 	const auto &derived = *Classes::Describe(tree.Part).Set;
-
 	REQUIRE(derived.ContainsAll(base.Ids()));
 	REQUIRE(derived.Size() > base.Size());
-}
 
-TEST_CASE("IsA walks the ancestry and stops there", "[ecs]") {
-	const Tree &tree = ClassTree();
+	// Part declares two properties and gets four more from above it.
+	REQUIRE(Classes::Describe(tree.Part).Properties.size() == 6);
+	REQUIRE(Classes::Describe(tree.PVInstance).Properties.size() == 2);
+	REQUIRE(Classes::Describe(tree.Instance).Properties.empty());
 
 	REQUIRE(Classes::IsA(tree.Part, tree.Part));
 	REQUIRE(Classes::IsA(tree.Part, tree.BasePart));
@@ -62,9 +59,13 @@ TEST_CASE("IsA walks the ancestry and stops there", "[ecs]") {
 	REQUIRE_FALSE(Classes::IsA(tree.BasePart, tree.Part));
 	REQUIRE_FALSE(Classes::IsA(tree.Part, tree.Model));
 	REQUIRE_FALSE(Classes::IsA(tree.Model, tree.BasePart));
-
 	REQUIRE_FALSE(Classes::IsA(ClassId{}, tree.Part));
 	REQUIRE_FALSE(Classes::IsA(tree.Part, ClassId{}));
+
+	// An unregistered class describes as empty rather than crashing.
+	REQUIRE(Classes::Describe(ClassId{}).Set == nullptr);
+	REQUIRE(Classes::Describe(ClassId{0xFFFF'FFF0u}).Set == nullptr);
+	REQUIRE_FALSE(Classes::Find(Name("test.never.registered")).IsValid());
 }
 
 TEST_CASE("creatability does not change virtual class ancestry", "[ecs]") {
@@ -84,11 +85,6 @@ TEST_CASE("creatability does not change virtual class ancestry", "[ecs]") {
 	CHECK(Classes::Describe(concrete).Kind == engine::ecs::ClassKind::Concrete);
 	CHECK(Classes::IsA(concrete, virtualBase));
 	CHECK(Classes::IsA(concrete, tree.Instance));
-}
-
-TEST_CASE("registering the same class name twice returns the same id", "[ecs]") {
-	const Tree &tree = ClassTree();
-	REQUIRE(Classes::Register("test.Part", {}) == tree.Part);
 }
 
 TEST_CASE("a field property generates a conversion that reads and writes it", "[ecs]") {
@@ -153,15 +149,6 @@ TEST_CASE("a field property generates a conversion that reads and writes it", "[
 	REQUIRE(find("Mesh").Type == PropertyType::Name);
 }
 
-TEST_CASE("a derived class inherits its base's properties", "[ecs]") {
-	const Tree &tree = ClassTree();
-
-	// Part declares two properties and gets four more from above it.
-	REQUIRE(Classes::Describe(tree.Part).Properties.size() == 6);
-	REQUIRE(Classes::Describe(tree.PVInstance).Properties.size() == 2);
-	REQUIRE(Classes::Describe(tree.Instance).Properties.empty());
-}
-
 TEST_CASE("property presentation tags follow inheritance and class-local overrides", "[ecs]") {
 	const Tree &tree = ClassTree();
 	const ClassId overrideClass = Classes::Register("test.TagOverride", tree.BasePart, {});
@@ -222,12 +209,6 @@ TEST_CASE(
 	CHECK_FALSE(store.SetProperty(local, allowed, &written, sizeof(written) - 1));
 	store.Destroy(local);
 	CHECK_FALSE(store.SetProperty(local, allowed, &written, sizeof(written)));
-}
-
-TEST_CASE("an unregistered class describes as empty rather than crashing", "[ecs]") {
-	REQUIRE(Classes::Describe(ClassId{}).Set == nullptr);
-	REQUIRE(Classes::Describe(ClassId{0xFFFF'FFF0u}).Set == nullptr);
-	REQUIRE_FALSE(Classes::Find(Name("test.never.registered")).IsValid());
 }
 
 TEST_CASE("runtime locality belongs to an exact class and its owned tree", "[ecs]") {

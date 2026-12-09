@@ -9,7 +9,7 @@
 namespace engine::deform {
 
 	namespace {
-		float Length(const Vector3 &v) {
+		float ParticleLength(const Vector3 &v) {
 			return std::sqrt(v.MagnitudeSquared());
 		}
 
@@ -18,7 +18,7 @@ namespace engine::deform {
 			return (b - a).Cross(c - a).Dot(d - a);
 		}
 
-		Vector3 Lerp(const Vector3 &a, const Vector3 &b, float t) {
+		Vector3 ParticleLerp(const Vector3 &a, const Vector3 &b, float t) {
 			return a + (b - a) * t;
 		}
 
@@ -38,7 +38,7 @@ namespace engine::deform {
 				Vector3 centre;
 				if (shape == ColliderShape::Capsule) centre.Y = std::clamp(point.Y, -size.Y, size.Y);
 				const Vector3 offset = point - centre;
-				const float distance = Length(offset);
+				const float distance = ParticleLength(offset);
 				normal = distance > 1e-9f ? offset / distance : Vector3(0, 1, 0);
 				surface = centre + normal * size.X;
 				depth = size.X - distance;
@@ -78,7 +78,7 @@ namespace engine::deform {
 					return;
 				}
 				const Vector3 offset = point - clamped;
-				const float distance = Length(offset);
+				const float distance = ParticleLength(offset);
 				surface = clamped;
 				normal = offset / distance;
 				depth = -distance;
@@ -198,7 +198,7 @@ namespace engine::deform {
 		// of it while the slide is under `mu` times the push `d` (static), the
 		// share `mu d / |s|` otherwise (kinetic).
 		Vector3 Rub(const Vector3 &position, const Vector3 &s, float push, float mu) {
-			const float slide = Length(s);
+			const float slide = ParticleLength(s);
 			if (slide < 1e-12f || mu <= 0.0f || push <= 0.0f) return position;
 			return position - s * std::min(mu * push / slide, 1.0f);
 		}
@@ -228,7 +228,7 @@ namespace engine::deform {
 		if (t >= 1.0f) return b;
 		glm::quat qa = a.Rotation(), qb = b.Rotation();
 		if (glm::dot(qa, qb) < 0.0f) qb = -qb;
-		return CFrame(Lerp(a.Position, b.Position, t), glm::normalize(glm::slerp(qa, qb, t)));
+		return CFrame(ParticleLerp(a.Position, b.Position, t), glm::normalize(glm::slerp(qa, qb, t)));
 	}
 
 	uint32_t ParticleSystem::AddParticle(const Vector3 &position, float inverseMass) {
@@ -240,7 +240,7 @@ namespace engine::deform {
 	}
 
 	void ParticleSystem::Connect(uint32_t a, uint32_t b, float compliance, LinkKind kind) {
-		Links.push_back({a, b, Length(Positions[b] - Positions[a]), compliance, kind});
+		Links.push_back({a, b, ParticleLength(Positions[b] - Positions[a]), compliance, kind});
 	}
 
 	void ParticleSystem::Translate(const Vector3 &offset) {
@@ -313,7 +313,7 @@ namespace engine::deform {
 		for (uint32_t i = 0; i < n; ++i) {
 			if (isHeld[i] || source[i] == UINT32_MAX || InverseMasses[i] == 0.0f) continue;
 			const float rest =
-				TetherAlongLinks ? distance[i] : Length(RestPositions[i] - RestPositions[source[i]]);
+				TetherAlongLinks ? distance[i] : ParticleLength(RestPositions[i] - RestPositions[source[i]]);
 			if (!(rest > 1e-6f)) continue;
 			Tethers.push_back({source[i], i, rest * (1.0f + TetherSlack), 0.0f, LinkKind::Tether});
 		}
@@ -342,7 +342,7 @@ namespace engine::deform {
 		// for the whole step.
 		std::vector<Collider> moving(colliders.begin(), colliders.end());
 		for (Collider &c : moving)
-			if (c.From && Length(c.Frame.Position - c.From->Position) > settings.SweepLimit) c.From.reset();
+			if (c.From && ParticleLength(c.Frame.Position - c.From->Position) > settings.SweepLimit) c.From.reset();
 
 		for (int s = 0; s < substeps; ++s) {
 			const float from = float(s) / float(substeps), to = float(s + 1) / float(substeps);
@@ -354,7 +354,7 @@ namespace engine::deform {
 		if (settings.TearStretch > 1.0f) {
 			for (Link &link : Links) {
 				if (link.Torn || (link.Kind != LinkKind::Stretch && link.Kind != LinkKind::Seam)) continue;
-				if (Length(Positions[link.B] - Positions[link.A]) > link.Rest * settings.TearStretch) {
+				if (ParticleLength(Positions[link.B] - Positions[link.A]) > link.Rest * settings.TearStretch) {
 					link.Torn = true;
 					++torn;
 				}
@@ -372,7 +372,7 @@ namespace engine::deform {
 		const float drag = 1.0f - std::exp(-std::max(0.0f, settings.WindDrag) * h);
 		const Vector3 gravity = settings.Gravity * (h * h);
 		auto targetAt = [](const Anchor &anchor, float t) {
-			return anchor.From ? Lerp(*anchor.From, anchor.Target, t) : anchor.Target;
+			return anchor.From ? ParticleLerp(*anchor.From, anchor.Target, t) : anchor.Target;
 		};
 
 		// Predict.
@@ -384,7 +384,7 @@ namespace engine::deform {
 			Vector3 velocity = (Positions[i] - Previous[i]) * keep;
 			velocity = velocity + (settings.Wind * h - velocity) * drag;
 			if (settings.MaxSpeed > 0.0f) {
-				const float most = settings.MaxSpeed * h, length = Length(velocity);
+				const float most = settings.MaxSpeed * h, length = ParticleLength(velocity);
 				if (length > most) velocity = velocity * (most / length);
 			}
 			Previous[i] = Positions[i];
@@ -423,7 +423,7 @@ namespace engine::deform {
 				const float w = wa + wb;
 				if (w == 0.0f) continue;
 				const Vector3 d = Positions[link.B] - Positions[link.A];
-				const float length = Length(d);
+				const float length = ParticleLength(d);
 				if (length < 1e-9f) continue;
 				const float c = length - link.Rest;
 				const float alpha = link.Compliance / h2;
@@ -445,7 +445,7 @@ namespace engine::deform {
 				const float w = wa + wb;
 				if (w == 0.0f) continue;
 				const Vector3 d = Positions[tether.B] - Positions[tether.A];
-				const float length = Length(d);
+				const float length = ParticleLength(d);
 				if (length <= tether.Rest && TetherLambdas[l] == 0.0f) continue;
 				if (length < 1e-9f) continue;
 				float &lambda = TetherLambdas[l];
@@ -537,9 +537,7 @@ namespace engine::deform {
 				CollideFaces(settings, colliders, from, to);
 				CollideEdges(settings, colliders, from, to);
 			}
-			Collide(
-				settings, colliders, from, to, iteration + 1 == std::clamp(settings.Iterations, 1, 64), h
-			);
+			Collide(settings, colliders, from, to, h);
 		}
 
 		// Contact has had the last word in the loop; a held region volume gets
@@ -562,7 +560,7 @@ namespace engine::deform {
 		// A partial pull may have drawn a particle into a shape.
 		if (!settings.PullFirst &&
 			std::any_of(Anchors.begin(), Anchors.end(), [](const Anchor &a) { return a.Strength < 1.0f; }))
-			Collide(settings, colliders, from, to, true, h);
+			Collide(settings, colliders, from, to, h);
 		if (settings.SelfCollision) CollideSelf(settings.Thickness, settings.Friction);
 	}
 
@@ -609,7 +607,7 @@ namespace engine::deform {
 	}
 
 	void ParticleSystem::Collide(
-		const Settings &settings, std::span<const Collider> colliders, float from, float to, bool rub, float h
+		const Settings &settings, std::span<const Collider> colliders, float from, float to, float h
 	) {
 		// Each particle is taken into the shape's own frame: where it began
 		// the substep through where the shape was then, where it is now
@@ -663,7 +661,7 @@ namespace engine::deform {
 					} else {
 						// Came in from outside: back onto the plane where it entered,
 						// keeping its sliding.
-						const Vector3 hit = Lerp(a, b, t);
+						const Vector3 hit = ParticleLerp(a, b, t);
 						ClosestLocal(collider.Shape, collider.Size, hit, surface, normal, depth);
 						keepOutside(hit, normal);
 					}
@@ -672,7 +670,7 @@ namespace engine::deform {
 				// this substep pushed it and this one rubs.
 				if (placed == b && (!rub || Pushes[i] == 0.0f)) continue;
 				const Vector3 pushed = placed - b;
-				const float push = Length(pushed);
+				const float push = ParticleLength(pushed);
 				Pushes[i] += push;
 				// Friction once a substep, on the last pass, against everything
 				// the shape pushed this substep: rubbing on every pass would
@@ -728,7 +726,7 @@ namespace engine::deform {
 				ClosestSegments(a, b, bottom, top, s, u);
 				// The ends are tested as particles already.
 				if (s <= 0.0f || s >= 1.0f) continue;
-				const Vector3 offset = Lerp(a, b, s) - Lerp(bottom, top, u);
+				const Vector3 offset = ParticleLerp(a, b, s) - ParticleLerp(bottom, top, u);
 				if (offset.MagnitudeSquared() >= reach * reach) continue;
 				// Only a shape between two particles that both stand clear of it:
 				// where an end touches, the particles' own test (with its
@@ -737,7 +735,7 @@ namespace engine::deform {
 				auto clear = [&](const Vector3 &end) {
 					float ps = 0.0f, pu = 0.0f;
 					ClosestSegments(end, end, bottom, top, ps, pu);
-					return (end - Lerp(bottom, top, pu)).MagnitudeSquared() > reach * reach * 1.0001f;
+					return (end - ParticleLerp(bottom, top, pu)).MagnitudeSquared() > reach * reach * 1.0001f;
 				};
 				if (!clear(a) || !clear(b)) continue;
 				// The side the link was on at the substep's start.
@@ -745,18 +743,18 @@ namespace engine::deform {
 				const Vector3 pb = start.PointToObjectSpace(Previous[link.B]);
 				float ps = 0.0f, pu = 0.0f;
 				ClosestSegments(pa, pb, bottom, top, ps, pu);
-				Vector3 side = Lerp(pa, pb, ps) - Lerp(bottom, top, pu);
-				float sideLength = Length(side);
+				Vector3 side = ParticleLerp(pa, pb, ps) - ParticleLerp(bottom, top, pu);
+				float sideLength = ParticleLength(side);
 				if (sideLength < 1e-6f) {
 					side = offset;
-					sideLength = Length(side);
+					sideLength = ParticleLength(side);
 					if (sideLength < 1e-9f) continue;
 				}
 				const Vector3 normal = side / sideLength;
 				// A chord between two ends resting at the reach dips inside it by
 				// its sagitta; only a link deeper than that is pushed, so cloth
 				// lying on a bar keeps its particles in contact (and friction).
-				const float half = Length(b - a) * 0.5f;
+				const float half = ParticleLength(b - a) * 0.5f;
 				const float chord = std::sqrt(std::max(reach * reach - half * half, 0.0f));
 				const float gap = chord - offset.Dot(normal);
 				if (gap <= 0.0f) continue;
@@ -785,13 +783,13 @@ namespace engine::deform {
 		auto distance = [&](const Vector3 &p) {
 			const Vector3 q(std::abs(p.X) - h.X, std::abs(p.Y) - h.Y, std::abs(p.Z) - h.Z);
 			const Vector3 outside(std::max(q.X, 0.0f), std::max(q.Y, 0.0f), std::max(q.Z, 0.0f));
-			return Length(outside) + std::min(std::max({q.X, q.Y, q.Z}), 0.0f);
+			return ParticleLength(outside) + std::min(std::max({q.X, q.Y, q.Z}), 0.0f);
 		};
 		auto nearest = [&](const Vector3 &a, const Vector3 &b) {
 			float lo = 0.0f, hi = 1.0f;
 			for (int k = 0; k < 24; ++k) {
 				const float m1 = lo + (hi - lo) / 3.0f, m2 = hi - (hi - lo) / 3.0f;
-				if (distance(Lerp(a, b, m1)) <= distance(Lerp(a, b, m2)))
+				if (distance(ParticleLerp(a, b, m1)) <= distance(ParticleLerp(a, b, m2)))
 					hi = m2;
 				else
 					lo = m1;
@@ -807,14 +805,14 @@ namespace engine::deform {
 			// Where an end touches, the particles' own test holds it.
 			if (distance(a) <= reach || distance(b) <= reach) continue;
 			const float s = nearest(a, b);
-			const Vector3 point = Lerp(a, b, s);
+			const Vector3 point = ParticleLerp(a, b, s);
 			if (distance(point) >= reach || s <= 0.0f || s >= 1.0f) continue;
 			// The side the link was on at the substep's start.
 			const Vector3 pa = start.PointToObjectSpace(Previous[link.A]);
 			const Vector3 pb = start.PointToObjectSpace(Previous[link.B]);
 			Vector3 surface, normal;
 			float depth = 0.0f;
-			ClosestLocal(collider.Shape, h, Lerp(pa, pb, nearest(pa, pb)), surface, normal, depth);
+			ClosestLocal(collider.Shape, h, ParticleLerp(pa, pb, nearest(pa, pb)), surface, normal, depth);
 			if (depth > 0.0f) ClosestLocal(collider.Shape, h, point, surface, normal, depth);
 			const float gap = reach - (point - surface).Dot(normal);
 			if (gap <= 0.0f) continue;
@@ -857,7 +855,7 @@ namespace engine::deform {
 					for (int y = -1; y <= 1; ++y)
 						for (int z = -1; z <= 1; ++z)
 							points.push_back({Vector3(h.X * float(x), h.Y * float(y), h.Z * float(z)), 0.0f});
-				bound = Length(h);
+				bound = ParticleLength(h);
 			}
 			for (const auto &face : Faces) {
 				const uint32_t i = face[0], j = face[1], k = face[2];
@@ -871,15 +869,15 @@ namespace engine::deform {
 				// Far from the shape: nothing to do.
 				const Vector3 centre = (p[0] + p[1] + p[2]) / 3.0f;
 				const float span =
-					std::max({Length(p[0] - centre), Length(p[1] - centre), Length(p[2] - centre)});
-				if (Length(centre) > bound + span + reach) continue;
+					std::max({ParticleLength(p[0] - centre), ParticleLength(p[1] - centre), ParticleLength(p[2] - centre)});
+				if (ParticleLength(centre) > bound + span + reach) continue;
 				const Vector3 q[3] = {
 					start.PointToObjectSpace(Previous[i]),
 					start.PointToObjectSpace(Previous[j]),
 					start.PointToObjectSpace(Previous[k])
 				};
 				Vector3 normal = (p[1] - p[0]).Cross(p[2] - p[0]);
-				const float area = Length(normal);
+				const float area = ParticleLength(normal);
 				if (area < 1e-12f) continue;
 				normal = normal / area;
 				const Vector3 was = (q[1] - q[0]).Cross(q[2] - q[0]);
@@ -1000,11 +998,11 @@ namespace engine::deform {
 							const uint32_t j = BucketItems[k];
 							if (j <= i || linked(i, j)) continue;
 							// Pairs built close together are a surface's own neighbours.
-							if (Length(RestPositions[j] - RestPositions[i]) < minimum) continue;
+							if (ParticleLength(RestPositions[j] - RestPositions[i]) < minimum) continue;
 							const float wi = Weights[i], wj = Weights[j];
 							if (wi + wj == 0.0f) continue;
 							const Vector3 d = Positions[j] - Positions[i];
-							const float distance = Length(d);
+							const float distance = ParticleLength(d);
 							if (distance >= minimum || distance < 1e-9f) continue;
 							const Vector3 normal = d / distance;
 							const float overlap = minimum - distance;
@@ -1013,7 +1011,7 @@ namespace engine::deform {
 							Positions[j] = Positions[j] + correction * wj;
 							// Overlap they already had when the substep began is
 							// put right without becoming speed.
-							const float before = minimum - Length(Previous[j] - Previous[i]);
+							const float before = minimum - ParticleLength(Previous[j] - Previous[i]);
 							if (before > 0.0f) {
 								const Vector3 carried = normal * (std::min(before, overlap) / (wi + wj));
 								Previous[i] = Previous[i] - carried * wi;
@@ -1023,7 +1021,7 @@ namespace engine::deform {
 							const Vector3 relative =
 								(Positions[j] - Previous[j]) - (Positions[i] - Previous[i]);
 							const Vector3 slide = relative - normal * relative.Dot(normal);
-							const float length = Length(slide);
+							const float length = ParticleLength(slide);
 							if (length > 1e-12f && mu > 0.0f) {
 								const Vector3 hold =
 									slide * (std::min(mu * overlap / length, 1.0f) / (wi + wj));

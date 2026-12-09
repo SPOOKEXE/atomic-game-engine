@@ -214,406 +214,359 @@ namespace {
 	}
 }
 
+// One opted-in device walks the private queue batch: production recording,
+// inspection fallback, injected refusals (each step leaves the batch reusable
+// and is followed by a recovery scope), and finally device destruction.
 TEST_CASE(
-	"private queue recording draws resident named runs in moving production views", "[render][gpu][queues]"
+	"the private queue batch records production views, recovers from refusals and retires before device "
+	"destruction",
+	"[render][gpu][queues]"
 ) {
 	FixtureDevice fixture;
 	fixture.Initialise();
 	const QueueFixture queues = RequireQueueFixture(fixture);
+	GpuQueueBatch &batch = *queues.Batch;
 	auto instances = AddResidentRuns(fixture.Render);
 	const render::SceneTarget target{WIDTH, HEIGHT};
 	auto views = MakeViews(instances, target);
 	render::OverlayImage overlay;
 
-	const FrameResult residentUpload = fixture.Render.Render(views, overlay, nullptr, false);
-	REQUIRE(residentUpload.Submitted);
-	views[0].CameraFrame.Position.X += 0.12f;
-	views[1].CameraFrame.Position.X -= 0.12f;
-	for (render::View &view : views) {
-		view.Damage.Scene = true;
-		view.Damage.Viewport = true;
-	}
-	const FrameResult movingViews = fixture.Render.Render(views, overlay, nullptr, false);
-	REQUIRE(movingViews.Submitted);
-	CHECK(movingViews.DrawCalls >= VIEW_COUNT * RUNS_PER_VIEW);
-
-	const GpuQueueBatch::Statistics statistics = queues.Batch->LastStatistics();
-	CHECK(statistics.Recorded >= VIEW_COUNT);
-	CHECK(statistics.Complete);
-	CHECK((statistics.WorkerRecorded > 0) == queues.Parallel);
-
-	const std::array<CapturedImage, VIEW_COUNT> firstCapture{
-		CaptureComposed(fixture.Render, views[0].Slot), CaptureComposed(fixture.Render, views[1].Slot)
-	};
-
+	// Private queue recording draws resident named runs in moving production
+	// views, matching an ordinary device's pixels.
 	{
-		FixtureDevice ordinary;
-		{
-			ScopedQueueOptOut optOut;
-			REQUIRE(optOut.Clear());
-			ordinary.Initialise();
-			REQUIRE(optOut.Restore());
-		}
-		const auto ordinaryProperties =
-			SDL_GetGPUDeviceProperties(static_cast<SDL_GPUDevice *>(ordinary.Render.Backend().Device));
-		CHECK(SDL_GetPointerProperty(ordinaryProperties, GpuQueueBatch::DEVICE_PROPERTY, nullptr) == nullptr);
-		auto ordinaryInstances = AddResidentRuns(ordinary.Render);
-		const render::SceneTarget ordinaryTarget{WIDTH, HEIGHT};
-		auto ordinaryViews = MakeViews(ordinaryInstances, ordinaryTarget);
-		render::OverlayImage ordinaryOverlay;
-		const FrameResult ordinaryWarm =
-			ordinary.Render.Render(ordinaryViews, ordinaryOverlay, nullptr, false);
-		REQUIRE(ordinaryWarm.Submitted);
-		ordinaryViews[0].CameraFrame.Position.X += 0.12f;
-		ordinaryViews[1].CameraFrame.Position.X -= 0.12f;
-		for (render::View &view : ordinaryViews) {
+		const FrameResult residentUpload = fixture.Render.Render(views, overlay, nullptr, false);
+		REQUIRE(residentUpload.Submitted);
+		views[0].CameraFrame.Position.X += 0.12f;
+		views[1].CameraFrame.Position.X -= 0.12f;
+		for (render::View &view : views) {
 			view.Damage.Scene = true;
 			view.Damage.Viewport = true;
 		}
-		const FrameResult ordinaryMoving =
-			ordinary.Render.Render(ordinaryViews, ordinaryOverlay, nullptr, false);
-		REQUIRE(ordinaryMoving.Submitted);
-		for (size_t index = 0; index < ordinaryViews.size(); ++index) {
-			const CapturedImage ordinaryCapture = CaptureComposed(ordinary.Render, ordinaryViews[index].Slot);
-			CHECK(firstCapture[index].Bytes == ordinaryCapture.Bytes);
-		}
-	}
+		const FrameResult movingViews = fixture.Render.Render(views, overlay, nullptr, false);
+		REQUIRE(movingViews.Submitted);
+		CHECK(movingViews.DrawCalls >= VIEW_COUNT * RUNS_PER_VIEW);
 
-	for (render::View &view : views) {
-		view.Damage.Scene = true;
-		view.Damage.Viewport = true;
-	}
-	const FrameResult repeatedViews = fixture.Render.Render(views, overlay, nullptr, false);
-	REQUIRE(repeatedViews.Submitted);
-	for (size_t index = 0; index < views.size(); ++index) {
-		const CapturedImage repeated = CaptureComposed(fixture.Render, views[index].Slot);
-		CHECK(firstCapture[index].Bytes == repeated.Bytes);
-	}
-}
+		const GpuQueueBatch::Statistics statistics = queues.Batch->LastStatistics();
+		CHECK(statistics.Recorded >= VIEW_COUNT);
+		CHECK(statistics.Complete);
+		CHECK((statistics.WorkerRecorded > 0) == queues.Parallel);
 
-TEST_CASE(
-	"failed private recording cancels owner segments and leaves the batch reusable", "[render][gpu][queues]"
-) {
-	FixtureDevice fixture;
-	fixture.Initialise();
-	const QueueFixture queues = RequireQueueFixture(fixture);
-	GpuQueueBatch &batch = *queues.Batch;
+		const std::array<CapturedImage, VIEW_COUNT> firstCapture{
+			CaptureComposed(fixture.Render, views[0].Slot), CaptureComposed(fixture.Render, views[1].Slot)
+		};
 
-	auto runRefusal = [&](bool refuseRecording) {
-		SDL_GPUCommandBuffer *main = nullptr;
-		REQUIRE(batch.Begin(&main));
-		main = batch.Api()->Acquire(queues.Device, ATOMIC_GPU_QUEUE_GRAPHICS);
-		REQUIRE(main != nullptr);
-		SDL_GPUCommandBuffer *initialCommand = main;
-		batch.BindView(&main);
-		const uint32_t firstPrefix = batch.Prefix();
-		REQUIRE(firstPrefix != GpuQueueBatch::INVALID);
-		const std::array dependency{firstPrefix};
-		if (!refuseRecording) batch.RefuseSubmissionAfterForTests(2);
-		const uint32_t refused = batch.Add(
-			ATOMIC_GPU_QUEUE_GRAPHICS,
-			"queue refusal test",
-			[refuseRecording](SDL_GPUCommandBuffer *) { return !refuseRecording; },
-			dependency
-		);
-		REQUIRE(refused != GpuQueueBatch::INVALID);
-		const uint32_t laterOwnerPrefix = batch.Prefix();
-		REQUIRE(laterOwnerPrefix != GpuQueueBatch::INVALID);
-		SDL_GPUCommandBuffer *finalToken = main;
-
-		GraphHistoryGeneration history;
-		history.Signature = 41;
-		history.Ready = true;
-		history.Stage(73, finalToken);
-		REQUIRE(history.Pending);
-		CHECK(history.PendingCommand == GpuCommandIdentity(finalToken));
-		CHECK(GpuCommandIdentity(finalToken) == GpuCommandIdentity(initialCommand));
-
-		CHECK_FALSE(batch.SubmitEarlier(finalToken));
-		CHECK_FALSE(batch.Complete(false, false));
-		CHECK_FALSE(batch.LastStatistics().Complete);
-		if (refuseRecording) {
-			CHECK(batch.LastStatistics().Submitted == 0);
-		} else {
-			CHECK(batch.LastStatistics().Submitted >= 1);
-		}
-		history.Discard(finalToken);
-		CHECK(history.Ready);
-		CHECK(history.Signature == 41);
-		CHECK_FALSE(history.Pending);
-		CHECK(history.Matches(41, finalToken));
-		CHECK_FALSE(history.Matches(73, finalToken));
-		batch.EndScope();
-
-		SDL_GPUCommandBuffer *recovery = nullptr;
-		REQUIRE(batch.Begin(&recovery));
-		recovery = batch.Api()->Acquire(queues.Device, ATOMIC_GPU_QUEUE_GRAPHICS);
-		REQUIRE(recovery != nullptr);
-		CHECK_FALSE(batch.Complete(false, false));
-		batch.EndScope();
-		SubmitAndWaitEmpty(queues.Device);
-	};
-
-	SECTION("all recorded work is refused") {
-		runRefusal(true);
-	}
-
-#if ENGINE_ASSERTS_ENABLED
-	SECTION("a partial submission is drained after the next handoff is refused") {
-		runRefusal(false);
-	}
-#else
-	SECTION("partial submission refusal needs the assert-enabled queue test hook") {
-		SKIP("The partial-submit injection hook is active only when ENGINE_ASSERTS_ENABLED is non-zero.");
-	}
-#endif
-}
-
-#if ENGINE_ASSERTS_ENABLED
-TEST_CASE(
-	"a refused owner cancellation result requires retirement proof before reuse", "[render][gpu][queues]"
-) {
-	FixtureDevice fixture;
-	fixture.Initialise();
-	const QueueFixture queues = RequireQueueFixture(fixture);
-	GpuQueueBatch &batch = *queues.Batch;
-
-	auto runCancellationFailure = [&](bool refuseDrain) {
-		SDL_GPUCommandBuffer *main = nullptr;
-		REQUIRE(batch.Begin(&main));
-		main = batch.Api()->Acquire(queues.Device, ATOMIC_GPU_QUEUE_GRAPHICS);
-		REQUIRE(main != nullptr);
-		batch.BindView(&main);
-
-		bool completionCalled = false;
-		std::shared_ptr<const GpuRetirementProof> retirement;
-		const uint32_t task = batch.Add(
-			ATOMIC_GPU_QUEUE_GRAPHICS,
-			"cancel result refusal test",
-			[](SDL_GPUCommandBuffer *) { return false; },
-			std::span<const uint32_t>{},
-			[&](GpuTaskResult result) noexcept {
-				completionCalled = true;
-				retirement = std::move(result.Retirement);
+		{
+			FixtureDevice ordinary;
+			{
+				ScopedQueueOptOut optOut;
+				REQUIRE(optOut.Clear());
+				ordinary.Initialise();
+				REQUIRE(optOut.Restore());
 			}
-		);
-		REQUIRE(task != GpuQueueBatch::INVALID);
-		batch.Refuse();
-		batch.RefuseCancellationResultForTests();
-		if (refuseDrain) batch.RefuseDrainForTests();
+			const auto ordinaryProperties =
+				SDL_GetGPUDeviceProperties(static_cast<SDL_GPUDevice *>(ordinary.Render.Backend().Device));
+			CHECK(SDL_GetPointerProperty(ordinaryProperties, GpuQueueBatch::DEVICE_PROPERTY, nullptr) == nullptr);
+			auto ordinaryInstances = AddResidentRuns(ordinary.Render);
+			const render::SceneTarget ordinaryTarget{WIDTH, HEIGHT};
+			auto ordinaryViews = MakeViews(ordinaryInstances, ordinaryTarget);
+			render::OverlayImage ordinaryOverlay;
+			const FrameResult ordinaryWarm =
+				ordinary.Render.Render(ordinaryViews, ordinaryOverlay, nullptr, false);
+			REQUIRE(ordinaryWarm.Submitted);
+			ordinaryViews[0].CameraFrame.Position.X += 0.12f;
+			ordinaryViews[1].CameraFrame.Position.X -= 0.12f;
+			for (render::View &view : ordinaryViews) {
+				view.Damage.Scene = true;
+				view.Damage.Viewport = true;
+			}
+			const FrameResult ordinaryMoving =
+				ordinary.Render.Render(ordinaryViews, ordinaryOverlay, nullptr, false);
+			REQUIRE(ordinaryMoving.Submitted);
+			for (size_t index = 0; index < ordinaryViews.size(); ++index) {
+				const CapturedImage ordinaryCapture = CaptureComposed(ordinary.Render, ordinaryViews[index].Slot);
+				CHECK(firstCapture[index].Bytes == ordinaryCapture.Bytes);
+			}
+		}
 
-		CHECK_FALSE(batch.Complete(false, false));
-		CHECK(batch.LastStatistics().HandoffAttempts == 0);
-		CHECK_FALSE(batch.LastStatistics().Complete);
-		CHECK(completionCalled);
-		REQUIRE(retirement != nullptr);
-		if (refuseDrain) {
-			CHECK_FALSE(retirement->Complete);
+		for (render::View &view : views) {
+			view.Damage.Scene = true;
+			view.Damage.Viewport = true;
+		}
+		const FrameResult repeatedViews = fixture.Render.Render(views, overlay, nullptr, false);
+		REQUIRE(repeatedViews.Submitted);
+		for (size_t index = 0; index < views.size(); ++index) {
+			const CapturedImage repeated = CaptureComposed(fixture.Render, views[index].Slot);
+			CHECK(firstCapture[index].Bytes == repeated.Bytes);
+		}
+	}
+
+	// An inspection download falls back before private queue batch admission.
+	{
+		const FrameResult warm = fixture.Render.Render(views, overlay, nullptr, false);
+		REQUIRE(warm.Submitted);
+		REQUIRE(queues.Batch->LastStatistics().Complete);
+		const uint64_t sequence = queues.Batch->LastStatistics().Sequence;
+
+		fixture.Render.Inspect(core::Name("composed-image"), views[0].Slot);
+		for (render::View &view : views) {
+			view.Damage.Scene = true;
+			view.Damage.Viewport = true;
+		}
+		const FrameResult inspected = fixture.Render.Render(views, overlay, nullptr, false);
+		REQUIRE(inspected.Submitted);
+		const GpuQueueBatch::Statistics fallback = queues.Batch->LastStatistics();
+		CHECK(fallback.PresentationFallbackReason == "download requested");
+		CHECK_FALSE(fallback.PresentationAdopted);
+		CHECK(fallback.Sequence == sequence);
+
+		SubmitAndWaitEmpty(queues.Device);
+		fixture.Render.Inspect(core::Name{});
+		for (render::View &view : views) {
+			view.Damage.Scene = true;
+			view.Damage.Viewport = true;
+		}
+		const FrameResult resumed = fixture.Render.Render(views, overlay, nullptr, false);
+		REQUIRE(resumed.Submitted);
+		CHECK(queues.Batch->LastStatistics().Complete);
+		CHECK(queues.Batch->LastStatistics().Sequence > sequence);
+	}
+
+	// Failed private recording cancels owner segments and leaves the batch reusable.
+	{
+		auto runRefusal = [&](bool refuseRecording) {
+			SDL_GPUCommandBuffer *main = nullptr;
+			REQUIRE(batch.Begin(&main));
+			main = batch.Api()->Acquire(queues.Device, ATOMIC_GPU_QUEUE_GRAPHICS);
+			REQUIRE(main != nullptr);
+			SDL_GPUCommandBuffer *initialCommand = main;
+			batch.BindView(&main);
+			const uint32_t firstPrefix = batch.Prefix();
+			REQUIRE(firstPrefix != GpuQueueBatch::INVALID);
+			const std::array dependency{firstPrefix};
+			if (!refuseRecording) batch.RefuseSubmissionAfterForTests(2);
+			const uint32_t refused = batch.Add(
+				ATOMIC_GPU_QUEUE_GRAPHICS,
+				"queue refusal test",
+				[refuseRecording](SDL_GPUCommandBuffer *) { return !refuseRecording; },
+				dependency
+			);
+			REQUIRE(refused != GpuQueueBatch::INVALID);
+			const uint32_t laterOwnerPrefix = batch.Prefix();
+			REQUIRE(laterOwnerPrefix != GpuQueueBatch::INVALID);
+			SDL_GPUCommandBuffer *finalToken = main;
+
+			GraphHistoryGeneration history;
+			history.Signature = 41;
+			history.Ready = true;
+			history.Stage(73, finalToken);
+			REQUIRE(history.Pending);
+			CHECK(history.PendingCommand == GpuCommandIdentity(finalToken));
+			CHECK(GpuCommandIdentity(finalToken) == GpuCommandIdentity(initialCommand));
+
+			CHECK_FALSE(batch.SubmitEarlier(finalToken));
+			CHECK_FALSE(batch.Complete(false, false));
+			CHECK_FALSE(batch.LastStatistics().Complete);
+			if (refuseRecording) {
+				CHECK(batch.LastStatistics().Submitted == 0);
+			} else {
+				CHECK(batch.LastStatistics().Submitted >= 1);
+			}
+			history.Discard(finalToken);
+			CHECK(history.Ready);
+			CHECK(history.Signature == 41);
+			CHECK_FALSE(history.Pending);
+			CHECK(history.Matches(41, finalToken));
+			CHECK_FALSE(history.Matches(73, finalToken));
 			batch.EndScope();
 
+			SDL_GPUCommandBuffer *recovery = nullptr;
+			REQUIRE(batch.Begin(&recovery));
+			recovery = batch.Api()->Acquire(queues.Device, ATOMIC_GPU_QUEUE_GRAPHICS);
+			REQUIRE(recovery != nullptr);
+			CHECK_FALSE(batch.Complete(false, false));
+			batch.EndScope();
+			SubmitAndWaitEmpty(queues.Device);
+		};
+
+		runRefusal(true);
+#if ENGINE_ASSERTS_ENABLED
+		// A partial submission is drained after the next handoff is refused.
+		runRefusal(false);
+#endif
+	}
+#if ENGINE_ASSERTS_ENABLED
+	// A refused owner cancellation result requires retirement proof before reuse.
+	{
+		auto runCancellationFailure = [&](bool refuseDrain) {
+			SDL_GPUCommandBuffer *main = nullptr;
+			REQUIRE(batch.Begin(&main));
+			main = batch.Api()->Acquire(queues.Device, ATOMIC_GPU_QUEUE_GRAPHICS);
+			REQUIRE(main != nullptr);
+			batch.BindView(&main);
+
+			bool completionCalled = false;
+			std::shared_ptr<const GpuRetirementProof> retirement;
+			const uint32_t task = batch.Add(
+				ATOMIC_GPU_QUEUE_GRAPHICS,
+				"cancel result refusal test",
+				[](SDL_GPUCommandBuffer *) { return false; },
+				std::span<const uint32_t>{},
+				[&](GpuTaskResult result) noexcept {
+					completionCalled = true;
+					retirement = std::move(result.Retirement);
+				}
+			);
+			REQUIRE(task != GpuQueueBatch::INVALID);
+			batch.Refuse();
+			batch.RefuseCancellationResultForTests();
+			if (refuseDrain) batch.RefuseDrainForTests();
+
+			CHECK_FALSE(batch.Complete(false, false));
+			CHECK(batch.LastStatistics().HandoffAttempts == 0);
+			CHECK_FALSE(batch.LastStatistics().Complete);
+			CHECK(completionCalled);
+			REQUIRE(retirement != nullptr);
+			if (refuseDrain) {
+				CHECK_FALSE(retirement->Complete);
+				batch.EndScope();
+
+				SDL_GPUCommandBuffer *rejectedMain = nullptr;
+				CHECK_FALSE(batch.Begin(&rejectedMain));
+				CHECK(rejectedMain == nullptr);
+				REQUIRE(batch.RetireFailed());
+				CHECK(retirement->Complete);
+			} else {
+				CHECK(retirement->Complete);
+				batch.EndScope();
+			}
+
+			SDL_GPUCommandBuffer *recovery = nullptr;
+			REQUIRE(batch.Begin(&recovery));
+			recovery = batch.Api()->Acquire(queues.Device, ATOMIC_GPU_QUEUE_GRAPHICS);
+			REQUIRE(recovery != nullptr);
+			CHECK_FALSE(batch.Complete(false, false));
+			batch.EndScope();
+			SubmitAndWaitEmpty(queues.Device);
+		};
+
+		// A successful drain completes the proof with no handoffs; a refused drain
+		// keeps it until explicit retirement.
+		runCancellationFailure(false);
+		runCancellationFailure(true);
+	}
+
+	// Partial private queue submission fails a real compute request and retains
+	// uncertain GPU ownership until retired.
+	{
+		const computegraph::Owner owner{"gpu-queue-c01-failure", 1, 1, UINT32_MAX};
+		render::ComputeGraph host(queues.Device, owner);
+		computegraph::Diagnostic diagnostic;
+		computegraph::Program program;
+		REQUIRE(computegraph::StockStableCompactU32(8, program, diagnostic) == computegraph::Status::Ok);
+		REQUIRE(host.Install(program, diagnostic) == computegraph::Status::Ok);
+
+		const auto runFailure = [&](bool refuseDrain, bool refuseFirstHandoff = false) {
+			SDL_GPUCommandBuffer *main = nullptr;
+			REQUIRE(batch.Begin(&main));
+			main = batch.Api()->Acquire(queues.Device, ATOMIC_GPU_QUEUE_GRAPHICS);
+			REQUIRE(main != nullptr);
+			batch.BindView(&main);
+
+			const std::array<uint32_t, 4> inputValues{0, 2, 3, 0};
+			computegraph::Upload upload;
+			upload.Buffer = "input";
+			upload.Type = computegraph::ElementType::U32;
+			upload.Count = static_cast<uint32_t>(inputValues.size());
+			upload.Bytes.resize(sizeof(inputValues));
+			std::memcpy(upload.Bytes.data(), inputValues.data(), sizeof(inputValues));
+			const computegraph::Request request{
+				.Identity = owner,
+				.Inputs = {std::move(upload)},
+				.Outputs = {{"packed", 8}},
+			};
+			uint64_t ticket = 0;
+			REQUIRE(host.Submit(request, ticket, diagnostic) == computegraph::Status::Ok);
+			REQUIRE(ticket != 0);
+			const uint64_t reservedBytes = host.ReservedDeviceBytes();
+			REQUIRE(reservedBytes > 0);
+
+			if (refuseFirstHandoff)
+				batch.RefuseFirstHandoffResultForTests();
+			else
+				batch.RefuseSubmissionAfterForTests(2);
+			if (refuseDrain) batch.RefuseDrainForTests();
+			CHECK_FALSE(batch.SubmitEarlier(main));
+			CHECK(batch.LastStatistics().Submitted == (refuseFirstHandoff ? 0u : 2u));
+			CHECK(batch.LastStatistics().HandoffAttempts == (refuseFirstHandoff ? 1u : 2u));
+			CHECK_FALSE(batch.Complete(false, false));
+			CHECK_FALSE(batch.LastStatistics().Complete);
+			batch.EndScope();
+
+			host.Poll();
+			computegraph::Completion completion;
+			CHECK(host.Take(ticket, completion, diagnostic) == computegraph::Status::Ok);
+			CHECK(completion.Ticket == ticket);
+			CHECK(completion.Code == computegraph::Status::DeviceFailure);
+			CHECK(completion.Outputs.empty());
+			if (!refuseDrain) {
+				CHECK(host.PendingGpuCount() == 0);
+				CHECK(host.ReservedDeviceBytes() == 0);
+				return;
+			}
+
+			CHECK(host.PendingGpuCount() == 1);
+			CHECK(host.ReservedDeviceBytes() == reservedBytes);
 			SDL_GPUCommandBuffer *rejectedMain = nullptr;
 			CHECK_FALSE(batch.Begin(&rejectedMain));
 			CHECK(rejectedMain == nullptr);
 			REQUIRE(batch.RetireFailed());
-			CHECK(retirement->Complete);
-		} else {
-			CHECK(retirement->Complete);
-			batch.EndScope();
-		}
-
-		SDL_GPUCommandBuffer *recovery = nullptr;
-		REQUIRE(batch.Begin(&recovery));
-		recovery = batch.Api()->Acquire(queues.Device, ATOMIC_GPU_QUEUE_GRAPHICS);
-		REQUIRE(recovery != nullptr);
-		CHECK_FALSE(batch.Complete(false, false));
-		batch.EndScope();
-		SubmitAndWaitEmpty(queues.Device);
-	};
-
-	SECTION("a successful drain completes the proof with no handoffs") {
-		runCancellationFailure(false);
-	}
-	SECTION("a refused drain keeps the proof until explicit retirement") {
-		runCancellationFailure(true);
-	}
-}
-#else
-TEST_CASE(
-	"canceled owner command result injection needs assert-enabled queue hooks", "[render][gpu][queues]"
-) {
-	SKIP("The cancellation result injection hook is active only when ENGINE_ASSERTS_ENABLED is non-zero.");
-}
-#endif
-
-#if ENGINE_ASSERTS_ENABLED
-TEST_CASE(
-	"partial private queue submission fails a real compute request and retains uncertain GPU ownership",
-	"[render][gpu][queues]"
-) {
-	FixtureDevice fixture;
-	fixture.Initialise();
-	const QueueFixture queues = RequireQueueFixture(fixture);
-	GpuQueueBatch &batch = *queues.Batch;
-	const computegraph::Owner owner{"gpu-queue-c01-failure", 1, 1, UINT32_MAX};
-	render::ComputeGraph host(queues.Device, owner);
-	computegraph::Diagnostic diagnostic;
-	computegraph::Program program;
-	REQUIRE(computegraph::StockStableCompactU32(8, program, diagnostic) == computegraph::Status::Ok);
-	REQUIRE(host.Install(program, diagnostic) == computegraph::Status::Ok);
-
-	const auto runFailure = [&](bool refuseDrain, bool refuseFirstHandoff = false) {
-		SDL_GPUCommandBuffer *main = nullptr;
-		REQUIRE(batch.Begin(&main));
-		main = batch.Api()->Acquire(queues.Device, ATOMIC_GPU_QUEUE_GRAPHICS);
-		REQUIRE(main != nullptr);
-		batch.BindView(&main);
-
-		const std::array<uint32_t, 4> inputValues{0, 2, 3, 0};
-		computegraph::Upload upload;
-		upload.Buffer = "input";
-		upload.Type = computegraph::ElementType::U32;
-		upload.Count = static_cast<uint32_t>(inputValues.size());
-		upload.Bytes.resize(sizeof(inputValues));
-		std::memcpy(upload.Bytes.data(), inputValues.data(), sizeof(inputValues));
-		const computegraph::Request request{
-			.Identity = owner,
-			.Inputs = {std::move(upload)},
-			.Outputs = {{"packed", 8}},
-		};
-		uint64_t ticket = 0;
-		REQUIRE(host.Submit(request, ticket, diagnostic) == computegraph::Status::Ok);
-		REQUIRE(ticket != 0);
-		const uint64_t reservedBytes = host.ReservedDeviceBytes();
-		REQUIRE(reservedBytes > 0);
-
-		if (refuseFirstHandoff)
-			batch.RefuseFirstHandoffResultForTests();
-		else
-			batch.RefuseSubmissionAfterForTests(2);
-		if (refuseDrain) batch.RefuseDrainForTests();
-		CHECK_FALSE(batch.SubmitEarlier(main));
-		CHECK(batch.LastStatistics().Submitted == (refuseFirstHandoff ? 0u : 2u));
-		CHECK(batch.LastStatistics().HandoffAttempts == (refuseFirstHandoff ? 1u : 2u));
-		CHECK_FALSE(batch.Complete(false, false));
-		CHECK_FALSE(batch.LastStatistics().Complete);
-		batch.EndScope();
-
-		host.Poll();
-		computegraph::Completion completion;
-		CHECK(host.Take(ticket, completion, diagnostic) == computegraph::Status::Ok);
-		CHECK(completion.Ticket == ticket);
-		CHECK(completion.Code == computegraph::Status::DeviceFailure);
-		CHECK(completion.Outputs.empty());
-		if (!refuseDrain) {
+			host.Poll();
 			CHECK(host.PendingGpuCount() == 0);
 			CHECK(host.ReservedDeviceBytes() == 0);
-			return;
-		}
+		};
 
-		CHECK(host.PendingGpuCount() == 1);
-		CHECK(host.ReservedDeviceBytes() == reservedBytes);
-		SDL_GPUCommandBuffer *rejectedMain = nullptr;
-		CHECK_FALSE(batch.Begin(&rejectedMain));
-		CHECK(rejectedMain == nullptr);
-		REQUIRE(batch.RetireFailed());
-		host.Poll();
-		CHECK(host.PendingGpuCount() == 0);
-		CHECK(host.ReservedDeviceBytes() == 0);
-	};
-
-	SECTION("a successful drain publishes failure and releases device ownership") {
+		// A successful drain publishes failure and releases device ownership; an
+		// uncertain drain keeps it until explicit failed-flight retirement. Both
+		// hold whether the refusal comes after a partial submit or at the first
+		// handoff's controller result.
 		runFailure(false);
-	}
-	SECTION("an uncertain drain keeps ownership until explicit failed-flight retirement") {
 		runFailure(true);
-	}
-	SECTION("a first handoff with a refused controller result is drained") {
 		runFailure(false, true);
-	}
-	SECTION("a first handoff with an uncertain drain keeps GPU ownership") {
 		runFailure(true, true);
 	}
-}
-#else
-TEST_CASE(
-	"partial private queue compute failure requires assert-enabled injection hooks", "[render][gpu][queues]"
-) {
-	SKIP("The queue submit and drain refusal hooks are active only when ENGINE_ASSERTS_ENABLED is non-zero.");
-}
 #endif
 
-TEST_CASE(
-	"private device cleanup callback retires a Vulkan child before native device destruction",
-	"[render][gpu][queues]"
-) {
-	FixtureDevice fixture;
-	fixture.Initialise();
-	RequireQueueFixture(fixture);
-	auto *device = static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device);
-	const auto properties = SDL_GetGPUDeviceProperties(device);
-	const auto *api = static_cast<const AtomicGpuQueuesV1 *>(
-		SDL_GetPointerProperty(properties, ATOMIC_GPU_QUEUES_DEVICE_PROPERTY, nullptr)
-	);
-	REQUIRE(api != nullptr);
-	REQUIRE(api->GetDeviceProcAddr != nullptr);
-	const auto createSemaphore =
-		reinterpret_cast<PFN_vkCreateSemaphore>(api->GetDeviceProcAddr(api->Device, "vkCreateSemaphore"));
-	REQUIRE(createSemaphore != nullptr);
-	DeferredSemaphoreCleanup native{.Device = api->Device};
-	native.Destroy =
-		reinterpret_cast<PFN_vkDestroySemaphore>(api->GetDeviceProcAddr(api->Device, "vkDestroySemaphore"));
-	REQUIRE(native.Destroy != nullptr);
-	VkSemaphoreCreateInfo createInfo{};
-	createInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
-	REQUIRE(createSemaphore(native.Device, &createInfo, nullptr, &native.Semaphore) == VK_SUCCESS);
-	if (!api->DeferDeviceCleanup(device, CleanupDeferredSemaphore, &native)) {
-		native.Destroy(native.Device, native.Semaphore, nullptr);
-		native.Semaphore = VK_NULL_HANDLE;
-		FAIL(SDL_GetError());
+	// The private device cleanup callback retires a Vulkan child before native
+	// device destruction.
+	{
+		auto *device = static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device);
+		const auto properties = SDL_GetGPUDeviceProperties(device);
+		const auto *api = static_cast<const AtomicGpuQueuesV1 *>(
+			SDL_GetPointerProperty(properties, ATOMIC_GPU_QUEUES_DEVICE_PROPERTY, nullptr)
+		);
+		REQUIRE(api != nullptr);
+		REQUIRE(api->GetDeviceProcAddr != nullptr);
+		const auto createSemaphore =
+			reinterpret_cast<PFN_vkCreateSemaphore>(api->GetDeviceProcAddr(api->Device, "vkCreateSemaphore"));
+		REQUIRE(createSemaphore != nullptr);
+		DeferredSemaphoreCleanup native{.Device = api->Device};
+		native.Destroy =
+			reinterpret_cast<PFN_vkDestroySemaphore>(api->GetDeviceProcAddr(api->Device, "vkDestroySemaphore"));
+		REQUIRE(native.Destroy != nullptr);
+		VkSemaphoreCreateInfo createInfo{};
+		createInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+		REQUIRE(createSemaphore(native.Device, &createInfo, nullptr, &native.Semaphore) == VK_SUCCESS);
+		if (!api->DeferDeviceCleanup(device, CleanupDeferredSemaphore, &native)) {
+			native.Destroy(native.Device, native.Semaphore, nullptr);
+			native.Semaphore = VK_NULL_HANDLE;
+			FAIL(SDL_GetError());
+		}
+		CHECK_FALSE(native.Called);
+
+		fixture.Render.Shutdown();
+		CHECK(native.Called);
+		CHECK(native.Retired);
+		CHECK(native.Semaphore == VK_NULL_HANDLE);
+		CHECK(fixture.Render.Backend().Device == nullptr);
 	}
-	CHECK_FALSE(native.Called);
-
-	fixture.Render.Shutdown();
-	CHECK(native.Called);
-	CHECK(native.Retired);
-	CHECK(native.Semaphore == VK_NULL_HANDLE);
-	CHECK(fixture.Render.Backend().Device == nullptr);
-}
-
-TEST_CASE("an inspection download falls back before private queue batch admission", "[render][gpu][queues]") {
-	FixtureDevice fixture;
-	fixture.Initialise();
-	const QueueFixture queues = RequireQueueFixture(fixture);
-	auto instances = AddResidentRuns(fixture.Render);
-	const render::SceneTarget target{WIDTH, HEIGHT};
-	auto views = MakeViews(instances, target);
-	render::OverlayImage overlay;
-
-	const FrameResult warm = fixture.Render.Render(views, overlay, nullptr, false);
-	REQUIRE(warm.Submitted);
-	REQUIRE(queues.Batch->LastStatistics().Complete);
-	const uint64_t sequence = queues.Batch->LastStatistics().Sequence;
-
-	fixture.Render.Inspect(core::Name("composed-image"), views[0].Slot);
-	for (render::View &view : views) {
-		view.Damage.Scene = true;
-		view.Damage.Viewport = true;
-	}
-	const FrameResult inspected = fixture.Render.Render(views, overlay, nullptr, false);
-	REQUIRE(inspected.Submitted);
-	const GpuQueueBatch::Statistics fallback = queues.Batch->LastStatistics();
-	CHECK(fallback.PresentationFallbackReason == "download requested");
-	CHECK_FALSE(fallback.PresentationAdopted);
-	CHECK(fallback.Sequence == sequence);
-
-	SubmitAndWaitEmpty(queues.Device);
-	fixture.Render.Inspect(core::Name{});
-	for (render::View &view : views) {
-		view.Damage.Scene = true;
-		view.Damage.Viewport = true;
-	}
-	const FrameResult resumed = fixture.Render.Render(views, overlay, nullptr, false);
-	REQUIRE(resumed.Submitted);
-	CHECK(queues.Batch->LastStatistics().Complete);
-	CHECK(queues.Batch->LastStatistics().Sequence > sequence);
 }

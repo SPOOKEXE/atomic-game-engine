@@ -262,14 +262,10 @@ namespace engine::deform {
 		// of the way through their motion.
 		void
 		Substep(float h, const Settings &settings, std::span<const Collider> colliders, float from, float to);
-		// `rub` applies friction (the substep's last pass).
+		// Puts particles back outside the shapes; `h` totals what each
+		// pushable collider gave them into ColliderImpulses.
 		void Collide(
-			const Settings &settings,
-			std::span<const Collider> colliders,
-			float from,
-			float to,
-			bool rub,
-			float h
+			const Settings &settings, std::span<const Collider> colliders, float from, float to, float h
 		);
 		void
 		CollideEdges(const Settings &settings, std::span<const Collider> colliders, float from, float to);

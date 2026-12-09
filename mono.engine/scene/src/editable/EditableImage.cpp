@@ -236,6 +236,19 @@ namespace engine::scene {
 			(void)ecs::Classes::SetPropertiesTag(editableImage, "Size", core::Name("Geometry"));
 			(void)ecs::Classes::SetPropertiesTag(editableImage, "ContentId", core::Name("Identity"));
 			(void)ecs::Classes::SetPropertiesTag(editableImage, "ColorSpace", core::Name("Image"));
+			constexpr ecs::PropertyDoc IMAGE_PROPERTY_DOCS[] = {
+				{"Size", "Width and height in pixels, read-only."},
+				{"ContentId",
+				 "The texture name a ColourMap or GUI image uses to show this image, read-only."},
+				{"Pixels", "The whole image as saved text, for documents; scripts use the drawing methods."},
+				{"ColorSpace", "How the RGB bytes are read: linear or srgb; changing it converts nothing."},
+				{"PackingFormat",
+				 "Encoding asked for the image's draw copy; the renderer draws RGBA8 and refuses others."},
+				{"PackingAttributes", "Bit set of channels PackingFormat applies to: 8 colour, 16 alpha."},
+				{"PackingMinimum", "Value mapped to an integer format's lowest code."},
+				{"PackingMaximum", "Value mapped to an integer format's highest code."},
+			};
+			ecs::Classes::Document(editableImage, IMAGE_PROPERTY_DOCS);
 			return editableImage;
 		}
 	}

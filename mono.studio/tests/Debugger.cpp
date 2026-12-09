@@ -90,100 +90,102 @@ return third
 	};
 }
 
-TEST_CASE("a gutter click adds a breakpoint and clicking again takes it away", "[studio][debugger]") {
-	Editorish editor;
+TEST_CASE("breakpoints toggle from the gutter and reach every runtime", "[studio][debugger]") {
+	SECTION("a gutter click adds a breakpoint and clicking again takes it away") {
+		Editorish editor;
 
-	editor.Toggle("enemy.luau", 12, BreakAction::Capture);
-	REQUIRE(editor.Master.Breakpoints().size() == 1);
-	CHECK(editor.At("enemy.luau", 12) != nullptr);
-	CHECK(editor.At("enemy.luau", 13) == nullptr);
+		editor.Toggle("enemy.luau", 12, BreakAction::Capture);
+		REQUIRE(editor.Master.Breakpoints().size() == 1);
+		CHECK(editor.At("enemy.luau", 12) != nullptr);
+		CHECK(editor.At("enemy.luau", 13) == nullptr);
 
-	// **The same line twice is off, not two breakpoints.** A gutter is a toggle
-	// and `Debugger::Add` replaces rather than appending, so a version that only
-	// added would look like it worked and would leave the dot on for ever.
-	editor.Toggle("enemy.luau", 12, BreakAction::Capture);
-	CHECK(editor.Master.Breakpoints().empty());
-	CHECK(editor.At("enemy.luau", 12) == nullptr);
+		// **The same line twice is off, not two breakpoints.** A gutter is a toggle
+		// and `Debugger::Add` replaces rather than appending, so a version that only
+		// added would look like it worked and would leave the dot on for ever.
+		editor.Toggle("enemy.luau", 12, BreakAction::Capture);
+		CHECK(editor.Master.Breakpoints().empty());
+		CHECK(editor.At("enemy.luau", 12) == nullptr);
 
-	// Two scripts may hold a breakpoint on one line number without either
-	// being the other's.
-	editor.Toggle("enemy.luau", 4, BreakAction::Capture);
-	editor.Toggle("player.luau", 4, BreakAction::Capture);
-	CHECK(editor.Master.Breakpoints().size() == 2);
+		// Two scripts may hold a breakpoint on one line number without either
+		// being the other's.
+		editor.Toggle("enemy.luau", 4, BreakAction::Capture);
+		editor.Toggle("player.luau", 4, BreakAction::Capture);
+		CHECK(editor.Master.Breakpoints().size() == 2);
 
-	editor.Toggle("enemy.luau", 4, BreakAction::Capture);
-	CHECK(editor.Master.Breakpoints().size() == 1);
-	CHECK(editor.At("player.luau", 4) != nullptr);
-}
+		editor.Toggle("enemy.luau", 4, BreakAction::Capture);
+		CHECK(editor.Master.Breakpoints().size() == 1);
+		CHECK(editor.At("player.luau", 4) != nullptr);
+	}
 
-TEST_CASE("a toggle reaches the runtimes that are already running", "[studio][debugger]") {
-	Store store("studio_debug");
-	engine::scene::EnsureClassTree();
+	SECTION("a toggle reaches the runtimes that are already running") {
+		Store store("studio_debug");
+		engine::scene::EnsureClassTree();
 
-	const auto runtime = MakeRuntime(store, Language::Luau);
+		const auto runtime = MakeRuntime(store, Language::Luau);
 
-	Editorish editor;
-	editor.Live.push_back(&runtime->Debug());
+		Editorish editor;
+		editor.Live.push_back(&runtime->Debug());
 
-	// **Both lists, because they answer different questions.** The editor's is
-	// what somebody asked for and survives a Stop; the runtime's is the copy the
-	// VM consults. Writing only the first would be a breakpoint that never
-	// fires, and only the second one that disappears at the next Stop.
-	editor.Toggle("probe.luau", 4, BreakAction::Capture);
+		// **Both lists, because they answer different questions.** The editor's is
+		// what somebody asked for and survives a Stop; the runtime's is the copy the
+		// VM consults. Writing only the first would be a breakpoint that never
+		// fires, and only the second one that disappears at the next Stop.
+		editor.Toggle("probe.luau", 4, BreakAction::Capture);
 
-	REQUIRE(runtime->Debug().Breakpoints().size() == 1);
-	CHECK(runtime->Debug().Armed());
+		REQUIRE(runtime->Debug().Breakpoints().size() == 1);
+		CHECK(runtime->Debug().Armed());
 
-	REQUIRE(runtime->Run(PROGRAM, "probe.luau"));
-	REQUIRE_FALSE(runtime->Debug().Hits().empty());
-	CHECK(runtime->Debug().Hits().front().Line == 4);
+		REQUIRE(runtime->Run(PROGRAM, "probe.luau"));
+		REQUIRE_FALSE(runtime->Debug().Hits().empty());
+		CHECK(runtime->Debug().Hits().front().Line == 4);
 
-	editor.Toggle("probe.luau", 4, BreakAction::Capture);
-	CHECK(runtime->Debug().Breakpoints().empty());
-	CHECK_FALSE(runtime->Debug().Armed());
-}
+		editor.Toggle("probe.luau", 4, BreakAction::Capture);
+		CHECK(runtime->Debug().Breakpoints().empty());
+		CHECK_FALSE(runtime->Debug().Armed());
+	}
 
-TEST_CASE("a run started later is handed the editor's breakpoints", "[studio][debugger]") {
-	Store store("studio_debug");
-	engine::scene::EnsureClassTree();
+	SECTION("a run started later is handed the editor's breakpoints") {
+		Store store("studio_debug");
+		engine::scene::EnsureClassTree();
 
-	// Somebody sets a breakpoint before pressing Play, which is the ordinary
-	// order - and the whole reason the editor keeps a list of its own.
-	Editorish editor;
-	editor.Toggle("probe.luau", 4, BreakAction::Stop);
+		// Somebody sets a breakpoint before pressing Play, which is the ordinary
+		// order - and the whole reason the editor keeps a list of its own.
+		Editorish editor;
+		editor.Toggle("probe.luau", 4, BreakAction::Stop);
 
-	const auto runtime = MakeRuntime(store, Language::Luau);
-	runtime->Debug().Adopt(editor.Master);
+		const auto runtime = MakeRuntime(store, Language::Luau);
+		runtime->Debug().Adopt(editor.Master);
 
-	REQUIRE(runtime->Debug().Breakpoints().size() == 1);
-	CHECK(runtime->Debug().Breakpoints().front().Action == BreakAction::Stop);
+		REQUIRE(runtime->Debug().Breakpoints().size() == 1);
+		CHECK(runtime->Debug().Breakpoints().front().Action == BreakAction::Stop);
 
-	// A stopping breakpoint ends that script as an ordinary error, which the
-	// host already knows how to report.
-	CHECK_FALSE(runtime->Run(PROGRAM, "probe.luau"));
-	CHECK_FALSE(runtime->Debug().Hits().empty());
-}
+		// A stopping breakpoint ends that script as an ordinary error, which the
+		// host already knows how to report.
+		CHECK_FALSE(runtime->Run(PROGRAM, "probe.luau"));
+		CHECK_FALSE(runtime->Debug().Hits().empty());
+	}
 
-TEST_CASE("a gutter click on a TypeScript script says why it cannot", "[studio][debugger]") {
-	Editorish editor;
+	SECTION("a gutter click on a TypeScript script says why it cannot") {
+		Editorish editor;
 
-	// **Nothing added and a reason given.** A dot that appeared and never fired
-	// would read as the debugger being broken rather than as the language not
-	// being supported, and those are not the same thing to go and fix.
-	editor.Toggle("panel.ts", 12, BreakAction::Capture);
-	CHECK(editor.Master.Breakpoints().empty());
-	CHECK_FALSE(editor.Refused.empty());
-	CHECK(editor.Refused.find("TypeScript") != std::string::npos);
+		// **Nothing added and a reason given.** A dot that appeared and never fired
+		// would read as the debugger being broken rather than as the language not
+		// being supported, and those are not the same thing to go and fix.
+		editor.Toggle("panel.ts", 12, BreakAction::Capture);
+		CHECK(editor.Master.Breakpoints().empty());
+		CHECK_FALSE(editor.Refused.empty());
+		CHECK(editor.Refused.find("TypeScript") != std::string::npos);
 
-	editor.Toggle("plugin.js", 12, BreakAction::Capture);
-	CHECK(editor.Master.Breakpoints().empty());
-	CHECK(editor.Refused.find("D00106") != std::string::npos);
+		editor.Toggle("plugin.js", 12, BreakAction::Capture);
+		CHECK(editor.Master.Breakpoints().empty());
+		CHECK(editor.Refused.find("D00106") != std::string::npos);
 
-	// A Luau script in the same editor still works, so the refusal is about the
-	// file and not a mode the editor got stuck in.
-	editor.Toggle("enemy.luau", 12, BreakAction::Capture);
-	CHECK(editor.Master.Breakpoints().size() == 1);
-	CHECK(editor.Refused.empty());
+		// A Luau script in the same editor still works, so the refusal is about the
+		// file and not a mode the editor got stuck in.
+		editor.Toggle("enemy.luau", 12, BreakAction::Capture);
+		CHECK(editor.Master.Breakpoints().size() == 1);
+		CHECK(editor.Refused.empty());
+	}
 }
 
 TEST_CASE(

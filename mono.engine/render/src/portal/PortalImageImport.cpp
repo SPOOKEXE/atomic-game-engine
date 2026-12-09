@@ -1,5 +1,6 @@
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
+#include "diagnostics/GpuTransfers.hpp"
 #include "portal/PortalImageSamples.hpp"
 #include "portal/PortalRendererTerminalObserver.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
@@ -790,7 +791,14 @@ namespace engine::render {
 				to.w = image.Width;
 				to.h = image.Height;
 				to.d = 1;
-				SDL_UploadToGPUTexture(copy, &from, &to, true);
+				gpu::UploadTexture(
+					copy,
+					&from,
+					&to,
+					true,
+					static_cast<uint64_t>(strides[plane]) * image.Height,
+					"portal image import"
+				);
 			}
 			SDL_EndGPUCopyPass(copy);
 			image.Recorded = GpuCommandIdentity(command);

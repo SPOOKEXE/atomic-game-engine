@@ -146,6 +146,12 @@ namespace engine::scene {
 
 	void RegisterColliderGroupProperty(ecs::ClassId owner) {
 		ecs::Classes::Property<&DeformColliderGroup::Group>(owner, "ColliderGroup");
+
+		constexpr ecs::PropertyDoc COLLIDER_GROUP_PROPERTY_DOCS[] = {
+			{"ColliderGroup",
+			 "Name of the DeformCollider Group in the same model this meets, beside CollideWithParts."},
+		};
+		ecs::Classes::Document(owner, COLLIDER_GROUP_PROPERTY_DOCS);
 	}
 
 	void RegisterInertiaProperties(ecs::ClassId owner) {
@@ -175,6 +181,32 @@ namespace engine::scene {
 				"TeleportMode"
 			)
 		);
+
+		constexpr ecs::PropertyDoc INERTIA_PROPERTY_DOCS[] =
+			{
+				{"WorldInertia",
+				 "How much of the body's motion through the world the simulation feels, 0 carried along to 1 "
+				 "full inertia."},
+				{"WorldSpeedLimit",
+				 "Body speed, in studs per second, past which the motion is carried rigidly; 0 is no limit."},
+				{"WorldRotationLimit",
+				 "Body turn rate, in degrees per second, past which the turn is carried rigidly; 0 is no "
+				 "limit."},
+				{"LocalInertia",
+				 "How much of the body's motion relative to its root (a swinging limb) is felt, 0 none to 1 "
+				 "all."},
+				{"CentrifugalScale",
+				 "Share of the outward pull of a rigidly carried turn that is added back, 0 none to 1 all."},
+				{"ParticleSpeedLimit", "Speed no particle may exceed, in studs per second; 0 is no limit."},
+				{"TeleportDistance",
+				 "A step moving the body further than this, in studs, is a teleport; 0 never."},
+				{"TeleportRotation",
+				 "A step turning the body further than this, in degrees, is a teleport; 0 never."},
+				{"TeleportMode",
+				 "What a teleport does: None feels it, Keep carries the simulation along, Reset restarts at "
+				 "rest."},
+			};
+		ecs::Classes::Document(owner, INERTIA_PROPERTY_DOCS);
 	}
 
 	void RegisterClothLimitProperties(ecs::ClassId owner) {
@@ -187,6 +219,24 @@ namespace engine::scene {
 		ecs::Classes::Property<&ClothLimits::Layer>(owner, "Layer");
 		ecs::Classes::ClampedProperty<&ClothLimits::LayerCoupling, 0.0f, 1.0f>(owner, "LayerCoupling");
 		ecs::Classes::ClampedProperty<&ClothLimits::ProxyEdge, 0.0f, 100000.0f>(owner, "ProxyEdge");
+
+		constexpr ecs::PropertyDoc CLOTH_LIMIT_PROPERTY_DOCS[] = {
+			{"MaxDistance", "Studs a vertex may move from its animated place; 0 is no limit."},
+			{"BackstopDistance",
+			 "How far behind each vertex, along its animated normal, the backstop sphere sits, in studs."},
+			{"BackstopRadius",
+			 "Radius of the sphere behind each vertex that it stays outside of, in studs; 0 for none."},
+			{"WeightAttribute",
+			 "Mesh attribute channel, 0 to 3, read per vertex as move, max distance, backstop and friction "
+			 "scales; -1 for none."},
+			{"Layer",
+			 "Order among cloths sharing a Body: lower layers step first and are surfaces for higher ones."},
+			{"LayerCoupling", "How much this layer pushes back on the layer under it, 0 to 1."},
+			{"ProxyEdge",
+			 "Simulate a mesh reduced until no edge is shorter than this, in studs; 0 simulates the drawn "
+			 "mesh."},
+		};
+		ecs::Classes::Document(owner, CLOTH_LIMIT_PROPERTY_DOCS);
 	}
 
 	void RegisterDeformColliderClasses(ecs::ClassId instance) {
@@ -203,6 +253,17 @@ namespace engine::scene {
 		ecs::Classes::ClampedProperty<&DeformCollider::Length, 0.0f, 100000.0f>(collider, "Length");
 		ecs::Classes::Property<&DeformCollider::Group>(collider, "Group");
 		ecs::Classes::Property<&DeformCollider::Enabled>(collider, "Enabled");
+
+		constexpr ecs::PropertyDoc COLLIDER_PROPERTY_DOCS[] = {
+			{"Shape", "Sphere, Capsule, Box, or Plane (the half-space below the frame's up vector)."},
+			{"Offset", "Where the shape sits in its parent's frame; a capsule runs along its up vector."},
+			{"Size", "A box's full size, in studs."},
+			{"Radius", "A sphere's or capsule's radius, in studs."},
+			{"Length", "A capsule's length between its two cap centres, in studs."},
+			{"Group", "Name a deformable's ColliderGroup uses to pick this collider."},
+			{"Enabled", "Whether deformables collide with this shape."},
+		};
+		ecs::Classes::Document(collider, COLLIDER_PROPERTY_DOCS);
 		TagDeclaredProperties(collider, core::Name("Physics"));
 	}
 }

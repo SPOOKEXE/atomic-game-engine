@@ -91,88 +91,20 @@ namespace archetype_test {
 
 using namespace archetype_test;
 
-TEST_CASE("a table has one column per component in its set", "[ecs]") {
-	Archetype table(ComponentSet::Intern({P(), S()}));
-
-	REQUIRE(table.Rows() == 0);
-	REQUIRE(table.Find(P()) != nullptr);
-	REQUIRE(table.Find(S()) != nullptr);
-	REQUIRE(table.Find(H()) == nullptr);
-}
-
-TEST_CASE("appending grows every column together", "[ecs]") {
+TEST_CASE("every column grows and shrinks with the entity ids", "[ecs]") {
 	// The invariant a batch iterator relies on: row n of every column belongs
 	// to entity n. A column that fell behind would hand a system one entity's
 	// transform and another's velocity.
-	Archetype table(ComponentSet::Intern({P(), S()}));
-
-	for (uint64_t index = 1; index <= 5; index++) {
-		REQUIRE(table.Append(Entity{index}) == index - 1);
-	}
-
-	REQUIRE(table.Rows() == 5);
-	REQUIRE(table.Find(P())->Size() == 5);
-	REQUIRE(table.Find(S())->Size() == 5);
-	REQUIRE(table.Entities().size() == 5);
-	REQUIRE(table.EntityAt(2) == Entity{3});
-}
-
-TEST_CASE("an empty set is a table of entities and no columns", "[ecs]") {
-	// Where an entity with no components lives. Not a special case: it has rows
-	// and an id array like any other table.
-	Archetype table(ComponentSet::Empty());
-
-	table.Append(Entity{7});
-	table.Append(Entity{8});
-
-	REQUIRE(table.Rows() == 2);
-	REQUIRE(table.Set().Size() == 0);
-	REQUIRE(table.EntityAt(1) == Entity{8});
-}
-
-TEST_CASE("removal reports which entity moved", "[ecs]") {
-	// The store cannot work this out afterwards - the entity that moved has a
-	// directory entry still pointing at its old row, and nothing else knows.
-	Archetype table(ComponentSet::Intern({P()}));
-
-	for (uint64_t index = 1; index <= 4; index++) {
-		const size_t row = table.Append(Entity{index});
-		SetPlace(table, row, static_cast<float>(index));
-	}
-
-	const Entity moved = table.RemoveSwapBack(1);
-
-	REQUIRE(moved == Entity{4});
-	REQUIRE(table.Rows() == 3);
-	REQUIRE(table.EntityAt(1) == Entity{4});
-	REQUIRE(GetPlace(table, 1) == 4.0f); // the value moved with the entity
-}
-
-TEST_CASE("removing the last row moves nothing", "[ecs]") {
-	Archetype table(ComponentSet::Intern({P()}));
-	table.Append(Entity{1});
-	table.Append(Entity{2});
-
-	REQUIRE(table.RemoveSwapBack(1) == NULL_ENTITY);
-	REQUIRE(table.Rows() == 1);
-	REQUIRE(table.EntityAt(0) == Entity{1});
-}
-
-TEST_CASE("removing the only row empties the table", "[ecs]") {
-	Archetype table(ComponentSet::Intern({P()}));
-	table.Append(Entity{1});
-
-	REQUIRE(table.RemoveSwapBack(0) == NULL_ENTITY);
-	REQUIRE(table.Rows() == 0);
-	REQUIRE(table.Find(P())->Empty());
-}
-
-TEST_CASE("columns and ids stay the same length through churn", "[ecs]") {
 	Archetype table(ComponentSet::Intern({P(), S(), H()}));
+	REQUIRE(table.Rows() == 0);
+	REQUIRE(table.Find(P()) != nullptr);
+	REQUIRE(table.Find(S()) != nullptr);
+	REQUIRE(table.Find(Components::Of<Sleeping>()) == nullptr);
 
 	for (uint64_t index = 1; index <= 50; index++) {
-		table.Append(Entity{index});
+		REQUIRE(table.Append(Entity{index}) == index - 1);
 	}
+	REQUIRE(table.EntityAt(2) == Entity{3});
 	for (int index = 0; index < 20; index++) {
 		table.RemoveSwapBack(0);
 	}
@@ -186,98 +118,90 @@ TEST_CASE("columns and ids stay the same length through churn", "[ecs]") {
 	REQUIRE(table.Find(P())->Size() == rows);
 	REQUIRE(table.Find(S())->Size() == rows);
 	REQUIRE(table.Find(H())->Size() == rows);
+
+	// Where an entity with no components lives. Not a special case: it has
+	// rows and an id array like any other table.
+	Archetype empty(ComponentSet::Empty());
+	empty.Append(Entity{7});
+	empty.Append(Entity{8});
+	REQUIRE(empty.Rows() == 2);
+	REQUIRE(empty.Set().Size() == 0);
+	REQUIRE(empty.EntityAt(1) == Entity{8});
+}
+
+TEST_CASE("removal swaps the last row in and reports which entity moved", "[ecs]") {
+	// The store cannot work this out afterwards - the entity that moved has a
+	// directory entry still pointing at its old row, and nothing else knows.
+	Archetype table(ComponentSet::Intern({P()}));
+	for (uint64_t index = 1; index <= 4; index++) {
+		const size_t row = table.Append(Entity{index});
+		SetPlace(table, row, static_cast<float>(index));
+	}
+
+	REQUIRE(table.RemoveSwapBack(1) == Entity{4});
+	REQUIRE(table.Rows() == 3);
+	REQUIRE(table.EntityAt(1) == Entity{4});
+	REQUIRE(GetPlace(table, 1) == 4.0f); // the value moved with the entity
+
+	// Removing the last row moves nothing.
+	REQUIRE(table.RemoveSwapBack(2) == NULL_ENTITY);
+	REQUIRE(table.Rows() == 2);
+	REQUIRE(table.EntityAt(0) == Entity{1});
+
+	REQUIRE(table.RemoveSwapBack(1) == NULL_ENTITY);
+	REQUIRE(table.RemoveSwapBack(0) == NULL_ENTITY);
+	REQUIRE(table.Rows() == 0);
+	REQUIRE(table.Find(P())->Empty());
 }
 
 // --- moving between tables ------------------------------------------------
 
-TEST_CASE("adding a component carries the old values across", "[ecs]") {
-	// What `Set<T>` on a component the entity does not have has to do: find the
-	// wider table, move every value that exists, default the new one.
+TEST_CASE("a row moving between tables carries shared values and defaults the rest", "[ecs]") {
+	const ComponentId tag = Components::Of<Sleeping>();
+
+	// Adding a component: what `Set<T>` on a component the entity does not
+	// have has to do - find the wider table, move every value that exists,
+	// default the new one.
 	Archetype narrow(ComponentSet::Intern({P()}));
 	Archetype wide(ComponentSet::Intern({P(), S()}));
-
-	const size_t from = narrow.Append(Entity{1});
+	size_t from = narrow.Append(Entity{1});
 	SetPlace(narrow, from, 3.5f);
-
-	const size_t to = wide.AdoptRow(narrow, from, Entity{1});
+	size_t to = wide.AdoptRow(narrow, from, Entity{1});
 	narrow.RemoveSwapBack(from);
-
 	REQUIRE(wide.Rows() == 1);
 	REQUIRE(narrow.Rows() == 0);
 	REQUIRE(GetPlace(wide, to) == 3.5f);
-
-	// The component the source did not have is present and defaulted, not
-	// uninitialised.
+	// Present and defaulted, not uninitialised.
 	REQUIRE(static_cast<const Speed *>(wide.Find(S())->At(to))->X == 0.0f);
-}
 
-TEST_CASE("removing a component drops only that column", "[ecs]") {
-	Archetype wide(ComponentSet::Intern({P(), S()}));
-	Archetype narrow(ComponentSet::Intern({P()}));
-
-	const size_t from = wide.Append(Entity{1});
-	SetPlace(wide, from, 9.0f);
+	// Removing a component drops only that column.
 	const Speed speed{4.0f};
-	wide.Find(S())->Assign(from, &speed);
-
-	const size_t to = narrow.AdoptRow(wide, from, Entity{1});
+	wide.Find(S())->Assign(to, &speed);
+	from = to;
+	to = narrow.AdoptRow(wide, from, Entity{1});
 	wide.RemoveSwapBack(from);
-
 	REQUIRE(narrow.Rows() == 1);
-	REQUIRE(GetPlace(narrow, to) == 9.0f);
+	REQUIRE(GetPlace(narrow, to) == 3.5f);
 	REQUIRE(narrow.Find(S()) == nullptr);
-}
 
-TEST_CASE("a move between disjoint sets defaults everything", "[ecs]") {
-	// The merge walk has to survive the case where the two sorted id lists
-	// share nothing at all.
-	Archetype left(ComponentSet::Intern({P()}));
-	Archetype right(ComponentSet::Intern({S(), H()}));
+	// The merge walk has to survive two sorted id lists sharing nothing.
+	Archetype disjoint(ComponentSet::Intern({S(), H()}));
+	const size_t moved = disjoint.AdoptRow(narrow, to, Entity{1});
+	REQUIRE(disjoint.Rows() == 1);
+	REQUIRE(static_cast<const Speed *>(disjoint.Find(S())->At(moved))->X == 0.0f);
+	REQUIRE(static_cast<const Health *>(disjoint.Find(H())->At(moved))->Value == 0);
 
-	const size_t from = left.Append(Entity{1});
-	SetPlace(left, from, 1.0f);
-
-	const size_t to = right.AdoptRow(left, from, Entity{1});
-
-	REQUIRE(right.Rows() == 1);
-	REQUIRE(static_cast<const Speed *>(right.Find(S())->At(to))->X == 0.0f);
-	REQUIRE(static_cast<const Health *>(right.Find(H())->At(to))->Value == 0);
-}
-
-TEST_CASE("a move to the empty set keeps only the entity", "[ecs]") {
-	Archetype wide(ComponentSet::Intern({P(), S()}));
+	// Into the empty set only the entity goes; out of it everything defaults.
 	Archetype empty(ComponentSet::Empty());
+	const size_t bare = empty.AdoptRow(wide, wide.Append(Entity{5}), Entity{5});
+	REQUIRE(empty.EntityAt(bare) == Entity{5});
+	Archetype fresh(ComponentSet::Intern({P(), S()}));
+	REQUIRE(GetPlace(fresh, fresh.AdoptRow(empty, bare, Entity{5})) == 0.0f);
 
-	const size_t from = wide.Append(Entity{5});
-	const size_t to = empty.AdoptRow(wide, from, Entity{5});
-
-	REQUIRE(empty.Rows() == 1);
-	REQUIRE(empty.EntityAt(to) == Entity{5});
-}
-
-TEST_CASE("a move out of the empty set defaults everything", "[ecs]") {
-	Archetype empty(ComponentSet::Empty());
-	Archetype wide(ComponentSet::Intern({P(), S()}));
-
-	const size_t from = empty.Append(Entity{6});
-	const size_t to = wide.AdoptRow(empty, from, Entity{6});
-
-	REQUIRE(wide.Rows() == 1);
-	REQUIRE(GetPlace(wide, to) == 0.0f);
-}
-
-TEST_CASE("a tag moves as presence rather than as bytes", "[ecs]") {
-	const ComponentId tag = Components::Of<Sleeping>();
-
-	Archetype awake(ComponentSet::Intern({P()}));
+	// A tag moves as presence rather than as bytes.
 	Archetype asleep(ComponentSet::Intern({P(), tag}));
-
-	const size_t from = awake.Append(Entity{1});
-	SetPlace(awake, from, 2.0f);
-
-	const size_t to = asleep.AdoptRow(awake, from, Entity{1});
-
-	REQUIRE(GetPlace(asleep, to) == 2.0f);
+	const size_t slept = asleep.AdoptRow(narrow, to, Entity{1});
+	REQUIRE(GetPlace(asleep, slept) == 3.5f);
 	REQUIRE(asleep.Find(tag) != nullptr);
 	REQUIRE(asleep.Find(tag)->Size() == 1);
 	REQUIRE(asleep.Find(tag)->At(0) == nullptr); // no bytes, only a row

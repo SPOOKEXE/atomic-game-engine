@@ -34,8 +34,6 @@
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/testing/Suite.hpp>
 
-#include <catch2/generators/catch_generators.hpp>
-
 #include <array>
 #include <cmath>
 #include <iostream>
@@ -291,14 +289,10 @@ TEST_CASE(
 	CHECK(inspection.size() == 2);
 }
 
-TEST_CASE(
-	"first-person body exclusion retains its shadow on the world",
-	"[render][gpu][portal-character][eye-body][.]"
-) {
-	const bool imported = GENERATE(false, true);
+// First-person body exclusion retains its shadow on the world.
+static void CheckBodyShadowRetained(FixtureDevice &fixture, bool imported) {
+	CAPTURE(imported);
 	const std::array<uint32_t, 1> hiddenRows{0};
-	FixtureDevice fixture;
-	fixture.Initialise();
 	(void)Install(fixture.Render);
 	std::array<scene::DrawInstance, 3> rows{};
 	for (size_t index = 0; index < rows.size(); ++index) {
@@ -381,4 +375,14 @@ TEST_CASE(
 		}
 		previousColour = colour.Bytes;
 	}
+}
+
+TEST_CASE(
+	"first-person body exclusion retains its shadow on the world",
+	"[render][gpu][portal-character][eye-body][.]"
+) {
+	FixtureDevice fixture;
+	fixture.Initialise();
+	for (const bool imported : {false, true})
+		CheckBodyShadowRetained(fixture, imported);
 }

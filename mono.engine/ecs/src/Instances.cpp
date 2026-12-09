@@ -559,6 +559,16 @@ namespace engine::ecs {
 		return found;
 	}
 
+	// What each `Instance` property does, shown when Studio's name cell is
+	// hovered. Applied at the end of `RegisterInstanceRoot`.
+	constexpr PropertyDoc INSTANCE_PROPERTY_DOCS[] = {
+		{"Name", "The instance's name, which FindFirstChild and the explorer use."},
+		{"Parent", "The instance this one sits under; setting it moves it in the tree."},
+		{"Replicates", "Whether this instance and its subtree may reach clients."},
+		{"ReplicateDescendants",
+		 "Whether this instance's descendants may reach clients; it still follows Replicates."},
+	};
+
 	ClassId Classes::RegisterInstanceRoot() {
 		// The components have to exist before a property can name them, and
 		// this is reachable before any store has been built - a test that
@@ -573,6 +583,10 @@ namespace engine::ecs {
 		// it available to every class tree, including gui-only worlds, while the
 		// virtual `Instance` remains a relationship rather than an insertable row.
 		Classes::Register("Folder", instance, {});
+
+		// Roblox's settings container: a folder by another name whose
+		// attributes hold the settings, as Collection Tags keeps its tag list.
+		Classes::Register("Configuration", instance, {});
 
 		// **A real property over the hierarchy, not a courtesy.**
 		// `Instance.hpp` states the model: the tree is organisational, exactly
@@ -668,6 +682,7 @@ namespace engine::ecs {
 		};
 		Classes::Computed(instance, descendants);
 
+		Classes::Document(instance, INSTANCE_PROPERTY_DOCS);
 		return instance;
 	}
 

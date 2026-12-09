@@ -1,5 +1,6 @@
 #include "presentation/GpuQueueBatch.hpp"
 
+#include "diagnostics/GpuTransfers.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
 #include "presentation/GpuDrawPackets.hpp"
@@ -258,7 +259,12 @@ namespace engine::render {
 		void Collect(bool wait) {
 			std::erase_if(Flights, [&](Flight &flight) {
 				if (!wait && !SDL_QueryGPUFence(Device, flight.Fence)) return false;
-				if (!SDL_WaitForGPUFences(Device, true, &flight.Fence, 1)) return false;
+				// Only a waiting collect can block; a polled one retires a fence
+				// already seen signalled, which is not a stall.
+				const bool retired =
+					wait ? gpu::WaitForFences(Device, true, &flight.Fence, 1, "queue batch collect")
+						 : SDL_WaitForGPUFences(Device, true, &flight.Fence, 1);
+				if (!retired) return false;
 				SDL_ReleaseGPUFence(Device, flight.Fence);
 				CompletedDevice = {.Sequence = flight.Sequence};
 				auto &times = CollectTimes.front();
@@ -530,7 +536,7 @@ namespace engine::render {
 		Held->RequireOwner();
 		if (!Held->FailedRetirement) return true;
 		ENGINE_PROFILE_CAT("GPU failed batch retirement", core::ProfileCategory::Idle);
-		if (!SDL_WaitForGPUIdle(Held->Device)) return false;
+		if (!gpu::WaitForIdle(Held->Device, "queue batch failed retirement")) return false;
 		Held->FailedRetirement->Complete = true;
 		Held->FailedRetirement.reset();
 		for (auto semaphore : Held->FailedSemaphores)
@@ -869,7 +875,7 @@ namespace engine::render {
 			// A failed submission or cancellation can leave GPU work pending even when SDL reported failure.
 			if (Held->Last.HandoffAttempts != 0 || finalHandedOff || cancellationFailed) {
 				ENGINE_PROFILE_CAT("GPU partial submission drain", core::ProfileCategory::Idle);
-				if (Held->RefuseDrain || !SDL_WaitForGPUIdle(Held->Device)) {
+				if (Held->RefuseDrain || !gpu::WaitForIdle(Held->Device, "queue batch partial drain")) {
 					retirementKnown = false;
 					Held->FailedRetirement = Held->Retirement;
 					Held->Poisoned = true;

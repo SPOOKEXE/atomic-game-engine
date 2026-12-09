@@ -2,6 +2,7 @@
 
 #include "weather/RainGpu.hpp"
 
+#include "diagnostics/GpuTransfers.hpp"
 #include "resources/GpuHeap.hpp"
 
 #include <engine/core/Float16.hpp>
@@ -73,7 +74,7 @@ namespace engine::render {
 		SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(command);
 		const SDL_GPUTransferBufferLocation source{zeros, 0};
 		const SDL_GPUBufferRegion destination{made, 0, bytes};
-		SDL_UploadToGPUBuffer(copy, &source, &destination, false);
+		gpu::UploadBuffer(copy, &source, &destination, false, "rain zero fill");
 		SDL_EndGPUCopyPass(copy);
 		gpu::ReleaseTransferBuffer(Device, zeros);
 		Splashes = made;

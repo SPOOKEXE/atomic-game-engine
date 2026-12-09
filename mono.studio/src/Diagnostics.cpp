@@ -13,6 +13,7 @@
 // menu, and they read exactly the same `core::FrameGraph` the client's overlay
 // does - the data is shared even though the drawing is not.
 
+#include "EditorState.hpp"
 #include "FrameGraphCaches.hpp"
 #include "FrameGraphFlame.hpp"
 #include "FrameGraphGeometry.hpp"
@@ -23,6 +24,7 @@
 #include <engine/core/Clock.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/GpuFrameGraph.hpp>
+#include <engine/core/GpuTraffic.hpp>
 #include <engine/core/HeapProfile.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/parallel/Jobs.hpp>
@@ -3144,6 +3146,271 @@ namespace studio {
 				ImGui::EndTable();
 			}
 		}
+		ImGui::End();
+	}
+
+	// --- GPU traffic ----------------------------------------------------------
+
+	namespace {
+		enum GpuTrafficColumn : ImGuiID {
+			TRAFFIC_SOURCE,
+			TRAFFIC_UP,
+			TRAFFIC_DOWN,
+			TRAFFIC_TRANSFERS,
+			TRAFFIC_WAITS,
+			TRAFFIC_WAIT_MILLISECONDS,
+			TRAFFIC_STREAK,
+			TRAFFIC_LONGEST,
+			TRAFFIC_ACTIVE,
+			TRAFFIC_TOTAL,
+		};
+
+		// The figure a column sorts by. Per-frame columns read the newest
+		// closed frame.
+		double GpuTrafficKey(const engine::core::GpuTrafficSource &source, ImGuiID column) {
+			switch (column) {
+			case TRAFFIC_UP:
+				return static_cast<double>(source.Last.UploadBytes);
+			case TRAFFIC_DOWN:
+				return static_cast<double>(source.Last.DownloadBytes);
+			case TRAFFIC_TRANSFERS:
+				return static_cast<double>(source.Last.Uploads + source.Last.Downloads);
+			case TRAFFIC_WAITS:
+				return static_cast<double>(source.Last.Waits);
+			case TRAFFIC_WAIT_MILLISECONDS:
+				return static_cast<double>(source.Last.WaitMicroseconds);
+			case TRAFFIC_STREAK:
+				return static_cast<double>(source.Streak);
+			case TRAFFIC_LONGEST:
+				return static_cast<double>(source.LongestStreak);
+			case TRAFFIC_ACTIVE:
+				return static_cast<double>(source.ActiveFrames);
+			case TRAFFIC_TOTAL:
+				return static_cast<double>(source.Total.UploadBytes + source.Total.DownloadBytes);
+			default:
+				return 0.0;
+			}
+		}
+
+		// Up bars above a centre line, down bars below it, both on one scale,
+		// and a tick along the top of every frame in which the CPU waited on
+		// the device. Newest frame on the right.
+		void DrawGpuTrafficGraph(const std::vector<engine::core::GpuTrafficFrame> &frames) {
+			const float width = std::max(ImGui::GetContentRegionAvail().x, 1.0f);
+			const float height = engine::ui::Scaled(96.0f);
+			const ImVec2 origin = ImGui::GetCursorScreenPos();
+			ImGui::InvisibleButton("##gpu traffic graph", ImVec2(width, height));
+			const bool hovered = ImGui::IsItemHovered();
+
+			const float barWidth =
+				std::max(width / static_cast<float>(engine::core::GpuTraffic::HISTORY), 1.0f);
+			const size_t shown = std::min(frames.size(), static_cast<size_t>(width / barWidth));
+			const size_t first = frames.size() - shown;
+			uint64_t peak = 1;
+			for (size_t index = first; index < frames.size(); index++) {
+				peak = std::max({peak, frames[index].UploadBytes, frames[index].DownloadBytes});
+			}
+
+			ImDrawList *draw = ImGui::GetWindowDrawList();
+			const float tick = engine::ui::Scaled(3.0f);
+			const float middle = origin.y + tick + (height - tick) * 0.5f;
+			const float half = (height - tick) * 0.5f;
+			const ImU32 up = engine::ui::AccentColour();
+			const ImU32 down = engine::ui::WarningColour();
+			const ImU32 wait = engine::ui::ErrorColour();
+			draw->AddLine(
+				ImVec2(origin.x, middle), ImVec2(origin.x + width, middle), engine::ui::MutedColour()
+			);
+			const float right = origin.x + width;
+			size_t hoveredIndex = SIZE_MAX;
+			for (size_t index = first; index < frames.size(); index++) {
+				const engine::core::GpuTrafficFrame &frame = frames[index];
+				const float left = right - static_cast<float>(frames.size() - index) * barWidth;
+				const float upHeight =
+					half * static_cast<float>(frame.UploadBytes) / static_cast<float>(peak);
+				const float downHeight =
+					half * static_cast<float>(frame.DownloadBytes) / static_cast<float>(peak);
+				if (frame.UploadBytes > 0) {
+					draw->AddRectFilled(
+						ImVec2(left, middle - std::max(upHeight, 1.0f)), ImVec2(left + barWidth, middle), up
+					);
+				}
+				if (frame.DownloadBytes > 0) {
+					draw->AddRectFilled(
+						ImVec2(left, middle),
+						ImVec2(left + barWidth, middle + std::max(downHeight, 1.0f)),
+						down
+					);
+				}
+				if (frame.Waits > 0) {
+					draw->AddRectFilled(
+						ImVec2(left, origin.y), ImVec2(left + barWidth, origin.y + tick), wait
+					);
+				}
+				const float mouse = ImGui::GetIO().MousePos.x;
+				if (hovered && mouse >= left && mouse < left + barWidth) hoveredIndex = index;
+			}
+			if (hoveredIndex != SIZE_MAX) {
+				const engine::core::GpuTrafficFrame &frame = frames[hoveredIndex];
+				ImGui::SetTooltip(
+					"%zu frames ago\nup %s in %u\ndown %s in %u\nwaits %u, %.2f ms",
+					frames.size() - 1 - hoveredIndex,
+					FormatBytes(static_cast<double>(frame.UploadBytes)).c_str(),
+					frame.Uploads,
+					FormatBytes(static_cast<double>(frame.DownloadBytes)).c_str(),
+					frame.Downloads,
+					frame.Waits,
+					static_cast<double>(frame.WaitMicroseconds) / 1000.0
+				);
+			}
+			ImGui::TextDisabled(
+				"peak %s/frame   up above, down below, red tick: CPU waited on the GPU",
+				FormatBytes(static_cast<double>(peak)).c_str()
+			);
+		}
+	}
+
+	void Editor::DrawGpuTraffic() {
+		GpuTrafficVisible = false;
+		if (!ShowGpuTraffic) {
+			return;
+		}
+		if (!BeginPanel("GPU Traffic", &ShowGpuTraffic)) {
+			ImGui::End();
+			return;
+		}
+		GpuTrafficVisible = true;
+
+		engine::core::GpuTrafficSample &sample = State->GpuTraffic;
+		ImGui::Checkbox("pause", &GpuTrafficPaused);
+		if (ImGui::IsItemHovered()) {
+			ImGui::SetTooltip("Hold what is shown. Recording carries on.");
+		}
+		ImGui::SameLine();
+		if (ImGui::Button("reset")) {
+			engine::core::GpuTraffic::Reset();
+		}
+		if (!GpuTrafficPaused) {
+			engine::core::GpuTraffic::Read(sample);
+		}
+		if (sample.Frames.empty()) {
+			ImGui::TextDisabled("collecting - no frame has closed yet");
+			ImGui::End();
+			return;
+		}
+
+		const engine::core::GpuTrafficFrame &last = sample.Frames.back();
+		engine::core::GpuTrafficFrame window;
+		for (const engine::core::GpuTrafficFrame &frame : sample.Frames) {
+			window.UploadBytes += frame.UploadBytes;
+			window.DownloadBytes += frame.DownloadBytes;
+			window.Waits += frame.Waits;
+		}
+		const double frames = static_cast<double>(sample.Frames.size());
+		ImGui::SameLine();
+		ImGui::Text(
+			"last up %s in %u, down %s in %u, waits %u (%.2f ms)",
+			FormatBytes(static_cast<double>(last.UploadBytes)).c_str(),
+			last.Uploads,
+			FormatBytes(static_cast<double>(last.DownloadBytes)).c_str(),
+			last.Downloads,
+			last.Waits,
+			static_cast<double>(last.WaitMicroseconds) / 1000.0
+		);
+		ImGui::TextDisabled(
+			"mean over %zu frames: up %s, down %s, waits %.2f",
+			sample.Frames.size(),
+			FormatBytes(static_cast<double>(window.UploadBytes) / frames).c_str(),
+			FormatBytes(static_cast<double>(window.DownloadBytes) / frames).c_str(),
+			static_cast<double>(window.Waits) / frames
+		);
+		DrawGpuTrafficGraph(sample.Frames);
+
+		const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY |
+									  ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_Sortable |
+									  ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingStretchProp;
+		if (!ImGui::BeginTable("gpu traffic sources", 10, flags, ImVec2(0.0f, 0.0f))) {
+			ImGui::End();
+			return;
+		}
+		ImGui::TableSetupScrollFreeze(1, 1);
+		ImGui::TableSetupColumn("source", ImGuiTableColumnFlags_WidthStretch, 3.0f, TRAFFIC_SOURCE);
+		ImGui::TableSetupColumn("up", 0, 1.0f, TRAFFIC_UP);
+		ImGui::TableSetupColumn("down", 0, 1.0f, TRAFFIC_DOWN);
+		ImGui::TableSetupColumn("copies", 0, 0.7f, TRAFFIC_TRANSFERS);
+		ImGui::TableSetupColumn("waits", 0, 0.6f, TRAFFIC_WAITS);
+		ImGui::TableSetupColumn("wait ms", 0, 0.8f, TRAFFIC_WAIT_MILLISECONDS);
+		ImGui::TableSetupColumn(
+			"streak",
+			ImGuiTableColumnFlags_DefaultSort | ImGuiTableColumnFlags_PreferSortDescending,
+			0.7f,
+			TRAFFIC_STREAK
+		);
+		ImGui::TableSetupColumn("longest", 0, 0.7f, TRAFFIC_LONGEST);
+		ImGui::TableSetupColumn("active", 0, 0.7f, TRAFFIC_ACTIVE);
+		ImGui::TableSetupColumn("total", 0, 1.0f, TRAFFIC_TOTAL);
+		ImGui::TableHeadersRow();
+
+		// Sorted on every draw rather than when the specs change: the figures
+		// move every frame, and a stale order is a wrong order.
+		std::vector<engine::core::GpuTrafficSource> &rows = sample.Sources;
+		if (const ImGuiTableSortSpecs *specs = ImGui::TableGetSortSpecs(); specs && specs->SpecsCount > 0) {
+			const ImGuiTableColumnSortSpecs &spec = specs->Specs[0];
+			const bool ascending = spec.SortDirection == ImGuiSortDirection_Ascending;
+			std::stable_sort(rows.begin(), rows.end(), [&](const auto &a, const auto &b) {
+				if (spec.ColumnUserID == TRAFFIC_SOURCE) return ascending ? a.Name < b.Name : b.Name < a.Name;
+				const double left = GpuTrafficKey(a, spec.ColumnUserID);
+				const double right = GpuTrafficKey(b, spec.ColumnUserID);
+				return ascending ? left < right : right < left;
+			});
+		}
+
+		const ImVec4 everyFrame = ImGui::ColorConvertU32ToFloat4(engine::ui::WarningColour());
+		const ImVec4 stalled = ImGui::ColorConvertU32ToFloat4(engine::ui::ErrorColour());
+		const double closed = static_cast<double>(std::max<uint64_t>(sample.ClosedFrames, 1));
+		for (const engine::core::GpuTrafficSource &source : rows) {
+			ImGui::TableNextRow();
+			ImGui::TableNextColumn();
+			// A source that has moved data on every frame since the reset is
+			// the "always copying" case this panel exists to find.
+			const bool always = sample.ClosedFrames >= 2 && source.Streak >= sample.ClosedFrames;
+			if (always) {
+				ImGui::TextColored(
+					everyFrame, "%.*s", static_cast<int>(source.Name.size()), source.Name.data()
+				);
+				if (ImGui::IsItemHovered()) ImGui::SetTooltip("Moved data on every frame since the reset.");
+			} else {
+				ImGui::TextUnformatted(source.Name.data(), source.Name.data() + source.Name.size());
+			}
+			ImGui::TableNextColumn();
+			if (source.Last.UploadBytes > 0)
+				ImGui::TextUnformatted(FormatBytes(static_cast<double>(source.Last.UploadBytes)).c_str());
+			ImGui::TableNextColumn();
+			if (source.Last.DownloadBytes > 0)
+				ImGui::TextUnformatted(FormatBytes(static_cast<double>(source.Last.DownloadBytes)).c_str());
+			ImGui::TableNextColumn();
+			if (source.Last.Uploads + source.Last.Downloads > 0)
+				ImGui::Text("%u", source.Last.Uploads + source.Last.Downloads);
+			ImGui::TableNextColumn();
+			if (source.Last.Waits > 0) ImGui::TextColored(stalled, "%u", source.Last.Waits);
+			ImGui::TableNextColumn();
+			if (source.Last.Waits > 0)
+				ImGui::TextColored(
+					stalled, "%.2f", static_cast<double>(source.Last.WaitMicroseconds) / 1000.0
+				);
+			ImGui::TableNextColumn();
+			ImGui::Text("%u", source.Streak);
+			ImGui::TableNextColumn();
+			ImGui::Text("%u", source.LongestStreak);
+			ImGui::TableNextColumn();
+			ImGui::Text("%.0f%%", 100.0 * static_cast<double>(source.ActiveFrames) / closed);
+			ImGui::TableNextColumn();
+			ImGui::TextUnformatted(
+				FormatBytes(static_cast<double>(source.Total.UploadBytes + source.Total.DownloadBytes))
+					.c_str()
+			);
+		}
+		ImGui::EndTable();
 		ImGui::End();
 	}
 }

@@ -16,7 +16,6 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
-#include <catch2/generators/catch_generators.hpp>
 #include <glm/packing.hpp>
 
 #include <array>
@@ -301,26 +300,25 @@ TEST_CASE("weather field keys keep integral ticks and explicit canonical control
 }
 
 TEST_CASE(
-	"stateful GPU geometry follows physical controls while timeline pauses or scales", "[render][weather]"
+	"stateful physical identity ignores the timeline and separates providers and recipes", "[render][weather]"
 ) {
-	scene::WeatherCompute controls;
-	controls.Mode = scene::WeatherMode::Stateful;
-	controls.CellSizeMetres = 4;
-	controls.ExtentMetres = {32, 32, 32};
-	controls.BaseHeightMetres = 0;
-	controls.ThicknessMetres = 32;
-	const auto normal = WeatherSimulationGridOf(controls);
-	REQUIRE(normal);
-	controls.Paused = true;
-	controls.TimeScale = .5f;
-	const auto paused = WeatherSimulationGridOf(controls);
-	REQUIRE(paused);
-	CHECK(paused->Dimensions == normal->Dimensions);
-	CHECK(paused->CellCount == normal->CellCount);
-	CHECK(paused->Origin == normal->Origin);
-}
-
-TEST_CASE("stateful physical cache identity separates providers and model recipes", "[render][weather]") {
+	{
+		scene::WeatherCompute controls;
+		controls.Mode = scene::WeatherMode::Stateful;
+		controls.CellSizeMetres = 4;
+		controls.ExtentMetres = {32, 32, 32};
+		controls.BaseHeightMetres = 0;
+		controls.ThicknessMetres = 32;
+		const auto normal = WeatherSimulationGridOf(controls);
+		REQUIRE(normal);
+		controls.Paused = true;
+		controls.TimeScale = .5f;
+		const auto paused = WeatherSimulationGridOf(controls);
+		REQUIRE(paused);
+		CHECK(paused->Dimensions == normal->Dimensions);
+		CHECK(paused->CellCount == normal->CellCount);
+		CHECK(paused->Origin == normal->Origin);
+	}
 	scene::Environment environment;
 	environment.Weather.Mode = scene::WeatherMode::Stateful;
 	const auto originalLayer = environment.Weather.LayerName;
@@ -373,12 +371,8 @@ TEST_CASE("cloud GPU lighting carries scene night and coloured sunlight", "[rend
 	CHECK(night.Direction == glm::vec4(0, -1, 0, 0));
 }
 
-TEST_CASE(
-	"sparse GPU dense pages and compact assembly words match canonical references",
-	"[render][gpu][weather][.]"
-) {
-	test::FixtureDevice fixture;
-	fixture.Initialise();
+// Sparse GPU dense pages and compact assembly words match canonical references.
+static void CheckSparsePagesMatchCanonical(test::FixtureDevice &fixture) {
 	auto *device = static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device);
 	const auto releasePipeline = [device](SDL_GPUComputePipeline *pipeline) {
 		SDL_ReleaseGPUComputePipeline(device, pipeline);
@@ -456,9 +450,8 @@ TEST_CASE(
 	}
 }
 
-TEST_CASE("weather GPU generated words agree with canonical CPU samples", "[render][gpu][weather][.]") {
-	test::FixtureDevice fixture;
-	fixture.Initialise();
+// Weather GPU generated words agree with canonical CPU samples.
+static void CheckGeneratedWordsMatchCanonical(test::FixtureDevice &fixture) {
 	auto *device = static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device);
 	const auto releasePipeline = [device](SDL_GPUComputePipeline *pipeline) {
 		SDL_ReleaseGPUComputePipeline(device, pipeline);
@@ -609,11 +602,10 @@ TEST_CASE("weather GPU generated words agree with canonical CPU samples", "[rend
 	}
 }
 
-TEST_CASE("a stale cloud shadow map waits one frame before it rebuilds", "[render][gpu][weather][.]") {
+// A stale cloud shadow map waits one frame before it rebuilds.
+static void CheckStaleShadowMapWaitsOneFrame(test::FixtureDevice &fixture) {
 	using namespace engine;
 	using namespace engine::render;
-	test::FixtureDevice fixture;
-	fixture.Initialise();
 	const core::Name pipeline("weather.gpu.profiles");
 	const core::Name boundary("weather-test-profiles");
 	graph::PipelineDocument document = graph::DefaultPbrDocument();
@@ -696,11 +688,10 @@ TEST_CASE("a stale cloud shadow map waits one frame before it rebuilds", "[rende
 	CHECK(counter("render.weather.shadow_staggered") == staggered + 1);
 }
 
-TEST_CASE("each cloud preset draws its own body profile", "[render][gpu][weather][.]") {
+// Each cloud preset draws its own body profile.
+static void CheckCloudPresetProfiles(test::FixtureDevice &fixture) {
 	using namespace engine;
 	using namespace engine::render;
-	test::FixtureDevice fixture;
-	fixture.Initialise();
 	const core::Name pipeline("weather.gpu.profiles");
 	const core::Name boundary("weather-test-profiles");
 	graph::PipelineDocument document = graph::DefaultPbrDocument();
@@ -728,8 +719,8 @@ TEST_CASE("each cloud preset draws its own body profile", "[render][gpu][weather
 	constexpr uint32_t EXTENT = 65;
 	SceneTarget target{EXTENT, EXTENT};
 	View view;
-	view.World = 774;
-	view.WorldName = core::Name("weather.gpu.profiles.world");
+	view.World = 775;
+	view.WorldName = core::Name("weather.gpu.presets.world");
 	view.Pipeline = pipeline;
 	view.Target = &target;
 	view.OverrideLighting = true;
@@ -921,15 +912,12 @@ TEST_CASE("a cloud's look over weather is relative to the default cloud", "[rend
 	CHECK(WeatherLookOf(environment, controls).Texture.w == Catch::Approx(50).margin(.01));
 }
 
-TEST_CASE(
-	"weather GPU world rays clip outside the layer and retain same-tick cells", "[render][gpu][weather][.]"
-) {
+// Weather GPU world rays clip outside the layer and retain same-tick cells. With diagnostics the
+// pipeline also pins the half-float sky and cloud products so they can be read back.
+static void CheckWorldRaysClip(test::FixtureDevice &fixture, bool captureDiagnostics) {
 	using namespace engine;
 	using namespace engine::render;
-	const bool captureDiagnostics = GENERATE(true, false);
 	INFO("pinned half-float diagnostics=" << captureDiagnostics);
-	test::FixtureDevice fixture;
-	fixture.Initialise();
 	const core::Name pipeline(captureDiagnostics ? "weather.gpu.diagnostic" : "weather.gpu.capture");
 	const core::Name boundary(captureDiagnostics ? "weather-test-diagnostic" : "weather-test-output");
 	graph::PipelineDocument document = graph::DefaultPbrDocument();
@@ -1160,9 +1148,8 @@ TEST_CASE(
 	CHECK(counter("render.weather.empty_binding_initialized_bytes") == beforeEmptyCopies + 8);
 }
 
-TEST_CASE("stateful GPU shares one physical owner across two graph pipelines", "[render][gpu][weather][.]") {
-	test::FixtureDevice fixture;
-	fixture.Initialise();
+// Stateful GPU shares one physical owner across two graph pipelines.
+static void CheckStatefulSharesPhysicalOwner(test::FixtureDevice &fixture) {
 	graph::RenderGraph graph;
 	core::Name offender;
 	REQUIRE(graph::Build(graph::DefaultPbrDocument(), graph, offender) == graph::PipelineDocumentStatus::Ok);
@@ -1313,12 +1300,8 @@ TEST_CASE("stateful GPU shares one physical owner across two graph pipelines", "
 	CHECK_FALSE(fixture.Render.HasPendingWeatherWork(views[0].World));
 }
 
-TEST_CASE(
-	"weather GPU compact density decode agrees for every legal sum child and unsafe marker",
-	"[render][gpu][weather][.]"
-) {
-	test::FixtureDevice fixture;
-	fixture.Initialise();
+// Weather GPU compact density decode agrees for every legal sum child and unsafe marker.
+static void CheckCompactDensityDecode(test::FixtureDevice &fixture) {
 	auto *device = static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device);
 	const auto sourcePath =
 		std::filesystem::path(MONO_SOURCE_ROOT) / "mono.engine/resources/shaders/weather-assembly.glsl";
@@ -1407,11 +1390,8 @@ void main() {
 	}
 }
 
-TEST_CASE(
-	"weather GPU density shortcut preserves canonical boundary and phase samples", "[render][gpu][weather][.]"
-) {
-	test::FixtureDevice fixture;
-	fixture.Initialise();
+// Weather GPU density shortcut preserves canonical boundary and phase samples.
+static void CheckDensityShortcut(test::FixtureDevice &fixture) {
 	auto *device = static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device);
 	const auto sourcePath =
 		std::filesystem::path(MONO_SOURCE_ROOT) / "mono.engine/resources/shaders/weather-common.glsl";
@@ -1529,4 +1509,20 @@ void main() {
 			REQUIRE(hasPositiveDensity);
 			REQUIRE(hasZeroEnvelope);
 		}
+}
+
+TEST_CASE(
+	"weather GPU fields, clouds and shadows match their canonical references", "[render][gpu][weather][.]"
+) {
+	test::FixtureDevice fixture;
+	fixture.Initialise();
+	CheckStaleShadowMapWaitsOneFrame(fixture);
+	CheckCloudPresetProfiles(fixture);
+	CheckWorldRaysClip(fixture, true);
+	CheckWorldRaysClip(fixture, false);
+	CheckStatefulSharesPhysicalOwner(fixture);
+	CheckSparsePagesMatchCanonical(fixture);
+	CheckGeneratedWordsMatchCanonical(fixture);
+	CheckCompactDensityDecode(fixture);
+	CheckDensityShortcut(fixture);
 }

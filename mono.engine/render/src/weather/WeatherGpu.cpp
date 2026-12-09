@@ -1,5 +1,6 @@
 #include "weather/WeatherGpu.hpp"
 
+#include "diagnostics/GpuTransfers.hpp"
 #include "resources/GpuHeap.hpp"
 
 #include <engine/core/Metrics.hpp>
@@ -318,7 +319,7 @@ namespace engine::render {
 		}
 		const SDL_GPUTransferBufferLocation source{transfer, 0};
 		const SDL_GPUBufferRegion destination{pages, 0, info.size};
-		SDL_UploadToGPUBuffer(pass, &source, &destination, true);
+		gpu::UploadBuffer(pass, &source, &destination, true, "weather pages");
 		SDL_EndGPUCopyPass(pass);
 		gpu::ReleaseTransferBuffer(device, transfer);
 		core::Metrics::Count("render.weather.page_upload_bytes", info.size);
@@ -349,7 +350,7 @@ namespace engine::render {
 		}
 		const SDL_GPUTransferBufferLocation source{transfer, 0};
 		const SDL_GPUBufferRegion destination{cells, 0, 8};
-		SDL_UploadToGPUBuffer(copy, &source, &destination, true);
+		gpu::UploadBuffer(copy, &source, &destination, true, "weather cells");
 		SDL_EndGPUCopyPass(copy);
 		gpu::ReleaseTransferBuffer(device, transfer);
 		core::Metrics::Count("render.weather.empty_binding_initialized_bytes", 8);

@@ -1922,784 +1922,797 @@ namespace engine::scene {
 	// What each component is for, shown on hover in Studio and written into
 	// `docs/engine/ECS_COMPONENTS.md` by `just components`. Hidden rows are
 	// bookkeeping the Components panel leaves out unless asked.
-	constexpr ecs::ComponentDoc SCENE_COMPONENT_DOCS[] = {
-		{"scene.AuthoredAffordance",
-		 "Opt-in bounded gameplay semantics on a BasePart, read by data-scene affordance queries without "
-		 "inferring meaning from geometry; ordinary parts do not allocate the row."},
-		{"scene.CameraCharacterHold",
-		 "Local character and Humanoid camera hold while the source rig retires and the successor rig is "
-		 "pending.",
-		 true},
-		{"scene.CameraBodyPose",
-		 "Local last-presented body rows, joint palette and root pose retained while a replica's source "
-		 "rows retire.",
-		 true},
-		{"scene.ActiveCamera",
-		 "Resource: which entity the world is currently looked through, and the aspect ratio of whatever "
-		 "is drawing it. The matrices are not here: every consumer builds them against its own target "
-		 "with `ResolveCamera`.",
-		 true},
-		{"scene.CompiledGraphs",
-		 "Per-world singleton cache of each `MaterialGraph` compiled to shader code, keyed by entity and "
-		 "rebuilt when the graph's revision moves. Derived and never saved.",
-		 true},
-		{"scene.LayeredShaders",
-		 "Per-world singleton holding the surfaces `ResolveMaterials` generates from layer stacks, and "
-		 "what each part's stack was built from. Derived and never saved.",
-		 true},
-		{"scene.MaterialLayer",
-		 "On a `MaterialLayer` instance: the shader module holding its Layer function, the mask it "
-		 "reads, and how it blends over the layers below it."},
-		{"scene.ParticleCollisionLog",
-		 "Recent `PhysicalParticleField` hits, appended by `particles.physical` and read by each script "
-		 "runtime past its own cursor as `OnParticleCollision`. Bounded, local to each machine, never "
-		 "saved or replicated.",
-		 true},
-		{"scene.PhysicalParticleField",
-		 "An emitter of particles that collide with anchored parts and fire `OnParticleCollision`: spawn "
-		 "box, velocity, acceleration, rate, lifetime, radius, response (bounce, stick or die), caps and "
-		 "seed. Live particles are stepped on each machine and never cross the wire."},
-		{"scene.PhysicalParticleSource",
-		 "On a `PhysicalParticleField`: the `WeatherCompute` whose clock steps the particles and whose "
-		 "precipitation (rain, snow, hail or all) scales the spawn rate, with a scale."},
-		{"scene.PhysicalParticleWorld",
-		 "The live particles of every physical field in Q16 fixed point, stepped by `particles.physical` "
-		 "and drawn as small spheres. A record outlives its destroyed field until its last particle is "
-		 "gone. Never saved or replicated.",
-		 true},
-		{"scene.RenderPass",
-		 "On a `RenderPass` instance: a full-screen shader run after lighting or transparent draws, the "
-		 "surface that asks for it, and the image it writes."},
-		{"scene.ShaderDiagnostics",
-		 "Per-world singleton of why each shader script's latest text did not compile, by entity id. "
-		 "Process-local, so its saved form is empty.",
-		 true},
-		{"scene.ViewEye",
-		 "Temporary per-view camera frame used during presentation without changing the camera's "
-		 "authored transform.",
-		 true},
-		{"scene.AnimationBuffer",
-		 "World-owned canonical animation bytes and the revision presentation uses to decode a "
-		 "procedural clip once per edit.",
-		 true},
-		{"scene.AnimationClip",
-		 "On an `Animation` instance: which asset or `AnimationBuffer` supplies the clip and which "
-		 "`Skeleton::Rig` its channels were authored against, so playing a fox's walk on a dragon is "
-		 "refusable."},
-		{"scene.AnimationPreview",
-		 "Resource: an editor's previewed animation tracks and the bone poses they produce in a world "
-		 "that does not tick. Never saved, replicated or observed.",
-		 true},
-		{"scene.AnimationTrack",
-		 "One clip playing on one animator: its play head, speed, current and target weight, fade time, "
-		 "loop count, priority, loop flag, blend mode, and whether it is running or stopping."},
-		{"scene.AnimationTrackLayer",
-		 "A track's optional bone mask (saved bone names and their revision) and sync group, on tracks "
-		 "that use either."},
-		{"scene.AnimationEvents",
-		 "The track clock's marker, loop and stop reports for the last tick, read by each script runtime "
-		 "with a cursor. Never saved.",
-		 true},
-		{"scene.Animator",
-		 "On an `Animator` instance: which rig it poses, whether the root channel moves the body and by "
-		 "how much, and whether the pose may be evaluated less often at distance."},
-		{"scene.UpdateCadence",
-		 "Per-subject fixed-tick intervals and maximum staleness for each update domain, with stable "
-		 "phase identity, owner, revision and criticality policy."},
-		{"scene.UpdateCadenceState",
-		 "Authority-owned last-commit state for each update domain, including consumed revisions, "
-		 "generation, interval, phase and demotion hold.",
-		 true},
-		{"presentation.PoseCadenceHistory",
-		 "Viewer-local derived visual-pose commit history keyed by animator, with bounded admission and "
-		 "counts from the last presentation pass; its payload clears on snapshot restore and stays "
-		 "outside replication.",
-		 true},
-		{"scene.AmbientOcclusionSettings",
-		 "The SSAO quality `Lighting.AmbientOcclusionQuality` selects, Full or Half resolution with "
-		 "depth-aware upsampling, on the Lighting service entity so it reaches Play clients. "
-		 "Presentation only."},
-		{"scene.Atmosphere",
-		 "Per-world scattering authored on an `Atmosphere` instance under `Lighting`: the air's colour "
-		 "and decay, its density and offset, and the sun's glare and horizon haze. Presentation only."},
-		{"scene.AtmosphereProcedural",
-		 "Extra scattering controls on an `AtmosphereProcedural` instance: planet and atmosphere scale, "
-		 "Rayleigh and Mie strength, and bounded integration quality for the resident environment "
-		 "compute pass."},
-		{"scene.Attachment",
-		 "A named point on a part: the authored local `Frame` plus the `WorldFrame` every host "
-		 "recomposes each tick. The cache puts an emitter and a lamp where their part is, and its "
-		 "reported write is what signals a change."},
-		{"scene.AudioState",
-		 "Resource: the world's one ear and master gain - listener mode, listener instance and volume, "
-		 "set through `SoundService` and consumed by the client mixer.",
-		 true},
-		{"scene.AwakeWorld",
-		 "Held by an entity that wants the world to keep ticking, with a required `Reason` naming why. "
-		 "`world::DecideLifecycle` walks these rows.",
-		 true},
-		{"scene.Bounds",
-		 "Half the extent of a part on each local axis. Render culling reads it every frame, the broad "
-		 "phase every tick, and the `Size` property writes it."},
-		{"scene.Bone",
-		 "One joint of a rig on a `Bone` instance: its rest frame, the animated offset on top of it, its "
-		 "inverse bind frame, its resolved world frame, and its palette slot and parent slot."},
-		{"scene.Camera",
-		 "The lens: vertical field of view, near plane and far plane. It deliberately holds no aspect "
-		 "ratio, because that is a fact about a window and not about the world; plain Camera instances "
-		 "are local to their viewer."},
-		{"scene.CameraSubject",
-		 "The camera's follow target, chosen explicitly or automatically from the local player's "
-		 "Humanoid. Each camera keeps its own selection before and after becoming current."},
-		{"scene.Clouds",
-		 "The look of a `CloudCompute` (or `WeatherCompute`) cloud under `Lighting`: its lit colour, how "
-		 "much sky it covers and how opaque that is, the speed and heading it drifts at, and its one "
-		 "`Enabled` switch. Presentation only."},
-		{"scene.CloudCompute",
-		 "The shape of a `CloudCompute` cloud's shell-marched volume: cell and layer dimensions, fractal "
-		 "detail, deterministic seed, generator shader and bounded ray-march quality for the resident "
-		 "environment texture."},
-		{"scene.CloudShadows",
-		 "Sun shadow settings on a `CloudShadows` child of the cloud that draws a weather field (a "
-		 "linked `CloudCompute` or the `WeatherCompute` itself): strength, distance, resolution, "
-		 "cascades and update rate. Present, it replaces the drawn weather's own shadow settings; "
-		 "disabled, clouds cast no shadow."},
-		{"scene.CloudSource",
-		 "On a `CloudCompute`: the `WeatherCompute` whose field it draws with its own look, every "
-		 "`Clouds` and `CloudCompute` property laid over the field as presentation relative to the "
-		 "default cloud. That weather then stops drawing itself; unset, each cloud draws its own volume."},
-		{"scene.Constraint",
-		 "A generic six-degree-of-freedom joint between two attachments: a motion mode and a limit per "
-		 "axis, plus the drive target, stiffness, damping and force caps. Each Roblox constraint class "
-		 "is a prototype of this one row."},
-		{"scene.JointAdmission",
-		 "Resource: the joint row count, the rows left out past the physics joint cap and the highest "
-		 "entity id solved, recounted by physics every scheduled tick and read by each joint's `Active`.",
-		 true},
-		{"scene.JointInstance",
-		 "The two parts, local C0 and C1 frames, and enabled state shared by legacy rigid joints such as "
-		 "Weld."},
-		{"scene.WeldConstraint",
-		 "A direct rigid link between two parts whose initial relative frame is captured by the physics "
-		 "world."},
-		{"scene.Character",
-		 "On a character `Model`: handles to its root part and its `Humanoid`. Controls, tools and "
-		 "camera code all start here; which player keeps it is the `Player`'s roster."},
-		{"scene.CharacterChanges",
-		 "Resource: the ordered queue of possession and roster changes since the last drain, emptied "
-		 "into the `CharacterAdded`, `CharacterRemoving` and `CharacterRosterChanged` script signals.",
-		 true},
-		{"scene.CharacterIntent",
-		 "On a `Humanoid`: what its driver asks for (move, facing, latched jump) and the driver lease "
-		 "(kind, holder, generation). The step consumes it; runtime only and never replicated.",
-		 true},
-		{"scene.CharacterFidelity",
-		 "On a `Humanoid`: the simulation tier `character.tier` gave it, why, its tick interval, its "
-		 "last step tick and what promotes it (importance, a promotion deadline, last health and state "
-		 "revision). Snapshot only; never replicated or carried through a portal.",
-		 true},
-		{"scene.CharacterFidelitySettings",
-		 "World resource: the viewer distances, hysteresis and promotion time `character.tier` tiers "
-		 "characters by, and whether tiers are on. Written by `CharacterService:SetFidelitySettings`.",
-		 true},
-		{"scene.CharacterOutfit",
-		 "On a character `Model`, or `StarterPlayer` for new spawns: the name of the built-in outfit "
-		 "preset it wears. Saved and replicated as text."},
-		{"scene.CharacterRoot",
-		 "Tag on a character's root part: the bound controller's step owns its transform, so "
-		 "`IntegrateMotion` skips it while the solver still sees it as a kinematic body.",
-		 true},
-		{"scene.CharacterState",
-		 "On a `Humanoid`: the committed state name, the one before it, seconds in it and a revision, "
-		 "plus the bounded `ChangeState` request queue and disabled set the state policy reads. Saved "
-		 "and replicated as text.",
-		 true},
-		{"scene.CharacterStateEvents",
-		 "Resource: the state changes the last character step committed, read by each script runtime "
-		 "with a cursor for `Humanoid.StateChanged` and its siblings. Never saved.",
-		 true},
-		{"scene.CharacterLimb",
-		 "On a rig limb, an equipped tool's handle or a worn accessory's handle: which root part it "
-		 "hangs off, the optional bone it follows, and its rest pose in that bone's (or root's) frame, "
-		 "posed every frame.",
-		 true},
-		{"scene.Collider",
-		 "The collision shape: kind, extent or baked geometry name, layer and mask, and whether contacts "
-		 "are only reported rather than solved. Read by both physics phases every tick."},
-		{"scene.CollisionShapes",
-		 "Resource: the world's table of baked convex hulls and triangle meshes, looked up by the name a "
-		 "`Collider::Geometry` field carries.",
-		 true},
-		{"scene.DeviceProfile",
-		 "Resource: the device a client world is played on while one is emulated (family, the input "
-		 "kinds it offers, ten-foot); absent on real hardware, where the input resources answer instead.",
-		 true},
-		{"scene.HeadsetState",
-		 "Resource: a headset's tracked head, hands and floor in tracking space with the previous "
-		 "frame's poses, tracked flags and recenter requests, read by `VRService`.",
-		 true},
-		{"scene.ControllerState",
-		 "Resource: this host's mapped gamepad and raw joystick state for up to eight local devices, "
-		 "including connection changes and sticky button edges consumed by gameplay and scripts.",
-		 true},
-		{"scene.EditableImage",
-		 "Script-drawable RGBA8 pixels with dimensions, presentation packing policy and a revision the "
-		 "client watches for upload changes."},
-		{"scene.MeshSoftBody",
-		 "Makes its parent part soft: stiffness, rigidity, recovery (the memory foam pull back to "
-		 "shape), pressure, damping and collision; deforms an EditableMesh in place, or draws a split "
-		 "copy of any other mesh in the parent's look."},
-		{"scene.MeshCloth",
-		 "Makes its parent part's mesh cloth of any shape: elasticity, rigidity, wind, damping, "
-		 "collision, self collision and tearing, free under gravity except where its ClothPin children "
-		 "hold it to the part."},
-		{"scene.ClothPin",
-		 "A sphere in its MeshCloth's part frame whose vertices follow the part, at a strength from "
-		 "loose to exact."},
-		{"scene.SoftTissue",
-		 "Soft tissue on its parent part: the surface follows the part's pose closely by Recovery, "
-		 "except in its SoftTissueRegion children, which lag and jiggle as lumps."},
-		{"scene.SoftTissueRegion",
-		 "A sphere of its SoftTissue's part that follows loosely by Softness and keeps its own shape as "
-		 "one lump by Jiggle."},
-		{"scene.DeformCollider",
-		 "A sphere, capsule, box or plane in its parent bone's, attachment's or part's frame that cloth, "
-		 "strands, spring chains and soft tissue of its Group in the same model are kept out of."},
-		{"scene.DeformColliderGroup",
-		 "The ColliderGroup of a deformable: which DeformColliders it meets beside parts."},
-		{"scene.DeformInertia",
-		 "How much of the body's motion a deformable feels: world and local inertia, speed limits, a "
-		 "centrifugal share and teleport handling."},
-		{"scene.ClothLimits",
-		 "A MeshCloth's limits from its animated place: max distance, a backstop sphere, a per-vertex "
-		 "weight attribute, its layer and proxy edge length."},
-		{"scene.SpringBoneChain",
-		 "A SpringBoneController's swing: gravity, stiffness back to the animated pose, damping, an "
-		 "angle limit and a blend weight for the bone chain its IKHierarchyChain names, and the SkinMesh "
-		 "part it dual-quaternion skins onto that chain."},
-		{"scene.EditableMeshFit",
-		 "A fixed box the renderer and mesh tracking fit an `EditableMesh` into its part with, instead "
-		 "of the box its positions span, so a mesh whose vertices move every frame (an in-place soft "
-		 "body) does not shift; local to the writing machine."},
-		{"scene.EditableMesh",
-		 "Script-built geometry with presentation packing policy and a revision the client watches for "
-		 "upload changes; authored arrays remain canonical for editing and collision."},
-		{"scene.BodyIdentity",
-		 "Globally unique persistent body key and lifetime generation, preserved by rename and reparent "
-		 "and refused when a live key collides.",
-		 true},
-		{"scene.BodyIdentityAuthority",
-		 "Per-world authority holding the stable namespace and next sequence used to mint persistent "
-		 "body identities.",
-		 true},
-		{"scene.EditableMeshCollision",
-		 "Resource: which revision of each `EditableMesh` already has a collision shape baked for it, so "
-		 "a mesh a script is still editing is baked once per change and not once per tick.",
-		 true},
-		{"scene.Gravity",
-		 "Per-world gravity acceleration applied to dynamic simulated bodies before physics integrates "
-		 "them; omitting the resource disables gravity, while `PrepareGravity` supplies Earth's default.",
-		 true},
-		{"scene.GpuParticleField",
-		 "Authored configuration for a generic device-local particle field, including spawn samples, "
-		 "bounds, velocity response, visual layers and styles; live particle positions stay on the GPU."},
-		{"scene.GpuParticleSource",
-		 "On a `GpuParticleField`: the `WeatherCompute` whose precipitation it draws. The weather "
-		 "supplies where and how fast rain, snow and hail fall; the field supplies their look, a "
-		 "population cap and a rate scale."},
-		{"scene.Humanoid",
-		 "On a `Humanoid`: the tuning the bound controller reads (walk and jump speed, step height, "
-		 "slope limit, ground snap, auto-rotate), health, and the ground facts, move direction and "
-		 "external velocity the character step commits."},
-		{"scene.InputState",
-		 "Resource: this host's keyboard, mouse and focus state for the current frame, with last-frame "
-		 "copies and sticky press edges. It is a machine's own input, never another's.",
-		 true},
-		{"scene.TouchState",
-		 "Resource: this host's touch screen as a ring of finger and gesture events (start, move, end, "
-		 "tap, pinch) with a write count each script runtime reads up to, plus whether touch is present. "
-		 "It is a machine's own input, never another's.",
-		 true},
-		{"scene.ImageGraph",
-		 "On an `ImageGraph` instance: the signed graph asset, world-unique key, selected output, typed "
-		 "input overrides and local revision the client watches to resolve ordinary image outputs."},
-		{"scene.Light",
-		 "A point, spot or surface light: colour, brightness, range, cone angle, face and enabled flag. "
-		 "The client walks these rows and fills its lighting uniforms."},
-		{"scene.LightingService",
-		 "On the single `Lighting` service instance: ambient and outdoor ambient colour, sun brightness, "
-		 "time of day, geographic latitude and the default render feature policy."},
-		{"scene.BloomEffect",
-		 "On a child of `Lighting`: whether bloom contributes and its intensity, brightness threshold "
-		 "and spread radius."},
-		{"scene.StarsEffect",
-		 "On a child of `Lighting`: the procedural point-star field drawn per pixel in the sky pass, "
-		 "with density, size, brightness, tint, twinkle and horizon fade."},
-		{"scene.DepthOfFieldEffect",
-		 "On a child of `Lighting`: whether depth of field contributes and its blur intensity, focus "
-		 "distance, focus range and radius."},
-		{"scene.FogEffect",
-		 "On a child of `Lighting`: whether distance fog contributes, its colour and the start and end "
-		 "distances of its linear fade."},
-		{"scene.GodRaysEffect",
-		 "On a child of `Lighting`: whether sun shafts contribute and their intensity, brightness "
-		 "threshold and spread radius."},
-		{"scene.LODAuto",
-		 "Automatically produced coarse mesh artifacts, their triangle ratios, generation strategy, "
-		 "level count, projected quad-area target, and optional final billboard texture. On a container "
-		 "its policy reaches every drawable descendant without a nearer row."},
-		{"scene.LODCustom",
-		 "Per-level authored mesh overrides and an optional final billboard texture. Nil fields inherit "
-		 "the matching `scene.LODAuto` field and valid fields take precedence."},
-		{"scene.LODHider",
-		 "The distance from each view's eye past which an item is not drawn. Applies to every drawable "
-		 "below its holder unless a nearer row overrides; zero never hides."},
-		{"scene.LODSettings",
-		 "Per-item LOD distance floors, inherited by drawable descendants. An all-zero row inherits the "
-		 "active view's default mesh LOD distances."},
-		{"scene.RenderEffects",
-		 "A bounded list of compute and post-processing graph nodes attached to one visual, with "
-		 "selection masks, ordering, revisions, stages, and enabled state; Studio offers compatible "
-		 "enabled visual nodes from the active profile plus `None` to clear a slot."},
-		{"scene.LocalPlayer",
-		 "Resource: the `Player` this host is looking through, or null on a server. It backs the "
-		 "`Players.LocalPlayer` property.",
-		 true},
-		{"scene.LocalTransparency",
-		 "A per-viewer override of `Visual::Transparency`, written only through `SetLocalTransparency`, "
-		 "that fades a part standing between the camera and what it is watching.",
-		 true},
-		{"scene.MaterialCatalogue",
-		 "Resource: the derived table of texture sets per material name, filled by the content pump and "
-		 "read by `ResolveMaterials`. It is not authored and not saved.",
-		 true},
-		{"scene.ContentEffect",
-		 "Optional row on a `Material`, `ParticleEmitter`, `Beam`, `Trail`, `PhysicalParticleField`, "
-		 "`GpuParticleField` or cloud: the `SurfaceEffect` grade (thermal, night vision, CCTV, swirl) "
-		 "its own final colour goes through, and a shader: a physical particle field's surface shader "
-		 "(`Shader`) or an emitter's, field's or cloud's `Content` hook (`ContentShader`)."},
-		{"scene.MaterialRef",
-		 "On a `Material` instance: which material asset it names and which shader draws the parts "
-		 "wearing it. `ResolveMaterials` reads it onto every such part."},
-		{"scene.MeshCatalogue",
-		 "Resource: what the content pump learned about each loaded mesh - triangle count and the "
-		 "texture sheets its submeshes name. It backs `MeshPart.TrianglesCount`.",
-		 true},
-		{"scene.Motion",
-		 "Linear and angular velocity in world space. Physics integrates it every tick for every body "
-		 "carrying `Simulated`; gravity and the control pass write it."},
-		{"scene.NetworkOwner",
-		 "Which `Player` simulates this body; a null handle means the server does. "
-		 "`ReclaimAbandonedOwnership` scans it every tick and clears owners that have gone."},
-		{"scene.PhysicsProperties",
-		 "Per-part density, friction and elasticity overrides, used by the narrow phase and by the mass "
-		 "computation only when the `Custom` flag is set."},
-		{"scene.Pivot",
-		 "The handle an instance is posed about, stored in its own frame and composed as "
-		 "`Transform::Frame * Offset`. `PivotOf`, `PivotTo` and the editor gizmo read it."},
-		{"scene.PlayerCharacters",
-		 "On a `Player`: the bounded roster of character models it keeps, the active one it possesses "
-		 "and the possession revision moves are stamped with. It backs `Player.Character` and the roster "
-		 "methods."},
-		{"scene.PlayerIdentity",
-		 "On a `Player`: the stable `UserId` a game keys saved data by, the display name shown instead "
-		 "of the instance name, and this player's own respawn delay."},
-		{"scene.PlayerNetworkComponent",
-		 "On a `Player`: extra artificial one-way latency in milliseconds, so a host can test under a "
-		 "worse connection than the one it actually has."},
-		{"scene.PlayerRespawn",
-		 "Present only between losing a character and gaining the next, and holds the tick "
-		 "`UpdateRespawns` will spawn the replacement on.",
-		 true},
-		{"scene.RosterMember",
-		 "Tag on a character `Model` some player's roster holds, so `ReclaimOrphanedCharacters` can tell "
-		 "a character whose player left from an NPC.",
-		 true},
-		{"scene.PlayerTeam",
-		 "On a `Player`: which `Team` instance it belongs to. A player on no team simply has no row."},
-		{"scene.PlayersService",
-		 "On the single `Players` service instance: the admission cap, the next auto-assigned user id, "
-		 "the default respawn delay, and whether characters load automatically."},
-		{"scene.StarterPlayer",
-		 "On the `StarterPlayer` service: whether a world without a `PlayerModule` gets the engine "
-		 "defaults, and the `ModuleScript` that drives characters."},
-		{"scene.PlayerCameraSettings",
-		 "On `StarterPlayer` and every `Player` (copied on join): camera zoom limits, `CameraMode` and "
-		 "whether shift lock is allowed. Stored only; the default camera script reads them."},
-		{"scene.LocalMoveIntent",
-		 "Resource on a client: the local player's move, facing and jump request from `Player:Move`, "
-		 "`Player:SetFacingDirection` and `Humanoid.Jump`, with the portal crossing the move was read "
-		 "against. Sent as a move input or applied through the player's lease; never replicated.",
-		 true},
-		{"scene.RenderPose",
-		 "Resource on a predicting client: where its own character's root is drawn this frame, read by "
-		 "`BasePart:GetRenderCFrame`. Never replicated.",
-		 true},
-		{"scene.PortalTransit",
-		 "How many times a body has been through a wormhole and the cumulative map the crossings "
-		 "applied. The wormhole ride writes it and it travels with the body.",
-		 true},
-		{"scene.PortalTransitSeen",
-		 "Which `PortalTransit::Serial` this viewer has already snapped its interpolation for, so one "
-		 "crossing is corrected once and never twice.",
-		 true},
-		{"scene.Wormhole",
-		 "One wormhole mouth: the other mouth it pairs with (this one is side A), the far world's name "
-		 "(which makes the other mouth a stand-in for that world's), the mouth shape and size, and the "
-		 "throat's depth, squash, rim softness and lens radius. Resolved into a bounded pair snapshot "
-		 "the renderer lenses and captures from."},
-		{"scene.WormholeCrossingLog",
-		 "The authority protocol steps (Offer, Commit, Cancel) recorded at throat centres since the last "
-		 "read, capped so an unread log stays bounded.",
-		 true},
-		{"scene.WormholeFramePiece",
-		 "One static box of a doorway mouth's frame, made and moved by physics from its mouth so the "
-		 "opening is the only way into bent space.",
-		 true},
-		{"scene.WormholeFarCasts",
-		 "Camera-arm pieces past a cross-world mouth that a world's scripts asked to be cast in the far "
-		 "world, and the host's answers from the last frame.",
-		 true},
-		{"scene.WormholeRider",
-		 "A body or camera inside a throat: its point, direction, speed and carried axes on the 4D "
-		 "surface, and the collider and motion parked while it rides.",
-		 true},
-		{"scene.WormholeRiding",
-		 "The replicated view of a body rider, so observers draw it lensed and a predicting client "
-		 "continues it through the throat.",
-		 true},
-		{"scene.WormholeTraveller",
-		 "What an owner-moved thing (a camera's controller, a script, a tween) wrote last and what this "
-		 "system wrote back, so its moves carry through a mouth smoothly.",
-		 true},
-		{"scene.PostProcessing",
-		 "Resource: the fragment shader that replaces the engine's own tonemap for this world. An "
-		 "invalid name leaves the default pass in place.",
-		 true},
-		{"scene.PreviousTransform",
-		 "Where `Transform::Frame` stood when the current tick began. The presentation pass blends "
-		 "between the two so drawing stays smooth between ticks.",
-		 true},
-		{"scene.PublishedCatalogue",
-		 "Resource: the published mesh names in manifest order, as the content pump saw them. It backs "
-		 "`ContentService:GetPublishedMeshes`.",
-		 true},
-		{"scene.Rendered",
-		 "Marks exactly the entities a draw list should contain, added and removed only by "
-		 "`SyncRendered`; the `Mark` byte is that walk's own scratch and is zero between passes.",
-		 true},
-		{"scene.RenderedSignature",
-		 "Resource: a rolling hash of the instance tree `SyncRendered` last ran against, so the walk can "
-		 "early-out on a frame where nothing structural moved.",
-		 true},
-		{"scene.RigidBody",
-		 "Mass, linear and angular damping, and body kind for a physics body. Gravity queries it every "
-		 "tick and the contact solver reads it per contact."},
-		{"scene.RigKeypoint",
-		 "One authored named semantic point under a skeleton: its joint slot and joint-local frame. The "
-		 "data-rig export derives its current world frame from the named joint pose."},
-		{"scene.Service",
-		 "On each service instance: who may see its children, and whether an author is allowed to delete "
-		 "or reparent it. Checked at install and at lookup."},
-		{"scene.ShaderSource",
-		 "The fragment-stage GLSL a `ShaderScript` holds, verbatim and not interned, with a revision "
-		 "bumped on every write so a compiler knows when to rebuild."},
-		{"scene.ShaderLens",
-		 "A placed spherical HDR image-warp region. It only bends what is behind it and adds no colour. "
-		 "Its lens shader name and numeric controls are authored world data; the renderer resolves a "
-		 "bounded value snapshot before presentation."},
-		{"scene.LightEmitter",
-		 "A glow placed by its parent part or attachment: colour, brightness, reach and whether it peaks "
-		 "at the centre or on the inscribed sphere. Resolved into the lens snapshot and drawn additively "
-		 "after every lens, so a glow needs no lens and a lens never glows."},
-		{"scene.ClothGroup",
-		 "One cloth simulation: the gravity, wind, damping, thickness, friction, substeps and collision "
-		 "settings every ClothLattice under it steps with."},
-		{"scene.ClothLattice",
-		 "One authored cloth grid: where it is built, its size, particle columns and rows, mass, "
-		 "elasticity, rigidity and tear stretch. Its particles live in the deform runtime, not in this "
-		 "row."},
-		{"scene.ClothSeam",
-		 "Joins an edge of one ClothLattice to an edge of another, pulling them together or keeping "
-		 "their gap, with its own elasticity."},
-		{"scene.ClothAnchor",
-		 "Holds a point, edge, corner or the whole of its parent ClothLattice to a target instance, or "
-		 "to where it was built, with a strength from a pull to a pin."},
-		{"scene.MeshTracker",
-		 "Names the mesh-bearing instance whose vertices and surface points its TrackedVertex and "
-		 "TrackedTriangle children report, and whether they compute normals and colours."},
-		{"scene.TrackedVertex",
-		 "One vertex index of its parent MeshTracker's mesh. Its world position, normal, UV, colour and "
-		 "PBR values are computed when read."},
-		{"scene.TrackedTriangle",
-		 "A surface point on its parent MeshTracker's mesh: a triangle, barycentric weights and an "
-		 "offset along the normal, the same spot in every pose. Computed when read."},
-		{"scene.SoftBody",
-		 "Makes its Mesh soft: the stiffness, volume pressure, shape retention, damping, mass, collision "
-		 "and substeps the deform runtime steps it with, and which of the deformed and rest shapes a "
-		 "presenting side draws."},
-		{"scene.SoftBodyLayer",
-		 "A sphere in its parent SoftBody's mesh frame whose vertices give way more or crease more than "
-		 "the rest of the body."},
-		{"scene.IKBoneController",
-		 "The settings every IK bone controller solves with: its target and pole instances, solver, "
-		 "iterations, tolerance, blend weight, and whether it solves itself each presented frame."},
-		{"scene.IKHierarchyChain",
-		 "An IK chain read off the bone tree: a root bone and how many first-child bones below it to "
-		 "follow."},
-		{"scene.IKCustomChain", "An IK chain listed bone by bone, up to 32, in the order a script set it."},
-		{"scene.Simulated",
-		 "Tag meaning physics owns this body's motion. `Anchored = false` adds it and `Anchored = true` "
-		 "removes it; every dynamic query filters on its presence.",
-		 true},
-		{"scene.SkyboxCompute",
-		 "Procedural sky controls on a `SkyboxCompute` instance: zenith, horizon and ground colours, "
-		 "deterministic stars and sun size, generated into one resident environment texture."},
-		{"scene.SkyboxTextures",
-		 "Six CDN texture names on a `SkyboxTextures` instance, one per cube face. Only the first such "
-		 "instance below `Lighting` is selected and demanded."},
-		{"scene.Skeleton",
-		 "On a skinned drawable: what the file called the rig, and how many palette slots the mesh's "
-		 "vertex joint indices may name. `Bone` rows under it are the joints."},
-		{"scene.Sound",
-		 "What a sound is rather than a sound playing: asset name, volume, stereo pan, roll-off "
-		 "distances, looped and playing. The client's mixer walks these rows every frame."},
-		{"scene.ChatChannel",
-		 "On a `ChatChannel` under `ChatService`: whether every player joins it and whether only the "
-		 "server may post. Its instance name is the channel name."},
-		{"scene.ChatMember",
-		 "On a `ChatMember` under a channel: the `Player` it admits, whether they may send, whether they "
-		 "are muted, and whether the sender is named by `DisplayName`."},
-		{"scene.SpawnLocation",
-		 "On a spawn pad: which team colour it serves, whether it takes anyone regardless, and whether "
-		 "it is a spawn at all. `FindSpawn` reads all three."},
-		{"scene.Surface",
-		 "The physical material name a part feels like, resolved against the world's `SurfaceTable` once "
-		 "per contact. Separate, on purpose, from what the part looks like."},
-		{"scene.Sun",
-		 "Per-world singleton directional light: the direction it shines and the ambient standing in for "
-		 "sky on the faces it misses.",
-		 true},
-		{"scene.SurfaceAppearance",
-		 "The seven texture maps, shader name, alpha mode and cutoff a drawable is rendered with. "
-		 "`ResolveMaterials` writes it and the PBR paths read it."},
-		{"scene.SurfaceBounces",
-		 "Resource: how deep a mirror may show another mirror, or zero to let the engine decide. Set "
-		 "through the `workspace.SurfaceBounces` property.",
-		 true},
-		{"scene.SurfaceCamera",
-		 "Authored camera subtype for a mirror pane: render-texture size, redraw cap, tag filter, "
-		 "post-grade, projection face and surface slot; unlike a plain Camera, it is not a viewer-local "
-		 "runtime class."},
-		{"scene.SurfaceLens",
-		 "The off-axis frustum, oblique clip plane and pane mapping `AimSurfaceCameras` fits to a mirror "
-		 "every frame. Derived from where the local eye stands, never authored.",
-		 true},
-		{"scene.SurfaceLimit",
-		 "Resource: how many surface panes may be drawn at once, from zero upward. Set through the "
-		 "`workspace.MaxSurfaces` property.",
-		 true},
-		{"scene.SurfaceTable",
-		 "Resource: the world's material table, mapping a `Surface::Material` name to the friction and "
-		 "restitution the narrow phase combines with.",
-		 true},
-		{"scene.TagTable",
-		 "Resource: the registered tag names, at most thirty-two, whose index is the bit `Tags::Mask` "
-		 "sets. A mask means nothing without the table beside it.",
-		 true},
-		{"scene.Tags",
-		 "One bit per registered tag, named by the world's `TagTable`. Read by tag-filtered surface "
-		 "cameras and by every `CollectionService:GetTagged` call.",
-		 true},
-		{"scene.Team",
-		 "On a `Team` instance: the side's colour, which is the thing spawn pads are matched against. "
-		 "Deliberately nothing else."},
-		{"scene.TextContent",
-		 "The text a `StringValue` or `LocalizationTable` holds, verbatim and not interned. Written "
-		 "through the `Value` property and by Rojo `.txt`/`.csv` sync."},
-		{"scene.BoolValue", "The boolean stored by a `BoolValue` instance."},
-		{"scene.CFrameValue", "The coordinate frame stored by a `CFrameValue` instance."},
-		{"scene.Color3Value", "The colour stored by a `Color3Value` instance."},
-		{"scene.IntValue", "The signed 64-bit integer stored by an `IntValue` instance."},
-		{"scene.NumberValue", "The double-precision number stored by a `NumberValue` instance."},
-		{"scene.ObjectValue", "The entity reference stored by an `ObjectValue` instance."},
-		{"scene.Vector3Value", "The vector stored by a `Vector3Value` instance."},
-		{"scene.Terrain",
-		 "Component: the authored recipe on the generated Terrain instance under Workspace. It stores "
-		 "the graph, seed, chunk extent and resolution, vertical extent and view distance, while "
-		 "generated ground remains derived."},
-		{"scene.TerrainChunk",
-		 "Which chunk a generated `TerrainChunk` part is and which recipe built it. Local derived state: "
-		 "never saved or replicated, and a stale row is rebuilt.",
-		 true},
-		{"scene.RootMotionClips",
-		 "Per-world root-joint curves and clip timelines (length and markers) the simulation reads for "
-		 "root motion and the track clock. Not saved: hosts record them again from the content they "
-		 "hold.",
-		 true},
-		{"scene.RootMotionDrives",
-		 "This tick's root-motion velocity and turn rate by body, rebuilt each tick by `ApplyRootMotion` "
-		 "and read by `StepCharacters`.",
-		 true},
-		{"scene.ClimbingAffordance",
-		 "On a body climbing a Climbable part: the part it climbs. Set by the character walk, removed "
-		 "the tick climbing stops, never saved.",
-		 true},
-		{"scene.AffordanceInteractionLog",
-		 "Resource: a bounded log of accepted Interactable interactions (part, character, affordance Id) "
-		 "that each script runtime reads past its own cursor. Never saved.",
-		 true},
-		{"scene.TextureCatalogue",
-		 "Resource: the flipbook facts - grid, frame count and rate - the content pump learned about "
-		 "each loaded texture.",
-		 true},
-		{"scene.Tool",
-		 "On a `Tool` instance: where its handle sits relative to the grip point. `EquipTool` and the "
-		 "grip pose read it, and it decides where a held handle is drawn."},
-		{"scene.Accessory",
-		 "On an accessory: the matching handle and character attachment references. The hierarchy "
-		 "determines equip state; the pose pass carries its handle as one CharacterLimb."},
-		{"scene.Transform",
-		 "Where a thing is: a world-space CFrame, never relative to a parent. The component almost every "
-		 "system reads."},
-		{"scene.Transient",
-		 "Marks a viewer-owned subtree omitted from authored game saves, so local viewport state cannot "
-		 "become shared world content.",
-		 true},
-		{"scene.VectorField2D",
-		 "A planar vector field over its local XZ plane: constant, radial and tangential flow, "
-		 "optionally bounded and faded, that descendants select as their nearest field ancestor."},
-		{"scene.VectorField3D",
-		 "A three-dimensional vector field: constant, radial and axis-directed tangential flow, "
-		 "optionally bounded and faded, that descendants select as their nearest field ancestor."},
-		{"scene.Visual",
-		 "What a drawable looks like: mesh, tint, transparency, visibility, shadow casting, editor lock, "
-		 "and which mirror surface it shows. The draw-list walk reads it every frame."},
-		{"scene.ObservationTrace",
-		 "Optional caller-chosen id stamped on observation records about this body. It travels with the "
-		 "body through wormholes, so one id follows a player across worlds and processes."},
-		{"scene.Volume",
-		 "A placed participating medium: coloured, bounded density with extinction, falloff, noise and "
-		 "ray-march controls. `ResolveVolumes` copies enabled instances into a bounded value snapshot "
-		 "for the renderer."},
-		{"scene.VolumeFieldSample",
-		 "The density factor a field-sourced `Volume` last sampled, written each tick by "
-		 "`weather.volumes` and multiplied in by `ResolveVolumes`. Derived on both sides, so never saved "
-		 "or replicated.",
-		 true},
-		{"scene.VolumeSource",
-		 "On a `Volume`: the `WeatherCompute` whose sample at the volume's centre scales its density "
-		 "each tick, the channel read (fog, humidity, condensate or rain) and a scale."},
-		{"scene.WorldBounds",
-		 "Resource: how far the world reaches from the origin on each axis. Camera framing, the bounce "
-		 "loop and wire quantisation all read it.",
-		 true},
-		{"scene.WeatherCompute",
-		 "Authored world-unit weather controls on a WeatherCompute cloud provider: versioned seed, "
-		 "thermodynamics, wind, progression, sparse quality and optional consumer responses."},
-		{"scene.WeatherAcceptedDefinition",
-		 "Canonical accepted weather controls for unfinished ticks; pending desired edits remain on the "
-		 "authored provider.",
-		 true},
-		{"scene.WeatherClock",
-		 "Accepted per-provider weather epoch, integer tick, phase and cumulative wind anchor, "
-		 "independent of local world elapsed time.",
-		 true},
-		{"scene.WeatherClockEstimate",
-		 "Local-only receipt and RTT estimate for weather display time; saved state resets it and "
-		 "canonical weather clocks remain authoritative.",
-		 true},
-		{"scene.WeatherClockPublication",
-		 "Local reliable weather-clock publication generation and heartbeat schedule; pending state "
-		 "covers periodic updates and pause/resume anchors.",
-		 true},
-		{"scene.WeatherWorldPause", "Local world suspension control shared by weather-clock updates.", true},
-		{"scene.WeatherClockInbox",
-		 "Bounded local final-anchor inbox retained until replicated weather providers arrive.",
-		 true},
-		{"scene.OutsideWorld",
-		 "Tag on an instance that is not `Workspace` or below it. Derived by `SyncWorldMembership` on "
-		 "each host; never authored, saved or replicated.",
-		 true},
-		{"scene.InsideWorld",
-		 "Tag on an instance that is `Workspace` or below it. Derived by `SyncWorldMembership` on each "
-		 "host; never authored, saved or replicated.",
-		 true},
-		{"scene.Unpresented",
-		 "Tag on an instance that is neither in `Workspace` nor a `ViewportFrame` or inside one: never "
-		 "shown, so nothing animates or skins it. Derived by `SyncWorldMembership` on each host; never "
-		 "authored, saved or replicated.",
-		 true},
-		{"scene.WorldMembershipMemo",
-		 "Resource: what `SyncWorldMembership` last compared the tree against. Saves nothing and loads "
-		 "empty, so the first sync after a load walks the tree.",
-		 true},
-		{"scene.SplitCollisionCell",
-		 "One cell of a split mesh collider: the owning part, the `EditableMesh` it names and the "
-		 "revision it was cut from. Cells bake on their own, only when a body is near.",
-		 true},
-		{"scene.SurfaceWetness",
-		 "Asks the renderer for a UV-space water state over its parent part (film, soak, drops, dry "
-		 "clock), stepped from rain, splashes and wipes with the part's Porosity, Absorb, Bead, DryTime "
-		 "and SoakTime; the Wet and RainDrops layers draw it."},
-		{"scene.RainSettings",
-		 "Resource: the side of the camera-centred box the renderer's rain exposure map covers "
-		 "(Workspace.RainExposureExtent).",
-		 true},
-		{"scene.SurfaceWetnessStrokes",
-		 "This machine's ring of recent Splash and Wipe calls on a SurfaceWetness, applied once each by "
-		 "serial; never saved or sent.",
-		 true},
-		{"scene.SurfaceWetnessDrops",
-		 "The drop list a script last gave a SurfaceWetness with SetDrops, drawn as the RainDrops layer "
-		 "draws its own; never saved or sent.",
-		 true},
-		{"scene.SurfaceWetnessReading",
-		 "The SurfaceWetness state as the renderer last read it back: means and a coarse grid for "
-		 "GetWetness; never saved or sent.",
-		 true},
-		{"scene.ScreenSpaceReflectionSettings",
-		 "`Lighting.ScreenSpaceReflections`: whether screen-space reflections trace off, at half or at "
-		 "full resolution; a service without one traces none."},
-		{"scene.ClothStrand",
-		 "A thread, strap, cable or fringe under a part or bone: up to 64 points in the parent's frame, how "
-		 "many lead points it holds, radius, bending, angle limit, mass, wind, damping, tear stretch and how "
-		 "it draws. Its particles live in the deform runtime."},
-		{"scene.Tension",
-		 "Makes its parent part's drawn mesh report stretch and squash each frame: the attribute channel it "
-		 "writes, what it measures against (rest shape or a pattern attribute), slack, smoothing and memory."},
-		{"scene.WrinkleMesh",
-		 "Draws its parent part's mesh split up to three times and solves fine folds where the coarse "
-		 "surface is squashed: fold radius, pre-stretch, bending, wavelength and crest sharpness."},
-		{"scene.ContactField",
-		 "`MeshPart.ContactField`: the resolution of the signed distance brick a mesh part presses "
-		 "SkinContacts with instead of its box."},
-		{"scene.SkinContact",
-		 "Makes its parent part's skin dent where contactors press it: softness, falloff, rim bulge, "
-		 "recovery, self contact and the pressure and memory channels it writes."},
-		{"scene.MeshDeformer",
-		 "Runs a ComputeService graph, named by Program, over its parent part's deformed mesh each frame, in "
-		 "Order with the other deformers."},
-		{"scene.ContactFieldBrick",
-		 "A mesh part's baked signed distance brick, keyed by the rest shape and Size it came from. Not "
-		 "saved: baked again on first use.",
-		 true},
-		{"scene.DeformReadback",
-		 "When a script last asked for a part's deformed positions and the positions the presenting side "
-		 "last read back. Not saved.",
-		 true},
-		{"scene.SkinContactState",
-		 "A SkinContact's contacts as the presenting side last read them back, and the contactors then in "
-		 "touch, for `GetContacts`. Not saved.",
-		 true},
-		{"scene.SkinContactLog",
-		 "Resource: contactors that began touching a SkinContact, numbered so every script runtime fires "
-		 "`Touched` once for each. Not saved.",
-		 true},
-		{"scene.ClothLatticeTuning",
-		 "Every ClothLattice's live settings, read each step so changing one never rebuilds the cloth: Fixed "
-		 "or Spring stretching, cell edge lengths, spring, shear and bend strengths, spring damping, whether "
-		 "parts collide with its particles, and Rest or Unrolled UVs with the studs per image."},
+	constexpr ecs::ComponentDoc SCENE_COMPONENT_DOCS[] =
+		{
+			{"scene.ClothStrand",
+			 "A thread, strap, cable or fringe under a part or bone: up to 64 points in the parent's frame, how "
+			 "many lead points it holds, radius, bending, angle limit, mass, wind, damping, tear stretch and how "
+			 "it draws. Its particles live in the deform runtime."},
+			{"scene.Tension",
+			 "Makes its parent part's drawn mesh report stretch and squash each frame: the attribute channel it "
+			 "writes, what it measures against (rest shape or a pattern attribute), slack, smoothing and memory."},
+			{"scene.WrinkleMesh",
+			 "Draws its parent part's mesh split up to three times and solves fine folds where the coarse "
+			 "surface is squashed: fold radius, pre-stretch, bending, wavelength and crest sharpness."},
+			{"scene.ContactField",
+			 "`MeshPart.ContactField`: the resolution of the signed distance brick a mesh part presses "
+			 "SkinContacts with instead of its box."},
+			{"scene.SkinContact",
+			 "Makes its parent part's skin dent where contactors press it: softness, falloff, rim bulge, "
+			 "recovery, self contact and the pressure and memory channels it writes."},
+			{"scene.MeshDeformer",
+			 "Runs a ComputeService graph, named by Program, over its parent part's deformed mesh each frame, in "
+			 "Order with the other deformers."},
+			{"scene.ContactFieldBrick",
+			 "A mesh part's baked signed distance brick, keyed by the rest shape and Size it came from. Not "
+			 "saved: baked again on first use.",
+			 true},
+			{"scene.DeformReadback",
+			 "When a script last asked for a part's deformed positions and the positions the presenting side "
+			 "last read back. Not saved.",
+			 true},
+			{"scene.SkinContactState",
+			 "A SkinContact's contacts as the presenting side last read them back, and the contactors then in "
+			 "touch, for `GetContacts`. Not saved.",
+			 true},
+			{"scene.SkinContactLog",
+			 "Resource: contactors that began touching a SkinContact, numbered so every script runtime fires "
+			 "`Touched` once for each. Not saved.",
+			 true},
+			{"scene.ClothLatticeTuning",
+			 "Every ClothLattice's live settings, read each step so changing one never rebuilds the cloth: Fixed "
+			 "or Spring stretching, cell edge lengths, spring, shear and bend strengths, spring damping, whether "
+			 "parts collide with its particles, and Rest or Unrolled UVs with the studs per image."},
+			{"scene.AuthoredAffordance",
+			 "Opt-in bounded gameplay semantics on a BasePart, read by data-scene affordance queries without "
+			 "inferring meaning from geometry; ordinary parts do not allocate the row."},
+			{"scene.CameraCharacterHold",
+			 "Local character and Humanoid camera hold while the source rig retires and the successor rig is "
+			 "pending.",
+			 true},
+			{"scene.CameraBodyPose",
+			 "Local last-presented body rows, joint palette and root pose retained while a replica's source "
+			 "rows retire.",
+			 true},
+			{"scene.ActiveCamera",
+			 "Resource: which entity the world is currently looked through, and the aspect ratio of whatever "
+			 "is drawing it. The matrices are not here: every consumer builds them against its own target "
+			 "with `ResolveCamera`.",
+			 true},
+			{"scene.CompiledGraphs",
+			 "Per-world singleton cache of each `MaterialGraph` compiled to shader code, keyed by entity and "
+			 "rebuilt when the graph's revision moves. Derived and never saved.",
+			 true},
+			{"scene.LayeredShaders",
+			 "Per-world singleton holding the surfaces `ResolveMaterials` generates from layer stacks, and "
+			 "what each part's stack was built from. Derived and never saved.",
+			 true},
+			{"scene.MaterialLayer",
+			 "On a `MaterialLayer` instance: the shader module holding its Layer function, the mask it "
+			 "reads, and how it blends over the layers below it."},
+			{"scene.ParticleCollisionLog",
+			 "Recent `PhysicalParticleField` hits, appended by `particles.physical` and read by each script "
+			 "runtime past its own cursor as `OnParticleCollision`. Bounded, local to each machine, never "
+			 "saved or replicated.",
+			 true},
+			{"scene.PhysicalParticleField",
+			 "An emitter of particles that collide with anchored parts and fire `OnParticleCollision`: spawn "
+			 "box, velocity, acceleration, rate, lifetime, radius, response (bounce, stick or die), caps and "
+			 "seed. Live particles are stepped on each machine and never cross the wire."},
+			{"scene.PhysicalParticleSource",
+			 "On a `PhysicalParticleField`: the `WeatherCompute` whose clock steps the particles and whose "
+			 "precipitation (rain, snow, hail or all) scales the spawn rate, with a scale."},
+			{"scene.PhysicalParticleWorld",
+			 "The live particles of every physical field in Q16 fixed point, stepped by `particles.physical` "
+			 "and drawn as small spheres. A record outlives its destroyed field until its last particle is "
+			 "gone. Never saved or replicated.",
+			 true},
+			{"scene.RenderPass",
+			 "On a `RenderPass` instance: a full-screen shader run after lighting or transparent draws, the "
+			 "surface that asks for it, and the image it writes."},
+			{"scene.ShaderDiagnostics",
+			 "Per-world singleton of why each shader script's latest text did not compile, by entity id. "
+			 "Process-local, so its saved form is empty.",
+			 true},
+			{"scene.ViewEye",
+			 "Temporary per-view camera frame used during presentation without changing the camera's "
+			 "authored transform.",
+			 true},
+			{"scene.AnimationBuffer",
+			 "World-owned canonical animation bytes and the revision presentation uses to decode a "
+			 "procedural clip once per edit.",
+			 true},
+			{"scene.AnimationClip",
+			 "On an `Animation` instance: which asset or `AnimationBuffer` supplies the clip and which "
+			 "`Skeleton::Rig` its channels were authored against, so playing a fox's walk on a dragon is "
+			 "refusable."},
+			{"scene.AnimationPreview",
+			 "Resource: an editor's previewed animation tracks and the bone poses they produce in a world "
+			 "that does not tick. Never saved, replicated or observed.",
+			 true},
+			{"scene.AnimationTrack",
+			 "One clip playing on one animator: its play head, speed, current and target weight, fade time, "
+			 "loop count, priority, loop flag, blend mode, and whether it is running or stopping."},
+			{"scene.AnimationTrackLayer",
+			 "A track's optional bone mask (saved bone names and their revision) and sync group, on tracks "
+			 "that use either."},
+			{"scene.AnimationEvents",
+			 "The track clock's marker, loop and stop reports for the last tick, read by each script runtime "
+			 "with a cursor. Never saved.",
+			 true},
+			{"scene.Animator",
+			 "On an `Animator` instance: which rig it poses, whether the root channel moves the body and by "
+			 "how much, and whether the pose may be evaluated less often at distance."},
+			{"scene.UpdateCadence",
+			 "Per-subject fixed-tick intervals and maximum staleness for each update domain, with stable "
+			 "phase identity, owner, revision and criticality policy."},
+			{"scene.UpdateCadenceState",
+			 "Authority-owned last-commit state for each update domain, including consumed revisions, "
+			 "generation, interval, phase and demotion hold.",
+			 true},
+			{"presentation.PoseCadenceHistory",
+			 "Viewer-local derived visual-pose commit history keyed by animator, with bounded admission and "
+			 "counts from the last presentation pass; its payload clears on snapshot restore and stays "
+			 "outside replication.",
+			 true},
+			{"scene.AmbientOcclusionSettings",
+			 "The SSAO quality `Lighting.AmbientOcclusionQuality` selects, Full or Half resolution with "
+			 "depth-aware upsampling, on the Lighting service entity so it reaches Play clients. "
+			 "Presentation only."},
+			{"scene.Atmosphere",
+			 "Per-world scattering authored on an `Atmosphere` instance under `Lighting`: the air's colour "
+			 "and decay, its density and offset, and the sun's glare and horizon haze. Presentation only."},
+			{"scene.AtmosphereProcedural",
+			 "Extra scattering controls on an `AtmosphereProcedural` instance: planet and atmosphere scale, "
+			 "Rayleigh and Mie strength, and bounded integration quality for the resident environment "
+			 "compute pass."},
+			{"scene.Attachment",
+			 "A named point on a part: the authored local `Frame` plus the `WorldFrame` every host "
+			 "recomposes each tick. The cache puts an emitter and a lamp where their part is, and its "
+			 "reported write is what signals a change."},
+			{"scene.AudioState",
+			 "Resource: the world's one ear and master gain - listener mode, listener instance and volume, "
+			 "set through `SoundService` and consumed by the client mixer.",
+			 true},
+			{"scene.AwakeWorld",
+			 "Held by an entity that wants the world to keep ticking, with a required `Reason` naming why. "
+			 "`world::DecideLifecycle` walks these rows.",
+			 true},
+			{"scene.Bounds",
+			 "Half the extent of a part on each local axis. Render culling reads it every frame, the broad "
+			 "phase every tick, and the `Size` property writes it."},
+			{"scene.Bone",
+			 "One joint of a rig on a `Bone` instance: its rest frame, the animated offset on top of it, its "
+			 "inverse bind frame, its resolved world frame, and its palette slot and parent slot."},
+			{"scene.Camera",
+			 "The lens: vertical field of view, near plane and far plane. It deliberately holds no aspect "
+			 "ratio, because that is a fact about a window and not about the world; plain Camera instances "
+			 "are local to their viewer."},
+			{"scene.CameraSubject",
+			 "The camera's follow target, chosen explicitly or automatically from the local player's "
+			 "Humanoid. Each camera keeps its own selection before and after becoming current."},
+			{"scene.Clouds",
+			 "The look of a `CloudCompute` (or `WeatherCompute`) cloud under `Lighting`: its lit colour, how "
+			 "much sky it covers and how opaque that is, the speed and heading it drifts at, and its one "
+			 "`Enabled` switch. Presentation only."},
+			{"scene.CloudCompute",
+			 "The shape of a `CloudCompute` cloud's shell-marched volume: cell and layer dimensions, fractal "
+			 "detail, deterministic seed, generator shader and bounded ray-march quality for the resident "
+			 "environment texture."},
+			{"scene.CloudShadows",
+			 "Sun shadow settings on a `CloudShadows` child of the cloud that draws a weather field (a "
+			 "linked `CloudCompute` or the `WeatherCompute` itself): strength, distance, resolution, "
+			 "cascades and update rate. Present, it replaces the drawn weather's own shadow settings; "
+			 "disabled, clouds cast no shadow."},
+			{"scene.CloudSource",
+			 "On a `CloudCompute`: the `WeatherCompute` whose field it draws with its own look, every "
+			 "`Clouds` and `CloudCompute` property laid over the field as presentation relative to the "
+			 "default cloud. That weather then stops drawing itself; unset, each cloud draws its own volume."},
+			{"scene.Constraint",
+			 "A generic six-degree-of-freedom joint between two attachments: a motion mode and a limit per "
+			 "axis, plus the drive target, stiffness, damping and force caps. Each Roblox constraint class "
+			 "is a prototype of this one row."},
+			{"scene.JointAdmission",
+			 "Resource: the joint row count, the rows left out past the physics joint cap and the highest "
+			 "entity id solved, recounted by physics every scheduled tick and read by each joint's `Active`.",
+			 true},
+			{"scene.JointInstance",
+			 "The two parts, local C0 and C1 frames, and enabled state shared by legacy rigid joints such as "
+			 "Weld."},
+			{"scene.WeldConstraint",
+			 "A direct rigid link between two parts whose initial relative frame is captured by the physics "
+			 "world."},
+			{"scene.Character",
+			 "On a character `Model`: handles to its root part and its `Humanoid`. Controls, tools and "
+			 "camera code all start here; which player keeps it is the `Player`'s roster."},
+			{"scene.CharacterChanges",
+			 "Resource: the ordered queue of possession and roster changes since the last drain, emptied "
+			 "into the `CharacterAdded`, `CharacterRemoving` and `CharacterRosterChanged` script signals.",
+			 true},
+			{"scene.CharacterIntent",
+			 "On a `Humanoid`: what its driver asks for (move, facing, latched jump) and the driver lease "
+			 "(kind, holder, generation). The step consumes it; runtime only and never replicated.",
+			 true},
+			{"scene.CharacterFidelity",
+			 "On a `Humanoid`: the simulation tier `character.tier` gave it, why, its tick interval, its "
+			 "last step tick and what promotes it (importance, a promotion deadline, last health and state "
+			 "revision). Snapshot only; never replicated or carried through a portal.",
+			 true},
+			{"scene.CharacterFidelitySettings",
+			 "World resource: the viewer distances, hysteresis and promotion time `character.tier` tiers "
+			 "characters by, and whether tiers are on. Written by `CharacterService:SetFidelitySettings`.",
+			 true},
+			{"scene.CharacterOutfit",
+			 "On a character `Model`, or `StarterPlayer` for new spawns: the name of the built-in outfit "
+			 "preset it wears. Saved and replicated as text."},
+			{"scene.CharacterRoot",
+			 "Tag on a character's root part: the bound controller's step owns its transform, so "
+			 "`IntegrateMotion` skips it while the solver still sees it as a kinematic body.",
+			 true},
+			{"scene.CharacterState",
+			 "On a `Humanoid`: the committed state name, the one before it, seconds in it and a revision, "
+			 "plus the bounded `ChangeState` request queue and disabled set the state policy reads. Saved "
+			 "and replicated as text.",
+			 true},
+			{"scene.CharacterStateEvents",
+			 "Resource: the state changes the last character step committed, read by each script runtime "
+			 "with a cursor for `Humanoid.StateChanged` and its siblings. Never saved.",
+			 true},
+			{"scene.CharacterLimb",
+			 "On a rig limb, an equipped tool's handle or a worn accessory's handle: which root part it "
+			 "hangs off, the optional bone it follows, and its rest pose in that bone's (or root's) frame, "
+			 "posed every frame.",
+			 true},
+			{"scene.Collider",
+			 "The collision shape: kind, extent or baked geometry name, layer and mask, and whether contacts "
+			 "are only reported rather than solved. Read by both physics phases every tick."},
+			{"scene.CollisionShapes",
+			 "Resource: the world's table of baked convex hulls and triangle meshes, looked up by the name a "
+			 "`Collider::Geometry` field carries.",
+			 true},
+			{"scene.DeviceProfile",
+			 "Resource: the device a client world is played on while one is emulated (family, the input "
+			 "kinds it offers, ten-foot); absent on real hardware, where the input resources answer instead.",
+			 true},
+			{"scene.HeadsetState",
+			 "Resource: a headset's tracked head, hands and floor in tracking space with the previous "
+			 "frame's poses, tracked flags and recenter requests, read by `VRService`.",
+			 true},
+			{"scene.ControllerState",
+			 "Resource: this host's mapped gamepad and raw joystick state for up to eight local devices, "
+			 "including connection changes and sticky button edges consumed by gameplay and scripts.",
+			 true},
+			{"scene.EditableImage",
+			 "Script-drawable RGBA8 pixels with dimensions, presentation packing policy and a revision the "
+			 "client watches for upload changes."},
+			{"scene.MeshSoftBody",
+			 "Makes its parent part soft: stiffness, rigidity, recovery (the memory foam pull back to "
+			 "shape), pressure, damping and collision; deforms an EditableMesh in place, or draws a split "
+			 "copy of any other mesh in the parent's look."},
+			{"scene.MeshCloth",
+			 "Makes its parent part's mesh cloth of any shape: elasticity, rigidity, wind, damping, "
+			 "collision, self collision and tearing, free under gravity except where its ClothPin children "
+			 "hold it to the part."},
+			{"scene.ClothPin",
+			 "A sphere in its MeshCloth's part frame whose vertices follow the part, at a strength from "
+			 "loose to exact."},
+			{"scene.SoftTissue",
+			 "Soft tissue on its parent part: the surface follows the part's pose closely by Recovery, "
+			 "except in its SoftTissueRegion children, which lag and jiggle as lumps."},
+			{"scene.SoftTissueRegion",
+			 "A sphere of its SoftTissue's part that follows loosely by Softness and keeps its own shape as "
+			 "one lump by Jiggle."},
+			{"scene.DeformCollider",
+			 "A sphere, capsule, box or plane in its parent bone's, attachment's or part's frame that cloth, "
+			 "strands, spring chains and soft tissue of its Group in the same model are kept out of."},
+			{"scene.DeformColliderGroup",
+			 "The ColliderGroup of a deformable: which DeformColliders it meets beside parts."},
+			{"scene.DeformInertia",
+			 "How much of the body's motion a deformable feels: world and local inertia, speed limits, a "
+			 "centrifugal share and teleport handling."},
+			{"scene.ClothLimits",
+			 "A MeshCloth's limits from its animated place: max distance, a backstop sphere, a per-vertex "
+			 "weight attribute, its layer and proxy edge length."},
+			{"scene.SpringBoneChain",
+			 "A SpringBoneController's swing: gravity, stiffness back to the animated pose, damping, an "
+			 "angle limit and a blend weight for the bone chain its IKHierarchyChain names, and the SkinMesh "
+			 "part it dual-quaternion skins onto that chain."},
+			{"scene.EditableMeshFit",
+			 "A fixed box the renderer and mesh tracking fit an `EditableMesh` into its part with, instead "
+			 "of the box its positions span, so a mesh whose vertices move every frame (an in-place soft "
+			 "body) does not shift; local to the writing machine."},
+			{"scene.EditableMesh",
+			 "Script-built geometry with presentation packing policy and a revision the client watches for "
+			 "upload changes; authored arrays remain canonical for editing and collision."},
+			{"scene.BodyIdentity",
+			 "Globally unique persistent body key and lifetime generation, preserved by rename and reparent "
+			 "and refused when a live key collides.",
+			 true},
+			{"scene.BodyIdentityAuthority",
+			 "Per-world authority holding the stable namespace and next sequence used to mint persistent "
+			 "body identities.",
+			 true},
+			{"scene.EditableMeshCollision",
+			 "Resource: which revision of each `EditableMesh` already has a collision shape baked for it, so "
+			 "a mesh a script is still editing is baked once per change and not once per tick.",
+			 true},
+			{"scene.Gravity",
+			 "Per-world gravity acceleration applied to dynamic simulated bodies before physics integrates "
+			 "them; omitting the resource disables gravity, while `PrepareGravity` supplies Earth's default.",
+			 true},
+			{"scene.GpuParticleField",
+			 "Authored configuration for a generic device-local particle field, including spawn samples, "
+			 "bounds, velocity response, visual layers and styles; live particle positions stay on the GPU."},
+			{"scene.GpuParticleSource",
+			 "On a `GpuParticleField`: the `WeatherCompute` whose precipitation it draws. The weather "
+			 "supplies where and how fast rain, snow and hail fall; the field supplies their look, a "
+			 "population cap and a rate scale."},
+			{"scene.Humanoid",
+			 "On a `Humanoid`: the tuning the bound controller reads (walk and jump speed, step height, "
+			 "slope limit, ground snap, auto-rotate), health, and the ground facts, move direction and "
+			 "external velocity the character step commits."},
+			{"scene.InputState",
+			 "Resource: this host's keyboard, mouse and focus state for the current frame, with last-frame "
+			 "copies and sticky press edges. It is a machine's own input, never another's.",
+			 true},
+			{"scene.TouchState",
+			 "Resource: this host's touch screen as a ring of finger and gesture events (start, move, end, "
+			 "tap, pinch) with a write count each script runtime reads up to, plus whether touch is present. "
+			 "It is a machine's own input, never another's.",
+			 true},
+			{"scene.ImageGraph",
+			 "On an `ImageGraph` instance: the signed graph asset, world-unique key, selected output, typed "
+			 "input overrides and local revision the client watches to resolve ordinary image outputs."},
+			{"scene.Light",
+			 "A point, spot or surface light: colour, brightness, range, cone angle, face and enabled flag. "
+			 "The client walks these rows and fills its lighting uniforms."},
+			{"scene.LightingService",
+			 "On the single `Lighting` service instance: ambient and outdoor ambient colour, sun brightness, "
+			 "time of day, geographic latitude and the default render feature policy."},
+			{"scene.BloomEffect",
+			 "On a child of `Lighting`: whether bloom contributes and its intensity, brightness threshold "
+			 "and spread radius."},
+			{"scene.StarsEffect",
+			 "On a child of `Lighting`: the procedural point-star field drawn per pixel in the sky pass, "
+			 "with density, size, brightness, tint, twinkle and horizon fade."},
+			{"scene.DepthOfFieldEffect",
+			 "On a child of `Lighting`: whether depth of field contributes and its blur intensity, focus "
+			 "distance, focus range and radius."},
+			{"scene.FogEffect",
+			 "On a child of `Lighting`: whether distance fog contributes, its colour and the start and end "
+			 "distances of its linear fade."},
+			{"scene.GodRaysEffect",
+			 "On a child of `Lighting`: whether sun shafts contribute and their intensity, brightness "
+			 "threshold and spread radius."},
+			{"scene.LODAuto",
+			 "Automatically produced coarse mesh artifacts, their triangle ratios, generation strategy, "
+			 "level count, projected quad-area target, and optional final billboard texture. On a container "
+			 "its policy reaches every drawable descendant without a nearer row."},
+			{"scene.LODCustom",
+			 "Per-level authored mesh overrides and an optional final billboard texture. Nil fields inherit "
+			 "the matching `scene.LODAuto` field and valid fields take precedence."},
+			{"scene.LODHider",
+			 "The distance from each view's eye past which an item is not drawn. Applies to every drawable "
+			 "below its holder unless a nearer row overrides; zero never hides."},
+			{"scene.LODSettings",
+			 "Per-item LOD distance floors, inherited by drawable descendants. An all-zero row inherits the "
+			 "active view's default mesh LOD distances."},
+			{"scene.RenderEffects",
+			 "A bounded list of compute and post-processing graph nodes attached to one visual, with "
+			 "selection masks, ordering, revisions, stages, and enabled state; Studio offers compatible "
+			 "enabled visual nodes from the active profile plus `None` to clear a slot."},
+			{"scene.LocalPlayer",
+			 "Resource: the `Player` this host is looking through, or null on a server. It backs the "
+			 "`Players.LocalPlayer` property.",
+			 true},
+			{"scene.LocalTransparency",
+			 "A per-viewer override of `Visual::Transparency`, written only through `SetLocalTransparency`, "
+			 "that fades a part standing between the camera and what it is watching.",
+			 true},
+			{"scene.MaterialCatalogue",
+			 "Resource: the derived table of texture sets per material name, filled by the content pump and "
+			 "read by `ResolveMaterials`. It is not authored and not saved.",
+			 true},
+			{"scene.ContentEffect",
+			 "Optional row on a `Material`, `ParticleEmitter`, `Beam`, `Trail`, `PhysicalParticleField`, "
+			 "`GpuParticleField` or cloud: the `SurfaceEffect` grade (thermal, night vision, CCTV, swirl) "
+			 "its own final colour goes through, and a shader: a physical particle field's surface shader "
+			 "(`Shader`) or an emitter's, field's or cloud's `Content` hook (`ContentShader`)."},
+			{"scene.MaterialRef",
+			 "On a `Material` instance: which material asset it names and which shader draws the parts "
+			 "wearing it. `ResolveMaterials` reads it onto every such part."},
+			{"scene.MeshCatalogue",
+			 "Resource: what the content pump learned about each loaded mesh - triangle count and the "
+			 "texture sheets its submeshes name. It backs `MeshPart.TrianglesCount`.",
+			 true},
+			{"scene.Motion",
+			 "Linear and angular velocity in world space. Physics integrates it every tick for every body "
+			 "carrying `Simulated`; gravity and the control pass write it."},
+			{"scene.NetworkOwner",
+			 "Which `Player` simulates this body; a null handle means the server does. "
+			 "`ReclaimAbandonedOwnership` scans it every tick and clears owners that have gone."},
+			{"scene.PhysicsProperties",
+			 "Per-part density, friction and elasticity overrides, used by the narrow phase and by the mass "
+			 "computation only when the `Custom` flag is set."},
+			{"scene.Pivot",
+			 "The handle an instance is posed about, stored in its own frame and composed as "
+			 "`Transform::Frame * Offset`. `PivotOf`, `PivotTo` and the editor gizmo read it."},
+			{"scene.PlayerCharacters",
+			 "On a `Player`: the bounded roster of character models it keeps, the active one it possesses "
+			 "and the possession revision moves are stamped with. It backs `Player.Character` and the roster "
+			 "methods."},
+			{"scene.PlayerIdentity",
+			 "On a `Player`: the stable `UserId` a game keys saved data by, the display name shown instead "
+			 "of the instance name, and this player's own respawn delay."},
+			{"scene.PlayerNetworkComponent",
+			 "On a `Player`: extra artificial one-way latency in milliseconds, so a host can test under a "
+			 "worse connection than the one it actually has."},
+			{"scene.PlayerRespawn",
+			 "Present only between losing a character and gaining the next, and holds the tick "
+			 "`UpdateRespawns` will spawn the replacement on.",
+			 true},
+			{"scene.RosterMember",
+			 "Tag on a character `Model` some player's roster holds, so `ReclaimOrphanedCharacters` can tell "
+			 "a character whose player left from an NPC.",
+			 true},
+			{"scene.PlayerTeam",
+			 "On a `Player`: which `Team` instance it belongs to. A player on no team simply has no row."},
+			{"scene.PlayersService",
+			 "On the single `Players` service instance: the admission cap, the next auto-assigned user id, "
+			 "the default respawn delay, and whether characters load automatically."},
+			{"scene.StarterPlayer",
+			 "On the `StarterPlayer` service: whether a world without a `PlayerModule` gets the engine "
+			 "defaults, and the `ModuleScript` that drives characters."},
+			{"scene.PlayerCameraSettings",
+			 "On `StarterPlayer` and every `Player` (copied on join): camera zoom limits, `CameraMode` and "
+			 "whether shift lock is allowed. Stored only; the default camera script reads them."},
+			{"scene.LocalMoveIntent",
+			 "Resource on a client: the local player's move, facing and jump request from `Player:Move`, "
+			 "`Player:SetFacingDirection` and `Humanoid.Jump`, with the portal crossing the move was read "
+			 "against. Sent as a move input or applied through the player's lease; never replicated.",
+			 true},
+			{"scene.RenderPose",
+			 "Resource on a predicting client: where its own character's root is drawn this frame, read by "
+			 "`BasePart:GetRenderCFrame`. Never replicated.",
+			 true},
+			{"scene.PortalTransit",
+			 "How many times a body has been through a wormhole and the cumulative map the crossings "
+			 "applied. The wormhole ride writes it and it travels with the body.",
+			 true},
+			{"scene.PortalTransitSeen",
+			 "Which `PortalTransit::Serial` this viewer has already snapped its interpolation for, so one "
+			 "crossing is corrected once and never twice.",
+			 true},
+			{"scene.Wormhole",
+			 "One wormhole mouth: the other mouth it pairs with (this one is side A), the far world's name "
+			 "(which makes the other mouth a stand-in for that world's), the mouth shape and size, and the "
+			 "throat's depth, squash, rim softness and lens radius. Resolved into a bounded pair snapshot "
+			 "the renderer lenses and captures from."},
+			{"scene.WormholeCrossingLog",
+			 "The authority protocol steps (Offer, Commit, Cancel) recorded at throat centres since the last "
+			 "read, capped so an unread log stays bounded.",
+			 true},
+			{"scene.WormholeFramePiece",
+			 "One static box of a doorway mouth's frame, made and moved by physics from its mouth so the "
+			 "opening is the only way into bent space.",
+			 true},
+			{"scene.WormholeFarCasts",
+			 "Camera-arm pieces past a cross-world mouth that a world's scripts asked to be cast in the far "
+			 "world, and the host's answers from the last frame.",
+			 true},
+			{"scene.WormholeRider",
+			 "A body or camera inside a throat: its point, direction, speed and carried axes on the 4D "
+			 "surface, and the collider and motion parked while it rides.",
+			 true},
+			{"scene.WormholeRiding",
+			 "The replicated view of a body rider, so observers draw it lensed and a predicting client "
+			 "continues it through the throat.",
+			 true},
+			{"scene.WormholeTraveller",
+			 "What an owner-moved thing (a camera's controller, a script, a tween) wrote last and what this "
+			 "system wrote back, so its moves carry through a mouth smoothly.",
+			 true},
+			{"scene.PostProcessing",
+			 "Resource: the fragment shader that replaces the engine's own tonemap for this world. An "
+			 "invalid name leaves the default pass in place.",
+			 true},
+			{"scene.PreviousTransform",
+			 "Where `Transform::Frame` stood when the current tick began. The presentation pass blends "
+			 "between the two so drawing stays smooth between ticks.",
+			 true},
+			{"scene.PublishedCatalogue",
+			 "Resource: the published mesh names in manifest order, as the content pump saw them. It backs "
+			 "`ContentService:GetPublishedMeshes`.",
+			 true},
+			{"scene.Rendered",
+			 "Marks exactly the entities a draw list should contain, added and removed only by "
+			 "`SyncRendered`; the `Mark` byte is that walk's own scratch and is zero between passes.",
+			 true},
+			{"scene.RenderedSignature",
+			 "Resource: a rolling hash of the instance tree `SyncRendered` last ran against, so the walk can "
+			 "early-out on a frame where nothing structural moved.",
+			 true},
+			{"scene.RigidBody",
+			 "Mass, linear and angular damping, and body kind for a physics body. Gravity queries it every "
+			 "tick and the contact solver reads it per contact."},
+			{"scene.RigKeypoint",
+			 "One authored named semantic point under a skeleton: its joint slot and joint-local frame. The "
+			 "data-rig export derives its current world frame from the named joint pose."},
+			{"scene.Service",
+			 "On each service instance: who may see its children, and whether an author is allowed to delete "
+			 "or reparent it. Checked at install and at lookup."},
+			{"scene.ShaderSource",
+			 "The fragment-stage GLSL a `ShaderScript` holds, verbatim and not interned, with a revision "
+			 "bumped on every write so a compiler knows when to rebuild."},
+			{"scene.ShaderLens",
+			 "A placed spherical HDR image-warp region. It only bends what is behind it and adds no colour. "
+			 "Its lens shader name and numeric controls are authored world data; the renderer resolves a "
+			 "bounded value snapshot before presentation."},
+			{"scene.LightEmitter",
+			 "A glow placed by its parent part or attachment: colour, brightness, reach and whether it peaks "
+			 "at the centre or on the inscribed sphere. Resolved into the lens snapshot and drawn additively "
+			 "after every lens, so a glow needs no lens and a lens never glows."},
+			{"scene.ClothGroup",
+			 "One cloth simulation: the gravity, wind, damping, thickness, friction, substeps and collision "
+			 "settings every ClothLattice under it steps with."},
+			{"scene.ClothLattice",
+			 "One authored cloth grid: where it is built, its size, particle columns and rows, mass, "
+			 "elasticity, rigidity and tear stretch. Its particles live in the deform runtime, not in this "
+			 "row."},
+			{"scene.ClothSeam",
+			 "Joins an edge of one ClothLattice to an edge of another, pulling them together or keeping "
+			 "their gap, with its own elasticity."},
+			{"scene.ClothAnchor",
+			 "Holds a point, edge, corner or the whole of its parent ClothLattice to a target instance, or "
+			 "to where it was built, with a strength from a pull to a pin."},
+			{"scene.MeshTracker",
+			 "Names the mesh-bearing instance whose vertices and surface points its TrackedVertex and "
+			 "TrackedTriangle children report, and whether they compute normals and colours."},
+			{"scene.TrackedVertex",
+			 "One vertex index of its parent MeshTracker's mesh. Its world position, normal, UV, colour and "
+			 "PBR values are computed when read."},
+			{"scene.TrackedTriangle",
+			 "A surface point on its parent MeshTracker's mesh: a triangle, barycentric weights and an "
+			 "offset along the normal, the same spot in every pose. Computed when read."},
+			{"scene.SoftBody",
+			 "Makes its Mesh soft: the stiffness, volume pressure, shape retention, damping, mass, collision "
+			 "and substeps the deform runtime steps it with, and which of the deformed and rest shapes a "
+			 "presenting side draws."},
+			{"scene.SoftBodyLayer",
+			 "A sphere in its parent SoftBody's mesh frame whose vertices give way more or crease more than "
+			 "the rest of the body."},
+			{"scene.IKBoneController",
+			 "The settings every IK bone controller solves with: its target and pole instances, solver, "
+			 "iterations, tolerance, blend weight, and whether it solves itself each presented frame."},
+			{"scene.IKHierarchyChain",
+			 "An IK chain read off the bone tree: a root bone and how many first-child bones below it to "
+			 "follow."},
+			{"scene.IKCustomChain",
+			 "An IK chain listed bone by bone, up to 32, in the order a script set it."},
+			{"scene.Simulated",
+			 "Tag meaning physics owns this body's motion. `Anchored = false` adds it and `Anchored = true` "
+			 "removes it; every dynamic query filters on its presence.",
+			 true},
+			{"scene.SkyboxCompute",
+			 "Procedural sky controls on a `SkyboxCompute` instance: zenith, horizon and ground colours, "
+			 "deterministic stars and sun size, generated into one resident environment texture."},
+			{"scene.SkyboxTextures",
+			 "Six CDN texture names on a `SkyboxTextures` instance, one per cube face. Only the first such "
+			 "instance below `Lighting` is selected and demanded."},
+			{"scene.Skeleton",
+			 "On a skinned drawable: what the file called the rig, and how many palette slots the mesh's "
+			 "vertex joint indices may name. `Bone` rows under it are the joints."},
+			{"scene.Sound",
+			 "What a sound is rather than a sound playing: asset name, volume, stereo pan, roll-off "
+			 "distances, looped and playing. The client's mixer walks these rows every frame."},
+			{"scene.ChatChannel",
+			 "On a `ChatChannel` under `ChatService`: whether every player joins it and whether only the "
+			 "server may post. Its instance name is the channel name."},
+			{"scene.ChatMember",
+			 "On a `ChatMember` under a channel: the `Player` it admits, whether they may send, whether they "
+			 "are muted, and whether the sender is named by `DisplayName`."},
+			{"scene.SpawnLocation",
+			 "On a spawn pad: which team colour it serves, whether it takes anyone regardless, and whether "
+			 "it is a spawn at all. `FindSpawn` reads all three."},
+			{"scene.Surface",
+			 "The physical material name a part feels like, resolved against the world's `SurfaceTable` once "
+			 "per contact. Separate, on purpose, from what the part looks like."},
+			{"scene.Sun",
+			 "Per-world singleton directional light: the direction it shines and the ambient standing in for "
+			 "sky on the faces it misses.",
+			 true},
+			{"scene.SurfaceAppearance",
+			 "The seven texture maps, shader name, alpha mode and cutoff a drawable is rendered with. "
+			 "`ResolveMaterials` writes it and the PBR paths read it."},
+			{"scene.SurfaceBounces",
+			 "Resource: how deep a mirror may show another mirror, or zero to let the engine decide. Set "
+			 "through the `workspace.SurfaceBounces` property.",
+			 true},
+			{"scene.SurfaceCamera",
+			 "Authored camera subtype for a mirror pane: render-texture size, redraw cap, tag filter, "
+			 "post-grade, projection face and surface slot; unlike a plain Camera, it is not a viewer-local "
+			 "runtime class."},
+			{"scene.SurfaceLens",
+			 "The off-axis frustum, oblique clip plane and pane mapping `AimSurfaceCameras` fits to a mirror "
+			 "every frame. Derived from where the local eye stands, never authored.",
+			 true},
+			{"scene.SurfaceLimit",
+			 "Resource: how many surface panes may be drawn at once, from zero upward. Set through the "
+			 "`workspace.MaxSurfaces` property.",
+			 true},
+			{"scene.SurfaceTable",
+			 "Resource: the world's material table, mapping a `Surface::Material` name to the friction and "
+			 "restitution the narrow phase combines with.",
+			 true},
+			{"scene.TagTable",
+			 "Resource: the registered tag names, at most thirty-two, whose index is the bit `Tags::Mask` "
+			 "sets. A mask means nothing without the table beside it.",
+			 true},
+			{"scene.Tags",
+			 "One bit per registered tag, named by the world's `TagTable`. Read by tag-filtered surface "
+			 "cameras and by every `CollectionService:GetTagged` call.",
+			 true},
+			{"scene.Team",
+			 "On a `Team` instance: the side's colour, which is the thing spawn pads are matched against. "
+			 "Deliberately nothing else."},
+			{"scene.TextContent",
+			 "The text a `StringValue` or `LocalizationTable` holds, verbatim and not interned. Written "
+			 "through the `Value` property and by Rojo `.txt`/`.csv` sync."},
+			{"scene.BoolValue", "The boolean stored by a `BoolValue` instance."},
+			{"scene.CFrameValue", "The coordinate frame stored by a `CFrameValue` instance."},
+			{"scene.Color3Value", "The colour stored by a `Color3Value` instance."},
+			{"scene.IntValue", "The signed 64-bit integer stored by an `IntValue` instance."},
+			{"scene.NumberValue", "The double-precision number stored by a `NumberValue` instance."},
+			{"scene.ObjectValue", "The entity reference stored by an `ObjectValue` instance."},
+			{"scene.Vector3Value", "The vector stored by a `Vector3Value` instance."},
+			{"scene.Terrain",
+			 "Component: the authored recipe on the generated Terrain instance under Workspace. It stores "
+			 "the graph, seed, chunk extent and resolution, vertical extent and view distance, while "
+			 "generated ground remains derived."},
+			{"scene.TerrainChunk",
+			 "Which chunk a generated `TerrainChunk` part is and which recipe built it. Local derived state: "
+			 "never saved or replicated, and a stale row is rebuilt.",
+			 true},
+			{"scene.RootMotionClips",
+			 "Per-world root-joint curves and clip timelines (length and markers) the simulation reads for "
+			 "root motion and the track clock. Not saved: hosts record them again from the content they "
+			 "hold.",
+			 true},
+			{"scene.RootMotionDrives",
+			 "This tick's root-motion velocity and turn rate by body, rebuilt each tick by `ApplyRootMotion` "
+			 "and read by `StepCharacters`.",
+			 true},
+			{"scene.ClimbingAffordance",
+			 "On a body climbing a Climbable part: the part it climbs. Set by the character walk, removed "
+			 "the tick climbing stops, never saved.",
+			 true},
+			{"scene.AffordanceInteractionLog",
+			 "Resource: a bounded log of accepted Interactable interactions (part, character, affordance Id) "
+			 "that each script runtime reads past its own cursor. Never saved.",
+			 true},
+			{"scene.TextureCatalogue",
+			 "Resource: the flipbook facts - grid, frame count and rate - the content pump learned about "
+			 "each loaded texture.",
+			 true},
+			{"scene.Tool",
+			 "On a `Tool` instance: where its handle sits relative to the grip point. `EquipTool` and the "
+			 "grip pose read it, and it decides where a held handle is drawn."},
+			{"scene.Accessory",
+			 "On an accessory: the matching handle and character attachment references. The hierarchy "
+			 "determines equip state; the pose pass carries its handle as one CharacterLimb."},
+			{"scene.Transform",
+			 "Where a thing is: a world-space CFrame, never relative to a parent. The component almost every "
+			 "system reads."},
+			{"scene.Transient",
+			 "Marks a viewer-owned subtree omitted from authored game saves, so local viewport state cannot "
+			 "become shared world content.",
+			 true},
+			{"scene.VectorField2D",
+			 "A planar vector field over its local XZ plane: constant, radial and tangential flow, "
+			 "optionally bounded and faded, that descendants select as their nearest field ancestor."},
+			{"scene.VectorField3D",
+			 "A three-dimensional vector field: constant, radial and axis-directed tangential flow, "
+			 "optionally bounded and faded, that descendants select as their nearest field ancestor."},
+			{"scene.Visual",
+			 "What a drawable looks like: mesh, tint, transparency, visibility, shadow casting, editor lock, "
+			 "and which mirror surface it shows. The draw-list walk reads it every frame."},
+			{"scene.ObservationTrace",
+			 "Optional caller-chosen id stamped on observation records about this body. It travels with the "
+			 "body through wormholes, so one id follows a player across worlds and processes."},
+			{"scene.Volume",
+			 "A placed participating medium: coloured, bounded density with extinction, falloff, noise and "
+			 "ray-march controls. `ResolveVolumes` copies enabled instances into a bounded value snapshot "
+			 "for the renderer."},
+			{"scene.VolumeFieldSample",
+			 "The density factor a field-sourced `Volume` last sampled, written each tick by "
+			 "`weather.volumes` and multiplied in by `ResolveVolumes`. Derived on both sides, so never saved "
+			 "or replicated.",
+			 true},
+			{"scene.VolumeSource",
+			 "On a `Volume`: the `WeatherCompute` whose sample at the volume's centre scales its density "
+			 "each tick, the channel read (fog, humidity, condensate or rain) and a scale."},
+			{"scene.WorldBounds",
+			 "Resource: how far the world reaches from the origin on each axis. Camera framing, the bounce "
+			 "loop and wire quantisation all read it.",
+			 true},
+			{"scene.WeatherCompute",
+			 "Authored world-unit weather controls on a WeatherCompute cloud provider: versioned seed, "
+			 "thermodynamics, wind, progression, sparse quality and optional consumer responses."},
+			{"scene.WeatherAcceptedDefinition",
+			 "Canonical accepted weather controls for unfinished ticks; pending desired edits remain on the "
+			 "authored provider.",
+			 true},
+			{"scene.WeatherClock",
+			 "Accepted per-provider weather epoch, integer tick, phase and cumulative wind anchor, "
+			 "independent of local world elapsed time.",
+			 true},
+			{"scene.WeatherClockEstimate",
+			 "Local-only receipt and RTT estimate for weather display time; saved state resets it and "
+			 "canonical weather clocks remain authoritative.",
+			 true},
+			{"scene.WeatherClockPublication",
+			 "Local reliable weather-clock publication generation and heartbeat schedule; pending state "
+			 "covers periodic updates and pause/resume anchors.",
+			 true},
+			{"scene.WeatherWorldPause",
+			 "Local world suspension control shared by weather-clock updates.",
+			 true},
+			{"scene.WeatherClockInbox",
+			 "Bounded local final-anchor inbox retained until replicated weather providers arrive.",
+			 true},
+			{"scene.OutsideWorld",
+			 "Tag on an instance that is not `Workspace` or below it. Derived by `SyncWorldMembership` on "
+			 "each host; never authored, saved or replicated.",
+			 true},
+			{"scene.InsideWorld",
+			 "Tag on an instance that is `Workspace` or below it. Derived by `SyncWorldMembership` on each "
+			 "host; never authored, saved or replicated.",
+			 true},
+			{"scene.Unpresented",
+			 "Tag on an instance that is neither in `Workspace` nor a `ViewportFrame` or inside one: never "
+			 "shown, so nothing animates or skins it. Derived by `SyncWorldMembership` on each host; never "
+			 "authored, saved or replicated.",
+			 true},
+			{"scene.PhysicsRoot",
+			 "Tag on the root of an isolated physics scene: `Workspace`, and a `ViewportFrame` while its "
+			 "`PhysicsEnabled` is true. Derived by `SyncWorldMembership` on each host; never authored, saved or "
+			 "replicated.",
+			 true},
+			{"scene.PhysicsRootMember",
+			 "The physics-enabled `ViewportFrame` an instance below it simulates in. Workspace's bodies never "
+			 "carry it. Derived by `SyncWorldMembership` on each host; never authored, saved or replicated.",
+			 true},
+			{"scene.WorldMembershipMemo",
+			 "Resource: what `SyncWorldMembership` last compared the tree against. Saves nothing and loads "
+			 "empty, so the first sync after a load walks the tree.",
+			 true},
+			{"scene.SplitCollisionCell",
+			 "One cell of a split mesh collider: the owning part, the `EditableMesh` it names and the "
+			 "revision it was cut from. Cells bake on their own, only when a body is near.",
+			 true},
+			{"scene.SurfaceWetness",
+			 "Asks the renderer for a UV-space water state over its parent part (film, soak, drops, dry "
+			 "clock), stepped from rain, splashes and wipes with the part's Porosity, Absorb, Bead, DryTime "
+			 "and SoakTime; the Wet and RainDrops layers draw it."},
+			{"scene.RainSettings",
+			 "Resource: the side of the camera-centred box the renderer's rain exposure map covers "
+			 "(Workspace.RainExposureExtent).",
+			 true},
+			{"scene.SurfaceWetnessStrokes",
+			 "This machine's ring of recent Splash and Wipe calls on a SurfaceWetness, applied once each by "
+			 "serial; never saved or sent.",
+			 true},
+			{"scene.SurfaceWetnessDrops",
+			 "The drop list a script last gave a SurfaceWetness with SetDrops, drawn as the RainDrops layer "
+			 "draws its own; never saved or sent.",
+			 true},
+			{"scene.SurfaceWetnessReading",
+			 "The SurfaceWetness state as the renderer last read it back: means and a coarse grid for "
+			 "GetWetness; never saved or sent.",
+			 true},
+			{"scene.ScreenSpaceReflectionSettings",
+			 "`Lighting.ScreenSpaceReflections`: whether screen-space reflections trace off, at half or at "
+			 "full resolution; a service without one traces none."},
 	};
 
 	void RegisterSceneComponents() {
@@ -2927,6 +2940,8 @@ namespace engine::scene {
 		ecs::Components::Register<OutsideWorld>("scene.OutsideWorld");
 		ecs::Components::Register<InsideWorld>("scene.InsideWorld");
 		ecs::Components::Register<Unpresented>("scene.Unpresented");
+		ecs::Components::Register<PhysicsRoot>("scene.PhysicsRoot");
+		ecs::Components::Register<PhysicsRootMember>("scene.PhysicsRootMember");
 		// Cut from the owner's mesh on every host; see `SyncSplitCollision`.
 		ecs::Components::Register<SplitCollisionCell>("scene.SplitCollisionCell");
 

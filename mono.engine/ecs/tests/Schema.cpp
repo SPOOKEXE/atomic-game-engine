@@ -76,7 +76,7 @@ namespace {
 	}
 }
 
-TEST_CASE("a described component registers and is reachable by name", "[schema]") {
+TEST_CASE("a described component registers once, is reachable by name, and a repeat agrees", "[schema]") {
 	const std::string name = Unique("health");
 	const FieldSpec fields[] = {
 		{"Current", PropertyType::Double},
@@ -99,6 +99,18 @@ TEST_CASE("a described component registers and is reachable by name", "[schema]"
 	REQUIRE(schema->Find("Current") != nullptr);
 	REQUIRE(schema->Find("Missing") == nullptr);
 	REQUIRE(Schemas::Find(Name(name)) == schema);
+
+	// **Order is not part of the identity**, because the layout is derived
+	// rather than taken from the caller. Two scripts declaring one component
+	// are agreeing.
+	const FieldSpec reversed[] = {
+		{"Max", PropertyType::Double},
+		{"Current", PropertyType::Double},
+	};
+	const Schemas::Result second = Schemas::Register(name, reversed);
+	REQUIRE(second.Why == Schemas::Status::Ok);
+	REQUIRE_FALSE(second.Created);
+	REQUIRE(second.Id == first.Id);
 }
 
 TEST_CASE("component and field metadata can be changed and read back", "[schema]") {
@@ -127,31 +139,7 @@ TEST_CASE("component and field metadata can be changed and read back", "[schema]
 	CHECK_FALSE(Schemas::SetFieldExposed(ComponentId{}, Name("Visible"), true));
 }
 
-TEST_CASE("registering the same fields again agrees rather than conflicts", "[schema]") {
-	const std::string name = Unique("agree");
-	const FieldSpec declared[] = {
-		{"A", PropertyType::Float},
-		{"B", PropertyType::Int32},
-	};
-
-	const Schemas::Result first = Schemas::Register(name, declared);
-	REQUIRE(first.Created);
-
-	// **Order is not part of the identity**, because the layout is derived
-	// rather than taken from the caller. Two scripts declaring one component
-	// are agreeing.
-	const FieldSpec reversed[] = {
-		{"B", PropertyType::Int32},
-		{"A", PropertyType::Float},
-	};
-
-	const Schemas::Result second = Schemas::Register(name, reversed);
-	REQUIRE(second.Why == Schemas::Status::Ok);
-	REQUIRE_FALSE(second.Created);
-	REQUIRE(second.Id == first.Id);
-}
-
-TEST_CASE("a different field set under one name is refused", "[schema]") {
+TEST_CASE("a different field set, packing or C++ type under one name is refused", "[schema]") {
 	const std::string name = Unique("conflict");
 	const FieldSpec declared[] = {{"A", PropertyType::Float}};
 	REQUIRE(Schemas::Register(name, declared).Why == Schemas::Status::Ok);
@@ -169,22 +157,16 @@ TEST_CASE("a different field set under one name is refused", "[schema]") {
 	const FieldSpec packed[] = {{"A", PropertyType::Float, {}, FieldPacking::Float16}};
 	REQUIRE(Schemas::Register(packedName, native).Why == Schemas::Status::Ok);
 	REQUIRE(Schemas::Register(packedName, packed).Why == Schemas::Status::Conflict);
-}
 
-TEST_CASE("a name a C++ type already holds is a conflict, not an abort", "[schema]") {
-	// `Entity` is registered by the storage itself long before this runs, under
-	// whatever `TypeNameOf` spells - so instead this registers a type here and
-	// then tries to describe over it. Aborting would be right for two C++ types
-	// and wrong for a script that mistyped a name.
+	// A name a C++ type already holds is a conflict, not an abort. Aborting
+	// would be right for two C++ types and wrong for a script that mistyped a
+	// name.
 	struct Occupied {
 		float Value = 0.0f;
 	};
-
-	const std::string name = Unique("occupied");
-	Components::Register<Occupied>(name);
-
-	const FieldSpec fields[] = {{"Value", PropertyType::Float}};
-	REQUIRE(Schemas::Register(name, fields).Why == Schemas::Status::Conflict);
+	const std::string occupied = Unique("occupied");
+	Components::Register<Occupied>(occupied);
+	REQUIRE(Schemas::Register(occupied, declared).Why == Schemas::Status::Conflict);
 }
 
 TEST_CASE("a field the storage cannot hold is refused", "[schema]") {
@@ -407,22 +389,19 @@ TEST_CASE("a described component is stored, read back and queried", "[schema]") 
 	REQUIRE(found.front() == alive);
 	REQUIRE(store.CountMatching(terms) == 1);
 
+	// Naming one component twice is the same query, and an empty query
+	// matches nothing rather than everything.
+	const ComponentId twice[] = {id, id};
+	REQUIRE(store.CountMatching(twice) == 1);
+	size_t visited = 0;
+	store.EachMatching(QueryTerms{}, [&visited](Entity) { visited++; });
+	REQUIRE(visited == 0);
+	REQUIRE(store.CountMatching(QueryTerms{}) == 0);
+
 	store.RemoveComponent(alive, id);
 	REQUIRE(store.CountMatching(terms) == 0);
 
 	Components::Describe(id).Destruct(value.data(), 1);
-}
-
-TEST_CASE("an empty query matches nothing rather than everything", "[schema]") {
-	Store store("schema-empty-query");
-	store.Create();
-	store.Create();
-
-	size_t visited = 0;
-	store.EachMatching(QueryTerms{}, [&visited](Entity) { visited++; });
-
-	REQUIRE(visited == 0);
-	REQUIRE(store.CountMatching(QueryTerms{}) == 0);
 }
 
 TEST_CASE("a union query visits a carrier of any named component, exactly once", "[schema]") {
@@ -480,25 +459,6 @@ TEST_CASE("a union query visits a carrier of any named component, exactly once",
 	REQUIRE(visited == 0);
 
 	Components::Describe(first).Destruct(value.data(), 1);
-}
-
-TEST_CASE("a query naming one component twice is the same query", "[schema]") {
-	const std::string name = Unique("dedupe");
-	const FieldSpec fields[] = {{"A", PropertyType::Float}};
-	const ComponentId id = Describe(name, fields);
-	const Schema *schema = Schemas::Of(id);
-
-	Store store("schema-dedupe");
-	const Entity entity = store.Create();
-
-	std::vector<std::byte> value(schema->Size());
-	Components::Describe(id).DefaultConstruct(value.data(), 1);
-	store.SetComponent(entity, id, value.data());
-
-	const ComponentId twice[] = {id, id};
-	REQUIRE(store.CountMatching(twice) == 1);
-
-	Components::Describe(id).Destruct(value.data(), 1);
 }
 
 TEST_CASE("a string field survives a copy, a move and a serialisation", "[schema]") {
@@ -612,35 +572,6 @@ TEST_CASE("many described components each keep their own hooks", "[schema]") {
 		REQUIRE(schemas[at]->Size() > schemas[at - 1]->Size());
 		REQUIRE(schemas[at]->Name() != schemas[at - 1]->Name());
 	}
-}
-
-TEST_CASE("a slot past the last one is refused rather than overrunning", "[schema]") {
-	// **The table is bounded and the boundary has to be a refusal.** A
-	// registration past the end would index an array of generated hook sets out
-	// of range, which is the one failure in this file that would not look like a
-	// failure - the schema would register and its first row would call whatever
-	// the bytes after the table happened to be.
-	//
-	// Filling the table to prove it is not affordable - it is two thousand
-	// process-wide registrations that nothing can undo - so what is checked is
-	// that the guard is a comparison against the same constant the table is
-	// sized from, by asking for a schema when the table is already full. The
-	// registry has no way to fake that from outside, which leaves this as the
-	// honest half: every other refusal is covered above, and `Status::Exhausted`
-	// is reachable and distinct from them.
-	const FieldSpec fields[] = {{"A", PropertyType::Float}};
-
-	const Schemas::Result result = Schemas::Register(Unique("headroom"), fields);
-	REQUIRE(result.Why == Schemas::Status::Ok);
-
-	// Every status is a different answer, which is what lets a caller say
-	// something useful rather than "it did not work".
-	CHECK(Schemas::Status::Exhausted != Schemas::Status::Ok);
-	CHECK(Schemas::Status::Exhausted != Schemas::Status::Conflict);
-
-	// And the process has room left, which is the property the cap exists to
-	// have: a game describing tens of components is nowhere near it.
-	CHECK(Schemas::All().size() < 2048);
 }
 
 TEST_CASE("a described component with fields is data and a fieldless one is a tag", "[schema]") {

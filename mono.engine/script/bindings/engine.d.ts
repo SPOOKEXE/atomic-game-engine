@@ -50,6 +50,11 @@ declare interface Color3 {
 	readonly G: number;
 	readonly B: number;
 	Equals(other: Color3): boolean;
+	// `[hue, saturation, value]`, each in `[0, 1]`.
+	ToHSV(): [number, number, number];
+	// Six lower-case hex digits, no `#`.
+	ToHex(): string;
+	Lerp(goal: Color3, alpha: number): Color3;
 }
 
 declare interface CFrame {
@@ -120,6 +125,11 @@ declare const Color3: {
 	new: (r?: number, g?: number, b?: number) => Color3;
 	// 0-255, the way an author reads a colour off a palette.
 	fromRGB: (r?: number, g?: number, b?: number) => Color3;
+	// Hue, saturation and value in `[0, 1]`; hue wraps.
+	fromHSV: (hue: number, saturation: number, value: number) => Color3;
+	// `rrggbb` or `rgb`, with or without `#`. Throws for anything else.
+	fromHex: (hex: string) => Color3;
+	toHSV: (color: Color3) => [number, number, number];
 };
 
 declare const CFrame: {
@@ -2162,6 +2172,9 @@ declare interface Folder extends Instance {
 	Lod3Distance: number;
 }
 
+declare interface Configuration extends Instance {
+}
+
 declare interface PVInstance extends Instance {
 	CFrame: CFrame;
 	Orientation: Vector3;
@@ -3890,6 +3903,7 @@ declare interface ViewportFrame extends GuiObject {
 	InvalidationRevision: number;
 	LightColor: Color3;
 	LightDirection: Vector3;
+	PhysicsEnabled: boolean;
 	ResolutionScale: number;
 	UpdateEveryFrames: number;
 	UpdateMode: Enum.ViewportUpdateMode;
@@ -4979,15 +4993,14 @@ declare interface DataSceneService {
 
 // What carries a tag, which is the half `Instance.AddTag` cannot answer.
 //
-// No `GetInstanceAddedSignal`: nothing records that a tag changed, so a signal
-// here would never fire, and one that never fires reads as a broken engine.
+// The signals fire at the next frame barrier for edits made on this machine,
+// matching the Luau half.
 declare interface CollectionService {
-	// False when the instance carries no tags and when this world's thirty-two
-	// tags are all spoken for.
+	// False only when this world's thirty-two tags are all held by something.
 	AddTag(instance: Instance, tag: string): boolean;
 
 	// The tag's name stays registered afterwards, so `GetAllTags` still lists
-	// one nothing carries.
+	// one nothing carries, until a full table reclaims it.
 	RemoveTag(instance: Instance, tag: string): boolean;
 	HasTag(instance: Instance, tag: string): boolean;
 
@@ -4997,6 +5010,17 @@ declare interface CollectionService {
 
 	GetTags(instance: Instance): string[];
 	GetAllTags(): string[];
+
+	GetInstanceAddedSignal(tag: string): InstanceSignal;
+	GetInstanceRemovedSignal(tag: string): InstanceSignal;
+	readonly TagAdded: TagSignal;
+	readonly TagRemoved: TagSignal;
+}
+
+// `CollectionService.TagAdded` and `TagRemoved`, called with the tag's name.
+declare interface TagSignal {
+	Connect(handler: (tag: string) => void): RBXScriptConnection;
+	Once(handler: (tag: string) => void): RBXScriptConnection;
 }
 
 // JSON, a GUID and a URL escape - and **no `RequestAsync`, `GetAsync` or
@@ -5522,6 +5546,7 @@ declare const game: {
 declare const Instance: {
 	new: {
 		(className: "Folder", parent?: Instance): Folder;
+		(className: "Configuration", parent?: Instance): Configuration;
 		(className: "VectorField2D", parent?: Instance): VectorField2D;
 		(className: "VectorField3D", parent?: Instance): VectorField3D;
 		(className: "GpuParticleField", parent?: Instance): GpuParticleField;

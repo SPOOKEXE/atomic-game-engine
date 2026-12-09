@@ -306,7 +306,7 @@ namespace engine::scene::part_detail {
 					continue;
 				}
 
-				const uint32_t bit = TagsOf(store).Register(core::Name(entry));
+				const uint32_t bit = RegisterTag(store, core::Name(entry), mask);
 				if (bit == 0) {
 					// The table is full. Refused rather than left partly
 					// applied: a filter that silently became "everything" is

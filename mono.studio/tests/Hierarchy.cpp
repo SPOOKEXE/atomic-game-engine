@@ -12,6 +12,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/gui/PlayerGui.hpp>
 #include <engine/gui/Registration.hpp>
+#include <engine/gui/Services.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
@@ -942,4 +943,49 @@ TEST_CASE(
 	CHECK(view.RowOf(source) == HierarchyView::NO_ROW);
 	CHECK_FALSE(view.Holds(source));
 	CHECK(store.Alive(source));
+}
+
+TEST_CASE("hidden services are listed only when the toggle asks", "[studio][hierarchy]") {
+	for (const std::string_view service : studio::HIDDEN_SERVICES) {
+		CHECK(studio::IsHiddenService(service, false));
+		CHECK_FALSE(studio::IsHiddenService(service, true));
+	}
+	CHECK_FALSE(studio::IsHiddenService("Workspace", false));
+	CHECK_FALSE(studio::IsHiddenService("Lighting", false));
+
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	gui::RegisterGuiClasses();
+	Store store("hierarchy_hidden_services");
+	scene::InstallServices(store);
+	gui::InstallGuiServices(store);
+	const Entity characters = store.FindFirstRoot("CharacterService");
+	REQUIRE(characters != NULL_ENTITY);
+	const Entity inside = store.CreateInstance(PartClass(), "TuckedAway");
+	REQUIRE(store.SetParent(inside, characters));
+
+	HierarchyView view;
+	REQUIRE(view.Rebuild(store, Closed()));
+	CHECK(Shows(view, "Workspace"));
+	for (const std::string_view service : studio::HIDDEN_SERVICES) {
+		CHECK_FALSE(Shows(view, service));
+	}
+	// Not listed, but still held, so a selection made from code survives.
+	CHECK(view.Holds(characters));
+	CHECK(view.RowOf(characters) == HierarchyView::NO_ROW);
+
+	// A search does not reach into a hidden service either.
+	REQUIRE(view.Rebuild(store, Closed("TuckedAway")));
+	CHECK(view.Rows().empty());
+	CHECK(view.MatchCount() == 0);
+
+	HierarchyRequest shown = Closed();
+	shown.ShowHiddenServices = true;
+	REQUIRE(view.Rebuild(store, shown));
+	for (const std::string_view service : studio::HIDDEN_SERVICES) {
+		CHECK(Shows(view, service));
+	}
+	shown.Filter = "TuckedAway";
+	REQUIRE(view.Rebuild(store, shown));
+	CHECK(Shows(view, "TuckedAway"));
 }

@@ -73,14 +73,15 @@ TEST_CASE("the service and the instance tag one thing", "[scripting][collection]
 		assert(#tags == 2, 'both tags, got ' .. #tags)
 		assert(tags[1] == 'door' and tags[2] == 'hinge', 'sorted by name')
 
-		-- **`Tags` is a `BasePart` component**, so anything else answers false
-		-- rather than raising. That is `Instance:AddTag`'s answer too, and the
-		-- two must not differ: which classes can be tagged is `scene`'s
-		-- decision and this service does not get a vote.
+		-- Any instance can carry tags, and both spellings agree about a
+		-- container exactly as they do about a part.
 		local folder = Instance.new('Folder')
-		assert(CollectionService:AddTag(folder, 'door') == false, 'a container carries no tags')
-		assert(folder:AddTag('door') == false, 'and says so from the other side too')
-		assert(#CollectionService:GetTags(folder) == 0, 'so it lists none')
+		assert(CollectionService:AddTag(folder, 'door'), 'a container carries a tag')
+		assert(folder:HasTag('door'), 'and says so from the other side too')
+		folder:AddTag('lock')
+		local folderTags = CollectionService:GetTags(folder)
+		assert(#folderTags == 2 and folderTags[1] == 'door' and folderTags[2] == 'lock', 'so it lists both')
+		assert(#CollectionService:GetTagged('door') == 2, 'the part and the folder')
 	)");
 }
 
@@ -158,10 +159,8 @@ TEST_CASE("a tag nothing carries is an empty list", "[scripting][collection]") {
 TEST_CASE("a removed tag leaves the list and stays in the world", "[scripting][collection]") {
 	// **Two answers that look inconsistent and are not.** `GetTagged` drops the
 	// instance immediately, because that is a mask bit. `GetAllTags` keeps the
-	// name forever, because `scene::RemoveTag` never frees a bit - freeing one
-	// would renumber nothing while changing what a mask already stored on
-	// another row means, which is the alias failure `Tagging.hpp` exists to
-	// prevent.
+	// name, because `scene::RemoveTag` never frees a slot - only a full table
+	// reclaims the slots of names nothing holds.
 	Store store = Fresh("collection_remove");
 	const auto runtime = MakeRuntime(store, Language::Luau);
 	REQUIRE(runtime != nullptr);
@@ -210,4 +209,88 @@ TEST_CASE("a destroyed instance leaves the tag list", "[scripting][collection]")
 		assert(#doors == 1, 'the destroyed one is gone, got ' .. #doors)
 		assert(doors[1] == survivor, 'and it is the other one')
 	)");
+}
+
+TEST_CASE("tag signals fire at the barrier in both languages", "[scripting][collection]") {
+	// One pump per language over one log, so the same script shape must hear
+	// the same edges: the added and removed signals filtered by tag, and the
+	// service's TagAdded for a name the world had not seen. What was heard is
+	// kept on an attribute so the next chunk can read it; each JavaScript chunk
+	// is a block because chunks share one global scope.
+	for (const Language language : {Language::Luau, Language::JavaScript}) {
+		INFO((language == Language::Luau ? "Luau" : "JavaScript"));
+		Store store = Fresh("collection_signals");
+		const auto runtime = MakeRuntime(store, language);
+		REQUIRE(runtime != nullptr);
+
+		if (language == Language::Luau) {
+			MustRun(*runtime, R"(
+				workspace:SetAttribute('heard', '')
+				local function note(text)
+					local heard = workspace:GetAttribute('heard')
+					workspace:SetAttribute('heard', heard == '' and text or heard .. ',' .. text)
+				end
+				CollectionService:GetInstanceAddedSignal('door'):Connect(function(instance) note('+' .. instance.Name) end)
+				CollectionService:GetInstanceRemovedSignal('door'):Connect(function(instance) note('-' .. instance.Name) end)
+				CollectionService:GetInstanceAddedSignal('other'):Connect(function() note('wrong tag') end)
+				CollectionService.TagAdded:Connect(function(tag) note('tag ' .. tag) end)
+				local part = Instance.new('Part')
+				part.Name = 'Gate'
+				part.Parent = workspace
+				CollectionService:AddTag(part, 'door')
+				part:AddTag('door')
+				assert(workspace:GetAttribute('heard') == '', 'nothing fires before the barrier')
+			)");
+		} else {
+			MustRun(*runtime, R"({
+				workspace.SetAttribute('heard', '');
+				const note = (text) => {
+					const heard = workspace.GetAttribute('heard');
+					workspace.SetAttribute('heard', heard === '' ? text : heard + ',' + text);
+				};
+				CollectionService.GetInstanceAddedSignal('door').Connect((instance) => note('+' + instance.Name));
+				CollectionService.GetInstanceRemovedSignal('door').Connect((instance) => note('-' + instance.Name));
+				CollectionService.GetInstanceAddedSignal('other').Connect(() => note('wrong tag'));
+				CollectionService.TagAdded.Connect((tag) => note('tag ' + tag));
+				const part = Instance.new('Part');
+				part.Name = 'Gate';
+				part.Parent = workspace;
+				CollectionService.AddTag(part, 'door');
+				part.AddTag('door');
+				if (workspace.GetAttribute('heard') !== '') throw new Error('nothing fires before the barrier');
+			})");
+		}
+
+		runtime->Heartbeat(1.0f / 60.0f);
+
+		if (language == Language::Luau) {
+			MustRun(*runtime, R"(
+				local heard = workspace:GetAttribute('heard')
+				assert(heard == 'tag door,+Gate', 'heard ' .. heard)
+				CollectionService:RemoveTag(workspace.Gate, 'door')
+				workspace:SetAttribute('heard', '')
+			)");
+		} else {
+			MustRun(*runtime, R"({
+				const heard = workspace.GetAttribute('heard');
+				if (heard !== 'tag door,+Gate') throw new Error('heard ' + heard);
+				CollectionService.RemoveTag(workspace.FindFirstChild('Gate'), 'door');
+				workspace.SetAttribute('heard', '');
+			})");
+		}
+
+		runtime->Heartbeat(1.0f / 60.0f);
+
+		if (language == Language::Luau) {
+			MustRun(*runtime, R"(
+				local heard = workspace:GetAttribute('heard')
+				assert(heard == '-Gate', 'heard ' .. heard)
+			)");
+		} else {
+			MustRun(*runtime, R"({
+				const heard = workspace.GetAttribute('heard');
+				if (heard !== '-Gate') throw new Error('heard ' + heard);
+			})");
+		}
+	}
 }

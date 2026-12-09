@@ -246,320 +246,134 @@ namespace {
 	}
 }
 
-TEST_CASE("a project file's tree is read in order", "[studio][rojosync]") {
-	RojoProject project;
-	std::string error;
+TEST_CASE("a project file is read in order and a malformed one is refused", "[studio][rojosync]") {
+	SECTION("a project file's tree is read in order") {
+		RojoProject project;
+		std::string error;
 
-	REQUIRE(ParseRojoProject(PROJECT, project, error));
-	CHECK(error.empty());
-	CHECK(project.Name == "Example");
+		REQUIRE(ParseRojoProject(PROJECT, project, error));
+		CHECK(error.empty());
+		CHECK(project.Name == "Example");
 
-	// **Order is kept.** Two syncs of one file have to create instances in one
-	// order or their entity ids differ, and an id that moves is a saved
-	// reference pointing somewhere else.
-	REQUIRE(project.Tree.Children.size() == 2);
-	CHECK(project.Tree.Children[0].Name == "ReplicatedStorage");
-	CHECK(project.Tree.Children[1].Name == "ServerScriptService");
+		// **Order is kept.** Two syncs of one file have to create instances in one
+		// order or their entity ids differ, and an id that moves is a saved
+		// reference pointing somewhere else.
+		REQUIRE(project.Tree.Children.size() == 2);
+		CHECK(project.Tree.Children[0].Name == "ReplicatedStorage");
+		CHECK(project.Tree.Children[1].Name == "ServerScriptService");
 
-	// `$className` and `$path` are directives, not children.
-	REQUIRE(project.Tree.Children[0].Children.size() == 1);
-	CHECK(project.Tree.Children[0].Children[0].Name == "Shared");
-	CHECK(project.Tree.Children[0].Children[0].Path == "src/shared");
+		// `$className` and `$path` are directives, not children.
+		REQUIRE(project.Tree.Children[0].Children.size() == 1);
+		CHECK(project.Tree.Children[0].Children[0].Name == "Shared");
+		CHECK(project.Tree.Children[0].Children[0].Path == "src/shared");
+	}
+
+	SECTION("a document with no tree is refused") {
+		// The direction to fail in: reading a `package.json` as a project file has
+		// to say so rather than building an empty world and calling it a sync.
+		RojoProject project;
+		std::string error;
+
+		CHECK_FALSE(ParseRojoProject(R"({"name": "no tree here"})", project, error));
+		CHECK_FALSE(error.empty());
+	}
+
+	SECTION("malformed json is refused rather than half-read") {
+		RojoProject project;
+		std::string error;
+
+		CHECK_FALSE(ParseRojoProject("{ this is not json", project, error));
+		CHECK_FALSE(error.empty());
+	}
 }
 
-TEST_CASE("a document with no tree is refused", "[studio][rojosync]") {
-	// The direction to fail in: reading a `package.json` as a project file has
-	// to say so rather than building an empty world and calling it a sync.
-	RojoProject project;
-	std::string error;
+TEST_CASE(
+	"a missing path or unknown class is reported and a resync does not duplicate", "[studio][rojosync]"
+) {
+	SECTION("a path the project names and disk does not have is reported") {
+		// **Reported, not fatal.** A project commonly names `Packages` before
+		// anything has installed one, and refusing the other nine tenths over it
+		// would make the feature unusable on a fresh clone.
+		Tree tree;
+		Store store("rojo_test");
+		engine::scene::EnsureClassTree();
 
-	CHECK_FALSE(ParseRojoProject(R"({"name": "no tree here"})", project, error));
-	CHECK_FALSE(error.empty());
-}
+		RojoProject project;
+		std::string error;
+		REQUIRE(ParseRojoProject(
+			R"({"name":"E","tree":{"$className":"DataModel",
+			    "ReplicatedStorage":{"$className":"ReplicatedStorage",
+			      "Shared":{"$className":"Folder","$path":"src/shared"},
+			      "Packages":{"$className":"Folder","$path":"Packages"}}}})",
+			project,
+			error
+		));
 
-TEST_CASE("malformed json is refused rather than half-read", "[studio][rojosync]") {
-	RojoProject project;
-	std::string error;
+		RojoSyncReport report;
+		REQUIRE(SyncRojoProject(project, tree.Root, store, report, error));
 
-	CHECK_FALSE(ParseRojoProject("{ this is not json", project, error));
-	CHECK_FALSE(error.empty());
-}
+		// The present half built, and the absent half named.
+		CHECK(report.Instances > 0);
+		REQUIRE(report.Missing.size() == 1);
+		CHECK(report.Missing.front() == "Packages");
+	}
 
-TEST_CASE("a directory becomes a folder and its scripts become scripts", "[studio][rojosync]") {
-	Tree tree;
-	Store store("rojo_test");
-	engine::scene::EnsureClassTree();
+	SECTION("a class this engine does not have becomes a folder, and says so") {
+		Tree tree;
+		Store store("rojo_test");
+		engine::scene::EnsureClassTree();
 
-	RojoProject project;
-	std::string error;
-	REQUIRE(ParseRojoProject(PROJECT, project, error));
+		// **`Chat` rather than `Teams`, which this engine gained at v0.15.** The
+		// case needs a class Roblox has and this build does not, so the example has
+		// to move every time one of them lands - which is the point of the test
+		// rather than an annoyance with it.
+		RojoProject project;
+		std::string error;
+		REQUIRE(ParseRojoProject(
+			R"({"name":"E","tree":{"$className":"DataModel",
+			    "Chat":{"$className":"Chat"}}})",
+			project,
+			error
+		));
 
-	RojoSyncReport report;
-	REQUIRE(SyncRojoProject(project, tree.Root, store, report, error));
-	INFO(error);
+		RojoSyncReport report;
+		REQUIRE(SyncRojoProject(project, tree.Root, store, report, error));
 
-	const Entity replicated = store.FindFirstRoot("ReplicatedStorage");
-	REQUIRE(replicated != NULL_ENTITY);
+		const Entity chat = store.FindFirstRoot("Chat");
+		REQUIRE(chat != NULL_ENTITY);
+		CHECK(store.ClassOf(chat) == studio::FolderClass());
 
-	const Entity shared = Child(store, replicated, "Shared");
-	REQUIRE(shared != NULL_ENTITY);
+		// Substituted, not silently - an author whose `Chat` behaves like a folder
+		// needs to be told rather than left to work it out.
+		CHECK_FALSE(report.Notes.empty());
+	}
 
-	// **A plain `.luau` is a `ModuleScript`, not a `Script`.** Only the suffixed
-	// files are programs a host runs; everything else in a project is something
-	// a program requires, and mapping them all to `Script` would make a synced
-	// project execute every library it contains.
-	const Entity util = Child(store, shared, "Util");
-	REQUIRE(util != NULL_ENTITY);
-	CHECK(store.ClassOf(util) == engine::ecs::Classes::Find(Name("ModuleScript")));
+	SECTION("syncing twice does not duplicate the tree") {
+		// **`InstallServices` has already put `Workspace` and the rest in the
+		// world.** A sync that made a second `ReplicatedStorage` beside the real one
+		// would produce a tree where half the game cannot find the other half.
+		Tree tree;
+		Store store("rojo_test");
+		engine::scene::EnsureClassTree();
 
-	// A subdirectory is a folder, and its scripts hang under it rather than
-	// being flattened into the parent.
-	const Entity state = Child(store, shared, "State");
-	REQUIRE(state != NULL_ENTITY);
-	CHECK(Child(store, state, "Machine") != NULL_ENTITY);
+		RojoProject project;
+		std::string error;
+		REQUIRE(ParseRojoProject(PROJECT, project, error));
 
-	// And nothing was flattened: `Machine` is under `State`, not under `Shared`.
-	CHECK(Child(store, shared, "Machine") == NULL_ENTITY);
+		RojoSyncReport first;
+		REQUIRE(SyncRojoProject(project, tree.Root, store, first, error));
 
-	// Relative source keys resolve from the project's folder, whatever the
-	// working directory, once the cache has nothing for them.
-	const auto *root = store.Resource<engine::script::SourceRoot>();
-	REQUIRE(root != nullptr);
-	CHECK(std::filesystem::path(root->Directory) == std::filesystem::absolute(tree.Root).lexically_normal());
-	store.RemoveResource<engine::script::SourceCache>();
-	std::string text;
-	CHECK(engine::script::ReadSource(store, engine::script::ActiveSourceOf(store, util), text, error));
-	CHECK_FALSE(text.empty());
-}
+		size_t roots = 0;
+		store.EachRoot([&roots](Entity) { roots++; });
 
-TEST_CASE("init.luau makes the directory itself the script", "[studio][rojosync]") {
-	// **The convention that looks like a special case and is not.** Without it a
-	// module with sub-modules would be a folder beside a script and every path
-	// in the project would gain a level.
-	Tree tree;
-	Store store("rojo_test");
-	engine::scene::EnsureClassTree();
+		RojoSyncReport second;
+		REQUIRE(SyncRojoProject(project, tree.Root, store, second, error));
 
-	RojoProject project;
-	std::string error;
-	REQUIRE(ParseRojoProject(PROJECT, project, error));
+		size_t after = 0;
+		store.EachRoot([&after](Entity) { after++; });
 
-	RojoSyncReport report;
-	REQUIRE(SyncRojoProject(project, tree.Root, store, report, error));
-
-	const Entity shared = Child(store, store.FindFirstRoot("ReplicatedStorage"), "Shared");
-	REQUIRE(shared != NULL_ENTITY);
-
-	const Entity config = Child(store, shared, "Config");
-	REQUIRE(config != NULL_ENTITY);
-
-	// It is a module, not a folder - and it kept its children. `init` is how a
-	// module gets children, not how a folder becomes a program.
-	CHECK(store.ClassOf(config) == engine::ecs::Classes::Find(Name("ModuleScript")));
-	CHECK(Child(store, config, "Values") != NULL_ENTITY);
-
-	// The `init.luau` did not also appear as a child called `init`.
-	CHECK(Child(store, config, "init") == NULL_ENTITY);
-}
-
-TEST_CASE("a .client suffix makes a LocalScript", "[studio][rojosync]") {
-	// The intent is in the file name, which is Rojo's convention - and a rule
-	// based on which folder it sat in would disagree with the same file moved.
-	Tree tree;
-	Store store("rojo_test");
-	engine::scene::EnsureClassTree();
-
-	RojoProject project;
-	std::string error;
-	REQUIRE(ParseRojoProject(
-		R"({"name":"E","tree":{"$className":"DataModel",
-		    "StarterPlayer":{"$className":"StarterPlayer",
-		      "Client":{"$className":"Folder","$path":"src/client"}}}})",
-		project,
-		error
-	));
-
-	RojoSyncReport report;
-	REQUIRE(SyncRojoProject(project, tree.Root, store, report, error));
-
-	const Entity client = Child(store, store.FindFirstRoot("StarterPlayer"), "Client");
-	REQUIRE(client != NULL_ENTITY);
-
-	// Named without the suffix, and a `LocalScript` rather than a `Script`.
-	const Entity hud = Child(store, client, "Hud");
-	REQUIRE(hud != NULL_ENTITY);
-	CHECK(store.ClassOf(hud) == engine::ecs::Classes::Find(Name("LocalScript")));
-}
-
-TEST_CASE("a .server suffix makes a Script", "[studio][rojosync]") {
-	Tree tree;
-	Store store("rojo_test");
-	engine::scene::EnsureClassTree();
-
-	RojoProject project;
-	std::string error;
-	REQUIRE(ParseRojoProject(PROJECT, project, error));
-
-	RojoSyncReport report;
-	REQUIRE(SyncRojoProject(project, tree.Root, store, report, error));
-
-	const Entity server = Child(store, store.FindFirstRoot("ServerScriptService"), "Server");
-	REQUIRE(server != NULL_ENTITY);
-
-	const Entity boot = Child(store, server, "Boot");
-	REQUIRE(boot != NULL_ENTITY);
-	CHECK(store.ClassOf(boot) == engine::ecs::Classes::Find(Name("Script")));
-}
-
-TEST_CASE("a script's text is staged where the runtime will look", "[studio][rojosync]") {
-	// **The reason a synced project runs without anything being copied.** A Rojo
-	// project lives wherever its author keeps it, which is not under the assets
-	// root - and `ReadSource` checks the world's own table first.
-	Tree tree;
-	Store store("rojo_test");
-	engine::scene::EnsureClassTree();
-
-	RojoProject project;
-	std::string error;
-	REQUIRE(ParseRojoProject(PROJECT, project, error));
-
-	RojoSyncReport report;
-	REQUIRE(SyncRojoProject(project, tree.Root, store, report, error));
-
-	const auto *cache = store.Resource<engine::script::SourceCache>();
-	REQUIRE(cache != nullptr);
-
-	const std::string *text = cache->Find(Name("src/shared/Util.luau"));
-	REQUIRE(text != nullptr);
-	CHECK(*text == "return {}\n");
-}
-
-TEST_CASE("a path the project names and disk does not have is reported", "[studio][rojosync]") {
-	// **Reported, not fatal.** A project commonly names `Packages` before
-	// anything has installed one, and refusing the other nine tenths over it
-	// would make the feature unusable on a fresh clone.
-	Tree tree;
-	Store store("rojo_test");
-	engine::scene::EnsureClassTree();
-
-	RojoProject project;
-	std::string error;
-	REQUIRE(ParseRojoProject(
-		R"({"name":"E","tree":{"$className":"DataModel",
-		    "ReplicatedStorage":{"$className":"ReplicatedStorage",
-		      "Shared":{"$className":"Folder","$path":"src/shared"},
-		      "Packages":{"$className":"Folder","$path":"Packages"}}}})",
-		project,
-		error
-	));
-
-	RojoSyncReport report;
-	REQUIRE(SyncRojoProject(project, tree.Root, store, report, error));
-
-	// The present half built, and the absent half named.
-	CHECK(report.Instances > 0);
-	REQUIRE(report.Missing.size() == 1);
-	CHECK(report.Missing.front() == "Packages");
-}
-
-TEST_CASE("a class this engine does not have becomes a folder, and says so", "[studio][rojosync]") {
-	Tree tree;
-	Store store("rojo_test");
-	engine::scene::EnsureClassTree();
-
-	// **`Chat` rather than `Teams`, which this engine gained at v0.15.** The
-	// case needs a class Roblox has and this build does not, so the example has
-	// to move every time one of them lands - which is the point of the test
-	// rather than an annoyance with it.
-	RojoProject project;
-	std::string error;
-	REQUIRE(ParseRojoProject(
-		R"({"name":"E","tree":{"$className":"DataModel",
-		    "Chat":{"$className":"Chat"}}})",
-		project,
-		error
-	));
-
-	RojoSyncReport report;
-	REQUIRE(SyncRojoProject(project, tree.Root, store, report, error));
-
-	const Entity chat = store.FindFirstRoot("Chat");
-	REQUIRE(chat != NULL_ENTITY);
-	CHECK(store.ClassOf(chat) == studio::FolderClass());
-
-	// Substituted, not silently - an author whose `Chat` behaves like a folder
-	// needs to be told rather than left to work it out.
-	CHECK_FALSE(report.Notes.empty());
-}
-
-TEST_CASE("syncing twice does not duplicate the tree", "[studio][rojosync]") {
-	// **`InstallServices` has already put `Workspace` and the rest in the
-	// world.** A sync that made a second `ReplicatedStorage` beside the real one
-	// would produce a tree where half the game cannot find the other half.
-	Tree tree;
-	Store store("rojo_test");
-	engine::scene::EnsureClassTree();
-
-	RojoProject project;
-	std::string error;
-	REQUIRE(ParseRojoProject(PROJECT, project, error));
-
-	RojoSyncReport first;
-	REQUIRE(SyncRojoProject(project, tree.Root, store, first, error));
-
-	size_t roots = 0;
-	store.EachRoot([&roots](Entity) { roots++; });
-
-	RojoSyncReport second;
-	REQUIRE(SyncRojoProject(project, tree.Root, store, second, error));
-
-	size_t after = 0;
-	store.EachRoot([&after](Entity) { after++; });
-
-	CHECK(after == roots);
-}
-
-TEST_CASE("the three script classes come from the three file shapes", "[studio][rojosync]") {
-	// **The mapping in one case, because it is the whole contract with Rojo.**
-	// Getting any row of this wrong is a project that runs the wrong half of
-	// itself, and nothing about the tree would look unusual.
-	Tree tree;
-	Store store("rojo_test");
-	engine::scene::EnsureClassTree();
-
-	RojoProject project;
-	std::string error;
-	REQUIRE(ParseRojoProject(
-		R"({"name":"E","tree":{"$className":"DataModel",
-		    "ReplicatedStorage":{"$className":"ReplicatedStorage",
-		      "Shared":{"$className":"Folder","$path":"src/shared"}},
-		    "ServerScriptService":{"$className":"ServerScriptService",
-		      "Server":{"$className":"Folder","$path":"src/server"}},
-		    "StarterPlayer":{"$className":"StarterPlayer",
-		      "Client":{"$className":"Folder","$path":"src/client"}}}})",
-		project,
-		error
-	));
-
-	RojoSyncReport report;
-	REQUIRE(SyncRojoProject(project, tree.Root, store, report, error));
-
-	const auto classOf = [&](Entity parent, const char *name) {
-		const Entity found = Child(store, parent, name);
-		REQUIRE(found != NULL_ENTITY);
-		return store.ClassOf(found);
-	};
-
-	const Entity shared = Child(store, store.FindFirstRoot("ReplicatedStorage"), "Shared");
-	const Entity server = Child(store, store.FindFirstRoot("ServerScriptService"), "Server");
-	const Entity client = Child(store, store.FindFirstRoot("StarterPlayer"), "Client");
-	REQUIRE(shared != NULL_ENTITY);
-	REQUIRE(server != NULL_ENTITY);
-	REQUIRE(client != NULL_ENTITY);
-
-	CHECK(classOf(shared, "Util") == engine::ecs::Classes::Find(Name("ModuleScript")));
-	CHECK(classOf(server, "Boot") == engine::ecs::Classes::Find(Name("Script")));
-	CHECK(classOf(client, "Hud") == engine::ecs::Classes::Find(Name("LocalScript")));
+		CHECK(after == roots);
+	}
 }
 
 // --- the rest of Rojo's file table -------------------------------------------
@@ -641,106 +455,6 @@ namespace {
 		}
 		return false;
 	}
-}
-
-TEST_CASE("each init form decides what its directory becomes", "[studio][rojosync]") {
-	MappingTree tree;
-	Store store("rojo_mapping");
-	engine::scene::EnsureClassTree();
-
-	RojoProject project;
-	std::string error;
-	REQUIRE(ParseRojoProject(MAPPING_PROJECT, project, error));
-
-	RojoSyncReport report;
-	REQUIRE(SyncRojoProject(project, tree.Root, store, report, error));
-
-	// `$path` maps a directory's *contents* into the node, so these sit
-	// directly under `Shared` rather than under an extra `src` level.
-	const Entity src = Child(store, store.FindFirstRoot("ReplicatedStorage"), "Shared");
-	REQUIRE(src != NULL_ENTITY);
-
-	// The directory *is* the script, and it keeps its children - which is the
-	// whole reason Rojo has the convention.
-	const Entity module = Child(store, src, "Module");
-	REQUIRE(module != NULL_ENTITY);
-	CHECK(store.ClassOf(module) == engine::ecs::Classes::Find(Name("ModuleScript")));
-	CHECK(Child(store, module, "Leaf") != NULL_ENTITY);
-
-	// **The suffix decides the class.** These two were the bug: without the
-	// init family they were plain `Folder`s holding a script called `init`.
-	const Entity server = Child(store, src, "Server");
-	REQUIRE(server != NULL_ENTITY);
-	CHECK(store.ClassOf(server) == engine::ecs::Classes::Find(Name("Script")));
-	CHECK(Child(store, server, "init") == NULL_ENTITY);
-
-	const Entity client = Child(store, src, "Client");
-	REQUIRE(client != NULL_ENTITY);
-	CHECK(store.ClassOf(client) == engine::ecs::Classes::Find(Name("LocalScript")));
-
-	// `.lua` is accepted wherever `.luau` is.
-	const Entity legacy = Child(store, src, "Legacy");
-	REQUIRE(legacy != NULL_ENTITY);
-	CHECK(store.ClassOf(legacy) == engine::ecs::Classes::Find(Name("ModuleScript")));
-}
-
-TEST_CASE("a directory with two init files picks one and says so", "[studio][rojosync]") {
-	MappingTree tree;
-	Store store("rojo_mapping");
-	engine::scene::EnsureClassTree();
-
-	RojoProject project;
-	std::string error;
-	REQUIRE(ParseRojoProject(MAPPING_PROJECT, project, error));
-
-	RojoSyncReport report;
-	REQUIRE(SyncRojoProject(project, tree.Root, store, report, error));
-
-	const Entity src = Child(store, store.FindFirstRoot("ReplicatedStorage"), "Shared");
-	const Entity both = Child(store, src, "Both");
-	REQUIRE(both != NULL_ENTITY);
-
-	// The order is fixed and written down - module, then server, then client -
-	// so the class does not depend on which name sorts first.
-	CHECK(store.ClassOf(both) == engine::ecs::Classes::Find(Name("ModuleScript")));
-
-	// And the one it ignored is neither silently dropped nor a child called
-	// `init`.
-	CHECK(Child(store, both, "init") == NULL_ENTITY);
-	CHECK(Noted(report, "more than one init file"));
-}
-
-TEST_CASE("a file Rojo's table says nothing about is named as one", "[studio][rojosync]") {
-	MappingTree tree;
-	Store store("rojo_mapping");
-	engine::scene::EnsureClassTree();
-
-	RojoProject project;
-	std::string error;
-	REQUIRE(ParseRojoProject(MAPPING_PROJECT, project, error));
-
-	RojoSyncReport report;
-	REQUIRE(SyncRojoProject(project, tree.Root, store, report, error));
-
-	// **"not a script" is now only said about files that really are noise**, and
-	// that is the change v0.15 made rather than a weakening: while a mapping was
-	// unbuilt this note had to distinguish a stray `.DS_Store` from an `.rbxmx`
-	// Rojo maps, and with the table complete there is nothing left to
-	// distinguish it from.
-	CHECK(Noted(report, "Readme.md is not a script"));
-
-	// **And the ones that are built are not reported at all**, which is the
-	// half of this case that would go stale silently: a mapping that stopped
-	// working would come back as a note, and a note nobody asserts the absence
-	// of is a regression nobody sees. `.rbxm` moved into this list at v0.15 and
-	// `.rbxmx` moved into it in the same version.
-	CHECK_FALSE(Noted(report, "Legacy.rbxmx is"));
-	CHECK_FALSE(Noted(report, "Crate.rbxm is"));
-	CHECK_FALSE(Noted(report, "Notes.txt is"));
-	CHECK_FALSE(Noted(report, "Strings.csv is"));
-	CHECK_FALSE(Noted(report, "Thing.model.json is"));
-	CHECK_FALSE(Noted(report, "Leaf.meta.json is"));
-	CHECK_FALSE(Noted(report, "Data.json is"));
 }
 
 // --- the rest of the table ----------------------------------------------------
@@ -897,210 +611,374 @@ list = [1, 2, 3]
 	}
 }
 
-TEST_CASE("a model file builds its class, its properties and its children", "[studio][rojosync]") {
-	TableTree tree;
-	Store store("rojo_table");
-	engine::scene::EnsureClassTree();
+TEST_CASE("nested projects and packages are followed without cycles", "[studio][rojosync]") {
+	SECTION("a nested project is followed, and a cycle in one is not") {
+		TableTree tree;
+		Store store("rojo_table");
+		engine::scene::EnsureClassTree();
 
-	RojoSyncReport report;
-	const Entity shared = SyncTable(store, tree, report);
+		RojoSyncReport report;
+		const Entity shared = SyncTable(store, tree, report);
 
-	const Entity crate = Child(store, shared, "Crate");
-	REQUIRE(crate != NULL_ENTITY);
-	CHECK(store.ClassOf(crate) == engine::ecs::Classes::Find(Name("Part")));
+		// The nested project's own tree, built under the folder that held it.
+		const Entity package = Child(store, shared, "Package");
+		REQUIRE(package != NULL_ENTITY);
 
-	// **The properties are read back off the store**, not off the document - a
-	// version that parsed them and never wrote them passes any check that only
-	// looks at the tree.
-	bool anchored = false;
-	REQUIRE(store.GetProperty(crate, Name("Anchored"), &anchored, sizeof(anchored)));
-	CHECK(anchored);
+		const Entity inner = Child(store, package, "Inner");
+		REQUIRE(inner != NULL_ENTITY);
+		CHECK(Child(store, inner, "Helper") != NULL_ENTITY);
 
-	float transparency = 0.0f;
-	REQUIRE(store.GetProperty(crate, Name("Transparency"), &transparency, sizeof(transparency)));
-	CHECK(transparency == 0.5f);
+		// **A project that includes itself terminates and says so**, which is the
+		// case that recurses until the stack runs out without the check - a crash
+		// with no line number, from a file somebody copy-pasted a `$path` into.
+		CHECK(Mentioned(report, "includes itself"));
+	}
 
-	// Both spellings Rojo has used: an array for `Size`, named parts for `Color`.
-	engine::core::Vector3 size;
-	REQUIRE(store.GetProperty(crate, Name("Size"), &size, sizeof(size)));
-	CHECK(size.X == 4.0f);
-	CHECK(size.Z == 2.0f);
+	SECTION("a package's project replaces its folder rather than joining it") {
+		TableTree tree;
+		Store store("rojo_table");
+		engine::scene::EnsureClassTree();
 
-	engine::core::Color3 colour;
-	REQUIRE(store.GetProperty(crate, Name("Color"), &colour, sizeof(colour)));
-	CHECK(colour.R == 1.0f);
-	CHECK(colour.G == 0.0f);
+		RojoSyncReport report;
+		const Entity shared = SyncTable(store, tree, report);
 
-	CHECK(Child(store, crate, "Lid") != NULL_ENTITY);
+		const Entity wally = Child(store, shared, "Wally");
+		REQUIRE(wally != NULL_ENTITY);
+
+		// **The root `$path` is built into the including node.** A package's project
+		// file is a root with a path and no children, so a sync that only walked the
+		// children built nothing at all - and the modules a game requires by name
+		// were simply absent, which reads as a broken package rather than as a
+		// missing rule.
+		REQUIRE(Child(store, wally, "Module") != NULL_ENTITY);
+		REQUIRE(Child(store, Child(store, wally, "Inner"), "Deep") != NULL_ENTITY);
+
+		// **And the folder beside it is not walked.** `lib/` reached the tree under
+		// the package's own name, so a `lib` folder here would be the second copy -
+		// two `ModuleScript`s of one file, which are two modules with two states.
+		CHECK(Child(store, wally, "lib") == NULL_ENTITY);
+
+		// The package's tests are outside its `$path` and are not a game's problem.
+		// Building them would put a test framework's requires into a shipped place.
+		CHECK(Child(store, wally, "test") == NULL_ENTITY);
+		CHECK(Child(store, wally, "Spec") == NULL_ENTITY);
+	}
 }
 
-TEST_CASE("a meta.json patches the instance its sibling built", "[studio][rojosync]") {
-	TableTree tree;
-	Store store("rojo_table");
-	engine::scene::EnsureClassTree();
+TEST_CASE("directories and script files build the tree Rojo describes", "[studio][rojosync]") {
+	SECTION("a directory becomes a folder and its scripts become scripts") {
+		Tree tree;
+		Store store("rojo_test");
+		engine::scene::EnsureClassTree();
 
-	RojoSyncReport report;
-	const Entity shared = SyncTable(store, tree, report);
+		RojoProject project;
+		std::string error;
+		REQUIRE(ParseRojoProject(PROJECT, project, error));
 
-	const Entity widget = Child(store, shared, "Widget");
-	REQUIRE(widget != NULL_ENTITY);
+		RojoSyncReport report;
+		REQUIRE(SyncRojoProject(project, tree.Root, store, report, error));
+		INFO(error);
 
-	bool disabled = false;
-	REQUIRE(store.GetProperty(widget, Name("Disabled"), &disabled, sizeof(disabled)));
-	CHECK(disabled);
+		const Entity replicated = store.FindFirstRoot("ReplicatedStorage");
+		REQUIRE(replicated != NULL_ENTITY);
 
-	// **And the sidecar is not an instance of its own.** A `.meta.json` that
-	// became a node would put a `Widget` folder beside the script it was
-	// describing.
-	CHECK(Child(store, shared, "Widget.meta") == NULL_ENTITY);
-	CHECK(Child(store, shared, "Widget.meta.json") == NULL_ENTITY);
-}
+		const Entity shared = Child(store, replicated, "Shared");
+		REQUIRE(shared != NULL_ENTITY);
 
-TEST_CASE("a json file becomes a module whose source compiles", "[studio][rojosync]") {
-	TableTree tree;
-	Store store("rojo_table");
-	engine::scene::EnsureClassTree();
+		// **A plain `.luau` is a `ModuleScript`, not a `Script`.** Only the suffixed
+		// files are programs a host runs; everything else in a project is something
+		// a program requires, and mapping them all to `Script` would make a synced
+		// project execute every library it contains.
+		const Entity util = Child(store, shared, "Util");
+		REQUIRE(util != NULL_ENTITY);
+		CHECK(store.ClassOf(util) == engine::ecs::Classes::Find(Name("ModuleScript")));
 
-	RojoSyncReport report;
-	const Entity shared = SyncTable(store, tree, report);
+		// A subdirectory is a folder, and its scripts hang under it rather than
+		// being flattened into the parent.
+		const Entity state = Child(store, shared, "State");
+		REQUIRE(state != NULL_ENTITY);
+		CHECK(Child(store, state, "Machine") != NULL_ENTITY);
 
-	const Entity data = Child(store, shared, "Data");
-	REQUIRE(data != NULL_ENTITY);
-	CHECK(store.ClassOf(data) == engine::ecs::Classes::Find(Name("ModuleScript")));
+		// And nothing was flattened: `Machine` is under `State`, not under `Shared`.
+		CHECK(Child(store, shared, "Machine") == NULL_ENTITY);
 
-	const auto *cache = store.Resource<engine::script::SourceCache>();
-	REQUIRE(cache != nullptr);
+		// Relative source keys resolve from the project's folder, whatever the
+		// working directory, once the cache has nothing for them.
+		const auto *root = store.Resource<engine::script::SourceRoot>();
+		REQUIRE(root != nullptr);
+		CHECK(
+			std::filesystem::path(root->Directory) == std::filesystem::absolute(tree.Root).lexically_normal()
+		);
+		store.RemoveResource<engine::script::SourceCache>();
+		std::string text;
+		CHECK(engine::script::ReadSource(store, engine::script::ActiveSourceOf(store, util), text, error));
+		CHECK_FALSE(text.empty());
+	}
 
-	const std::string *staged = cache->Find(Name("src/Data.json"));
-	REQUIRE(staged != nullptr);
-	const std::string_view source = *staged;
+	SECTION("init.luau makes the directory itself the script") {
+		// **The convention that looks like a special case and is not.** Without it a
+		// module with sub-modules would be a folder beside a script and every path
+		// in the project would gain a level.
+		Tree tree;
+		Store store("rojo_test");
+		engine::scene::EnsureClassTree();
 
-	// **A key that is not an identifier has to be bracketed**, or the chunk is a
-	// syntax error - which is the failure a round trip through a table would not
-	// have caught, because the table is never built.
-	CHECK(source.find("[\"not-an-identifier\"]") != std::string_view::npos);
+		RojoProject project;
+		std::string error;
+		REQUIRE(ParseRojoProject(PROJECT, project, error));
 
-	// **And the small number has to survive.** `std::to_string` is `%f`, so 1e-8
-	// would have been written as "0.000000" and read back as zero.
-	CHECK(source.find("1e-08") != std::string_view::npos);
+		RojoSyncReport report;
+		REQUIRE(SyncRojoProject(project, tree.Root, store, report, error));
 
-	// The run is what proves it: a chunk that does not compile fails here.
-	const auto runtime = MakeRuntime(store, engine::script::Language::Luau);
-	INFO(source);
-	REQUIRE(runtime->Run(
-		// **Through the service, because a bare chunk has no `script`.** That
-		// global is written onto the thread by `RunInstance`, and this chunk is
-		// not a script instance - the module it wants is still reachable the way
-		// any script would reach one in another container.
-		"local shared = game:GetService('ReplicatedStorage').Shared\n"
-		"local data = require(shared.Data)\n"
-		"assert(data.plain == 1, 'plain')\n"
-		"assert(data['not-an-identifier'] == true, 'bracketed key')\n"
-		"assert(data.quoted == 'a \"quoted\" word', 'escaped quote')\n"
-		"assert(data.tiny > 0, 'the small number was rounded away')\n"
-		"assert(data.nested.list[2] == 2, 'nested')\n",
-		"table-test"
-	));
-}
+		const Entity shared = Child(store, store.FindFirstRoot("ReplicatedStorage"), "Shared");
+		REQUIRE(shared != NULL_ENTITY);
 
-TEST_CASE("a text file becomes the instance that holds it", "[studio][rojosync]") {
-	TableTree tree;
-	Store store("rojo_table");
-	engine::scene::EnsureClassTree();
+		const Entity config = Child(store, shared, "Config");
+		REQUIRE(config != NULL_ENTITY);
 
-	RojoSyncReport report;
-	const Entity shared = SyncTable(store, tree, report);
+		// It is a module, not a folder - and it kept its children. `init` is how a
+		// module gets children, not how a folder becomes a program.
+		CHECK(store.ClassOf(config) == engine::ecs::Classes::Find(Name("ModuleScript")));
+		CHECK(Child(store, config, "Values") != NULL_ENTITY);
 
-	const Entity notes = Child(store, shared, "Notes");
-	REQUIRE(notes != NULL_ENTITY);
-	CHECK(store.ClassOf(notes) == engine::ecs::Classes::Find(Name("StringValue")));
+		// The `init.luau` did not also appear as a child called `init`.
+		CHECK(Child(store, config, "init") == NULL_ENTITY);
+	}
 
-	std::string held;
-	REQUIRE(store.GetProperty(notes, Name("Value"), &held, sizeof(held)));
-	CHECK(held == "some text\n");
+	SECTION("a .client suffix makes a LocalScript") {
+		// The intent is in the file name, which is Rojo's convention - and a rule
+		// based on which folder it sat in would disagree with the same file moved.
+		Tree tree;
+		Store store("rojo_test");
+		engine::scene::EnsureClassTree();
 
-	const Entity strings = Child(store, shared, "Strings");
-	REQUIRE(strings != NULL_ENTITY);
-	CHECK(store.ClassOf(strings) == engine::ecs::Classes::Find(Name("LocalizationTable")));
+		RojoProject project;
+		std::string error;
+		REQUIRE(ParseRojoProject(
+			R"({"name":"E","tree":{"$className":"DataModel",
+			    "StarterPlayer":{"$className":"StarterPlayer",
+			      "Client":{"$className":"Folder","$path":"src/client"}}}})",
+			project,
+			error
+		));
 
-	REQUIRE(store.GetProperty(strings, Name("Value"), &held, sizeof(held)));
-	CHECK(held.find("hello,Hello") != std::string::npos);
+		RojoSyncReport report;
+		REQUIRE(SyncRojoProject(project, tree.Root, store, report, error));
 
-	// Both are a `ValueBase`, which is the question a script would ask.
-	CHECK(store.IsA(notes, engine::ecs::Classes::Find(Name("ValueBase"))));
-	CHECK(store.IsA(strings, engine::ecs::Classes::Find(Name("ValueBase"))));
-}
+		const Entity client = Child(store, store.FindFirstRoot("StarterPlayer"), "Client");
+		REQUIRE(client != NULL_ENTITY);
 
-TEST_CASE("a nested project is followed, and a cycle in one is not", "[studio][rojosync]") {
-	TableTree tree;
-	Store store("rojo_table");
-	engine::scene::EnsureClassTree();
+		// Named without the suffix, and a `LocalScript` rather than a `Script`.
+		const Entity hud = Child(store, client, "Hud");
+		REQUIRE(hud != NULL_ENTITY);
+		CHECK(store.ClassOf(hud) == engine::ecs::Classes::Find(Name("LocalScript")));
+	}
 
-	RojoSyncReport report;
-	const Entity shared = SyncTable(store, tree, report);
+	SECTION("a .server suffix makes a Script") {
+		Tree tree;
+		Store store("rojo_test");
+		engine::scene::EnsureClassTree();
 
-	// The nested project's own tree, built under the folder that held it.
-	const Entity package = Child(store, shared, "Package");
-	REQUIRE(package != NULL_ENTITY);
+		RojoProject project;
+		std::string error;
+		REQUIRE(ParseRojoProject(PROJECT, project, error));
 
-	const Entity inner = Child(store, package, "Inner");
-	REQUIRE(inner != NULL_ENTITY);
-	CHECK(Child(store, inner, "Helper") != NULL_ENTITY);
+		RojoSyncReport report;
+		REQUIRE(SyncRojoProject(project, tree.Root, store, report, error));
 
-	// **A project that includes itself terminates and says so**, which is the
-	// case that recurses until the stack runs out without the check - a crash
-	// with no line number, from a file somebody copy-pasted a `$path` into.
-	CHECK(Mentioned(report, "includes itself"));
-}
+		const Entity server = Child(store, store.FindFirstRoot("ServerScriptService"), "Server");
+		REQUIRE(server != NULL_ENTITY);
 
-TEST_CASE("a package's project replaces its folder rather than joining it", "[studio][rojosync]") {
-	TableTree tree;
-	Store store("rojo_table");
-	engine::scene::EnsureClassTree();
+		const Entity boot = Child(store, server, "Boot");
+		REQUIRE(boot != NULL_ENTITY);
+		CHECK(store.ClassOf(boot) == engine::ecs::Classes::Find(Name("Script")));
+	}
 
-	RojoSyncReport report;
-	const Entity shared = SyncTable(store, tree, report);
+	SECTION("a script's text is staged where the runtime will look") {
+		// **The reason a synced project runs without anything being copied.** A Rojo
+		// project lives wherever its author keeps it, which is not under the assets
+		// root - and `ReadSource` checks the world's own table first.
+		Tree tree;
+		Store store("rojo_test");
+		engine::scene::EnsureClassTree();
 
-	const Entity wally = Child(store, shared, "Wally");
-	REQUIRE(wally != NULL_ENTITY);
+		RojoProject project;
+		std::string error;
+		REQUIRE(ParseRojoProject(PROJECT, project, error));
 
-	// **The root `$path` is built into the including node.** A package's project
-	// file is a root with a path and no children, so a sync that only walked the
-	// children built nothing at all - and the modules a game requires by name
-	// were simply absent, which reads as a broken package rather than as a
-	// missing rule.
-	REQUIRE(Child(store, wally, "Module") != NULL_ENTITY);
-	REQUIRE(Child(store, Child(store, wally, "Inner"), "Deep") != NULL_ENTITY);
+		RojoSyncReport report;
+		REQUIRE(SyncRojoProject(project, tree.Root, store, report, error));
 
-	// **And the folder beside it is not walked.** `lib/` reached the tree under
-	// the package's own name, so a `lib` folder here would be the second copy -
-	// two `ModuleScript`s of one file, which are two modules with two states.
-	CHECK(Child(store, wally, "lib") == NULL_ENTITY);
+		const auto *cache = store.Resource<engine::script::SourceCache>();
+		REQUIRE(cache != nullptr);
 
-	// The package's tests are outside its `$path` and are not a game's problem.
-	// Building them would put a test framework's requires into a shipped place.
-	CHECK(Child(store, wally, "test") == NULL_ENTITY);
-	CHECK(Child(store, wally, "Spec") == NULL_ENTITY);
-}
+		const std::string *text = cache->Find(Name("src/shared/Util.luau"));
+		REQUIRE(text != nullptr);
+		CHECK(*text == "return {}\n");
+	}
 
-TEST_CASE("every row of Rojo's table is built rather than named", "[studio][rojosync]") {
-	TableTree tree;
-	Store store("rojo_table");
-	engine::scene::EnsureClassTree();
+	SECTION("the three script classes come from the three file shapes") {
+		// **The mapping in one case, because it is the whole contract with Rojo.**
+		// Getting any row of this wrong is a project that runs the wrong half of
+		// itself, and nothing about the tree would look unusual.
+		Tree tree;
+		Store store("rojo_test");
+		engine::scene::EnsureClassTree();
 
-	RojoSyncReport report;
-	(void)SyncTable(store, tree, report);
+		RojoProject project;
+		std::string error;
+		REQUIRE(ParseRojoProject(
+			R"({"name":"E","tree":{"$className":"DataModel",
+			    "ReplicatedStorage":{"$className":"ReplicatedStorage",
+			      "Shared":{"$className":"Folder","$path":"src/shared"}},
+			    "ServerScriptService":{"$className":"ServerScriptService",
+			      "Server":{"$className":"Folder","$path":"src/server"}},
+			    "StarterPlayer":{"$className":"StarterPlayer",
+			      "Client":{"$className":"Folder","$path":"src/client"}}}})",
+			project,
+			error
+		));
 
-	// Nothing that *is* built is reported as missing. **`.toml` joined this list
-	// at v0.13 and `.rbxmx` at v0.15** - each was an unbuilt mapping named by
-	// what it would have been, and closing one moved its assertion here rather
-	// than adding one beside the old one. This list is now the whole table, so a
-	// mapping that stops working comes back as a note nobody expected.
-	CHECK_FALSE(Mentioned(report, "Casket.rbxmx is"));
-	CHECK_FALSE(Mentioned(report, "Config.toml is"));
-	CHECK_FALSE(Mentioned(report, "Crate.model.json"));
-	CHECK_FALSE(Mentioned(report, "Data.json is"));
-	CHECK_FALSE(Mentioned(report, "Notes.txt is"));
+		RojoSyncReport report;
+		REQUIRE(SyncRojoProject(project, tree.Root, store, report, error));
+
+		const auto classOf = [&](Entity parent, const char *name) {
+			const Entity found = Child(store, parent, name);
+			REQUIRE(found != NULL_ENTITY);
+			return store.ClassOf(found);
+		};
+
+		const Entity shared = Child(store, store.FindFirstRoot("ReplicatedStorage"), "Shared");
+		const Entity server = Child(store, store.FindFirstRoot("ServerScriptService"), "Server");
+		const Entity client = Child(store, store.FindFirstRoot("StarterPlayer"), "Client");
+		REQUIRE(shared != NULL_ENTITY);
+		REQUIRE(server != NULL_ENTITY);
+		REQUIRE(client != NULL_ENTITY);
+
+		CHECK(classOf(shared, "Util") == engine::ecs::Classes::Find(Name("ModuleScript")));
+		CHECK(classOf(server, "Boot") == engine::ecs::Classes::Find(Name("Script")));
+		CHECK(classOf(client, "Hud") == engine::ecs::Classes::Find(Name("LocalScript")));
+	}
+
+	SECTION("each init form decides what its directory becomes") {
+		MappingTree tree;
+		Store store("rojo_mapping");
+		engine::scene::EnsureClassTree();
+
+		RojoProject project;
+		std::string error;
+		REQUIRE(ParseRojoProject(MAPPING_PROJECT, project, error));
+
+		RojoSyncReport report;
+		REQUIRE(SyncRojoProject(project, tree.Root, store, report, error));
+
+		// `$path` maps a directory's *contents* into the node, so these sit
+		// directly under `Shared` rather than under an extra `src` level.
+		const Entity src = Child(store, store.FindFirstRoot("ReplicatedStorage"), "Shared");
+		REQUIRE(src != NULL_ENTITY);
+
+		// The directory *is* the script, and it keeps its children - which is the
+		// whole reason Rojo has the convention.
+		const Entity module = Child(store, src, "Module");
+		REQUIRE(module != NULL_ENTITY);
+		CHECK(store.ClassOf(module) == engine::ecs::Classes::Find(Name("ModuleScript")));
+		CHECK(Child(store, module, "Leaf") != NULL_ENTITY);
+
+		// **The suffix decides the class.** These two were the bug: without the
+		// init family they were plain `Folder`s holding a script called `init`.
+		const Entity server = Child(store, src, "Server");
+		REQUIRE(server != NULL_ENTITY);
+		CHECK(store.ClassOf(server) == engine::ecs::Classes::Find(Name("Script")));
+		CHECK(Child(store, server, "init") == NULL_ENTITY);
+
+		const Entity client = Child(store, src, "Client");
+		REQUIRE(client != NULL_ENTITY);
+		CHECK(store.ClassOf(client) == engine::ecs::Classes::Find(Name("LocalScript")));
+
+		// `.lua` is accepted wherever `.luau` is.
+		const Entity legacy = Child(store, src, "Legacy");
+		REQUIRE(legacy != NULL_ENTITY);
+		CHECK(store.ClassOf(legacy) == engine::ecs::Classes::Find(Name("ModuleScript")));
+	}
+
+	SECTION("a directory with two init files picks one and says so") {
+		MappingTree tree;
+		Store store("rojo_mapping");
+		engine::scene::EnsureClassTree();
+
+		RojoProject project;
+		std::string error;
+		REQUIRE(ParseRojoProject(MAPPING_PROJECT, project, error));
+
+		RojoSyncReport report;
+		REQUIRE(SyncRojoProject(project, tree.Root, store, report, error));
+
+		const Entity src = Child(store, store.FindFirstRoot("ReplicatedStorage"), "Shared");
+		const Entity both = Child(store, src, "Both");
+		REQUIRE(both != NULL_ENTITY);
+
+		// The order is fixed and written down - module, then server, then client -
+		// so the class does not depend on which name sorts first.
+		CHECK(store.ClassOf(both) == engine::ecs::Classes::Find(Name("ModuleScript")));
+
+		// And the one it ignored is neither silently dropped nor a child called
+		// `init`.
+		CHECK(Child(store, both, "init") == NULL_ENTITY);
+		CHECK(Noted(report, "more than one init file"));
+	}
+
+	SECTION("a file Rojo's table says nothing about is named as one") {
+		MappingTree tree;
+		Store store("rojo_mapping");
+		engine::scene::EnsureClassTree();
+
+		RojoProject project;
+		std::string error;
+		REQUIRE(ParseRojoProject(MAPPING_PROJECT, project, error));
+
+		RojoSyncReport report;
+		REQUIRE(SyncRojoProject(project, tree.Root, store, report, error));
+
+		// **"not a script" is now only said about files that really are noise**, and
+		// that is the change v0.15 made rather than a weakening: while a mapping was
+		// unbuilt this note had to distinguish a stray `.DS_Store` from an `.rbxmx`
+		// Rojo maps, and with the table complete there is nothing left to
+		// distinguish it from.
+		CHECK(Noted(report, "Readme.md is not a script"));
+
+		// **And the ones that are built are not reported at all**, which is the
+		// half of this case that would go stale silently: a mapping that stopped
+		// working would come back as a note, and a note nobody asserts the absence
+		// of is a regression nobody sees. `.rbxm` moved into this list at v0.15 and
+		// `.rbxmx` moved into it in the same version.
+		CHECK_FALSE(Noted(report, "Legacy.rbxmx is"));
+		CHECK_FALSE(Noted(report, "Crate.rbxm is"));
+		CHECK_FALSE(Noted(report, "Notes.txt is"));
+		CHECK_FALSE(Noted(report, "Strings.csv is"));
+		CHECK_FALSE(Noted(report, "Thing.model.json is"));
+		CHECK_FALSE(Noted(report, "Leaf.meta.json is"));
+		CHECK_FALSE(Noted(report, "Data.json is"));
+	}
+
+	SECTION("every row of Rojo's table is built rather than named") {
+		TableTree tree;
+		Store store("rojo_table");
+		engine::scene::EnsureClassTree();
+
+		RojoSyncReport report;
+		(void)SyncTable(store, tree, report);
+
+		// Nothing that *is* built is reported as missing. **`.toml` joined this list
+		// at v0.13 and `.rbxmx` at v0.15** - each was an unbuilt mapping named by
+		// what it would have been, and closing one moved its assertion here rather
+		// than adding one beside the old one. This list is now the whole table, so a
+		// mapping that stops working comes back as a note nobody expected.
+		CHECK_FALSE(Mentioned(report, "Casket.rbxmx is"));
+		CHECK_FALSE(Mentioned(report, "Config.toml is"));
+		CHECK_FALSE(Mentioned(report, "Crate.model.json"));
+		CHECK_FALSE(Mentioned(report, "Data.json is"));
+		CHECK_FALSE(Mentioned(report, "Notes.txt is"));
+	}
 }
 
 // --- Roblox's binary model ----------------------------------------------------
@@ -1110,158 +988,6 @@ TEST_CASE("every row of Rojo's table is built rather than named", "[studio][rojo
 // that a file becomes instances, that the ones it cannot become are named, and
 // that a model this engine will not build costs its own file and nothing else.
 
-TEST_CASE("a binary model builds its class, its properties and its children", "[studio][rojosync]") {
-	TableTree tree;
-	Store store("rojo_table");
-	engine::scene::EnsureClassTree();
-
-	RojoSyncReport report;
-	const Entity shared = SyncTable(store, tree, report);
-
-	// **Named after the file, not after what the file called it.** The model
-	// inside is a `Model` called `Crate`; the file is `Chest.rbxm`, and every
-	// other row of Rojo's table takes the name from the path. The children keep
-	// their own names, which is the half a blanket rename would lose.
-	const Entity chest = Child(store, shared, "Chest");
-	REQUIRE(chest != NULL_ENTITY);
-	CHECK(store.ClassOf(chest) == engine::ecs::Classes::Find(Name("Model")));
-
-	const Entity lid = Child(store, chest, "Lid");
-	REQUIRE(lid != NULL_ENTITY);
-	CHECK(store.ClassOf(lid) == engine::ecs::Classes::Find(Name("Part")));
-
-	// **Read back off the store, not off the file.** A version that decoded the
-	// properties and never wrote them passes any check that only looks at the
-	// tree - which is the same trap the `.model.json` case is written against.
-	bool anchored = false;
-	REQUIRE(store.GetProperty(lid, Name("Anchored"), &anchored, sizeof(anchored)));
-	CHECK(anchored);
-
-	float transparency = 0.0f;
-	REQUIRE(store.GetProperty(lid, Name("Transparency"), &transparency, sizeof(transparency)));
-	CHECK(transparency == Approx(0.5f));
-
-	engine::core::Vector3 size;
-	REQUIRE(store.GetProperty(lid, Name("Size"), &size, sizeof(size)));
-	CHECK(size.X == Approx(4.0f));
-	CHECK(size.Y == Approx(1.0f));
-	CHECK(size.Z == Approx(2.0f));
-
-	// The file writes this one as three bytes on 0..255 rather than three floats
-	// on 0..1, which is a separate type number and a separate arm of the reader.
-	engine::core::Color3 colour;
-	REQUIRE(store.GetProperty(lid, Name("Color"), &colour, sizeof(colour)));
-	CHECK(colour.R == Approx(1.0f));
-	CHECK(colour.G == Approx(0.0f));
-	CHECK(colour.B == Approx(0.0f));
-}
-
-TEST_CASE("a binary model's rotation survives", "[studio][rojosync]") {
-	// The compact binary orientation must agree with the authored frame.
-	TableTree tree;
-	Store store("rojo_table");
-	engine::scene::EnsureClassTree();
-
-	RojoSyncReport report;
-	const Entity shared = SyncTable(store, tree, report);
-	const Entity lid = Child(store, Child(store, shared, "Chest"), "Lid");
-	REQUIRE(lid != NULL_ENTITY);
-
-	engine::core::CFrame frame;
-	REQUIRE(store.GetProperty(lid, Name("CFrame"), &frame, sizeof(frame)));
-	CHECK(frame.Position.X == Approx(1.0f));
-	CHECK(frame.Position.Y == Approx(2.0f));
-	CHECK(frame.Position.Z == Approx(3.0f));
-
-	// The file's rotation byte names right = +X, up = +Z. Identity would put the
-	// up vector on +Y, so this is the assertion a dropped rotation fails.
-	CHECK(frame.UpVector().Z == Approx(1.0f).margin(1e-5));
-	CHECK(frame.UpVector().Y == Approx(0.0f).margin(1e-5));
-}
-
-TEST_CASE("a script inside a binary model arrives with its program", "[studio][rojosync]") {
-	// **Roblox keeps a script's text on the instance and this engine keeps a key
-	// into the world's `SourceCache`.** So an import that only made the instance
-	// would produce a `Script` that exists, sits in the tree, and never runs -
-	// which is the failure that looks exactly like a script with a bug in it.
-	TableTree tree;
-	Store store("rojo_table");
-	engine::scene::EnsureClassTree();
-
-	RojoSyncReport report;
-	const Entity shared = SyncTable(store, tree, report);
-
-	const Entity boot = Child(store, Child(store, shared, "Chest"), "Boot");
-	REQUIRE(boot != NULL_ENTITY);
-	CHECK(store.ClassOf(boot) == engine::ecs::Classes::Find(Name("Script")));
-
-	const auto *cache = store.Resource<engine::script::SourceCache>();
-	REQUIRE(cache != nullptr);
-
-	// Keyed by where the instance sits inside the file, so two scripts of one
-	// model are two programs.
-	const std::string *staged = cache->Find(Name("src/Chest.rbxm/Boot"));
-	REQUIRE(staged != nullptr);
-	CHECK(*staged == "print('hello')\n");
-}
-
-TEST_CASE("a binary model gives the same answers about what it could not build", "[studio][rojosync]") {
-	TableTree tree;
-	Store store("rojo_table");
-	engine::scene::EnsureClassTree();
-
-	RojoSyncReport report;
-	const Entity shared = SyncTable(store, tree, report);
-	const Entity chest = Child(store, shared, "Chest");
-	REQUIRE(chest != NULL_ENTITY);
-
-	// **A class this engine does not have becomes a folder and says so**, which
-	// is the answer `SyncRojoProject` already gives for a `$className` - one
-	// answer to one question, whichever format asked it.
-	const Entity chat = Child(store, chest, "Chat");
-	REQUIRE(chat != NULL_ENTITY);
-	CHECK(store.ClassOf(chat) == studio::FolderClass());
-	CHECK(Mentioned(report, "Chat is not a class here"));
-
-	// An enum is a number naming a member of Roblox's table and this engine
-	// names members by string, so the reader refuses one and the note carries
-	// both the file and the property.
-	CHECK(Mentioned(report, "Chest.rbxm: Part.Material is an Enum"));
-
-	// **A property Roblox has and this engine does not is counted, not listed.**
-	// Studio stores every property of every class, so a note each would be a
-	// hundred lines saying this engine is smaller than Roblox - and would bury
-	// the notes that are about this file.
-	CHECK(Mentioned(report, "this engine has no property for"));
-	CHECK_FALSE(Mentioned(report, "RootPriority"));
-}
-
-TEST_CASE("a binary model this engine will not build costs its own file", "[studio][rojosync]") {
-	// Two ways a model file fails, beside one that does not. **A refusal that
-	// stopped the sync would be invisible in a tree holding nothing else**,
-	// which is why all three are in one project.
-	TableTree tree;
-	Store store("rojo_table");
-	engine::scene::EnsureClassTree();
-
-	RojoSyncReport report;
-	const Entity shared = SyncTable(store, tree, report);
-
-	// Cut off part way through. Named with the reader's own message, because
-	// "is not a valid rbxm" sends somebody back to stare at a binary file.
-	CHECK(Child(store, shared, "Broken") == NULL_ENTITY);
-	CHECK(Mentioned(report, "Broken.rbxm could not be read"));
-
-	// Two instances at the top level, which the container allows and Rojo's file
-	// table does not. Refused by name rather than wrapped in a folder nobody
-	// wrote.
-	CHECK(Child(store, shared, "Pair") == NULL_ENTITY);
-	CHECK(Mentioned(report, "Pair.rbxm holds 2 instances at its top level"));
-
-	// And the good one is still there.
-	CHECK(Child(store, shared, "Chest") != NULL_ENTITY);
-}
-
 // --- Roblox's XML model --------------------------------------------------------
 //
 // The last row of Rojo's table, closed at v0.15 beside the binary one. `bake`'s
@@ -1270,165 +996,269 @@ TEST_CASE("a binary model this engine will not build costs its own file", "[stud
 // answers about what it could not build, and the same cost for a file it will
 // not build at all.
 
-TEST_CASE("an xml model builds the same instances a binary one does", "[studio][rojosync]") {
-	// **Read out of one synced tree and compared with each other**, rather than
-	// asserted against the same numbers twice. Two lists of expected values
-	// agree until somebody edits one of them; two instances cannot.
-	TableTree tree;
-	Store store("rojo_table");
-	engine::scene::EnsureClassTree();
+TEST_CASE("binary and xml models build the same instances and the same refusals", "[studio][rojosync]") {
+	SECTION("a binary model builds its class, its properties and its children") {
+		TableTree tree;
+		Store store("rojo_table");
+		engine::scene::EnsureClassTree();
 
-	RojoSyncReport report;
-	const Entity shared = SyncTable(store, tree, report);
+		RojoSyncReport report;
+		const Entity shared = SyncTable(store, tree, report);
 
-	// Named after the file, which is why one model file produces `Chest` and the
-	// other `Casket` from identical contents.
-	const Entity casket = Child(store, shared, "Casket");
-	REQUIRE(casket != NULL_ENTITY);
-	CHECK(store.ClassOf(casket) == engine::ecs::Classes::Find(Name("Model")));
+		// **Named after the file, not after what the file called it.** The model
+		// inside is a `Model` called `Crate`; the file is `Chest.rbxm`, and every
+		// other row of Rojo's table takes the name from the path. The children keep
+		// their own names, which is the half a blanket rename would lose.
+		const Entity chest = Child(store, shared, "Chest");
+		REQUIRE(chest != NULL_ENTITY);
+		CHECK(store.ClassOf(chest) == engine::ecs::Classes::Find(Name("Model")));
 
-	const Entity fromXml = Child(store, casket, "Lid");
-	const Entity fromBinary = Child(store, Child(store, shared, "Chest"), "Lid");
-	REQUIRE(fromXml != NULL_ENTITY);
-	REQUIRE(fromBinary != NULL_ENTITY);
-	CHECK(store.ClassOf(fromXml) == store.ClassOf(fromBinary));
+		const Entity lid = Child(store, chest, "Lid");
+		REQUIRE(lid != NULL_ENTITY);
+		CHECK(store.ClassOf(lid) == engine::ecs::Classes::Find(Name("Part")));
 
-	const auto same = [&](const char *property, auto value) {
-		INFO(property);
-		decltype(value) left{};
-		decltype(value) right{};
-		REQUIRE(store.GetProperty(fromXml, Name(property), &left, sizeof(left)));
-		REQUIRE(store.GetProperty(fromBinary, Name(property), &right, sizeof(right)));
-		return std::memcmp(&left, &right, sizeof(left)) == 0;
-	};
+		// **Read back off the store, not off the file.** A version that decoded the
+		// properties and never wrote them passes any check that only looks at the
+		// tree - which is the same trap the `.model.json` case is written against.
+		bool anchored = false;
+		REQUIRE(store.GetProperty(lid, Name("Anchored"), &anchored, sizeof(anchored)));
+		CHECK(anchored);
 
-	CHECK(same("Anchored", bool{}));
-	CHECK(same("Transparency", float{}));
-	CHECK(same("Size", engine::core::Vector3{}));
-	CHECK(same("Color", engine::core::Color3{}));
+		float transparency = 0.0f;
+		REQUIRE(store.GetProperty(lid, Name("Transparency"), &transparency, sizeof(transparency)));
+		CHECK(transparency == Approx(0.5f));
 
-	// **The rotation, which is where the two containers are least alike.** The
-	// binary one names one of twenty-four with a single byte and the XML one
-	// writes the whole matrix, so this is the value that would differ first if
-	// either reader's conversion drifted.
-	CHECK(same("CFrame", engine::core::CFrame{}));
+		engine::core::Vector3 size;
+		REQUIRE(store.GetProperty(lid, Name("Size"), &size, sizeof(size)));
+		CHECK(size.X == Approx(4.0f));
+		CHECK(size.Y == Approx(1.0f));
+		CHECK(size.Z == Approx(2.0f));
 
-	engine::core::CFrame frame;
-	REQUIRE(store.GetProperty(fromXml, Name("CFrame"), &frame, sizeof(frame)));
-	CHECK(frame.Position.X == Approx(1.0f));
-	CHECK(frame.UpVector().Z == Approx(1.0f).margin(1e-5));
-}
+		// The file writes this one as three bytes on 0..255 rather than three floats
+		// on 0..1, which is a separate type number and a separate arm of the reader.
+		engine::core::Color3 colour;
+		REQUIRE(store.GetProperty(lid, Name("Color"), &colour, sizeof(colour)));
+		CHECK(colour.R == Approx(1.0f));
+		CHECK(colour.G == Approx(0.0f));
+		CHECK(colour.B == Approx(0.0f));
+	}
 
-TEST_CASE("an xml model's scripts and unknown classes land where a binary one's do", "[studio][rojosync]") {
-	TableTree tree;
-	Store store("rojo_table");
-	engine::scene::EnsureClassTree();
+	SECTION("a binary model's rotation survives") {
+		// The compact binary orientation must agree with the authored frame.
+		TableTree tree;
+		Store store("rojo_table");
+		engine::scene::EnsureClassTree();
 
-	RojoSyncReport report;
-	const Entity shared = SyncTable(store, tree, report);
-	const Entity casket = Child(store, shared, "Casket");
-	REQUIRE(casket != NULL_ENTITY);
+		RojoSyncReport report;
+		const Entity shared = SyncTable(store, tree, report);
+		const Entity lid = Child(store, Child(store, shared, "Chest"), "Lid");
+		REQUIRE(lid != NULL_ENTITY);
 
-	// A script's program comes out of the file - out of a `CDATA` section here
-	// and out of a `ProtectedString` there - and is staged under where the
-	// instance sits, so an imported script runs rather than merely exists.
-	const Entity boot = Child(store, casket, "Boot");
-	REQUIRE(boot != NULL_ENTITY);
-	CHECK(store.ClassOf(boot) == engine::ecs::Classes::Find(Name("Script")));
+		engine::core::CFrame frame;
+		REQUIRE(store.GetProperty(lid, Name("CFrame"), &frame, sizeof(frame)));
+		CHECK(frame.Position.X == Approx(1.0f));
+		CHECK(frame.Position.Y == Approx(2.0f));
+		CHECK(frame.Position.Z == Approx(3.0f));
 
-	const auto *cache = store.Resource<engine::script::SourceCache>();
-	REQUIRE(cache != nullptr);
-	const std::string *staged = cache->Find(Name("src/Casket.rbxmx/Boot"));
-	REQUIRE(staged != nullptr);
-	CHECK(*staged == "print('hello')\n");
+		// The file's rotation byte names right = +X, up = +Z. Identity would put the
+		// up vector on +Y, so this is the assertion a dropped rotation fails.
+		CHECK(frame.UpVector().Z == Approx(1.0f).margin(1e-5));
+		CHECK(frame.UpVector().Y == Approx(0.0f).margin(1e-5));
+	}
 
-	// **A class this engine does not have becomes a `Folder` and says so**,
-	// which is the answer `$className` and the binary container already get. Two
-	// answers to one question is how a sync starts having a dialect.
-	const Entity chat = Child(store, casket, "Chat");
-	REQUIRE(chat != NULL_ENTITY);
-	CHECK(store.ClassOf(chat) == studio::FolderClass());
-	CHECK(Mentioned(report, "Chat is not a class here"));
+	SECTION("a script inside a binary model arrives with its program") {
+		// **Roblox keeps a script's text on the instance and this engine keeps a key
+		// into the world's `SourceCache`.** So an import that only made the instance
+		// would produce a `Script` that exists, sits in the tree, and never runs -
+		// which is the failure that looks exactly like a script with a bug in it.
+		TableTree tree;
+		Store store("rojo_table");
+		engine::scene::EnsureClassTree();
 
-	// An enum is refused by the reader in both containers, and the note carries
-	// the file and the property in both.
-	CHECK(Mentioned(report, "Casket.rbxmx: Part.Material is an Enum"));
+		RojoSyncReport report;
+		const Entity shared = SyncTable(store, tree, report);
 
-	// A property Roblox has and this engine does not is counted, not listed.
-	CHECK(Mentioned(report, "Casket.rbxmx carries 1 property value(s)"));
-	CHECK_FALSE(Mentioned(report, "RootPriority"));
-}
+		const Entity boot = Child(store, Child(store, shared, "Chest"), "Boot");
+		REQUIRE(boot != NULL_ENTITY);
+		CHECK(store.ClassOf(boot) == engine::ecs::Classes::Find(Name("Script")));
 
-TEST_CASE("an xml model this engine will not build costs its own file", "[studio][rojosync]") {
-	TableTree tree;
-	Store store("rojo_table");
-	engine::scene::EnsureClassTree();
+		const auto *cache = store.Resource<engine::script::SourceCache>();
+		REQUIRE(cache != nullptr);
 
-	RojoSyncReport report;
-	const Entity shared = SyncTable(store, tree, report);
+		// Keyed by where the instance sits inside the file, so two scripts of one
+		// model are two programs.
+		const std::string *staged = cache->Find(Name("src/Chest.rbxm/Boot"));
+		REQUIRE(staged != nullptr);
+		CHECK(*staged == "print('hello')\n");
+	}
 
-	// Cut off part way through, named with the reader's own message.
-	CHECK(Child(store, shared, "Torn") == NULL_ENTITY);
-	CHECK(Mentioned(report, "Torn.rbxmx could not be read"));
+	SECTION("a binary model gives the same answers about what it could not build") {
+		TableTree tree;
+		Store store("rojo_table");
+		engine::scene::EnsureClassTree();
 
-	// Two instances at the top level, which both containers allow and Rojo's
-	// file table does not.
-	CHECK(Child(store, shared, "Twins") == NULL_ENTITY);
-	CHECK(Mentioned(report, "Twins.rbxmx holds 2 instances at its top level"));
+		RojoSyncReport report;
+		const Entity shared = SyncTable(store, tree, report);
+		const Entity chest = Child(store, shared, "Chest");
+		REQUIRE(chest != NULL_ENTITY);
 
-	// And neither took the good one with it.
-	CHECK(Child(store, shared, "Casket") != NULL_ENTITY);
-	CHECK(Child(store, shared, "Chest") != NULL_ENTITY);
-}
+		// **A class this engine does not have becomes a folder and says so**, which
+		// is the answer `SyncRojoProject` already gives for a `$className` - one
+		// answer to one question, whichever format asked it.
+		const Entity chat = Child(store, chest, "Chat");
+		REQUIRE(chat != NULL_ENTITY);
+		CHECK(store.ClassOf(chat) == studio::FolderClass());
+		CHECK(Mentioned(report, "Chat is not a class here"));
 
-TEST_CASE("a toml file becomes a module whose source compiles", "[studio][rojosync]") {
-	// **The `.json` case's twin, deliberately**, because Rojo maps the two to
-	// one thing and this engine emits them through one function. What is worth
-	// asserting separately is the half that is *not* shared: the parse, and the
-	// three TOML types JSON cannot express.
-	TableTree tree;
-	Store store("rojo_table");
-	engine::scene::EnsureClassTree();
+		// An enum is a number naming a member of Roblox's table and this engine
+		// names members by string, so the reader refuses one and the note carries
+		// both the file and the property.
+		CHECK(Mentioned(report, "Chest.rbxm: Part.Material is an Enum"));
 
-	RojoSyncReport report;
-	const Entity shared = SyncTable(store, tree, report);
+		// **A property Roblox has and this engine does not is counted, not listed.**
+		// Studio stores every property of every class, so a note each would be a
+		// hundred lines saying this engine is smaller than Roblox - and would bury
+		// the notes that are about this file.
+		CHECK(Mentioned(report, "this engine has no property for"));
+		CHECK_FALSE(Mentioned(report, "RootPriority"));
+	}
 
-	const Entity config = Child(store, shared, "Config");
-	REQUIRE(config != NULL_ENTITY);
-	CHECK(store.ClassOf(config) == engine::ecs::Classes::Find(Name("ModuleScript")));
+	SECTION("a binary model this engine will not build costs its own file") {
+		// Two ways a model file fails, beside one that does not. **A refusal that
+		// stopped the sync would be invisible in a tree holding nothing else**,
+		// which is why all three are in one project.
+		TableTree tree;
+		Store store("rojo_table");
+		engine::scene::EnsureClassTree();
 
-	const auto *cache = store.Resource<engine::script::SourceCache>();
-	REQUIRE(cache != nullptr);
+		RojoSyncReport report;
+		const Entity shared = SyncTable(store, tree, report);
 
-	const std::string *staged = cache->Find(Name("src/Config.toml"));
-	REQUIRE(staged != nullptr);
-	const std::string_view source = *staged;
+		// Cut off part way through. Named with the reader's own message, because
+		// "is not a valid rbxm" sends somebody back to stare at a binary file.
+		CHECK(Child(store, shared, "Broken") == NULL_ENTITY);
+		CHECK(Mentioned(report, "Broken.rbxm could not be read"));
 
-	// The same two hazards the JSON case pins, because they are properties of
-	// the emitter and the emitter is shared: a key that is not an identifier is
-	// bracketed, and a number `%f` would round away survives.
-	CHECK(source.find("[\"not-an-identifier\"]") != std::string_view::npos);
-	CHECK(source.find("1e-08") != std::string_view::npos);
+		// Two instances at the top level, which the container allows and Rojo's file
+		// table does not. Refused by name rather than wrapped in a folder nobody
+		// wrote.
+		CHECK(Child(store, shared, "Pair") == NULL_ENTITY);
+		CHECK(Mentioned(report, "Pair.rbxm holds 2 instances at its top level"));
 
-	// **A date arrives as its TOML spelling.** There is no JSON type and no Luau
-	// one, and the two alternatives are worse in ways an author would have to
-	// debug: dropping the key makes it silently absent, and a table of parts
-	// invents an interface this engine would then owe them.
-	CHECK(source.find("1979-05-27") != std::string_view::npos);
+		// And the good one is still there.
+		CHECK(Child(store, shared, "Chest") != NULL_ENTITY);
+	}
 
-	// The run is what proves it compiles, exactly as the JSON case does.
-	const auto runtime = MakeRuntime(store, engine::script::Language::Luau);
-	INFO(source);
-	REQUIRE(runtime->Run(
-		"local shared = game:GetService('ReplicatedStorage').Shared\n"
-		"local config = require(shared.Config)\n"
-		"assert(config.plain == 1, 'plain')\n"
-		"assert(config['not-an-identifier'] == true, 'bracketed key')\n"
-		"assert(config.quoted == 'a \"quoted\" word', 'quote')\n"
-		"assert(config.nested.list[2] == 2, 'nested array')\n"
-		"assert(type(config.stamped) == 'string', 'date is text')\n",
-		"toml_module"
-	));
+	SECTION("an xml model builds the same instances a binary one does") {
+		// **Read out of one synced tree and compared with each other**, rather than
+		// asserted against the same numbers twice. Two lists of expected values
+		// agree until somebody edits one of them; two instances cannot.
+		TableTree tree;
+		Store store("rojo_table");
+		engine::scene::EnsureClassTree();
+
+		RojoSyncReport report;
+		const Entity shared = SyncTable(store, tree, report);
+
+		// Named after the file, which is why one model file produces `Chest` and the
+		// other `Casket` from identical contents.
+		const Entity casket = Child(store, shared, "Casket");
+		REQUIRE(casket != NULL_ENTITY);
+		CHECK(store.ClassOf(casket) == engine::ecs::Classes::Find(Name("Model")));
+
+		const Entity fromXml = Child(store, casket, "Lid");
+		const Entity fromBinary = Child(store, Child(store, shared, "Chest"), "Lid");
+		REQUIRE(fromXml != NULL_ENTITY);
+		REQUIRE(fromBinary != NULL_ENTITY);
+		CHECK(store.ClassOf(fromXml) == store.ClassOf(fromBinary));
+
+		const auto same = [&](const char *property, auto value) {
+			INFO(property);
+			decltype(value) left{};
+			decltype(value) right{};
+			REQUIRE(store.GetProperty(fromXml, Name(property), &left, sizeof(left)));
+			REQUIRE(store.GetProperty(fromBinary, Name(property), &right, sizeof(right)));
+			return std::memcmp(&left, &right, sizeof(left)) == 0;
+		};
+
+		CHECK(same("Anchored", bool{}));
+		CHECK(same("Transparency", float{}));
+		CHECK(same("Size", engine::core::Vector3{}));
+		CHECK(same("Color", engine::core::Color3{}));
+
+		// **The rotation, which is where the two containers are least alike.** The
+		// binary one names one of twenty-four with a single byte and the XML one
+		// writes the whole matrix, so this is the value that would differ first if
+		// either reader's conversion drifted.
+		CHECK(same("CFrame", engine::core::CFrame{}));
+
+		engine::core::CFrame frame;
+		REQUIRE(store.GetProperty(fromXml, Name("CFrame"), &frame, sizeof(frame)));
+		CHECK(frame.Position.X == Approx(1.0f));
+		CHECK(frame.UpVector().Z == Approx(1.0f).margin(1e-5));
+	}
+
+	SECTION("an xml model's scripts and unknown classes land where a binary one's do") {
+		TableTree tree;
+		Store store("rojo_table");
+		engine::scene::EnsureClassTree();
+
+		RojoSyncReport report;
+		const Entity shared = SyncTable(store, tree, report);
+		const Entity casket = Child(store, shared, "Casket");
+		REQUIRE(casket != NULL_ENTITY);
+
+		// A script's program comes out of the file - out of a `CDATA` section here
+		// and out of a `ProtectedString` there - and is staged under where the
+		// instance sits, so an imported script runs rather than merely exists.
+		const Entity boot = Child(store, casket, "Boot");
+		REQUIRE(boot != NULL_ENTITY);
+		CHECK(store.ClassOf(boot) == engine::ecs::Classes::Find(Name("Script")));
+
+		const auto *cache = store.Resource<engine::script::SourceCache>();
+		REQUIRE(cache != nullptr);
+		const std::string *staged = cache->Find(Name("src/Casket.rbxmx/Boot"));
+		REQUIRE(staged != nullptr);
+		CHECK(*staged == "print('hello')\n");
+
+		// **A class this engine does not have becomes a `Folder` and says so**,
+		// which is the answer `$className` and the binary container already get. Two
+		// answers to one question is how a sync starts having a dialect.
+		const Entity chat = Child(store, casket, "Chat");
+		REQUIRE(chat != NULL_ENTITY);
+		CHECK(store.ClassOf(chat) == studio::FolderClass());
+		CHECK(Mentioned(report, "Chat is not a class here"));
+
+		// An enum is refused by the reader in both containers, and the note carries
+		// the file and the property in both.
+		CHECK(Mentioned(report, "Casket.rbxmx: Part.Material is an Enum"));
+
+		// A property Roblox has and this engine does not is counted, not listed.
+		CHECK(Mentioned(report, "Casket.rbxmx carries 1 property value(s)"));
+		CHECK_FALSE(Mentioned(report, "RootPriority"));
+	}
+
+	SECTION("an xml model this engine will not build costs its own file") {
+		TableTree tree;
+		Store store("rojo_table");
+		engine::scene::EnsureClassTree();
+
+		RojoSyncReport report;
+		const Entity shared = SyncTable(store, tree, report);
+
+		// Cut off part way through, named with the reader's own message.
+		CHECK(Child(store, shared, "Torn") == NULL_ENTITY);
+		CHECK(Mentioned(report, "Torn.rbxmx could not be read"));
+
+		// Two instances at the top level, which both containers allow and Rojo's
+		// file table does not.
+		CHECK(Child(store, shared, "Twins") == NULL_ENTITY);
+		CHECK(Mentioned(report, "Twins.rbxmx holds 2 instances at its top level"));
+
+		// And neither took the good one with it.
+		CHECK(Child(store, shared, "Casket") != NULL_ENTITY);
+		CHECK(Child(store, shared, "Chest") != NULL_ENTITY);
+	}
 }
 
 // --- the universe above them -------------------------------------------------
@@ -1491,220 +1321,412 @@ namespace {
 
 }
 
-TEST_CASE("a universe file names worlds in order", "[studio][rojosync]") {
-	RojoUniverse universe;
-	std::string error;
+TEST_CASE("a universe file builds each world into its own store", "[studio][rojosync]") {
+	SECTION("a universe file names worlds in order") {
+		RojoUniverse universe;
+		std::string error;
 
-	REQUIRE(ParseRojoUniverse(
-		R"({ "name": "MyGame", "worlds": { "Main": "worlds/main", "Lobby": "worlds/lobby" } })",
-		universe,
-		error
-	));
-	CHECK(universe.Name == "MyGame");
-	REQUIRE(universe.Worlds.size() == 2);
-}
-
-TEST_CASE("a document with no worlds is refused", "[studio][rojosync]") {
-	RojoUniverse universe;
-	std::string error;
-
-	CHECK_FALSE(ParseRojoUniverse(R"({"name": "no worlds here"})", universe, error));
-	CHECK_FALSE(error.empty());
-
-	CHECK_FALSE(ParseRojoUniverse(R"({"worlds": {}})", universe, error));
-	CHECK_FALSE(error.empty());
-
-	CHECK_FALSE(ParseRojoUniverse("{ this is not json", universe, error));
-	CHECK_FALSE(error.empty());
-}
-
-TEST_CASE("a world entry resolves to a project file under either name", "[studio][rojosync]") {
-	UniverseTree tree;
-
-	CHECK(studio::RojoProjectFor(tree.Root, {"Main", "worlds/main"}).filename() == "default.project.json");
-	CHECK(studio::RojoProjectFor(tree.Root, {"Lobby", "worlds/lobby"}).filename() == "main.default.json");
-
-	// A path naming the file directly is taken as it is.
-	CHECK_FALSE(studio::RojoProjectFor(tree.Root, {"Main", "worlds/main/default.project.json"}).empty());
-
-	// A folder with no project in it, and a folder that is not there.
-	CHECK(studio::RojoProjectFor(tree.Root, {"Empty", "worlds"}).empty());
-	CHECK(studio::RojoProjectFor(tree.Root, {"Gone", "worlds/nowhere"}).empty());
-	CHECK(studio::RojoProjectFor(tree.Root, {"Unnamed", ""}).empty());
-}
-
-TEST_CASE("every world in a universe is built into its own store", "[studio][rojosync]") {
-	UniverseTree tree;
-	engine::scene::EnsureClassTree();
-
-	RojoUniverse universe;
-	std::string error;
-	REQUIRE(ParseRojoUniverse(
-		R"({ "name": "MyGame", "worlds": { "Main": "worlds/main", "Lobby": "worlds/lobby" } })",
-		universe,
-		error
-	));
-
-	Universe worlds;
-	RojoUniverseReport report;
-	REQUIRE(SyncRojoUniverse(universe, tree.Root, worlds, report, error));
-
-	REQUIRE(report.Worlds.size() == 2);
-	CHECK(report.Synced() == 2);
-	CHECK(report.Failed() == 0);
-
-	// Each world got its own tree, and only its own - the scripts are staged
-	// per store, so a world reading the other's source would show up here.
-	for (const auto &synced : report.Worlds) {
-		INFO(synced.World << ": " << synced.Error);
-		REQUIRE(synced.Synced);
-		CHECK(synced.Report.Scripts == 1);
-
-		const WorldId id = worlds.Find(Name(synced.World));
-		REQUIRE(id.IsValid());
-
-		bool found = false;
-		worlds.Enter(id, [&](Store &store) {
-			const Entity storage = store.FindFirstRoot("ReplicatedStorage");
-			REQUIRE(storage != NULL_ENTITY);
-			found = Child(store, Child(store, storage, "Shared"), "Boot") != NULL_ENTITY;
-		});
-		CHECK(found);
+		REQUIRE(ParseRojoUniverse(
+			R"({ "name": "MyGame", "worlds": { "Main": "worlds/main", "Lobby": "worlds/lobby" } })",
+			universe,
+			error
+		));
+		CHECK(universe.Name == "MyGame");
+		REQUIRE(universe.Worlds.size() == 2);
 	}
-}
 
-TEST_CASE("one world's bad project file does not stop the rest", "[studio][rojosync]") {
-	UniverseTree tree;
-	engine::scene::EnsureClassTree();
+	SECTION("a document with no worlds is refused") {
+		RojoUniverse universe;
+		std::string error;
 
-	RojoUniverse universe;
-	std::string error;
-	REQUIRE(ParseRojoUniverse(
-		R"({ "worlds": {
-		      "Broken": "worlds/broken",
-		      "Main": "worlds/main",
-		      "Missing": "worlds/nowhere"
-		    } })",
-		universe,
-		error
-	));
+		CHECK_FALSE(ParseRojoUniverse(R"({"name": "no worlds here"})", universe, error));
+		CHECK_FALSE(error.empty());
 
-	Universe worlds;
-	RojoUniverseReport report;
+		CHECK_FALSE(ParseRojoUniverse(R"({"worlds": {}})", universe, error));
+		CHECK_FALSE(error.empty());
 
-	// True overall, because something built. That is the contract: a universe
-	// sync fails only when *no* world could be built.
-	REQUIRE(SyncRojoUniverse(universe, tree.Root, worlds, report, error));
-	REQUIRE(report.Worlds.size() == 3);
-	CHECK(report.Synced() == 1);
-	CHECK(report.Failed() == 2);
+		CHECK_FALSE(ParseRojoUniverse("{ this is not json", universe, error));
+		CHECK_FALSE(error.empty());
+	}
 
-	for (const auto &synced : report.Worlds) {
-		if (synced.World == "Main") {
-			CHECK(synced.Synced);
-			CHECK(synced.Error.empty());
-			continue;
+	SECTION("a world entry resolves to a project file under either name") {
+		UniverseTree tree;
+
+		CHECK(
+			studio::RojoProjectFor(tree.Root, {"Main", "worlds/main"}).filename() == "default.project.json"
+		);
+		CHECK(studio::RojoProjectFor(tree.Root, {"Lobby", "worlds/lobby"}).filename() == "main.default.json");
+
+		// A path naming the file directly is taken as it is.
+		CHECK_FALSE(studio::RojoProjectFor(tree.Root, {"Main", "worlds/main/default.project.json"}).empty());
+
+		// A folder with no project in it, and a folder that is not there.
+		CHECK(studio::RojoProjectFor(tree.Root, {"Empty", "worlds"}).empty());
+		CHECK(studio::RojoProjectFor(tree.Root, {"Gone", "worlds/nowhere"}).empty());
+		CHECK(studio::RojoProjectFor(tree.Root, {"Unnamed", ""}).empty());
+	}
+
+	SECTION("every world in a universe is built into its own store") {
+		UniverseTree tree;
+		engine::scene::EnsureClassTree();
+
+		RojoUniverse universe;
+		std::string error;
+		REQUIRE(ParseRojoUniverse(
+			R"({ "name": "MyGame", "worlds": { "Main": "worlds/main", "Lobby": "worlds/lobby" } })",
+			universe,
+			error
+		));
+
+		Universe worlds;
+		RojoUniverseReport report;
+		REQUIRE(SyncRojoUniverse(universe, tree.Root, worlds, report, error));
+
+		REQUIRE(report.Worlds.size() == 2);
+		CHECK(report.Synced() == 2);
+		CHECK(report.Failed() == 0);
+
+		// Each world got its own tree, and only its own - the scripts are staged
+		// per store, so a world reading the other's source would show up here.
+		for (const auto &synced : report.Worlds) {
+			INFO(synced.World << ": " << synced.Error);
+			REQUIRE(synced.Synced);
+			CHECK(synced.Report.Scripts == 1);
+
+			const WorldId id = worlds.Find(Name(synced.World));
+			REQUIRE(id.IsValid());
+
+			bool found = false;
+			worlds.Enter(id, [&](Store &store) {
+				const Entity storage = store.FindFirstRoot("ReplicatedStorage");
+				REQUIRE(storage != NULL_ENTITY);
+				found = Child(store, Child(store, storage, "Shared"), "Boot") != NULL_ENTITY;
+			});
+			CHECK(found);
+		}
+	}
+
+	SECTION("one world's bad project file does not stop the rest") {
+		UniverseTree tree;
+		engine::scene::EnsureClassTree();
+
+		RojoUniverse universe;
+		std::string error;
+		REQUIRE(ParseRojoUniverse(
+			R"({ "worlds": {
+			      "Broken": "worlds/broken",
+			      "Main": "worlds/main",
+			      "Missing": "worlds/nowhere"
+			    } })",
+			universe,
+			error
+		));
+
+		Universe worlds;
+		RojoUniverseReport report;
+
+		// True overall, because something built. That is the contract: a universe
+		// sync fails only when *no* world could be built.
+		REQUIRE(SyncRojoUniverse(universe, tree.Root, worlds, report, error));
+		REQUIRE(report.Worlds.size() == 3);
+		CHECK(report.Synced() == 1);
+		CHECK(report.Failed() == 2);
+
+		for (const auto &synced : report.Worlds) {
+			if (synced.World == "Main") {
+				CHECK(synced.Synced);
+				CHECK(synced.Error.empty());
+				continue;
+			}
+
+			// Each failure carries its own reason, which is what tells an author
+			// which of five folders is at fault.
+			CHECK_FALSE(synced.Synced);
+			CHECK_FALSE(synced.Error.empty());
 		}
 
-		// Each failure carries its own reason, which is what tells an author
-		// which of five folders is at fault.
-		CHECK_FALSE(synced.Synced);
-		CHECK_FALSE(synced.Error.empty());
+		// The world that failed to parse was never created, and the one that built
+		// is there.
+		CHECK(worlds.Find(Name("Main")).IsValid());
+		CHECK_FALSE(worlds.Find(Name("Missing")).IsValid());
 	}
 
-	// The world that failed to parse was never created, and the one that built
-	// is there.
-	CHECK(worlds.Find(Name("Main")).IsValid());
-	CHECK_FALSE(worlds.Find(Name("Missing")).IsValid());
-}
+	SECTION("a universe where nothing builds is a failure") {
+		UniverseTree tree;
+		engine::scene::EnsureClassTree();
 
-TEST_CASE("a universe where nothing builds is a failure", "[studio][rojosync]") {
-	UniverseTree tree;
-	engine::scene::EnsureClassTree();
+		RojoUniverse universe;
+		std::string error;
+		REQUIRE(ParseRojoUniverse(R"({ "worlds": { "Broken": "worlds/broken" } })", universe, error));
 
-	RojoUniverse universe;
-	std::string error;
-	REQUIRE(ParseRojoUniverse(R"({ "worlds": { "Broken": "worlds/broken" } })", universe, error));
+		Universe worlds;
+		RojoUniverseReport report;
 
-	Universe worlds;
-	RojoUniverseReport report;
+		CHECK_FALSE(SyncRojoUniverse(universe, tree.Root, worlds, report, error));
+		CHECK_FALSE(error.empty());
+		CHECK(report.Failed() == 1);
+	}
 
-	CHECK_FALSE(SyncRojoUniverse(universe, tree.Root, worlds, report, error));
-	CHECK_FALSE(error.empty());
-	CHECK(report.Failed() == 1);
-}
+	SECTION("syncing a universe twice builds into the worlds it made") {
+		UniverseTree tree;
+		engine::scene::EnsureClassTree();
 
-TEST_CASE("syncing a universe twice builds into the worlds it made", "[studio][rojosync]") {
-	UniverseTree tree;
-	engine::scene::EnsureClassTree();
+		RojoUniverse universe;
+		std::string error;
+		REQUIRE(ParseRojoUniverse(R"({ "worlds": { "Main": "worlds/main" } })", universe, error));
 
-	RojoUniverse universe;
-	std::string error;
-	REQUIRE(ParseRojoUniverse(R"({ "worlds": { "Main": "worlds/main" } })", universe, error));
+		Universe worlds;
 
-	Universe worlds;
+		RojoUniverseReport first;
+		REQUIRE(SyncRojoUniverse(universe, tree.Root, worlds, first, error));
 
-	RojoUniverseReport first;
-	REQUIRE(SyncRojoUniverse(universe, tree.Root, worlds, first, error));
+		RojoUniverseReport second;
+		REQUIRE(SyncRojoUniverse(universe, tree.Root, worlds, second, error));
 
-	RojoUniverseReport second;
-	REQUIRE(SyncRojoUniverse(universe, tree.Root, worlds, second, error));
+		// One world, not two: `Universe::Create` returns the world already holding
+		// a name, and a second world called `Main` would be a game whose halves
+		// cannot find each other.
+		CHECK(worlds.Worlds().size() == 1);
 
-	// One world, not two: `Universe::Create` returns the world already holding
-	// a name, and a second world called `Main` would be a game whose halves
-	// cannot find each other.
-	CHECK(worlds.Worlds().size() == 1);
+		// And it reused the existing `ReplicatedStorage` rather than making a
+		// second beside it, which is the same rule `BuildNode` follows.
+		worlds.Enter(worlds.Find(Name("Main")), [&](Store &store) {
+			size_t roots = 0;
+			store.EachRoot([&roots](Entity) { roots++; });
 
-	// And it reused the existing `ReplicatedStorage` rather than making a
-	// second beside it, which is the same rule `BuildNode` follows.
-	worlds.Enter(worlds.Find(Name("Main")), [&](Store &store) {
-		size_t roots = 0;
-		store.EachRoot([&roots](Entity) { roots++; });
-
-		size_t storages = 0;
-		store.EachRoot([&](Entity root) {
-			if (store.InstanceNameOf(root) == Name("ReplicatedStorage")) {
-				storages++;
-			}
+			size_t storages = 0;
+			store.EachRoot([&](Entity root) {
+				if (store.InstanceNameOf(root) == Name("ReplicatedStorage")) {
+					storages++;
+				}
+			});
+			CHECK(storages == 1);
+			CHECK(roots > 0);
 		});
-		CHECK(storages == 1);
-		CHECK(roots > 0);
-	});
+	}
 }
 
-TEST_CASE("rojo model properties retain integer precision and frame rotation", "[studio][rojosync]") {
-	Tree tree;
-	tree.Write("values.model.json", R"({"className":"Folder","children":[
-		{"name":"Precise","className":"IntValue","properties":{"Value":9007199254740993}},
-		{"name":"TooLarge","className":"IntValue","properties":{"Value":18446744073709551615}},
-		{"name":"Rotated","className":"Part","properties":{"CFrame":[1,2,3,0,0,1,0,1,0,-1,0,0]}},
-		{"name":"Malformed","className":"Part","properties":{"Size":[2,"bad",4]}}
-	]})");
-	RojoProject project;
-	std::string error;
-	REQUIRE(ParseRojoProject(
-		R"({"name":"Values","tree":{"$className":"DataModel","Values":{"$path":"values.model.json"}}})",
-		project,
-		error
-	));
-	engine::scene::EnsureClassTree();
-	Store store("rojo-values");
-	RojoSyncReport report;
-	REQUIRE(SyncRojoProject(project, tree.Root, store, report, error));
-	const Entity root = Child(store, store.FindFirstRoot("Values"), "values");
-	REQUIRE(root != NULL_ENTITY);
-	int64_t precise = 0;
-	REQUIRE(store.GetProperty(Child(store, root, "Precise"), Name("Value"), &precise, sizeof(precise)));
-	CHECK(precise == 9007199254740993);
-	int64_t tooLarge = -1;
-	REQUIRE(store.GetProperty(Child(store, root, "TooLarge"), Name("Value"), &tooLarge, sizeof(tooLarge)));
-	CHECK(tooLarge == 0);
-	engine::core::CFrame frame;
-	REQUIRE(store.GetProperty(Child(store, root, "Rotated"), Name("CFrame"), &frame, sizeof(frame)));
-	CHECK(frame.Position == engine::core::Vector3{1, 2, 3});
-	CHECK(frame.QuaternionY == Approx(0.70710678f));
-	CHECK(frame.QuaternionW == Approx(0.70710678f));
-	CHECK(report.Notes.size() == 2);
+TEST_CASE("model, meta, json, text and toml files build their instances", "[studio][rojosync]") {
+	SECTION("a model file builds its class, its properties and its children") {
+		TableTree tree;
+		Store store("rojo_table");
+		engine::scene::EnsureClassTree();
+
+		RojoSyncReport report;
+		const Entity shared = SyncTable(store, tree, report);
+
+		const Entity crate = Child(store, shared, "Crate");
+		REQUIRE(crate != NULL_ENTITY);
+		CHECK(store.ClassOf(crate) == engine::ecs::Classes::Find(Name("Part")));
+
+		// **The properties are read back off the store**, not off the document - a
+		// version that parsed them and never wrote them passes any check that only
+		// looks at the tree.
+		bool anchored = false;
+		REQUIRE(store.GetProperty(crate, Name("Anchored"), &anchored, sizeof(anchored)));
+		CHECK(anchored);
+
+		float transparency = 0.0f;
+		REQUIRE(store.GetProperty(crate, Name("Transparency"), &transparency, sizeof(transparency)));
+		CHECK(transparency == 0.5f);
+
+		// Both spellings Rojo has used: an array for `Size`, named parts for `Color`.
+		engine::core::Vector3 size;
+		REQUIRE(store.GetProperty(crate, Name("Size"), &size, sizeof(size)));
+		CHECK(size.X == 4.0f);
+		CHECK(size.Z == 2.0f);
+
+		engine::core::Color3 colour;
+		REQUIRE(store.GetProperty(crate, Name("Color"), &colour, sizeof(colour)));
+		CHECK(colour.R == 1.0f);
+		CHECK(colour.G == 0.0f);
+
+		CHECK(Child(store, crate, "Lid") != NULL_ENTITY);
+	}
+
+	SECTION("a meta.json patches the instance its sibling built") {
+		TableTree tree;
+		Store store("rojo_table");
+		engine::scene::EnsureClassTree();
+
+		RojoSyncReport report;
+		const Entity shared = SyncTable(store, tree, report);
+
+		const Entity widget = Child(store, shared, "Widget");
+		REQUIRE(widget != NULL_ENTITY);
+
+		bool disabled = false;
+		REQUIRE(store.GetProperty(widget, Name("Disabled"), &disabled, sizeof(disabled)));
+		CHECK(disabled);
+
+		// **And the sidecar is not an instance of its own.** A `.meta.json` that
+		// became a node would put a `Widget` folder beside the script it was
+		// describing.
+		CHECK(Child(store, shared, "Widget.meta") == NULL_ENTITY);
+		CHECK(Child(store, shared, "Widget.meta.json") == NULL_ENTITY);
+	}
+
+	SECTION("a json file becomes a module whose source compiles") {
+		TableTree tree;
+		Store store("rojo_table");
+		engine::scene::EnsureClassTree();
+
+		RojoSyncReport report;
+		const Entity shared = SyncTable(store, tree, report);
+
+		const Entity data = Child(store, shared, "Data");
+		REQUIRE(data != NULL_ENTITY);
+		CHECK(store.ClassOf(data) == engine::ecs::Classes::Find(Name("ModuleScript")));
+
+		const auto *cache = store.Resource<engine::script::SourceCache>();
+		REQUIRE(cache != nullptr);
+
+		const std::string *staged = cache->Find(Name("src/Data.json"));
+		REQUIRE(staged != nullptr);
+		const std::string_view source = *staged;
+
+		// **A key that is not an identifier has to be bracketed**, or the chunk is a
+		// syntax error - which is the failure a round trip through a table would not
+		// have caught, because the table is never built.
+		CHECK(source.find("[\"not-an-identifier\"]") != std::string_view::npos);
+
+		// **And the small number has to survive.** `std::to_string` is `%f`, so 1e-8
+		// would have been written as "0.000000" and read back as zero.
+		CHECK(source.find("1e-08") != std::string_view::npos);
+
+		// The run is what proves it: a chunk that does not compile fails here.
+		const auto runtime = MakeRuntime(store, engine::script::Language::Luau);
+		INFO(source);
+		REQUIRE(runtime->Run(
+			// **Through the service, because a bare chunk has no `script`.** That
+			// global is written onto the thread by `RunInstance`, and this chunk is
+			// not a script instance - the module it wants is still reachable the way
+			// any script would reach one in another container.
+			"local shared = game:GetService('ReplicatedStorage').Shared\n"
+			"local data = require(shared.Data)\n"
+			"assert(data.plain == 1, 'plain')\n"
+			"assert(data['not-an-identifier'] == true, 'bracketed key')\n"
+			"assert(data.quoted == 'a \"quoted\" word', 'escaped quote')\n"
+			"assert(data.tiny > 0, 'the small number was rounded away')\n"
+			"assert(data.nested.list[2] == 2, 'nested')\n",
+			"table-test"
+		));
+	}
+
+	SECTION("a text file becomes the instance that holds it") {
+		TableTree tree;
+		Store store("rojo_table");
+		engine::scene::EnsureClassTree();
+
+		RojoSyncReport report;
+		const Entity shared = SyncTable(store, tree, report);
+
+		const Entity notes = Child(store, shared, "Notes");
+		REQUIRE(notes != NULL_ENTITY);
+		CHECK(store.ClassOf(notes) == engine::ecs::Classes::Find(Name("StringValue")));
+
+		std::string held;
+		REQUIRE(store.GetProperty(notes, Name("Value"), &held, sizeof(held)));
+		CHECK(held == "some text\n");
+
+		const Entity strings = Child(store, shared, "Strings");
+		REQUIRE(strings != NULL_ENTITY);
+		CHECK(store.ClassOf(strings) == engine::ecs::Classes::Find(Name("LocalizationTable")));
+
+		REQUIRE(store.GetProperty(strings, Name("Value"), &held, sizeof(held)));
+		CHECK(held.find("hello,Hello") != std::string::npos);
+
+		// Both are a `ValueBase`, which is the question a script would ask.
+		CHECK(store.IsA(notes, engine::ecs::Classes::Find(Name("ValueBase"))));
+		CHECK(store.IsA(strings, engine::ecs::Classes::Find(Name("ValueBase"))));
+	}
+
+	SECTION("a toml file becomes a module whose source compiles") {
+		// **The `.json` case's twin, deliberately**, because Rojo maps the two to
+		// one thing and this engine emits them through one function. What is worth
+		// asserting separately is the half that is *not* shared: the parse, and the
+		// three TOML types JSON cannot express.
+		TableTree tree;
+		Store store("rojo_table");
+		engine::scene::EnsureClassTree();
+
+		RojoSyncReport report;
+		const Entity shared = SyncTable(store, tree, report);
+
+		const Entity config = Child(store, shared, "Config");
+		REQUIRE(config != NULL_ENTITY);
+		CHECK(store.ClassOf(config) == engine::ecs::Classes::Find(Name("ModuleScript")));
+
+		const auto *cache = store.Resource<engine::script::SourceCache>();
+		REQUIRE(cache != nullptr);
+
+		const std::string *staged = cache->Find(Name("src/Config.toml"));
+		REQUIRE(staged != nullptr);
+		const std::string_view source = *staged;
+
+		// The same two hazards the JSON case pins, because they are properties of
+		// the emitter and the emitter is shared: a key that is not an identifier is
+		// bracketed, and a number `%f` would round away survives.
+		CHECK(source.find("[\"not-an-identifier\"]") != std::string_view::npos);
+		CHECK(source.find("1e-08") != std::string_view::npos);
+
+		// **A date arrives as its TOML spelling.** There is no JSON type and no Luau
+		// one, and the two alternatives are worse in ways an author would have to
+		// debug: dropping the key makes it silently absent, and a table of parts
+		// invents an interface this engine would then owe them.
+		CHECK(source.find("1979-05-27") != std::string_view::npos);
+
+		// The run is what proves it compiles, exactly as the JSON case does.
+		const auto runtime = MakeRuntime(store, engine::script::Language::Luau);
+		INFO(source);
+		REQUIRE(runtime->Run(
+			"local shared = game:GetService('ReplicatedStorage').Shared\n"
+			"local config = require(shared.Config)\n"
+			"assert(config.plain == 1, 'plain')\n"
+			"assert(config['not-an-identifier'] == true, 'bracketed key')\n"
+			"assert(config.quoted == 'a \"quoted\" word', 'quote')\n"
+			"assert(config.nested.list[2] == 2, 'nested array')\n"
+			"assert(type(config.stamped) == 'string', 'date is text')\n",
+			"toml_module"
+		));
+	}
+
+	SECTION("rojo model properties retain integer precision and frame rotation") {
+		Tree tree;
+		tree.Write("values.model.json", R"({"className":"Folder","children":[
+			{"name":"Precise","className":"IntValue","properties":{"Value":9007199254740993}},
+			{"name":"TooLarge","className":"IntValue","properties":{"Value":18446744073709551615}},
+			{"name":"Rotated","className":"Part","properties":{"CFrame":[1,2,3,0,0,1,0,1,0,-1,0,0]}},
+			{"name":"Malformed","className":"Part","properties":{"Size":[2,"bad",4]}}
+		]})");
+		RojoProject project;
+		std::string error;
+		REQUIRE(ParseRojoProject(
+			R"({"name":"Values","tree":{"$className":"DataModel","Values":{"$path":"values.model.json"}}})",
+			project,
+			error
+		));
+		engine::scene::EnsureClassTree();
+		Store store("rojo-values");
+		RojoSyncReport report;
+		REQUIRE(SyncRojoProject(project, tree.Root, store, report, error));
+		const Entity root = Child(store, store.FindFirstRoot("Values"), "values");
+		REQUIRE(root != NULL_ENTITY);
+		int64_t precise = 0;
+		REQUIRE(store.GetProperty(Child(store, root, "Precise"), Name("Value"), &precise, sizeof(precise)));
+		CHECK(precise == 9007199254740993);
+		int64_t tooLarge = -1;
+		REQUIRE(
+			store.GetProperty(Child(store, root, "TooLarge"), Name("Value"), &tooLarge, sizeof(tooLarge))
+		);
+		CHECK(tooLarge == 0);
+		engine::core::CFrame frame;
+		REQUIRE(store.GetProperty(Child(store, root, "Rotated"), Name("CFrame"), &frame, sizeof(frame)));
+		CHECK(frame.Position == engine::core::Vector3{1, 2, 3});
+		CHECK(frame.QuaternionY == Approx(0.70710678f));
+		CHECK(frame.QuaternionW == Approx(0.70710678f));
+		CHECK(report.Notes.size() == 2);
+	}
 }
 
 TEST_CASE("a model file builds in a replica only when asked for the predicted range", "[studio][rojosync]") {

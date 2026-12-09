@@ -154,6 +154,7 @@ namespace studio {
 			 }});
 
 		toggle("View", "General", "View Hidden Components", &ShowHiddenComponents);
+		toggle("View", "General", "View Hidden Services", &ShowHiddenServices);
 
 		toggle("View", "Debug & Visual", "Ground Grid", &ShowGrid);
 		toggle("View", "Debug & Visual", "Direction Gizmo", &ShowDirectionGizmo);
@@ -316,6 +317,7 @@ namespace studio {
 		// --- Profilers ------------------------------------------------------
 		command("Profilers", "Frame Graphs", "CPU FrameGraph", Action::ShowFrameGraph, ShowFrameGraph);
 		command("Profilers", "Frame Graphs", "GPU FrameGraph", Action::ShowGpuFrameGraph, ShowGpuFrameGraph);
+		toggle("Profilers", "Frame Graphs", "GPU Traffic", &ShowGpuTraffic);
 
 		command("Profilers", "Heaps", "CPU Heap", Action::ShowHeap, ShowHeap);
 		command("Profilers", "Heaps", "GPU Heap", Action::ShowGpuHeap, ShowGpuHeap);

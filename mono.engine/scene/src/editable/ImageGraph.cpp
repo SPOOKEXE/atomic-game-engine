@@ -452,6 +452,16 @@ namespace engine::scene {
 				(void)ecs::Classes::SetPropertiesTag(type, property.Spelling, core::Name("Data"));
 			(void)ecs::Classes::SetPropertiesTag(type, "Graph", core::Name("Image"));
 			(void)ecs::Classes::SetPropertiesTag(type, "Output", core::Name("Rendering"));
+			constexpr ecs::PropertyDoc GRAPH_PROPERTY_DOCS[] = {
+				{"InstanceKey",
+				 "Durable key, unique in the world, that names this graph's images; clones need a new one."},
+				{"Graph", "Asset name of the image graph document to evaluate."},
+				{"Output", "Which of the graph's outputs this instance shows."},
+				{"Inputs", "Named values overriding the graph's defaults, as saved text."},
+				{"GraphDocument",
+				 "Script-authored graph JSON that replaces Graph when set; scripts use SetGraphDocument."},
+			};
+			ecs::Classes::Document(type, GRAPH_PROPERTY_DOCS);
 			return type;
 		}();
 		return klass;

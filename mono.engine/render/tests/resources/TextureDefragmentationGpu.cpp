@@ -30,7 +30,9 @@ namespace {
 	constexpr uint32_t OUTPUT_SAMPLES = SOURCE_LEVELS;
 	constexpr uint32_t TRANSFER_ROW_PIXELS = 64;
 	constexpr uint32_t TRANSFER_ROW_BYTES = TRANSFER_ROW_PIXELS * 4;
-	constexpr auto FENCE_TIMEOUT = std::chrono::seconds(10);
+	// Bounds a fence that never signals. A loaded machine can take seconds to
+	// retire a small submission, so this is a hang guard, not a timing check.
+	constexpr auto FENCE_TIMEOUT = std::chrono::seconds(60);
 
 	constexpr std::array<std::array<uint8_t, 4>, SOURCE_LEVELS> MIP_COLOURS{{
 		{0, 0, 0, 255},

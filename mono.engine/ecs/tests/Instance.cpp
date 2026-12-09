@@ -272,6 +272,7 @@ TEST_CASE("an instance name crosses a snapshot as text", "[ecs][instance]") {
 	const Entity anonymous = source.CreateInstance(tree.Part);
 	source.SetParent(child, model);
 	source.SetParent(anonymous, model);
+	source.GetMutable<Transform>(child)->X = 3.0f;
 
 	ByteWriter writer;
 	REQUIRE(source.Save(writer));
@@ -284,6 +285,16 @@ TEST_CASE("an instance name crosses a snapshot as text", "[ecs][instance]") {
 	REQUIRE(restored.InstanceNameOf(child) == Name("Wheel"));
 	REQUIRE_FALSE(restored.InstanceNameOf(anonymous).IsValid());
 	REQUIRE(restored.FindFirstChild(model, "Wheel") == child);
+
+	// The hierarchy is four entity handles in a component, so the tree, its
+	// order and its values come back only if a snapshot reproduces the
+	// directory rather than re-allocating it.
+	REQUIRE(restored.ClassOf(model) == tree.Model);
+	REQUIRE(restored.ParentOf(anonymous) == model);
+	std::vector<Entity> children;
+	restored.EachChild(model, [&children](Entity node) { children.push_back(node); });
+	REQUIRE(children == std::vector<Entity>{child, anonymous});
+	REQUIRE(restored.Get<Transform>(child)->X == 3.0f);
 }
 
 TEST_CASE("instance projection links are cleared by snapshots", "[ecs][instance]") {
@@ -376,11 +387,18 @@ TEST_CASE("a class this build has never heard of reads back as no class", "[ecs]
 
 // --- creating instances ---------------------------------------------------
 
-TEST_CASE("Instance.new lands in the class's archetype", "[ecs]") {
+TEST_CASE("Instance.new lands in the class's archetype, from its prototype row", "[ecs]") {
 	const Tree &tree = ClassTree();
 	Store store("test");
 
 	const Entity part = store.CreateInstance(tree.Part, "Baseplate");
+
+	// Adding the components one at a time would walk the entity through every
+	// intermediate archetype and create each of them, which is a table per
+	// prefix of the class's component list.
+	REQUIRE(store.TableCount() == 1);
+	store.CreateInstance(tree.Part);
+	REQUIRE(store.TableCount() == 1);
 
 	REQUIRE(store.Alive(part));
 	REQUIRE(store.ClassOf(part) == tree.Part);
@@ -393,86 +411,41 @@ TEST_CASE("Instance.new lands in the class's archetype", "[ecs]") {
 	REQUIRE(store.Has<Hierarchy>(part));
 	REQUIRE(store.Has<InstanceClass>(part));
 	REQUIRE_FALSE(store.Has<Motion>(part));
-}
 
-TEST_CASE("a new instance starts from the prototype row", "[ecs]") {
-	// The defaults are values copied from a hidden row, not a constructor. That
-	// is what lets a snapshot carry them and the manifest describe them.
-	const Tree &tree = ClassTree();
-	Store store("test");
-
-	const Entity part = store.CreateInstance(tree.Part);
-
-	REQUIRE(store.Get<Bounds>(part)->HalfExtent == 2.5f);			  // from BasePart
+	// The defaults are values copied from a hidden row, not a constructor.
+	// That is what lets a snapshot carry them and the manifest describe them.
+	// Bounds was defaulted on BasePart, and Part inherits both the component
+	// and the value.
+	REQUIRE(store.Get<Bounds>(part)->HalfExtent == 2.5f);
+	REQUIRE(store.Get<Bounds>(store.CreateInstance(tree.BasePart))->HalfExtent == 2.5f);
 	REQUIRE(store.Get<Visual>(part)->Mesh == Name("test.mesh.cube")); // from Part
 	REQUIRE(store.Get<Visual>(part)->Visible);
 
 	// And a component with no declared default is value-initialised, not
 	// whatever the allocation held.
 	REQUIRE(store.Get<Transform>(part)->X == 0.0f);
-}
 
-TEST_CASE("a base class default reaches a derived class", "[ecs]") {
-	const Tree &tree = ClassTree();
-	Store store("test");
-
-	// Bounds was defaulted on BasePart; Part inherits both the component and
-	// the value.
-	REQUIRE(store.Get<Bounds>(store.CreateInstance(tree.BasePart))->HalfExtent == 2.5f);
-	REQUIRE(store.Get<Bounds>(store.CreateInstance(tree.Part))->HalfExtent == 2.5f);
-}
-
-TEST_CASE("creating one instance builds one table, not a chain of them", "[ecs]") {
-	// Adding the components one at a time would walk the entity through every
-	// intermediate archetype and create each of them, which is a table per
-	// prefix of the class's component list.
-	const Tree &tree = ClassTree();
-	Store store("test");
-
-	store.CreateInstance(tree.Part);
-	REQUIRE(store.TableCount() == 1);
-
-	store.CreateInstance(tree.Part);
-	REQUIRE(store.TableCount() == 1);
-}
-
-TEST_CASE("an invalid class creates nothing", "[ecs]") {
-	Store store("test");
-	REQUIRE(store.CreateInstance(ClassId{}) == NULL_ENTITY);
-}
-
-TEST_CASE("a query for a base component matches every derived instance", "[ecs]") {
-	// The payoff of inheritance being set inclusion: a system over Transform
-	// sees parts and models without knowing either exists.
-	const Tree &tree = ClassTree();
-	Store store("test");
-
-	store.CreateInstance(tree.Part);
-	store.CreateInstance(tree.Part);
-	store.CreateInstance(tree.Model);
-
-	REQUIRE(store.CountMatching<Transform>() == 3);
-	REQUIRE(store.CountMatching<Visual>() == 2);
-	REQUIRE(store.CountMatching<Motion>() == 1);
-}
-
-TEST_CASE("IsA works through an instance", "[ecs]") {
-	const Tree &tree = ClassTree();
-	Store store("test");
-
-	const Entity part = store.CreateInstance(tree.Part);
 	REQUIRE(store.IsA(part, tree.BasePart));
 	REQUIRE(store.IsA(part, tree.Instance));
 	REQUIRE_FALSE(store.IsA(part, tree.Model));
 
-	// A plain entity is not an instance of anything.
+	// The payoff of inheritance being set inclusion: a system over Transform
+	// sees parts and models without knowing either exists.
+	store.CreateInstance(tree.Model);
+	REQUIRE(store.CountMatching<Transform>() == 4);
+	REQUIRE(store.CountMatching<Visual>() == 2);
+	REQUIRE(store.CountMatching<Motion>() == 1);
+
+	// An invalid class creates nothing, and a plain entity is not an instance
+	// of anything.
+	REQUIRE(store.CreateInstance(ClassId{}) == NULL_ENTITY);
 	REQUIRE_FALSE(store.IsA(store.Create(), tree.Instance));
 	REQUIRE_FALSE(store.ClassOf(store.Create()).IsValid());
 }
 
 // --- the hierarchy --------------------------------------------------------
 
-TEST_CASE("children come back in insertion order", "[ecs]") {
+TEST_CASE("children keep insertion order and every move relinks the list", "[ecs]") {
 	// Not an incidental property: replication and replay both compare child
 	// lists, and an order that varied between runs would make them disagree
 	// about something neither changed.
@@ -480,9 +453,12 @@ TEST_CASE("children come back in insertion order", "[ecs]") {
 	Store store("test");
 
 	const Entity model = store.CreateInstance(tree.Model, "Model");
+	const Entity other = store.CreateInstance(tree.Model, "Other");
+	std::vector<Entity> parts;
 	for (int index = 0; index < 8; index++) {
 		const Entity part = store.CreateInstance(tree.Part, "Part" + std::to_string(index));
 		REQUIRE(store.SetParent(part, model));
+		parts.push_back(part);
 	}
 
 	const std::vector<Name> names = ChildNames(store, model);
@@ -490,23 +466,25 @@ TEST_CASE("children come back in insertion order", "[ecs]") {
 	for (int index = 0; index < 8; index++) {
 		REQUIRE(names[static_cast<size_t>(index)] == Name("Part" + std::to_string(index)));
 	}
-}
 
-TEST_CASE("reparenting unlinks from the old parent", "[ecs]") {
-	const Tree &tree = ClassTree();
-	Store store("test");
+	// The first, a middle and the last child: three different paths through
+	// the doubly-linked sibling list, and the one most likely to leave a
+	// dangling link. Reparenting unlinks from the old parent.
+	REQUIRE(store.SetParent(parts[0], other));
+	REQUIRE(store.SetParent(parts[4], other));
+	REQUIRE(store.SetParent(parts[7], other));
+	REQUIRE(
+		ChildNames(store, model) ==
+		std::vector<Name>{Name("Part1"), Name("Part2"), Name("Part3"), Name("Part5"), Name("Part6")}
+	);
+	REQUIRE(ChildNames(store, other) == std::vector<Name>{Name("Part0"), Name("Part4"), Name("Part7")});
+	REQUIRE(store.ParentOf(parts[4]) == other);
 
-	const Entity first = store.CreateInstance(tree.Model, "First");
-	const Entity second = store.CreateInstance(tree.Model, "Second");
-	const Entity part = store.CreateInstance(tree.Part, "Part");
-
-	store.SetParent(part, first);
-	REQUIRE(ChildNames(store, first).size() == 1);
-
-	store.SetParent(part, second);
-	REQUIRE(ChildNames(store, first).empty());
-	REQUIRE(ChildNames(store, second).size() == 1);
-	REQUIRE(store.ParentOf(part) == second);
+	// Unparenting to nothing leaves a root.
+	REQUIRE(store.SetParent(parts[4], NULL_ENTITY));
+	REQUIRE(store.ParentOf(parts[4]) == NULL_ENTITY);
+	REQUIRE(ChildNames(store, other) == std::vector<Name>{Name("Part0"), Name("Part7")});
+	REQUIRE(store.Alive(parts[4]));
 }
 
 TEST_CASE("tree changes report the parent left after a removing callback reparents", "[ecs][instance]") {
@@ -686,52 +664,7 @@ TEST_CASE("a removing callback can complete or invalidate a reparent", "[ecs][in
 	store.ClearDescendantRemoving();
 }
 
-TEST_CASE("unparenting to nothing leaves a root", "[ecs]") {
-	const Tree &tree = ClassTree();
-	Store store("test");
-
-	const Entity model = store.CreateInstance(tree.Model);
-	const Entity part = store.CreateInstance(tree.Part);
-
-	store.SetParent(part, model);
-	store.SetParent(part, NULL_ENTITY);
-
-	REQUIRE(store.ParentOf(part) == NULL_ENTITY);
-	REQUIRE(ChildNames(store, model).empty());
-	REQUIRE(store.Alive(part));
-}
-
-TEST_CASE("removing the first, middle and last child all relink", "[ecs]") {
-	// Three different paths through the doubly-linked sibling list, and the
-	// one most likely to leave a dangling link.
-	const Tree &tree = ClassTree();
-
-	for (int target = 0; target < 3; target++) {
-		Store store("test");
-		const Entity model = store.CreateInstance(tree.Model);
-
-		std::vector<Entity> parts;
-		for (int index = 0; index < 3; index++) {
-			const Entity part = store.CreateInstance(tree.Part, "P" + std::to_string(index));
-			store.SetParent(part, model);
-			parts.push_back(part);
-		}
-
-		store.SetParent(parts[static_cast<size_t>(target)], NULL_ENTITY);
-
-		const std::vector<Name> names = ChildNames(store, model);
-		REQUIRE(names.size() == 2);
-		for (int index = 0; index < 3; index++) {
-			if (index == target) {
-				continue;
-			}
-			const Name expected("P" + std::to_string(index));
-			REQUIRE(std::find(names.begin(), names.end(), expected) != names.end());
-		}
-	}
-}
-
-TEST_CASE("a cycle is refused rather than hung on", "[ecs]") {
+TEST_CASE("SetParent refuses a cycle and ends that are not instances", "[ecs]") {
 	// A cycle is not a wrong answer; it is an infinite loop in every walk of
 	// the tree, including the one that would destroy it.
 	const Tree &tree = ClassTree();
@@ -747,37 +680,16 @@ TEST_CASE("a cycle is refused rather than hung on", "[ecs]") {
 	REQUIRE_FALSE(store.SetParent(grandparent, child));
 	REQUIRE_FALSE(store.SetParent(grandparent, grandparent));
 	REQUIRE(store.ParentOf(grandparent) == NULL_ENTITY);
-}
 
-TEST_CASE("descendancy walks upwards", "[ecs]") {
-	const Tree &tree = ClassTree();
-	Store store("test");
+	const Entity plain = store.Create("plain");
+	CHECK_FALSE(store.SetParent(plain, child));
+	CHECK_FALSE(store.SetParent(child, plain));
+	CHECK_FALSE(store.SetParent(NULL_ENTITY, child));
 
-	const Entity root = store.CreateInstance(tree.Model);
-	const Entity middle = store.CreateInstance(tree.Model);
-	const Entity leaf = store.CreateInstance(tree.Part);
-
-	store.SetParent(middle, root);
-	store.SetParent(leaf, middle);
-
-	REQUIRE(store.IsDescendantOf(leaf, root));
-	REQUIRE(store.IsDescendantOf(leaf, leaf));
-	REQUIRE_FALSE(store.IsDescendantOf(root, leaf));
-}
-
-TEST_CASE("FindFirstChild takes the first match in insertion order", "[ecs]") {
-	// Siblings may share a name, exactly as they may in Roblox.
-	const Tree &tree = ClassTree();
-	Store store("test");
-
-	const Entity model = store.CreateInstance(tree.Model);
-	const Entity first = store.CreateInstance(tree.Part, "Same");
-	const Entity second = store.CreateInstance(tree.Part, "Same");
-	store.SetParent(first, model);
-	store.SetParent(second, model);
-
-	REQUIRE(store.FindFirstChild(model, "Same") == first);
-	REQUIRE(store.FindFirstChild(model, "Missing") == NULL_ENTITY);
+	// Detaching something already detached is the one pairing that succeeds,
+	// because it is asking for the state it is already in.
+	CHECK(store.SetParent(grandparent, NULL_ENTITY));
+	CHECK_FALSE(store.SetParent(plain, NULL_ENTITY));
 }
 
 TEST_CASE("EachChild survives the body reparenting what it was handed", "[ecs]") {
@@ -847,17 +759,19 @@ TEST_CASE("a sibling list that loops is truncated rather than walked forever", "
 
 // --- destroying -----------------------------------------------------------
 
-TEST_CASE("destroying an instance takes its whole subtree", "[ecs]") {
+TEST_CASE("destroying an instance takes its subtree and leaves a tombstone", "[ecs]") {
 	const Tree &tree = ClassTree();
 	Store store("test");
 
 	const Entity root = store.CreateInstance(tree.Model);
 	std::vector<Entity> all{root};
+	std::vector<Entity> branches;
 
 	for (int index = 0; index < 4; index++) {
-		const Entity branch = store.CreateInstance(tree.Model);
+		const Entity branch = store.CreateInstance(tree.Model, "B" + std::to_string(index));
 		store.SetParent(branch, root);
 		all.push_back(branch);
+		branches.push_back(branch);
 
 		for (int leaf = 0; leaf < 3; leaf++) {
 			const Entity part = store.CreateInstance(tree.Part);
@@ -868,93 +782,37 @@ TEST_CASE("destroying an instance takes its whole subtree", "[ecs]") {
 
 	const Entity survivor = store.CreateInstance(tree.Part);
 
-	store.DestroyInstance(root);
+	// Destroying a middle child leaves the parent's list intact.
+	store.DestroyInstance(branches[2]);
+	REQUIRE(ChildNames(store, root) == std::vector<Name>{Name("B0"), Name("B1"), Name("B3")});
 
+	store.DestroyInstance(root);
 	for (const Entity entity : all) {
 		REQUIRE_FALSE(store.Alive(entity));
 	}
 	REQUIRE(store.Alive(survivor));
-}
 
-TEST_CASE("destroying a child leaves the parent's list intact", "[ecs]") {
-	const Tree &tree = ClassTree();
-	Store store("test");
-
-	const Entity model = store.CreateInstance(tree.Model);
-	std::vector<Entity> parts;
-	for (int index = 0; index < 5; index++) {
-		const Entity part = store.CreateInstance(tree.Part, "P" + std::to_string(index));
-		store.SetParent(part, model);
-		parts.push_back(part);
-	}
-
-	store.DestroyInstance(parts[2]);
-
-	const std::vector<Name> names = ChildNames(store, model);
-	REQUIRE(names.size() == 4);
-	REQUIRE(std::find(names.begin(), names.end(), Name("P2")) == names.end());
-}
-
-TEST_CASE("a handle to a destroyed instance is a tombstone", "[ecs]") {
-	// Roblox keeps a destroyed instance readable while a script holds it. Here
-	// the row is freed and the generation check makes the stale handle safe.
-	const Tree &tree = ClassTree();
-	Store store("test");
-
-	const Entity part = store.CreateInstance(tree.Part);
-	store.DestroyInstance(part);
-
-	REQUIRE_FALSE(store.Alive(part));
-	REQUIRE(store.Get<Transform>(part) == nullptr);
-	REQUIRE_FALSE(store.ClassOf(part).IsValid());
-	REQUIRE(store.ParentOf(part) == NULL_ENTITY);
+	// Roblox keeps a destroyed instance readable while a script holds it.
+	// Here the row is freed and the generation check makes the stale handle
+	// safe.
+	REQUIRE(store.Get<Transform>(root) == nullptr);
+	REQUIRE_FALSE(store.ClassOf(root).IsValid());
+	REQUIRE(store.ParentOf(branches[0]) == NULL_ENTITY);
 }
 
 // --- cloning --------------------------------------------------------------
 
-TEST_CASE("a clone copies values and belongs to no tree", "[ecs]") {
+TEST_CASE("a clone copies a whole subtree's values and belongs to no tree", "[ecs]") {
 	// :Clone() leaves the copy parented nowhere. A clone that appeared in the
 	// world at the moment it was made would run before the caller had finished
 	// configuring it.
 	const Tree &tree = ClassTree();
 	Store store("test");
 
+	const Entity holder = store.CreateInstance(tree.Model, "Holder");
 	const Entity model = store.CreateInstance(tree.Model, "Model");
-	const Entity part = store.CreateInstance(tree.Part, "Original");
-	store.SetParent(part, model);
-	store.GetMutable<Transform>(part)->X = 7.0f;
-
-	const Entity copy = store.CloneInstance(part);
-
-	REQUIRE(store.Alive(copy));
-	REQUIRE(copy != part);
-	REQUIRE(store.ClassOf(copy) == tree.Part);
-	REQUIRE(store.InstanceNameOf(copy) == Name("Original"));
-	REQUIRE(store.Get<Transform>(copy)->X == 7.0f);
-
-	REQUIRE(store.ParentOf(copy) == NULL_ENTITY);
-	REQUIRE(ChildNames(store, model).size() == 1);
-}
-
-TEST_CASE("a clone is independent of its source", "[ecs]") {
-	const Tree &tree = ClassTree();
-	Store store("test");
-
-	const Entity part = store.CreateInstance(tree.Part);
-	store.GetMutable<Transform>(part)->X = 1.0f;
-
-	const Entity copy = store.CloneInstance(part);
-	store.GetMutable<Transform>(copy)->X = 2.0f;
-
-	REQUIRE(store.Get<Transform>(part)->X == 1.0f);
-	REQUIRE(store.Get<Transform>(copy)->X == 2.0f);
-}
-
-TEST_CASE("cloning takes the whole subtree", "[ecs]") {
-	const Tree &tree = ClassTree();
-	Store store("test");
-
-	const Entity model = store.CreateInstance(tree.Model, "Model");
+	store.SetParent(model, holder);
+	store.GetMutable<Transform>(model)->X = 7.0f;
 	for (int index = 0; index < 3; index++) {
 		const Entity part = store.CreateInstance(tree.Part, "P" + std::to_string(index));
 		store.SetParent(part, model);
@@ -965,62 +823,32 @@ TEST_CASE("cloning takes the whole subtree", "[ecs]") {
 
 	const Entity copy = store.CloneInstance(model);
 
-	const std::vector<Name> names = ChildNames(store, copy);
-	REQUIRE(names.size() == 3);
-	REQUIRE(names[0] == Name("P0"));
-	REQUIRE(names[2] == Name("P2"));
+	REQUIRE(store.Alive(copy));
+	REQUIRE(copy != model);
+	REQUIRE(store.ClassOf(copy) == tree.Model);
+	REQUIRE(store.InstanceNameOf(copy) == Name("Model"));
+	REQUIRE(store.Get<Transform>(copy)->X == 7.0f);
+	REQUIRE(store.ParentOf(copy) == NULL_ENTITY);
+	REQUIRE(ChildNames(store, holder).size() == 1);
+
+	REQUIRE(ChildNames(store, copy) == std::vector<Name>{Name("P0"), Name("P1"), Name("P2")});
 
 	// And one level deeper, so the recursion is not one-deep.
 	const Entity firstCopy = store.FindFirstChild(copy, "P0");
 	REQUIRE(ChildNames(store, firstCopy).size() == 1);
 	REQUIRE(store.FindFirstChild(firstCopy, "Nested") != NULL_ENTITY);
 
-	// The original is untouched.
+	// Independent of its source, which is untouched.
+	store.GetMutable<Transform>(copy)->X = 2.0f;
+	REQUIRE(store.Get<Transform>(model)->X == 7.0f);
 	REQUIRE(ChildNames(store, model).size() == 3);
-}
 
-TEST_CASE("cloning something that is not an instance yields nothing", "[ecs]") {
-	Store store("test");
+	// Cloning something that is not an instance yields nothing.
 	REQUIRE(store.CloneInstance(store.Create()) == NULL_ENTITY);
 	REQUIRE(store.CloneInstance(NULL_ENTITY) == NULL_ENTITY);
 }
 
 // --- snapshots ------------------------------------------------------------
-
-TEST_CASE("a tree survives a snapshot", "[ecs]") {
-	// The hierarchy is four entity handles in a component, so this is the case
-	// that fails if a snapshot re-allocates the directory rather than
-	// reproducing it.
-	const Tree &tree = ClassTree();
-	Store source("source");
-
-	const Entity model = source.CreateInstance(tree.Model, "Model");
-	std::vector<Entity> parts;
-	for (int index = 0; index < 5; index++) {
-		const Entity part = source.CreateInstance(tree.Part, "P" + std::to_string(index));
-		source.SetParent(part, model);
-		source.GetMutable<Transform>(part)->X = static_cast<float>(index);
-		parts.push_back(part);
-	}
-
-	ByteWriter writer;
-	REQUIRE(source.Save(writer));
-
-	Store restored("restored");
-	ByteReader reader(writer.Bytes());
-	REQUIRE(restored.Load(reader));
-
-	REQUIRE(restored.ClassOf(model) == tree.Model);
-	REQUIRE(restored.InstanceNameOf(model) == Name("Model"));
-
-	const std::vector<Name> names = ChildNames(restored, model);
-	REQUIRE(names.size() == 5);
-	for (int index = 0; index < 5; index++) {
-		REQUIRE(names[static_cast<size_t>(index)] == Name("P" + std::to_string(index)));
-		REQUIRE(restored.ParentOf(parts[static_cast<size_t>(index)]) == model);
-		REQUIRE(restored.Get<Transform>(parts[static_cast<size_t>(index)])->X == static_cast<float>(index));
-	}
-}
 
 // --- churn ----------------------------------------------------------------
 
@@ -1661,7 +1489,7 @@ TEST_CASE("a clone rewires references that pointed inside it", "[ecs][instance]"
 
 // --- roots -----------------------------------------------------------------
 
-TEST_CASE("roots are every instance with no parent", "[ecs][instance]") {
+TEST_CASE("roots are every instance with no parent, in creation order", "[ecs][instance]") {
 	const Tree &tree = ClassTree();
 	Store store("roots");
 
@@ -1692,40 +1520,20 @@ TEST_CASE("roots are every instance with no parent", "[ecs][instance]") {
 	store.Create("plain");
 	collect();
 	CHECK(roots == std::vector<Entity>{first, second, child});
-}
 
-TEST_CASE("roots come back in creation order, not insertion order", "[ecs][instance]") {
-	// **The contract `Store::EachRoot` documents, and the one thing about it a
-	// reader is most likely to assume wrongly.** A child list is threaded in
-	// insertion order, so reparenting moves an instance to the end of its new
-	// siblings; a root that was detached and reattached keeps its original
-	// place here. Deterministic either way, which is what a recording needs -
-	// an archetype walk would not have been, because a row moves when its
-	// archetype does.
-	const Tree &tree = ClassTree();
-	Store store("root-order");
-
-	const Entity first = store.CreateInstance(tree.Model, "First");
-	const Entity second = store.CreateInstance(tree.Model, "Second");
-	const Entity third = store.CreateInstance(tree.Model, "Third");
-
-	// Out of the tree and back in, which is what would move it to the end if
-	// roots were ordered by anything the tree did rather than by their ids.
+	// **Creation order, not insertion order** - the contract `Store::EachRoot`
+	// documents, and the one thing about it a reader is most likely to assume
+	// wrongly. A child list is threaded in insertion order, so reparenting
+	// moves an instance to the end of its new siblings; a root that was
+	// detached and reattached keeps its original place here. Adding a
+	// component moves the row to another archetype, and the order must not
+	// notice: that is the difference between this and a walk over the tables.
 	store.SetParent(first, second);
 	store.SetParent(first, NULL_ENTITY);
-
-	std::vector<Entity> roots;
-	store.EachRoot([&](Entity root) { roots.push_back(root); });
-	CHECK(roots == std::vector<Entity>{first, second, third});
-
-	// Adding a component moves the row to another archetype. The order must not
-	// notice: that is the difference between this and a walk over the tables.
-	store.Set<Motion>(third, Motion{1.0f});
+	store.Set<Motion>(child, Motion{1.0f});
 	store.Set<Motion>(first, Motion{2.0f});
-
-	roots.clear();
-	store.EachRoot([&](Entity root) { roots.push_back(root); });
-	CHECK(roots == std::vector<Entity>{first, second, third});
+	collect();
+	CHECK(roots == std::vector<Entity>{first, second, child});
 }
 
 TEST_CASE("FindFirstRoot takes the first root with the name", "[ecs][instance]") {
@@ -1903,23 +1711,12 @@ TEST_CASE("FindFirstChild searches one level and reports nothing honestly", "[ec
 	// name". Roblox returns nil, and so does this.
 	CHECK(store.FindFirstChild(parent, "") == NULL_ENTITY);
 	CHECK(unnamed != NULL_ENTITY);
-}
 
-TEST_CASE("SetParent refuses ends that are not instances", "[ecs][instance]") {
-	const Tree &tree = ClassTree();
-	Store store("bad-ends");
-
-	const Entity instance = store.CreateInstance(tree.Part, "Part");
-	const Entity plain = store.Create("plain");
-
-	CHECK_FALSE(store.SetParent(plain, instance));
-	CHECK_FALSE(store.SetParent(instance, plain));
-	CHECK_FALSE(store.SetParent(NULL_ENTITY, instance));
-
-	// Detaching something already detached is the one pairing that succeeds,
-	// because it is asking for the state it is already in.
-	CHECK(store.SetParent(instance, NULL_ENTITY));
-	CHECK_FALSE(store.SetParent(plain, NULL_ENTITY));
+	// Siblings may share a name, exactly as they may in Roblox, and the first
+	// in insertion order wins.
+	const Entity second = store.CreateInstance(tree.Part, "Wanted");
+	store.SetParent(second, parent);
+	CHECK(store.FindFirstChild(parent, "Wanted") == named);
 }
 
 TEST_CASE("parenting survives a child freed without unlinking", "[ecs][instance]") {
@@ -1932,43 +1729,34 @@ TEST_CASE("parenting survives a child freed without unlinking", "[ecs][instance]
 	store.SetParent(first, parent);
 	store.SetParent(doomed, parent);
 
+	// The only child, so the list is broken at the front as well as the back
+	// and there is no surviving row to hang the repair off.
+	const Entity lonely = store.CreateInstance(tree.Model);
+	const Entity only = store.CreateInstance(tree.Part);
+	store.SetParent(only, lonely);
+
 	// **`Destroy`, not `DestroyInstance`, and that is the whole test.** The
 	// raw destroy frees the row and leaves the parent's `LastChild` naming it,
 	// which is the state the studio reached by releasing a viewport camera on
 	// a world switch. The next parent into the same node then wrote through a
 	// handle to a row that was gone.
 	store.Destroy(doomed);
+	store.Destroy(only);
 
 	const Entity added = store.CreateInstance(tree.Part);
 	REQUIRE(store.SetParent(added, parent));
+	const Entity replacement = store.CreateInstance(tree.Part);
+	REQUIRE(store.SetParent(replacement, lonely));
 
 	std::vector<Entity> children;
 	store.EachChild(parent, [&](Entity child) { children.push_back(child); });
-
 	REQUIRE(children == std::vector<Entity>{first, added});
 	REQUIRE(store.ParentOf(added) == parent);
-}
 
-TEST_CASE("parenting survives an only child freed without unlinking", "[ecs][instance]") {
-	const Tree &tree = ClassTree();
-	Store store("dangling-only");
-
-	const Entity parent = store.CreateInstance(tree.Model);
-	const Entity doomed = store.CreateInstance(tree.Part);
-	store.SetParent(doomed, parent);
-
-	// The list is broken at the front as well as the back here, so there is no
-	// surviving row to hang the repair off.
-	store.Destroy(doomed);
-
-	const Entity added = store.CreateInstance(tree.Part);
-	REQUIRE(store.SetParent(added, parent));
-
-	std::vector<Entity> children;
-	store.EachChild(parent, [&](Entity child) { children.push_back(child); });
-
-	REQUIRE(children == std::vector<Entity>{added});
-	REQUIRE(store.ParentOf(added) == parent);
+	children.clear();
+	store.EachChild(lonely, [&](Entity child) { children.push_back(child); });
+	REQUIRE(children == std::vector<Entity>{replacement});
+	REQUIRE(store.ParentOf(replacement) == lonely);
 }
 
 TEST_CASE(

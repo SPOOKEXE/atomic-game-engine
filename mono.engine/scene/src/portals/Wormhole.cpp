@@ -753,5 +753,23 @@ namespace engine::scene {
 		TagProperty(wormhole, "Shape", "Geometry");
 		TagProperty(wormhole, "Size", "Geometry");
 		TagProperty(wormhole, "Enabled", "Behavior");
+
+		constexpr ecs::PropertyDoc WORMHOLE_PROPERTY_DOCS[] = {
+			{"Destination",
+			 "The other mouth of the pair; the mouth that names the other is side A and sets the throat."},
+			{"DestinationWorld",
+			 "The world the other mouth is really in, making Destination a local stand-in; empty for this "
+			 "world."},
+			{"Shape", "The mouth's 3D shape: Sphere, Disc, Box, Prism, Torus or Cylinder."},
+			{"Size",
+			 "Shape dimensions in studs; what each axis means depends on Shape, and Z is the through axis."},
+			{"Depth", "Half-length of the throat, in studs, read up to a quarter of the shape's size."},
+			{"Squash", "Throat cross-section scale at its middle, 0.25 to 3; below 1 pinches, above bulges."},
+			{"Softness", "Smoothing radius where the throat meets each rim, in studs."},
+			{"LensRadius",
+			 "Radius of the lens sphere, in studs; 0 is automatic, 1.5 times the shape's bounding radius."},
+			{"Enabled", "Whether the pair is drawn and can be travelled through."},
+		};
+		ecs::Classes::Document(wormhole, WORMHOLE_PROPERTY_DOCS);
 	}
 }

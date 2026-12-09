@@ -104,6 +104,25 @@ TEST_CASE("every solver brings the tip to a target in reach", "[ik]") {
 	}
 }
 
+// Out of reach, every solver stretches the arm straight at the target in one
+// solve. A non-finite target solves nothing rather than writing NaN poses.
+TEST_CASE("an unreachable target straightens the arm and a non-finite one is refused", "[ik]") {
+	for (const scene::IKSolver solver :
+		 {scene::IKSolver::Fabrik, scene::IKSolver::TwoBone, scene::IKSolver::Ccd}) {
+		Arm arm;
+		arm.Store.GetMutable<scene::Transform>(arm.Target)->Frame = CFrame(Vector3(10, 0, 0));
+		const ecs::Entity controller = arm.Hierarchy(solver);
+		REQUIRE(scene::SolveBoneController(arm.Store, controller));
+		CHECK(Distance(arm.Tip(), Vector3(2, 0, 0)) < 0.02f);
+
+		Arm broken;
+		broken.Store.GetMutable<scene::Transform>(broken.Target)->Frame =
+			CFrame(Vector3(std::nanf(""), 1, 0));
+		CHECK_FALSE(scene::SolveBoneController(broken.Store, broken.Hierarchy(solver)));
+		CHECK(Distance(broken.Tip(), Vector3(0, 2, 0)) < 1e-5f);
+	}
+}
+
 TEST_CASE("a custom chain solves like the hierarchy it lists", "[ik]") {
 	Arm arm;
 	const ecs::Entity controller = arm.Store.CreateInstance(scene::IKCustomBoneControllerClass());

@@ -101,7 +101,7 @@ TEST_CASE("a header written on its own is the header of a whole packet", "[net][
 	CHECK(std::equal(whole.begin(), whole.end(), split.Bytes().begin()));
 }
 
-TEST_CASE("the message limit is the payload limit less the tag", "[net][packet]") {
+TEST_CASE("a packet's size is bounded at both ends and its header is what it claims", "[net][packet]") {
 	// **The number every budget above this module is sized against.** A caller
 	// hands over a message and a tag is added to it, so the two limits differ by
 	// sixteen bytes - and a budget measured against the wrong one produces a
@@ -110,57 +110,44 @@ TEST_CASE("the message limit is the payload limit less the tag", "[net][packet]"
 		Packet::MAXIMUM_MESSAGE_BYTES + engine::net::Cipher::OVERHEAD_BYTES == Packet::MAXIMUM_PAYLOAD_BYTES
 	);
 	CHECK(Packet::HEADER_BYTES + Packet::MAXIMUM_PAYLOAD_BYTES == 1200);
-}
 
-TEST_CASE("the header is the size the constant claims", "[net][packet]") {
-	// Paid on every packet, sixty times a second per player, so it is worth
-	// pinning: a field added without thinking is bandwidth for the life of the
-	// product.
-	const auto frame = Framed(Header(), {});
-	CHECK(frame.size() == Packet::HEADER_BYTES);
-}
+	// An empty payload is how a quiet connection stays alive: a packet carrying
+	// only an acknowledgement. The header is paid on every packet, sixty times a
+	// second per player, so its size is pinned.
+	const auto empty = Framed(Header(), {});
+	CHECK(empty.size() == Packet::HEADER_BYTES);
+	ByteReader emptyReader(empty);
+	const auto keepAlive = Packet::Read(emptyReader);
+	REQUIRE(keepAlive.has_value());
+	CHECK(keepAlive->Payload.empty());
+	CHECK(keepAlive->Header.Sequence == 1234);
 
-TEST_CASE("an empty payload is a valid packet", "[net][packet]") {
-	// How a quiet connection stays alive: a packet carrying only an
-	// acknowledgement.
-	const auto frame = Framed(Header(), {});
-
-	ByteReader reader(frame);
-	const auto inbound = Packet::Read(reader);
+	// A payload at exactly the maximum is allowed.
+	const std::vector<std::byte> full(Packet::MAXIMUM_PAYLOAD_BYTES, std::byte{0x42});
+	const auto frame = Framed(Header(), full);
+	ByteReader fullReader(frame);
+	const auto inbound = Packet::Read(fullReader);
 	REQUIRE(inbound.has_value());
-	CHECK(inbound->Payload.empty());
-	CHECK(inbound->Header.Sequence == 1234);
-}
+	CHECK(inbound->Payload.size() == Packet::MAXIMUM_PAYLOAD_BYTES);
 
-TEST_CASE("an oversized payload is refused rather than truncated", "[net][packet]") {
+	// One byte more is refused rather than truncated, and nothing is written.
+	// A frame saying one length and carrying another is the exact shape the
+	// reader refuses, and producing one locally would be a bug that only ever
+	// surfaces on the far side.
 	const std::vector<std::byte> huge(Packet::MAXIMUM_PAYLOAD_BYTES + 1, std::byte{0x41});
-
 	ByteWriter writer;
 	CHECK_FALSE(Packet::Write(writer, Header(), huge));
-
-	// Nothing written. A frame saying one length and carrying another is the
-	// exact shape the reader refuses, and producing one locally would be a bug
-	// that only ever surfaces on the far side.
 	CHECK(writer.Bytes().empty());
 }
 
-TEST_CASE("a payload at exactly the maximum is allowed", "[net][packet]") {
-	const std::vector<std::byte> full(Packet::MAXIMUM_PAYLOAD_BYTES, std::byte{0x42});
-	const auto frame = Framed(Header(), full);
-
-	ByteReader reader(frame);
-	const auto inbound = Packet::Read(reader);
-	REQUIRE(inbound.has_value());
-	CHECK(inbound->Payload.size() == Packet::MAXIMUM_PAYLOAD_BYTES);
-}
-
-TEST_CASE("a wrong magic or version is refused", "[net][packet]") {
-	auto frame = Framed(Header(), Bytes("payload"));
+TEST_CASE("a wrong magic, version or channel is refused and fails the reader", "[net][packet]") {
+	const auto frame = Framed(Header(), Bytes("payload"));
 
 	auto badMagic = frame;
 	badMagic[0] = static_cast<std::byte>(0xFF);
 	ByteReader magicReader(badMagic);
 	CHECK_FALSE(Packet::Read(magicReader).has_value());
+	CHECK(magicReader.Failed());
 
 	// Refused rather than negotiated downward. A server speaking an old version
 	// to an old client is a server running two protocols, and the second one is
@@ -169,17 +156,13 @@ TEST_CASE("a wrong magic or version is refused", "[net][packet]") {
 	badVersion[4] = static_cast<std::byte>(0x99);
 	ByteReader versionReader(badVersion);
 	CHECK_FALSE(Packet::Read(versionReader).has_value());
-}
 
-TEST_CASE("a channel outside the enum is refused", "[net][packet]") {
-	auto frame = Framed(Header(), Bytes("payload"));
-
-	// Casting it anyway would produce a ChannelKind no switch handles, and every
-	// Describe and every dispatch downstream would be reading a value the type
-	// says cannot exist.
-	frame[6] = static_cast<std::byte>(7);
-	ByteReader reader(frame);
-	CHECK_FALSE(Packet::Read(reader).has_value());
+	// Casting a channel outside the enum anyway would produce a ChannelKind no
+	// switch handles.
+	auto badChannel = frame;
+	badChannel[6] = static_cast<std::byte>(7);
+	ByteReader channelReader(badChannel);
+	CHECK_FALSE(Packet::Read(channelReader).has_value());
 }
 
 TEST_CASE("a channel can be read before the rest of the packet", "[net][packet]") {
@@ -221,27 +204,14 @@ TEST_CASE("a length that runs past the buffer is refused", "[net][packet]") {
 		ByteReader reader(std::span<const std::byte>(frame).first(length));
 		CHECK_FALSE(Packet::Read(reader).has_value());
 	}
-}
 
-TEST_CASE("a length field claiming more than arrived is refused", "[net][packet]") {
-	auto frame = Framed(Header(), Bytes("eight!!!"));
-
-	// The length is the last header field, little-endian. Claim far more
-	// payload than the buffer holds.
-	frame[Packet::HEADER_BYTES - 2] = static_cast<std::byte>(0xFF);
-	frame[Packet::HEADER_BYTES - 1] = static_cast<std::byte>(0x00);
-
-	ByteReader reader(frame);
+	// And a whole buffer whose length field, the last header field and
+	// little-endian, claims far more payload than arrived.
+	auto claiming = Framed(Header(), Bytes("eight!!!"));
+	claiming[Packet::HEADER_BYTES - 2] = static_cast<std::byte>(0xFF);
+	claiming[Packet::HEADER_BYTES - 1] = static_cast<std::byte>(0x00);
+	ByteReader reader(claiming);
 	CHECK_FALSE(Packet::Read(reader).has_value());
-}
-
-TEST_CASE("a refusal marks the reader failed", "[net][packet]") {
-	auto frame = Framed(Header(), Bytes("payload"));
-	frame[0] = static_cast<std::byte>(0xFF);
-
-	ByteReader reader(frame);
-	CHECK_FALSE(Packet::Read(reader).has_value());
-	CHECK(reader.Failed());
 }
 
 TEST_CASE("sequence comparison survives the wrap", "[net][packet]") {

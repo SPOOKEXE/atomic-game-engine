@@ -4,6 +4,7 @@
 #include "DisplayColour.hpp"
 #include "SurfaceScale.hpp"
 #include "capture/ViewRecording.hpp"
+#include "diagnostics/GpuTransfers.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
 
 #include <engine/assets/Builtin.hpp>
@@ -651,7 +652,7 @@ namespace engine::render {
 			destination.transfer_buffer = owned.Transfer;
 			destination.pixels_per_row = sceneWidth;
 			destination.rows_per_layer = sceneHeight;
-			SDL_DownloadFromGPUTexture(copy, &source, &destination);
+			gpu::DownloadTexture(copy, &source, &destination, bytes, "scene capture readback");
 			SDL_EndGPUCopyPass(copy);
 			core::Metrics::Count("render.scene_capture.download_bytes", bytes);
 			core::Metrics::Count("render.scene_capture.downloads", 1);
@@ -727,7 +728,13 @@ namespace engine::render {
 				destination.pixels_per_row = captureSource.Width;
 				destination.rows_per_layer = captureSource.Height;
 
-				SDL_DownloadFromGPUTexture(copy, &source, &destination);
+				gpu::DownloadTexture(
+					copy,
+					&source,
+					&destination,
+					static_cast<uint64_t>(captureSource.Width) * captureSource.Height * sizeof(uint32_t),
+					"screenshot readback"
+				);
 				SDL_EndGPUCopyPass(copy);
 				core::Metrics::Count("render.scene_capture.download_bytes", captureBytes);
 				core::Metrics::Count("render.scene_capture.downloads", 1);
@@ -910,7 +917,8 @@ namespace engine::render {
 							State->Preview.Histogram = ImageHistogram{};
 						}
 					} else {
-						const bool captureCompleted = SDL_WaitForGPUFences(State->Device, true, &fence, 1);
+						const bool captureCompleted =
+							gpu::WaitForFences(State->Device, true, &fence, 1, "scene capture completion");
 						State->CompleteSceneCaptures(captureCompleted);
 						SDL_ReleaseGPUFence(State->Device, fence);
 						if (State->PreviewSubmitted) {

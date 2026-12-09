@@ -143,6 +143,7 @@ state until v0.19.
 | `gui.UIStyle` | 792 | 8 | yes | . | yes | . | . | An authored bounded style rule with optional class, interaction state and typed declarations. |
 | `gui.UITheme` | 784 | 8 | yes | . | yes | . | . | Authored typed tokens shared by GUI style rules through a collector's theme binding. |
 | `gui.Viewport` | 88 | 8 | yes | yes | . | . | . | What a `ViewportFrame` renders into itself: the camera to render from, the frame's own ambient and directional light, and a tint over the result. |
+| `gui.ViewportPhysicsEnabled` | 0 | 1 | . | . | . | . | . | Tag on a `ViewportFrame` whose `PhysicsEnabled` is true: the frame is the root of its own physics world, apart from Workspace. |
 | `gui.VirtualAnchorState` | 48 | 8 | yes | . | . | . | yes | Viewer-local keyed scroll anchor preserved while a virtual page changes. |
 | `gui.VirtualCollection` | 80 | 8 | yes | . | . | . | . | A bounded keyed data page, total item count, extent policy and overscan for one virtual scrolling collection. |
 | `gui.VirtualFocusState` | 48 | 8 | yes | . | . | . | yes | Viewer-local stable key and index used to restore focus after virtual row recycling. |
@@ -151,8 +152,9 @@ state until v0.19.
 
 | component | size | align | save | raw | pad | wire | hidden | what it is for |
 |---|---|---|---|---|---|---|---|---|
-| `physics.JointState` | 48 | 8 | yes | . | . | . | yes | Per-world joint solver state: the world frame each joint with no `Attachment1` is pinned to, captured on the first step it is seen. Only these anchors outlive a step. |
+| `physics.JointState` | 72 | 8 | yes | . | . | . | yes | Per-world joint solver state: the world frame each joint with no `Attachment1` is pinned to, captured on the first step it is seen. Only these anchors outlive a step. |
 | `physics.PhysicsClock` | 56 | 8 | yes | . | yes | . | yes | Per-world singleton physics clock: the step rate, simulated time owed but not yet spent, the running step's length, and which step of the tick it is. |
+| `physics.PhysicsRootWorlds` | 48 | 8 | yes | . | . | . | yes | Per-world physics state of each ViewportFrame whose PhysicsEnabled is true: its own broadphase, contacts, solver arrays, joint anchors and work budget, apart from Workspace's. |
 | `physics.PhysicsWorkBudget` | 152 | 8 | yes | . | . | . | yes | Per-world deterministic scheduled physics work limits, shared tick accounting and sticky overload status. |
 | `physics.PhysicsWorld` | 13688 | 8 | yes | . | . | . | yes | Per-world singleton holding the broadphase grids, collider proxies, contact manifolds and solver arrays that one physics step builds and walks. |
 | `physics.observation-log` | 17688 | 8 | yes | . | yes | . | yes | Per-world bounded log of completed physics-step summaries at the post-integration, pre-solve, and completed-solver boundaries. |
@@ -298,6 +300,8 @@ state until v0.19.
 | `scene.PhysicalParticleSource` | 16 | 8 | yes | . | . | . | . | On a `PhysicalParticleField`: the `WeatherCompute` whose clock steps the particles and whose precipitation (rain, snow, hail or all) scales the spawn rate, with a scale. |
 | `scene.PhysicalParticleWorld` | 24 | 8 | . | . | . | . | yes | The live particles of every physical field in Q16 fixed point, stepped by `particles.physical` and drawn as small spheres. A record outlives its destroyed field until its last particle is gone. Never saved or replicated. |
 | `scene.PhysicsProperties` | 16 | 4 | yes | yes | . | . | . | Per-part density, friction and elasticity overrides, used by the narrow phase and by the mass computation only when the `Custom` flag is set. |
+| `scene.PhysicsRoot` | 0 | 1 | . | . | . | . | yes | Tag on the root of an isolated physics scene: `Workspace`, and a `ViewportFrame` while its `PhysicsEnabled` is true. Derived by `SyncWorldMembership` on each host; never authored, saved or replicated. |
+| `scene.PhysicsRootMember` | 8 | 8 | yes | yes | . | . | yes | The physics-enabled `ViewportFrame` an instance below it simulates in. Workspace's bodies never carry it. Derived by `SyncWorldMembership` on each host; never authored, saved or replicated. |
 | `scene.Pivot` | 28 | 4 | yes | yes | . | . | . | The handle an instance is posed about, stored in its own frame and composed as `Transform::Frame * Offset`. `PivotOf`, `PivotTo` and the editor gizmo read it. |
 | `scene.PlayerCameraSettings` | 12 | 4 | yes | yes | . | . | . | On `StarterPlayer` and every `Player` (copied on join): camera zoom limits, `CameraMode` and whether shift lock is allowed. Stored only; the default camera script reads them. |
 | `scene.PlayerCharacters` | 80 | 8 | yes | yes | . | . | . | On a `Player`: the bounded roster of character models it keeps, the active one it possesses and the possession revision moves are stamped with. It backs `Player.Character` and the roster methods. |
@@ -356,7 +360,7 @@ state until v0.19.
 | `scene.SurfaceWetnessDrops` | 32 | 8 | yes | . | . | . | yes | The drop list a script last gave a SurfaceWetness with SetDrops, drawn as the RainDrops layer draws its own; never saved or sent. |
 | `scene.SurfaceWetnessReading` | 48 | 8 | yes | . | . | . | yes | The SurfaceWetness state as the renderer last read it back: means and a coarse grid for GetWetness; never saved or sent. |
 | `scene.SurfaceWetnessStrokes` | 900 | 4 | yes | . | . | . | yes | This machine's ring of recent Splash and Wipe calls on a SurfaceWetness, applied once each by serial; never saved or sent. |
-| `scene.TagTable` | 24 | 8 | yes | . | . | . | yes | Resource: the registered tag names, at most thirty-two, whose index is the bit `Tags::Mask` sets. A mask means nothing without the table beside it. |
+| `scene.TagTable` | 56 | 8 | yes | . | . | . | yes | Resource: the registered tag names, at most thirty-two, whose index is the bit `Tags::Mask` sets. A mask means nothing without the table beside it. |
 | `scene.Tags` | 4 | 4 | yes | yes | . | . | yes | One bit per registered tag, named by the world's `TagTable`. Read by tag-filtered surface cameras and by every `CollectionService:GetTagged` call. |
 | `scene.Team` | 12 | 4 | yes | yes | . | . | . | On a `Team` instance: the side's colour, which is the thing spawn pads are matched against. Deliberately nothing else. |
 | `scene.Tension` | 32 | 4 | yes | yes | . | . | . | Makes its parent part's drawn mesh report stretch and squash each frame: the attribute channel it writes, what it measures against (rest shape or a pattern attribute), slack, smoothing and memory. |
@@ -390,7 +394,7 @@ state until v0.19.
 | `scene.WeatherWorldPause` | 1 | 1 | yes | . | . | . | yes | Local world suspension control shared by weather-clock updates. |
 | `scene.WeldConstraint` | 24 | 8 | yes | yes | . | . | . | A direct rigid link between two parts whose initial relative frame is captured by the physics world. |
 | `scene.WorldBounds` | 4 | 4 | yes | yes | . | . | yes | Resource: how far the world reaches from the origin on each axis. Camera framing, the bounce loop and wire quantisation all read it. |
-| `scene.WorldMembershipMemo` | 112 | 8 | yes | . | . | . | yes | Resource: what `SyncWorldMembership` last compared the tree against. Saves nothing and loads empty, so the first sync after a load walks the tree. |
+| `scene.WorldMembershipMemo` | 120 | 8 | yes | . | . | . | yes | Resource: what `SyncWorldMembership` last compared the tree against. Saves nothing and loads empty, so the first sync after a load walks the tree. |
 | `scene.Wormhole` | 48 | 8 | yes | . | yes | . | . | One wormhole mouth: the other mouth it pairs with (this one is side A), the far world's name (which makes the other mouth a stand-in for that world's), the mouth shape and size, and the throat's depth, squash, rim softness and lens radius. Resolved into a bounded pair snapshot the renderer lenses and captures from. |
 | `scene.WormholeCrossingLog` | 32 | 8 | . | . | . | . | yes | The authority protocol steps (Offer, Commit, Cancel) recorded at throat centres since the last read, capped so an unread log stays bounded. |
 | `scene.WormholeFarCasts` | 2320 | 8 | . | . | yes | . | yes | Camera-arm pieces past a cross-world mouth that a world's scripts asked to be cast in the far world, and the host's answers from the last frame. |
@@ -460,4 +464,4 @@ state until v0.19.
 
 ---
 
-371 components registered by the engine, 0 without a description.
+375 components registered by the engine, 0 without a description.

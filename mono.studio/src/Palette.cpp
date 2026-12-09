@@ -362,8 +362,9 @@ namespace studio {
 		}
 
 		// What is drawn over the viewports. Ids are `CommandId("View", label)`,
-		// the id a View menu row with the same label generates, so a menu
-		// source added later merges with these by id and by flag.
+		// the id a View menu row with the same label generates, so the topbar
+		// rows below merge with these by id and by flag and keep these
+		// descriptions.
 		const auto view = [&](const char *label, const char *description, bool *flag) {
 			AddCommand(commands, FlagCommand(CommandId("View", label), "View", label, description, flag));
 		};
@@ -387,6 +388,34 @@ namespace studio {
 		wireframe.Checked = [this] { return Renderer.Wireframe(); };
 		wireframe.Run = [this] { Renderer.SetWireframe(!Renderer.Wireframe()); };
 		AddCommand(commands, std::move(wireframe));
+
+		// Every first-order topbar dropdown row that is a toggle or a call, so
+		// each one has a keybind row and a palette entry. Operator rows are
+		// already listed through their `Action`, and rows that draw a list or a
+		// submenu are not one command. A row whose flag a panel or view toggle
+		// above already holds merges into it.
+		for (TopbarItem &row : TopbarItems()) {
+			if (row.Command || row.Draw) {
+				continue;
+			}
+			if (row.Toggle != nullptr) {
+				AddCommand(
+					commands,
+					FlagCommand(CommandId(row.Menu, row.Label), row.Menu, row.Label, row.Hint, row.Toggle)
+				);
+			} else if (row.Run) {
+				EditorCommand call;
+				call.Id = CommandId(row.Menu, row.Label);
+				call.Category = row.Menu;
+				call.Name = row.Label;
+				call.Description = row.Hint;
+				call.Run = std::move(row.Run);
+				if (!row.Enabled) {
+					call.Poll = [] { return Availability{false, "not available right now"}; };
+				}
+				AddCommand(commands, std::move(call));
+			}
+		}
 
 		return commands;
 	}

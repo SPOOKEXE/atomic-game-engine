@@ -4,6 +4,7 @@
 #include "RendererState.hpp"
 #include "SurfaceScale.hpp"
 #include "capture/ViewRecording.hpp"
+#include "diagnostics/GpuTransfers.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "portal/PortalRendererTerminalObserver.hpp"
 #include "presentation/FrameBatch.hpp"
@@ -331,7 +332,7 @@ namespace engine::render {
 		destination.transfer_buffer = Preview.Transfer;
 		destination.pixels_per_row = width;
 		destination.rows_per_layer = height;
-		SDL_DownloadFromGPUTexture(copy, &region, &destination);
+		gpu::DownloadTexture(copy, &region, &destination, bytes, "resource preview readback");
 		SDL_EndGPUCopyPass(copy);
 
 		Preview.Source = source;
@@ -996,7 +997,7 @@ namespace engine::render {
 		// Everything below is still referenced by frames that may not have
 		// finished. Waiting once here is simpler and no slower than tracking
 		// per-resource fences for a shutdown path.
-		const bool idle = SDL_WaitForGPUIdle(device);
+		const bool idle = gpu::WaitForIdle(device, "renderer shutdown");
 		if (idle) {
 			for (auto &slot : State->SceneSlots) {
 				if (!slot.SpatialDepth) continue;
@@ -1401,7 +1402,7 @@ namespace engine::render {
 			slot.ForwardPipeline = {};
 			slot.Activity = {};
 		}
-		SDL_WaitForGPUIdle(State->Device);
+		gpu::WaitForIdle(State->Device, "forget world");
 		State->ForgetWeatherWorld(world);
 		for (auto &tree : State->ImportedPortalTrees)
 			if (!tree.Nodes.empty() && tree.Nodes.front().Binding.World == world &&

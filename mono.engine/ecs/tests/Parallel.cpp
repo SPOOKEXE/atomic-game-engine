@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <mutex>
 #include <set>
 #include <thread>
@@ -47,6 +48,25 @@ namespace parallel_test {
 		}
 	};
 
+	// Holds the dispatching thread inside its ranges until another thread has
+	// run one too, so "more than one thread took part" is a fact rather than a
+	// race the workers usually win. The deadline only bounds a broken pool.
+	struct Rendezvous {
+		std::thread::id Caller = std::this_thread::get_id();
+		std::atomic<bool> OtherArrived{false};
+
+		void Arrive() {
+			if (std::this_thread::get_id() != Caller) {
+				OtherArrived.store(true);
+				return;
+			}
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+			while (!OtherArrived.load() && std::chrono::steady_clock::now() < deadline) {
+				std::this_thread::yield();
+			}
+		}
+	};
+
 	void Fill(Store &store, size_t count) {
 		for (size_t index = 0; index < count; index++) {
 			const Entity entity = store.Create();
@@ -58,47 +78,53 @@ namespace parallel_test {
 
 using namespace parallel_test;
 
-TEST_CASE("every entity is visited exactly once", "[parallel]") {
+TEST_CASE("every entity of every archetype is visited once with its own components", "[parallel]") {
 	Pool pool{4};
 	Store store("test");
+
+	// Two archetypes: with and without Marker. Tables are walked in order and
+	// each is partitioned, so both have to be covered. The entity comes from
+	// the iterator's array while the components come from the column, and they
+	// are indexed separately: an off-by-one between them would pair every
+	// entity with its neighbour's data.
 	constexpr size_t COUNT = 10'000;
-	Fill(store, COUNT);
+	std::vector<Entity> created;
+	for (size_t index = 0; index < COUNT; index++) {
+		const Entity entity = store.Create();
+		store.Set<Velocity>(entity, Velocity{static_cast<float>(index)});
+		if (index % 3 == 0) {
+			store.Set<Marker>(entity, Marker{1});
+		}
+		created.push_back(entity);
+	}
 
 	std::vector<std::atomic<int>> visits(COUNT);
 	std::atomic<size_t> total{0};
-
-	store.EachParallel<const Velocity>([&](Entity, const Velocity &velocity) {
-		visits[static_cast<size_t>(velocity.X)].fetch_add(1, std::memory_order_relaxed);
-		total.fetch_add(1, std::memory_order_relaxed);
-	});
+	std::atomic<size_t> mismatched{0};
+	store.EachParallel<const Velocity>(
+		[&](Entity entity, const Velocity &velocity) {
+			const auto index = static_cast<size_t>(velocity.X);
+			visits[index].fetch_add(1, std::memory_order_relaxed);
+			total.fetch_add(1, std::memory_order_relaxed);
+			if (created[index] != entity) {
+				mismatched.fetch_add(1, std::memory_order_relaxed);
+			}
+		},
+		64
+	);
 
 	REQUIRE(total.load() == COUNT);
+	REQUIRE(mismatched.load() == 0);
 	for (size_t index = 0; index < COUNT; index++) {
 		REQUIRE(visits[index].load() == 1);
 	}
+
+	bool called = false;
+	store.EachParallel<const Position>([&](Entity, const Position &) { called = true; });
+	REQUIRE_FALSE(called);
 }
 
-TEST_CASE("writes through a component reference land", "[parallel]") {
-	Pool pool{4};
-	Store store("test");
-	Fill(store, 5'000);
-
-	store.EachParallel<Position, const Velocity>([](Entity, Position &position, const Velocity &velocity) {
-		position.X = velocity.X * 2.0f;
-	});
-
-	size_t checked = 0;
-	store.Each<const Position, const Velocity>(
-		[&](Entity, const Position &position, const Velocity &velocity) {
-			REQUIRE(position.X == Approx(velocity.X * 2.0f));
-			checked++;
-		}
-	);
-
-	REQUIRE(checked == 5'000);
-}
-
-TEST_CASE("the parallel result equals the serial one", "[parallel]") {
+TEST_CASE("parallel writes land and equal the serial result", "[parallel]") {
 	Pool pool{4};
 
 	// The property that matters. A parallel pass that is faster and different
@@ -137,28 +163,23 @@ TEST_CASE("work actually reaches more than one thread", "[parallel]") {
 	Store store("test");
 	Fill(store, 50'000);
 
-	// Retried for the reason Jobs' equivalent is: the calling thread drains
-	// ranges too, so one dispatch staying on one thread is allowed. Failing
-	// every attempt is not.
-	constexpr int ATTEMPTS = 25;
-	size_t widest = 0;
-
-	for (int attempt = 0; attempt < ATTEMPTS && widest <= 1; attempt++) {
-		std::mutex guard;
-		std::set<std::thread::id> threads;
-
-		store.EachParallel<const Position>(
-			[&](Entity, const Position &) {
+	// The calling thread drains ranges too, so without the rendezvous one
+	// dispatch finishing before a worker wakes would be allowed.
+	Rendezvous rendezvous;
+	std::mutex guard;
+	std::set<std::thread::id> threads;
+	store.EachParallel<const Position>(
+		[&](Entity, const Position &) {
+			{
 				std::lock_guard lock(guard);
 				threads.insert(std::this_thread::get_id());
-			},
-			512
-		);
+			}
+			rendezvous.Arrive();
+		},
+		512
+	);
 
-		widest = std::max(widest, threads.size());
-	}
-
-	REQUIRE(widest > 1);
+	REQUIRE(threads.size() > 1);
 }
 
 TEST_CASE("a table above the dispatch floor still wakes the pool", "[parallel]") {
@@ -169,29 +190,23 @@ TEST_CASE("a table above the dispatch floor still wakes the pool", "[parallel]")
 	// dispatch under that floor, and a 500k parallel iteration would quietly run
 	// serially: a measured 3.5x, lost with every other case in this file still
 	// green. The chunk division belongs inside the worker body, and this is the
-	// case that says so.
+	// case that says so. Inline, the rendezvous never meets another thread and
+	// the batch reports one participant.
 	Pool pool{4};
 	Store store("test");
 	Fill(store, Jobs::DEFAULT_GRAIN * Jobs::MINIMUM_GRAINS + Jobs::DEFAULT_GRAIN);
 
-	// Retried for the reason the case above is: the dispatching thread drains
-	// ranges too, so one attempt finishing before a worker wakes is allowed.
-	// Every attempt reporting one participant is the collapse.
-	constexpr int ATTEMPTS = 25;
-	uint32_t widest = 0;
-
-	for (int attempt = 0; attempt < ATTEMPTS && widest <= 1; attempt++) {
-		store.EachBatchParallel<Position, const Velocity>(
-			[](size_t, size_t rows, Position *positions, const Velocity *velocities) {
-				for (size_t row = 0; row < rows; row++) {
-					positions[row].X += velocities[row].X;
-				}
+	Rendezvous rendezvous;
+	store.EachBatchParallel<Position, const Velocity>(
+		[&](size_t, size_t rows, Position *positions, const Velocity *velocities) {
+			for (size_t row = 0; row < rows; row++) {
+				positions[row].X += velocities[row].X;
 			}
-		);
-		widest = std::max(widest, Jobs::LastBatch().Participants);
-	}
+			rendezvous.Arrive();
+		}
+	);
 
-	REQUIRE(widest > 1);
+	REQUIRE(Jobs::LastBatch().Participants > 1);
 }
 
 TEST_CASE("ten thousand rows at the default grain never reach the pool", "[parallel]") {
@@ -237,81 +252,30 @@ TEST_CASE("a small set runs inline rather than paying for a handover", "[paralle
 	REQUIRE(*threads.begin() == std::this_thread::get_id());
 }
 
-TEST_CASE("it works with no job pool at all", "[parallel]") {
+TEST_CASE("every parallel form works with no job pool at all", "[parallel]") {
 	engine::parallel::Jobs::Stop();
 
 	// A unit test, the asset cooker and a headless tool all run without a
-	// pool. Every path has to work single-threaded.
+	// pool, and Jobs::For runs inline when there is nobody to hand work to.
 	Store store("test");
-	Fill(store, 500);
+	constexpr size_t COUNT = 1'000;
+	Fill(store, COUNT);
 
 	std::atomic<size_t> visited{0};
 	store.EachParallel<const Position>([&](Entity, const Position &) { visited.fetch_add(1); });
+	REQUIRE(visited.load() == COUNT);
 
-	REQUIRE(visited.load() == 500);
-}
-
-TEST_CASE("an empty match visits nothing", "[parallel]") {
-	Pool pool{2};
-	Store store("test");
-	Fill(store, 100);
-
-	bool called = false;
-	store.EachParallel<const Marker>([&](Entity, const Marker &) { called = true; });
-
-	REQUIRE_FALSE(called);
-}
-
-TEST_CASE("entities from several archetypes are all visited", "[parallel]") {
-	Pool pool{4};
-	Store store("test");
-
-	// Two archetypes: with and without Marker. Tables are walked in order and
-	// each is partitioned, so both have to be covered.
-	for (size_t index = 0; index < 3'000; index++) {
-		const Entity entity = store.Create();
-		store.Set<Position>(entity, Position{});
-		store.Set<Velocity>(entity, Velocity{1.0f});
-		if (index % 3 == 0) {
-			store.Set<Marker>(entity, Marker{1});
+	std::vector<float> output(COUNT, -1.0f);
+	const size_t batched = store.EachBatchParallel<const Velocity>(
+		[&output](size_t first, size_t rows, const Velocity *velocities) {
+			for (size_t row = 0; row < rows; row++) {
+				output[first + row] = velocities[row].X;
+			}
 		}
-	}
-
-	std::atomic<size_t> visited{0};
-	store.EachParallel<const Position>([&](Entity, const Position &) {
-		visited.fetch_add(1, std::memory_order_relaxed);
-	});
-
-	REQUIRE(visited.load() == 3'000);
-}
-
-TEST_CASE("the entity handed to the body is the right one", "[parallel]") {
-	Pool pool{4};
-	Store store("test");
-
-	// The entity comes from the iterator's array while the components come
-	// from the column, and they are indexed separately. An off-by-one between
-	// them would pair every entity with its neighbour's data.
-	std::vector<Entity> created;
-	for (int index = 0; index < 2'000; index++) {
-		const Entity entity = store.Create();
-		store.Set<Marker>(entity, Marker{index});
-		created.push_back(entity);
-	}
-
-	std::mutex guard;
-	std::vector<std::pair<Entity, int>> seen;
-	store.EachParallel<const Marker>(
-		[&](Entity entity, const Marker &marker) {
-			std::lock_guard lock(guard);
-			seen.emplace_back(entity, marker.Value);
-		},
-		64
 	);
-
-	REQUIRE(seen.size() == 2'000);
-	for (const auto &[entity, value] : seen) {
-		REQUIRE(created[static_cast<size_t>(value)] == entity);
+	REQUIRE(batched == COUNT);
+	for (size_t index = 0; index < COUNT; index++) {
+		REQUIRE(output[index] == static_cast<float>(index));
 	}
 }
 
@@ -319,51 +283,50 @@ TEST_CASE("the entity handed to the body is the right one", "[parallel]") {
 // EachBatchParallel
 // ---------------------------------------------------------------------------
 
-TEST_CASE("a batched parallel slice knows where its rows land", "[parallel]") {
+TEST_CASE("batched parallel slices cover a packed output exactly once across archetypes", "[parallel]") {
 	Pool pool{4};
 	Store store("test");
-	constexpr size_t COUNT = 10'000;
-	Fill(store, COUNT);
+
+	size_t calls = 0;
+	REQUIRE(store.EachBatchParallel<const Marker>([&calls](size_t, size_t, const Marker *) { calls++; }) == 0);
+	REQUIRE(calls == 0);
+
+	// Two tables, so `first` has to carry across the boundary rather than
+	// restarting - the bug that silently overwrites the first table's output
+	// with the second table's. Two slices overlapping is a race that shows up
+	// as a torn draw list once in a thousand frames; counting writes per slot
+	// catches it deterministically.
+	constexpr size_t WITH_MARKER = 3'000;
+	constexpr size_t WITHOUT = 7'000;
+	for (size_t index = 0; index < WITH_MARKER + WITHOUT; index++) {
+		const Entity entity = store.Create();
+		store.Set<Velocity>(entity, Velocity{static_cast<float>(index)});
+		if (index < WITH_MARKER) {
+			store.Set<Marker>(entity, Marker{1});
+		}
+	}
 
 	// The whole contract, exercised the way a caller uses it: every slice
 	// writes into its own range of one packed array, with no atomic and no
 	// locking, and every slot is filled exactly once.
-	std::vector<float> output(COUNT, -1.0f);
+	std::vector<std::atomic<int>> writes(WITH_MARKER + WITHOUT);
+	for (auto &slot : writes) {
+		slot.store(0, std::memory_order_relaxed);
+	}
+	std::vector<float> output(WITH_MARKER + WITHOUT, -1.0f);
 	const size_t visited = store.EachBatchParallel<const Velocity>(
-		[&output](size_t first, size_t rows, const Velocity *velocities) {
+		[&](size_t first, size_t rows, const Velocity *velocities) {
 			for (size_t row = 0; row < rows; row++) {
+				writes[first + row].fetch_add(1, std::memory_order_relaxed);
 				output[first + row] = velocities[row].X;
 			}
 		}
 	);
 
-	REQUIRE(visited == COUNT);
-	for (const float value : output) {
-		REQUIRE(value >= 0.0f);
-	}
-}
-
-TEST_CASE("the slices cover the output exactly once between them", "[parallel]") {
-	Pool pool{4};
-	Store store("test");
-	constexpr size_t COUNT = 10'000;
-	Fill(store, COUNT);
-
-	// Two slices overlapping is a race that shows up as a torn draw list once
-	// in a thousand frames. Counting writes per slot catches it deterministically.
-	std::vector<std::atomic<int>> writes(COUNT);
-	for (auto &slot : writes) {
-		slot.store(0, std::memory_order_relaxed);
-	}
-
-	store.EachBatchParallel<const Velocity>([&writes](size_t first, size_t rows, const Velocity *) {
-		for (size_t row = 0; row < rows; row++) {
-			writes[first + row].fetch_add(1, std::memory_order_relaxed);
-		}
-	});
-
-	for (const auto &slot : writes) {
-		REQUIRE(slot.load(std::memory_order_relaxed) == 1);
+	REQUIRE(visited == WITH_MARKER + WITHOUT);
+	for (size_t index = 0; index < writes.size(); index++) {
+		REQUIRE(writes[index].load(std::memory_order_relaxed) == 1);
+		REQUIRE(output[index] >= 0.0f);
 	}
 }
 
@@ -426,66 +389,3 @@ TEST_CASE("batched parallel entities share the component row order", "[parallel]
 	}
 }
 
-TEST_CASE("batched parallel spans archetypes without colliding", "[parallel]") {
-	Pool pool{4};
-	Store store("test");
-
-	// Two tables, so `first` has to carry across the boundary rather than
-	// restarting - the bug that silently overwrites the first table's output
-	// with the second table's.
-	constexpr size_t WITH_MARKER = 3'000;
-	constexpr size_t WITHOUT = 4'000;
-	for (size_t index = 0; index < WITH_MARKER + WITHOUT; index++) {
-		const Entity entity = store.Create();
-		store.Set<Velocity>(entity, Velocity{1.0f});
-		if (index < WITH_MARKER) {
-			store.Set<Marker>(entity, Marker{1});
-		}
-	}
-
-	std::vector<int> writes(WITH_MARKER + WITHOUT, 0);
-	const size_t visited =
-		store.EachBatchParallel<const Velocity>([&writes](size_t first, size_t rows, const Velocity *) {
-			for (size_t row = 0; row < rows; row++) {
-				writes[first + row]++;
-			}
-		});
-
-	REQUIRE(visited == WITH_MARKER + WITHOUT);
-	for (const int count : writes) {
-		REQUIRE(count == 1);
-	}
-}
-
-TEST_CASE("batched parallel visits nothing when nothing matches", "[parallel]") {
-	Pool pool{4};
-	Store store("test");
-
-	size_t calls = 0;
-	const size_t visited =
-		store.EachBatchParallel<const Marker>([&calls](size_t, size_t, const Marker *) { calls++; });
-
-	REQUIRE(visited == 0);
-	REQUIRE(calls == 0);
-}
-
-TEST_CASE("batched parallel works with no job pool at all", "[parallel]") {
-	Store store("test");
-	constexpr size_t COUNT = 1'000;
-	Fill(store, COUNT);
-
-	// Jobs::For runs inline when there is nobody to hand work to. A headless
-	// test run and a server that never started the pool are the same case.
-	std::vector<float> output(COUNT, -1.0f);
-	const size_t visited = store.EachBatchParallel<const Velocity>(
-		[&output](size_t first, size_t rows, const Velocity *velocities) {
-			for (size_t row = 0; row < rows; row++) {
-				output[first + row] = velocities[row].X;
-			}
-		}
-	);
-
-	REQUIRE(visited == COUNT);
-	REQUIRE(output.front() >= 0.0f);
-	REQUIRE(output.back() >= 0.0f);
-}

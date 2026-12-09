@@ -20,6 +20,12 @@
 // skip storage with `Without<OutsideWorld>()`: `With<InsideWorld>()` would drop
 // those rows, and every row of a world with no Workspace.
 //
+// The same sweep marks physics roots. `Workspace` is one, and so is each
+// `ViewportFrame` whose `PhysicsEnabled` is true: it carries `PhysicsRoot`, and
+// everything below it carries `PhysicsRootMember`, so physics simulates it in
+// a world of its own even though it is `OutsideWorld`. A change of that
+// property re-walks the tree.
+//
 // Kept by `SyncWorldMembership`, a sweep in the same spirit as `SyncRendered`:
 // derived from the tree, never maintained by reparent hooks. After the first
 // full walk it re-walks only the subtrees whose parent changed, and walks
@@ -27,6 +33,7 @@
 //
 // @tier L7 · shared
 
+#include <engine/ecs/Entity.hpp>
 #include <engine/ecs/StoreFwd.hpp>
 
 #include <cstddef>
@@ -70,6 +77,60 @@ namespace engine::scene {
 	// @since v0.26
 	struct Unpresented {};
 
+	// On the root of an isolated physics scene: `Workspace`, and a
+	// `ViewportFrame` while its `PhysicsEnabled` property is true. Bodies under
+	// different roots never touch, and each root's broad phase, contacts,
+	// solver data, joints and budget live apart; see `physics/AGENTS.md`.
+	//
+	// Derived; written only by `SyncWorldMembership`, like `OutsideWorld`. The
+	// authored half is the ViewportFrame's `gui.ViewportPhysicsEnabled` tag,
+	// which its `PhysicsEnabled` property attaches and detaches. That tag is
+	// found by name because `scene` does not link `gui`.
+	//
+	// @since v0.26
+	struct PhysicsRoot {};
+
+	// On an instance whose nearest physics root is a `ViewportFrame` rather
+	// than `Workspace`: every descendant of a physics-enabled ViewportFrame.
+	// Such a row is also `OutsideWorld` when the frame is outside Workspace,
+	// which is the usual case. Workspace's own bodies never carry it, so a
+	// world with no physics-enabled ViewportFrame has no row with it.
+	//
+	// A row with neither this nor a place in the world (`OutsideWorld` alone)
+	// is inert to physics.
+	//
+	// Derived; written only by `SyncWorldMembership`, like `OutsideWorld`.
+	//
+	// @since v0.26
+	struct PhysicsRootMember {
+		// The ViewportFrame whose physics scene this row belongs to.
+		ecs::Entity Root;
+	};
+
+	// The name of the tag a ViewportFrame carries while `PhysicsEnabled` is
+	// true. Registered by `gui`; read here by name.
+	inline constexpr const char *VIEWPORT_PHYSICS_COMPONENT = "gui.ViewportPhysicsEnabled";
+
+	// Whether physics ignores `instance`: outside Workspace and not under a
+	// physics-enabled ViewportFrame. A row the sync has not seen counts as live.
+	//
+	// @param store    The world.
+	// @param instance Any row.
+	// @return True for a stored row no physics root claims.
+	// @since v0.26
+	bool PhysicsInert(const ecs::Store &store, ecs::Entity instance);
+
+	// The physics root `instance` belongs to, as the root instance: the
+	// ViewportFrame of a `PhysicsRootMember`, or `Workspace` for a row in the
+	// world. Null for an inert row, and for every row of a world with no
+	// Workspace, whose one physics scene has no root instance.
+	//
+	// @param store    The world.
+	// @param instance Any row.
+	// @return The root instance, or `ecs::NULL_ENTITY`.
+	// @since v0.26
+	ecs::Entity PhysicsRootOf(const ecs::Store &store, ecs::Entity instance);
+
 	// Whether `instance` is presented: in `Workspace` or inside a
 	// `ViewportFrame`. A row the sync has not seen (or a bare row that is not
 	// an instance) counts as presented. Presentation systems that touch rigs,
@@ -93,6 +154,8 @@ namespace engine::scene {
 		// Hierarchy write and membership epochs the last sync consumed.
 		uint64_t HierarchyWrites = 0;
 		uint64_t HierarchyMembership = 0;
+		// Membership of the ViewportFrame physics tag, which adds and drops roots.
+		uint64_t PhysicsFlagMembership = 0;
 		// Instance class writes and membership, which can change which root is Workspace.
 		uint64_t ClassWrites = 0;
 		uint64_t ClassMembership = 0;
@@ -103,7 +166,8 @@ namespace engine::scene {
 		size_t ParentsKept = 0;
 	};
 
-	// Brings `OutsideWorld`, `InsideWorld` and `Unpresented` in line with the tree.
+	// Brings `OutsideWorld`, `InsideWorld`, `Unpresented`, `PhysicsRoot` and
+	// `PhysicsRootMember` in line with the tree.
 	//
 	// @param store The world.
 	// @return How many rows carry `OutsideWorld` afterwards.

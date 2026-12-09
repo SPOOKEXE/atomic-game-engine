@@ -43,60 +43,6 @@ namespace {
 	}
 }
 
-TEST_CASE("Studio imports a localization CSV as one saved undoable table", "[studio][ui_import]") {
-	ScopedJobs jobs;
-	engine::scene::RegisterSceneComponents();
-	engine::scene::RegisterSceneClasses();
-	engine::gui::RegisterGuiClasses();
-	engine::world::Universe universe;
-	const auto world = universe.Create({.Name = engine::core::Name("ui.localization.import")});
-	studio::CommandLog commands(universe);
-	REQUIRE(universe.Enter(world, [](engine::ecs::Store &store) {
-		engine::scene::InstallServices(store);
-	}) == engine::world::WorldStatus::Ok);
-
-	const auto path = ImportPath(".csv");
-	{
-		std::ofstream output(path, std::ios::binary);
-		output << "locale,key,text\nen,menu.play,Play\nfr,menu.play,Jouer\n";
-	}
-	const auto recording = commands.TryBeginRecording("Import localization table");
-	REQUIRE(recording.has_value());
-	engine::ecs::Entity table;
-	engine::gui::DocumentReport report;
-	bool imported = false;
-	REQUIRE(universe.Enter(world, [&](engine::ecs::Store &store) {
-		imported = studio::ImportUiLocalizationFileEdit(store, world, path, commands, table, report);
-	}) == engine::world::WorldStatus::Ok);
-	REQUIRE(imported);
-	REQUIRE(commands.FinishRecording(*recording, studio::FinishOperation::Commit));
-
-	universe.Enter(world, [&](engine::ecs::Store &store) {
-		const auto replicated = engine::scene::ServiceOf(
-			store, engine::ecs::Classes::Find(engine::core::Name("ReplicatedStorage"))
-		);
-		CHECK(store.ParentOf(table) == replicated);
-		std::string value;
-		REQUIRE(store.GetProperty(table, engine::core::Name("Value"), &value, sizeof(value)));
-		CHECK(value == "locale,key,text\nen,menu.play,Play\nfr,menu.play,Jouer\n");
-	});
-	REQUIRE(commands.Undo());
-	universe.Enter(world, [&](engine::ecs::Store &store) { CHECK_FALSE(store.Alive(table)); });
-	REQUIRE(commands.Redo());
-	universe.Enter(world, [&](engine::ecs::Store &store) {
-		const auto classId = engine::ecs::Classes::Find(engine::core::Name("LocalizationTable"));
-		const auto replicated = engine::scene::ServiceOf(
-			store, engine::ecs::Classes::Find(engine::core::Name("ReplicatedStorage"))
-		);
-		bool found = false;
-		store.EachChild(replicated, [&](const engine::ecs::Entity child) {
-			if (store.ClassOf(child) == classId) found = true;
-		});
-		CHECK(found);
-	});
-	std::filesystem::remove(path);
-}
-
 TEST_CASE(
 	"localization tables merge in hierarchy order and cache only relevant changes", "[studio][ui_import]"
 ) {
@@ -142,57 +88,111 @@ TEST_CASE(
 	CHECK(cache.Refresh(store)->Resolve(message, "fr") == "Démarrer");
 }
 
-TEST_CASE("Studio imports a design-token file as one undoable theme transaction", "[studio][ui_import]") {
-	ScopedJobs jobs;
-	engine::scene::RegisterSceneComponents();
-	engine::scene::RegisterSceneClasses();
-	engine::gui::RegisterGuiClasses();
-	engine::world::Universe universe;
-	const auto world = universe.Create({.Name = engine::core::Name("ui.design.import")});
-	studio::CommandLog commands(universe);
-	REQUIRE(universe.Enter(world, [](engine::ecs::Store &store) {
-		engine::scene::InstallServices(store);
-	}) == engine::world::WorldStatus::Ok);
+TEST_CASE("external UI imports are one undoable, bounded transaction", "[studio][ui_import]") {
+	SECTION("Studio imports a localization CSV as one saved undoable table") {
+		ScopedJobs jobs;
+		engine::scene::RegisterSceneComponents();
+		engine::scene::RegisterSceneClasses();
+		engine::gui::RegisterGuiClasses();
+		engine::world::Universe universe;
+		const auto world = universe.Create({.Name = engine::core::Name("ui.localization.import")});
+		studio::CommandLog commands(universe);
+		REQUIRE(universe.Enter(world, [](engine::ecs::Store &store) {
+			engine::scene::InstallServices(store);
+		}) == engine::world::WorldStatus::Ok);
 
-	const auto path = ImportPath(".json");
-	{
-		std::ofstream output(path, std::ios::binary);
-		output << R"json({"version":1,"theme":{"id":"theme.dark","name":"Dark","tokens":{
-"BackgroundColor":{"type":"color","value":[0,0,0]}}}})json";
-	}
-	const auto recording = commands.TryBeginRecording("Import design tokens");
-	REQUIRE(recording.has_value());
-	std::vector<engine::ecs::Entity> roots;
-	engine::gui::DocumentReport report;
-	bool imported = false;
-	REQUIRE(universe.Enter(world, [&](engine::ecs::Store &store) {
-		imported = studio::ImportUiDesignTokensFileEdit(
-			store, world, engine::ecs::NULL_ENTITY, path, commands, roots, report
-		);
-	}) == engine::world::WorldStatus::Ok);
-	REQUIRE(imported);
-	CHECK(roots.empty());
-	REQUIRE(commands.FinishRecording(*recording, studio::FinishOperation::Commit));
-	REQUIRE(commands.CanUndo());
-	REQUIRE(commands.Undo());
-	REQUIRE(commands.Redo());
-	std::filesystem::remove(path);
-}
+		const auto path = ImportPath(".csv");
+		{
+			std::ofstream output(path, std::ios::binary);
+			output << "locale,key,text\nen,menu.play,Play\nfr,menu.play,Jouer\n";
+		}
+		const auto recording = commands.TryBeginRecording("Import localization table");
+		REQUIRE(recording.has_value());
+		engine::ecs::Entity table;
+		engine::gui::DocumentReport report;
+		bool imported = false;
+		REQUIRE(universe.Enter(world, [&](engine::ecs::Store &store) {
+			imported = studio::ImportUiLocalizationFileEdit(store, world, path, commands, table, report);
+		}) == engine::world::WorldStatus::Ok);
+		REQUIRE(imported);
+		REQUIRE(commands.FinishRecording(*recording, studio::FinishOperation::Commit));
 
-TEST_CASE(
-	"Studio refuses an oversized external UI import without changing its output", "[studio][ui_import]"
-) {
-	const auto path = ImportPath(".json");
-	{
-		std::ofstream output(path, std::ios::binary);
-		output.seekp(studio::UiDesignImportLimits::HARD_MAXIMUM_BYTES);
-		output.put('x');
+		universe.Enter(world, [&](engine::ecs::Store &store) {
+			const auto replicated = engine::scene::ServiceOf(
+				store, engine::ecs::Classes::Find(engine::core::Name("ReplicatedStorage"))
+			);
+			CHECK(store.ParentOf(table) == replicated);
+			std::string value;
+			REQUIRE(store.GetProperty(table, engine::core::Name("Value"), &value, sizeof(value)));
+			CHECK(value == "locale,key,text\nen,menu.play,Play\nfr,menu.play,Jouer\n");
+		});
+		REQUIRE(commands.Undo());
+		universe.Enter(world, [&](engine::ecs::Store &store) { CHECK_FALSE(store.Alive(table)); });
+		REQUIRE(commands.Redo());
+		universe.Enter(world, [&](engine::ecs::Store &store) {
+			const auto classId = engine::ecs::Classes::Find(engine::core::Name("LocalizationTable"));
+			const auto replicated = engine::scene::ServiceOf(
+				store, engine::ecs::Classes::Find(engine::core::Name("ReplicatedStorage"))
+			);
+			bool found = false;
+			store.EachChild(replicated, [&](const engine::ecs::Entity child) {
+				if (store.ClassOf(child) == classId) found = true;
+			});
+			CHECK(found);
+		});
+		std::filesystem::remove(path);
 	}
-	std::string text = "keep";
-	engine::gui::DocumentReport report;
-	CHECK_FALSE(studio::ReadUiExternalImportFile(path, text, report));
-	CHECK(text == "keep");
-	REQUIRE_FALSE(report.Issues.empty());
-	CHECK(report.Issues.front().Message == "UI import exceeds byte limit");
-	std::filesystem::remove(path);
+
+	SECTION("Studio imports a design-token file as one undoable theme transaction") {
+		ScopedJobs jobs;
+		engine::scene::RegisterSceneComponents();
+		engine::scene::RegisterSceneClasses();
+		engine::gui::RegisterGuiClasses();
+		engine::world::Universe universe;
+		const auto world = universe.Create({.Name = engine::core::Name("ui.design.import")});
+		studio::CommandLog commands(universe);
+		REQUIRE(universe.Enter(world, [](engine::ecs::Store &store) {
+			engine::scene::InstallServices(store);
+		}) == engine::world::WorldStatus::Ok);
+
+		const auto path = ImportPath(".json");
+		{
+			std::ofstream output(path, std::ios::binary);
+			output << R"json({"version":1,"theme":{"id":"theme.dark","name":"Dark","tokens":{
+	"BackgroundColor":{"type":"color","value":[0,0,0]}}}})json";
+		}
+		const auto recording = commands.TryBeginRecording("Import design tokens");
+		REQUIRE(recording.has_value());
+		std::vector<engine::ecs::Entity> roots;
+		engine::gui::DocumentReport report;
+		bool imported = false;
+		REQUIRE(universe.Enter(world, [&](engine::ecs::Store &store) {
+			imported = studio::ImportUiDesignTokensFileEdit(
+				store, world, engine::ecs::NULL_ENTITY, path, commands, roots, report
+			);
+		}) == engine::world::WorldStatus::Ok);
+		REQUIRE(imported);
+		CHECK(roots.empty());
+		REQUIRE(commands.FinishRecording(*recording, studio::FinishOperation::Commit));
+		REQUIRE(commands.CanUndo());
+		REQUIRE(commands.Undo());
+		REQUIRE(commands.Redo());
+		std::filesystem::remove(path);
+	}
+
+	SECTION("Studio refuses an oversized external UI import without changing its output") {
+		const auto path = ImportPath(".json");
+		{
+			std::ofstream output(path, std::ios::binary);
+			output.seekp(studio::UiDesignImportLimits::HARD_MAXIMUM_BYTES);
+			output.put('x');
+		}
+		std::string text = "keep";
+		engine::gui::DocumentReport report;
+		CHECK_FALSE(studio::ReadUiExternalImportFile(path, text, report));
+		CHECK(text == "keep");
+		REQUIRE_FALSE(report.Issues.empty());
+		CHECK(report.Issues.front().Message == "UI import exceeds byte limit");
+		std::filesystem::remove(path);
+	}
 }

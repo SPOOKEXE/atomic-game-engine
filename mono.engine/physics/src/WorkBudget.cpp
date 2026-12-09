@@ -175,7 +175,13 @@ namespace engine::physics {
 		return budget != nullptr && budget->InProgress;
 	}
 	[[noreturn]] void FailPhysicsWork(ecs::Store &store, PhysicsWorkStage stage, std::string_view limit) {
-		auto *budget = PreparedWorkBudgetMutable(store);
+		PhysicsScope scope;
+		scope.Budget = PreparedWorkBudgetMutable(store);
+		FailPhysicsWork(scope, stage, limit);
+	}
+	[[noreturn]] void
+	FailPhysicsWork(const PhysicsScope &scope, PhysicsWorkStage stage, std::string_view limit) {
+		PhysicsWorkBudget *budget = scope.Budget;
 		if (budget != nullptr) {
 			if (!budget->Blocked) budget->ExhaustedStage = stage;
 			budget->Blocked = true;
@@ -203,12 +209,17 @@ namespace engine::physics {
 	}
 
 	void ChargePhysicsWork(ecs::Store &store, PhysicsWorkStage stage, uint64_t units) {
-		auto *budget = PreparedWorkBudgetMutable(store);
+		PhysicsScope scope;
+		scope.Budget = PreparedWorkBudgetMutable(store);
+		ChargePhysicsWork(scope, stage, units);
+	}
+	void ChargePhysicsWork(const PhysicsScope &scope, PhysicsWorkStage stage, uint64_t units) {
+		PhysicsWorkBudget *budget = scope.Budget;
 		if (budget == nullptr) return;
-		if (budget->Blocked) FailPhysicsWork(store, budget->ExhaustedStage);
+		if (budget->Blocked) FailPhysicsWork(scope, budget->ExhaustedStage);
 		if (!budget->InProgress) return;
 		if (budget->Used > budget->Limits.WorkPerTick || units > budget->Limits.WorkPerTick - budget->Used)
-			FailPhysicsWork(store, stage);
+			FailPhysicsWork(scope, stage);
 		budget->Used += units;
 	}
 	void AdmitPhysicsCount(
@@ -246,12 +257,12 @@ namespace engine::physics {
 
 			static thread_local std::vector<uint64_t> pinned;
 			pinned.clear();
-			store.Query<const scene::Humanoid>().Without<scene::OutsideWorld>().Each(
-				[&](ecs::Entity row, const scene::Humanoid &humanoid) {
+			store.Query<const scene::Humanoid>()
+				.Without<scene::OutsideWorld, scene::PhysicsRootMember>()
+				.Each([&](ecs::Entity row, const scene::Humanoid &humanoid) {
 					const ecs::Entity body = humanoid.RootPart == ecs::NULL_ENTITY ? row : humanoid.RootPart;
 					if (store.Has<scene::Motion>(body)) pinned.push_back(body.Id);
-				}
-			);
+				});
 			std::sort(pinned.begin(), pinned.end());
 
 			// Bodies are bucketed by region through a small table rather than
@@ -269,8 +280,9 @@ namespace engine::physics {
 			std::unordered_map<std::array<int64_t, 3>, uint32_t, RegionHash> lookup;
 			const float edge = static_cast<float>(std::max<uint64_t>(budget.Limits.RegionMetres, 1));
 			// Bodies in storage are never integrated, so they take no quota.
-			store.Query<const scene::Motion, const scene::Transform>().Without<scene::OutsideWorld>().Each(
-				[&](ecs::Entity entity, const scene::Motion &, const scene::Transform &transform) {
+			store.Query<const scene::Motion, const scene::Transform>()
+				.Without<scene::OutsideWorld, scene::PhysicsRootMember>()
+				.Each([&](ecs::Entity entity, const scene::Motion &, const scene::Transform &transform) {
 					const core::Vector3 &at = transform.Frame.Position;
 					const auto cell = [edge](float value) {
 						return std::isfinite(value) ? static_cast<int64_t>(std::floor(value / edge)) : 0;
@@ -286,8 +298,7 @@ namespace engine::physics {
 						regionOf.push_back(regionOf.back());
 					}
 					ids.push_back(entity.Id);
-				}
-			);
+				});
 			starts.assign(regions.size() + 1, 0);
 			for (const uint32_t region : regionOf)
 				starts[region + 1]++;
@@ -334,25 +345,30 @@ namespace engine::physics {
 		void AdmitJoints(ecs::Store &store, uint64_t limit) {
 			// Joints in storage are never solved, so they never take a place
 			// under the cap from a joint in Workspace.
-			const uint64_t count =
-				store.Query<const scene::JointInstance>().Without<scene::OutsideWorld>().Count() +
-				store.Query<const scene::WeldConstraint>().Without<scene::OutsideWorld>().Count() +
-				store.Query<const scene::Constraint>().Without<scene::OutsideWorld>().Count();
+			const uint64_t count = store.Query<const scene::JointInstance>()
+									   .Without<scene::OutsideWorld, scene::PhysicsRootMember>()
+									   .Count() +
+								   store.Query<const scene::WeldConstraint>()
+									   .Without<scene::OutsideWorld, scene::PhysicsRootMember>()
+									   .Count() +
+								   store.Query<const scene::Constraint>()
+									   .Without<scene::OutsideWorld, scene::PhysicsRootMember>()
+									   .Count();
 			ChargePhysicsWork(store, PhysicsWorkStage::Admission, count);
 			scene::JointAdmission admission{count, 0, std::numeric_limits<uint64_t>::max()};
 			if (count > limit) {
 				static thread_local std::vector<uint64_t> ids;
 				ids.clear();
 				ids.reserve(count);
-				store.Query<const scene::JointInstance>().Without<scene::OutsideWorld>().Each(
-					[&](ecs::Entity row, const scene::JointInstance &) { ids.push_back(row.Id); }
-				);
-				store.Query<const scene::WeldConstraint>().Without<scene::OutsideWorld>().Each(
-					[&](ecs::Entity row, const scene::WeldConstraint &) { ids.push_back(row.Id); }
-				);
-				store.Query<const scene::Constraint>().Without<scene::OutsideWorld>().Each(
-					[&](ecs::Entity row, const scene::Constraint &) { ids.push_back(row.Id); }
-				);
+				store.Query<const scene::JointInstance>()
+					.Without<scene::OutsideWorld, scene::PhysicsRootMember>()
+					.Each([&](ecs::Entity row, const scene::JointInstance &) { ids.push_back(row.Id); });
+				store.Query<const scene::WeldConstraint>()
+					.Without<scene::OutsideWorld, scene::PhysicsRootMember>()
+					.Each([&](ecs::Entity row, const scene::WeldConstraint &) { ids.push_back(row.Id); });
+				store.Query<const scene::Constraint>()
+					.Without<scene::OutsideWorld, scene::PhysicsRootMember>()
+					.Each([&](ecs::Entity row, const scene::Constraint &) { ids.push_back(row.Id); });
 				// A row may carry two joint components; it is one joint.
 				std::sort(ids.begin(), ids.end());
 				ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
@@ -402,7 +418,9 @@ namespace engine::physics {
 		AdmitPhysicsCount(
 			store,
 			PhysicsWorkStage::Admission,
-			store.Query<const scene::Collider>().Without<scene::OutsideWorld>().Count(),
+			store.Query<const scene::Collider>()
+				.Without<scene::OutsideWorld, scene::PhysicsRootMember>()
+				.Count(),
 			limits.Colliders,
 			"colliders"
 		);
@@ -452,7 +470,7 @@ namespace engine::physics {
 		uint64_t colliders = 0;
 		// Only colliders in Workspace. A mesh in storage that a Workspace part
 		// names is still admitted below through the name it collides under.
-		store.Query<const scene::Collider>().Without<scene::OutsideWorld>().Each(
+		store.Query<const scene::Collider>().Without<scene::OutsideWorld, scene::PhysicsRootMember>().Each(
 			[&](ecs::Entity, const scene::Collider &collider) {
 				colliders++;
 				if (collider.Geometry.IsValid() &&
@@ -577,49 +595,55 @@ namespace engine::physics {
 			budget->InProgress = false;
 		}
 	}
-	size_t RemainingPhysicsGridEntries(ecs::Store &store) {
-		const auto *budget = PhysicsWorkBudgetOf(store);
+	size_t RemainingPhysicsGridEntries(const PhysicsScope &scope) {
+		const PhysicsWorkBudget *budget = scope.Budget;
 		if (budget->GridEntriesUsed > budget->Limits.GridEntries)
-			FailPhysicsWork(store, PhysicsWorkStage::BroadphaseSync);
+			FailPhysicsWork(scope, PhysicsWorkStage::BroadphaseSync);
 		return static_cast<size_t>(budget->Limits.GridEntries - budget->GridEntriesUsed);
 	}
 
-	spatial::TraversalBudget PhysicsTraversalBudget(ecs::Store &store) {
-		ChargePhysicsWork(store, PhysicsWorkStage::Broadphase, 0);
-		const auto *budget = PhysicsWorkBudgetOf(store);
+	spatial::TraversalBudget PhysicsTraversalBudget(const PhysicsScope &scope) {
+		ChargePhysicsWork(scope, PhysicsWorkStage::Broadphase, 0);
+		const PhysicsWorkBudget *budget = scope.Budget;
 		return spatial::TraversalBudget{
-			PhysicsWorkActive(store) ? static_cast<size_t>(budget->Limits.WorkPerTick - budget->Used)
+			PhysicsWorkActive(scope) ? static_cast<size_t>(budget->Limits.WorkPerTick - budget->Used)
 									 : std::numeric_limits<size_t>::max()
 		};
 	}
 	void FinishPhysicsTraversal(
-		ecs::Store &store, PhysicsWorkStage stage, const spatial::TraversalBudget &budget, size_t initial
+		const PhysicsScope &scope,
+		PhysicsWorkStage stage,
+		const spatial::TraversalBudget &budget,
+		size_t initial
 	) {
-		ChargePhysicsWork(store, stage, initial - budget.Remaining);
-		if (budget.Exhausted) FailPhysicsWork(store, stage);
-		if (auto *status = PreparedWorkBudgetMutable(store); status && status->InProgress)
+		ChargePhysicsWork(scope, stage, initial - budget.Remaining);
+		if (budget.Exhausted) FailPhysicsWork(scope, stage);
+		if (PhysicsWorkBudget *status = scope.Budget; status && status->InProgress)
 			status->GridEntriesUsed += budget.GeneratedEntries;
 	}
 	void ChargePhysicsPairWork(
-		ecs::Store &store, PhysicsWorkStage stage, const ShapeInstance &first, const ShapeInstance &second
+		const PhysicsScope &scope,
+		PhysicsWorkStage stage,
+		const ShapeInstance &first,
+		const ShapeInstance &second
 	) {
 		const ShapeInstance *mesh = first.Mesh ? &first : second.Mesh ? &second : nullptr;
 		if (mesh == nullptr) {
-			ChargePhysicsWork(store, stage, PhysicsShapeWork(first));
-			ChargePhysicsWork(store, stage, PhysicsShapeWork(second));
+			ChargePhysicsWork(scope, stage, PhysicsShapeWork(first));
+			ChargePhysicsWork(scope, stage, PhysicsShapeWork(second));
 			return;
 		}
 		const ShapeInstance &convex = mesh == &first ? second : first;
-		ChargePhysicsWork(store, stage, mesh->Mesh->Hierarchy.size());
+		ChargePhysicsWork(scope, stage, mesh->Mesh->Hierarchy.size());
 		ChargePhysicsWork(
-			store, stage, std::max(mesh->Mesh->TriangleCount(), mesh->Mesh->HierarchyTriangles.size())
+			scope, stage, std::max(mesh->Mesh->TriangleCount(), mesh->Mesh->HierarchyTriangles.size())
 		);
 		// Each retained triangle opens its own weighted convex kernel. Separate
 		// checked charges avoid overflowing a geometry-size product.
 		const size_t kernels = std::min<size_t>(mesh->Mesh->TriangleCount(), 64);
 		for (size_t kernel = 0; kernel < kernels; ++kernel) {
-			ChargePhysicsWork(store, stage, PhysicsShapeWork(convex));
-			ChargePhysicsWork(store, stage, 4); // One kernel and its triangle's three points.
+			ChargePhysicsWork(scope, stage, PhysicsShapeWork(convex));
+			ChargePhysicsWork(scope, stage, 4); // One kernel and its triangle's three points.
 		}
 	}
 

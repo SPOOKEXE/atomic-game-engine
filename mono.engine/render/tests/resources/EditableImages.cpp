@@ -10,7 +10,6 @@
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
-#include <catch2/generators/catch_generators.hpp>
 
 TEST_SUITE_ID("engine.render.editableimages")
 TEST_DEPENDS("engine.scene.editableimage")
@@ -86,38 +85,35 @@ TEST_CASE("editable image uploads follow store and owner lifetimes", "[render][g
 	CHECK(uploader.Refresh(first, fixture.Render, firstOwner) == 0);
 }
 
-TEST_CASE("a fresh EditableImage converts to a valid, matching TextureData", "[render][editableimages]") {
-	EditableImage image;
+TEST_CASE("an EditableImage converts to TextureData with its bytes unchanged", "[render][editableimages]") {
+	const EditableImage fresh;
+	const engine::assets::TextureData converted = engine::render::BuildTextureData(fresh);
+	CHECK(converted.Width == fresh.Width);
+	CHECK(converted.Height == fresh.Height);
+	CHECK(converted.Format == engine::assets::TextureFormat::RGBA8_LINEAR);
+	REQUIRE(converted.Pixels.size() == fresh.Pixels.size());
+	CHECK(converted.IsValid());
 
-	const engine::assets::TextureData built = engine::render::BuildTextureData(image);
-
-	CHECK(built.Width == image.Width);
-	CHECK(built.Height == image.Height);
-	CHECK(built.Format == engine::assets::TextureFormat::RGBA8_LINEAR);
-	REQUIRE(built.Pixels.size() == image.Pixels.size());
-	CHECK(built.IsValid());
-}
-
-TEST_CASE("the pixel bytes cross unchanged", "[render][editableimages]") {
-	EditableImage image;
-	image.Space =
-		GENERATE(engine::scene::EditableImageSpace::Linear, engine::scene::EditableImageSpace::SRGB);
-	image.Width = 2;
-	image.Height = 1;
-	image.Pixels.assign(2 * 1 * 4, 0);
-	image.Pixels[0] = 200; // R of the first pixel
-	image.Pixels[7] = 77;  // A of the second pixel
-
-	const engine::assets::TextureData built = engine::render::BuildTextureData(image);
-	CHECK(
-		built.Format == (image.Space == engine::scene::EditableImageSpace::SRGB
-							 ? engine::assets::TextureFormat::RGBA8
-							 : engine::assets::TextureFormat::RGBA8_LINEAR)
-	);
-
-	REQUIRE(built.Pixels.size() == image.Pixels.size());
-	CHECK(static_cast<uint8_t>(built.Pixels[0]) == 200);
-	CHECK(static_cast<uint8_t>(built.Pixels[7]) == 77);
+	// Either colour space keeps the bytes and only picks the format.
+	for (const auto space :
+		 {engine::scene::EditableImageSpace::Linear, engine::scene::EditableImageSpace::SRGB}) {
+		EditableImage image;
+		image.Space = space;
+		image.Width = 2;
+		image.Height = 1;
+		image.Pixels.assign(2 * 1 * 4, 0);
+		image.Pixels[0] = 200; // R of the first pixel
+		image.Pixels[7] = 77;  // A of the second pixel
+		const engine::assets::TextureData built = engine::render::BuildTextureData(image);
+		CHECK(
+			built.Format == (space == engine::scene::EditableImageSpace::SRGB
+								 ? engine::assets::TextureFormat::RGBA8
+								 : engine::assets::TextureFormat::RGBA8_LINEAR)
+		);
+		REQUIRE(built.Pixels.size() == image.Pixels.size());
+		CHECK(static_cast<uint8_t>(built.Pixels[0]) == 200);
+		CHECK(static_cast<uint8_t>(built.Pixels[7]) == 77);
+	}
 }
 
 TEST_CASE("compact image policies report unsupported storage before upload", "[render][editableimages]") {

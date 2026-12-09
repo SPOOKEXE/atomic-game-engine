@@ -22,33 +22,32 @@ using engine::render::ParticleStepDelta;
 using engine::render::ParticleWorkgroups;
 using engine::render::ParticleWorkItem;
 
-TEST_CASE("particle work items match the shader's two-word resident layout", "[render][particles]") {
+TEST_CASE(
+	"particle work rows are two shader words and small emitters share full compute groups", "[render][particles]"
+) {
 	const ParticleWorkItem item{71, 4098};
 	const auto *words = reinterpret_cast<const uint32_t *>(&item);
-
 	STATIC_REQUIRE(sizeof(ParticleWorkItem) == sizeof(uint32_t) * 2);
 	CHECK(words[0] == 71);
 	CHECK(words[1] == 4098);
-}
 
-TEST_CASE("small emitters share full compute groups instead of padding per emitter", "[render][particles]") {
 	constexpr uint32_t emitters = 102'400;
 	constexpr uint32_t slotsPerEmitter = 6;
 	constexpr uint32_t workItems = emitters * slotsPerEmitter;
-
 	CHECK(ParticleWorkgroups(workItems) == 9'600);
 	CHECK(ParticleWorkgroups(workItems) < emitters / 10);
 	CHECK(ParticleWorkgroups(0) == 0);
 	CHECK(ParticleWorkgroups(65) == 2);
 }
 
-TEST_CASE("a particle presentation consumes its accumulated simulation time", "[render][particles]") {
+TEST_CASE(
+	"a particle presentation consumes accumulated time and reuses its draw plan until the host bound",
+	"[render][particles]"
+) {
 	CHECK(ParticleStepDelta(1.0f / 60.0f, 0.0f) == 1.0f / 60.0f);
 	CHECK(ParticleStepDelta(1.0f / 60.0f, 0.025f) == 0.025f + 1.0f / 60.0f);
 	CHECK(ParticleStepDelta(0.0f, 0.0f) == 0.0f);
-}
 
-TEST_CASE("particle draw plan survives device steps until its host bound expires", "[render][particles]") {
 	const glm::mat4 camera{1.0f};
 	ParticleDrawPlanStamp stamp{
 		.ViewProjection = camera,
@@ -57,7 +56,6 @@ TEST_CASE("particle draw plan survives device steps until its host bound expires
 		.RebuildAfter = 4.0,
 		.Valid = true,
 	};
-
 	CHECK(stamp.Reusable(camera, 7, 11, 3.999));
 	CHECK_FALSE(stamp.Reusable(camera, 7, 11, 4.0));
 	CHECK_FALSE(stamp.Reusable(glm::mat4{2.0f}, 7, 11, 3.0));
@@ -65,7 +63,10 @@ TEST_CASE("particle draw plan survives device steps until its host bound expires
 	CHECK_FALSE(stamp.Reusable(camera, 7, 12, 3.0));
 }
 
-TEST_CASE("particle draw bounds include spawn motion and billboard reach", "[render][particles][culling]") {
+TEST_CASE(
+	"particle draw bounds include spawn motion and billboard reach and refuse unsafe motion",
+	"[render][particles][culling]"
+) {
 	engine::effects::EmitterBlock block;
 	block.Frame.Position = Vector3{10.0f, 20.0f, 30.0f};
 	block.Acceleration = Vector3{0.0f, -2.0f, 0.0f};
@@ -90,65 +91,21 @@ TEST_CASE("particle draw bounds include spawn motion and billboard reach", "[ren
 	CHECK(bound.Bounds.Size().X == Approx(symmetric * 2.0f).margin(1e-4f));
 	CHECK(bound.Bounds.Maximum.Y == Approx(20.0f + symmetric).margin(1e-4f));
 	CHECK(bound.Bounds.Minimum.Y == Approx(20.0f - symmetric - 8.0f).margin(1e-4f));
-}
 
-TEST_CASE("particle draw bounds refuse unsafe authored motion", "[render][particles][culling]") {
-	engine::effects::EmitterBlock block;
-	engine::effects::EmitterSpawnState spawn;
-	spawn.Lifetime = engine::core::NumberRange{1.0f};
-
-	block.Drag = -0.1f;
-	CHECK_FALSE(BoundsForParticleDraw(block, spawn, 0.0f).Cullable);
-
-	block.Drag = 0.0f;
-	block.NoiseStrength = std::numeric_limits<float>::quiet_NaN();
-	CHECK_FALSE(BoundsForParticleDraw(block, spawn, 0.0f).Cullable);
-}
-
-TEST_CASE("particle group culling rejects only safe off-camera bounds", "[render][particles][culling]") {
-	engine::scene::Camera camera;
-	camera.NearPlane = 0.1f;
-	camera.FarPlane = 100.0f;
-	const engine::graph::Frustum frustum = engine::graph::Frustum::FromViewProjection(
-		engine::scene::ResolveCamera(engine::core::CFrame{}, camera, 16.0f / 9.0f).ViewProjection
-	);
-	const engine::core::AABB behind =
-		engine::core::AABB::FromCentre(Vector3{0.0f, 0.0f, 10.0f}, Vector3{1.0f, 1.0f, 1.0f});
-	const engine::core::AABB ahead =
-		engine::core::AABB::FromCentre(Vector3{0.0f, 0.0f, -10.0f}, Vector3{1.0f, 1.0f, 1.0f});
-
-	CHECK_FALSE(ParticleDrawVisible(behind, true, frustum));
-	CHECK(ParticleDrawVisible(ahead, true, frustum));
-	CHECK(ParticleDrawVisible(behind, false, frustum));
+	// Negative drag or non-finite noise has no safe reach.
+	engine::effects::EmitterBlock unsafe;
+	engine::effects::EmitterSpawnState fixed;
+	fixed.Lifetime = engine::core::NumberRange{1.0f};
+	unsafe.Drag = -0.1f;
+	CHECK_FALSE(BoundsForParticleDraw(unsafe, fixed, 0.0f).Cullable);
+	unsafe.Drag = 0.0f;
+	unsafe.NoiseStrength = std::numeric_limits<float>::quiet_NaN();
+	CHECK_FALSE(BoundsForParticleDraw(unsafe, fixed, 0.0f).Cullable);
 }
 
 TEST_CASE(
-	"changed emitter bounds become cullable after old particles expire", "[render][particles][culling]"
-) {
-	ParticleCullRecord record;
-	const engine::render::ParticleDrawBounds first{
-		engine::core::AABB::FromCentre(Vector3{0.0f, 0.0f, 0.0f}, Vector3{1.0f, 1.0f, 1.0f}),
-		true,
-	};
-	const engine::render::ParticleDrawBounds moved{
-		engine::core::AABB::FromCentre(Vector3{100.0f, 0.0f, 0.0f}, Vector3{1.0f, 1.0f, 1.0f}),
-		true,
-	};
-
-	record.Observe(first, 1, 1, 1, 1.0f, 0.0);
-	CHECK(record.Ready(0.0));
-	record.Observe(moved, 1, 2, 1, 1.0f, 4.0);
-	CHECK_FALSE(record.Ready(4.999));
-	CHECK(record.Ready(5.0));
-
-	// Recycling changes the generation consumed by every particle row, so no
-	// old tenancy survives and the replacement bound is safe immediately.
-	record.Observe(first, 2, 3, 2, 10.0f, 5.0);
-	CHECK(record.Ready(5.0));
-}
-
-TEST_CASE(
-	"particle culling refines a material bound that surrounds the camera", "[render][particles][culling]"
+	"particle culling rejects only safe off-camera bounds and refines a material bound around the eye",
+	"[render][particles][culling]"
 ) {
 	engine::scene::Camera camera;
 	camera.NearPlane = 0.1f;
@@ -165,12 +122,51 @@ TEST_CASE(
 		behind.Maximum.Max(ahead.Maximum),
 	};
 
-	// The coarse material run intersects because it crosses the eye. Production
-	// must continue to the emitter-sized bound, where the row behind the camera
-	// is rejected instead of drawing the whole material run.
-	CHECK(ParticleDrawVisible(material, true, frustum));
 	CHECK_FALSE(ParticleDrawVisible(behind, true, frustum));
 	CHECK(ParticleDrawVisible(ahead, true, frustum));
+	// A bound that is not safe to cull is always drawn.
+	CHECK(ParticleDrawVisible(behind, false, frustum));
+	// The coarse material run intersects because it crosses the eye, so culling
+	// continues to the emitter-sized bounds above.
+	CHECK(ParticleDrawVisible(material, true, frustum));
+}
+
+TEST_CASE(
+	"a particle cull record refreshes for its emitter's source and waits out old particles",
+	"[render][particles][culling]"
+) {
+	ParticleCullRecord sourced;
+	const engine::render::ParticleDrawBounds bounds{{{-2, -3, -4}, {2, 3, 4}}, true};
+	sourced.Observe(bounds, 1, 7, 11, 3, 10);
+	CHECK(sourced.Matches(1, 7, 11));
+	CHECK_FALSE(sourced.Matches(2, 7, 11));
+	CHECK_FALSE(sourced.Matches(1, 8, 11));
+	CHECK_FALSE(sourced.Matches(1, 7, 12));
+	CHECK(sourced.Ready(10));
+	sourced.Observe(bounds, 1, 8, 11, 3, 11);
+	CHECK(sourced.Matches(1, 8, 11));
+	CHECK_FALSE(sourced.Ready(13.999));
+	CHECK(sourced.Ready(14));
+
+	// A moved bound becomes cullable once particles from the old one expire.
+	ParticleCullRecord record;
+	const engine::render::ParticleDrawBounds first{
+		engine::core::AABB::FromCentre(Vector3{0.0f, 0.0f, 0.0f}, Vector3{1.0f, 1.0f, 1.0f}),
+		true,
+	};
+	const engine::render::ParticleDrawBounds moved{
+		engine::core::AABB::FromCentre(Vector3{100.0f, 0.0f, 0.0f}, Vector3{1.0f, 1.0f, 1.0f}),
+		true,
+	};
+	record.Observe(first, 1, 1, 1, 1.0f, 0.0);
+	CHECK(record.Ready(0.0));
+	record.Observe(moved, 1, 2, 1, 1.0f, 4.0);
+	CHECK_FALSE(record.Ready(4.999));
+	CHECK(record.Ready(5.0));
+	// Recycling changes the generation consumed by every particle row, so no
+	// old tenancy survives and the replacement bound is safe immediately.
+	record.Observe(first, 2, 3, 2, 10.0f, 5.0);
+	CHECK(record.Ready(5.0));
 }
 
 TEST_CASE(
@@ -200,75 +196,62 @@ TEST_CASE(
 	const auto matches = [&] { return ParticleLayoutMatches(std::span(&batch, 1), prepared, work); };
 	REQUIRE(matches());
 
-	SECTION("acceleration and curves preserve the work mapping") {
-		block.Acceleration = {3, -9, 0};
-		block.Revision++;
-		block.Curves.Size[0] = 2;
-		block.CurveRevision++;
-		CHECK(matches());
-	}
-	SECTION("a copied source packet rebinds without another work upload") {
-		auto copiedBlock = block;
-		auto copiedSpawn = spawn;
-		auto copiedRuntime = runtime;
-		batch.Block = &copiedBlock;
-		batch.Spawn = &copiedSpawn;
-		batch.Runtime = &copiedRuntime;
-		CHECK(matches());
-	}
-	SECTION("texture and generated-image owner change material groups") {
-		batch.Texture = engine::core::Name("fire");
-		CHECK_FALSE(matches());
-		batch = prepared[0];
-		batch.SourceWorld = engine::core::Name("second-world");
-		CHECK_FALSE(matches());
-	}
-	SECTION("camera offset and soft masking change material groups") {
-		batch.ZOffset = 3;
-		CHECK_FALSE(matches());
-		batch = prepared[0];
-		batch.SoftParticles = !batch.SoftParticles;
-		CHECK_FALSE(matches());
-	}
-	SECTION("block ranges and membership change work destinations") {
-		block.First++;
-		CHECK_FALSE(matches());
-		block.First--;
-		block.Capacity++;
-		CHECK_FALSE(matches());
-		block.Capacity--;
-		batch.Index++;
-		CHECK_FALSE(matches());
-		batch = prepared[0];
-		batch.Runtime = nullptr;
-		CHECK_FALSE(matches());
-		CHECK_FALSE(ParticleLayoutMatches({}, prepared, work));
-	}
-	SECTION("variable timing changes invalidate the resident timeline") {
-		block.VariableFlipbookTiming = true;
-		CHECK_FALSE(matches());
-		block.VariableFlipbookTiming = false;
-		block.Frames++;
-		CHECK_FALSE(matches());
-		block.Frames--;
-		block.InvalidFlipbookTiming = true;
-		CHECK_FALSE(matches());
-	}
-}
+	// Acceleration and curves preserve the work mapping.
+	block.Acceleration = {3, -9, 0};
+	block.Revision++;
+	block.Curves.Size[0] = 2;
+	block.CurveRevision++;
+	CHECK(matches());
 
-TEST_CASE(
-	"particle culling bounds refresh only for their emitter's source changes", "[render][particles][culling]"
-) {
-	ParticleCullRecord record;
-	const engine::render::ParticleDrawBounds bounds{{{-2, -3, -4}, {2, 3, 4}}, true};
-	record.Observe(bounds, 1, 7, 11, 3, 10);
-	CHECK(record.Matches(1, 7, 11));
-	CHECK_FALSE(record.Matches(2, 7, 11));
-	CHECK_FALSE(record.Matches(1, 8, 11));
-	CHECK_FALSE(record.Matches(1, 7, 12));
-	CHECK(record.Ready(10));
-	record.Observe(bounds, 1, 8, 11, 3, 11);
-	CHECK(record.Matches(1, 8, 11));
-	CHECK_FALSE(record.Ready(13.999));
-	CHECK(record.Ready(14));
+	// A copied source packet rebinds without another work upload.
+	auto copiedBlock = block;
+	auto copiedSpawn = spawn;
+	auto copiedRuntime = runtime;
+	batch.Block = &copiedBlock;
+	batch.Spawn = &copiedSpawn;
+	batch.Runtime = &copiedRuntime;
+	CHECK(matches());
+	batch = prepared[0];
+
+	// Texture, generated-image owner, camera offset and soft masking change
+	// material groups.
+	batch.Texture = engine::core::Name("fire");
+	CHECK_FALSE(matches());
+	batch = prepared[0];
+	batch.SourceWorld = engine::core::Name("second-world");
+	CHECK_FALSE(matches());
+	batch = prepared[0];
+	batch.ZOffset = 3;
+	CHECK_FALSE(matches());
+	batch = prepared[0];
+	batch.SoftParticles = !batch.SoftParticles;
+	CHECK_FALSE(matches());
+	batch = prepared[0];
+	REQUIRE(matches());
+
+	// Block ranges and membership change work destinations.
+	block.First++;
+	CHECK_FALSE(matches());
+	block.First--;
+	block.Capacity++;
+	CHECK_FALSE(matches());
+	block.Capacity--;
+	batch.Index++;
+	CHECK_FALSE(matches());
+	batch = prepared[0];
+	batch.Runtime = nullptr;
+	CHECK_FALSE(matches());
+	CHECK_FALSE(ParticleLayoutMatches({}, prepared, work));
+	batch = prepared[0];
+	REQUIRE(matches());
+
+	// Variable timing changes invalidate the resident timeline.
+	block.VariableFlipbookTiming = true;
+	CHECK_FALSE(matches());
+	block.VariableFlipbookTiming = false;
+	block.Frames++;
+	CHECK_FALSE(matches());
+	block.Frames--;
+	block.InvalidFlipbookTiming = true;
+	CHECK_FALSE(matches());
 }

@@ -392,6 +392,7 @@ namespace engine::replication {
 		// would let the first `SyncWorldMembership` skip a walk it owes.
 		if (component == "scene.OutsideWorld" || component == "scene.InsideWorld" ||
 			component == "scene.Unpresented" || component == "scene.WorldMembershipMemo" ||
+			component == "scene.PhysicsRoot" || component == "scene.PhysicsRootMember" ||
 			component == "scene.SplitCollisionCell") {
 			return true;
 		}

@@ -60,16 +60,18 @@ TEST_CASE("body motion follows the completed portal request", "[render][portal-r
 	CHECK(current.Geometry == request.Geometry);
 }
 
-TEST_CASE("portal content revision follows resident flipbook cells", "[render][gpu][portal-runtime][.]") {
-	const bool throughHost = GENERATE(false, true);
-	const bool spatialImage = GENERATE(false, true);
-	CAPTURE(throughHost, spatialImage);
+constexpr int FLIPBOOK_SCENARIOS = 10;
+
+// Portal content revision follows resident flipbook cells. Each scenario builds fresh worlds and
+// captures twice in one cell before running its own edit, so every scenario starts from that state.
+static void CheckFlipbookScenario(
+	render::test::FixtureDevice &fixture, bool throughHost, bool spatialImage, int scenario
+) {
+	CAPTURE(throughHost, spatialImage, scenario);
 	const core::Name contentOwner("session:flipbook");
 	RuntimeWorlds worlds;
 	scene::RegisterSceneClasses();
 	gui::RegisterGuiClasses();
-	render::test::FixtureDevice fixture;
-	fixture.Initialise();
 	assets::TextureData texture;
 	texture.Width = texture.Height = 2;
 	texture.Format = assets::TextureFormat::RGBA8;
@@ -200,7 +202,8 @@ TEST_CASE("portal content revision follows resident flipbook cells", "[render][g
 	const auto sameCell = capture();
 	CHECK(sameCell.PixelHash == first.PixelHash);
 	CHECK(sameCell.ContentRevision == first.ContentRevision);
-	SECTION("authored opaque discard preserves nearer and background depth") {
+	if (scenario == 0) {
+		// Authored opaque discard preserves nearer and background depth.
 		if (spatialImage) return;
 		worlds.Universe.Enter(worlds.Destination, [&](ecs::Store &store) {
 			store.GetMutable<scene::Visual>(wallEntity)->Transparency = 1;
@@ -269,7 +272,8 @@ TEST_CASE("portal content revision follows resident flipbook cells", "[render][g
 			}
 		}
 	}
-	SECTION("producer respects disabled postprocessing") {
+	if (scenario == 1) {
+		// Producer respects disabled postprocessing.
 		const core::Name grade("capture.disabled-grade");
 		worlds.Universe.Enter(worlds.Destination, [&](ecs::Store &store) {
 			const auto shader = store.CreateInstance(scene::ShaderScriptClass(), grade.Text());
@@ -288,7 +292,8 @@ TEST_CASE("portal content revision follows resident flipbook cells", "[render][g
 		CHECK(unchanged.PixelHash == sameCell.PixelHash);
 		CHECK(unchanged.ContentRevision == sameCell.ContentRevision);
 	}
-	SECTION("authored material and spatial shaders invalidate capture renewal") {
+	if (scenario == 2) {
+		// Authored material and spatial shaders invalidate capture renewal.
 		const core::Name name("capture.authored");
 		ecs::Entity shader;
 		const auto code = [&](const char *colour) {
@@ -333,7 +338,8 @@ TEST_CASE("portal content revision follows resident flipbook cells", "[render][g
 		CHECK(removed.PixelHash != green.PixelHash);
 		CHECK(removed.ContentRevision != green.ContentRevision);
 	}
-	SECTION("editable image changes are prepared before capture renewal") {
+	if (scenario == 3) {
+		// Editable image changes are prepared before capture renewal.
 		ecs::Entity editable;
 		core::Name editableName;
 		const core::Name editableOwner = worlds.Universe.NameOf(worlds.Destination);
@@ -389,7 +395,8 @@ TEST_CASE("portal content revision follows resident flipbook cells", "[render][g
 		CHECK(reopened.PixelHash == changed.PixelHash);
 		CHECK(fixture.Render.ResourceRevision() > beforeClear);
 	}
-	SECTION("editable mesh changes are prepared before capture renewal") {
+	if (scenario == 4) {
+		// Editable mesh changes are prepared before capture renewal.
 		if (spatialImage) return;
 		ecs::Entity editable;
 		core::Name editableName;
@@ -427,7 +434,8 @@ TEST_CASE("portal content revision follows resident flipbook cells", "[render][g
 		CHECK(extent.X == .5f);
 		CHECK(fixture.Render.ResourceRevision() > uploadedRevision);
 	}
-	SECTION("same-name texture replacement") {
+	if (scenario == 5) {
+		// Same-name texture replacement.
 		for (size_t at = 0; at < texture.Pixels.size(); at += 4) {
 			texture.Pixels[at] = std::byte{0};
 			texture.Pixels[at + 1] = std::byte{0};
@@ -452,7 +460,8 @@ TEST_CASE("portal content revision follows resident flipbook cells", "[render][g
 		CHECK(restored.PixelHash == replaced.PixelHash);
 		CHECK(restored.ContentRevision != missing.ContentRevision);
 	}
-	SECTION("content owner changes invalidate captures without changing assets") {
+	if (scenario == 6) {
+		// Content owner changes invalidate captures without changing assets.
 		const core::Name other("session:other-flipbook");
 		for (size_t at = 0; at < texture.Pixels.size(); at += 4) {
 			texture.Pixels[at] = std::byte{0};
@@ -473,7 +482,8 @@ TEST_CASE("portal content revision follows resident flipbook cells", "[render][g
 		CHECK(restored.PixelHash == before.PixelHash);
 		CHECK(restored.ContentRevision == before.ContentRevision);
 	}
-	SECTION("live instance pictures use the world namespace while assets use a content alias") {
+	if (scenario == 7) {
+		// Live instance pictures use the world namespace while assets use a content alias.
 		if (!spatialImage) return;
 		const core::Name owner = worlds.Universe.NameOf(worlds.Destination);
 		REQUIRE(owner != contentOwner);
@@ -485,6 +495,8 @@ TEST_CASE("portal content revision follows resident flipbook cells", "[render][g
 			.Bindings = {}
 		};
 		imagegraph::Diagnostic diagnostic;
+		// The renderer is shared across scenarios, so an earlier run's graph is dropped first.
+		(void)render::DropImageGraph(fixture.Render, owner, graphName);
 		REQUIRE(render::SetImageGraph(fixture.Render, owner, graphName, graph, {}, diagnostic));
 		REQUIRE(
 			render::EvaluateImageGraph(fixture.Render, owner, graphName, "image", imageName, diagnostic) ==
@@ -508,7 +520,8 @@ TEST_CASE("portal content revision follows resident flipbook cells", "[render][g
 		CHECK(blueAlpha.x > .5f);
 		CHECK(blueAlpha.y > .99f);
 	}
-	SECTION("retiring a hosted world removes its content binding") {
+	if (scenario == 8) {
+		// Retiring a hosted world removes its content binding.
 		if (host) {
 			host->RemoveWorld(worlds.Destination);
 			worlds.Requests = host->Serve(worlds.Destination);
@@ -521,7 +534,8 @@ TEST_CASE("portal content revision follows resident flipbook cells", "[render][g
 		}
 	}
 
-	SECTION("flipbook advancement") {
+	if (scenario == 9) {
+		// Flipbook advancement.
 		for (int frame = 0; frame < 36; ++frame)
 			worlds.Universe.Tick(1.0f / 60.0f);
 		const auto nextCell = capture(PortalImageVersion{first.ContentRevision, first.LightingRevision});
@@ -533,10 +547,13 @@ TEST_CASE("portal content revision follows resident flipbook cells", "[render][g
 	}
 }
 
-TEST_CASE(
-	"copied whole-eye images preserve player body selection", "[render][gpu][portal-runtime][eye-body][.]"
+// Copied whole-eye images preserve player body selection. The image crosses between two devices.
+static void CheckCopiedEyeBody(
+	render::test::FixtureDevice &sourceDevice,
+	render::test::FixtureDevice &destinationDevice,
+	bool foreignBody
 ) {
-	const bool foreignBody = GENERATE(false, true);
+	CAPTURE(foreignBody);
 	RuntimeWorlds worlds;
 	std::vector<std::byte> geometry;
 	scene::RegisterSceneClasses();
@@ -576,9 +593,6 @@ TEST_CASE(
 			store.DestroyInstance(model);
 		}
 	});
-	render::test::FixtureDevice sourceDevice, destinationDevice;
-	sourceDevice.Initialise();
-	destinationDevice.Initialise();
 	REQUIRE(sourceDevice.Render.Backend().Device != destinationDevice.Render.Backend().Device);
 	PortalImageSource source(worlds.Universe, sourceDevice.Render, worlds.Source, worlds.Replies);
 	PortalImageProducer producer(
@@ -654,4 +668,19 @@ TEST_CASE(
 		CAPTURE(red, blue);
 		CHECK((hidden ? red > blue : blue > red));
 	}
+}
+
+TEST_CASE(
+	"portal captures follow flipbook content and copied eyes keep body selection",
+	"[render][gpu][portal-runtime][eye-body][.]"
+) {
+	render::test::FixtureDevice sourceDevice, destinationDevice;
+	sourceDevice.Initialise();
+	destinationDevice.Initialise();
+	for (const bool throughHost : {false, true})
+		for (const bool spatialImage : {false, true})
+			for (int scenario = 0; scenario < FLIPBOOK_SCENARIOS; ++scenario)
+				CheckFlipbookScenario(sourceDevice, throughHost, spatialImage, scenario);
+	for (const bool foreignBody : {false, true})
+		CheckCopiedEyeBody(sourceDevice, destinationDevice, foreignBody);
 }

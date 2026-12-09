@@ -69,12 +69,22 @@ declare extern type Color3 with
 	R: number
 	G: number
 	B: number
+	-- Hue, saturation and value, each in `[0, 1]`.
+	function ToHSV(self): (number, number, number)
+	-- Six lower-case hex digits, no `#`.
+	function ToHex(self): string
+	function Lerp(self, goal: Color3, alpha: number): Color3
 end
 
 declare Color3: {
 	new: (r: number?, g: number?, b: number?) -> Color3,
 	-- 0-255, the way an author reads a colour off a palette.
 	fromRGB: (r: number?, g: number?, b: number?) -> Color3,
+	-- Hue, saturation and value in `[0, 1]`; hue wraps.
+	fromHSV: (hue: number, saturation: number, value: number) -> Color3,
+	-- `rrggbb` or `rgb`, with or without `#`. Raises for anything else.
+	fromHex: (hex: string) -> Color3,
+	toHSV: (color: Color3) -> (number, number, number),
 }
 
 -- `CFrame * Vector3` takes a point into the frame's space and is the other half
@@ -2382,6 +2392,9 @@ declare extern type Folder extends Instance with
 	Lod3Distance: number
 end
 
+declare extern type Configuration extends Instance with
+end
+
 declare extern type PVInstance extends Instance with
 	CFrame: CFrame
 	Orientation: Vector3
@@ -4226,6 +4239,7 @@ declare extern type ViewportFrame extends GuiObject with
 	InvalidationRevision: number
 	LightColor: Color3
 	LightDirection: Vector3
+	PhysicsEnabled: boolean
 	ResolutionScale: number
 	UpdateEveryFrames: number
 	UpdateMode: Enum_ViewportUpdateMode
@@ -5387,20 +5401,20 @@ end
 -- door used to keep its own list beside the tags, and that list goes stale the
 -- first time one is destroyed.
 --
--- **`Tags` is a `BasePart` component**, so `AddTag` on a `Folder` answers
--- `false` rather than raising - the same answer `Instance:AddTag` gives.
+-- Any instance can carry tags, a `Folder` as much as a part.
 --
--- No `GetInstanceAddedSignal`: nothing records that a tag changed, so a signal
--- here would never fire, and one that never fires reads as a broken engine.
--- `CollectionService.cpp` says what closing that would take.
+-- The signals fire at the next frame barrier for edits made on this machine.
+-- A replica, an undo that restores a tag set and a destroyed instance fire
+-- nothing; `CollectionService.cpp` says why.
 declare extern type CollectionService with
 	-- The same call `Instance:AddTag` makes, so which side a script spells it
-	-- from cannot change what happens. `false` when the instance carries no
-	-- tags and when this world's thirty-two tags are all spoken for.
+	-- from cannot change what happens. `false` only when this world's
+	-- thirty-two tags are all held by something.
 	function AddTag(self, instance: Instance, tag: string): boolean
 
 	-- The tag's *name* stays registered in this world afterwards, so
-	-- `GetAllTags` still lists one nothing carries.
+	-- `GetAllTags` still lists one nothing carries, until a full table
+	-- reclaims it for a new name.
 	function RemoveTag(self, instance: Instance, tag: string): boolean
 	function HasTag(self, instance: Instance, tag: string): boolean
 
@@ -5417,6 +5431,21 @@ declare extern type CollectionService with
 
 	-- Every tag this world has registered, sorted, carried or not.
 	function GetAllTags(self): { string }
+
+	-- Fires with the instance when it gains or loses this one tag.
+	function GetInstanceAddedSignal(self, tag: string): InstanceSignal
+	function GetInstanceRemovedSignal(self, tag: string): InstanceSignal
+
+	-- Fire with the name when a tag is first registered, and when a full
+	-- table reclaims it.
+	TagAdded: TagSignal
+	TagRemoved: TagSignal
+end
+
+-- `CollectionService.TagAdded` and `TagRemoved`, called with the tag's name.
+declare extern type TagSignal with
+	function Connect(self, handler: (tag: string) -> ()): RBXScriptConnection
+	function Once(self, handler: (tag: string) -> ()): RBXScriptConnection
 end
 
 -- JSON, a GUID and a URL escape - and **no `RequestAsync`, `GetAsync` or
@@ -6046,6 +6075,7 @@ type Services = {
 
 type CreatableInstances = {
 	Folder: Folder,
+	Configuration: Configuration,
 	VectorField2D: VectorField2D,
 	VectorField3D: VectorField3D,
 	GpuParticleField: GpuParticleField,

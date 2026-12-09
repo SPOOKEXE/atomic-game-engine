@@ -458,8 +458,7 @@ namespace engine::script {
 		// so the instance surface was three quarters of a pair - which is the
 		// shape a script copied from a Roblox place trips over.
 		//
-		// Empty for an instance whose class has no `Tags` component, which is
-		// everything that is not a `BasePart`, and empty for a world nothing has
+		// Empty for an instance never tagged and for a world nothing has
 		// tagged. Both are "this instance carries nothing", which is what was
 		// asked.
 		void GetTags(ScriptCall &call) {

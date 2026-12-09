@@ -88,7 +88,16 @@ namespace memory_test {
 
 using namespace memory_test;
 
-TEST_CASE("a world that peaked and settled gives the peak back", "[ecs]") {
+TEST_CASE("a world that was always small stays small, and one that peaked gives the peak back", "[ecs]") {
+	{
+		// One chunk per column plus one small directory page. Ninety-six
+		// kilobytes would mean a column had gone back to allocating for its
+		// high-water mark.
+		Store small("small");
+		Grow(small, 100);
+		REQUIRE(small.ResidentStorageBytes() < 64 * 1024);
+	}
+
 	// **The shape the item is filed against**, at one world's scale. Before
 	// chunking, a column that reached ten thousand rows held sixteen thousand
 	// forever, so this world stayed at its peak for as long as it existed.
@@ -114,20 +123,6 @@ TEST_CASE("a world that peaked and settled gives the peak back", "[ecs]") {
 		Column::ChunkStart(Column::ChunksFor(100) - 1) + Column::ChunkRows(Column::ChunksFor(100) - 1);
 	REQUIRE(settled < settledRows * LIVE_ROW_BYTES + 16 * 1024);
 	REQUIRE(settled * 50 < atPeak);
-}
-
-TEST_CASE("a world that was always small stays small", "[ecs]") {
-	// The other row of the same table, and the one v0.2 already fixed by
-	// shrinking the directory's first page. It is here so that a change to
-	// either half is measured against both shapes rather than only the one it
-	// was aimed at.
-	Store store("small");
-	std::vector<Entity> made = Grow(store, 100);
-
-	// One chunk per column plus one small directory page. Ninety-six kilobytes
-	// would mean a column had gone back to allocating for its high-water mark.
-	REQUIRE(store.ResidentStorageBytes() < 64 * 1024);
-	REQUIRE(made.size() == 100);
 }
 
 TEST_CASE("settling a world does not hand the bytes to the pool instead", "[ecs]") {

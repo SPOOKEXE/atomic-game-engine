@@ -12,12 +12,12 @@
 namespace engine::deform::detail {
 
 	namespace {
-		float Length(const Vector3 &v) {
+		float ProxyLength(const Vector3 &v) {
 			return std::sqrt(v.MagnitudeSquared());
 		}
 
 		Vector3 Normalised(const Vector3 &v) {
-			const float l = Length(v);
+			const float l = ProxyLength(v);
 			return l > 1e-12f ? v / l : Vector3(0, 1, 0);
 		}
 
@@ -128,7 +128,7 @@ namespace engine::deform::detail {
 				for (uint32_t &w : moved)
 					if (w == u) w = v;
 				const Vector3 before = normal(face), after = normal(moved);
-				if (after.Dot(before) <= 0.2f * Length(after) * Length(before)) return false;
+				if (after.Dot(before) <= 0.2f * ProxyLength(after) * ProxyLength(before)) return false;
 			}
 			for (const uint32_t f : faceOf[u]) {
 				if (!alive[f]) continue;

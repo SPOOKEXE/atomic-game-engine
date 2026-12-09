@@ -55,7 +55,7 @@ namespace engine::game {
 	void MergeRootMotionClips(ecs::Store &store, const scene::RootMotionClips &clips);
 
 	// Rebuilds `scene::RootMotionDrives` and moves non-character models for this
-	// tick, from the track times `scene::AdvancedAnimationTrack` will produce.
+	// tick, over the steps `scene::PlannedAnimationTrackStep` says the clock will take.
 	//
 	// @return How many animators produced movement.
 	size_t ApplyRootMotion(ecs::Store &store);

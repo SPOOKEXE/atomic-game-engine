@@ -6,6 +6,7 @@
 #include <engine/core/Log.hpp>
 #include <engine/core/Paths.hpp>
 #include <engine/scene/AuthoredAffordance.hpp>
+#include <engine/scene/Tagging.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
 #include <engine/script/AffordanceService.hpp>
 #include <engine/script/DataScriptExecutor.hpp>
@@ -1043,6 +1044,43 @@ namespace engine::script {
 
 		// The character step's state changes, where the Luau side delivers them.
 		note(PumpJsCharacterStates(Context, CharacterStateCursor));
+
+		// `CollectionService`'s tag edges, where the Luau side delivers them.
+		for (const scene::TagChange &change : scene::TakeTagChanges(Store, TagChangeCursor)) {
+			const std::string_view tag = change.Tag.Text();
+			switch (change.Kind) {
+			case scene::TagChangeKind::InstanceAdded:
+			case scene::TagChangeKind::InstanceRemoved: {
+				if (!Store.Alive(change.Instance)) break;
+				JSValue argument = MakeJsInstance(Context, change.Instance);
+				note(FireJsSignal(
+					Context,
+					change.Kind == scene::TagChangeKind::InstanceAdded ? SignalKind::CollectionInstanceAdded
+																	   : SignalKind::CollectionInstanceRemoved,
+					ecs::NULL_ENTITY,
+					1,
+					&argument,
+					change.Tag
+				));
+				JS_FreeValue(Context, argument);
+				break;
+			}
+			case scene::TagChangeKind::TagRegistered:
+			case scene::TagChangeKind::TagReleased: {
+				JSValue argument = JS_NewStringLen(Context, tag.data(), tag.size());
+				note(FireJsSignal(
+					Context,
+					change.Kind == scene::TagChangeKind::TagRegistered ? SignalKind::CollectionTagAdded
+																	   : SignalKind::CollectionTagRemoved,
+					ecs::NULL_ENTITY,
+					1,
+					&argument
+				));
+				JS_FreeValue(Context, argument);
+				break;
+			}
+			}
+		}
 
 		// Last within step 2 and before the tasks, exactly as the Luau side
 		// orders it - see `LuauRuntime::Heartbeat`, which also gives the reason

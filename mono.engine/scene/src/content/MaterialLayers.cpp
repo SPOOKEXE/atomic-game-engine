@@ -332,6 +332,22 @@ namespace engine::scene {
 			for (const std::string_view property :
 				 {"Shader", "Mask", "Opacity", "Order", "Enabled", "Blend", "Channels"})
 				(void)ecs::Classes::SetPropertiesTag(layer, property, core::Name("Material"));
+			constexpr ecs::PropertyDoc LAYER_PROPERTY_DOCS[] = {
+				{"Shader", "The ShaderModule whose Layer function draws this layer over the surface below."},
+				{"Mask",
+				 "A declared texture channel such as masks.g that limits the layer, with @mesh or "
+				 "@attribute0 to @attribute3 choosing its UVs; empty covers all."},
+				{"Opacity", "How strongly the layer shows, 0 to 1; changing it compiles nothing."},
+				{"Order", "Stacking order on the part; higher layers go over lower ones."},
+				{"Enabled", "Whether the layer is part of the stack."},
+				{"Blend",
+				 "How the layer meets the surface under it: Over, Multiply, Add, Screen, or Height (the "
+				 "higher shows)."},
+				{"Channels",
+				 "What the layer may change, comma separated (Albedo, Normal, Roughness, Metalness, "
+				 "Occlusion, Emissive, Custom); empty is all."},
+			};
+			ecs::Classes::Document(layer, LAYER_PROPERTY_DOCS);
 			return layer;
 		}
 

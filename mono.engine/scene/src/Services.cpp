@@ -996,6 +996,109 @@ namespace engine::scene {
 			return property;
 		}
 
+		// What each property does, shown when Studio's name cell is hovered.
+		// One table per declaring class, applied at the end of `RegisterServiceTree`.
+		constexpr ecs::PropertyDoc SERVICE_PROPERTY_DOCS[] = {
+			{"Scope", "Who may see this service's children: Shared, Server or Client."},
+			{"Fixture", "Read-only: an author may not delete or reparent this service."},
+		};
+
+		constexpr ecs::PropertyDoc WORKSPACE_PROPERTY_DOCS[] = {
+			{"CurrentCamera", "The camera the world is viewed through; only a Camera or nil may be set."},
+			{"SurfaceBounces", "How many mirror-in-mirror levels the world resolves; 0 picks automatically."},
+			{"MaxSurfaces", "Most surface panes drawn at once; 0 draws none."},
+			{"Gravity", "Downward acceleration of every dynamic body, in metres per second squared."},
+			{"Terrain", "Read-only: the world's Terrain instance."},
+		};
+
+		constexpr ecs::PropertyDoc TERRAIN_PROPERTY_DOCS[] = {
+			{"Seed", "Seed that makes two runs generate the same ground."},
+			{"Generator",
+			 "The height function by name, such as Flat, Hills or Ridges; unknown names give none."},
+			{"Enabled", "Whether the world has generated terrain; off keeps the other settings."},
+			{"ChunkExtent", "Width of one chunk, in metres, at most 1024."},
+			{"VerticalExtent", "How far above and below the origin the ground may reach, in metres."},
+			{"ViewDistance", "How far from a viewer chunks stay generated, in metres."},
+			{"ChunkResolution", "Samples along one chunk edge, at most 1024; memory grows with its square."},
+		};
+
+		constexpr ecs::PropertyDoc PLAYERS_PROPERTY_DOCS[] = {
+			{"LocalPlayer", "Read-only: this client's own Player; nil on a server."},
+			{"NumPlayers", "Read-only: how many players are connected."},
+			{"MaxPlayers", "Most players the world admits."},
+			{"RespawnTime", "Seconds a player waits for a new character; each new Player starts from this."},
+			{"CharacterAutoLoads",
+			 "Gives a player a new character after losing one without a script asking."},
+		};
+
+		constexpr ecs::PropertyDoc PLAYER_PROPERTY_DOCS[] = {
+			{"Character", "The model this player drives; set a model to possess it, nil for none."},
+			{"PlayerGui", "Read-only: this player's PlayerGui, where their ScreenGuis are drawn from."},
+			{"PlayerScripts",
+			 "Read-only: this player's PlayerScripts, filled from StarterPlayerScripts on join."},
+			{"Backpack", "Read-only: this player's Backpack, refilled from StarterGear on every respawn."},
+			{"StarterGear", "Read-only: tools copied into Backpack on every respawn."},
+			{"UserId", "Read-only: the stable number a game keys saved data by."},
+			{"DisplayName", "Name shown for this player instead of Name."},
+			{"RespawnTime", "Seconds this player waits for a new character after losing one."},
+			{"LocalSimulatedNetworkLatency",
+			 "Extra one-way replication delay simulated for this player, in milliseconds."},
+			{"Team", "The team this player is on, or nil; decides which SpawnLocation they respawn at."},
+		};
+
+		// Authored on `StarterPlayer` and copied to each `Player` on join.
+		constexpr ecs::PropertyDoc CAMERA_SETTINGS_PROPERTY_DOCS[] = {
+			{"CameraMinZoomDistance",
+			 "Closest the camera may zoom, in metres; at this distance it is first person."},
+			{"CameraMaxZoomDistance", "Furthest the camera may zoom, in metres."},
+			{"CameraMode",
+			 "Classic zooms between third and first person; LockFirstPerson stays in first person."},
+			{"DevEnableMouseLock", "Whether the player may toggle shift lock."},
+			{"DevComputerMovementMode",
+			 "How a keyboard and mouse player moves; Scriptable leaves it to the game."},
+			{"DevTouchMovementMode",
+			 "Which touch control the default ControlModule draws; Scriptable draws none."},
+		};
+
+		constexpr ecs::PropertyDoc STARTER_PLAYER_PROPERTY_DOCS[] = {
+			{"LoadDefaultPlayerScripts",
+			 "Installs the engine's default player scripts when there is no PlayerModule."},
+			{"CharacterController",
+			 "ModuleScript whose Step and Animate run for every character; nil for none."},
+			{"CharacterOutfit", "Outfit preset new characters are dressed in; unknown names use Default."},
+		};
+
+		constexpr ecs::PropertyDoc TEAM_PROPERTY_DOCS[] = {
+			{"TeamColor", "The team's colour, which a SpawnLocation's TeamColor is matched against."},
+		};
+
+		constexpr ecs::PropertyDoc CHAT_CHANNEL_PROPERTY_DOCS[] = {
+			{"AutoJoin", "Makes every player a member when they join."},
+			{"ReadOnly", "Only server code may post; members still receive."},
+		};
+
+		constexpr ecs::PropertyDoc CHAT_MEMBER_PROPERTY_DOCS[] = {
+			{"Player", "The player this membership admits to the parent channel."},
+			{"CanSend", "Whether this member may send; receiving needs only membership."},
+			{"Muted", "Refuses this member's sends until cleared; they still receive."},
+			{"UseDisplayName", "Names the sender by DisplayName; off names them by Name."},
+		};
+
+		constexpr ecs::PropertyDoc LIGHTING_PROPERTY_DOCS[] = {
+			{"Ambient", "Light colour in shadowed areas."},
+			{"OutdoorAmbient", "Ambient light colour outdoors."},
+			{"Brightness", "Strength of the sun."},
+			{"ClockTime", "Time of day in hours, 0 to 24, which places the sun."},
+			{"GeographicLatitude", "Latitude the sun's arc is computed for, in degrees."},
+			{"RenderFeatureEnableMask",
+			 "Render feature bits the world requests; cameras and parts may override."},
+			{"RenderFeatureDisableMask", "Render feature bits the world refuses; these win over requests."},
+			{"PostProcessShader", "Shader that draws the final frame; empty uses the engine's tonemap."},
+			{"AmbientOcclusionQuality",
+			 "Full traces every pixel; Half traces a quarter and upsamples by depth."},
+			{"ScreenSpaceReflections", "Screen-space reflection quality: Off, Half or Full."},
+		};
+
 		ClassId RegisterServiceTree() {
 			// The root of everything, and the components these classes are sets
 			// of, both through `PartClass`. A service derives from `Instance`,
@@ -1288,6 +1391,19 @@ namespace engine::scene {
 			for (const std::string_view property :
 				 {"CurrentCamera", "SurfaceBounces", "MaxSurfaces", "Terrain", "RainExposureExtent"})
 				TagProperty(workspace, property, property == "CurrentCamera" ? "Camera" : "Rendering");
+
+			Classes::Document(service, SERVICE_PROPERTY_DOCS);
+			Classes::Document(workspace, WORKSPACE_PROPERTY_DOCS);
+			Classes::Document(terrain, TERRAIN_PROPERTY_DOCS);
+			Classes::Document(players, PLAYERS_PROPERTY_DOCS);
+			Classes::Document(player, PLAYER_PROPERTY_DOCS);
+			Classes::Document(player, CAMERA_SETTINGS_PROPERTY_DOCS);
+			Classes::Document(starterPlayer, CAMERA_SETTINGS_PROPERTY_DOCS);
+			Classes::Document(starterPlayer, STARTER_PLAYER_PROPERTY_DOCS);
+			Classes::Document(team, TEAM_PROPERTY_DOCS);
+			Classes::Document(chatChannel, CHAT_CHANNEL_PROPERTY_DOCS);
+			Classes::Document(chatMember, CHAT_MEMBER_PROPERTY_DOCS);
+			Classes::Document(lighting, LIGHTING_PROPERTY_DOCS);
 
 			return service;
 		}

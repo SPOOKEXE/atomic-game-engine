@@ -29,7 +29,7 @@ namespace {
 	}
 }
 
-TEST_CASE("an exact source row reuses its packed resident slot", "[render][residency]") {
+TEST_CASE("an exact source row reuses its slot until a packing input changes", "[render][residency]") {
 	InstanceResidency rows;
 	DrawInstance source;
 	source.Source = 1;
@@ -41,46 +41,26 @@ TEST_CASE("an exact source row reuses its packed resident slot", "[render][resid
 	rows.AcknowledgeDirty();
 
 	rows.BeginFrame();
-	uint32_t reused = 0;
-	CHECK(rows.Reuse(Key(1), source, mesh, reused));
+	uint32_t slot = 0;
+	CHECK(rows.Reuse(Key(1), source, mesh, slot));
 	rows.EndFrame();
-	CHECK(reused == original);
+	CHECK(slot == original);
 	CHECK(rows.DirtyCount() == 0);
-}
 
-TEST_CASE("probing an absent source does not touch another resident row", "[render][residency]") {
-	InstanceResidency rows;
-	DrawInstance source;
-	MeshEntry mesh;
-
+	// Metadata the packed row does not hold reuses the row.
 	rows.BeginFrame();
-	rows.Upsert(Key(1), ToGpu(source, mesh), source, mesh);
+	source.Texture = Name("changed.texture");
+	CHECK(rows.Reuse(Key(1), source, mesh, slot));
 	rows.EndFrame();
-	rows.AcknowledgeDirty();
+	CHECK(slot == original);
+	CHECK(rows.DirtyCount() == 0);
 
+	// Each source, mesh, feature and label input invalidates exact reuse and
+	// dirties exactly the one row.
 	rows.BeginFrame();
-	uint32_t slot = 0;
-	CHECK_FALSE(rows.Probe(Key(2), source, mesh, slot));
-	rows.EndFrame();
-	CHECK(rows.LiveCount() == 0);
-}
-
-TEST_CASE("source and mesh packing inputs invalidate exact resident reuse", "[render][residency]") {
-	InstanceResidency rows;
-	DrawInstance source;
-	source.Source = 1;
-	MeshEntry mesh;
-
-	rows.BeginFrame();
-	rows.Upsert(Key(1), ToGpu(source, mesh), source, mesh);
-	rows.EndFrame();
-	rows.AcknowledgeDirty();
-
-	rows.BeginFrame();
-	uint32_t slot = 0;
 	source.Frame.Position.X = 4.0f;
 	CHECK_FALSE(rows.Reuse(Key(1), source, mesh, slot));
-	rows.Upsert(Key(1), ToGpu(source, mesh), source, mesh);
+	CHECK(rows.Upsert(Key(1), ToGpu(source, mesh), source, mesh) == original);
 	rows.EndFrame();
 	CHECK(rows.DirtyCount() == 1);
 	rows.AcknowledgeDirty();
@@ -88,76 +68,49 @@ TEST_CASE("source and mesh packing inputs invalidate exact resident reuse", "[re
 	rows.BeginFrame();
 	mesh.Extent.X = 2.0f;
 	CHECK_FALSE(rows.Reuse(Key(1), source, mesh, slot));
-	rows.Upsert(Key(1), ToGpu(source, mesh), source, mesh);
+	CHECK(rows.Upsert(Key(1), ToGpu(source, mesh), source, mesh) == original);
 	rows.EndFrame();
 	CHECK(rows.DirtyCount() == 1);
-}
-
-TEST_CASE("render feature policy invalidates exact resident reuse", "[render][residency]") {
-	InstanceResidency rows;
-	DrawInstance source;
-	source.Source = 1;
-	MeshEntry mesh;
-
-	rows.BeginFrame();
-	rows.Upsert(Key(1), ToGpu(source, mesh), source, mesh);
-	rows.EndFrame();
 	rows.AcknowledgeDirty();
 
 	rows.BeginFrame();
-	uint32_t slot = 0;
 	source.RenderFeatures.Enable = engine::scene::FeatureBit(engine::scene::RenderFeature::PostProcessing);
 	CHECK_FALSE(rows.Reuse(Key(1), source, mesh, slot));
-	rows.Upsert(Key(1), ToGpu(source, mesh), source, mesh);
+	CHECK(rows.Upsert(Key(1), ToGpu(source, mesh), source, mesh) == original);
 	rows.EndFrame();
 	CHECK(rows.DirtyCount() == 1);
 	CHECK(
-		rows.Row(slot).FeatureEnable ==
+		rows.Row(original).FeatureEnable ==
 		engine::scene::FeatureBit(engine::scene::RenderFeature::PostProcessing)
 	);
-}
-
-TEST_CASE("object label changes invalidate exact resident reuse", "[render][residency]") {
-	InstanceResidency rows;
-	DrawInstance source;
-	source.Source = 1;
-	MeshEntry mesh;
-
-	rows.BeginFrame();
-	uint32_t slot = rows.Upsert(Key(1), ToGpu(source, mesh), source, mesh);
-	rows.EndFrame();
 	rows.AcknowledgeDirty();
 
 	rows.BeginFrame();
 	source.ObjectLabel = 2;
 	CHECK_FALSE(rows.Reuse(Key(1), source, mesh, slot));
-	CHECK(rows.UpsertSlot(slot, Key(1), ToGpu(source, mesh), source, mesh) == slot);
+	CHECK(rows.UpsertSlot(original, Key(1), ToGpu(source, mesh), source, mesh) == original);
 	rows.EndFrame();
 	CHECK(rows.DirtyCount() == 1);
-	CHECK(rows.Row(slot).ObjectLabel == 2);
-}
-
-TEST_CASE("a retained slot updates without changing resident identity", "[render][residency]") {
-	InstanceResidency rows;
-	DrawInstance source;
-	source.Source = 1;
-	MeshEntry mesh;
-
-	rows.BeginFrame();
-	const uint32_t slot = rows.Upsert(Key(1), ToGpu(source, mesh), source, mesh);
-	rows.EndFrame();
+	CHECK(rows.Row(original).ObjectLabel == 2);
 	rows.AcknowledgeDirty();
 
+	// A retained slot updates without changing resident identity.
 	rows.BeginFrame();
 	source.Frame.Position.X = 3.0f;
-	CHECK_FALSE(rows.ProbeSlot(slot, Key(1), source, mesh));
-	CHECK(rows.UpsertSlot(slot, Key(1), ToGpu(source, mesh), source, mesh) == slot);
+	CHECK_FALSE(rows.ProbeSlot(original, Key(1), source, mesh));
+	CHECK(rows.UpsertSlot(original, Key(1), ToGpu(source, mesh), source, mesh) == original);
 	rows.EndFrame();
 	CHECK(rows.LiveCount() == 1);
 	CHECK(rows.DirtyCount() == 1);
-	CHECK(rows.Row(slot).Position.x == 3.0f);
-}
+	CHECK(rows.Row(original).Position.x == 3.0f);
+	rows.AcknowledgeDirty();
 
+	// Probing an absent source does not touch the resident row, so it retires.
+	rows.BeginFrame();
+	CHECK_FALSE(rows.Probe(Key(2), source, mesh, slot));
+	rows.EndFrame();
+	CHECK(rows.LiveCount() == 0);
+}
 TEST_CASE("residency records mesh rows and staged deltas separately", "[render][residency]") {
 	InstanceResidency rows;
 	DrawInstance firstSource;
@@ -213,137 +166,90 @@ TEST_CASE("a stale retained slot falls back to stable-key lookup", "[render][res
 	CHECK(rows.LiveCount() == 1);
 }
 
-TEST_CASE("metadata changes reuse a resident GPU row", "[render][residency]") {
-	InstanceResidency rows;
-	DrawInstance source;
-	source.Source = 1;
-	MeshEntry mesh;
-
-	rows.BeginFrame();
-	const uint32_t original = rows.Upsert(Key(1), ToGpu(source, mesh), source, mesh);
-	rows.EndFrame();
-	rows.AcknowledgeDirty();
-
-	rows.BeginFrame();
-	uint32_t slot = 0;
-	source.Texture = Name("changed.texture");
-	CHECK(rows.Reuse(Key(1), source, mesh, slot));
-	rows.EndFrame();
-	CHECK(rows.DirtyCount() == 0);
-	CHECK(slot == original);
-}
-
-TEST_CASE("reordering keeps resident slots and only changes indices", "[render][residency]") {
+TEST_CASE("resident slots stay put while their rows change and membership moves", "[render][residency]") {
 	InstanceResidency rows;
 	rows.BeginFrame();
 	const uint32_t first = rows.Upsert(Key(1), Row(1.0f));
 	const uint32_t second = rows.Upsert(Key(2), Row(2.0f));
+	const uint32_t last = rows.Upsert(Key(3), Row(3.0f));
 	rows.EndFrame();
-	REQUIRE(rows.DirtyCount() == 2);
+	REQUIRE(rows.DirtyCount() == 3);
 	REQUIRE(rows.PackedRows().size() == rows.SlotCount());
 	CHECK(&rows.Row(first) == rows.PackedRows().data() + first);
-	CHECK(&rows.Row(second) == rows.PackedRows().data() + second);
+	CHECK(&rows.Row(last) == rows.PackedRows().data() + last);
 
+	// Reordering keeps resident slots and only changes indices.
 	rows.BeginFrame();
+	CHECK(rows.Upsert(Key(3), Row(3.0f)) == last);
 	CHECK(rows.Upsert(Key(2), Row(2.0f)) == second);
 	CHECK(rows.Upsert(Key(1), Row(1.0f)) == first);
 	rows.EndFrame();
 	CHECK(rows.DirtyCount() == 0);
-}
 
-TEST_CASE("one changed entity dirties one resident row", "[render][residency]") {
-	InstanceResidency rows;
+	// One changed entity dirties one row.
 	rows.BeginFrame();
-	const uint32_t first = rows.Upsert(Key(1), Row(1.0f));
-	const uint32_t second = rows.Upsert(Key(2), Row(2.0f));
-	rows.EndFrame();
-
-	rows.BeginFrame();
-	CHECK(rows.Upsert(Key(1), Row(1.0f)) == first);
-	CHECK(rows.Upsert(Key(2), Row(3.0f)) == second);
+	rows.Upsert(Key(1), Row(1.0f));
+	rows.Upsert(Key(2), Row(3.0f));
+	rows.Upsert(Key(3), Row(3.0f));
 	rows.EndFrame();
 	REQUIRE(rows.DirtyCount() == 1);
-	const std::span<const InstanceUploadRange> ranges = rows.DirtyRanges();
-	REQUIRE(ranges.size() == 1);
-	CHECK(ranges[0].First == second);
-	CHECK(ranges[0].Count == 1);
-}
-
-TEST_CASE("separated edits preserve their narrow resident upload ranges", "[render][residency]") {
-	InstanceResidency rows;
-	rows.BeginFrame();
-	const uint32_t first = rows.Upsert(Key(1), Row(1.0f));
-	rows.Upsert(Key(2), Row(2.0f));
-	const uint32_t last = rows.Upsert(Key(3), Row(3.0f));
-	rows.EndFrame();
+	REQUIRE(rows.DirtyRanges().size() == 1);
+	CHECK(rows.DirtyRanges()[0].First == second);
+	CHECK(rows.DirtyRanges()[0].Count == 1);
 	rows.AcknowledgeDirty();
 
+	// Separated edits keep their narrow upload ranges.
 	rows.BeginFrame();
 	rows.Upsert(Key(1), Row(4.0f));
-	rows.Upsert(Key(2), Row(2.0f));
+	rows.Upsert(Key(2), Row(3.0f));
 	rows.Upsert(Key(3), Row(5.0f));
 	rows.EndFrame();
-
-	const std::span<const InstanceUploadRange> ranges = rows.DirtyRanges();
+	std::span<const InstanceUploadRange> ranges = rows.DirtyRanges();
 	REQUIRE(ranges.size() == 2);
 	CHECK(ranges[0].First == first);
 	CHECK(ranges[0].Count == 1);
 	CHECK(ranges[1].First == last);
 	CHECK(ranges[1].Count == 1);
-}
+	rows.AcknowledgeDirty();
 
-TEST_CASE("membership edits do not shift surviving rows", "[render][residency]") {
-	InstanceResidency rows;
+	// Marking every row dirty rebuilds a replaced device buffer.
 	rows.BeginFrame();
-	const uint32_t first = rows.Upsert(Key(1), Row(1.0f));
-	const uint32_t removed = rows.Upsert(Key(2), Row(2.0f));
-	const uint32_t last = rows.Upsert(Key(3), Row(3.0f));
+	rows.Upsert(Key(1), Row(4.0f));
+	rows.Upsert(Key(2), Row(3.0f));
+	rows.Upsert(Key(3), Row(5.0f));
+	rows.MarkAllDirty();
 	rows.EndFrame();
+	CHECK(rows.DirtyCount() == 3);
+	rows.AcknowledgeDirty();
 
+	// A removed row does not shift the survivors, and a new row takes its slot.
 	rows.BeginFrame();
-	CHECK(rows.Upsert(Key(3), Row(3.0f)) == last);
-	CHECK(rows.Upsert(Key(1), Row(1.0f)) == first);
+	CHECK(rows.Upsert(Key(3), Row(5.0f)) == last);
+	CHECK(rows.Upsert(Key(1), Row(4.0f)) == first);
 	rows.EndFrame();
 	CHECK(rows.LiveCount() == 2);
 	CHECK(rows.DirtyCount() == 0);
-
 	rows.BeginFrame();
-	CHECK(rows.Upsert(Key(1), Row(1.0f)) == first);
-	CHECK(rows.Upsert(Key(3), Row(3.0f)) == last);
-	CHECK(rows.Upsert(Key(4), Row(4.0f)) == removed);
+	CHECK(rows.Upsert(Key(1), Row(4.0f)) == first);
+	CHECK(rows.Upsert(Key(3), Row(5.0f)) == last);
+	CHECK(rows.Upsert(Key(4), Row(4.0f)) == second);
 	rows.EndFrame();
 	CHECK(rows.DirtyCount() == 1);
-}
 
-TEST_CASE("world and synthetic variant are part of row identity", "[render][residency]") {
-	InstanceResidency rows;
+	// World and synthetic variant are part of row identity.
 	rows.BeginFrame();
-	const uint32_t original = rows.Upsert(Key(1), Row(1.0f));
+	const uint32_t original = rows.Upsert(Key(1), Row(4.0f));
 	const uint32_t portalHalf = rows.Upsert(Key(1, 7), Row(2.0f));
 	const uint32_t otherWorld = rows.Upsert(InstanceKey{Name("residency.other"), 1, 0, 0}, Row(3.0f));
 	rows.EndFrame();
-
+	CHECK(original == first);
 	CHECK(original != portalHalf);
 	CHECK(original != otherWorld);
 	CHECK(portalHalf != otherWorld);
 }
-
-TEST_CASE("marking all resident rows dirty rebuilds a replaced device buffer", "[render][residency]") {
-	InstanceResidency rows;
-	rows.BeginFrame();
-	rows.Upsert(Key(1), Row(1.0f));
-	rows.Upsert(Key(2), Row(2.0f));
-	rows.EndFrame();
-
-	rows.BeginFrame();
-	rows.Upsert(Key(1), Row(1.0f));
-	rows.Upsert(Key(2), Row(2.0f));
-	rows.MarkAllDirty();
-	rows.EndFrame();
-	CHECK(rows.DirtyCount() == 2);
-}
-
-TEST_CASE("cameras in one renderer frame share dirty rows and retain their union", "[render][residency]") {
+TEST_CASE(
+	"cameras in one renderer frame share residency until the next frame retires", "[render][residency]"
+) {
 	InstanceResidency rows;
 	rows.BeginFrame(1);
 	const uint32_t first = rows.Upsert(Key(1), Row(1.0f));
@@ -363,26 +269,17 @@ TEST_CASE("cameras in one renderer frame share dirty rows and retain their union
 	CHECK(rows.Upsert(Key(1), Row(1.0f)) == first);
 	CHECK(rows.LiveCount() == 2);
 	CHECK(rows.DirtyCount() == 0);
-}
 
-TEST_CASE("token residency retires rows after the whole camera batch omits them", "[render][residency]") {
-	InstanceResidency rows;
-	rows.BeginFrame(1);
-	rows.Upsert(Key(1), Row(1.0f));
-	rows.Upsert(Key(2), Row(2.0f));
-	rows.AcknowledgeDirty();
-
-	rows.BeginFrame(2);
+	rows.BeginFrame(3);
 	rows.Upsert(Key(1), Row(1.0f));
 	CHECK(rows.LiveCount() == 2);
 
 	// Retirement happens when the next renderer frame proves the row was absent
-	// from every camera in frame two.
-	rows.BeginFrame(3);
+	// from every camera in frame three.
+	rows.BeginFrame(4);
 	CHECK(rows.LiveCount() == 1);
 	CHECK(rows.PackedRows().size() == 1);
 }
-
 TEST_CASE("materialized upload ranges follow later camera edits and resets", "[render][residency]") {
 	InstanceResidency rows;
 	rows.BeginFrame(1);

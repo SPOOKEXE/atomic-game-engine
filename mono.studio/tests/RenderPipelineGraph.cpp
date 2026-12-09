@@ -249,746 +249,762 @@ TEST_CASE(
 	CHECK(computeField);
 }
 
-TEST_CASE("canvas save keeps authoring metadata without canvas controls", "[studio][pipeline]") {
-	PipelineDocument basis = DefaultPbrDocument();
-	PipelineDocument expected;
-	for (const Edit &edit : std::array{
-			 Edit{
-				 .Kind = EditKind::Group,
-				 .Name = engine::core::Name("lighting"),
-				 .Target = engine::core::Name("gbuffer")
-			 },
-			 Edit{.Kind = EditKind::Comment, .Name = engine::core::Name("gbuffer"), .Value = "world pass"},
-			 Edit{.Kind = EditKind::Mute, .Name = engine::core::Name("ssao"), .Enabled = true},
-			 Edit{.Kind = EditKind::Preview, .Target = engine::core::Name("albedo")},
-		 }) {
-		basis.Record(edit);
-		expected.Record(edit);
-	}
-
-	ang::Graph canvas;
-	std::string error;
-	REQUIRE(studio::LoadRenderPipelineGraph(basis, canvas, error));
-	PipelineDocument saved;
-	REQUIRE(studio::SaveRenderPipelineGraph(canvas, basis, saved, error));
-	PipelineDocument actual;
-	for (const Edit &edit : saved.Edits())
-		if (edit.Kind == EditKind::Group || edit.Kind == EditKind::Comment || edit.Kind == EditKind::Mute ||
-			edit.Kind == EditKind::Preview)
-			actual.Record(edit);
-	CHECK(Write(actual) == Write(expected));
-	RenderGraph rebuilt;
-	engine::core::Name offender;
-	CHECK(Build(saved, rebuilt, offender) == PipelineDocumentStatus::Ok);
-}
-
-TEST_CASE("canvas document round trip retains resource and unknown authored data", "[studio][pipeline]") {
-	PipelineDocument basis;
-	basis.Record(
-		{.Kind = EditKind::AddResource,
-		 .Name = engine::core::Name("source"),
-		 .Resource = ResourceKind::Colour,
-		 .Format = ResourceFormat::RGBA16F,
-		 .Divisor = 2,
-		 .External = true}
-	);
-	basis.Record(
-		{.Kind = EditKind::AddResource,
-		 .Name = engine::core::Name("display"),
-		 .Resource = ResourceKind::Colour,
-		 .Format = ResourceFormat::RGBA16F,
-		 .Divisor = 3,
-		 .Access = ResourceAccess::Write,
-		 .Samples = 4,
-		 .Depth = 3,
-		 .Layers = 6,
-		 .FirstMip = 2,
-		 .MipCount = 5,
-		 .ColourSpace = ResourceColourSpace::SRGB,
-		 .AlphaSpace = ResourceAlphaSpace::Straight,
-		 .BufferStride = 68,
-		 .Lifetime = ResourceLifetime::External,
-		 .Owner = engine::core::Name("display-owner"),
-		 .HistoryGeneration = 7}
-	);
-	basis.Record(
-		{.Kind = EditKind::AddNode,
-		 .Name = engine::core::Name("tone"),
-		 .NodeKind = engine::core::Name("tonemap"),
-		 .Scope = NodeScope::View}
-	);
-	basis.Record(
-		{.Kind = EditKind::Reads, .Target = engine::core::Name("source"), .Key = engine::core::Name("colour")}
-	);
-	basis.Record(
-		{.Kind = EditKind::Writes,
-		 .Target = engine::core::Name("display"),
-		 .Key = engine::core::Name("display")}
-	);
-	basis.Record(
-		{.Kind = EditKind::Set,
-		 .Key = engine::core::Name("unknown-authored-text"),
-		 .Value = "leave this text alone"}
-	);
-	basis.Record({.Kind = EditKind::Enable, .Name = engine::core::Name("tone"), .Enabled = true});
-	basis.Record({.Kind = EditKind::Move, .Name = engine::core::Name("tone"), .X = 140.0f, .Y = 80.0f});
-
-	ang::Graph canvas;
-	std::string error;
-	REQUIRE(studio::LoadRenderPipelineGraph(basis, canvas, error));
-	REQUIRE(canvas.Nodes().size() == 1);
-	CHECK(
-		TextOf(canvas.Nodes().front(), "__render.parameter.unknown-authored-text") == "leave this text alone"
-	);
-
-	PipelineDocument saved;
-	REQUIRE(studio::SaveRenderPipelineGraph(canvas, basis, saved, error));
-	const auto source = std::find_if(saved.Edits().begin(), saved.Edits().end(), [](const Edit &edit) {
-		return edit.Kind == EditKind::AddResource && edit.Name == engine::core::Name("source");
-	});
-	REQUIRE(source != saved.Edits().end());
-	CHECK(source->External);
-	CHECK(source->Divisor == 2);
-	CHECK(source->Format == ResourceFormat::RGBA16F);
-	const auto display = std::find_if(saved.Edits().begin(), saved.Edits().end(), [](const Edit &edit) {
-		return edit.Kind == EditKind::AddResource && edit.Name == engine::core::Name("display");
-	});
-	REQUIRE(display != saved.Edits().end());
-	CHECK(display->Divisor == 3);
-	CHECK_FALSE(display->External);
-	CHECK(display->Access == ResourceAccess::Write);
-	CHECK(display->Samples == 4);
-	CHECK(display->Depth == 3);
-	CHECK(display->Layers == 6);
-	CHECK(display->FirstMip == 2);
-	CHECK(display->MipCount == 5);
-	CHECK(display->ColourSpace == ResourceColourSpace::SRGB);
-	CHECK(display->AlphaSpace == ResourceAlphaSpace::Straight);
-	CHECK(display->BufferStride == 68);
-	CHECK(display->Lifetime == ResourceLifetime::External);
-	CHECK(display->Owner == engine::core::Name("display-owner"));
-	CHECK(display->HistoryGeneration == 7);
-	const ang::NodeInstance *tone = ByLabel(canvas, "tone");
-	REQUIRE(tone != nullptr);
-	CHECK(TextOf(*tone, "resource.display.lifetime") == "external");
-	const auto unknown = std::find_if(saved.Edits().begin(), saved.Edits().end(), [](const Edit &edit) {
-		return edit.Kind == EditKind::Set && edit.Key == engine::core::Name("unknown-authored-text");
-	});
-	REQUIRE(unknown != saved.Edits().end());
-	CHECK(unknown->Value == "leave this text alone");
-
-	ang::Graph restored;
-	REQUIRE(studio::LoadRenderPipelineGraph(saved, restored, error));
-	PipelineDocument canonical;
-	REQUIRE(studio::SaveRenderPipelineGraph(restored, saved, canonical, error));
-	CHECK(Write(canonical) == Write(saved));
-}
-
-TEST_CASE("authored binding order survives the canvas adapter", "[studio][pipeline]") {
-	// The catalogue is read before any graph load registers it, so register
-	// here rather than depend on an earlier case having run.
-	RegisterRenderNodeKinds();
-	const PipelineDocument defaults = DefaultPbrDocument();
-	std::vector<Edit> edits(defaults.Edits().begin(), defaults.Edits().end());
-	const NodeKindSpec *ssao = NodeCatalogue::Find(engine::core::Name("ssao"));
-	REQUIRE(ssao != nullptr);
-	REQUIRE(ssao->Inputs.size() >= 2);
-	const NodeKindSpec *gbuffer = NodeCatalogue::Find(engine::core::Name("gbuffer"));
-	REQUIRE(gbuffer != nullptr);
-	REQUIRE(gbuffer->Outputs.size() >= 2);
-
-	std::vector<size_t> readSlots;
-	std::vector<size_t> writeSlots;
-	for (size_t index = 0; index < edits.size(); ++index) {
-		if (edits[index].Kind == EditKind::AddNode && edits[index].Name == engine::core::Name("ssao")) {
-			for (size_t next = index + 1; next < edits.size(); ++next) {
-				if (edits[next].Kind == EditKind::AddNode || edits[next].Kind == EditKind::AddResource) {
-					break;
-				}
-				if (edits[next].Kind == EditKind::Reads) {
-					readSlots.push_back(next);
-				}
-			}
-		} else if (edits[index].Kind == EditKind::AddNode &&
-				   edits[index].Name == engine::core::Name("gbuffer")) {
-			for (size_t next = index + 1; next < edits.size(); ++next) {
-				if (edits[next].Kind == EditKind::AddNode || edits[next].Kind == EditKind::AddResource) {
-					break;
-				}
-				if (edits[next].Kind == EditKind::Writes) {
-					writeSlots.push_back(next);
-				}
-			}
-		}
-	}
-	REQUIRE(readSlots.size() >= 2);
-	REQUIRE(writeSlots.size() >= 2);
-	std::vector<Edit> reads;
-	for (const size_t slot : readSlots) {
-		reads.push_back(edits[slot]);
-	}
-	std::reverse(reads.begin(), reads.end());
-	for (size_t index = 0; index < readSlots.size(); ++index) {
-		edits[readSlots[index]] = reads[index];
-	}
-	std::vector<Edit> writes;
-	for (const size_t slot : writeSlots) {
-		writes.push_back(edits[slot]);
-	}
-	std::reverse(writes.begin(), writes.end());
-	for (size_t index = 0; index < writeSlots.size(); ++index) {
-		edits[writeSlots[index]] = writes[index];
-	}
-
-	PipelineDocument basis;
-	for (const Edit &edit : edits) {
-		basis.Record(edit);
-	}
-
-	std::vector<engine::core::Name> expected;
-	for (const size_t slot : readSlots) {
-		expected.push_back(edits[slot].Key);
-	}
-	std::vector<engine::core::Name> expectedWrites;
-	for (const size_t slot : writeSlots) {
-		expectedWrites.push_back(edits[slot].Key);
-	}
-
-	ang::Graph canvas;
-	std::string error;
-	REQUIRE(studio::LoadRenderPipelineGraph(basis, canvas, error));
-	PipelineDocument saved;
-	REQUIRE(studio::SaveRenderPipelineGraph(canvas, basis, saved, error));
-
-	std::vector<engine::core::Name> actual;
-	std::vector<engine::core::Name> actualWrites;
-	bool inSsao = false;
-	bool inGbuffer = false;
-	for (const Edit &edit : saved.Edits()) {
-		if (edit.Kind == EditKind::AddNode) {
-			inSsao = edit.Name == engine::core::Name("ssao");
-			inGbuffer = edit.Name == engine::core::Name("gbuffer");
-		} else if (inSsao && edit.Kind == EditKind::Reads) {
-			actual.push_back(edit.Key);
-		} else if (inGbuffer && edit.Kind == EditKind::Writes) {
-			actualWrites.push_back(edit.Key);
-		}
-	}
-	CHECK(actual == expected);
-	CHECK(actualWrites == expectedWrites);
-}
-
-TEST_CASE("group, comment, mute, and selected preview metadata follow canvas edits", "[studio][pipeline]") {
-	PipelineDocument basis = DefaultPbrDocument();
-	basis.Record(
-		{.Kind = EditKind::Group,
-		 .Name = engine::core::Name("lighting"),
-		 .Target = engine::core::Name("gbuffer")}
-	);
-	basis.Record({.Kind = EditKind::Comment, .Name = engine::core::Name("gbuffer"), .Value = "world pass"});
-	basis.Record({.Kind = EditKind::Mute, .Name = engine::core::Name("ssao"), .Enabled = true});
-	basis.Record({.Kind = EditKind::Preview, .Target = engine::core::Name("albedo")});
-
-	ang::Graph canvas;
-	std::string error;
-	REQUIRE(studio::LoadRenderPipelineGraph(basis, canvas, error));
-	REQUIRE(canvas.Groups().size() == 1);
-	const ang::Group lighting = canvas.Groups().front();
-	CHECK(lighting.Label == "lighting");
-	std::vector<std::string> members;
-	for (const ang::NodeInstance &node : canvas.Nodes())
-		if (node.Group == lighting.Id) members.push_back(node.Id);
-	REQUIRE(members.size() == 1);
-	const ang::NodeInstance *gbuffer = canvas.FindNode(members.front());
-	REQUIRE(gbuffer != nullptr);
-	CHECK(studio::RenderPipelineLabel(*gbuffer) == "gbuffer");
-	CHECK(TextOf(*gbuffer, "__render.authoring.comment") == "world pass");
-	const ang::NodeInstance *ssaoNode = ByLabel(canvas, "ssao");
-	REQUIRE(ssaoNode != nullptr);
-	CHECK(FlagOf(*ssaoNode, "__render.authoring.muted"));
-	CHECK(FlagOf(*gbuffer, "__render.authoring.preview"));
-
-	const std::string gbufferId = gbuffer->Id;
-	REQUIRE(canvas.Apply(ang::edit::SetGroupLabel{lighting.Id, "lighting-edited"}).Ok);
-	Set(canvas, gbufferId, studio::RENDER_PIPELINE_LABEL, ang::Value("gbuffer-edited"));
-	Set(canvas, gbufferId, "__render.authoring.comment", ang::Value("edited pass"));
-
-	PipelineDocument saved;
-	REQUIRE(studio::SaveRenderPipelineGraph(canvas, basis, saved, error));
-	std::vector<Edit> metadata;
-	for (const Edit &edit : saved.Edits()) {
-		if (edit.Kind == EditKind::Group || edit.Kind == EditKind::Comment || edit.Kind == EditKind::Mute ||
-			edit.Kind == EditKind::Preview) {
-			metadata.push_back(edit);
-		}
-	}
-	REQUIRE(metadata.size() == 4);
-	CHECK(metadata[0].Kind == EditKind::Group);
-	CHECK(metadata[0].Name == engine::core::Name("lighting-edited"));
-	CHECK(metadata[0].Target == engine::core::Name("gbuffer-edited"));
-	CHECK(metadata[1].Kind == EditKind::Comment);
-	CHECK(metadata[1].Name == engine::core::Name("gbuffer-edited"));
-	CHECK(metadata[1].Value == "edited pass");
-	CHECK(metadata[2].Kind == EditKind::Mute);
-	CHECK(metadata[2].Name == engine::core::Name("ssao"));
-	CHECK(metadata[2].Enabled);
-	CHECK(metadata[3].Kind == EditKind::Preview);
-	CHECK(metadata[3].Target == engine::core::Name("albedo"));
-}
-
-TEST_CASE("partial canvas records round trip without graph validation", "[studio][pipeline]") {
-	PipelineDocument basis;
-	basis.Record({.Kind = EditKind::Set, .Key = engine::core::Name("orphan"), .Value = "keep me"});
-	basis.Record(
-		{.Kind = EditKind::AddNode,
-		 .Name = engine::core::Name("tone"),
-		 .NodeKind = engine::core::Name("tonemap"),
-		 .Scope = NodeScope::View}
-	);
-	basis.Record({.Kind = EditKind::Reads, .Key = engine::core::Name("colour")});
-	basis.Record(
-		{.Kind = EditKind::Writes,
-		 .Target = engine::core::Name("display"),
-		 .Key = engine::core::Name("display")}
-	);
-
-	ang::Graph canvas;
-	std::string error;
-	REQUIRE(studio::LoadRenderPipelineGraph(basis, canvas, error));
-	PipelineDocument saved;
-	REQUIRE(studio::SaveRenderPipelineGraph(canvas, basis, saved, error));
-
-	const auto orphan = std::find_if(saved.Edits().begin(), saved.Edits().end(), [](const Edit &edit) {
-		return edit.Kind == EditKind::Set && edit.Key == engine::core::Name("orphan");
-	});
-	REQUIRE(orphan != saved.Edits().end());
-	CHECK(orphan->Value == "keep me");
-	const auto unbound = std::find_if(saved.Edits().begin(), saved.Edits().end(), [](const Edit &edit) {
-		return edit.Kind == EditKind::Reads && edit.Key == engine::core::Name("colour");
-	});
-	REQUIRE(unbound != saved.Edits().end());
-	CHECK_FALSE(unbound->Target.IsValid());
-
-	RenderGraph rebuilt;
-	engine::core::Name offender;
-	CHECK(Build(saved, rebuilt, offender) == PipelineDocumentStatus::UnknownName);
-	CHECK(offender == engine::core::Name("display"));
-}
-
-TEST_CASE("signed compositor numbers survive editor save and reload", "[studio][pipeline][compositor]") {
-	const std::filesystem::path path = engine::core::Paths::Base().parent_path() / "assets" / "examples" /
-									   "pipelines" / "CompositorDemo.pipeline";
-	std::ifstream input(path, std::ios::binary);
-	REQUIRE(input);
-	const std::string text(std::istreambuf_iterator<char>(input), {});
-	PipelineDocument basis;
-	engine::core::Name offender;
-	REQUIRE(Read(text, basis, offender) == PipelineDocumentStatus::Ok);
-	ang::Graph canvas;
-	std::string error;
-	REQUIRE(studio::LoadRenderPipelineGraph(basis, canvas, error));
-
-	const ang::NodeInstance *exposure = ByLabel(canvas, "grade-exposure");
-	const ang::NodeInstance *hsv = ByLabel(canvas, "grade-hsv");
-	const ang::NodeInstance *transform = ByLabel(canvas, "frame-transform");
-	const ang::NodeInstance *blur = ByLabel(canvas, "blur-x");
-	REQUIRE(exposure != nullptr);
-	REQUIRE(hsv != nullptr);
-	REQUIRE(transform != nullptr);
-	REQUIRE(blur != nullptr);
-	Set(canvas, exposure->Id, "exposure", ang::Value(-2.5));
-	Set(canvas, exposure->Id, "contrast", ang::Value(1.125));
-	Set(canvas, exposure->Id, "gamma", ang::Value(100.0));
-	Set(canvas, hsv->Id, "hue", ang::Value(-45.25));
-	Set(canvas, transform->Id, "translate-x", ang::Value(-0.125));
-	Set(canvas, transform->Id, "rotation", ang::Value(-30.5));
-	Set(canvas, blur->Id, "radius", ang::Value(100.0));
-
-	PipelineDocument saved;
-	REQUIRE(studio::SaveRenderPipelineGraph(canvas, basis, saved, error));
-	PipelineDocument reloadedDocument;
-	REQUIRE(Read(Write(saved), reloadedDocument, offender) == PipelineDocumentStatus::Ok);
-
-	ang::Graph reloaded;
-	REQUIRE(studio::LoadRenderPipelineGraph(reloadedDocument, reloaded, error));
-	exposure = ByLabel(reloaded, "grade-exposure");
-	hsv = ByLabel(reloaded, "grade-hsv");
-	transform = ByLabel(reloaded, "frame-transform");
-	blur = ByLabel(reloaded, "blur-x");
-	REQUIRE(exposure != nullptr);
-	REQUIRE(hsv != nullptr);
-	REQUIRE(transform != nullptr);
-	REQUIRE(blur != nullptr);
-	CHECK(NumberOf(*exposure, "exposure") == -2.5);
-	CHECK(NumberOf(*exposure, "contrast") == 1.125);
-	CHECK(NumberOf(*exposure, "gamma") == 8.0);
-	CHECK(NumberOf(*hsv, "hue") == -45.25);
-	CHECK(NumberOf(*transform, "translate-x") == -0.125);
-	CHECK(NumberOf(*transform, "rotation") == -30.5);
-	CHECK(NumberOf(*blur, "radius") == 32.0);
-}
-
 TEST_CASE(
-	"an authored mirror capture keeps its feedback policy through a canvas round trip",
-	"[studio][pipeline][mirror]"
+	"the pipeline canvas round trips authored data the graph does not use",
+	"[studio][pipeline][compositor][mirror]"
 ) {
-	PipelineDocument basis = DefaultPbrDocument();
-	basis.Record({.Kind = EditKind::Enable, .Name = engine::core::Name("surface-capture"), .Enabled = false});
-	basis.Record(
-		{.Kind = EditKind::AddNode,
-		 .Name = engine::core::Name("mirror-capture.policy"),
-		 .NodeKind = engine::core::Name("mirror-capture"),
-		 .Scope = NodeScope::View}
-	);
-	for (const auto &[resource, port] : std::array<std::pair<const char *, const char *>, 5>{{
-			 {"last-frame", "last-frame"},
-			 {"world-entities", "world-state"},
-			 {"shadow", "shadow"},
-			 {"ordered-entities", "entities"},
-			 {"view-instances", "instances"},
-		 }}) {
+	SECTION("canvas save keeps authoring metadata without canvas controls") {
+		PipelineDocument basis = DefaultPbrDocument();
+		PipelineDocument expected;
+		for (const Edit &edit : std::array{
+				 Edit{
+					 .Kind = EditKind::Group,
+					 .Name = engine::core::Name("lighting"),
+					 .Target = engine::core::Name("gbuffer")
+				 },
+				 Edit{
+					 .Kind = EditKind::Comment, .Name = engine::core::Name("gbuffer"), .Value = "world pass"
+				 },
+				 Edit{.Kind = EditKind::Mute, .Name = engine::core::Name("ssao"), .Enabled = true},
+				 Edit{.Kind = EditKind::Preview, .Target = engine::core::Name("albedo")},
+			 }) {
+			basis.Record(edit);
+			expected.Record(edit);
+		}
+
+		ang::Graph canvas;
+		std::string error;
+		REQUIRE(studio::LoadRenderPipelineGraph(basis, canvas, error));
+		PipelineDocument saved;
+		REQUIRE(studio::SaveRenderPipelineGraph(canvas, basis, saved, error));
+		PipelineDocument actual;
+		for (const Edit &edit : saved.Edits())
+			if (edit.Kind == EditKind::Group || edit.Kind == EditKind::Comment ||
+				edit.Kind == EditKind::Mute || edit.Kind == EditKind::Preview)
+				actual.Record(edit);
+		CHECK(Write(actual) == Write(expected));
+		RenderGraph rebuilt;
+		engine::core::Name offender;
+		CHECK(Build(saved, rebuilt, offender) == PipelineDocumentStatus::Ok);
+	}
+
+	SECTION("canvas document round trip retains resource and unknown authored data") {
+		PipelineDocument basis;
 		basis.Record(
-			{.Kind = EditKind::Reads, .Target = engine::core::Name(resource), .Key = engine::core::Name(port)}
+			{.Kind = EditKind::AddResource,
+			 .Name = engine::core::Name("source"),
+			 .Resource = ResourceKind::Colour,
+			 .Format = ResourceFormat::RGBA16F,
+			 .Divisor = 2,
+			 .External = true}
 		);
+		basis.Record(
+			{.Kind = EditKind::AddResource,
+			 .Name = engine::core::Name("display"),
+			 .Resource = ResourceKind::Colour,
+			 .Format = ResourceFormat::RGBA16F,
+			 .Divisor = 3,
+			 .Access = ResourceAccess::Write,
+			 .Samples = 4,
+			 .Depth = 3,
+			 .Layers = 6,
+			 .FirstMip = 2,
+			 .MipCount = 5,
+			 .ColourSpace = ResourceColourSpace::SRGB,
+			 .AlphaSpace = ResourceAlphaSpace::Straight,
+			 .BufferStride = 68,
+			 .Lifetime = ResourceLifetime::External,
+			 .Owner = engine::core::Name("display-owner"),
+			 .HistoryGeneration = 7}
+		);
+		basis.Record(
+			{.Kind = EditKind::AddNode,
+			 .Name = engine::core::Name("tone"),
+			 .NodeKind = engine::core::Name("tonemap"),
+			 .Scope = NodeScope::View}
+		);
+		basis.Record(
+			{.Kind = EditKind::Reads,
+			 .Target = engine::core::Name("source"),
+			 .Key = engine::core::Name("colour")}
+		);
+		basis.Record(
+			{.Kind = EditKind::Writes,
+			 .Target = engine::core::Name("display"),
+			 .Key = engine::core::Name("display")}
+		);
+		basis.Record(
+			{.Kind = EditKind::Set,
+			 .Key = engine::core::Name("unknown-authored-text"),
+			 .Value = "leave this text alone"}
+		);
+		basis.Record({.Kind = EditKind::Enable, .Name = engine::core::Name("tone"), .Enabled = true});
+		basis.Record({.Kind = EditKind::Move, .Name = engine::core::Name("tone"), .X = 140.0f, .Y = 80.0f});
+
+		ang::Graph canvas;
+		std::string error;
+		REQUIRE(studio::LoadRenderPipelineGraph(basis, canvas, error));
+		REQUIRE(canvas.Nodes().size() == 1);
+		CHECK(
+			TextOf(canvas.Nodes().front(), "__render.parameter.unknown-authored-text") ==
+			"leave this text alone"
+		);
+
+		PipelineDocument saved;
+		REQUIRE(studio::SaveRenderPipelineGraph(canvas, basis, saved, error));
+		const auto source = std::find_if(saved.Edits().begin(), saved.Edits().end(), [](const Edit &edit) {
+			return edit.Kind == EditKind::AddResource && edit.Name == engine::core::Name("source");
+		});
+		REQUIRE(source != saved.Edits().end());
+		CHECK(source->External);
+		CHECK(source->Divisor == 2);
+		CHECK(source->Format == ResourceFormat::RGBA16F);
+		const auto display = std::find_if(saved.Edits().begin(), saved.Edits().end(), [](const Edit &edit) {
+			return edit.Kind == EditKind::AddResource && edit.Name == engine::core::Name("display");
+		});
+		REQUIRE(display != saved.Edits().end());
+		CHECK(display->Divisor == 3);
+		CHECK_FALSE(display->External);
+		CHECK(display->Access == ResourceAccess::Write);
+		CHECK(display->Samples == 4);
+		CHECK(display->Depth == 3);
+		CHECK(display->Layers == 6);
+		CHECK(display->FirstMip == 2);
+		CHECK(display->MipCount == 5);
+		CHECK(display->ColourSpace == ResourceColourSpace::SRGB);
+		CHECK(display->AlphaSpace == ResourceAlphaSpace::Straight);
+		CHECK(display->BufferStride == 68);
+		CHECK(display->Lifetime == ResourceLifetime::External);
+		CHECK(display->Owner == engine::core::Name("display-owner"));
+		CHECK(display->HistoryGeneration == 7);
+		const ang::NodeInstance *tone = ByLabel(canvas, "tone");
+		REQUIRE(tone != nullptr);
+		CHECK(TextOf(*tone, "resource.display.lifetime") == "external");
+		const auto unknown = std::find_if(saved.Edits().begin(), saved.Edits().end(), [](const Edit &edit) {
+			return edit.Kind == EditKind::Set && edit.Key == engine::core::Name("unknown-authored-text");
+		});
+		REQUIRE(unknown != saved.Edits().end());
+		CHECK(unknown->Value == "leave this text alone");
+
+		ang::Graph restored;
+		REQUIRE(studio::LoadRenderPipelineGraph(saved, restored, error));
+		PipelineDocument canonical;
+		REQUIRE(studio::SaveRenderPipelineGraph(restored, saved, canonical, error));
+		CHECK(Write(canonical) == Write(saved));
 	}
-	basis.Record(
-		{.Kind = EditKind::Writes,
-		 .Target = engine::core::Name("mirror-views"),
-		 .Key = engine::core::Name("surface")}
-	);
 
-	ang::Graph canvas;
-	std::string error;
-	REQUIRE(studio::LoadRenderPipelineGraph(basis, canvas, error));
-	const ang::NodeInstance *mirror = ByDef(canvas, "render.pass.mirror-capture");
-	REQUIRE(mirror != nullptr);
-	Set(canvas, mirror->Id, "feedback", ang::Value("last-frame"));
-	Set(canvas, mirror->Id, "max-recursion", ang::Value(2.0));
+	SECTION("authored binding order survives the canvas adapter") {
+		// The catalogue is read before any graph load registers it, so register
+		// here rather than depend on an earlier case having run.
+		RegisterRenderNodeKinds();
+		const PipelineDocument defaults = DefaultPbrDocument();
+		std::vector<Edit> edits(defaults.Edits().begin(), defaults.Edits().end());
+		const NodeKindSpec *ssao = NodeCatalogue::Find(engine::core::Name("ssao"));
+		REQUIRE(ssao != nullptr);
+		REQUIRE(ssao->Inputs.size() >= 2);
+		const NodeKindSpec *gbuffer = NodeCatalogue::Find(engine::core::Name("gbuffer"));
+		REQUIRE(gbuffer != nullptr);
+		REQUIRE(gbuffer->Outputs.size() >= 2);
 
-	PipelineDocument saved;
-	REQUIRE(studio::SaveRenderPipelineGraph(canvas, basis, saved, error));
-	RenderGraph graph;
-	engine::core::Name offender;
-	REQUIRE(Build(saved, graph, offender) == PipelineDocumentStatus::Ok);
-	const Node *captured = nullptr;
-	for (uint32_t value = 1; value <= graph.Count(); value++) {
-		const Node *candidate = graph.Find(NodeId{value});
-		if (candidate != nullptr && candidate->Kind == engine::core::Name("mirror-capture")) {
-			captured = candidate;
-			break;
-		}
-	}
-	REQUIRE(captured != nullptr);
-	REQUIRE(captured->Parameter(engine::core::Name("feedback")) != nullptr);
-	CHECK(*captured->Parameter(engine::core::Name("feedback")) == "last-frame");
-	CHECK(captured->Integer(engine::core::Name("max-recursion"), 0) == 2);
-}
-
-TEST_CASE("preview controls belong to image nodes and round trip with the profile", "[studio][pipeline]") {
-	const PipelineDocument basis = DefaultPbrDocument();
-	ang::Graph canvas;
-	std::string error;
-	REQUIRE(studio::LoadRenderPipelineGraph(basis, canvas, error));
-
-	for (const ang::NodeInstance &node : canvas.Nodes()) {
-		const auto type = studio::RenderPipelineTypes().FindNode(node.Def);
-		REQUIRE(type != nullptr);
-		const bool previews = !studio::RenderPipelinePreviewPort(node.Def).empty();
-		CHECK((type->FindParam("preview.enabled") != nullptr) == previews);
-		CHECK((type->FindParam("preview.reverse-spectrum") != nullptr) == previews);
-	}
-	REQUIRE(ByDef(canvas, "render.pass.gbuffer") != nullptr);
-	const std::string gbufferId = ByDef(canvas, "render.pass.gbuffer")->Id;
-	Set(canvas, gbufferId, "preview.enabled", ang::Value(false));
-	Set(canvas, gbufferId, "preview.reverse-spectrum", ang::Value(true));
-
-	PipelineDocument saved;
-	REQUIRE(studio::SaveRenderPipelineGraph(canvas, basis, saved, error));
-	ang::Graph restored;
-	REQUIRE(studio::LoadRenderPipelineGraph(saved, restored, error));
-	const ang::NodeInstance *gbuffer = ByDef(restored, "render.pass.gbuffer");
-	REQUIRE(gbuffer != nullptr);
-	CHECK_FALSE(FlagOf(*gbuffer, "preview.enabled"));
-	CHECK(FlagOf(*gbuffer, "preview.reverse-spectrum"));
-}
-
-TEST_CASE("a canvas edit round trips to a schedulable world document", "[studio][pipeline]") {
-	const PipelineDocument basis = DefaultPbrDocument();
-	ang::Graph canvas;
-	std::string error;
-	REQUIRE(studio::LoadRenderPipelineGraph(basis, canvas, error));
-
-	Set(canvas, "ssao", "queue", ang::Value("compute"));
-	Set(canvas, "ssao", "async", ang::Value("allow"));
-
-	PipelineDocument saved;
-	REQUIRE(studio::SaveRenderPipelineGraph(canvas, basis, saved, error));
-
-	RenderGraph graph;
-	engine::core::Name offender;
-	REQUIRE(Build(saved, graph, offender) == PipelineDocumentStatus::Ok);
-	ExecutionSchedule schedule;
-	REQUIRE(CompileSchedule(graph, schedule, offender) == ScheduleStatus::Ok);
-
-	bool scheduledAsCompute = false;
-	for (const ExecutionWave &wave : schedule.Waves) {
-		for (const ScheduledNode &scheduled : wave.Nodes) {
-			const Node *node = graph.Find(scheduled.Node);
-			if (node != nullptr && node->Name == engine::core::Name("ssao")) {
-				scheduledAsCompute = scheduled.Queue == ExecutionQueue::Compute && scheduled.AsyncEligible;
+		std::vector<size_t> readSlots;
+		std::vector<size_t> writeSlots;
+		for (size_t index = 0; index < edits.size(); ++index) {
+			if (edits[index].Kind == EditKind::AddNode && edits[index].Name == engine::core::Name("ssao")) {
+				for (size_t next = index + 1; next < edits.size(); ++next) {
+					if (edits[next].Kind == EditKind::AddNode || edits[next].Kind == EditKind::AddResource) {
+						break;
+					}
+					if (edits[next].Kind == EditKind::Reads) {
+						readSlots.push_back(next);
+					}
+				}
+			} else if (edits[index].Kind == EditKind::AddNode &&
+					   edits[index].Name == engine::core::Name("gbuffer")) {
+				for (size_t next = index + 1; next < edits.size(); ++next) {
+					if (edits[next].Kind == EditKind::AddNode || edits[next].Kind == EditKind::AddResource) {
+						break;
+					}
+					if (edits[next].Kind == EditKind::Writes) {
+						writeSlots.push_back(next);
+					}
+				}
 			}
 		}
+		REQUIRE(readSlots.size() >= 2);
+		REQUIRE(writeSlots.size() >= 2);
+		std::vector<Edit> reads;
+		for (const size_t slot : readSlots) {
+			reads.push_back(edits[slot]);
+		}
+		std::reverse(reads.begin(), reads.end());
+		for (size_t index = 0; index < readSlots.size(); ++index) {
+			edits[readSlots[index]] = reads[index];
+		}
+		std::vector<Edit> writes;
+		for (const size_t slot : writeSlots) {
+			writes.push_back(edits[slot]);
+		}
+		std::reverse(writes.begin(), writes.end());
+		for (size_t index = 0; index < writeSlots.size(); ++index) {
+			edits[writeSlots[index]] = writes[index];
+		}
+
+		PipelineDocument basis;
+		for (const Edit &edit : edits) {
+			basis.Record(edit);
+		}
+
+		std::vector<engine::core::Name> expected;
+		for (const size_t slot : readSlots) {
+			expected.push_back(edits[slot].Key);
+		}
+		std::vector<engine::core::Name> expectedWrites;
+		for (const size_t slot : writeSlots) {
+			expectedWrites.push_back(edits[slot].Key);
+		}
+
+		ang::Graph canvas;
+		std::string error;
+		REQUIRE(studio::LoadRenderPipelineGraph(basis, canvas, error));
+		PipelineDocument saved;
+		REQUIRE(studio::SaveRenderPipelineGraph(canvas, basis, saved, error));
+
+		std::vector<engine::core::Name> actual;
+		std::vector<engine::core::Name> actualWrites;
+		bool inSsao = false;
+		bool inGbuffer = false;
+		for (const Edit &edit : saved.Edits()) {
+			if (edit.Kind == EditKind::AddNode) {
+				inSsao = edit.Name == engine::core::Name("ssao");
+				inGbuffer = edit.Name == engine::core::Name("gbuffer");
+			} else if (inSsao && edit.Kind == EditKind::Reads) {
+				actual.push_back(edit.Key);
+			} else if (inGbuffer && edit.Kind == EditKind::Writes) {
+				actualWrites.push_back(edit.Key);
+			}
+		}
+		CHECK(actual == expected);
+		CHECK(actualWrites == expectedWrites);
 	}
-	CHECK(scheduledAsCompute);
+
+	SECTION("group, comment, mute, and selected preview metadata follow canvas edits") {
+		PipelineDocument basis = DefaultPbrDocument();
+		basis.Record(
+			{.Kind = EditKind::Group,
+			 .Name = engine::core::Name("lighting"),
+			 .Target = engine::core::Name("gbuffer")}
+		);
+		basis.Record(
+			{.Kind = EditKind::Comment, .Name = engine::core::Name("gbuffer"), .Value = "world pass"}
+		);
+		basis.Record({.Kind = EditKind::Mute, .Name = engine::core::Name("ssao"), .Enabled = true});
+		basis.Record({.Kind = EditKind::Preview, .Target = engine::core::Name("albedo")});
+
+		ang::Graph canvas;
+		std::string error;
+		REQUIRE(studio::LoadRenderPipelineGraph(basis, canvas, error));
+		REQUIRE(canvas.Groups().size() == 1);
+		const ang::Group lighting = canvas.Groups().front();
+		CHECK(lighting.Label == "lighting");
+		std::vector<std::string> members;
+		for (const ang::NodeInstance &node : canvas.Nodes())
+			if (node.Group == lighting.Id) members.push_back(node.Id);
+		REQUIRE(members.size() == 1);
+		const ang::NodeInstance *gbuffer = canvas.FindNode(members.front());
+		REQUIRE(gbuffer != nullptr);
+		CHECK(studio::RenderPipelineLabel(*gbuffer) == "gbuffer");
+		CHECK(TextOf(*gbuffer, "__render.authoring.comment") == "world pass");
+		const ang::NodeInstance *ssaoNode = ByLabel(canvas, "ssao");
+		REQUIRE(ssaoNode != nullptr);
+		CHECK(FlagOf(*ssaoNode, "__render.authoring.muted"));
+		CHECK(FlagOf(*gbuffer, "__render.authoring.preview"));
+
+		const std::string gbufferId = gbuffer->Id;
+		REQUIRE(canvas.Apply(ang::edit::SetGroupLabel{lighting.Id, "lighting-edited"}).Ok);
+		Set(canvas, gbufferId, studio::RENDER_PIPELINE_LABEL, ang::Value("gbuffer-edited"));
+		Set(canvas, gbufferId, "__render.authoring.comment", ang::Value("edited pass"));
+
+		PipelineDocument saved;
+		REQUIRE(studio::SaveRenderPipelineGraph(canvas, basis, saved, error));
+		std::vector<Edit> metadata;
+		for (const Edit &edit : saved.Edits()) {
+			if (edit.Kind == EditKind::Group || edit.Kind == EditKind::Comment ||
+				edit.Kind == EditKind::Mute || edit.Kind == EditKind::Preview) {
+				metadata.push_back(edit);
+			}
+		}
+		REQUIRE(metadata.size() == 4);
+		CHECK(metadata[0].Kind == EditKind::Group);
+		CHECK(metadata[0].Name == engine::core::Name("lighting-edited"));
+		CHECK(metadata[0].Target == engine::core::Name("gbuffer-edited"));
+		CHECK(metadata[1].Kind == EditKind::Comment);
+		CHECK(metadata[1].Name == engine::core::Name("gbuffer-edited"));
+		CHECK(metadata[1].Value == "edited pass");
+		CHECK(metadata[2].Kind == EditKind::Mute);
+		CHECK(metadata[2].Name == engine::core::Name("ssao"));
+		CHECK(metadata[2].Enabled);
+		CHECK(metadata[3].Kind == EditKind::Preview);
+		CHECK(metadata[3].Target == engine::core::Name("albedo"));
+	}
+
+	SECTION("partial canvas records round trip without graph validation") {
+		PipelineDocument basis;
+		basis.Record({.Kind = EditKind::Set, .Key = engine::core::Name("orphan"), .Value = "keep me"});
+		basis.Record(
+			{.Kind = EditKind::AddNode,
+			 .Name = engine::core::Name("tone"),
+			 .NodeKind = engine::core::Name("tonemap"),
+			 .Scope = NodeScope::View}
+		);
+		basis.Record({.Kind = EditKind::Reads, .Key = engine::core::Name("colour")});
+		basis.Record(
+			{.Kind = EditKind::Writes,
+			 .Target = engine::core::Name("display"),
+			 .Key = engine::core::Name("display")}
+		);
+
+		ang::Graph canvas;
+		std::string error;
+		REQUIRE(studio::LoadRenderPipelineGraph(basis, canvas, error));
+		PipelineDocument saved;
+		REQUIRE(studio::SaveRenderPipelineGraph(canvas, basis, saved, error));
+
+		const auto orphan = std::find_if(saved.Edits().begin(), saved.Edits().end(), [](const Edit &edit) {
+			return edit.Kind == EditKind::Set && edit.Key == engine::core::Name("orphan");
+		});
+		REQUIRE(orphan != saved.Edits().end());
+		CHECK(orphan->Value == "keep me");
+		const auto unbound = std::find_if(saved.Edits().begin(), saved.Edits().end(), [](const Edit &edit) {
+			return edit.Kind == EditKind::Reads && edit.Key == engine::core::Name("colour");
+		});
+		REQUIRE(unbound != saved.Edits().end());
+		CHECK_FALSE(unbound->Target.IsValid());
+
+		RenderGraph rebuilt;
+		engine::core::Name offender;
+		CHECK(Build(saved, rebuilt, offender) == PipelineDocumentStatus::UnknownName);
+		CHECK(offender == engine::core::Name("display"));
+	}
+
+	SECTION("signed compositor numbers survive editor save and reload") {
+		const std::filesystem::path path = engine::core::Paths::Base().parent_path() / "assets" / "examples" /
+										   "pipelines" / "CompositorDemo.pipeline";
+		std::ifstream input(path, std::ios::binary);
+		REQUIRE(input);
+		const std::string text(std::istreambuf_iterator<char>(input), {});
+		PipelineDocument basis;
+		engine::core::Name offender;
+		REQUIRE(Read(text, basis, offender) == PipelineDocumentStatus::Ok);
+		ang::Graph canvas;
+		std::string error;
+		REQUIRE(studio::LoadRenderPipelineGraph(basis, canvas, error));
+
+		const ang::NodeInstance *exposure = ByLabel(canvas, "grade-exposure");
+		const ang::NodeInstance *hsv = ByLabel(canvas, "grade-hsv");
+		const ang::NodeInstance *transform = ByLabel(canvas, "frame-transform");
+		const ang::NodeInstance *blur = ByLabel(canvas, "blur-x");
+		REQUIRE(exposure != nullptr);
+		REQUIRE(hsv != nullptr);
+		REQUIRE(transform != nullptr);
+		REQUIRE(blur != nullptr);
+		Set(canvas, exposure->Id, "exposure", ang::Value(-2.5));
+		Set(canvas, exposure->Id, "contrast", ang::Value(1.125));
+		Set(canvas, exposure->Id, "gamma", ang::Value(100.0));
+		Set(canvas, hsv->Id, "hue", ang::Value(-45.25));
+		Set(canvas, transform->Id, "translate-x", ang::Value(-0.125));
+		Set(canvas, transform->Id, "rotation", ang::Value(-30.5));
+		Set(canvas, blur->Id, "radius", ang::Value(100.0));
+
+		PipelineDocument saved;
+		REQUIRE(studio::SaveRenderPipelineGraph(canvas, basis, saved, error));
+		PipelineDocument reloadedDocument;
+		REQUIRE(Read(Write(saved), reloadedDocument, offender) == PipelineDocumentStatus::Ok);
+
+		ang::Graph reloaded;
+		REQUIRE(studio::LoadRenderPipelineGraph(reloadedDocument, reloaded, error));
+		exposure = ByLabel(reloaded, "grade-exposure");
+		hsv = ByLabel(reloaded, "grade-hsv");
+		transform = ByLabel(reloaded, "frame-transform");
+		blur = ByLabel(reloaded, "blur-x");
+		REQUIRE(exposure != nullptr);
+		REQUIRE(hsv != nullptr);
+		REQUIRE(transform != nullptr);
+		REQUIRE(blur != nullptr);
+		CHECK(NumberOf(*exposure, "exposure") == -2.5);
+		CHECK(NumberOf(*exposure, "contrast") == 1.125);
+		CHECK(NumberOf(*exposure, "gamma") == 8.0);
+		CHECK(NumberOf(*hsv, "hue") == -45.25);
+		CHECK(NumberOf(*transform, "translate-x") == -0.125);
+		CHECK(NumberOf(*transform, "rotation") == -30.5);
+		CHECK(NumberOf(*blur, "radius") == 32.0);
+	}
+
+	SECTION("an authored mirror capture keeps its feedback policy through a canvas round trip") {
+		PipelineDocument basis = DefaultPbrDocument();
+		basis.Record(
+			{.Kind = EditKind::Enable, .Name = engine::core::Name("surface-capture"), .Enabled = false}
+		);
+		basis.Record(
+			{.Kind = EditKind::AddNode,
+			 .Name = engine::core::Name("mirror-capture.policy"),
+			 .NodeKind = engine::core::Name("mirror-capture"),
+			 .Scope = NodeScope::View}
+		);
+		for (const auto &[resource, port] : std::array<std::pair<const char *, const char *>, 5>{{
+				 {"last-frame", "last-frame"},
+				 {"world-entities", "world-state"},
+				 {"shadow", "shadow"},
+				 {"ordered-entities", "entities"},
+				 {"view-instances", "instances"},
+			 }}) {
+			basis.Record(
+				{.Kind = EditKind::Reads,
+				 .Target = engine::core::Name(resource),
+				 .Key = engine::core::Name(port)}
+			);
+		}
+		basis.Record(
+			{.Kind = EditKind::Writes,
+			 .Target = engine::core::Name("mirror-views"),
+			 .Key = engine::core::Name("surface")}
+		);
+
+		ang::Graph canvas;
+		std::string error;
+		REQUIRE(studio::LoadRenderPipelineGraph(basis, canvas, error));
+		const ang::NodeInstance *mirror = ByDef(canvas, "render.pass.mirror-capture");
+		REQUIRE(mirror != nullptr);
+		Set(canvas, mirror->Id, "feedback", ang::Value("last-frame"));
+		Set(canvas, mirror->Id, "max-recursion", ang::Value(2.0));
+
+		PipelineDocument saved;
+		REQUIRE(studio::SaveRenderPipelineGraph(canvas, basis, saved, error));
+		RenderGraph graph;
+		engine::core::Name offender;
+		REQUIRE(Build(saved, graph, offender) == PipelineDocumentStatus::Ok);
+		const Node *captured = nullptr;
+		for (uint32_t value = 1; value <= graph.Count(); value++) {
+			const Node *candidate = graph.Find(NodeId{value});
+			if (candidate != nullptr && candidate->Kind == engine::core::Name("mirror-capture")) {
+				captured = candidate;
+				break;
+			}
+		}
+		REQUIRE(captured != nullptr);
+		REQUIRE(captured->Parameter(engine::core::Name("feedback")) != nullptr);
+		CHECK(*captured->Parameter(engine::core::Name("feedback")) == "last-frame");
+		CHECK(captured->Integer(engine::core::Name("max-recursion"), 0) == 2);
+	}
+
+	SECTION("preview controls belong to image nodes and round trip with the profile") {
+		const PipelineDocument basis = DefaultPbrDocument();
+		ang::Graph canvas;
+		std::string error;
+		REQUIRE(studio::LoadRenderPipelineGraph(basis, canvas, error));
+
+		for (const ang::NodeInstance &node : canvas.Nodes()) {
+			const auto type = studio::RenderPipelineTypes().FindNode(node.Def);
+			REQUIRE(type != nullptr);
+			const bool previews = !studio::RenderPipelinePreviewPort(node.Def).empty();
+			CHECK((type->FindParam("preview.enabled") != nullptr) == previews);
+			CHECK((type->FindParam("preview.reverse-spectrum") != nullptr) == previews);
+		}
+		REQUIRE(ByDef(canvas, "render.pass.gbuffer") != nullptr);
+		const std::string gbufferId = ByDef(canvas, "render.pass.gbuffer")->Id;
+		Set(canvas, gbufferId, "preview.enabled", ang::Value(false));
+		Set(canvas, gbufferId, "preview.reverse-spectrum", ang::Value(true));
+
+		PipelineDocument saved;
+		REQUIRE(studio::SaveRenderPipelineGraph(canvas, basis, saved, error));
+		ang::Graph restored;
+		REQUIRE(studio::LoadRenderPipelineGraph(saved, restored, error));
+		const ang::NodeInstance *gbuffer = ByDef(restored, "render.pass.gbuffer");
+		REQUIRE(gbuffer != nullptr);
+		CHECK_FALSE(FlagOf(*gbuffer, "preview.enabled"));
+		CHECK(FlagOf(*gbuffer, "preview.reverse-spectrum"));
+	}
+
+	SECTION("a canvas edit round trips to a schedulable world document") {
+		const PipelineDocument basis = DefaultPbrDocument();
+		ang::Graph canvas;
+		std::string error;
+		REQUIRE(studio::LoadRenderPipelineGraph(basis, canvas, error));
+
+		Set(canvas, "ssao", "queue", ang::Value("compute"));
+		Set(canvas, "ssao", "async", ang::Value("allow"));
+
+		PipelineDocument saved;
+		REQUIRE(studio::SaveRenderPipelineGraph(canvas, basis, saved, error));
+
+		RenderGraph graph;
+		engine::core::Name offender;
+		REQUIRE(Build(saved, graph, offender) == PipelineDocumentStatus::Ok);
+		ExecutionSchedule schedule;
+		REQUIRE(CompileSchedule(graph, schedule, offender) == ScheduleStatus::Ok);
+
+		bool scheduledAsCompute = false;
+		for (const ExecutionWave &wave : schedule.Waves) {
+			for (const ScheduledNode &scheduled : wave.Nodes) {
+				const Node *node = graph.Find(scheduled.Node);
+				if (node != nullptr && node->Name == engine::core::Name("ssao")) {
+					scheduledAsCompute =
+						scheduled.Queue == ExecutionQueue::Compute && scheduled.AsyncEligible;
+				}
+			}
+		}
+		CHECK(scheduledAsCompute);
+	}
+
+	SECTION("a renamed pass and a new group save under their edited names") {
+		const PipelineDocument basis = DefaultPbrDocument();
+		ang::Graph canvas;
+		std::string error;
+		REQUIRE(studio::LoadRenderPipelineGraph(basis, canvas, error));
+		// Ids stay the loaded pass names; the label is what saves.
+		Set(canvas, "ssao", studio::RENDER_PIPELINE_LABEL, ang::Value("occlusion-pass"));
+		REQUIRE(canvas.Apply(ang::edit::AddGroup{{.Id = "group1", .Label = "post"}}).Ok);
+		REQUIRE(canvas.Apply(ang::edit::SetNodeGroup{"bloom", "group1"}).Ok);
+		PipelineDocument saved;
+		REQUIRE(studio::SaveRenderPipelineGraph(canvas, basis, saved, error));
+		CHECK(std::any_of(saved.Edits().begin(), saved.Edits().end(), [](const Edit &edit) {
+			return edit.Kind == EditKind::AddNode && edit.Name == engine::core::Name("occlusion-pass");
+		}));
+		CHECK(std::any_of(saved.Edits().begin(), saved.Edits().end(), [](const Edit &edit) {
+			return edit.Kind == EditKind::Group && edit.Name == engine::core::Name("post") &&
+				   edit.Target == engine::core::Name("bloom");
+		}));
+		RenderGraph rebuilt;
+		engine::core::Name offender;
+		CHECK(Build(saved, rebuilt, offender) == PipelineDocumentStatus::Ok);
+	}
 }
 
 TEST_CASE(
-	"dispatch and output controls are graph data rather than decorative widgets", "[studio][pipeline]"
+	"pipeline canvas controls and sockets are what the backend executes", "[studio][pipeline][cull][weather]"
 ) {
-	const auto &types = studio::RenderPipelineTypes();
-	const auto has = [&](const char *def, std::initializer_list<const char *> params) {
-		const auto found = types.FindNode(def);
-		REQUIRE(found != nullptr);
-		for (const char *param : params) {
-			INFO(def << " " << param);
-			CHECK(found->FindParam(param) != nullptr);
+	SECTION("dispatch and output controls are graph data rather than decorative widgets") {
+		const auto &types = studio::RenderPipelineTypes();
+		const auto has = [&](const char *def, std::initializer_list<const char *> params) {
+			const auto found = types.FindNode(def);
+			REQUIRE(found != nullptr);
+			for (const char *param : params) {
+				INFO(def << " " << param);
+				CHECK(found->FindParam(param) != nullptr);
+			}
+		};
+		ang::Graph blitCanvas;
+		const std::string blitId = Add(blitCanvas, "render.pass.blit", {0.0f, 0.0f});
+		has("render.pass.blit", {"format"});
+		Set(blitCanvas, blitId, "format", ang::Value("RGB10A2"));
+		PipelineDocument blitDocument;
+		std::string blitError;
+		REQUIRE(studio::SaveRenderPipelineGraph(blitCanvas, {}, blitDocument, blitError));
+		const auto blitResource =
+			std::find_if(blitDocument.Edits().begin(), blitDocument.Edits().end(), [](const Edit &edit) {
+				return edit.Kind == EditKind::AddResource;
+			});
+		REQUIRE(blitResource != blitDocument.Edits().end());
+		CHECK(blitResource->Format == ResourceFormat::RGB10A2);
+
+		has("render.pass.dispatch",
+			{"dispatch.x",
+			 "dispatch.y",
+			 "dispatch.z",
+			 "dispatch.mode",
+			 "local.x",
+			 "local.y",
+			 "local.z",
+			 "shader",
+			 "source"});
+		has("render.pass.raster", {"shader", "source", "load"});
+		ang::Graph rasterCanvas;
+		const std::string rasterId = Add(rasterCanvas, "render.pass.raster", {0.0f, 0.0f});
+		Set(rasterCanvas, rasterId, "source", ang::Value("#version 450\nvoid main() {}"));
+		Set(rasterCanvas, rasterId, "load", ang::Value("load"));
+		PipelineDocument rasterDocument;
+		std::string rasterError;
+		REQUIRE(studio::SaveRenderPipelineGraph(rasterCanvas, {}, rasterDocument, rasterError));
+		RenderGraph rasterGraph;
+		engine::core::Name rasterOffender;
+		REQUIRE(Build(rasterDocument, rasterGraph, rasterOffender) == PipelineDocumentStatus::Ok);
+		const Node *savedRaster = rasterGraph.Find(NodeId{1});
+		REQUIRE(savedRaster != nullptr);
+		REQUIRE(savedRaster->Parameter(engine::core::Name("source")) != nullptr);
+		CHECK(*savedRaster->Parameter(engine::core::Name("source")) == "#version 450\nvoid main() {}");
+		REQUIRE(savedRaster->Parameter(engine::core::Name("load")) != nullptr);
+		CHECK(*savedRaster->Parameter(engine::core::Name("load")) == "load");
+		PipelineDocument exportedRaster;
+		engine::core::Name exportOffender;
+		REQUIRE(Read(Write(rasterDocument), exportedRaster, exportOffender) == PipelineDocumentStatus::Ok);
+		RenderGraph exportedGraph;
+		REQUIRE(Build(exportedRaster, exportedGraph, exportOffender) == PipelineDocumentStatus::Ok);
+		const Node *exportedNode = exportedGraph.Find(NodeId{1});
+		REQUIRE(exportedNode != nullptr);
+		REQUIRE(exportedNode->Parameter(engine::core::Name("source")) != nullptr);
+		CHECK(*exportedNode->Parameter(engine::core::Name("source")) == "#version 450\nvoid main() {}");
+
+		has("render.pass.viewer", {"view"});
+		has("render.pass.capture", {"view", "path", "capture.mode"});
+
+		const PipelineDocument basis = DefaultPbrDocument();
+		ang::Graph canvas;
+		std::string error;
+		REQUIRE(studio::LoadRenderPipelineGraph(basis, canvas, error));
+		Set(canvas, "ssao", "resource.occlusion.resolution", ang::Value("quarter"));
+		Set(canvas, "ssao", "resource.occlusion.lifetime", ang::Value("external"));
+
+		PipelineDocument saved;
+		REQUIRE(studio::SaveRenderPipelineGraph(canvas, basis, saved, error));
+		bool found = false;
+		for (const Edit &edit : saved.Edits()) {
+			if (edit.Kind == EditKind::AddResource && edit.Name == engine::core::Name("occlusion")) {
+				found = true;
+				CHECK(edit.Divisor == 4);
+				CHECK(edit.External);
+			}
 		}
-	};
-	ang::Graph blitCanvas;
-	const std::string blitId = Add(blitCanvas, "render.pass.blit", {0.0f, 0.0f});
-	has("render.pass.blit", {"format"});
-	Set(blitCanvas, blitId, "format", ang::Value("RGB10A2"));
-	PipelineDocument blitDocument;
-	std::string blitError;
-	REQUIRE(studio::SaveRenderPipelineGraph(blitCanvas, {}, blitDocument, blitError));
-	const auto blitResource =
-		std::find_if(blitDocument.Edits().begin(), blitDocument.Edits().end(), [](const Edit &edit) {
-			return edit.Kind == EditKind::AddResource;
-		});
-	REQUIRE(blitResource != blitDocument.Edits().end());
-	CHECK(blitResource->Format == ResourceFormat::RGB10A2);
+		CHECK(found);
+	}
 
-	has("render.pass.dispatch",
-		{"dispatch.x",
-		 "dispatch.y",
-		 "dispatch.z",
-		 "dispatch.mode",
-		 "local.x",
-		 "local.y",
-		 "local.z",
-		 "shader",
-		 "source"});
-	has("render.pass.raster", {"shader", "source", "load"});
-	ang::Graph rasterCanvas;
-	const std::string rasterId = Add(rasterCanvas, "render.pass.raster", {0.0f, 0.0f});
-	Set(rasterCanvas, rasterId, "source", ang::Value("#version 450\nvoid main() {}"));
-	Set(rasterCanvas, rasterId, "load", ang::Value("load"));
-	PipelineDocument rasterDocument;
-	std::string rasterError;
-	REQUIRE(studio::SaveRenderPipelineGraph(rasterCanvas, {}, rasterDocument, rasterError));
-	RenderGraph rasterGraph;
-	engine::core::Name rasterOffender;
-	REQUIRE(Build(rasterDocument, rasterGraph, rasterOffender) == PipelineDocumentStatus::Ok);
-	const Node *savedRaster = rasterGraph.Find(NodeId{1});
-	REQUIRE(savedRaster != nullptr);
-	REQUIRE(savedRaster->Parameter(engine::core::Name("source")) != nullptr);
-	CHECK(*savedRaster->Parameter(engine::core::Name("source")) == "#version 450\nvoid main() {}");
-	REQUIRE(savedRaster->Parameter(engine::core::Name("load")) != nullptr);
-	CHECK(*savedRaster->Parameter(engine::core::Name("load")) == "load");
-	PipelineDocument exportedRaster;
-	engine::core::Name exportOffender;
-	REQUIRE(Read(Write(rasterDocument), exportedRaster, exportOffender) == PipelineDocumentStatus::Ok);
-	RenderGraph exportedGraph;
-	REQUIRE(Build(exportedRaster, exportedGraph, exportOffender) == PipelineDocumentStatus::Ok);
-	const Node *exportedNode = exportedGraph.Find(NodeId{1});
-	REQUIRE(exportedNode != nullptr);
-	REQUIRE(exportedNode->Parameter(engine::core::Name("source")) != nullptr);
-	CHECK(*exportedNode->Parameter(engine::core::Name("source")) == "#version 450\nvoid main() {}");
+	SECTION("entity filters expose only controls their backend executes") {
+		ang::Graph canvas;
+		Add(canvas, "render.pass.cull-frustum", {0.0f, 0.0f});
+		const std::string distanceId = Add(canvas, "render.pass.cull-distance", {200.0f, 0.0f});
+		const std::string tagId = Add(canvas, "render.pass.filter-tag", {400.0f, 0.0f});
+		Add(canvas, "render.pass.gbuffer", {600.0f, 0.0f});
+		const auto &types = studio::RenderPipelineTypes();
+		CHECK(types.FindNode("render.pass.cull-frustum")->FindParam("culling") != nullptr);
+		CHECK(types.FindNode("render.pass.cull-distance")->FindParam("radius") != nullptr);
+		CHECK(types.FindNode("render.pass.filter-tag")->FindParam("mask") != nullptr);
+		CHECK(types.FindNode("render.pass.gbuffer")->FindParam("culling") == nullptr);
 
-	has("render.pass.viewer", {"view"});
-	has("render.pass.capture", {"view", "path", "capture.mode"});
+		Set(canvas, distanceId, "radius", ang::Value("128.5"));
+		Set(canvas, tagId, "mask", ang::Value("0x21"));
+		PipelineDocument saved;
+		std::string error;
+		REQUIRE(studio::SaveRenderPipelineGraph(canvas, {}, saved, error));
 
-	const PipelineDocument basis = DefaultPbrDocument();
-	ang::Graph canvas;
-	std::string error;
-	REQUIRE(studio::LoadRenderPipelineGraph(basis, canvas, error));
-	Set(canvas, "ssao", "resource.occlusion.resolution", ang::Value("quarter"));
-	Set(canvas, "ssao", "resource.occlusion.lifetime", ang::Value("external"));
+		RenderGraph graph;
+		engine::core::Name offender;
+		REQUIRE(Build(saved, graph, offender) == PipelineDocumentStatus::Ok);
+		const Node *distance = graph.Find(NodeId{2});
+		const Node *tag = graph.Find(NodeId{3});
+		REQUIRE(distance != nullptr);
+		REQUIRE(tag != nullptr);
+		CHECK(distance->Number(engine::core::Name("radius"), 0.0f) == 128.5f);
+		CHECK(tag->Integer(engine::core::Name("mask"), 0) == 0x21);
+	}
 
-	PipelineDocument saved;
-	REQUIRE(studio::SaveRenderPipelineGraph(canvas, basis, saved, error));
-	bool found = false;
-	for (const Edit &edit : saved.Edits()) {
-		if (edit.Kind == EditKind::AddResource && edit.Name == engine::core::Name("occlusion")) {
-			found = true;
-			CHECK(edit.Divisor == 4);
-			CHECK(edit.External);
+	SECTION("the IMAGE socket rejects a non-image before save") {
+		ang::Graph canvas;
+		const std::string entities = Add(canvas, "render.pass.entities", {0.0f, 0.0f});
+		const std::string tonemap = Add(canvas, "render.pass.tonemap", {200.0f, 0.0f});
+		CHECK_FALSE(Links(canvas, entities, "entities", tonemap, "colour"));
+		const std::string weather = Add(canvas, "render.pass.weather-field", {0.0f, 200.0f});
+		CHECK_FALSE(Links(canvas, weather, "field", tonemap, "colour"));
+	}
+
+	SECTION("compute colour admission keeps depth attachment roles distinct") {
+		ang::Graph canvas;
+		const std::string shadow = Add(canvas, "render.pass.shadow", {0.0f, 0.0f});
+		const std::string fog = Add(canvas, "render.pass.fog", {200.0f, 0.0f});
+		// Both pins are displayed as IMAGE. Save still enforces the engine roles.
+		REQUIRE(Links(canvas, shadow, "shadow", fog, "colour"));
+		REQUIRE(canvas.Apply(ang::edit::AddLink{{shadow, "shadow", fog, "colour"}}).Ok);
+		PipelineDocument saved;
+		std::string error;
+		CHECK_FALSE(studio::SaveRenderPipelineGraph(canvas, PipelineDocument{}, saved, error));
+		CHECK(error.find("depth buffer") != std::string::npos);
+	}
+
+	SECTION("render canvas sockets consume the registered common declarations") {
+		for (const auto &kind : NodeCatalogue::All()) {
+			const auto type = studio::RenderPipelineTypes().FindNode("render.pass." + kind.Declaration.Id);
+			REQUIRE(type);
+			size_t inputs = 0;
+			size_t outputs = 0;
+			for (const auto &port : kind.Declaration.Ports) {
+				const bool input = port.Direction == engine::graphcore::PortDirection::Input;
+				const auto &side = input ? type->Inputs : type->Outputs;
+				size_t &index = input ? inputs : outputs;
+				REQUIRE(index < side.size());
+				CHECK(side[index].Name == port.Id);
+				ResourceKind role;
+				REQUIRE(ResourceKindFromPortType(port.ValueType, role));
+				const bool image = role == ResourceKind::Colour || role == ResourceKind::Depth ||
+								   role == ResourceKind::Texture || role == ResourceKind::Storage;
+				CHECK(side[index].Type == (image ? "render.image" : port.ValueType));
+				++index;
+			}
+			CHECK(type->Inputs.size() == inputs);
+			CHECK(type->Outputs.size() == outputs);
 		}
 	}
-	CHECK(found);
-}
 
-TEST_CASE("entity filters expose only controls their backend executes", "[studio][pipeline][cull]") {
-	ang::Graph canvas;
-	Add(canvas, "render.pass.cull-frustum", {0.0f, 0.0f});
-	const std::string distanceId = Add(canvas, "render.pass.cull-distance", {200.0f, 0.0f});
-	const std::string tagId = Add(canvas, "render.pass.filter-tag", {400.0f, 0.0f});
-	Add(canvas, "render.pass.gbuffer", {600.0f, 0.0f});
-	const auto &types = studio::RenderPipelineTypes();
-	CHECK(types.FindNode("render.pass.cull-frustum")->FindParam("culling") != nullptr);
-	CHECK(types.FindNode("render.pass.cull-distance")->FindParam("radius") != nullptr);
-	CHECK(types.FindNode("render.pass.filter-tag")->FindParam("mask") != nullptr);
-	CHECK(types.FindNode("render.pass.gbuffer")->FindParam("culling") == nullptr);
+	SECTION("profile numbers become per-pass canvas feedback") {
+		const PipelineDocument basis = DefaultPbrDocument();
+		ang::Graph canvas;
+		std::string error;
+		REQUIRE(studio::LoadRenderPipelineGraph(basis, canvas, error));
+		PipelineDocument saved;
+		REQUIRE(studio::SaveRenderPipelineGraph(canvas, basis, saved, error));
+		RenderGraph built;
+		engine::core::Name offender;
+		REQUIRE(Build(saved, built, offender) == PipelineDocumentStatus::Ok);
+		CompiledGraph compiled;
+		REQUIRE(built.Compile(compiled, offender) == GraphStatus::Ok);
+		PipelineProfile profile = ProfilePipeline(built, compiled, 1920, 1080);
+		// Only ssao has a measured time: GPU 500 us.
+		size_t ssaoIndex = 0;
+		for (size_t index = 0; index < canvas.Nodes().size(); index++)
+			if (canvas.Nodes()[index].Id == "ssao") ssaoIndex = index;
+		for (ProfilePass &pass : profile.Passes)
+			if (pass.Node == NodeId{static_cast<uint32_t>(ssaoIndex + 1)}) pass.Elapsed = 500.0;
 
-	Set(canvas, distanceId, "radius", ang::Value("128.5"));
-	Set(canvas, tagId, "mask", ang::Value("0x21"));
-	PipelineDocument saved;
-	std::string error;
-	REQUIRE(studio::SaveRenderPipelineGraph(canvas, {}, saved, error));
-
-	RenderGraph graph;
-	engine::core::Name offender;
-	REQUIRE(Build(saved, graph, offender) == PipelineDocumentStatus::Ok);
-	const Node *distance = graph.Find(NodeId{2});
-	const Node *tag = graph.Find(NodeId{3});
-	REQUIRE(distance != nullptr);
-	REQUIRE(tag != nullptr);
-	CHECK(distance->Number(engine::core::Name("radius"), 0.0f) == 128.5f);
-	CHECK(tag->Integer(engine::core::Name("mask"), 0) == 0x21);
-}
-
-TEST_CASE("the IMAGE socket rejects a non-image before save", "[studio][pipeline]") {
-	ang::Graph canvas;
-	const std::string entities = Add(canvas, "render.pass.entities", {0.0f, 0.0f});
-	const std::string tonemap = Add(canvas, "render.pass.tonemap", {200.0f, 0.0f});
-	CHECK_FALSE(Links(canvas, entities, "entities", tonemap, "colour"));
-	const std::string weather = Add(canvas, "render.pass.weather-field", {0.0f, 200.0f});
-	CHECK_FALSE(Links(canvas, weather, "field", tonemap, "colour"));
-}
-
-TEST_CASE("compute colour admission keeps depth attachment roles distinct", "[studio][pipeline][weather]") {
-	ang::Graph canvas;
-	const std::string shadow = Add(canvas, "render.pass.shadow", {0.0f, 0.0f});
-	const std::string fog = Add(canvas, "render.pass.fog", {200.0f, 0.0f});
-	// Both pins are displayed as IMAGE. Save still enforces the engine roles.
-	REQUIRE(Links(canvas, shadow, "shadow", fog, "colour"));
-	REQUIRE(canvas.Apply(ang::edit::AddLink{{shadow, "shadow", fog, "colour"}}).Ok);
-	PipelineDocument saved;
-	std::string error;
-	CHECK_FALSE(studio::SaveRenderPipelineGraph(canvas, PipelineDocument{}, saved, error));
-	CHECK(error.find("depth buffer") != std::string::npos);
-}
-
-TEST_CASE("render canvas sockets consume the registered common declarations", "[studio][pipeline]") {
-	for (const auto &kind : NodeCatalogue::All()) {
-		const auto type = studio::RenderPipelineTypes().FindNode("render.pass." + kind.Declaration.Id);
-		REQUIRE(type);
-		size_t inputs = 0;
-		size_t outputs = 0;
-		for (const auto &port : kind.Declaration.Ports) {
-			const bool input = port.Direction == engine::graphcore::PortDirection::Input;
-			const auto &side = input ? type->Inputs : type->Outputs;
-			size_t &index = input ? inputs : outputs;
-			REQUIRE(index < side.size());
-			CHECK(side[index].Name == port.Id);
-			ResourceKind role;
-			REQUIRE(ResourceKindFromPortType(port.ValueType, role));
-			const bool image = role == ResourceKind::Colour || role == ResourceKind::Depth ||
-							   role == ResourceKind::Texture || role == ResourceKind::Storage;
-			CHECK(side[index].Type == (image ? "render.image" : port.ValueType));
-			++index;
-		}
-		CHECK(type->Inputs.size() == inputs);
-		CHECK(type->Outputs.size() == outputs);
+		ang::Plan plan;
+		ang::RunReport report;
+		ang::RunTimeline timeline;
+		engine::render::PipelineRun run;
+		run.Milliseconds = 2.0;
+		// The frame ran bloom twice, once per view, and refused tonemap.
+		run.Nodes = {
+			{engine::core::Name("bloom"), ang::NodeStatus::Ran, 0.0, 0.25},
+			{engine::core::Name("bloom"), ang::NodeStatus::Ran, 0.5, 0.25},
+			{engine::core::Name("tonemap"), ang::NodeStatus::Failed, 1.0, 0.1},
+		};
+		studio::RenderPipelineFeedback(canvas, built, profile, run, plan, report, timeline);
+		REQUIRE(plan.Find("bloom") >= 0);
+		const ang::NodeReport &bloom = report.Nodes[static_cast<size_t>(plan.Find("bloom"))];
+		CHECK(bloom.Status == ang::NodeStatus::Ran);
+		CHECK(bloom.Milliseconds == 0.5);
+		REQUIRE(timeline.Latest() != nullptr);
+		CHECK(timeline.Latest()->Samples.size() == 3);
+		REQUIRE(report.Nodes.size() == canvas.Nodes().size());
+		REQUIRE(plan.Find("ssao") == static_cast<int64_t>(ssaoIndex));
+		const ang::NodeReport &ssao = report.Nodes[ssaoIndex];
+		CHECK(ssao.Status == ang::NodeStatus::Ran);
+		CHECK(ssao.Milliseconds == 0.5);
+		CHECK(ssao.Bytes > 0);
+		const int64_t tonemap = plan.Find("tonemap");
+		REQUIRE(tonemap >= 0);
+		CHECK(report.Nodes[static_cast<size_t>(tonemap)].Status == ang::NodeStatus::Failed);
+		const int64_t gbuffer = plan.Find("gbuffer");
+		REQUIRE(gbuffer >= 0);
+		CHECK(report.Nodes[static_cast<size_t>(gbuffer)].Status == ang::NodeStatus::Idle);
+		CHECK(report.Nodes[static_cast<size_t>(gbuffer)].Bytes > ssao.Bytes);
 	}
-}
 
-TEST_CASE("a renamed pass and a new group save under their edited names", "[studio][pipeline]") {
-	const PipelineDocument basis = DefaultPbrDocument();
-	ang::Graph canvas;
-	std::string error;
-	REQUIRE(studio::LoadRenderPipelineGraph(basis, canvas, error));
-	// Ids stay the loaded pass names; the label is what saves.
-	Set(canvas, "ssao", studio::RENDER_PIPELINE_LABEL, ang::Value("occlusion-pass"));
-	REQUIRE(canvas.Apply(ang::edit::AddGroup{{.Id = "group1", .Label = "post"}}).Ok);
-	REQUIRE(canvas.Apply(ang::edit::SetNodeGroup{"bloom", "group1"}).Ok);
-	PipelineDocument saved;
-	REQUIRE(studio::SaveRenderPipelineGraph(canvas, basis, saved, error));
-	CHECK(std::any_of(saved.Edits().begin(), saved.Edits().end(), [](const Edit &edit) {
-		return edit.Kind == EditKind::AddNode && edit.Name == engine::core::Name("occlusion-pass");
-	}));
-	CHECK(std::any_of(saved.Edits().begin(), saved.Edits().end(), [](const Edit &edit) {
-		return edit.Kind == EditKind::Group && edit.Name == engine::core::Name("post") &&
-			   edit.Target == engine::core::Name("bloom");
-	}));
-	RenderGraph rebuilt;
-	engine::core::Name offender;
-	CHECK(Build(saved, rebuilt, offender) == PipelineDocumentStatus::Ok);
-}
-
-TEST_CASE("profile numbers become per-pass canvas feedback", "[studio][pipeline]") {
-	const PipelineDocument basis = DefaultPbrDocument();
-	ang::Graph canvas;
-	std::string error;
-	REQUIRE(studio::LoadRenderPipelineGraph(basis, canvas, error));
-	PipelineDocument saved;
-	REQUIRE(studio::SaveRenderPipelineGraph(canvas, basis, saved, error));
-	RenderGraph built;
-	engine::core::Name offender;
-	REQUIRE(Build(saved, built, offender) == PipelineDocumentStatus::Ok);
-	CompiledGraph compiled;
-	REQUIRE(built.Compile(compiled, offender) == GraphStatus::Ok);
-	PipelineProfile profile = ProfilePipeline(built, compiled, 1920, 1080);
-	// Only ssao has a measured time: GPU 500 us.
-	size_t ssaoIndex = 0;
-	for (size_t index = 0; index < canvas.Nodes().size(); index++)
-		if (canvas.Nodes()[index].Id == "ssao") ssaoIndex = index;
-	for (ProfilePass &pass : profile.Passes)
-		if (pass.Node == NodeId{static_cast<uint32_t>(ssaoIndex + 1)}) pass.Elapsed = 500.0;
-
-	ang::Plan plan;
-	ang::RunReport report;
-	ang::RunTimeline timeline;
-	engine::render::PipelineRun run;
-	run.Milliseconds = 2.0;
-	// The frame ran bloom twice, once per view, and refused tonemap.
-	run.Nodes = {
-		{engine::core::Name("bloom"), ang::NodeStatus::Ran, 0.0, 0.25},
-		{engine::core::Name("bloom"), ang::NodeStatus::Ran, 0.5, 0.25},
-		{engine::core::Name("tonemap"), ang::NodeStatus::Failed, 1.0, 0.1},
-	};
-	studio::RenderPipelineFeedback(canvas, built, profile, run, plan, report, timeline);
-	REQUIRE(plan.Find("bloom") >= 0);
-	const ang::NodeReport &bloom = report.Nodes[static_cast<size_t>(plan.Find("bloom"))];
-	CHECK(bloom.Status == ang::NodeStatus::Ran);
-	CHECK(bloom.Milliseconds == 0.5);
-	REQUIRE(timeline.Latest() != nullptr);
-	CHECK(timeline.Latest()->Samples.size() == 3);
-	REQUIRE(report.Nodes.size() == canvas.Nodes().size());
-	REQUIRE(plan.Find("ssao") == static_cast<int64_t>(ssaoIndex));
-	const ang::NodeReport &ssao = report.Nodes[ssaoIndex];
-	CHECK(ssao.Status == ang::NodeStatus::Ran);
-	CHECK(ssao.Milliseconds == 0.5);
-	CHECK(ssao.Bytes > 0);
-	const int64_t tonemap = plan.Find("tonemap");
-	REQUIRE(tonemap >= 0);
-	CHECK(report.Nodes[static_cast<size_t>(tonemap)].Status == ang::NodeStatus::Failed);
-	const int64_t gbuffer = plan.Find("gbuffer");
-	REQUIRE(gbuffer >= 0);
-	CHECK(report.Nodes[static_cast<size_t>(gbuffer)].Status == ang::NodeStatus::Idle);
-	CHECK(report.Nodes[static_cast<size_t>(gbuffer)].Bytes > ssao.Bytes);
-}
-
-TEST_CASE("the pipeline panels load once per world, not once per frame", "[studio][pipeline]") {
-	std::optional<uint32_t> tried;
-	CHECK(studio::RenderPipelineNeedsLoad(tried, 0));
-	// The load records the world whether it worked or not, so the next frames
-	// keep the canvas selection and view instead of reloading over a drag.
-	tried = 0;
-	CHECK(!studio::RenderPipelineNeedsLoad(tried, 0));
-	CHECK(!studio::RenderPipelineNeedsLoad(tried, 0));
-	CHECK(studio::RenderPipelineNeedsLoad(tried, 1));
-	// No active world is a world change too, tried once like any other.
-	tried = engine::world::WorldId::INVALID;
-	CHECK(!studio::RenderPipelineNeedsLoad(tried, engine::world::WorldId::INVALID));
+	SECTION("the pipeline panels load once per world, not once per frame") {
+		std::optional<uint32_t> tried;
+		CHECK(studio::RenderPipelineNeedsLoad(tried, 0));
+		// The load records the world whether it worked or not, so the next frames
+		// keep the canvas selection and view instead of reloading over a drag.
+		tried = 0;
+		CHECK(!studio::RenderPipelineNeedsLoad(tried, 0));
+		CHECK(!studio::RenderPipelineNeedsLoad(tried, 0));
+		CHECK(studio::RenderPipelineNeedsLoad(tried, 1));
+		// No active world is a world change too, tried once like any other.
+		tried = engine::world::WorldId::INVALID;
+		CHECK(!studio::RenderPipelineNeedsLoad(tried, engine::world::WorldId::INVALID));
+	}
 }

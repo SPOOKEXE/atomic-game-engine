@@ -3,6 +3,7 @@
 #include "RenderTypes.hpp"
 #include "RendererAccess.hpp"
 #include "capture/ViewRecording.hpp"
+#include "diagnostics/GpuTransfers.hpp"
 #include "resources/GpuHeap.hpp"
 #include "weather/RainGpu.hpp"
 
@@ -209,7 +210,7 @@ namespace engine::render {
 			region.h = entry.Height;
 			region.d = 1;
 			const SDL_GPUTextureTransferInfo destination{entry.Download, 0, 0, 0};
-			SDL_DownloadFromGPUTexture(copy, &region, &destination);
+			gpu::DownloadTexture(copy, &region, &destination, bytes, "rain wetness readback");
 			SDL_EndGPUCopyPass(copy);
 			entry.Fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
 			entry.ReadSeconds = seconds;
@@ -271,10 +272,10 @@ namespace engine::render {
 			SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(command);
 			const SDL_GPUTransferBufferLocation rowSource{transfer, 0};
 			const SDL_GPUBufferRegion rowTarget{entry.DropRows, 0, rowBytes};
-			SDL_UploadToGPUBuffer(copy, &rowSource, &rowTarget, false);
+			gpu::UploadBuffer(copy, &rowSource, &rowTarget, false, "rain drop rows");
 			const SDL_GPUTransferBufferLocation binSource{transfer, rowBytes};
 			const SDL_GPUBufferRegion binTarget{entry.DropBins, 0, binBytes};
-			SDL_UploadToGPUBuffer(copy, &binSource, &binTarget, false);
+			gpu::UploadBuffer(copy, &binSource, &binTarget, false, "rain drop bins");
 			SDL_EndGPUCopyPass(copy);
 			// SDL keeps a released transfer buffer until the copy has run.
 			gpu::ReleaseTransferBuffer(rain.Device, transfer);
