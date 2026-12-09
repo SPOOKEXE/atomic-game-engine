@@ -2593,128 +2593,127 @@ namespace {
 	}
 }
 
-TEST_CASE("path tracing sees an object behind the camera in a mirror", "[render][gpu][raytrace][.]") {
-	PlaneScene plane(core::Name("fixture.white"));
-	plane.Target = render::SceneTarget{64, 64};
-	plane.View.Lighting.Ambient = {1, 1, 1};
-	plane.View.Lighting.Direct = {0, 0, 0};
-	const glm::quat back = glm::angleAxis(3.14159265f, glm::vec3(0, 1, 0));
-	auto mirror = Panel({0, 0, -4}, {4, 4}, glm::quat(1, 0, 0, 0), {1, 1, 1}, 1);
-	mirror.Surface = 0;
-	const auto red = Panel({0, 0, 4}, {10, 10}, back, {1, 0.05f, 0.05f}, 2);
-	const auto with = Trace(plane, {mirror, red}, 48).Around(32, 32);
-	const auto without = Trace(plane, {mirror}, 48).Around(32, 32);
-	INFO("with " << with.r << "," << with.g << " without " << without.r << "," << without.g);
-	CHECK(with.r > 3.0f * with.g);
-	CHECK(std::abs(without.r - without.g) < 0.1f * without.r);
-}
-
-TEST_CASE("path tracing casts a shadow from geometry outside the view", "[render][gpu][raytrace][.]") {
-	PlaneScene plane(core::Name("fixture.white"));
-	plane.Target = render::SceneTarget{64, 64};
-	plane.View.Lighting.Ambient = {0.05f, 0.05f, 0.05f};
-	plane.View.Lighting.Direct = {1, 1, 1};
-	plane.View.Lighting.Direction = core::Vector3{0.0f, -0.5547f, -0.8321f};
-	const glm::quat up = glm::angleAxis(-1.5707963f, glm::vec3(1, 0, 0));
-	const auto floor = Panel({0, -1, -6}, {30, 30}, up, {0.8f, 0.8f, 0.8f}, 1);
-	// Above and behind the camera: never on screen, but between the sun and the floor.
-	const auto roof = Panel({0, 3, 2}, {3, 3}, up, {0.8f, 0.8f, 0.8f}, 2);
-	// Where the roof's shadow falls: (0, -1, -4), a quarter down from the centre.
-	const auto open = Trace(plane, {floor}, 32).Around(32, 40, 2);
-	const auto shaded = Trace(plane, {floor, roof}, 32).Around(32, 40, 2);
-	INFO("open " << open.r << " shaded " << shaded.r);
-	CHECK(shaded.r < 0.5f * open.r);
-}
-
-TEST_CASE("path tracing carries a red wall's colour onto a white floor", "[render][gpu][raytrace][.]") {
-	PlaneScene plane(core::Name("fixture.white"));
-	plane.Target = render::SceneTarget{64, 64};
-	plane.View.Lighting.Ambient = {0.1f, 0.1f, 0.1f};
-	plane.View.Lighting.Direct = {1, 1, 1};
-	plane.View.Lighting.Direction = core::Vector3{0.7071f, -0.7071f, 0.0f};
-	const glm::quat up = glm::angleAxis(-1.5707963f, glm::vec3(1, 0, 0));
-	const glm::quat left = glm::angleAxis(-1.5707963f, glm::vec3(0, 1, 0));
-	const auto floor = Panel({0, -1, -6}, {30, 30}, up, {0.9f, 0.9f, 0.9f}, 1);
-	const auto wall = Panel({2, 1, -6}, {30, 4}, left, {0.9f, 0.05f, 0.05f}, 2);
-	// The floor just beside the wall: (1.6, -1, -4).
-	const uint32_t x = uint32_t((1.6f / 4.0f + 1.0f) * 0.5f * 64.0f),
-				   y = uint32_t((0.25f + 1.0f) * 0.5f * 64.0f);
-	const auto bare = Trace(plane, {floor}, 64).Around(x, y, 1);
-	auto bled = Trace(plane, {floor, wall}, 64).Around(x, y, 1);
-	INFO("bare " << bare.r << "," << bare.g << " bled " << bled.r << "," << bled.g);
-	CHECK(std::abs(bare.r - bare.g) < 0.05f * bare.r);
-	CHECK(bled.r > 1.15f * bled.g);
-	// More samples settle the same picture: the change shrinks as they add up.
-	const glm::vec3 early = bled;
-	const auto later = Trace(plane, {floor, wall}, 64).Around(x, y, 1);
-	const auto latest = Trace(plane, {floor, wall}, 128).Around(x, y, 1);
-	CHECK(engine::render::ReferenceSamples(plane.Fixture.Render) == 64 + 64 + 128);
-	CHECK(glm::length(latest - later) <= glm::length(later - early) + 1e-3f);
-}
-
-TEST_CASE("path tracing reads a part's colour texture", "[render][gpu][raytrace][.]") {
-	PlaneScene plane(core::Name("fixture.white"));
-	plane.Target = render::SceneTarget{64, 64};
-	plane.View.Lighting.Ambient = {1, 1, 1};
-	plane.View.Lighting.Direct = {0, 0, 0};
-	// Left half red, right half blue.
-	assets::TextureData halves;
-	halves.Width = 2;
-	halves.Height = 1;
-	halves.Format = assets::TextureFormat::RGBA8_LINEAR;
-	for (const uint8_t value : {230, 10, 10, 255, 10, 10, 230, 255})
-		halves.Pixels.push_back(std::byte{value});
-	REQUIRE(plane.Fixture.Render.AddTexture(core::Name("halves"), halves));
-	(void)plane.Capture();
-	auto panel = Panel({0, 0, -4}, {4, 4}, glm::quat(1, 0, 0, 0), {1, 1, 1}, 1);
-	panel.Texture = core::Name("halves");
-	const auto traced = Trace(plane, {panel}, 32);
-	const auto left = traced.Around(20, 32), right = traced.Around(44, 32);
-	INFO("left " << left.r << "," << left.b << " right " << right.r << "," << right.b);
-	CHECK(left.r > 4.0f * left.b);
-	CHECK(right.b > 4.0f * right.r);
-}
-
+// One device traces each scene in turn: a mirror showing what is behind the
+// camera, a shadow from a roof off screen, a red wall bleeding onto the floor
+// and settling with more samples, a part's colour texture, and sharp against
+// broad reflections from packed roughness.
 TEST_CASE(
-	"path tracing reflects sharply off a smooth surface and broadly off a rough one",
+	"path tracing sees off-screen geometry, bleeds colour, reads textures and roughness",
 	"[render][gpu][raytrace][.]"
 ) {
 	PlaneScene plane(core::Name("fixture.white"));
 	plane.Target = render::SceneTarget{64, 64};
-	plane.View.Lighting.Ambient = {0, 0, 0};
-	plane.View.Lighting.Direct = {0, 0, 0};
-	// Packed maps: red roughness, green metalness.
-	const auto packed = [](uint8_t roughness) {
-		assets::TextureData map;
-		map.Width = map.Height = 1;
-		map.Format = assets::TextureFormat::RGBA8_LINEAR;
-		for (const uint8_t value : {roughness, uint8_t(255), uint8_t(0), uint8_t(255)})
-			map.Pixels.push_back(std::byte{value});
-		return map;
-	};
-	REQUIRE(plane.Fixture.Render.AddTexture(core::Name("smooth"), packed(13)));
-	REQUIRE(plane.Fixture.Render.AddTexture(core::Name("rough"), packed(255)));
-	// Uploads land with a frame.
-	(void)plane.Capture();
-	const glm::quat up = glm::angleAxis(-1.5707963f, glm::vec3(1, 0, 0));
-	const glm::quat down = glm::angleAxis(1.5707963f, glm::vec3(1, 0, 0));
-	auto light = Panel({0, 3, -8}, {3, 3}, down, {0, 0, 0}, 2);
-	light.EmissiveTint = {1, 1, 1};
-	light.EmissiveStrength = 5;
-	const auto floorWith = [&](const char *map) {
-		auto floor = Panel({0, -1, -10}, {30, 30}, up, {0.9f, 0.9f, 0.9f}, 1);
-		floor.PackedPbrMap = core::Name(map);
-		floor.RoughnessChannel = 0;
-		floor.MetalnessChannel = 1;
-		return floor;
-	};
-	// Where the floor mirrors the light: towards (0, -1, -1.6) from the eye.
-	const uint32_t x = 32, y = uint32_t((1.0f + 1.0f / 1.6f) * 0.5f * 64.0f);
-	const auto smooth = Trace(plane, {floorWith("smooth"), light}, 64).Around(x, y, 1);
-	const auto rough = Trace(plane, {floorWith("rough"), light}, 64).Around(x, y, 1);
-	INFO("smooth " << smooth.r << " rough " << rough.r);
-	CHECK(smooth.r > 3.0f * rough.r);
-	CHECK(rough.r > 0.0f);
+	// Path tracing sees an object behind the camera in a mirror.
+	{
+		plane.View.Lighting.Ambient = {1, 1, 1};
+		plane.View.Lighting.Direct = {0, 0, 0};
+		const glm::quat back = glm::angleAxis(3.14159265f, glm::vec3(0, 1, 0));
+		auto mirror = Panel({0, 0, -4}, {4, 4}, glm::quat(1, 0, 0, 0), {1, 1, 1}, 1);
+		mirror.Surface = 0;
+		const auto red = Panel({0, 0, 4}, {10, 10}, back, {1, 0.05f, 0.05f}, 2);
+		const auto with = Trace(plane, {mirror, red}, 48).Around(32, 32);
+		const auto without = Trace(plane, {mirror}, 48).Around(32, 32);
+		INFO("with " << with.r << "," << with.g << " without " << without.r << "," << without.g);
+		CHECK(with.r > 3.0f * with.g);
+		CHECK(std::abs(without.r - without.g) < 0.1f * without.r);
+	}
+	// Path tracing casts a shadow from geometry outside the view.
+	{
+		plane.View.Lighting.Ambient = {0.05f, 0.05f, 0.05f};
+		plane.View.Lighting.Direct = {1, 1, 1};
+		plane.View.Lighting.Direction = core::Vector3{0.0f, -0.5547f, -0.8321f};
+		const glm::quat up = glm::angleAxis(-1.5707963f, glm::vec3(1, 0, 0));
+		const auto floor = Panel({0, -1, -6}, {30, 30}, up, {0.8f, 0.8f, 0.8f}, 1);
+		// Above and behind the camera: never on screen, but between the sun and the floor.
+		const auto roof = Panel({0, 3, 2}, {3, 3}, up, {0.8f, 0.8f, 0.8f}, 2);
+		// Where the roof's shadow falls: (0, -1, -4), a quarter down from the centre.
+		const auto open = Trace(plane, {floor}, 32).Around(32, 40, 2);
+		const auto shaded = Trace(plane, {floor, roof}, 32).Around(32, 40, 2);
+		INFO("open " << open.r << " shaded " << shaded.r);
+		CHECK(shaded.r < 0.5f * open.r);
+	}
+	// Path tracing carries a red wall's colour onto a white floor.
+	{
+		plane.View.Lighting.Ambient = {0.1f, 0.1f, 0.1f};
+		plane.View.Lighting.Direct = {1, 1, 1};
+		plane.View.Lighting.Direction = core::Vector3{0.7071f, -0.7071f, 0.0f};
+		const glm::quat up = glm::angleAxis(-1.5707963f, glm::vec3(1, 0, 0));
+		const glm::quat left = glm::angleAxis(-1.5707963f, glm::vec3(0, 1, 0));
+		const auto floor = Panel({0, -1, -6}, {30, 30}, up, {0.9f, 0.9f, 0.9f}, 1);
+		const auto wall = Panel({2, 1, -6}, {30, 4}, left, {0.9f, 0.05f, 0.05f}, 2);
+		// The floor just beside the wall: (1.6, -1, -4).
+		const uint32_t x = uint32_t((1.6f / 4.0f + 1.0f) * 0.5f * 64.0f),
+					   y = uint32_t((0.25f + 1.0f) * 0.5f * 64.0f);
+		const auto bare = Trace(plane, {floor}, 64).Around(x, y, 1);
+		auto bled = Trace(plane, {floor, wall}, 64).Around(x, y, 1);
+		INFO("bare " << bare.r << "," << bare.g << " bled " << bled.r << "," << bled.g);
+		CHECK(std::abs(bare.r - bare.g) < 0.05f * bare.r);
+		CHECK(bled.r > 1.15f * bled.g);
+		// More samples settle the same picture: the change shrinks as they add up.
+		const glm::vec3 early = bled;
+		const auto later = Trace(plane, {floor, wall}, 64).Around(x, y, 1);
+		const auto latest = Trace(plane, {floor, wall}, 128).Around(x, y, 1);
+		CHECK(engine::render::ReferenceSamples(plane.Fixture.Render) == 64 + 64 + 128);
+		CHECK(glm::length(latest - later) <= glm::length(later - early) + 1e-3f);
+	}
+	// Path tracing reads a part's colour texture.
+	{
+		plane.View.Lighting.Ambient = {1, 1, 1};
+		plane.View.Lighting.Direct = {0, 0, 0};
+		// Left half red, right half blue.
+		assets::TextureData halves;
+		halves.Width = 2;
+		halves.Height = 1;
+		halves.Format = assets::TextureFormat::RGBA8_LINEAR;
+		for (const uint8_t value : {230, 10, 10, 255, 10, 10, 230, 255})
+			halves.Pixels.push_back(std::byte{value});
+		REQUIRE(plane.Fixture.Render.AddTexture(core::Name("halves"), halves));
+		(void)plane.Capture();
+		auto panel = Panel({0, 0, -4}, {4, 4}, glm::quat(1, 0, 0, 0), {1, 1, 1}, 1);
+		panel.Texture = core::Name("halves");
+		const auto traced = Trace(plane, {panel}, 32);
+		const auto left = traced.Around(20, 32), right = traced.Around(44, 32);
+		INFO("left " << left.r << "," << left.b << " right " << right.r << "," << right.b);
+		CHECK(left.r > 4.0f * left.b);
+		CHECK(right.b > 4.0f * right.r);
+	}
+	// Path tracing reflects sharply off a smooth surface and broadly off a rough one.
+	{
+		plane.View.Lighting.Ambient = {0, 0, 0};
+		plane.View.Lighting.Direct = {0, 0, 0};
+		// Packed maps: red roughness, green metalness.
+		const auto packed = [](uint8_t roughness) {
+			assets::TextureData map;
+			map.Width = map.Height = 1;
+			map.Format = assets::TextureFormat::RGBA8_LINEAR;
+			for (const uint8_t value : {roughness, uint8_t(255), uint8_t(0), uint8_t(255)})
+				map.Pixels.push_back(std::byte{value});
+			return map;
+		};
+		REQUIRE(plane.Fixture.Render.AddTexture(core::Name("smooth"), packed(13)));
+		REQUIRE(plane.Fixture.Render.AddTexture(core::Name("rough"), packed(255)));
+		// Uploads land with a frame.
+		(void)plane.Capture();
+		const glm::quat up = glm::angleAxis(-1.5707963f, glm::vec3(1, 0, 0));
+		const glm::quat down = glm::angleAxis(1.5707963f, glm::vec3(1, 0, 0));
+		auto light = Panel({0, 3, -8}, {3, 3}, down, {0, 0, 0}, 2);
+		light.EmissiveTint = {1, 1, 1};
+		light.EmissiveStrength = 5;
+		const auto floorWith = [&](const char *map) {
+			auto floor = Panel({0, -1, -10}, {30, 30}, up, {0.9f, 0.9f, 0.9f}, 1);
+			floor.PackedPbrMap = core::Name(map);
+			floor.RoughnessChannel = 0;
+			floor.MetalnessChannel = 1;
+			return floor;
+		};
+		// Where the floor mirrors the light: towards (0, -1, -1.6) from the eye.
+		const uint32_t x = 32, y = uint32_t((1.0f + 1.0f / 1.6f) * 0.5f * 64.0f);
+		const auto smooth = Trace(plane, {floorWith("smooth"), light}, 64).Around(x, y, 1);
+		const auto rough = Trace(plane, {floorWith("rough"), light}, 64).Around(x, y, 1);
+		INFO("smooth " << smooth.r << " rough " << rough.r);
+		CHECK(smooth.r > 3.0f * rough.r);
+		CHECK(rough.r > 0.0f);
+	}
 }
 
 TEST_CASE("a UDIM tile whose graph output is not ready draws the default", "[render][gpu][udim][.]") {
