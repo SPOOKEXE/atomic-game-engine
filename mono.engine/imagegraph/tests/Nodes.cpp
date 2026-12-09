@@ -304,130 +304,135 @@ TEST_CASE("mesh attributes rasterize into a UDIM tile with padding", "[imagegrap
 	CHECK(diagnostic.Node == "result");
 }
 
-TEST_CASE("mesh capsules give the raster's bytes in plain and channel modes", "[imagegraph][nodes]") {
-	// A unit quad in tile 1 lying in the xy plane, with a value ramp in channel 2.
-	MeshAttributeData quad;
-	quad.UVs = {{1, 0}, {1.999f, 0}, {1.999f, 1}, {1, 1}};
-	quad.Positions = {{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}};
-	quad.Values = {{0, 0, 0, 0}, {1, 0, 0, 0}, {1, 0, 0, 0}, {0.5f, 0, 0, 0}};
-	quad.Indices = {0, 1, 2, 0, 2, 3};
-	MeshCapsules node;
-	node.Width = node.Height = 32;
-	node.Mesh = "editable-mesh://7";
-	node.Tile = 1;
-	node.ValueAttribute = 2;
-	node.Capsules = {{0.1, 0.2, 0, 0.9, 0.7, 0, 0.15, 1, 1}, {0.5, 0.1, 0, 0.5, 0.9, 0, 0.1, 0.6, 0}};
-	node.Kinds = {{-0.5, 0.2, 0.3}, {0.8, 0.6, -0.4}};
-	node.Cell = 0.25;
-	const auto meshes = [&](const MeshAttribute &asked, MeshAttributeData &out, std::string &) {
-		CHECK(asked.Mesh == "editable-mesh://7");
-		out = quad;
-		if (asked.Attribute != 2) out.Values.clear();
-		return true;
-	};
-	// The same inputs packed for the raster directly, over the fill the node starts from.
-	const auto direct = [&](const MeshCapsules &capsules) {
-		std::vector<std::byte> streams, values, rows, kinds;
-		const auto put = [](std::vector<std::byte> &bytes, auto value) {
-			const size_t at = bytes.size();
-			bytes.resize(at + sizeof(value));
-			std::memcpy(bytes.data() + at, &value, sizeof(value));
+TEST_CASE(
+	"mesh capsules give the raster's bytes in plain and channel modes and refuse what has no row",
+	"[imagegraph][nodes]"
+) {
+	{
+		// A unit quad in tile 1 lying in the xy plane, with a value ramp in channel 2.
+		MeshAttributeData quad;
+		quad.UVs = {{1, 0}, {1.999f, 0}, {1.999f, 1}, {1, 1}};
+		quad.Positions = {{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}};
+		quad.Values = {{0, 0, 0, 0}, {1, 0, 0, 0}, {1, 0, 0, 0}, {0.5f, 0, 0, 0}};
+		quad.Indices = {0, 1, 2, 0, 2, 3};
+		MeshCapsules node;
+		node.Width = node.Height = 32;
+		node.Mesh = "editable-mesh://7";
+		node.Tile = 1;
+		node.ValueAttribute = 2;
+		node.Capsules = {{0.1, 0.2, 0, 0.9, 0.7, 0, 0.15, 1, 1}, {0.5, 0.1, 0, 0.5, 0.9, 0, 0.1, 0.6, 0}};
+		node.Kinds = {{-0.5, 0.2, 0.3}, {0.8, 0.6, -0.4}};
+		node.Cell = 0.25;
+		const auto meshes = [&](const MeshAttribute &asked, MeshAttributeData &out, std::string &) {
+			CHECK(asked.Mesh == "editable-mesh://7");
+			out = quad;
+			if (asked.Attribute != 2) out.Values.clear();
+			return true;
 		};
-		engine::core::raster::SurfaceStreams layout{0, 2, 24, 40, 72};
-		for (const uint32_t index : quad.Indices)
-			put(streams, index);
-		for (uint32_t vertex = 0; vertex < 4; ++vertex)
-			put(streams, vertex);
-		for (const auto &uv : quad.UVs)
-			put(streams, uv[0]), put(streams, uv[1]);
-		for (const auto &position : quad.Positions)
-			put(streams, position[0]), put(streams, position[1]), put(streams, position[2]);
-		for (const auto &value : quad.Values)
-			put(values, capsules.ValueAttribute < 0 ? 0.0f : value[0]);
-		for (const auto &capsule : capsules.Capsules)
-			for (const double number : capsule)
-				put(rows, float(number));
-		for (const auto &kind : capsules.Kinds)
-			for (const double number : kind)
-				put(kinds, number);
-		std::vector<std::byte> pixels(32 * 32 * 4, std::byte{0});
-		if (!capsules.Channels)
-			for (size_t pixel = 0; pixel < 32 * 32; ++pixel)
-				pixels[pixel * 4] = pixels[pixel * 4 + 2] = std::byte{128};
-		REQUIRE(
-			engine::core::raster::Capsules(
-				pixels,
-				32,
-				32,
-				1,
-				streams,
-				layout,
-				values,
-				rows,
-				uint32_t(capsules.Capsules.size()),
-				kinds,
-				capsules.Cell,
-				capsules.Channels
-			)
+		// The same inputs packed for the raster directly, over the fill the node starts from.
+		const auto direct = [&](const MeshCapsules &capsules) {
+			std::vector<std::byte> streams, values, rows, kinds;
+			const auto put = [](std::vector<std::byte> &bytes, auto value) {
+				const size_t at = bytes.size();
+				bytes.resize(at + sizeof(value));
+				std::memcpy(bytes.data() + at, &value, sizeof(value));
+			};
+			engine::core::raster::SurfaceStreams layout{0, 2, 24, 40, 72};
+			for (const uint32_t index : quad.Indices)
+				put(streams, index);
+			for (uint32_t vertex = 0; vertex < 4; ++vertex)
+				put(streams, vertex);
+			for (const auto &uv : quad.UVs)
+				put(streams, uv[0]), put(streams, uv[1]);
+			for (const auto &position : quad.Positions)
+				put(streams, position[0]), put(streams, position[1]), put(streams, position[2]);
+			for (const auto &value : quad.Values)
+				put(values, capsules.ValueAttribute < 0 ? 0.0f : value[0]);
+			for (const auto &capsule : capsules.Capsules)
+				for (const double number : capsule)
+					put(rows, float(number));
+			for (const auto &kind : capsules.Kinds)
+				for (const double number : kind)
+					put(kinds, number);
+			std::vector<std::byte> pixels(32 * 32 * 4, std::byte{0});
+			if (!capsules.Channels)
+				for (size_t pixel = 0; pixel < 32 * 32; ++pixel)
+					pixels[pixel * 4] = pixels[pixel * 4 + 2] = std::byte{128};
+			REQUIRE(
+				engine::core::raster::Capsules(
+					pixels,
+					32,
+					32,
+					1,
+					streams,
+					layout,
+					values,
+					rows,
+					uint32_t(capsules.Capsules.size()),
+					kinds,
+					capsules.Cell,
+					capsules.Channels
+				)
+			);
+			return pixels;
+		};
+		const Image plain = Run(One(node), {}, meshes);
+		CHECK(plain.Pixels == direct(node));
+		CHECK(At(plain, 31, 31) != Rgba{128, 0, 128, 0});
+
+		node.ValueAttribute = -1;
+		node.Channels = true;
+		const Image channels = Run(One(node), {}, meshes);
+		CHECK(channels.Pixels == direct(node));
+		CHECK(At(channels, 0, 0) == Rgba{0, 0, 0, 0});
+
+		// The rows survive a project round trip and a binding's text spelling.
+		std::string text;
+		Diagnostic diagnostic;
+		REQUIRE(Write(One(node), text, diagnostic));
+		Document read;
+		REQUIRE(Read(text, read, diagnostic));
+		CHECK(std::get<MeshCapsules>(read.Nodes[0].Value).Capsules == node.Capsules);
+		Operation operation = node;
+		REQUIRE(SetProperty(operation, "kinds", InputValue(std::string("0 0.5 1; 1 1 0"))));
+		CHECK(
+			std::get<MeshCapsules>(operation).Kinds ==
+			std::vector<std::array<double, 3>>{{0, 0.5, 1}, {1, 1, 0}}
 		);
-		return pixels;
-	};
-	const Image plain = Run(One(node), {}, meshes);
-	CHECK(plain.Pixels == direct(node));
-	CHECK(At(plain, 31, 31) != Rgba{128, 0, 128, 0});
+		CHECK_FALSE(SetProperty(operation, "kinds", InputValue(std::string("0 0.5"))));
+	}
+	{
+		MeshCapsules node;
+		node.Width = node.Height = 8;
+		node.Capsules = {{0, 0, 0, 1, 0, 0, 0.5, 1, 2}};
+		node.Kinds = {{1, 1, 1}};
+		Document document = One(node);
+		Plan plan;
+		Diagnostic diagnostic;
+		CHECK_FALSE(Compile(document, plan, diagnostic));
+		CHECK(diagnostic.Message == "every capsule kind needs a row in kinds");
 
-	node.ValueAttribute = -1;
-	node.Channels = true;
-	const Image channels = Run(One(node), {}, meshes);
-	CHECK(channels.Pixels == direct(node));
-	CHECK(At(channels, 0, 0) == Rgba{0, 0, 0, 0});
+		node.Channels = true;
+		node.Capsules[0][8] = 4;
+		CHECK_FALSE(Compile(One(node), plan, diagnostic));
+		CHECK(diagnostic.Message == "capsule kinds must be channels 0 to 3");
 
-	// The rows survive a project round trip and a binding's text spelling.
-	std::string text;
-	Diagnostic diagnostic;
-	REQUIRE(Write(One(node), text, diagnostic));
-	Document read;
-	REQUIRE(Read(text, read, diagnostic));
-	CHECK(std::get<MeshCapsules>(read.Nodes[0].Value).Capsules == node.Capsules);
-	Operation operation = node;
-	REQUIRE(SetProperty(operation, "kinds", InputValue(std::string("0 0.5 1; 1 1 0"))));
-	CHECK(
-		std::get<MeshCapsules>(operation).Kinds == std::vector<std::array<double, 3>>{{0, 0.5, 1}, {1, 1, 0}}
-	);
-	CHECK_FALSE(SetProperty(operation, "kinds", InputValue(std::string("0 0.5"))));
-}
-
-TEST_CASE("mesh capsules refuse a kind without a row and a channel past alpha", "[imagegraph][nodes]") {
-	MeshCapsules node;
-	node.Width = node.Height = 8;
-	node.Capsules = {{0, 0, 0, 1, 0, 0, 0.5, 1, 2}};
-	node.Kinds = {{1, 1, 1}};
-	Document document = One(node);
-	Plan plan;
-	Diagnostic diagnostic;
-	CHECK_FALSE(Compile(document, plan, diagnostic));
-	CHECK(diagnostic.Message == "every capsule kind needs a row in kinds");
-
-	node.Channels = true;
-	node.Capsules[0][8] = 4;
-	CHECK_FALSE(Compile(One(node), plan, diagnostic));
-	CHECK(diagnostic.Message == "capsule kinds must be channels 0 to 3");
-
-	// A value channel the mesh lacks refuses at evaluation with no image.
-	node.Capsules[0][8] = 3;
-	node.ValueAttribute = 1;
-	document = One(node);
-	REQUIRE(Compile(document, plan, diagnostic));
-	const auto meshes = [](const MeshAttribute &, MeshAttributeData &out, std::string &) {
-		out.UVs = {{0, 0}, {1, 0}, {0, 1}};
-		out.Positions = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}};
-		out.Indices = {0, 1, 2};
-		return true;
-	};
-	Image image;
-	CHECK_FALSE(EvaluateWith(document, plan, {}, {{}, meshes}, image, diagnostic));
-	CHECK(diagnostic.Node == "result");
-	CHECK(image.Pixels.empty());
+		// A value channel the mesh lacks refuses at evaluation with no image.
+		node.Capsules[0][8] = 3;
+		node.ValueAttribute = 1;
+		document = One(node);
+		REQUIRE(Compile(document, plan, diagnostic));
+		const auto meshes = [](const MeshAttribute &, MeshAttributeData &out, std::string &) {
+			out.UVs = {{0, 0}, {1, 0}, {0, 1}};
+			out.Positions = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}};
+			out.Indices = {0, 1, 2};
+			return true;
+		};
+		Image image;
+		CHECK_FALSE(EvaluateWith(document, plan, {}, {{}, meshes}, image, diagnostic));
+		CHECK(diagnostic.Node == "result");
+		CHECK(image.Pixels.empty());
+	}
 }
 
 TEST_CASE("a rest-position voronoi bakes the same cells at 1K and 4K", "[imagegraph][nodes][slow]") {
