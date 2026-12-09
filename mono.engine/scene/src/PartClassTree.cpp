@@ -10,6 +10,49 @@
 namespace engine::scene {
 
 	namespace part_detail {
+		// What each Lighting effect property does, shown when Studio's name
+		// cell is hovered. Applied by `RegisterTree` after the declarations.
+		constexpr ecs::PropertyDoc BLOOM_EFFECT_PROPERTY_DOCS[] = {
+			{"Intensity", "Glow strength, 0 to 100; 0 turns bloom off."},
+			{"Threshold", "HDR brightness above which pixels glow."},
+			{"Radius", "How far the glow spreads, in screen pixels, 0 to 128."},
+			{"Enabled", "Whether this effect applies; the first one under Lighting wins even when off."},
+		};
+
+		constexpr ecs::PropertyDoc DEPTH_OF_FIELD_EFFECT_PROPERTY_DOCS[] = {
+			{"Intensity", "Blur strength, 0 to 1; 0 turns the blur off."},
+			{"FocusDistance", "Camera distance to the middle of the sharp range, in studs."},
+			{"FocusRange", "Sharp distance either side of FocusDistance, in studs."},
+			{"Radius", "Blur size, in screen pixels, 0 to 128."},
+			{"Enabled", "Whether this effect applies; the first one under Lighting wins even when off."},
+		};
+
+		constexpr ecs::PropertyDoc GOD_RAYS_EFFECT_PROPERTY_DOCS[] = {
+			{"Intensity", "Strength of the light shafts from the sun, 0 to 100; 0 turns them off."},
+			{"Threshold", "HDR brightness above which sampled pixels make shafts."},
+			{"Radius", "Longest shaft, in screen pixels, 0 to 512."},
+			{"Enabled", "Whether this effect applies; the first one under Lighting wins even when off."},
+		};
+
+		constexpr ecs::PropertyDoc FOG_EFFECT_PROPERTY_DOCS[] = {
+			{"Color", "Fog colour at full strength."},
+			{"Start", "Camera distance where fog begins, in studs."},
+			{"End", "Camera distance where fog reaches full strength, in studs."},
+			{"Enabled", "Whether this effect applies; the first one under Lighting wins even when off."},
+		};
+
+		constexpr ecs::PropertyDoc STARS_EFFECT_PROPERTY_DOCS[] = {
+			{"Enabled", "Whether this effect applies; the first one under Lighting wins even when off."},
+			{"Density", "Share of the sky that holds a star, 0 to 1."},
+			{"Size", "Star radius in screen pixels, 0.5 to 8."},
+			{"Brightness", "HDR brightness of a star's core, 0 to 20."},
+			{"Color", "Base star colour."},
+			{"ColorVariation", "How far each star's tint drifts warm or cool, 0 to 1."},
+			{"Twinkle", "How much each star flickers over time, 0 to 1."},
+			{"HorizonFade", "Sine of the elevation below which stars fade towards the horizon, 0 to 0.5."},
+			{"Seed", "Seed that picks the star layout."},
+		};
+
 		// The class tree, built once for the process.
 		//
 		// A function-local static, so the tree exists before the first caller
@@ -879,6 +922,10 @@ namespace engine::scene {
 			ecs::Classes::Property<&FogEffect::Start>(fogEffect, "Start");
 			ecs::Classes::Property<&FogEffect::End>(fogEffect, "End");
 			ecs::Classes::Property<&FogEffect::Enabled>(fogEffect, "Enabled");
+			ecs::Classes::Document(bloomEffect, BLOOM_EFFECT_PROPERTY_DOCS);
+			ecs::Classes::Document(depthOfFieldEffect, DEPTH_OF_FIELD_EFFECT_PROPERTY_DOCS);
+			ecs::Classes::Document(godRaysEffect, GOD_RAYS_EFFECT_PROPERTY_DOCS);
+			ecs::Classes::Document(fogEffect, FOG_EFFECT_PROPERTY_DOCS);
 			for (const ecs::ClassId effect : {bloomEffect, depthOfFieldEffect, godRaysEffect, fogEffect}) {
 				TagDeclaredProperties(effect, core::Name("Rendering"));
 				TagProperty(effect, "Enabled", "Behavior");
@@ -908,6 +955,7 @@ namespace engine::scene {
 			ecs::Classes::ClampedProperty<&StarsEffect::Twinkle, 0.0f, 1.0f>(starsEffect, "Twinkle");
 			ecs::Classes::ClampedProperty<&StarsEffect::HorizonFade, 0.0f, 0.5f>(starsEffect, "HorizonFade");
 			ecs::Classes::Property<&StarsEffect::Seed>(starsEffect, "Seed");
+			ecs::Classes::Document(starsEffect, STARS_EFFECT_PROPERTY_DOCS);
 			TagDeclaredProperties(starsEffect, core::Name("Rendering"));
 			TagProperty(starsEffect, "Enabled", "Behavior");
 			TagProperty(starsEffect, "Color", "Lighting");
