@@ -824,6 +824,8 @@ namespace engine::render {
 			objects = FoldPresentationObject(objects, view.RainSeconds);
 			objects = FoldPresentationObject(objects, view.RainMillimetresPerHour);
 			objects = FoldPresentationObject(objects, view.RainExposureExtentMetres);
+			// Deformer springs and filters move on the world clock alone.
+			if (!view.MeshDeformers.empty()) objects = FoldPresentationObject(objects, view.DeformSeconds);
 			// GroundGrid has padding after Enabled. Hash its visible fields so a
 			// fresh View with identical authored values keeps the same cache key.
 			objects = FoldGroundGrid(objects, view.Grid);
