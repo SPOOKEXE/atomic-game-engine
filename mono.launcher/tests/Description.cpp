@@ -33,7 +33,7 @@ namespace {
 	})";
 }
 
-TEST_CASE("a described program yields its two surfaces", "[launcher]") {
+TEST_CASE("a described program yields its two surfaces, found by name", "[launcher]") {
 	std::string failure;
 	const auto description = ParseDescription(GOOD, failure);
 
@@ -52,6 +52,16 @@ TEST_CASE("a described program yields its two surfaces", "[launcher]") {
 
 	CHECK(description->Settings[0].Kind == "boolean");
 	CHECK(description->Settings[0].Default == "false");
+
+	// Options and settings can be looked up by name. The settings tab draws
+	// its rows from the form and its kinds from here, so the two are joined by
+	// name on every frame.
+	REQUIRE(description->Option("game") != nullptr);
+	CHECK(description->Option("game")->ValueName == "PATH");
+	CHECK(description->Option("no-such-option") == nullptr);
+	REQUIRE(description->Setting("content.gif") != nullptr);
+	CHECK(description->Setting("content.gif")->Kind == "boolean");
+	CHECK(description->Setting("content.svg") == nullptr);
 }
 
 TEST_CASE("generated option descriptions survive registration and parse as launcher JSON", "[launcher]") {
@@ -78,28 +88,6 @@ TEST_CASE("generated option descriptions survive registration and parse as launc
 	CHECK(option->TakesValue);
 	CHECK(option->ValueName == "PORT");
 	CHECK(option->Description == expectedDescription);
-}
-
-TEST_CASE("options can be looked up by name", "[launcher]") {
-	std::string failure;
-	const auto description = ParseDescription(GOOD, failure);
-	REQUIRE(description.has_value());
-
-	REQUIRE(description->Option("game") != nullptr);
-	CHECK(description->Option("game")->ValueName == "PATH");
-	CHECK(description->Option("no-such-option") == nullptr);
-}
-
-TEST_CASE("settings can be looked up by name", "[launcher]") {
-	std::string failure;
-	const auto description = ParseDescription(GOOD, failure);
-	REQUIRE(description.has_value());
-
-	// The settings tab draws its rows from the form and its kinds from here,
-	// so the two are joined by name on every frame.
-	REQUIRE(description->Setting("content.gif") != nullptr);
-	CHECK(description->Setting("content.gif")->Kind == "boolean");
-	CHECK(description->Setting("content.svg") == nullptr);
 }
 
 TEST_CASE("output that is not an object is refused with a reason", "[launcher]") {
@@ -131,7 +119,7 @@ TEST_CASE("an object with no options is a program too old to launch", "[launcher
 	CHECK(failure.find("older") != std::string::npos);
 }
 
-TEST_CASE("a missing settings array is empty rather than fatal", "[launcher]") {
+TEST_CASE("a missing settings array is empty and a nameless option is dropped", "[launcher]") {
 	std::string failure;
 	const auto description =
 		ParseDescription(R"({"program": "t", "options": [{"name": "a", "takesValue": false}]})", failure);
@@ -141,17 +129,15 @@ TEST_CASE("a missing settings array is empty rather than fatal", "[launcher]") {
 	REQUIRE(description.has_value());
 	CHECK(description->Settings.empty());
 	CHECK(description->Options.size() == 1);
-}
 
-TEST_CASE("an option with no name is dropped rather than emitted", "[launcher]") {
-	std::string failure;
-	const auto description = ParseDescription(
+	// An option with no name is dropped rather than emitted.
+	const auto nameless = ParseDescription(
 		R"({"options": [{"takesValue": true}, {"name": "keep", "takesValue": false}]})", failure
 	);
 
 	// A nameless row would become `--` on a command line, which the child's own
 	// parser reads as "end of options" and everything after it as positional.
-	REQUIRE(description.has_value());
-	REQUIRE(description->Options.size() == 1);
-	CHECK(description->Options[0].Name == "keep");
+	REQUIRE(nameless.has_value());
+	REQUIRE(nameless->Options.size() == 1);
+	CHECK(nameless->Options[0].Name == "keep");
 }
