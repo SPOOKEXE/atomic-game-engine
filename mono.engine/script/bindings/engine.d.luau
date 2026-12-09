@@ -725,6 +725,9 @@ end
 declare extern type Enum_ClothEdge extends EnumItem with
 end
 
+declare extern type Enum_ClothSolver extends EnumItem with
+end
+
 declare extern type Enum_ClothStretchMode extends EnumItem with
 end
 
@@ -1095,6 +1098,10 @@ declare Enum: {
 		Top: Enum_ClothEdge,
 		Left: Enum_ClothEdge,
 		Right: Enum_ClothEdge,
+	},
+	ClothSolver: {
+		XPBD: Enum_ClothSolver,
+		VBD: Enum_ClothSolver,
 	},
 	ClothStretchMode: {
 		Fixed: Enum_ClothStretchMode,
@@ -3125,6 +3132,7 @@ declare extern type ClothGroup extends Instance with
 	PushParts: boolean
 	SelfCollision: boolean
 	ShowParticles: boolean
+	Solver: Enum_ClothSolver
 	Substeps: number
 	TeleportDistance: number
 	TeleportMode: Enum_DeformTeleportMode
@@ -3303,6 +3311,7 @@ declare extern type MeshCloth extends Instance with
 	Rigidity: number
 	SelfCollision: boolean
 	ShowParticles: boolean
+	Solver: Enum_ClothSolver
 	Substeps: number
 	TearStretch: number
 	TeleportDistance: number

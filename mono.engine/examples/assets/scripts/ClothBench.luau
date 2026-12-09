@@ -40,7 +40,13 @@
 --             patch sewn to its end, hang still, then the ball spins up to
 --             two turns a second and they fly out, and it slows again: seen
 --             from above, how far the strips stretch when flung
-----   turntable a post spun at two turns a second, reversing every two
+--   wring     two towels one over the other, held at both ends by handles
+--             that turn opposite ways a turn and a half each (three between
+--             them) while coming in, then back: whether a particle of one
+--             ever gets to the wrong side of the other's faces
+--   flag storm a flag on a pole and a sheet on a line in gusting wind whose
+--             direction turns, for minutes: whether anything blows up
+--   turntable a post spun at two turns a second, reversing every two
 --             seconds, with a skirt (a MeshCloth cone pinned at its waist)
 --             and a fringe of sixteen ClothStrands on a ring below it; every
 --             four seconds the inertia block changes: the post's turn carried
@@ -53,10 +59,13 @@
 -- Run with `client --script examples/scripts/ClothBench.luau`. `VIEW` picks
 -- the camera: "overview" or a station's name. `SHOW_PARTICLES` draws every
 -- simulated particle as a sphere of the size it collides at (white free, red
--- pinned, yellow touching), so clipping between them shows.
+-- pinned, yellow touching), so clipping between them shows. `SOLVER` steps
+-- every station's cloth with XPBD or VBD.
 
 local VIEW = "overview"
 local SHOW_PARTICLES = true
+local SOLVER = "XPBD"
+local SOLVER_ENUM = if SOLVER == "VBD" then Enum.ClothSolver.VBD else Enum.ClothSolver.XPBD
 -- Only simulate what is near the viewed station, so a run studying one
 -- station is not slowed by the rest.
 local FOCUS = false
@@ -627,6 +636,126 @@ local function SpinRate(t: number): number
 	return SPIN_TOP * (15 - c) / 3
 end
 local spinAngle = 0
+
+-- Wring: two towels one over the other between two handles that turn
+-- opposite ways about the towels' length.
+local WRING = Vector3.new(-42, 0, 14)
+local WRING_AXIS = WRING + Vector3.new(0, 6, 0)
+local WRING_LENGTH, WRING_WIDTH, WRING_APART = 8, 0.8, 0.2
+local WRING_COLUMNS, WRING_ROWS = 32, 5
+local wringGroup = Group("Wring")
+wringGroup.SelfCollision = true
+wringGroup.CollideWithParts = false
+wringGroup.CollisionMode = Enum.ClothCollisionMode.Point
+wringGroup.Thickness = 0.04
+wringGroup.Substeps = 8
+wringGroup.Iterations = 2
+local wringHands: { Part } = {}
+for side = -1, 1, 2 do
+	local hand = Handle(`WringHand{side}`, WRING_AXIS + Vector3.new(side * WRING_LENGTH / 2 * 0.95, 0, 0))
+	hand.Size = Vector3.new(0.3, 0.6, WRING_WIDTH + 0.3)
+	table.insert(wringHands, hand)
+end
+local towels: { ClothLattice } = {}
+for k, colour in { Color3.fromRGB(240, 240, 235), Color3.fromRGB(80, 160, 230) } do
+	local towel = Lattice(wringGroup, `Towel{k}`, CFrame.new(WRING_AXIS + Vector3.new(0, (k - 1.5) * WRING_APART, 0)) * FLAT, Vector2.new(WRING_LENGTH, WRING_WIDTH), Vector2.new(WRING_COLUMNS, WRING_ROWS), colour)
+	towel.Mass = 0.5
+	towel.Elasticity = 0.05
+	towel.Rigidity = 0.1
+	Edge(towel, Enum.ClothEdge.Left, wringHands[1])
+	Edge(towel, Enum.ClothEdge.Right, wringHands[2])
+	table.insert(towels, towel)
+end
+-- Handle `side` (-1 left, 1 right) at `t`: hangs for a second, then turns a
+-- turn and a half (its own way) over three seconds while coming in from 95%
+-- to 65% of the towels' length apart, then back over three; every eight.
+local function WringHand(side: number, t: number): CFrame
+	local turning = math.clamp(t % 8 - 1, 0, 6)
+	local share = if turning < 3 then turning / 3 else 2 - turning / 3
+	local eased = 0.5 - 0.5 * math.cos(share * math.pi)
+	local at = WRING_AXIS + Vector3.new(side * WRING_LENGTH / 2 * (0.95 - 0.3 * eased), 0, 0)
+	return CFrame.new(at) * CFrame.Angles(side * 1.5 * 2 * math.pi * eased, 0, 0)
+end
+-- Particles of one towel that crossed a face of the other since the last
+-- look: each particle over a face (its projection inside it) and near it
+-- notes its side in `now`, and is counted when it was over the same face at
+-- the last look and on the other side, as the deform tests count. A particle
+-- that went round the other towel's edge was not over the face in between.
+local wringSides: { [string]: boolean } = {}
+local wringCrossed = 0
+local function WringCrossings(a: { Vector3 }, b: { Vector3 }, tag: string, band: number, now: { [string]: boolean }): number
+	local crossed = 0
+	for r = 0, WRING_ROWS - 2 do
+		for c = 0, WRING_COLUMNS - 2 do
+			local i = r * WRING_COLUMNS + c + 1
+			for t, corners in { { i, i + 1, i + WRING_COLUMNS + 1 }, { i, i + WRING_COLUMNS + 1, i + WRING_COLUMNS } } do
+				local p0, p1, p2 = b[corners[1]], b[corners[2]], b[corners[3]]
+				local n = (p1 - p0):Cross(p2 - p0)
+				local area = n:Dot(n)
+				if area < 1e-12 then
+					continue
+				end
+				local low = Vector3.new(math.min(p0.X, p1.X, p2.X), math.min(p0.Y, p1.Y, p2.Y), math.min(p0.Z, p1.Z, p2.Z)) - Vector3.one * band
+				local high = Vector3.new(math.max(p0.X, p1.X, p2.X), math.max(p0.Y, p1.Y, p2.Y), math.max(p0.Z, p1.Z, p2.Z)) + Vector3.one * band
+				for j, p in a do
+					if p.X < low.X or p.X > high.X or p.Y < low.Y or p.Y > high.Y or p.Z < low.Z or p.Z > high.Z then
+						continue
+					end
+					local d = (p - p0):Dot(n) / math.sqrt(area)
+					if math.abs(d) > band then
+						continue
+					end
+					local q = p - n * ((p - p0):Dot(n) / area)
+					local u = (p1 - q):Cross(p2 - q):Dot(n) / area
+					local v = (p2 - q):Cross(p0 - q):Dot(n) / area
+					if u < 0 or v < 0 or u + v > 1 then
+						continue
+					end
+					local key = `{tag}{j}:{i}:{t}`
+					local was = wringSides[key]
+					if was ~= nil and was ~= (d > 0) then
+						crossed += 1
+					end
+					now[key] = d > 0
+				end
+			end
+		end
+	end
+	return crossed
+end
+
+-- Flag storm: a flag on a pole and a sheet hung from a line, in wind that
+-- gusts and turns.
+local FLAG = Vector3.new(44, 0, 14)
+local flagGroup = Group("FlagStorm")
+flagGroup.CollisionMode = Enum.ClothCollisionMode.Point
+flagGroup.Substeps = 8
+flagGroup.Iterations = 2
+flagGroup.WindDrag = 2
+Block("FlagPole", FLAG + Vector3.new(-4, 4, 0), Vector3.new(0.3, 8, 0.3), IRON)
+local flagMast = Handle("FlagMast", FLAG + Vector3.new(-4, 6.5, 0))
+local flag = Lattice(flagGroup, "Flag", CFrame.new(FLAG + Vector3.new(-2, 6.5, 0)), Vector2.new(4, 2.5), Vector2.new(24, 16), Color3.fromRGB(220, 60, 60))
+flag.Elasticity = 0.05
+flag.Mass = 0.5
+Edge(flag, Enum.ClothEdge.Left, flagMast)
+for side = -1, 1, 2 do
+	Block(`SheetPost{side}`, FLAG + Vector3.new(4 + side * 3.2, 4, 0), Vector3.new(0.3, 8, 0.3), IRON)
+end
+local sheetLine = Handle("SheetLine", FLAG + Vector3.new(4, 7.8, 0))
+sheetLine.Size = Vector3.new(6.4, 0.1, 0.1)
+local stormSheet = Lattice(flagGroup, "StormSheet", CFrame.new(FLAG + Vector3.new(4, 4.8, 0)), Vector2.new(6, 6), Vector2.new(24, 24), Color3.fromRGB(240, 220, 150))
+stormSheet.Elasticity = 0.1
+stormSheet.Mass = 1.5
+Edge(stormSheet, Enum.ClothEdge.Top, sheetLine)
+-- The wind at `t`: its direction turns round once a minute; its speed gusts
+-- between 10 and 70 studs a second on two overlapping beats.
+local function StormWind(t: number): Vector3
+	local turn = t * 2 * math.pi / 60
+	local gust = 40 + 20 * math.sin(t * 1.7) + 10 * math.sin(t * 4.3 + 1)
+	return Vector3.new(math.cos(turn), 0.15 * math.sin(t * 0.9), math.sin(turn)) * gust
+end
+local stormLast: { [ClothLattice]: { Vector3 } } = {}
+local stormEnergy, stormFarthest, stormBroken = 0, 0, false
 
 -- Turntable: a post spun at two turns a second, reversing every two
 -- seconds, a skirt round its top and a fringe of strands on a ring below.
@@ -1316,6 +1445,62 @@ RunService.Heartbeat:Connect(function(dt: number)
 	shot.Position = NET_CENTRE + Vector3.new(0, 0, math.max(SHOT_FROM - since * speed, -SHOT_FROM))
 end)
 
+-- The wring and flag storm stations' own heartbeat and measures.
+local stationElapsed, stationMeasured, wringFrame = 0, 0, 0
+RunService.Heartbeat:Connect(function(dt: number)
+	stationElapsed += dt
+	for k, hand in wringHands do
+		hand.CFrame = WringHand(if k == 1 then -1 else 1, stationElapsed)
+	end
+	-- Every other frame, so a crossing still shows as a change of side.
+	wringFrame += 1
+	if wringFrame % 2 == 0 then
+		local a, b = towels[1]:GetParticles(), towels[2]:GetParticles()
+		if #a == WRING_COLUMNS * WRING_ROWS and #b == #a then
+			local now = {}
+			wringCrossed += WringCrossings(a, b, "a", 0.16, now) + WringCrossings(b, a, "b", 0.16, now)
+			wringSides = now
+		end
+	end
+
+	flagGroup.Wind = StormWind(stationElapsed)
+	stormEnergy, stormFarthest = 0, 0
+	for _, lattice in { flag, stormSheet } do
+		local now = lattice:GetParticles()
+		local last = stormLast[lattice]
+		local mass = lattice.Mass / math.max(#now, 1)
+		for i, p in now do
+			if p ~= p or p.Magnitude > 1e6 then
+				stormBroken = true
+			end
+			stormFarthest = math.max(stormFarthest, (p - FLAG).Magnitude)
+			if last and last[i] and dt > 0 then
+				local v = (p - last[i]) / dt
+				stormEnergy += 0.5 * mass * v:Dot(v)
+			end
+		end
+		stormLast[lattice] = now
+	end
+
+	if stationElapsed - stationMeasured > 2 then
+		stationMeasured = stationElapsed
+		local towelStretch = 0
+		for _, towel in towels do
+			towelStretch = math.max(towelStretch, (Strain(towel, WRING_COLUMNS, WRING_ROWS, WRING_LENGTH / (WRING_COLUMNS - 1), WRING_WIDTH / (WRING_ROWS - 1))))
+		end
+		print(`wring ({SOLVER}): {wringCrossed} particles crossed the other towel so far, largest stretch {string.format("%.1f", towelStretch * 100)}%`)
+		local wind = StormWind(stationElapsed)
+		print(`flag storm ({SOLVER}): wind {string.format("%.0f", wind.Magnitude)} studs a second toward {string.format("%.0f", math.deg(math.atan2(wind.Z, wind.X)))} degrees, energy {string.format("%.1f", stormEnergy)}, farthest particle {string.format("%.1f", stormFarthest)} from the stand{if stormBroken then ", BLOWN UP" else ""}`)
+	end
+end)
+
+-- Every station's cloth steps with SOLVER.
+for _, item in workspace:GetDescendants() do
+	if item:IsA("ClothGroup") or item:IsA("MeshCloth") then
+		(item :: any).Solver = SOLVER_ENUM
+	end
+end
+
 -- Cameras: the whole bench, or one station close up.
 local VIEWS = {
 	overview = CFrame.lookAt(Vector3.new(0, 26, 50), Vector3.new(0, 3, -4)),
@@ -1326,6 +1511,8 @@ local VIEWS = {
 	metal = CFrame.lookAt(METAL + Vector3.new(0, 8, 15), METAL + Vector3.new(0, 2.5, 0)),
 	soft = CFrame.lookAt(SOFT + Vector3.new(4, 9, -20), SOFT + Vector3.new(0, 6, 0)),
 	spinner = CFrame.lookAt(SPIN_CENTRE + Vector3.new(0, 16, 0.01), SPIN_CENTRE),
+	wring = CFrame.lookAt(WRING_AXIS + Vector3.new(3, 2.5, 8), WRING_AXIS),
+	["flag storm"] = CFrame.lookAt(FLAG + Vector3.new(2, 8, 18), FLAG + Vector3.new(1, 5, 0)),
 	trampoline = CFrame.lookAt(TRAMPOLINE + Vector3.new(12, 12, 14), TRAMPOLINE + Vector3.new(0, 4, 0)),
 	tablecloth = CFrame.lookAt(TABLE + Vector3.new(8, 9, 9), TABLE + Vector3.new(0, 4, 0)),
 	layers = CFrame.lookAt(LAYERS + Vector3.new(0, 7, 10), LAYERS + Vector3.new(0, 3, 0)),

@@ -21,6 +21,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <array>
@@ -63,6 +64,8 @@ namespace {
 
 TEST_CASE("an anchored lattice hangs from its top edge and follows its target", "[deform]") {
 	Scene world;
+	world.Store.GetMutable<scene::ClothGroup>(world.Group)->Solver =
+		GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
 	world.Run(120, false);
 	auto particles = deform::ParticlesOf(world.Store, world.Lattice);
 	REQUIRE(particles);
@@ -448,8 +451,11 @@ TEST_CASE("CollideParticles off lets a sheet through a ball and on pushes it bac
 	world.Store.GetMutable<scene::Collider>(ball)->Shape = scene::ShapeKind::Sphere;
 	world.Store.GetMutable<scene::Collider>(ball)->Extent = core::Vector3(1.5f, 1.5f, 1.5f);
 	const auto deepest = [&] {
+		// Held in a local: a range-for over the optional's span would outlive it.
+		const auto particles = deform::ParticlesOf(world.Store, world.Lattice);
+		REQUIRE(particles);
 		float depth = 0.0f;
-		for (const core::Vector3 &p : deform::ParticlesOf(world.Store, world.Lattice)->Positions)
+		for (const core::Vector3 &p : particles->Positions)
 			depth = std::max(depth, 1.5f - std::sqrt((p - centre).MagnitudeSquared()));
 		return depth;
 	};
@@ -495,7 +501,7 @@ namespace {
 			return part;
 		}
 
-		Tablecloth() {
+		explicit Tablecloth(scene::ClothSolver solver) {
 			scene::EnsureClassTree();
 			physics::PreparePhysicsWorld(Store);
 			physics::RegisterPhysicsSystems(Scheduler);
@@ -510,6 +516,7 @@ namespace {
 			group->Friction = 0.8f;
 			group->Substeps = 10;
 			group->Thickness = 0.05f;
+			group->Solver = solver;
 			Cloth = Store.CreateInstance(scene::ClothLatticeClass());
 			Store.SetParent(Cloth, Group);
 			auto *lattice = Store.GetMutable<scene::ClothLattice>(Cloth);
@@ -565,7 +572,7 @@ namespace {
 TEST_CASE(
 	"cups on a tablecloth rest on it, ride a slow pull, stay for a yank and are never thrown", "[deform]"
 ) {
-	Tablecloth world;
+	Tablecloth world(GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD));
 	world.Run(1.0f, 0, 0);
 	// Resting on the cloth, which rests on the table: the cloth's thickness
 	// twice over the table top (4) and the cup's half, less a tick's fall.

@@ -36,6 +36,11 @@ namespace engine::scene {
 		return name;
 	}
 
+	const core::Name &ClothSolverEnum() {
+		static const core::Name name("ClothSolver");
+		return name;
+	}
+
 	const core::Name &ClothStretchModeEnum() {
 		static const core::Name name("ClothStretchMode");
 		return name;
@@ -110,6 +115,7 @@ namespace engine::scene {
 		ecs::EnumTable::Register(
 			ClothCollisionModeEnum().Text(), std::array<std::string_view, 2>{"Point", "Edge"}
 		);
+		ecs::EnumTable::Register(ClothSolverEnum().Text(), std::array<std::string_view, 2>{"XPBD", "VBD"});
 		ecs::EnumTable::Register(
 			ClothStretchModeEnum().Text(), std::array<std::string_view, 2>{"Fixed", "Spring"}
 		);
@@ -143,6 +149,9 @@ namespace engine::scene {
 				"CollisionMode"
 			)
 		);
+		ecs::Classes::Computed(
+			group, deform_detail::EnumField<ClothGroup, &ClothGroup::Solver, ClothSolverEnum>("Solver")
+		);
 		ecs::Classes::Property<&ClothGroup::ShowParticles>(group, "ShowParticles");
 		ecs::Classes::Property<&ClothGroup::PushParts>(group, "PushParts");
 		RegisterColliderGroupProperty(group);
@@ -166,6 +175,12 @@ namespace engine::scene {
 			 "through."},
 			{"ShowParticles",
 			 "Draw every particle as a sphere of Thickness: white free, red pinned, yellow touching."},
+			{"Solver",
+			 "How each substep is solved: XPBD, cheap, or VBD, which barely stretches, holds by friction "
+			 "and with SelfCollision keeps faces and edges apart, at several times the cost."},
+			{"Solver",
+			 "How each substep is solved: XPBD, cheap, or VBD, which barely stretches, holds by friction "
+			 "and with SelfCollision keeps faces and edges apart, at several times the cost."},
 			{"PushParts",
 			 "Push back the unanchored parts it meets with the momentum their contacts give it, so bricks "
 			 "heaped on a sheet rest on it and sag it."},

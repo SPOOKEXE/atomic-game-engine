@@ -607,6 +607,7 @@ declare namespace Enum {
 	interface ClothAnchorRegion extends EnumItem { readonly __enum: "ClothAnchorRegion"; }
 	interface ClothCollisionMode extends EnumItem { readonly __enum: "ClothCollisionMode"; }
 	interface ClothEdge extends EnumItem { readonly __enum: "ClothEdge"; }
+	interface ClothSolver extends EnumItem { readonly __enum: "ClothSolver"; }
 	interface ClothStretchMode extends EnumItem { readonly __enum: "ClothStretchMode"; }
 	interface ClothUVMode extends EnumItem { readonly __enum: "ClothUVMode"; }
 	interface CloudComputeShader extends EnumItem { readonly __enum: "CloudComputeShader"; }
@@ -791,6 +792,10 @@ declare namespace Enum {
 		readonly Top: ClothEdge;
 		readonly Left: ClothEdge;
 		readonly Right: ClothEdge;
+	};
+	const ClothSolver: {
+		readonly XPBD: ClothSolver;
+		readonly VBD: ClothSolver;
 	};
 	const ClothStretchMode: {
 		readonly Fixed: ClothStretchMode;
@@ -2852,6 +2857,7 @@ declare interface ClothGroup extends Instance {
 	PushParts: boolean;
 	SelfCollision: boolean;
 	ShowParticles: boolean;
+	Solver: Enum.ClothSolver;
 	Substeps: number;
 	TeleportDistance: number;
 	TeleportMode: Enum.DeformTeleportMode;
@@ -3024,6 +3030,7 @@ declare interface MeshCloth extends Instance {
 	Rigidity: number;
 	SelfCollision: boolean;
 	ShowParticles: boolean;
+	Solver: Enum.ClothSolver;
 	Substeps: number;
 	TearStretch: number;
 	TeleportDistance: number;

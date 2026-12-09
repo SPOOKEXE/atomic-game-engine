@@ -2192,8 +2192,8 @@ namespace engine::scene {
 			 "copy of any other mesh in the parent's look."},
 			{"scene.MeshCloth",
 			 "Makes its parent part's mesh cloth of any shape: elasticity, rigidity, wind, damping, "
-			 "collision, self collision and tearing, free under gravity except where its ClothPin children "
-			 "hold it to the part."},
+			 "collision, self collision, tearing and solver (XPBD or VBD), free under gravity except where its "
+			 "ClothPin children hold it to the part."},
 			{"scene.ClothPin",
 			 "A sphere in its MeshCloth's part frame whose vertices follow the part, at a strength from "
 			 "loose to exact."},
@@ -2454,8 +2454,8 @@ namespace engine::scene {
 			 "at the centre or on the inscribed sphere. Resolved into the lens snapshot and drawn additively "
 			 "after every lens, so a glow needs no lens and a lens never glows."},
 			{"scene.ClothGroup",
-			 "One cloth simulation: the gravity, wind, damping, thickness, friction, substeps and collision "
-			 "settings every ClothLattice under it steps with."},
+			 "One cloth simulation: the gravity, wind, damping, thickness, friction, substeps, collision "
+			 "settings and solver (XPBD or VBD) every ClothLattice under it steps with."},
 			{"scene.ClothLattice",
 			 "One authored cloth grid: where it is built, its size, particle columns and rows, mass, "
 			 "elasticity, rigidity and tear stretch. Its particles live in the deform runtime, not in this "

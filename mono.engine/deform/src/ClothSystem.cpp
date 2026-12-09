@@ -202,12 +202,8 @@ namespace engine::deform {
 					}
 					slot.TriangleLinks.push_back(links);
 				}
+				// BuildLattice added its faces, for shapes smaller than a cell.
 				slot.Drawn = slot.Grid.Triangles;
-				// Its faces, for shapes smaller than a cell.
-				for (size_t t = 0; t + 2 < slot.Grid.Triangles.size(); t += 3)
-					state.System.Faces.push_back(
-						{slot.Grid.Triangles[t], slot.Grid.Triangles[t + 1], slot.Grid.Triangles[t + 2]}
-					);
 				state.Lattices.push_back(std::move(slot));
 			}
 			auto slotOf = [&](ecs::Entity e) -> const LatticeSlot * {
@@ -766,6 +762,7 @@ namespace engine::deform {
 			settings.Substeps = std::max<int>(1, settingsRow.Substeps);
 			settings.Iterations = std::max<int>(1, settingsRow.Iterations);
 			settings.SelfCollision = settingsRow.SelfCollision;
+			settings.Solver = detail::SolverOf(settingsRow.Solver);
 			settings.EdgeCollision = settingsRow.CollisionMode == scene::ClothCollisionMode::Edge;
 			float tear = 0.0f;
 			for (const LatticeSlot &slot : state.Lattices)
