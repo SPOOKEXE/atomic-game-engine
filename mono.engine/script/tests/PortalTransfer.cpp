@@ -182,11 +182,15 @@ TEST_CASE(
 }
 
 TEST_CASE(
-	"portal precommit refusal restores exact source motion and humanoid while budget refusal never fences",
+	"portal precommit refusal restores exact source motion, humanoid and current movement while budget "
+	"refusal never fences",
 	"[script][portal-transfer]"
 ) {
 	Pair pair;
 	pair.Begin("missing-world");
+	pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
+		REQUIRE(ForwardPortalPlayerMove(store, pair.Player, {0, 0, 1}, true));
+	});
 	pair.Tick(6);
 	pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
 		REQUIRE(store.Alive(pair.Player));
@@ -194,6 +198,12 @@ TEST_CASE(
 		REQUIRE(store.Get<scene::Motion>(pair.Root)->Linear == core::Vector3{3, 1, -8});
 		REQUIRE(store.Get<scene::Humanoid>(pair.Humanoid)->Enabled);
 		REQUIRE(PortalTransferOfPlayer(store, pair.Player)->Stage == PortalTransferStage::Refused);
+		// The movement forwarded while it was fenced is restored, not the
+		// movement captured at the offer, and forwarding ends with the refusal.
+		const auto *intent = &IntentOf(store, pair.Humanoid);
+		REQUIRE(intent->MoveDirection == core::Vector3{0, 0, 1});
+		REQUIRE(intent->Jump);
+		REQUIRE_FALSE(ForwardPortalPlayerMove(store, pair.Player, {}, false));
 		store.SetResource(world::BusBudget{0, 0});
 		PortalTransferId id;
 		std::string failure;
@@ -204,21 +214,30 @@ TEST_CASE(
 	});
 }
 
-TEST_CASE("portal durable decision waits for host journal acknowledgement", "[script][portal-transfer]") {
+TEST_CASE(
+	"portal durable decision waits for host journal acknowledgement and replays from either snapshot",
+	"[script][portal-transfer]"
+) {
 	Pair pair({}, false, PortalTransferDurability::RequirePrepareCommit);
+	core::ByteWriter beforeCrossing;
+	REQUIRE(pair.Worlds.Save(beforeCrossing));
 	const auto id = pair.Begin();
 	pair.Tick(8);
+	core::ByteWriter sealed;
+	REQUIRE(pair.Worlds.Save(sealed));
+	PortalTransferDecision decision;
 	pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
 		REQUIRE(store.Alive(pair.Player));
 		const auto pending = PortalTransferPendingDecisions(store);
 		REQUIRE(pending.size() == 1);
-		CHECK(pending.front().Receipt.Id == id);
-		CHECK(pending.front().Receipt.Fence.BaselineId != 0);
-		CHECK_FALSE(pending.front().Receipt.Fence.BaselineHash.IsZero());
-		CHECK(pending.front().Body.Key.IsValid());
+		decision = pending.front();
+		CHECK(decision.Receipt.Id == id);
+		CHECK(decision.Receipt.Fence.BaselineId != 0);
+		CHECK_FALSE(decision.Receipt.Fence.BaselineHash.IsZero());
+		CHECK(decision.Body.Key.IsValid());
 		CHECK_FALSE(MarkPortalTransferDurable(store, id, {}));
-		REQUIRE(MarkPortalTransferDurable(store, id, pending.front().Receipt.Fence.BaselineHash));
-		CHECK(MarkPortalTransferDurable(store, id, pending.front().Receipt.Fence.BaselineHash));
+		REQUIRE(MarkPortalTransferDurable(store, id, decision.Receipt.Fence.BaselineHash));
+		CHECK(MarkPortalTransferDurable(store, id, decision.Receipt.Fence.BaselineHash));
 		CHECK(PortalTransferPendingDecisions(store).empty());
 	});
 	pair.Tick(20);
@@ -226,70 +245,47 @@ TEST_CASE("portal durable decision waits for host journal acknowledgement", "[sc
 		CHECK_FALSE(store.Alive(pair.Player));
 		CHECK(PortalTransferOfPlayer(store, pair.Player)->Stage == PortalTransferStage::Committed);
 	});
-}
 
-TEST_CASE("portal durable acknowledgement reopens a sealed snapshot receipt", "[script][portal-transfer]") {
-	Pair pair({}, false, PortalTransferDurability::RequirePrepareCommit);
-	const auto id = pair.Begin();
-	pair.Tick(8);
-	core::ByteWriter snapshot;
-	REQUIRE(pair.Worlds.Save(snapshot));
+	const auto restore = [](world::Universe &restored, const core::ByteWriter &snapshot) {
+		core::ByteReader reader(snapshot.Bytes());
+		REQUIRE(restored.Load(reader));
+		for (const auto world : restored.Worlds())
+			restored.Enter(world, [](ecs::Store &, ecs::Scheduler &scheduler) {
+				RegisterTeleportAdmission(scheduler);
+			});
+	};
 
-	world::Universe restored;
-	core::ByteReader reader(snapshot.Bytes());
-	REQUIRE(restored.Load(reader));
-	for (const auto world : restored.Worlds())
-		restored.Enter(world, [](ecs::Store &, ecs::Scheduler &scheduler) {
-			RegisterTeleportAdmission(scheduler);
-		});
-	const auto source = restored.Find(core::Name("source"));
-	restored.Enter(source, [&](ecs::Store &store) {
+	// A snapshot taken while the decision waited reopens it, and the
+	// acknowledgement commits there too.
+	world::Universe reopened;
+	restore(reopened, sealed);
+	const auto reopenedSource = reopened.Find(core::Name("source"));
+	reopened.Enter(reopenedSource, [&](ecs::Store &store) {
 		const auto pending = PortalTransferPendingDecisions(store);
 		REQUIRE(pending.size() == 1);
 		REQUIRE(pending.front().Receipt.Id == id);
 		REQUIRE(MarkPortalTransferDurable(store, id, pending.front().Receipt.Fence.BaselineHash));
 	});
 	for (int tick = 0; tick < 20; ++tick)
-		restored.Tick(1.0f / 60);
-	restored.Enter(source, [&](ecs::Store &store) {
+		reopened.Tick(1.0f / 60);
+	reopened.Enter(reopenedSource, [&](ecs::Store &store) {
 		const auto receipt = PortalTransferOfPlayer(store, pair.Player);
 		REQUIRE(receipt);
 		CHECK(receipt->Stage == PortalTransferStage::Committed);
 	});
-}
 
-TEST_CASE(
-	"portal journal replays a sealed decision into a snapshot before the crossing",
-	"[script][portal-transfer]"
-) {
-	Pair pair({}, false, PortalTransferDurability::RequirePrepareCommit);
-	core::ByteWriter before;
-	REQUIRE(pair.Worlds.Save(before));
-	const auto id = pair.Begin();
-	pair.Tick(8);
-	PortalTransferDecision decision;
-	pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
-		const auto pending = PortalTransferPendingDecisions(store);
-		REQUIRE(pending.size() == 1);
-		decision = pending.front();
-	});
-
-	world::Universe restored;
-	core::ByteReader reader(before.Bytes());
-	REQUIRE(restored.Load(reader));
-	for (const auto world : restored.Worlds())
-		restored.Enter(world, [](ecs::Store &, ecs::Scheduler &scheduler) {
-			RegisterTeleportAdmission(scheduler);
-		});
-	const auto source = restored.Find(core::Name("source"));
-	restored.Enter(source, [&](ecs::Store &store) {
+	// The host journal replays the sealed decision into a snapshot from before
+	// the crossing, idempotently, and the body arrives once.
+	world::Universe replayed;
+	restore(replayed, beforeCrossing);
+	replayed.Enter(replayed.Find(core::Name("source")), [&](ecs::Store &store) {
 		REQUIRE(RestorePortalTransferDecision(store, decision));
 		CHECK(RestorePortalTransferDecision(store, decision));
 		REQUIRE(MarkPortalTransferDurable(store, id, decision.Receipt.Fence.BaselineHash));
 	});
 	for (int tick = 0; tick < 24; ++tick)
-		restored.Tick(1.0f / 60);
-	restored.Enter(restored.Find(core::Name("destination")), [&](ecs::Store &store) {
+		replayed.Tick(1.0f / 60);
+	replayed.Enter(replayed.Find(core::Name("destination")), [&](ecs::Store &store) {
 		CHECK(scene::PlayerCount(store) == 1);
 		CHECK(PortalTransferPlayer(store, id) != ecs::NULL_ENTITY);
 	});
@@ -1204,26 +1200,6 @@ TEST_CASE(
 		const auto player = PortalTransferPlayer(store, id);
 		const auto rig = *store.Get<scene::Character>(scene::CharacterOf(store, player));
 		CHECK_FALSE(IntentOf(store, rig.Humanoid).Jump);
-	});
-}
-
-TEST_CASE(
-	"refused portal restores current movement instead of captured movement",
-	"[script][portal-transfer][portal-move]"
-) {
-	Pair pair;
-	pair.Begin("missing-world");
-	pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
-		REQUIRE(ForwardPortalPlayerMove(store, pair.Player, {0, 0, 1}, true));
-	});
-	pair.Tick(4);
-	pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
-		REQUIRE(PortalTransferOfPlayer(store, pair.Player)->Stage == PortalTransferStage::Refused);
-		REQUIRE(store.Get<scene::Humanoid>(pair.Humanoid)->Enabled);
-		const auto *humanoid = &IntentOf(store, pair.Humanoid);
-		REQUIRE(humanoid->MoveDirection == core::Vector3{0, 0, 1});
-		REQUIRE(humanoid->Jump);
-		REQUIRE_FALSE(ForwardPortalPlayerMove(store, pair.Player, {}, false));
 	});
 }
 

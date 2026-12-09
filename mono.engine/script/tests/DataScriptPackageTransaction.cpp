@@ -300,18 +300,15 @@ TEST_CASE("package preserves live edits during preparation and teardown", "[scri
 	CHECK(survived);
 }
 
-TEST_CASE("data-script transaction commits only terminal package work", "[script][data-script-package]") {
-	CHECK(Run(true).Ran);
-	CHECK_FALSE(Run(false).Ran);
-}
-
 TEST_CASE(
-	"data-script transaction keeps a committed swap after host reconciliation throws",
+	"data-script transaction commits only terminal package work and keeps the swap if reconciliation throws",
 	"[script][data-script-package]"
 ) {
-	const auto result = Run(true, true);
-	CHECK(result.Ran);
-	CHECK(result.Atomic);
+	CHECK(Run(true).Ran);
+	CHECK_FALSE(Run(false).Ran);
+	const auto reconciled = Run(true, true);
+	CHECK(reconciled.Ran);
+	CHECK(reconciled.Atomic);
 }
 
 TEST_CASE(

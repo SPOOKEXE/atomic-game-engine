@@ -145,7 +145,11 @@ namespace {
 	};
 }
 
-TEST_CASE("data-script package parses bounded typed inputs", "[script][data-script-package]") {
+TEST_CASE(
+	"data-script package parses bounded typed inputs and refuses traversal, untyped values, unknown fields "
+	"and bad escapes",
+	"[script][data-script-package]"
+) {
 	const std::string source = "return 4";
 	const auto parsed = engine::script::ParseDataScriptPackage(Manifest(source));
 	REQUIRE(parsed);
@@ -159,6 +163,28 @@ TEST_CASE("data-script package parses bounded typed inputs", "[script][data-scri
 	CHECK(
 		engine::script::DataScriptSeedStream(7, "terrain") != engine::script::DataScriptSeedStream(7, "props")
 	);
+
+	const auto replaced = [&](std::string_view from, std::string_view to) {
+		std::string manifest = Manifest(source);
+		manifest.replace(manifest.find(from), from.size(), to);
+		return manifest;
+	};
+	CHECK_FALSE(engine::script::ParseDataScriptPackage(replaced("scripts/main.luau", "../main.luau")));
+	CHECK_FALSE(engine::script::ParseDataScriptPackage(replaced("\"integer\"", "\"boolean\"")));
+	std::string unknown = Manifest(source);
+	unknown.insert(unknown.size() - 1, ",\"future\":true");
+	CHECK_FALSE(engine::script::ParseDataScriptPackage(unknown));
+
+	// JSON unicode escapes decode strictly: a valid one names the same entry,
+	// an unpaired surrogate and an embedded NUL are refused.
+	const auto escaped =
+		engine::script::ParseDataScriptPackage(replaced("scripts/main.luau", "scripts/m\\u0061in.luau"));
+	REQUIRE(escaped);
+	CHECK(escaped.Package->Entry == "scripts/main.luau");
+	CHECK_FALSE(
+		engine::script::ParseDataScriptPackage(replaced("scripts/main.luau", "scripts/\\uD800.luau"))
+	);
+	CHECK_FALSE(engine::script::ParseDataScriptPackage(replaced("count", "count\\u0000tail")));
 }
 
 TEST_CASE("runtime discard proof is sticky after retained host work", "[script][data-script-package]") {
@@ -167,47 +193,6 @@ TEST_CASE("runtime discard proof is sticky after retained host work", "[script][
 	CHECK(runtime.CanDiscardForWorldSwap());
 	runtime.DeliverSettingsMenuAction(engine::core::Name("open-settings"));
 	CHECK_FALSE(runtime.CanDiscardForWorldSwap());
-}
-
-TEST_CASE(
-	"data-script package refuses traversal, untyped values, and unknown fields",
-	"[script][data-script-package]"
-) {
-	const std::string source = "return 4";
-	std::string badPath = Manifest(source);
-	badPath.replace(
-		badPath.find("scripts/main.luau"), std::string("scripts/main.luau").size(), "../main.luau"
-	);
-	CHECK_FALSE(engine::script::ParseDataScriptPackage(badPath));
-
-	std::string untyped = Manifest(source);
-	untyped.replace(untyped.find("\"integer\""), std::string("\"integer\"").size(), "\"boolean\"");
-	CHECK_FALSE(engine::script::ParseDataScriptPackage(untyped));
-
-	std::string unknown = Manifest(source);
-	unknown.insert(unknown.size() - 1, ",\"future\":true");
-	CHECK_FALSE(engine::script::ParseDataScriptPackage(unknown));
-}
-
-TEST_CASE("data-script package decodes JSON unicode escapes strictly", "[script][data-script-package]") {
-	const std::string source = "return 4";
-	std::string escaped = Manifest(source);
-	escaped.replace(
-		escaped.find("scripts/main.luau"), std::string("scripts/main.luau").size(), "scripts/m\\u0061in.luau"
-	);
-	const auto parsed = engine::script::ParseDataScriptPackage(escaped);
-	REQUIRE(parsed);
-	CHECK(parsed.Package->Entry == "scripts/main.luau");
-
-	std::string unpaired = Manifest(source);
-	unpaired.replace(
-		unpaired.find("scripts/main.luau"), std::string("scripts/main.luau").size(), "scripts/\\uD800.luau"
-	);
-	CHECK_FALSE(engine::script::ParseDataScriptPackage(unpaired));
-
-	std::string nulName = Manifest(source);
-	nulName.replace(nulName.find("count"), 5, "count\\u0000tail");
-	CHECK_FALSE(engine::script::ParseDataScriptPackage(nulName));
 }
 
 TEST_CASE("data-script execution checkpoints before invoking its runtime", "[script][data-script-package]") {
@@ -248,20 +233,27 @@ TEST_CASE(
 }
 
 TEST_CASE(
-	"data-script execution restores a failed runtime through its checkpoint", "[script][data-script-package]"
+	"data-script execution restores a failed or throwing runtime through its checkpoint",
+	"[script][data-script-package]"
 ) {
 	Fixture fixture;
 	DataScriptRequest request = fixture.Request("return 4");
 	engine::ecs::Entity mutation = engine::ecs::NULL_ENTITY;
+	bool throws = false;
+	SECTION("failed runtime") {}
+	SECTION("throwing executor") {
+		throws = true;
+	}
 	const auto result = engine::script::ExecuteDataScript(
 		fixture.Worlds,
 		fixture.Session,
 		request,
 		[&fixture](WorldId, engine::script::ScriptCapabilities) { return fixture.Runtime; },
-		[&fixture, &mutation](
+		[&fixture, &mutation, throws](
 			Runtime &, const engine::script::DataScriptPackageContext &, std::string_view, std::string_view
 		) {
 			mutation = fixture.AddEntity("rollback-created");
+			if (throws) throw std::runtime_error("deliberate executor failure");
 			return DataScriptPackageRunResult{
 				.Terminal = DataScriptPackageRunResult::State::Failed, .Error = "deliberate runtime failure"
 			};
@@ -271,31 +263,8 @@ TEST_CASE(
 	CHECK(result.Atomic);
 	CHECK(result.Lifecycle.Status == DataFactoryStatus::Ok);
 	CHECK(result.Lifecycle.WorldEpoch > request.ExpectedEpoch);
+	if (throws) CHECK(result.Error.find("deliberate executor failure") != std::string::npos);
 	CHECK(fixture.NameOf(mutation).Text() != "rollback-created");
-}
-
-TEST_CASE("data-script execution rolls back a throwing executor", "[script][data-script-package]") {
-	Fixture fixture;
-	DataScriptRequest request = fixture.Request("return 4");
-	engine::ecs::Entity mutation = engine::ecs::NULL_ENTITY;
-	const auto result = engine::script::ExecuteDataScript(
-		fixture.Worlds,
-		fixture.Session,
-		request,
-		[&fixture](WorldId, engine::script::ScriptCapabilities) { return fixture.Runtime; },
-		[&fixture, &mutation](
-			Runtime &, const engine::script::DataScriptPackageContext &, std::string_view, std::string_view
-		) {
-			mutation = fixture.AddEntity("throwing-created");
-			throw std::runtime_error("deliberate executor failure");
-			return DataScriptPackageRunResult{};
-		}
-	);
-	CHECK_FALSE(result.Ran);
-	CHECK(result.Atomic);
-	CHECK(result.Lifecycle.Status == DataFactoryStatus::Ok);
-	CHECK(result.Error.find("deliberate executor failure") != std::string::npos);
-	CHECK(fixture.NameOf(mutation).Text() != "throwing-created");
 }
 
 TEST_CASE("data-script execution reports failed rollback as non-atomic", "[script][data-script-package]") {

@@ -71,12 +71,25 @@ namespace {
 	}
 }
 
-TEST_CASE("Axpy adds a scaled stream and refuses a short one untouched", "[script][meshkernels]") {
+TEST_CASE(
+	"Axpy adds a scaled stream at any alignment and refuses a short one untouched", "[script][meshkernels]"
+) {
 	std::vector<float> out = {1, 2, 3}, x = {10, 20, 30};
 	CHECK(mk::Axpy(Span(out), 0.5f, Span(x), 3));
 	CHECK(out == std::vector<float>{6, 12, 18});
 	CHECK_FALSE(mk::Axpy(Span(out), 1.0f, Span(x), 4));
 	CHECK(out == std::vector<float>{6, 12, 18});
+
+	// One byte in, so every f32 straddles an alignment boundary, and the bytes
+	// match the aligned call.
+	std::vector<std::byte> raw(1 + 12), deltaRaw(1 + 12);
+	const float start[3] = {1, 2, 3};
+	std::memcpy(raw.data() + 1, start, 12);
+	std::memcpy(deltaRaw.data() + 1, x.data(), 12);
+	CHECK(mk::Axpy(mk::Bytes(raw).subspan(1), 0.5f, mk::Bytes(deltaRaw).subspan(1), 3));
+	std::vector<float> unaligned(3);
+	std::memcpy(unaligned.data(), raw.data() + 1, 12);
+	CHECK(unaligned == std::vector<float>{6, 12, 18});
 }
 
 TEST_CASE("WeightedAxpy weights each vertex of a strided stream", "[script][meshkernels]") {
@@ -278,18 +291,4 @@ TEST_CASE("every kernel writes the same bytes on every platform", "[script][mesh
 	CHECK(Fnv(skinned) == 0x91c94e5dd0c8762cull);
 	CHECK(Fnv(normals) == 0xca8aec165b9d77c5ull);
 	CHECK(Fnv(relaxed) == 0xd021e91a6e0be3f6ull);
-}
-
-TEST_CASE("an unaligned stream gives the same bytes as an aligned one", "[script][meshkernels]") {
-	// One byte in, so every f32 straddles an alignment boundary.
-	std::vector<std::byte> raw(1 + 12), deltaRaw(1 + 12);
-	const float start[3] = {1, 2, 3}, delta[3] = {10, 20, 30};
-	std::memcpy(raw.data() + 1, start, 12);
-	std::memcpy(deltaRaw.data() + 1, delta, 12);
-	CHECK(mk::Axpy(mk::Bytes(raw).subspan(1), 0.5f, mk::Bytes(deltaRaw).subspan(1), 3));
-	float result[3];
-	std::memcpy(result, raw.data() + 1, 12);
-	CHECK(result[0] == 6.0f);
-	CHECK(result[1] == 12.0f);
-	CHECK(result[2] == 18.0f);
 }
