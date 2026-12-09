@@ -1,4 +1,4 @@
-
+# Extreme physics streaming spatial
 To handle 100,000 3D collisions in real time:
 - combine a GPU-accelerated spatial hash grid with simplified bounding volumes (like spheres or AABBs) and Data-Oriented Design (SoA) to eliminate the O(n²) bottleneck.
 - Broad-Phase Culling (The Spatial Partition - divide world into grid, sweep and prune, bounding volume hierarchy) -> Narrow-Phase Simplification (no-square-roots for sphere-to-sphere, axis-aligned bound boxes, avoid mesh colliders since expensive) -> Hardware & Memory Optimization (compute shaders, structure of arrays, bitonic/counting sort, multi-core / multi-shader processing in one call).
