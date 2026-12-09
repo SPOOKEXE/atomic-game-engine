@@ -234,8 +234,9 @@ namespace engine::game {
 
 		// Gathered first and applied after, so no placement changes under the walk.
 		std::vector<RigMove> moves;
-		// Root motion moves a rig in Workspace; a template in storage holds still.
-		store.Query<const scene::Animator>().Without<scene::OutsideWorld>().Each([&](ecs::Entity animator,
+		// Root motion moves exactly the rigs the pose evaluator samples: one in
+		// Workspace or a ViewportFrame moves, a template in storage holds still.
+		store.Query<const scene::Animator>().Without<scene::Unpresented>().Each([&](ecs::Entity animator,
 																					 const scene::Animator
 																						 &driver) {
 			if (!driver.RootMotion || !(driver.RootMotionWeight > 0.0f)) {

@@ -167,7 +167,9 @@ group follower moves the body at its leader's phase. For a character it
 becomes `ctx.RootMotion` and `ctx.RootMotionYaw` (a velocity and a turn rate)
 that the motor passes through `ctx:Move`; any other rig is moved directly. The
 pose evaluator removes the same fraction from the root joint, so nothing is
-counted twice. Root motion is off on the default R6 character.
+counted twice. It moves exactly the rigs the pose samples, in Workspace or a
+ViewportFrame, and never one kept in storage. Root motion is off on the
+default R6 character.
 
 ## `AnimationBuffer` authoring
 
