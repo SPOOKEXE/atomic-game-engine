@@ -1013,7 +1013,6 @@ namespace studio {
 		"View",
 		"Window",
 		"Profilers",
-		"Dev",
 		"UI",
 		"Plugins",
 		"Emulation",

@@ -1689,14 +1689,6 @@ TEST_CASE("the view menu and top bar list every panel and binding once", "[studi
 		CHECK(find("Window", "Preferences") != nullptr);
 		CHECK(find("Plugins", "Plugin Widgets") != nullptr);
 		CHECK(find("UI", "Plugin Widgets") == nullptr);
-	// Dev repeats the Profilers rows under the same dividers.
-	const std::vector<studio::TopbarItem> profilers = editor.TopbarItems("Profilers");
-	const std::vector<studio::TopbarItem> dev = editor.TopbarItems("Dev");
-	REQUIRE(dev.size() == profilers.size());
-	for (size_t index = 0; index < dev.size(); index++) {
-		CHECK(dev[index].Label == profilers[index].Label);
-		CHECK(std::string_view(dev[index].Section) == profilers[index].Section);
-	}
 
 		// One dropdown's rows are that dropdown's rows and no others.
 		const std::vector<studio::TopbarItem> window = editor.TopbarItems("Window");
