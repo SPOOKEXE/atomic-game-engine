@@ -35,6 +35,11 @@ namespace engine::scene {
 		return name;
 	}
 
+	const core::Name &ClothSolverEnum() {
+		static const core::Name name("ClothSolver");
+		return name;
+	}
+
 	ecs::ClassId ClothGroupClass() {
 		return ecs::Classes::Find(core::Name("ClothGroup"));
 	}
@@ -70,6 +75,7 @@ namespace engine::scene {
 		ecs::EnumTable::Register(
 			ClothCollisionModeEnum().Text(), std::array<std::string_view, 2>{"Point", "Edge"}
 		);
+		ecs::EnumTable::Register(ClothSolverEnum().Text(), std::array<std::string_view, 2>{"XPBD", "VBD"});
 
 		const ecs::ClassId group = ecs::Classes::Register(
 			"ClothGroup",
@@ -96,6 +102,9 @@ namespace engine::scene {
 			deform_detail::EnumField<ClothGroup, &ClothGroup::CollisionMode, ClothCollisionModeEnum>(
 				"CollisionMode"
 			)
+		);
+		ecs::Classes::Computed(
+			group, deform_detail::EnumField<ClothGroup, &ClothGroup::Solver, ClothSolverEnum>("Solver")
 		);
 		ecs::Classes::Property<&ClothGroup::ShowParticles>(group, "ShowParticles");
 		RegisterColliderGroupProperty(group);

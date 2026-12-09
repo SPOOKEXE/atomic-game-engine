@@ -1,11 +1,13 @@
-// The XPBD solver: links hold their length, anchors pin, colliders push out,
-// volumes hold, tearing happens past its stretch, and two runs agree.
+// Both solvers, XPBD and VBD: links hold their length, anchors pin, colliders
+// push out, volumes hold, tearing happens past its stretch, friction holds on
+// a gentle slope, fast shapes are met, tethers hold, and two runs agree.
 
 #include <engine/deform/ParticleSystem.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <cmath>
 
@@ -18,6 +20,11 @@ using Catch::Approx;
 namespace {
 	float Length(const Vector3 &v) {
 		return std::sqrt(v.MagnitudeSquared());
+	}
+
+	// Each case that applies to both solvers runs once under each.
+	SolverKind EachSolver() {
+		return GENERATE(SolverKind::XPBD, SolverKind::VBD);
 	}
 
 	// A hanging chain of `count` particles one unit apart, the first fixed.
@@ -34,6 +41,7 @@ namespace {
 TEST_CASE("a rigid chain swings down and keeps its length", "[deform]") {
 	ParticleSystem chain = Chain(6);
 	Settings settings;
+	settings.Solver = EachSolver();
 	settings.Iterations = 8;
 	for (int i = 0; i < 240; ++i)
 		chain.Step(1.0f / 60.0f, settings, {});
@@ -47,7 +55,9 @@ TEST_CASE("a full-strength anchor holds its particle on the target", "[deform]")
 	ParticleSystem chain = Chain(3);
 	chain.InverseMasses[0] = 1.0f;
 	chain.Anchors.push_back({0, Vector3(5, 5, 5), 1.0f});
-	chain.Step(1.0f / 60.0f, {}, {});
+	Settings settings;
+	settings.Solver = EachSolver();
+	chain.Step(1.0f / 60.0f, settings, {});
 	CHECK(Length(chain.Positions[0] - Vector3(5, 5, 5)) < 1e-5f);
 	CHECK(Length(chain.Previous[0] - Vector3(5, 5, 5)) < 1e-5f);
 }
@@ -61,6 +71,7 @@ TEST_CASE("colliders push particles out to the thickness", "[deform]") {
 		collider.Shape = shape;
 		collider.Size = Vector3(1, 1, 1);
 		Settings settings;
+		settings.Solver = EachSolver();
 		settings.Thickness = 0.1f;
 		for (int i = 0; i < 300; ++i)
 			system.Step(1.0f / 60.0f, settings, std::span(&collider, 1));
@@ -89,6 +100,7 @@ TEST_CASE("a volume constraint holds a tetrahedron up against gravity", "[deform
 					   6.0f;
 	system.Volumes.push_back({{0, 1, 2, 3}, rest, 0.0f});
 	Settings settings;
+	settings.Solver = EachSolver();
 	settings.Gravity = Vector3(0, -50, 0);
 	settings.Iterations = 4;
 	for (int i = 0; i < 120; ++i)
@@ -101,6 +113,7 @@ TEST_CASE("a link past its tear stretch tears and stops holding", "[deform]") {
 	ParticleSystem chain = Chain(2);
 	chain.Anchors.push_back({1, Vector3(10, 0, 0), 1.0f});
 	Settings settings;
+	settings.Solver = EachSolver();
 	settings.TearStretch = 1.5f;
 	settings.Gravity = Vector3();
 	CHECK(chain.Step(1.0f / 60.0f, settings, {}) == 1);
@@ -129,7 +142,7 @@ TEST_CASE("self collision keeps distant parts of a surface apart and two runs ag
 namespace {
 	// A particle resting on a plane tilted `degrees` about Z, with Friction
 	// `mu`: how far it moves over `steps` steps of four substeps.
-	float SlideOnSlope(float degrees, float mu, int steps) {
+	float SlideOnSlope(float degrees, float mu, int steps, SolverKind solver) {
 		Collider slope;
 		slope.Shape = ColliderShape::Plane;
 		slope.Frame = CFrame::FromAxisAngle(Vector3(0, 0, 1), degrees * 3.14159265f / 180.0f);
@@ -137,6 +150,7 @@ namespace {
 		const Vector3 start = slope.Frame.PointToWorldSpace(Vector3(0, 0.05f, 0));
 		system.AddParticle(start, 1.0f);
 		Settings settings;
+		settings.Solver = solver;
 		settings.Thickness = 0.05f;
 		settings.Friction = mu;
 		for (int i = 0; i < steps; ++i)
@@ -147,9 +161,10 @@ namespace {
 
 TEST_CASE("friction holds a particle on a gentle slope and lets it slide on a steep one", "[deform]") {
 	// tan 20 degrees is 0.36, under the friction of 0.5; tan 40 degrees is 0.84.
-	CHECK(SlideOnSlope(20.0f, 0.5f, 75) < 0.01f);
-	CHECK(SlideOnSlope(40.0f, 0.5f, 75) > 1.0f);
-	CHECK(SlideOnSlope(20.0f, 0.0f, 75) > 1.0f);
+	const SolverKind solver = EachSolver();
+	CHECK(SlideOnSlope(20.0f, 0.5f, 75, solver) < 0.01f);
+	CHECK(SlideOnSlope(40.0f, 0.5f, 75, solver) > 1.0f);
+	CHECK(SlideOnSlope(20.0f, 0.0f, 75, solver) > 1.0f);
 }
 
 TEST_CASE("a particle on a moving box rides along with it", "[deform]") {
@@ -159,6 +174,7 @@ TEST_CASE("a particle on a moving box rides along with it", "[deform]") {
 	ParticleSystem system;
 	system.AddParticle(Vector3(0, 0.55f, 0), 1.0f);
 	Settings settings;
+	settings.Solver = EachSolver();
 	settings.Friction = 0.6f;
 	for (int i = 0; i < 60; ++i) {
 		CFrame next(Vector3(float(i + 1) * 0.02f, 0, 0));
@@ -195,6 +211,7 @@ TEST_CASE("a fast sphere meets a sheet instead of passing through it", "[deform]
 			if (r + 1 < rows) system.Connect(p, p + uint32_t(columns), 1e-2f, LinkKind::Stretch);
 		}
 	Settings settings;
+	settings.Solver = EachSolver();
 	settings.Gravity = Vector3();
 	settings.Substeps = 12;
 	settings.EdgeCollision = true;
@@ -211,7 +228,9 @@ TEST_CASE("a fast sphere meets a sheet instead of passing through it", "[deform]
 	float nearest = 1e9f;
 	for (const Vector3 &p : system.Positions)
 		nearest = std::min(nearest, Length(p - ball.Frame.Position));
-	CHECK(nearest >= 0.85f - 1e-3f);
+	// VBD's contact is a constraint its iterations converge on, so it may
+	// still be a little inside the thickness, never inside the ball.
+	CHECK(nearest >= 0.85f - (settings.Solver == SolverKind::VBD ? 0.01f : 1e-3f));
 	size_t behind = 0;
 	for (size_t i = 0; i < system.Count(); ++i) {
 		const Vector3 &p = system.Positions[i];
@@ -233,6 +252,7 @@ TEST_CASE("tethers keep a long hanging chain within its slack", "[deform]") {
 	chain.Tether(held, 0.01f, true);
 	CHECK(chain.Tethers.size() == 63);
 	Settings settings;
+	settings.Solver = EachSolver();
 	settings.Iterations = 1;
 	for (int i = 0; i < 120; ++i)
 		chain.Step(1.0f / 60.0f, settings, {});
@@ -278,6 +298,7 @@ TEST_CASE("a rotating cluster turns its lump with it instead of lagging as a tra
 	cluster.Rotate = true;
 	system.Clusters.push_back(cluster);
 	Settings settings;
+	settings.Solver = EachSolver();
 	settings.Gravity = Vector3();
 	for (int i = 0; i < 10; ++i)
 		system.Step(1.0f / 60.0f, settings, {});

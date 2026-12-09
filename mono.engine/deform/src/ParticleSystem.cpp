@@ -1,5 +1,8 @@
 // See `engine/deform/ParticleSystem.hpp`.
 
+#include "Descent.hpp"
+#include "ParticleGeometry.hpp"
+
 #include <engine/deform/ParticleSystem.hpp>
 
 #include <algorithm>
@@ -9,190 +12,12 @@
 namespace engine::deform {
 
 	namespace {
-		float Length(const Vector3 &v) {
-			return std::sqrt(v.MagnitudeSquared());
-		}
-
-		// Six times the signed volume of the tetrahedron.
-		float SixVolume(const Vector3 &a, const Vector3 &b, const Vector3 &c, const Vector3 &d) {
-			return (b - a).Cross(c - a).Dot(d - a);
-		}
-
-		Vector3 Lerp(const Vector3 &a, const Vector3 &b, float t) {
-			return a + (b - a) * t;
-		}
-
-		// The nearest surface point of a shape at the origin of its own frame,
-		// as for ClosestOnCollider.
-		void ClosestLocal(
-			ColliderShape shape,
-			const Vector3 &size,
-			const Vector3 &point,
-			Vector3 &surface,
-			Vector3 &normal,
-			float &depth
-		) {
-			switch (shape) {
-			case ColliderShape::Sphere:
-			case ColliderShape::Capsule: {
-				Vector3 centre;
-				if (shape == ColliderShape::Capsule) centre.Y = std::clamp(point.Y, -size.Y, size.Y);
-				const Vector3 offset = point - centre;
-				const float distance = Length(offset);
-				normal = distance > 1e-9f ? offset / distance : Vector3(0, 1, 0);
-				surface = centre + normal * size.X;
-				depth = size.X - distance;
-				return;
-			}
-			case ColliderShape::Plane:
-				normal = Vector3(0, 1, 0);
-				surface = Vector3(point.X, 0, point.Z);
-				depth = -point.Y;
-				return;
-			case ColliderShape::Box: {
-				const Vector3 &h = size;
-				const Vector3 clamped(
-					std::clamp(point.X, -h.X, h.X),
-					std::clamp(point.Y, -h.Y, h.Y),
-					std::clamp(point.Z, -h.Z, h.Z)
-				);
-				if (clamped == point) {
-					// Inside: out through the nearest face.
-					const float faces[3] = {
-						h.X - std::abs(point.X), h.Y - std::abs(point.Y), h.Z - std::abs(point.Z)
-					};
-					const int axis =
-						faces[0] <= faces[1] && faces[0] <= faces[2] ? 0 : (faces[1] <= faces[2] ? 1 : 2);
-					surface = point;
-					if (axis == 0) {
-						normal = Vector3(point.X < 0 ? -1.0f : 1.0f, 0, 0);
-						surface.X = normal.X * h.X;
-					} else if (axis == 1) {
-						normal = Vector3(0, point.Y < 0 ? -1.0f : 1.0f, 0);
-						surface.Y = normal.Y * h.Y;
-					} else {
-						normal = Vector3(0, 0, point.Z < 0 ? -1.0f : 1.0f);
-						surface.Z = normal.Z * h.Z;
-					}
-					depth = faces[axis];
-					return;
-				}
-				const Vector3 offset = point - clamped;
-				const float distance = Length(offset);
-				surface = clamped;
-				normal = offset / distance;
-				depth = -distance;
-				return;
-			}
-			}
-		}
-
-		// The first time in [0, 1] at which the segment from `a` to `b` enters
-		// a sphere of `radius` at `centre`, or a negative number.
-		float EnterSphere(const Vector3 &a, const Vector3 &b, const Vector3 &centre, float radius) {
-			const Vector3 d = b - a, m = a - centre;
-			const float qa = d.Dot(d), qb = m.Dot(d), qc = m.Dot(m) - radius * radius;
-			if (qc <= 0.0f || qa < 1e-18f) return -1.0f;
-			const float disc = qb * qb - qa * qc;
-			if (disc < 0.0f) return -1.0f;
-			const float t = (-qb - std::sqrt(disc)) / qa;
-			return t >= 0.0f && t <= 1.0f ? t : -1.0f;
-		}
-
-		// The first time in [0, 1] at which the segment from `a` to `b` (in a
-		// shape's own frame) enters the shape grown by `grow`, or a negative
-		// number when it does not or starts inside.
-		float
-		Enter(ColliderShape shape, const Vector3 &size, float grow, const Vector3 &a, const Vector3 &b) {
-			switch (shape) {
-			case ColliderShape::Sphere:
-				return EnterSphere(a, b, Vector3(), size.X + grow);
-			case ColliderShape::Capsule: {
-				const float r = size.X + grow, half = size.Y;
-				float best = -1.0f;
-				auto keep = [&](float t) {
-					if (t >= 0.0f && t <= 1.0f && (best < 0.0f || t < best)) best = t;
-				};
-				// The side: a cylinder about Y, between the caps.
-				const float dx = b.X - a.X, dz = b.Z - a.Z;
-				const float qa = dx * dx + dz * dz, qb = a.X * dx + a.Z * dz,
-							qc = a.X * a.X + a.Z * a.Z - r * r;
-				if (qc > 0.0f && qa > 1e-18f) {
-					const float disc = qb * qb - qa * qc;
-					if (disc >= 0.0f) {
-						const float t = (-qb - std::sqrt(disc)) / qa;
-						const float y = a.Y + (b.Y - a.Y) * t;
-						if (y >= -half && y <= half) keep(t);
-					}
-				}
-				keep(EnterSphere(a, b, Vector3(0, half, 0), r));
-				keep(EnterSphere(a, b, Vector3(0, -half, 0), r));
-				return best;
-			}
-			case ColliderShape::Box: {
-				// The box grown by `grow` on every side; its rounded corners are
-				// left to the nearest-point push that follows.
-				const float lo[3] = {-size.X - grow, -size.Y - grow, -size.Z - grow};
-				const float hi[3] = {size.X + grow, size.Y + grow, size.Z + grow};
-				const float pa[3] = {a.X, a.Y, a.Z}, pd[3] = {b.X - a.X, b.Y - a.Y, b.Z - a.Z};
-				bool inside = true;
-				for (int k = 0; k < 3; ++k)
-					inside = inside && pa[k] > lo[k] && pa[k] < hi[k];
-				if (inside) return -1.0f;
-				float enter = 0.0f, leave = 1.0f;
-				for (int k = 0; k < 3; ++k) {
-					if (std::abs(pd[k]) < 1e-12f) {
-						if (pa[k] < lo[k] || pa[k] > hi[k]) return -1.0f;
-						continue;
-					}
-					float t0 = (lo[k] - pa[k]) / pd[k], t1 = (hi[k] - pa[k]) / pd[k];
-					if (t0 > t1) std::swap(t0, t1);
-					enter = std::max(enter, t0);
-					leave = std::min(leave, t1);
-					if (enter > leave) return -1.0f;
-				}
-				return enter;
-			}
-			case ColliderShape::Plane:
-				if (a.Y < grow || b.Y >= grow) return -1.0f;
-				return (a.Y - grow) / (a.Y - b.Y);
-			}
-			return -1.0f;
-		}
-
-		// The closest points between segments p1-q1 and p2-q2, as parameters
-		// along each (Ericson, Real-Time Collision Detection, 5.1.9).
-		void ClosestSegments(
-			const Vector3 &p1, const Vector3 &q1, const Vector3 &p2, const Vector3 &q2, float &s, float &t
-		) {
-			const Vector3 d1 = q1 - p1, d2 = q2 - p2, r = p1 - p2;
-			const float a = d1.Dot(d1), e = d2.Dot(d2), f = d2.Dot(r);
-			if (a <= 1e-12f && e <= 1e-12f) {
-				s = t = 0.0f;
-				return;
-			}
-			if (a <= 1e-12f) {
-				s = 0.0f;
-				t = std::clamp(f / e, 0.0f, 1.0f);
-				return;
-			}
-			const float c = d1.Dot(r);
-			if (e <= 1e-12f) {
-				t = 0.0f;
-				s = std::clamp(-c / a, 0.0f, 1.0f);
-				return;
-			}
-			const float b = d1.Dot(d2), denom = a * e - b * b;
-			s = denom > 1e-12f ? std::clamp((b * f - c * e) / denom, 0.0f, 1.0f) : 0.0f;
-			t = (b * s + f) / e;
-			if (t < 0.0f) {
-				t = 0.0f;
-				s = std::clamp(-c / a, 0.0f, 1.0f);
-			} else if (t > 1.0f) {
-				t = 1.0f;
-				s = std::clamp((b - c) / a, 0.0f, 1.0f);
-			}
-		}
+		using detail::ClosestLocal;
+		using detail::ClosestSegments;
+		using detail::Enter;
+		using detail::Length;
+		using detail::Lerp;
+		using detail::SixVolume;
 
 		// Moves `position` back by its slide `s` under Coulomb friction: all
 		// of it while the slide is under `mu` times the push `d` (static), the
@@ -230,6 +55,11 @@ namespace engine::deform {
 		if (glm::dot(qa, qb) < 0.0f) qb = -qb;
 		return CFrame(Lerp(a.Position, b.Position, t), glm::normalize(glm::slerp(qa, qb, t)));
 	}
+
+	ParticleSystem::ParticleSystem() = default;
+	ParticleSystem::~ParticleSystem() = default;
+	ParticleSystem::ParticleSystem(ParticleSystem &&) noexcept = default;
+	ParticleSystem &ParticleSystem::operator=(ParticleSystem &&) noexcept = default;
 
 	uint32_t ParticleSystem::AddParticle(const Vector3 &position, float inverseMass) {
 		Positions.push_back(position);
@@ -329,7 +159,11 @@ namespace engine::deform {
 	}
 
 	size_t ParticleSystem::Step(
-		float dt, const Settings &settings, std::span<const Collider> colliders, const SubstepHook &after
+		float dt,
+		const Settings &settings,
+		std::span<const Collider> colliders,
+		const SubstepHook &after,
+		const PlaneSource &planes
 	) {
 		if (!(dt > 0.0f) || Positions.empty()) return 0;
 		const int substeps = std::clamp(settings.Substeps, 1, 64);
@@ -345,7 +179,10 @@ namespace engine::deform {
 
 		for (int s = 0; s < substeps; ++s) {
 			const float from = float(s) / float(substeps), to = float(s + 1) / float(substeps);
-			Substep(h, settings, moving, from, to);
+			if (settings.Solver == SolverKind::VBD)
+				SubstepDescent(h, settings, moving, from, to, planes);
+			else
+				Substep(h, settings, moving, from, to);
 			if (after) after(h, from, to);
 		}
 
@@ -409,11 +246,7 @@ namespace engine::deform {
 
 		const float h2 = h * h;
 		Pushes.assign(n, 0.0f);
-		LinkLambdas.assign(Links.size(), 0.0f);
-		TetherLambdas.assign(Tethers.size(), 0.0f);
-		VolumeLambdas.assign(Volumes.size(), 0.0f);
-		GroupLambdas.assign(VolumeGroups.size(), 0.0f);
-		GroupGradients.assign(n, Vector3());
+		ResetMultipliers();
 		for (int iteration = 0; iteration < std::clamp(settings.Iterations, 1, 64); ++iteration) {
 			for (size_t l = 0; l < Links.size(); ++l) {
 				const Link &link = Links[l];
@@ -455,79 +288,7 @@ namespace engine::deform {
 				Positions[tether.A] = Positions[tether.A] - correction * wa;
 				Positions[tether.B] = Positions[tether.B] + correction * wb;
 			}
-			for (size_t v = 0; v < Volumes.size(); ++v) {
-				const Volume &volume = Volumes[v];
-				Vector3 *p[4];
-				float w[4], wsum = 0.0f;
-				for (int k = 0; k < 4; ++k) {
-					p[k] = &Positions[volume.Particles[k]];
-					w[k] = Weights[volume.Particles[k]];
-				}
-				// Gradients of six times the volume with respect to each corner.
-				const Vector3 g[4] = {
-					(*p[3] - *p[1]).Cross(*p[2] - *p[1]),
-					(*p[2] - *p[0]).Cross(*p[3] - *p[0]),
-					(*p[3] - *p[0]).Cross(*p[1] - *p[0]),
-					(*p[1] - *p[0]).Cross(*p[2] - *p[0]),
-				};
-				for (int k = 0; k < 4; ++k)
-					wsum += w[k] * g[k].MagnitudeSquared();
-				if (wsum < 1e-12f) continue;
-				const float c = SixVolume(*p[0], *p[1], *p[2], *p[3]) - volume.Rest * 6.0f;
-				const float alpha = volume.Compliance / h2;
-				float &lambda = VolumeLambdas[v];
-				const float dl = (-c - alpha * lambda) / (wsum + alpha);
-				lambda += dl;
-				for (int k = 0; k < 4; ++k)
-					*p[k] = *p[k] + g[k] * (dl * w[k]);
-			}
-			for (Cluster &cluster : Clusters) {
-				if (cluster.Members.empty() || cluster.Shape.size() != cluster.Members.size()) continue;
-				Vector3 centre;
-				for (const uint32_t m : cluster.Members)
-					centre = centre + Positions[m];
-				centre = centre / float(cluster.Members.size());
-				const float share = std::clamp(cluster.Share, 0.0f, 1.0f);
-				// The shape as it should stand now: turned (and squashed) to fit.
-				glm::mat3 shape(1.0f);
-				if (cluster.Rotate) {
-					glm::mat3 fit(0.0f);
-					for (size_t k = 0; k < cluster.Members.size(); ++k) {
-						const Vector3 p = Positions[cluster.Members[k]] - centre;
-						const Vector3 &q = cluster.Shape[k];
-						fit += glm::outerProduct(glm::vec3(p.X, p.Y, p.Z), glm::vec3(q.X, q.Y, q.Z));
-					}
-					ExtractRotation(fit, cluster.Rotation, cluster.Fitted ? 3 : 40);
-					cluster.Fitted = true;
-					shape = glm::mat3_cast(cluster.Rotation);
-					const float squash = std::clamp(cluster.Squash, 0.0f, 1.0f);
-					if (squash > 0.0f) {
-						// The linear fit A Aqq^-1 with its volume kept.
-						glm::mat3 rest(0.0f);
-						for (const Vector3 &q : cluster.Shape)
-							rest += glm::outerProduct(glm::vec3(q.X, q.Y, q.Z), glm::vec3(q.X, q.Y, q.Z));
-						if (std::abs(glm::determinant(rest)) > 1e-12f) {
-							glm::mat3 linear = fit * glm::inverse(rest);
-							const float det = glm::determinant(linear);
-							if (det > 1e-9f) {
-								linear /= std::cbrt(det);
-								shape = linear * squash + shape * (1.0f - squash);
-							}
-						}
-					}
-				}
-				for (size_t k = 0; k < cluster.Members.size(); ++k) {
-					const uint32_t m = cluster.Members[k];
-					if (Weights[m] == 0.0f) continue;
-					const Vector3 &q = cluster.Shape[k];
-					const glm::vec3 turned = shape * glm::vec3(q.X, q.Y, q.Z);
-					const Vector3 goal = centre + Vector3(turned.x, turned.y, turned.z);
-					Positions[m] = Positions[m] + (goal - Positions[m]) * share;
-				}
-			}
-			// A region's held volume after its lumps, so a lump's fit does not
-			// undo what the volume put back.
-			SolveVolumeGroups(h2);
+			ProjectShapes(h2);
 			// Contact with shapes inside each iteration, so links and the
 			// friction that holds cloth on a bar settle together instead of the
 			// last pass undoing the other. Links against shapes first, so the
@@ -558,6 +319,90 @@ namespace engine::deform {
 			std::any_of(Anchors.begin(), Anchors.end(), [](const Anchor &a) { return a.Strength < 1.0f; }))
 			Collide(settings, colliders, from, to, true);
 		if (settings.SelfCollision) CollideSelf(settings.Thickness, settings.Friction);
+	}
+
+	void ParticleSystem::ResetMultipliers() {
+		LinkLambdas.assign(Links.size(), 0.0f);
+		TetherLambdas.assign(Tethers.size(), 0.0f);
+		VolumeLambdas.assign(Volumes.size(), 0.0f);
+		GroupLambdas.assign(VolumeGroups.size(), 0.0f);
+		GroupGradients.assign(Positions.size(), Vector3());
+	}
+
+	void ParticleSystem::ProjectShapes(float h2) {
+		for (size_t v = 0; v < Volumes.size(); ++v) {
+			const Volume &volume = Volumes[v];
+			Vector3 *p[4];
+			float w[4], wsum = 0.0f;
+			for (int k = 0; k < 4; ++k) {
+				p[k] = &Positions[volume.Particles[k]];
+				w[k] = Weights[volume.Particles[k]];
+			}
+			// Gradients of six times the volume with respect to each corner.
+			const Vector3 g[4] = {
+				(*p[3] - *p[1]).Cross(*p[2] - *p[1]),
+				(*p[2] - *p[0]).Cross(*p[3] - *p[0]),
+				(*p[3] - *p[0]).Cross(*p[1] - *p[0]),
+				(*p[1] - *p[0]).Cross(*p[2] - *p[0]),
+			};
+			for (int k = 0; k < 4; ++k)
+				wsum += w[k] * g[k].MagnitudeSquared();
+			if (wsum < 1e-12f) continue;
+			const float c = SixVolume(*p[0], *p[1], *p[2], *p[3]) - volume.Rest * 6.0f;
+			const float alpha = volume.Compliance / h2;
+			float &lambda = VolumeLambdas[v];
+			const float dl = (-c - alpha * lambda) / (wsum + alpha);
+			lambda += dl;
+			for (int k = 0; k < 4; ++k)
+				*p[k] = *p[k] + g[k] * (dl * w[k]);
+		}
+		for (Cluster &cluster : Clusters) {
+			if (cluster.Members.empty() || cluster.Shape.size() != cluster.Members.size()) continue;
+			Vector3 centre;
+			for (const uint32_t m : cluster.Members)
+				centre = centre + Positions[m];
+			centre = centre / float(cluster.Members.size());
+			const float share = std::clamp(cluster.Share, 0.0f, 1.0f);
+			// The shape as it should stand now: turned (and squashed) to fit.
+			glm::mat3 shape(1.0f);
+			if (cluster.Rotate) {
+				glm::mat3 fit(0.0f);
+				for (size_t k = 0; k < cluster.Members.size(); ++k) {
+					const Vector3 p = Positions[cluster.Members[k]] - centre;
+					const Vector3 &q = cluster.Shape[k];
+					fit += glm::outerProduct(glm::vec3(p.X, p.Y, p.Z), glm::vec3(q.X, q.Y, q.Z));
+				}
+				ExtractRotation(fit, cluster.Rotation, cluster.Fitted ? 3 : 40);
+				cluster.Fitted = true;
+				shape = glm::mat3_cast(cluster.Rotation);
+				const float squash = std::clamp(cluster.Squash, 0.0f, 1.0f);
+				if (squash > 0.0f) {
+					// The linear fit A Aqq^-1 with its volume kept.
+					glm::mat3 rest(0.0f);
+					for (const Vector3 &q : cluster.Shape)
+						rest += glm::outerProduct(glm::vec3(q.X, q.Y, q.Z), glm::vec3(q.X, q.Y, q.Z));
+					if (std::abs(glm::determinant(rest)) > 1e-12f) {
+						glm::mat3 linear = fit * glm::inverse(rest);
+						const float det = glm::determinant(linear);
+						if (det > 1e-9f) {
+							linear /= std::cbrt(det);
+							shape = linear * squash + shape * (1.0f - squash);
+						}
+					}
+				}
+			}
+			for (size_t k = 0; k < cluster.Members.size(); ++k) {
+				const uint32_t m = cluster.Members[k];
+				if (Weights[m] == 0.0f) continue;
+				const Vector3 &q = cluster.Shape[k];
+				const glm::vec3 turned = shape * glm::vec3(q.X, q.Y, q.Z);
+				const Vector3 goal = centre + Vector3(turned.x, turned.y, turned.z);
+				Positions[m] = Positions[m] + (goal - Positions[m]) * share;
+			}
+		}
+		// A region's held volume after its lumps, so a lump's fit does not
+		// undo what the volume put back.
+		SolveVolumeGroups(h2);
 	}
 
 	void ParticleSystem::SolveVolumeGroups(float h2) {

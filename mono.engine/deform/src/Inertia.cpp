@@ -2,16 +2,14 @@
 
 #include "Inertia.hpp"
 
+#include "ParticleGeometry.hpp"
+
 #include <algorithm>
 #include <cmath>
 
 namespace engine::deform::detail {
 
 	namespace {
-		float Length(const Vector3 &v) {
-			return std::sqrt(v.MagnitudeSquared());
-		}
-
 		// Moves every particle, and where each moving anchor's target started
 		// this step, rigidly: none of it is felt.
 		void Carry(ParticleSystem &system, const CFrame &move, std::span<const uint32_t> only) {

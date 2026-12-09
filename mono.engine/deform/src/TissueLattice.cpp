@@ -2,6 +2,8 @@
 
 #include "TissueLattice.hpp"
 
+#include "ParticleGeometry.hpp"
+
 #include <engine/deform/Lattice.hpp>
 
 #include <algorithm>
@@ -11,10 +13,6 @@
 namespace engine::deform::detail {
 
 	namespace {
-		float Length(const Vector3 &v) {
-			return std::sqrt(v.MagnitudeSquared());
-		}
-
 		// The five tetrahedra of a cube's corners (0 to 7, bit 0 x, bit 1 y,
 		// bit 2 z). Only their sum is held, so neighbouring cells need not
 		// split the same way.

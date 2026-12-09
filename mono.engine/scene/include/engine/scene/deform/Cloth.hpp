@@ -55,6 +55,19 @@ namespace engine::scene {
 		Edge,
 	};
 
+	// How a cloth's particles are solved each substep.
+	enum class ClothSolver : uint8_t {
+		// Each constraint projected in turn: cheap, and stretches where many
+		// links pull in a line (a long strip sawn over a bar, a heavy weight
+		// on a light strip) and only keeps particles, not faces, apart.
+		XPBD,
+		// Vertex block descent: a Newton step per particle with stiff links and
+		// contacts held by multipliers kept between substeps, so it barely
+		// stretches, friction holds, and with SelfCollision the cloth's faces
+		// and edges keep apart (offset contact). Costs about four times XPBD.
+		VBD,
+	};
+
 	// The ClothGroup row: one simulation for every ClothLattice under it.
 	struct ClothGroup {
 		core::Vector3 Gravity{0.0f, -196.2f, 0.0f};
@@ -77,7 +90,8 @@ namespace engine::scene {
 		// actually collides, to see where it clips.
 		bool ShowParticles = false;
 		ClothCollisionMode CollisionMode = ClothCollisionMode::Point;
-		uint8_t Reserved[3] = {};
+		ClothSolver Solver = ClothSolver::XPBD;
+		uint8_t Reserved[2] = {};
 	};
 
 	// The ClothLattice row: one grid of particles and its cloth material.
@@ -131,6 +145,7 @@ namespace engine::scene {
 	const core::Name &ClothEdgeEnum();
 	const core::Name &ClothAnchorRegionEnum();
 	const core::Name &ClothCollisionModeEnum();
+	const core::Name &ClothSolverEnum();
 
 	ecs::ClassId ClothGroupClass();
 	ecs::ClassId ClothLatticeClass();

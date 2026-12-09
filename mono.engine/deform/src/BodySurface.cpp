@@ -1,5 +1,7 @@
 // See `engine/deform/BodySurface.hpp`.
 
+#include "ParticleGeometry.hpp"
+
 #include <engine/deform/BodySurface.hpp>
 #include <engine/scene/deform/MeshTracker.hpp>
 
@@ -11,17 +13,12 @@
 namespace engine::deform {
 
 	namespace {
-		float Length(const Vector3 &v) {
-			return std::sqrt(v.MagnitudeSquared());
-		}
+		using detail::Length;
+		using detail::Lerp;
 
 		Vector3 Normalised(const Vector3 &v) {
 			const float l = Length(v);
 			return l > 1e-12f ? v / l : Vector3(0, 1, 0);
-		}
-
-		Vector3 Lerp(const Vector3 &a, const Vector3 &b, float t) {
-			return a + (b - a) * t;
 		}
 
 		Vector3 Min(const Vector3 &a, const Vector3 &b) {

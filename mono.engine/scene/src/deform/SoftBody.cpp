@@ -198,6 +198,9 @@ namespace engine::scene {
 				"CollisionMode"
 			)
 		);
+		ecs::Classes::Computed(
+			cloth, deform_detail::EnumField<MeshCloth, &MeshCloth::Solver, ClothSolverEnum>("Solver")
+		);
 		ecs::Classes::Property<&MeshCloth::RegionAttribute>(cloth, "RegionAttribute");
 		ecs::Classes::Property<&MeshCloth::ShowParticles>(cloth, "ShowParticles");
 		RegisterColliderGroupProperty(cloth);

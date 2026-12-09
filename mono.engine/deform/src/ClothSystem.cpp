@@ -525,6 +525,7 @@ namespace engine::deform {
 			settings.Substeps = std::max<int>(1, settingsRow.Substeps);
 			settings.Iterations = std::max<int>(1, settingsRow.Iterations);
 			settings.SelfCollision = settingsRow.SelfCollision;
+			settings.Solver = detail::SolverOf(settingsRow.Solver);
 			settings.EdgeCollision = settingsRow.CollisionMode == scene::ClothCollisionMode::Edge;
 			float tear = 0.0f;
 			for (const LatticeSlot &slot : state.Lattices)

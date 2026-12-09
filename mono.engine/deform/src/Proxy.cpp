@@ -2,6 +2,8 @@
 
 #include "Proxy.hpp"
 
+#include "ParticleGeometry.hpp"
+
 #include <engine/deform/BodySurface.hpp>
 
 #include <algorithm>
@@ -12,10 +14,6 @@
 namespace engine::deform::detail {
 
 	namespace {
-		float Length(const Vector3 &v) {
-			return std::sqrt(v.MagnitudeSquared());
-		}
-
 		Vector3 Normalised(const Vector3 &v) {
 			const float l = Length(v);
 			return l > 1e-12f ? v / l : Vector3(0, 1, 0);

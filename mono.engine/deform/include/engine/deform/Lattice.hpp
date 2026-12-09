@@ -77,8 +77,8 @@ namespace engine::deform {
 	// the links failed to hold.
 	float TetherSlack(float elasticity);
 
-	// Adds a lattice's particles and links to `system`. Columns and rows are
-	// clamped to 2..256.
+	// Adds a lattice's particles, links and faces to `system`. Columns and
+	// rows are clamped to 2..256.
 	Lattice BuildLattice(ParticleSystem &system, const LatticeShape &shape);
 
 	// Seam links between two particle runs, matched by their fraction along

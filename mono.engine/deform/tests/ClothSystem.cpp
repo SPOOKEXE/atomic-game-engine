@@ -16,6 +16,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 TEST_SUITE_ID("engine.deform.clothsystem")
 TEST_DEPENDS("engine.deform.lattice")
@@ -54,6 +55,8 @@ namespace {
 
 TEST_CASE("an anchored lattice hangs from its top edge and follows its target", "[deform]") {
 	Scene world;
+	world.Store.GetMutable<scene::ClothGroup>(world.Group)->Solver =
+		GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
 	world.Run(120, false);
 	auto particles = deform::ParticlesOf(world.Store, world.Lattice);
 	REQUIRE(particles);

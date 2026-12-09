@@ -9,6 +9,7 @@ mono_add_library(deform
 		Engine::assets
 		Engine::core
 		Engine::ecs
+		Engine::parallel
 		Engine::scene
 		Engine::physics
 	# Cloth and soft bodies each keep private per-world helpers of the same names.

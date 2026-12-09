@@ -142,7 +142,7 @@ scene.HeadsetState | Resource: a headset's tracked head, hands and floor in trac
 scene.ControllerState | Resource: this host's mapped gamepad and raw joystick state for up to eight local devices, including connection changes and sticky button edges consumed by gameplay and scripts.
 scene.EditableImage | Script-drawable RGBA8 pixels with dimensions, presentation packing policy and a revision the client watches for upload changes.
 scene.MeshSoftBody | Makes its parent part soft: stiffness, rigidity, recovery (the memory foam pull back to shape), pressure, damping and collision; deforms an EditableMesh in place, or draws a split copy of any other mesh in the parent's look.
-scene.MeshCloth | Makes its parent part's mesh cloth of any shape: elasticity, rigidity, wind, damping, collision, self collision and tearing, free under gravity except where its ClothPin children hold it to the part.
+scene.MeshCloth | Makes its parent part's mesh cloth of any shape: elasticity, rigidity, wind, damping, collision, self collision, tearing and solver (XPBD or VBD), free under gravity except where its ClothPin children hold it to the part.
 scene.ClothPin | A sphere in its MeshCloth's part frame whose vertices follow the part, at a strength from loose to exact.
 scene.SoftTissue | Soft tissue on its parent part: the surface follows the part's pose closely by Recovery, except in its SoftTissueRegion children, which lag and jiggle as lumps.
 scene.SoftTissueRegion | A sphere of its SoftTissue's part that follows loosely by Softness and keeps its own shape as one lump by Jiggle.
@@ -216,7 +216,7 @@ scene.Service | On each service instance: who may see its children, and whether 
 scene.ShaderSource | The fragment-stage GLSL a `ShaderScript` holds, verbatim and not interned, with a revision bumped on every write so a compiler knows when to rebuild.
 scene.ShaderLens | A placed spherical HDR image-warp region. It only bends what is behind it and adds no colour. Its lens shader name and numeric controls are authored world data; the renderer resolves a bounded value snapshot before presentation.
 scene.LightEmitter | A glow placed by its parent part or attachment: colour, brightness, reach and whether it peaks at the centre or on the inscribed sphere. Resolved into the lens snapshot and drawn additively after every lens, so a glow needs no lens and a lens never glows.
-scene.ClothGroup | One cloth simulation: the gravity, wind, damping, thickness, friction, substeps and collision settings every ClothLattice under it steps with.
+scene.ClothGroup | One cloth simulation: the gravity, wind, damping, thickness, friction, substeps, collision settings and solver (XPBD or VBD) every ClothLattice under it steps with.
 scene.ClothLattice | One authored cloth grid: where it is built, its size, particle columns and rows, mass, elasticity, rigidity and tear stretch. Its particles live in the deform runtime, not in this row.
 scene.ClothSeam | Joins an edge of one ClothLattice to an edge of another, pulling them together or keeping their gap, with its own elasticity.
 scene.ClothAnchor | Holds a point, edge, corner or the whole of its parent ClothLattice to a target instance, or to where it was built, with a strength from a pull to a pin.

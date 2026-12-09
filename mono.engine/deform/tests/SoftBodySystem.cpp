@@ -19,6 +19,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -397,11 +398,20 @@ namespace {
 			for (int i = 0; i < ticks; ++i)
 				deform::StepSoftBodies(Store, 1.0f / 60.0f, true);
 		}
+
+		// Steps the cloth with each solver in turn (a case that calls this
+		// runs once under each).
+		scene::ClothSolver EachSolver() {
+			const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
+			Store.GetMutable<scene::MeshCloth>(Cloth)->Solver = solver;
+			return solver;
+		}
 	};
 }
 
 TEST_CASE("a MeshCloth hangs from its pins and they follow the part", "[deform]") {
 	Sheet sheet;
+	sheet.EachSolver();
 	const std::vector<Vector3> rest = sheet.Store.Get<scene::EditableMesh>(sheet.Mesh)->Positions;
 	sheet.Run(90);
 	const auto hung = deform::DeformedVertices(sheet.Store, sheet.Cloth);
@@ -487,6 +497,7 @@ TEST_CASE("a SoftTissue region lags behind its bone and settles, the rest follow
 
 TEST_CASE("a MeshCloth with a Body drapes over that body's surface instead of falling through", "[deform]") {
 	Sheet sheet;
+	sheet.EachSolver();
 	// No pins: the sheet falls.
 	std::vector<ecs::Entity> pins;
 	sheet.Store.EachChild(sheet.Cloth, [&](ecs::Entity e) { pins.push_back(e); });
@@ -599,6 +610,7 @@ namespace {
 
 TEST_CASE("a MeshCloth particle pushed deep into its Body comes out; one built inside stays", "[deform]") {
 	Sheet sheet;
+	const scene::ClothSolver solver = sheet.EachSolver();
 	Unpinned(sheet, 7.0f);
 	auto *row = sheet.Store.GetMutable<scene::MeshCloth>(sheet.Cloth);
 	row->Gravity = Vector3();
@@ -616,6 +628,7 @@ TEST_CASE("a MeshCloth particle pushed deep into its Body comes out; one built i
 	// A sheet built through the middle of the ball: what started inside it
 	// was sewn there and stays.
 	Sheet through;
+	through.Store.GetMutable<scene::MeshCloth>(through.Cloth)->Solver = solver;
 	Unpinned(through, 10.0f);
 	through.Store.GetMutable<scene::MeshCloth>(through.Cloth)->Gravity = Vector3();
 	through.Run(10);
@@ -628,6 +641,7 @@ TEST_CASE("a MeshCloth on its Body stays on a gentle slope and slides off a stee
 	// The sheet dropped centred over the ball with a little friction hangs
 	// over its crown for good, as a lattice on a bar does.
 	Sheet sheet;
+	sheet.EachSolver();
 	Unpinned(sheet, 7.0f);
 	sheet.Store.GetMutable<scene::MeshCloth>(sheet.Cloth)->Friction = 0.6f;
 	sheet.Run(480);
@@ -784,8 +798,11 @@ namespace {
 	// Two 9 x 9 sheets over one ball, the outer 0.4 above the inner on layer
 	// 1 with `mass` and `coupling`. Returns the closest the two sheets' middles
 	// came after landing and the height of the inner sheet's middle.
-	std::pair<float, float> Layered(float mass, float coupling, bool hammock = false) {
+	std::pair<float, float> Layered(
+		float mass, float coupling, bool hammock = false, scene::ClothSolver solver = scene::ClothSolver::XPBD
+	) {
 		Sheet sheet;
+		sheet.Store.GetMutable<scene::MeshCloth>(sheet.Cloth)->Solver = solver;
 		// As a hammock, the inner sheet hangs between two pinned rows with the
 		// ball far below.
 		const ecs::Entity ball = Unpinned(sheet, hammock ? 0.0f : 7.0f);
@@ -815,6 +832,7 @@ namespace {
 		row->Friction = 0.8f;
 		row->Thickness = 0.06f;
 		row->Mass = mass;
+		row->Solver = solver;
 		row->Substeps = 12;
 		auto *limits = sheet.Store.GetMutable<scene::ClothLimits>(outer);
 		limits->Layer = 1;
@@ -839,6 +857,18 @@ TEST_CASE("a MeshCloth on an outer layer stays off the layer under it", "[deform
 	// Rests on the inner sheet, kept off by both thicknesses, rather than
 	// passing through it onto the ball.
 	CHECK(Layered(1.0f, 0.0f).first >= 0.9f * 0.12f);
+}
+
+TEST_CASE("under VBD an outer layer never passes through a springy one under it", "[deform][slow]") {
+	// An outer sheet on one over a ball rests kept off by both thicknesses.
+	CHECK(Layered(1.0f, 0.0f, false, scene::ClothSolver::VBD).first >= 0.9f * 0.12f);
+	// A heavy outer sheet landing on a springy hammock pressed down by its
+	// coupling: XPBD's one-way push after each substep lets the outer one
+	// through between substeps (it ends far below); VBD holds it as contact
+	// inside its iterations and it stays on top.
+	const float closest = Layered(4.0f, 1.0f, true, scene::ClothSolver::VBD).first;
+	UNSCOPED_INFO("closest " << closest);
+	CHECK(closest > 0.0f);
 }
 
 TEST_CASE("a heavy outer layer with coupling presses the one under it down", "[deform]") {
