@@ -105,6 +105,19 @@ namespace engine::script {
 		call.ReturnValue(out);
 	}
 
+	void ClothGetParticleUVs(ScriptCall &call) {
+		RequireLattice(call, "GetParticleUVs");
+		ScriptValue out(ValueTag::Array);
+		const std::vector<core::Vector2> uvs = deform::ParticleUVsOf(call.World(), call.Subject());
+		out.Items.reserve(uvs.size());
+		for (const core::Vector2 &uv : uvs) {
+			ScriptValue item(ValueTag::Vector3);
+			item.Vector = core::Vector3(uv.X, uv.Y, 0.0f);
+			out.Items.push_back(std::move(item));
+		}
+		call.ReturnValue(out);
+	}
+
 	void ClothGetParticle(ScriptCall &call) {
 		RequireLattice(call, "GetParticle");
 		const uint32_t column = Index(call, 0, "column"), row = Index(call, 1, "row");

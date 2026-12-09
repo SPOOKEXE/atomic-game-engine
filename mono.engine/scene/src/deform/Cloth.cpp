@@ -36,6 +36,16 @@ namespace engine::scene {
 		return name;
 	}
 
+	const core::Name &ClothStretchModeEnum() {
+		static const core::Name name("ClothStretchMode");
+		return name;
+	}
+
+	const core::Name &ClothUVModeEnum() {
+		static const core::Name name("ClothUVMode");
+		return name;
+	}
+
 	ecs::ClassId ClothGroupClass() {
 		return ecs::Classes::Find(core::Name("ClothGroup"));
 	}
@@ -84,6 +94,12 @@ namespace engine::scene {
 		ecs::Components::Register<ClothAnchor>("scene.ClothAnchor");
 	}
 
+	void RegisterClothTuningComponents() {
+		// Seven floats, two enums, a flag and a named spare byte: no padding.
+		static_assert(sizeof(ClothLatticeTuning) == 32);
+		ecs::Components::Register<ClothLatticeTuning>("scene.ClothLatticeTuning");
+	}
+
 	void RegisterClothClasses(ecs::ClassId instance) {
 		ecs::EnumTable::Register(
 			ClothEdgeEnum().Text(), std::array<std::string_view, 4>{"Bottom", "Top", "Left", "Right"}
@@ -93,6 +109,12 @@ namespace engine::scene {
 		);
 		ecs::EnumTable::Register(
 			ClothCollisionModeEnum().Text(), std::array<std::string_view, 2>{"Point", "Edge"}
+		);
+		ecs::EnumTable::Register(
+			ClothStretchModeEnum().Text(), std::array<std::string_view, 2>{"Fixed", "Spring"}
+		);
+		ecs::EnumTable::Register(
+			ClothUVModeEnum().Text(), std::array<std::string_view, 2>{"Rest", "Unrolled"}
 		);
 
 		const ecs::ClassId group = ecs::Classes::Register(
@@ -131,6 +153,7 @@ namespace engine::scene {
 		// EditableMesh) and never simulated like one: no RigidBody, no Collider.
 		const std::array latticeComponents{
 			ecs::Components::Of<ClothLattice>(),
+			ecs::Components::Of<ClothLatticeTuning>(),
 			ecs::Components::Of<Transform>(),
 			ecs::Components::Of<PreviousTransform>(),
 			ecs::Components::Of<Bounds>(),
@@ -150,11 +173,62 @@ namespace engine::scene {
 		ecs::Classes::ClampedProperty<&ClothLattice::Elasticity, 0.0f, 1.0f>(lattice, "Elasticity");
 		ecs::Classes::ClampedProperty<&ClothLattice::Rigidity, 0.0f, 1.0f>(lattice, "Rigidity");
 		ecs::Classes::ClampedProperty<&ClothLattice::TearStretch, 0.0f, 100.0f>(lattice, "TearStretch");
+		ecs::Classes::Computed(
+			lattice,
+			deform_detail::
+				EnumField<ClothLatticeTuning, &ClothLatticeTuning::StretchMode, ClothStretchModeEnum>(
+					"StretchMode"
+				)
+		);
+		ecs::Classes::ClampedProperty<&ClothLatticeTuning::CellWidth, 0.0f, 10000.0f>(lattice, "CellWidth");
+		ecs::Classes::ClampedProperty<&ClothLatticeTuning::CellHeight, 0.0f, 10000.0f>(lattice, "CellHeight");
+		ecs::Classes::ClampedProperty<&ClothLatticeTuning::StretchStrength, 0.01f, 100000.0f>(
+			lattice, "StretchStrength"
+		);
+		ecs::Classes::ClampedProperty<&ClothLatticeTuning::ShearStrength, 0.0f, 10.0f>(
+			lattice, "ShearStrength"
+		);
+		ecs::Classes::ClampedProperty<&ClothLatticeTuning::BendStrength, 0.0f, 10.0f>(
+			lattice, "BendStrength"
+		);
+		ecs::Classes::ClampedProperty<&ClothLatticeTuning::SpringDamping, 0.0f, 1000.0f>(
+			lattice, "SpringDamping"
+		);
+		ecs::Classes::Property<&ClothLatticeTuning::CollideParticles>(lattice, "CollideParticles");
+		ecs::Classes::Computed(
+			lattice,
+			deform_detail::EnumField<ClothLatticeTuning, &ClothLatticeTuning::UVMode, ClothUVModeEnum>(
+				"UVMode"
+			)
+		);
+		ecs::Classes::ClampedProperty<&ClothLatticeTuning::TextureScale, 0.01f, 10000.0f>(
+			lattice, "TextureScale"
+		);
 		ecs::Classes::Property<&Visual::Tint>(lattice, "Color");
 		ecs::Classes::ClampedProperty<&Visual::Transparency, 0.0f, 1.0f>(lattice, "Transparency");
+		// A MeshPart's maps under a MeshPart's names, so an image, an
+		// ImageGraph output or a material's maps texture a lattice the same way.
+		ecs::Classes::Property<&SurfaceAppearance::ColourMap>(lattice, "TextureID");
+		ecs::Classes::Property<&SurfaceAppearance::NormalMap>(lattice, "NormalMap");
+		ecs::Classes::Property<&SurfaceAppearance::RoughnessMap>(lattice, "RoughnessMap");
+		ecs::Classes::Property<&SurfaceAppearance::MetalnessMap>(lattice, "MetalnessMap");
+		ecs::Classes::Property<&SurfaceAppearance::EmissiveMap>(lattice, "EmissiveMap");
+		ecs::Classes::ClampedProperty<&SurfaceAppearance::EmissiveStrength, 0.0f, 16.0f>(
+			lattice, "EmissiveStrength"
+		);
 		TagDeclaredProperties(lattice, core::Name("Physics"));
-		TagProperty(lattice, "Color", "Appearance");
-		TagProperty(lattice, "Transparency", "Appearance");
+		for (const std::string_view property :
+			 {"Color",
+			  "Transparency",
+			  "UVMode",
+			  "TextureScale",
+			  "TextureID",
+			  "NormalMap",
+			  "RoughnessMap",
+			  "MetalnessMap",
+			  "EmissiveMap",
+			  "EmissiveStrength"})
+			TagProperty(lattice, property, "Appearance");
 
 		const ecs::ClassId seam =
 			ecs::Classes::Register("ClothSeam", instance, std::array{ecs::Components::Of<ClothSeam>()});

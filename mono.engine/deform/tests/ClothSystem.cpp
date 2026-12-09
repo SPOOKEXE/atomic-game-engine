@@ -17,6 +17,10 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <array>
+#include <cmath>
+
 TEST_SUITE_ID("engine.deform.clothsystem")
 TEST_DEPENDS("engine.deform.lattice")
 
@@ -165,4 +169,291 @@ TEST_CASE("a lattice pulled past TearStretch tears, and Mend rejoins it", "[defo
 	world.Store.GetMutable<scene::ClothLattice>(world.Lattice)->TearStretch = 0.0f;
 	world.Run(1, true);
 	CHECK(world.Store.Get<scene::EditableMesh>(world.Lattice)->Indices.size() == 5 * 5 * 2 * 3 * 2);
+}
+
+namespace {
+	// A vertical 7 x 7 sheet two studs square at height 10, each corner held
+	// by a Point anchor of `strength` (1 pins) on its own handle part, which
+	// `Drag` moves out from the centre to `scale` times the sheet's rest size.
+	struct Held {
+		ecs::Store Store{"held"};
+		ecs::Entity Group, Lattice;
+		std::array<ecs::Entity, 4> Handles{};
+		static constexpr uint32_t SIDE = 7;
+		static constexpr float SIZE = 2.0f;
+		const core::Vector3 Centre{0, 10, 0};
+
+		explicit Held(scene::ClothStretchMode mode, float strength = 1.0f) {
+			scene::EnsureClassTree();
+			Group = Store.CreateInstance(scene::ClothGroupClass());
+			Store.GetMutable<scene::ClothGroup>(Group)->CollideWithParts = false;
+			Lattice = Store.CreateInstance(scene::ClothLatticeClass());
+			Store.SetParent(Lattice, Group);
+			auto *lattice = Store.GetMutable<scene::ClothLattice>(Lattice);
+			lattice->Columns = lattice->Rows = int32_t(SIDE);
+			lattice->Width = lattice->Height = SIZE;
+			lattice->Origin = core::CFrame(Centre);
+			Store.GetMutable<scene::ClothLatticeTuning>(Lattice)->StretchMode = mode;
+			for (size_t k = 0; k < 4; ++k) {
+				Handles[k] = Store.CreateInstance(scene::PartClass());
+				const ecs::Entity anchor = Store.CreateInstance(scene::ClothAnchorClass());
+				Store.SetParent(anchor, Lattice);
+				auto *row = Store.GetMutable<scene::ClothAnchor>(anchor);
+				row->Target = Handles[k];
+				row->Region = scene::ClothAnchorRegion::Point;
+				row->Column = k % 2 == 0 ? 0 : int32_t(SIDE - 1);
+				row->Row = k < 2 ? 0 : int32_t(SIDE - 1);
+				row->Strength = strength;
+			}
+			Drag(1.0f);
+			Run(1);
+		}
+
+		void Drag(float scale) {
+			for (size_t k = 0; k < 4; ++k) {
+				const float x = (k % 2 == 0 ? -0.5f : 0.5f) * SIZE * scale;
+				const float y = (k < 2 ? -0.5f : 0.5f) * SIZE * scale;
+				Store.GetMutable<scene::Transform>(Handles[k])->Frame =
+					core::CFrame(Centre + core::Vector3(x, y, 0));
+			}
+		}
+
+		// Grows the corners from 1 to `scale` over a second, then holds them.
+		void DragOut(float scale, int settleTicks) {
+			for (int i = 1; i <= 60; ++i) {
+				Drag(1.0f + (scale - 1.0f) * float(i) / 60.0f);
+				deform::StepCloth(Store, 1.0f / 60.0f, false);
+			}
+			Run(settleTicks);
+		}
+
+		void Run(int ticks) {
+			for (int i = 0; i < ticks; ++i)
+				deform::StepCloth(Store, 1.0f / 60.0f, false);
+		}
+
+		core::Vector3 At(uint32_t column, uint32_t row) const {
+			return deform::ParticlesOf(Store, Lattice)->Positions[size_t(row) * SIDE + column];
+		}
+
+		// The middle row's length along its links, as a share of its rest.
+		float MiddleRowStretch() const {
+			float length = 0.0f;
+			for (uint32_t c = 0; c + 1 < SIDE; ++c)
+				length += std::sqrt((At(c + 1, SIDE / 2) - At(c, SIDE / 2)).MagnitudeSquared());
+			return length / SIZE;
+		}
+
+		// The distance between two opposite corners, as a share of its rest.
+		float DiagonalStretch() const {
+			return std::sqrt((At(SIDE - 1, SIDE - 1) - At(0, 0)).MagnitudeSquared()) /
+				   (SIZE * std::sqrt(2.0f));
+		}
+	};
+}
+
+TEST_CASE("a Fixed lattice dragged by its corners to twice its size keeps its size", "[deform]") {
+	// The corners are pinned on the handles; the tethers keep every other
+	// particle within its rest distance (and the slack) of the pin nearest
+	// it, so the cloth between them keeps its size and only the cells at the
+	// pins give.
+	Held held(scene::ClothStretchMode::Fixed);
+	held.DragOut(2.0f, 120);
+	CHECK(held.At(0, 0).X == Approx(-2.0f).margin(1e-3));
+	const float slack = deform::TetherSlack(held.Store.Get<scene::ClothLattice>(held.Lattice)->Elasticity);
+	const float cell = Held::SIZE / 6.0f;
+	for (uint32_t k = 1; k <= 3; ++k) {
+		const float reach = std::sqrt((held.At(k, k) - held.At(0, 0)).MagnitudeSquared());
+		CHECK(reach < float(k) * cell * std::sqrt(2.0f) * (1.0f + slack) + 0.02f);
+	}
+}
+
+TEST_CASE("a Spring lattice dragged by its corners grows to the dragged size", "[deform]") {
+	Held held(scene::ClothStretchMode::Spring);
+	// Weightless, so only the corners shape it.
+	held.Store.GetMutable<scene::ClothGroup>(held.Group)->Gravity = core::Vector3();
+	held.DragOut(2.0f, 120);
+	// Every link of the middle row and of the diagonal carries the same
+	// share: the sheet is a twice-size sheet, filled to its edges.
+	const float cell = Held::SIZE / 6.0f;
+	for (uint32_t k = 0; k + 1 < Held::SIDE; ++k) {
+		CHECK(
+			std::sqrt((held.At(k + 1, 3) - held.At(k, 3)).MagnitudeSquared()) / cell ==
+			Approx(2.0f).epsilon(0.03)
+		);
+		CHECK(
+			std::sqrt((held.At(k + 1, k + 1) - held.At(k, k)).MagnitudeSquared()) /
+				(cell * std::sqrt(2.0f)) ==
+			Approx(2.0f).epsilon(0.03)
+		);
+	}
+	// Dragged back in, it shrinks back.
+	for (int i = 1; i <= 60; ++i) {
+		held.Drag(2.0f - float(i) / 60.0f);
+		held.Run(1);
+	}
+	held.Run(120);
+	CHECK(held.MiddleRowStretch() == Approx(1.0f).epsilon(0.03));
+}
+
+TEST_CASE("changing a Spring lattice's strength live changes its stretch without a reset", "[deform]") {
+	Scene world;
+	auto *tuning = world.Store.GetMutable<scene::ClothLatticeTuning>(world.Lattice);
+	tuning->StretchMode = scene::ClothStretchMode::Spring;
+	tuning->StretchStrength = 20.0f;
+	world.Store.GetMutable<scene::ClothAnchor>(world.Anchor)->Region = scene::ClothAnchorRegion::Edge;
+	world.Run(240, false);
+	const auto hang = [&] {
+		const auto particles = deform::ParticlesOf(world.Store, world.Lattice);
+		return particles->Positions[5 * 6 + 2].Y - particles->Positions[2].Y;
+	};
+	const float stiff = hang();
+	const core::Vector3 before = deform::ParticlesOf(world.Store, world.Lattice)->Positions[2];
+
+	world.Store.GetMutable<scene::ClothLatticeTuning>(world.Lattice)->StretchStrength = 4.0f;
+	world.Run(1, false);
+	// Still the running cloth: the bottom row moved a frame's worth, not back to where it was built.
+	const core::Vector3 after = deform::ParticlesOf(world.Store, world.Lattice)->Positions[2];
+	CHECK(std::sqrt((after - before).MagnitudeSquared()) < 0.1f);
+	world.Run(240, false);
+	CHECK(hang() > stiff + 0.1f);
+}
+
+TEST_CASE("a Fixed lattice's cell size changes live to the exact new size", "[deform]") {
+	Scene world;
+	// Seven columns hung from the middle of the top row, free to change size.
+	world.Store.GetMutable<scene::ClothLattice>(world.Lattice)->Columns = 7;
+	auto *anchor = world.Store.GetMutable<scene::ClothAnchor>(world.Anchor);
+	anchor->Region = scene::ClothAnchorRegion::Point;
+	anchor->Column = 3;
+	anchor->Row = 5;
+	world.Run(60, false);
+	const auto corner = [&] { return deform::ParticlesOf(world.Store, world.Lattice)->Positions[0]; };
+	// Grown over a second: the running cloth follows a frame at a time, never rebuilt.
+	for (int i = 1; i <= 60; ++i) {
+		auto *tuning = world.Store.GetMutable<scene::ClothLatticeTuning>(world.Lattice);
+		tuning->CellWidth = 2.0f / 6.0f + (0.6f - 2.0f / 6.0f) * float(i) / 60.0f;
+		tuning->CellHeight = 0.4f + (0.25f - 0.4f) * float(i) / 60.0f;
+		const core::Vector3 before = corner();
+		world.Run(1, false);
+		CHECK(std::sqrt((corner() - before).MagnitudeSquared()) < 0.2f);
+	}
+	world.Run(240, false);
+	// Along its links, every row is six cells of the new width and every
+	// column five of the new height.
+	const auto length = [&](uint32_t from, uint32_t step, uint32_t links) {
+		const auto particles = deform::ParticlesOf(world.Store, world.Lattice);
+		float total = 0.0f;
+		for (uint32_t k = 0; k < links; ++k) {
+			const core::Vector3 d =
+				particles->Positions[from + (k + 1) * step] - particles->Positions[from + k * step];
+			total += std::sqrt(d.MagnitudeSquared());
+		}
+		return total;
+	};
+	CHECK(length(0, 1, 6) == Approx(3.6f).epsilon(0.02));
+	CHECK(length(3, 7, 5) == Approx(1.25f).epsilon(0.02));
+	// And back to the size Width and Height give.
+	auto *tuning = world.Store.GetMutable<scene::ClothLatticeTuning>(world.Lattice);
+	tuning->CellWidth = tuning->CellHeight = 0.0f;
+	world.Run(240, false);
+	CHECK(length(0, 1, 6) == Approx(2.0f).epsilon(0.02));
+	CHECK(length(3, 7, 5) == Approx(2.0f).epsilon(0.02));
+}
+
+TEST_CASE("a lattice with CollideParticles off falls through a part", "[deform]") {
+	for (const bool collide : {true, false}) {
+		Scene world;
+		world.Store.GetMutable<scene::ClothGroup>(world.Group)->CollideWithParts = true;
+		world.Store.GetMutable<scene::ClothAnchor>(world.Anchor)->Enabled = false;
+		// Laid flat over a slab.
+		world.Store.GetMutable<scene::ClothLattice>(world.Lattice)->Origin =
+			core::CFrame(core::Vector3(0, 10, 0)) * core::CFrame::Angles(-1.5707963f, 0, 0);
+		const ecs::Entity slab = world.Store.CreateInstance(scene::PartClass());
+		world.Store.GetMutable<scene::Transform>(slab)->Frame = core::CFrame(core::Vector3(0, 8, 0));
+		world.Store.GetMutable<scene::Bounds>(slab)->HalfExtent = core::Vector3(3, 0.5f, 3);
+		world.Store.GetMutable<scene::Collider>(slab)->Extent = core::Vector3(3, 0.5f, 3);
+		world.Store.GetMutable<scene::ClothLatticeTuning>(world.Lattice)->CollideParticles = collide;
+		world.Run(90, false);
+		const float y = deform::ParticlesOf(world.Store, world.Lattice)->Positions[14].Y;
+		if (collide)
+			CHECK(y > 8.4f);
+		else
+			CHECK(y < 7.0f);
+	}
+}
+
+TEST_CASE("an Unrolled lattice draws with UVs that follow its stretch", "[deform]") {
+	Held held(scene::ClothStretchMode::Spring);
+	auto *tuning = held.Store.GetMutable<scene::ClothLatticeTuning>(held.Lattice);
+	tuning->UVMode = scene::ClothUVMode::Unrolled;
+	tuning->TextureScale = 1.0f;
+	held.Run(2);
+	deform::StepCloth(held.Store, 1.0f / 60.0f, true);
+	held.DragOut(2.0f, 30);
+	deform::StepCloth(held.Store, 1.0f / 60.0f, true);
+	const auto *mesh = held.Store.Get<scene::EditableMesh>(held.Lattice);
+	const auto uvs = deform::ParticleUVsOf(held.Store, held.Lattice);
+	REQUIRE(uvs.size() == Held::SIDE * Held::SIDE);
+	REQUIRE(mesh->UVs.size() >= uvs.size() * 2);
+	for (size_t i = 0; i < uvs.size(); ++i) {
+		CHECK(mesh->UVs[i].X == Approx(uvs[i].X));
+		// The back sheet carries the same.
+		CHECK(mesh->UVs[i + uvs.size()].Y == Approx(uvs[i].Y));
+	}
+	// One image per stud: the middle row spans as many images as it is studs long.
+	const size_t middle = 3 * Held::SIDE;
+	CHECK(uvs[middle + 6].X - uvs[middle].X == Approx(held.MiddleRowStretch() * Held::SIZE).epsilon(0.01));
+	CHECK(held.MiddleRowStretch() > 1.9f);
+}
+
+TEST_CASE("spring damping settles a released spring sheet sooner", "[deform]") {
+	auto motion = [](float damping) {
+		Held held(scene::ClothStretchMode::Spring);
+		held.Store.GetMutable<scene::ClothGroup>(held.Group)->Damping = 1.0f;
+		held.Store.GetMutable<scene::ClothLatticeTuning>(held.Lattice)->SpringDamping = damping;
+		held.DragOut(2.0f, 60);
+		// Snapped back in: the stretched springs pull the sheet together and ring.
+		held.Drag(1.0f);
+		held.Run(45);
+		float speed = 0.0f;
+		for (uint32_t c = 0; c < Held::SIDE; ++c)
+			speed += std::sqrt(deform::ParticleVelocity(held.Store, held.Lattice, c, 3)->MagnitudeSquared());
+		return speed;
+	};
+	CHECK(motion(30.0f) < motion(0.0f) * 0.5f);
+}
+TEST_CASE("CollideParticles off lets a sheet through a ball and on pushes it back out", "[deform]") {
+	Scene world;
+	world.Store.GetMutable<scene::ClothGroup>(world.Group)->CollideWithParts = true;
+	auto *lattice = world.Store.GetMutable<scene::ClothLattice>(world.Lattice);
+	lattice->Columns = 10;
+	lattice->Rows = 16;
+	lattice->Width = 3;
+	lattice->Height = 5;
+	lattice->Origin = core::CFrame(core::Vector3(0, 8.5, 0));
+	world.Store.GetMutable<scene::ClothAnchor>(world.Anchor)->Region = scene::ClothAnchorRegion::Edge;
+	world.Store.GetMutable<scene::ClothLatticeTuning>(world.Lattice)->StretchMode =
+		scene::ClothStretchMode::Spring;
+	// A ball just behind the sheet's plane, standing 0.3 through it.
+	const core::Vector3 centre(0, 7, -1.2f);
+	const ecs::Entity ball = world.Store.CreateInstance(scene::PartClass());
+	world.Store.GetMutable<scene::Transform>(ball)->Frame = core::CFrame(centre);
+	world.Store.GetMutable<scene::Bounds>(ball)->HalfExtent = core::Vector3(1.5f, 1.5f, 1.5f);
+	world.Store.GetMutable<scene::Collider>(ball)->Shape = scene::ShapeKind::Sphere;
+	world.Store.GetMutable<scene::Collider>(ball)->Extent = core::Vector3(1.5f, 1.5f, 1.5f);
+	const auto deepest = [&] {
+		float depth = 0.0f;
+		for (const core::Vector3 &p : deform::ParticlesOf(world.Store, world.Lattice)->Positions)
+			depth = std::max(depth, 1.5f - std::sqrt((p - centre).MagnitudeSquared()));
+		return depth;
+	};
+	world.Run(60, false);
+	CHECK(deepest() == 0.0f);
+	world.Store.GetMutable<scene::ClothLatticeTuning>(world.Lattice)->CollideParticles = false;
+	world.Run(60, false);
+	CHECK(deepest() > 0.15f);
+	world.Store.GetMutable<scene::ClothLatticeTuning>(world.Lattice)->CollideParticles = true;
+	world.Run(30, false);
+	CHECK(deepest() == 0.0f);
 }

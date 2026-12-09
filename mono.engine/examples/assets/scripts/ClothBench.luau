@@ -925,6 +925,246 @@ local function Top(points: { Vector3 }): number
 	return top
 end
 
+-- Stretchy ------------------------------------------------------------------
+-- Lattices that change size, textured with a seamless galaxy, on their own
+-- floor past the bench's east end:
+--
+--   rest, unrolled  two Spring sheets, 3 studs square, their corners on
+--                   handles that pull them out to three times that size,
+--                   shear them and bring them back every 20 seconds. Rest
+--                   UVs stretch the one image with the sheet; Unrolled ones
+--                   keep it one image per 3 studs, so more tiles show as it
+--                   grows and no texel grows with it
+--   hanging         a Spring sheet hung from its top edge over a ball, its
+--                   StretchStrength swinging from 2 to 30 and back every 8
+--                   seconds so it lengthens and shortens, and CollideParticles
+--                   off for 4 seconds in every 12 (9 to 13 first), so it
+--                   falls through the ball and is pushed back out when it
+--                   comes on
+--   fixed           a Fixed sheet hung by its top corners whose CellWidth and
+--                   CellHeight are changed live, every 10 seconds, between
+--                   0.6 and 1.6 times their own; its handles keep its top
+--                   row's new width and it holds each size exactly
+local STRETCHY = Vector3.new(66, 0, 0)
+local STRETCHY_SIZE, STRETCHY_CELLS = 3, 13
+Block("StretchyFloor", STRETCHY + Vector3.new(0, -0.5, 0), Vector3.new(44, 1, 24), GREY)
+
+-- The Materials demo's galaxy made seamless: every noise, voronoi, warp, blur
+-- and normal node tiles, and the turned layers are gone (a turned tile does
+-- not tile), so the image repeats with no seam. No noise is coarser than two
+-- cells across: a one-cell lattice that wraps has one value at every corner,
+-- which reads as a repeat inside each tile.
+local SEAMLESS_GALAXY = [==[{"version":2,"nodes":[{"id":"cloud","kind":"image.noise","inputs":[],"position":[0,0],"properties":{"width":512,"height":512,"type":"gradient","scale":2,"octaves":7,"lacunarity":2,"gain":0.55,"seed":1,"seamless":true}},{"id":"flowx","kind":"image.noise","inputs":[],"position":[0,150],"properties":{"width":512,"height":512,"type":"value","scale":2,"octaves":3,"lacunarity":2,"gain":0.5,"seed":11,"seamless":true}},{"id":"flowy","kind":"image.noise","inputs":[],"position":[0,300],"properties":{"width":512,"height":512,"type":"value","scale":2,"octaves":3,"lacunarity":2,"gain":0.5,"seed":12,"seamless":true}},{"id":"flow","kind":"image.channels","inputs":["flowx","flowy"],"position":[240,0],"properties":{"picks":["0.r","1.r","zero","one"]}},{"id":"swirl","kind":"image.warp","inputs":["cloud","flow"],"position":[480,0],"properties":{"strength":160,"filter":"bilinear","seamless":true}},{"id":"spread","kind":"image.levels","inputs":["swirl"],"position":[720,0],"properties":{"input_minimum":0.28,"input_maximum":0.72,"output_minimum":0,"output_maximum":1,"gamma":1,"clamp":true,"channels":"rgb"}},{"id":"nebula","kind":"image.ramp","inputs":["spread"],"position":[960,0],"properties":{"factor":"luminance","interpolation":"smooth","stops":[{"position":0,"colour":[3,3,15,255]},{"position":0.32,"colour":[11,10,46,255]},{"position":0.48,"colour":[42,22,112,255]},{"position":0.6,"colour":[75,56,200,255]},{"position":0.72,"colour":[63,123,224,255]},{"position":0.86,"colour":[127,208,255,255]},{"position":1,"colour":[232,244,255,255]}]}},{"id":"glowsrc","kind":"image.noise","inputs":[],"position":[0,450],"properties":{"width":512,"height":512,"type":"gradient","scale":2,"octaves":5,"lacunarity":2,"gain":0.5,"seed":21,"seamless":true}},{"id":"glowwarp","kind":"image.warp","inputs":["glowsrc","flow"],"position":[480,150],"properties":{"strength":120,"filter":"bilinear","seamless":true}},{"id":"glowspread","kind":"image.levels","inputs":["glowwarp"],"position":[720,150],"properties":{"input_minimum":0.3,"input_maximum":0.7,"output_minimum":0,"output_maximum":1,"gamma":1,"clamp":true,"channels":"rgb"}},{"id":"glow","kind":"image.ramp","inputs":["glowspread"],"position":[960,150],"properties":{"factor":"luminance","interpolation":"smooth","stops":[{"position":0,"colour":[0,0,0,255]},{"position":0.5,"colour":[0,0,0,255]},{"position":0.66,"colour":[106,26,138,255]},{"position":0.8,"colour":[192,64,192,255]},{"position":0.9,"colour":[48,192,112,255]},{"position":1,"colour":[160,255,176,255]}]}},{"id":"colour","kind":"image.blend","inputs":["nebula","glow"],"position":[1200,0],"properties":{"opacity":0.6,"mode":"screen"}},{"id":"dustn","kind":"image.noise","inputs":[],"position":[0,600],"properties":{"width":512,"height":512,"type":"gradient","scale":6,"octaves":6,"lacunarity":2,"gain":0.5,"seed":31,"seamless":true}},{"id":"dust","kind":"image.levels","inputs":["dustn"],"position":[240,450],"properties":{"input_minimum":0.25,"input_maximum":0.75,"output_minimum":0.35,"output_maximum":1,"gamma":1,"clamp":true,"channels":"rgb"}},{"id":"dusty","kind":"image.blend","inputs":["colour","dust"],"position":[1440,0],"properties":{"opacity":1,"mode":"multiply"}},{"id":"fine","kind":"image.voronoi","inputs":[],"position":[0,750],"properties":{"width":512,"height":512,"scale":70,"randomness":1,"feature":"f1","seed":3,"seamless":true}},{"id":"finedot","kind":"image.levels","inputs":["fine"],"position":[240,600],"properties":{"input_minimum":0,"input_maximum":0.12,"output_minimum":1,"output_maximum":0,"gamma":1,"clamp":true,"channels":"rgb"}},{"id":"finecell","kind":"image.voronoi","inputs":[],"position":[0,900],"properties":{"width":512,"height":512,"scale":70,"randomness":1,"feature":"cell","seed":3,"seamless":true}},{"id":"finemask","kind":"image.levels","inputs":["finecell"],"position":[240,750],"properties":{"input_minimum":0.55,"input_maximum":1,"output_minimum":0,"output_maximum":1,"gamma":0.6,"clamp":true,"channels":"rgb"}},{"id":"finestars","kind":"image.math","inputs":["finedot","finemask"],"position":[480,300],"properties":{"operation":"multiply","value":[1,1,1,1],"channels":"rgb"}},{"id":"big","kind":"image.voronoi","inputs":[],"position":[0,1050],"properties":{"width":512,"height":512,"scale":12,"randomness":1,"feature":"f1","seed":9,"seamless":true}},{"id":"bigdot","kind":"image.levels","inputs":["big"],"position":[240,900],"properties":{"input_minimum":0,"input_maximum":0.09,"output_minimum":1,"output_maximum":0,"gamma":1,"clamp":true,"channels":"rgb"}},{"id":"bigcell","kind":"image.voronoi","inputs":[],"position":[0,1200],"properties":{"width":512,"height":512,"scale":12,"randomness":1,"feature":"cell","seed":9,"seamless":true}},{"id":"bigmask","kind":"image.levels","inputs":["bigcell"],"position":[240,1050],"properties":{"input_minimum":0.6,"input_maximum":1,"output_minimum":0,"output_maximum":1,"gamma":1,"clamp":true,"channels":"rgb"}},{"id":"bigstars","kind":"image.math","inputs":["bigdot","bigmask"],"position":[480,450],"properties":{"operation":"multiply","value":[1,1,1,1],"channels":"rgb"}},{"id":"halo","kind":"image.blur","inputs":["bigstars"],"position":[720,300],"properties":{"radius":10,"seamless":true}},{"id":"bloom","kind":"image.levels","inputs":["halo"],"position":[960,300],"properties":{"input_minimum":0,"input_maximum":0.35,"output_minimum":0,"output_maximum":1,"gamma":1,"clamp":true,"channels":"rgb"}},{"id":"stars1","kind":"image.math","inputs":["finestars","bigstars"],"position":[720,450],"properties":{"operation":"add","value":[1,1,1,1],"channels":"rgb"}},{"id":"stars","kind":"image.math","inputs":["stars1","bloom"],"position":[1200,150],"properties":{"operation":"add","value":[1,1,1,1],"channels":"rgb"}},{"id":"galaxy","kind":"image.blend","inputs":["dusty","stars"],"position":[1680,0],"properties":{"opacity":1,"mode":"screen"}},{"id":"emit","kind":"image.levels","inputs":["galaxy"],"position":[1920,0],"properties":{"input_minimum":0.1,"input_maximum":1,"output_minimum":0,"output_maximum":1,"gamma":0.8,"clamp":true,"channels":"rgb"}},{"id":"bumps","kind":"image.math","inputs":["dustn","stars"],"position":[1440,150],"properties":{"operation":"maximum","value":[1,1,1,1],"channels":"rgb"}},{"id":"normal","kind":"image.normal","inputs":["bumps"],"position":[1680,150],"properties":{"strength":2,"height":"red","flip_y":false,"seamless":true}},{"id":"rough","kind":"image.levels","inputs":["stars"],"position":[1440,300],"properties":{"input_minimum":0,"input_maximum":1,"output_minimum":0.85,"output_maximum":0.25,"gamma":1,"clamp":true,"channels":"rgb"}}],"outputs":[{"name":"TextureID","node":"galaxy","space":"srgb"},{"name":"EmissiveMap","node":"emit","space":"srgb"},{"name":"NormalMap","node":"normal","space":"linear"},{"name":"RoughnessMap","node":"rough","space":"linear"}],"parameters":[{"name":"swirl","type":"number","default":160},{"name":"twinkle","type":"number","default":0.55}],"bindings":[{"node":"swirl","property":"strength","input":"swirl"},{"node":"finemask","property":"input_minimum","input":"twinkle"}]}]==]
+local stretchyGalaxy = Instance.new("ImageGraph")
+stretchyGalaxy.Name = "SeamlessGalaxy"
+stretchyGalaxy.InstanceKey = "seamless-galaxy"
+stretchyGalaxy.Parent = workspace
+stretchyGalaxy:SetGraphDocument(SEAMLESS_GALAXY)
+
+local function Galaxy(lattice: ClothLattice, uvs: Enum.ClothUVMode)
+	lattice.Color = Color3.new(1, 1, 1)
+	lattice.TextureID = stretchyGalaxy:GetImage("TextureID")
+	lattice.EmissiveMap = stretchyGalaxy:GetImage("EmissiveMap")
+	lattice.EmissiveStrength = 1.5
+	lattice.NormalMap = stretchyGalaxy:GetImage("NormalMap")
+	lattice.RoughnessMap = stretchyGalaxy:GetImage("RoughnessMap")
+	lattice.UVMode = uvs
+	lattice.TextureScale = STRETCHY_SIZE
+end
+
+local stretchyGroup = Group("Stretchy")
+stretchyGroup.ShowParticles = true
+stretchyGroup.Substeps = 8
+stretchyGroup.Iterations = 2
+stretchyGroup.Damping = 0.5
+
+-- The two sheets the corners stretch, standing upright facing +Z.
+local STRETCH_HEIGHT = 8
+local function StretchCentre(k: number): Vector3
+	return STRETCHY + Vector3.new(if k == 1 then -6 else 6, STRETCH_HEIGHT, 0)
+end
+local stretchSheets: { ClothLattice } = {}
+local stretchCorners: { { Part } } = {}
+for k, uvs in { Enum.ClothUVMode.Rest, Enum.ClothUVMode.Unrolled } do
+	local sheet = Lattice(stretchyGroup, `Stretch{uvs.Name}`, CFrame.new(StretchCentre(k)), Vector2.new(STRETCHY_SIZE, STRETCHY_SIZE), Vector2.new(STRETCHY_CELLS, STRETCHY_CELLS), Color3.new(1, 1, 1))
+	sheet.StretchMode = Enum.ClothStretchMode.Spring
+	-- Stiff enough that its weight barely bows it between its corners.
+	sheet.StretchStrength = 60
+	Galaxy(sheet, uvs)
+	local corners: { Part } = {}
+	for c = 1, 4 do
+		local handle = Handle(`Stretch{uvs.Name}Corner{c}`, StretchCentre(k))
+		table.insert(corners, handle)
+		Corner(sheet, if c % 2 == 1 then 0 else STRETCHY_CELLS - 1, if c <= 2 then 0 else STRETCHY_CELLS - 1, handle)
+	end
+	table.insert(stretchSheets, sheet)
+	table.insert(stretchCorners, corners)
+end
+
+local function Ease(t: number): number
+	return 0.5 - 0.5 * math.cos(math.clamp(t, 0, 1) * math.pi)
+end
+
+-- How far the corners have pulled a sheet out (1 to 3) and how far its top
+-- has slid past its bottom, at `t`: out over 5 seconds, sheared and back
+-- over 5, in over 5, in a 20 second cycle.
+local function StretchAt(t: number): (number, number)
+	local c = t % 20
+	local scale = 1 + 2 * Ease((c - 1) / 5) - 2 * Ease((c - 13) / 5)
+	local shear = math.sin(math.pi * math.clamp((c - 7) / 5, 0, 1)) * 0.3 * STRETCHY_SIZE * scale
+	return scale, shear
+end
+
+-- Hanging: a Spring sheet on a bar, over a ball just behind it.
+local HANG = STRETCHY + Vector3.new(-16.5, 0, 0)
+local HANG_TOP = 11
+local HANG_COLUMNS, HANG_ROWS, HANG_LENGTH = 10, 16, 5
+local hangBar = Handle("HangBar", HANG + Vector3.new(0, HANG_TOP, 0))
+hangBar.Size = Vector3.new(3.4, 0.3, 0.3)
+local HANG_BALL_RADIUS = 1.5
+local hangBall = Ball("HangBall", HANG + Vector3.new(0, 7, -1.2), HANG_BALL_RADIUS * 2, Color3.fromRGB(230, 200, 90))
+local hanging = Lattice(stretchyGroup, "Hanging", CFrame.new(HANG + Vector3.new(0, HANG_TOP - HANG_LENGTH / 2, 0)), Vector2.new(3, HANG_LENGTH), Vector2.new(HANG_COLUMNS, HANG_ROWS), Color3.new(1, 1, 1))
+hanging.StretchMode = Enum.ClothStretchMode.Spring
+Galaxy(hanging, Enum.ClothUVMode.Unrolled)
+Edge(hanging, Enum.ClothEdge.Top, hangBar)
+
+-- Fixed: a sheet on two handles whose cells are resized live.
+local FIXED = STRETCHY + Vector3.new(16.5, 0, 0)
+local FIXED_TOP, FIXED_CELLS = 11, 9
+local fixedBase = STRETCHY_SIZE / (FIXED_CELLS - 1)
+local fixed = Lattice(stretchyGroup, "Fixed", CFrame.new(FIXED + Vector3.new(0, FIXED_TOP - STRETCHY_SIZE / 2, 0)), Vector2.new(STRETCHY_SIZE, STRETCHY_SIZE), Vector2.new(FIXED_CELLS, FIXED_CELLS), Color3.new(1, 1, 1))
+Galaxy(fixed, Enum.ClothUVMode.Unrolled)
+local fixedHands: { Part } = {}
+for k = 1, 2 do
+	local side = if k == 1 then -1 else 1
+	local handle = Handle(`FixedHand{k}`, FIXED + Vector3.new(side * STRETCHY_SIZE / 2, FIXED_TOP, 0))
+	table.insert(fixedHands, handle)
+	Corner(fixed, if k == 1 then 0 else FIXED_CELLS - 1, FIXED_CELLS - 1, handle)
+end
+
+-- The fixed sheet's cell size as a share of its own, at `t`.
+local function FixedScale(t: number): number
+	return 1.1 + 0.5 * math.sin(t * 2 * math.pi / 10)
+end
+
+-- Every link of a `columns` x `rows` sheet along its rows and columns, with
+-- its length in studs and in UV.
+local function EachEdge(sheet: ClothLattice, columns: number, rows: number, visit: (number, number, boolean) -> ())
+	local p, uv = sheet:GetParticles(), sheet:GetParticleUVs()
+	if #p < columns * rows or #uv < columns * rows then
+		return
+	end
+	for r = 0, rows - 1 do
+		for c = 0, columns - 1 do
+			local i = r * columns + c + 1
+			if c + 1 < columns then
+				visit((p[i + 1] - p[i]).Magnitude, (uv[i + 1] - uv[i]).Magnitude, true)
+			end
+			if r + 1 < rows then
+				visit((p[i + columns] - p[i]).Magnitude, (uv[i + columns] - uv[i]).Magnitude, false)
+			end
+		end
+	end
+end
+
+-- A stretched sheet's size along its links, how many rest-size images a
+-- rest-size span of it carries (1 while texels keep their size), and the
+-- spread of UV per stud, the largest over the smallest, by edge and by cell
+-- area (shear shrinks a cell's area but not its edges).
+local function SheetReport(sheet: ClothLattice): string
+	local n = STRETCHY_CELLS
+	local across, along, rows, columns = 0, 0, 0, 0
+	local lowest, highest, total, count = math.huge, 0, 0, 0
+	EachEdge(sheet, n, n, function(studs: number, uv: number, isRow: boolean)
+		if isRow then
+			across += studs
+			rows += 1
+		else
+			along += studs
+			columns += 1
+		end
+		local rate = uv / math.max(studs, 1e-6)
+		lowest, highest = math.min(lowest, rate), math.max(highest, rate)
+		total += rate
+		count += 1
+	end)
+	if count == 0 then
+		return "not stepped yet"
+	end
+	local p, uv = sheet:GetParticles(), sheet:GetParticleUVs()
+	local cellLow: number, cellHigh: number = math.huge, 0
+	for r = 0, n - 2 do
+		for c = 0, n - 2 do
+			local i = r * n + c + 1
+			local a, b, d, e = p[i], p[i + 1], p[i + n], p[i + n + 1]
+			local world = (b - a):Cross(e - a).Magnitude / 2 + (e - a):Cross(d - a).Magnitude / 2
+			local ua, ub, ud, ue = uv[i], uv[i + 1], uv[i + n], uv[i + n + 1]
+			local flat = (ub - ua):Cross(ue - ua).Magnitude / 2 + (ue - ua):Cross(ud - ua).Magnitude / 2
+			local rate: number = math.sqrt(flat / math.max(world, 1e-9))
+			cellLow, cellHigh = math.min(cellLow, rate), math.max(cellHigh, rate)
+		end
+	end
+	local width = across / rows * (n - 1)
+	local height = along / columns * (n - 1)
+	return `{string.format("%.2f", width)} x {string.format("%.2f", height)} studs, {string.format("%.2f", total / count * STRETCHY_SIZE)} images per {STRETCHY_SIZE} studs, UV per stud spread {string.format("%.3f", highest / lowest)} by edge, {string.format("%.3f", cellHigh / cellLow)} by cell`
+end
+
+local function MeasureStretchy(now: number)
+	local scale, shear = StretchAt(now)
+	print(`stretchy: corners at {string.format("%.2f", scale)}x, shear {string.format("%.2f", shear)}; rest sheet {SheetReport(stretchSheets[1])}; unrolled sheet {SheetReport(stretchSheets[2])}`)
+	local hangLength = 0
+	EachEdge(hanging, HANG_COLUMNS, HANG_ROWS, function(studs: number, _uv: number, isRow: boolean)
+		if not isRow then
+			hangLength += studs / HANG_COLUMNS
+		end
+	end)
+	print(`stretchy: hanging StretchStrength {string.format("%.1f", hanging.StretchStrength)}, {string.format("%.2f", hangLength)} studs long (rest {HANG_LENGTH}), CollideParticles {hanging.CollideParticles}, deepest inside the ball {string.format("%.3f", Deepest(hanging:GetParticles(), hangBall.Position, HANG_BALL_RADIUS))}`)
+	local rowLinks, columnLinks, rowCount, columnCount = 0, 0, 0, 0
+	EachEdge(fixed, FIXED_CELLS, FIXED_CELLS, function(studs: number, _uv: number, isRow: boolean)
+		if isRow then
+			rowLinks += studs
+			rowCount += 1
+		else
+			columnLinks += studs
+			columnCount += 1
+		end
+	end)
+	if rowCount > 0 then
+		print(`stretchy: fixed cells asked {string.format("%.3f", fixed.CellWidth)} x {string.format("%.3f", fixed.CellHeight)}, held {string.format("%.3f", rowLinks / rowCount)} x {string.format("%.3f", columnLinks / columnCount)}`)
+	end
+end
+
+local stretchyMeasured = 0
+-- Moves the stretchy station's handles, retunes its lattices, and prints
+-- its measures every two seconds.
+local function StepStretchy(now: number)
+	local scale, shear = StretchAt(now)
+	for k, corners in stretchCorners do
+		local half = STRETCHY_SIZE / 2 * scale
+		for c, handle in corners do
+			local top = c > 2
+			local x = (if c % 2 == 1 then -half else half) + (if top then shear else -shear) / 2
+			handle.Position = StretchCentre(k) + Vector3.new(x, if top then half else -half, 0)
+		end
+	end
+
+	hanging.StretchStrength = 16 - 14 * math.cos(now * 2 * math.pi / 8)
+	hanging.CollideParticles = (now - 1) % 12 < 8
+
+	local cell = fixedBase * FixedScale(now)
+	fixed.CellWidth = cell
+	fixed.CellHeight = cell
+	for k, handle in fixedHands do
+		local side = if k == 1 then -1 else 1
+		handle.Position = FIXED + Vector3.new(side * cell * (FIXED_CELLS - 1) / 2, FIXED_TOP, 0)
+	end
+
+	if now - stretchyMeasured > 2 then
+		stretchyMeasured = now
+		MeasureStretchy(now)
+	end
+end
+
 local function Measure(now: number)
 	-- Trampoline: bricks under the sheet, how far it sags, its largest stretch.
 	local below = 0
@@ -1032,6 +1272,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 	PlacePinch(PinchGap(elapsed))
 	spinAngle += SpinRate(elapsed) * 2 * math.pi * dt
 	spinBall.CFrame = CFrame.new(SPIN_CENTRE) * CFrame.Angles(0, spinAngle, 0)
+	StepStretchy(elapsed)
 
 	-- The turntable spins and the thigh swings under the fringe.
 	Turntable(elapsed, dt)
@@ -1077,6 +1318,7 @@ local VIEWS = {
 	pinch = CFrame.lookAt(PINCH_CENTRE + Vector3.new(0, 3, 6), PINCH_CENTRE),
 	turntable = CFrame.lookAt(TURN + Vector3.new(0, 7.5, 7), TURN + Vector3.new(0, 4.5, 0)),
 	fringe = CFrame.lookAt(FRINGE + Vector3.new(0, 6.5, 6), FRINGE + Vector3.new(0, 5.5, 0)),
+	stretchy = CFrame.lookAt(STRETCHY + Vector3.new(0, 9, 24), STRETCHY + Vector3.new(0, 9.5, 0)),
 }
 local starterPlayerScripts = game:GetService("StarterPlayer"):FindFirstChild("StarterPlayerScripts")
 assert(starterPlayerScripts ~= nil, "the starter player scripts container is missing")

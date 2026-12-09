@@ -73,6 +73,10 @@ namespace engine::render {
 			}
 			return signature;
 		}
+		// Beside a kind's options in Control[3] (noise, voronoi, normal map,
+		// warp): the node is seamless. Mirrors SEAMLESS in imagegraph-nodes.glsl.
+		constexpr uint32_t SEAMLESS_BIT = 256;
+
 		bool FloatCoordinate(double value) {
 			return std::isfinite(value) && std::abs(value) <= std::numeric_limits<float>::max() &&
 				   (value == 0 || std::abs(value) >= std::numeric_limits<float>::denorm_min());
@@ -137,7 +141,8 @@ namespace engine::render {
 						};
 					};
 					if constexpr (std::is_same_v<T, imagegraph::Noise>) {
-						out.Control[3] = static_cast<uint32_t>(value.Type);
+						out.Control[3] =
+							static_cast<uint32_t>(value.Type) | (value.Seamless ? SEAMLESS_BIT : 0);
 						out.Values[0] = {
 							static_cast<float>(value.Scale),
 							static_cast<float>(value.Octaves),
@@ -155,7 +160,8 @@ namespace engine::render {
 						generator(value.Seed);
 					}
 					if constexpr (std::is_same_v<T, imagegraph::Voronoi>) {
-						out.Control[3] = static_cast<uint32_t>(value.Feature);
+						out.Control[3] =
+							static_cast<uint32_t>(value.Feature) | (value.Seamless ? SEAMLESS_BIT : 0);
 						out.Values[0] = {
 							static_cast<float>(value.Scale), static_cast<float>(value.Randomness), 0, 0
 						};
@@ -221,14 +227,20 @@ namespace engine::render {
 							out.Region[channel] = pick.Input < 0 ? pick.Input : pick.Input * 4 + pick.Channel;
 						}
 					if constexpr (std::is_same_v<T, imagegraph::Invert>) out.Control[3] = value.Channels;
+					// Control[3] is the blur's pass, so seamless rides in Values.
 					if constexpr (std::is_same_v<T, imagegraph::Blur>)
-						out.Values[0][0] = static_cast<float>(value.Radius);
+						out.Values[0] = {
+							static_cast<float>(value.Radius), value.Seamless ? 1.0f : 0.0f, 0, 0
+						};
 					if constexpr (std::is_same_v<T, imagegraph::NormalMap>) {
-						out.Control[3] = static_cast<uint32_t>(value.Height) | uint32_t(value.FlipY) << 4;
+						out.Control[3] = static_cast<uint32_t>(value.Height) | uint32_t(value.FlipY) << 4 |
+										 (value.Seamless ? SEAMLESS_BIT : 0);
 						out.Values[0][0] = static_cast<float>(value.Strength);
 					}
-					if constexpr (std::is_same_v<T, imagegraph::Warp>)
+					if constexpr (std::is_same_v<T, imagegraph::Warp>) {
 						out.Values[0][0] = static_cast<float>(value.Strength);
+						out.Control[3] = value.Seamless ? SEAMLESS_BIT : 0;
+					}
 					if constexpr (std::is_same_v<T, imagegraph::Lookup>) {
 						out.Control[3] = static_cast<uint32_t>(value.Wrap);
 						out.Values[0] = {

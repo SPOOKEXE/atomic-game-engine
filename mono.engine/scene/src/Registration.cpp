@@ -2696,6 +2696,10 @@ namespace engine::scene {
 		 "Resource: contactors that began touching a SkinContact, numbered so every script runtime fires "
 		 "`Touched` once for each. Not saved.",
 		 true},
+		{"scene.ClothLatticeTuning",
+		 "Every ClothLattice's live settings, read each step so changing one never rebuilds the cloth: Fixed "
+		 "or Spring stretching, cell edge lengths, spring, shear and bend strengths, spring damping, whether "
+		 "parts collide with its particles, and Rest or Unrolled UVs with the studs per image."},
 	};
 
 	void RegisterSceneComponents() {
@@ -3591,6 +3595,8 @@ namespace engine::scene {
 		// Appended for the same reason: the post-skin deformers, contact fields
 		// and what the presenting side reads back for them.
 		RegisterMeshDeformerComponents();
+		// Every ClothLattice's live settings, read each step.
+		RegisterClothTuningComponents();
 	}
 
 	void RegisterSceneClasses() {

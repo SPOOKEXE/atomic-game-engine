@@ -735,8 +735,9 @@ namespace engine::deform {
 				geometry.Positions = positions;
 				geometry.Normals.assign(positions.size(), Vector3(0, 1, 0));
 				geometry.UVs = topology.UVs;
+				// Opaque white: Alphas holds transparency, so the part's texture shows.
 				geometry.Colours.assign(positions.size(), core::Color3(1, 1, 1));
-				geometry.Alphas.assign(positions.size(), 1.0f);
+				geometry.Alphas.assign(positions.size(), 0.0f);
 				geometry.Indices = std::move(indices);
 				if (particles) {
 					std::vector<Vector3> centres;

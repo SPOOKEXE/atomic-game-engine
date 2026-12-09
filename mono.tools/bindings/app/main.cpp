@@ -3623,6 +3623,7 @@ declare task: {
 				// ClothStrand: its points in its parent's frame, at most 64.
 				out << "\tfunction SetPoints(self, points: { Vector3 }): ()\n";
 				out << "\tfunction GetPoints(self): { Vector3 }\n";
+				out << "\tfunction GetParticleUVs(self): { Vector3 }\n";
 				out << "\tfunction GetParticle(self, column: number, row: number): Vector3?\n";
 				out << "\tfunction PushParticle(self, column: number, row: number, velocity: Vector3): "
 					   "boolean\n";
@@ -6752,6 +6753,7 @@ declare const task: {
 				out << "\tGetParticles(): Vector3[];\n";
 				out << "\tSetPoints(points: Vector3[]): void;\n";
 				out << "\tGetPoints(): Vector3[];\n";
+				out << "\tGetParticleUVs(): Vector3[];\n";
 				out << "\tGetParticle(column: number, row: number): Vector3 | undefined;\n";
 				out << "\tPushParticle(column: number, row: number, velocity: Vector3): boolean;\n";
 				out << "\tPlaceParticle(column: number, row: number, position: Vector3): boolean;\n";

@@ -224,6 +224,7 @@ state until v0.19.
 | `scene.ClothAnchor` | 32 | 8 | yes | yes | . | . | . | Holds a point, edge, corner or the whole of its parent ClothLattice to a target instance, or to where it was built, with a strength from a pull to a pin. |
 | `scene.ClothGroup` | 56 | 4 | yes | yes | . | . | . | One cloth simulation: the gravity, wind, damping, thickness, friction, substeps and collision settings every ClothLattice under it steps with. |
 | `scene.ClothLattice` | 60 | 4 | yes | yes | . | . | . | One authored cloth grid: where it is built, its size, particle columns and rows, mass, elasticity, rigidity and tear stretch. Its particles live in the deform runtime, not in this row. |
+| `scene.ClothLatticeTuning` | 32 | 4 | yes | yes | . | . | . | Every ClothLattice's live settings, read each step so changing one never rebuilds the cloth: Fixed or Spring stretching, cell edge lengths, spring, shear and bend strengths, spring damping, whether parts collide with its particles, and Rest or Unrolled UVs with the studs per image. |
 | `scene.ClothLimits` | 28 | 4 | yes | yes | . | . | . | A MeshCloth's limits from its animated place: max distance, a backstop sphere, a per-vertex weight attribute, its layer and proxy edge length. |
 | `scene.ClothPin` | 20 | 4 | yes | yes | . | . | . | A sphere in its MeshCloth's part frame whose vertices follow the part, at a strength from loose to exact. |
 | `scene.ClothSeam` | 24 | 8 | yes | yes | . | . | . | Joins an edge of one ClothLattice to an edge of another, pulling them together or keeping their gap, with its own elasticity. |
@@ -459,4 +460,4 @@ state until v0.19.
 
 ---
 
-370 components registered by the engine, 0 without a description.
+371 components registered by the engine, 0 without a description.

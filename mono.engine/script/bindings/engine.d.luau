@@ -715,6 +715,12 @@ end
 declare extern type Enum_ClothEdge extends EnumItem with
 end
 
+declare extern type Enum_ClothStretchMode extends EnumItem with
+end
+
+declare extern type Enum_ClothUVMode extends EnumItem with
+end
+
 declare extern type Enum_CloudComputeShader extends EnumItem with
 end
 
@@ -1079,6 +1085,14 @@ declare Enum: {
 		Top: Enum_ClothEdge,
 		Left: Enum_ClothEdge,
 		Right: Enum_ClothEdge,
+	},
+	ClothStretchMode: {
+		Fixed: Enum_ClothStretchMode,
+		Spring: Enum_ClothStretchMode,
+	},
+	ClothUVMode: {
+		Rest: Enum_ClothUVMode,
+		Unrolled: Enum_ClothUVMode,
 	},
 	CloudComputeShader: {
 		Cumulus: Enum_CloudComputeShader,
@@ -2236,6 +2250,7 @@ declare extern type Instance with
 	function GetParticles(self): { Vector3 }
 	function SetPoints(self, points: { Vector3 }): ()
 	function GetPoints(self): { Vector3 }
+	function GetParticleUVs(self): { Vector3 }
 	function GetParticle(self, column: number, row: number): Vector3?
 	function PushParticle(self, column: number, row: number, velocity: Vector3): boolean
 	function PlaceParticle(self, column: number, row: number, position: Vector3): boolean
@@ -3110,16 +3125,37 @@ declare extern type ClothGroup extends Instance with
 end
 
 declare extern type ClothLattice extends Instance with
+	BendStrength: number
 	CFrame: CFrame
+	CellHeight: number
+	CellWidth: number
+	CollideParticles: boolean
 	Color: Color3
 	Columns: number
 	Elasticity: number
+	read EmissiveMap: string
+	write EmissiveMap: string?
+	EmissiveStrength: number
 	Height: number
 	Mass: number
+	read MetalnessMap: string
+	write MetalnessMap: string?
+	read NormalMap: string
+	write NormalMap: string?
 	Rigidity: number
+	read RoughnessMap: string
+	write RoughnessMap: string?
 	Rows: number
+	ShearStrength: number
+	SpringDamping: number
+	StretchMode: Enum_ClothStretchMode
+	StretchStrength: number
 	TearStretch: number
+	read TextureID: string
+	write TextureID: string?
+	TextureScale: number
 	Transparency: number
+	UVMode: Enum_ClothUVMode
 	Width: number
 end
 

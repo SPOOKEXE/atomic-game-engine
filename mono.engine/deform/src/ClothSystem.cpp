@@ -43,10 +43,18 @@ namespace engine::deform {
 			bool MeshBuilt = false;
 			// Whether the last draw added the particle spheres.
 			bool DrewParticles = false;
+			// The UV layout the mesh was last drawn with.
+			LatticeUVLayout DrawnUVs = LatticeUVLayout::Rest;
+			// What `Tune` last gave its links; Tuned is false until the first.
+			LatticeMaterial Material;
+			scene::ClothStretchMode Mode = scene::ClothStretchMode::Fixed;
+			bool Tuned = false;
 		};
 
 		struct AnchorSlot {
 			ecs::Entity Target;
+			// Its lattice's index in `GroupState::Lattices`.
+			size_t Lattice = 0;
 			float Strength = 1.0f;
 			std::vector<uint32_t> Particles;
 			// Each particle's place in the target's frame (or in the world when
@@ -62,6 +70,8 @@ namespace engine::deform {
 			ParticleSystem System;
 			std::vector<LatticeSlot> Lattices;
 			std::vector<AnchorSlot> Anchors;
+			// Lattices are sewn, so tethers run along the links.
+			bool Sewn = false;
 			size_t Torn = 0;
 			// Inverse masses of particles a script pinned, to give back.
 			std::map<uint32_t, float> Pinned;
@@ -222,6 +232,7 @@ namespace engine::deform {
 				if (slot == nullptr || !authored.Enabled) continue;
 				AnchorSlot anchor;
 				anchor.Target = authored.Target;
+				anchor.Lattice = size_t(slot - state.Lattices.data());
 				anchor.Strength = authored.Strength;
 				const deform::Lattice &grid = slot->Grid;
 				switch (authored.Region) {
@@ -249,21 +260,184 @@ namespace engine::deform {
 				}
 				state.Anchors.push_back(std::move(anchor));
 			}
+			// Tethers come with the first `Tune`, which knows each lattice's mode.
+			state.Sewn = !seams.empty();
+		}
 
-			// Tethers to what is pinned (not merely pulled), loose by the most
-			// elastic lattice's stretch so they never hold cloth tighter than its
-			// links would. Along the links when lattices are sewn, since sewn
-			// rest shapes are not one flat sheet.
+		bool InSpringLattice(const GroupState &state, uint32_t particle) {
+			for (const LatticeSlot &slot : state.Lattices)
+				if (particle >= slot.Grid.First &&
+					particle < slot.Grid.First + slot.Grid.Columns * slot.Grid.Rows)
+					return slot.Mode == scene::ClothStretchMode::Spring;
+			return false;
+		}
+
+		// Drops the tethers a sewn Fixed lattice reached into a Spring one with:
+		// a Spring lattice is held by its springs alone.
+		void UntetherSprings(GroupState &state) {
+			auto &tethers = state.System.Tethers;
+			tethers.erase(
+				std::remove_if(
+					tethers.begin(),
+					tethers.end(),
+					[&](const Link &tether) { return InSpringLattice(state, tether.B); }
+				),
+				tethers.end()
+			);
+		}
+
+		// Tethers from every Fixed lattice's pinned (not merely pulled)
+		// particles, loose by the most elastic Fixed lattice's stretch so they
+		// never hold cloth tighter than its links would. Along the links when
+		// lattices are sewn, since sewn rest shapes are not one flat sheet.
+		void Retether(const ecs::Store &store, GroupState &state) {
 			std::vector<uint32_t> held;
 			for (const AnchorSlot &anchor : state.Anchors)
-				if (anchor.Strength >= 1.0f)
+				if (anchor.Strength >= 1.0f &&
+					state.Lattices[anchor.Lattice].Mode == scene::ClothStretchMode::Fixed)
 					held.insert(held.end(), anchor.Particles.begin(), anchor.Particles.end());
 			std::sort(held.begin(), held.end());
 			held.erase(std::unique(held.begin(), held.end()), held.end());
 			float slack = 0.0f;
-			for (const ecs::Entity e : lattices)
-				slack = std::max(slack, TetherSlack(store.Get<scene::ClothLattice>(e)->Elasticity));
-			state.System.Tether(held, slack, !seams.empty());
+			for (const LatticeSlot &slot : state.Lattices)
+				if (slot.Mode == scene::ClothStretchMode::Fixed)
+					if (const auto *row = store.Get<scene::ClothLattice>(slot.Entity))
+						slack = std::max(slack, TetherSlack(row->Elasticity));
+			state.System.Tether(held, slack, state.Sewn);
+			UntetherSprings(state);
+		}
+
+		// Where each pinned particle is held this step: on its anchor's target,
+		// or where a script's Pin left it.
+		std::vector<LatticePin> PinsOf(const GroupState &state) {
+			std::vector<LatticePin> pins;
+			for (const Anchor &anchor : state.System.Anchors)
+				if (anchor.Strength >= 1.0f) pins.push_back({anchor.Particle, anchor.Target});
+			for (const auto &[particle, mass] : state.Pinned)
+				pins.push_back({particle, state.System.Positions[particle]});
+			return pins;
+		}
+
+		// Gives each lattice's links the rest lengths and compliances its
+		// ClothLatticeTuning row asks for, in place, and rebuilds the tethers
+		// when a lattice changed mode or a Fixed one changed its cell size.
+		//
+		// A Spring lattice's cells are its own cell size scaled by how far its
+		// pins hold it stretched (PinnedStretch), every step. Its springs then
+		// carry only what pulls on it beyond its pins (weight, wind, contact,
+		// partial anchors), so a sheet whose corners are dragged out to three
+		// times its size becomes a sheet of that size with every cell the
+		// same, rather than one stretched hardest at its pins with its free
+		// edges drawn in. Plasticity per link would keep that uneven stretch
+		// as the new rest; following the pins keeps the grid even, cannot
+		// creep under the sheet's own weight (the pins do not sag), and puts
+		// the sheet back to its own size when its pins come back.
+		void Tune(const ecs::Store &store, GroupState &state) {
+			const std::vector<LatticePin> pins = PinsOf(state);
+			bool retether = false;
+			for (LatticeSlot &slot : state.Lattices) {
+				const scene::ClothLattice *row = store.Get<scene::ClothLattice>(slot.Entity);
+				if (row == nullptr) continue;
+				const scene::ClothLatticeTuning *found = store.Get<scene::ClothLatticeTuning>(slot.Entity);
+				const scene::ClothLatticeTuning tuning = found ? *found : scene::ClothLatticeTuning{};
+				const deform::Lattice &grid = slot.Grid;
+				const float width =
+					tuning.CellWidth > 0.0f ? tuning.CellWidth : row->Width / float(grid.Columns - 1);
+				const float height =
+					tuning.CellHeight > 0.0f ? tuning.CellHeight : row->Height / float(grid.Rows - 1);
+				const size_t count = size_t(grid.Columns) * grid.Rows;
+				const core::Vector2 stretch = tuning.StretchMode == scene::ClothStretchMode::Spring
+												  ? PinnedStretch(grid, pins, width, height)
+												  : core::Vector2(1.0f, 1.0f);
+				const LatticeMaterial material =
+					tuning.StretchMode == scene::ClothStretchMode::Spring
+						? SpringMaterial(
+							  width * stretch.X,
+							  height * stretch.Y,
+							  count,
+							  row->Mass,
+							  tuning.StretchStrength,
+							  tuning.ShearStrength,
+							  tuning.BendStrength
+						  )
+						: FixedMaterial(width, height, count, row->Mass, row->Elasticity, row->Rigidity);
+				if (slot.Tuned && material == slot.Material && tuning.StretchMode == slot.Mode) continue;
+				const bool resized = material.CellWidth != slot.Material.CellWidth ||
+									 material.CellHeight != slot.Material.CellHeight;
+				if (!slot.Tuned || tuning.StretchMode != slot.Mode ||
+					(resized && tuning.StretchMode == scene::ClothStretchMode::Fixed))
+					retether = true;
+				ApplyMaterial(state.System, grid, material);
+				slot.Material = material;
+				slot.Mode = tuning.StretchMode;
+				slot.Tuned = true;
+			}
+			if (retether) Retether(store, state);
+		}
+
+		// Which particles colliders push: empty (all of them) unless a lattice
+		// has CollideParticles off.
+		void MaskCollisions(const ecs::Store &store, GroupState &state) {
+			std::vector<uint8_t> &collides = state.System.Collides;
+			collides.clear();
+			for (const LatticeSlot &slot : state.Lattices) {
+				const auto *tuning = store.Get<scene::ClothLatticeTuning>(slot.Entity);
+				if (tuning == nullptr || tuning->CollideParticles) continue;
+				if (collides.empty()) collides.assign(state.System.Count(), 1);
+				std::fill_n(
+					collides.begin() + slot.Grid.First, size_t(slot.Grid.Columns) * slot.Grid.Rows, 0
+				);
+			}
+		}
+
+		// One Spring lattice's links and how fast they lose their stretching
+		// speed, per second.
+		struct SpringDamper {
+			uint32_t FirstLink = 0;
+			uint32_t EndLink = 0;
+			float RatePerSecond = 0.0f;
+		};
+
+		std::vector<SpringDamper> SpringDampers(const ecs::Store &store, const GroupState &state) {
+			std::vector<SpringDamper> dampers;
+			for (const LatticeSlot &slot : state.Lattices) {
+				if (slot.Mode != scene::ClothStretchMode::Spring) continue;
+				const auto *tuning = store.Get<scene::ClothLatticeTuning>(slot.Entity);
+				if (tuning == nullptr || !(tuning->SpringDamping > 0.0f)) continue;
+				dampers.push_back({slot.Grid.FirstLink, slot.Grid.EndLink, tuning->SpringDamping});
+			}
+			return dampers;
+		}
+
+		// After a substep of `h`: takes the share 1 - e^(-rate h) of each
+		// spring's stretching speed (its ends' relative velocity along it) off
+		// its ends by their weights, so a stretched sheet settles instead of
+		// ringing while its swinging and falling are left alone. Velocity is
+		// position minus previous, so only the previous positions move.
+		void DampSprings(ParticleSystem &system, std::span<const SpringDamper> dampers, float h) {
+			std::vector<uint8_t> pinned(system.Count(), 0);
+			for (const Anchor &anchor : system.Anchors)
+				if (anchor.Strength >= 1.0f && anchor.Particle < pinned.size()) pinned[anchor.Particle] = 1;
+			for (const SpringDamper &damper : dampers) {
+				const float share = 1.0f - std::exp(-damper.RatePerSecond * h);
+				for (uint32_t l = damper.FirstLink; l < damper.EndLink; ++l) {
+					const Link &link = system.Links[l];
+					if (link.Torn) continue;
+					const float wa = pinned[link.A] ? 0.0f : system.InverseMasses[link.A];
+					const float wb = pinned[link.B] ? 0.0f : system.InverseMasses[link.B];
+					const float w = wa + wb;
+					if (w == 0.0f) continue;
+					const Vector3 d = system.Positions[link.B] - system.Positions[link.A];
+					const float length = std::sqrt(d.MagnitudeSquared());
+					if (length < 1e-9f) continue;
+					const Vector3 along = d / length;
+					const Vector3 relative = (system.Positions[link.B] - system.Previous[link.B]) -
+											 (system.Positions[link.A] - system.Previous[link.A]);
+					const Vector3 taken = along * (relative.Dot(along) * share / w);
+					system.Previous[link.A] = system.Previous[link.A] - taken * wa;
+					system.Previous[link.B] = system.Previous[link.B] + taken * wb;
+				}
+			}
 		}
 
 		// The non-trigger parts near the cloth as colliders, each with where it
@@ -406,19 +580,38 @@ namespace engine::deform {
 				std::vector<Vector3> doubled(size_t(count) * 2);
 				for (uint32_t i = 0; i < count; ++i)
 					doubled[i] = doubled[i + count] = positions[i];
+				const auto *tuning = store.Get<scene::ClothLatticeTuning>(slot.Entity);
+				const LatticeUVLayout layout = tuning && tuning->UVMode == scene::ClothUVMode::Unrolled
+												   ? LatticeUVLayout::Unrolled
+												   : LatticeUVLayout::Rest;
+				// Rest UVs never change, so only a new mesh or a change of layout
+				// writes them; Unrolled ones follow the cloth every draw.
+				const bool writeUVs =
+					indicesChanged || layout == LatticeUVLayout::Unrolled || layout != slot.DrawnUVs;
+				std::vector<core::Vector2> uvs;
+				if (writeUVs) {
+					const std::vector<core::Vector2> sheet = LatticeUVs(
+						std::span(positions, count),
+						grid.Columns,
+						grid.Rows,
+						layout,
+						tuning ? tuning->TextureScale : scene::ClothLatticeTuning{}.TextureScale
+					);
+					uvs.reserve(sheet.size() * 2);
+					uvs.insert(uvs.end(), sheet.begin(), sheet.end());
+					uvs.insert(uvs.end(), sheet.begin(), sheet.end());
+				}
+				slot.DrawnUVs = layout;
 				if (indicesChanged) {
 					scene::EditableMeshGeometry geometry;
 					geometry.Positions = doubled;
-					for (int side = 0; side < 2; ++side)
-						for (uint32_t r = 0; r < grid.Rows; ++r)
-							for (uint32_t c = 0; c < grid.Columns; ++c)
-								geometry.UVs.emplace_back(
-									float(c) / float(grid.Columns - 1), 1.0f - float(r) / float(grid.Rows - 1)
-								);
+					geometry.UVs = uvs;
 					geometry.Normals.assign(doubled.size(), Vector3(0, 0, 1));
-					// White and opaque: the lattice's Color and Transparency tint it.
+					// White and opaque (Alphas holds transparency, and a fully
+					// transparent run is drawn flat and untextured): the lattice's
+					// Color, Transparency and texture show through unchanged.
 					geometry.Colours.assign(doubled.size(), core::Color3(1, 1, 1));
-					geometry.Alphas.assign(doubled.size(), 1.0f);
+					geometry.Alphas.assign(doubled.size(), 0.0f);
 					for (size_t i = 0; i < slot.Drawn.size(); i += 3) {
 						const uint32_t a = slot.Drawn[i] - grid.First, b = slot.Drawn[i + 1] - grid.First,
 									   c = slot.Drawn[i + 2] - grid.First;
@@ -441,6 +634,13 @@ namespace engine::deform {
 						scene::EditableVertexStream::Position,
 						std::as_bytes(std::span(doubled.data(), doubled.size()))
 					);
+					if (writeUVs)
+						(void)scene::SetEditableVertexStream(
+							store,
+							slot.Entity,
+							scene::EditableVertexStream::UV,
+							std::as_bytes(std::span(uvs.data(), uvs.size()))
+						);
 				}
 				(void)scene::RecalculateEditableMeshNormals(store, slot.Entity);
 
@@ -542,6 +742,10 @@ namespace engine::deform {
 					state.System.Anchors.push_back(pull);
 				}
 			}
+			// After the anchors, so a Spring lattice sizes itself to where its
+			// pins are going this step.
+			Tune(store, state);
+			MaskCollisions(store, state);
 
 			Settings settings;
 			settings.Gravity = settingsRow.Gravity;
@@ -603,7 +807,14 @@ namespace engine::deform {
 				}
 			}
 			state.Substep = dt / float(settings.Substeps);
-			state.Torn += state.System.Step(dt, settings, colliders);
+			const std::vector<SpringDamper> dampers = SpringDampers(store, state);
+			ParticleSystem::SubstepHook damp;
+			if (!dampers.empty())
+				damp = [&](float h, float, float) { DampSprings(state.System, dampers, h); };
+			const size_t torn = state.System.Step(dt, settings, colliders, damp);
+			// A tear rebuilds the tethers inside the solver, sewn paths included.
+			if (torn > 0) UntetherSprings(state);
+			state.Torn += torn;
 			// What the cloth was pushed by, it pushes back.
 			for (size_t c = 0; c < colliderParts.size() && c < state.System.ColliderImpulses.size(); ++c)
 				if (colliders[c].Mass > 0.0f && state.System.ColliderImpulses[c].MagnitudeSquared() > 0.0f)
@@ -640,6 +851,20 @@ namespace engine::deform {
 			slot->Grid.Columns,
 			slot->Grid.Rows,
 		};
+	}
+
+	std::vector<core::Vector2> ParticleUVsOf(const ecs::Store &store, ecs::Entity lattice) {
+		const std::optional<LatticeParticles> particles = ParticlesOf(store, lattice);
+		if (!particles) return {};
+		const auto *tuning = store.Get<scene::ClothLatticeTuning>(lattice);
+		const bool unrolled = tuning && tuning->UVMode == scene::ClothUVMode::Unrolled;
+		return LatticeUVs(
+			particles->Positions,
+			particles->Columns,
+			particles->Rows,
+			unrolled ? LatticeUVLayout::Unrolled : LatticeUVLayout::Rest,
+			tuning ? tuning->TextureScale : scene::ClothLatticeTuning{}.TextureScale
+		);
 	}
 
 	namespace {
