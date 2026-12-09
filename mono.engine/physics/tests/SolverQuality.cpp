@@ -86,7 +86,7 @@ TEST_CASE("boxes thrown at a wall come to rest", "[physics][solver-quality]") {
 	CHECK(q.PenetrationMax < 0.05f);
 }
 
-TEST_CASE("the support pass gives the same answer every run", "[physics][solver-quality]") {
+TEST_CASE("the support pass gives the same answer every run", "[slow][physics][solver-quality]") {
 	// Enough eight-high columns that every depth level of the support pass
 	// holds more bodies than one worker claim.
 	const auto run = [] {
