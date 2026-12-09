@@ -124,6 +124,37 @@ Ensure benchmark outputs are under where the builds are.
 
 ---
 
+## Hooks
+
+A benchmark, test, data factory or MCP client reads a pipeline (render,
+physics, replication) through a **hook**: a named boundary that appends an
+owned value record to a bounded per-world ring. The plan, the families and
+what exists so far are in
+[`docs/system-plans/engine-hooks.md`](docs/system-plans/engine-hooks.md).
+
+**Add a hook** when you add a pipeline stage, or when a benchmark or test
+needs to read pipeline state:
+
+- Name it `<family>.<boundary>` (`physics.pre-solve`, `render.shadow`,
+  `test.frame-batch-submit-failure`). The string is the identity; enums stay
+  process-local.
+- Pick its family: data factory, render pipeline, physics pipeline,
+  replication pipeline or test. The family decides the compile gate and the
+  runtime switch, so test hooks never ship in `release` and a live server
+  enables only what a connected consumer asked for.
+- Record copies after the work: names, counts, timings, an availability mask.
+  No pointers, no callbacks on the solver or render thread, and nothing reads
+  a record to decide what the engine does.
+- List it in the registry and run its check (`just render-hooks-check` today,
+  see the plan for the shared `docs/hooks.toml`).
+- Cover it in the module's suite and read it from the benchmark that needed it.
+
+A benchmark or test that includes a module's `src/` header or calls
+`Metrics::Get` to read pipeline state is the gap a hook closes: add the hook
+and port the reader.
+
+---
+
 ## The six rules
 
 ### 1. The layer stack is not negotiable

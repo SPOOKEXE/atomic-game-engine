@@ -255,6 +255,7 @@ RENDER (docs/render-hooks.toml, planned cleanup):
 - [_] Review and polish the render graph. Should be super easy to edit and setup. I want far more configuration like changing the precision of each node (int8, int16, float8, float16, etc), further granularity of nodes that can share with each other, etc.
 
 ENGINE:
+- [_] Engine hooks (docs/system-plans/engine-hooks.md): one checked registry, family switches with test hooks compiled out of `release`, full render and physics pipeline coverage, benchmarks and tests ported off `src/` headers and `Metrics::Get`.
 - [_] localization support
 - [_] Plan a consolidation of services and functions to better-named locations (i.e. resolve what mesh-related functions go where - MeshTracker, MeshPart entities/components, PBR, etc)
 - [_] Maybe move all the mathematical helper functions (i.e. standalone computations) under one math library like math.raycast.nearest, math.triangles.closestTo, etc. Also make/use particular data types for those functions as well in a expected format, like defining Triangle/Quad/Mesh, using  and expecting a certain layout with a optional validate function (IsBufferCompatible) etc.
