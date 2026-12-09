@@ -1934,6 +1934,27 @@ smellscan *args: (build "smellscan")
 cachemiss *args: (build "cachemiss")
     @./{{build}}/tools/cachemiss {{args}}
 
+# Sources compiled more than once, without building: inside each tree, and
+# between every pair of trees, with the flags that keep their ccache keys
+# apart. No arguments compares every configured tree under .cache/build.
+# `--target NAME` narrows the walk; `--causes N` and `--examples N` the report.
+[group('build-check')]
+[doc("Find sources compiled more than once, within or across build trees, without building.")]
+build-overlap *args: (build "buildoverlap")
+    #!/usr/bin/env bash
+    set -euo pipefail
+    args=({{args}})
+    has_tree=0
+    for arg in "${args[@]}"; do
+        if [[ "$arg" != --* && -f "$arg/build.ninja" ]]; then has_tree=1; fi
+    done
+    if [ "$has_tree" = 0 ]; then
+        for tree in .cache/build/*/; do
+            if [ -f "$tree/build.ninja" ]; then args+=("${tree%/}"); fi
+        done
+    fi
+    ./{{build}}/tools/buildoverlap "${args[@]}"
+
 # How much of the repository is code, comment and blank, as markdown.
 #
 # `just linecount` walks everything except mono.vendor and the dot-directories;

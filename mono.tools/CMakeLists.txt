@@ -91,6 +91,10 @@ add_subdirectory(deadcode)
 # Unconditional, like `deadcode`: it reads text files and links no device.
 add_subdirectory(cachemiss)
 
+# Sources compiled more than once, from `ninja -t commands` without building.
+# Unconditional, like `cachemiss`: it reads Ninja's output and links no device.
+add_subdirectory(buildoverlap)
+
 # Asset compiler; shared-tier and device-free.
 add_subdirectory(assetc)
 

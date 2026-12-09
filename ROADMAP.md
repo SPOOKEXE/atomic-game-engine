@@ -199,7 +199,8 @@ PLUGINS:
 - [_] Create a new plugin called `Collection Tags` that makes a CollectionService tags viewer with color customisation and such. Ask user for reference plugin.
 
 TOOLS:
-- [_] Create a tool to find overlapping build locations that cause re-compilation of same files over and over. There should be something of the sort existing, but I want a more "static analyser" that can do a quicker check as its really slow right now (requiring a full build).
+- [x] Create a tool to find overlapping build locations that cause re-compilation of same files over and over. There should be something of the sort existing, but I want a more "static analyser" that can do a quicker check as its really slow right now (requiring a full build).
+  - `just build-overlap [trees...]` (`mono.tools/buildoverlap`): reads `ninja -t commands`, so it needs a configured tree, not a built one (about 2 s for all 7 trees). Lists sources compiled more than once inside a tree, and for each pair of trees how many sources share a ccache key and which flags keep the rest apart. First run: dev, ci, release and release-tests share almost nothing; release vs release-tests differ on 1119 vendor sources only by `-w`; luau-lsp compiles `AnalyzeCli.cpp` twice.
 
 TESTS:
 - [_] Prune unrequired tests from the codebase an merge groupable tests into more meaningful many-in-one verifications. Maybe categorise into "end-to-end" tests that test many features in a system at once instead of "unit" tests that test a specific part. We can have many overlapping tests as long as their goals are different (i.e. wormhole -> one end-to-end for checking travel through it, one end-to-end for traveling along the circumference but not in/entering, one end-to-end for sitting in the middle of the wormhole).
