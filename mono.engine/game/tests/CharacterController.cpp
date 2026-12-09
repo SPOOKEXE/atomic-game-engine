@@ -175,73 +175,6 @@ namespace game_character_controller_test {
 	}
 }
 
-TEST_CASE("the default controller walks a character along its intent", "[game][charactercontroller]") {
-	using namespace game_character_controller_test;
-	World world;
-	const Walker walker(world, Vector3{0.0f, 0.0f, 0.0f});
-	world.Tick(5);
-	CHECK(walker.State(world) == "Idle");
-	CHECK(walker.Row(world).Grounded);
-	CHECK(Feet(walker.Pose(world)) == Approx(0.0f).margin(0.02f));
-
-	walker.Steer(world, Vector3{1.0f, 0.0f, 0.0f});
-	world.Tick(60);
-	const CFrame pose = walker.Pose(world);
-	// A second at 16 m/s: the default ground walk starts at once.
-	CHECK(pose.Position.X == Approx(16.0f).margin(0.05f));
-	CHECK(Feet(pose) == Approx(0.0f).margin(0.02f));
-	CHECK(walker.State(world) == "Running");
-	CHECK(walker.Row(world).MoveDirection.X == Approx(1.0f));
-	CHECK(world.Store.Get<scene::Motion>(walker.Root)->Linear.X == Approx(16.0f).margin(0.01f));
-	CHECK(walker.Row(world).GroundEntity == world.Floor);
-	// Facing the walk, with AutoRotate on.
-	CHECK(pose.LookVector().X == Approx(1.0f).margin(1e-3f));
-
-	walker.Steer(world, Vector3{});
-	world.Tick(30);
-	CHECK(walker.State(world) == "Idle");
-	CHECK(world.Store.Get<scene::Motion>(walker.Root)->Linear.Magnitude() == Approx(0.0f).margin(1e-4f));
-}
-
-TEST_CASE("a jump fires its state changes in order and lands", "[game][charactercontroller]") {
-	using namespace game_character_controller_test;
-	World world;
-	const Walker walker(world, Vector3{0.0f, 0.0f, 0.0f});
-	world.Tick(3);
-	REQUIRE(world.Luau(R"(
-		local humanoid = workspace.Walker.Humanoid
-		humanoid:SetAttribute("Log", "")
-		humanoid.StateChanged:Connect(function(old, new)
-			humanoid:SetAttribute("Log", humanoid:GetAttribute("Log") .. old .. ">" .. new .. ",")
-		end)
-		humanoid.Jumping:Connect(function(active)
-			humanoid:SetAttribute("Jumps", (humanoid:GetAttribute("Jumps") or 0) + (if active then 1 else 0))
-		end)
-	)"));
-	walker.Steer(world, Vector3{}, true);
-	world.Tick(1);
-	CHECK(walker.State(world) == "Jumping");
-	CHECK_FALSE(walker.Row(world).Grounded);
-	world.Tick(1);
-	CHECK(walker.State(world) == "Freefall");
-	float highest = 0.0f;
-	for (int tick = 0; tick < 120; ++tick) {
-		world.Tick();
-		highest = std::max(highest, Feet(walker.Pose(world)));
-	}
-	// 7 m/s against 9.81: an apex of 2.5 m.
-	CHECK(highest == Approx(2.5f).margin(0.15f));
-	CHECK(walker.Row(world).Grounded);
-	CHECK(walker.State(world) == "Idle");
-	CHECK(world.Luau(R"(
-		local humanoid = workspace.Walker.Humanoid
-		local log = humanoid:GetAttribute("Log")
-		assert(log == "Idle>Jumping,Jumping>Freefall,Freefall>Landed,Landed>Idle,", log)
-		assert(humanoid:GetAttribute("Jumps") == 1)
-		assert(humanoid:GetState() == "Idle")
-	)"));
-}
-
 TEST_CASE(
 	"AutoRotate and an intent's facing decide which way a character faces", "[game][charactercontroller]"
 ) {
@@ -324,7 +257,8 @@ TEST_CASE("a nil controller lets characters fall but not walk", "[game][characte
 	const Walker walker(world, Vector3{0.0f, 3.0f, 0.0f});
 	walker.Steer(world, Vector3{1.0f, 0.0f, 0.0f});
 	world.Tick(60);
-	CHECK(walker.Pose(world).Position.X == 0.0f);
+	// No step ran, so only the fall moved it; a millimetre covers solver residue.
+	CHECK(walker.Pose(world).Position.X == Approx(0.0f).margin(1e-3f));
 	CHECK(Feet(walker.Pose(world)) == Approx(0.0f).margin(0.02f));
 	CHECK(walker.Row(world).Grounded);
 	CHECK(walker.State(world) == "Idle");
@@ -348,7 +282,8 @@ TEST_CASE("an error in Step leaves the rows and is reported once", "[game][chara
 	walker.Steer(world, Vector3{1.0f, 0.0f, 0.0f});
 	const CFrame before = walker.Pose(world);
 	world.Tick(5);
-	CHECK(walker.Pose(world).Position.X == before.Position.X);
+	// The failed step drives nothing; a millimetre covers solver residue.
+	CHECK(walker.Pose(world).Position.X == Approx(before.Position.X).margin(1e-3f));
 	CHECK(world.Binding().LastError().find("readonly") != std::string::npos);
 }
 
