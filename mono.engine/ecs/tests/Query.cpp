@@ -43,67 +43,21 @@ namespace query_test {
 		selection.Each([&seen](Entity entity, Position &) { seen.push_back(entity); });
 		return seen;
 	}
+
+	// The same entities ordered by handle, for comparing what a query matched
+	// without depending on which table it walks first.
+	std::vector<Entity> Sorted(std::vector<Entity> entities) {
+		std::sort(entities.begin(), entities.end(), [](Entity a, Entity b) { return a.Id < b.Id; });
+		return entities;
+	}
 }
 
 using namespace query_test;
 
-TEST_CASE("a query with no filters is Each", "[ecs][query]") {
-	Store store("query.plain");
+TEST_CASE("With and Without filter what a query visits and counts", "[ecs][query]") {
+	Store store("query.filters");
 
-	const Entity first = store.Create();
-	const Entity second = store.Create();
-	store.Set(first, Position{1.0f});
-	store.Set(second, Position{2.0f});
-
-	std::vector<Entity> direct;
-	store.Each<Position>([&direct](Entity entity, Position &) { direct.push_back(entity); });
-
-	auto selection = store.Query<Position>();
-	const std::vector<Entity> built = Visited(selection);
-
-	CHECK(built == direct);
-	CHECK(built.size() == 2);
-}
-
-TEST_CASE("With matches a component without handing it over", "[ecs][query]") {
-	// The half that is easy to overlook: `Solid` is a tag, so naming it in the
-	// bound list would force the body to take a parameter it cannot read.
-	Store store("query.with");
-
-	const Entity solid = store.Create();
-	store.Set(solid, Position{1.0f});
-	store.Set(solid, Solid{});
-
-	const Entity bare = store.Create();
-	store.Set(bare, Position{2.0f});
-
-	auto selection = store.Query<Position>().With<Solid>();
-	const std::vector<Entity> seen = Visited(selection);
-
-	REQUIRE(seen.size() == 1);
-	CHECK(seen[0] == solid);
-}
-
-TEST_CASE("Without refuses an entity carrying the term", "[ecs][query]") {
-	Store store("query.without");
-
-	const Entity moving = store.Create();
-	store.Set(moving, Position{1.0f});
-
-	const Entity wall = store.Create();
-	store.Set(wall, Position{2.0f});
-	store.Set(wall, Anchored{});
-
-	auto selection = store.Query<Position>().Without<Anchored>();
-	const std::vector<Entity> seen = Visited(selection);
-
-	REQUIRE(seen.size() == 1);
-	CHECK(seen[0] == moving);
-}
-
-TEST_CASE("With and Without compose, and each may name several", "[ecs][query]") {
-	Store store("query.both");
-
+	// Carries the required pair and nothing excluded.
 	const Entity wanted = store.Create();
 	store.Set(wanted, Position{1.0f});
 	store.Set(wanted, Velocity{});
@@ -121,39 +75,33 @@ TEST_CASE("With and Without compose, and each may name several", "[ecs][query]")
 	store.Set(partial, Position{3.0f});
 	store.Set(partial, Solid{});
 
-	auto selection = store.Query<Position>().With<Solid, Velocity>().Without<Anchored, Hidden>();
-	const std::vector<Entity> seen = Visited(selection);
-
-	REQUIRE(seen.size() == 1);
-	CHECK(seen[0] == wanted);
-}
-
-TEST_CASE("a filter that excludes everything visits nothing", "[ecs][query]") {
-	Store store("query.empty");
-
 	const Entity wall = store.Create();
-	store.Set(wall, Position{1.0f});
+	store.Set(wall, Position{4.0f});
 	store.Set(wall, Anchored{});
 
-	auto selection = store.Query<Position>().Without<Anchored>();
-	CHECK(Visited(selection).empty());
-	CHECK(store.Query<Position>().Without<Anchored>().Count() == 0);
-}
+	// No filter is plain Each.
+	std::vector<Entity> direct;
+	store.Each<Position>([&direct](Entity entity, Position &) { direct.push_back(entity); });
+	auto plain = store.Query<Position>();
+	CHECK(Visited(plain) == direct);
+	CHECK(direct.size() == 4);
 
-TEST_CASE("Count agrees with what Each visits", "[ecs][query]") {
-	Store store("query.count");
+	// `Solid` is a tag, so naming it in the bound list would force the body to
+	// take a parameter it cannot read; With matches it without handing it over.
+	auto solid = store.Query<Position>().With<Solid>();
+	CHECK(Sorted(Visited(solid)) == Sorted({wanted, hidden, partial}));
 
-	for (int index = 0; index < 5; index++) {
-		const Entity entity = store.Create();
-		store.Set(entity, Position{static_cast<float>(index)});
-		if (index % 2 == 0) {
-			store.Set(entity, Anchored{});
-		}
-	}
+	auto unanchored = store.Query<Position>().Without<Anchored>();
+	CHECK(Sorted(Visited(unanchored)) == Sorted({wanted, hidden, partial}));
+	CHECK(store.Query<Position>().Without<Anchored>().Count() == 3);
 
-	auto selection = store.Query<Position>().Without<Anchored>();
-	CHECK(store.Query<Position>().Without<Anchored>().Count() == Visited(selection).size());
-	CHECK(store.Query<Position>().Without<Anchored>().Count() == 2);
+	auto both = store.Query<Position>().With<Solid, Velocity>().Without<Anchored, Hidden>();
+	CHECK(Visited(both) == std::vector<Entity>{wanted});
+	CHECK(store.Query<Position>().With<Solid, Velocity>().Without<Anchored, Hidden>().Count() == 1);
+
+	auto none = store.Query<Position>().With<Anchored>().Without<Anchored>();
+	CHECK(Visited(none).empty());
+	CHECK(store.Query<Position>().With<Anchored>().Without<Anchored>().Count() == 0);
 }
 
 TEST_CASE("a table created after the plan is filtered too", "[ecs][query]") {
@@ -260,21 +208,10 @@ TEST_CASE("a filter and a bare query over one set do not share a plan", "[ecs][q
 	// says the two plans are two rather than one that was overwritten.
 	CHECK(store.Query<Position>().Count() == 2);
 	CHECK(store.Query<Position>().Without<Anchored>().Count() == 1);
-}
 
-TEST_CASE("naming a filter term twice is the same filter", "[ecs][query]") {
-	// The sets are unioned and their order is not read, so two spellings of one
-	// filter share a plan rather than building two.
-	Store store("query.repeat");
-
-	const Entity moving = store.Create();
-	store.Set(moving, Position{1.0f});
-
-	const Entity wall = store.Create();
-	store.Set(wall, Position{2.0f});
-	store.Set(wall, Anchored{});
+	// Filter sets are unioned and their order is not read, so two spellings of
+	// one filter share a plan rather than building two.
 	store.Set(wall, Hidden{});
-
 	CHECK(store.Query<Position>().Without<Anchored, Hidden>().Count() == 1);
 	CHECK(store.Query<Position>().Without<Hidden>().Without<Anchored>().Count() == 1);
 }

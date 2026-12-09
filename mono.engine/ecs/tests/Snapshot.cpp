@@ -659,13 +659,79 @@ TEST_CASE("an overlay parent row without hierarchy refuses every live change", "
 	CHECK(receiver.Get<Score>(plain)->Value == 2);
 }
 
-TEST_CASE("an empty world round-trips", "[ecs]") {
-	Store source("source");
-	Store restored("restored");
+TEST_CASE("a saved world comes back whole: rows, handles, names, tags, resources and clock", "[ecs]") {
+	Store empty("empty");
+	Store emptied("emptied");
+	REQUIRE(Transfer(empty, emptied));
+	REQUIRE(emptied.CountMatching<Spot>() == 0);
+	REQUIRE(emptied.TableCount() == 0);
 
+	Store source("source");
+	source.Observe<Spot>();
+	for (int index = 0; index < 64; index++) {
+		const Entity entity = source.Create();
+		source.Set<Spot>(entity, Spot{static_cast<float>(index), 0.0f});
+		if (index % 2 == 0) {
+			source.Set<Push>(entity, Push{1.0f});
+		}
+	}
+
+	// A handle held outside the store, or stored *inside* a component, is
+	// only still the same entity if its index and generation both come back -
+	// the reason the directory is reproduced rather than re-allocated.
+	const Entity first = source.Create("camera");
+	const Entity second = source.Create();
+	source.Set<Spot>(first, Spot{100.0f, 0.0f});
+	source.Set<Spot>(second, Spot{200.0f, 0.0f});
+	source.Set<Linked>(first, Linked{second});
+	source.Set<Asleep>(second, Asleep{});
+
+	// A snapshot that reset generations would resurrect every handle to an
+	// entity destroyed before it was taken.
+	const Entity dead = source.Create();
+	source.Destroy(dead);
+	const Entity live = source.Create(); // reuses the index at a new generation
+	REQUIRE_FALSE(source.Alive(dead));
+
+	source.SetResource(Score{42});
+	source.AdvanceTick(1.0f / 60.0f);
+	source.AdvanceTick(1.0f / 60.0f);
+	source.SetFrame(0.016f, 0.5f);
+
+	Store restored("restored");
 	REQUIRE(Transfer(source, restored));
-	REQUIRE(restored.CountMatching<Spot>() == 0);
-	REQUIRE(restored.TableCount() == 0);
+
+	REQUIRE(restored.CountMatching<Spot>() == 66);
+	REQUIRE(restored.CountMatching<Spot, Push>() == 32);
+	REQUIRE(SpotsIn(restored) == SpotsIn(source));
+
+	REQUIRE(restored.Alive(first));
+	REQUIRE(restored.Alive(live));
+	REQUIRE_FALSE(restored.Alive(dead));
+	const Entity target = restored.Get<Linked>(first)->Other;
+	REQUIRE(target == second);
+	REQUIRE(restored.Alive(target));
+	REQUIRE(restored.Get<Spot>(target)->X == 200.0f);
+
+	REQUIRE(restored.NameOf(first) == "camera");
+	REQUIRE(restored.Find("camera") == first);
+
+	// Tags come back as presence.
+	REQUIRE(restored.Has<Asleep>(second));
+	REQUIRE_FALSE(restored.Has<Asleep>(first));
+	REQUIRE(restored.CountMatching<Spot, Asleep>() == 1);
+
+	REQUIRE(restored.HasResource<Score>());
+	REQUIRE(restored.Resource<Score>()->Value == 42);
+	REQUIRE(restored.Time().Tick == 2);
+	REQUIRE(restored.Time().Elapsed == source.Time().Elapsed);
+	REQUIRE(restored.Time().Alpha == 0.5f);
+
+	// What is observed comes back observed.
+	REQUIRE(restored.Observed<Spot>());
+	restored.ClearChanges();
+	restored.Set<Spot>(first, Spot{9.0f, 0.0f});
+	REQUIRE(restored.Changed<Spot>(first));
 }
 
 TEST_CASE("a cloned world is independent and keeps its identity", "[ecs]") {
@@ -738,25 +804,6 @@ TEST_CASE("snapshot names retain old views and preserve load failure semantics",
 	CHECK(original == "original name");
 }
 
-TEST_CASE("entities and components come back", "[ecs]") {
-	Store source("source");
-
-	for (int index = 0; index < 64; index++) {
-		const Entity entity = source.Create();
-		source.Set<Spot>(entity, Spot{static_cast<float>(index), 0.0f});
-		if (index % 2 == 0) {
-			source.Set<Push>(entity, Push{1.0f});
-		}
-	}
-
-	Store restored("restored");
-	REQUIRE(Transfer(source, restored));
-
-	REQUIRE(restored.CountMatching<Spot>() == 64);
-	REQUIRE(restored.CountMatching<Spot, Push>() == 32);
-	REQUIRE(SpotsIn(restored) == SpotsIn(source));
-}
-
 TEST_CASE("a tree survives a snapshot, links and order and all", "[ecs]") {
 	// **The guard on `ecs.Hierarchy` having a wire format.** Replication sends
 	// only the parent handle and the far side rebuilds its own child lists from
@@ -799,52 +846,6 @@ TEST_CASE("a tree survives a snapshot, links and order and all", "[ecs]") {
 	// And the order, which is what `GetChildren` publishes to a script.
 	CHECK(restored.FindFirstChild(parent, "C0") == children[0]);
 	CHECK(restored.FindFirstChild(parent, "C3") == children[3]);
-}
-
-TEST_CASE("entity handles stay valid across a restore", "[ecs]") {
-	// The reason the directory is reproduced rather than re-allocated. A handle
-	// held outside the store, or stored *inside* a component, is only still the
-	// same entity if its index and generation both come back.
-	Store source("source");
-
-	const Entity first = source.Create();
-	const Entity second = source.Create();
-	source.Set<Spot>(first, Spot{1.0f, 0.0f});
-	source.Set<Spot>(second, Spot{2.0f, 0.0f});
-	source.Set<Linked>(first, Linked{second});
-
-	Store restored("restored");
-	REQUIRE(Transfer(source, restored));
-
-	REQUIRE(restored.Alive(first));
-	REQUIRE(restored.Alive(second));
-	REQUIRE(restored.Get<Spot>(first)->X == 1.0f);
-
-	// And the handle held inside a component still points at the right entity.
-	const Entity target = restored.Get<Linked>(first)->Other;
-	REQUIRE(target == second);
-	REQUIRE(restored.Alive(target));
-	REQUIRE(restored.Get<Spot>(target)->X == 2.0f);
-}
-
-TEST_CASE("generations survive, so a stale handle stays stale", "[ecs]") {
-	// A snapshot that reset generations would resurrect every handle to an
-	// entity destroyed before it was taken.
-	Store source("source");
-
-	const Entity dead = source.Create();
-	source.Set<Spot>(dead, Spot{});
-	source.Destroy(dead);
-
-	const Entity live = source.Create(); // reuses the index at a new generation
-	source.Set<Spot>(live, Spot{5.0f, 0.0f});
-	REQUIRE_FALSE(source.Alive(dead));
-
-	Store restored("restored");
-	REQUIRE(Transfer(source, restored));
-
-	REQUIRE(restored.Alive(live));
-	REQUIRE_FALSE(restored.Alive(dead));
 }
 
 TEST_CASE("both index regions round-trip, generations and all", "[ecs]") {
@@ -898,33 +899,6 @@ TEST_CASE("both index regions round-trip, generations and all", "[ecs]") {
 	REQUIRE(guessed == source.CreatePredicted());
 	REQUIRE(Store::IsPredicted(guessed));
 	REQUIRE(guessed != discarded); // reused index, moved-on generation
-}
-
-TEST_CASE("the free list comes back, so restored worlds allocate alike", "[ecs]") {
-	Store source("source");
-
-	std::vector<Entity> entities;
-	for (int index = 0; index < 8; index++) {
-		entities.push_back(source.Create());
-	}
-	source.Destroy(entities[2]);
-	source.Destroy(entities[5]);
-
-	Store restored("restored");
-	REQUIRE(Transfer(source, restored));
-
-	// Two indices were free, so the next two creations must reuse them rather
-	// than growing the directory past where it was.
-	const Entity next = restored.Create();
-	const Entity after = restored.Create();
-	REQUIRE(restored.Alive(next));
-	REQUIRE(restored.Alive(after));
-	REQUIRE(next != after);
-
-	// And the reused handles are not equal to the destroyed ones, because the
-	// generation moved on.
-	REQUIRE(next != entities[2]);
-	REQUIRE(after != entities[5]);
 }
 
 TEST_CASE(
@@ -990,70 +964,6 @@ TEST_CASE(
 		CHECK(restored.Create() == source.Create());
 		CHECK(restored.CreatePredicted() == source.CreatePredicted());
 	}
-}
-
-TEST_CASE("resources and the clock come back", "[ecs]") {
-	Store source("source");
-	source.SetResource(Score{42});
-	source.AdvanceTick(1.0f / 60.0f);
-	source.AdvanceTick(1.0f / 60.0f);
-	source.SetFrame(0.016f, 0.5f);
-
-	Store restored("restored");
-	REQUIRE(Transfer(source, restored));
-
-	REQUIRE(restored.HasResource<Score>());
-	REQUIRE(restored.Resource<Score>()->Value == 42);
-
-	REQUIRE(restored.Time().Tick == 2);
-	REQUIRE(restored.Time().Elapsed == source.Time().Elapsed);
-	REQUIRE(restored.Time().Alpha == 0.5f);
-}
-
-TEST_CASE("names come back and still resolve", "[ecs]") {
-	Store source("source");
-	const Entity camera = source.Create("camera");
-	source.Set<Spot>(camera, Spot{3.0f, 0.0f});
-
-	Store restored("restored");
-	REQUIRE(Transfer(source, restored));
-
-	REQUIRE(restored.NameOf(camera) == "camera");
-	REQUIRE(restored.Find("camera") == camera);
-	REQUIRE(restored.Get<Spot>(restored.Find("camera"))->X == 3.0f);
-}
-
-TEST_CASE("tags come back as presence", "[ecs]") {
-	Store source("source");
-	const Entity sleeper = source.Create();
-	source.Set<Spot>(sleeper, Spot{});
-	source.Set<Asleep>(sleeper, Asleep{});
-
-	const Entity awake = source.Create();
-	source.Set<Spot>(awake, Spot{});
-
-	Store restored("restored");
-	REQUIRE(Transfer(source, restored));
-
-	REQUIRE(restored.Has<Asleep>(sleeper));
-	REQUIRE_FALSE(restored.Has<Asleep>(awake));
-	REQUIRE(restored.CountMatching<Spot, Asleep>() == 1);
-}
-
-TEST_CASE("what is observed comes back observed", "[ecs]") {
-	Store source("source");
-	source.Observe<Spot>();
-	const Entity entity = source.Create();
-	source.Set<Spot>(entity, Spot{});
-
-	Store restored("restored");
-	REQUIRE(Transfer(source, restored));
-
-	REQUIRE(restored.Observed<Spot>());
-
-	restored.ClearChanges();
-	restored.Set<Spot>(entity, Spot{9.0f, 0.0f});
-	REQUIRE(restored.Changed<Spot>(entity));
 }
 
 TEST_CASE("a restored world keeps ticking identically", "[ecs]") {
@@ -1182,57 +1092,39 @@ TEST_CASE("a snapshot naming a component this build does not have is refused", "
 	REQUIRE(target.CountMatching<Vanishing>() == 0);
 }
 
-TEST_CASE("a stream that is not a snapshot is refused", "[ecs]") {
-	Store store("target");
-	store.Create();
-
-	ByteWriter writer;
-	writer.WriteUInt64(0xDEAD'BEEF'DEAD'BEEFull);
-	writer.WriteUInt32(1);
-
-	ByteReader reader(writer.Bytes());
-	REQUIRE_FALSE(store.Load(reader));
-
-	// And the store is empty rather than half-anything.
-	REQUIRE(store.CountMatching<Spot>() == 0);
-	REQUIRE(store.TableCount() == 0);
-}
-
-TEST_CASE("a future version is refused rather than guessed at", "[ecs]") {
-	Store source("source");
-	source.Create();
-
-	ByteWriter writer;
-	REQUIRE(source.Save(writer));
-
-	// Bump the version field, which sits right after the eight magic bytes.
-	std::vector<std::byte> tampered(writer.Bytes().begin(), writer.Bytes().end());
-	tampered[8] = static_cast<std::byte>(Store::SNAPSHOT_VERSION + 1);
-
-	Store restored("restored");
-	ByteReader reader(tampered);
-	REQUIRE_FALSE(restored.Load(reader));
-}
-
-TEST_CASE("a snapshot written at the previous version is refused", "[ecs]") {
-	// **Version 1 wrote the entity directory as one run and version 2 writes
-	// two**, one per index region. The two layouts are indistinguishable from
-	// the bytes - a version 1 stream's table count sits exactly where version
-	// 2's predicted-run length does - so a reader that tried to cope would
-	// restore a world nobody can reason about rather than refusing one.
+TEST_CASE("a stream with the wrong magic or version is refused and leaves the store empty", "[ecs]") {
 	Store source("source");
 	source.Set<Spot>(source.Create(), Spot{1.0f, 2.0f});
+	ByteWriter saved;
+	REQUIRE(source.Save(saved));
 
-	ByteWriter writer;
-	REQUIRE(source.Save(writer));
-
-	std::vector<std::byte> old(writer.Bytes().begin(), writer.Bytes().end());
-	old[8] = static_cast<std::byte>(1);
+	std::vector<std::byte> bytes;
+	SECTION("not a snapshot at all") {
+		ByteWriter writer;
+		writer.WriteUInt64(0xDEAD'BEEF'DEAD'BEEFull);
+		writer.WriteUInt32(1);
+		bytes.assign(writer.Bytes().begin(), writer.Bytes().end());
+	}
+	SECTION("a future version is refused rather than guessed at") {
+		// The version field sits right after the eight magic bytes.
+		bytes.assign(saved.Bytes().begin(), saved.Bytes().end());
+		bytes[8] = static_cast<std::byte>(Store::SNAPSHOT_VERSION + 1);
+	}
+	SECTION("the previous version is refused") {
+		// **Version 1 wrote the entity directory as one run and version 2
+		// writes two**, one per index region. The two layouts are
+		// indistinguishable from the bytes - a version 1 stream's table count
+		// sits exactly where version 2's predicted-run length does - so a
+		// reader that tried to cope would restore a world nobody can reason
+		// about rather than refusing one.
+		bytes.assign(saved.Bytes().begin(), saved.Bytes().end());
+		bytes[8] = static_cast<std::byte>(1);
+	}
 
 	Store restored("restored");
 	restored.Set<Spot>(restored.Create(), Spot{9.0f, 9.0f});
 
-	ByteReader reader(old);
+	ByteReader reader(bytes);
 	REQUIRE_FALSE(restored.Load(reader));
 
 	// Empty rather than half-restored, which is what `Load` promises on any

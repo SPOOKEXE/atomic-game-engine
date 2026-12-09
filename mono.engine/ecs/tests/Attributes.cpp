@@ -368,117 +368,71 @@ TEST_CASE("every attribute type survives being read straight back", "[ecs][attri
 	}
 }
 
-TEST_CASE("a reference is refused because it means nothing in another world", "[ecs][attributes]") {
-	// The one refusal `AttributeTypeAllowed` makes, and its reason: an
-	// `ecs::Entity` is a handle within one world and an attribute survives a
-	// save file, so storing one would write a number that means a different row
-	// when it is read back.
-	RegisterAttributeComponents();
-
-	CHECK_FALSE(AttributeTypeAllowed(PropertyType::Reference));
-	CHECK_FALSE(AttributeTypeAllowed(PropertyType::Opaque));
-	CHECK(AttributeTypeAllowed(PropertyType::String));
-
-	Store store("store");
-	const Entity instance = store.Create();
-
-	AttributeValue reference;
-	reference.Type = PropertyType::Reference;
-	CHECK_FALSE(SetAttribute(store, instance, Name("Target"), reference));
-}
-
-TEST_CASE("setting nothing is how an attribute is taken back", "[ecs][attributes]") {
-	// Roblox's `SetAttribute(name, nil)`, and the only spelling there is - a
-	// separate remove would be a second way to say it, and the two would drift.
-	RegisterAttributeComponents();
-
-	Store store("store");
-	const Entity instance = store.Create();
-
-	AttributeValue value;
-	value.Type = PropertyType::Int32;
-	value.Int32 = 5;
-	REQUIRE(SetAttribute(store, instance, Name("Score"), value));
-
-	AttributeValue nothing;
-	nothing.Type = PropertyType::Opaque;
-	REQUIRE(SetAttribute(store, instance, Name("Score"), nothing));
-
-	AttributeValue back;
-	CHECK_FALSE(GetAttribute(store, instance, Name("Score"), back));
-	CHECK(AttributeNames(store, instance).empty());
-}
-
-TEST_CASE("writing a second type over the first replaces it rather than merging", "[ecs][attributes]") {
-	// `AttributeValue` keeps every field and clears none of them, which is the
-	// discipline its own header states. What must not survive is the *type*: a
-	// reader trusting `Type` has to see the last thing written.
-	RegisterAttributeComponents();
-
-	Store store("store");
-	const Entity instance = store.Create();
-
-	AttributeValue number;
-	number.Type = PropertyType::Float;
-	number.Float = 3.5f;
-	REQUIRE(SetAttribute(store, instance, Name("Setting"), number));
-
-	AttributeValue text;
-	text.Type = PropertyType::String;
-	text.String = "now a string";
-	REQUIRE(SetAttribute(store, instance, Name("Setting"), text));
-
-	AttributeValue back;
-	REQUIRE(GetAttribute(store, instance, Name("Setting"), back));
-	CHECK(back.Type == PropertyType::String);
-	CHECK(back.String == "now a string");
-	CHECK(AttributeNames(store, instance).size() == 1);
-}
-
-TEST_CASE("names come back sorted rather than in hash order", "[ecs][attributes]") {
-	// Both callers - a script iterating and a document being written - want the
-	// same answer twice, which hash order does not promise between two runs.
-	RegisterAttributeComponents();
-
-	Store store("store");
-	const Entity instance = store.Create();
-
-	AttributeValue value;
-	value.Type = PropertyType::Bool;
-	value.Bool = true;
-
-	for (const char *name : {"zebra", "apple", "mango", "banana"}) {
-		REQUIRE(SetAttribute(store, instance, Name(name), value));
-	}
-
-	const std::vector<Name> names = AttributeNames(store, instance);
-	REQUIRE(names.size() == 4);
-	CHECK(names[0].Text() == "apple");
-	CHECK(names[1].Text() == "banana");
-	CHECK(names[2].Text() == "mango");
-	CHECK(names[3].Text() == "zebra");
-}
-
-TEST_CASE("clearing drops every attribute and says how many", "[ecs][attributes]") {
+TEST_CASE("an attribute table is written, replaced, listed in order, removed and cleared", "[ecs][attributes]") {
 	RegisterAttributeComponents();
 
 	Store store("store");
 	const Entity instance = store.Create();
 	const Entity other = store.Create();
 
-	AttributeValue value;
-	value.Type = PropertyType::Int32;
-	value.Int32 = 1;
+	// The one refusal `AttributeTypeAllowed` makes, and its reason: an
+	// `ecs::Entity` is a handle within one world and an attribute survives a
+	// save file, so storing one would write a number that means a different
+	// row when it is read back.
+	CHECK_FALSE(AttributeTypeAllowed(PropertyType::Reference));
+	CHECK_FALSE(AttributeTypeAllowed(PropertyType::Opaque));
+	CHECK(AttributeTypeAllowed(PropertyType::String));
+	AttributeValue reference;
+	reference.Type = PropertyType::Reference;
+	CHECK_FALSE(SetAttribute(store, instance, Name("Target"), reference));
 
-	REQUIRE(SetAttribute(store, instance, Name("A"), value));
-	REQUIRE(SetAttribute(store, instance, Name("B"), value));
-	REQUIRE(SetAttribute(store, other, Name("A"), value));
+	// `AttributeValue` keeps every field and clears none of them, which is the
+	// discipline its own header states. What must not survive a second write
+	// of another type is the *type*: a reader trusting `Type` has to see the
+	// last thing written.
+	AttributeValue number;
+	number.Type = PropertyType::Float;
+	number.Float = 3.5f;
+	REQUIRE(SetAttribute(store, instance, Name("zebra"), number));
+	AttributeValue text;
+	text.Type = PropertyType::String;
+	text.String = "now a string";
+	REQUIRE(SetAttribute(store, instance, Name("zebra"), text));
+	AttributeValue back;
+	REQUIRE(GetAttribute(store, instance, Name("zebra"), back));
+	CHECK(back.Type == PropertyType::String);
+	CHECK(back.String == "now a string");
 
-	CHECK(ClearAttributes(store, instance) == 2);
+	// Both callers - a script iterating and a document being written - want
+	// the same answer twice, which hash order does not promise between runs.
+	AttributeValue flag;
+	flag.Type = PropertyType::Bool;
+	flag.Bool = true;
+	for (const char *name : {"apple", "mango", "banana"}) {
+		REQUIRE(SetAttribute(store, instance, Name(name), flag));
+	}
+	REQUIRE(SetAttribute(store, other, Name("apple"), flag));
+	const std::vector<Name> names = AttributeNames(store, instance);
+	REQUIRE(names.size() == 4);
+	CHECK(names[0].Text() == "apple");
+	CHECK(names[1].Text() == "banana");
+	CHECK(names[2].Text() == "mango");
+	CHECK(names[3].Text() == "zebra");
+
+	// Roblox's `SetAttribute(name, nil)`, and the only spelling there is - a
+	// separate remove would be a second way to say it, and the two would
+	// drift.
+	AttributeValue nothing;
+	nothing.Type = PropertyType::Opaque;
+	REQUIRE(SetAttribute(store, instance, Name("mango"), nothing));
+	CHECK_FALSE(GetAttribute(store, instance, Name("mango"), back));
+	CHECK(AttributeNames(store, instance).size() == 3);
+
+	CHECK(ClearAttributes(store, instance) == 3);
 	CHECK(AttributeNames(store, instance).empty());
 
-	// The other instance keeps its own, which is what a map per entity buys and
-	// what a single map keyed by a pair would have made easy to get wrong.
+	// The other instance keeps its own, which is what a map per entity buys
+	// and what a single map keyed by a pair would have made easy to get wrong.
 	CHECK(AttributeNames(store, other).size() == 1);
 
 	// And clearing again is nothing rather than a second count.
@@ -554,27 +508,46 @@ TEST_CASE(
 	CHECK(again.Revisions[3][changed.Id()] == settled.Revisions.at(3).at(changed.Id()));
 }
 
-TEST_CASE("a dead instance takes neither a read nor a write", "[ecs][attributes]") {
+TEST_CASE("a dead instance takes neither a read nor a write, and its index inherits nothing", "[ecs][attributes]") {
+	// **`AttributeTable::Entities` is keyed by 32 bits of a 64-bit handle**, and
+	// this is the case that says why that is safe rather than lucky.
+	//
+	// `Entity::Id` carries an index in its low half and a generation in its
+	// high half; the map key is `instance.Id` narrowed to `uint32_t`, so it is
+	// the index alone and the generation is gone. Two *live* entities can never
+	// collide - an index is only handed out once at a time - but a destroyed
+	// entity's index is handed out again, and its row would be read by whoever
+	// gets it next.
+	//
+	// What makes that not happen is `StoreState.cpp`'s `DropAttributes`, which
+	// erases the row when the entity is destroyed. That is the invariant this
+	// case pins: delete the hook and the narrowing becomes a real leak, and
+	// nothing else in the suite would notice.
 	RegisterAttributeComponents();
 
 	Store store("store");
-	const Entity instance = store.Create();
+	const Entity first = store.Create();
 
-	AttributeValue value;
-	value.Type = PropertyType::Bool;
-	value.Bool = true;
-	REQUIRE(SetAttribute(store, instance, Name("Live"), value));
+	AttributeValue carried;
+	carried.Type = PropertyType::Int32;
+	carried.Int32 = 7;
+	REQUIRE(SetAttribute(store, first, Name("Carried"), carried));
 
-	store.Destroy(instance);
+	store.Destroy(first);
 
-	AttributeValue back;
-	CHECK_FALSE(GetAttribute(store, instance, Name("Live"), back));
-	CHECK_FALSE(SetAttribute(store, instance, Name("Live"), value));
+	AttributeValue read;
+	CHECK_FALSE(GetAttribute(store, first, Name("Carried"), read));
+	CHECK_FALSE(SetAttribute(store, first, Name("Carried"), carried));
 
-	// And a fresh entity reusing the index does not inherit them, which is what
-	// `StoreState::DropAttributes` is for.
-	const Entity reused = store.Create();
-	CHECK(AttributeNames(store, reused).empty());
+	// The directory hands a freed index back on the next mint.
+	const Entity second = store.Create();
+	REQUIRE((second.Id & 0xFFFF'FFFFull) == (first.Id & 0xFFFF'FFFFull));
+	REQUIRE(second != first);
+
+	// The index matches and the generation does not, which is exactly the pair
+	// a 32-bit key cannot tell apart.
+	CHECK_FALSE(GetAttribute(store, second, Name("Carried"), read));
+	CHECK(AttributeNames(store, second).empty());
 }
 
 TEST_CASE("a truncated attribute table is refused rather than half-read", "[ecs][attributes]") {
@@ -606,46 +579,3 @@ TEST_CASE("a truncated attribute table is refused rather than half-read", "[ecs]
 	}
 }
 
-TEST_CASE("a recycled entity does not inherit the dead one's attributes", "[ecs][attributes]") {
-	// **`AttributeTable::Entities` is keyed by 32 bits of a 64-bit handle**, and
-	// this is the case that says why that is safe rather than lucky.
-	//
-	// `Entity::Id` carries an index in its low half and a generation in its
-	// high half; the map key is `instance.Id` narrowed to `uint32_t`, so it is
-	// the index alone and the generation is gone. Two *live* entities can never
-	// collide - an index is only handed out once at a time - but a destroyed
-	// entity's index is handed out again, and its row would be read by whoever
-	// gets it next.
-	//
-	// What makes that not happen is `StoreState.cpp`'s `DropAttributes`, which
-	// erases the row when the entity is destroyed. That is the invariant this
-	// case pins: delete the hook and the narrowing becomes a real leak, and
-	// nothing else in the suite would notice.
-	RegisterAttributeComponents();
-
-	Store store("store");
-
-	const Entity first = store.Create();
-	AttributeValue carried;
-	carried.Type = PropertyType::Int32;
-	carried.Int32 = 7;
-	REQUIRE(SetAttribute(store, first, Name("Carried"), carried));
-
-	store.Destroy(first);
-
-	// Recreate until the directory hands the index back. It does so immediately
-	// in practice; the loop is here so the case cannot hang on an allocator that
-	// defers reuse.
-	Entity second = store.Create();
-	for (int attempt = 0; attempt < 64 && (second.Id & 0xFFFF'FFFFull) != (first.Id & 0xFFFF'FFFFull);
-		 attempt++) {
-		second = store.Create();
-	}
-	REQUIRE((second.Id & 0xFFFF'FFFFull) == (first.Id & 0xFFFF'FFFFull));
-	REQUIRE(second != first);
-
-	// The index matches and the generation does not, which is exactly the pair a
-	// 32-bit key cannot tell apart.
-	AttributeValue read;
-	CHECK_FALSE(GetAttribute(store, second, Name("Carried"), read));
-}
