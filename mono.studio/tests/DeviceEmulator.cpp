@@ -40,214 +40,110 @@ namespace {
 	}
 }
 
-TEST_CASE("the catalogue covers every family once per id", "[studio][device]") {
-	const auto presets = studio::DevicePresets();
-	REQUIRE_FALSE(presets.empty());
-	CHECK_FALSE(presets[0].Emulates());
+TEST_CASE("keyboard and mouse drive an emulated device's own inputs", "[studio][device]") {
+	SECTION("the keyboard drives an emulated pad with real edges") {
+		engine::scene::InputState keys;
+		engine::scene::ControllerSlot pad;
 
-	std::set<std::string_view> ids;
-	std::set<DeviceFamily> families;
-	for (const studio::DevicePreset &preset : presets) {
-		INFO(preset.Id);
-		CHECK(ids.insert(preset.Id).second);
-		CHECK(preset.Inputs != 0);
-		if (!preset.Emulates()) continue;
-		families.insert(preset.Family);
-		CHECK(preset.PixelRatio > 0.0f);
-		// A safe area never covers the screen.
-		CHECK(preset.Safe.Left + preset.Safe.Right < preset.Width);
-		CHECK(preset.Safe.Top + preset.Safe.Bottom < preset.Height);
-		CHECK((preset.Family == DeviceFamily::Headset) == (preset.FieldOfView > 0.0f));
+		keys.Down.Set(KeyCode::W, true);
+		keys.Down.Set(KeyCode::D, true);
+		keys.Down.Set(KeyCode::Space, true);
+		keys.Down.Set(KeyCode::C, true);
+		studio::EmulateGamepad(keys, glm::vec2{0.0f}, pad);
+		CHECK(pad.Connected);
+		CHECK(pad.Mapped);
+		// Up is negative Y, as SDL and the translator have it, and a diagonal is
+		// no longer than a straight push.
+		CHECK(Axis(pad, ControllerAxis::LeftY) == Catch::Approx(-0.70710677f));
+		CHECK(Axis(pad, ControllerAxis::LeftX) == Catch::Approx(0.70710677f));
+		CHECK(Axis(pad, ControllerAxis::RightTrigger) == 1.0f);
+		CHECK(pad.WasPressed(ControllerButton::A));
+		CHECK(pad.IsDown(ControllerButton::RightTrigger));
+
+		// Held is not pressed again.
+		studio::EmulateGamepad(keys, glm::vec2{0.5f, 0.0f}, pad);
+		CHECK(pad.IsDown(ControllerButton::A));
+		CHECK_FALSE(pad.WasPressed(ControllerButton::A));
+		CHECK(Axis(pad, ControllerAxis::RightX) == 0.5f);
+
+		keys.Down.Set(KeyCode::Space, false);
+		studio::EmulateGamepad(keys, glm::vec2{0.0f}, pad);
+		CHECK(pad.WasReleased(ControllerButton::A));
 	}
-	CHECK(families.size() == 5);
-	CHECK_FALSE(studio::FindDevicePreset("no-such-device").has_value());
-}
 
-TEST_CASE("an emulated phone letterboxes into the panel at its own canvas", "[studio][device]") {
-	studio::DeviceEmulation phone = Emulating("phone-island");
-	const studio::EmulatedDisplay display = studio::ResolveEmulatedDisplay(phone, 1600.0f, 900.0f);
+	SECTION("the mouse turns an emulated head and moves its hands") {
+		studio::HeadsetRig rig;
+		engine::scene::HeadsetState state;
+		studio::WriteHeadset(rig, state);
+		studio::WriteHeadset(rig, state);
+		CHECK_FALSE(state.Changed(UserCFrame::Head));
+		CHECK(state.Tracked[static_cast<size_t>(UserCFrame::LeftHand)]);
+		CHECK(state.Pose(UserCFrame::Floor).Position.Y == -rig.HeadHeight);
 
-	// The interface sees the phone; the picture is the phone's shape at the
-	// panel's density, as tall as the panel.
-	CHECK(display.Screen.Width == 393.0f);
-	CHECK(display.Screen.Height == 852.0f);
-	CHECK(display.Screen.SafeArea.Top == 59.0f);
-	CHECK(display.Screen.SafeArea.Bottom == 34.0f);
-	CHECK(display.Screen.DevicePixelRatio == 3.0f);
-	CHECK(display.PixelHeight == 900);
-	CHECK(display.PixelWidth == 415);
-	CHECK(display.Cutout.Width == 126.0f);
-	CHECK(display.Cutout.X == Catch::Approx((393.0f - 126.0f) * 0.5f));
-	CHECK(display.HomeIndicator.Width > 0.0f);
+		// Dragging right turns the head right, which is a negative yaw.
+		studio::StepHeadsetRig(rig, studio::HeadsetTarget::Head, glm::vec2{100.0f, 0.0f}, 0.0f);
+		CHECK(rig.Yaw < 0.0f);
+		studio::WriteHeadset(rig, state);
+		CHECK(state.Changed(UserCFrame::Head));
+		const engine::core::Vector3 look = state.Pose(UserCFrame::Head).LookVector();
+		CHECK(look.X > 0.0f);
 
-	phone.NativeResolution = true;
-	const studio::EmulatedDisplay native = studio::ResolveEmulatedDisplay(phone, 1600.0f, 900.0f);
-	CHECK(native.PixelWidth == 1179);
-	CHECK(native.PixelHeight == 2556);
-}
+		// Pitch stops short of the poles.
+		studio::StepHeadsetRig(rig, studio::HeadsetTarget::Head, glm::vec2{0.0f, -100000.0f}, 0.0f);
+		CHECK(rig.Pitch < 1.5708f);
 
-TEST_CASE("rotating a phone turns its canvas, insets and cutout", "[studio][device]") {
-	studio::DeviceEmulation phone = Emulating("phone-island");
-	phone.Rotated = true;
-	const studio::EmulatedDisplay display = studio::ResolveEmulatedDisplay(phone, 1600.0f, 900.0f);
-	CHECK(display.Screen.Width == 852.0f);
-	CHECK(display.Screen.Height == 393.0f);
-	CHECK(display.Screen.Orientation == engine::gui::DisplayOrientation::Landscape);
-	CHECK(display.Screen.SafeArea.Left == 59.0f);
-	CHECK(display.Screen.SafeArea.Right == 59.0f);
-	CHECK(display.Screen.SafeArea.Top == 0.0f);
+		// A hand cannot be pushed past arm's reach.
+		studio::StepHeadsetRig(rig, studio::HeadsetTarget::RightHand, glm::vec2{0.0f}, 1000.0f);
+		const glm::vec3 hand{rig.RightHand.X, rig.RightHand.Y, rig.RightHand.Z};
+		CHECK(glm::length(hand) == Catch::Approx(4.0f));
+		studio::DeviceEmulation headset = Emulating("vr-standalone");
+		CHECK(
+			studio::ResolveEmulatedDisplay(headset, 100.0f, 100.0f).FieldOfViewRadians ==
+			Catch::Approx(glm::radians(96.0f))
+		);
+	}
 
-	// The island moves to the left edge, still centred along it.
-	CHECK(display.Cutout.X == 11.0f);
-	CHECK(display.Cutout.Width == 37.0f);
-	CHECK(display.Cutout.Y + display.Cutout.Height * 0.5f == Catch::Approx(393.0f * 0.5f));
-	// The home indicator stays on the edge that is at the bottom as held.
-	CHECK(display.HomeIndicator.Y > 393.0f - 20.0f);
-}
+	SECTION("the left button is one finger, and with Ctrl a pinch") {
+		using Phase = studio::EmulatedFinger::Phase;
+		studio::TouchDrag drag;
 
-TEST_CASE("the panel preset is the panel and emulates nothing", "[studio][device]") {
-	studio::DeviceEmulation panel;
-	CHECK_FALSE(panel.Active());
-	CHECK(panel.Offers(DeviceInput::Touch));
-	const studio::EmulatedDisplay display = studio::ResolveEmulatedDisplay(panel, 800.0f, 600.0f, 1.5f);
-	CHECK(display.Screen.Width == 800.0f);
-	CHECK(display.Screen.Height == 600.0f);
-	CHECK(display.Screen.InterfaceScale == 1.5f);
-	CHECK(display.PixelWidth == 800);
-}
+		// Nothing held, nothing sent.
+		CHECK(studio::StepTouchDrag(drag, false, false, glm::vec2{10.0f, 10.0f}).empty());
 
-TEST_CASE("a console is a ten-foot pad with a title-safe guide", "[studio][device]") {
-	studio::DeviceEmulation console = Emulating("console-4k");
-	const engine::scene::DeviceProfile profile = studio::DeviceProfileFor(console);
-	CHECK(profile.Family == DeviceFamily::Console);
-	CHECK(profile.TenFoot);
-	CHECK(profile.Has(DeviceInput::Gamepad));
-	CHECK_FALSE(profile.Has(DeviceInput::Keyboard));
-	CHECK_FALSE(console.Offers(DeviceInput::Mouse));
+		auto fingers = studio::StepTouchDrag(drag, true, false, glm::vec2{10.0f, 20.0f});
+		REQUIRE(fingers.size() == 1);
+		CHECK(fingers[0].Kind == Phase::Down);
+		CHECK(fingers[0].Id == 0);
 
-	const studio::EmulatedDisplay display = studio::ResolveEmulatedDisplay(console, 1000.0f, 1000.0f);
-	CHECK(display.TitleSafe.X == Catch::Approx(96.0f));
-	CHECK(display.TitleSafe.Width == Catch::Approx(1728.0f));
-	CHECK(display.PixelWidth == 1000);
+		// A still pointer sends no motion; a moved one does.
+		CHECK(studio::StepTouchDrag(drag, true, false, glm::vec2{10.0f, 20.0f}).empty());
+		fingers = studio::StepTouchDrag(drag, true, false, glm::vec2{30.0f, 20.0f});
+		REQUIRE(fingers.size() == 1);
+		CHECK(fingers[0].Kind == Phase::Move);
+		CHECK(fingers[0].Position.x == 30.0f);
 
-	// The author can widen what the game is told it has.
-	console.Inputs |= static_cast<uint8_t>(DeviceInput::Keyboard);
-	CHECK(studio::DeviceProfileFor(console).Has(DeviceInput::Keyboard));
-}
+		// Leaving the picture lifts the finger where it last was.
+		fingers = studio::StepTouchDrag(drag, true, false, std::nullopt);
+		REQUIRE(fingers.size() == 1);
+		CHECK(fingers[0].Kind == Phase::Up);
+		CHECK(fingers[0].Position.x == 30.0f);
+		CHECK_FALSE(drag.Down);
 
-TEST_CASE("the keyboard drives an emulated pad with real edges", "[studio][device]") {
-	engine::scene::InputState keys;
-	engine::scene::ControllerSlot pad;
-
-	keys.Down.Set(KeyCode::W, true);
-	keys.Down.Set(KeyCode::D, true);
-	keys.Down.Set(KeyCode::Space, true);
-	keys.Down.Set(KeyCode::C, true);
-	studio::EmulateGamepad(keys, glm::vec2{0.0f}, pad);
-	CHECK(pad.Connected);
-	CHECK(pad.Mapped);
-	// Up is negative Y, as SDL and the translator have it, and a diagonal is
-	// no longer than a straight push.
-	CHECK(Axis(pad, ControllerAxis::LeftY) == Catch::Approx(-0.70710677f));
-	CHECK(Axis(pad, ControllerAxis::LeftX) == Catch::Approx(0.70710677f));
-	CHECK(Axis(pad, ControllerAxis::RightTrigger) == 1.0f);
-	CHECK(pad.WasPressed(ControllerButton::A));
-	CHECK(pad.IsDown(ControllerButton::RightTrigger));
-
-	// Held is not pressed again.
-	studio::EmulateGamepad(keys, glm::vec2{0.5f, 0.0f}, pad);
-	CHECK(pad.IsDown(ControllerButton::A));
-	CHECK_FALSE(pad.WasPressed(ControllerButton::A));
-	CHECK(Axis(pad, ControllerAxis::RightX) == 0.5f);
-
-	keys.Down.Set(KeyCode::Space, false);
-	studio::EmulateGamepad(keys, glm::vec2{0.0f}, pad);
-	CHECK(pad.WasReleased(ControllerButton::A));
-}
-
-TEST_CASE("the mouse turns an emulated head and moves its hands", "[studio][device]") {
-	studio::HeadsetRig rig;
-	engine::scene::HeadsetState state;
-	studio::WriteHeadset(rig, state);
-	studio::WriteHeadset(rig, state);
-	CHECK_FALSE(state.Changed(UserCFrame::Head));
-	CHECK(state.Tracked[static_cast<size_t>(UserCFrame::LeftHand)]);
-	CHECK(state.Pose(UserCFrame::Floor).Position.Y == -rig.HeadHeight);
-
-	// Dragging right turns the head right, which is a negative yaw.
-	studio::StepHeadsetRig(rig, studio::HeadsetTarget::Head, glm::vec2{100.0f, 0.0f}, 0.0f);
-	CHECK(rig.Yaw < 0.0f);
-	studio::WriteHeadset(rig, state);
-	CHECK(state.Changed(UserCFrame::Head));
-	const engine::core::Vector3 look = state.Pose(UserCFrame::Head).LookVector();
-	CHECK(look.X > 0.0f);
-
-	// Pitch stops short of the poles.
-	studio::StepHeadsetRig(rig, studio::HeadsetTarget::Head, glm::vec2{0.0f, -100000.0f}, 0.0f);
-	CHECK(rig.Pitch < 1.5708f);
-
-	// A hand cannot be pushed past arm's reach.
-	studio::StepHeadsetRig(rig, studio::HeadsetTarget::RightHand, glm::vec2{0.0f}, 1000.0f);
-	const glm::vec3 hand{rig.RightHand.X, rig.RightHand.Y, rig.RightHand.Z};
-	CHECK(glm::length(hand) == Catch::Approx(4.0f));
-	studio::DeviceEmulation headset = Emulating("vr-standalone");
-	CHECK(
-		studio::ResolveEmulatedDisplay(headset, 100.0f, 100.0f).FieldOfViewRadians ==
-		Catch::Approx(glm::radians(96.0f))
-	);
-}
-
-TEST_CASE("a point on the picture maps onto the device canvas", "[studio][device]") {
-	const studio::DeviceEmulation phone = Emulating("phone-notch");
-	const studio::EmulatedDisplay display = studio::ResolveEmulatedDisplay(phone, 1000.0f, 1000.0f);
-	const studio::DisplayRect image{100.0f, 0.0f, 195.0f, 422.0f};
-	const auto centre = studio::PanelToDevice(display, image, glm::vec2{197.5f, 211.0f});
-	REQUIRE(centre.has_value());
-	CHECK(centre->x == Catch::Approx(195.0f));
-	CHECK(centre->y == Catch::Approx(422.0f));
-	CHECK_FALSE(studio::PanelToDevice(display, image, glm::vec2{50.0f, 10.0f}).has_value());
-}
-
-TEST_CASE("the left button is one finger, and with Ctrl a pinch", "[studio][device]") {
-	using Phase = studio::EmulatedFinger::Phase;
-	studio::TouchDrag drag;
-
-	// Nothing held, nothing sent.
-	CHECK(studio::StepTouchDrag(drag, false, false, glm::vec2{10.0f, 10.0f}).empty());
-
-	auto fingers = studio::StepTouchDrag(drag, true, false, glm::vec2{10.0f, 20.0f});
-	REQUIRE(fingers.size() == 1);
-	CHECK(fingers[0].Kind == Phase::Down);
-	CHECK(fingers[0].Id == 0);
-
-	// A still pointer sends no motion; a moved one does.
-	CHECK(studio::StepTouchDrag(drag, true, false, glm::vec2{10.0f, 20.0f}).empty());
-	fingers = studio::StepTouchDrag(drag, true, false, glm::vec2{30.0f, 20.0f});
-	REQUIRE(fingers.size() == 1);
-	CHECK(fingers[0].Kind == Phase::Move);
-	CHECK(fingers[0].Position.x == 30.0f);
-
-	// Leaving the picture lifts the finger where it last was.
-	fingers = studio::StepTouchDrag(drag, true, false, std::nullopt);
-	REQUIRE(fingers.size() == 1);
-	CHECK(fingers[0].Kind == Phase::Up);
-	CHECK(fingers[0].Position.x == 30.0f);
-	CHECK_FALSE(drag.Down);
-
-	// A pinch starts two fingers apart about the press and spreads them as
-	// the pointer moves away.
-	fingers = studio::StepTouchDrag(drag, true, true, glm::vec2{100.0f, 100.0f});
-	REQUIRE(fingers.size() == 2);
-	CHECK(glm::distance(fingers[0].Position, fingers[1].Position) == Catch::Approx(studio::PINCH_START_SPAN));
-	fingers = studio::StepTouchDrag(drag, true, false, glm::vec2{120.0f, 100.0f});
-	REQUIRE(fingers.size() == 2);
-	CHECK(fingers[0].Id == 1);
-	CHECK(fingers[1].Id == 2);
-	CHECK(
-		glm::distance(fingers[0].Position, fingers[1].Position) ==
-		Catch::Approx(studio::PINCH_START_SPAN + 40.0f)
-	);
-	CHECK(studio::StepTouchDrag(drag, false, false, std::nullopt).size() == 2);
+		// A pinch starts two fingers apart about the press and spreads them as
+		// the pointer moves away.
+		fingers = studio::StepTouchDrag(drag, true, true, glm::vec2{100.0f, 100.0f});
+		REQUIRE(fingers.size() == 2);
+		CHECK(glm::distance(fingers[0].Position, fingers[1].Position) == Catch::Approx(studio::PINCH_START_SPAN));
+		fingers = studio::StepTouchDrag(drag, true, false, glm::vec2{120.0f, 100.0f});
+		REQUIRE(fingers.size() == 2);
+		CHECK(fingers[0].Id == 1);
+		CHECK(fingers[1].Id == 2);
+		CHECK(
+			glm::distance(fingers[0].Position, fingers[1].Position) ==
+			Catch::Approx(studio::PINCH_START_SPAN + 40.0f)
+		);
+		CHECK(studio::StepTouchDrag(drag, false, false, std::nullopt).size() == 2);
+	}
 }
 
 TEST_CASE("an agent picks a viewport's device through device_emulation", "[studio][device][control]") {
@@ -291,34 +187,142 @@ TEST_CASE("an agent picks a viewport's device through device_emulation", "[studi
 	CHECK(call({{"viewport", 99}}).value("isError", false));
 }
 
-TEST_CASE("a stereo headset gives each eye half the panel and its own slot", "[studio][device]") {
-	studio::DeviceEmulation headset = Emulating("vr-pc");
-	CHECK(headset.StereoActive());
-	const studio::EmulatedDisplay both = studio::ResolveEmulatedDisplay(headset, 1600.0f, 900.0f);
-	// 1440 by 1600 per eye, fitted into 800 by 900: the width decides.
-	CHECK(both.PixelWidth == 800);
-	CHECK(both.PixelHeight == 889);
-	headset.Stereo = false;
-	CHECK_FALSE(headset.StereoActive());
-	CHECK(studio::ResolveEmulatedDisplay(headset, 1600.0f, 900.0f).PixelWidth == 810);
+TEST_CASE("each emulated device fits the panel with its own canvas, insets and slots", "[studio][device]") {
+	SECTION("the catalogue covers every family once per id") {
+		const auto presets = studio::DevicePresets();
+		REQUIRE_FALSE(presets.empty());
+		CHECK_FALSE(presets[0].Emulates());
 
-	// A phone never draws two eyes, whatever the flag says.
-	CHECK_FALSE(Emulating("phone-island").StereoActive());
-	CHECK(studio::RightEyeSlot(0) == studio::STEREO_SLOT_BASE);
-	CHECK(studio::RightEyeSlot(3) == studio::STEREO_SLOT_BASE + 3);
+		std::set<std::string_view> ids;
+		std::set<DeviceFamily> families;
+		for (const studio::DevicePreset &preset : presets) {
+			INFO(preset.Id);
+			CHECK(ids.insert(preset.Id).second);
+			CHECK(preset.Inputs != 0);
+			if (!preset.Emulates()) continue;
+			families.insert(preset.Family);
+			CHECK(preset.PixelRatio > 0.0f);
+			// A safe area never covers the screen.
+			CHECK(preset.Safe.Left + preset.Safe.Right < preset.Width);
+			CHECK(preset.Safe.Top + preset.Safe.Bottom < preset.Height);
+			CHECK((preset.Family == DeviceFamily::Headset) == (preset.FieldOfView > 0.0f));
+		}
+		CHECK(families.size() == 5);
+		CHECK_FALSE(studio::FindDevicePreset("no-such-device").has_value());
+	}
 
-	// The eyes sit either side of the head along its own right, so a turned
-	// head turns the baseline.
-	const engine::core::CFrame head = engine::core::CFrame(engine::core::Vector3{0.0f, 5.0f, 0.0f}) *
-									  engine::core::CFrame::Angles(0.0f, glm::half_pi<float>(), 0.0f);
-	const studio::EyePair eyes = studio::EyeFrames(head, 0.2f);
-	CHECK(
-		glm::distance(
-			glm::vec3{eyes.Left.Position.X, eyes.Left.Position.Y, eyes.Left.Position.Z},
-			glm::vec3{eyes.Right.Position.X, eyes.Right.Position.Y, eyes.Right.Position.Z}
-		) == Catch::Approx(0.2f)
-	);
-	CHECK(eyes.Left.Position.X == Catch::Approx(0.0f).margin(1e-5));
-	CHECK(eyes.Left.Position.Y == Catch::Approx(5.0f));
-	CHECK(eyes.Right.LookVector().X == Catch::Approx(head.LookVector().X));
+	SECTION("an emulated phone letterboxes into the panel at its own canvas") {
+		studio::DeviceEmulation phone = Emulating("phone-island");
+		const studio::EmulatedDisplay display = studio::ResolveEmulatedDisplay(phone, 1600.0f, 900.0f);
+
+		// The interface sees the phone; the picture is the phone's shape at the
+		// panel's density, as tall as the panel.
+		CHECK(display.Screen.Width == 393.0f);
+		CHECK(display.Screen.Height == 852.0f);
+		CHECK(display.Screen.SafeArea.Top == 59.0f);
+		CHECK(display.Screen.SafeArea.Bottom == 34.0f);
+		CHECK(display.Screen.DevicePixelRatio == 3.0f);
+		CHECK(display.PixelHeight == 900);
+		CHECK(display.PixelWidth == 415);
+		CHECK(display.Cutout.Width == 126.0f);
+		CHECK(display.Cutout.X == Catch::Approx((393.0f - 126.0f) * 0.5f));
+		CHECK(display.HomeIndicator.Width > 0.0f);
+
+		phone.NativeResolution = true;
+		const studio::EmulatedDisplay native = studio::ResolveEmulatedDisplay(phone, 1600.0f, 900.0f);
+		CHECK(native.PixelWidth == 1179);
+		CHECK(native.PixelHeight == 2556);
+	}
+
+	SECTION("rotating a phone turns its canvas, insets and cutout") {
+		studio::DeviceEmulation phone = Emulating("phone-island");
+		phone.Rotated = true;
+		const studio::EmulatedDisplay display = studio::ResolveEmulatedDisplay(phone, 1600.0f, 900.0f);
+		CHECK(display.Screen.Width == 852.0f);
+		CHECK(display.Screen.Height == 393.0f);
+		CHECK(display.Screen.Orientation == engine::gui::DisplayOrientation::Landscape);
+		CHECK(display.Screen.SafeArea.Left == 59.0f);
+		CHECK(display.Screen.SafeArea.Right == 59.0f);
+		CHECK(display.Screen.SafeArea.Top == 0.0f);
+
+		// The island moves to the left edge, still centred along it.
+		CHECK(display.Cutout.X == 11.0f);
+		CHECK(display.Cutout.Width == 37.0f);
+		CHECK(display.Cutout.Y + display.Cutout.Height * 0.5f == Catch::Approx(393.0f * 0.5f));
+		// The home indicator stays on the edge that is at the bottom as held.
+		CHECK(display.HomeIndicator.Y > 393.0f - 20.0f);
+	}
+
+	SECTION("the panel preset is the panel and emulates nothing") {
+		studio::DeviceEmulation panel;
+		CHECK_FALSE(panel.Active());
+		CHECK(panel.Offers(DeviceInput::Touch));
+		const studio::EmulatedDisplay display = studio::ResolveEmulatedDisplay(panel, 800.0f, 600.0f, 1.5f);
+		CHECK(display.Screen.Width == 800.0f);
+		CHECK(display.Screen.Height == 600.0f);
+		CHECK(display.Screen.InterfaceScale == 1.5f);
+		CHECK(display.PixelWidth == 800);
+	}
+
+	SECTION("a console is a ten-foot pad with a title-safe guide") {
+		studio::DeviceEmulation console = Emulating("console-4k");
+		const engine::scene::DeviceProfile profile = studio::DeviceProfileFor(console);
+		CHECK(profile.Family == DeviceFamily::Console);
+		CHECK(profile.TenFoot);
+		CHECK(profile.Has(DeviceInput::Gamepad));
+		CHECK_FALSE(profile.Has(DeviceInput::Keyboard));
+		CHECK_FALSE(console.Offers(DeviceInput::Mouse));
+
+		const studio::EmulatedDisplay display = studio::ResolveEmulatedDisplay(console, 1000.0f, 1000.0f);
+		CHECK(display.TitleSafe.X == Catch::Approx(96.0f));
+		CHECK(display.TitleSafe.Width == Catch::Approx(1728.0f));
+		CHECK(display.PixelWidth == 1000);
+
+		// The author can widen what the game is told it has.
+		console.Inputs |= static_cast<uint8_t>(DeviceInput::Keyboard);
+		CHECK(studio::DeviceProfileFor(console).Has(DeviceInput::Keyboard));
+	}
+
+	SECTION("a point on the picture maps onto the device canvas") {
+		const studio::DeviceEmulation phone = Emulating("phone-notch");
+		const studio::EmulatedDisplay display = studio::ResolveEmulatedDisplay(phone, 1000.0f, 1000.0f);
+		const studio::DisplayRect image{100.0f, 0.0f, 195.0f, 422.0f};
+		const auto centre = studio::PanelToDevice(display, image, glm::vec2{197.5f, 211.0f});
+		REQUIRE(centre.has_value());
+		CHECK(centre->x == Catch::Approx(195.0f));
+		CHECK(centre->y == Catch::Approx(422.0f));
+		CHECK_FALSE(studio::PanelToDevice(display, image, glm::vec2{50.0f, 10.0f}).has_value());
+	}
+
+	SECTION("a stereo headset gives each eye half the panel and its own slot") {
+		studio::DeviceEmulation headset = Emulating("vr-pc");
+		CHECK(headset.StereoActive());
+		const studio::EmulatedDisplay both = studio::ResolveEmulatedDisplay(headset, 1600.0f, 900.0f);
+		// 1440 by 1600 per eye, fitted into 800 by 900: the width decides.
+		CHECK(both.PixelWidth == 800);
+		CHECK(both.PixelHeight == 889);
+		headset.Stereo = false;
+		CHECK_FALSE(headset.StereoActive());
+		CHECK(studio::ResolveEmulatedDisplay(headset, 1600.0f, 900.0f).PixelWidth == 810);
+
+		// A phone never draws two eyes, whatever the flag says.
+		CHECK_FALSE(Emulating("phone-island").StereoActive());
+		CHECK(studio::RightEyeSlot(0) == studio::STEREO_SLOT_BASE);
+		CHECK(studio::RightEyeSlot(3) == studio::STEREO_SLOT_BASE + 3);
+
+		// The eyes sit either side of the head along its own right, so a turned
+		// head turns the baseline.
+		const engine::core::CFrame head = engine::core::CFrame(engine::core::Vector3{0.0f, 5.0f, 0.0f}) *
+										  engine::core::CFrame::Angles(0.0f, glm::half_pi<float>(), 0.0f);
+		const studio::EyePair eyes = studio::EyeFrames(head, 0.2f);
+		CHECK(
+			glm::distance(
+				glm::vec3{eyes.Left.Position.X, eyes.Left.Position.Y, eyes.Left.Position.Z},
+				glm::vec3{eyes.Right.Position.X, eyes.Right.Position.Y, eyes.Right.Position.Z}
+			) == Catch::Approx(0.2f)
+		);
+		CHECK(eyes.Left.Position.X == Catch::Approx(0.0f).margin(1e-5));
+		CHECK(eyes.Left.Position.Y == Catch::Approx(5.0f));
+		CHECK(eyes.Right.LookVector().X == Catch::Approx(head.LookVector().X));
+	}
 }

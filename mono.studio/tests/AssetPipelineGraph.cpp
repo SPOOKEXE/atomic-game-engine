@@ -35,52 +35,54 @@ namespace {
 	}
 }
 
-TEST_CASE("an asset pipeline opened and saved unchanged writes the same text", "[studio]") {
-	const Document original = Sample();
-	engine::ang::Graph graph;
-	std::string problem;
-	REQUIRE(studio::LoadAssetPipelineGraph(original, graph, problem));
-	CHECK(graph.Nodes().size() == 10);
-	CHECK(graph.Links().size() == 8);
+TEST_CASE("an asset pipeline loads, lays out and saves unchanged, refusing bad wires", "[studio]") {
+	SECTION("an asset pipeline opened and saved unchanged writes the same text") {
+		const Document original = Sample();
+		engine::ang::Graph graph;
+		std::string problem;
+		REQUIRE(studio::LoadAssetPipelineGraph(original, graph, problem));
+		CHECK(graph.Nodes().size() == 10);
+		CHECK(graph.Links().size() == 8);
 
-	Document saved;
-	REQUIRE(studio::SaveAssetPipelineGraph(graph, saved, problem));
-	CHECK(engine::bake::Write(saved) == engine::bake::Write(original));
-}
+		Document saved;
+		REQUIRE(studio::SaveAssetPipelineGraph(graph, saved, problem));
+		CHECK(engine::bake::Write(saved) == engine::bake::Write(original));
+	}
 
-TEST_CASE("a loaded asset pipeline lays each chain out left to right", "[studio]") {
-	engine::ang::Graph graph;
-	std::string problem;
-	REQUIRE(studio::LoadAssetPipelineGraph(Sample(), graph, problem));
-	const auto &nodes = graph.Nodes();
-	// Each chain's steps advance one column; the two chains take separate rows.
-	CHECK(nodes[0].Position.X < nodes[1].Position.X);
-	CHECK(nodes[1].Position.X < nodes[4].Position.X);
-	CHECK(nodes[0].Position.Y != nodes[5].Position.Y);
-	CHECK(nodes[0].Position.X == nodes[5].Position.X);
-}
+	SECTION("a loaded asset pipeline lays each chain out left to right") {
+		engine::ang::Graph graph;
+		std::string problem;
+		REQUIRE(studio::LoadAssetPipelineGraph(Sample(), graph, problem));
+		const auto &nodes = graph.Nodes();
+		// Each chain's steps advance one column; the two chains take separate rows.
+		CHECK(nodes[0].Position.X < nodes[1].Position.X);
+		CHECK(nodes[1].Position.X < nodes[4].Position.X);
+		CHECK(nodes[0].Position.Y != nodes[5].Position.Y);
+		CHECK(nodes[0].Position.X == nodes[5].Position.X);
+	}
 
-TEST_CASE("an asset pipeline wire to a missing node is refused on load", "[studio]") {
-	Document document;
-	document.Record({.Kind = OperationKind::AddSource, .Text = "a.png"});
-	document.Record({.Kind = OperationKind::Connect, .From = 1, .To = 2});
-	engine::ang::Graph graph;
-	std::string problem;
-	CHECK_FALSE(studio::LoadAssetPipelineGraph(document, graph, problem));
-	CHECK_FALSE(problem.empty());
-}
+	SECTION("an asset pipeline wire to a missing node is refused on load") {
+		Document document;
+		document.Record({.Kind = OperationKind::AddSource, .Text = "a.png"});
+		document.Record({.Kind = OperationKind::Connect, .From = 1, .To = 2});
+		engine::ang::Graph graph;
+		std::string problem;
+		CHECK_FALSE(studio::LoadAssetPipelineGraph(document, graph, problem));
+		CHECK_FALSE(problem.empty());
+	}
 
-TEST_CASE("an asset pipeline wire between mismatched kinds is dropped and reported", "[studio]") {
-	// A texture step fed a mesh: the canvas port types refuse it.
-	Document document;
-	document.Record({.Kind = OperationKind::AddBuiltin, .Text = "cube"});
-	document.Record({.Kind = OperationKind::AddNode, .Node = NodeKind::Opaque});
-	document.Record({.Kind = OperationKind::Connect, .From = 1, .To = 2});
-	engine::ang::Graph graph;
-	std::string problem;
-	CHECK_FALSE(studio::LoadAssetPipelineGraph(document, graph, problem));
-	CHECK(graph.Nodes().size() == 2);
-	CHECK(graph.Links().empty());
+	SECTION("an asset pipeline wire between mismatched kinds is dropped and reported") {
+		// A texture step fed a mesh: the canvas port types refuse it.
+		Document document;
+		document.Record({.Kind = OperationKind::AddBuiltin, .Text = "cube"});
+		document.Record({.Kind = OperationKind::AddNode, .Node = NodeKind::Opaque});
+		document.Record({.Kind = OperationKind::Connect, .From = 1, .To = 2});
+		engine::ang::Graph graph;
+		std::string problem;
+		CHECK_FALSE(studio::LoadAssetPipelineGraph(document, graph, problem));
+		CHECK(graph.Nodes().size() == 2);
+		CHECK(graph.Links().empty());
+	}
 }
 
 TEST_CASE("an asset pipeline bakes a raw file from disk into the baked folder", "[studio]") {
