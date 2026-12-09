@@ -526,7 +526,9 @@ namespace studio {
 			Tool{
 				"screenshot",
 				"Queues BMP screenshots under the system temporary directory. `scene` captures visible "
-				"scene views separately, `studio` captures the complete Studio window, and `all` does both.",
+				"scene views separately, `studio` captures the complete Studio window, and `all` does both. "
+				"A whole window is large to view: crop to the panel or region in question and save that as "
+				"PNG, and view each image once.",
 				[] {
 					return json{
 						{"type", "object"},
