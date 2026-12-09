@@ -2,6 +2,7 @@
 
 #include "DeformColliders.hpp"
 #include "Inertia.hpp"
+#include "PartColliders.hpp"
 #include "ParticleView.hpp"
 
 #include <engine/deform/ClothSystem.hpp>
@@ -452,7 +453,8 @@ namespace engine::deform {
 			bool push,
 			float friction,
 			std::vector<Collider> &out,
-			std::vector<ecs::Entity> &bodies
+			std::vector<ecs::Entity> &bodies,
+			float dt
 		) {
 			bodies.clear();
 			out.clear();
@@ -495,7 +497,8 @@ namespace engine::deform {
 						return;
 					Collider shape;
 					shape.Frame = transform.Frame;
-					if (wasNear && !detail::SameFrame(last->second, transform.Frame))
+					if (wasNear && !detail::SameFrame(last->second, transform.Frame) &&
+						!detail::Jumped(store, entity, last->second, transform.Frame, dt))
 						shape.From = last->second;
 					switch (collider.Shape) {
 					case scene::ShapeKind::Sphere:
@@ -517,7 +520,12 @@ namespace engine::deform {
 					if (push)
 						if (const scene::RigidBody *body = store.Get<scene::RigidBody>(entity);
 							body != nullptr && body->Kind == scene::BodyKind::Dynamic)
-							shape.Mass = std::max(body->Mass, 1e-6f);
+							// The mass the physics moves it with, which an impulse
+							// is divided by.
+							shape.Mass = std::max(
+								scene::MassOf(collider, *body, store.Get<scene::PhysicsProperties>(entity)),
+								1e-6f
+							);
 					// A part with its own friction meets the cloth with the mean of
 					// the two (a slippery table, a grippy cup).
 					if (const scene::PhysicsProperties *props = store.Get<scene::PhysicsProperties>(entity);
@@ -775,7 +783,8 @@ namespace engine::deform {
 					settingsRow.PushParts,
 					settingsRow.Friction,
 					colliders,
-					colliderParts
+					colliderParts,
+					dt
 				);
 			else
 				colliders.clear();

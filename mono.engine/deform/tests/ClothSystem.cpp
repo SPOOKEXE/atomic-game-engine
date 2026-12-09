@@ -5,13 +5,18 @@
 
 #include <engine/deform/ClothSystem.hpp>
 #include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/physics/BodyMotion.hpp>
+#include <engine/physics/Pipeline.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/Services.hpp>
 #include <engine/scene/deform/Cloth.hpp>
 #include <engine/scene/deform/MeshTracker.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/environment/Gravity.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -456,4 +461,141 @@ TEST_CASE("CollideParticles off lets a sheet through a ball and on pushes it bac
 	world.Store.GetMutable<scene::ClothLatticeTuning>(world.Lattice)->CollideParticles = true;
 	world.Run(30, false);
 	CHECK(deepest() == 0.0f);
+}
+
+namespace {
+	// A table, a cloth on it under four cups, its right edge held by a handle:
+	// cloth and physics stepped together by the scheduler, as a game runs them.
+	struct Tablecloth {
+		ecs::Store Store{"tablecloth"};
+		ecs::Scheduler Scheduler;
+		ecs::Entity Group, Cloth, Puller, Top;
+		std::array<ecs::Entity, 4> Cups{};
+		static constexpr std::array<core::Vector3, 4> PLACES{
+			core::Vector3(-2, 0, -1.2f),
+			core::Vector3(-2, 0, 1.2f),
+			core::Vector3(1, 0, -1.2f),
+			core::Vector3(1, 0, 1.2f)
+		};
+
+		template <typename T> void Write(ecs::Entity part, const char *property, const T &value) {
+			REQUIRE(Store.SetProperty(part, core::Name(property), &value, sizeof(T)));
+		}
+
+		ecs::Entity Part(const core::Vector3 &at, const core::Vector3 &size, bool anchored, float friction) {
+			const ecs::Entity part = Store.CreateInstance(scene::PartClass());
+			REQUIRE(Store.SetParent(part, scene::WorkspaceOf(Store)));
+			Write(part, "Size", size);
+			Write(part, "CFrame", core::CFrame(at));
+			Write(part, "Anchored", anchored);
+			scene::PhysicsProperties props;
+			props.Custom = true;
+			props.Friction = friction;
+			Store.Set(part, props);
+			return part;
+		}
+
+		Tablecloth() {
+			scene::EnsureClassTree();
+			physics::PreparePhysicsWorld(Store);
+			physics::RegisterPhysicsSystems(Scheduler);
+			deform::RegisterClothSystem(Scheduler, false);
+			scene::PrepareGravity(Store);
+			scene::RegisterGravitySystem(Scheduler);
+			Top = Part(core::Vector3(0, 2, 0), core::Vector3(8, 4, 5), true, 0.25f);
+			Group = Store.CreateInstance(scene::ClothGroupClass());
+			REQUIRE(Store.SetParent(Group, scene::WorkspaceOf(Store)));
+			auto *group = Store.GetMutable<scene::ClothGroup>(Group);
+			group->PushParts = true;
+			group->Friction = 0.8f;
+			group->Substeps = 10;
+			group->Thickness = 0.05f;
+			Cloth = Store.CreateInstance(scene::ClothLatticeClass());
+			Store.SetParent(Cloth, Group);
+			auto *lattice = Store.GetMutable<scene::ClothLattice>(Cloth);
+			lattice->Columns = 36;
+			lattice->Rows = 24;
+			lattice->Width = 9;
+			lattice->Height = 6;
+			lattice->Origin =
+				core::CFrame(core::Vector3(0.5f, 4.1f, 0)) * core::CFrame::Angles(-1.5707963f, 0, 0);
+			Puller = Part(core::Vector3(5, 4.1f, 0), core::Vector3(0.3f, 0.3f, 0.3f), true, 0.5f);
+			Write(Puller, "CanCollide", false);
+			const ecs::Entity anchor = Store.CreateInstance(scene::ClothAnchorClass());
+			Store.SetParent(anchor, Cloth);
+			auto *edge = Store.GetMutable<scene::ClothAnchor>(anchor);
+			edge->Target = Puller;
+			edge->Edge = scene::ClothEdge::Right;
+			for (size_t k = 0; k < Cups.size(); ++k)
+				Cups[k] =
+					Part(PLACES[k] + core::Vector3(0, 4.6f, 0), core::Vector3(0.8f, 0.8f, 0.8f), false, 1.0f);
+		}
+
+		void PullTo(float x) {
+			Write(Puller, "CFrame", core::CFrame(core::Vector3(5 + x, 4.1f, 0)));
+		}
+		void Run(float seconds, float from, float to) {
+			const int ticks = int(seconds * 60.0f + 0.5f);
+			for (int i = 0; i < ticks; ++i) {
+				PullTo(from + (to - from) * float(i + 1) / float(ticks));
+				Scheduler.Tick(Store, 1.0f / 60.0f);
+				CHECK(Sane());
+			}
+		}
+		core::Vector3 Cup(size_t k) const {
+			return Store.Get<scene::Transform>(Cups[k])->Frame.Position;
+		}
+		// Nothing thrown: every cup slow and above the floor, the cloth whole.
+		bool Sane() const {
+			for (const ecs::Entity cup : Cups) {
+				if (std::sqrt(physics::LinearVelocity(Store, cup).MagnitudeSquared()) > 25.0f) return false;
+				if (Store.Get<scene::Transform>(cup)->Frame.Position.Y < 0.0f) return false;
+			}
+			// The cloth is 9 by 6, held by its right edge: none of it further
+			// from the handle than its diagonal and a quarter.
+			const core::Vector3 handle = Store.Get<scene::Transform>(Puller)->Frame.Position;
+			for (const core::Vector3 &p : deform::ParticlesOf(Store, Cloth)->Positions)
+				if (std::sqrt((p - handle).MagnitudeSquared()) > 12.0f || !std::isfinite(p.X + p.Y + p.Z))
+					return false;
+			return true;
+		}
+	};
+}
+
+TEST_CASE(
+	"cups on a tablecloth rest on it, ride a slow pull, stay for a yank and are never thrown", "[deform]"
+) {
+	Tablecloth world;
+	world.Run(1.0f, 0, 0);
+	// Resting on the cloth, which rests on the table: the cloth's thickness
+	// twice over the table top (4) and the cup's half, less a tick's fall.
+	for (size_t k = 0; k < 4; ++k) {
+		INFO("cup " << k);
+		CHECK(world.Cup(k).Y > 4.47f);
+		CHECK(world.Cup(k).Y < 4.55f);
+	}
+	// A slow pull of 2 studs: the grippy cups ride the cloth along and stay on
+	// it, never ahead of it.
+	world.Run(4.0f, 0, 2);
+	for (size_t k = 0; k < 4; ++k) {
+		INFO("cup " << k);
+		CHECK(world.Cup(k).X - Tablecloth::PLACES[k].X > 1.5f);
+		CHECK(world.Cup(k).X - Tablecloth::PLACES[k].X < 2.2f);
+		CHECK(world.Cup(k).Y > 4.47f);
+	}
+	// Put back: the cloth rebuilt and the cups set down where they began.
+	REQUIRE(deform::ResetCloth(world.Store, world.Group));
+	for (size_t k = 0; k < 4; ++k) {
+		world.Write(world.Cups[k], "CFrame", core::CFrame(Tablecloth::PLACES[k] + core::Vector3(0, 4.6f, 0)));
+		physics::SetLinearVelocity(world.Store, world.Cups[k], core::Vector3());
+	}
+	world.Run(1.0f, 0, 0);
+	// A yank of 9 studs in a tenth of a second: the cloth leaves the cups.
+	world.Run(0.1f, 0, 9);
+	world.Run(1.0f, 9, 9);
+	for (size_t k = 0; k < 4; ++k) {
+		INFO("cup " << k);
+		CHECK(std::abs(world.Cup(k).X - Tablecloth::PLACES[k].X) < 1.5f);
+		CHECK(world.Cup(k).Y > 4.3f);
+	}
 }

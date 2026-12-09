@@ -297,19 +297,34 @@ namespace engine::deform {
 		std::vector<float> GroupLambdas;
 		std::vector<Vector3> GroupGradients;
 		std::vector<uint32_t> GroupTouched;
-		// How far shapes pushed each particle out this substep, for friction.
+		// How far each shape pushed each particle out this substep (shape-major),
+		// for that shape's friction: a cup on a tablecloth rubs with the push of
+		// its own weight, not with the table's under it.
 		std::vector<float> Pushes;
-		// Particles a fixed shape has pushed this step. Pressed between that
-		// shape and a pushable one, a particle has nothing to give, so the
-		// pushable shape takes the whole correction (a cup on a tablecloth on a
-		// table rests on the table instead of sinking into a light sheet).
-		std::vector<uint8_t> Grounded;
+		// The way out of the fixed shape that last pushed or touched each
+		// particle this step (zero if none). Pressed into that shape by a pushable one, a
+		// particle has nothing to give, so the pushable shape takes that part
+		// of the correction whole (a cup on a tablecloth on a table rests on
+		// the table instead of sinking into a light sheet); along the table it
+		// is free, and the two share by weight, so neither gains momentum the
+		// other did not lose.
+		std::vector<Vector3> Grounds;
 		// `ColliderShoves` as the substep began: where a pushed shape was then,
 		// so its moves within the substep are swept like any other.
 		std::vector<Vector3> SubstepShoves;
-		// A particle's weight against a pushable shape.
-		float WeightAgainst(uint32_t i, float shoveWeight) const {
-			return shoveWeight > 0.0f && i < Grounded.size() && Grounded[i] ? 0.0f : Weights[i];
+		// The part of a move `d` that would press particle `i` into the fixed
+		// shape under it.
+		Vector3 Held(uint32_t i, const Vector3 &d) const {
+			if (i >= Grounds.size()) return Vector3();
+			const float into = d.Dot(Grounds[i]);
+			return into < 0.0f ? Grounds[i] * into : Vector3();
+		}
+		// A particle's weight against a pushable shape that moves it along
+		// `out` (a unit vector): none straight into a fixed shape under it, its
+		// own along that shape.
+		float WeightAgainst(uint32_t i, float shoveWeight, const Vector3 &out) const {
+			if (shoveWeight <= 0.0f || i >= Grounds.size()) return Weights[i];
+			return Weights[i] * (1.0f + std::min(out.Dot(Grounds[i]), 0.0f));
 		}
 		// One over a collider's mass, 0 for one that cannot be pushed.
 		static float ShoveWeight(const Collider &collider) {

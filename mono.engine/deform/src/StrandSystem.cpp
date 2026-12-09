@@ -487,7 +487,7 @@ namespace engine::deform {
 			std::vector<Collider> colliders;
 			if (row.CollideWithParts)
 				detail::CollectPartColliders(
-					store, system.Positions, 2.0f + thickness, parent, set.LastFrames, colliders
+					store, system.Positions, 2.0f + thickness, parent, set.LastFrames, colliders, dt
 				);
 			else
 				set.LastFrames.clear();

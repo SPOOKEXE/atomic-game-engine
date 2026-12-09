@@ -2,6 +2,7 @@
 
 #include "DeformColliders.hpp"
 #include "Inertia.hpp"
+#include "PartColliders.hpp"
 #include "ParticleView.hpp"
 #include "Proxy.hpp"
 #include "TissueLattice.hpp"
@@ -489,7 +490,8 @@ namespace engine::deform {
 			ecs::Entity skip,
 			bool push,
 			float friction,
-			std::vector<ecs::Entity> &parts
+			std::vector<ecs::Entity> &parts,
+			float dt
 		) {
 			std::vector<Collider> out;
 			parts.clear();
@@ -528,7 +530,8 @@ namespace engine::deform {
 						return;
 					Collider shape;
 					shape.Frame = transform.Frame;
-					if (was != last.end() && !detail::SameFrame(was->second, transform.Frame))
+					if (was != last.end() && !detail::SameFrame(was->second, transform.Frame) &&
+						!detail::Jumped(store, entity, was->second, transform.Frame, dt))
 						shape.From = was->second;
 					if (collider.Shape == scene::ShapeKind::Sphere) {
 						shape.Shape = ColliderShape::Sphere;
@@ -545,7 +548,12 @@ namespace engine::deform {
 					if (push)
 						if (const scene::RigidBody *rigid = store.Get<scene::RigidBody>(entity);
 							rigid != nullptr && rigid->Kind == scene::BodyKind::Dynamic)
-							shape.Mass = std::max(rigid->Mass, 1e-6f);
+							// The mass the physics moves it with, which an impulse
+							// is divided by.
+							shape.Mass = std::max(
+								scene::MassOf(collider, *rigid, store.Get<scene::PhysicsProperties>(entity)),
+								1e-6f
+							);
 					// A part with its own friction meets the cloth with the mean of
 					// the two (a slippery table, a grippy cup).
 					if (const scene::PhysicsProperties *props = store.Get<scene::PhysicsProperties>(entity);
@@ -1318,7 +1326,8 @@ namespace engine::deform {
 					row.Mesh,
 					job.PushParts,
 					row.Friction,
-					colliderParts
+					colliderParts,
+					dt
 				);
 			}
 			detail::AppendDeformColliders(

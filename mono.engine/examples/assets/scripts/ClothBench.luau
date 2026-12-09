@@ -414,11 +414,12 @@ end
 -- Tablecloth: a cloth on a table, four cups resting on it; one edge pulled.
 local TABLE = Vector3.new(-8, 0, 40)
 local TABLE_TOP = 4
--- A polished table (the cloth slides on it) under grippy cups (the cups ride
--- the cloth): each part's own friction meets the cloth's.
+-- A polished table (the cloth slides on it, though not so freely that the
+-- part hanging past its edge drags the rest off) under grippy cups (the cups
+-- ride the cloth): each part's own friction meets the cloth's.
 local tableTop = Block("Table", TABLE + Vector3.new(0, TABLE_TOP / 2, 0), Vector3.new(8, TABLE_TOP, 5), Color3.fromRGB(120, 90, 60))
 tableTop.CustomPhysicalProperties = true
-tableTop.Friction = 0.02
+tableTop.Friction = 0.25
 local tableGroup = Group("Tablecloth")
 tableGroup.PushParts = true
 tableGroup.Friction = 0.8
@@ -451,17 +452,18 @@ local function PlaceCups()
 	end
 end
 PlaceCups()
--- A 12 second cycle: settle 1 s, a slow pull of 3.6 studs over 6 s, put back
--- at 8 s, then a yank of 9 studs in 0.15 s at 9 s.
+-- A 12 second cycle: settle 1 s, a slow pull of 2.4 studs over 6 s (the near
+-- cups stop short of the table's edge), put back at 8 s, then a yank of 9
+-- studs in 0.15 s at 9 s.
 local function PullerAt(t: number): Vector3
 	local c = t % 12
 	local start = TABLE + Vector3.new(5, TABLE_TOP + 0.1, 0)
 	if c < 1 then
 		return start
 	elseif c < 7 then
-		return start + Vector3.new((c - 1) * 0.6, 0, 0)
+		return start + Vector3.new((c - 1) * 0.4, 0, 0)
 	elseif c < 8 then
-		return start + Vector3.new(3.6, 0, 0)
+		return start + Vector3.new(2.4, 0, 0)
 	elseif c < 9 then
 		return start
 	end
@@ -1167,15 +1169,26 @@ local function StepStretchy(now: number)
 end
 
 local function Measure(now: number)
-	-- Trampoline: bricks under the sheet, how far it sags, its largest stretch.
+	-- Trampoline: bricks under the sheet (below the sheet particle nearest
+	-- them across), how far it sags, its largest stretch.
+	local sheet = trampoline:GetParticles()
 	local below = 0
 	for _, brick in bricks do
-		local p = brick.Position - TRAMPOLINE
-		if math.abs(p.X) < TRAMPOLINE_SIZE / 2 and math.abs(p.Z) < TRAMPOLINE_SIZE / 2 and p.Y < 3 then
-			below += 1
+		local p = brick.Position
+		local q = p - TRAMPOLINE
+		if math.abs(q.X) < TRAMPOLINE_SIZE / 2 and math.abs(q.Z) < TRAMPOLINE_SIZE / 2 then
+			local nearest, height = math.huge, math.huge
+			for _, s in sheet do
+				local d = (s.X - p.X) ^ 2 + (s.Z - p.Z) ^ 2
+				if d < nearest then
+					nearest, height = d, s.Y
+				end
+			end
+			if p.Y < height - 0.3 then
+				below += 1
+			end
 		end
 	end
-	local sheet = trampoline:GetParticles()
 	local sag = 0
 	for _, p in sheet do
 		sag = math.max(sag, TRAMPOLINE.Y + 5 - p.Y)
@@ -1258,7 +1271,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 			for k, cup in cups do
 				moved += (cup.Position - cupStart[k]).Magnitude / #cups
 			end
-			print(`tablecloth: {tablePhase} pull of {if tablePhase == "slow" then 3.6 else 9} studs moved the cups {string.format("%.2f", moved)} on average`)
+			print(`tablecloth: {tablePhase} pull of {if tablePhase == "slow" then 2.4 else 9} studs moved the cups {string.format("%.2f", moved)} on average`)
 		end
 		if phase == "back" then
 			tablecloth:Reset()

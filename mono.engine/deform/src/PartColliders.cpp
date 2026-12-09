@@ -5,6 +5,7 @@
 #include "DeformColliders.hpp"
 
 #include <engine/ecs/Store.hpp>
+#include <engine/physics/BodyMotion.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Enums.hpp>
 
@@ -25,7 +26,8 @@ namespace engine::deform::detail {
 		float margin,
 		ecs::Entity skip,
 		std::map<uint64_t, CFrame> &last,
-		std::vector<Collider> &out
+		std::vector<Collider> &out,
+		float dt
 	) {
 		out.clear();
 		std::map<uint64_t, CFrame> seen;
@@ -66,7 +68,9 @@ namespace engine::deform::detail {
 					return;
 				Collider shape;
 				shape.Frame = transform.Frame;
-				if (wasNear && !SameFrame(was->second, transform.Frame)) shape.From = was->second;
+				if (wasNear && !SameFrame(was->second, transform.Frame) &&
+					!Jumped(store, entity, was->second, transform.Frame, dt))
+					shape.From = was->second;
 				switch (collider.Shape) {
 				case scene::ShapeKind::Sphere:
 					shape.Shape = ColliderShape::Sphere;
@@ -87,5 +91,13 @@ namespace engine::deform::detail {
 			}
 		);
 		last = std::move(seen);
+	}
+
+	bool Jumped(const ecs::Store &store, ecs::Entity part, const CFrame &from, const CFrame &to, float dt) {
+		const scene::RigidBody *body = store.Get<scene::RigidBody>(part);
+		if (body == nullptr || body->Kind != scene::BodyKind::Dynamic) return false;
+		const float carried = std::sqrt(physics::LinearVelocity(store, part).MagnitudeSquared()) * dt;
+		const Vector3 moved = to.Position - from.Position;
+		return std::sqrt(moved.MagnitudeSquared()) > std::max(0.5f, carried * 3.0f);
 	}
 }

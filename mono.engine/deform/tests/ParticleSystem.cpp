@@ -423,8 +423,9 @@ TEST_CASE("a brick smaller than a cell is caught by the faces", "[deform]") {
 
 TEST_CASE("a brick fired into a trampoline is caught and thrown back", "[deform]") {
 	// A light brick, smaller than a cell, fired down at a taut sheet held at
-	// its rim and moved by what the cloth gives it. However fast, it stays on
-	// the side it came from and the sheet throws it back up.
+	// its rim and moved by what the cloth gives it. However fast, and wherever
+	// it meets the cells, it stays on the side it came from and the sheet
+	// throws it back up.
 	ParticleSystem system;
 	const int side = 30;
 	const float span = 10.0f, gap = span / float(side - 1);
@@ -452,7 +453,7 @@ TEST_CASE("a brick fired into a trampoline is caught and thrown back", "[deform]
 	Collider brick;
 	brick.Shape = ColliderShape::Box;
 	brick.Size = Vector3(0.3f, 0.15f, 0.2f);
-	brick.Frame = CFrame(Vector3(0.1f, 1, 0.13f));
+	brick.Frame = CFrame(GENERATE(Vector3(0.1f, 1, 0.13f), Vector3(0.35f, 1, 0.27f)));
 	brick.Mass = 0.05f;
 	Vector3 v(0, -speed, 0);
 	Settings settings;
