@@ -50,6 +50,11 @@ declare interface Color3 {
 	readonly G: number;
 	readonly B: number;
 	Equals(other: Color3): boolean;
+	// `[hue, saturation, value]`, each in `[0, 1]`.
+	ToHSV(): [number, number, number];
+	// Six lower-case hex digits, no `#`.
+	ToHex(): string;
+	Lerp(goal: Color3, alpha: number): Color3;
 }
 
 declare interface CFrame {
@@ -120,6 +125,11 @@ declare const Color3: {
 	new: (r?: number, g?: number, b?: number) => Color3;
 	// 0-255, the way an author reads a colour off a palette.
 	fromRGB: (r?: number, g?: number, b?: number) => Color3;
+	// Hue, saturation and value in `[0, 1]`; hue wraps.
+	fromHSV: (hue: number, saturation: number, value: number) => Color3;
+	// `rrggbb` or `rgb`, with or without `#`. Throws for anything else.
+	fromHex: (hex: string) => Color3;
+	toHSV: (color: Color3) => [number, number, number];
 };
 
 declare const CFrame: {

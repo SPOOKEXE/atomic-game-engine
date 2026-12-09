@@ -3148,11 +3148,17 @@
 			"members": [
 				{"kind":"property","name":"B","type":"number","writable":true},
 				{"kind":"property","name":"G","type":"number","writable":true},
-				{"kind":"property","name":"R","type":"number","writable":true}
+				{"kind":"method","name":"Lerp","parameters":[{"name":"goal","type":"Color3"},{"name":"alpha","type":"number"}],"returns":"Color3"},
+				{"kind":"property","name":"R","type":"number","writable":true},
+				{"kind":"method","name":"ToHSV","parameters":[],"returns":"(number, number, number)"},
+				{"kind":"method","name":"ToHex","parameters":[],"returns":"string"}
 			],
 			"constructors": [
+				{"name":"fromHSV","parameters":[{"name":"hue","type":"number"},{"name":"saturation","type":"number"},{"name":"value","type":"number"}],"returns":"Color3"},
+				{"name":"fromHex","parameters":[{"name":"hex","type":"string"}],"returns":"Color3"},
 				{"name":"fromRGB","parameters":[{"name":"r","type":"number?"},{"name":"g","type":"number?"},{"name":"b","type":"number?"}],"returns":"Color3"},
-				{"name":"new","parameters":[{"name":"r","type":"number?"},{"name":"g","type":"number?"},{"name":"b","type":"number?"}],"returns":"Color3"}
+				{"name":"new","parameters":[{"name":"r","type":"number?"},{"name":"g","type":"number?"},{"name":"b","type":"number?"}],"returns":"Color3"},
+				{"name":"toHSV","parameters":[{"name":"color","type":"Color3"}],"returns":"(number, number, number)"}
 			],
 			"constants": []
 		},

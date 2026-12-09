@@ -1713,6 +1713,76 @@ namespace engine::script {
 			);
 		}
 
+		JSValue Color3FromHsv(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
+			double channels[3] = {0.0, 0.0, 0.0};
+			for (int i = 0; i < 3; i++) {
+				if (argc <= i || JS_ToFloat64(context, &channels[i], argv[i]) < 0) {
+					return JS_ThrowTypeError(context, "Color3.fromHSV needs a hue, a saturation and a value");
+				}
+			}
+			return MakeColor3(
+				context,
+				core::Color3::FromHSV(
+					static_cast<float>(channels[0]), static_cast<float>(channels[1]), static_cast<float>(channels[2])
+				)
+			);
+		}
+
+		JSValue Color3FromHex(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
+			const char *text = argc > 0 && JS_IsString(argv[0]) ? JS_ToCString(context, argv[0]) : nullptr;
+			if (text == nullptr) {
+				return JS_ThrowTypeError(context, "Color3.fromHex needs a string");
+			}
+			core::Color3 value;
+			const bool read = core::Color3::FromHex(text, value);
+			JS_FreeCString(context, text);
+			if (!read) {
+				return JS_ThrowTypeError(context, "Color3.fromHex: not rrggbb or rgb");
+			}
+			return MakeColor3(context, value);
+		}
+
+		// `[hue, saturation, value]`, for `Color3.toHSV(c)` and `c.ToHSV()`.
+		JSValue Color3HsvArray(JSContext *context, const core::Color3 *colour) {
+			if (colour == nullptr) {
+				return JS_ThrowTypeError(context, "not a Color3");
+			}
+			float hue = 0.0f, saturation = 0.0f, value = 0.0f;
+			colour->ToHSV(hue, saturation, value);
+			JSValue array = JS_NewArray(context);
+			JS_SetPropertyUint32(context, array, 0, JS_NewFloat64(context, hue));
+			JS_SetPropertyUint32(context, array, 1, JS_NewFloat64(context, saturation));
+			JS_SetPropertyUint32(context, array, 2, JS_NewFloat64(context, value));
+			return array;
+		}
+
+		JSValue Color3ToHsvStatic(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
+			return Color3HsvArray(context, argc > 0 ? AsColor3(context, argv[0]) : nullptr);
+		}
+
+		JSValue Color3ToHsv(JSContext *context, JSValueConst self, int, JSValueConst *) {
+			return Color3HsvArray(context, AsColor3(context, self));
+		}
+
+		JSValue Color3ToHex(JSContext *context, JSValueConst self, int, JSValueConst *) {
+			const core::Color3 *colour = AsColor3(context, self);
+			if (colour == nullptr) {
+				return JS_ThrowTypeError(context, "not a Color3");
+			}
+			const std::string text = colour->ToHex();
+			return JS_NewStringLen(context, text.data(), text.size());
+		}
+
+		JSValue Color3Lerp(JSContext *context, JSValueConst self, int argc, JSValueConst *argv) {
+			const core::Color3 *left = AsColor3(context, self);
+			const core::Color3 *goal = argc > 0 ? AsColor3(context, argv[0]) : nullptr;
+			double alpha = 0.0;
+			if (left == nullptr || goal == nullptr || argc < 2 || JS_ToFloat64(context, &alpha, argv[1]) < 0) {
+				return JS_ThrowTypeError(context, "Lerp needs a Color3 and an alpha");
+			}
+			return MakeColor3(context, left->Lerp(*goal, static_cast<float>(alpha)));
+		}
+
 		// `magic` is the channel's `Axis`: R, G, B in that order.
 		JSValue Color3Get(JSContext *context, JSValueConst self, int magic) {
 			static constexpr float core::Color3::*CHANNELS[] = {
@@ -2211,14 +2281,26 @@ namespace engine::script {
 				JS_CGETSET_MAGIC_DEF("G", Color3Get, nullptr, static_cast<int>(Axis::Y)),
 				JS_CGETSET_MAGIC_DEF("B", Color3Get, nullptr, static_cast<int>(Axis::Z)),
 				JS_CFUNC_DEF("Equals", 1, Color3Equals),
+				JS_CFUNC_DEF("ToHSV", 0, Color3ToHsv),
+				JS_CFUNC_DEF("ToHex", 0, Color3ToHex),
+				JS_CFUNC_DEF("Lerp", 2, Color3Lerp),
 			};
-			JS_SetPropertyFunctionList(context, proto, fields, 4);
+			JS_SetPropertyFunctionList(context, proto, fields, std::size(fields));
 			JS_SetClassProto(context, bound->Color3Class, proto);
 
 			JSValue table = JS_NewObject(context);
 			JS_SetPropertyStr(context, table, "new", JS_NewCFunction(context, Color3New, "new", 3));
 			JS_SetPropertyStr(
 				context, table, "fromRGB", JS_NewCFunction(context, Color3FromRgb, "fromRGB", 3)
+			);
+			JS_SetPropertyStr(
+				context, table, "fromHSV", JS_NewCFunction(context, Color3FromHsv, "fromHSV", 3)
+			);
+			JS_SetPropertyStr(
+				context, table, "fromHex", JS_NewCFunction(context, Color3FromHex, "fromHex", 1)
+			);
+			JS_SetPropertyStr(
+				context, table, "toHSV", JS_NewCFunction(context, Color3ToHsvStatic, "toHSV", 1)
 			);
 			JS_SetPropertyStr(context, global, "Color3", table);
 		}
