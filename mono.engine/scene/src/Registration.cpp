@@ -2624,6 +2624,10 @@ namespace engine::scene {
 			 "Tag on an instance that is not `Workspace` or below it. Derived by `SyncWorldMembership` on "
 			 "each host; never authored, saved or replicated.",
 			 true},
+			{"scene.InsideWorld",
+			 "Tag on an instance that is `Workspace` or below it. Derived by `SyncWorldMembership` on each "
+			 "host; never authored, saved or replicated.",
+			 true},
 			{"scene.Unpresented",
 			 "Tag on an instance that is neither in `Workspace` nor a `ViewportFrame` or inside one: never "
 			 "shown, so nothing animates or skins it. Derived by `SyncWorldMembership` on each host; never "
@@ -2885,6 +2889,7 @@ namespace engine::scene {
 		// carries the same argument from the receiving end.
 		ecs::Components::Register<Rendered>("scene.Rendered");
 		ecs::Components::Register<OutsideWorld>("scene.OutsideWorld");
+		ecs::Components::Register<InsideWorld>("scene.InsideWorld");
 		ecs::Components::Register<Unpresented>("scene.Unpresented");
 		// Cut from the owner's mesh on every host; see `SyncSplitCollision`.
 		ecs::Components::Register<SplitCollisionCell>("scene.SplitCollisionCell");

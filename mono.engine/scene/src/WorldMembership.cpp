@@ -40,6 +40,15 @@ namespace engine::scene {
 			static thread_local std::vector<Entity> clears;
 			return clears;
 		}
+		// The same pair for `InsideWorld`.
+		std::vector<Entity> &EnterMarks() {
+			static thread_local std::vector<Entity> marks;
+			return marks;
+		}
+		std::vector<Entity> &EnterClears() {
+			static thread_local std::vector<Entity> clears;
+			return clears;
+		}
 		// The same pair for `Unpresented`.
 		std::vector<Entity> &HideMarks() {
 			static thread_local std::vector<Entity> marks;
@@ -76,13 +85,19 @@ namespace engine::scene {
 		}
 
 		// Queues `entity` to carry or lose the markers. Structural writes wait
-		// until the walk is over.
-		void Decide(const Store &store, Entity entity, bool inWorld, bool presented) {
+		// until the walk is over. `inside` is `inWorld` in a world that has a
+		// Workspace, and false in one that has none.
+		void Decide(const Store &store, Entity entity, bool inWorld, bool inside, bool presented) {
 			const bool marked = store.Has<OutsideWorld>(entity);
 			if (inWorld && marked)
 				Clears().push_back(entity);
 			else if (!inWorld && !marked)
 				Marks().push_back(entity);
+			const bool entered = store.Has<InsideWorld>(entity);
+			if (!inside && entered)
+				EnterClears().push_back(entity);
+			else if (inside && !entered)
+				EnterMarks().push_back(entity);
 			const bool hidden = store.Has<Unpresented>(entity);
 			if (presented && hidden)
 				HideClears().push_back(entity);
@@ -96,6 +111,7 @@ namespace engine::scene {
 			Store &store,
 			Entity root,
 			bool inWorld,
+			bool hasWorkspace,
 			bool parentPresented,
 			ecs::ClassId viewport,
 			WorldMembershipMemo &memo
@@ -109,7 +125,7 @@ namespace engine::scene {
 				memo.Parents[current.Row.Id] = store.ParentOf(current.Row).Id;
 				const bool presented =
 					inWorld || current.Presented || (viewport.IsValid() && store.IsA(current.Row, viewport));
-				Decide(store, current.Row, inWorld, presented);
+				Decide(store, current.Row, inWorld, inWorld && hasWorkspace, presented);
 				store.EachChild(current.Row, [presented](Entity child) {
 					Pending().push_back({child, presented});
 				});
@@ -121,6 +137,10 @@ namespace engine::scene {
 				store.Set(entity, OutsideWorld{});
 			for (const Entity entity : Clears())
 				store.Remove<OutsideWorld>(entity);
+			for (const Entity entity : EnterMarks())
+				store.Set(entity, InsideWorld{});
+			for (const Entity entity : EnterClears())
+				store.Remove<InsideWorld>(entity);
 			for (const Entity entity : HideMarks())
 				store.Set(entity, Unpresented{});
 			for (const Entity entity : HideClears())
@@ -130,6 +150,8 @@ namespace engine::scene {
 		void ClearScratch() {
 			Marks().clear();
 			Clears().clear();
+			EnterMarks().clear();
+			EnterClears().clear();
 			HideMarks().clear();
 			HideClears().clear();
 		}
@@ -141,16 +163,25 @@ namespace engine::scene {
 			store.Each<const Hierarchy>([&](Entity entity, const Hierarchy &hierarchy) {
 				if (hierarchy.Parent != NULL_ENTITY) return;
 				DecideSubtree(
-					store, entity, workspace == NULL_ENTITY || entity == workspace, false, viewport, memo
+					store,
+					entity,
+					workspace == NULL_ENTITY || entity == workspace,
+					workspace != NULL_ENTITY,
+					false,
+					viewport,
+					memo
 				);
 			});
 			// A marker left on a row that is no longer an instance.
-			store.Each<const OutsideWorld>([&](Entity entity, const OutsideWorld &) {
-				if (!store.Has<Hierarchy>(entity)) Clears().push_back(entity);
-			});
-			store.Each<const Unpresented>([&](Entity entity, const Unpresented &) {
-				if (!store.Has<Hierarchy>(entity)) HideClears().push_back(entity);
-			});
+			store.Query<const OutsideWorld>().Without<Hierarchy>().Each(
+				[&](Entity entity, const OutsideWorld &) { Clears().push_back(entity); }
+			);
+			store.Query<const InsideWorld>().Without<Hierarchy>().Each(
+				[&](Entity entity, const InsideWorld &) { EnterClears().push_back(entity); }
+			);
+			store.Query<const Unpresented>().Without<Hierarchy>().Each(
+				[&](Entity entity, const Unpresented &) { HideClears().push_back(entity); }
+			);
 			memo.ParentsKept = memo.Parents.size();
 			core::Metrics::Count("scene.world_membership.walks", 1);
 		}
@@ -187,6 +218,7 @@ namespace engine::scene {
 					store,
 					root,
 					InWorld(store, root, workspace),
+					workspace != NULL_ENTITY,
 					InViewport(store, store.ParentOf(root), viewport),
 					viewport,
 					memo
