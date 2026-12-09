@@ -7,6 +7,9 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <memory>
+#include <span>
+
 namespace engine::angview::tests {
 
 	inline ang::Registry MakeRegistry() {
@@ -84,4 +87,28 @@ namespace engine::angview::tests {
 		}
 		return false;
 	}
+
+	// Three nodes (a number at the origin, an add at x 300, a string node at
+	// y 300) behind a 1000 by 800 view. `Undo` applies the view's edit records
+	// newest first, as an undo stack would.
+	struct Scene {
+		engine::ang::Registry Types = tests::MakeRegistry();
+		ang::Graph Document;
+		std::unique_ptr<View> Canvas;
+
+		Scene() {
+			tests::Add(Document, "one", "math.number", {0.0f, 0.0f});
+			tests::Add(Document, "add", "math.add", {300.0f, 0.0f});
+			tests::Add(Document, "text", "text.upper", {0.0f, 300.0f});
+			Canvas = std::make_unique<View>(Document, Types);
+			Canvas->SetViewport({1000.0f, 800.0f});
+		}
+
+		void Undo() {
+			auto records = Canvas->TakeEdits();
+			for (auto record = records.rbegin(); record != records.rend(); ++record) {
+				REQUIRE(Document.Apply(std::span<const engine::ang::Edit>(record->Inverse)).Ok);
+			}
+		}
+	};
 }
