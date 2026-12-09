@@ -138,7 +138,7 @@ TEST_CASE("a fresh universe holds no worlds", "[world]") {
 	REQUIRE_FALSE(universe.Find(Name("nothing")).IsValid());
 }
 
-TEST_CASE("a world is created and found by name", "[world]") {
+TEST_CASE("a world is created under a unique, non-empty name and found by it", "[world]") {
 	Universe universe;
 
 	WorldStatus status = WorldStatus::NoSuchWorld;
@@ -150,6 +150,19 @@ TEST_CASE("a world is created and found by name", "[world]") {
 	REQUIRE(universe.Find(Name("world.lobby")) == id);
 	REQUIRE(universe.NameOf(id) == Name("world.lobby"));
 	REQUIRE(universe.StateOf(id) == WorldState::Active);
+
+	// A duplicate name returns the world already holding it.
+	const WorldId again = universe.Create(Named("world.lobby"), &status);
+	REQUIRE(status == WorldStatus::NameTaken);
+	REQUIRE(again == id);
+	REQUIRE(universe.Count() == 1);
+
+	// Everything crossing a boundary addresses a world by name, so one without
+	// a name cannot be reached by anything outside itself.
+	const WorldId nameless = universe.Create(WorldSettings{}, &status);
+	REQUIRE_FALSE(nameless.IsValid());
+	REQUIRE(status == WorldStatus::NoName);
+	REQUIRE(universe.Count() == 1);
 }
 
 TEST_CASE("renaming a world preserves its identity and bus memberships", "[world]") {
@@ -321,31 +334,6 @@ TEST_CASE("a world selects a rendering profile by stable name", "[world]") {
 	CHECK(universe.SetRenderingProfile(id, Name("Cinematic")) == WorldStatus::Ok);
 	CHECK(universe.SettingsOf(id).RenderingProfile == Name("Cinematic"));
 	CHECK(universe.SetRenderingProfile(WorldId{999}, Name("Missing")) == WorldStatus::NoSuchWorld);
-}
-
-TEST_CASE("a world with no name is refused", "[world]") {
-	// Everything crossing a boundary addresses a world by name, so one without
-	// a name cannot be reached by anything outside itself.
-	Universe universe;
-
-	WorldStatus status = WorldStatus::Ok;
-	const WorldId id = universe.Create(WorldSettings{}, &status);
-
-	REQUIRE_FALSE(id.IsValid());
-	REQUIRE(status == WorldStatus::NoName);
-	REQUIRE(universe.Count() == 0);
-}
-
-TEST_CASE("a duplicate name returns the world already holding it", "[world]") {
-	Universe universe;
-	const WorldId first = universe.Create(Named("world.zone"));
-
-	WorldStatus status = WorldStatus::Ok;
-	const WorldId second = universe.Create(Named("world.zone"), &status);
-
-	REQUIRE(status == WorldStatus::NameTaken);
-	REQUIRE(second == first);
-	REQUIRE(universe.Count() == 1);
 }
 
 TEST_CASE("destroying a world frees its slot for reuse", "[world]") {
