@@ -2,6 +2,7 @@
 #include <engine/ui/NodeGraphPainter.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <imgui.h>
 
@@ -9,6 +10,10 @@ TEST_SUITE_ID("engine.ui.nodegraphpainter")
 TEST_DEPENDS("engine.angview.view")
 
 namespace {
+	// A drag divides pointer travel by zoom, so the moved position is compared
+	// within float rounding rather than bit-exact.
+	constexpr float LAYOUT_EPSILON = 1e-3f;
+
 	struct Frames {
 		Frames() {
 			ImGui::CreateContext();
@@ -67,8 +72,8 @@ TEST_CASE("the ImGui canvas forwards a drag to the view and paints it", "[ui][he
 	CHECK(view.Dragging() == engine::angview::DragKind::Nodes);
 	frames.Run(view, {at.x + 40.0f, at.y + 10.0f}, true);
 	frames.Run(view, {at.x + 40.0f, at.y + 10.0f}, false);
-	CHECK(graph.FindNode("n")->Position.X == 140.0f);
-	CHECK(graph.FindNode("n")->Position.Y == 110.0f);
+	CHECK_THAT(graph.FindNode("n")->Position.X, Catch::Matchers::WithinAbs(140.0f, LAYOUT_EPSILON));
+	CHECK_THAT(graph.FindNode("n")->Position.Y, Catch::Matchers::WithinAbs(110.0f, LAYOUT_EPSILON));
 	CHECK(frames.Vertices > 0);
 }
 
