@@ -26,17 +26,6 @@ namespace {
 	}
 }
 
-TEST_CASE("an undeclared table leaves the built-in defaults alone", "[loadtest]") {
-	Flags::Reset();
-
-	// A program that never declared them still runs, on the member initialisers
-	// in the header. Reading a dead flag would answer zero for every one of
-	// them, which is a hundred clients turning into none.
-	const loadtest::Options options = loadtest::OptionsFromFlags();
-	REQUIRE(options.Clients == 200);
-	REQUIRE(options.TickRate == 30.0);
-}
-
 TEST_CASE("every option is reachable by its flag", "[loadtest]") {
 	Fresh();
 
@@ -101,23 +90,30 @@ TEST_CASE("every option is reachable by its flag", "[loadtest]") {
 	Flags::Reset();
 }
 
-TEST_CASE("the declared defaults are the header's defaults", "[loadtest]") {
-	Fresh();
+TEST_CASE("declared or not, the defaults are the header's defaults", "[loadtest]") {
+	Flags::Reset();
 
-	// The table is built from a default-constructed `Options`, so this holds by
-	// construction - and it is checked because the way it stops holding is
-	// somebody typing a literal into the table beside a member that says
-	// something else.
+	// A program that never declared them still runs, on the member initialisers
+	// in the header. Reading a dead flag would answer zero for every one of
+	// them, which is a hundred clients turning into none.
+	const loadtest::Options undeclared = loadtest::OptionsFromFlags();
+	CHECK(undeclared.Clients == 200);
+	CHECK(undeclared.TickRate == 30.0);
+
+	// The table is built from a default-constructed `Options`. It is checked
+	// because the way it stops holding is somebody typing a literal into the
+	// table beside a member that says something else.
+	Fresh();
 	const loadtest::Options declared = loadtest::OptionsFromFlags();
 	const loadtest::Options defaults;
-	REQUIRE(declared.Clients == defaults.Clients);
-	REQUIRE(declared.TickRate == defaults.TickRate);
-	REQUIRE(declared.ConnectsPerTick == defaults.ConnectsPerTick);
-	REQUIRE(declared.InputEveryTicks == defaults.InputEveryTicks);
-	REQUIRE(declared.RandomHeadingSeed == defaults.RandomHeadingSeed);
-	REQUIRE(declared.RandomHeadingEveryTicks == defaults.RandomHeadingEveryTicks);
-	REQUIRE(declared.StallSeconds == defaults.StallSeconds);
-	REQUIRE(declared.Address == defaults.Address);
+	CHECK(declared.Clients == defaults.Clients);
+	CHECK(declared.TickRate == defaults.TickRate);
+	CHECK(declared.ConnectsPerTick == defaults.ConnectsPerTick);
+	CHECK(declared.InputEveryTicks == defaults.InputEveryTicks);
+	CHECK(declared.RandomHeadingSeed == defaults.RandomHeadingSeed);
+	CHECK(declared.RandomHeadingEveryTicks == defaults.RandomHeadingEveryTicks);
+	CHECK(declared.StallSeconds == defaults.StallSeconds);
+	CHECK(declared.Address == defaults.Address);
 
 	Flags::Reset();
 }
