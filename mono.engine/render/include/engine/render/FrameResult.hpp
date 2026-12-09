@@ -40,6 +40,8 @@ namespace engine::render {
 		bool Particles = false;
 		// Whether ribbon inputs were active for the recorded view.
 		bool Ribbons = false;
+		// Whether the recorded view had highlights covering drawn rows.
+		bool Highlights = false;
 	};
 
 	// What one `Render` call submitted, and whether it reached the display.

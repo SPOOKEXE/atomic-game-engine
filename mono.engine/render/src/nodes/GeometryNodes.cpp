@@ -1323,8 +1323,9 @@ namespace engine::render {
 		State->RefractionGuardTexture = nullptr;
 		// A grid-only view publishes colour and grid together, preserving the
 		// incoming image for branches and captures without an extra scene copy.
+		const bool drawHighlights = recording.Activity.Highlights;
 		const bool gridOnly = recording.Activity.Grid && plainTransparent == 0 && !drawInterface &&
-							  particleCount == 0 && ribbonCount == 0;
+							  particleCount == 0 && ribbonCount == 0 && !drawHighlights;
 		if (gridOnly && !captureDepth && recording.ComposeGroundGrid(context.Name, source, target)) {
 			State->RefractionTexture = nullptr;
 			State->RefractionSampler = nullptr;
@@ -1403,7 +1404,7 @@ namespace engine::render {
 		const auto &grid = recording.Request.Source->Grid;
 		const bool drawGrid = grid.Enabled && grid.Strength != 0.0f;
 		if (!drawGrid && plainTransparent == 0 && !drawInterface && particleCount == 0 && ribbonCount == 0 &&
-			!captureDepth) {
+			!captureDepth && !drawHighlights) {
 			State->RefractionTexture = nullptr;
 			State->RefractionSampler = nullptr;
 			State->RefractionGuardTexture = nullptr;
@@ -1637,6 +1638,14 @@ namespace engine::render {
 		}
 
 		SDL_EndGPURenderPass(pass);
+		// Highlights go over everything the pass drew, and before the spatial
+		// capture so it records what the view shows.
+		if (drawHighlights && !recording.RecordHighlights(target, depthTarget.texture)) {
+			State->RefractionTexture = nullptr;
+			State->RefractionGuardTexture = nullptr;
+			State->RefractionSampler = nullptr;
+			return false;
+		}
 		if (captureDepth && recording.RecordSpatialDepth(depthTarget.texture))
 			recording.SnapshotNodeOutput = target.Texture;
 		// The deferred resolve has consumed the opaque G-buffer by this point.

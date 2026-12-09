@@ -157,12 +157,14 @@ namespace engine::render {
 			Activity.Grid = Request.Source->Grid.Enabled && Request.Source->Grid.Strength != 0.0f;
 			Activity.Particles = ParticleCount != 0;
 			Activity.Ribbons = RibbonCount != 0;
+			Activity.Highlights = HaveInstances && !Request.Source->Highlights.empty() &&
+								  !Request.Source->HighlightSources.empty();
 			const bool worldInterface = DrawInterface && Request.GameInterfaceHook != nullptr &&
 										Request.GameInterfaceHook->AffectsScene();
 			Activity.Transparent =
 				GraphEnabled(core::Name("transparent")) &&
 				(Activity.Grid || PlainTransparent != 0 || worldInterface || Activity.Particles ||
-				 Activity.Ribbons ||
+				 Activity.Ribbons || Activity.Highlights ||
 				 (Request.Source->SpatialSnapshotSequence != 0 && Request.Source->SnapshotLayersKnown &&
 				  Request.Source->CaptureSpatialDepth));
 		}

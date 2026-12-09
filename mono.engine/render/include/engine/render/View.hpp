@@ -9,6 +9,7 @@
 #include <engine/effects/ParticleSystem.hpp>
 #include <engine/effects/Particles.hpp>
 #include <engine/effects/Ribbon.hpp>
+#include <engine/gui/Highlights.hpp>
 #include <engine/render/GroundGrid.hpp>
 #include <engine/render/SceneLight.hpp>
 #include <engine/render/SceneTarget.hpp>
@@ -505,6 +506,13 @@ namespace engine::render {
 		// This view's grid. Off unless the view says otherwise, so a client that
 		// never mentions it draws none.
 		GroundGrid Grid;
+
+		// The highlights drawn over this view, as `gui::CollectHighlights` lists
+		// them: up to `gui::MAX_HIGHLIGHTS` styles, and the instances each one
+		// covers sorted by world then source. A source whose world is empty
+		// names the view's own world. Empty draws none.
+		std::span<const gui::HighlightStyle> Highlights;
+		std::span<const gui::HighlightSource> HighlightSources;
 	};
 
 }

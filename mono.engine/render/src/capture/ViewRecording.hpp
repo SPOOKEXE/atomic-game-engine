@@ -618,6 +618,15 @@ namespace engine::render {
 		// Screen-space reflections over the lit image, when the world asks for
 		// them; run by deferred lighting before the passes scripts add.
 		bool RecordScreenSpaceReflections(core::Name name);
+		// The view's highlights over the transparent pass's finished image:
+		// a mask of the covered rows, then their fill and outline composited
+		// into `target`. Run by the transparent node after its last draw; see
+		// `nodes/HighlightNodes.cpp`.
+		//
+		// @param target The transparent node's output.
+		// @param depth  The scene depth the transparent pass tested against.
+		// @return False when a GPU pass could not open.
+		bool RecordHighlights(const Impl::NamedTexture &target, SDL_GPUTexture *depth);
 
 		// The renderer-owned texture a named resource role resolves to.
 		//

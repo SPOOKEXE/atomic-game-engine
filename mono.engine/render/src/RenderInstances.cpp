@@ -190,6 +190,9 @@ namespace engine::render {
 				return EnsureDeferredPipeline(PackedMeshShadowPipeline);
 			if (native == TransparentLayerPipeline) return PackedTransparentLayerPipeline;
 			if (native == TransparentLayerColourPipeline) return PackedTransparentLayerColourPipeline;
+			for (size_t mode = 0; mode < HighlightMaskPipelines.size(); ++mode)
+				if (native != nullptr && native == HighlightMaskPipelines[mode])
+					return PackedHighlightMaskPipelines[mode];
 			return static_cast<SDL_GPUGraphicsPipeline *>(nullptr);
 		};
 		struct PackedDescriptor {

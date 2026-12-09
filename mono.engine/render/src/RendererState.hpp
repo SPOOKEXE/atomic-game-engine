@@ -91,6 +91,7 @@ namespace engine::render {
 	struct RainResources;
 	struct RainWorld;
 	struct ReflectionResources;
+	struct HighlightResources;
 	// Which half of the two-pass transparent-layer capture a draw records.
 	enum class TransparentLayerPhase : uint8_t { None, Nearest, Colour };
 
@@ -1618,6 +1619,14 @@ namespace engine::render {
 		// The screen-space reflection pyramid, trace and composite, owned by
 		// `nodes/ReflectionNodes.cpp`.
 		std::shared_ptr<ReflectionResources> Reflections;
+		// The highlight mask, its pipelines and the composite, owned by
+		// `nodes/HighlightNodes.cpp`.
+		std::shared_ptr<HighlightResources> Highlights;
+		// The highlight mask pipelines by `gui::HighlightDepthMode`, and their
+		// packed-mesh twins, which `DrawSlots` swaps a packed mesh onto. Owned
+		// by `Highlights`; null until the first highlight draws.
+		std::array<SDL_GPUGraphicsPipeline *, 2> HighlightMaskPipelines{};
+		std::array<SDL_GPUGraphicsPipeline *, 2> PackedHighlightMaskPipelines{};
 		// The world feature layer and occlusion quality from the last
 		// `SetLighting`, kept so `CurrentLighting` hands every pass what the
 		// world authored rather than defaults.

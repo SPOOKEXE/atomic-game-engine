@@ -827,6 +827,14 @@ namespace engine::render {
 			// GroundGrid has padding after Enabled. Hash its visible fields so a
 			// fresh View with identical authored values keeps the same cache key.
 			objects = FoldGroundGrid(objects, view.Grid);
+			// HighlightSource holds a Name, so fold its fields rather than its bytes.
+			objects = FoldPresentationSpan(objects, view.Highlights);
+			objects = FoldPresentation(objects, view.HighlightSources.size());
+			for (const gui::HighlightSource &source : view.HighlightSources) {
+				objects = FoldPresentation(objects, source.World.Id());
+				objects = FoldPresentation(objects, source.Source);
+				objects = FoldPresentation(objects, source.Highlight);
+			}
 			objects = FoldPresentation(objects, state.Animation);
 			objects = FoldPresentation(objects, state.Resources);
 			objects = FoldPresentation(objects, state.PostProcess.Id());
