@@ -324,10 +324,59 @@ widget's render function and return its text. A field holds at most
 `maxBytes`, which defaults to and is capped at 64 KiB. A longer `value` is cut
 on a UTF-8 character boundary.
 
+## Plugins that ship with Studio
+
+Studio also loads the plugins staged in `assets/plugins/` (`BundledPluginRoot()`,
+found the same way as the example scenes). The build copies the folders that
+`mono.studio/CMakeLists.txt` lists in `studio_bundled_plugins` from
+`mono.studio/plugins/`. Bundled plugins load first, then installed ones. An
+installed plugin with the same `id` as a bundled one replaces it, so a person
+can install their own copy.
+
+| Plugin | id |
+|---|---|
+| Collection Tags | `atomic.collection-tags` |
+
+### Collection Tags
+
+A dock panel for `CollectionService` tags, opened by its Tags toolbar button.
+
+- The list shows every tag that has settings or carriers, grouped by `Group`,
+  with a search box. `+` makes a tag from the search text.
+- The box at the left of a row adds the tag to every selected instance, or
+  removes it when all of them carry it. It shows `x` when all of the selection
+  carries the tag and `-` when only some do.
+- The colour square switches the tag's drawing in the viewport. The World button
+  switches all drawing.
+- Clicking a name opens its settings: rename, group, icon (one or two
+  characters), draw type (Box, Outline, Sphere, Text, Icon), depth testing,
+  colour (hex, hue, saturation and value strips, presets), Select (every
+  carrier), Delete, and the first carriers by full name.
+
+The settings are saved in the place, one `Configuration` per tag under
+`ServerStorage/TagList` with the attributes `Color`, `Icon`, `Group`,
+`DrawType`, `Visible` and `AlwaysOnTop`, which is the layout Roblox's Tag
+Editor uses. A `Highlight` draw type from such a place draws as `Outline`.
+The viewport drawing is adornments under the plugin's own instance, which are
+not saved.
+
+Limits:
+
+- A world holds at most 32 tag names. A full table reuses the slot of a name
+  that nothing carries, and refuses a new name when every slot is held.
+- Each edit runs inside a `ChangeHistoryService` recording, but Studio's undo
+  history does not capture writes made by plugin scripts, so the recording is
+  empty and Ctrl+Z does not reverse a panel edit. Tags edited in the
+  Properties panel's Collection Tags section are undoable.
+- `GetInstanceAddedSignal`, `GetInstanceRemovedSignal`, `TagAdded` and
+  `TagRemoved` fire for tag edits made on this machine. An undo that restores
+  tags fires nothing; the panel compares its tag list once a second to catch
+  those.
+
 ## Switching plugins on and off
 
 The ribbon's Plugins tab has a Manage button, and the main menu has a Plugins
-menu. Both list every installed plugin with a toggle. Switching one off
+menu. Both list every bundled and installed plugin with a toggle. Switching one off
 reloads plugins: its toolbars, widgets and actions go, and every script under
 its `Plugin` instance stops with its runtime. Switching it on loads it again.
 The state is saved in `ConfigRoot()/plugins.json`.

@@ -1,0 +1,7 @@
+{
+	"name": "Collection Tags",
+	"id": "atomic.collection-tags",
+	"description": "Lists CollectionService tags, applies them to the selection, and draws tagged instances in the viewport.",
+	"version": "1.0.0",
+	"author": "Atomic"
+}

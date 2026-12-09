@@ -947,6 +947,14 @@ namespace studio {
 		// frame is switched off rather than logged sixty times a second.
 		size_t Faults = 0;
 
+		// Whether it came from `BundledPluginRoot` rather than `PluginRoot`.
+		bool Bundled = false;
+
+		// The bundled folder an installed plugin with the same identity
+		// replaced, or empty. Hot reload watches it so its presence on disk is
+		// not read as a new plugin.
+		std::filesystem::path Shadows;
+
 		// The context this instance belongs to.
 		//@{
 		PluginRunTarget Target = PluginRunTarget::Studio;
@@ -1528,6 +1536,19 @@ namespace studio {
 	// @since v0.12
 	std::filesystem::path PluginRoot();
 
+	// Where the plugins that ship with Studio are staged.
+	//
+	// `Paths::Assets() / "plugins"`, or the stage's sibling `assets/plugins`
+	// when the program runs from a folder beside the assets tree, the same rule
+	// `DemosLoader::DefaultRoot` uses.
+	//
+	// @return The directory, which may not exist.
+	std::filesystem::path BundledPluginRoot();
+
+	// Points `BundledPluginRoot` somewhere else, for tests. An empty path
+	// restores the staged folder.
+	void SetBundledPluginRoot(const std::filesystem::path &root);
+
 	// Parses a `plugin.json`.
 	//
 	// @param json  The file's contents.
@@ -1553,6 +1574,15 @@ namespace studio {
 	// @return One entry per plugin folder, ordered by folder name.
 	// @since v0.12
 	std::vector<LoadedPlugin> DiscoverPlugins(const std::filesystem::path &root);
+
+	// What Studio loads: the bundled plugins, then the installed ones.
+	//
+	// An installed plugin with a bundled plugin's identity takes its place, so
+	// a person can replace a shipped plugin by installing their own copy. Both
+	// kinds are listed and switched on or off the same way.
+	//
+	// @return Bundled plugins in folder order, then installed ones.
+	std::vector<LoadedPlugin> DiscoverStudioPlugins();
 
 	// Starts every discovered plugin against a world.
 	//

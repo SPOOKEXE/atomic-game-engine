@@ -3324,7 +3324,7 @@ TEST_CASE("every example plugin loads, answers its buttons and unloads", "[studi
 	studio::Editor editor;
 	Store store("example-plugins");
 	std::vector<LoadedPlugin> plugins = DiscoverPlugins(STUDIO_EXAMPLE_PLUGINS);
-	REQUIRE(plugins.size() == 4);
+	REQUIRE(plugins.size() == 5);
 	StartPlugins(plugins, store, [&editor, &store](LoadedPlugin &plugin) {
 		return studio::MakePluginSurface(editor, plugin, store);
 	});
