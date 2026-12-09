@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <map>
 #include <mutex>
 
@@ -52,6 +53,10 @@ namespace engine::scene {
 		std::map<std::pair<uint64_t, uint64_t>, std::vector<BoneInterpolation>> &Solves() {
 			static std::map<std::pair<uint64_t, uint64_t>, std::vector<BoneInterpolation>> solves;
 			return solves;
+		}
+
+		bool Finite(const Vector3 &point) {
+			return std::isfinite(point.X) && std::isfinite(point.Y) && std::isfinite(point.Z);
 		}
 
 		CFrame Blend(const CFrame &from, const CFrame &to, float weight) {
@@ -139,7 +144,13 @@ namespace engine::scene {
 			worlds.push_back(ResolveBone(store, bone));
 			joints.push_back(worlds.back().Position);
 		}
-		const std::optional<CFrame> pole = TargetFrameOf(store, settings->Pole);
+		std::optional<CFrame> pole = TargetFrameOf(store, settings->Pole);
+		// A non-finite target would solve every bone to NaN, and a bone
+		// nothing animates would keep that pose. A non-finite pole is ignored.
+		if (!Finite(target->Position) ||
+			!std::ranges::all_of(joints, [](const Vector3 &joint) { return Finite(joint); }))
+			return false;
+		if (pole && !Finite(pole->Position)) pole.reset();
 		kin::ChainOptions options;
 		options.Iterations = std::clamp(settings->Iterations, 1, 1000);
 		options.Tolerance = settings->Tolerance;
@@ -628,6 +639,24 @@ namespace engine::scene {
 		ecs::Classes::Property<&IKHierarchyChain::ChainLength>(hierarchy, "ChainLength");
 		TagDeclaredProperties(hierarchy, core::Name("Animation"));
 
+		constexpr ecs::PropertyDoc IK_PROPERTY_DOCS[] = {
+			{"Target", "What the chain's tip reaches for: a part, attachment, bone or tracked mesh point."},
+			{"Pole", "What the chain's middle bends toward."},
+			{"Weight", "Blend from the animated pose, 0, to the full solve, 1."},
+			{"Tolerance", "Distance from the tip to Target, in studs, at which Fabrik and Ccd stop early."},
+			{"Iterations", "Most solver passes per solve for Fabrik and Ccd."},
+			{"Solver", "TwoBone for a chain of exactly three joints, or Fabrik or Ccd for any length."},
+			{"AutoTick", "Solve every presented frame; off solves only when a script calls Solve."},
+			{"Enabled", "Whether the controller solves at all, by AutoTick or by Solve."},
+		};
+		constexpr ecs::PropertyDoc HIERARCHY_PROPERTY_DOCS[] = {
+			{"RootBone",
+			 "The first Bone of the chain; each next bone is the previous one's first Bone child."},
+			{"ChainLength", "Bones in the chain; 0 runs until a bone has no Bone child."},
+		};
+		ecs::Classes::Document(hierarchy, IK_PROPERTY_DOCS);
+		ecs::Classes::Document(hierarchy, HIERARCHY_PROPERTY_DOCS);
+
 		const ecs::ClassId custom = ecs::Classes::Register(
 			"IKCustomBoneController",
 			instance,
@@ -635,6 +664,7 @@ namespace engine::scene {
 		);
 		settings(custom);
 		TagDeclaredProperties(custom, core::Name("Animation"));
+		ecs::Classes::Document(custom, IK_PROPERTY_DOCS);
 
 		const ecs::ClassId spring = ecs::Classes::Register(
 			"SpringBoneController",
@@ -658,6 +688,20 @@ namespace engine::scene {
 		RegisterColliderGroupProperty(spring);
 		RegisterInertiaProperties(spring);
 		TagDeclaredProperties(spring, core::Name("Animation"));
+
+		constexpr ecs::PropertyDoc SPRING_PROPERTY_DOCS[] = {
+			{"Gravity", "Acceleration the joints sag under, in studs per second squared, in world space."},
+			{"Stiffness", "How hard each joint is pulled to its animated place, 0 to 1."},
+			{"Damping", "Share of a joint's velocity lost each tick, 0 to 1."},
+			{"AngleLimit", "Degrees a bone may turn from its animated direction; 0 is no limit."},
+			{"Weight", "Blend from the animated pose, 0, to the full swing, 1."},
+			{"Enabled", "Whether the chain swings."},
+			{"SkinMesh",
+			 "A MeshPart drawing an EditableMesh skinned to these bones, rewritten each step so it follows "
+			 "the swing."},
+		};
+		ecs::Classes::Document(spring, HIERARCHY_PROPERTY_DOCS);
+		ecs::Classes::Document(spring, SPRING_PROPERTY_DOCS);
 	}
 
 	std::optional<float> BoneControllerError(const ecs::Store &store, ecs::Entity controller) {

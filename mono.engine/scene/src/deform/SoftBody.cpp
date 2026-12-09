@@ -112,6 +112,34 @@ namespace engine::scene {
 		TagProperty(body, "Transparency", "Appearance");
 		TagProperty(body, "PreviewMode", "Appearance");
 
+		constexpr ecs::PropertyDoc SOFT_BODY_PROPERTY_DOCS[] = {
+			{"Mesh",
+			 "The posed mesh this softens: a MeshPart, SkinnedMeshPart or part drawing an EditableMesh."},
+			{"Gravity", "Acceleration on every particle, in studs per second squared."},
+			{"Stiffness", "How firmly edges hold their length, 0 jelly to 1 rigid."},
+			{"Pressure", "How well it keeps its volume, 0 squashes flat to 1 full volume."},
+			{"ShapeRetention", "How hard each vertex is pulled back to its place on the Mesh, 0 to 1."},
+			{"Damping", "Share of velocity kept per second, 0 to 1."},
+			{"Mass", "Total mass, spread evenly over the particles."},
+			{"Thickness", "Collision radius of each particle, in studs."},
+			{"Friction", "Friction against what it touches, 0 to 1."},
+			{"TearStretch",
+			 "Stretch past which a surface edge tears (1.5 is half again its length); 0 never tears."},
+			{"Substeps", "Simulation steps per frame."},
+			{"Iterations", "Constraint solver passes per substep."},
+			{"PreviewMode", "What is drawn: the Deformed copy, the Rest mesh, or Both with a faint ghost."},
+			{"Enabled", "Whether the body is simulated."},
+			{"CollideWithParts", "Push particles out of parts' collision shapes."},
+			{"DeformInPlace",
+			 "Write the deformed shape into the Mesh's own EditableMesh instead of drawing a copy."},
+			{"KeepVolume",
+			 "Hold the volume with tetrahedra to a centre point; turn off for open meshes and whole bodies."},
+			{"ShowParticles", "Draw every particle as a sphere of Thickness, to see what collides."},
+			{"Color", "Tint of the drawn copy."},
+			{"Transparency", "How see-through the drawn copy is, 0 solid to 1 invisible."},
+		};
+		ecs::Classes::Document(body, SOFT_BODY_PROPERTY_DOCS);
+
 		// Drawn like a SoftBody when it draws a copy of its parent.
 		const std::array meshComponents{
 			ecs::Components::Of<MeshSoftBody>(),
@@ -156,6 +184,29 @@ namespace engine::scene {
 		ecs::Classes::Property<&MeshSoftBody::ShowParticles>(mesh, "ShowParticles");
 		TagDeclaredProperties(mesh, core::Name("Physics"));
 		TagProperty(mesh, "PreviewMode", "Appearance");
+
+		constexpr ecs::PropertyDoc MESH_SOFT_BODY_PROPERTY_DOCS[] = {
+			{"Gravity", "Acceleration on every particle, in studs per second squared."},
+			{"Stiffness", "How firmly edges hold their length, 0 jelly to 1 rigid."},
+			{"Rigidity", "How much it resists folding, 0 folds freely to 1 resists every fold."},
+			{"Recovery", "How hard it springs back to its own shape, 0 to 1; low with high Damping is slow."},
+			{"Pressure", "How well it keeps its volume with KeepVolume, 0 squashes flat to 1 full volume."},
+			{"Damping", "Share of velocity kept per second, 0 to 1."},
+			{"Mass", "Total mass, spread evenly over the particles."},
+			{"Thickness", "Collision radius of each particle, in studs."},
+			{"Friction", "Friction against what it touches, 0 to 1."},
+			{"TearStretch", "Stretch past which a surface edge tears; 0 never tears."},
+			{"Substeps", "Simulation steps per frame."},
+			{"Iterations", "Constraint solver passes per substep."},
+			{"Resolution",
+			 "Times each triangle of a copied mesh is split in four, 0 to 4, so a coarse mesh can dent."},
+			{"PreviewMode", "What is drawn: the Deformed copy, the Rest mesh, or Both with a faint ghost."},
+			{"Enabled", "Whether the parent is simulated."},
+			{"CollideWithParts", "Push particles out of parts' collision shapes."},
+			{"KeepVolume", "Hold the volume with tetrahedra to a centre point; turn off for open meshes."},
+			{"ShowParticles", "Draw every particle as a sphere of Thickness, to see what collides."},
+		};
+		ecs::Classes::Document(mesh, MESH_SOFT_BODY_PROPERTY_DOCS);
 
 		const std::array clothComponents{
 			ecs::Components::Of<MeshCloth>(),
@@ -203,6 +254,36 @@ namespace engine::scene {
 		RegisterClothLimitProperties(cloth);
 		TagDeclaredProperties(cloth, core::Name("Physics"));
 
+		constexpr ecs::PropertyDoc MESH_CLOTH_PROPERTY_DOCS[] = {
+			{"Body",
+			 "A part whose posed mesh surface the cloth stays outside of by Thickness, such as the body "
+			 "under a garment."},
+			{"Gravity", "Acceleration on every particle, in studs per second squared."},
+			{"Wind", "Air velocity, in studs per second, that WindDrag carries the cloth toward."},
+			{"WindDrag", "How far a vertex settles toward the wind's speed per second."},
+			{"Elasticity", "How much edges stretch, 0 barely to 1 like elastic."},
+			{"Rigidity", "How much it resists folding, 0 like silk to 1 barely folds."},
+			{"Damping", "Share of velocity kept per second, 0 to 1."},
+			{"Mass", "Total mass, spread evenly over the particles."},
+			{"Thickness", "Collision radius of each particle, in studs."},
+			{"Friction", "Friction against what it touches, 0 to 1."},
+			{"TearStretch", "Stretch past which an edge tears; 0 never tears."},
+			{"Substeps", "Simulation steps per frame."},
+			{"Iterations", "Constraint solver passes per substep."},
+			{"Resolution", "Times each triangle of a copied mesh is split in four, 0 to 4."},
+			{"Enabled", "Whether the cloth is simulated."},
+			{"CollideWithParts", "Push particles out of parts' collision shapes."},
+			{"SelfCollision", "Keep the cloth from passing through itself."},
+			{"CollisionMode",
+			 "Test parts against each particle (Point) or also each link (Edge), so thin bars cannot slip "
+			 "through."},
+			{"RegionAttribute",
+			 "Attribute channel, 0 to 3, whose fourth value labels the Body's regions; -1 uses the bone "
+			 "moving each vertex most."},
+			{"ShowParticles", "Draw every particle as a sphere of Thickness, to see what collides."},
+		};
+		ecs::Classes::Document(cloth, MESH_CLOTH_PROPERTY_DOCS);
+
 		const std::array tissueComponents{
 			ecs::Components::Of<SoftTissue>(),
 			ecs::Components::Of<DeformColliderGroup>(),
@@ -232,6 +313,22 @@ namespace engine::scene {
 		RegisterColliderGroupProperty(tissue);
 		TagDeclaredProperties(tissue, core::Name("Physics"));
 
+		constexpr ecs::PropertyDoc SOFT_TISSUE_PROPERTY_DOCS[] = {
+			{"Gravity", "Acceleration on every particle, in studs per second squared."},
+			{"Recovery", "How firmly the surface outside the regions follows the part, 0 to 1."},
+			{"Stiffness", "How firmly edges hold their length, 0 stretches to 1 holds."},
+			{"Damping", "Share of velocity kept per second; lower settles the jiggle sooner."},
+			{"Mass", "Total mass, spread evenly over the particles."},
+			{"Thickness", "Collision radius of each particle, in studs."},
+			{"Friction", "Friction against what it touches, 0 to 1."},
+			{"Substeps", "Simulation steps per frame."},
+			{"Iterations", "Constraint solver passes per substep."},
+			{"Enabled", "Whether the tissue is simulated."},
+			{"CollideWithParts", "Push particles out of parts' collision shapes."},
+			{"ShowParticles", "Draw every particle as a sphere of Thickness, to see what collides."},
+		};
+		ecs::Classes::Document(tissue, SOFT_TISSUE_PROPERTY_DOCS);
+
 		const ecs::ClassId region = ecs::Classes::Register(
 			"SoftTissueRegion", instance, std::array{ecs::Components::Of<SoftTissueRegion>()}
 		);
@@ -241,12 +338,30 @@ namespace engine::scene {
 		ecs::Classes::ClampedProperty<&SoftTissueRegion::Jiggle, 0.0f, 1.0f>(region, "Jiggle");
 		TagDeclaredProperties(region, core::Name("Physics"));
 
+		constexpr ecs::PropertyDoc SOFT_TISSUE_REGION_PROPERTY_DOCS[] = {
+			{"Center", "Centre of the region's sphere, in the part's frame."},
+			{"Radius", "Radius of the region's sphere, in studs."},
+			{"Softness",
+			 "How much looser than the surrounding surface the region follows the part, 0 to 1, fading to "
+			 "the edge."},
+			{"Jiggle", "How strongly the region keeps its own shape as it lags, 0 to 1."},
+		};
+		ecs::Classes::Document(region, SOFT_TISSUE_REGION_PROPERTY_DOCS);
+
 		const ecs::ClassId pin =
 			ecs::Classes::Register("ClothPin", instance, std::array{ecs::Components::Of<ClothPin>()});
 		ecs::Classes::Property<&ClothPin::Center>(pin, "Center");
 		ecs::Classes::ClampedProperty<&ClothPin::Radius, 0.0f, 100000.0f>(pin, "Radius");
 		ecs::Classes::ClampedProperty<&ClothPin::Strength, 0.0f, 1.0f>(pin, "Strength");
 		TagDeclaredProperties(pin, core::Name("Physics"));
+
+		constexpr ecs::PropertyDoc CLOTH_PIN_PROPERTY_DOCS[] = {
+			{"Center", "Centre of the pinned sphere, in the part's frame."},
+			{"Radius", "Radius of the pinned sphere, in studs; vertices inside it follow the part."},
+			{"Strength",
+			 "1 holds the vertices exactly; less pulls them that fraction of the way each substep."},
+		};
+		ecs::Classes::Document(pin, CLOTH_PIN_PROPERTY_DOCS);
 
 		const ecs::ClassId layer = ecs::Classes::Register(
 			"SoftBodyLayer", instance, std::array{ecs::Components::Of<SoftBodyLayer>()}
@@ -256,5 +371,13 @@ namespace engine::scene {
 		ecs::Classes::ClampedProperty<&SoftBodyLayer::Softness, 0.0f, 1.0f>(layer, "Softness");
 		ecs::Classes::ClampedProperty<&SoftBodyLayer::Crease, 0.0f, 1.0f>(layer, "Crease");
 		TagDeclaredProperties(layer, core::Name("Physics"));
+
+		constexpr ecs::PropertyDoc SOFT_BODY_LAYER_PROPERTY_DOCS[] = {
+			{"Center", "Centre of the layer's sphere, in the Mesh's frame."},
+			{"Radius", "Radius of the layer's sphere, in studs."},
+			{"Softness", "How much the region gives way, 0 unchanged to 1 entirely."},
+			{"Crease", "How sharply the region may fold, 0 unchanged to 1 sharply."},
+		};
+		ecs::Classes::Document(layer, SOFT_BODY_LAYER_PROPERTY_DOCS);
 	}
 }

@@ -110,6 +110,24 @@ namespace engine::scene {
 				  "Enabled",
 				  "Parameters"})
 				(void)ecs::Classes::SetPropertiesTag(pass, property, core::Name("Rendering"));
+			constexpr ecs::PropertyDoc PASS_PROPERTY_DOCS[] = {
+				{"Shader", "The ShaderScript whose Pass or Compute function this pass runs."},
+				{"Demand", "Run only on frames that draw this surface shader; empty runs every frame."},
+				{"Output",
+				 "A named image a non-composite pass draws into, read later through #pragma image; empty "
+				 "draws into Previous."},
+				{"Stage",
+				 "Lighting runs after deferred lighting; Transparent runs after transparent draws, before "
+				 "tone mapping."},
+				{"Scale",
+				 "Resolution of a non-composite pass's image, as a share of the screen, 0.125 to 1."},
+				{"Order", "Run order within the stage; lower runs first."},
+				{"Composite",
+				 "Draw over the scene by alpha; off draws into a scratch image the next pass reads."},
+				{"Enabled", "Whether the pass runs."},
+				{"Parameters", "Values for the shader's declared parameters, as text."},
+			};
+			ecs::Classes::Document(pass, PASS_PROPERTY_DOCS);
 			return pass;
 		}
 	}

@@ -102,6 +102,26 @@ namespace engine::scene {
 		RegisterInertiaProperties(group);
 		TagDeclaredProperties(group, core::Name("Physics"));
 
+		constexpr ecs::PropertyDoc GROUP_PROPERTY_DOCS[] = {
+			{"Gravity", "Acceleration on every particle, in studs per second squared."},
+			{"Wind", "Air velocity, in studs per second, that WindDrag carries the cloth toward."},
+			{"WindDrag", "How strongly cloth is carried toward the wind's speed, per second."},
+			{"Damping", "Share of velocity kept per second, 0 to 1."},
+			{"Thickness", "Distance kept from parts and, with SelfCollision, from itself, in studs."},
+			{"Friction", "Friction against what the cloth touches, 0 to 1."},
+			{"Substeps", "Simulation steps per frame."},
+			{"Iterations", "Constraint solver passes per substep."},
+			{"Enabled", "Whether the lattices under this group are simulated."},
+			{"SelfCollision", "Keep the cloth from passing through itself."},
+			{"CollideWithParts", "Push cloth out of the parts its lattices pass through."},
+			{"CollisionMode",
+			 "Test parts against each particle (Point) or also each link (Edge), so thin bars cannot slip "
+			 "through."},
+			{"ShowParticles",
+			 "Draw every particle as a sphere of Thickness: white free, red pinned, yellow touching."},
+		};
+		ecs::Classes::Document(group, GROUP_PROPERTY_DOCS);
+
 		// Drawn like a part (the renderer's drawable rows plus its own
 		// EditableMesh) and never simulated like one: no RigidBody, no Collider.
 		const std::array latticeComponents{
@@ -131,6 +151,22 @@ namespace engine::scene {
 		TagProperty(lattice, "Color", "Appearance");
 		TagProperty(lattice, "Transparency", "Appearance");
 
+		constexpr ecs::PropertyDoc LATTICE_PROPERTY_DOCS[] = {
+			{"CFrame",
+			 "Where the lattice is built: a grid in this frame's XY plane, centred on its position."},
+			{"Width", "Width of the grid along X, in studs."},
+			{"Height", "Height of the grid along Y, in studs."},
+			{"Columns", "Particles across the grid, clamped to 2 to 256 when built."},
+			{"Rows", "Particles up the grid, clamped to 2 to 256 when built."},
+			{"Mass", "Total mass, spread evenly over the particles."},
+			{"Elasticity", "How much links stretch, 0 barely to 1 like elastic."},
+			{"Rigidity", "How much it resists folding, 0 like silk to 1 barely folds."},
+			{"TearStretch", "Stretch past which a row or column link tears; 0 never tears."},
+			{"Color", "Tint of the drawn cloth."},
+			{"Transparency", "How see-through the cloth is, 0 solid to 1 invisible."},
+		};
+		ecs::Classes::Document(lattice, LATTICE_PROPERTY_DOCS);
+
 		const ecs::ClassId seam =
 			ecs::Classes::Register("ClothSeam", instance, std::array{ecs::Components::Of<ClothSeam>()});
 		ecs::Classes::Property<&ClothSeam::LatticeA>(seam, "LatticeA");
@@ -145,6 +181,17 @@ namespace engine::scene {
 		ecs::Classes::Property<&ClothSeam::CloseGap>(seam, "CloseGap");
 		ecs::Classes::ClampedProperty<&ClothSeam::Elasticity, 0.0f, 1.0f>(seam, "Elasticity");
 		TagDeclaredProperties(seam, core::Name("Physics"));
+
+		constexpr ecs::PropertyDoc SEAM_PROPERTY_DOCS[] = {
+			{"LatticeA", "The first ClothLattice joined."},
+			{"LatticeB", "The second ClothLattice joined."},
+			{"EdgeA", "Which edge of LatticeA is joined."},
+			{"EdgeB", "Which edge of LatticeB is joined."},
+			{"Reversed", "Join EdgeB end first, for edges that run opposite ways."},
+			{"CloseGap", "Pull the edges together rather than keep the gap they were built with."},
+			{"Elasticity", "How much the seam stretches, 0 rigid to 1 like elastic."},
+		};
+		ecs::Classes::Document(seam, SEAM_PROPERTY_DOCS);
 
 		const ecs::ClassId anchor =
 			ecs::Classes::Register("ClothAnchor", instance, std::array{ecs::Components::Of<ClothAnchor>()});
@@ -161,5 +208,18 @@ namespace engine::scene {
 		ecs::Classes::ClampedProperty<&ClothAnchor::Strength, 0.0f, 1.0f>(anchor, "Strength");
 		ecs::Classes::Property<&ClothAnchor::Enabled>(anchor, "Enabled");
 		TagDeclaredProperties(anchor, core::Name("Physics"));
+
+		constexpr ecs::PropertyDoc ANCHOR_PROPERTY_DOCS[] = {
+			{"Target",
+			 "The part, attachment, bone or tracked vertex held to; nil holds the particles where they "
+			 "were built."},
+			{"Region", "What is held: one Point, an Edge, a Corner, or All particles rigidly."},
+			{"Edge", "Which edge an Edge region holds, or where a Corner region starts."},
+			{"Column", "Column of a Point region, clamped to the lattice when built."},
+			{"Row", "Row of a Point region, clamped to the lattice when built."},
+			{"Strength", "1 pins exactly; less pulls that fraction of the way each substep."},
+			{"Enabled", "Whether the anchor holds its particles."},
+		};
+		ecs::Classes::Document(anchor, ANCHOR_PROPERTY_DOCS);
 	}
 }

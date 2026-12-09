@@ -521,6 +521,21 @@ namespace engine::scene {
 			for (const ecs::PropertyDescriptor &property : ecs::Classes::Describe(editableMesh).Properties)
 				(void)ecs::Classes::SetPropertiesTag(editableMesh, property.Spelling, core::Name("Geometry"));
 			(void)ecs::Classes::SetPropertiesTag(editableMesh, "ContentId", core::Name("Identity"));
+			constexpr ecs::PropertyDoc MESH_PROPERTY_DOCS[] = {
+				{"VertexCount", "Vertices in the mesh, read-only."},
+				{"TriangleCount", "Triangles in the mesh, read-only."},
+				{"ContentId", "The content name a MeshPart's MeshId uses to draw this mesh, read-only."},
+				{"Geometry", "The whole mesh as saved text, for documents; scripts use SetGeometry."},
+				{"PackingFormat",
+				 "Encoding of the selected vertex attributes in the draw copy; collision keeps full floats."},
+				{"PackingAttributes",
+				 "Bit set of attributes PackingFormat applies to: 1 position, 2 normal, 4 UV, 8 colour, 16 "
+				 "alpha."},
+				{"PackingMinimum", "Value mapped to an integer format's lowest code; lower values saturate."},
+				{"PackingMaximum",
+				 "Value mapped to an integer format's highest code; higher values saturate."},
+			};
+			ecs::Classes::Document(editableMesh, MESH_PROPERTY_DOCS);
 			return editableMesh;
 		}
 	}

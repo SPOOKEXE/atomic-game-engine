@@ -129,6 +129,14 @@ namespace engine::scene {
 			(void)ecs::Classes::SetPropertiesTag(script, "CompileError", core::Name("Data"));
 			(void)ecs::Classes::SetPropertiesTag(script, "Source", core::Name("Rendering"));
 			(void)ecs::Classes::SetPropertiesTag(script, "Revision", core::Name("Data"));
+			constexpr ecs::PropertyDoc SCRIPT_PROPERTY_DOCS[] = {
+				{"Source",
+				 "The GLSL fragment code; a Material whose Shader names this script draws with it."},
+				{"Revision", "How many times Source has been written, read-only; a new value recompiles."},
+				{"CompileError",
+				 "Why the latest Source did not compile on this machine, or empty, read-only."},
+			};
+			ecs::Classes::Document(script, SCRIPT_PROPERTY_DOCS);
 			return script;
 		}
 
@@ -141,6 +149,11 @@ namespace engine::scene {
 			ecs::Classes::Computed(module, RevisionProperty());
 			(void)ecs::Classes::SetPropertiesTag(module, "Source", core::Name("Rendering"));
 			(void)ecs::Classes::SetPropertiesTag(module, "Revision", core::Name("Data"));
+			constexpr ecs::PropertyDoc MODULE_PROPERTY_DOCS[] = {
+				{"Source", "GLSL that shaders #include by this instance's name."},
+				{"Revision", "How many times Source has been written, read-only."},
+			};
+			ecs::Classes::Document(module, MODULE_PROPERTY_DOCS);
 			return module;
 		}
 
@@ -156,6 +169,14 @@ namespace engine::scene {
 			(void)ecs::Classes::SetPropertiesTag(graph, "Source", core::Name("Rendering"));
 			(void)ecs::Classes::SetPropertiesTag(graph, "Revision", core::Name("Data"));
 			(void)ecs::Classes::SetPropertiesTag(graph, "CompileError", core::Name("Data"));
+			constexpr ecs::PropertyDoc GRAPH_PROPERTY_DOCS[] = {
+				{"Source",
+				 "The graph document, one statement per line, compiled to a surface a Material names."},
+				{"Revision", "How many times Source has been written, read-only; a new value recompiles."},
+				{"CompileError",
+				 "Why the latest Source did not compile on this machine, or empty, read-only."},
+			};
+			ecs::Classes::Document(graph, GRAPH_PROPERTY_DOCS);
 			return graph;
 		}
 
@@ -172,6 +193,11 @@ namespace engine::scene {
 			ecs::Classes::Computed(lens, RevisionProperty());
 			(void)ecs::Classes::SetPropertiesTag(lens, "Source", core::Name("Rendering"));
 			(void)ecs::Classes::SetPropertiesTag(lens, "Revision", core::Name("Data"));
+			constexpr ecs::PropertyDoc LENS_PROPERTY_DOCS[] = {
+				{"Source", "The GLSL lens program, compiled against the lens pass's own bindings."},
+				{"Revision", "How many times Source has been written, read-only; a new value recompiles."},
+			};
+			ecs::Classes::Document(lens, LENS_PROPERTY_DOCS);
 			return lens;
 		}
 	}

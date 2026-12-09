@@ -320,9 +320,27 @@ namespace engine::scene {
 		ecs::Classes::ClampedProperty<&SurfaceWetness::SoakTime, 0.1f, 86400.0f>(wetness, "SoakTime");
 		ecs::Classes::Property<&SurfaceWetness::Enabled>(wetness, "Enabled");
 		TagDeclaredProperties(wetness, core::Name("Rendering"));
+
+		constexpr ecs::PropertyDoc WETNESS_PROPERTY_DOCS[] = {
+			{"Resolution", "Wetness texels per UDIM tile side, 64 to 512."},
+			{"Tiles", "UDIM tiles along U the wetness covers, 1 to 8."},
+			{"Porosity", "How much water darkens the surface, 0 to 1; negative derives it from roughness."},
+			{"Absorb", "Share of the surface film drunk into the soak per second, as fabric soaks up drops."},
+			{"Bead",
+			 "Contact angle, 0 to 1: high beads like patent leather, low spreads like skin or cotton."},
+			{"DryTime", "Seconds a full surface film takes to dry to 5%."},
+			{"SoakTime", "Seconds soaked-in water takes to dry to 5%."},
+			{"Enabled", "Whether the renderer keeps and steps a wetness image for the parent part."},
+		};
+		ecs::Classes::Document(wetness, WETNESS_PROPERTY_DOCS);
 	}
 
 	void RegisterRainWorkspaceProperties(ecs::ClassId workspace) {
 		ecs::Classes::Computed(workspace, RainExposureExtentProperty());
+		constexpr ecs::PropertyDoc WORKSPACE_RAIN_PROPERTY_DOCS[] = {
+			{"RainExposureExtent",
+			 "Side of the camera-centred box the rain shelter map covers, in metres, 4 to 4096."},
+		};
+		ecs::Classes::Document(workspace, WORKSPACE_RAIN_PROPERTY_DOCS);
 	}
 }

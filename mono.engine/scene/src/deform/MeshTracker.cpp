@@ -861,12 +861,37 @@ namespace engine::scene {
 		ecs::Classes::Computed(tracker, CountProperty<MeshTriangleCount>("TriangleCount"));
 		TagDeclaredProperties(tracker, core::Name("Geometry"));
 
+		constexpr ecs::PropertyDoc TRACKER_PROPERTY_DOCS[] = {
+			{"Mesh", "The MeshPart, SkinnedMeshPart or EditableMesh part whose points the children track."},
+			{"TrackNormals", "Compute normals for tracked points; off skips that work."},
+			{"TrackColors", "Compute colour and material values for tracked points; off skips that work."},
+			{"MeshAlive", "Whether Mesh exists and has geometry on this machine, read-only."},
+			{"VertexCount", "Vertices in Mesh, read-only."},
+			{"TriangleCount", "Triangles in Mesh, read-only."},
+		};
+		ecs::Classes::Document(tracker, TRACKER_PROPERTY_DOCS);
+
 		const ecs::ClassId vertex = ecs::Classes::Register(
 			"TrackedVertex", instance, std::array{ecs::Components::Of<TrackedVertex>()}
 		);
 		ecs::Classes::Property<&TrackedVertex::Vertex>(vertex, "Vertex");
 		DeclarePointProperties<TrackedVertex>(vertex);
 		TagDeclaredProperties(vertex, core::Name("Geometry"));
+
+		constexpr ecs::PropertyDoc VERTEX_PROPERTY_DOCS[] = {
+			{"Vertex", "Index of the tracked vertex in the MeshTracker's mesh."},
+			{"Position", "Where the point is now, in world space, read-only."},
+			{"Normal", "The surface normal there now, in world space, read-only."},
+			{"Frame", "A frame at Position whose up vector is Normal, read-only."},
+			{"UV", "The mesh's texture coordinate there, read-only."},
+			{"Color",
+			 "Vertex colour times the part's tint, surface colour and EditableImage colour map, read-only."},
+			{"Transparency", "How see-through the surface is there, read-only."},
+			{"Roughness", "Surface roughness there, from the roughness map when there is one, read-only."},
+			{"Metalness", "Surface metalness there, from the metalness map when there is one, read-only."},
+			{"Valid", "False when the mesh is gone or the index is out of range, read-only."},
+		};
+		ecs::Classes::Document(vertex, VERTEX_PROPERTY_DOCS);
 
 		const ecs::ClassId triangle = ecs::Classes::Register(
 			"TrackedTriangle", instance, std::array{ecs::Components::Of<TrackedTriangle>()}
@@ -876,5 +901,22 @@ namespace engine::scene {
 		ecs::Classes::Property<&TrackedTriangle::NormalOffset>(triangle, "NormalOffset");
 		DeclarePointProperties<TrackedTriangle>(triangle);
 		TagDeclaredProperties(triangle, core::Name("Geometry"));
+
+		constexpr ecs::PropertyDoc TRIANGLE_PROPERTY_DOCS[] = {
+			{"Triangle", "Index of the tracked triangle in the MeshTracker's mesh."},
+			{"Weights", "Barycentric weights of the spot on the triangle, normalised on read."},
+			{"NormalOffset", "How far the point is lifted off the surface along its normal, in studs."},
+			{"Position", "Where the point is now, in world space, read-only."},
+			{"Normal", "The surface normal there now, in world space, read-only."},
+			{"Frame", "A frame at Position whose up vector is Normal, read-only."},
+			{"UV", "The mesh's texture coordinate there, read-only."},
+			{"Color",
+			 "Vertex colour times the part's tint, surface colour and EditableImage colour map, read-only."},
+			{"Transparency", "How see-through the surface is there, read-only."},
+			{"Roughness", "Surface roughness there, from the roughness map when there is one, read-only."},
+			{"Metalness", "Surface metalness there, from the metalness map when there is one, read-only."},
+			{"Valid", "False when the mesh is gone or the index is out of range, read-only."},
+		};
+		ecs::Classes::Document(triangle, TRIANGLE_PROPERTY_DOCS);
 	}
 }
