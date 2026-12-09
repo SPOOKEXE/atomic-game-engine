@@ -327,24 +327,31 @@ TEST_CASE("the stock Wet and RainDrops layers compile and bring the rain modules
 	const std::string wet(*scene::StockShaderModule("Wet"));
 	const std::string drops(*scene::StockShaderModule("RainDrops"));
 	const auto modules = From({{"Wet", wet}, {"RainDrops", drops}});
-	std::vector<scene::LayerSource> layers{{"Wet", wet}, {"RainDrops", drops}};
-	for (const std::string &base : {std::string(), std::string(LIT)}) {
-		const auto composed = scene::ComposeLayers(base, layers);
-		REQUIRE(composed.Error.empty());
-		const auto assembled = AssembleShader("rained", composed.Source, modules);
-		INFO(assembled.Error);
-		Compiles(assembled);
-		// engine/raindrops brings engine/wet, which brings engine/rain, once each.
-		const auto count = [&](std::string_view text) {
-			size_t found = 0;
-			for (size_t at = assembled.GBuffer.find(text); at != std::string::npos;
-				 at = assembled.GBuffer.find(text, at + 1))
-				++found;
-			return found;
-		};
-		CHECK(count("uniform sampler2D rainExposureImage") == 1);
-		CHECK(count("uniform sampler2DArray surfaceWetnessImage") == 1);
-	}
+	// RainDrops alone has to bring engine/wet and, through it, engine/rain.
+	scene::LayerSource wetLayer, dropsLayer;
+	wetLayer.Module = "Wet";
+	wetLayer.Code = wet;
+	dropsLayer.Module = "RainDrops";
+	dropsLayer.Code = drops;
+	const std::vector<std::vector<scene::LayerSource>> stacks{{wetLayer, dropsLayer}, {dropsLayer}};
+	for (const auto &layers : stacks)
+		for (const std::string &base : {std::string(), std::string(LIT)}) {
+			const auto composed = scene::ComposeLayers(base, layers);
+			REQUIRE(composed.Error.empty());
+			const auto assembled = AssembleShader("rained", composed.Source, modules);
+			INFO(assembled.Error);
+			Compiles(assembled);
+			// engine/raindrops brings engine/wet, which brings engine/rain, once each.
+			const auto count = [&](std::string_view text) {
+				size_t found = 0;
+				for (size_t at = assembled.GBuffer.find(text); at != std::string::npos;
+					 at = assembled.GBuffer.find(text, at + 1))
+					++found;
+				return found;
+			};
+			CHECK(count("uniform sampler2D rainExposureImage") == 1);
+			CHECK(count("uniform sampler2DArray surfaceWetnessImage") == 1);
+		}
 	// A surface that never asks for them declares neither sampler.
 	const auto plain = AssembleShader("plain", PLAIN, {});
 	CHECK(plain.GBuffer.find("rainExposureImage") == std::string::npos);

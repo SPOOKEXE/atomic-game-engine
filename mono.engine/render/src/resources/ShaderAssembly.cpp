@@ -146,6 +146,16 @@ namespace engine::render {
 				return false;
 			}
 
+			// Appends what engine module `module` needs, and what that needs in
+			// turn, deepest first, each once.
+			bool AppendNeeds(std::string_view module) {
+				const auto needs = EngineModuleNeeds(module);
+				if (!needs) return true;
+				const std::string needed(*needs);
+				if (!Seen.insert(needed).second) return true;
+				return AppendNeeds(needed) && Append(needed, *EngineShaderModule(needed));
+			}
+
 			// Copies `source` with its includes expanded. `#version` is dropped in a
 			// surface, whose wrapper states it.
 			bool Append(std::string_view file, std::string_view source) {
@@ -191,12 +201,7 @@ namespace engine::render {
 								}
 								// The wrapper holds surface, brdf and pass already;
 								// the rain modules come in when asked, after what they need.
-								if (const auto needs = EngineModuleNeeds(module)) {
-									const std::string needed(*needs);
-									if (Seen.insert(needed).second &&
-										!Append(needed, *EngineShaderModule(needed)))
-										return false;
-								}
+								if (!AppendNeeds(module)) return false;
 								if (!AlwaysPresentEngineModule(module) && !Append(module, *engine))
 									return false;
 							} else if (const auto text = Modules ? Modules(module) : std::nullopt) {
