@@ -220,9 +220,9 @@ namespace beta {
 	CHECK(findings[0].Status == State::Known);
 }
 
-TEST_CASE("A pointer inside a crossing type is found through its fields", "[sourcecheck]") {
-	Builder builder;
-	builder.Add("world/include/world/Bus.hpp", R"CPP(
+TEST_CASE("A crossing type's pointers and views are found through its fields", "[sourcecheck]") {
+	Builder nested;
+	nested.Add("world/include/world/Bus.hpp", R"CPP(
 namespace world {
 	struct Payload {
 		const uint8_t *Bytes = nullptr;
@@ -234,15 +234,13 @@ namespace world {
 	};
 }
 )CPP");
+	const std::vector<Finding> pointer = CheckWorldPointer(nested.Result);
+	REQUIRE(pointer.size() == 1);
+	CHECK(Mentions(pointer, "Envelope::Body::Bytes is a pointer"));
 
-	const std::vector<Finding> findings = CheckWorldPointer(builder.Result);
-	REQUIRE(findings.size() == 1);
-	CHECK(Mentions(findings, "Envelope::Body::Bytes is a pointer"));
-}
-
-TEST_CASE("A view is a pointer with a nicer name", "[sourcecheck]") {
-	Builder builder;
-	builder.Add("world/include/world/Bus.hpp", R"CPP(
+	// A view is a pointer with a nicer name; an owning vector is not.
+	Builder view;
+	view.Add("world/include/world/Bus.hpp", R"CPP(
 namespace world {
 	// arch-crossing
 	struct Envelope {
@@ -251,29 +249,27 @@ namespace world {
 	};
 }
 )CPP");
+	const std::vector<Finding> span = CheckWorldPointer(view.Result);
+	REQUIRE(span.size() == 1);
+	CHECK(Mentions(span, "std::span"));
 
-	const std::vector<Finding> findings = CheckWorldPointer(builder.Result);
-	REQUIRE(findings.size() == 1);
-	CHECK(Mentions(findings, "std::span"));
-}
-
-TEST_CASE("A type with no crossing marker is not walked", "[sourcecheck]") {
-	// Said out loud because it is the rule's limit: an unmarked type that starts
-	// crossing is invisible here, which is why the marker sits beside the
-	// paragraph in `world/Bus.hpp` that already claims the same thing.
-	Builder builder;
-	builder.Add("world/include/world/Bus.hpp", R"CPP(
+	// Said out loud because it is the rule's limit: an unmarked type that
+	// starts crossing is invisible here, which is why the marker sits beside
+	// the paragraph in `world/Bus.hpp` that already claims the same thing.
+	Builder unmarked;
+	unmarked.Add("world/include/world/Bus.hpp", R"CPP(
 namespace world {
 	struct Envelope {
 		const uint8_t *Bytes = nullptr;
 	};
 }
 )CPP");
-
-	CHECK(CheckWorldPointer(builder.Result).empty());
+	CHECK(CheckWorldPointer(unmarked.Result).empty());
 }
 
-TEST_CASE("An id reaching a writer is a name that will not survive", "[sourcecheck]") {
+TEST_CASE(
+	"An id reaching a writer is a name that will not survive, unlike the sanctioned paths", "[sourcecheck]"
+) {
 	Builder builder;
 	builder.Add("codec/src/Write.hpp", "void W() { writer.WriteUInt32(name.Id()); }");
 	CHECK(Mentions(CheckNameId(builder.Result), "Ids are assigned in first-seen order"));
@@ -285,11 +281,10 @@ TEST_CASE("An id reaching a writer is a name that will not survive", "[sourceche
 	Builder read;
 	read.Add("codec/src/Read.hpp", "Name R() { return Name::FromId(reader.ReadUInt32()); }");
 	CHECK(Mentions(CheckNameId(read.Result), "fed straight from a reader"));
-}
 
-TEST_CASE("The sanctioned name paths are not findings", "[sourcecheck]") {
-	Builder builder;
-	builder.Add(
+	// The sanctioned name paths are not findings.
+	Builder sanctioned;
+	sanctioned.Add(
 		"codec/src/Write.hpp",
 		"void W() {\n"
 		"\twriter.WriteName(name);\n"
@@ -297,30 +292,38 @@ TEST_CASE("The sanctioned name paths are not findings", "[sourcecheck]") {
 		"\tTable[name.Id()] = value;\n"
 		"}\n"
 	);
-	CHECK(CheckNameId(builder.Result).empty());
+	CHECK(CheckNameId(sanctioned.Result).empty());
 }
 
-TEST_CASE("A header nothing outside includes is not public", "[sourcecheck]") {
+TEST_CASE("Only another module or a program's main makes a header public", "[sourcecheck]") {
 	Builder builder;
 	builder.Add("alpha/include/alpha/Public.hpp", "void Reachable();");
 	builder.Add("alpha/include/alpha/Private.hpp", "void OnlyAlphaCallsThis();");
 	builder.Add("alpha/src/Alpha.hpp", "#include <alpha/Private.hpp>\n#include <alpha/Public.hpp>\n");
 	builder.Add("beta/src/Beta.hpp", "#include <alpha/Public.hpp>\n");
-
 	const std::vector<Finding> findings = CheckPublicHeader(builder.Result);
 	REQUIRE(findings.size() == 1);
 	CHECK(findings[0].Path == "alpha/include/alpha/Private.hpp");
-}
 
-TEST_CASE("A program's own main counts as an includer", "[sourcecheck]") {
 	// Without this, every header of every program in the repository reports as
 	// private - a program's surface is what its `main.cpp` consumes, and there
 	// is no module above it to consume anything.
-	Builder builder;
-	builder.Add("studio/include/studio/Editor.hpp", "void Run();");
-	builder.Add("studio/app/main.hpp", "#include <studio/Editor.hpp>\n");
+	Builder program;
+	program.Add("studio/include/studio/Editor.hpp", "void Run();");
+	program.Add("studio/app/main.hpp", "#include <studio/Editor.hpp>\n");
+	CHECK(CheckPublicHeader(program.Result).empty());
 
-	CHECK(CheckPublicHeader(builder.Result).empty());
+	// Same-module sources and tests do not root a public dependency chain.
+	Builder own;
+	own.Add("alpha/include/alpha/Api.hpp", "#include <alpha/Value.hpp>\n");
+	own.Add("alpha/include/alpha/Value.hpp", "struct Value {};");
+	own.Add("alpha/src/Alpha.hpp", "#include <alpha/Api.hpp>\n");
+	own.Add("alpha/tests/Alpha.hpp", "#include <alpha/Api.hpp>\n#include <alpha/Value.hpp>\n");
+	own.Result.Files.back().Test = true;
+	const auto unrooted = CheckPublicHeader(own.Result);
+	REQUIRE(unrooted.size() == 2);
+	CHECK(unrooted[0].Path == "alpha/include/alpha/Api.hpp");
+	CHECK(unrooted[1].Path == "alpha/include/alpha/Value.hpp");
 }
 
 TEST_CASE("External demand reaches every published dependency of a public API", "[sourcecheck]") {
@@ -333,6 +336,24 @@ TEST_CASE("External demand reaches every published dependency of a public API", 
 	builder.Add("alpha/include/alpha/Api.hpp", "#include <alpha/Result.hpp>\nResult Read();");
 	builder.Add("beta/src/Beta.hpp", "#include <alpha/Api.hpp>\n");
 	CHECK(CheckPublicHeader(builder.Result).empty());
+
+	// A test in another module is demand too.
+	Builder tested;
+	tested.Add("alpha/include/alpha/Api.hpp", "#include <alpha/Value.hpp>\n");
+	tested.Add("alpha/include/alpha/Value.hpp", "struct Value {};");
+	tested.Add("beta/tests/Alpha.hpp", "#include <alpha/Api.hpp>\n");
+	tested.Result.Files.back().Test = true;
+	CHECK(CheckPublicHeader(tested.Result).empty());
+
+	// An include from another module's own public header roots what it names,
+	// and that header still needs a reader of its own.
+	Builder published;
+	published.Add("alpha/include/alpha/Api.hpp", "#include <alpha/Value.hpp>\n");
+	published.Add("alpha/include/alpha/Value.hpp", "struct Value {};");
+	published.Add("beta/include/beta/Unused.hpp", "#include <alpha/Api.hpp>\n");
+	const auto findings = CheckPublicHeader(published.Result);
+	REQUIRE(findings.size() == 1);
+	CHECK(findings[0].Path == "beta/include/beta/Unused.hpp");
 }
 
 TEST_CASE("Public include cycles need an external demand root", "[sourcecheck]") {
@@ -358,19 +379,6 @@ TEST_CASE("Public include cycles need an external demand root", "[sourcecheck]")
 	}
 }
 
-TEST_CASE("Same-module sources and tests do not root a public dependency chain", "[sourcecheck]") {
-	Builder builder;
-	builder.Add("alpha/include/alpha/Api.hpp", "#include <alpha/Value.hpp>\n");
-	builder.Add("alpha/include/alpha/Value.hpp", "struct Value {};");
-	builder.Add("alpha/src/Alpha.hpp", "#include <alpha/Api.hpp>\n");
-	builder.Add("alpha/tests/Alpha.hpp", "#include <alpha/Api.hpp>\n#include <alpha/Value.hpp>\n");
-	builder.Result.Files.back().Test = true;
-	const auto findings = CheckPublicHeader(builder.Result);
-	REQUIRE(findings.size() == 2);
-	CHECK(findings[0].Path == "alpha/include/alpha/Api.hpp");
-	CHECK(findings[1].Path == "alpha/include/alpha/Value.hpp");
-}
-
 TEST_CASE("An application roots its public dependencies but a module source does not", "[sourcecheck]") {
 	Builder builder;
 	builder.Add("studio/include/studio/Editor.hpp", "#include <studio/Options.hpp>\n");
@@ -383,25 +391,6 @@ TEST_CASE("An application roots its public dependencies but a module source does
 		builder.Add("studio/src/Editor.hpp", "#include <studio/Editor.hpp>\n");
 		CHECK(CheckPublicHeader(builder.Result).size() == 2);
 	}
-}
-
-TEST_CASE("External test demand propagates through public dependencies", "[sourcecheck]") {
-	Builder builder;
-	builder.Add("alpha/include/alpha/Api.hpp", "#include <alpha/Value.hpp>\n");
-	builder.Add("alpha/include/alpha/Value.hpp", "struct Value {};");
-	builder.Add("beta/tests/Alpha.hpp", "#include <alpha/Api.hpp>\n");
-	builder.Result.Files.back().Test = true;
-	CHECK(CheckPublicHeader(builder.Result).empty());
-}
-
-TEST_CASE("An external published include retains its direct demand semantics", "[sourcecheck]") {
-	Builder builder;
-	builder.Add("alpha/include/alpha/Api.hpp", "#include <alpha/Value.hpp>\n");
-	builder.Add("alpha/include/alpha/Value.hpp", "struct Value {};");
-	builder.Add("beta/include/beta/Unused.hpp", "#include <alpha/Api.hpp>\n");
-	const auto findings = CheckPublicHeader(builder.Result);
-	REQUIRE(findings.size() == 1);
-	CHECK(findings[0].Path == "beta/include/beta/Unused.hpp");
 }
 
 TEST_CASE("Public header waivers do not create dependency demand", "[sourcecheck]") {

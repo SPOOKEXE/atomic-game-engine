@@ -340,7 +340,9 @@ TEST_CASE("module_may_link refuses an edge for the reason the build would", "[mc
 
 // --- the failure modes ---------------------------------------------------------
 
-TEST_CASE("a malformed message is a parse error against the null id", "[mcpbridge]") {
+TEST_CASE(
+	"malformed messages and unknown methods are protocol errors and an unknown tool is not", "[mcpbridge]"
+) {
 	Surface surface("test", "a suite");
 
 	const json reply = json::parse(surface.Answer("{ not json"));
@@ -353,10 +355,6 @@ TEST_CASE("a malformed message is a parse error against the null id", "[mcpbridg
 	const json shaped = json::parse(surface.Answer("[1,2,3]"));
 	REQUIRE(shaped.contains("error"));
 	CHECK(shaped["error"].at("code") == -32600);
-}
-
-TEST_CASE("an unknown method is a protocol error and an unknown tool is not", "[mcpbridge]") {
-	Surface surface("test", "a suite");
 
 	const json method = Ask(surface, "nonsense/list");
 	REQUIRE(method.contains("error"));

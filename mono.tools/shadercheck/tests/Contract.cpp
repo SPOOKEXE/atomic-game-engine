@@ -46,97 +46,65 @@ TEST_CASE("a shader in the sets SDL documents has nothing to report", "[shaderch
 	REQUIRE(Findings(vertex, Stage::Vertex).empty());
 }
 
-// The bug this catches does not look like a binding bug. A fragment shader
-// authored against a vertex shader's sets binds nothing at all, and the symptom
-// is a black draw with no error anywhere.
-TEST_CASE("a resource in another stage's descriptor set is reported", "[shadercheck]") {
-	Builder builder;
-	builder.Instruction(OpCapability, {CapabilityShader});
-	builder.Entry(ModelFragment, "main");
-	builder.SampledTexture(10, 0, 0, "wrongSet");
-
-	REQUIRE(Mentions(Findings(builder, Stage::Fragment), "belongs in set 2"));
+namespace {
+	Builder Shader(uint32_t model, const char *entry = "main") {
+		Builder builder;
+		builder.Instruction(OpCapability, {CapabilityShader});
+		builder.Entry(model, entry);
+		return builder;
+	}
 }
 
-TEST_CASE("a uniform buffer in the texture set is reported", "[shadercheck]") {
-	Builder builder;
-	builder.Instruction(OpCapability, {CapabilityShader});
-	builder.Entry(ModelFragment, "main");
-	builder.UniformBuffer(20, 2, 0, "flipbook");
+TEST_CASE("a resource outside its stage's sets, layout or binding order is reported", "[shadercheck]") {
+	// The bug this catches does not look like a binding bug. A fragment shader
+	// authored against a vertex shader's sets binds nothing at all, and the
+	// symptom is a black draw with no error anywhere.
+	Builder wrongStage = Shader(ModelFragment);
+	wrongStage.SampledTexture(10, 0, 0, "wrongSet");
+	CHECK(Mentions(Findings(wrongStage, Stage::Fragment), "belongs in set 2"));
 
-	REQUIRE(Mentions(Findings(builder, Stage::Fragment), "belongs in set 3"));
+	Builder bufferInTextures = Shader(ModelFragment);
+	bufferInTextures.UniformBuffer(20, 2, 0, "flipbook");
+	CHECK(Mentions(Findings(bufferInTextures, Stage::Fragment), "belongs in set 3"));
+
+	Builder undecorated = Shader(ModelVertex);
+	undecorated.UndecoratedUniformBuffer(20, "frame");
+	CHECK(Mentions(Findings(undecorated, Stage::Vertex), "no explicit layout"));
+
+	// Contiguity is what makes the translated index space match the SPIR-V
+	// one, so this is the rule that keeps `MetalIndices` from being a guess.
+	Builder gap = Shader(ModelFragment);
+	gap.SampledTexture(10, 2, 0, "first");
+	gap.SampledTexture(20, 2, 2, "third");
+	CHECK(Mentions(Findings(gap, Stage::Fragment), "jumps from binding 1 to 2"));
+
+	Builder late = Shader(ModelFragment);
+	late.SampledTexture(10, 2, 1, "only");
+	CHECK(Mentions(Findings(late, Stage::Fragment), "jumps from binding 0 to 1"));
+
+	Builder unordered = Shader(ModelFragment);
+	unordered.StorageBuffer(10, 2, 0, "storage");
+	unordered.SampledTexture(20, 2, 1, "texture");
+	CHECK(Mentions(Findings(unordered, Stage::Fragment), "comes after a storage buffer"));
 }
 
-TEST_CASE("a resource with no layout qualifier is reported", "[shadercheck]") {
-	Builder builder;
-	builder.Instruction(OpCapability, {CapabilityShader});
-	builder.Entry(ModelVertex, "main");
-	builder.UndecoratedUniformBuffer(20, "frame");
-
-	REQUIRE(Mentions(Findings(builder, Stage::Vertex), "no explicit layout"));
-}
-
-// Contiguity is what makes the translated index space match the SPIR-V one, so
-// this is the rule that keeps `MetalIndices` from being a guess.
-TEST_CASE("a gap in a set's bindings is reported", "[shadercheck]") {
-	Builder builder;
-	builder.Instruction(OpCapability, {CapabilityShader});
-	builder.Entry(ModelFragment, "main");
-	builder.SampledTexture(10, 2, 0, "first");
-	builder.SampledTexture(20, 2, 2, "third");
-
-	REQUIRE(Mentions(Findings(builder, Stage::Fragment), "jumps from binding 1 to 2"));
-}
-
-TEST_CASE("a set that does not start at binding zero is reported", "[shadercheck]") {
-	Builder builder;
-	builder.Instruction(OpCapability, {CapabilityShader});
-	builder.Entry(ModelFragment, "main");
-	builder.SampledTexture(10, 2, 1, "only");
-
-	REQUIRE(Mentions(Findings(builder, Stage::Fragment), "jumps from binding 0 to 1"));
-}
-
-TEST_CASE("a set holding its kinds out of order is reported", "[shadercheck]") {
-	Builder builder;
-	builder.Instruction(OpCapability, {CapabilityShader});
-	builder.Entry(ModelFragment, "main");
-	builder.StorageBuffer(10, 2, 0, "storage");
-	builder.SampledTexture(20, 2, 1, "texture");
-
-	REQUIRE(Mentions(Findings(builder, Stage::Fragment), "comes after a storage buffer"));
-}
-
-TEST_CASE("a module whose stage disagrees with its filename is reported", "[shadercheck]") {
+TEST_CASE("the stage and entry point must be the ones the renderer asks for", "[shadercheck]") {
 	// The same module, checked as what the name on disk claims it is.
-	REQUIRE(Mentions(Findings(GoodFragment(), Stage::Vertex), "its name says vertex"));
-}
+	CHECK(Mentions(Findings(GoodFragment(), Stage::Vertex), "its name says vertex"));
 
-TEST_CASE("a stage SDL's GPU API does not have is reported", "[shadercheck]") {
-	Builder builder;
-	builder.Instruction(OpCapability, {CapabilityGeometry});
-	builder.Entry(ModelGeometry, "main");
+	Builder geometry;
+	geometry.Instruction(OpCapability, {CapabilityGeometry});
+	geometry.Entry(ModelGeometry, "main");
+	CHECK(Mentions(Findings(geometry, Stage::Vertex), "a stage SDL's GPU API does not have"));
 
-	REQUIRE(Mentions(Findings(builder, Stage::Vertex), "a stage SDL's GPU API does not have"));
-}
+	// More than one entry point is reported and stops the rest.
+	Builder twice = Shader(ModelFragment);
+	twice.Entry(ModelFragment, "second");
+	const std::vector<shadercheck::Finding> findings = Findings(twice, Stage::Fragment);
+	CHECK(findings.size() == 1);
+	CHECK(Mentions(findings, "has 2 entry points"));
 
-TEST_CASE("more than one entry point is reported and stops the rest", "[shadercheck]") {
-	Builder builder;
-	builder.Instruction(OpCapability, {CapabilityShader});
-	builder.Entry(ModelFragment, "main");
-	builder.Entry(ModelFragment, "second");
-
-	const std::vector<shadercheck::Finding> findings = Findings(builder, Stage::Fragment);
-	REQUIRE(findings.size() == 1);
-	REQUIRE(Mentions(findings, "has 2 entry points"));
-}
-
-TEST_CASE("an entry point the renderer does not ask for is reported", "[shadercheck]") {
-	Builder builder;
-	builder.Instruction(OpCapability, {CapabilityShader});
-	builder.Entry(ModelFragment, "main0");
-
-	REQUIRE(Mentions(Findings(builder, Stage::Fragment), "entry point is 'main0'"));
+	CHECK(Mentions(Findings(Shader(ModelFragment, "main0"), Stage::Fragment), "entry point is 'main0'"));
 }
 
 // The capability list is an allowlist, and this is why: `double` in GLSL
