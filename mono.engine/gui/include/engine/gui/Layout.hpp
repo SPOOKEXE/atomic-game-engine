@@ -141,6 +141,10 @@ namespace engine::gui {
 	//   - a `SurfaceGui` or a `BillboardGui` draws from those *and* from
 	//     `WORKSPACE`, because each is attached to something in the world and
 	//     the world is where that something lives.
+	//   - a `BillboardGui`, a `SurfaceGui` or an adornment also draws from
+	//     `PLUGIN_GUI_SERVICE`, where a Studio plugin keeps the world visuals
+	//     it owns. That tree is never saved and never enters a Play snapshot,
+	//     so it is Roblox's `CoreGui` for this purpose.
 	//
 	// **These are `scene`'s service names, spelled again here**, because
 	// `gui/AGENTS.md` refuses an edge to `scene` - the same refusal that made
@@ -155,6 +159,7 @@ namespace engine::gui {
 	inline constexpr std::string_view WORKSPACE = "Workspace";
 	inline constexpr std::string_view STARTER_GUI = "StarterGui";
 	inline constexpr std::string_view PLAYER_GUI = "PlayerGui";
+	inline constexpr std::string_view PLUGIN_GUI_SERVICE = "PluginGuiService";
 	//@}
 
 	// Resolves every `LayerCollector` in the store and everything under it.

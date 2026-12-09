@@ -16,10 +16,11 @@
 //   - *what is this about?* An unset `Adornee` means "my parent", which is what
 //     makes a `SelectionBox` usable by parenting it to the thing it outlines
 //     and setting nothing else. Resolved once here rather than at each drawer.
-//   - *may it be drawn at all?* An adornment lives in `Workspace`, `StarterGui`
-//     or a player's `PlayerGui` - the same containment `Layout` applies to a
-//     `SurfaceGui`, and for the same reason: an adornment hangs off something
-//     in the world, so the world is a legal home for it.
+//   - *may it be drawn at all?* An adornment lives in `Workspace`, `StarterGui`,
+//     a player's `PlayerGui` or a plugin's `PluginGuiService` tree - the same
+//     containment `Layout` applies to a `SurfaceGui`, and for the same reason:
+//     an adornment hangs off something in the world, so the world is a legal
+//     home for it, and a plugin's own tree is where its unsaved visuals go.
 //
 // A drawer that skipped these would be a second answer to both, and the two
 // would disagree the first time one was fixed.
@@ -51,7 +52,7 @@ namespace engine::gui {
 	// Whether an adornment is somewhere it may be drawn from.
 	//
 	// The same containment `Layout` applies to the world-attached collectors:
-	// `Workspace`, `StarterGui` or a player's `PlayerGui`. An adornment under a
+	// `Workspace`, `StarterGui`, a player's `PlayerGui` or `PluginGuiService`. An adornment under a
 	// `Part` is *not* contained - the part is what it adorns, not where it
 	// lives - which is the distinction that would otherwise be discovered by
 	// somebody wondering why their handle vanished when they tidied the tree.

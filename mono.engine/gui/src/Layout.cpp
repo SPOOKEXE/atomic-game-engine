@@ -96,6 +96,7 @@ namespace engine::gui {
 			core::Name Workspace{WORKSPACE};
 			core::Name StarterGui{STARTER_GUI};
 			core::Name PlayerGui{PLAYER_GUI};
+			core::Name PluginGuiService{PLUGIN_GUI_SERVICE};
 		};
 
 		const LayoutContainers &LayoutRoots() {
@@ -116,7 +117,8 @@ namespace engine::gui {
 		//     second, which is the copy Roblox makes when a player spawns.
 		//   - a `SurfaceGui` or a `BillboardGui` draws from those *and* from
 		//     **`Workspace`**, because both are attached to something in the
-		//     world and the world is where that something lives.
+		//     world and the world is where that something lives, and from a
+		//     plugin's **`PluginGuiService`** tree, which is never saved.
 		//
 		// Walked upward rather than tested against the immediate parent: a
 		// `ScreenGui` inside a `Folder` inside `StarterGui` is contained, and
@@ -135,7 +137,7 @@ namespace engine::gui {
 				if (name == roots.StarterGui || name == roots.PlayerGui) {
 					return true;
 				}
-				if (spatial && name == roots.Workspace) {
+				if (spatial && (name == roots.Workspace || name == roots.PluginGuiService)) {
 					return true;
 				}
 			}
