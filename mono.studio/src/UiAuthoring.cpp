@@ -261,11 +261,13 @@ namespace studio {
 			std::vector<engine::gui::SemanticNode> SemanticNodes;
 			bool SemanticTruncated = false;
 			engine::gui::SemanticAudit SemanticAudit;
-
-			bool IsUi() const {
-				return IsGui || HasStyle || HasTheme || HasBinding || HasAnimation;
-			}
 		};
+
+		// Whether the panel has anything to author on the summarised instance.
+		bool IsUi(const UiSummary &summary) {
+			return summary.IsGui || summary.HasStyle || summary.HasTheme || summary.HasBinding ||
+				   summary.HasAnimation;
+		}
 
 		struct PropertyEdit {
 			Name Property;
@@ -1573,7 +1575,7 @@ namespace studio {
 			}
 		});
 
-		if (!summary.IsUi()) {
+		if (!IsUi(summary)) {
 			discardDraft();
 			ImGui::TextDisabled(
 				"%s is not UI. Select a ScreenGui, GuiObject or UI modifier",
