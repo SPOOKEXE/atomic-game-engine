@@ -355,7 +355,7 @@ TEST_CASE("any four bytes decode to a unit quaternion", "[scene][wire]") {
 
 // --- motion ----------------------------------------------------------------
 
-TEST_CASE("a velocity decodes inside its own stated bound", "[scene][wire]") {
+TEST_CASE("a velocity decodes inside its own stated bound and clamps outside it", "[scene][wire]") {
 	// Coarser than the position grid on purpose, and the number that justifies
 	// it is the position error rather than zero: over one tick of a 60 Hz world
 	// this error moves an entity by a fraction of a position step.
@@ -387,16 +387,24 @@ TEST_CASE("a velocity decodes inside its own stated bound", "[scene][wire]") {
 	CHECK(worstLinear > engine::scene::WIRE_LINEAR_ERROR_METRES_PER_SECOND * 0.5f);
 	CHECK(worstAngular <= engine::scene::WIRE_ANGULAR_ERROR_RADIANS_PER_SECOND);
 	CHECK(worstAngular > engine::scene::WIRE_ANGULAR_ERROR_RADIANS_PER_SECOND * 0.5f);
-}
 
-TEST_CASE("a velocity error is far below the position grid within one tick", "[scene][wire]") {
-	// **The justification for `Motion` having a coarser grid than `Transform`,
-	// written as an assertion rather than as a paragraph.** If this ever stops
-	// holding, the velocity grid has been widened past the point where its
-	// error is invisible in the position it produces.
+	// The coarser grid is justified only while one tick of its error moves an
+	// entity by well under a position step.
 	const float tick = 1.0f / 60.0f;
-	const float travel = engine::scene::WIRE_LINEAR_ERROR_METRES_PER_SECOND * tick;
-	CHECK(travel < engine::scene::WIRE_POSITION_ERROR_METRES * 0.25f);
+	CHECK(
+		engine::scene::WIRE_LINEAR_ERROR_METRES_PER_SECOND * tick <
+		engine::scene::WIRE_POSITION_ERROR_METRES * 0.25f
+	);
+
+	// A velocity outside the grid is clamped to its edge.
+	Motion fast;
+	fast.Linear = Vector3{9000.0f, -9000.0f, 0.0f};
+	fast.Angular = Vector3{500.0f, -500.0f, 0.0f};
+	const Motion clamped = RoundTrip(fast);
+	CHECK(clamped.Linear.X == linearReach);
+	CHECK(clamped.Linear.Y == -linearReach);
+	CHECK(clamped.Angular.X == angularReach);
+	CHECK(clamped.Angular.Y == -angularReach);
 }
 
 TEST_CASE("dead-reckoned error grows with time rather than with the grid", "[scene][wire]") {
@@ -482,33 +490,9 @@ TEST_CASE("dead-reckoned error grows with time rather than with the grid", "[sce
 	CHECK(engine::scene::WIRE_DEAD_RECKON_SECONDS == 0.25f);
 }
 
-TEST_CASE("a velocity outside its grid is clamped", "[scene][wire]") {
-	Motion fast;
-	fast.Linear = Vector3{9000.0f, -9000.0f, 0.0f};
-	fast.Angular = Vector3{500.0f, -500.0f, 0.0f};
-
-	const Motion decoded = RoundTrip(fast);
-	CHECK(decoded.Linear.X == engine::scene::WIRE_LINEAR_HALF_EXTENT_METRES_PER_SECOND);
-	CHECK(decoded.Linear.Y == -engine::scene::WIRE_LINEAR_HALF_EXTENT_METRES_PER_SECOND);
-	CHECK(decoded.Angular.X == engine::scene::WIRE_ANGULAR_HALF_EXTENT_RADIANS_PER_SECOND);
-	CHECK(decoded.Angular.Y == -engine::scene::WIRE_ANGULAR_HALF_EXTENT_RADIANS_PER_SECOND);
-}
-
 // --- the world it is a grid over -------------------------------------------
 
-TEST_CASE("the grid is checked against the world rather than assumed", "[scene][wire]") {
-	// The default world and the grid are one decision, and this is where the
-	// two constants meet. A `WorldBounds` authored past the grid is a world
-	// whose entities pile up against a wall that is not its own, which
-	// `WireCoversWorld` is for saying at the point the size is chosen.
-	const engine::scene::WorldBounds defaults;
-	CHECK(engine::scene::WireCoversWorld(defaults.HalfExtent));
-
-	CHECK(engine::scene::WireCoversWorld(engine::scene::WIRE_POSITION_HALF_EXTENT_METRES));
-	CHECK_FALSE(engine::scene::WireCoversWorld(4000.0f));
-}
-
-TEST_CASE("a position code no encoder emits still decodes inside the world", "[scene][wire]") {
+TEST_CASE("the grid covers the world, and a code no encoder emits decodes inside it", "[scene][wire]") {
 	// **The one code a symmetric grid leaves unused**, arriving from a peer.
 	// A decoder that trusted its input would put an entity a step outside the
 	// extent this module states everything is inside - small, and exactly the
@@ -531,4 +515,11 @@ TEST_CASE("a position code no encoder emits still decodes inside the world", "[s
 	CHECK(decoded.Frame.Position.X == -extent);
 	CHECK(decoded.Frame.Position.Y == -extent);
 	CHECK(decoded.Frame.Position.Z == extent);
+
+	// The default world fits the grid, and an authored world past it is caught
+	// by WireCoversWorld where its size is chosen.
+	const engine::scene::WorldBounds defaults;
+	CHECK(engine::scene::WireCoversWorld(defaults.HalfExtent));
+	CHECK(engine::scene::WireCoversWorld(extent));
+	CHECK_FALSE(engine::scene::WireCoversWorld(4000.0f));
 }
