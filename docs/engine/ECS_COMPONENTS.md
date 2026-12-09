@@ -314,6 +314,7 @@ state until v0.19.
 | `scene.PortalTransit` | 36 | 4 | yes | yes | . | . | yes | How many times a body has been through a wormhole and the cumulative map the crossings applied. The wormhole ride writes it and it travels with the body. |
 | `scene.PortalTransitSeen` | 4 | 4 | yes | yes | . | . | yes | Which `PortalTransit::Serial` this viewer has already snapped its interpolation for, so one crossing is corrected once and never twice. |
 | `scene.PostProcessing` | 4 | 4 | yes | . | . | . | yes | Resource: the fragment shader that replaces the engine's own tonemap for this world. An invalid name leaves the default pass in place. |
+| `scene.PresentedView` | 48 | 8 | yes | . | . | . | yes | The eye, field of view and image size a host last presented one camera through, kept between frames so `Camera:ViewportPointToRay` maps the pointer through the drawn view. Never saved. |
 | `scene.PreviousTransform` | 28 | 4 | yes | yes | . | . | yes | Where `Transform::Frame` stood when the current tick began. The presentation pass blends between the two so drawing stays smooth between ticks. |
 | `scene.PublishedCatalogue` | 24 | 8 | yes | . | . | . | yes | Resource: the published mesh names in manifest order, as the content pump saw them. It backs `ContentService:GetPublishedMeshes`. |
 | `scene.RainSettings` | 4 | 4 | yes | yes | . | . | yes | Resource: the side of the camera-centred box the renderer's rain exposure map covers (Workspace.RainExposureExtent). |
@@ -465,4 +466,4 @@ state until v0.19.
 
 ---
 
-375 components registered by the engine, 0 without a description.
+377 components registered by the engine, 0 without a description.
