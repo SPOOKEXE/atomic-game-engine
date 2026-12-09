@@ -10,7 +10,8 @@ TEST_DEPENDS("engine.graph.rendergraph")
 using namespace engine;
 
 TEST_CASE(
-	"tessellation buffer usage follows consuming ports after resource renames", "[render][buffer-roles]"
+	"tessellation buffer usage follows consuming ports, or positions when ports are unnamed",
+	"[render][buffer-roles]"
 ) {
 	graph::RenderGraph graph;
 	const auto vertices =
@@ -28,17 +29,15 @@ TEST_CASE(
 	CHECK(render::detail::GraphBufferRoles(graph, vertices) == render::detail::VertexBuffer);
 	CHECK(render::detail::GraphBufferRoles(graph, indices) == render::detail::IndexBuffer);
 	CHECK(render::detail::GraphBufferRoles(graph, commands) == render::detail::IndirectBuffer);
-}
 
-TEST_CASE("programmatic tessellation inputs keep the draw's positional roles", "[render][buffer-roles]") {
-	graph::RenderGraph graph;
+	// Programmatic inputs with no port names keep the draw's positional roles.
 	const auto shared =
 		graph.AddResource({.Name = core::Name("shared"), .Kind = graph::ResourceKind::Buffer});
-	graph::Node draw;
-	draw.Name = core::Name("draw");
-	draw.Kind = core::Name("tessellated-draw");
-	draw.Reads = {shared, shared, shared};
-	REQUIRE(graph.AddNode(std::move(draw)).IsValid());
+	graph::Node positional;
+	positional.Name = core::Name("positional-draw");
+	positional.Kind = core::Name("tessellated-draw");
+	positional.Reads = {shared, shared, shared};
+	REQUIRE(graph.AddNode(std::move(positional)).IsValid());
 	CHECK(
 		render::detail::GraphBufferRoles(graph, shared) ==
 		(render::detail::VertexBuffer | render::detail::IndexBuffer | render::detail::IndirectBuffer)

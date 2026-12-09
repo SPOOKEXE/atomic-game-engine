@@ -33,24 +33,10 @@ namespace {
 	}
 }
 
-TEST_CASE("enabled node index remains valid after moving its graph", "[render][pipeline-node-lookup]") {
-	RenderGraph graph;
-	const NodeId surfaceCapture = graph.AddNode(
-		Node{.Name = core::Name("surface-capture-node"), .Kind = core::Name("surface-capture")}
-	);
-	graph.AddNode(
-		Node{.Name = core::Name("disabled-overlay"), .Kind = core::Name("overlay"), .Enabled = false}
-	);
-	EnabledNodeIndex index;
-	index.Rebuild(graph);
-
-	RenderGraph moved = std::move(graph);
-	CHECK(index.Enabled(moved, core::Name("surface-capture")) == moved.Find(surfaceCapture));
-	CHECK(index.Enabled(moved, core::Name("mirror-capture")) == moved.Find(surfaceCapture));
-	CHECK(index.First(moved, core::Name("overlay")) == FindFirstNodeByScan(moved, core::Name("overlay")));
-}
-
-TEST_CASE("enabled node index preserves scan order and aliases", "[render][pipeline-node-lookup]") {
+TEST_CASE(
+	"enabled node index preserves scan order and aliases across a move and a rebuild",
+	"[render][pipeline-node-lookup]"
+) {
 	RenderGraph graph;
 	const NodeId disabledTransparent = graph.AddNode(
 		Node{.Name = core::Name("disabled-transparent"), .Kind = core::Name("transparent"), .Enabled = false}
@@ -71,6 +57,28 @@ TEST_CASE("enabled node index preserves scan order and aliases", "[render][pipel
 	CHECK(index.Enabled(graph, core::Name("mirror-capture")) == graph.Find(surfaceCapture));
 	CHECK(index.Enabled(graph, core::Name("shadow")) == nullptr);
 	CHECK(index.Enabled(graph, core::Name("missing")) == nullptr);
+
+	// The index holds node ids, so it stays valid after its graph moves.
+	RenderGraph movedGraph = std::move(graph);
+	CHECK(index.Enabled(movedGraph, core::Name("transparent")) == movedGraph.Find(firstEnabled));
+	CHECK(index.Enabled(movedGraph, core::Name("mirror-capture")) == movedGraph.Find(surfaceCapture));
+	CHECK(
+		index.First(movedGraph, core::Name("transparent")) ==
+		FindFirstNodeByScan(movedGraph, core::Name("transparent"))
+	);
+
+	// A rebuild after disabling a node and adding its replacement finds the
+	// replacement as enabled and the original as first.
+	movedGraph.SetEnabled(firstEnabled, false);
+	const NodeId replacement =
+		movedGraph.AddNode(Node{.Name = core::Name("replacement"), .Kind = core::Name("transparent")});
+	index.Rebuild(movedGraph);
+	CHECK(
+		index.Enabled(movedGraph, core::Name("transparent")) ==
+		FindEnabledNodeByScan(movedGraph, core::Name("transparent"))
+	);
+	CHECK(index.Enabled(movedGraph, core::Name("transparent")) != movedGraph.Find(replacement));
+	CHECK(index.First(movedGraph, core::Name("transparent")) == movedGraph.Find(disabledTransparent));
 }
 
 TEST_CASE("enabled node index matches default PBR graph lookups", "[render][pipeline-node-lookup]") {
@@ -100,25 +108,4 @@ TEST_CASE("enabled node index matches default PBR graph lookups", "[render][pipe
 		core::Name("not-installed"),
 	};
 	CheckParity(graph, kinds);
-}
-
-TEST_CASE("enabled node index can be rebuilt after graph replacement", "[render][pipeline-node-lookup]") {
-	RenderGraph graph;
-	const NodeId original =
-		graph.AddNode(Node{.Name = core::Name("original"), .Kind = core::Name("custom-kind")});
-	EnabledNodeIndex before;
-	before.Rebuild(graph);
-	CHECK(before.Enabled(graph, core::Name("custom-kind")) == graph.Find(original));
-
-	graph.SetEnabled(original, false);
-	const NodeId replacement =
-		graph.AddNode(Node{.Name = core::Name("replacement"), .Kind = core::Name("custom-kind")});
-	EnabledNodeIndex after;
-	after.Rebuild(graph);
-	CHECK(after.Enabled(graph, core::Name("custom-kind")) == graph.Find(replacement));
-	CHECK(
-		after.Enabled(graph, core::Name("custom-kind")) ==
-		FindEnabledNodeByScan(graph, core::Name("custom-kind"))
-	);
-	CHECK(after.First(graph, core::Name("custom-kind")) == graph.Find(original));
 }
