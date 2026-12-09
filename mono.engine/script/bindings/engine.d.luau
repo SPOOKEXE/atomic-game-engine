@@ -5218,20 +5218,20 @@ end
 -- door used to keep its own list beside the tags, and that list goes stale the
 -- first time one is destroyed.
 --
--- **`Tags` is a `BasePart` component**, so `AddTag` on a `Folder` answers
--- `false` rather than raising - the same answer `Instance:AddTag` gives.
+-- Any instance can carry tags, a `Folder` as much as a part.
 --
--- No `GetInstanceAddedSignal`: nothing records that a tag changed, so a signal
--- here would never fire, and one that never fires reads as a broken engine.
--- `CollectionService.cpp` says what closing that would take.
+-- The signals fire at the next frame barrier for edits made on this machine.
+-- A replica, an undo that restores a tag set and a destroyed instance fire
+-- nothing; `CollectionService.cpp` says why.
 declare extern type CollectionService with
 	-- The same call `Instance:AddTag` makes, so which side a script spells it
-	-- from cannot change what happens. `false` when the instance carries no
-	-- tags and when this world's thirty-two tags are all spoken for.
+	-- from cannot change what happens. `false` only when this world's
+	-- thirty-two tags are all held by something.
 	function AddTag(self, instance: Instance, tag: string): boolean
 
 	-- The tag's *name* stays registered in this world afterwards, so
-	-- `GetAllTags` still lists one nothing carries.
+	-- `GetAllTags` still lists one nothing carries, until a full table
+	-- reclaims it for a new name.
 	function RemoveTag(self, instance: Instance, tag: string): boolean
 	function HasTag(self, instance: Instance, tag: string): boolean
 
@@ -5248,6 +5248,21 @@ declare extern type CollectionService with
 
 	-- Every tag this world has registered, sorted, carried or not.
 	function GetAllTags(self): { string }
+
+	-- Fires with the instance when it gains or loses this one tag.
+	function GetInstanceAddedSignal(self, tag: string): InstanceSignal
+	function GetInstanceRemovedSignal(self, tag: string): InstanceSignal
+
+	-- Fire with the name when a tag is first registered, and when a full
+	-- table reclaims it.
+	TagAdded: TagSignal
+	TagRemoved: TagSignal
+end
+
+-- `CollectionService.TagAdded` and `TagRemoved`, called with the tag's name.
+declare extern type TagSignal with
+	function Connect(self, handler: (tag: string) -> ()): RBXScriptConnection
+	function Once(self, handler: (tag: string) -> ()): RBXScriptConnection
 end
 
 -- JSON, a GUID and a URL escape - and **no `RequestAsync`, `GetAsync` or

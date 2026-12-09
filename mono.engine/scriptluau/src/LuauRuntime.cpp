@@ -8,6 +8,7 @@
 #include <engine/core/Profiling.hpp>
 #include <engine/scene/AuthoredAffordance.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/Tagging.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
 #include <engine/script/AffordanceService.hpp>
 #include <engine/script/DataScriptExecutor.hpp>
@@ -1666,6 +1667,41 @@ namespace engine::script {
 			// they usually explain.
 			ENGINE_PROFILE_CAT("script character states", core::ProfileCategory::Script);
 			note(PumpCharacterStates(State, CharacterStateCursor));
+		}
+		{
+			// `CollectionService`'s tag edges, after the tree so a handler
+			// finds the instance where its tree signals already put it.
+			ENGINE_PROFILE_CAT("script tags", core::ProfileCategory::Script);
+			for (const scene::TagChange &change : scene::TakeTagChanges(Store, TagChangeCursor)) {
+				const std::string_view tag = change.Tag.Text();
+				switch (change.Kind) {
+				case scene::TagChangeKind::InstanceAdded:
+				case scene::TagChangeKind::InstanceRemoved:
+					// A handler earlier in this loop may have destroyed it.
+					if (!Store.Alive(change.Instance)) break;
+					PushInstanceValue(State, change.Instance);
+					note(FireSignal(
+						State,
+						change.Kind == scene::TagChangeKind::InstanceAdded ? SignalKind::CollectionInstanceAdded
+																		   : SignalKind::CollectionInstanceRemoved,
+						ecs::NULL_ENTITY,
+						1,
+						change.Tag
+					));
+					break;
+				case scene::TagChangeKind::TagRegistered:
+				case scene::TagChangeKind::TagReleased:
+					lua_pushlstring(State, tag.data(), tag.size());
+					note(FireSignal(
+						State,
+						change.Kind == scene::TagChangeKind::TagRegistered ? SignalKind::CollectionTagAdded
+																		   : SignalKind::CollectionTagRemoved,
+						ecs::NULL_ENTITY,
+						1
+					));
+					break;
+				}
+			}
 		}
 		{
 			// **Still inside step 2 - "what the previous barrier recorded" -

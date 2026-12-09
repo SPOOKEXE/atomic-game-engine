@@ -21,10 +21,9 @@
 // two ways - which is what the file header claimed before there was a layer
 // that could make it true in both languages.
 //
-// **`Tags` is a `BasePart` component**, so tagging a bare container answers
-// `false` rather than raising - the same answer `Instance:AddTag` gives, for
-// the same reason it gives it. Which classes can be tagged is `scene`'s
-// decision and this service does not get a vote.
+// **Any instance can be tagged.** `scene::AddTag` gives an instance its `Tags`
+// component the first time it is tagged, and answers `false` only for a full
+// table - the same answer `Instance:AddTag` gives, for the same reason.
 //
 // **Every list is sorted, and the two orders are different because the two
 // questions are.** Names sort by text. Instances sort by entity id, which is a
@@ -33,28 +32,18 @@
 // adding an unrelated component to one tagged part would reorder a list the
 // scene laying itself out from had no reason to expect to move.
 //
-// --- why there is no `GetInstanceAddedSignal` -------------------------------
+// --- the signals ----------------------------------------------------------
 //
-// **Because nothing can fire it honestly, and a signal that never fires reads
-// as a broken engine rather than as a missing feature** - the trade `v0.5`
-// records for `Heartbeat` and `PumpGuiEvents` for `InputObject`.
+// `scene::AddTag`, `RemoveTag` and `RegisterTag` append each edge to the
+// table's own bounded log, and each runtime reads it past its own cursor at the
+// barrier, after the tree signals. `GetInstanceAddedSignal(tag)` is one
+// `SignalKind` filtered by the tag name on the connection, which is how
+// `GetPropertyChangedSignal` and `OpenChannel` already work.
 //
-// `SignalTable` could carry it: the key is a kind and a subject, and the tag
-// name would ride on `Connection::Property` exactly as `PropertyChanged`'s
-// does. What is missing is the other end. A tag is added by writing a bit into
-// a `Tags` mask, and `scene::AddTag` records nothing - there is no queue like
-// `ecs::TreeChange` for the barrier to drain, and `Store::OnChanged<Tags>`,
-// which `AddTag`'s `GetMutable` write would trip once something observed the
-// component, says an instance's tags changed without saying *which* tag
-// changed or in which direction.
-// Recovering that needs the previous mask, and a copy of every mask kept here
-// is the state `script/AGENTS.md` says this façade must never acquire.
-//
-// So closing it is a `scene` change: `AddTag`/`RemoveTag` record a
-// `(entity, tag, added)` row the way `ObserveTree` records a reparent, and a
-// `PumpTags` beside `PumpTree` delivers them at the barrier. That also fixes
-// the hole a diff here could never see - a system writing `Tags::Mask`
-// directly, which is what `Part.cpp`'s tag-list property does.
+// **Only edits this machine made are heard.** A replica receives masks in
+// deltas, which do not pass through `AddTag`, and a mask restored by an editor
+// undo is a component write. An instance destroyed before the barrier fires
+// nothing, because a signal cannot carry a destroyed instance.
 //
 // @tier L9 · shared
 
@@ -178,10 +167,9 @@ namespace engine::script {
 
 		// `CollectionService:GetTags(instance)` -> `{ string }`
 		//
-		// Empty for an instance whose class has no `Tags` component, which is
-		// everything that is not a `BasePart`, and empty for a world nothing
-		// has tagged. Both are "this instance carries nothing", which is what
-		// was asked.
+		// Empty for an instance never tagged and for a world nothing has
+		// tagged. Both are "this instance carries nothing", which is what was
+		// asked.
 		void ServiceGetTags(ScriptCall &call) {
 			const ecs::Entity instance = call.AsInstance(0);
 			const ecs::Store &store = call.World();
@@ -202,35 +190,51 @@ namespace engine::script {
 		// `CollectionService:GetAllTags()` -> `{ string }`
 		//
 		// Every name this world has registered, including one nothing carries:
-		// a bit is never freed, so a tag added and removed again is still a
-		// name the table holds. Reporting only the tags in use would mean
-		// walking every row to answer a question about the table.
+		// a name stays until a full table reclaims its slot, so a tag added and
+		// removed again is usually still listed. Reporting only the tags in use
+		// would mean walking every row to answer a question about the table.
 		void ServiceGetAllTags(ScriptCall &call) {
 			const scene::TagTable *table = call.World().Resource<scene::TagTable>();
 			if (table == nullptr) {
 				call.ReturnStrings({});
 				return;
 			}
-			ReturnSortedNames(call, table->Names);
+			ReturnSortedNames(call, table->Registered());
 		}
 
-		constexpr std::array<ServiceMethod, 6> COLLECTION_METHODS{{
+		// `CollectionService:GetInstanceAddedSignal(tag)`
+		void ServiceGetInstanceAddedSignal(ScriptCall &call) {
+			call.ReturnSignal(SignalKind::CollectionInstanceAdded, core::Name(call.AsString(0)));
+		}
+
+		// `CollectionService:GetInstanceRemovedSignal(tag)`
+		void ServiceGetInstanceRemovedSignal(ScriptCall &call) {
+			call.ReturnSignal(SignalKind::CollectionInstanceRemoved, core::Name(call.AsString(0)));
+		}
+
+		constexpr std::array<ServiceMethod, 8> COLLECTION_METHODS{{
 			{"AddTag", ServiceAddTag},
 			{"RemoveTag", ServiceRemoveTag},
 			{"HasTag", ServiceHasTag},
 			{"GetTagged", ServiceGetTagged},
 			{"GetTags", ServiceGetTags},
 			{"GetAllTags", ServiceGetAllTags},
+			{"GetInstanceAddedSignal", ServiceGetInstanceAddedSignal},
+			{"GetInstanceRemovedSignal", ServiceGetInstanceRemovedSignal},
+		}};
+
+		constexpr std::array<ServiceSignal, 2> COLLECTION_SIGNALS{{
+			{"TagAdded", SignalKind::CollectionTagAdded},
+			{"TagRemoved", SignalKind::CollectionTagRemoved},
 		}};
 	}
 
 	const ServiceSurface &CollectionServiceSurface() {
-		// No signals. The file header says what firing one honestly would take
-		// and why a signal that never fires is worse than an absent one.
 		static const ServiceSurface SURFACE = [] {
 			ServiceSurface surface;
 			surface.Name = "CollectionService";
 			surface.Methods = COLLECTION_METHODS;
+			surface.Signals = COLLECTION_SIGNALS;
 			return surface;
 		}();
 		return SURFACE;

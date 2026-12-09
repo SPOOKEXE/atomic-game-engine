@@ -4830,15 +4830,14 @@ declare interface DataSceneService {
 
 // What carries a tag, which is the half `Instance.AddTag` cannot answer.
 //
-// No `GetInstanceAddedSignal`: nothing records that a tag changed, so a signal
-// here would never fire, and one that never fires reads as a broken engine.
+// The signals fire at the next frame barrier for edits made on this machine,
+// matching the Luau half.
 declare interface CollectionService {
-	// False when the instance carries no tags and when this world's thirty-two
-	// tags are all spoken for.
+	// False only when this world's thirty-two tags are all held by something.
 	AddTag(instance: Instance, tag: string): boolean;
 
 	// The tag's name stays registered afterwards, so `GetAllTags` still lists
-	// one nothing carries.
+	// one nothing carries, until a full table reclaims it.
 	RemoveTag(instance: Instance, tag: string): boolean;
 	HasTag(instance: Instance, tag: string): boolean;
 
@@ -4848,6 +4847,17 @@ declare interface CollectionService {
 
 	GetTags(instance: Instance): string[];
 	GetAllTags(): string[];
+
+	GetInstanceAddedSignal(tag: string): InstanceSignal;
+	GetInstanceRemovedSignal(tag: string): InstanceSignal;
+	readonly TagAdded: TagSignal;
+	readonly TagRemoved: TagSignal;
+}
+
+// `CollectionService.TagAdded` and `TagRemoved`, called with the tag's name.
+declare interface TagSignal {
+	Connect(handler: (tag: string) => void): RBXScriptConnection;
+	Once(handler: (tag: string) => void): RBXScriptConnection;
 }
 
 // JSON, a GUID and a URL escape - and **no `RequestAsync`, `GetAsync` or

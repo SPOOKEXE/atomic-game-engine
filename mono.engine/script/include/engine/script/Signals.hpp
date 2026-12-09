@@ -425,6 +425,33 @@ namespace engine::script {
 		//
 		// @since v0.26
 		HumanoidRunning,
+
+		// `CollectionService:GetInstanceAddedSignal(tag)` - an instance gained
+		// the tag. No subject; the connection carries the tag name and the
+		// handler is called with the instance. Fired at the barrier from
+		// `scene::TagTable::Changes`.
+		//
+		// @since v0.26
+		CollectionInstanceAdded,
+
+		// `CollectionService:GetInstanceRemovedSignal(tag)` - an instance lost
+		// the tag. Shaped as `CollectionInstanceAdded`. Not fired for an
+		// instance destroyed before the barrier.
+		//
+		// @since v0.26
+		CollectionInstanceRemoved,
+
+		// `CollectionService.TagAdded(tag)` - a name took a slot in the
+		// world's tag table.
+		//
+		// @since v0.26
+		CollectionTagAdded,
+
+		// `CollectionService.TagRemoved(tag)` - a name nothing used gave its
+		// slot back.
+		//
+		// @since v0.26
+		CollectionTagRemoved,
 	};
 
 	// Whether a tree change is a player arriving in or leaving the `Players`

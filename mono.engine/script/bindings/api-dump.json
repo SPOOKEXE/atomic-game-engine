@@ -3132,10 +3132,14 @@
 			"members": [
 				{"kind":"method","name":"AddTag","parameters":[{"name":"instance","type":"Instance"},{"name":"tag","type":"string"}],"returns":"boolean"},
 				{"kind":"method","name":"GetAllTags","parameters":[],"returns":"{string}"},
+				{"kind":"method","name":"GetInstanceAddedSignal","parameters":[{"name":"tag","type":"string"}],"returns":"InstanceSignal"},
+				{"kind":"method","name":"GetInstanceRemovedSignal","parameters":[{"name":"tag","type":"string"}],"returns":"InstanceSignal"},
 				{"kind":"method","name":"GetTagged","parameters":[{"name":"tag","type":"string"}],"returns":"{Instance}"},
 				{"kind":"method","name":"GetTags","parameters":[{"name":"instance","type":"Instance"}],"returns":"{string}"},
 				{"kind":"method","name":"HasTag","parameters":[{"name":"instance","type":"Instance"},{"name":"tag","type":"string"}],"returns":"boolean"},
-				{"kind":"method","name":"RemoveTag","parameters":[{"name":"instance","type":"Instance"},{"name":"tag","type":"string"}],"returns":"boolean"}
+				{"kind":"method","name":"RemoveTag","parameters":[{"name":"instance","type":"Instance"},{"name":"tag","type":"string"}],"returns":"boolean"},
+				{"kind":"event","name":"TagAdded","type":"TagSignal","parameters":[{"name":"tag","type":"string"}]},
+				{"kind":"event","name":"TagRemoved","type":"TagSignal","parameters":[{"name":"tag","type":"string"}]}
 			],
 			"tags": ["Service"]
 		},
@@ -3931,6 +3935,14 @@
 				{"kind":"property","name":"Condensation","type":"number","writable":true},
 				{"kind":"property","name":"EffectiveDistance","type":"number","writable":true},
 				{"kind":"property","name":"Rain","type":"number","writable":true}
+			]
+		},
+		{
+			"name": "TagSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(tag: string) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(tag: string) -> ()"}],"returns":"RBXScriptConnection"}
 			]
 		},
 		{

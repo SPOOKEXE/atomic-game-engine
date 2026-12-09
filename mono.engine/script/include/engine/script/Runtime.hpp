@@ -1273,6 +1273,9 @@ namespace engine::script {
 		// The next `scene::CharacterStateEvents` sequence this runtime has not
 		// delivered. The log holds one tick, as the animation log does.
 		uint64_t CharacterStateCursor = 0;
+		// The next `scene::TagTable::Changes` sequence this runtime has not
+		// delivered. Starts at the log's end when the runtime is made.
+		uint64_t TagChangeCursor = 1;
 		// True until a world swap makes this runtime's state non-discardable.
 		bool WorldSwapDiscardable = true;
 
