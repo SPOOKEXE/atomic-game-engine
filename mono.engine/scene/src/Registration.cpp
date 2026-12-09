@@ -1991,8 +1991,9 @@ namespace engine::scene {
 			 "that does not tick. Never saved, replicated or observed.",
 			 true},
 			{"scene.AnimationTrack",
-			 "One clip playing on one animator: its play head, speed, current and target weight, fade time, "
-			 "loop count, priority, loop flag, blend mode, and whether it is running or stopping."},
+			 "One clip playing on one animator: its play head, speed, current and target weight, fade time "
+			 "and time left in the fade, loop count, priority, loop flag, blend mode, and whether it is "
+			 "running or stopping."},
 			{"scene.AnimationTrackLayer",
 			 "A track's optional bone mask (saved bone names and their revision) and sync group, on tracks "
 			 "that use either."},

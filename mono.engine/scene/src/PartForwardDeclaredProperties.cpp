@@ -152,7 +152,7 @@ namespace engine::scene::part_detail {
 		{"Speed", "Play rate as a multiple of real time; negative plays backwards."},
 		{"WeightCurrent", "How much of this track reaches the pose right now, 0 to 1."},
 		{"WeightTarget", "The weight the track fades towards, 0 to 1."},
-		{"FadeTime", "How long the current fade takes, in seconds; 0 snaps."},
+		{"FadeTime", "How long the current fade takes, in seconds, from whatever weight it starts; 0 snaps."},
 		{"Looped", "Wraps the play head at the end of the clip."},
 		{"IsPlaying", "Whether the play head is advancing."},
 		{"Priority", "Which layer the track's channels land on; higher layers win."},

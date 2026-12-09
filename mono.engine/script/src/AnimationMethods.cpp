@@ -162,16 +162,16 @@ namespace engine::script {
 	}
 
 	void AnimationTrackAdjustWeight(ScriptCall &call) {
-		scene::AnimationTrack track = RequireAnimationTrack(call, "AdjustWeight");
+		RequireAnimationTrack(call, "AdjustWeight");
 		RequireAnimationOwnership(call, call.Subject());
 		const double weight = call.AsNumber(0);
 		if (!std::isfinite(weight)) {
 			call.Raise("AdjustWeight: weight must be finite");
 		}
 		const double fade = OptionalAnimationNumber(call, 1, DEFAULT_FADE_SECONDS, "AdjustWeight");
-		track.WeightTarget = std::clamp(static_cast<float>(weight), 0.0f, 1.0f);
-		track.FadeTime = std::max(static_cast<float>(fade), 0.0f);
-		call.World().Set(call.Subject(), track);
+		(void)scene::AdjustAnimationTrackWeight(
+			call.World(), call.Subject(), static_cast<float>(weight), static_cast<float>(fade)
+		);
 	}
 
 	void AnimationTrackGetMarkerReachedSignal(ScriptCall &call) {

@@ -143,15 +143,45 @@ namespace engine::scene {
 			next.TimePosition = wrapped >= length || !std::isfinite(wrapped) ? 0.0f : wrapped;
 		}
 
-		// The fade half of a step, and the stop it may finish.
+		// Points a track's fade at `target` over `fadeTime` seconds. A new
+		// target, or `restart`, starts a fade from the current weight; the
+		// target already being faded to keeps its progress, so a caller that
+		// sends the same target every tick still arrives on time.
+		void RetargetFade(AnimationTrack &track, float target, float fadeTime, bool restart) {
+			if (!restart && target == track.WeightTarget) {
+				return;
+			}
+			track.WeightTarget = target;
+			track.FadeTime = fadeTime;
+			track.FadeRemaining = fadeTime;
+		}
+
+		// The fade half of a step, and the stop it may finish. Weight covers
+		// the rest of the way to its target over the fade's remaining time,
+		// so a whole fade takes `FadeTime` whatever weight it started from.
 		void FadeTrack(AnimationTrack &next, ecs::Entity entity, float delta, AnimationEvents *events) {
 			const float target = std::clamp(next.WeightTarget, 0.0f, 1.0f);
 			if (next.FadeTime <= 0.0f || !std::isfinite(next.FadeTime)) {
 				next.Weight = target;
+				next.FadeRemaining = 0.0f;
+			} else if (next.Weight == target) {
+				next.FadeRemaining = 0.0f;
 			} else {
-				const float step = delta / next.FadeTime;
-				next.Weight = next.Weight < target ? std::min(next.Weight + step, target)
-												   : std::max(next.Weight - step, target);
+				// A target written straight to the row has no fade started for
+				// it, and fades from here over the whole fade time.
+				if (!(next.FadeRemaining > 0.0f) || !std::isfinite(next.FadeRemaining)) {
+					next.FadeRemaining = next.FadeTime;
+				}
+				next.FadeRemaining = std::min(next.FadeRemaining, next.FadeTime);
+				// Within a ten-thousandth of the fade, so float error in the
+				// running remainder never leaves a sliver for one more tick.
+				if (next.FadeRemaining - delta <= next.FadeTime * 1e-4f) {
+					next.Weight = target;
+					next.FadeRemaining = 0.0f;
+				} else {
+					next.Weight += (target - next.Weight) * (delta / next.FadeRemaining);
+					next.FadeRemaining -= delta;
+				}
 			}
 			next.Weight = std::clamp(next.Weight, 0.0f, 1.0f);
 			if (next.Stopping && next.Weight <= 0.0f) {
@@ -343,10 +373,14 @@ namespace engine::scene {
 		if (!next.Playing) {
 			next.Weight = 0.0f;
 		}
+		RetargetFade(
+			next,
+			std::isfinite(weight) ? std::clamp(weight, 0.0f, 1.0f) : 1.0f,
+			std::isfinite(fadeTime) ? std::max(fadeTime, 0.0f) : 0.0f,
+			!next.Playing
+		);
 		next.Playing = true;
 		next.Stopping = false;
-		next.FadeTime = std::isfinite(fadeTime) ? std::max(fadeTime, 0.0f) : 0.0f;
-		next.WeightTarget = std::isfinite(weight) ? std::clamp(weight, 0.0f, 1.0f) : 1.0f;
 		next.Speed = std::isfinite(speed) ? speed : 1.0f;
 		store.Set(track, next);
 		return true;
@@ -362,8 +396,23 @@ namespace engine::scene {
 		}
 		AnimationTrack next = *held;
 		next.Stopping = true;
-		next.WeightTarget = 0.0f;
-		next.FadeTime = std::isfinite(fadeTime) ? std::max(fadeTime, 0.0f) : 0.0f;
+		RetargetFade(next, 0.0f, std::isfinite(fadeTime) ? std::max(fadeTime, 0.0f) : 0.0f, false);
+		store.Set(track, next);
+		return true;
+	}
+
+	bool AdjustAnimationTrackWeight(ecs::Store &store, ecs::Entity track, float weight, float fadeTime) {
+		const AnimationTrack *held = store.Get<AnimationTrack>(track);
+		if (held == nullptr) {
+			return false;
+		}
+		AnimationTrack next = *held;
+		RetargetFade(
+			next,
+			std::isfinite(weight) ? std::clamp(weight, 0.0f, 1.0f) : next.WeightTarget,
+			std::isfinite(fadeTime) ? std::max(fadeTime, 0.0f) : 0.0f,
+			false
+		);
 		store.Set(track, next);
 		return true;
 	}
@@ -473,8 +522,8 @@ namespace engine::scene {
 		size_t changed = 0;
 		const auto commit = [&](ecs::Entity entity, const AnimationTrack &held, const AnimationTrack &next) {
 			const bool moved = next.TimePosition != held.TimePosition || next.Weight != held.Weight ||
-							   next.Playing != held.Playing || next.Stopping != held.Stopping ||
-							   next.LoopCount != held.LoopCount;
+							   next.FadeRemaining != held.FadeRemaining || next.Playing != held.Playing ||
+							   next.Stopping != held.Stopping || next.LoopCount != held.LoopCount;
 			if (moved) {
 				store.Set(entity, next);
 				changed++;

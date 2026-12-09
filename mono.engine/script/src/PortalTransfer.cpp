@@ -529,7 +529,8 @@ namespace engine::script {
 			} else {
 				if (!std::isfinite(value.TimePosition) || !std::isfinite(value.Speed) ||
 					!std::isfinite(value.Weight) || !std::isfinite(value.WeightTarget) ||
-					!std::isfinite(value.FadeTime) || value.Weight < 0 || value.Weight > 1 ||
+					!std::isfinite(value.FadeTime) || !std::isfinite(value.FadeRemaining) ||
+					value.FadeRemaining < 0 || value.Weight < 0 || value.Weight > 1 ||
 					value.WeightTarget < 0 || value.WeightTarget > 1 || value.FadeTime < 0 ||
 					value.Priority > scene::AnimationPriority::Override)
 					reader.Fail();
