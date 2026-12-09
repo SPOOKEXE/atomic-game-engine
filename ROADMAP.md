@@ -239,6 +239,7 @@ PHYSICS:
 - [_] Physics, spatial-cast and raycast to extreme (docs/system-plans/extreme-physics-streaming-spatial.md)
 - [_] World / scene management (docs/system-plans/world-streaming.md)
 - [_] Consider `Augmented Vertex Block Descent (AVBD) https://graphics.cs.utah.edu/research/projects/avbd/` as the physics runtime and then attach the other items on top or as part of it.
+- [_] Cloth trampoline: bricks fired at a sheet held on all four sides (ClothBench's `trampoline` station, `polish.md` Test scenes) pass through it and the sheet overstretches (bench: up to 35 of 92 bricks through, largest link stretch 461%). Recreated as the hidden scene test `bricks fired at a trampoline from all sides never pass through it` (`mono.engine/deform/tests/ClothSystem.cpp`, tag `[.trampoline]`): XPBD 32 bricks through and 435% stretch, VBD 30 through and 1958%. Run it optimised with `cmake --build --preset release-tests --target test_deform` then `.cache/build/release-tests/tests/test_deform "[trampoline]"` (about 80 s). Done when no brick passes through untorn, the largest link stretch stays under 5% and the heap rests on the sheet, under both solvers; then unhide the test.
 
 WEATHER (docs/system-plans/weather-system.md):
 - [_] Native tornado field source (analytical vortex publishing wind, pressure and condensation) so TornadoSim combines `CloudCompute`, `Volume`, `GpuParticleField` and `PhysicalParticleField` instead of its scripted `StormField`.
