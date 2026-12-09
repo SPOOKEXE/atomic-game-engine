@@ -1238,13 +1238,12 @@ namespace engine::render {
 		SDL_GPUSampler *RefractionSampler = nullptr;
 
 		// The ground grid, drawn in the transparent pass. See `grid.frag`: a
-		// fullscreen triangle that finds the ground plane per pixel and writes
-		// its own `gl_FragDepth`, so the hardware depth test is what hides it
-		// behind a wall. Null when the shader failed to build, which disables
-		// the grid and nothing else.
+		// fullscreen triangle that finds the ground plane per pixel and draws
+		// over opaque parts with no depth test. Null when the shader failed to
+		// build, which disables the grid and nothing else.
 		SDL_GPUGraphicsPipeline *GridPipeline = nullptr;
 		SDL_GPUGraphicsPipeline *HdrGridPipeline = nullptr;
-		// Grid-only composition reads the immutable colour and depth in one draw.
+		// Grid-only composition reads the immutable colour in one draw.
 		SDL_GPUGraphicsPipeline *HdrGridCompositePipeline = nullptr;
 
 		// --- shader variants --------------------------------------------------

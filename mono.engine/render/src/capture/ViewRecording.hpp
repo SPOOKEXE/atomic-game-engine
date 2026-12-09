@@ -541,7 +541,7 @@ namespace engine::render {
 			bool storeDepth = false
 		);
 
-		// Draws the requested editor grid after opaque depth, using this capture's camera and clip.
+		// Draws the requested editor grid over the opaque world, using this capture's camera and clip.
 		void DrawGroundGrid(
 			SDL_GPURenderPass *pass,
 			const glm::mat4 &viewProjection,

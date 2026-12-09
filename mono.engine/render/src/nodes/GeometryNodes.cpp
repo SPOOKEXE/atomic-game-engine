@@ -1469,7 +1469,7 @@ namespace engine::render {
 		const SDL_Rect scissor{0, 0, static_cast<int>(sceneWidth), static_cast<int>(sceneHeight)};
 		SDL_SetGPUScissor(pass, &scissor);
 
-		// The grid shares opaque depth and precedes every transparent draw.
+		// The grid overlays opaque parts and precedes every transparent draw.
 		recording.DrawGroundGrid(pass, matrices.ViewProjection, visibilityCameraFrame, worldTarget);
 
 		if (plainTransparent > 0 || drawInterface || particleCount > 0 || ribbonCount > 0) {

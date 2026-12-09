@@ -19,8 +19,8 @@ namespace engine::render {
 	// the studio shows one world in several panels - a replica panel beside
 	// an authored one - so a grid wired into the graph would appear in the
 	// panel that exists to show exactly what a player sees. `Renderer`
-	// draws it as one triangle at the head of the transparent pass, which
-	// already has the depth attached; `grid.frag` carries the rest.
+	// draws it as one triangle at the head of the transparent pass with no
+	// depth test, so it shows over opaque parts; `grid.frag` carries the rest.
 	//
 	// @since v0.19
 	struct GroundGrid {

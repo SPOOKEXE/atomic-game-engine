@@ -790,24 +790,7 @@ namespace engine::render {
 	) {
 		if (!source.IsValid() || !target.IsValid() || source.Texture == target.Texture ||
 			source.Format != target.Format || source.Width != target.Width ||
-			source.Height != target.Height || target.Width != SceneWidth || target.Height != SceneHeight ||
-			DepthTarget.texture == nullptr || DepthTarget.texture == source.Texture ||
-			DepthTarget.texture == target.Texture)
-			return false;
-		// UNORM depth quantizes the written fragment depth before the hardware
-		// comparison. Keep that path until an equally precise manual test exists.
-		if (State->DepthFormat != SDL_GPU_TEXTUREFORMAT_D32_FLOAT) return false;
-		uint32_t depthWidth = State->DepthWidth;
-		uint32_t depthHeight = State->DepthHeight;
-		SDL_GPUTexture *depth = State->DepthTexture;
-		if (Offscreen) {
-			if (Request.TargetSlot >= State->SceneSlots.size()) return false;
-			const auto &slot = State->SceneSlots[Request.TargetSlot];
-			depthWidth = slot.DepthWidth;
-			depthHeight = slot.DepthHeight;
-			depth = slot.Depth;
-		}
-		if (depth != DepthTarget.texture || depthWidth < target.Width || depthHeight < target.Height)
+			source.Height != target.Height || target.Width != SceneWidth || target.Height != SceneHeight)
 			return false;
 		// Normalized attachments clamp source colour and blend factors before
 		// blending. Keep their hardware path for authored values outside 0..1.
@@ -828,7 +811,6 @@ namespace engine::render {
 		uniforms.AxisZ = {grid.AxisZ.R, grid.AxisZ.G, grid.AxisZ.B, grid.AxisAlpha};
 		const std::array bindings{
 			SDL_GPUTextureSamplerBinding{source.Texture, State->SurfaceSampler},
-			SDL_GPUTextureSamplerBinding{DepthTarget.texture, State->SurfaceSampler},
 		};
 		EnterNamedPass(name);
 		SDL_GPUColorTargetInfo attachment{};
@@ -857,9 +839,7 @@ namespace engine::render {
 		const uint64_t colourBytes =
 			SDL_CalculateGPUTextureFormatSize(target.Format, target.Width, target.Height, 1);
 		// Logical input payload, not a measurement of device memory traffic.
-		core::Metrics::Count(
-			"render.grid_composite.input_bytes", colourBytes + uint64_t(target.Width) * target.Height * 4
-		);
+		core::Metrics::Count("render.grid_composite.input_bytes", colourBytes);
 		core::Metrics::Count("render.grid_composite.write_bytes", colourBytes);
 		return true;
 	}

@@ -760,11 +760,9 @@ namespace engine::render {
 			}
 		}
 
-		// **The grid, which is the transparent state with no vertex input.** It
-		// blends like a transparent surface, tests depth like one and writes
-		// none - the difference is that its geometry is a fullscreen triangle
-		// and its depth comes from the fragment shader rather than from a
-		// vertex. `grid.frag` carries why that is the whole feature.
+		// **The grid, which is the transparent state with no vertex input and
+		// no depth test.** It blends like a transparent surface and writes no
+		// depth, but draws over every opaque part. `grid.frag` carries why.
 		{
 			SDL_GPUShader *gridFragment = LoadShader("grid.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1);
 			if (gridFragment == nullptr) {
@@ -778,6 +776,8 @@ namespace engine::render {
 				// No vertex buffer: the triangle is three indices, exactly as
 				// every other fullscreen pass in this file draws it.
 				grid.vertex_input_state = SDL_GPUVertexInputState{};
+				grid.depth_stencil_state.enable_depth_test = false;
+				grid.depth_stencil_state.enable_depth_write = false;
 
 				GridPipeline = graphics("GridPipeline", &grid);
 				if (GridPipeline == nullptr) {
@@ -798,7 +798,7 @@ namespace engine::render {
 
 		// Grid-only tails blend into a new image without copying their input first.
 		if (hdrSupported) {
-			auto *fragment = LoadShader("grid-composite.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1);
+			auto *fragment = LoadShader("grid-composite.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
 			if (fragment != nullptr) {
 				SDL_GPUColorTargetDescription target{};
 				target.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
