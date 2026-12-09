@@ -19,6 +19,7 @@
 #include <engine/scene/characters/Intent.hpp>
 #include <engine/scene/characters/RootMotion.hpp>
 #include <engine/scene/environment/Gravity.hpp>
+#include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/script/CharacterController.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/Runtime.hpp>
@@ -356,6 +357,7 @@ namespace engine::script {
 		};
 		const uint64_t tick = store.Time().Tick;
 		std::vector<Due> due;
+		std::vector<ecs::Entity> riding;
 		// A character in storage (a template rig under ReplicatedStorage,
 		// ServerStorage or StarterPlayer) is not simulated, so it does not step.
 		store.Query<scene::Humanoid>().Without<scene::OutsideWorld>().Each([&](ecs::Entity row,
@@ -365,8 +367,13 @@ namespace engine::script {
 			(void)scene::ClampHealth(humanoid);
 			if (!humanoid.Enabled) return;
 			const ecs::Entity root = humanoid.RootPart == ecs::NULL_ENTITY ? row : humanoid.RootPart;
-			// A rider parked in a wormhole throat is moved by the throat.
-			if (!store.Has<scene::Simulated>(root) || !store.Has<scene::Collider>(root)) return;
+			// A rider parked in a wormhole throat is moved by the throat. Its
+			// ticks there are not owed: the first step out covers one tick,
+			// not every tick it rode.
+			if (!store.Has<scene::Simulated>(root) || !store.Has<scene::Collider>(root)) {
+				if (store.Has<scene::WormholeRider>(root)) riding.push_back(row);
+				return;
+			}
 			Due character{row, root};
 			if (const scene::CharacterFidelity *fidelity = scene::FidelityOf(store, row)) {
 				character.Ticks = std::min(scene::StepTicksDue(*fidelity, row, tick), MAXIMUM_STEP_TICKS);
@@ -375,6 +382,10 @@ namespace engine::script {
 			}
 			due.push_back(character);
 		});
+
+		for (const ecs::Entity row : riding)
+			if (scene::CharacterFidelity *fidelity = store.GetMutable<scene::CharacterFidelity>(row))
+				fidelity->LastStepTick = tick;
 
 		const float fixed = static_cast<float>(store.Time().Delta);
 		size_t stepped = 0;
