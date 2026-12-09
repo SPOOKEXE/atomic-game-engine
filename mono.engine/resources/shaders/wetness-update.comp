@@ -29,7 +29,7 @@ layout(set = 2, binding = 0) uniform Step {
 	vec4 Timing;
 	// xy the image size, z the frame (for the rounding), w unused.
 	uvec4 Size;
-} step;
+} update;
 
 uint Mix(uint value) {
 	value ^= value >> 16u;
@@ -52,7 +52,7 @@ float RoundHalf(float value, uint seed) {
 
 void main() {
 	ivec2 texel = ivec2(gl_GlobalInvocationID.xy);
-	ivec2 size = ivec2(step.Size.xy);
+	ivec2 size = ivec2(update.Size.xy);
 	if (texel.x >= size.x || texel.y >= size.y) return;
 	vec4 inputs = texelFetch(inputsImage, texel, 0);
 	if (inputs.w < 0.5) {
@@ -76,13 +76,13 @@ void main() {
 		inputs = borrowed;
 	}
 	vec4 state = imageLoad(stateImage, texel);
-	if (step.Timing.w > 0.5 || state.w < 0.0) state = vec4(0.0);
+	if (update.Timing.w > 0.5 || state.w < 0.0) state = vec4(0.0);
 
-	float seconds = max(step.Timing.x, 0.0);
+	float seconds = max(update.Timing.x, 0.0);
 	float exposure = clamp(inputs.x, 0.0, 1.0);
-	float fill = step.Rates.x * exposure;
+	float fill = update.Rates.x * exposure;
 	// A full soak drinks no more.
-	float dry = step.Rates.y, soakDry = step.Rates.z, absorb = step.Rates.w * (1.0 - clamp(state.y, 0.0, 1.0));
+	float dry = update.Rates.y, soakDry = update.Rates.z, absorb = update.Rates.w * (1.0 - clamp(state.y, 0.0, 1.0));
 	// Film and soak, exact for inputs held over the step.
 	float k = fill + dry + absorb;
 	float steady = fill / k;
@@ -94,9 +94,9 @@ void main() {
 	float film = steady + offset * filmDecay;
 	float soak = state.y * soakDecay + absorb * (steady * (1.0 - soakDecay) / soakDry + offset * overlap);
 	// Drops follow what lands while it lands, and evaporate as the film dries.
-	float arriving = exposure * step.Timing.y;
+	float arriving = exposure * update.Timing.y;
 	float target = clamp(arriving, 0.0, 1.0);
-	float relax = target >= state.z || arriving > 0.01 ? step.Timing.z : dry;
+	float relax = target >= state.z || arriving > 0.01 ? update.Timing.z : dry;
 	float drops = target + (state.z - target) * exp(-relax * seconds);
 	float clock = arriving > 0.01 ? 0.0 : min(state.w + seconds, 4096.0);
 	// Strokes, after the step.
@@ -110,7 +110,7 @@ void main() {
 	film *= 1.0 - wipe;
 	drops *= 1.0 - wipe;
 
-	uint seed = (uint(texel.x) * 1973u + uint(texel.y) * 9277u + step.Size.z * 26699u) | 1u;
+	uint seed = (uint(texel.x) * 1973u + uint(texel.y) * 9277u + update.Size.z * 26699u) | 1u;
 	imageStore(
 		stateImage,
 		texel,
