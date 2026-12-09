@@ -991,8 +991,8 @@ format-check:
 #
 # `mono.vendor/` is out for `format-check`'s reason: their code, their style.
 # `mono.tools/emdash/` is out because one file in it holds a planted em dash on
-# purpose, and `.claude/RESUME.md` is out because Claude Code writes it and would
-# put the character straight back.
+# purpose, and `.claude/` is out because it holds agent skills and Claude Code
+# state written elsewhere, which would put the character straight back.
 #
 # **The seven files agents may not edit are in scope, and that is the point.**
 # `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `README.md` and the three
@@ -1021,8 +1021,7 @@ em-dash-check:
     mapfile -t files < <(
         git ls-files -c -o --exclude-standard -- \
             '*.cpp' '*.hpp' '*.luau' '*.ts' '*.cmake' '*.md' '*CMakeLists.txt' '*Justfile' \
-        | grep -Ev '^(mono\.vendor/|mono\.tools/emdash/)' \
-        | grep -Fxv '.claude/RESUME.md' \
+        | grep -Ev '^(mono\.vendor/|mono\.tools/emdash/|\.claude/)' \
         | while IFS= read -r file; do
             # A tracked path deleted in the worktree remains in `git ls-files`
             # until the change is staged. It has no prose left to inspect.

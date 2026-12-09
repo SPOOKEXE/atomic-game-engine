@@ -38,7 +38,7 @@ build_tool() {
 dash=$(printf '\xe2\x80\x94')
 for file in "${staged[@]}"; do
     case "$file" in
-        mono.vendor/* | mono.tools/emdash/* | .claude/RESUME.md) continue ;;
+        mono.vendor/* | mono.tools/emdash/* | .claude/*) continue ;;
         *.cpp | *.hpp | *.luau | *.ts | *.cmake | *.md | *CMakeLists.txt | *Justfile) ;;
         *) continue ;;
     esac
