@@ -315,7 +315,15 @@ TEST_CASE("the format is sniffed from the bytes", "[bake][image]") {
 	CHECK(ImageFormatOfBytes(Bytes(PNG_RGB)) == ImageFormat::Png);
 	CHECK(ImageFormatOfBytes(Bytes(BMP_TOP_DOWN)) == ImageFormat::Bmp);
 
+	CHECK(ImageFormatOfBytes(Bytes(JPEG_444)) == ImageFormat::Jpeg);
+	CHECK(ImageFormatOfBytes(Bytes(JPEG_GREY)) == ImageFormat::Jpeg);
+
 	CHECK(ImageFormatOfBytes(TinyGif()) == ImageFormat::Gif);
+	CHECK(engine::bake::Describe(ImageFormat::Gif) == "gif");
+	// GIF87a too - the version changes nothing this decoder does.
+	std::vector<std::byte> older = TinyGif();
+	older[4] = static_cast<std::byte>('7');
+	CHECK(ImageFormatOfBytes(older) == ImageFormat::Gif);
 
 	// A file called `.png` that is a BMP is an ordinary art-pipeline accident,
 	// and the signature is what makes it a non-event.
@@ -436,39 +444,25 @@ TEST_CASE("hostile image bytes leave a prior result untouched", "[.][sandbox][fu
 	}
 }
 
-TEST_CASE("a bottom-up bitmap comes out the right way up", "[bake][image]") {
+TEST_CASE("a twenty-four bit bitmap decodes opaque and upright whichever way its rows run", "[bake][image]") {
 	// The classic BMP bug, and it is invisible in a symmetrical test image.
-	const TextureData image = Decoded(BMP_BOTTOM_UP);
-
-	CHECK(At(image, 0, 0) == Pixel{255, 0, 0, 255});
-	CHECK(At(image, 1, 0) == Pixel{0, 255, 0, 255});
-	CHECK(At(image, 0, 1) == Pixel{0, 0, 255, 255});
-	CHECK(At(image, 1, 1) == Pixel{255, 255, 0, 255});
-}
-
-TEST_CASE("a top-down bitmap decodes to the same image", "[bake][image]") {
 	const TextureData bottomUp = Decoded(BMP_BOTTOM_UP);
-	const TextureData topDown = Decoded(BMP_TOP_DOWN);
+	CHECK(At(bottomUp, 0, 0) == Pixel{255, 0, 0, 255});
+	CHECK(At(bottomUp, 1, 0) == Pixel{0, 255, 0, 255});
+	CHECK(At(bottomUp, 0, 1) == Pixel{0, 0, 255, 255});
+	CHECK(At(bottomUp, 1, 1) == Pixel{255, 255, 0, 255});
+	for (uint32_t row = 0; row < bottomUp.Height; row++) {
+		for (uint32_t column = 0; column < bottomUp.Width; column++) {
+			CHECK(At(bottomUp, column, row).A == 255);
+		}
+	}
 
 	// A negative height is the only difference between the two files, so any
 	// disagreement here is the sign being read as an unsigned row count.
+	const TextureData topDown = Decoded(BMP_TOP_DOWN);
 	REQUIRE(topDown.Width == bottomUp.Width);
 	REQUIRE(topDown.Height == bottomUp.Height);
 	CHECK(topDown.Pixels == bottomUp.Pixels);
-}
-
-TEST_CASE("a twenty-four bit bitmap is opaque", "[bake][image]") {
-	const TextureData image = Decoded(BMP_BOTTOM_UP);
-	for (uint32_t row = 0; row < image.Height; row++) {
-		for (uint32_t column = 0; column < image.Width; column++) {
-			CHECK(At(image, column, row).A == 255);
-		}
-	}
-}
-
-TEST_CASE("a jpeg is sniffed by its start-of-image marker", "[bake][image]") {
-	CHECK(ImageFormatOfBytes(Bytes(JPEG_444)) == ImageFormat::Jpeg);
-	CHECK(ImageFormatOfBytes(Bytes(JPEG_GREY)) == ImageFormat::Jpeg);
 }
 
 // --- GIF, added at v0.10 ------------------------------------------------------
@@ -476,17 +470,6 @@ TEST_CASE("a jpeg is sniffed by its start-of-image marker", "[bake][image]") {
 // **A GIF built in the test rather than read from disk**, which is the rule every
 // other case in this file follows: a suite that needed a file beside it is a
 // suite that fails on a fresh clone.
-
-TEST_CASE("a GIF is recognised by its signature", "[bake]") {
-	const std::vector<std::byte> gif = TinyGif();
-	REQUIRE(engine::bake::ImageFormatOfBytes(gif) == engine::bake::ImageFormat::Gif);
-	REQUIRE(engine::bake::Describe(engine::bake::ImageFormat::Gif) == "gif");
-
-	// GIF87a too - the version changes nothing this decoder does.
-	std::vector<std::byte> older = gif;
-	older[4] = static_cast<std::byte>('7');
-	REQUIRE(engine::bake::ImageFormatOfBytes(older) == engine::bake::ImageFormat::Gif);
-}
 
 TEST_CASE("a single-frame GIF decodes to a one-cell sheet", "[bake]") {
 	engine::assets::TextureData texture;
@@ -573,41 +556,27 @@ TEST_CASE("an oversized GIF canvas is refused before it is allocated", "[bake][i
 // without them every scene using a GIF has to state numbers the file already
 // holds.
 
-TEST_CASE("a still image carries no flipbook", "[bake]") {
+TEST_CASE("a GIF's frame count and delays become its flipbook timeline", "[bake]") {
 	engine::assets::TextureData texture;
 	std::string failure;
 
+	// One frame is a still, not dressed up as a playable animation.
 	REQUIRE(engine::bake::ReadImage(TinyGif(), texture, failure));
-
-	// One frame is a still. **A zero side and a zero frame count mean the same
-	// thing as an unregistered texture on purpose** - neither is something to
-	// play - which is why a one-frame GIF is not dressed up as a 1x1 animation.
 	CHECK(texture.FlipbookSide == 1);
 	CHECK(texture.FlipbookFrames == 1);
 	CHECK_FALSE(texture.FlipbookFrameRate == 0.0f);
-}
-
-TEST_CASE("a GIF's delays become one frame rate", "[bake]") {
-	engine::assets::TextureData texture;
-	std::string failure;
 
 	// Four frames at 4/100s each: 0.16 seconds for four frames is 25fps.
 	REQUIRE(engine::bake::ReadImage(AnimatedGif({4, 4, 4, 4}), texture, failure));
 	REQUIRE(failure.empty());
-
 	CHECK(texture.FlipbookSide == 2);
 	CHECK(texture.FlipbookFrames == 4);
 	CHECK(texture.FlipbookFrameRate == Catch::Approx(25.0f));
-
 	// The sheet is the canvas times the grid on each side.
 	CHECK(texture.Width == 4);
 	CHECK(texture.Height == 2);
-}
 
-TEST_CASE("frames with different delays retain their authored timeline", "[bake]") {
-	engine::assets::TextureData texture;
-	std::string failure;
-
+	// Unequal delays keep their authored timeline rather than one rate.
 	REQUIRE(engine::bake::ReadImage(AnimatedGif({4, 5, 4, 5}), texture, failure));
 	CHECK(failure.empty());
 	CHECK(texture.FlipbookFrameRate == 0.0f);

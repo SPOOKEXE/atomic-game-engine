@@ -1373,7 +1373,9 @@ TEST_CASE("the complete roblox reader sniffs binary and leaves output alone on f
 	CHECK_FALSE(failure.empty());
 }
 
-TEST_CASE("the complete roblox reader exposes public part property names", "[bake][rbxl]") {
+TEST_CASE(
+	"both containers expose private part property names under their public names", "[bake][rbxl][rbxmx]"
+) {
 	// Real binary places call these columns `size` and `Color3uint8`, while
 	// `.rbxmx` and scripts call the same properties `Size` and `Color`. The
 	// shared RobloxModel must not make downstream imports depend on the container.
@@ -1390,22 +1392,21 @@ TEST_CASE("the complete roblox reader exposes public part property names", "[bak
 	CHECK(Find(part, "Color3uint8") == nullptr);
 	CHECK(Find(part, "Size") != nullptr);
 	CHECK(Find(part, "Color") != nullptr);
-}
 
-TEST_CASE("an rbxmx exposes private part property names publicly", "[bake][rbxmx]") {
-	const RobloxModel model = ReadXml(R"xml(<roblox version="4"><Item class="Part"><Properties>
+	// And an rbxmx that spells them the binary way reads the same.
+	const RobloxModel xml = ReadXml(R"xml(<roblox version="4"><Item class="Part"><Properties>
 		<string name="Name">Small</string>
 		<Vector3 name="size"><X>0.125</X><Y>3.25</Y><Z>0.03125</Z></Vector3>
 		<Color3uint8 name="Color3uint8">4278255360</Color3uint8>
 	</Properties></Item></roblox>)xml");
-	REQUIRE(model.Roots.size() == 1);
-	const RobloxInstance &part = model.Roots.front();
-	const RobloxValue *size = Find(part, "Size");
+	REQUIRE(xml.Roots.size() == 1);
+	const RobloxInstance &xmlPart = xml.Roots.front();
+	const RobloxValue *size = Find(xmlPart, "Size");
 	REQUIRE(size != nullptr);
 	CHECK(size->As<engine::core::Vector3>() == engine::core::Vector3{0.125f, 3.25f, 0.03125f});
-	CHECK(Find(part, "size") == nullptr);
-	CHECK(Find(part, "Color") != nullptr);
-	CHECK(Find(part, "Color3uint8") == nullptr);
+	CHECK(Find(xmlPart, "size") == nullptr);
+	CHECK(Find(xmlPart, "Color") != nullptr);
+	CHECK(Find(xmlPart, "Color3uint8") == nullptr);
 }
 
 TEST_CASE("roblox sequence containers preserve the same keypoints", "[bake][rbxm][rbxmx][rbxl]") {
