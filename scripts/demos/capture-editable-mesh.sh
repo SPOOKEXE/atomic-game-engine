@@ -159,7 +159,7 @@ echo "capturing the editor"
 timeout --signal=KILL 240 "$build/studio/studio" \
 	--headless --frames 60 --run server \
 	--rojo "$out/editable-mesh/default.project.json" \
-	--capture-world Rings --capture "$shot_studio" \
+	--capture-world Start --capture "$shot_studio" \
 	--width 1600 --height 900 --config-root "$out/editable-mesh/config" > /dev/null 2>&1 || true
 
 for shot in "$shot_client" "$shot_studio"; do

@@ -7911,4 +7911,12 @@ namespace studio {
 	// definition in `Editor.cpp` for what a row means and why the keys are
 	// fixed.
 	const std::array<Editor::DefaultWorldEntry, 19> &DefaultWorldCatalogue();
+
+	// Lays the default place's floor: an anchored 512 by 1 by 512 `Part` named
+	// `Baseplate` in Workspace, its top face at y = 0. Installs the services
+	// first if the world has none.
+	//
+	// @param store The world to furnish.
+	// @return The baseplate, or a null entity when the store refused a part.
+	engine::ecs::Entity LayBaseplate(engine::ecs::Store &store);
 } // namespace studio

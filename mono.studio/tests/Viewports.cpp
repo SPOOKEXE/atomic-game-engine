@@ -660,6 +660,11 @@ namespace studio {
 			return editor.Viewers[viewport].World;
 		}
 
+		// Points the second panel at a world of its own; a new place opens one.
+		static void ShowSecondWorld(Editor &editor) {
+			editor.Extras[0].World = editor.AddWorld(engine::core::Name("second"));
+		}
+
 		static float PresentedFieldOfView(const Editor &editor, size_t viewport) {
 			return editor.Overlays[viewport].PresentedFieldOfView;
 		}
@@ -3578,8 +3583,9 @@ TEST_CASE(
 ) {
 	studio::Editor editor;
 	REQUIRE(studio::ViewportCameraProbe::Initialise(editor, 2));
+	studio::ViewportCameraProbe::ShowSecondWorld(editor);
 
-	// Start-up panels show different worlds, so each projects its own world camera.
+	// The panels show different worlds, so each projects its own world camera.
 	studio::ViewportCameraProbe::Present(editor, 0);
 	studio::ViewportCameraProbe::Present(editor, 1);
 	studio::ViewportCameraProbe::SetFieldOfView(editor, 0, 0.61f);
