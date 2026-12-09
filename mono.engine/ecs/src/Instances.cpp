@@ -572,6 +572,7 @@ namespace engine::ecs {
 	// hovered. Applied at the end of `RegisterInstanceRoot`.
 	constexpr PropertyDoc INSTANCE_PROPERTY_DOCS[] = {
 		{"Name", "The instance's name, which FindFirstChild and the explorer use."},
+		{"ClassName", "The class this instance was created as. Read-only."},
 		{"Parent", "The instance this one sits under; setting it moves it in the tree."},
 		{"Replicates", "Whether this instance and its subtree may reach clients."},
 		{"ReplicateDescendants",
@@ -637,6 +638,24 @@ namespace engine::ecs {
 		// the Luau binding and absent from the JavaScript one.
 		Classes::Property<&InstanceName::Value>(instance, "Name");
 		(void)Classes::SetPropertiesTag(instance, "Name", core::Name("Identity"));
+
+		// Roblox's `ClassName`: the class `InstanceClass` records, read-only.
+		PropertyDescriptor className;
+		className.Name = core::Name("ClassName");
+		className.PropertiesTag = core::Name("Identity");
+		className.Type = PropertyType::Name;
+		className.Size = sizeof(core::Name);
+		className.Kind = PropertyKind::Computed;
+		className.Writable = false;
+		className.Reads = &ComponentSet::Intern({Components::Of<InstanceClass>()});
+		className.Writes = &ComponentSet::Intern({});
+		className.Get = [](const Store &store, Entity subject, void *out) -> bool {
+			const ClassId id = store.ClassOf(subject);
+			if (!id.IsValid()) return false;
+			*static_cast<core::Name *>(out) = Classes::Describe(id).Name;
+			return true;
+		};
+		Classes::Computed(instance, className);
 
 		// Whether the author lets this instance and its subtree reach clients.
 		// True where no `Replicate` row says otherwise. A write only records

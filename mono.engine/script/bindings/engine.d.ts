@@ -1933,6 +1933,7 @@ declare const Png: {
 // --- the class tree -------------------------------------------------------
 
 declare interface Instance {
+	readonly ClassName: string;
 	Name: string;
 	Parent: Instance;
 	ReplicateDescendants: boolean;

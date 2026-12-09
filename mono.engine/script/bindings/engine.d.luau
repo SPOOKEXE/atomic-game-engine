@@ -2151,6 +2151,7 @@ declare Png: {
 -- --- the class tree -------------------------------------------------------
 
 declare extern type Instance with
+	read ClassName: string
 	read Name: string
 	write Name: string?
 	Parent: Instance

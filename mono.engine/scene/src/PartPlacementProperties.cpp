@@ -757,6 +757,7 @@ namespace engine::scene::part_detail {
 		property.Size = sizeof(core::Vector2);
 		property.Kind = PropertyKind::Computed;
 		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Camera>()});
+		property.Writes = &ecs::ComponentSet::Intern({});
 		property.Get = [](const ecs::Store &store, ecs::Entity camera, void *out) -> bool {
 			CameraViewport viewport;
 			if (!ResolveCameraViewport(store, camera, viewport)) return false;

@@ -26,6 +26,7 @@
 				{"kind":"event","name":"CharacterRemoving","type":"InstanceSignal","parameters":[{"name":"instance","type":"Instance"}]},
 				{"kind":"event","name":"ChildAdded","type":"InstanceSignal","parameters":[{"name":"instance","type":"Instance"}]},
 				{"kind":"event","name":"ChildRemoved","type":"InstanceSignal","parameters":[{"name":"instance","type":"Instance"}]},
+				{"kind":"property","name":"ClassName","type":"string","writable":false,"valueType":"Name","storage":"computed"},
 				{"kind":"method","name":"Clear","parameters":[],"returns":"boolean"},
 				{"kind":"method","name":"ClearAllChildren","parameters":[],"returns":"()"},
 				{"kind":"method","name":"ClearAnimationData","parameters":[],"returns":"boolean"},

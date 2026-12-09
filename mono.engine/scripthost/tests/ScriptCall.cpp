@@ -2310,6 +2310,12 @@ TEST_CASE("the migrated tree methods answer the same in both languages", "[scrip
 		 },
 		 "true/false"},
 
+		{"ClassName is the class an instance was made as",
+		 [](Language language) {
+			 return APart(language) + Say(language, Join(language, "part.ClassName", "workspace.ClassName"));
+		 },
+		 "Part/Workspace"},
+
 		{"Clone copies, and the copy is a different instance",
 		 [](Language language) {
 			 return APart(language) + "part.Name = 'original'\n" +
