@@ -72,13 +72,12 @@ namespace studio::testing {
 						studio::CreateRuntimeCamera(store, studio::DefaultViewportCamera()) !=
 						engine::ecs::NULL_ENTITY
 					);
-					REQUIRE(
-						engine::script::MakeScript(
-							store,
-							engine::examples::ExamplePath("ReplicationStress.luau"),
-							"ReplicationStress"
-						) != engine::ecs::NULL_ENTITY
+					const engine::ecs::Entity program = engine::script::MakeScript(
+						store, engine::examples::ExamplePath("ReplicationStress.luau"), "ReplicationStress"
 					);
+					REQUIRE(program != engine::ecs::NULL_ENTITY);
+					// A `Script` runs only under `Workspace` or `ServerScriptService`.
+					store.SetParent(program, store.FindFirstRoot("ServerScriptService"));
 					engine::script::RuntimeLimits limits;
 					limits.Role = {.Server = true, .Client = true, .Studio = true};
 					Runtime = engine::game::StartWorldScripts(store, systems, limits, error);
