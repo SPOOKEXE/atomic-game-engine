@@ -58,6 +58,7 @@
 #include <string_view>
 #include <studio/Config.hpp>
 #include <studio/EditStream.hpp>
+#include <studio/CommandList.hpp>
 #include <studio/Editor.hpp>
 #include <studio/PlayLink.hpp>
 #include <studio/RenderPipelineGraph.hpp>
@@ -97,6 +98,9 @@ namespace delete_history_test {
 
 namespace studio {
 	struct ToolsProbe {
+		static std::vector<EditorCommand> ToggleCommands(Editor &editor) {
+			return editor.ToggleCommands();
+		}
 		static void PrepareCommandHistory(Editor &editor, std::string first, std::string second) {
 			editor.ShowCommandBar = true;
 			editor.CommandHistory = {std::move(first), std::move(second)};
@@ -2170,6 +2174,19 @@ TEST_CASE("top bar rows come in bar order and name each binding once", "[studio]
 	CHECK(window.size() == size_t(std::count_if(rows.begin(), rows.end(), [](const studio::TopbarItem &row) {
 			  return std::string_view(row.Menu) == "Window";
 		  })));
+
+	// Every toggle or call row is a command, so it has a keybind row: by
+	// its own id, or merged into the panel or view toggle holding its flag.
+	const std::vector<studio::EditorCommand> commands = studio::ToolsProbe::ToggleCommands(editor);
+	for (const studio::TopbarItem &row : rows) {
+		if (row.Command || row.Draw) continue;
+		const bool listed = std::any_of(commands.begin(), commands.end(), [&](const auto &command) {
+			return command.Id == studio::CommandId(row.Menu, row.Label) ||
+				   (row.Toggle != nullptr && command.Flag == row.Toggle);
+		});
+		INFO(row.Menu << " > " << row.Label);
+		CHECK(listed);
+	}
 }
 
 TEST_CASE("new game asks before discarding unsaved work", "[studio][tools][unsaved]") {
