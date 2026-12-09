@@ -18,6 +18,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 
@@ -629,23 +630,30 @@ namespace engine::scene {
 		bool tooManyMovers = false;
 		const auto gatherMovers = [&] {
 			moversKnown = true;
-			mutableStore.Each<const Collider, const Transform, const Motion>([&](ecs::Entity entity,
-																				 const Collider &collider,
-																				 const Transform &transform,
-																				 const Motion &motion) {
-				if (tooManyMovers) return;
-				if (movers.size() == MOVER_LIMIT) {
-					tooManyMovers = true;
-					return;
+			// A body in storage is never moved, so it is never a mover.
+			mutableStore.Query<const Collider, const Transform, const Motion>().Without<OutsideWorld>().Each(
+				[&](ecs::Entity entity,
+					const Collider &collider,
+					const Transform &transform,
+					const Motion &motion) {
+					if (tooManyMovers) return;
+					if (movers.size() == MOVER_LIMIT) {
+						tooManyMovers = true;
+						return;
+					}
+					const core::AABB box = WorldBoundsOf(store, entity, transform, collider);
+					const float reach = MOVER_MARGIN + motion.Linear.Magnitude() * MOVER_LOOKAHEAD_SECONDS;
+					const core::Vector3 margin{reach, reach, reach};
+					movers.push_back(core::AABB{box.Minimum - margin, box.Maximum + margin});
 				}
-				const core::AABB box = WorldBoundsOf(store, entity, transform, collider);
-				const float reach = MOVER_MARGIN + motion.Linear.Magnitude() * MOVER_LOOKAHEAD_SECONDS;
-				const core::Vector3 margin{reach, reach, reach};
-				movers.push_back(core::AABB{box.Minimum - margin, box.Maximum + margin});
-			});
+			);
 		};
 
-		mutableStore.Each<const Collider>([&](ecs::Entity entity, const Collider &collider) {
+		// Only colliders in Workspace demand a shape. The mesh they name may
+		// itself sit in storage; demand is keyed by the mesh instance, so it
+		// still bakes.
+		mutableStore.Query<const Collider>().Without<OutsideWorld>().Each([&](ecs::Entity entity,
+																			  const Collider &collider) {
 			if (!collider.Geometry.IsValid() ||
 				(collider.Shape != ShapeKind::Mesh && collider.Shape != ShapeKind::Hull)) {
 				return;
@@ -693,27 +701,28 @@ namespace engine::scene {
 		}
 		const EditableMeshCollision *heldBaked = heldLedger;
 		const CollisionShapes *heldShapes = CollisionShapesOf(store);
-		// Gathered on the first editable mesh only, so worlds with no
-		// script-built geometry skip the collider walk entirely. Both passes
-		// below read the same answer.
-		std::optional<std::vector<EditableMeshCollisionDemand>> demanded;
-		const auto demandOf = [&](ecs::Entity instance) {
-			if (!demanded.has_value()) {
-				demanded.emplace();
-				CollectEditableMeshCollisionDemand(store, *demanded);
-			}
-			return DemandFor(*demanded, instance.Id);
-		};
+		// Nothing to bake and nothing baked: worlds with no script-built
+		// geometry skip the collider walk entirely.
+		if (store.Query<const EditableMesh>().Count() == 0 &&
+			(heldBaked == nullptr || heldBaked->Rows.empty()))
+			return 0;
+		// Gathered once; both passes below read the same answer.
+		std::vector<EditableMeshCollisionDemand> demanded;
+		CollectEditableMeshCollisionDemand(store, demanded);
+		const auto demandOf = [&](ecs::Entity instance) { return DemandFor(demanded, instance.Id); };
+		// The steady check walks only demanded meshes, not every editable mesh
+		// in the world. A baked row whose mesh is gone or no longer demanded
+		// leaves the ledger larger than `retained`, which marks it dirty.
 		size_t retained = 0;
 		bool dirty = false;
-		store.Each<const EditableMesh>([&](ecs::Entity instance, const EditableMesh &mesh) {
-			const EditableMeshCollisionDemand *demand = demandOf(instance);
+		for (const EditableMeshCollisionDemand &wanted : demanded) {
+			const ecs::Entity instance{wanted.Instance};
+			const EditableMesh *held = store.Alive(instance) ? store.Get<EditableMesh>(instance) : nullptr;
+			if (held == nullptr) continue;
+			const EditableMesh &mesh = *held;
+			const EditableMeshCollisionDemand *demand = &wanted;
 			const EditableMeshCollision::Baked *known = FindBaked(heldBaked, instance.Id);
 			retained += known != nullptr ? 1u : 0u;
-			if (demand == nullptr) {
-				dirty = dirty || known != nullptr;
-				return;
-			}
 
 			const bool hasTriangles = !mesh.Positions.empty() && mesh.Indices.size() >= 3;
 			if (known == nullptr) {
@@ -721,21 +730,21 @@ namespace engine::scene {
 				// There is no resident shape to replace or remove until it has a
 				// triangle, so copying the catalogue cannot change the answer.
 				dirty = dirty || hasTriangles;
-				return;
+				continue;
 			}
 			if (known->Revision != mesh.Revision) {
 				dirty = true;
-				return;
+				continue;
 			}
 			const core::Name name = EditableMeshContentName(store, instance);
 			if (heldShapes == nullptr || heldShapes->FindMesh(name) == nullptr) {
 				dirty = true;
-				return;
+				continue;
 			}
 			if (demand->Hull && heldShapes->FindHull(name) == nullptr) {
 				dirty = true;
 			}
-		});
+		}
 		// Count matching identities instead of all live meshes. An incomplete
 		// replacement has no shape yet, but it must not make a destroyed mesh's
 		// ledger row look retained merely because the two totals happen to match.
@@ -1793,7 +1802,10 @@ namespace engine::scene {
 			ecs::Entity Source;
 		};
 		std::vector<Cut> cuts;
-		store.Each<const Collider>([&](ecs::Entity owner, const Collider &collider) {
+		// An owner in storage wants no cells, so any it had are dropped and are
+		// cut again when it returns to Workspace.
+		store.Query<const Collider>().Without<OutsideWorld>().Each([&](ecs::Entity owner,
+																	   const Collider &collider) {
 			if (collider.Shape != ShapeKind::Mesh || store.Has<SplitCollisionCell>(owner)) return;
 			uint64_t instance = 0;
 			if (!collider.Geometry.IsValid() || !EditableMeshInstanceOf(collider.Geometry, instance)) return;

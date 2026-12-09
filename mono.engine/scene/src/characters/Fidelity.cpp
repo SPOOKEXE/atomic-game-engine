@@ -7,6 +7,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/UpdateCadence.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/characters/CharacterState.hpp>
 #include <engine/scene/characters/Controls.hpp>
@@ -126,7 +127,9 @@ namespace engine::scene {
 		// Viewers: every possessed character's root, and the live camera.
 		std::vector<core::Vector3> viewers;
 		std::vector<ecs::Entity> missing;
-		store.Each<const Humanoid>([&](ecs::Entity row, const Humanoid &humanoid) {
+		// A character in storage is never stepped, so it is never tiered.
+		store.Query<const Humanoid>().Without<OutsideWorld>().Each([&](ecs::Entity row,
+																	   const Humanoid &humanoid) {
 			if (!humanoid.Enabled) return;
 			if (!store.Has<CharacterFidelity>(row)) missing.push_back(row);
 			if (DriverOf(store, row) != DriverKind::Player) return;
@@ -145,7 +148,7 @@ namespace engine::scene {
 		}
 
 		static const core::Name dead("Dead"), physics("Physics");
-		store.Each<const Humanoid, CharacterFidelity>(
+		store.Query<const Humanoid, CharacterFidelity>().Without<OutsideWorld>().Each(
 			[&](ecs::Entity row, const Humanoid &humanoid, CharacterFidelity &fidelity) {
 				if (!humanoid.Enabled) return;
 				// Damage and a change into `Dead` or `Physics` hold Full for a while.

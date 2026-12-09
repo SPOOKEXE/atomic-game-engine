@@ -10,6 +10,7 @@
 #include <engine/scene/AuthoredAffordance.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/CharacterState.hpp>
 #include <engine/scene/characters/Characters.hpp>
@@ -355,7 +356,10 @@ namespace engine::script {
 		};
 		const uint64_t tick = store.Time().Tick;
 		std::vector<Due> due;
-		store.Each<scene::Humanoid>([&](ecs::Entity row, scene::Humanoid &humanoid) {
+		// A character in storage (a template rig under ReplicatedStorage,
+		// ServerStorage or StarterPlayer) is not simulated, so it does not step.
+		store.Query<scene::Humanoid>().Without<scene::OutsideWorld>().Each([&](ecs::Entity row,
+																			   scene::Humanoid &humanoid) {
 			// A row that arrived another way (a delta, a file, a raw `Set`) is
 			// held inside its ceiling here, as every engine write is.
 			(void)scene::ClampHealth(humanoid);
@@ -450,37 +454,42 @@ namespace engine::script {
 		const float fixed = static_cast<float>(store.Time().Delta);
 		const uint64_t tick = store.Time().Tick;
 		const ecs::ClassId animatorClass = scene::AnimatorClass();
-		store.Each<const scene::Humanoid>([&](ecs::Entity row, const scene::Humanoid &humanoid) {
-			if (!humanoid.Enabled) return;
-			CharacterAnimateFrame frame;
-			frame.DeltaTime = fixed;
-			// A Reduced or Coarse character animates on the ticks it stepped,
-			// over the same span; a Full one every tick, as an untiered one does;
-			// a dormant one keeps its graph as it was.
-			if (const scene::CharacterFidelity *fidelity = scene::FidelityOf(store, row)) {
-				const bool steppedNow = fidelity->LastStepTick == tick;
-				if (fidelity->Tier == scene::SimulationTier::Dormant ||
-					(!steppedNow && fidelity->Tier != scene::SimulationTier::Full))
-					return;
-				if (steppedNow) frame.DeltaTime = fixed * static_cast<float>(fidelity->StepTicks);
-				frame.Tier = fidelity->Tier;
+		// Only characters in Workspace animate, as Roblox runs `Animate` only
+		// there; a template rig in storage costs nothing.
+		store.Query<const scene::Humanoid>().Without<scene::OutsideWorld>().Each(
+			[&](ecs::Entity row, const scene::Humanoid &humanoid) {
+				if (!humanoid.Enabled) return;
+				CharacterAnimateFrame frame;
+				frame.DeltaTime = fixed;
+				// A Reduced or Coarse character animates on the ticks it stepped,
+				// over the same span; a Full one every tick, as an untiered one does;
+				// a dormant one keeps its graph as it was.
+				if (const scene::CharacterFidelity *fidelity = scene::FidelityOf(store, row)) {
+					const bool steppedNow = fidelity->LastStepTick == tick;
+					if (fidelity->Tier == scene::SimulationTier::Dormant ||
+						(!steppedNow && fidelity->Tier != scene::SimulationTier::Full))
+						return;
+					if (steppedNow) frame.DeltaTime = fixed * static_cast<float>(fidelity->StepTicks);
+					frame.Tier = fidelity->Tier;
+				}
+				frame.Humanoid = row;
+				frame.Model = store.ParentOf(row);
+				frame.Animator = store.FindFirstChildWhichIsA(row, animatorClass, false);
+				frame.Grounded = humanoid.Grounded;
+				const ecs::Entity root = humanoid.RootPart == ecs::NULL_ENTITY ? row : humanoid.RootPart;
+				if (const scene::Motion *motion = store.Get<scene::Motion>(root))
+					frame.Velocity = motion->Linear;
+				if (const scene::Transform *placed = store.Get<scene::Transform>(root))
+					frame.Frame = placed->Frame;
+				if (const scene::CharacterState *state = store.Get<scene::CharacterState>(row)) {
+					frame.State = state->Name;
+					frame.StateElapsed = state->Elapsed;
+				} else {
+					frame.State = core::Name(scene::INITIAL_CHARACTER_STATE);
+				}
+				frames.push_back(frame);
 			}
-			frame.Humanoid = row;
-			frame.Model = store.ParentOf(row);
-			frame.Animator = store.FindFirstChildWhichIsA(row, animatorClass, false);
-			frame.Grounded = humanoid.Grounded;
-			const ecs::Entity root = humanoid.RootPart == ecs::NULL_ENTITY ? row : humanoid.RootPart;
-			if (const scene::Motion *motion = store.Get<scene::Motion>(root)) frame.Velocity = motion->Linear;
-			if (const scene::Transform *placed = store.Get<scene::Transform>(root))
-				frame.Frame = placed->Frame;
-			if (const scene::CharacterState *state = store.Get<scene::CharacterState>(row)) {
-				frame.State = state->Name;
-				frame.StateElapsed = state->Elapsed;
-			} else {
-				frame.State = core::Name(scene::INITIAL_CHARACTER_STATE);
-			}
-			frames.push_back(frame);
-		});
+		);
 		for (const CharacterAnimateFrame &frame : frames)
 			binding.Animate(frame);
 		return frames.size();

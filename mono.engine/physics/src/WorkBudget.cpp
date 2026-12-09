@@ -12,6 +12,7 @@
 #include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Constraints.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 
@@ -245,10 +246,12 @@ namespace engine::physics {
 
 			static thread_local std::vector<uint64_t> pinned;
 			pinned.clear();
-			store.Each<const scene::Humanoid>([&](ecs::Entity row, const scene::Humanoid &humanoid) {
-				const ecs::Entity body = humanoid.RootPart == ecs::NULL_ENTITY ? row : humanoid.RootPart;
-				if (store.Has<scene::Motion>(body)) pinned.push_back(body.Id);
-			});
+			store.Query<const scene::Humanoid>().Without<scene::OutsideWorld>().Each(
+				[&](ecs::Entity row, const scene::Humanoid &humanoid) {
+					const ecs::Entity body = humanoid.RootPart == ecs::NULL_ENTITY ? row : humanoid.RootPart;
+					if (store.Has<scene::Motion>(body)) pinned.push_back(body.Id);
+				}
+			);
 			std::sort(pinned.begin(), pinned.end());
 
 			// Bodies are bucketed by region through a small table rather than
@@ -265,7 +268,8 @@ namespace engine::physics {
 			ids.clear();
 			std::unordered_map<std::array<int64_t, 3>, uint32_t, RegionHash> lookup;
 			const float edge = static_cast<float>(std::max<uint64_t>(budget.Limits.RegionMetres, 1));
-			store.Each<const scene::Motion, const scene::Transform>(
+			// Bodies in storage are never integrated, so they take no quota.
+			store.Query<const scene::Motion, const scene::Transform>().Without<scene::OutsideWorld>().Each(
 				[&](ecs::Entity entity, const scene::Motion &, const scene::Transform &transform) {
 					const core::Vector3 &at = transform.Frame.Position;
 					const auto cell = [edge](float value) {
@@ -328,24 +332,27 @@ namespace engine::physics {
 		// so the next tick under the cap admits every row again. Logs once
 		// each time the number left out changes.
 		void AdmitJoints(ecs::Store &store, uint64_t limit) {
-			const uint64_t count = store.Query<const scene::JointInstance>().Count() +
-								   store.Query<const scene::WeldConstraint>().Count() +
-								   store.Query<const scene::Constraint>().Count();
+			// Joints in storage are never solved, so they never take a place
+			// under the cap from a joint in Workspace.
+			const uint64_t count =
+				store.Query<const scene::JointInstance>().Without<scene::OutsideWorld>().Count() +
+				store.Query<const scene::WeldConstraint>().Without<scene::OutsideWorld>().Count() +
+				store.Query<const scene::Constraint>().Without<scene::OutsideWorld>().Count();
 			ChargePhysicsWork(store, PhysicsWorkStage::Admission, count);
 			scene::JointAdmission admission{count, 0, std::numeric_limits<uint64_t>::max()};
 			if (count > limit) {
 				static thread_local std::vector<uint64_t> ids;
 				ids.clear();
 				ids.reserve(count);
-				store.Each<const scene::JointInstance>([&](ecs::Entity row, const scene::JointInstance &) {
-					ids.push_back(row.Id);
-				});
-				store.Each<const scene::WeldConstraint>([&](ecs::Entity row, const scene::WeldConstraint &) {
-					ids.push_back(row.Id);
-				});
-				store.Each<const scene::Constraint>([&](ecs::Entity row, const scene::Constraint &) {
-					ids.push_back(row.Id);
-				});
+				store.Query<const scene::JointInstance>().Without<scene::OutsideWorld>().Each(
+					[&](ecs::Entity row, const scene::JointInstance &) { ids.push_back(row.Id); }
+				);
+				store.Query<const scene::WeldConstraint>().Without<scene::OutsideWorld>().Each(
+					[&](ecs::Entity row, const scene::WeldConstraint &) { ids.push_back(row.Id); }
+				);
+				store.Query<const scene::Constraint>().Without<scene::OutsideWorld>().Each(
+					[&](ecs::Entity row, const scene::Constraint &) { ids.push_back(row.Id); }
+				);
 				// A row may carry two joint components; it is one joint.
 				std::sort(ids.begin(), ids.end());
 				ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
@@ -395,7 +402,7 @@ namespace engine::physics {
 		AdmitPhysicsCount(
 			store,
 			PhysicsWorkStage::Admission,
-			store.Query<const scene::Collider>().Count(),
+			store.Query<const scene::Collider>().Without<scene::OutsideWorld>().Count(),
 			limits.Colliders,
 			"colliders"
 		);
@@ -443,12 +450,16 @@ namespace engine::physics {
 		std::unordered_set<core::Name> collided;
 		// One unit per collider, charged once for the walk.
 		uint64_t colliders = 0;
-		store.Each<const scene::Collider>([&](ecs::Entity, const scene::Collider &collider) {
-			colliders++;
-			if (collider.Geometry.IsValid() &&
-				(collider.Shape == scene::ShapeKind::Mesh || collider.Shape == scene::ShapeKind::Hull))
-				collided.insert(collider.Geometry);
-		});
+		// Only colliders in Workspace. A mesh in storage that a Workspace part
+		// names is still admitted below through the name it collides under.
+		store.Query<const scene::Collider>().Without<scene::OutsideWorld>().Each(
+			[&](ecs::Entity, const scene::Collider &collider) {
+				colliders++;
+				if (collider.Geometry.IsValid() &&
+					(collider.Shape == scene::ShapeKind::Mesh || collider.Shape == scene::ShapeKind::Hull))
+					collided.insert(collider.Geometry);
+			}
+		);
 		ChargePhysicsWork(store, PhysicsWorkStage::Admission, colliders);
 		store.Each<const scene::EditableMesh>([&](ecs::Entity owner, const scene::EditableMesh &mesh) {
 			if (!collided.contains(scene::EditableMeshContentName(store, owner))) return;

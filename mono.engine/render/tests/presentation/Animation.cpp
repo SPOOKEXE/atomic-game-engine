@@ -2,12 +2,14 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/gui/Registration.hpp>
 #include <engine/render/presentation/Animation.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/UpdateCadence.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Skinning.hpp>
@@ -88,6 +90,45 @@ TEST_CASE("animation evaluation keeps track lists separate between animators", "
 	REQUIRE(render::EvaluateAnimations(store) == 2);
 	CHECK(store.Get<scene::Bone>(first.Bone)->Transform.Position.X == 0);
 	CHECK(store.Get<scene::Bone>(second.Bone)->Transform.Position.X == 12);
+}
+
+// Roblox animates rigs in Workspace and in a ViewportFrame. A template rig
+// kept in storage is neither, so its tracks are not sampled.
+TEST_CASE("a rig in storage is not animated and one in a ViewportFrame is", "[render][animation]") {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	gui::RegisterGuiClasses();
+	render::RegisterPresentationComponents();
+	ecs::Store store("animation.storage");
+	scene::InstallServices(store);
+	const ecs::Entity storage = scene::ServiceOf(store, ecs::Classes::Find(Name("ServerStorage")));
+	const auto stored = MakeCadencedRig(store);
+	REQUIRE(store.SetParent(stored.Rig, storage));
+	const auto shown = MakeCadencedRig(store);
+	REQUIRE(store.SetParent(shown.Rig, scene::WorkspaceOf(store)));
+	// A ViewportFrame draws its contents wherever it sits.
+	const ecs::Entity viewport = store.CreateInstance(gui::GuiClass("ViewportFrame"), "Preview");
+	REQUIRE(store.SetParent(viewport, storage));
+	const auto previewed = MakeCadencedRig(store);
+	REQUIRE(store.SetParent(previewed.Rig, viewport));
+	for (const auto *rig : {&stored, &shown, &previewed})
+		store.GetMutable<scene::AnimationTrack>(rig->Track)->TimePosition = 1;
+	scene::SyncWorldMembership(store);
+	CHECK_FALSE(scene::IsPresented(store, stored.Bone));
+	CHECK(scene::IsPresented(store, previewed.Bone));
+	CHECK(store.Has<scene::OutsideWorld>(previewed.Bone));
+
+	CHECK(render::EvaluateAnimations(store) == 2);
+	CHECK(store.Get<scene::Bone>(stored.Bone)->Transform.Position.X == 0);
+	CHECK(store.Get<scene::Bone>(shown.Bone)->Transform.Position.X == 4);
+	CHECK(store.Get<scene::Bone>(previewed.Bone)->Transform.Position.X == 4);
+
+	// Taking the rig out of storage animates it on the next sync.
+	REQUIRE(store.SetParent(stored.Rig, scene::WorkspaceOf(store)));
+	scene::SyncWorldMembership(store);
+	store.GetMutable<scene::AnimationTrack>(stored.Track)->TimePosition = 2;
+	render::EvaluateAnimations(store);
+	CHECK(store.Get<scene::Bone>(stored.Bone)->Transform.Position.X == 8);
 }
 
 TEST_CASE("a client's own track hides the authority's track of the same clip", "[render][animation]") {

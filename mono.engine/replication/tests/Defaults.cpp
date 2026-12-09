@@ -226,6 +226,13 @@ TEST_CASE("what a machine works out for itself is not sent", "[replication][defa
 	// poppercam on every other client's screen.
 	CHECK(LocalToTheClient("scene.LocalTransparency"));
 
+	// A wet surface's strokes, drops and reading are each machine's own; the
+	// strokes ring is larger than a delta message and was refused on change.
+	CHECK(LocalToTheClient("scene.SurfaceWetnessStrokes"));
+	CHECK(LocalToTheClient("scene.SurfaceWetnessDrops"));
+	CHECK(LocalToTheClient("scene.SurfaceWetnessReading"));
+	CHECK_FALSE(LocalToTheClient("scene.SurfaceWetness"));
+
 	// **The interface half of the same rule, and `gui.Canvas` is the row that
 	// was missing from it.** `gui::Layout` writes the canvas rectangle and
 	// `gui.Resolved` in one block, off the same local viewport; only one of the

@@ -783,8 +783,9 @@ namespace engine::effects {
 	// handed out after the step is a block that emits nothing for one frame.
 	//
 	// An emitter marked `scene::OutsideWorld` (in storage, not in Workspace) is
-	// never eligible: it emits nothing and its block is given back once its
-	// particles are gone, whatever `activation` says.
+	// never eligible, whatever `activation` says, and the claim walk skips it.
+	// On leaving Workspace it gives its block back at once, live particles
+	// included, and any `Emit` queued while it is in storage is dropped.
 	//
 	// @param store              The world.
 	// @param activation         Optional caller policy for whether an emitter may own a block.

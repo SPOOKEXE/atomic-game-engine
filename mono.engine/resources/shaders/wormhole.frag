@@ -6,9 +6,10 @@
 // Drawn once per mouth as a fullscreen triangle scissored to the mouth's lens
 // bounds (the whole image when the eye is inside them), after a copy draw in
 // mode 0 and the mouth's ambient draw (wormhole-ambient.frag). A pixel whose
-// ray misses the lens sphere, or meets scene geometry before the sphere, is
-// discarded so what is under it shows through: objects in front of the mouth
-// occlude it, and scene depth is never written. Every other pixel takes its
+// ray misses the lens sphere, or meets scene geometry before it can bend (the
+// sphere for a sphere mouth, `BendEnter` for a marched shape), is discarded
+// so what is under it shows through: objects in front of the mouth occlude
+// it, and scene depth is never written. Every other pixel takes its
 // exit direction from the sphere lens table (mode 1) or the 4D march (mode 2),
 // then samples the environment cube of the side it left on. Both cubes are in
 // their own mouth's local axes; side B's chart is mouth B's frame reflected
@@ -560,6 +561,28 @@ vec3 ShadeExit(MarchResult result, vec3 momentum, float sceneWeight) {
 	return colour;
 }
 
+// How far along a mouth-local ray, starting at `from` (its lens sphere
+// entry), it first comes within reach of the shape: the throat bends a ray
+// only within `Softness` of the shape, and the throat's depth is added as a
+// margin. Sphere-traced on the shape's distance field; a ray that never comes
+// that near inside the lens sphere returns its exit, where it is unbent.
+float BendEnter(vec3 origin, vec3 direction, float from) {
+	WormholeSurface surface = SurfaceOf();
+	float reach = surface.Softness + surface.Depth;
+	float tolerance = 1e-4 * max(surface.Feature, 1.0);
+	float along = dot(origin, direction);
+	float exit = -along + sqrt(max(along * along - dot(origin, origin) + pass.Throat.z * pass.Throat.z, 0.0));
+	float t = from;
+	for (int step = 0; step < 64 && t < exit; ++step) {
+		float gap = ShapeDistance(surface, origin + direction * t) - reach;
+		if (gap <= tolerance) {
+			return t;
+		}
+		t += gap;
+	}
+	return exit;
+}
+
 // Whether the scene point this pixel shows is a throat rider, which the main
 // pass drew at its apparent place: it stays in front of the lens image.
 bool ShowsRider(vec3 eye, vec3 ray) {
@@ -620,7 +643,14 @@ void main() {
 		momentum = cross(origin, direction);
 		float enter;
 		bool meets = MeetsLens(origin, direction, enter);
-		// Geometry nearer than the lens sphere stays in front of the mouth.
+		// Geometry nearer than where the ray can first bend stays in front of
+		// the mouth. For a sphere that is the lens sphere; a marched shape
+		// bends a ray only near its surface, so a body standing in front of a
+		// doorway, inside the lens sphere but short of the opening, is not
+		// painted over.
+		if (meets && mode == 2) {
+			enter = max(enter, BendEnter(origin, direction, enter));
+		}
 		float sceneDistance = texture(linearDepth, inUv).r;
 		float eyeDepth = dot(pass.CameraDepth, vec4(eye, 1.0));
 		float rayForward = dot(pass.CameraDepth.xyz, ray);

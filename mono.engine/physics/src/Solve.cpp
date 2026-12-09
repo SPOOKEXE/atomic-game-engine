@@ -20,6 +20,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Enums.hpp>
 #include <engine/scene/Part.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/content/SurfaceTable.hpp>
 #include <engine/spatial/ChunkMap.hpp>
 #include <engine/spatial/LayerMask.hpp>
@@ -896,45 +897,53 @@ namespace engine::physics {
 			loaded.assign(bodies.size(), 0);
 			{
 				ENGINE_PROFILE_CAT("physics.solve-bodies-archetype", core::ProfileCategory::Physics);
-				const size_t baseParts = store.CountMatching<
-					scene::Transform,
-					scene::Collider,
-					scene::RigidBody,
-					scene::Surface,
-					scene::PhysicsProperties>();
+				// Parts in storage are never bodies, so they neither count
+				// toward the choice of path nor get walked.
+				const size_t baseParts = store
+											 .Query<
+												 const scene::Transform,
+												 const scene::Collider,
+												 const scene::RigidBody,
+												 const scene::Surface,
+												 const scene::PhysicsProperties>()
+											 .Without<scene::OutsideWorld>()
+											 .Count();
 				if (bodies.size() >= (baseParts + 1) / 2) {
-					store.Each<
-						const scene::Transform,
-						const scene::Collider,
-						const scene::RigidBody,
-						const scene::Surface,
-						const scene::PhysicsProperties>([&bodies, &loaded, &bodyIndex, &reader, surfaces](
-															ecs::Entity entity,
-															const scene::Transform &transform,
-															const scene::Collider &collider,
-															const scene::RigidBody &rigid,
-															const scene::Surface &surface,
-															const scene::PhysicsProperties &physical
-														) {
-						const auto found = bodyIndex.find(entity.Id);
-						if (found == bodyIndex.end()) {
-							return;
-						}
+					store
+						.Query<
+							const scene::Transform,
+							const scene::Collider,
+							const scene::RigidBody,
+							const scene::Surface,
+							const scene::PhysicsProperties>()
+						.Without<scene::OutsideWorld>()
+						.Each([&bodies, &loaded, &bodyIndex, &reader, surfaces](
+								  ecs::Entity entity,
+								  const scene::Transform &transform,
+								  const scene::Collider &collider,
+								  const scene::RigidBody &rigid,
+								  const scene::Surface &surface,
+								  const scene::PhysicsProperties &physical
+							  ) {
+							const auto found = bodyIndex.find(entity.Id);
+							if (found == bodyIndex.end()) {
+								return;
+							}
 
-						const size_t index = found->second;
-						LoadBody(
-							bodies[index],
-							&transform,
-							reader.Get<scene::Motion>(entity),
-							&collider,
-							&rigid,
-							&surface,
-							&physical,
-							reader.Has<scene::Simulated>(entity),
-							surfaces
-						);
-						loaded[index] = true;
-					});
+							const size_t index = found->second;
+							LoadBody(
+								bodies[index],
+								&transform,
+								reader.Get<scene::Motion>(entity),
+								&collider,
+								&rigid,
+								&surface,
+								&physical,
+								reader.Has<scene::Simulated>(entity),
+								surfaces
+							);
+							loaded[index] = true;
+						});
 				}
 			}
 

@@ -2516,6 +2516,112 @@ TEST_CASE("a doorway seen from above shows the far floor in every row", "[render
 	CHECK(floorSeen * 1000 >= opening * 998);
 }
 
+TEST_CASE(
+	"a body in front of a doorway, inside the lens sphere, stays in front of the view through it",
+	"[render][gpu][wormhole][.]"
+) {
+	// The lens sphere around a 6 by 7 doorway bulges far in front of the
+	// opening, but a thin mouth bends a ray only near its surface: a body
+	// standing 1.5 studs in front of the doorway must not be painted over.
+	FixtureDevice fixture;
+	fixture.Initialise();
+	const core::Name pipeline("wormhole.gpu.blocker");
+	InstallPipeline(fixture.Render, pipeline);
+	const core::Name block = AddBox(fixture, "wormhole.gpu.blocker.box");
+	const core::Vector3 mouthA{0.0f, 3.5f, 0.0f};
+	const core::Vector3 mouthB{1000.0f, 3.5f, 0.0f};
+	std::array<scene::DrawInstance, 2> instances{};
+	scene::DrawInstance &floor = instances[0];
+	floor.Source = 60;
+	floor.Mesh = block;
+	floor.Frame = core::CFrame(core::Vector3{1000.0f, -0.5f, -20.0f});
+	floor.HalfExtent = {30.0f, 0.5f, 30.0f};
+	floor.Tint = {0.1f, 0.2f, 0.9f};
+	floor.EmissiveTint = {0.1f, 0.2f, 0.9f};
+	floor.EmissiveStrength = 1.0f;
+	floor.CastShadow = false;
+	scene::DrawInstance &blocker = instances[1];
+	const glm::dvec3 blockerCentre{0.0, 2.5, 1.5};
+	const glm::dvec3 blockerHalf{0.75, 2.5, 0.5};
+	blocker.Source = 61;
+	blocker.Mesh = block;
+	blocker.Frame = core::CFrame(core::Vector3{0.0f, 2.5f, 1.5f});
+	blocker.HalfExtent = {0.75f, 2.5f, 0.5f};
+	blocker.Tint = {0.9f, 0.1f, 0.1f};
+	blocker.EmissiveTint = {0.9f, 0.1f, 0.1f};
+	blocker.EmissiveStrength = 1.0f;
+	blocker.CastShadow = false;
+
+	constexpr uint32_t SIDE = 256;
+	SceneTarget target{SIDE, SIDE};
+	View view;
+	view.World = 444;
+	view.WorldName = core::Name("wormhole.gpu.blocker.world");
+	view.Pipeline = pipeline;
+	view.Target = &target;
+	view.Camera.FieldOfViewRadians = 0.6f;
+	view.Camera.NearPlane = 0.05f;
+	view.Camera.FarPlane = 1000.0f;
+	view.Instances = std::span(instances);
+	view.OverrideLighting = true;
+	const glm::dvec3 eye{2.0, 4.0, 12.0};
+	view.CameraFrame = core::CFrame::LookAt({2.0f, 4.0f, 12.0f}, mouthA);
+	scene::WormholeState pair;
+	pair.FrameA = core::CFrame{mouthA};
+	pair.FrameB = core::CFrame{mouthB};
+	pair.EntityA = 1;
+	pair.EntityB = 2;
+	pair.Shape = scene::WormholeShape::Box;
+	pair.Size = {3.0f, 3.5f, 0.05f};
+	pair.Depth = 0.001f;
+	pair.Softness = 0.02f;
+	view.Lighting.Wormholes[0] = pair;
+	view.Lighting.WormholeCount = 1;
+	OverlayImage overlay;
+	for (int frame = 0; frame < 4; ++frame)
+		(void)fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
+	const auto image = CaptureHalf(fixture.Render, OUTPUT, SIDE, SIDE);
+
+	const glm::mat4 inverse =
+		glm::inverse(scene::ResolveCamera(view.CameraFrame, view.Camera, 1.0f).ViewProjection);
+	size_t blocked = 0;
+	size_t red = 0;
+	for (uint32_t y = 0; y < SIDE; ++y) {
+		for (uint32_t x = 0; x < SIDE; ++x) {
+			const glm::vec2 uv{(float(x) + 0.5f) / SIDE, (float(y) + 0.5f) / SIDE};
+			const glm::vec4 clip = inverse * glm::vec4(uv.x * 2.0f - 1.0f, 1.0f - uv.y * 2.0f, 0.5f, 1.0f);
+			const glm::dvec3 ray = glm::normalize(glm::dvec3(clip) / double(clip.w) - eye);
+			if (!(ray.z < -1e-6)) continue;
+			// Rays that cross the opening well inside it...
+			const glm::dvec3 at = eye + ray * (-eye.z / ray.z) - glm::dvec3(mouthA.X, mouthA.Y, mouthA.Z);
+			if (std::abs(at.x) > 2.7 || std::abs(at.y) > 3.2) continue;
+			// ...and meet the block well inside its silhouette on the way.
+			double nearest = 0.0, farthest = 1e9;
+			bool hits = true;
+			for (int axis = 0; axis < 3 && hits; ++axis) {
+				const double low = blockerCentre[axis] - blockerHalf[axis] * 0.8;
+				const double high = blockerCentre[axis] + blockerHalf[axis] * 0.8;
+				if (std::abs(ray[axis]) < 1e-9) {
+					hits = eye[axis] >= low && eye[axis] <= high;
+					continue;
+				}
+				double t0 = (low - eye[axis]) / ray[axis], t1 = (high - eye[axis]) / ray[axis];
+				if (t0 > t1) std::swap(t0, t1);
+				nearest = std::max(nearest, t0);
+				farthest = std::min(farthest, t1);
+				hits = nearest <= farthest;
+			}
+			if (!hits) continue;
+			++blocked;
+			const glm::vec4 &pixel = image[y * SIDE + x];
+			red += pixel.r > 0.1f && pixel.r > pixel.b * 2.0f ? 1 : 0;
+		}
+	}
+	std::cout << "wormhole doorway blocker: blocked pixels=" << blocked << " red=" << red << '\n';
+	REQUIRE(blocked > 500);
+	CHECK(red * 1000 >= blocked * 995);
+}
+
 namespace {
 	// A world holding a real mouth pair (A at the origin facing +Z, B 200 m
 	// along X), so the eye is carried by `physics` and the renderer is handed
