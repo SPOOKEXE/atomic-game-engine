@@ -8,9 +8,10 @@
 //
 // What a component is *for* is written in code, as an `ecs::ComponentDoc` table
 // beside each module's registration and applied with `Components::Document`,
-// so Studio can show the same text on hover. Run with `--check` the tool
-// regenerates and compares instead of writing, and it fails when a registered
-// component has no description - which is what makes adding a component to the
+// so Studio can show the same text on hover; class properties carry theirs in
+// `ecs::PropertyDoc` tables. Run with `--check` the tool regenerates and
+// compares instead of writing, and it fails when a registered component or a
+// class property has no description - which is what makes adding a component to the
 // engine also add it to the catalogue, rather than leaving the catalogue to
 // drift.
 //
@@ -498,16 +499,23 @@ int main(int argc, char **argv) {
 		}
 		status = 1;
 	}
+	for (const MissingProperty &missing : UndocumentedProperties()) {
+		std::cerr << "property '" << missing.Class << "." << missing.Property
+				  << "' has no description. Add it to its class's ecs::PropertyDoc table.\n";
+		status = 1;
+	}
 	if (!leaky.empty()) {
 		status = 1;
 	}
 	if (status == 0 && !padding) {
 		std::cout << "componentdoc ok - " << rows.size()
-				  << " component(s), all documented. Padding NOT checked: this toolchain has no "
+				  << " component(s), all documented with every class property. Padding NOT checked: this "
+					 "toolchain has no "
 					 "__builtin_clear_padding, run `just components-check` on Linux for that.\n";
 	} else if (status == 0) {
-		std::cout << "componentdoc ok - " << rows.size()
-				  << " component(s), all documented, none leaking padding into a save\n";
+		std::cout
+			<< "componentdoc ok - " << rows.size()
+			<< " component(s), all documented with every class property, none leaking padding into a save\n";
 	}
 	return status;
 }

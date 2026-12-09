@@ -788,8 +788,8 @@ components: (build "componentdoc")
 # The catalogue against the registry.
 #
 # Two ways to fail, and the second is the one worth having: the checked-in
-# catalogue is stale, or a registered component has no description, which is
-# what adding one leaves behind. Without the second, adding a component would
+# catalogue is stale, or a registered component or class property has no
+# description, which is what adding one leaves behind. Without the second, adding a component would
 # regenerate a row reading "undocumented" and nothing would object.
 [group('check')]
 [doc("Check component documentation.")]
@@ -798,8 +798,7 @@ components-check: (build "componentdoc")
 
 # Every component and every class property without a description, with counts,
 # failing when any are missing. Property descriptions are `ecs::PropertyDoc`
-# tables beside each class's declarations; `components-check` does not yet
-# require them.
+# tables beside each class's declarations; `components-check` requires both.
 [group('check')]
 [doc("List components and class properties without a description.")]
 component-descriptions: (build "componentdoc")
