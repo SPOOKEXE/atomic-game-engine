@@ -47,80 +47,48 @@ namespace {
 	}
 }
 
-TEST_CASE("a cookie this end issued answers for the peer it was issued to", "[net][cookie]") {
+TEST_CASE("a cookie answers only the address and evidence it was issued for", "[net][cookie]") {
 	Cookie issuer = Begin();
 	const auto evidence = Evidence(1);
-
 	const auto cookie = issuer.Issue(0.0, At(7777), evidence);
 	CHECK(issuer.Answers(0.0, At(7777), evidence, cookie));
-}
 
-TEST_CASE("the same question gets the same cookie", "[net][cookie]") {
 	// Derived, not drawn. A cookie that differed per call would be one this end
 	// could only check by remembering it, which is the whole thing this avoids.
-	Cookie issuer = Begin();
-	const auto evidence = Evidence(2);
+	CHECK(issuer.Issue(1.0, At(7777), evidence) == issuer.Issue(2.0, At(7777), evidence));
 
-	const auto first = issuer.Issue(1.0, At(7777), evidence);
-	const auto second = issuer.Issue(2.0, At(7777), evidence);
-	CHECK(first == second);
-}
-
-TEST_CASE("a cookie is bound to the address it was issued to", "[net][cookie]") {
 	// The whole point. A peer that cannot receive at the address it wrote never
 	// sees the cookie, so an answer proves return routability - and an answer
-	// replayed from somewhere else proves nothing and is refused.
-	Cookie issuer = Begin();
-	const auto evidence = Evidence(3);
-
-	const auto cookie = issuer.Issue(0.0, At(7777), evidence);
+	// replayed from somewhere else proves nothing and is refused. A different
+	// address on the same port too: the address bytes are in the cookie.
 	CHECK_FALSE(issuer.Answers(0.0, At(7778), evidence, cookie));
+	CHECK_FALSE(issuer.Answers(0.0, Endpoint::FromIPv4({10, 0, 0, 1}, 7777), evidence, cookie));
 
-	// A different address on the same port, too - the address bytes are in the
-	// cookie and not only the port.
-	const Endpoint elsewhere = Endpoint::FromIPv4({10, 0, 0, 1}, 7777);
-	CHECK_FALSE(issuer.Answers(0.0, elsewhere, evidence, cookie));
-}
-
-TEST_CASE("a cookie is bound to what the peer sent with it", "[net][cookie]") {
-	// So a relay cannot take a cookie issued for one key exchange message and
-	// present it with its own.
-	Cookie issuer = Begin();
-
-	const auto cookie = issuer.Issue(0.0, At(7777), Evidence(4));
+	// Bound to what the peer sent with it, so a relay cannot take a cookie
+	// issued for one key exchange message and present it with its own.
 	CHECK_FALSE(issuer.Answers(0.0, At(7777), Evidence(5), cookie));
 }
 
-TEST_CASE("a cookie nobody issued does not answer", "[net][cookie]") {
+TEST_CASE("a cookie nobody issued, or of the wrong length, does not answer", "[net][cookie]") {
 	Cookie issuer = Begin();
 	const auto evidence = Evidence(6);
 
-	SECTION("all zeros") {
-		const std::array<std::byte, Cookie::COOKIE_BYTES> zero{};
-		CHECK_FALSE(issuer.Answers(0.0, At(7777), evidence, zero));
-	}
+	const std::array<std::byte, Cookie::COOKIE_BYTES> zero{};
+	CHECK_FALSE(issuer.Answers(0.0, At(7777), evidence, zero));
 
-	SECTION("a guess") {
-		std::array<std::byte, Cookie::COOKIE_BYTES> guess{};
-		guess.fill(std::byte{0xAB});
-		CHECK_FALSE(issuer.Answers(0.0, At(7777), evidence, guess));
-	}
+	std::array<std::byte, Cookie::COOKIE_BYTES> guess{};
+	guess.fill(std::byte{0xAB});
+	CHECK_FALSE(issuer.Answers(0.0, At(7777), evidence, guess));
 
-	SECTION("one byte of a real one changed") {
-		auto cookie = issuer.Issue(0.0, At(7777), evidence);
-		cookie[17] = static_cast<std::byte>(static_cast<uint8_t>(cookie[17]) ^ 0x01u);
-		CHECK_FALSE(issuer.Answers(0.0, At(7777), evidence, cookie));
-	}
-}
-
-TEST_CASE("a cookie of the wrong length is refused", "[net][cookie]") {
-	Cookie issuer = Begin();
-	const auto evidence = Evidence(7);
+	// One byte of a real one changed.
 	const auto cookie = issuer.Issue(0.0, At(7777), evidence);
+	auto flipped = cookie;
+	flipped[17] = static_cast<std::byte>(static_cast<uint8_t>(flipped[17]) ^ 0x01u);
+	CHECK_FALSE(issuer.Answers(0.0, At(7777), evidence, flipped));
 
+	// Empty, one short and one long.
 	CHECK_FALSE(issuer.Answers(0.0, At(7777), evidence, {}));
 	CHECK_FALSE(issuer.Answers(0.0, At(7777), evidence, std::span<const std::byte>(cookie).first(31)));
-
 	std::vector<std::byte> longer(cookie.begin(), cookie.end());
 	longer.push_back(std::byte{0});
 	CHECK_FALSE(issuer.Answers(0.0, At(7777), evidence, longer));
