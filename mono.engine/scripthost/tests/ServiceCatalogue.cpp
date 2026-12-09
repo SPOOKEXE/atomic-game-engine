@@ -73,9 +73,32 @@ namespace {
 	}
 }
 
-TEST_CASE("every service the catalogue claims for a language is reachable in it", "[scripting][services]") {
-	// **The claim, checked against a live VM.** A row is a promise that a
-	// script can reach that name; nothing but running one can keep it honest.
+TEST_CASE(
+	"the catalogue names each service once, binds it in both languages and keeps every claim",
+	"[scripting][services]"
+) {
+	// **Two rows for one name is one row that never installs.** Both would run,
+	// the second would overwrite the first's global, and `FindService` would
+	// answer with whichever came first - so the mask consulted by a refusal and
+	// the installer that actually ran could describe different services.
+	for (const ServiceDefinition &left : Services()) {
+		size_t seen = 0;
+		for (const ServiceDefinition &right : Services()) {
+			seen += std::string(left.Name) == right.Name ? 1u : 0u;
+		}
+		INFO(left.Name);
+		CHECK(seen == 1);
+	}
+
+	// **Every `Always` row binds both languages**, and the set of rows that do
+	// not is empty and named: un-bind one and this fails saying which. The
+	// refusal path is exercised by the case below against the one row that is
+	// genuinely one language's.
+	//
+	// **Then the claim, checked against a live VM.** A row is a promise that a
+	// script can reach that name; nothing but running one can keep it honest. A
+	// row claiming a language whose installer is null would install nothing and
+	// refuse with the general message, which this also catches.
 	//
 	// **Studio rows are skipped and that is not a hole.** `BreakpointService`
 	// installs only when the runtime carries a debugger, which a plain
@@ -90,11 +113,13 @@ TEST_CASE("every service the catalogue claims for a language is reachable in it"
 		const auto runtime = FullRuntime(store, language);
 		REQUIRE(runtime != nullptr);
 
+		std::set<std::string> unbound;
 		for (const ServiceDefinition &definition : Services()) {
 			if (definition.Availability != ServiceAvailability::Always) {
 				continue;
 			}
 			if (!Binds(definition.Languages, want)) {
+				unbound.insert(definition.Name);
 				continue;
 			}
 
@@ -104,10 +129,16 @@ TEST_CASE("every service the catalogue claims for a language is reachable in it"
 			INFO(runtime->LastError());
 			CHECK(ok);
 		}
+
+		INFO((language == Language::Luau ? "luau" : "javascript"));
+		CHECK(unbound == std::set<std::string>{});
 	}
 }
 
-TEST_CASE("runtime profiles gate host-sensitive services", "[scripting][services][security]") {
+TEST_CASE(
+	"runtime profiles gate host-sensitive services and an explicit set narrows them",
+	"[scripting][services][security]"
+) {
 	for (const Language language : {Language::Luau, Language::JavaScript}) {
 		SECTION(language == Language::Luau ? "luau" : "javascript") {
 			Store serverStore = Fresh("capability_server");
@@ -147,64 +178,27 @@ TEST_CASE("runtime profiles gate host-sensitive services", "[scripting][services
 			CHECK_FALSE(plugin->Can(ScriptCapabilities::Teleport));
 			CHECK_FALSE(plugin->Run(Fetch(language, "CrossWorldService").c_str()));
 			CHECK(plugin->LastError().find("'messaging' script capability") != std::string::npos);
+
+			// An explicit capability set narrows the automatic profile.
+			Store narrowStore = Fresh("capability_override");
+			RuntimeLimits narrowLimits;
+			narrowLimits.Role = engine::script::HostRole::OfBoth();
+			narrowLimits.Capabilities = ScriptCapabilities::World;
+			const auto narrow = MakeRuntime(narrowStore, language, narrowLimits);
+			REQUIRE(narrow != nullptr);
+			CHECK(narrow->Run(Fetch(language, "RunService").c_str()));
+			CHECK_FALSE(narrow->Run(Fetch(language, "UserInputService").c_str()));
+			CHECK(narrow->LastError().find("'input' script capability") != std::string::npos);
+			CHECK_FALSE(narrow->Run(Fetch(language, "DataStoreService").c_str()));
+			CHECK(narrow->LastError().find("'persistence' script capability") != std::string::npos);
 		}
 	}
 }
 
-TEST_CASE("an explicit capability set narrows the automatic profile", "[scripting][services][security]") {
-	for (const Language language : {Language::Luau, Language::JavaScript}) {
-		Store store = Fresh("capability_override");
-		RuntimeLimits limits;
-		limits.Role = engine::script::HostRole::OfBoth();
-		limits.Capabilities = ScriptCapabilities::World;
-
-		const auto runtime = MakeRuntime(store, language, limits);
-		REQUIRE(runtime != nullptr);
-		CHECK(runtime->Run(Fetch(language, "RunService").c_str()));
-		CHECK_FALSE(runtime->Run(Fetch(language, "UserInputService").c_str()));
-		CHECK(runtime->LastError().find("'input' script capability") != std::string::npos);
-		CHECK_FALSE(runtime->Run(Fetch(language, "DataStoreService").c_str()));
-		CHECK(runtime->LastError().find("'persistence' script capability") != std::string::npos);
-	}
-}
-
-TEST_CASE("every surface service is now in both languages", "[scripting][services]") {
-	// **What this case used to be, and why it is this instead.** It ran the
-	// services one language does *not* bind and asserted the refusal named the
-	// other - with a landmine on the end saying the JavaScript half must find
-	// exactly `{SoundService, UserInputService}`, set deliberately so that
-	// closing them could not land silently. They are closed: `ServiceProperty`
-	// gave a live property a neutral shape, both VMs install both services, and
-	// the loop that walked the gap now walks nothing.
-	//
-	// **The landmine is replaced rather than deleted, because the fact it
-	// guarded is still worth guarding** - it has simply become the opposite
-	// fact. Every `Always` row binds both languages, and the set below is empty
-	// and *named*: un-bind one and this fails saying which, exactly as adding one
-	// used to.
-	//
-	// The refusal path itself is not lost with it - see the case below, which
-	// exercises it against the one row that is genuinely one language's.
-	for (const Language language : {Language::Luau, Language::JavaScript}) {
-		const ServiceLanguages want =
-			language == Language::Luau ? ServiceLanguages::Luau : ServiceLanguages::JavaScript;
-
-		std::set<std::string> unbound;
-		for (const ServiceDefinition &definition : Services()) {
-			if (definition.Availability != ServiceAvailability::Always) {
-				continue;
-			}
-			if (!Binds(definition.Languages, want)) {
-				unbound.insert(definition.Name);
-			}
-		}
-
-		INFO((language == Language::Luau ? "luau" : "javascript"));
-		CHECK(unbound == std::set<std::string>{});
-	}
-}
-
-TEST_CASE("a service the other language binds refuses by name", "[scripting][services]") {
+TEST_CASE(
+	"a service the other language binds refuses by name, and one in no row the old way",
+	"[scripting][services]"
+) {
 	// **The half that makes the mask worth carrying.** Saying "no such service"
 	// for something that exists and is bound elsewhere sends an author to check
 	// their spelling, which is the one place the answer is not.
@@ -226,26 +220,24 @@ TEST_CASE("a service the other language binds refuses by name", "[scripting][ser
 
 	CHECK_FALSE(runtime->Run(Fetch(Language::JavaScript, "BreakpointService").c_str()));
 	CHECK(runtime->LastError().find("not bound for JavaScript") != std::string::npos);
-}
 
-TEST_CASE("a name in no row still fails the old way", "[scripting][services]") {
 	// **The catalogue must not swallow a typo.** A refusal naming a language is
-	// only useful because it is *narrower* than the general one; if every miss
+	// only useful because it is narrower than the general one; if every miss
 	// got it, it would say nothing. `MarketplaceService` is a real Roblox
 	// service this engine does not have, which is exactly the case an author
 	// migrating a place hits.
 	for (const Language language : {Language::Luau, Language::JavaScript}) {
-		Store store = Fresh("catalogue_unknown");
-		const auto runtime = FullRuntime(store, language);
-		REQUIRE(runtime != nullptr);
+		Store unknownStore = Fresh("catalogue_unknown");
+		const auto unknown = FullRuntime(unknownStore, language);
+		REQUIRE(unknown != nullptr);
 
-		CHECK_FALSE(runtime->Run(Fetch(language, "MarketplaceService").c_str()));
-		CHECK(runtime->LastError().find("not a service this engine provides") != std::string::npos);
+		CHECK_FALSE(unknown->Run(Fetch(language, "MarketplaceService").c_str()));
+		CHECK(unknown->LastError().find("not a service this engine provides") != std::string::npos);
 	}
 }
 
 TEST_CASE("every service member is reachable in both languages", "[scripting][services]") {
-	// **The case that would have caught `GetTeleportData`.** The three above ask
+	// **The case that would have caught `GetTeleportData`.** The cases above ask
 	// whether a *service* is reachable, which is what the catalogue claims; this
 	// asks whether every *member* of one is, which the catalogue cannot claim
 	// because a language mask is per service. `TeleportService::GetTeleportData`
@@ -539,53 +531,6 @@ TEST_CASE("every service member is reachable in both languages", "[scripting][se
 				INFO(runtime->LastError());
 				CHECK(ok);
 			}
-		}
-	}
-}
-
-TEST_CASE("the catalogue holds no duplicate names", "[scripting][services]") {
-	// **Two rows for one name is one row that never installs.** Both would run,
-	// the second would overwrite the first's global, and `FindService` would
-	// answer with whichever came first - so the mask consulted by a refusal and
-	// the installer that actually ran could describe different services. Cheap
-	// to check and impossible to see by reading the table.
-	for (const ServiceDefinition &left : Services()) {
-		size_t seen = 0;
-		for (const ServiceDefinition &right : Services()) {
-			seen += std::string(left.Name) == right.Name ? 1u : 0u;
-		}
-		INFO(left.Name);
-		CHECK(seen == 1);
-	}
-}
-
-TEST_CASE("a row claims no language it has no installer for", "[scripting][services]") {
-	// **The mask and the function pointer are two statements of one fact**, and
-	// the catalogue is the only place they can disagree. A row claiming a
-	// language whose installer is null would install nothing and then refuse
-	// with the *general* message - a service that reads as never having existed,
-	// with a table saying otherwise.
-	//
-	// Checked through the VM rather than by reaching for the private table: the
-	// claim is "a script can get this", so a script is what asks.
-	for (const ServiceDefinition &definition : Services()) {
-		if (definition.Availability != ServiceAvailability::Always) {
-			continue;
-		}
-
-		for (const Language language : {Language::Luau, Language::JavaScript}) {
-			const ServiceLanguages want =
-				language == Language::Luau ? ServiceLanguages::Luau : ServiceLanguages::JavaScript;
-			if (!Binds(definition.Languages, want)) {
-				continue;
-			}
-
-			Store store = Fresh("catalogue_installer");
-			const auto runtime = FullRuntime(store, language);
-			REQUIRE(runtime != nullptr);
-
-			INFO(definition.Name);
-			CHECK(runtime->Run(Fetch(language, definition.Name).c_str()));
 		}
 	}
 }
