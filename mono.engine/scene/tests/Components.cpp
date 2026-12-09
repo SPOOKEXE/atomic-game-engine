@@ -206,105 +206,52 @@ TEST_CASE("no component carries unnamed padding", "[scene][components]") {
 	CHECK(offsetof(BoolValue, Reserved) + sizeof(BoolValue::Reserved) == sizeof(BoolValue));
 }
 
-TEST_CASE("a default transform is the identity at the origin", "[scene][components]") {
+TEST_CASE("component defaults are what Instance.new hands back", "[scene][components]") {
 	// The prototype row a class copies from is default-constructed, so these
-	// defaults are what `Instance.new` hands back before anything writes to it.
+	// are the values a fresh instance has before anything writes to it.
 	const Transform transform;
 	CHECK(transform.Frame.Position == Vector3::Zero);
 	CHECK(transform.Frame.QuaternionW == 1.0f);
+	CHECK(PreviousTransform{}.Frame.Position == Vector3::Zero);
 
-	const PreviousTransform previous;
-	CHECK(previous.Frame.Position == Vector3::Zero);
-}
-
-TEST_CASE("a default body is dynamic and unit mass", "[scene][components]") {
+	// Dynamic, unit mass, and damping that defaults to a vacuum, so a scene
+	// that wants drag has to say so. There is no `Sleeping` flag: rest is the
+	// solver's, expressed by the row losing its `Motion`.
 	const RigidBody body;
 	CHECK(body.Kind == BodyKind::Dynamic);
 	CHECK(body.Mass == 1.0f);
-
-	// **There is no `Sleeping` here and there must not be one.** Whether a
-	// body is at rest is the solver's, held in `physics::PhysicsWorld` and
-	// expressed to the ECS by the row losing its `Motion` - the archetype move
-	// itself. A flag on this row would be that same state a second time, and
-	// readable only by making the visit the move exists to avoid.
 	STATIC_REQUIRE(sizeof(RigidBody) == 40);
-
-	// Damping defaults to a vacuum rather than to a guess, so a scene that
-	// wants drag has to say so and one that does not is not silently slowed.
 	CHECK(body.LinearDamping == 0.0f);
 	CHECK(body.AngularDamping == 0.0f);
 	CHECK(body.AppliedForce == Vector3::Zero);
 	CHECK(body.AppliedTorque == Vector3::Zero);
-}
 
-TEST_CASE("a default collider is a solid box on layer one", "[scene][components]") {
+	// A solid box on layer one that tests against everything: `LayerMask`
+	// itself defaults to empty, and a collider that tested against nothing
+	// would look exactly like a broken broad phase.
 	const Collider collider;
 	CHECK(collider.Shape == ShapeKind::Box);
 	CHECK_FALSE(collider.Trigger);
 	CHECK(collider.Layer == LayerMask::Only(0));
-
-	// Everything by default: a collider that tested against nothing would look
-	// exactly like a broken broad phase. `LayerMask` itself defaults to empty,
-	// so this default is a decision made here rather than one inherited.
 	CHECK(collider.Mask == LayerMask::All());
-}
 
-TEST_CASE("a default visual is a visible untinted default mesh", "[scene][components]") {
+	// Visible and untinted, with no mesh named: the consumer owns what its
+	// default mesh is.
 	const Visual visual;
 	CHECK(visual.Visible);
-	CHECK(visual.Tint.R == 1.0f);
-	CHECK(visual.Tint.G == 1.0f);
-	CHECK(visual.Tint.B == 1.0f);
-
-	// Invalid rather than a name like "Cube": the consumer owns what its
-	// default mesh is, and a name interned here would be a second place that
-	// decides.
+	CHECK(visual.Tint == Color3{1.0f, 1.0f, 1.0f});
 	CHECK_FALSE(visual.Mesh.IsValid());
 
-	// **A `Visual` no longer carries a material at all**, which is the change
-	// v0.10 made and this is where it is pinned. It used to default to
-	// `Plastic` so a properties panel had something to show and a script had
-	// something to compare against - both real problems with a seventeen-name
-	// enum nothing sampled. A material is content now: a `Material` instance
-	// under the part names one, and a part with none draws
-	// `render::DefaultTexture`. See `scene/Materials.hpp`.
-	//
-	// **Nothing asserts the absence, and there is no way to.** A `requires`
-	// expression naming a member of a concrete type is a hard error rather than
-	// a substitution failure, so the check that "`Visual` has no `Material`" is
-	// the compiler refusing every call site - which it does, loudly, and which is
-	// what the rest of this change is. The test below is the positive half.
+	// Nothing chosen yet, which the renderer draws as its own default and an
+	// author reads as unfinished. A surface default of "default" would give a
+	// mistyped material the same behaviour as a correct one.
+	CHECK_FALSE(MaterialRef{}.Asset.IsValid());
+	CHECK_FALSE(Surface{}.Material.IsValid());
+
+	// Half extents: a unit cube is 0.5 on each axis, and every world AABB is
+	// derived from that. The world bound is a radius compared directly
+	// against an absolute coordinate.
+	CHECK(Bounds{}.HalfExtent == Vector3{0.5f, 0.5f, 0.5f});
+	CHECK(WorldBounds{}.HalfExtent == 64.0f);
 }
 
-TEST_CASE("a material reference starts at none", "[scene][components]") {
-	// **`None` and not `Plastic`, which is the whole shape of the change.** The
-	// enum defaulted to a value the renderer could not act on; this defaults to
-	// "nothing chosen yet", which is a state the renderer draws - the engine's
-	// own white plastic - and a state an author can read as unfinished.
-	const MaterialRef material;
-	CHECK_FALSE(material.Asset.IsValid());
-}
-
-TEST_CASE("a default surface names nothing", "[scene][components]") {
-	// Not "default", which would resolve against the SurfaceTable and give a
-	// mistyped material name the same behaviour as a correct one.
-	const Surface surface;
-	CHECK_FALSE(surface.Material.IsValid());
-}
-
-TEST_CASE("bounds and half extents agree on halves", "[scene][components]") {
-	// A unit cube is a half-extent of 0.5 on each axis, not 1.0. The default is
-	// the place that convention is easiest to get backwards, and every world
-	// AABB in the engine is derived from it.
-	const Bounds bounds;
-	CHECK(bounds.HalfExtent.X == 0.5f);
-	CHECK(bounds.HalfExtent.Y == 0.5f);
-	CHECK(bounds.HalfExtent.Z == 0.5f);
-}
-
-TEST_CASE("world bounds are a half extent, once per world", "[scene][components]") {
-	// Half, not full: the containment test compares an absolute coordinate
-	// against this radius directly.
-	const WorldBounds bounds;
-	CHECK(bounds.HalfExtent == 64.0f);
-}

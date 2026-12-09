@@ -60,174 +60,193 @@ TEST_CASE("every leaf proves against the root", "[assets][hashtree]") {
 	}
 }
 
-TEST_CASE("a wrong leaf does not verify", "[assets][hashtree]") {
-	const auto leaves = Leaves(9);
-	const HashTree tree = HashTree::Build(leaves);
-	const auto proof = tree.Proof(3);
+TEST_CASE("a proof verifies only the right leaf at the right index", "[assets][hashtree]") {
+	// A wrong leaf does not verify.
+	{
+		const auto leaves = Leaves(9);
+		const HashTree tree = HashTree::Build(leaves);
+		const auto proof = tree.Proof(3);
 
-	CHECK(HashTree::Verify(leaves[3], 3, 9, proof, tree.Root()));
+		CHECK(HashTree::Verify(leaves[3], 3, 9, proof, tree.Root()));
 
-	// The whole point: a client holding a root will not accept bytes that do
-	// not hash into it. A compromised origin may withhold content,
-	// never substitute it.
-	CHECK_FALSE(HashTree::Verify(Leaf(999), 3, 9, proof, tree.Root()));
-	CHECK_FALSE(HashTree::Verify(leaves[4], 3, 9, proof, tree.Root()));
-}
-
-TEST_CASE("a leaf does not verify at the wrong index", "[assets][hashtree]") {
-	const auto leaves = Leaves(8);
-	const HashTree tree = HashTree::Build(leaves);
-
-	// Position is part of what is proven. Otherwise a chunk could be replayed
-	// into a different offset of the same asset.
-	CHECK_FALSE(HashTree::Verify(leaves[2], 5, 8, tree.Proof(2), tree.Root()));
-	CHECK_FALSE(HashTree::Verify(leaves[2], 2, 8, tree.Proof(5), tree.Root()));
-}
-
-TEST_CASE("a tampered proof does not verify", "[assets][hashtree]") {
-	const auto leaves = Leaves(16);
-	const HashTree tree = HashTree::Build(leaves);
-
-	auto proof = tree.Proof(6);
-	REQUIRE_FALSE(proof.empty());
-
-	proof[0].Digest[0] ^= 0x01;
-	CHECK_FALSE(HashTree::Verify(leaves[6], 6, 16, proof, tree.Root()));
-}
-
-TEST_CASE("a truncated or padded proof does not verify", "[assets][hashtree]") {
-	const auto leaves = Leaves(16);
-	const HashTree tree = HashTree::Build(leaves);
-	const auto proof = tree.Proof(6);
-	REQUIRE(proof.size() > 1);
-
-	// Short: a missing sibling must not be mistaken for a promoted subtree.
-	auto shortened = proof;
-	shortened.pop_back();
-	CHECK_FALSE(HashTree::Verify(leaves[6], 6, 16, shortened, tree.Root()));
-
-	// Long: leftover entries mean the path does not describe this tree, and
-	// accepting them would let one proof be padded into another.
-	auto lengthened = proof;
-	lengthened.push_back(Leaf(1234));
-	CHECK_FALSE(HashTree::Verify(leaves[6], 6, 16, lengthened, tree.Root()));
-}
-
-TEST_CASE("the leaf count is part of what the root commits to", "[assets][hashtree]") {
-	const auto leaves = Leaves(8);
-	const HashTree tree = HashTree::Build(leaves);
-
-	// Claiming a different shape fails even with a genuine leaf and a genuine
-	// path. This is what makes a subtree unusable as a whole tree - the hole
-	// that promotion of an odd node would otherwise leave open.
-	CHECK_FALSE(HashTree::Verify(leaves[0], 0, 7, tree.Proof(0), tree.Root()));
-	CHECK_FALSE(HashTree::Verify(leaves[0], 0, 9, tree.Proof(0), tree.Root()));
-	CHECK_FALSE(HashTree::Verify(leaves[0], 0, 0, tree.Proof(0), tree.Root()));
-}
-
-TEST_CASE("trees of different sizes have different roots", "[assets][hashtree]") {
-	// Three leaves promotes the odd one out; four does not. Without the leaf
-	// count sealed into the root these two can be made to agree, which is the
-	// classic duplicate-node flaw.
-	const auto three = Leaves(3);
-	std::vector<ContentHash> duplicated = three;
-	duplicated.push_back(three[2]);
-
-	CHECK(HashTree::RootOf(three) != HashTree::RootOf(duplicated));
-}
-
-TEST_CASE("an interior node cannot be passed off as a leaf", "[assets][hashtree]") {
-	const auto leaves = Leaves(4);
-
-	// Domain separation. The interior combination is prefixed, so the hash of a
-	// pair is not something a chunk could ever hash to by construction.
-	const ContentHash interior = HashTree::CombineNodes(leaves[0], leaves[1]);
-
-	Hasher plain;
-	plain.Update(
-		std::span<const std::byte>(
-			reinterpret_cast<const std::byte *>(leaves[0].Digest.data()), ContentHash::BYTES
-		)
-	);
-	plain.Update(
-		std::span<const std::byte>(
-			reinterpret_cast<const std::byte *>(leaves[1].Digest.data()), ContentHash::BYTES
-		)
-	);
-
-	CHECK(interior != plain.Finish());
-}
-
-TEST_CASE("combination is ordered", "[assets][hashtree]") {
-	const auto leaves = Leaves(2);
-
-	// Left and right are not interchangeable, or a proof would verify with its
-	// siblings in either position and the index would stop meaning anything.
-	CHECK(HashTree::CombineNodes(leaves[0], leaves[1]) != HashTree::CombineNodes(leaves[1], leaves[0]));
-}
-
-TEST_CASE("a single leaf needs no proof", "[assets][hashtree]") {
-	const auto leaves = Leaves(1);
-	const HashTree tree = HashTree::Build(leaves);
-
-	CHECK(tree.Proof(0).empty());
-	CHECK(HashTree::Verify(leaves[0], 0, 1, {}, tree.Root()));
-
-	// And the root is not simply the leaf: the count is sealed in, so a lone
-	// chunk's address and the asset that holds only it stay distinguishable.
-	CHECK(tree.Root() != leaves[0]);
-}
-
-TEST_CASE("an empty tree has a root and no valid leaves", "[assets][hashtree]") {
-	const HashTree tree = HashTree::Build({});
-
-	CHECK(tree.LeafCount() == 0);
-	CHECK_FALSE(tree.Root().IsZero());
-	CHECK(tree.Proof(0).empty());
-
-	// An asset with no chunks and an asset whose chunks are unknown are
-	// different values, which is what a caller needs from this.
-	CHECK(tree.Root() != HashTree::RootOf(Leaves(1)));
-	CHECK_FALSE(HashTree::Verify(ContentHash{}, 0, 0, {}, tree.Root()));
-}
-
-TEST_CASE("RootOf agrees with Build", "[assets][hashtree]") {
-	for (const size_t count : {0u, 1u, 2u, 3u, 5u, 8u, 33u}) {
-		const auto leaves = Leaves(count);
-		INFO("leaf count " << count);
-		CHECK(HashTree::RootOf(leaves) == HashTree::Build(leaves).Root());
+		// The whole point: a client holding a root will not accept bytes that do
+		// not hash into it. A compromised origin may withhold content,
+		// never substitute it.
+		CHECK_FALSE(HashTree::Verify(Leaf(999), 3, 9, proof, tree.Root()));
+		CHECK_FALSE(HashTree::Verify(leaves[4], 3, 9, proof, tree.Root()));
 	}
-	const auto leaves = Leaves(256);
-	for (const auto &leaf : leaves) {
-		const std::span<const ContentHash> single(&leaf, 1);
-		const auto root = HashTree::RootOf(single);
-		CHECK(root == HashTree::Build(single).Root());
-		CHECK(root != leaf);
-		CHECK(HashTree::Verify(leaf, 0, 1, {}, root));
-		CHECK_FALSE(HashTree::Verify(leaf, 0, 2, {}, root));
+
+	// A leaf does not verify at the wrong index.
+	{
+		const auto leaves = Leaves(8);
+		const HashTree tree = HashTree::Build(leaves);
+
+		// Position is part of what is proven. Otherwise a chunk could be replayed
+		// into a different offset of the same asset.
+		CHECK_FALSE(HashTree::Verify(leaves[2], 5, 8, tree.Proof(2), tree.Root()));
+		CHECK_FALSE(HashTree::Verify(leaves[2], 2, 8, tree.Proof(5), tree.Root()));
 	}
-	const ContentHash zero{};
-	const std::span<const ContentHash> singleZero(&zero, 1);
-	CHECK(HashTree::RootOf(singleZero) == HashTree::Build(singleZero).Root());
-	CHECK(HashTree::RootOf(singleZero) != HashTree::RootOf({}));
+
+	// A tampered proof does not verify.
+	{
+		const auto leaves = Leaves(16);
+		const HashTree tree = HashTree::Build(leaves);
+
+		auto proof = tree.Proof(6);
+		REQUIRE_FALSE(proof.empty());
+
+		proof[0].Digest[0] ^= 0x01;
+		CHECK_FALSE(HashTree::Verify(leaves[6], 6, 16, proof, tree.Root()));
+	}
+
+	// A truncated or padded proof does not verify.
+	{
+		const auto leaves = Leaves(16);
+		const HashTree tree = HashTree::Build(leaves);
+		const auto proof = tree.Proof(6);
+		REQUIRE(proof.size() > 1);
+
+		// Short: a missing sibling must not be mistaken for a promoted subtree.
+		auto shortened = proof;
+		shortened.pop_back();
+		CHECK_FALSE(HashTree::Verify(leaves[6], 6, 16, shortened, tree.Root()));
+
+		// Long: leftover entries mean the path does not describe this tree, and
+		// accepting them would let one proof be padded into another.
+		auto lengthened = proof;
+		lengthened.push_back(Leaf(1234));
+		CHECK_FALSE(HashTree::Verify(leaves[6], 6, 16, lengthened, tree.Root()));
+	}
+
+	// An interior node cannot be passed off as a leaf.
+	{
+		const auto leaves = Leaves(4);
+
+		// Domain separation. The interior combination is prefixed, so the hash of a
+		// pair is not something a chunk could ever hash to by construction.
+		const ContentHash interior = HashTree::CombineNodes(leaves[0], leaves[1]);
+
+		Hasher plain;
+		plain.Update(
+			std::span<const std::byte>(
+				reinterpret_cast<const std::byte *>(leaves[0].Digest.data()), ContentHash::BYTES
+			)
+		);
+		plain.Update(
+			std::span<const std::byte>(
+				reinterpret_cast<const std::byte *>(leaves[1].Digest.data()), ContentHash::BYTES
+			)
+		);
+
+		CHECK(interior != plain.Finish());
+	}
 }
 
-TEST_CASE("one changed leaf changes the root", "[assets][hashtree]") {
-	auto leaves = Leaves(64);
-	const ContentHash before = HashTree::RootOf(leaves);
+TEST_CASE("the root commits to every leaf, their order and their count", "[assets][hashtree]") {
+	// The leaf count is part of what the root commits to.
+	{
+		const auto leaves = Leaves(8);
+		const HashTree tree = HashTree::Build(leaves);
 
-	// The invalidation property: one edited chunk changes its asset root, and
-	// that chain is what an edge cache is told to drop.
-	leaves[37] = Leaf(1'000'000);
-	CHECK(HashTree::RootOf(leaves) != before);
+		// Claiming a different shape fails even with a genuine leaf and a genuine
+		// path. This is what makes a subtree unusable as a whole tree - the hole
+		// that promotion of an odd node would otherwise leave open.
+		CHECK_FALSE(HashTree::Verify(leaves[0], 0, 7, tree.Proof(0), tree.Root()));
+		CHECK_FALSE(HashTree::Verify(leaves[0], 0, 9, tree.Proof(0), tree.Root()));
+		CHECK_FALSE(HashTree::Verify(leaves[0], 0, 0, tree.Proof(0), tree.Root()));
+	}
+
+	// Trees of different sizes have different roots.
+	{
+		// Three leaves promotes the odd one out; four does not. Without the leaf
+		// count sealed into the root these two can be made to agree, which is the
+		// classic duplicate-node flaw.
+		const auto three = Leaves(3);
+		std::vector<ContentHash> duplicated = three;
+		duplicated.push_back(three[2]);
+
+		CHECK(HashTree::RootOf(three) != HashTree::RootOf(duplicated));
+	}
+
+	// Combination is ordered.
+	{
+		const auto leaves = Leaves(2);
+
+		// Left and right are not interchangeable, or a proof would verify with its
+		// siblings in either position and the index would stop meaning anything.
+		CHECK(HashTree::CombineNodes(leaves[0], leaves[1]) != HashTree::CombineNodes(leaves[1], leaves[0]));
+	}
+
+	// One changed leaf changes the root.
+	{
+		auto leaves = Leaves(64);
+		const ContentHash before = HashTree::RootOf(leaves);
+
+		// The invalidation property: one edited chunk changes its asset root, and
+		// that chain is what an edge cache is told to drop.
+		leaves[37] = Leaf(1'000'000);
+		CHECK(HashTree::RootOf(leaves) != before);
+	}
+
+	// Reordering leaves changes the root.
+	{
+		auto leaves = Leaves(10);
+		const ContentHash before = HashTree::RootOf(leaves);
+
+		std::swap(leaves[2], leaves[7]);
+		CHECK(HashTree::RootOf(leaves) != before);
+	}
 }
 
-TEST_CASE("reordering leaves changes the root", "[assets][hashtree]") {
-	auto leaves = Leaves(10);
-	const ContentHash before = HashTree::RootOf(leaves);
+TEST_CASE("empty and single-leaf trees, and RootOf agrees with Build", "[assets][hashtree]") {
+	// A single leaf needs no proof.
+	{
+		const auto leaves = Leaves(1);
+		const HashTree tree = HashTree::Build(leaves);
 
-	std::swap(leaves[2], leaves[7]);
-	CHECK(HashTree::RootOf(leaves) != before);
+		CHECK(tree.Proof(0).empty());
+		CHECK(HashTree::Verify(leaves[0], 0, 1, {}, tree.Root()));
+
+		// And the root is not simply the leaf: the count is sealed in, so a lone
+		// chunk's address and the asset that holds only it stay distinguishable.
+		CHECK(tree.Root() != leaves[0]);
+	}
+
+	// An empty tree has a root and no valid leaves.
+	{
+		const HashTree tree = HashTree::Build({});
+
+		CHECK(tree.LeafCount() == 0);
+		CHECK_FALSE(tree.Root().IsZero());
+		CHECK(tree.Proof(0).empty());
+
+		// An asset with no chunks and an asset whose chunks are unknown are
+		// different values, which is what a caller needs from this.
+		CHECK(tree.Root() != HashTree::RootOf(Leaves(1)));
+		CHECK_FALSE(HashTree::Verify(ContentHash{}, 0, 0, {}, tree.Root()));
+	}
+
+	// RootOf agrees with Build.
+	{
+		for (const size_t count : {0u, 1u, 2u, 3u, 5u, 8u, 33u}) {
+			const auto leaves = Leaves(count);
+			INFO("leaf count " << count);
+			CHECK(HashTree::RootOf(leaves) == HashTree::Build(leaves).Root());
+		}
+		const auto leaves = Leaves(256);
+		for (const auto &leaf : leaves) {
+			const std::span<const ContentHash> single(&leaf, 1);
+			const auto root = HashTree::RootOf(single);
+			CHECK(root == HashTree::Build(single).Root());
+			CHECK(root != leaf);
+			CHECK(HashTree::Verify(leaf, 0, 1, {}, root));
+			CHECK_FALSE(HashTree::Verify(leaf, 0, 2, {}, root));
+		}
+		const ContentHash zero{};
+		const std::span<const ContentHash> singleZero(&zero, 1);
+		CHECK(HashTree::RootOf(singleZero) == HashTree::Build(singleZero).Root());
+		CHECK(HashTree::RootOf(singleZero) != HashTree::RootOf({}));
+	}
 }
 
 TEST_CASE(

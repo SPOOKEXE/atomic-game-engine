@@ -8,6 +8,7 @@ The developer-facing tools. Nothing here ships in a game binary.
 | `architecture/` | a CMake script, and the checked-in expectation it reads |
 | `sourcecheck/` | the four architecture rules that are visible in source text rather than in the target graph |
 | `deadcode/` | reachability over a build's object files, for `just dead-code` |
+| `buildoverlap/` | sources compiled more than once, in one build tree or across trees, from `ninja -t commands` without building, for `just build-overlap` |
 | `cachemiss/` | which hashed input changed between two compiles of one object, from ccache debug dumps, for `just cachemiss` |
 | `smellscan/` | advisory scan for string-comparison chains and integer selectors, for `just smellscan` |
 | `docgen/` | the documentation filter, and the `docs` target it feeds - see its own `AGENTS.md` |

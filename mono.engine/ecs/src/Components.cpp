@@ -5,6 +5,7 @@
 #include <deque>
 #include <mutex>
 #include <unordered_map>
+#include <vector>
 
 namespace engine::ecs {
 
@@ -42,6 +43,8 @@ namespace engine::ecs {
 			// for that kind of bug.
 			std::deque<StoredDescriptor> Descriptors;
 			std::unordered_map<uint32_t, TypeEntry> ByName;
+			// Documentation by interned name id, independent of registration.
+			std::unordered_map<uint32_t, ComponentDoc> Docs;
 			bool Closed = false;
 		};
 
@@ -188,6 +191,47 @@ namespace engine::ecs {
 
 		const auto found = registry.ByName.find(name.Id());
 		return found == registry.ByName.end() ? ComponentId{} : found->second.Id;
+	}
+
+	void Components::Document(std::span<const ComponentDoc> docs) {
+		// Interned before the table's lock, so the name registry's lock is
+		// never taken while this one is held.
+		std::vector<uint32_t> keys;
+		keys.reserve(docs.size());
+		for (const ComponentDoc &doc : docs) {
+			keys.push_back(core::Name(doc.Name).Id());
+		}
+
+		auto &registry = Types();
+		std::lock_guard lock(registry.Guard);
+		for (size_t index = 0; index < docs.size(); index++) {
+			registry.Docs[keys[index]] = docs[index];
+		}
+	}
+
+	namespace {
+		// The documentation behind an id, or null. The caller holds the lock.
+		const ComponentDoc *DocOf(const TypeRegistry &registry, ComponentId id) {
+			if (!id.IsValid() || id.Index >= registry.Descriptors.size()) {
+				return nullptr;
+			}
+			const auto found = registry.Docs.find(registry.Descriptors[id.Index].Descriptor.Name.Id());
+			return found == registry.Docs.end() ? nullptr : &found->second;
+		}
+	}
+
+	std::string_view Components::Description(ComponentId id) {
+		auto &registry = Types();
+		std::lock_guard lock(registry.Guard);
+		const ComponentDoc *doc = DocOf(registry, id);
+		return doc == nullptr ? std::string_view{} : doc->Description;
+	}
+
+	bool Components::Hidden(ComponentId id) {
+		auto &registry = Types();
+		std::lock_guard lock(registry.Guard);
+		const ComponentDoc *doc = DocOf(registry, id);
+		return doc != nullptr && doc->Hidden;
 	}
 
 	size_t Components::Count() {

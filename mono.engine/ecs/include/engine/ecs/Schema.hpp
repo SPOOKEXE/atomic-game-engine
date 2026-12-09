@@ -106,6 +106,10 @@ namespace engine::ecs {
 		// because spending a byte on a runtime-derived bit defeats the layout's
 		// ability to share that byte with adjacent flags.
 		FieldPacking Packing = FieldPacking::Native;
+
+		// What the field is for, shown when Studio's field name is hovered.
+		// Copied at registration, so it need not outlive the call.
+		std::string_view Description = {};
 	};
 
 	// One field, as the storage holds it.
@@ -129,6 +133,9 @@ namespace engine::ecs {
 
 		// Whether Studio should surface this field as an exposed config value.
 		bool Exposed = false;
+
+		// What the field is for. Empty when undocumented.
+		std::string Description;
 
 		// The set an `Enum` field's value must belong to. Invalid otherwise.
 		core::Name Enum;

@@ -98,32 +98,37 @@ namespace {
 	}
 }
 
-TEST_CASE("a declared flag reads its default until something says otherwise", "[flags]") {
-	Fresh();
+TEST_CASE(
+	"a declared flag reads its default, an undeclared one is a dead handle, and redeclaring is refused",
+	"[flags]"
+) {
+	{
+		Fresh();
 
-	CHECK_FALSE(Flag("test.switch").Boolean());
-	CHECK(Flag("test.count").Integer() == 7);
-	CHECK(Flag("test.rate").Number() == Approx(1.5));
-	CHECK(Flag("test.label").Text() == "plain");
-	CHECK(Flag("test.switch").Source() == FlagSource::Default);
-}
+		CHECK_FALSE(Flag("test.switch").Boolean());
+		CHECK(Flag("test.count").Integer() == 7);
+		CHECK(Flag("test.rate").Number() == Approx(1.5));
+		CHECK(Flag("test.label").Text() == "plain");
+		CHECK(Flag("test.switch").Source() == FlagSource::Default);
+	}
 
-TEST_CASE("a name nothing declares is a dead handle rather than a crash", "[flags]") {
-	Fresh();
+	{
+		Fresh();
 
-	const Flag missing("test.nothing");
-	CHECK_FALSE(missing.IsValid());
-	CHECK_FALSE(missing.Boolean());
-	CHECK(missing.Integer() == 0);
-	CHECK(missing.Text().empty());
+		const Flag missing("test.nothing");
+		CHECK_FALSE(missing.IsValid());
+		CHECK_FALSE(missing.Boolean());
+		CHECK(missing.Integer() == 0);
+		CHECK(missing.Text().empty());
 
-	// And setting one says so, which is what a config file's key check is.
-	CHECK(Flags::Set("test.nothing", "true", FlagSource::ConfigFile) == FlagStatus::NoSuchFlag);
-}
+		// And setting one says so, which is what a config file's key check is.
+		CHECK(Flags::Set("test.nothing", "true", FlagSource::ConfigFile) == FlagStatus::NoSuchFlag);
+	}
 
-TEST_CASE("declaring one name twice is refused and named", "[flags]") {
-	Fresh();
-	CHECK_FALSE(Flags::Declare(TABLE));
+	{
+		Fresh();
+		CHECK_FALSE(Flags::Declare(TABLE));
+	}
 }
 
 TEST_CASE("every kind reads what a person would write", "[flags]") {
@@ -253,34 +258,38 @@ TEST_CASE("the listing names every flag, its value and where the value came from
 	CHECK(listing.find("(default)") != std::string::npos);
 }
 
-TEST_CASE("a config file's section is the flag name's prefix", "[flags][config]") {
-	CHECK(Config::FlagNameOf("content", "gif") == "content.gif");
-	CHECK(Config::FlagNameOf("", "gif") == "gif");
-	CHECK(Config::FlagNameOf("Content", "GIF") == "content.gif");
-}
+TEST_CASE(
+	"a config file sets what its sections and keys name and reports what it cannot", "[flags][config]"
+) {
+	{
+		Fresh();
 
-TEST_CASE("a config file sets what it names and reports what it cannot", "[flags][config]") {
-	Fresh();
+		const std::filesystem::path path = Scratch(
+			"atomic-flags-good.cfg",
+			"# a comment\n"
+			"\n"
+			"[test]\n"
+			"switch = true    ; a trailing comment\n"
+			"count = 12\n"
+			"label = \"a value # with a hash\"\n"
+		);
 
-	const std::filesystem::path path = Scratch(
-		"atomic-flags-good.cfg",
-		"# a comment\n"
-		"\n"
-		"[test]\n"
-		"switch = true    ; a trailing comment\n"
-		"count = 12\n"
-		"label = \"a value # with a hash\"\n"
-	);
+		const ConfigReport report = Config::ApplyFile(path);
+		CHECK(report.Ok);
+		CHECK(report.Applied == 3);
+		CHECK(Flag("test.switch").Boolean());
+		CHECK(Flag("test.count").Integer() == 12);
+		CHECK(Flag("test.label").Text() == "a value # with a hash");
+		CHECK(Flag("test.count").Source() == FlagSource::ConfigFile);
 
-	const ConfigReport report = Config::ApplyFile(path);
-	CHECK(report.Ok);
-	CHECK(report.Applied == 3);
-	CHECK(Flag("test.switch").Boolean());
-	CHECK(Flag("test.count").Integer() == 12);
-	CHECK(Flag("test.label").Text() == "a value # with a hash");
-	CHECK(Flag("test.count").Source() == FlagSource::ConfigFile);
+		std::filesystem::remove(path);
+	}
 
-	std::filesystem::remove(path);
+	{
+		CHECK(Config::FlagNameOf("content", "gif") == "content.gif");
+		CHECK(Config::FlagNameOf("", "gif") == "gif");
+		CHECK(Config::FlagNameOf("Content", "GIF") == "content.gif");
+	}
 }
 
 TEST_CASE("a config key naming no flag is an error rather than silence", "[flags][config]") {
@@ -377,57 +386,62 @@ TEST_CASE("the environment is read against the declared table", "[flags][config]
 	ClearVariable("ATOMIC_TEST_LABEL");
 }
 
-TEST_CASE("a list appends within a source and is replaced by one that outranks it", "[flags]") {
-	// **The rule a scalar cannot express.** Three origins in a config file are
-	// three lines and all three are meant; one `--flag` on a command line
-	// replaces all three, rather than being appended to something the person
-	// running it cannot see.
-	Flags::Reset();
-	engine::core::FlagTableBuilder built;
-	built.List("test.sources", "An origin. Repeat for more");
-	REQUIRE(Flags::Declare(built.Rows()));
+TEST_CASE(
+	"a list appends within a source, is replaced by an outranking one and emptied by an empty value",
+	"[flags]"
+) {
+	{
+		// **The rule a scalar cannot express.** Three origins in a config file are
+		// three lines and all three are meant; one `--flag` on a command line
+		// replaces all three, rather than being appended to something the person
+		// running it cannot see.
+		Flags::Reset();
+		engine::core::FlagTableBuilder built;
+		built.List("test.sources", "An origin. Repeat for more");
+		REQUIRE(Flags::Declare(built.Rows()));
 
-	const Flag sources("test.sources");
-	CHECK(sources.Items().empty());
+		const Flag sources("test.sources");
+		CHECK(sources.Items().empty());
 
-	REQUIRE(Flags::Set("test.sources", "dir:/one", FlagSource::ConfigFile) == FlagStatus::Applied);
-	REQUIRE(Flags::Set("test.sources", "dir:/two", FlagSource::ConfigFile) == FlagStatus::Applied);
-	REQUIRE(sources.Items().size() == 2);
-	CHECK(sources.Items()[0] == "dir:/one");
-	CHECK(sources.Items()[1] == "dir:/two");
+		REQUIRE(Flags::Set("test.sources", "dir:/one", FlagSource::ConfigFile) == FlagStatus::Applied);
+		REQUIRE(Flags::Set("test.sources", "dir:/two", FlagSource::ConfigFile) == FlagStatus::Applied);
+		REQUIRE(sources.Items().size() == 2);
+		CHECK(sources.Items()[0] == "dir:/one");
+		CHECK(sources.Items()[1] == "dir:/two");
 
-	// **Order is kept**, because these are priority orders - the first origin
-	// that answers wins - and a set would lose the only thing they carry.
-	CHECK(sources.Text() == "dir:/one, dir:/two");
+		// **Order is kept**, because these are priority orders - the first origin
+		// that answers wins - and a set would lose the only thing they carry.
+		CHECK(sources.Text() == "dir:/one, dir:/two");
 
-	REQUIRE(Flags::Set("test.sources", "host:9080", FlagSource::CommandLine) == FlagStatus::Applied);
-	REQUIRE(sources.Items().size() == 1);
-	CHECK(sources.Items()[0] == "host:9080");
+		REQUIRE(Flags::Set("test.sources", "host:9080", FlagSource::CommandLine) == FlagStatus::Applied);
+		REQUIRE(sources.Items().size() == 1);
+		CHECK(sources.Items()[0] == "host:9080");
 
-	// And the same source again appends to what it just replaced.
-	REQUIRE(Flags::Set("test.sources", "host:9081", FlagSource::CommandLine) == FlagStatus::Applied);
-	CHECK(sources.Items().size() == 2);
+		// And the same source again appends to what it just replaced.
+		REQUIRE(Flags::Set("test.sources", "host:9081", FlagSource::CommandLine) == FlagStatus::Applied);
+		CHECK(sources.Items().size() == 2);
 
-	// A lower source is refused outright rather than appending underneath.
-	CHECK(Flags::Set("test.sources", "dir:/three", FlagSource::ConfigFile) == FlagStatus::Outranked);
-	CHECK(sources.Items().size() == 2);
-}
+		// A lower source is refused outright rather than appending underneath.
+		CHECK(Flags::Set("test.sources", "dir:/three", FlagSource::ConfigFile) == FlagStatus::Outranked);
+		CHECK(sources.Items().size() == 2);
+	}
 
-TEST_CASE("an empty value is how a list is emptied", "[flags]") {
-	Flags::Reset();
-	engine::core::FlagTableBuilder built;
-	built.List("test.sources", "An origin. Repeat for more");
-	REQUIRE(Flags::Declare(built.Rows()));
+	{
+		Flags::Reset();
+		engine::core::FlagTableBuilder built;
+		built.List("test.sources", "An origin. Repeat for more");
+		REQUIRE(Flags::Declare(built.Rows()));
 
-	REQUIRE(Flags::Set("test.sources", "dir:/one", FlagSource::ConfigFile) == FlagStatus::Applied);
-	REQUIRE(Flag("test.sources").Items().size() == 1);
+		REQUIRE(Flags::Set("test.sources", "dir:/one", FlagSource::ConfigFile) == FlagStatus::Applied);
+		REQUIRE(Flag("test.sources").Items().size() == 1);
 
-	// **`--flag test.sources=` says "none".** An append of nothing would be
-	// indistinguishable from not writing the line at all, so this is the only
-	// way a command line can take back what a file named.
-	REQUIRE(Flags::Set("test.sources", "", FlagSource::CommandLine) == FlagStatus::Applied);
-	CHECK(Flag("test.sources").Items().empty());
-	CHECK(Flag("test.sources").Text().empty());
+		// **`--flag test.sources=` says "none".** An append of nothing would be
+		// indistinguishable from not writing the line at all, so this is the only
+		// way a command line can take back what a file named.
+		REQUIRE(Flags::Set("test.sources", "", FlagSource::CommandLine) == FlagStatus::Applied);
+		CHECK(Flag("test.sources").Items().empty());
+		CHECK(Flag("test.sources").Text().empty());
+	}
 }
 
 TEST_CASE("a repeated key in a config file is a list and not a last-one-wins", "[flags][config]") {

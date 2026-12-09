@@ -32,110 +32,90 @@ namespace {
 	}
 }
 
-TEST_CASE("a file that is not SPIR-V is named as one, not parsed as one", "[shadercheck]") {
+TEST_CASE("input that is not a whole, well-formed module is not parsed as one", "[shadercheck]") {
 	const std::vector<uint32_t> notSpirv = {0x12345678u, 0, 0, 0, 0};
-	REQUIRE_FALSE(Reflect(notSpirv).Parsed());
+	CHECK_FALSE(Reflect(notSpirv).Parsed());
 
 	// Shorter than the header. A five-word read on a four-word file is how a
 	// reader of binaries produces a plausible answer from nothing.
-	REQUIRE_FALSE(Reflect(std::vector<uint32_t>{0x07230203u, 0, 0, 0}).Parsed());
-}
+	CHECK_FALSE(Reflect(std::vector<uint32_t>{0x07230203u, 0, 0, 0}).Parsed());
 
-TEST_CASE("an instruction running past the end is truncation, not a resource", "[shadercheck]") {
+	// An instruction claiming forty words with four left after it is
+	// truncation, not a resource.
 	Builder builder;
 	builder.Entry(ModelFragment, "main");
 	std::vector<uint32_t> words = builder.Words();
-	// Claim forty words for an instruction with four left after it.
 	words.push_back((40u << 16) | OpCapability);
 	words.push_back(CapabilityShader);
+	CHECK_FALSE(Reflect(words).Parsed());
 
-	REQUIRE_FALSE(Reflect(words).Parsed());
+	std::vector<std::byte> bytes = Bytes(GoodFragment().Words());
+	bytes.pop_back();
+	CHECK_FALSE(ReflectBytes(bytes).Parsed());
 }
 
-TEST_CASE("the entry point's name and stage are read out of the module", "[shadercheck]") {
-	Builder builder;
-	builder.Entry(ModelVertex, "main");
-
-	const shadercheck::Module module = Reflect(builder.Words());
+TEST_CASE("the entry point's name, stage and count are read out of the module", "[shadercheck]") {
+	Builder vertex;
+	vertex.Entry(ModelVertex, "main");
+	const shadercheck::Module module = Reflect(vertex.Words());
 	REQUIRE(module.Parsed());
-	REQUIRE(module.EntryPointName == "main");
-	REQUIRE(module.EntryStage == Stage::Vertex);
-	REQUIRE(module.EntryPointCount == 1);
+	CHECK(module.EntryPointName == "main");
+	CHECK(module.EntryStage == Stage::Vertex);
+	CHECK(module.EntryPointCount == 1);
+
+	// A stage SDL's GPU API has no slot for is a value rather than a parse
+	// failure, because the module is valid SPIR-V and the finding belongs to
+	// the contract.
+	Builder geometry;
+	geometry.Entry(ModelGeometry, "main");
+	const shadercheck::Module unsupported = Reflect(geometry.Words());
+	CHECK(unsupported.Parsed());
+	CHECK(unsupported.EntryStage == Stage::Unsupported);
+
+	// The second entry point is counted rather than ignored, and the first is
+	// kept so a report can say which name it saw.
+	Builder twice;
+	twice.Entry(ModelVertex, "main");
+	twice.Entry(ModelFragment, "other");
+	const shadercheck::Module both = Reflect(twice.Words());
+	CHECK(both.EntryPointCount == 2);
+	CHECK(both.EntryPointName == "main");
 }
 
-// A stage SDL's GPU API has no slot for is a value rather than a parse failure,
-// because the module is valid SPIR-V and the finding belongs to the contract.
-TEST_CASE("a geometry entry point parses and reports an unsupported stage", "[shadercheck]") {
-	Builder builder;
-	builder.Entry(ModelGeometry, "main");
-
-	const shadercheck::Module module = Reflect(builder.Words());
-	REQUIRE(module.Parsed());
-	REQUIRE(module.EntryStage == Stage::Unsupported);
-}
-
-TEST_CASE("two entry points are counted rather than the second one ignored", "[shadercheck]") {
-	Builder builder;
-	builder.Entry(ModelVertex, "main");
-	builder.Entry(ModelFragment, "other");
-
-	const shadercheck::Module module = Reflect(builder.Words());
-	REQUIRE(module.EntryPointCount == 2);
-	// The first is kept, so a report can say which name it saw.
-	REQUIRE(module.EntryPointName == "main");
-}
-
-TEST_CASE("a combined image sampler is a sampled texture at its set and binding", "[shadercheck]") {
-	Builder builder;
-	builder.Entry(ModelFragment, "main");
-	builder.SampledTexture(10, 2, 0, "interfaceTexture");
-
-	const shadercheck::Module module = Reflect(builder.Words());
-	REQUIRE(module.Resources.size() == 1);
-	REQUIRE(module.Resources[0].Kind == ResourceKind::SampledTexture);
-	REQUIRE(module.Resources[0].Name == "interfaceTexture");
-	REQUIRE(module.Resources[0].Set == 2);
-	REQUIRE(module.Resources[0].Binding == 0);
-	REQUIRE(module.Resources[0].HasSet);
-	REQUIRE(module.Resources[0].HasBinding);
-}
-
-TEST_CASE("a Block struct behind a Uniform variable is a uniform buffer", "[shadercheck]") {
-	Builder builder;
-	builder.Entry(ModelVertex, "main");
-	builder.UniformBuffer(20, 1, 0, "frame");
-
-	const shadercheck::Module module = Reflect(builder.Words());
-	REQUIRE(module.Resources.size() == 1);
-	REQUIRE(module.Resources[0].Kind == ResourceKind::UniformBuffer);
-	REQUIRE(module.Resources[0].Set == 1);
-}
-
-// The failure this distinction exists for: GLSL without a `layout` qualifier
-// compiles, and the missing decoration is invisible in the source.
-TEST_CASE("a resource with no layout qualifier keeps no set or binding", "[shadercheck]") {
-	Builder builder;
-	builder.Entry(ModelVertex, "main");
-	builder.UndecoratedUniformBuffer(20, "frame");
-
-	const shadercheck::Module module = Reflect(builder.Words());
-	REQUIRE(module.Resources.size() == 1);
-	REQUIRE_FALSE(module.Resources[0].HasSet);
-	REQUIRE_FALSE(module.Resources[0].HasBinding);
-}
-
-TEST_CASE("resources come back ordered by set and then by binding", "[shadercheck]") {
+TEST_CASE("resources are read with their kind, layout and order", "[shadercheck]") {
 	Builder builder;
 	builder.Entry(ModelFragment, "main");
 	builder.UniformBuffer(30, 3, 0, "third");
 	builder.SampledTexture(20, 2, 1, "second");
 	builder.SampledTexture(10, 2, 0, "first");
 
+	// Ordered by set and then by binding, whatever order they were declared in.
 	const shadercheck::Module module = Reflect(builder.Words());
 	REQUIRE(module.Resources.size() == 3);
-	REQUIRE(module.Resources[0].Name == "first");
-	REQUIRE(module.Resources[1].Name == "second");
-	REQUIRE(module.Resources[2].Name == "third");
+	CHECK(module.Resources[0].Name == "first");
+	CHECK(module.Resources[1].Name == "second");
+	CHECK(module.Resources[2].Name == "third");
+
+	// A combined image sampler is a sampled texture at its set and binding.
+	CHECK(module.Resources[0].Kind == ResourceKind::SampledTexture);
+	CHECK(module.Resources[0].Set == 2);
+	CHECK(module.Resources[0].Binding == 0);
+	CHECK(module.Resources[0].HasSet);
+	CHECK(module.Resources[0].HasBinding);
+
+	// A Block struct behind a Uniform variable is a uniform buffer.
+	CHECK(module.Resources[2].Kind == ResourceKind::UniformBuffer);
+	CHECK(module.Resources[2].Set == 3);
+
+	// The failure this distinction exists for: GLSL without a `layout`
+	// qualifier compiles, and the missing decoration is invisible in the source.
+	Builder undecorated;
+	undecorated.Entry(ModelVertex, "main");
+	undecorated.UndecoratedUniformBuffer(20, "frame");
+	const shadercheck::Module bare = Reflect(undecorated.Words());
+	REQUIRE(bare.Resources.size() == 1);
+	CHECK_FALSE(bare.Resources[0].HasSet);
+	CHECK_FALSE(bare.Resources[0].HasBinding);
 }
 
 TEST_CASE("capabilities are kept in the order the module declares them", "[shadercheck]") {
@@ -160,10 +140,4 @@ TEST_CASE("bytes are read either way round", "[shadercheck]") {
 	REQUIRE(reversed.Parsed());
 	REQUIRE(reversed.EntryPointName == native.EntryPointName);
 	REQUIRE(reversed.Resources.size() == native.Resources.size());
-}
-
-TEST_CASE("a file that is not a whole number of words is not a module", "[shadercheck]") {
-	std::vector<std::byte> bytes = Bytes(GoodFragment().Words());
-	bytes.pop_back();
-	REQUIRE_FALSE(ReflectBytes(bytes).Parsed());
 }

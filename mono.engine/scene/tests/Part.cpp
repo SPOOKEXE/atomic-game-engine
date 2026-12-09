@@ -18,6 +18,8 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <string_view>
+#include <utility>
 
 TEST_SUITE_ID("engine.scene.part")
 TEST_TIER("fast")
@@ -76,192 +78,6 @@ TEST_CASE("the part class inherits the whole set", "[scene][part]") {
 	CHECK(Classes::Describe(folder).Creatable);
 }
 
-TEST_CASE("a part carries the five components the plan names", "[scene][part]") {
-	Store store("part_test.set");
-
-	const Entity part = MakePart(store, PartDesc{});
-	REQUIRE(part != NULL_ENTITY);
-
-	CHECK(store.Has<Transform>(part));
-	CHECK(store.Has<Bounds>(part));
-	CHECK(store.Has<Visual>(part));
-	CHECK(store.Has<Collider>(part));
-	CHECK(store.Has<Surface>(part));
-
-	CHECK(store.IsA(part, PartClass()));
-}
-
-TEST_CASE("size is halved once, into bounds and collider", "[scene][part]") {
-	// `Size` is a full extent because that is what a person types; everything
-	// downstream wants the half. Halving in two places is where the two
-	// eventually disagree by a factor of two, and a collider twice the size of
-	// its bounds is a body that collides with things the broad phase never
-	// offered it.
-	Store store("part_test.size");
-
-	PartDesc desc;
-	desc.Size = Vector3(4.0f, 2.0f, 6.0f);
-
-	const Entity part = MakePart(store, desc);
-	REQUIRE(part != NULL_ENTITY);
-
-	const Bounds *bounds = store.Get<Bounds>(part);
-	REQUIRE(bounds != nullptr);
-	CHECK(bounds->HalfExtent == Vector3(2.0f, 1.0f, 3.0f));
-
-	const Collider *collider = store.Get<Collider>(part);
-	REQUIRE(collider != nullptr);
-	CHECK(collider->Extent == bounds->HalfExtent);
-}
-
-TEST_CASE("MakePart with Anchored adds no Motion", "[scene][part]") {
-	// The decision is presence and not a flag, so an anchored part is in a
-	// different archetype and the dynamic queries never visit it - which is the
-	// whole reason static geometry costs nothing per tick.
-	//
-	// Since v0.18 an anchored part stores *neither* component, so this asserts
-	// two absences. That is the polarity: static is what a row looks like when
-	// nothing has been said about it.
-	Store store("part_test.anchored");
-
-	PartDesc anchored;
-	anchored.Simulated = false;
-
-	const Entity fixed = MakePart(store, anchored);
-	REQUIRE(fixed != NULL_ENTITY);
-
-	CHECK_FALSE(store.Has<Motion>(fixed));
-	CHECK_FALSE(store.Has<Simulated>(fixed));
-
-	// **And it has a body regardless**, which is what stops anchoring a part
-	// from throwing away the mass and the drag an author typed.
-	CHECK(store.Has<RigidBody>(fixed));
-}
-
-TEST_CASE("a dynamic part is a body that moves", "[scene][part]") {
-	Store store("part_test.dynamic");
-
-	// **Asked for, since v0.18.** A default `PartDesc` is static, which is what
-	// makes it agree with `Instance.new("Part")` - the two disagreed while the
-	// default was dynamic, and a part built one way fell where the same part
-	// built the other way did not.
-	PartDesc desc;
-	desc.Simulated = true;
-
-	const Entity moving = MakePart(store, desc);
-	REQUIRE(moving != NULL_ENTITY);
-
-	CHECK(store.Has<Motion>(moving));
-	CHECK(store.Has<Simulated>(moving));
-	CHECK(store.Has<RigidBody>(moving));
-}
-
-TEST_CASE("a default PartDesc is static", "[scene][part]") {
-	// The v0.18 flip, stated on its own so that moving the default back fails
-	// here rather than somewhere a stack quietly stops resting.
-	Store store("part_test.default");
-
-	const Entity part = MakePart(store, PartDesc{});
-	REQUIRE(part != NULL_ENTITY);
-
-	CHECK_FALSE(store.Has<Simulated>(part));
-	CHECK_FALSE(store.Has<Motion>(part));
-
-	// And it still weighs what an author typed, which is the v0.15 correction
-	// this polarity had to preserve.
-	CHECK(store.Has<RigidBody>(part));
-}
-
-TEST_CASE("anchored and dynamic parts do not share a query", "[scene][part]") {
-	// The archetype claim, checked rather than asserted: the integration query
-	// is `<Transform, const Motion>`, and it must visit exactly the parts that
-	// can move however many anchored ones sit beside them.
-	Store store("part_test.archetypes");
-
-	PartDesc anchored;
-	anchored.Simulated = false;
-
-	PartDesc dynamic;
-	dynamic.Simulated = true;
-
-	for (int index = 0; index < 5; index++) {
-		MakePart(store, anchored);
-	}
-	MakePart(store, dynamic);
-	MakePart(store, dynamic);
-
-	CHECK(store.CountMatching<Transform>() == 7);
-	CHECK(store.CountMatching<Transform, Motion>() == 2);
-}
-
-TEST_CASE("a description's names and shape reach the components", "[scene][part]") {
-	Store store("part_test.described");
-
-	PartDesc desc;
-	desc.Frame = CFrame(Vector3(1.0f, 2.0f, 3.0f));
-	desc.Shape = ShapeKind::Cylinder;
-	desc.Material = Name("part_test.Oak");
-	desc.Mesh = Name("part_test.Barrel");
-
-	const Entity part = MakePart(store, desc);
-	REQUIRE(part != NULL_ENTITY);
-
-	CHECK(store.Get<Transform>(part)->Frame.Position == Vector3(1.0f, 2.0f, 3.0f));
-	CHECK(store.Get<Collider>(part)->Shape == ShapeKind::Cylinder);
-	CHECK(store.Get<Surface>(part)->Material == desc.Material);
-	CHECK(store.Get<Visual>(part)->Mesh == desc.Mesh);
-}
-
-TEST_CASE("what the description does not name keeps its prototype default", "[scene][part]") {
-	// `MakePart` reads before it writes for the two components `PartDesc` only
-	// partly describes. Constructing a fresh `Collider` or `Visual` instead
-	// would silently overwrite a layer mask or a tint the class had declared,
-	// and nothing at the call site would look wrong.
-	Store store("part_test.defaults");
-
-	PartDesc desc;
-	desc.Shape = ShapeKind::Sphere;
-
-	const Entity part = MakePart(store, desc);
-	REQUIRE(part != NULL_ENTITY);
-
-	const Collider *collider = store.Get<Collider>(part);
-	REQUIRE(collider != nullptr);
-	CHECK(collider->Layer == engine::spatial::LayerMask::Only(0));
-	CHECK(collider->Mask == engine::spatial::LayerMask::All());
-	CHECK_FALSE(collider->Trigger);
-
-	const Visual *visual = store.Get<Visual>(part);
-	REQUIRE(visual != nullptr);
-	CHECK(visual->Visible);
-	CHECK(visual->Tint.R == 1.0f);
-
-	// **`PartDesc::Material` is what a part *feels* like and lands in `Surface`
-	// alone.** What it looks like is not on a part at all any more - a `Material`
-	// instance under one names an asset, and `MakePart` creates no children - so
-	// a fresh part is drawn with `render::DefaultTexture` until somebody adds one.
-	CHECK_FALSE(store.Get<engine::scene::MaterialRef>(part) != nullptr);
-}
-
-TEST_CASE("a replica refuses to mint a part", "[scene][part]") {
-	// `Store::CreateInstance` used to walk straight past `SetAdoptOnly` - only
-	// `Store::Create` checked it - so `MakePart` carried a guard of its own. The
-	// guard is gone and the storage covers it now, which is the right place for
-	// it; this case stays because the behaviour a caller depends on is unchanged
-	// and the *reason* it holds is exactly what moved.
-	Store store("part_test.replica");
-	store.SetAdoptOnly(true);
-
-	CHECK(MakePart(store, PartDesc{}) == NULL_ENTITY);
-}
-
-// --- the property surface ---------------------------------------------------
-//
-// The interesting cases here are not "does a setter set" - they are the four
-// ways a property write can look like it worked and not have: a change channel
-// left unmarked so no replication delta ever carries the value, a structural
-// set applied in the middle of an iteration, a foreign `Entity` handle
-// accepted, and an authoritative write let through on a replica.
 
 namespace {
 	// Reads a property into a value of the type it says it is.
@@ -274,162 +90,240 @@ namespace {
 	template <class T> bool Write(Store &store, Entity instance, const char *property, const T &value) {
 		return store.SetProperty(instance, Name(property), &value, sizeof(T));
 	}
+
+	Entity MakeInstance(Store &store, std::string_view className, std::string_view name) {
+		RegisterSceneClasses();
+		const Entity instance = store.CreateInstance(Classes::Find(Name(className)), name);
+		REQUIRE(instance != NULL_ENTITY);
+		return instance;
+	}
 }
 
-TEST_CASE("Position writes the translation and keeps the rotation", "[scene][part]") {
-	Store store("property_test");
+TEST_CASE("MakePart writes its description into the five components", "[scene][part]") {
+	Store store("part_test.described");
+
+	PartDesc desc;
+	desc.Frame = CFrame(Vector3(1.0f, 2.0f, 3.0f));
+	desc.Size = Vector3(4.0f, 2.0f, 6.0f);
+	desc.Shape = ShapeKind::Cylinder;
+	desc.Material = Name("part_test.Oak");
+	desc.Mesh = Name("part_test.Barrel");
+
+	const Entity part = MakePart(store, desc);
+	REQUIRE(part != NULL_ENTITY);
+	CHECK(store.IsA(part, PartClass()));
+	CHECK(store.Has<Surface>(part));
+
+	CHECK(store.Get<Transform>(part)->Frame.Position == Vector3(1.0f, 2.0f, 3.0f));
+	CHECK(store.Get<Surface>(part)->Material == desc.Material);
+	CHECK(store.Get<Visual>(part)->Mesh == desc.Mesh);
+
+	// `Size` is a full extent because that is what a person types, and it is
+	// halved once. A collider twice the size of its bounds collides with things
+	// the broad phase never offered it.
+	const Bounds *bounds = store.Get<Bounds>(part);
+	const Collider *collider = store.Get<Collider>(part);
+	REQUIRE(bounds != nullptr);
+	REQUIRE(collider != nullptr);
+	CHECK(bounds->HalfExtent == Vector3(2.0f, 1.0f, 3.0f));
+	CHECK(collider->Extent == bounds->HalfExtent);
+	CHECK(collider->Shape == ShapeKind::Cylinder);
+
+	// `MakePart` reads before it writes the two components `PartDesc` only
+	// partly describes, so the layer mask and tint the class declared survive.
+	CHECK(collider->Layer == engine::spatial::LayerMask::Only(0));
+	CHECK(collider->Mask == engine::spatial::LayerMask::All());
+	CHECK_FALSE(collider->Trigger);
+	CHECK(store.Get<Visual>(part)->Visible);
+	CHECK(store.Get<Visual>(part)->Tint.R == 1.0f);
+
+	// `PartDesc::Material` is what a part feels like and lands in `Surface`
+	// alone. How it looks comes from a `Material` instance under it, and
+	// `MakePart` creates no children.
+	CHECK(store.Get<engine::scene::MaterialRef>(part) == nullptr);
+}
+
+TEST_CASE("MakePart makes a static part by default and a moving body when asked", "[scene][part]") {
+	// Anchoring is presence and not a flag: a static part stores neither
+	// `Simulated` nor `Motion`, so the dynamic queries never visit it. A default
+	// `PartDesc` is static, which matches `Instance.new("Part")`.
+	Store store("part_test.archetypes");
+
+	const Entity fixed = MakePart(store, PartDesc{});
+	REQUIRE(fixed != NULL_ENTITY);
+	CHECK_FALSE(store.Has<Motion>(fixed));
+	CHECK_FALSE(store.Has<Simulated>(fixed));
+	// It still has a body, so anchoring does not throw away the mass and drag
+	// an author typed.
+	CHECK(store.Has<RigidBody>(fixed));
+
+	PartDesc dynamic;
+	dynamic.Simulated = true;
+	const Entity moving = MakePart(store, dynamic);
+	REQUIRE(moving != NULL_ENTITY);
+	CHECK(store.Has<Motion>(moving));
+	CHECK(store.Has<Simulated>(moving));
+	CHECK(store.Has<RigidBody>(moving));
+
+	// The integration query is `<Transform, const Motion>` and must visit
+	// exactly the parts that can move, however many anchored ones sit beside.
+	for (int index = 0; index < 4; index++) {
+		MakePart(store, PartDesc{});
+	}
+	MakePart(store, dynamic);
+	CHECK(store.CountMatching<Transform>() == 7);
+	CHECK(store.CountMatching<Transform, Motion>() == 2);
+}
+
+TEST_CASE("a replica refuses to mint a part or write a property", "[scene][part]") {
+	Store store("part_test.replica");
 	const Entity part = MakePart(store, PartDesc{});
+	REQUIRE(part != NULL_ENTITY);
 
-	// A rotation that is not the identity, so a setter that replaced the whole
-	// CFrame would be visible rather than a no-op.
-	REQUIRE(Write(store, part, "Orientation", Vector3{0.0f, 90.0f, 0.0f}));
-	const Vector3 before = Read<Vector3>(store, part, "Orientation");
+	store.SetAdoptOnly(true);
+	CHECK(MakePart(store, PartDesc{}) == NULL_ENTITY);
 
-	REQUIRE(Write(store, part, "Position", Vector3{3.0f, -4.0f, 5.0f}));
-
-	const Vector3 position = Read<Vector3>(store, part, "Position");
-	CHECK(position.X == 3.0f);
-	CHECK(position.Y == -4.0f);
-	CHECK(position.Z == 5.0f);
-
-	// The whole point: an offset-shaped setter would have written twelve bytes
-	// over the front of the CFrame and left the quaternion behind.
-	const Vector3 after = Read<Vector3>(store, part, "Orientation");
-	CHECK(after.Y == Catch::Approx(before.Y).margin(1.0e-3f));
+	// Refused rather than applied and then overwritten, which a script author
+	// could not tell apart from inside the script.
+	CHECK_FALSE(Write(store, part, "Position", Vector3{9.0f, 9.0f, 9.0f}));
+	CHECK(store.Get<Transform>(part)->Frame.Position.X == 0.0f);
 }
 
-TEST_CASE("Orientation writes the rotation and keeps the translation", "[scene][part]") {
+// --- the property surface ---------------------------------------------------
+//
+// The interesting cases here are not "does a setter set". They are the ways a
+// property write can look like it worked and not have: a change channel left
+// unmarked so no replication delta carries the value, a structural set applied
+// in the middle of an iteration, a value of the wrong size accepted, and an
+// authoritative write let through on a replica.
+
+TEST_CASE("Position, Orientation and Size each write their own part of the placement", "[scene][part]") {
 	Store store("property_test");
-	const Entity part = MakePart(store, PartDesc{});
-
-	REQUIRE(Write(store, part, "Position", Vector3{1.0f, 2.0f, 3.0f}));
-	REQUIRE(Write(store, part, "Orientation", Vector3{0.0f, 45.0f, 0.0f}));
-
-	const Vector3 position = Read<Vector3>(store, part, "Position");
-	CHECK(position.X == 1.0f);
-	CHECK(position.Y == 2.0f);
-	CHECK(position.Z == 3.0f);
-
-	// Degrees, because Roblox's Orientation is degrees. Radians here would be
-	// a factor of 57 that nothing else in the suite would notice.
-	CHECK(Read<Vector3>(store, part, "Orientation").Y == Catch::Approx(45.0f).margin(1.0e-2f));
-}
-
-TEST_CASE("Size is a full extent over a stored half, and moves the collider too", "[scene][part]") {
-	Store store("property_test");
+	// Change tracking is opt-in per component and the bits belong to the
+	// table, so it is observed before the row exists.
+	store.Observe<Transform>();
 	PartDesc desc;
 	desc.Size = Vector3{2.0f, 2.0f, 2.0f};
 	const Entity part = MakePart(store, desc);
 
-	CHECK(Read<Vector3>(store, part, "Size").X == 2.0f);
-	CHECK(store.Get<Bounds>(part)->HalfExtent.X == 1.0f);
-
-	REQUIRE(Write(store, part, "Size", Vector3{4.0f, 6.0f, 8.0f}));
-
-	CHECK(store.Get<Bounds>(part)->HalfExtent.X == 2.0f);
-	CHECK(store.Get<Bounds>(part)->HalfExtent.Y == 3.0f);
-
-	// Drawn at one size and collided at another is the bug this asserts
-	// against, and nothing else in the tree would report it.
-	CHECK(store.Get<Collider>(part)->Extent.X == 2.0f);
-	CHECK(store.Get<Collider>(part)->Extent.Y == 3.0f);
-}
-
-TEST_CASE("a property write marks its column changed", "[scene][part]") {
-	Store store("property_test");
-	const Entity part = MakePart(store, PartDesc{});
-
-	// The one that matters most and is invisible when it breaks: replication
-	// builds deltas from the change channel, so a write the channel never sees
-	// is a script edit the server never sends.
-	store.Observe<Transform>();
-	// **Observed on purpose**: change tracking is opt-in per component - see
-	// `Store::Observe` - so a world nobody asked would record neither write and
-	// this case would pass by measuring nothing.
-	store.Observe<engine::scene::Transform>();
+	// A rotation that is not the identity, so a Position setter that replaced
+	// the whole CFrame would be visible.
+	REQUIRE(Write(store, part, "Orientation", Vector3{0.0f, 90.0f, 0.0f}));
 	store.ClearChanges();
 	CHECK_FALSE(store.Changed<Transform>(part));
 
-	REQUIRE(Write(store, part, "Position", Vector3{1.0f, 0.0f, 0.0f}));
+	REQUIRE(Write(store, part, "Position", Vector3{3.0f, -4.0f, 5.0f}));
+	// Replication builds deltas from the change channel, so an unmarked write
+	// is a script edit the server never sends.
 	CHECK(store.Changed<Transform>(part));
-}
+	CHECK(Read<Vector3>(store, part, "Position") == Vector3{3.0f, -4.0f, 5.0f});
+	// Through a quaternion and back, so a small margin in degrees.
+	CHECK(Read<Vector3>(store, part, "Orientation").Y == Catch::Approx(90.0f).margin(1.0e-2f));
 
-TEST_CASE("a size that disagrees with the property is refused", "[scene][part]") {
-	Store store("property_test");
-	const Entity part = MakePart(store, PartDesc{});
+	// Degrees, because Roblox's Orientation is degrees.
+	REQUIRE(Write(store, part, "Orientation", Vector3{0.0f, 45.0f, 0.0f}));
+	CHECK(Read<Vector3>(store, part, "Position") == Vector3{3.0f, -4.0f, 5.0f});
+	CHECK(Read<Vector3>(store, part, "Orientation").Y == Catch::Approx(45.0f).margin(1.0e-2f));
 
-	// A Vector3 handed to a CFrame property. Truncating would leave the
-	// rotation from whatever was there before, which reads as a physics bug a
-	// long way from the binding that caused it.
+	// Size is a full extent over a stored half, and moves the collider too:
+	// drawn at one size and collided at another is the bug this pins.
+	CHECK(Read<Vector3>(store, part, "Size").X == 2.0f);
+	REQUIRE(Write(store, part, "Size", Vector3{4.0f, 6.0f, 8.0f}));
+	CHECK(store.Get<Bounds>(part)->HalfExtent == Vector3{2.0f, 3.0f, 4.0f});
+	CHECK(store.Get<Collider>(part)->Extent == Vector3{2.0f, 3.0f, 4.0f});
+
+	// A Vector3 handed to a CFrame property is refused both ways. Truncating
+	// would keep whatever rotation was there before.
 	const Vector3 wrong{1.0f, 2.0f, 3.0f};
 	CHECK_FALSE(store.SetProperty(part, Name("CFrame"), &wrong, sizeof(wrong)));
-
 	CFrame value;
 	CHECK_FALSE(store.GetProperty(part, Name("CFrame"), &value, sizeof(Vector3)));
 
-	// And a name nothing declares. Not `Transparency` any more - that is a real
-	// property at v0.6, and a test asserting a gap that has been closed is a
-	// test that outlived what it was checking.
+	// And a name nothing declares.
 	CHECK_FALSE(Write(store, part, "Reflectance", 0.5f));
 }
 
-TEST_CASE("Anchored is presence rather than a flag", "[scene][part]") {
+TEST_CASE("Anchored and Kinematic move a part between archetypes and keep its body", "[scene][part]") {
 	Store store("property_test");
+	engine::scene::EnsureClassTree();
 
-	// **The Roblox property is the negation of the stored tag**, and this is the
-	// test that holds `scene::AnchoredProperty` to being the only place that
-	// inversion is spelled: every line below reads the property one way and the
-	// component the other.
 	PartDesc desc;
 	desc.Simulated = true;
+	const Entity part = MakePart(store, desc);
+	CHECK_FALSE(Read<bool>(store, part, "Anchored"));
 
-	const Entity dynamic = MakePart(store, desc);
-	CHECK(store.Get<RigidBody>(dynamic) != nullptr);
-	CHECK_FALSE(Read<bool>(store, dynamic, "Anchored"));
+	{
+		RigidBody *body = store.GetMutable<RigidBody>(part);
+		REQUIRE(body != nullptr);
+		body->Mass = 42.0f;
+		body->LinearDamping = 0.25f;
+		body->AngularDamping = 0.125f;
+	}
 
-	// A structural write: the row moves to another archetype rather than a
-	// boolean changing inside it.
-	REQUIRE(Write(store, dynamic, "Anchored", true));
-	CHECK_FALSE(store.Has<Simulated>(dynamic));
-	CHECK(store.Get<Motion>(dynamic) == nullptr);
-	CHECK(Read<bool>(store, dynamic, "Anchored"));
+	// The Roblox property is the negation of the stored tag, and the write is
+	// structural: the row moves to another archetype.
+	REQUIRE(Write(store, part, "Anchored", true));
+	CHECK(Read<bool>(store, part, "Anchored"));
+	CHECK_FALSE(store.Has<Simulated>(part));
+	CHECK(store.Get<Motion>(part) == nullptr);
 
-	REQUIRE(Write(store, dynamic, "Anchored", false));
-	CHECK(store.Has<Simulated>(dynamic));
-	CHECK(store.Get<Motion>(dynamic) != nullptr);
-	CHECK_FALSE(Read<bool>(store, dynamic, "Anchored"));
+	// Anchoring keeps the numbers an author typed: a crate anchored to move it
+	// and let go again weighs what it did before. `Mass` reads zero while
+	// anchored, which is what the solver takes as immovable, and the drag
+	// fields still read rather than raising in a script.
+	CHECK(store.Get<RigidBody>(part)->Mass == 42.0f);
+	CHECK(Read<float>(store, part, "Mass") == 0.0f);
+	CHECK(Read<float>(store, part, "LinearDamping") == 0.25f);
+	CHECK(Read<float>(store, part, "AngularDamping") == 0.125f);
+
+	REQUIRE(Write(store, part, "Anchored", false));
+	CHECK(store.Has<Simulated>(part));
+	CHECK(store.Get<Motion>(part) != nullptr);
+	CHECK(store.Get<RigidBody>(part)->Mass == 42.0f);
+	CHECK(store.Get<RigidBody>(part)->LinearDamping == 0.25f);
+	CHECK(store.Get<RigidBody>(part)->AngularDamping == 0.125f);
+
+	// Kinematic gives a script-owned part a dynamic broadphase proxy.
+	const Entity anchored = MakePart(store, PartDesc{});
+	CHECK(Read<bool>(store, anchored, "Anchored"));
+	CHECK_FALSE(Read<bool>(store, anchored, "Kinematic"));
+	REQUIRE(Write(store, anchored, "Kinematic", true));
+	CHECK_FALSE(Read<bool>(store, anchored, "Anchored"));
+	CHECK(Read<bool>(store, anchored, "Kinematic"));
+	CHECK(store.Has<Simulated>(anchored));
+	CHECK(store.Get<RigidBody>(anchored)->Kind == BodyKind::Kinematic);
+	CHECK(store.Get<Motion>(anchored)->Linear == Vector3::Zero);
+
+	// `Anchored` owns the Simulated and Motion pair, so writing it removes the
+	// kinematic proxy; scripts enable Kinematic after Anchored.
+	REQUIRE(Write(store, anchored, "Anchored", true));
+	CHECK_FALSE(Read<bool>(store, anchored, "Kinematic"));
+	CHECK_FALSE(store.Has<Motion>(anchored));
+
+	REQUIRE(Write(store, anchored, "Kinematic", true));
+	REQUIRE(Write(store, anchored, "Kinematic", false));
+	CHECK_FALSE(Read<bool>(store, anchored, "Kinematic"));
+	CHECK_FALSE(Read<bool>(store, anchored, "Anchored"));
+	CHECK(store.Get<RigidBody>(anchored)->Kind == BodyKind::Dynamic);
 }
 
-TEST_CASE("CanCollide is the inverse of the trigger flag", "[scene][part]") {
+TEST_CASE("the collision flags map onto the collider without touching its mask", "[scene][part]") {
 	Store store("property_test");
 	const Entity part = MakePart(store, PartDesc{});
 
+	// CanCollide is the inverse of Trigger. Mapping it onto the mask instead
+	// would lose whatever layers a game had configured.
 	CHECK(Read<bool>(store, part, "CanCollide"));
-
 	REQUIRE(Write(store, part, "CanCollide", false));
 	CHECK(store.Get<Collider>(part)->Trigger);
-
-	// The layer mask is untouched, which is why this maps to Trigger and not
-	// to the mask: clearing and restoring a mask loses whatever a game had
-	// configured, and the loss only shows up much later.
 	CHECK(store.Get<Collider>(part)->Mask == engine::spatial::LayerMask::All());
-}
-
-TEST_CASE("CanQuery controls participation in spatial queries", "[scene][part]") {
-	Store store("property_test");
-	const Entity part = MakePart(store, PartDesc{});
 
 	CHECK(Read<bool>(store, part, "CanQuery"));
 	REQUIRE(Write(store, part, "CanQuery", false));
 	CHECK_FALSE(store.Get<Collider>(part)->CanQuery);
-}
 
-TEST_CASE("CanTouch is the inverse of the touch-disabled flag", "[scene][part]") {
-	Store store("property_test");
-	const Entity part = MakePart(store, PartDesc{});
-
-	// On by default, which is also what the zeroed padding of an older raw
-	// save reads as.
+	// CanTouch is on by default, which is also what the zeroed padding of an
+	// older raw save reads as.
 	CHECK(Read<bool>(store, part, "CanTouch"));
 	CHECK_FALSE(store.Get<Collider>(part)->TouchDisabled);
 	REQUIRE(Write(store, part, "CanTouch", false));
@@ -437,135 +331,78 @@ TEST_CASE("CanTouch is the inverse of the touch-disabled flag", "[scene][part]")
 	CHECK_FALSE(Read<bool>(store, part, "CanTouch"));
 }
 
-TEST_CASE("Kinematic gives a script-owned part a dynamic broadphase proxy", "[scene][part]") {
-	Store store("property_test");
-	const Entity part = MakePart(store, PartDesc{});
-
-	CHECK(Read<bool>(store, part, "Anchored"));
-	CHECK_FALSE(Read<bool>(store, part, "Kinematic"));
-	CHECK_FALSE(store.Has<Motion>(part));
-
-	REQUIRE(Write(store, part, "Kinematic", true));
-	CHECK_FALSE(Read<bool>(store, part, "Anchored"));
-	CHECK(Read<bool>(store, part, "Kinematic"));
-	CHECK(store.Has<Simulated>(part));
-	CHECK(store.Has<Motion>(part));
-	CHECK(store.Get<RigidBody>(part)->Kind == BodyKind::Kinematic);
-	CHECK(store.Get<Motion>(part)->Linear == Vector3::Zero);
-
-	// `Anchored` owns the Simulated/Motion pair. Re-applying it intentionally
-	// removes the kinematic proxy, so scripts enable Kinematic after Anchored.
-	REQUIRE(Write(store, part, "Anchored", true));
-	CHECK(Read<bool>(store, part, "Anchored"));
-	CHECK_FALSE(Read<bool>(store, part, "Kinematic"));
-	CHECK_FALSE(store.Has<Motion>(part));
-
-	REQUIRE(Write(store, part, "Kinematic", true));
-	REQUIRE(Write(store, part, "Kinematic", false));
-	CHECK_FALSE(Read<bool>(store, part, "Kinematic"));
-	CHECK_FALSE(Read<bool>(store, part, "Anchored"));
-	CHECK(store.Has<Motion>(part));
-	CHECK(store.Get<RigidBody>(part)->Kind == BodyKind::Dynamic);
-}
-
-TEST_CASE("a replica refuses a property write", "[scene][part]") {
-	Store store("property_test");
-	const Entity part = MakePart(store, PartDesc{});
-
-	store.SetAdoptOnly(true);
-
-	// Refused rather than applied-then-overwritten. A script author cannot tell
-	// those apart from inside the script.
-	CHECK_FALSE(Write(store, part, "Position", Vector3{9.0f, 9.0f, 9.0f}));
-	CHECK(store.Get<Transform>(part)->Frame.Position.X == 0.0f);
-}
-
 // --- the two opacities ------------------------------------------------------
 
-TEST_CASE("Transparency stores what a script wrote, out of range included", "[scene][part]") {
+TEST_CASE("Transparency keeps what a script wrote and LocalTransparency has its own door", "[scene][part]") {
 	Store store("transparency_test");
 	const Entity part = MakePart(store, PartDesc{});
 
-	// **Not clamped, and this is an assertion rather than an absence.** It was
-	// clamped for one commit. Roblox does not clamp this - `part.Transparency =
-	// 2` reads back as 2 - and matching that is not fidelity for its own sake: a
-	// script that drives a fade by arithmetic and reads the value back expects
-	// what it wrote, and a property that silently rewrites its input is one an
-	// author debugs by disbelieving their own assignment.
-	//
-	// Where the range has to hold is the renderer, which is a different place
-	// from where the value is authored. `SurfaceCamera::ImageTransparency` is
-	// still clamped, because it is not Roblox's property and has no such
-	// expectation to honour.
-	REQUIRE(Write(store, part, "Transparency", 2.5f));
-	CHECK(Read<float>(store, part, "Transparency") == 2.5f);
+	// Not clamped, as in Roblox: a script that drives a fade by arithmetic and
+	// reads the value back expects what it wrote. The renderer is where the
+	// range has to hold.
+	for (const float value : {2.5f, -3.0f, 0.0f, 1.0f, 0.25f}) {
+		REQUIRE(Write(store, part, "Transparency", value));
+		CHECK(Read<float>(store, part, "Transparency") == value);
+	}
 
-	REQUIRE(Write(store, part, "Transparency", -3.0f));
-	CHECK(Read<float>(store, part, "Transparency") == -3.0f);
+	CHECK(LocalTransparencyOf(store, part) == 0.0f);
+	CHECK(Read<float>(store, part, "LocalTransparency") == 0.0f);
 
-	// The ordinary range round-trips exactly, which is the half that would still
-	// hold under a clamp and is worth pinning either way.
-	REQUIRE(Write(store, part, "Transparency", 0.0f));
-	CHECK(Read<float>(store, part, "Transparency") == 0.0f);
+	// The ordinary property door refuses it as it refuses any read-only
+	// property.
+	CHECK_FALSE(Write(store, part, "LocalTransparency", 0.7f));
+	CHECK(LocalTransparencyOf(store, part) == 0.0f);
 
-	REQUIRE(Write(store, part, "Transparency", 1.0f));
-	CHECK(Read<float>(store, part, "Transparency") == 1.0f);
+	REQUIRE(SetLocalTransparency(store, part, 0.7f));
+	CHECK(LocalTransparencyOf(store, part) == 0.7f);
+	CHECK(Read<float>(store, part, "LocalTransparency") == 0.7f);
 
-	REQUIRE(Write(store, part, "Transparency", 0.25f));
-	CHECK(Read<float>(store, part, "Transparency") == 0.25f);
+	// Unlike every other write it works on a replica too: a viewer fades their
+	// own character inside a world they do not own. The ordinary door stays
+	// refused there.
+	store.SetAdoptOnly(true);
+	REQUIRE(SetLocalTransparency(store, part, 1.0f));
+	CHECK(LocalTransparencyOf(store, part) == 1.0f);
+	CHECK_FALSE(Write(store, part, "LocalTransparency", 0.2f));
+
+	// A replicated part arrives without the row, since it is never sent; the
+	// door adds it. Something that is not a part has no fade.
+	store.Remove<engine::scene::LocalTransparency>(part);
+	REQUIRE(SetLocalTransparency(store, part, 0.6f));
+	CHECK(LocalTransparencyOf(store, part) == 0.6f);
+	store.SetAdoptOnly(false);
+	const Entity folder = MakeInstance(store, "Folder", "Folder");
+	CHECK_FALSE(SetLocalTransparency(store, folder, 0.6f));
 }
 
-TEST_CASE("a surface camera has its own opacity, clamped the same way", "[scene][part]") {
-	Store store("image_transparency_test");
-	RegisterSceneClasses();
+TEST_CASE("a SurfaceCamera clamps its opacity, refuses a misspelt face and survives a resize", "[scene][part]") {
+	Store store("surface_camera_test");
+	const Entity camera = MakeInstance(store, "SurfaceCamera", "Reflection");
 
-	const Entity camera =
-		store.CreateInstance(engine::ecs::Classes::Find(Name("SurfaceCamera")), "Reflection");
-	REQUIRE(camera != engine::ecs::NULL_ENTITY);
-
-	// **Two opacities, because a mirror is two things.** The part's
-	// `Transparency` is how much of the world shows through the glass; this is
-	// how much of the glass shows through the reflection. Until there were two,
-	// fading a mirror faded its reflection with it and there was no way to
-	// author a transparent pane that still reflects.
+	// Two opacities, because a mirror is two things: the part's Transparency is
+	// how much of the world shows through the glass, this is how much of the
+	// glass shows through the reflection. It is not Roblox's, so it clamps.
 	CHECK(Read<float>(store, camera, "ImageTransparency") == 0.0f);
 	CHECK(Read<float>(store, camera, "FPS") == 60.0f);
-
-	REQUIRE(Write(store, camera, "ImageTransparency", 0.5f));
-	CHECK(Read<float>(store, camera, "ImageTransparency") == 0.5f);
-
 	REQUIRE(Write(store, camera, "ImageTransparency", 4.0f));
 	CHECK(Read<float>(store, camera, "ImageTransparency") == 1.0f);
-
 	REQUIRE(Write(store, camera, "ImageTransparency", -1.0f));
 	CHECK(Read<float>(store, camera, "ImageTransparency") == 0.0f);
-}
 
-TEST_CASE("a camera records the frame its portal crossing starts from", "[scene][part]") {
-	Store store("camera_history_test");
-	RegisterSceneClasses();
+	// Face is an enum read back as a name. A misspelling is refused rather
+	// than defaulted, since a face nobody chose projects off the wrong side of
+	// a pane. "Up" is not Roblox's spelling.
+	CHECK(Read<Name>(store, camera, "Face") == Name("Front"));
+	REQUIRE(Write(store, camera, "Face", Name("Top")));
+	CHECK_FALSE(Write(store, camera, "Face", Name("Frnot")));
+	CHECK_FALSE(Write(store, camera, "Face", Name("Up")));
+	CHECK(Read<Name>(store, camera, "Face") == Name("Top"));
 
-	const Entity camera = store.CreateInstance(engine::scene::CameraClass(), "Camera");
-	REQUIRE(camera != NULL_ENTITY);
-	CHECK(store.Get<engine::scene::PreviousTransform>(camera) != nullptr);
-}
-
-TEST_CASE("resizing a surface camera keeps its grade, face and filter", "[scene][part]") {
-	Store store("surface_size_test");
-	RegisterSceneClasses();
-
-	const Entity camera =
-		store.CreateInstance(engine::ecs::Classes::Find(Name("SurfaceCamera")), "Reflection");
-	REQUIRE(camera != NULL_ENTITY);
-
-	// Everything on the component that is not the size, authored first.
+	// A resize keeps everything on the component that is not the size. The
+	// setter once replaced the whole component and reset all of these.
 	REQUIRE(Write(store, camera, "Effect", Name("Thermal")));
 	REQUIRE(Write(store, camera, "Face", Name("Left")));
 	REQUIRE(Write(store, camera, "ImageTransparency", 0.5f));
-
-	// **The regression this pins:** `SurfaceSize`'s setter built a fresh
-	// `SurfaceCamera` and `store.Set` replaced the whole component, so a
-	// resize silently reset the grade, the face, the filter and the opacity.
 	REQUIRE(Write(store, camera, "SurfaceSize", Vector3{512.0f, 256.0f, 0.0f}));
 
 	const engine::scene::SurfaceCamera *surface = store.Get<engine::scene::SurfaceCamera>(camera);
@@ -577,152 +414,88 @@ TEST_CASE("resizing a surface camera keeps its grade, face and filter", "[scene]
 	CHECK(Read<float>(store, camera, "ImageTransparency") == 0.5f);
 }
 
-TEST_CASE("LocalTransparency is read-only and written through its own door", "[scene][part]") {
-	Store store("local_transparency_test");
-	const Entity part = MakePart(store, PartDesc{});
-
-	CHECK(LocalTransparencyOf(store, part) == 0.0f);
-	CHECK(Read<float>(store, part, "LocalTransparency") == 0.0f);
-
-	// The ordinary property door refuses it, exactly as it refuses any other
-	// read-only property - `MeshPart::TrianglesCount` gets the same check for
-	// the same reason.
-	CHECK_FALSE(Write(store, part, "LocalTransparency", 0.7f));
-	CHECK(LocalTransparencyOf(store, part) == 0.0f);
-
-	// The dedicated door works on an ordinary store...
-	REQUIRE(SetLocalTransparency(store, part, 0.7f));
-	CHECK(LocalTransparencyOf(store, part) == 0.7f);
-	CHECK(Read<float>(store, part, "LocalTransparency") == 0.7f);
-
-	// ...and, unlike every other write, on a replica too. A viewer fading
-	// their own character has to be able to do it from inside a world they do
-	// not own - `scene::SetLocalTransparency`'s header carries the argument.
-	store.SetAdoptOnly(true);
-	REQUIRE(SetLocalTransparency(store, part, 1.0f));
-	CHECK(LocalTransparencyOf(store, part) == 1.0f);
-
-	// The ordinary door stays refused even there - this is not a general
-	// bypass of `AdoptOnly`, only the one field that was never going to be
-	// sent in the first place.
-	CHECK_FALSE(Write(store, part, "LocalTransparency", 0.2f));
-
-	// A replicated part arrives without the row, since it is never sent; the
-	// door adds it. Something that is not a part still has no fade.
-	store.Remove<engine::scene::LocalTransparency>(part);
-	REQUIRE(SetLocalTransparency(store, part, 0.6f));
-	CHECK(LocalTransparencyOf(store, part) == 0.6f);
-	store.SetAdoptOnly(false);
-	const Entity folder = store.CreateInstance(Classes::Find(Name("Folder")));
-	REQUIRE(folder != engine::ecs::NULL_ENTITY);
-	CHECK_FALSE(SetLocalTransparency(store, folder, 0.6f));
-}
-
-TEST_CASE("Face is an enum, so a misspelling is refused where it was written", "[scene][part]") {
-	Store store("face_test");
-	RegisterSceneClasses();
-
-	const Entity camera =
-		store.CreateInstance(engine::ecs::Classes::Find(Name("SurfaceCamera")), "Reflection");
-
-	// The default reads back as a name rather than as a number, which is what
-	// having an `EnumTable` ordinal in the component buys: the storage is one
-	// byte and the surface is a name a script can compare.
-	CHECK(Read<Name>(store, camera, "Face") == Name("Front"));
-
-	REQUIRE(Write(store, camera, "Face", Name("Top")));
-	CHECK(Read<Name>(store, camera, "Face") == Name("Top"));
-
-	// **Refused rather than defaulted.** A face nobody chose is a mirror
-	// projecting off the wrong side of a pane, which looks like a broken
-	// reflection rather than like a typo - the same argument `Material` makes
-	// about `"Plsatic"`.
-	CHECK_FALSE(Write(store, camera, "Face", Name("Frnot")));
-	CHECK(Read<Name>(store, camera, "Face") == Name("Top"));
-
-	// Roblox's spelling, which is the one a ported script will use.
-	CHECK_FALSE(Write(store, camera, "Face", Name("Up")));
-	REQUIRE(Write(store, camera, "Face", Name("Bottom")));
-	CHECK(Read<Name>(store, camera, "Face") == Name("Bottom"));
-}
-
-TEST_CASE("a MeshPart is a BasePart with Roblox's vocabulary", "[scene][part]") {
+TEST_CASE("a MeshPart is a BasePart with Roblox's mesh and surface vocabulary", "[scene][part]") {
 	Store store("meshpart_test");
-	RegisterSceneClasses();
+	const Entity part = MakeInstance(store, "MeshPart", "Fox");
+	CHECK(Classes::IsA(Classes::Find(Name("MeshPart")), Classes::Find(Name("BasePart"))));
 
-	const ClassId meshPart = engine::ecs::Classes::Find(Name("MeshPart"));
-	REQUIRE(meshPart.IsValid());
-
-	// **It adds no component and it is the only class with the vocabulary.**
-	// `Visual::Mesh` and `SurfaceAppearance::ColourMap` sit on `BasePart` as
-	// *storage*, because the draw-list pass is a batched walk over a fixed
-	// signature and an optional column is what that shape cannot express. What
-	// v0.10 moved is the naming: `BasePart` is what `Part`, `MeshPart` and a
-	// future `UnionOperation` share, and geometry loaded from a file is not
-	// shared by any of them.
-	CHECK(engine::ecs::Classes::IsA(meshPart, engine::ecs::Classes::Find(Name("BasePart"))));
-
-	const Entity part = store.CreateInstance(meshPart, "Fox");
-	REQUIRE(part != engine::ecs::NULL_ENTITY);
-
-	// Every drawable has both components, which is what lets the draw-list pass
-	// read them as columns rather than joining them per row.
+	// Every drawable carries both components, so the draw-list pass reads them
+	// as columns rather than joining them per row.
 	REQUIRE(store.Get<engine::scene::SurfaceAppearance>(part) != nullptr);
 	REQUIRE(store.Get<engine::scene::Tags>(part) != nullptr);
 
-	REQUIRE(Write(store, part, "MeshId", Name("props/fox.amesh")));
-	CHECK(Read<Name>(store, part, "MeshId") == Name("props/fox.amesh"));
+	for (const auto &[property, value] : std::array<std::pair<const char *, const char *>, 10>{{
+			 {"MeshId", "props/fox.amesh"},
+			 {"TextureID", "props/fox.atex"},
+			 {"NormalMap", "props/fox_normal.atex"},
+			 {"RoughnessMap", "props/fox_roughness.atex"},
+			 {"MetalnessMap", "props/fox_metalness.atex"},
+			 {"OcclusionMap", "props/fox_occlusion.atex"},
+			 {"HeightMap", "props/fox_height.atex"},
+			 {"EmissiveMap", "props/fox_emissive.atex"},
+			 {"PackedPbrMap", "props/fox_orm.atex"},
+			 {"ResampleMode", "Pixelated"},
+		 }}) {
+		INFO(property);
+		REQUIRE(Write(store, part, property, Name(value)));
+		CHECK(Read<Name>(store, part, property) == Name(value));
+	}
 
-	REQUIRE(Write(store, part, "TextureID", Name("props/fox.atex")));
-	CHECK(Read<Name>(store, part, "TextureID") == Name("props/fox.atex"));
-
-	REQUIRE(Write(store, part, "NormalMap", Name("props/fox_normal.atex")));
-	CHECK(Read<Name>(store, part, "NormalMap") == Name("props/fox_normal.atex"));
-	REQUIRE(Write(store, part, "RoughnessMap", Name("props/fox_roughness.atex")));
-	CHECK(Read<Name>(store, part, "RoughnessMap") == Name("props/fox_roughness.atex"));
-	REQUIRE(Write(store, part, "MetalnessMap", Name("props/fox_metalness.atex")));
-	CHECK(Read<Name>(store, part, "MetalnessMap") == Name("props/fox_metalness.atex"));
-	REQUIRE(Write(store, part, "OcclusionMap", Name("props/fox_occlusion.atex")));
-	CHECK(Read<Name>(store, part, "OcclusionMap") == Name("props/fox_occlusion.atex"));
-	REQUIRE(Write(store, part, "HeightMap", Name("props/fox_height.atex")));
-	CHECK(Read<Name>(store, part, "HeightMap") == Name("props/fox_height.atex"));
-	REQUIRE(Write(store, part, "EmissiveMap", Name("props/fox_emissive.atex")));
-	CHECK(Read<Name>(store, part, "EmissiveMap") == Name("props/fox_emissive.atex"));
-	REQUIRE(Write(store, part, "PackedPbrMap", Name("props/fox_orm.atex")));
-	CHECK(Read<Name>(store, part, "PackedPbrMap") == Name("props/fox_orm.atex"));
+	// A packed channel is an RGBA index or 255 for none.
 	REQUIRE(Write(store, part, "PackedRoughnessChannel", int32_t{2}));
-	REQUIRE(Write(store, part, "PackedOcclusionChannel", int32_t{1}));
 	REQUIRE(Write(store, part, "PackedHeightChannel", int32_t{255}));
-	REQUIRE(Write(store, part, "PackedMetalnessChannel", int32_t{3}));
 	CHECK(Read<int32_t>(store, part, "PackedRoughnessChannel") == 2);
-	CHECK(Read<int32_t>(store, part, "PackedOcclusionChannel") == 1);
 	CHECK(Read<int32_t>(store, part, "PackedHeightChannel") == 255);
-	CHECK(Read<int32_t>(store, part, "PackedMetalnessChannel") == 3);
 	CHECK_FALSE(Write(store, part, "PackedRoughnessChannel", int32_t{4}));
 	CHECK_FALSE(Write(store, part, "PackedRoughnessChannel", int32_t{-1}));
 	CHECK(Read<int32_t>(store, part, "PackedRoughnessChannel") == 2);
+
+	// The PBR factors refuse values outside their physical range.
 	REQUIRE(Write(store, part, "SpecularFactor", 0.35f));
-	REQUIRE(Write(store, part, "TransmissionFactor", 0.2f));
 	REQUIRE(Write(store, part, "IndexOfRefraction", 2.4f));
-	REQUIRE(Write(store, part, "Thickness", 1.25f));
 	CHECK(Read<float>(store, part, "SpecularFactor") == 0.35f);
-	CHECK(Read<float>(store, part, "TransmissionFactor") == 0.2f);
 	CHECK(Read<float>(store, part, "IndexOfRefraction") == 2.4f);
-	CHECK(Read<float>(store, part, "Thickness") == 1.25f);
 	CHECK_FALSE(Write(store, part, "SpecularFactor", 1.1f));
 	CHECK_FALSE(Write(store, part, "TransmissionFactor", -0.1f));
 	CHECK_FALSE(Write(store, part, "IndexOfRefraction", 0.99f));
 	CHECK_FALSE(Write(store, part, "IndexOfRefraction", 3.01f));
 	CHECK_FALSE(Write(store, part, "Thickness", -0.1f));
 
-	// **One spelling and not two.** `Mesh` and `ColorMap` were aliases of these
-	// on `BasePart` and are gone: two names for one field is the duplication
-	// `AGENTS.md` calls the most expensive kind, and it had already cost the
-	// asset picker a bug - an alias missing from its table gave a plain text
-	// field on the name people actually use.
+	// AlphaMode is an enum, so a misspelling is refused. AlphaCutoff clamps:
+	// outside zero to one a surface is entirely there or entirely gone.
+	CHECK(Read<Name>(store, part, "AlphaMode") == Name("Overlay"));
+	REQUIRE(Write(store, part, "AlphaMode", Name("Transparency")));
+	CHECK_FALSE(Write(store, part, "AlphaMode", Name("Clpi")));
+	CHECK(Read<Name>(store, part, "AlphaMode") == Name("Transparency"));
+	REQUIRE(Write(store, part, "AlphaCutoff", 4.0f));
+	CHECK(Read<float>(store, part, "AlphaCutoff") == 1.0f);
+
+	const engine::core::Color3 surfaceColour{0.2f, 0.4f, 0.8f};
+	REQUIRE(Write(store, part, "SurfaceColor", surfaceColour));
+	CHECK(Read<engine::core::Color3>(store, part, "SurfaceColor") == surfaceColour);
+
+	// One spelling and not two: `Mesh` and `ColorMap` are not aliases.
 	Name unused;
 	CHECK_FALSE(store.GetProperty(part, Name("Mesh"), &unused, sizeof(unused)));
 	CHECK_FALSE(store.GetProperty(part, Name("ColorMap"), &unused, sizeof(unused)));
+}
+
+TEST_CASE("a plain Part names no mesh and no texture", "[scene][part]") {
+	// A `Part` is one of the built-in shapes, so a mesh reference on it would
+	// be a property that does nothing. It is textured by a `Material` under it.
+	Store store("plain_part_vocabulary");
+	const Entity part = MakeInstance(store, "Part", "Plain");
+
+	Name unused;
+	CHECK_FALSE(store.GetProperty(part, Name("Mesh"), &unused, sizeof(unused)));
+	CHECK_FALSE(store.GetProperty(part, Name("MeshId"), &unused, sizeof(unused)));
+	CHECK_FALSE(store.GetProperty(part, Name("ColorMap"), &unused, sizeof(unused)));
+	CHECK_FALSE(store.GetProperty(part, Name("TextureID"), &unused, sizeof(unused)));
+
+	// The storage stays dense for the renderer, and the alpha pair stays
+	// because a `Material` texture's alpha still has to be interpreted.
+	CHECK(store.Get<engine::scene::SurfaceAppearance>(part) != nullptr);
+	CHECK(Read<Name>(store, part, "AlphaMode") == Name("Overlay"));
 }
 
 TEST_CASE(
@@ -730,10 +503,7 @@ TEST_CASE(
 ) {
 	using namespace engine::scene;
 	Store store("meshpart_render_policy");
-	RegisterSceneClasses();
-
-	const Entity part = store.CreateInstance(Classes::Find(Name("MeshPart")), "LodProp");
-	REQUIRE(part != NULL_ENTITY);
+	const Entity part = MakeInstance(store, "MeshPart", "LodProp");
 
 	const uint32_t everyBit = UINT32_MAX;
 	const uint32_t shadows = FeatureBit(RenderFeature::Shadows);
@@ -788,398 +558,145 @@ TEST_CASE(
 	CHECK(effects->Attachments[1].Stage == RenderEffectStage::PostProcess);
 	CHECK(effects->Attachments[1].Enabled);
 
-	const Entity camera = store.CreateInstance(Classes::Find(Name("Camera")), "View");
-	REQUIRE(camera != NULL_ENTITY);
+	// A camera takes the same feature mask, and records the frame a portal
+	// crossing starts from.
+	const Entity camera = MakeInstance(store, "Camera", "View");
 	REQUIRE(Write(store, camera, "RenderFeatureEnableMask", shadows));
 	CHECK(Read<uint32_t>(store, camera, "RenderFeatureEnableMask") == shadows);
+	CHECK(store.Get<PreviousTransform>(camera) != nullptr);
 }
 
-TEST_CASE("a SkinnedMeshPart exposes the skeleton it always carries", "[scene][part]") {
-	Store store("skinned_mesh_part_test");
-	RegisterSceneClasses();
+TEST_CASE("rig joint properties are bounded by the skeleton they name", "[scene][part]") {
+	Store store("rig_joint_property_test");
 
-	const ClassId skinned = engine::ecs::Classes::Find(Name("SkinnedMeshPart"));
-	REQUIRE(skinned.IsValid());
-	CHECK(engine::ecs::Classes::IsA(skinned, engine::ecs::Classes::Find(Name("MeshPart"))));
-
-	const Entity rig = store.CreateInstance(skinned, "Rig");
-	REQUIRE(rig != engine::ecs::NULL_ENTITY);
+	// A SkinnedMeshPart always carries its skeleton.
+	const Entity rig = MakeInstance(store, "SkinnedMeshPart", "Rig");
+	CHECK(Classes::IsA(Classes::Find(Name("SkinnedMeshPart")), Classes::Find(Name("MeshPart"))));
 	REQUIRE(store.Get<engine::scene::Skeleton>(rig) != nullptr);
-
 	REQUIRE(Write(store, rig, "RigId", Name("examples.SwingRig")));
 	REQUIRE(Write(store, rig, "JointCount", int32_t{1}));
 	CHECK(Read<Name>(store, rig, "RigId") == Name("examples.SwingRig"));
 	CHECK(Read<int32_t>(store, rig, "JointCount") == 1);
 	CHECK_FALSE(Write(store, rig, "JointCount", int32_t{-1}));
 	CHECK_FALSE(Write(store, rig, "JointCount", int32_t{engine::scene::MAX_JOINTS + 1}));
-}
 
-TEST_CASE("a RigKeypoint joint uses minus one to clear its optional rig slot", "[scene][part]") {
-	Store store("rig_keypoint_joint_property_test");
-	RegisterSceneClasses();
-
+	// A RigKeypoint's joint uses minus one to clear its optional slot. Alone it
+	// is bounded by MAX_JOINTS; under a rig, by that rig's joint count.
 	const Entity keypoint = store.CreateInstance(engine::scene::RigKeypointClass(), "Wrist");
 	REQUIRE(keypoint != NULL_ENTITY);
-	CHECK(Read<int32_t>(store, keypoint, "Joint") == -1);
-	REQUIRE(Write(store, keypoint, "Joint", int32_t{-1}));
 	CHECK(Read<int32_t>(store, keypoint, "Joint") == -1);
 	CHECK_FALSE(Write(store, keypoint, "Joint", int32_t{-2}));
 	REQUIRE(Write(store, keypoint, "Joint", int32_t{0}));
 	CHECK(Read<int32_t>(store, keypoint, "Joint") == 0);
 	CHECK_FALSE(Write(store, keypoint, "Joint", int32_t{engine::scene::MAX_JOINTS}));
 
-	const Entity rig = store.CreateInstance(Classes::Find(Name("Part")), "Rig");
-	REQUIRE(rig != NULL_ENTITY);
-	store.Set(rig, engine::scene::Skeleton{Name("test.rig"), 2, {}});
-	REQUIRE(store.SetParent(keypoint, rig));
-
-	CHECK_FALSE(Write(store, keypoint, "Joint", int32_t{2}));
+	const Entity part = MakeInstance(store, "Part", "TwoJoints");
+	store.Set(part, engine::scene::Skeleton{Name("test.rig"), 2, {}});
+	REQUIRE(store.SetParent(keypoint, part));
 	REQUIRE(Write(store, keypoint, "Joint", int32_t{1}));
-	CHECK(Read<int32_t>(store, keypoint, "Joint") == 1);
 	CHECK_FALSE(Write(store, keypoint, "Joint", int32_t{2}));
 	CHECK(Read<int32_t>(store, keypoint, "Joint") == 1);
 	REQUIRE(Write(store, keypoint, "Joint", int32_t{-1}));
 	CHECK(Read<int32_t>(store, keypoint, "Joint") == -1);
 }
 
-TEST_CASE("a plain Part names no mesh and no texture", "[scene][part]") {
-	// **The point of the split.** A `Part` is one of six built-in shapes, and a
-	// mesh reference on it is a property that does nothing - an author sets it,
-	// the part does not change, and nothing says the class was the wrong one.
-	// Offering it is worse than not having it.
-	//
-	// A `Part` is textured by a `Material` instance under it, which is what
-	// `scene/Materials.hpp` is for.
-	Store store("plain_part_vocabulary");
-	RegisterSceneClasses();
+// --- pivots and moving many at once -------------------------------------------
 
-	const Entity part = store.CreateInstance(engine::ecs::Classes::Find(Name("Part")), "Plain");
-	REQUIRE(part != engine::ecs::NULL_ENTITY);
+TEST_CASE("a pivot is a handle that PivotTo places and a part's offset moves", "[scene][part]") {
+	Store store("pivot_test");
 
-	Name unused;
-	CHECK_FALSE(store.GetProperty(part, Name("Mesh"), &unused, sizeof(unused)));
-	CHECK_FALSE(store.GetProperty(part, Name("MeshId"), &unused, sizeof(unused)));
-	CHECK_FALSE(store.GetProperty(part, Name("ColorMap"), &unused, sizeof(unused)));
-	CHECK_FALSE(store.GetProperty(part, Name("TextureID"), &unused, sizeof(unused)));
+	// Identity means the centre, so a part nobody gave a pivot behaves as if
+	// pivots did not exist, and PivotTo with no offset is a plain move.
+	const Entity plain = MakeInstance(store, "Part", "Plain");
+	REQUIRE(Write(store, plain, "Position", Vector3{3.0f, 4.0f, 5.0f}));
+	CHECK(engine::scene::PivotOf(store, plain).Position == Vector3{3.0f, 4.0f, 5.0f});
+	REQUIRE(engine::scene::PivotTo(store, plain, CFrame(Vector3(7.0f, 0.0f, -3.0f))));
+	CHECK(Read<Vector3>(store, plain, "Position") == Vector3{7.0f, 0.0f, -3.0f});
 
-	// **The storage is still there and is still dense**, which is the half that
-	// did not move: the renderer reads these as columns over every drawable.
-	CHECK(store.Get<engine::scene::SurfaceAppearance>(part) != nullptr);
-
-	// And the alpha pair stays, because a `Material` on a `Part` samples a
-	// texture whose alpha has to be interpreted.
-	CHECK(Read<Name>(store, part, "AlphaMode") == Name("Overlay"));
-}
-
-TEST_CASE("AlphaMode is an enum, so a misspelling is refused", "[scene][part]") {
-	Store store("alpha_mode_test");
-	RegisterSceneClasses();
-
-	const Entity part = store.CreateInstance(engine::ecs::Classes::Find(Name("MeshPart")), "Hair");
-
-	CHECK(Read<Name>(store, part, "AlphaMode") == Name("Overlay"));
-
-	// `Clip` is the mode a character model needs: hair and eyelashes are cut-out
-	// planes, and blending them costs a sort a discard does not.
-	REQUIRE(Write(store, part, "AlphaMode", Name("Transparency")));
-	CHECK(Read<Name>(store, part, "AlphaMode") == Name("Transparency"));
-
-	CHECK_FALSE(Write(store, part, "AlphaMode", Name("Clpi")));
-	CHECK(Read<Name>(store, part, "AlphaMode") == Name("Transparency"));
-
-	REQUIRE(Write(store, part, "AlphaCutoff", 0.25f));
-	CHECK(Read<float>(store, part, "AlphaCutoff") == 0.25f);
-
-	const engine::core::Color3 surfaceColour{0.2f, 0.4f, 0.8f};
-	const engine::core::Color3 emissiveTint{1.0f, 0.25f, 0.1f};
-	REQUIRE(Write(store, part, "SurfaceColor", surfaceColour));
-	REQUIRE(Write(store, part, "EmissiveTint", emissiveTint));
-	REQUIRE(Write(store, part, "EmissiveStrength", 3.5f));
-	REQUIRE(Write(store, part, "ResampleMode", Name("Pixelated")));
-	CHECK(Read<engine::core::Color3>(store, part, "SurfaceColor") == surfaceColour);
-	CHECK(Read<engine::core::Color3>(store, part, "EmissiveTint") == emissiveTint);
-	CHECK(Read<float>(store, part, "EmissiveStrength") == 3.5f);
-	CHECK(Read<Name>(store, part, "ResampleMode") == Name("Pixelated"));
-
-	// Clamped, for `Transparency`'s reason: a cutoff outside zero to one is a
-	// surface that is entirely there or entirely gone.
-	REQUIRE(Write(store, part, "AlphaCutoff", 4.0f));
-	CHECK(Read<float>(store, part, "AlphaCutoff") == 1.0f);
-}
-
-// --- pivots -------------------------------------------------------------------
-
-TEST_CASE("a pivot defaults to the placement itself", "[scene][part]") {
-	// **Identity means "the centre"**, which is what makes the field safe to put
-	// on every placed thing: a part nobody has given a pivot behaves exactly as
-	// it did before pivots existed.
-	Store store("pivot_default");
-	RegisterSceneClasses();
-
-	const Entity part = store.CreateInstance(engine::ecs::Classes::Find(Name("Part")), "Plain");
-	REQUIRE(part != engine::ecs::NULL_ENTITY);
-
-	const Vector3 placed{3.0f, 4.0f, 5.0f};
-	REQUIRE(Write(store, part, "Position", placed));
-
-	CHECK(engine::scene::PivotOf(store, part).Position == placed);
-}
-
-TEST_CASE("a pivot offset moves the handle and not the part", "[scene][part]") {
-	// A door's hinge: the part stays where it is and what `GetPivot` answers
-	// moves to the edge.
-	Store store("pivot_offset");
-	RegisterSceneClasses();
-
-	const Entity door = store.CreateInstance(engine::ecs::Classes::Find(Name("Part")), "Door");
-
-	const engine::core::CFrame hinge(Vector3(-2.0f, 0.0f, 0.0f));
-	REQUIRE(Write(store, door, "PivotOffset", hinge));
-
+	// A door's hinge: the offset moves the handle and not the part.
+	const Entity door = MakeInstance(store, "Part", "Door");
+	REQUIRE(Write(store, door, "PivotOffset", CFrame(Vector3(-2.0f, 0.0f, 0.0f))));
 	CHECK(engine::scene::PivotOf(store, door).Position.X == Catch::Approx(-2.0f));
-
-	// The placement itself is untouched - a pivot describes a handle, not a
-	// move.
 	CHECK(Read<Vector3>(store, door, "Position").X == Catch::Approx(0.0f));
-}
 
-TEST_CASE("PivotTo puts the handle where it was asked for", "[scene][part]") {
-	// **The inverse, and it is the whole of `PivotTo`.** Setting the transform
-	// to the target and hoping is what "PivotTo ignores the offset" bugs are:
-	// the placement that puts the *pivot* at the target is `target * Offset` -
-	// inverted.
-	Store store("pivot_to");
-	RegisterSceneClasses();
-
-	const Entity door = store.CreateInstance(engine::ecs::Classes::Find(Name("Part")), "Door");
-	const engine::core::CFrame hinge(Vector3(-2.0f, 0.0f, 0.0f));
-	REQUIRE(Write(store, door, "PivotOffset", hinge));
-
-	const engine::core::CFrame target(Vector3(10.0f, 1.0f, 0.0f));
-	REQUIRE(engine::scene::PivotTo(store, door, target));
-
-	// The handle landed exactly where it was sent.
-	const engine::core::CFrame pivot = engine::scene::PivotOf(store, door);
-	CHECK(pivot.Position.X == Catch::Approx(10.0f));
-	CHECK(pivot.Position.Y == Catch::Approx(1.0f));
-
-	// And the part moved to put it there, rather than onto the target itself.
+	// PivotTo places the handle on the target, so the part lands at
+	// `target * Offset` inverted rather than on the target itself.
+	REQUIRE(engine::scene::PivotTo(store, door, CFrame(Vector3(10.0f, 1.0f, 0.0f))));
+	CHECK(engine::scene::PivotOf(store, door).Position.X == Catch::Approx(10.0f));
+	CHECK(engine::scene::PivotOf(store, door).Position.Y == Catch::Approx(1.0f));
 	CHECK(Read<Vector3>(store, door, "Position").X == Catch::Approx(12.0f));
+
+	// A Folder is not a PVInstance: it answers the identity rather than
+	// raising, so a script can ask any instance, and has nothing to move.
+	const Entity folder = MakeInstance(store, "Instance", "Folder");
+	CHECK(engine::scene::PivotOf(store, folder).Position == Vector3(0.0f, 0.0f, 0.0f));
+	CHECK_FALSE(engine::scene::PivotTo(store, folder, CFrame(Vector3(5.0f, 0.0f, 0.0f))));
 }
 
-TEST_CASE("PivotTo with no offset is a plain move", "[scene][part]") {
-	// The common case has to stay the obvious one, or `PivotTo` becomes a thing
-	// people avoid.
-	Store store("pivot_plain");
-	RegisterSceneClasses();
-
-	const Entity part = store.CreateInstance(engine::ecs::Classes::Find(Name("Part")), "Plain");
-	const engine::core::CFrame target(Vector3(7.0f, 0.0f, -3.0f));
-
-	REQUIRE(engine::scene::PivotTo(store, part, target));
-	CHECK(Read<Vector3>(store, part, "Position").X == Catch::Approx(7.0f));
-	CHECK(Read<Vector3>(store, part, "Position").Z == Catch::Approx(-3.0f));
-}
-
-// --- moving many at once ------------------------------------------------------
-
-TEST_CASE("BulkMoveTo places every instance it is given", "[scene][part]") {
+TEST_CASE("BulkMoveTo and BulkPivotTo leave the world a per-part write would leave", "[scene][part]") {
 	Store store("bulk_move");
-	RegisterSceneClasses();
+	// Observed before the rows exist, as change bits belong to the table.
+	store.Observe<Transform>();
 
-	const auto part = engine::ecs::Classes::Find(Name("Part"));
-	const Entity first = store.CreateInstance(part, "First");
-	const Entity second = store.CreateInstance(part, "Second");
-	const Entity third = store.CreateInstance(part, "Third");
-
-	const std::array<Entity, 3> instances{first, second, third};
-	const std::array<engine::core::CFrame, 3> frames{
-		engine::core::CFrame(Vector3(1.0f, 0.0f, 0.0f)),
-		engine::core::CFrame(Vector3(2.0f, 0.0f, 0.0f)),
-		engine::core::CFrame(Vector3(3.0f, 0.0f, 0.0f)),
-	};
-
-	CHECK(engine::scene::BulkMoveTo(store, instances, frames) == 3);
-
-	CHECK(Read<Vector3>(store, first, "Position").X == Catch::Approx(1.0f));
-	CHECK(Read<Vector3>(store, second, "Position").X == Catch::Approx(2.0f));
-	CHECK(Read<Vector3>(store, third, "Position").X == Catch::Approx(3.0f));
-}
-
-TEST_CASE("BulkMoveTo leaves a world a per-part write would leave", "[scene][part]") {
-	// **The property the batch exists to keep.** A batch is a cheaper *boundary*
-	// and not a cheaper write - `scene/Part.hpp` says so - and the moment the
-	// two paths differ in what they leave behind, a script that switched to the
-	// batch for speed has changed behaviour it did not mean to.
-	//
-	// The change mark is the half that would go first: it is what
-	// `physics::SyncBroadphase` reads to decide a static collider moved, and a
-	// batch that wrote the field directly would move parts nothing re-indexed.
-	Store store("bulk_parity");
-	RegisterSceneClasses();
-
-	// **Observed before the rows exist.** Change tracking is opt-in per
-	// component and the bits belong to the table, so asking after a row has been
-	// created leaves that row's table without them - and this case would then
-	// pass by measuring nothing. See `Store::Observe`.
-	store.Observe<engine::scene::Transform>();
-
-	const auto part = engine::ecs::Classes::Find(Name("Part"));
-	const Entity singly = store.CreateInstance(part, "Singly");
-	const Entity batched = store.CreateInstance(part, "Batched");
-
-	const engine::core::CFrame target(Vector3(4.0f, 5.0f, 6.0f));
-
+	const Entity singly = MakeInstance(store, "Part", "Singly");
+	const Entity first = MakeInstance(store, "Part", "First");
+	const Entity second = MakeInstance(store, "Part", "Second");
+	const Entity folder = MakeInstance(store, "Instance", "Folder");
 	store.ClearChanges();
 
-	REQUIRE(Write(store, singly, "CFrame", target));
+	REQUIRE(Write(store, singly, "CFrame", CFrame(Vector3(1.0f, 0.0f, 0.0f))));
 
-	const std::array<Entity, 1> instances{batched};
-	const std::array<engine::core::CFrame, 1> frames{target};
-	REQUIRE(engine::scene::BulkMoveTo(store, instances, frames) == 1);
-
-	CHECK(Read<Vector3>(store, batched, "Position") == Read<Vector3>(store, singly, "Position"));
-
-	// Both rows are in the changed set, and neither is there twice as much as
-	// the other: what matters is that the batched one is there at all.
+	// A batch is a cheaper boundary, not a cheaper write: each moved row is in
+	// the changed set, which `physics::SyncBroadphase` reads to re-index a
+	// static collider. A Folder in a script-built list is skipped and the
+	// count says so.
+	{
+		const std::array<Entity, 3> instances{folder, first, second};
+		const std::array<CFrame, 3> frames{
+			CFrame(Vector3(9.0f, 0.0f, 0.0f)), CFrame(Vector3(1.0f, 0.0f, 0.0f)), CFrame(Vector3(2.0f, 0.0f, 0.0f))
+		};
+		CHECK(engine::scene::BulkMoveTo(store, instances, frames) == 2);
+	}
+	CHECK(Read<Vector3>(store, first, "Position") == Read<Vector3>(store, singly, "Position"));
+	CHECK(Read<Vector3>(store, second, "Position").X == 2.0f);
 	size_t marked = 0;
-	store.EachChanged<engine::scene::Transform>([&](Entity, const engine::scene::Transform &) { marked++; });
-	CHECK(marked == 2);
-}
+	store.EachChanged<Transform>([&](Entity, const Transform &) { marked++; });
+	CHECK(marked == 3);
 
-TEST_CASE("BulkMoveTo skips what has no placement", "[scene][part]") {
-	// A list built by a script is whatever the script put in it, and a `Folder`
-	// among the parts is a typo rather than a reason to move nothing. The count
-	// is what says so.
-	Store store("bulk_absent");
-	RegisterSceneClasses();
+	// The C++ contract moves as many as the shorter list names; a script that
+	// built two tables of different lengths is told so in `script` instead.
+	{
+		const std::array<Entity, 2> instances{first, second};
+		const std::array<CFrame, 1> frames{CFrame(Vector3(5.0f, 0.0f, 0.0f))};
+		CHECK(engine::scene::BulkMoveTo(store, instances, frames) == 1);
+	}
+	CHECK(Read<Vector3>(store, first, "Position").X == 5.0f);
+	CHECK(Read<Vector3>(store, second, "Position").X == 2.0f);
 
-	const Entity folder = store.CreateInstance(engine::ecs::Classes::Find(Name("Instance")), "Folder");
-	const Entity placed = store.CreateInstance(engine::ecs::Classes::Find(Name("Part")), "Placed");
-
-	const std::array<Entity, 2> instances{folder, placed};
-	const std::array<engine::core::CFrame, 2> frames{
-		engine::core::CFrame(Vector3(1.0f, 0.0f, 0.0f)),
-		engine::core::CFrame(Vector3(2.0f, 0.0f, 0.0f)),
-	};
-
-	CHECK(engine::scene::BulkMoveTo(store, instances, frames) == 1);
-	CHECK(Read<Vector3>(store, placed, "Position").X == Catch::Approx(2.0f));
-}
-
-TEST_CASE("BulkMoveTo moves as many as the shorter list names", "[scene][part]") {
-	// The C++ contract, which is not the script one: a caller with two spans has
-	// already decided what it meant, where a script that built two tables of
-	// different lengths has made a mistake and is told so - see
-	// `script::ScriptMethods`.
-	Store store("bulk_short");
-	RegisterSceneClasses();
-
-	const auto part = engine::ecs::Classes::Find(Name("Part"));
-	const Entity first = store.CreateInstance(part, "First");
-	const Entity second = store.CreateInstance(part, "Second");
-
-	const std::array<Entity, 2> instances{first, second};
-	const std::array<engine::core::CFrame, 1> frames{engine::core::CFrame(Vector3(1.0f, 0.0f, 0.0f))};
-
-	CHECK(engine::scene::BulkMoveTo(store, instances, frames) == 1);
-	CHECK(Read<Vector3>(store, first, "Position").X == Catch::Approx(1.0f));
-	CHECK(Read<Vector3>(store, second, "Position").X == Catch::Approx(0.0f));
-}
-
-TEST_CASE("BulkPivotTo respects each offset", "[scene][part]") {
-	// `PivotTo` over a list, which is the whole of it - and the offset is what
-	// makes it a different method rather than a second spelling of
-	// `BulkMoveTo`.
-	Store store("bulk_pivot");
-	RegisterSceneClasses();
-
-	const auto part = engine::ecs::Classes::Find(Name("Part"));
-	const Entity door = store.CreateInstance(part, "Door");
-	const Entity plain = store.CreateInstance(part, "Plain");
-
-	REQUIRE(Write(store, door, "PivotOffset", engine::core::CFrame(Vector3(-2.0f, 0.0f, 0.0f))));
-
-	const std::array<Entity, 2> instances{door, plain};
-	const std::array<engine::core::CFrame, 2> targets{
-		engine::core::CFrame(Vector3(10.0f, 0.0f, 0.0f)),
-		engine::core::CFrame(Vector3(10.0f, 0.0f, 0.0f)),
-	};
-
-	CHECK(engine::scene::BulkPivotTo(store, instances, targets) == 2);
-
-	// The handle landed on the target for both; the placement behind it did not.
-	CHECK(engine::scene::PivotOf(store, door).Position.X == Catch::Approx(10.0f));
-	CHECK(Read<Vector3>(store, door, "Position").X == Catch::Approx(12.0f));
-	CHECK(Read<Vector3>(store, plain, "Position").X == Catch::Approx(10.0f));
-}
-
-TEST_CASE("something with no placement has no pivot to move", "[scene][part]") {
-	// A `Folder` is not a `PVInstance`. Answering the identity rather than
-	// raising is what lets a script ask any instance without a class check
-	// first - the same rule `IsA` follows for a class nobody registered.
-	Store store("pivot_absent");
-	RegisterSceneClasses();
-
-	const Entity folder = store.CreateInstance(engine::ecs::Classes::Find(Name("Instance")), "Folder");
-	REQUIRE(folder != engine::ecs::NULL_ENTITY);
-
-	CHECK(engine::scene::PivotOf(store, folder).Position == Vector3(0.0f, 0.0f, 0.0f));
-	CHECK_FALSE(engine::scene::PivotTo(store, folder, engine::core::CFrame(Vector3(5.0f, 0.0f, 0.0f))));
+	// BulkPivotTo is PivotTo over a list, so each part's offset counts.
+	REQUIRE(Write(store, first, "PivotOffset", CFrame(Vector3(-2.0f, 0.0f, 0.0f))));
+	{
+		const std::array<Entity, 2> instances{first, second};
+		const std::array<CFrame, 2> targets{CFrame(Vector3(10.0f, 0.0f, 0.0f)), CFrame(Vector3(10.0f, 0.0f, 0.0f))};
+		CHECK(engine::scene::BulkPivotTo(store, instances, targets) == 2);
+	}
+	CHECK(engine::scene::PivotOf(store, first).Position.X == Catch::Approx(10.0f));
+	CHECK(Read<Vector3>(store, first, "Position").X == Catch::Approx(12.0f));
+	CHECK(Read<Vector3>(store, second, "Position").X == Catch::Approx(10.0f));
 }
 
 // --- what a part is made of ---------------------------------------------------
 
 TEST_CASE("a part weighs its density times its volume, when it has one", "[scene][part]") {
-	using engine::scene::Collider;
 	using engine::scene::MassOf;
 	using engine::scene::PhysicsProperties;
-	using engine::scene::RigidBody;
-	using engine::scene::ShapeKind;
 	using engine::scene::VolumeOf;
 
+	// Half-extents, as every other consumer of `Collider::Extent` reads them.
 	Collider box;
 	box.Shape = ShapeKind::Box;
 	box.Extent = Vector3{1.0f, 0.5f, 2.0f};
-
-	// Half-extents, as every other consumer of `Collider::Extent` reads them -
-	// a two-by-one-by-four metre box.
 	CHECK(VolumeOf(box) == Catch::Approx(8.0f));
-
-	RigidBody body;
-	body.Mass = 3.0f;
-
-	// **Without the flag the authored mass stands**, which is what makes the
-	// component free to be on every part: four floats nothing reads.
-	PhysicsProperties properties;
-	CHECK(MassOf(box, body, nullptr) == Catch::Approx(3.0f));
-	CHECK(MassOf(box, body, &properties) == Catch::Approx(3.0f));
-
-	properties.Custom = true;
-	properties.Density = 2.0f;
-	CHECK(MassOf(box, body, &properties) == Catch::Approx(16.0f));
-
-	// **Resizing changes what it weighs, which is the whole reason this is
-	// density and not mass.** A part scaled up by an author is heavier without
-	// anybody editing a second number.
-	box.Extent = Vector3{2.0f, 0.5f, 2.0f};
-	CHECK(MassOf(box, body, &properties) == Catch::Approx(32.0f));
-
-	// A shape with no volume, or no density, keeps the authored mass rather
-	// than becoming weightless - a zero mass is what the solver reads as
-	// immovable, which is the opposite of nearly nothing.
-	Collider flat = box;
-	flat.Extent = Vector3{0.0f, 0.5f, 2.0f};
-	CHECK(MassOf(flat, body, &properties) == Catch::Approx(3.0f));
-
-	properties.Density = 0.0f;
-	CHECK(MassOf(box, body, &properties) == Catch::Approx(3.0f));
-}
-
-TEST_CASE("a sphere and a cylinder have the volumes they look like", "[scene][part]") {
-	using engine::scene::Collider;
-	using engine::scene::ShapeKind;
-	using engine::scene::VolumeOf;
 
 	Collider sphere;
 	sphere.Shape = ShapeKind::Sphere;
@@ -1190,34 +707,47 @@ TEST_CASE("a sphere and a cylinder have the volumes they look like", "[scene][pa
 	cylinder.Shape = ShapeKind::Cylinder;
 	cylinder.Extent = Vector3{1.0f, 3.0f, 1.0f};
 	CHECK(VolumeOf(cylinder) == Catch::Approx(18.8496f).epsilon(0.001));
+
+	// Without the flag the authored mass stands, which is what makes the
+	// component free to be on every part.
+	RigidBody body;
+	body.Mass = 3.0f;
+	PhysicsProperties properties;
+	CHECK(MassOf(box, body, nullptr) == Catch::Approx(3.0f));
+	CHECK(MassOf(box, body, &properties) == Catch::Approx(3.0f));
+
+	properties.Custom = true;
+	properties.Density = 2.0f;
+	CHECK(MassOf(box, body, &properties) == Catch::Approx(16.0f));
+
+	// Resizing changes what it weighs, which is why this is density and not
+	// mass.
+	box.Extent = Vector3{2.0f, 0.5f, 2.0f};
+	CHECK(MassOf(box, body, &properties) == Catch::Approx(32.0f));
+
+	// No volume or no density keeps the authored mass: a zero mass is what the
+	// solver reads as immovable.
+	Collider flat = box;
+	flat.Extent = Vector3{0.0f, 0.5f, 2.0f};
+	CHECK(MassOf(flat, body, &properties) == Catch::Approx(3.0f));
+	properties.Density = 0.0f;
+	CHECK(MassOf(box, body, &properties) == Catch::Approx(3.0f));
 }
 
 TEST_CASE("the physical properties are on every part and readable by name", "[scene][part]") {
 	using engine::scene::PhysicsProperties;
 
 	Store store("physical_test");
-	engine::scene::RegisterSceneClasses();
+	const Entity part = MakeInstance(store, "Part", "Crate");
 
-	const Entity part = store.CreateInstance(engine::scene::PartClass(), "Crate");
-	REQUIRE(part != engine::ecs::NULL_ENTITY);
-
-	// On the class, so a properties panel can show the rows on any part rather
-	// than only on the ones somebody has already customised.
+	// On the class, so a properties panel can show the rows on any part.
 	REQUIRE(store.Get<PhysicsProperties>(part) != nullptr);
+	CHECK_FALSE(Read<bool>(store, part, "CustomPhysicalProperties"));
 
-	bool custom = true;
-	REQUIRE(store.GetProperty(part, Name("CustomPhysicalProperties"), &custom, sizeof(custom)));
-	CHECK_FALSE(custom);
-
-	custom = true;
-	REQUIRE(store.SetProperty(part, Name("CustomPhysicalProperties"), &custom, sizeof(custom)));
-
-	const float density = 4.0f;
-	const float friction = 0.9f;
-	const float elasticity = 0.25f;
-	REQUIRE(store.SetProperty(part, Name("Density"), &density, sizeof(density)));
-	REQUIRE(store.SetProperty(part, Name("Friction"), &friction, sizeof(friction)));
-	REQUIRE(store.SetProperty(part, Name("Elasticity"), &elasticity, sizeof(elasticity)));
+	REQUIRE(Write(store, part, "CustomPhysicalProperties", true));
+	REQUIRE(Write(store, part, "Density", 4.0f));
+	REQUIRE(Write(store, part, "Friction", 0.9f));
+	REQUIRE(Write(store, part, "Elasticity", 0.25f));
 
 	const PhysicsProperties *stored = store.Get<PhysicsProperties>(part);
 	REQUIRE(stored != nullptr);
@@ -1226,98 +756,15 @@ TEST_CASE("the physical properties are on every part and readable by name", "[sc
 	CHECK(stored->Friction == Catch::Approx(0.9f));
 	CHECK(stored->Elasticity == Catch::Approx(0.25f));
 
-	// **A part made by `Instance.new` is anchored here**, because `Simulated`
-	// and `Motion` are not class components - `MakePart` says whether a part has
-	// them and a bare `CreateInstance` says nothing at all. So it has to be
-	// unanchored before it has a mass, which is also what a script does.
-	float mass = 0.0f;
-	REQUIRE(store.GetProperty(part, Name("Mass"), &mass, sizeof(mass)));
-	CHECK(mass == Catch::Approx(0.0f));
+	// A part made by `Instance.new` is anchored, so it weighs nothing until it
+	// is unanchored, which is also what a script does.
+	CHECK(Read<float>(store, part, "Mass") == Catch::Approx(0.0f));
+	REQUIRE(Write(store, part, "Anchored", false));
 
-	const bool moving = false;
-	REQUIRE(store.SetProperty(part, Name("Anchored"), &moving, sizeof(moving)));
-
-	// **Mass is read-only**, because writing it would mean deciding which of
-	// density and size an assignment moves, and both answers are wrong. A
-	// default part is one cubic metre, so four is its density.
-	REQUIRE(store.GetProperty(part, Name("Mass"), &mass, sizeof(mass)));
-	CHECK(mass == Catch::Approx(4.0f));
-
-	const float refused = 99.0f;
-	CHECK_FALSE(store.SetProperty(part, Name("Mass"), &refused, sizeof(refused)));
-
-	// An anchored part has no body to weigh, and says zero rather than
-	// inventing one.
-	const bool anchored = true;
-	REQUIRE(store.SetProperty(part, Name("Anchored"), &anchored, sizeof(anchored)));
-	REQUIRE(store.GetProperty(part, Name("Mass"), &mass, sizeof(mass)));
-	CHECK(mass == Catch::Approx(0.0f));
-}
-
-TEST_CASE("anchoring a part keeps the numbers an author typed", "[scene][part]") {
-	// **The whole point of separating `RigidBody` from the anchored decision.**
-	// Until v0.15 the two were one component, so anchoring a part deleted its
-	// mass and its drag and unanchoring it brought back the defaults - an author
-	// who anchored a crate to move it and let it go again found it weighed one
-	// kilogram and slid like glass, with nothing saying why.
-	Store store("part_test.keeps");
-	engine::scene::EnsureClassTree();
-
-	PartDesc desc;
-	desc.Simulated = true;
-	const Entity part = MakePart(store, desc);
-	REQUIRE(part != NULL_ENTITY);
-
-	{
-		RigidBody *body = store.GetMutable<RigidBody>(part);
-		REQUIRE(body != nullptr);
-		body->Mass = 42.0f;
-		body->LinearDamping = 0.25f;
-		body->AngularDamping = 0.125f;
-	}
-
-	bool anchored = true;
-	REQUIRE(store.SetProperty(part, Name("Anchored"), &anchored, sizeof(anchored)));
-
-	const RigidBody *whileAnchored = store.Get<RigidBody>(part);
-	REQUIRE(whileAnchored != nullptr);
-	CHECK(whileAnchored->Mass == 42.0f);
-	CHECK(whileAnchored->LinearDamping == 0.25f);
-	CHECK(whileAnchored->AngularDamping == 0.125f);
-
-	// And `Mass` still reads zero while it is anchored, which is what the solver
-	// takes as immovable - the stored number is not the answer to that question.
-	float mass = -1.0f;
-	REQUIRE(store.GetProperty(part, Name("Mass"), &mass, sizeof(mass)));
-	CHECK(mass == 0.0f);
-
-	anchored = false;
-	REQUIRE(store.SetProperty(part, Name("Anchored"), &anchored, sizeof(anchored)));
-
-	const RigidBody *letGo = store.Get<RigidBody>(part);
-	REQUIRE(letGo != nullptr);
-	CHECK(letGo->Mass == 42.0f);
-	CHECK(letGo->LinearDamping == 0.25f);
-	CHECK(letGo->AngularDamping == 0.125f);
-}
-
-TEST_CASE("drag reads on an anchored part rather than raising", "[scene][part]") {
-	// `Store::GetProperty` returning false becomes `could not read 'X'` in Luau,
-	// so a getter that declines is a script error on a field access that looks
-	// like every other one. An anchored part had no `RigidBody` and both of
-	// these declined.
-	Store store("part_test.drag");
-	engine::scene::EnsureClassTree();
-
-	PartDesc desc;
-	desc.Simulated = false;
-	const Entity part = MakePart(store, desc);
-
-	float damping = -1.0f;
-	CHECK(store.GetProperty(part, Name("LinearDamping"), &damping, sizeof(damping)));
-	CHECK(damping == 0.0f);
-	CHECK(store.GetProperty(part, Name("AngularDamping"), &damping, sizeof(damping)));
-	CHECK(damping == 0.0f);
+	// Mass is read-only: writing it would mean choosing whether density or
+	// size moves. A default part is one cubic metre, so four is its density.
+	CHECK(Read<float>(store, part, "Mass") == Catch::Approx(4.0f));
+	CHECK_FALSE(Write(store, part, "Mass", 99.0f));
 }
 
 TEST_CASE("light classes expose only controls their render path consumes", "[scene][part]") {

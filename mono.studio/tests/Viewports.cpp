@@ -1017,18 +1017,6 @@ namespace studio {
 		static engine::ecs::Entity Hovered(const Editor &editor) {
 			return editor.GuiRouters[0].Hovered();
 		}
-
-		static bool VisibleByDefault(const Editor &editor) {
-			return editor.ShowGuiPreviewControls;
-		}
-
-		static bool Draw(Editor &editor, size_t index, glm::vec2 position) {
-			return editor.DrawViewportGuiControls(index, position);
-		}
-
-		static void SetVisible(Editor &editor, bool visible) {
-			editor.ShowGuiPreviewControls = visible;
-		}
 	};
 }
 
@@ -2285,29 +2273,6 @@ namespace {
 		ImGui::Render();
 		studio::Keybinds::SetScope(previousScope);
 	}
-
-	struct GuiPreviewControlFrame {
-		bool ControlsCapture = false;
-		bool SurfaceActive = false;
-	};
-
-	GuiPreviewControlFrame DrawGuiPreviewControlFrame(studio::Editor &editor, bool down) {
-		ImGuiIO &io = ImGui::GetIO();
-		io.AddMousePosEvent(140.0f, 110.0f);
-		io.AddMouseButtonEvent(ImGuiMouseButton_Left, down);
-		ImGui::NewFrame();
-		ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
-		ImGui::SetNextWindowSize(ImVec2(400.0f, 300.0f), ImGuiCond_Always);
-		ImGui::Begin("GUI preview controls");
-		GuiPreviewControlFrame frame;
-		frame.ControlsCapture = studio::ViewportGuiControlsProbe::Draw(editor, 0, glm::vec2{100.0f, 100.0f});
-		ImGui::SetCursorScreenPos(ImVec2(20.0f, 20.0f));
-		ImGui::InvisibleButton("##surface", ImVec2(300.0f, 220.0f));
-		frame.SurfaceActive = ImGui::IsItemActive();
-		ImGui::End();
-		ImGui::Render();
-		return frame;
-	}
 }
 
 TEST_CASE("descending asset sorts preserve equal-key order", "[studio][assets][sort]") {
@@ -2788,6 +2753,82 @@ TEST_CASE("GUI resize owns its drag and preserves selection", "[studio][viewport
 		REQUIRE(element != nullptr);
 		CHECK(element->Size.X.Offset == 140.0f);
 		CHECK(element->Size.Y.Offset == 130.0f);
+	});
+}
+
+// The frame's layout, which is what the renderer draws and what the selection
+// outline reads, must already hold this frame's pointer motion. Nothing else
+// runs between the viewport's layout and the render, so a write applied after
+// it is a frame of lag.
+TEST_CASE("a held GUI drag lays out under the cursor in the same frame", "[studio][viewports][gui][input]") {
+	using namespace engine;
+	GuiContext context;
+	studio::Editor editor;
+	scene::RegisterSceneClasses();
+	gui::RegisterGuiClasses();
+	editor.Universe = std::make_unique<world::Universe>();
+	editor.Commands = std::make_unique<studio::CommandLog>(*editor.Universe);
+	const auto world = editor.Universe->Create({.Name = core::Name("viewport.gui.same-frame")});
+	ecs::Entity frame;
+	editor.Universe->Enter(world, [&](ecs::Store &store) {
+		scene::InstallServices(store);
+		const auto screen = store.CreateInstance(gui::GuiClass("ScreenGui"), "Screen");
+		store.SetParent(screen, store.FindFirstRoot("StarterGui"));
+		frame = store.CreateInstance(gui::GuiClass("Frame"), "Frame");
+		store.SetParent(frame, screen);
+	});
+	studio::ViewportGuiControlsProbe::PrepareAuthoring(editor, world, frame);
+	const auto draw = [&](float x, float y, bool down) {
+		auto &io = ImGui::GetIO();
+		io.AddMousePosEvent(x, y);
+		io.AddMouseButtonEvent(ImGuiMouseButton_Left, down);
+		ImGui::NewFrame();
+		ImGui::SetNextWindowPos(ImVec2(0, 0), ImGuiCond_Always);
+		ImGui::SetNextWindowSize(ImVec2(400, 300), ImGuiCond_Always);
+		ImGui::Begin("GUI same-frame drag");
+		ImGui::SetCursorScreenPos(ImVec2(20, 20));
+		ImGui::InvisibleButton("##surface", ImVec2(300, 220));
+		studio::ViewportGuiControlsProbe::DrawAuthoring(editor, world);
+		ImGui::End();
+		ImGui::Render();
+	};
+	const auto laidOut = [&] {
+		core::Vector2 position;
+		editor.Universe->Enter(world, [&](const ecs::Store &store) {
+			const auto *resolved = store.Get<gui::Resolved>(frame);
+			REQUIRE(resolved != nullptr);
+			position = resolved->AbsolutePosition;
+		});
+		return position;
+	};
+	for (int idle = 0; idle < 3; ++idle) {
+		draw(50, 50, false);
+		studio::ViewportGuiControlsProbe::Apply(editor);
+	}
+	draw(50, 50, true);
+	studio::ViewportGuiControlsProbe::Apply(editor);
+	REQUIRE(studio::ViewportGuiControlsProbe::Dragging(editor));
+	const core::Vector2 start = laidOut();
+
+	draw(80, 70, true);
+	CHECK(laidOut().X == Catch::Approx(start.X + 30.0f));
+	CHECK(laidOut().Y == Catch::Approx(start.Y + 20.0f));
+	studio::ViewportGuiControlsProbe::Apply(editor);
+	draw(90, 75, true);
+	CHECK(laidOut().X == Catch::Approx(start.X + 40.0f));
+	CHECK(laidOut().Y == Catch::Approx(start.Y + 25.0f));
+	studio::ViewportGuiControlsProbe::Apply(editor);
+	CHECK(editor.Commands->Undoable().empty());
+
+	draw(90, 75, false);
+	studio::ViewportGuiControlsProbe::Apply(editor);
+	CHECK_FALSE(studio::ViewportGuiControlsProbe::Dragging(editor));
+	CHECK(editor.Commands->Undoable().size() == 1);
+	editor.Universe->Enter(world, [&](const ecs::Store &store) {
+		const auto *element = store.Get<gui::Element>(frame);
+		REQUIRE(element != nullptr);
+		CHECK(element->Position.X.Offset == Catch::Approx(40.0f));
+		CHECK(element->Position.Y.Offset == Catch::Approx(25.0f));
 	});
 }
 
@@ -4107,29 +4148,6 @@ TEST_CASE("GUI preview profiles resolve viewer-local screen metrics", "[studio][
 	secondViewport.State = studio::GuiPreviewState::Pressed;
 	CHECK(phone.State == studio::GuiPreviewState::None);
 	CHECK(secondViewport.State == studio::GuiPreviewState::Pressed);
-}
-
-TEST_CASE("GUI preview controls start hidden and claim viewport input", "[studio][viewports][gui][input]") {
-	GuiContext context;
-	studio::Editor editor;
-	CHECK_FALSE(studio::ViewportGuiControlsProbe::VisibleByDefault(editor));
-
-	studio::ViewportGuiControlsProbe::SetVisible(editor, true);
-	DrawGuiPreviewControlFrame(editor, false);
-	const GuiPreviewControlFrame pressed = DrawGuiPreviewControlFrame(editor, true);
-	CHECK(pressed.ControlsCapture);
-	CHECK_FALSE(pressed.SurfaceActive);
-	DrawGuiPreviewControlFrame(editor, false);
-}
-
-TEST_CASE("GUI preview controls follow the rendered image rectangle", "[studio][viewports]") {
-	studio::PanelProjection panel;
-	panel.ImageMin = {403.0f, 140.0f};
-	panel.ImageSize = {810.0f, 464.0f};
-
-	const glm::vec2 controls = studio::GuiPreviewControlsPosition(panel.ImageMin);
-	CHECK(controls.x == 411.0f);
-	CHECK(controls.y == 148.0f);
 }
 
 TEST_CASE("opening a saved game refocuses Worlds after Live Instances", "[studio][viewports][worlds][gpu]") {

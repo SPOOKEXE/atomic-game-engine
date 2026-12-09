@@ -6,6 +6,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <cerrno>
 #include <chrono>
 #include <csignal>
 #include <cstdlib>
@@ -14,6 +15,10 @@
 #include <thread>
 #include <utility>
 #include <vector>
+
+#if !defined(_WIN32)
+#include <signal.h>
+#endif
 
 TEST_SUITE_ID("engine.parallel.process")
 
@@ -31,6 +36,17 @@ namespace process_test {
 	std::filesystem::path Self() {
 		// Paths::Base() is already the directory this binary sits in.
 		return engine::core::Paths::Base() / engine::core::Paths::Program("test_parallel");
+	}
+
+	// Whether no process with this id exists any more: stopped and reaped, so
+	// not even a zombie answers. Always true where there is no cheap way to ask.
+	bool Gone(uint64_t id) {
+#if defined(_WIN32)
+		(void)id;
+		return true;
+#else
+		return ::kill(static_cast<pid_t>(id), 0) == -1 && errno == ESRCH;
+#endif
 	}
 
 	// Arguments that make this binary exit quickly and cleanly. Listing tests
@@ -88,78 +104,87 @@ TEST_CASE("process cwd child marker", "[.process-cwd-child]") {
 	REQUIRE(marker.good());
 }
 
-TEST_CASE("a handle that started nothing owns nothing", "[process]") {
-	Process child;
-	REQUIRE_FALSE(child.Started());
-	REQUIRE(child.Id() == 0);
-	REQUIRE(child.Poll().Reason == ExitReason::Gone);
-	REQUIRE_FALSE(child.RequestStop());
-	REQUIRE_FALSE(child.Kill());
-}
-
-TEST_CASE("a child starts, runs and exits cleanly", "[process]") {
-	Process child;
-	REQUIRE(child.Start(Self(), QuickExit()));
-	REQUIRE(child.Started());
-	REQUIRE(child.Id() != 0);
-
-	const ProcessStatus status = Settle(child);
-	REQUIRE(status.Reason == ExitReason::Exited);
-	REQUIRE(status.Code == 0);
-	REQUIRE_FALSE(status.Faulted());
-}
-
-TEST_CASE("a non-zero exit reads as a fault", "[process]") {
-	// A supervisor treats these differently: a host that returned zero was told
-	// to stop; one that returned anything else did not mean to.
-	Process child;
-	REQUIRE(child.Start(Self(), Failure()));
-
-	const ProcessStatus status = Settle(child);
-	REQUIRE(status.Reason == ExitReason::Exited);
-	REQUIRE(status.Code != 0);
-	REQUIRE(status.Faulted());
-}
-
-TEST_CASE("starting a program that does not exist fails rather than throwing", "[process]") {
-	Process child;
-	REQUIRE_FALSE(child.Start("/definitely/not/a/program/anywhere"));
-	REQUIRE_FALSE(child.Started());
-}
-
-TEST_CASE("a child starts in its requested directory without changing the parent", "[process]") {
-	TemporaryDirectory directory;
-	const std::filesystem::path parentDirectory = std::filesystem::current_path();
-	Process child;
+TEST_CASE(
+	"a child's exit reads as clean or faulted, and a handle that started nothing owns nothing", "[process]"
+) {
 	{
-		std::ofstream request(directory.Path / "process-cwd-request");
-		REQUIRE(request.good());
+		Process child;
+		REQUIRE_FALSE(child.Started());
+		REQUIRE(child.Id() == 0);
+		REQUIRE(child.Poll().Reason == ExitReason::Gone);
+		REQUIRE_FALSE(child.RequestStop());
+		REQUIRE_FALSE(child.Kill());
 	}
 
-	REQUIRE(child.Start(Self(), {"[.process-cwd-child]"}, directory.Path));
-	REQUIRE(std::filesystem::current_path() == parentDirectory);
+	{
+		Process child;
+		REQUIRE_FALSE(child.Start("/definitely/not/a/program/anywhere"));
+		REQUIRE_FALSE(child.Started());
+	}
 
-	const ProcessStatus status = Settle(child);
-	REQUIRE(status.Reason == ExitReason::Exited);
-	REQUIRE(status.Code == 0);
-	REQUIRE(std::filesystem::current_path() == parentDirectory);
+	{
+		Process child;
+		REQUIRE(child.Start(Self(), QuickExit()));
+		REQUIRE(child.Started());
+		REQUIRE(child.Id() != 0);
 
-	std::ifstream marker(directory.Path / "process-cwd-marker");
-	REQUIRE(marker.good());
-	std::string childDirectory;
-	std::getline(marker, childDirectory);
-	REQUIRE(std::filesystem::equivalent(std::filesystem::path(childDirectory), directory.Path));
+		const ProcessStatus status = Settle(child);
+		REQUIRE(status.Reason == ExitReason::Exited);
+		REQUIRE(status.Code == 0);
+		REQUIRE_FALSE(status.Faulted());
+	}
+
+	{
+		// A supervisor treats these differently: a host that returned zero was told
+		// to stop; one that returned anything else did not mean to.
+		Process child;
+		REQUIRE(child.Start(Self(), Failure()));
+
+		const ProcessStatus status = Settle(child);
+		REQUIRE(status.Reason == ExitReason::Exited);
+		REQUIRE(status.Code != 0);
+		REQUIRE(status.Faulted());
+	}
 }
 
-TEST_CASE("a nonexistent child directory fails without changing the parent", "[process]") {
-	TemporaryDirectory directory;
-	const std::filesystem::path parentDirectory = std::filesystem::current_path();
-	Process child;
-	const std::filesystem::path missingDirectory = directory.Path / "missing";
+TEST_CASE(
+	"a child starts in its requested directory, or fails on a missing one, without moving the parent",
+	"[process]"
+) {
+	{
+		TemporaryDirectory directory;
+		const std::filesystem::path parentDirectory = std::filesystem::current_path();
+		Process child;
+		{
+			std::ofstream request(directory.Path / "process-cwd-request");
+			REQUIRE(request.good());
+		}
 
-	REQUIRE_FALSE(child.Start(Self(), QuickExit(), missingDirectory));
-	REQUIRE_FALSE(child.Started());
-	REQUIRE(std::filesystem::current_path() == parentDirectory);
+		REQUIRE(child.Start(Self(), {"[.process-cwd-child]"}, directory.Path));
+		REQUIRE(std::filesystem::current_path() == parentDirectory);
+
+		const ProcessStatus status = Settle(child);
+		REQUIRE(status.Reason == ExitReason::Exited);
+		REQUIRE(status.Code == 0);
+		REQUIRE(std::filesystem::current_path() == parentDirectory);
+
+		std::ifstream marker(directory.Path / "process-cwd-marker");
+		REQUIRE(marker.good());
+		std::string childDirectory;
+		std::getline(marker, childDirectory);
+		REQUIRE(std::filesystem::equivalent(std::filesystem::path(childDirectory), directory.Path));
+	}
+
+	{
+		TemporaryDirectory directory;
+		const std::filesystem::path parentDirectory = std::filesystem::current_path();
+		Process child;
+		const std::filesystem::path missingDirectory = directory.Path / "missing";
+
+		REQUIRE_FALSE(child.Start(Self(), QuickExit(), missingDirectory));
+		REQUIRE_FALSE(child.Started());
+		REQUIRE(std::filesystem::current_path() == parentDirectory);
+	}
 }
 
 TEST_CASE("a handle will not start a second child over the first", "[process]") {
@@ -187,76 +212,80 @@ TEST_CASE("killing a child reads as a signal death", "[process]") {
 	REQUIRE(status.Faulted());
 }
 
-TEST_CASE("polling reaps, so nothing accumulates", "[process]") {
-	// A supervisor polls every barrier. Without reaping, every host it ever
-	// started would stay in the process table forever.
-	for (int index = 0; index < 8; index++) {
+TEST_CASE("polling reaps and waiting twice returns the same answer", "[process]") {
+	{
+		// A supervisor polls every barrier. Without reaping, every host it ever
+		// started would stay in the process table forever.
+		for (int index = 0; index < 8; index++) {
+			Process child;
+			REQUIRE(child.Start(Self(), QuickExit()));
+
+			const ProcessStatus status = Settle(child);
+			REQUIRE(status.Reason == ExitReason::Exited);
+
+			// Once reaped, the handle owns nothing and says so.
+			REQUIRE_FALSE(child.Started());
+			REQUIRE(child.Poll().Reason == ExitReason::Exited);
+		}
+	}
+
+	{
 		Process child;
 		REQUIRE(child.Start(Self(), QuickExit()));
 
-		const ProcessStatus status = Settle(child);
-		REQUIRE(status.Reason == ExitReason::Exited);
+		const ProcessStatus first = child.Wait();
+		const ProcessStatus second = child.Wait();
 
-		// Once reaped, the handle owns nothing and says so.
-		REQUIRE_FALSE(child.Started());
-		REQUIRE(child.Poll().Reason == ExitReason::Exited);
+		REQUIRE(first.Reason == second.Reason);
+		REQUIRE(first.Code == second.Code);
 	}
 }
 
-TEST_CASE("waiting twice returns the same answer", "[process]") {
-	Process child;
-	REQUIRE(child.Start(Self(), QuickExit()));
-
-	const ProcessStatus first = child.Wait();
-	const ProcessStatus second = child.Wait();
-
-	REQUIRE(first.Reason == second.Reason);
-	REQUIRE(first.Code == second.Code);
-}
-
-TEST_CASE("a moved handle carries the child with it", "[process]") {
-	Process source;
-	REQUIRE(source.Start(Self(), QuickExit()));
-	const uint64_t id = source.Id();
-
-	Process destination(std::move(source));
-
-	REQUIRE(destination.Id() == id);
-	REQUIRE_FALSE(source.Started());
-
-	// And the moved-from handle reaps nothing, so the child is not killed twice.
-	REQUIRE(destination.Wait().Reason == ExitReason::Exited);
-}
-
-TEST_CASE("move assignment stops whatever it replaced", "[process]") {
-	Process first;
-	REQUIRE(first.Start(Self(), {})); // long-running
-	const uint64_t doomed = first.Id();
-
-	Process second;
-	REQUIRE(second.Start(Self(), QuickExit()));
-
-	first = std::move(second);
-
-	// The long-running child was stopped rather than orphaned.
-	REQUIRE(first.Id() != doomed);
-	first.Wait();
-}
-
-TEST_CASE("a destroyed handle does not leave an orphan", "[process]") {
-	uint64_t id = 0;
+TEST_CASE(
+	"a move carries the child, and a replaced or destroyed handle stops and reaps its own", "[process]"
+) {
 	{
-		Process child;
-		REQUIRE(child.Start(Self(), {})); // long-running
-		id = child.Id();
-		REQUIRE(id != 0);
+		Process source;
+		REQUIRE(source.Start(Self(), QuickExit()));
+		const uint64_t id = source.Id();
+
+		Process destination(std::move(source));
+
+		REQUIRE(destination.Id() == id);
+		REQUIRE_FALSE(source.Started());
+
+		// And the moved-from handle reaps nothing, so the child is not killed twice.
+		REQUIRE(destination.Wait().Reason == ExitReason::Exited);
 	}
 
-	// The destructor killed and reaped it. Confirmed by the process id no
-	// longer being ours to signal - a second handle cannot reach it.
-	Process stranger;
-	REQUIRE_FALSE(stranger.Kill());
-	REQUIRE(id != 0);
+	{
+		Process first;
+		REQUIRE(first.Start(Self(), {})); // long-running
+		const uint64_t doomed = first.Id();
+
+		Process second;
+		REQUIRE(second.Start(Self(), QuickExit()));
+
+		first = std::move(second);
+
+		// The long-running child was stopped and reaped rather than orphaned.
+		REQUIRE(first.Id() != doomed);
+		CHECK(Gone(doomed));
+		first.Wait();
+	}
+
+	{
+		uint64_t id = 0;
+		{
+			Process child;
+			REQUIRE(child.Start(Self(), {})); // long-running
+			id = child.Id();
+			REQUIRE(id != 0);
+		}
+
+		// The destructor killed and reaped it, so the id no longer names a process.
+		CHECK(Gone(id));
+	}
 }
 
 TEST_CASE("asking a child to stop is not the same as killing it", "[process]") {
@@ -342,14 +371,27 @@ TEST_CASE("a child told to follow its parent notices the parent crash", "[proces
 	std::this_thread::sleep_for(std::chrono::milliseconds(50));
 }
 
-TEST_CASE("a process that watches nothing has no parent gone", "[process]") {
-	CHECK(engine::parallel::CurrentProcessId() != 0);
-	CHECK_FALSE(engine::parallel::ParentGone());
+TEST_CASE(
+	"a process knows its id, has no parent gone unless it watches one, and reports a peak resident size",
+	"[process]"
+) {
+	{
+		CHECK(engine::parallel::CurrentProcessId() != 0);
+		CHECK_FALSE(engine::parallel::ParentGone());
+	}
+
+	{ CHECK(engine::parallel::PeakResidentBytes() > 1024u * 1024u); }
 }
 
 // --- pool sizing ----------------------------------------------------------
 
 TEST_CASE("workers are divided between hosts rather than duplicated", "[process]") {
+	// A host count of zero is one host. With more hosts than cores each gets no
+	// workers, which is correct rather than degenerate: every host then runs its
+	// batches on its own calling thread, as Jobs::For does with no pool.
+	REQUIRE(WorkersPerHost(0) == WorkersPerHost(1));
+	REQUIRE(WorkersPerHost(1024) == 0);
+
 	// Every host calling Jobs::Start(0) is the bug this exists to prevent:
 	// eight hosts on a twenty-four core machine would run a hundred and ninety
 	// threads over twenty-four cores.
@@ -374,19 +416,4 @@ TEST_CASE("workers are divided between hosts rather than duplicated", "[process]
 		REQUIRE((each + 1) * hosts <= cores + hosts);
 		previous = each;
 	}
-}
-
-TEST_CASE("a host count of zero is treated as one", "[process]") {
-	REQUIRE(WorkersPerHost(0) == WorkersPerHost(1));
-}
-
-TEST_CASE("more hosts than cores gives each of them none", "[process]") {
-	// Correct rather than degenerate: with nothing to divide, every host runs
-	// its batches on its own calling thread, which is what Jobs::For does with
-	// no workers.
-	REQUIRE(WorkersPerHost(1024) == 0);
-}
-
-TEST_CASE("the process reports a peak resident size", "[parallel][process]") {
-	CHECK(engine::parallel::PeakResidentBytes() > 1024u * 1024u);
 }

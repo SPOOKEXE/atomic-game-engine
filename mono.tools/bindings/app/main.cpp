@@ -3236,7 +3236,8 @@ declare task: {
 				out << "\tread IsDebuggable: boolean\n";
 				out << "\tDeactivation: GuiSignal\n";
 				out << "\tUnloading: GuiSignal\n";
-				out << "\tfunction CreateToolbar(self, name: string): PluginToolbar\n";
+				// `tab` joins another plugin's toolbar tab: "<plugin id>/<toolbar id>".
+				out << "\tfunction CreateToolbar(self, name: string, tab: string?): PluginToolbar\n";
 				out << "\tfunction CreatePluginAction(self, actionId: string, text: string, statusTip: "
 					   "string, "
 					   "iconName: string?, allowBinding: boolean?): PluginAction\n";
@@ -3312,6 +3313,8 @@ declare task: {
 			}
 			if (name == "DockWidgetPluginGui") {
 				out << "\tTitle: string\n";
+				// A section name lists the widget in Studio's Window menu.
+				out << "\tWindowsMenuSection: string\n";
 				out << "\tfunction BindToClose(self, callback: (() -> ())?): ()\n";
 			}
 
@@ -7072,7 +7075,7 @@ declare const task: {
 				out << "\treadonly IsDebuggable: boolean;\n";
 				out << "\treadonly Deactivation: GuiSignal;\n";
 				out << "\treadonly Unloading: GuiSignal;\n";
-				out << "\tCreateToolbar(name: string): PluginToolbar;\n";
+				out << "\tCreateToolbar(name: string, tab?: string): PluginToolbar;\n";
 				out << "\tCreatePluginAction(actionId: string, text: string, statusTip: string, iconName?: "
 					   "string, allowBinding?: boolean): PluginAction;\n";
 				out << "\tCreatePluginMenu(id: string, title?: string, icon?: string): PluginMenu;\n";
@@ -7134,6 +7137,7 @@ declare const task: {
 			}
 			if (name == "DockWidgetPluginGui") {
 				out << "\tTitle: string;\n";
+				out << "\tWindowsMenuSection: string;\n";
 				out << "\tBindToClose(callback?: () => void): void;\n";
 			}
 			if (name == "PluginMenu") {

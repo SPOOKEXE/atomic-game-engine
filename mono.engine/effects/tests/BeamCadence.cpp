@@ -84,7 +84,8 @@ TEST_CASE(
 	const auto midpoint = (output.Vertices[10].Position + output.Vertices[11].Position) * 0.5f;
 	CHECK(midpoint.X == Catch::Approx(0).margin(1e-6f));
 	CHECK(midpoint.Z == Catch::Approx(-3.1875f));
-	CHECK(output.Vertices[10].Coordinate.X == 2.0625f);
+	// The coordinate is accumulated segment lengths, so allow float rounding.
+	CHECK(output.Vertices[10].Coordinate.X == Catch::Approx(2.0625f).margin(1e-5f));
 	CHECK(output.Vertices[10].Colour == 0x998c5999u);
 	const auto *history = cached.World.Resource<effects::BeamCadenceCache>();
 	REQUIRE(history != nullptr);

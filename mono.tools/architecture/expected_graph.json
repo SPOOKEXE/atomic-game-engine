@@ -269,6 +269,10 @@
       "layer": 1,
       "links": []
     },
+    "buildoverlap": {
+      "tier": "shared",
+      "links": []
+    },
     "cachemiss": {
       "tier": "shared",
       "links": []

@@ -129,6 +129,15 @@ for program in $audio_programs; do
 	cp -a "$audio" "$work/$name/$program/audio"
 done
 
+# The `.msl` beside every `.spv` is only read by a Metal device. Linux and
+# Windows open SDL's Vulkan backend by name, so there they are 6.5 MB per
+# program that nothing loads. The build still writes them everywhere so that
+# `just shader-check` can read them back on any machine.
+case $platform in
+	macos-*) ;;
+	*) find "$work/$name" -path '*/shaders/*' -name '*.msl' -delete ;;
+esac
+
 # Named explicitly rather than found by walking the tree and testing each file
 # for an object header. The list is short and known - one binary and whatever
 # shared libraries were staged beside it - and `strip` handed something it does

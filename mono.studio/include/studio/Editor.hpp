@@ -89,6 +89,7 @@
 #include <studio/AssetCatalogue.hpp>
 #include <studio/AssetGrounding.hpp>
 #include <studio/CodeMetrics.hpp>
+#include <studio/CommandList.hpp>
 #include <studio/Commands.hpp>
 #include <studio/Complete.hpp>
 #include <studio/Config.hpp>
@@ -693,7 +694,7 @@ namespace studio {
 		bool AssetPipelineBake = false;
 
 		// A bundled demo to add as a world at start-up, by file name, or empty.
-		// It is what `Create World From Demo` does, reachable without a window
+		// It is what the Demos menu does, reachable without a window
 		// so a headless run can measure one demo.
 		std::string Demo;
 
@@ -1003,6 +1004,54 @@ namespace studio {
 	// past it the diff degrades rather than failing, and says so.
 	inline constexpr size_t DIFF_CELL_LIMIT = 4u * 1000u * 1000u;
 
+	// The top menu bar's dropdowns, left to right.
+	inline constexpr const char *TOPBAR_MENUS[] = {
+		"File",
+		"Edit",
+		"Insert",
+		"World",
+		"View",
+		"Window",
+		"Profilers",
+		"UI",
+		"Plugins",
+		"Emulation",
+		"Demos",
+		"Run",
+		"Sync",
+		"Team Create",
+	};
+
+	// One first-order row of a top-bar dropdown. `Editor::TopbarItems` lists
+	// every row in drawing order, which is what the bar draws and what a key
+	// binding or palette entry can be generated from.
+	//
+	// A row is a toggle when `Toggle` is set, an operator when `Command` is, a
+	// call when `Run` is. A row with `Draw` is a list or a submenu drawn by
+	// that function and has nothing to bind.
+	struct TopbarItem {
+		// The dropdown, one of `TOPBAR_MENUS`.
+		const char *Menu = "";
+		std::string Label{};
+		// The `SeparatorText` heading above the row; drawn where it changes.
+		const char *Section = "";
+		// A plain separator above the row.
+		bool Divider = false;
+		// Shortcut text shown beside a toggle or call row. Operator rows show
+		// their binding from `Keybinds`.
+		const char *Shortcut = nullptr;
+		// Hover text, shown on enabled and greyed rows alike.
+		const char *Hint = "";
+		bool *Toggle = nullptr;
+		std::optional<Action> Command{};
+		std::function<void()> Run{};
+		// The check mark of an operator or call row.
+		bool Checked = false;
+		std::function<void()> Draw{};
+		// Greys a toggle or call row. Operator rows ask `Operators` instead.
+		bool Enabled = true;
+	};
+
 	// The window, the renderer, the interface and the game.
 	//
 	// @hidecollaborationgraph
@@ -1153,6 +1202,7 @@ namespace studio {
 		void ResolveFocusedViewport();
 		void DrawProperties();
 		void DrawUiAuthoring();
+		void DrawUiAuthoringFiles();
 		void DrawShaderCapabilities(
 			Entity shader, const engine::scene::ShaderSource &source, engine::core::Name name
 		);
@@ -1497,7 +1547,8 @@ namespace studio {
 		// directly, so it cannot drift from what the keys actually do.
 		void DrawKeybindSettings();
 
-		// Applies a captured key after all panels have settled their focus.
+		// Feeds the keys held to the Keybinds page's capture once all panels
+		// have settled their focus, and binds them when they settle.
 		void FinishKeybindCapture(bool modalAtFrameStart);
 
 		// The Preferences page that decides what Discord says this editor is
@@ -1524,20 +1575,50 @@ namespace studio {
 		void DrawDialogs();
 		void DrawClientSettings();
 
-		// The View menu, and the only way back to a panel somebody closed.
+	  public:
+		// Every first-order row of the top menu bar, in drawing order. The
+		// Window and Profilers dropdowns are the way back to any panel somebody
+		// closed, since every panel is closable.
 		//
-		// **Every panel is closable and every panel is dockable**, which is what
-		// makes the layout theirs rather than ours - and a closable panel with
-		// no way back is a panel somebody loses permanently.
-		void DrawViewMenu();
+		// @param menu One dropdown from `TOPBAR_MENUS`, or empty for every one.
+		// @return The rows, built now: toggles and checks reflect this frame.
+		std::vector<TopbarItem> TopbarItems(std::string_view menu = {});
+
+	  private:
+		// Draws one dropdown's rows from `TopbarItems`, inside its `BeginMenu`.
+		void DrawTopbarMenu(std::string_view menu);
+		// File > Open Recent.
+		void DrawRecentMenu();
+		// View > Collider Shape.
+		void DrawColliderShapeMenu();
+		// The focused viewport's diagnostics, or the main viewport's.
+		ViewportDiagnostics &FocusedDiagnostics();
+		// Freezes the focused viewport's virtual camera at its presented pose.
+		void LockFocusedVirtualCamera();
 		// Opens or closes every panel, extra viewport and running plugin widget.
 		void SetEveryPanel(bool open);
 
-		// Every panel's open flag with the id `panels.json` stores it under.
-		// The one list `SetEveryPanel` and the per-scene memory both walk, so
-		// a panel added here is covered by both. Viewports other than the
-		// main one are not here: they are counted per scene instead.
-		std::vector<std::pair<const char *, bool *>> PanelToggles();
+		// One panel's open flag, the id `panels.json` stores it under and the
+		// name a person reads.
+		struct PanelToggle {
+			const char *Id;
+			const char *Label;
+			bool *Open;
+		};
+
+		// Every panel's open flag. The one list `SetEveryPanel`, the per-scene
+		// memory, the palette and the keybind table walk, so a panel added
+		// here is covered by all of them. Viewports other than the main one
+		// are not here: they are counted per scene instead.
+		std::vector<PanelToggle> PanelToggles();
+
+		// The commands of `PaletteCommands` that are not an `Action`: panel,
+		// plugin widget and viewport toggles. Each gets a keybind row.
+		std::vector<EditorCommand> ToggleCommands();
+
+		// Registers a keybind row for every toggle command and runs the ones
+		// whose chord was pressed. Called from `DrawShortcuts`.
+		void RunToggleShortcuts();
 
 		// Swaps the open panels when the active scene changes, once a frame.
 		// What the scene being left had open is remembered, and what the scene
@@ -2034,9 +2115,9 @@ namespace studio {
 		uint64_t ViewportGuiRuntimeIdentity(WorldId world) const;
 		void DeliverViewportGuiEvents(WorldId world, std::span<const engine::gui::GuiEvent> events);
 
-		// Draws the editor's GUI preview controls before the viewport surface
-		// claims input, and reports whether those controls own the pointer.
-		bool DrawViewportGuiControls(size_t index, glm::vec2 position);
+		// UI > Preview: the focused viewport's interface scale, text scale,
+		// locale and interaction state.
+		void DrawGuiPreviewItems();
 
 		// Draws the emulated device's safe-area guide, cutouts, home indicator
 		// and title-safe frame over a panel's picture. Nothing for the panel
@@ -2047,12 +2128,9 @@ namespace studio {
 		// @param imageSize The picture's size in display pixels.
 		void DrawDeviceGuides(size_t index, glm::vec2 imageMin, glm::vec2 imageSize);
 
-		// The device picker and its options, inside the preview controls.
-		// Reports whether one of them owns the pointer.
-		bool DrawDeviceControls(size_t index);
-
-		// The View > Device menu: the main panel's device picker.
-		void DrawDeviceMenu();
+		// The Emulation dropdown: the focused viewport's device picker and its
+		// options.
+		void DrawEmulationMenu();
 
 		// Sends this frame's emulated fingers for one panel into the played
 		// translator: the left button on a touch device without a mouse. Lifts
@@ -3605,24 +3683,15 @@ namespace studio {
 
 		// One row per shipped scene, each of which adds a world holding it.
 		//
-		// **Submitted into whatever menu or popup is already open**, which is
-		// what lets the three places that offer "add a world" share it: the
-		// `World` menu, the universe's context menu in the explorer, and the
-		// Worlds panel's own button. Three copies of a list read off a directory
-		// would be three chances to filter it differently.
+		// Submitted into whatever menu or popup is already open. The Demos
+		// dropdown is these rows, and any other place that offers a demo world
+		// draws them too rather than a second list read off the directory.
 		//
 		// The rows live in a scrolling child rather than directly in the menu.
 		// There are more than forty scenes, an imgui menu that does not fit is
 		// clamped rather than scrolled, and the entries past the bottom of the
 		// screen would be unreachable.
 		void DrawExampleSceneItems();
-
-		// The same, wrapped in a submenu and greyed while anything is running.
-		//
-		// **For the two callers that are inside a menu.** The Worlds panel is a
-		// button and a popup, so it submits the rows itself and carries the
-		// refusal on its button.
-		void DrawExampleSceneMenu();
 
 		// Marks every instance in a world as expanded in the explorer.
 		//
@@ -4150,6 +4219,15 @@ namespace studio {
 		// changes, because the row that was second for one query is not
 		// meaningfully the second for the next.
 		int PaletteCursor = 0;
+
+		// Ids of the commands the palette ran, most recent first, listed first
+		// while the query is empty. For this run only.
+		std::vector<std::string> PaletteRecent;
+
+		// Every command the palette lists, built from the operator table, the
+		// panels, the running plugins' dock widgets and the viewport toggles.
+		// See `studio/CommandList.hpp`. The control surface lists the same.
+		std::vector<EditorCommand> PaletteCommands();
 
 		// The game's name and where it came from. An empty path is a game that
 		// has never been saved, which is what makes Save fall through to Save
@@ -5036,8 +5114,6 @@ namespace studio {
 		// reason. Editor state, not world state: nobody replicates where a
 		// mouse is.
 		std::vector<engine::gui::Router> GuiRouters;
-		// Whether the editor-only GUI preview controls own the pointer this frame.
-		std::vector<bool> GuiPreviewControlsCapture;
 		// Routes pointer input to adornment geometry for each viewport.
 		std::vector<engine::render::AdornmentPointerRouter> AdornmentRouters;
 
@@ -5104,8 +5180,9 @@ namespace studio {
 		// Active direct manipulation of a GUI rectangle.
 		GuiCanvasDrag GuiDragging;
 
-		// A canvas drag writes after the viewport left Universe::Enter. Its final
-		// update commits one grouped undo step for Position and Size.
+		// A held canvas drag is written by `DrawViewportGui` before its layout.
+		// This carries the release, which records one undo step for Position or
+		// Size, and the restores of a drag that lost its viewport or selection.
 		struct PendingGuiCanvasEdit {
 			// World containing the edited GUI instance.
 			WorldId World;
@@ -5129,7 +5206,7 @@ namespace studio {
 			bool Wanted = false;
 		};
 
-		// Pending GUI edit applied after viewport rendering.
+		// Pending GUI edit applied by `ApplyPendingActions`.
 		PendingGuiCanvasEdit PendingGuiEdit;
 
 		// An Alt-click waiting to place the editor's 3D cursor after projection
@@ -6233,12 +6310,10 @@ namespace studio {
 		std::string KeybindFilter;
 		//@}
 
-		// Which action is waiting for a key, as a `studio::Action` cast to int,
-		// or -1 for none.
-		//
-		// An `int` rather than the enum so that `Keybinds.hpp` - and through it
-		// imgui - stays out of this header.
-		int RebindingAction = -1;
+		// The id of the keybind row waiting for keys, or empty for none, and
+		// the keys gathered for it so far.
+		std::string RebindingId;
+		KeyCapture RebindingCapture;
 		// Frame on which the capture row was activated.
 		int RebindingStartFrame = -1;
 
@@ -6358,8 +6433,9 @@ namespace studio {
 		std::string UiThemeTokenImportPath;
 		std::string UiLocalizationImportPath;
 		std::string UiDocumentStatus;
-		std::string UiThemeTokenDraft = "token";
-		std::string UiAnimationMarkerDraft = "marker";
+		// The name typed for a new theme token, style declaration or animation
+		// marker. One panel section shows at a time, so they share it.
+		std::string UiAuthoringNameDraft;
 		std::unordered_map<std::string, std::string> UiAuthoringTextDrafts;
 		// The selected world, store incarnation and entity form the draft identity.
 		WorldId UiAuthoringDraftWorld;
@@ -6368,6 +6444,8 @@ namespace studio {
 		uint64_t UiAuthoringDraftSelectionRevision = 0;
 		uint32_t UiAuthoringDraftEpoch = 0;
 		bool ShowComponents = true;
+		// Whether the Components panel draws components documented as hidden.
+		bool ShowHiddenComponents = false;
 		bool ShowScripts = false;
 		// Window IDs the dock tab menu asked to close, consumed by BeginPanel
 		// and DrawScripts. Script windows close one per frame.
@@ -6837,6 +6915,10 @@ namespace studio {
 		BuiltinStudioTool DrawingBuiltinTool = BuiltinStudioTool::None;
 		//@}
 
+		// Whether the selected tab's controls showed a horizontal scrollbar last
+		// frame. `DrawToolbar` reserves its height so it never covers a row.
+		bool ToolbarRowsScroll = false;
+
 		// Event-driven Roblox analysis and asset mapping state. The place is
 		// decoded only when a path is confirmed, never once per frame.
 		//@{
@@ -7231,15 +7313,13 @@ namespace studio {
 		// --- the debug panels -------------------------------------------------
 		//
 		// Ordinary imgui windows reading the same profiler data as the client's
-		// overlay. The View menu owns visibility; the client's F3/F4/F5 are gameplay
+		// overlay. The Profilers menu owns visibility; the client's F3/F4/F5 are gameplay
 		// controls.
 
 		//@{
 		bool ShowStatistics = false;
 		bool ShowFrameGraph = false;
 		bool ShowGpuFrameGraph = false;
-		// Viewer-only GUI controls share the View menu with the other viewport tools.
-		bool ShowGuiPreviewControls = false;
 		// How many more frames an explicit `--graph` should select the dock tab.
 		// A few frames outlast the first-run dock rebuild, as `FocusWorlds` does.
 		int FocusFrameGraphFrames = 0;

@@ -343,6 +343,7 @@ test-all *args: (test "--all" args)
 # **Three tiers, cheapest first.** Pick the one that matches the moment:
 #
 #   test-fast        while writing a feature  - the TEST_TIER("fast") smoke set, seconds
+#   test-e2e         after touching a system  - the TEST_TIER("e2e") end-to-end set, GPU included
 #   test-pre-commit  before each commit       - every suite, no GPU, no [slow] cases, minutes
 #   test-pr          before a pull request    - test-pre-commit plus headless GPU cases
 #
@@ -355,6 +356,12 @@ test-all *args: (test "--all" args)
 [group('test')]
 [doc('Run the `TEST_TIER("fast")` smoke suites, without GPU cases. Use while writing a feature.')]
 test-fast *args: (test "--tier" "fast" "--all" args)
+
+# The TEST_TIER("e2e") end-to-end suites, GPU and [slow] cases included. Each
+# one drives a whole system through one goal; they live in `<module>/tests/e2e/`.
+[group('test')]
+[doc('Run the `TEST_TIER("e2e")` end-to-end suites, GPU and `[slow]` cases included.')]
+test-e2e *args: (test "--tier" "e2e" "--all" "--gpu-tests" args)
 
 # Every suite without GPU or [slow] cases. Run before committing.
 [group('test')]
@@ -765,9 +772,10 @@ check-one-node-graph:
 # padding a raw writer would leak into a file - is already in `ecs::Components`.
 # The tool walks that table.
 #
-# The one thing the table cannot know is what a component is *for*, so that
-# lives in `mono.tools/componentdoc/purposes.md`, one line per component, and
-# **that is the file to edit.** `docs/engine/ECS_COMPONENTS.md` is output.
+# What a component is *for* is written in code: an `ecs::ComponentDoc` table
+# beside each module's component registration, which Studio also shows on
+# hover. **That table is what to edit.** `docs/engine/ECS_COMPONENTS.md` is
+# output.
 #
 # The tool builds in a `server` preset as well as a `dev` one: every module it
 # links is `shared`, which is correct rather than incidental - a dedicated
@@ -777,17 +785,25 @@ check-one-node-graph:
 components: (build "componentdoc")
     ./{{build}}/tools/componentdoc
 
-# The catalogue against the registry, and the registry against the purposes.
+# The catalogue against the registry.
 #
-# Three ways to fail, and the third is the one worth having: the checked-in
-# catalogue is stale; a purpose line names a component nothing registers, which
-# is what a rename leaves behind; or a registered component has no purpose line,
-# which is what adding one leaves behind. Without the third, adding a component
-# would regenerate a row reading "undocumented" and nothing would object.
+# Two ways to fail, and the second is the one worth having: the checked-in
+# catalogue is stale, or a registered component has no description, which is
+# what adding one leaves behind. Without the second, adding a component would
+# regenerate a row reading "undocumented" and nothing would object.
 [group('check')]
 [doc("Check component documentation.")]
 components-check: (build "componentdoc")
     ./{{build}}/tools/componentdoc --check
+
+# Every component and every class property without a description, with counts,
+# failing when any are missing. Property descriptions are `ecs::PropertyDoc`
+# tables beside each class's declarations; `components-check` does not yet
+# require them.
+[group('check')]
+[doc("List components and class properties without a description.")]
+component-descriptions: (build "componentdoc")
+    ./{{build}}/tools/componentdoc --missing
 
 # Regenerate the scripting manifest, the type declarations and the engine API
 # dump (`api-dump.json`), which Studio's completion embeds.
@@ -1926,6 +1942,27 @@ smellscan *args: (build "smellscan")
 [doc("Name the hashed input behind repeated ccache misses.")]
 cachemiss *args: (build "cachemiss")
     @./{{build}}/tools/cachemiss {{args}}
+
+# Sources compiled more than once, without building: inside each tree, and
+# between every pair of trees, with the flags that keep their ccache keys
+# apart. No arguments compares every configured tree under .cache/build.
+# `--target NAME` narrows the walk; `--causes N` and `--examples N` the report.
+[group('build-check')]
+[doc("Find sources compiled more than once, within or across build trees, without building.")]
+build-overlap *args: (build "buildoverlap")
+    #!/usr/bin/env bash
+    set -euo pipefail
+    args=({{args}})
+    has_tree=0
+    for arg in "${args[@]}"; do
+        if [[ "$arg" != --* && -f "$arg/build.ninja" ]]; then has_tree=1; fi
+    done
+    if [ "$has_tree" = 0 ]; then
+        for tree in .cache/build/*/; do
+            if [ -f "$tree/build.ninja" ]; then args+=("${tree%/}"); fi
+        done
+    fi
+    ./{{build}}/tools/buildoverlap "${args[@]}"
 
 # How much of the repository is code, comment and blank, as markdown.
 #

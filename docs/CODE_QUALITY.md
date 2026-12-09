@@ -76,9 +76,10 @@ cmake --preset ci && cmake --build .cache/build/ci -j
       `mono.tools/architecture/expected_graph.json`, with a `layer`?** The
       architecture test fails otherwise, and that failure is the point. A module
       with no layer is the program band, and nothing with a layer may link it.
-- [ ] **Is a new ECS component in `mono.tools/componentdoc/purposes.md`?**
-      `just components-check` fails otherwise. It is one line saying what the
-      component is for; everything mechanical is generated.
+- [ ] **Does a new ECS component have a `ComponentDoc` entry, and each new
+      property a `PropertyDoc`?** `just components-check` fails on a component
+      without one and `just component-descriptions` lists both. It is one
+      sentence saying what it is for, shown on hover in Studio.
 - [ ] **Does anything new cross a world boundary as a pointer?** It must be a
       copy, and the copy must be describable as a schema.
 - [ ] **Is there now a second way to do something that already existed?** Two

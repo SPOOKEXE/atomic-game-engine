@@ -16,6 +16,7 @@
 #include <engine/weather/Runtime.hpp>
 #include <engine/weather/StatefulRuntime.hpp>
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
@@ -762,10 +763,11 @@ TEST_CASE("a volume sourced from weather scales its density by the sampled chann
 	REQUIRE(rain > 0.0f);
 	const auto *factor = store.Get<scene::VolumeFieldSample>(volume);
 	REQUIRE(factor);
-	CHECK(factor->Factor == rain * 0.25f);
+	// Products of a sampled rate: the engine may group the multiplies differently.
+	CHECK(factor->Factor == Catch::Approx(rain * 0.25f).epsilon(1e-6));
 	std::array<scene::VolumeState, 4> resolved{};
 	REQUIRE(scene::ResolveVolumes(store, resolved) == 1);
-	CHECK(resolved[0].Density == 0.5f * rain * 0.25f);
+	CHECK(resolved[0].Density == Catch::Approx(0.5f * rain * 0.25f).epsilon(1e-6));
 
 	// Without a source the authored density applies alone again.
 	store.Set(volume, scene::VolumeSource{});

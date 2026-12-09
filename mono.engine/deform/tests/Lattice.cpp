@@ -39,7 +39,7 @@ TEST_CASE("a sheet pinned along its top hangs without tearing loose", "[deform]"
 	shape.Elasticity = 0.0f;
 	const Lattice lattice = BuildLattice(system, shape);
 	for (uint32_t p : lattice.Edge(LatticeEdge::Top))
-		system.Anchors.push_back({p, system.Positions[p], 1.0f});
+		system.Anchors.push_back({p, system.Positions[p], 1.0f, {}});
 	Settings settings;
 	settings.Iterations = 4;
 	for (int i = 0; i < 180; ++i)
@@ -81,7 +81,7 @@ TEST_CASE("a long hanging lattice keeps its links within two percent", "[deform]
 	const Lattice lattice = BuildLattice(system, shape);
 	std::vector<uint32_t> held = lattice.Edge(LatticeEdge::Top);
 	for (uint32_t p : held)
-		system.Anchors.push_back({p, system.Positions[p], 1.0f});
+		system.Anchors.push_back({p, system.Positions[p], 1.0f, {}});
 	system.Tether(held, TetherSlack(shape.Elasticity), false);
 	Settings settings;
 	settings.Substeps = 10;
@@ -106,7 +106,7 @@ TEST_CASE("a sheet stretches by the same share at any resolution and mass", "[de
 		shape.Elasticity = 0.6f;
 		const Lattice lattice = BuildLattice(system, shape);
 		for (uint32_t p : lattice.Edge(LatticeEdge::Top))
-			system.Anchors.push_back({p, system.Positions[p], 1.0f});
+			system.Anchors.push_back({p, system.Positions[p], 1.0f, {}});
 		Settings settings;
 		settings.Substeps = 12;
 		settings.Iterations = 2;
@@ -177,7 +177,7 @@ TEST_CASE("a strip sawn back and forth over a bar stays on it and slides", "[def
 		for (int k = 0; k < 2; ++k) {
 			const Vector3 centre = handle(k, t);
 			for (size_t i = 0; i < ends[k].size(); ++i) {
-				Anchor anchor{ends[k][i], centre + offsets[k][i], 1.0f};
+				Anchor anchor{ends[k][i], centre + offsets[k][i], 1.0f, {}};
 				if (!last[k].empty()) anchor.From = last[k][i];
 				system.Anchors.push_back(anchor);
 			}

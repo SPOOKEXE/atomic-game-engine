@@ -346,7 +346,19 @@ namespace engine::replication {
 		return static_cast<double>(Newest_) - RenderTicks;
 	}
 
+	// What each component is for, shown on hover in Studio and written into
+	// `docs/engine/ECS_COMPONENTS.md` by `just components`. Hidden rows are
+	// bookkeeping the Components panel leaves out unless asked.
+	constexpr ecs::ComponentDoc REPLICATION_COMPONENT_DOCS[] = {
+		{"replication.SnapshotBuffer",
+		 "Per-world singleton on a replicated world: a ring of received poses per entity plus the render "
+		 "clock, sampled at a fixed delay behind the newest tick.",
+		 true},
+	};
+
 	void RegisterReplicationComponents() {
+		ecs::Components::Document(REPLICATION_COMPONENT_DOCS);
+
 		ecs::Components::Register<SnapshotBuffer>(
 			"replication.SnapshotBuffer",
 			[](core::ByteWriter &, const void *, size_t) {},

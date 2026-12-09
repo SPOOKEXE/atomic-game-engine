@@ -112,7 +112,47 @@ namespace engine::world {
 		}
 	}
 
+	// What each component is for, shown on hover in Studio and written into
+	// `docs/engine/ECS_COMPONENTS.md` by `just components`. Hidden rows are
+	// bookkeeping the Components panel leaves out unless asked.
+	constexpr ecs::ComponentDoc WORLD_COMPONENT_DOCS[] = {
+		{"world.TickExchangeEndpoints",
+		 "Named tick-exchange channels opened by this world, with incarnations retained across snapshots to "
+		 "reject stale deliveries.",
+		 true},
+		{"world.BusBudget",
+		 "Per-world singleton capping bus traffic: how many requests this world may make per tick, and how "
+		 "many it has spent since the last barrier.",
+		 true},
+		{"world.AuthorityTick",
+		 "On a replica, the authority tick it last applied and its own simulated time then, which carry the "
+		 "server clock forward between messages.",
+		 true},
+		{"world.Inbox",
+		 "Per-world singleton holding what reached this world at the last barrier, sorted by sender and "
+		 "sequence, and replaced wholesale each barrier rather than appended to.",
+		 true},
+		{"world.Outbox",
+		 "Per-world singleton holding bus requests this world has made and not yet handed to the driver, in "
+		 "order, with the ticket and sequence counters that number them.",
+		 true},
+		{"world.Replica",
+		 "Marks a world as a mirror of one the server owns, naming the world it mirrors and whose copy it "
+		 "is. A replica may read its inbox but must never write to a bus.",
+		 true},
+		{"world.ServerClock",
+		 "The authority's Unix time at tick zero and its tick delta, replicated so a client reads the "
+		 "server's date. Rewritten only when the tick rate changes.",
+		 true},
+		{"world.WallClock",
+		 "Per-world anchor to real time: the Unix time and UTC offset read once at creation, and the "
+		 "os.clock() sample of the current tick, which snapshots leave out.",
+		 true},
+	};
+
 	void RegisterMailboxTypes() {
+		ecs::Components::Document(WORLD_COMPONENT_DOCS);
+
 		RegisterTickExchangeComponents();
 		RegisterWallClockTypes();
 		ecs::Components::Register<Outbox>("world.Outbox", WriteEnvelopes, ReadEnvelopes);

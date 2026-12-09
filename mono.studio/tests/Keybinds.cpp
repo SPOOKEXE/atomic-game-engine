@@ -3,7 +3,8 @@
 // **Reachable headlessly because almost none of it needs a frame.**
 // `ImGui::GetKeyName` reads a static table and takes no context, so binding,
 // conflict resolution and the whole save/load path are ordinary functions over
-// ordinary data. What is *not* here is `Fired` and `Pressed`: both read
+// ordinary data, and so is `KeyCapture`, which takes held keys and a clock.
+// What is *not* here is `Fired` and `HeldKeys`: both read
 // `ImGuiIO` and a frame's key state, which needs a context, a display size and
 // two `NewFrame` calls to mean anything - that is a backend test wearing a unit
 // test's clothes, and `mono.studio/AGENTS.md` carries the invariant instead.
@@ -18,6 +19,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <set>
 #include <string>
 #include <studio/Keybinds.hpp>
@@ -49,15 +51,21 @@ namespace {
 	std::filesystem::path ScratchFile(const char *leaf) {
 		return std::filesystem::temp_directory_path() / leaf;
 	}
+
+	// The action holding a chord, or `Count` when no action row does.
+	Action HolderOf(Chord chord) {
+		const Keybind *holder = Keybinds::Holder(chord);
+		return holder != nullptr ? holder->Bound : Action::Count;
+	}
 }
 
 TEST_CASE("established editor shortcuts have built-in bindings", "[studio][keybinds]") {
 	const Fixture fixture;
 
-	// **The decision this suite exists to hold still.** Undo, redo and search
-	// own their editor conventions, and Studio Play owns the same Escape
-	// settings door and F2 screenshot key as the shipped client. A build that adds another default
-	// without deciding to will fail here.
+	// **The decision this suite exists to hold still.** Undo, redo, search and
+	// the palette own their editor conventions, and Studio Play owns the same
+	// Escape settings door and F2 screenshot key as the shipped client. A build
+	// that adds another default without deciding to will fail here.
 	for (const Keybind &binding : Keybinds::All()) {
 		INFO(binding.Id);
 		if (binding.Bound == Action::Undo) {
@@ -67,7 +75,10 @@ TEST_CASE("established editor shortcuts have built-in bindings", "[studio][keybi
 			CHECK(binding.Keys == Chord{ImGuiKey_Z, true, true, false});
 			CHECK(binding.Where == Scope::Editor);
 		} else if (binding.Bound == Action::SearchAllReplaceAll) {
-			CHECK(binding.Keys == Chord{ImGuiKey_F, true, false, false});
+			CHECK(binding.Keys == Chord{ImGuiKey_F, true, true, false});
+			CHECK(binding.Where == Scope::Script);
+		} else if (binding.Bound == Action::CommandPalette) {
+			CHECK(binding.Keys == Chord{ImGuiKey_P, true, true, false});
 		} else if (binding.Bound == Action::ClientSettings) {
 			CHECK(binding.Keys == Chord{ImGuiKey_Escape, false, false, false});
 		} else if (binding.Bound == Action::TakeScreenshot) {
@@ -88,8 +99,7 @@ TEST_CASE("every action has a unique, non-empty id", "[studio][keybinds]") {
 
 	for (const Keybind &binding : Keybinds::All()) {
 		INFO(binding.Name);
-		CHECK(binding.Id != nullptr);
-		CHECK(std::string(binding.Id).empty() == false);
+		CHECK_FALSE(binding.Id.empty());
 		CHECK(seen.insert(binding.Id).second);
 	}
 }
@@ -115,7 +125,7 @@ TEST_CASE("a chord belongs to exactly one action", "[studio][keybinds]") {
 
 	Keybinds::Set(Action::Save, save);
 	CHECK(Keybinds::Of(Action::Save) == save);
-	CHECK(Keybinds::Holder(save) == Action::Save);
+	CHECK(HolderOf(save) == Action::Save);
 
 	// **The one that was already there loses it.** Two actions on one key is a
 	// key that does two things at once, and the one somebody notices is
@@ -125,11 +135,11 @@ TEST_CASE("a chord belongs to exactly one action", "[studio][keybinds]") {
 
 	CHECK(Keybinds::Of(Action::SaveAs) == save);
 	CHECK_FALSE(Keybinds::Of(Action::Save).IsBound());
-	CHECK(Keybinds::Holder(save) == Action::SaveAs);
+	CHECK(HolderOf(save) == Action::SaveAs);
 
 	// The row being edited does not count as its own conflict, which is what
 	// lets the page say "this is free" while showing the key already in it.
-	CHECK(Keybinds::Holder(save, Action::SaveAs) == Action::Count);
+	CHECK(Keybinds::Holder(save, "file.saveas") == nullptr);
 }
 
 TEST_CASE("modifiers are part of the chord", "[studio][keybinds]") {
@@ -145,8 +155,8 @@ TEST_CASE("modifiers are part of the chord", "[studio][keybinds]") {
 	// is how Save As also saves, which silently overwrites the wrong file.
 	CHECK(Keybinds::Of(Action::Save) == save);
 	CHECK(Keybinds::Of(Action::SaveAs) == saveAs);
-	CHECK(Keybinds::Holder(save) == Action::Save);
-	CHECK(Keybinds::Holder(saveAs) == Action::SaveAs);
+	CHECK(HolderOf(save) == Action::Save);
+	CHECK(HolderOf(saveAs) == Action::SaveAs);
 }
 
 TEST_CASE("a chord reads the way a person writes it", "[studio][keybinds]") {
@@ -247,7 +257,7 @@ TEST_CASE("loaded bindings replace conflicting defaults and earlier entries", "[
 	CHECK_FALSE(Keybinds::Of(Action::Undo).IsBound());
 	CHECK_FALSE(Keybinds::Of(Action::Play).IsBound());
 	CHECK(Keybinds::Of(Action::RunServer) == Chord{ImGuiKey_Z, true, false, false});
-	CHECK(Keybinds::Holder(Chord{ImGuiKey_Z, true, false, false}) == Action::RunServer);
+	CHECK(HolderOf(Chord{ImGuiKey_Z, true, false, false}) == Action::RunServer);
 
 	std::filesystem::remove(path);
 }
@@ -341,7 +351,9 @@ TEST_CASE("every action addresses its own row", "[studio][keybinds]") {
 
 	std::vector<Action> subjects;
 	for (const Keybind &binding : Keybinds::All()) {
-		subjects.push_back(binding.Bound);
+		if (binding.Bound != Action::Count) {
+			subjects.push_back(binding.Bound);
+		}
 	}
 
 	for (const Action subject : subjects) {
@@ -376,7 +388,9 @@ TEST_CASE("binding one action leaves every other alone", "[studio][keybinds]") {
 	// already held.
 	std::vector<std::pair<Action, std::string>> subjects;
 	for (const Keybind &binding : Keybinds::All()) {
-		subjects.emplace_back(binding.Bound, std::string(binding.Id));
+		if (binding.Bound != Action::Count) {
+			subjects.emplace_back(binding.Bound, binding.Id);
+		}
 	}
 
 	for (const auto &[subject, id] : subjects) {
@@ -397,7 +411,7 @@ TEST_CASE("binding one action leaves every other alone", "[studio][keybinds]") {
 		marker.Ctrl = true;
 		marker.Shift = true;
 		marker.Alt = true;
-		REQUIRE(Keybinds::Holder(marker) == Action::Count);
+		REQUIRE(Keybinds::Holder(marker) == nullptr);
 
 		Keybinds::Set(subject, marker);
 
@@ -411,4 +425,203 @@ TEST_CASE("binding one action leaves every other alone", "[studio][keybinds]") {
 
 		Keybinds::Set(subject, original);
 	}
+}
+
+TEST_CASE("left, right and imgui's mod key fold into one modifier", "[studio][keybinds]") {
+	// imgui reports a held Shift as `LeftShift` and as the named key
+	// `ReservedForModShift`, whose name is "ModShift". Reading both made the
+	// capture print `Shift+ModShift`.
+	CHECK(studio::ModifierOf(ImGuiKey_LeftShift) == studio::Modifier::Shift);
+	CHECK(studio::ModifierOf(ImGuiKey_RightShift) == studio::Modifier::Shift);
+	CHECK(studio::ModifierOf(ImGuiKey_ReservedForModShift) == studio::Modifier::Shift);
+	CHECK(studio::ModifierOf(ImGuiKey_RightCtrl) == studio::Modifier::Ctrl);
+	CHECK(studio::ModifierOf(ImGuiKey_ReservedForModCtrl) == studio::Modifier::Ctrl);
+	CHECK(studio::ModifierOf(ImGuiKey_LeftAlt) == studio::Modifier::Alt);
+	CHECK(studio::ModifierOf(ImGuiKey_ReservedForModAlt) == studio::Modifier::Alt);
+	CHECK(studio::ModifierOf(ImGuiKey_RightSuper) == studio::Modifier::Super);
+	CHECK(studio::ModifierOf(ImGuiKey_ReservedForModSuper) == studio::Modifier::Super);
+	CHECK(studio::ModifierOf(ImGuiKey_P) == studio::Modifier::None);
+
+	// Mouse buttons and gamepad inputs are named keys too, and the click that
+	// starts a capture must not become its chord.
+	CHECK(studio::IsKeyboardKey(ImGuiKey_P));
+	CHECK(studio::IsKeyboardKey(ImGuiKey_ReservedForModShift));
+	CHECK_FALSE(studio::IsKeyboardKey(ImGuiKey_MouseLeft));
+	CHECK_FALSE(studio::IsKeyboardKey(ImGuiKey_GamepadStart));
+
+	studio::KeyCapture capture;
+	capture.Begin({});
+	const std::vector<ImGuiKey> shift{ImGuiKey_LeftShift, ImGuiKey_ReservedForModShift};
+	capture.Update(shift, 0.0);
+	CHECK(capture.Text() == "Shift");
+
+	const std::vector<ImGuiKey> all{
+		ImGuiKey_LeftShift,
+		ImGuiKey_ReservedForModShift,
+		ImGuiKey_RightCtrl,
+		ImGuiKey_ReservedForModCtrl,
+		ImGuiKey_LeftAlt,
+		ImGuiKey_ReservedForModAlt,
+		ImGuiKey_LeftSuper,
+		ImGuiKey_ReservedForModSuper,
+		ImGuiKey_P,
+	};
+	capture.Update(all, 0.1);
+	CHECK(capture.Text() == "Ctrl+Shift+Alt+Super+P");
+	CHECK(capture.Text().find("Mod") == std::string::npos);
+}
+
+TEST_CASE("a capture waits for the keys to settle", "[studio][keybinds]") {
+	using Outcome = studio::KeyCapture::Outcome;
+	constexpr double SETTLE = studio::KeyCapture::SETTLE_SECONDS;
+
+	const std::vector<ImGuiKey> none;
+	const std::vector<ImGuiKey> shift{ImGuiKey_LeftShift};
+	const std::vector<ImGuiKey> shiftP{ImGuiKey_LeftShift, ImGuiKey_P};
+
+	SECTION("Shift on the way to Shift+P is not the binding") {
+		studio::KeyCapture capture;
+		capture.Begin(none);
+		CHECK(capture.Update(shift, 0.0) == Outcome::Waiting);
+		// Modifiers alone never commit, however long they are held.
+		CHECK(capture.Update(shift, SETTLE * 3.0) == Outcome::Waiting);
+
+		CHECK(capture.Update(shiftP, SETTLE * 3.0) == Outcome::Waiting);
+		CHECK(capture.Text() == "Shift+P");
+		CHECK(capture.Update(shiftP, SETTLE * 3.5) == Outcome::Waiting);
+		CHECK(capture.Update(shiftP, SETTLE * 4.0) == Outcome::Bound);
+		CHECK(capture.Gathered() == Chord{ImGuiKey_P, false, true, false});
+	}
+
+	SECTION("releasing everything commits what was held at once") {
+		studio::KeyCapture capture;
+		capture.Begin(none);
+		capture.Update(shift, 0.0);
+		capture.Update(shiftP, 0.1);
+		// P let go first: still waiting, the gathered chord is kept.
+		CHECK(capture.Update(shift, 0.2) == Outcome::Waiting);
+		CHECK(capture.Update(none, 0.3) == Outcome::Bound);
+		CHECK(capture.Gathered() == Chord{ImGuiKey_P, false, true, false});
+	}
+
+	SECTION("a change restarts the settle time") {
+		studio::KeyCapture capture;
+		capture.Begin(none);
+		capture.Update(std::vector<ImGuiKey>{ImGuiKey_P}, 0.0);
+		CHECK(capture.Update(shiftP, SETTLE * 0.9) == Outcome::Waiting);
+		CHECK(capture.Update(shiftP, SETTLE * 1.5) == Outcome::Waiting);
+		CHECK(capture.Update(shiftP, SETTLE * 2.0) == Outcome::Bound);
+		CHECK(capture.Gathered() == Chord{ImGuiKey_P, false, true, false});
+	}
+
+	SECTION("modifiers released without a key start over") {
+		studio::KeyCapture capture;
+		capture.Begin(none);
+		capture.Update(std::vector<ImGuiKey>{ImGuiKey_LeftCtrl}, 0.0);
+		CHECK(capture.Update(none, 0.1) == Outcome::Waiting);
+		CHECK(capture.Text().empty());
+		capture.Update(shiftP, 0.2);
+		CHECK(capture.Update(none, 0.3) == Outcome::Bound);
+		CHECK(capture.Gathered() == Chord{ImGuiKey_P, false, true, false});
+	}
+
+	SECTION("plain Escape clears, Shift+Escape binds") {
+		studio::KeyCapture capture;
+		capture.Begin(none);
+		CHECK(capture.Update(std::vector<ImGuiKey>{ImGuiKey_Escape}, 0.0) == Outcome::Cleared);
+
+		capture.Begin(none);
+		capture.Update(shift, 0.0);
+		capture.Update(std::vector<ImGuiKey>{ImGuiKey_LeftShift, ImGuiKey_Escape}, 0.1);
+		CHECK(capture.Update(none, 0.2) == Outcome::Bound);
+		CHECK(capture.Gathered() == Chord{ImGuiKey_Escape, false, true, false});
+	}
+
+	SECTION("a key down when the capture began is ignored until pressed again") {
+		// Enter activating the row is still down on the next frame.
+		const std::vector<ImGuiKey> enter{ImGuiKey_Enter};
+		studio::KeyCapture capture;
+		capture.Begin(enter);
+		CHECK(capture.Update(enter, 0.0) == Outcome::Waiting);
+		CHECK(capture.Update(enter, SETTLE * 2.0) == Outcome::Waiting);
+		CHECK(capture.Text().empty());
+		CHECK(capture.Update(none, SETTLE * 2.1) == Outcome::Waiting);
+		CHECK(capture.Update(enter, SETTLE * 2.2) == Outcome::Waiting);
+		CHECK(capture.Update(none, SETTLE * 2.3) == Outcome::Bound);
+		CHECK(capture.Gathered() == Chord{ImGuiKey_Enter});
+	}
+}
+
+TEST_CASE("Super is part of a chord and survives the file", "[studio][keybinds]") {
+	const Fixture fixture;
+
+	Chord super{ImGuiKey_K};
+	super.Super = true;
+	CHECK(super.Text() == "Super+K");
+	CHECK_FALSE(super == Chord{ImGuiKey_K});
+
+	const std::filesystem::path path = ScratchFile("atomic-keybinds-super.ini");
+	Keybinds::Set(Action::Play, super);
+	REQUIRE(Keybinds::Save(path));
+	Keybinds::Reset();
+	REQUIRE(Keybinds::Load(path));
+	CHECK(Keybinds::Of(Action::Play) == super);
+	std::filesystem::remove(path);
+}
+
+TEST_CASE("a registered row binds like an action", "[studio][keybinds]") {
+	const Fixture fixture;
+
+	const Keybind &row = Keybinds::Register("test.panel.alpha", "Toggle Alpha", "Show Alpha", Scope::Global);
+	CHECK(row.Bound == Action::Count);
+	CHECK_FALSE(row.Keys.IsBound());
+	CHECK(Keybinds::Find("test.panel.alpha") != nullptr);
+
+	// Registering again finds the same row rather than adding a second.
+	const size_t rows = Keybinds::All().size();
+	Keybinds::Register("test.panel.alpha", "Toggle Alpha", "Show Alpha", Scope::Global);
+	CHECK(Keybinds::All().size() == rows);
+
+	// An id that is an action's finds the action's row.
+	CHECK(Keybinds::Register("run.play", "Play", "", Scope::Global).Bound == Action::Play);
+
+	// One chord, one row, across actions and registered rows alike.
+	const Chord chord{ImGuiKey_E, true, true, false};
+	Keybinds::Set(Action::Save, chord);
+	REQUIRE(Keybinds::Set("test.panel.alpha", chord));
+	CHECK(Keybinds::Find("test.panel.alpha")->Keys == chord);
+	CHECK_FALSE(Keybinds::Of(Action::Save).IsBound());
+	CHECK(Keybinds::Holder(chord)->Id == "test.panel.alpha");
+	CHECK_FALSE(Keybinds::Set("test.panel.missing", chord));
+
+	Keybinds::Reset();
+	CHECK_FALSE(Keybinds::Find("test.panel.alpha")->Keys.IsBound());
+}
+
+TEST_CASE("a saved key for a row registered later is kept and applied", "[studio][keybinds]") {
+	const Fixture fixture;
+
+	const std::filesystem::path path = ScratchFile("atomic-keybinds-late.ini");
+	{
+		std::ofstream out(path, std::ios::trunc);
+		out << "plugin.late.widget = Ctrl+Shift+L\n";
+		out << "plugin.absent.widget = Alt+J\n";
+	}
+	REQUIRE(Keybinds::Load(path));
+	CHECK(Keybinds::Find("plugin.late.widget") == nullptr);
+
+	// The plugin starts after the file was read.
+	const Keybind &late = Keybinds::Register("plugin.late.widget", "Toggle Late", "", Scope::Global);
+	CHECK(late.Keys == Chord{ImGuiKey_L, true, true, false});
+
+	// A plugin that did not run this time keeps its key in the file.
+	REQUIRE(Keybinds::Save(path));
+	Keybinds::Reset();
+	{
+		std::ifstream in(path);
+		const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+		CHECK(text.find("plugin.absent.widget = Alt+J") != std::string::npos);
+		CHECK(text.find("plugin.late.widget = Ctrl+Shift+L") != std::string::npos);
+	}
+	std::filesystem::remove(path);
 }

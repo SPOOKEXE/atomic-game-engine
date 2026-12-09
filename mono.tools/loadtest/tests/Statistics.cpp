@@ -29,37 +29,30 @@ TEST_CASE("a percentile is a reading somebody actually took", "[loadtest]") {
 	REQUIRE(loadtest::Percentile({}, 0.5) == 0.0);
 }
 
-TEST_CASE("sessions are counted under the stage they ended in", "[loadtest]") {
-	std::vector<SessionReport> reports(4);
-	reports[0].Final = Stage::Playing;
-	reports[1].Final = Stage::Playing;
-	reports[2].Final = Stage::TimedOut;
-	reports[3].Final = Stage::Refused;
-
-	const loadtest::Summary summary = Summarise(reports, 10.0);
-	REQUIRE(summary.Sessions == 4);
-	REQUIRE(summary.Playing == 2);
-	REQUIRE(summary.TimedOut == 1);
-	REQUIRE(summary.Refused == 1);
-	REQUIRE(summary.Streaming == 0);
-}
-
-TEST_CASE("a session that was admitted and then died still counts as admitted", "[loadtest]") {
+TEST_CASE("sessions count under their final stage, and admission counts apart", "[loadtest]") {
 	// **The number an operator reads first when a run goes wrong.** Admission is
 	// the handshake and joining is the whole world having arrived, so counting
 	// admissions by final stage would report a streaming failure as an admission
 	// failure - which sends the reader to the wrong half of the server.
-	std::vector<SessionReport> reports(2);
-	reports[0].Final = Stage::TimedOut;
-	reports[0].AdmitSeconds = 0.4;
+	std::vector<SessionReport> reports(4);
+	reports[0].Final = Stage::Playing;
+	reports[0].AdmitSeconds = 0.2;
+	reports[0].JoinSeconds = 1.5;
 	reports[1].Final = Stage::Playing;
-	reports[1].AdmitSeconds = 0.2;
+	reports[1].AdmitSeconds = 0.3;
 	reports[1].JoinSeconds = 1.5;
+	reports[2].Final = Stage::TimedOut;
+	reports[2].AdmitSeconds = 0.4;
+	reports[3].Final = Stage::Refused;
 
 	const loadtest::Summary summary = Summarise(reports, 10.0);
-	REQUIRE(summary.Admitted == 2);
-	REQUIRE(summary.Playing == 1);
-	REQUIRE(summary.JoinP50Seconds == 1.5);
+	CHECK(summary.Sessions == 4);
+	CHECK(summary.Playing == 2);
+	CHECK(summary.TimedOut == 1);
+	CHECK(summary.Refused == 1);
+	CHECK(summary.Streaming == 0);
+	CHECK(summary.Admitted == 3);
+	CHECK(summary.JoinP50Seconds == 1.5);
 }
 
 TEST_CASE("the join distribution keeps the tail a mean would hide", "[loadtest]") {

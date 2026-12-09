@@ -13,11 +13,12 @@
 // A world with no Workspace at all has nothing to call storage, so nothing in it
 // is marked.
 //
-// `OutsideWorld` marks instances that are not in the world. It is a marker for
-// the exception rather than for membership, so rows that are not instances at
-// all - a test's bare Transform and Collider, a benchmark's bodies - stay in the
-// world without anybody tagging them. Physics walks skip marked rows with
-// `Without<OutsideWorld>()`.
+// `OutsideWorld` marks instances that are not in the world, and `InsideWorld`
+// marks the ones that are. Rows that are not instances at all - a test's bare
+// Transform and Collider, a benchmark's bodies - carry neither, and count as in
+// the world. So does an instance created since the last sync. That is why walks
+// skip storage with `Without<OutsideWorld>()`: `With<InsideWorld>()` would drop
+// those rows, and every row of a world with no Workspace.
 //
 // Kept by `SyncWorldMembership`, a sweep in the same spirit as `SyncRendered`:
 // derived from the tree, never maintained by reparent hooks. After the first
@@ -45,6 +46,19 @@ namespace engine::scene {
 	//
 	// @since v0.26
 	struct OutsideWorld {};
+
+	// On an instance that is Workspace or one of its descendants.
+	//
+	// Once synced, every instance row (one with `Hierarchy`) carries exactly
+	// one of `InsideWorld` and `OutsideWorld`, unless the world has no
+	// Workspace, when it carries neither. A row with no `Hierarchy` never
+	// carries either. Use it for "instances in Workspace" only where a row
+	// the sync has not yet seen may be left out.
+	//
+	// Derived; written only by `SyncWorldMembership`, like `OutsideWorld`.
+	//
+	// @since v0.26
+	struct InsideWorld {};
 
 	// On an instance that is neither in the world nor a `ViewportFrame` or
 	// inside one: what Roblox never shows, so nothing animates or skins it.
@@ -89,7 +103,7 @@ namespace engine::scene {
 		size_t ParentsKept = 0;
 	};
 
-	// Brings `OutsideWorld` and `Unpresented` in line with the tree.
+	// Brings `OutsideWorld`, `InsideWorld` and `Unpresented` in line with the tree.
 	//
 	// @param store The world.
 	// @return How many rows carry `OutsideWorld` afterwards.

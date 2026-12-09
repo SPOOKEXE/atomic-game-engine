@@ -280,7 +280,61 @@ namespace engine::ecs {
 		}
 	}
 
+	// What each component is for, shown on hover in Studio and written into
+	// `docs/engine/ECS_COMPONENTS.md` by `just components`. Hidden rows are
+	// bookkeeping the Components panel leaves out unless asked.
+	constexpr ComponentDoc ECS_COMPONENT_DOCS[] = {
+		{"ecs.WorldTime",
+		 "Per-world singleton clock: simulated seconds elapsed, the fixed tick delta, completed ticks, and "
+		 "the frame's wall delta and interpolation alpha.",
+		 true},
+		{"ecs.DirtyBits",
+		 "One row's changed-component bits, one bit per column position in its archetype's sorted set, so "
+		 "marking a write is an index the store already holds.",
+		 true},
+		{"ecs.NotArchivable",
+		 "A tag meaning this instance is left out of a save. `Archivable` is `!Has<NotArchivable>`, which is "
+		 "the same fact read the cheap way round.",
+		 true},
+		{"ecs.Replicate",
+		 "Present on an instance under a client-visible service, kept current by `scene::SyncReplicate`; "
+		 "`Replicates` is the author's `Instance.Replicates`, and false keeps the instance and its subtree "
+		 "on the server.",
+		 true},
+		{"ecs.WithholdDescendants",
+		 "A tag meaning `Instance.ReplicateDescendants` is false: the instance replicates and "
+		 "`scene::SyncReplicate` places everything under it as not shown, so clients forget the subtree. The "
+		 "author's alone, kept wherever the instance moves.",
+		 true},
+		{"ecs.ClientLocal",
+		 "Viewer-owned provenance for predicted instances; replication and game saves exclude the tagged "
+		 "instance and its descendants, and client mutation is allowed only on predicted rows.",
+		 true},
+		{"ecs.AttributeTable",
+		 "Per-world singleton holding every instance attribute a game has set, as a map per entity keyed by "
+		 "interned attribute name.",
+		 true},
+		{"ecs.Hierarchy",
+		 "Parent, first and last child and both sibling links for one instance, which is how the instance "
+		 "tree is stored rather than as a child vector per node.",
+		 true},
+		{"ecs.InstanceClass",
+		 "Which registered class an entity was created as, so `ClassName` and `:IsA` are a column read "
+		 "rather than a lookup in a side index.",
+		 true},
+		{"ecs.InstanceName",
+		 "An instance's name, interned, so a thousand parts called \"Part\" cost one string and comparing "
+		 "two names is an integer compare. Names are not unique.",
+		 true},
+		{"ecs.InstanceProjection",
+		 "Viewer-local source identity for a projected instance, used to remap reads between a canonical row "
+		 "and its local copy; restored metadata is inactive until rebuilt.",
+		 true},
+	};
+
 	void RegisterInstanceComponents() {
+		Components::Document(ECS_COMPONENT_DOCS);
+
 		// **The three the table used to name after the compiler, and they are
 		// first here because order is the whole of it.** `Components::Of<T>()`
 		// mints an id under `TypeNameOf<T>()` when it finds nothing, and

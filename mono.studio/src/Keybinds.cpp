@@ -1,6 +1,8 @@
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <fstream>
+#include <map>
 #include <sstream>
 #include <string_view>
 #include <studio/Keybinds.hpp>
@@ -8,17 +10,25 @@
 namespace studio {
 
 	namespace {
+		// One built-in row. Plain pointers so the table stays `constexpr`;
+		// `Keybind` owns its strings because registered rows are built at run
+		// time.
+		struct DefaultRow {
+			Action Bound;
+			const char *Id;
+			const char *Name;
+			const char *Description;
+			Scope Where;
+			Chord Keys;
+		};
+
 		// The defaults, and they are Roblox Studio's where Studio has one.
 		//
-		// **Ordered by what they do rather than alphabetically**, because that
-		// is the order somebody scans a shortcut list in: the file, then
-		// running, then editing, then the panels. The page sorts by name on
-		// request; this is what it sorts *from*.
-		// **Only established editor conventions ship bound.** Undo, redo and
-		// search are commands people reach for without visiting preferences;
-		// Escape is the settings door the client and Studio Play share. Other
-		// editor commands remain reachable from menus and are bound deliberately
-		// through the Keybinds page.
+		// **Only established editor conventions ship bound.** Undo, redo,
+		// search and the palette are commands people reach for without visiting
+		// preferences; Escape is the settings door the client and Studio Play
+		// share. Other editor commands remain reachable from menus and are bound
+		// deliberately through the Keybinds page.
 		//
 		// Shipping a key nobody asked for is how F5 came to mean Play in one
 		// place and Stop in another, spelled out in three files. A central table
@@ -27,7 +37,7 @@ namespace studio {
 		// Ordered by what they do rather than alphabetically, because that is
 		// the order somebody scans a shortcut list in: the file, then running,
 		// then editing, then the panels.
-		constexpr std::array<Keybind, static_cast<size_t>(Action::Count)> DEFAULTS{{
+		constexpr std::array<DefaultRow, static_cast<size_t>(Action::Count)> DEFAULTS{{
 			{Action::NewGame, "file.new", "New Game", "Start an empty universe", Scope::Global, {}},
 			{Action::OpenGame, "file.open", "Open Game", "Open a game or universe file", Scope::Global, {}},
 			{Action::Save, "file.save", "Save", "Write the game to its file", Scope::Global, {}},
@@ -153,18 +163,19 @@ namespace studio {
 			 Scope::Global,
 			 {}},
 
+			// Ctrl+Shift+P, the palette key VS Code and its descendants share.
 			{Action::CommandPalette,
 			 "panel.palette",
 			 "Command Palette",
 			 "Find and run any command",
 			 Scope::Global,
-			 {}},
+			 {ImGuiKey_P, true, true, false}},
 			{Action::SearchAllReplaceAll,
 			 "script.search_replace_all",
 			 "Search-All-Replace-All",
 			 "Open script search and replace across the active script",
 			 Scope::Script,
-			 {ImGuiKey_F, true, false, false}},
+			 {ImGuiKey_F, true, true, false}},
 			// F2 to match the shipped client, so the key is the same in Play.
 			{Action::TakeScreenshot,
 			 "view.screenshot",
@@ -174,9 +185,28 @@ namespace studio {
 			 {ImGuiKey_F2, false, false, false}},
 		}};
 
-		// The live table. A copy of the defaults until something rebinds.
-		std::array<Keybind, static_cast<size_t>(Action::Count)> &Table() {
-			static std::array<Keybind, static_cast<size_t>(Action::Count)> table = DEFAULTS;
+		// The live table: one row per `DEFAULTS` entry in that order, then the
+		// rows `Register` added. `Saved` holds chords `Load` read for ids that
+		// have no row yet.
+		struct BindingTable {
+			std::vector<Keybind> Rows;
+			std::map<std::string, size_t, std::less<>> ById;
+			std::map<std::string, Chord, std::less<>> Saved;
+		};
+
+		Keybind RowFromDefault(const DefaultRow &row) {
+			return Keybind{row.Bound, row.Id, row.Name, row.Description, row.Where, row.Keys};
+		}
+
+		BindingTable &LiveBindings() {
+			static BindingTable table = [] {
+				BindingTable built;
+				for (const DefaultRow &row : DEFAULTS) {
+					built.ById.emplace(row.Id, built.Rows.size());
+					built.Rows.push_back(RowFromDefault(row));
+				}
+				return built;
+			}();
 			return table;
 		}
 
@@ -187,26 +217,6 @@ namespace studio {
 			return scope;
 		}
 
-		// Where an action's row sits in `DEFAULTS`.
-		//
-		// **Found by searching for the action rather than by casting it**, and
-		// that is a bug fix rather than a style. This used to be the enum value
-		// used as a subscript, which is only right while `DEFAULTS` is written
-		// in exactly the enum's order - and it was not. The enum lists
-		// `ShowStatistics, ShowFrameGraph, ShowHeap` before the four tools;
-		// `DEFAULTS` lists the four tools first. So the seven rows from
-		// `ShowStatistics` onward were cross-wired: binding "Select Tool" wrote
-		// onto the frame graph's row, `Of` returned the wrong text for a menu
-		// label, and `Fired` tested the wrong chord in the wrong scope.
-		//
-		// The counts matched, so it compiled and read as correct. The suite did
-		// not catch it because it exercises `Save`, `SaveAs`, `Play`,
-		// `RunServer` and `Delete`, all inside the prefix where the two orders
-		// happen to agree.
-		//
-		// Built once into a lookup, so this is a load rather than a walk and the
-		// two lists can never disagree again - a row is found by what it says it
-		// binds, which is the only thing that can be right.
 		// The frame a binding was last changed on. See `Keybinds::Set`.
 		int &LastBoundFrame() {
 			static int frame = -1;
@@ -225,6 +235,13 @@ namespace studio {
 			return ImGui::GetCurrentContext() != nullptr ? ImGui::GetFrameCount() : -1;
 		}
 
+		// Where an action's row sits in the table.
+		//
+		// **Found by searching `DEFAULTS` for the action rather than by casting
+		// it.** The enum and the table are two lists of the same things and
+		// were once written in different orders, so a cast subscript wired
+		// "Select Tool" to the frame graph's row. A row is found by what it says
+		// it binds, which is the only thing that can be right.
 		size_t IndexOf(Action action) {
 			static const std::array<size_t, static_cast<size_t>(Action::Count)> table = [] {
 				std::array<size_t, static_cast<size_t>(Action::Count)> found{};
@@ -241,6 +258,225 @@ namespace studio {
 			const auto index = static_cast<size_t>(action);
 			return index < table.size() ? table[index] : 0;
 		}
+
+		Keybind *RowById(std::string_view id) {
+			BindingTable &table = LiveBindings();
+			const auto found = table.ById.find(id);
+			return found != table.ById.end() ? &table.Rows[found->second] : nullptr;
+		}
+
+		// Binds one row. **Cleared from whoever else held the chord first.** Two
+		// rows on one chord is a key that does two things, and which one happens
+		// depends on the order `DrawShortcuts` happens to test them in.
+		void BindRow(Keybind &target, Chord chord) {
+			if (chord.IsBound()) {
+				for (Keybind &binding : LiveBindings().Rows) {
+					if (&binding != &target && binding.Keys == chord) {
+						binding.Keys = Chord{};
+					}
+				}
+			}
+			target.Keys = chord;
+
+			// **The frame the binding changed, so it cannot also fire on it.**
+			// A capture commits while its keys may still be down, and
+			// `ImGui::IsKeyPressed(key, false)` is true for the whole frame of a
+			// press - so the press that set Ctrl+D to Duplicate could duplicate
+			// the selection later in the same frame. A frame number rather than
+			// a flag somebody has to clear: the guard expires by itself.
+			LastBoundFrame() = CurrentFrame();
+		}
+
+		// Text before the key: `Ctrl+Shift+`. Written once for `Text`, the
+		// live capture and the file, which all spell modifiers the same way.
+		std::string ModifierPrefix(const Chord &chord) {
+			std::string text;
+			if (chord.Ctrl) {
+				text += "Ctrl+";
+			}
+			if (chord.Shift) {
+				text += "Shift+";
+			}
+			if (chord.Alt) {
+				text += "Alt+";
+			}
+			if (chord.Super) {
+				text += "Super+";
+			}
+			return text;
+		}
+
+		bool FiredRow(const Keybind &binding) {
+			// **Nothing fires on the frame a binding was set.** See `BindRow`. The
+			// whole dispatcher rather than the one row, because the press that
+			// bound Ctrl+D may also be somebody else's chord - and a frame in
+			// which the shortcuts do nothing at all is not a frame anybody
+			// notices.
+			if (const int frame = CurrentFrame(); frame >= 0 && frame == LastBoundFrame()) {
+				return false;
+			}
+
+			const Chord chord = binding.Keys;
+			if (!chord.IsBound()) {
+				return false;
+			}
+
+			// **Scoped, so a key can mean different things in different panels.**
+			// A global binding fires wherever the editor has focus. Editor
+			// history runs in any non-script panel, and all other bindings fire
+			// only in the panel they belong to. Without this a plain `Delete`
+			// bound for the tree would delete the selection while somebody was
+			// typing in a script.
+			//
+			// Selection commands also fire in a viewport, which shows the same
+			// selection the tree does. Not in every panel: a node graph has a
+			// selection of its own and takes Delete and Ctrl+D for it.
+			const bool active = binding.Where == ActiveScope() ||
+								(binding.Where == Scope::Tree && ActiveScope() == Scope::Viewport);
+			const bool editor = binding.Where == Scope::Editor && ActiveScope() != Scope::Script;
+			if (binding.Where != Scope::Global && !active && !editor) {
+				return false;
+			}
+
+			if (!ImGui::IsKeyPressed(chord.Key, false)) {
+				return false;
+			}
+
+			// **Exactly, not at least.** `Ctrl+S` firing on `Ctrl+Shift+S` means
+			// Save As also saves, which is the kind of thing that silently
+			// overwrites the wrong file.
+			const ImGuiIO &io = ImGui::GetIO();
+			return io.KeyCtrl == chord.Ctrl && io.KeyShift == chord.Shift && io.KeyAlt == chord.Alt &&
+				   io.KeySuper == chord.Super;
+		}
+
+		void AddModifier(Chord &chord, Modifier modifier) {
+			switch (modifier) {
+			case Modifier::None:
+				break;
+			case Modifier::Ctrl:
+				chord.Ctrl = true;
+				break;
+			case Modifier::Shift:
+				chord.Shift = true;
+				break;
+			case Modifier::Alt:
+				chord.Alt = true;
+				break;
+			case Modifier::Super:
+				chord.Super = true;
+				break;
+			}
+		}
+
+		bool HoldsKey(std::span<const ImGuiKey> keys, ImGuiKey key) {
+			return std::find(keys.begin(), keys.end(), key) != keys.end();
+		}
+	}
+
+	Modifier ModifierOf(ImGuiKey key) {
+		switch (static_cast<int>(key)) {
+		case ImGuiKey_LeftCtrl:
+		case ImGuiKey_RightCtrl:
+		case ImGuiKey_ReservedForModCtrl:
+		case ImGuiMod_Ctrl:
+			return Modifier::Ctrl;
+		case ImGuiKey_LeftShift:
+		case ImGuiKey_RightShift:
+		case ImGuiKey_ReservedForModShift:
+		case ImGuiMod_Shift:
+			return Modifier::Shift;
+		case ImGuiKey_LeftAlt:
+		case ImGuiKey_RightAlt:
+		case ImGuiKey_ReservedForModAlt:
+		case ImGuiMod_Alt:
+			return Modifier::Alt;
+		case ImGuiKey_LeftSuper:
+		case ImGuiKey_RightSuper:
+		case ImGuiKey_ReservedForModSuper:
+		case ImGuiMod_Super:
+			return Modifier::Super;
+		default:
+			return Modifier::None;
+		}
+	}
+
+	bool IsKeyboardKey(ImGuiKey key) {
+		// imgui orders the named keys keyboard first, then gamepad, then mouse,
+		// then the four mod keys.
+		const bool keyboard = key >= ImGuiKey_NamedKey_BEGIN && key < ImGuiKey_GamepadStart;
+		return keyboard || ModifierOf(key) != Modifier::None;
+	}
+
+	void KeyCapture::Begin(std::span<const ImGuiKey> held) {
+		Keys = Chord{};
+		Held.clear();
+		Ignored.assign(held.begin(), held.end());
+		ChangedSeconds = 0.0;
+	}
+
+	KeyCapture::Outcome KeyCapture::Update(std::span<const ImGuiKey> held, double nowSeconds) {
+		// A key held when the capture began counts only once it has been let go
+		// and pressed again.
+		std::erase_if(Ignored, [&](ImGuiKey key) { return !HoldsKey(held, key); });
+
+		std::vector<ImGuiKey> now;
+		for (const ImGuiKey key : held) {
+			if (!HoldsKey(Ignored, key) && !HoldsKey(now, key)) {
+				now.push_back(key);
+			}
+		}
+
+		const bool changed =
+			now.size() != Held.size() ||
+			std::any_of(now.begin(), now.end(), [&](ImGuiKey key) { return !HoldsKey(Held, key); });
+
+		if (!changed) {
+			const bool settled = nowSeconds - ChangedSeconds >= SETTLE_SECONDS;
+			return Keys.IsBound() && !Held.empty() && settled ? Outcome::Bound : Outcome::Waiting;
+		}
+
+		const Chord before = Keys;
+		for (const ImGuiKey key : now) {
+			const Modifier modifier = ModifierOf(key);
+			if (modifier != Modifier::None) {
+				AddModifier(Keys, modifier);
+			} else if (!HoldsKey(Held, key)) {
+				// The newest key wins: a chord has one, and the last one pressed
+				// is the one somebody is still deciding on.
+				Keys.Key = key;
+			}
+		}
+		Held = std::move(now);
+		ChangedSeconds = nowSeconds;
+
+		// Plain Escape is how the page says "unbound". With a modifier held it
+		// is an ordinary key, so Shift+Escape can still be bound.
+		const bool modifiers = Keys.Ctrl || Keys.Shift || Keys.Alt || Keys.Super;
+		if (Keys.Key == ImGuiKey_Escape && !before.IsBound() && !modifiers) {
+			return Outcome::Cleared;
+		}
+
+		if (Held.empty()) {
+			// Everything let go. With a key gathered that is the chord, at once;
+			// with only modifiers it was a false start, so begin again.
+			if (Keys.IsBound()) {
+				return Outcome::Bound;
+			}
+			Keys = Chord{};
+		}
+		return Outcome::Waiting;
+	}
+
+	std::string KeyCapture::Text() const {
+		std::string text = ModifierPrefix(Keys);
+		if (Keys.IsBound()) {
+			return text + ImGui::GetKeyName(Keys.Key);
+		}
+		if (!text.empty()) {
+			text.pop_back();
+		}
+		return text;
 	}
 
 	std::string Chord::Text() const {
@@ -248,72 +484,68 @@ namespace studio {
 			return {};
 		}
 
-		std::string text;
-		if (Ctrl) {
-			text += "Ctrl+";
-		}
-		if (Shift) {
-			text += "Shift+";
-		}
-		if (Alt) {
-			text += "Alt+";
-		}
-
 		// imgui's own name for the key, so a name never has to be written down
 		// twice - and so a key this table has never heard of still reads as
 		// something rather than as a number.
-		text += ImGui::GetKeyName(Key);
-		return text;
+		return ModifierPrefix(*this) + ImGui::GetKeyName(Key);
 	}
 
 	std::span<Keybind> Keybinds::All() {
-		return Table();
+		return LiveBindings().Rows;
 	}
 
 	const Keybind *Keybinds::Find(std::string_view id) {
-		for (const Keybind &binding : Table()) {
-			if (id == binding.Id) {
-				return &binding;
-			}
+		return RowById(id);
+	}
+
+	const Keybind &Keybinds::Register(
+		std::string_view id, std::string_view name, std::string_view description, Scope where
+	) {
+		if (const Keybind *found = RowById(id)) {
+			return *found;
 		}
-		return nullptr;
+
+		BindingTable &table = LiveBindings();
+		table.ById.emplace(std::string(id), table.Rows.size());
+		table.Rows.push_back(
+			Keybind{
+				Action::Count, std::string(id), std::string(name), std::string(description), where, Chord{}
+			}
+		);
+
+		// A chord the file named before this row existed. Applied through `BindRow`
+		// so it takes the chord from whoever had it, as `Load` does.
+		if (const auto saved = table.Saved.find(id); saved != table.Saved.end()) {
+			const Chord chord = saved->second;
+			table.Saved.erase(saved);
+			BindRow(table.Rows.back(), chord);
+		}
+		return table.Rows.back();
 	}
 
 	Chord Keybinds::Of(Action action) {
-		return Table()[IndexOf(action)].Keys;
+		return LiveBindings().Rows[IndexOf(action)].Keys;
 	}
 
 	void Keybinds::Set(Action action, Chord chord) {
-		// **Cleared from whoever else held it first.** Two actions on one chord
-		// is a key that does two things, and which one happens depends on the
-		// order `DrawShortcuts` happens to test them in.
-		if (chord.IsBound()) {
-			for (Keybind &binding : Table()) {
-				if (binding.Bound != action && binding.Keys == chord) {
-					binding.Keys = Chord{};
-				}
-			}
+		BindRow(LiveBindings().Rows[IndexOf(action)], chord);
+	}
+
+	bool Keybinds::Set(std::string_view id, Chord chord) {
+		Keybind *row = RowById(id);
+		if (row == nullptr) {
+			return false;
 		}
-
-		Table()[IndexOf(action)].Keys = chord;
-
-		// **The frame the binding changed, so it cannot also fire on it.**
-		// Binding is a key press, and `ImGui::IsKeyPressed(key, false)` is true
-		// for the whole frame - so the press that *set* Ctrl+D to Duplicate was
-		// still true when `DrawShortcuts` ran later in the same frame and
-		// duplicated the selection. Every rebind did its own action once,
-		// immediately, which reads as the editor obeying a key you were still
-		// teaching it.
-		//
-		// A frame number rather than a flag somebody has to clear: the guard
-		// expires by itself on the next frame, so nothing has to remember to
-		// switch it off, and a rebind while the dispatcher is disabled costs
-		// nothing.
-		LastBoundFrame() = CurrentFrame();
+		BindRow(*row, chord);
+		return true;
 	}
 
 	void Keybinds::Reset() {
-		Table() = DEFAULTS;
+		BindingTable &table = LiveBindings();
+		for (size_t at = 0; at < table.Rows.size(); at++) {
+			table.Rows[at].Keys = at < std::size(DEFAULTS) ? DEFAULTS[at].Keys : Chord{};
+		}
+		table.Saved.clear();
 	}
 
 	void Keybinds::SetScope(Scope scope) {
@@ -324,87 +556,37 @@ namespace studio {
 		return ActiveScope();
 	}
 
-	Action Keybinds::Holder(Chord chord, Action ignore) {
+	const Keybind *Keybinds::Holder(Chord chord, std::string_view ignore) {
 		if (!chord.IsBound()) {
-			return Action::Count;
+			return nullptr;
 		}
 
-		for (const Keybind &binding : Table()) {
-			if (binding.Bound != ignore && binding.Keys == chord) {
-				return binding.Bound;
+		for (const Keybind &binding : LiveBindings().Rows) {
+			if (binding.Id != ignore && binding.Keys == chord) {
+				return &binding;
 			}
 		}
-		return Action::Count;
+		return nullptr;
 	}
 
 	bool Keybinds::Fired(Action action) {
-		// **Nothing fires on the frame a binding was set.** See
-		// `Keybinds::Set`: the key press that assigns a chord is still pressed
-		// when the dispatcher runs later in the same frame, so without this
-		// every rebind performed its own action once on the way in.
-		//
-		// The whole dispatcher rather than the one action, because the press
-		// that bound Ctrl+D may also be somebody else's chord - and a frame in
-		// which the shortcuts do nothing at all is not a frame anybody notices.
-		if (const int frame = CurrentFrame(); frame >= 0 && frame == LastBoundFrame()) {
-			return false;
-		}
-
-		const Keybind &binding = Table()[IndexOf(action)];
-		const Chord chord = binding.Keys;
-		if (!chord.IsBound()) {
-			return false;
-		}
-
-		// **Scoped, so a key can mean different things in different panels.**
-		// A global binding fires wherever the editor has focus. Editor history
-		// runs in any non-script panel, and all other bindings fire only in the
-		// panel they belong to. Without this a plain `Delete` bound for the tree
-		// would delete the selection while somebody was typing in a script.
-		//
-		// Selection commands also fire in a viewport, which shows the same
-		// selection the tree does. Not in every panel: a node graph has a
-		// selection of its own and takes Delete and Ctrl+D for it.
-		const bool active = binding.Where == ActiveScope() ||
-							(binding.Where == Scope::Tree && ActiveScope() == Scope::Viewport);
-		const bool editor = binding.Where == Scope::Editor && ActiveScope() != Scope::Script;
-		if (binding.Where != Scope::Global && !active && !editor) {
-			return false;
-		}
-
-		if (!ImGui::IsKeyPressed(chord.Key, false)) {
-			return false;
-		}
-
-		// **Exactly, not at least.** `Ctrl+S` firing on `Ctrl+Shift+S` means
-		// Save As also saves, which is the kind of thing that silently
-		// overwrites the wrong file.
-		const ImGuiIO &io = ImGui::GetIO();
-		return io.KeyCtrl == chord.Ctrl && io.KeyShift == chord.Shift && io.KeyAlt == chord.Alt;
+		return FiredRow(LiveBindings().Rows[IndexOf(action)]);
 	}
 
-	Chord Keybinds::Pressed() {
-		const ImGuiIO &io = ImGui::GetIO();
+	bool Keybinds::Fired(std::string_view id) {
+		const Keybind *row = RowById(id);
+		return row != nullptr && FiredRow(*row);
+	}
 
+	std::vector<ImGuiKey> Keybinds::HeldKeys() {
+		std::vector<ImGuiKey> held;
 		for (int key = ImGuiKey_NamedKey_BEGIN; key < ImGuiKey_NamedKey_END; key++) {
 			const auto candidate = static_cast<ImGuiKey>(key);
-
-			// The modifiers themselves are never the key: holding Ctrl on the
-			// way to `Ctrl+D` would otherwise bind Ctrl the moment it went
-			// down.
-			if (candidate == ImGuiKey_LeftCtrl || candidate == ImGuiKey_RightCtrl ||
-				candidate == ImGuiKey_LeftShift || candidate == ImGuiKey_RightShift ||
-				candidate == ImGuiKey_LeftAlt || candidate == ImGuiKey_RightAlt ||
-				candidate == ImGuiKey_LeftSuper || candidate == ImGuiKey_RightSuper) {
-				continue;
-			}
-
-			if (ImGui::IsKeyPressed(candidate, false)) {
-				return Chord{candidate, io.KeyCtrl, io.KeyShift, io.KeyAlt};
+			if (IsKeyboardKey(candidate) && ImGui::IsKeyDown(candidate)) {
+				held.push_back(candidate);
 			}
 		}
-
-		return Chord{};
+		return held;
 	}
 
 	namespace {
@@ -429,6 +611,10 @@ namespace studio {
 			}
 			return ImGuiKey_None;
 		}
+
+		std::string ChordInFile(const Chord &chord) {
+			return chord.IsBound() ? ModifierPrefix(chord) + NameOfKey(chord.Key) : std::string();
+		}
 	}
 
 	bool Keybinds::Save(const std::filesystem::path &path) {
@@ -440,21 +626,14 @@ namespace studio {
 		out << "# atomic studio keybinds\n";
 		out << "# one line per command: id = Ctrl+Shift+Key, or id = for unbound\n";
 
-		for (const Keybind &binding : Table()) {
-			out << binding.Id << " = ";
-			if (binding.Keys.IsBound()) {
-				if (binding.Keys.Ctrl) {
-					out << "Ctrl+";
-				}
-				if (binding.Keys.Shift) {
-					out << "Shift+";
-				}
-				if (binding.Keys.Alt) {
-					out << "Alt+";
-				}
-				out << NameOfKey(binding.Keys.Key);
-			}
-			out << "\n";
+		for (const Keybind &binding : LiveBindings().Rows) {
+			out << binding.Id << " = " << ChordInFile(binding.Keys) << "\n";
+		}
+
+		// Rows that never registered this run, such as a plugin that did not
+		// start. Their keys are somebody's choice and outlive one session.
+		for (const auto &[id, chord] : LiveBindings().Saved) {
+			out << id << " = " << ChordInFile(chord) << "\n";
 		}
 
 		return out.good();
@@ -492,18 +671,7 @@ namespace studio {
 
 			const std::string_view id = trim(std::string_view(line).substr(0, equals));
 			const std::string_view value = trim(std::string_view(line).substr(equals + 1));
-
-			// **An id the build has never heard of is skipped, not refused.**
-			// A file written by a later version naming a command this one does
-			// not have is not corrupt; it is a file from a later version.
-			Keybind *found = nullptr;
-			for (Keybind &binding : Table()) {
-				if (id == binding.Id) {
-					found = &binding;
-					break;
-				}
-			}
-			if (found == nullptr) {
+			if (id.empty()) {
 				continue;
 			}
 
@@ -519,6 +687,9 @@ namespace studio {
 				} else if (rest.starts_with("Alt+")) {
 					chord.Alt = true;
 					rest.remove_prefix(4);
+				} else if (rest.starts_with("Super+")) {
+					chord.Super = true;
+					rest.remove_prefix(6);
 				} else {
 					break;
 				}
@@ -533,8 +704,17 @@ namespace studio {
 				chord = Chord{};
 			}
 
+			// **An id with no row is kept, not refused.** It is a panel or
+			// plugin row that registers later, or a command from a later build;
+			// `Register` applies it and `Save` writes it back either way.
+			Keybind *found = RowById(id);
+			if (found == nullptr) {
+				LiveBindings().Saved[std::string(id)] = chord;
+				continue;
+			}
+
 			// Saved bindings take precedence over defaults added by newer builds.
-			Set(found->Bound, chord);
+			BindRow(*found, chord);
 		}
 
 		return true;

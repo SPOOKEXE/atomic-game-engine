@@ -530,10 +530,19 @@ namespace studio {
 				);
 			}
 			if (name == "@Plugin:CreateToolbar") {
+				// The optional second argument joins another plugin's tab, as
+				// `<plugin id>/<toolbar id>`, instead of making a tab of its own.
+				const HostValue &tab = At(arguments, 2);
+				if (tab.Tag != HostTag::Nil && PluginTabKey(tab.AsText()).empty()) {
+					failure = "a toolbar tab is written '<plugin id>/<toolbar id>', such as "
+							  "'atomic.default-studio/view'";
+					return false;
+				}
 				const HostValue legacy[] = {first};
 				HostValue index;
 				if (!Call("CreateToolbar", legacy, index, failure)) return false;
 				PluginToolbar &toolbar = Plugin.Toolbars.back();
+				if (tab.Tag != HostTag::Nil) toolbar.Tab = std::string(tab.AsText());
 				toolbar.Instance = MakeInstance("PluginToolbar", toolbar.Name, self);
 				result = HostValue::Of(toolbar.Instance);
 				return true;
@@ -801,6 +810,14 @@ namespace studio {
 					} else {
 						result = HostValue::Of(std::string_view(widget->Title));
 					}
+					return true;
+				}
+				// A section name lists the widget in Studio's Window menu.
+				if (name == "@DockWidgetPluginGui.WindowsMenuSection") {
+					if (arguments.size() > 1)
+						widget->WindowsMenuSection = std::string(first.AsText());
+					else
+						result = HostValue::Of(std::string_view(widget->WindowsMenuSection));
 					return true;
 				}
 				if (name == "@DockWidgetPluginGui:BindToClose") {

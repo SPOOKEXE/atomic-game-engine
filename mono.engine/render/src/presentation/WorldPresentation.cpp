@@ -1823,7 +1823,21 @@ namespace engine::render {
 		return {};
 	}
 
+	// What each component is for, shown on hover in Studio. Hidden rows are
+	// bookkeeping the Components panel leaves out unless asked.
+	constexpr ecs::ComponentDoc RENDER_COMPONENT_DOCS[] = {
+		{"client.DrawList",
+		 "Per-world singleton draw list a presentation host reads: the instances, joint frames and revisions "
+		 "`PreRender` rebuilds every frame.",
+		 true},
+		{"render.AnimationCatalogue",
+		 "Per-world singleton of clip data indexed for animation playback, rebuilt rather than saved.",
+		 true},
+	};
+
 	void RegisterPresentationComponents() {
+		ecs::Components::Document(RENDER_COMPONENT_DOCS);
+
 		// Preserve the stable name written by earlier saves even though ownership
 		// has moved from the client library into the render module.
 		ecs::Components::Register<DrawList>(

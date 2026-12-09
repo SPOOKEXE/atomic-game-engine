@@ -91,27 +91,30 @@ TEST_CASE("an ordered overlap writes each pair from its lower id only", "[query]
 	CHECK(found[0] == 9);
 }
 
-TEST_CASE("a raycast finds the box in its way", "[query]") {
+TEST_CASE("a raycast hits only a box ahead of it within reach", "[query]") {
 	HashGrid grid{UNIT_CELL};
 	const Proxy proxies[] = {Cube(1, Vector3{3.5f, 0.5f, 0.5f}, 0.5f)};
 	grid.Rebuild(proxies);
+	const Ray ray{Vector3{0.5f, 0.5f, 0.5f}, Vector3::XAxis};
 
-	const std::optional<RayHit> hit = Raycast(grid, Ray{Vector3{0.5f, 0.5f, 0.5f}, Vector3::XAxis}, 10.0f);
-
+	const std::optional<RayHit> hit = Raycast(grid, ray, 10.0f);
 	REQUIRE(hit.has_value());
 	REQUIRE(hit->Id == 1u);
 	REQUIRE(hit->Distance == Approx(2.5f));
 	REQUIRE(hit->Position.X == Approx(3.0f));
 	REQUIRE(hit->Normal == Vector3{-1.0f, 0.0f, 0.0f});
-}
 
-TEST_CASE("a raycast finds nothing when there is nothing in the way", "[query]") {
-	HashGrid grid{UNIT_CELL};
-	const Proxy proxies[] = {Cube(1, Vector3{3.5f, 8.5f, 0.5f}, 0.5f)};
-	grid.Rebuild(proxies);
+	// Nothing, rather than a hit that says it is not one: off the line, beyond
+	// the distance asked for, and behind the origin.
+	REQUIRE_FALSE(Raycast(grid, Ray{Vector3{0.5f, 8.5f, 0.5f}, Vector3::XAxis}, 10.0f).has_value());
+	REQUIRE_FALSE(Raycast(grid, ray, 2.0f).has_value());
+	REQUIRE_FALSE(Raycast(grid, Ray{Vector3{5.5f, 0.5f, 0.5f}, Vector3::XAxis}, 20.0f).has_value());
 
-	// Nothing, rather than a hit that says it is not one.
-	REQUIRE_FALSE(Raycast(grid, Ray{Vector3{0.5f, 0.5f, 0.5f}, Vector3::XAxis}, 10.0f).has_value());
+	// Both refused before the grid is consulted. A direction-less ray has no
+	// line to test and a distance of zero travels nowhere.
+	REQUIRE_FALSE(Raycast(grid, Ray{}, 10.0f).has_value());
+	REQUIRE_FALSE(Raycast(grid, ray, 0.0f).has_value());
+	REQUIRE_FALSE(Raycast(grid, ray, -1.0f).has_value());
 }
 
 TEST_CASE("the nearest box wins, not the first cell walked", "[query]") {
@@ -263,36 +266,6 @@ TEST_CASE("a ray starting inside a box reports it at zero distance", "[query]") 
 	REQUIRE(hit->Position == Vector3{0.5f, 0.5f, 0.5f});
 }
 
-TEST_CASE("a box beyond the distance asked for is not a hit", "[query]") {
-	HashGrid grid{UNIT_CELL};
-	const Proxy proxies[] = {Cube(1, Vector3{8.5f, 0.5f, 0.5f}, 0.5f)};
-	grid.Rebuild(proxies);
-
-	const Ray ray{Vector3{0.5f, 0.5f, 0.5f}, Vector3::XAxis};
-	REQUIRE_FALSE(Raycast(grid, ray, 5.0f).has_value());
-	REQUIRE(Raycast(grid, ray, 9.0f).has_value());
-}
-
-TEST_CASE("a box behind the origin is not a hit", "[query]") {
-	HashGrid grid{UNIT_CELL};
-	const Proxy proxies[] = {Cube(1, Vector3{0.5f, 0.5f, 0.5f}, 0.5f)};
-	grid.Rebuild(proxies);
-
-	REQUIRE_FALSE(Raycast(grid, Ray{Vector3{5.5f, 0.5f, 0.5f}, Vector3::XAxis}, 20.0f).has_value());
-}
-
-TEST_CASE("a ray with no direction and a distance of zero find nothing", "[query]") {
-	HashGrid grid{UNIT_CELL};
-	const Proxy proxies[] = {Cube(1, Vector3{0.5f, 0.5f, 0.5f}, 0.5f)};
-	grid.Rebuild(proxies);
-
-	// Both refused before the grid is consulted. A direction-less ray has no
-	// line to test and a distance of zero travels nowhere.
-	REQUIRE_FALSE(Raycast(grid, Ray{}, 10.0f).has_value());
-	REQUIRE_FALSE(Raycast(grid, Ray{Vector3{0.5f, 0.5f, 0.5f}, Vector3::XAxis}, 0.0f).has_value());
-	REQUIRE_FALSE(Raycast(grid, Ray{Vector3{0.5f, 0.5f, 0.5f}, Vector3::XAxis}, -1.0f).has_value());
-}
-
 TEST_CASE("a raycast honours the layer mask", "[query]") {
 	HashGrid grid{UNIT_CELL};
 	const Proxy proxies[] = {
@@ -330,77 +303,81 @@ TEST_CASE("RaycastAll reports every box, nearest first", "[query]") {
 	REQUIRE(hits[1].Distance < hits[2].Distance);
 }
 
-TEST_CASE("a full span reports overflow and keeps the nearest", "[query]") {
-	// The boxes are laid out so the walk meets the furthest first: firing
-	// backwards makes the nearest the last candidate found, so an
-	// implementation that stops writing once the span is full keeps exactly the
-	// wrong two.
-	HashGrid grid{UNIT_CELL};
-	const Proxy proxies[] = {
-		Cube(1, Vector3{1.5f, 0.5f, 0.5f}, 0.5f),
-		Cube(2, Vector3{4.5f, 0.5f, 0.5f}, 0.5f),
-		Cube(3, Vector3{7.5f, 0.5f, 0.5f}, 0.5f),
-	};
-	grid.Rebuild(proxies);
+TEST_CASE("a result span reports overflow exactly when it truncates the answer", "[query]") {
+	// A full span reports overflow and keeps the nearest.
+	{
+		// The boxes are laid out so the walk meets the furthest first: firing
+		// backwards makes the nearest the last candidate found, so an
+		// implementation that stops writing once the span is full keeps exactly the
+		// wrong two.
+		HashGrid grid{UNIT_CELL};
+		const Proxy proxies[] = {
+			Cube(1, Vector3{1.5f, 0.5f, 0.5f}, 0.5f),
+			Cube(2, Vector3{4.5f, 0.5f, 0.5f}, 0.5f),
+			Cube(3, Vector3{7.5f, 0.5f, 0.5f}, 0.5f),
+		};
+		grid.Rebuild(proxies);
 
-	std::array<RayHit, 2> hits{};
-	const QueryResult result =
-		RaycastAll(grid, Ray{Vector3{9.5f, 0.5f, 0.5f}, -Vector3::XAxis}, 20.0f, LayerMask::All(), hits);
+		std::array<RayHit, 2> hits{};
+		const QueryResult result =
+			RaycastAll(grid, Ray{Vector3{9.5f, 0.5f, 0.5f}, -Vector3::XAxis}, 20.0f, LayerMask::All(), hits);
 
-	REQUIRE(result.Written == 2);
-	REQUIRE(result.Overflowed);
-	REQUIRE(hits[0].Id == 3u);
-	REQUIRE(hits[1].Id == 2u);
-}
+		REQUIRE(result.Written == 2);
+		REQUIRE(result.Overflowed);
+		REQUIRE(hits[0].Id == 3u);
+		REQUIRE(hits[1].Id == 2u);
+	}
+	// A span exactly the size of the answer does not report overflow.
+	{
+		// The case `Written` alone cannot distinguish from a truncated one, which
+		// is the whole reason the flag is reported rather than inferred.
+		HashGrid grid{UNIT_CELL};
+		const Proxy proxies[] = {
+			Cube(1, Vector3{2.5f, 0.5f, 0.5f}, 0.5f),
+			Cube(2, Vector3{5.5f, 0.5f, 0.5f}, 0.5f),
+		};
+		grid.Rebuild(proxies);
 
-TEST_CASE("a span exactly the size of the answer does not report overflow", "[query]") {
-	// The case `Written` alone cannot distinguish from a truncated one, which
-	// is the whole reason the flag is reported rather than inferred.
-	HashGrid grid{UNIT_CELL};
-	const Proxy proxies[] = {
-		Cube(1, Vector3{2.5f, 0.5f, 0.5f}, 0.5f),
-		Cube(2, Vector3{5.5f, 0.5f, 0.5f}, 0.5f),
-	};
-	grid.Rebuild(proxies);
+		std::array<RayHit, 2> hits{};
+		const QueryResult result =
+			RaycastAll(grid, Ray{Vector3{0.5f, 0.5f, 0.5f}, Vector3::XAxis}, 20.0f, LayerMask::All(), hits);
 
-	std::array<RayHit, 2> hits{};
-	const QueryResult result =
-		RaycastAll(grid, Ray{Vector3{0.5f, 0.5f, 0.5f}, Vector3::XAxis}, 20.0f, LayerMask::All(), hits);
+		REQUIRE(result.Written == 2);
+		REQUIRE_FALSE(result.Overflowed);
 
-	REQUIRE(result.Written == 2);
-	REQUIRE_FALSE(result.Overflowed);
+		std::array<uint64_t, 2> ids{};
+		const QueryResult overlap = OverlapBox(
+			grid, AABB{Vector3{0.0f, 0.0f, 0.0f}, Vector3{9.0f, 1.0f, 1.0f}}, LayerMask::All(), ids
+		);
+		REQUIRE(overlap.Written == 2);
+		REQUIRE_FALSE(overlap.Overflowed);
+	}
+	// A zero-length span writes nothing and reports overflow.
+	{
+		HashGrid grid{UNIT_CELL};
+		const Proxy proxies[] = {Cube(1, Vector3{2.5f, 0.5f, 0.5f}, 0.5f)};
+		grid.Rebuild(proxies);
 
-	std::array<uint64_t, 2> ids{};
-	const QueryResult overlap =
-		OverlapBox(grid, AABB{Vector3{0.0f, 0.0f, 0.0f}, Vector3{9.0f, 1.0f, 1.0f}}, LayerMask::All(), ids);
-	REQUIRE(overlap.Written == 2);
-	REQUIRE_FALSE(overlap.Overflowed);
-}
+		const std::span<uint64_t> nowhere;
+		const QueryResult overlap = OverlapBox(
+			grid, AABB{Vector3{0.0f, 0.0f, 0.0f}, Vector3{9.0f, 1.0f, 1.0f}}, LayerMask::All(), nowhere
+		);
+		REQUIRE(overlap.Written == 0);
+		REQUIRE(overlap.Overflowed);
 
-TEST_CASE("a zero-length span writes nothing and reports overflow", "[query]") {
-	HashGrid grid{UNIT_CELL};
-	const Proxy proxies[] = {Cube(1, Vector3{2.5f, 0.5f, 0.5f}, 0.5f)};
-	grid.Rebuild(proxies);
+		const std::span<RayHit> noHits;
+		const QueryResult cast =
+			RaycastAll(grid, Ray{Vector3{0.5f, 0.5f, 0.5f}, Vector3::XAxis}, 20.0f, LayerMask::All(), noHits);
+		REQUIRE(cast.Written == 0);
+		REQUIRE(cast.Overflowed);
 
-	const std::span<uint64_t> nowhere;
-	const QueryResult overlap = OverlapBox(
-		grid, AABB{Vector3{0.0f, 0.0f, 0.0f}, Vector3{9.0f, 1.0f, 1.0f}}, LayerMask::All(), nowhere
-	);
-	REQUIRE(overlap.Written == 0);
-	REQUIRE(overlap.Overflowed);
-
-	const std::span<RayHit> noHits;
-	const QueryResult cast =
-		RaycastAll(grid, Ray{Vector3{0.5f, 0.5f, 0.5f}, Vector3::XAxis}, 20.0f, LayerMask::All(), noHits);
-	REQUIRE(cast.Written == 0);
-	REQUIRE(cast.Overflowed);
-
-	// And with nothing to find, an empty span has not overflowed - it held
-	// everything there was.
-	const QueryResult empty = OverlapBox(
-		grid, AABB{Vector3{40.0f, 40.0f, 40.0f}, Vector3{41.0f, 41.0f, 41.0f}}, LayerMask::All(), nowhere
-	);
-	REQUIRE_FALSE(empty.Overflowed);
+		// And with nothing to find, an empty span has not overflowed - it held
+		// everything there was.
+		const QueryResult empty = OverlapBox(
+			grid, AABB{Vector3{40.0f, 40.0f, 40.0f}, Vector3{41.0f, 41.0f, 41.0f}}, LayerMask::All(), nowhere
+		);
+		REQUIRE_FALSE(empty.Overflowed);
+	}
 }
 
 TEST_CASE("a bucket collision still rejects the box", "[query]") {

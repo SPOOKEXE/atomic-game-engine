@@ -313,7 +313,7 @@ TEST_CASE("a format is recognised by signature or by name", "[bake][model]") {
 	CHECK(ModelFormatOfName("sound.wav") == ModelFormat::Unknown);
 }
 
-TEST_CASE("a glb's node transform is baked into the vertices", "[bake][model]") {
+TEST_CASE("a glb keeps its node transform, texture coordinates and material colour", "[bake][model]") {
 	const ImportedModel model = Imported(ModelFormat::Gltf, Bytes(GLB_TRIANGLE));
 
 	REQUIRE(model.Mesh.Vertices.size() == 3);
@@ -328,11 +328,11 @@ TEST_CASE("a glb's node transform is baked into the vertices", "[bake][model]") 
 	// And the normals turn with it: +Y becomes +Z.
 	CHECK(model.Mesh.Vertices[0].Normal[1] == Approx(0.0f).margin(1e-5));
 	CHECK(model.Mesh.Vertices[0].Normal[2] == Approx(1.0f).margin(1e-5));
-}
 
-TEST_CASE("a glb's material becomes a submesh with its base colour", "[bake][model]") {
-	const ImportedModel model = Imported(ModelFormat::Gltf, Bytes(GLB_TRIANGLE));
+	CHECK(model.Mesh.Vertices[1].TexCoord[0] == Approx(1.0f));
+	CHECK(model.Mesh.Vertices[2].TexCoord[1] == Approx(1.0f));
 
+	// The material becomes a submesh with its base colour.
 	REQUIRE(model.Mesh.Submeshes.size() == 1);
 	CHECK(model.Mesh.Submeshes[0].Material == "paint");
 	CHECK(model.Mesh.Submeshes[0].IndexCount == 3);
@@ -342,12 +342,6 @@ TEST_CASE("a glb's material becomes a submesh with its base colour", "[bake][mod
 	CHECK(model.Mesh.Submeshes[0].BaseColour[1] == Approx(0.5f));
 	CHECK(model.Mesh.Submeshes[0].BaseColour[2] == Approx(0.75f));
 	CHECK(model.Mesh.Submeshes[0].BaseColour[3] == Approx(1.0f));
-}
-
-TEST_CASE("a glb keeps its texture coordinates", "[bake][model]") {
-	const ImportedModel model = Imported(ModelFormat::Gltf, Bytes(GLB_TRIANGLE));
-	CHECK(model.Mesh.Vertices[1].TexCoord[0] == Approx(1.0f));
-	CHECK(model.Mesh.Vertices[2].TexCoord[1] == Approx(1.0f));
 }
 
 TEST_CASE("a glb keeps normalized skin influences", "[bake][model]") {
@@ -544,7 +538,7 @@ TEST_CASE("an external glTF buffer is refused rather than ignored", "[bake][mode
 	CHECK(failure.find("external buffers") != std::string::npos);
 }
 
-TEST_CASE("fitting scales uniformly and recentres", "[bake][model]") {
+TEST_CASE("fitting scales uniformly and recentres, and refuses a size or extent of zero", "[bake][model]") {
 	ImportedModel model = Imported(ModelFormat::Pmx, Bytes(PMX_TRIANGLE));
 
 	REQUIRE(FitMesh(model.Mesh, 4.0f));
@@ -563,9 +557,7 @@ TEST_CASE("fitting scales uniformly and recentres", "[bake][model]") {
 
 	// Uniform, so the normals still point where they did.
 	CHECK(model.Mesh.Vertices[0].Normal[1] == Approx(1.0f));
-}
 
-TEST_CASE("fitting a mesh with no extent is refused", "[bake][model]") {
 	engine::assets::MeshData degenerate;
 	degenerate.Vertices.resize(3);
 	degenerate.Indices = {0, 1, 2};
@@ -575,9 +567,9 @@ TEST_CASE("fitting a mesh with no extent is refused", "[bake][model]") {
 	// degenerate thing.
 	CHECK_FALSE(FitMesh(degenerate, 1.0f));
 
-	ImportedModel model = Imported(ModelFormat::Obj, Bytes(OBJ_SQUARE));
-	CHECK_FALSE(FitMesh(model.Mesh, 0.0f));
-	CHECK_FALSE(FitMesh(model.Mesh, -1.0f));
+	ImportedModel square = Imported(ModelFormat::Obj, Bytes(OBJ_SQUARE));
+	CHECK_FALSE(FitMesh(square.Mesh, 0.0f));
+	CHECK_FALSE(FitMesh(square.Mesh, -1.0f));
 }
 
 TEST_CASE("smoothing weights by area", "[bake][model]") {

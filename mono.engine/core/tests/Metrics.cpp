@@ -39,26 +39,82 @@ namespace {
 	}
 }
 
-TEST_CASE("a count accumulates and samples", "[metrics]") {
-	Metrics::Clear();
-	const std::string name = Unique("accumulate");
+TEST_CASE("counts and times accumulate per name with samples and a readable name", "[metrics]") {
+	{
+		Metrics::Clear();
+		const std::string name = Unique("accumulate");
 
-	Metrics::Count(name, 2.0);
-	Metrics::Count(name, 3.0);
-	Metrics::Count(name, 5.0);
+		Metrics::Count(name, 2.0);
+		Metrics::Count(name, 3.0);
+		Metrics::Count(name, 5.0);
 
-	const auto drained = Metrics::Drain();
-	const Counter *counter = Find(drained, name);
+		const auto drained = Metrics::Drain();
+		const Counter *counter = Find(drained, name);
 
-	REQUIRE(counter != nullptr);
-	REQUIRE(counter->Value == Approx(10.0));
-	// Samples is what turns a total into a mean. Without it a caller cannot
-	// tell one big frame from ten small ones.
-	REQUIRE(counter->Samples == 3);
-	REQUIRE_FALSE(counter->IsTime);
+		REQUIRE(counter != nullptr);
+		REQUIRE(counter->Value == Approx(10.0));
+		// Samples is what turns a total into a mean. Without it a caller cannot
+		// tell one big frame from ten small ones.
+		REQUIRE(counter->Samples == 3);
+		REQUIRE_FALSE(counter->IsTime);
+	}
+
+	{
+		Metrics::Clear();
+		const std::string name = Unique("timed");
+
+		Metrics::CountTime(name, 1'500'000);
+
+		const auto drained = Metrics::Drain();
+		const Counter *counter = Find(drained, name);
+
+		REQUIRE(counter != nullptr);
+		// Kept apart from a plain count so that no reader has to guess a unit from
+		// a name. The overlay divides these by a million and the others it does not.
+		REQUIRE(counter->IsTime);
+		REQUIRE(counter->Value == Approx(1'500'000.0));
+	}
+
+	{
+		Metrics::Clear();
+		const std::string name = Unique("interned");
+
+		for (int index = 0; index < 50; index++) {
+			Metrics::Count(name, 1.0);
+		}
+
+		const auto drained = Metrics::Drain();
+		REQUIRE(drained.size() == 1);
+		REQUIRE(drained.front().Samples == 50);
+	}
+
+	{
+		Metrics::Clear();
+		const std::string first = Unique("a");
+		const std::string second = Unique("b");
+
+		Metrics::Count(first, 1.0);
+		Metrics::Count(second, 2.0);
+
+		const auto drained = Metrics::Drain();
+		REQUIRE(drained.size() == 2);
+		REQUIRE(Find(drained, first)->Value == Approx(1.0));
+		REQUIRE(Find(drained, second)->Value == Approx(2.0));
+	}
+
+	{
+		Metrics::Clear();
+		const std::string name = Unique("readable");
+		Metrics::Count(name, 1.0);
+
+		// The overlay prints Text(). An id with no string behind it would render
+		// as a blank row.
+		const auto drained = Metrics::Drain();
+		REQUIRE(drained.front().Name.Text() == name);
+	}
 }
 
-TEST_CASE("Drain empties the sink", "[metrics]") {
+TEST_CASE("Drain empties the sink and Clear discards without reading", "[metrics]") {
 	Metrics::Clear();
 	Metrics::Count(Unique("drained"), 1.0);
 
@@ -66,9 +122,7 @@ TEST_CASE("Drain empties the sink", "[metrics]") {
 	// Exactly one reader per frame is what makes these a per-frame rate rather
 	// than a number that only goes up.
 	REQUIRE(Metrics::Drain().empty());
-}
 
-TEST_CASE("Clear discards without reading", "[metrics]") {
 	Metrics::Clear();
 	Metrics::Count(Unique("cleared"), 1.0);
 	Metrics::Clear();
@@ -76,75 +130,39 @@ TEST_CASE("Clear discards without reading", "[metrics]") {
 	REQUIRE(Metrics::Drain().empty());
 }
 
-TEST_CASE("a time is marked as one", "[metrics]") {
-	Metrics::Clear();
-	const std::string name = Unique("timed");
+TEST_CASE("ScopedCount and ScopedObservation record at least the elapsed time", "[metrics]") {
+	{
+		Metrics::Clear();
+		const std::string name = Unique("scoped");
 
-	Metrics::CountTime(name, 1'500'000);
+		{
+			ScopedCount scope(name);
+			std::this_thread::sleep_for(std::chrono::milliseconds(3));
+		}
 
-	const auto drained = Metrics::Drain();
-	const Counter *counter = Find(drained, name);
+		const auto drained = Metrics::Drain();
+		const Counter *counter = Find(drained, name);
 
-	REQUIRE(counter != nullptr);
-	// Kept apart from a plain count so that no reader has to guess a unit from
-	// a name. The overlay divides these by a million and the others it does not.
-	REQUIRE(counter->IsTime);
-	REQUIRE(counter->Value == Approx(1'500'000.0));
-}
-
-TEST_CASE("one name is one counter", "[metrics]") {
-	Metrics::Clear();
-	const std::string name = Unique("interned");
-
-	for (int index = 0; index < 50; index++) {
-		Metrics::Count(name, 1.0);
+		REQUIRE(counter != nullptr);
+		REQUIRE(counter->IsTime);
+		REQUIRE(counter->Value >= 2'000'000.0);
 	}
-
-	const auto drained = Metrics::Drain();
-	REQUIRE(drained.size() == 1);
-	REQUIRE(drained.front().Samples == 50);
-}
-
-TEST_CASE("different names are different counters", "[metrics]") {
-	Metrics::Clear();
-	const std::string first = Unique("a");
-	const std::string second = Unique("b");
-
-	Metrics::Count(first, 1.0);
-	Metrics::Count(second, 2.0);
-
-	const auto drained = Metrics::Drain();
-	REQUIRE(drained.size() == 2);
-	REQUIRE(Find(drained, first)->Value == Approx(1.0));
-	REQUIRE(Find(drained, second)->Value == Approx(2.0));
-}
-
-TEST_CASE("the counter name survives the drain", "[metrics]") {
-	Metrics::Clear();
-	const std::string name = Unique("readable");
-	Metrics::Count(name, 1.0);
-
-	// The overlay prints Text(). An id with no string behind it would render
-	// as a blank row.
-	const auto drained = Metrics::Drain();
-	REQUIRE(drained.front().Name.Text() == name);
-}
-
-TEST_CASE("ScopedCount records elapsed time", "[metrics]") {
-	Metrics::Clear();
-	const std::string name = Unique("scoped");
 
 	{
-		ScopedCount scope(name);
-		std::this_thread::sleep_for(std::chrono::milliseconds(3));
+		Metrics::Clear();
+		const std::string name = Unique("observed");
+
+		{
+			const engine::core::ScopedObservation scope(name);
+			std::this_thread::sleep_for(std::chrono::milliseconds(3));
+		}
+
+		const auto read = Metrics::GetHistogram(name);
+		REQUIRE(read.has_value());
+		CHECK(read->IsTime);
+		CHECK(read->Samples == 1);
+		CHECK(read->Maximum >= 2'000'000.0);
 	}
-
-	const auto drained = Metrics::Drain();
-	const Counter *counter = Find(drained, name);
-
-	REQUIRE(counter != nullptr);
-	REQUIRE(counter->IsTime);
-	REQUIRE(counter->Value >= 2'000'000.0);
 }
 
 TEST_CASE("counting from many threads loses nothing", "[metrics]") {
@@ -403,68 +421,54 @@ TEST_CASE("a histogram's window is bounded", "[metrics]") {
 	CHECK(read->P50 == Approx(9.0));
 }
 
-TEST_CASE("ScopedObservation records elapsed time", "[metrics]") {
-	Metrics::Clear();
-	const std::string name = Unique("observed");
-
+TEST_CASE("a snapshot carries all three kinds sorted by name and resets nothing", "[metrics]") {
 	{
-		const engine::core::ScopedObservation scope(name);
-		std::this_thread::sleep_for(std::chrono::milliseconds(3));
+		Metrics::Clear();
+		const std::string counted = Unique("snapshot.counter");
+		const std::string level = Unique("snapshot.gauge");
+		const std::string shape = Unique("snapshot.histogram");
+
+		Metrics::Count(counted, 3.0);
+		Metrics::SetGauge(level, 11.0);
+		Metrics::Observe(shape, 5.0);
+
+		const engine::core::MetricsSnapshot taken = Metrics::Snapshot();
+		REQUIRE(taken.Counters.size() == 1);
+		REQUIRE(taken.Gauges.size() == 1);
+		REQUIRE(taken.Histograms.size() == 1);
+		CHECK(taken.Counters.front().Value == Approx(3.0));
+		CHECK(taken.Gauges.front().Value == Approx(11.0));
+		CHECK(taken.Histograms.front().P50 == Approx(5.0));
+
+		// Twice, identically. A report that emptied the sink would be a report
+		// nobody could take beside a drain.
+		const engine::core::MetricsSnapshot again = Metrics::Snapshot();
+		REQUIRE(again.Counters.size() == 1);
+		CHECK(again.Counters.front().Value == Approx(3.0));
+
+		Metrics::Clear();
+		CHECK(Metrics::Snapshot().Counters.empty());
+		CHECK(Metrics::Snapshot().Gauges.empty());
+		CHECK(Metrics::Snapshot().Histograms.empty());
 	}
 
-	const auto read = Metrics::GetHistogram(name);
-	REQUIRE(read.has_value());
-	CHECK(read->IsTime);
-	CHECK(read->Samples == 1);
-	CHECK(read->Maximum >= 2'000'000.0);
-}
+	{
+		Metrics::Clear();
 
-TEST_CASE("a snapshot carries all three kinds and resets nothing", "[metrics]") {
-	Metrics::Clear();
-	const std::string counted = Unique("snapshot.counter");
-	const std::string level = Unique("snapshot.gauge");
-	const std::string shape = Unique("snapshot.histogram");
+		Metrics::Count("metric.sorted.zulu", 1.0);
+		Metrics::Count("metric.sorted.alpha", 1.0);
+		Metrics::Count("metric.sorted.mike", 1.0);
 
-	Metrics::Count(counted, 3.0);
-	Metrics::SetGauge(level, 11.0);
-	Metrics::Observe(shape, 5.0);
+		// First-seen order is what the interned ids carry and is not an order
+		// anybody reading a report expects.
+		const engine::core::MetricsSnapshot taken = Metrics::Snapshot();
+		REQUIRE(taken.Counters.size() == 3);
+		CHECK(taken.Counters[0].Name.Text() == "metric.sorted.alpha");
+		CHECK(taken.Counters[1].Name.Text() == "metric.sorted.mike");
+		CHECK(taken.Counters[2].Name.Text() == "metric.sorted.zulu");
 
-	const engine::core::MetricsSnapshot taken = Metrics::Snapshot();
-	REQUIRE(taken.Counters.size() == 1);
-	REQUIRE(taken.Gauges.size() == 1);
-	REQUIRE(taken.Histograms.size() == 1);
-	CHECK(taken.Counters.front().Value == Approx(3.0));
-	CHECK(taken.Gauges.front().Value == Approx(11.0));
-	CHECK(taken.Histograms.front().P50 == Approx(5.0));
-
-	// Twice, identically. A report that emptied the sink would be a report
-	// nobody could take beside a drain.
-	const engine::core::MetricsSnapshot again = Metrics::Snapshot();
-	REQUIRE(again.Counters.size() == 1);
-	CHECK(again.Counters.front().Value == Approx(3.0));
-
-	Metrics::Clear();
-	CHECK(Metrics::Snapshot().Counters.empty());
-	CHECK(Metrics::Snapshot().Gauges.empty());
-	CHECK(Metrics::Snapshot().Histograms.empty());
-}
-
-TEST_CASE("a snapshot is sorted by name", "[metrics]") {
-	Metrics::Clear();
-
-	Metrics::Count("metric.sorted.zulu", 1.0);
-	Metrics::Count("metric.sorted.alpha", 1.0);
-	Metrics::Count("metric.sorted.mike", 1.0);
-
-	// First-seen order is what the interned ids carry and is not an order
-	// anybody reading a report expects.
-	const engine::core::MetricsSnapshot taken = Metrics::Snapshot();
-	REQUIRE(taken.Counters.size() == 3);
-	CHECK(taken.Counters[0].Name.Text() == "metric.sorted.alpha");
-	CHECK(taken.Counters[1].Name.Text() == "metric.sorted.mike");
-	CHECK(taken.Counters[2].Name.Text() == "metric.sorted.zulu");
-
-	Metrics::Clear();
+		Metrics::Clear();
+	}
 }
 
 TEST_CASE("histogram reports preserve mixed retained lengths and copied percentiles", "[metrics]") {

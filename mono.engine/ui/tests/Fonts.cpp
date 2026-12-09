@@ -62,62 +62,64 @@ namespace {
 	};
 }
 
-TEST_CASE("a scoped zoom reaches into a child window", "[ui][fonts]") {
-	const Context context;
+TEST_CASE("a scoped font zooms into child windows and leaves the size alone without a zoom", "[ui][fonts]") {
+	SECTION("a scoped zoom reaches into a child window") {
+		const Context context;
 
-	ImGui::NewFrame();
+		ImGui::NewFrame();
 
-	ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
-	ImGui::SetNextWindowSize(ImVec2(600.0f, 400.0f));
-	REQUIRE(ImGui::Begin("panel", nullptr, ImGuiWindowFlags_NoSavedSettings));
+		ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+		ImGui::SetNextWindowSize(ImVec2(600.0f, 400.0f));
+		REQUIRE(ImGui::Begin("panel", nullptr, ImGuiWindowFlags_NoSavedSettings));
 
-	const float plain = ImGui::GetFontSize();
-	REQUIRE(plain > 0.0f);
+		const float plain = ImGui::GetFontSize();
+		REQUIRE(plain > 0.0f);
 
-	{
-		const engine::ui::ScopedFont zoomed(
-			engine::ui::Typeface::Monospace, engine::ui::TextSize::Body, 2.0f
-		);
+		{
+			const engine::ui::ScopedFont zoomed(
+				engine::ui::Typeface::Monospace, engine::ui::TextSize::Body, 2.0f
+			);
 
-		const float outer = ImGui::GetFontSize();
+			const float outer = ImGui::GetFontSize();
 
-		// It zooms at all. A scale that quietly did nothing would satisfy the
-		// interesting check below for the least useful reason.
-		CHECK(outer > plain);
+			// It zooms at all. A scale that quietly did nothing would satisfy the
+			// interesting check below for the least useful reason.
+			CHECK(outer > plain);
 
-		// **The check this file exists for.** A child begins its own window
-		// state; the size has to come from the context or the code inside one
-		// draws at the size somebody stopped choosing.
-		ImGui::BeginChild("##inner", ImVec2(200.0f, 100.0f));
-		CHECK(ImGui::GetFontSize() == outer);
-		ImGui::EndChild();
-	}
+			// **The check this file exists for.** A child begins its own window
+			// state; the size has to come from the context or the code inside one
+			// draws at the size somebody stopped choosing.
+			ImGui::BeginChild("##inner", ImVec2(200.0f, 100.0f));
+			CHECK(ImGui::GetFontSize() == outer);
+			ImGui::EndChild();
+		}
 
-	// Popped with the scope, so the panel's next row is the panel's own size
-	// rather than the code's.
-	CHECK(ImGui::GetFontSize() == plain);
-
-	ImGui::End();
-	ImGui::Render();
-}
-
-TEST_CASE("a scoped font without a zoom leaves the size alone", "[ui][fonts]") {
-	const Context context;
-
-	ImGui::NewFrame();
-	REQUIRE(ImGui::Begin("panel", nullptr, ImGuiWindowFlags_NoSavedSettings));
-
-	const float plain = ImGui::GetFontSize();
-
-	// The two-argument form every other panel uses. Adding a zoom parameter must
-	// not have made a plain face push a size of its own.
-	{
-		const engine::ui::ScopedFont face(engine::ui::Typeface::Monospace);
+		// Popped with the scope, so the panel's next row is the panel's own size
+		// rather than the code's.
 		CHECK(ImGui::GetFontSize() == plain);
+
+		ImGui::End();
+		ImGui::Render();
 	}
 
-	CHECK(ImGui::GetFontSize() == plain);
+	SECTION("a scoped font without a zoom leaves the size alone") {
+		const Context context;
 
-	ImGui::End();
-	ImGui::Render();
+		ImGui::NewFrame();
+		REQUIRE(ImGui::Begin("panel", nullptr, ImGuiWindowFlags_NoSavedSettings));
+
+		const float plain = ImGui::GetFontSize();
+
+		// The two-argument form every other panel uses. Adding a zoom parameter must
+		// not have made a plain face push a size of its own.
+		{
+			const engine::ui::ScopedFont face(engine::ui::Typeface::Monospace);
+			CHECK(ImGui::GetFontSize() == plain);
+		}
+
+		CHECK(ImGui::GetFontSize() == plain);
+
+		ImGui::End();
+		ImGui::Render();
+	}
 }

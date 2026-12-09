@@ -376,6 +376,16 @@ TEST_CASE("solver refusals never publish a partial tick", "[weather][simulation]
 	CHECK(*state == unstable);
 	state->Cells[0].TemperatureCelsius = std::numeric_limits<float>::quiet_NaN();
 	CHECK(StepSimulation(*state) == SimulationStatus::Invalid);
+
+	// A projection that cannot meet its divergence bound publishes nothing either.
+	definition.ProjectionIterations = 1;
+	definition.MaximumDivergencePerSecond = 0.000001f;
+	state = CreateSimulation(definition, SolverCell{});
+	REQUIRE(state);
+	state->Cells[0].VelocityMetresPerSecond[0] = 2;
+	const auto unprojected = *state;
+	CHECK(StepSimulation(*state) == SimulationStatus::ProjectionFailed);
+	CHECK(*state == unprojected);
 }
 
 TEST_CASE("presentation packing retains authoritative physical state", "[weather][simulation]") {
@@ -389,18 +399,6 @@ TEST_CASE("presentation packing retains authoritative physical state", "[weather
 	EncodingProfile invalidProfile;
 	invalidProfile.VapourKilogramsPerKilogram = 0;
 	CHECK_FALSE(PackSimulation(*state, invalidProfile));
-}
-
-TEST_CASE("projection refusal preserves the previous complete state", "[weather][simulation]") {
-	auto definition = PassiveDefinition();
-	definition.ProjectionIterations = 1;
-	definition.MaximumDivergencePerSecond = 0.000001f;
-	auto state = CreateSimulation(definition, SolverCell{});
-	REQUIRE(state);
-	state->Cells[0].VelocityMetresPerSecond[0] = 2;
-	const auto published = *state;
-	CHECK(StepSimulation(*state) == SimulationStatus::ProjectionFailed);
-	CHECK(*state == published);
 }
 
 TEST_CASE(

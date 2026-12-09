@@ -118,16 +118,6 @@ TEST_CASE("a built-in mesh needs no bytes", "[bake][graph]") {
 	CHECK(read.Vertices.size() == MakeBuiltin(BuiltinMesh::Sphere).Vertices.size());
 }
 
-TEST_CASE("an unknown built-in is refused when it is named", "[bake][graph]") {
-	Graph graph;
-
-	// At `Add` rather than at `Run`, so the mistake is reported where it was
-	// made instead of at the end of a pipeline somebody has already wired.
-	CHECK_FALSE(graph.AddBuiltin("engine.Dodecahedron").IsValid());
-	CHECK_FALSE(graph.AddBuiltin("Sphere").IsValid());
-	CHECK(graph.NodeCount() == 0);
-}
-
 TEST_CASE("a mesh round-trips through import and export", "[bake][graph]") {
 	// The source bytes are a real baked mesh, so the source-import-write chain
 	// is exercised against the format rather than against a stub.
@@ -370,72 +360,106 @@ TEST_CASE("backward dependencies keep authored-sweep export order", "[bake][grap
 	CHECK(graph.Baked()[1].Name == "late");
 }
 
-TEST_CASE("a second input on one node is refused rather than replacing the first", "[bake][graph]") {
-	Graph graph;
-	const NodeId first = graph.AddBuiltin("engine.Cube");
-	const NodeId second = graph.AddBuiltin("engine.Sphere");
-	const NodeId fit = graph.AddFit(1.0f);
+TEST_CASE(
+	"adding a node refuses an unknown built-in, a configured kind on the bare path and one past the cap",
+	"[bake][graph]"
+) {
+	// An unknown built-in is refused when it is named.
+	{
+		Graph graph;
 
-	REQUIRE(graph.Connect(first, fit));
+		// At `Add` rather than at `Run`, so the mistake is reported where it was
+		// made instead of at the end of a pipeline somebody has already wired.
+		CHECK_FALSE(graph.AddBuiltin("engine.Dodecahedron").IsValid());
+		CHECK_FALSE(graph.AddBuiltin("Sphere").IsValid());
+		CHECK(graph.NodeCount() == 0);
+	}
+	// Only bare kinds may use the generic add path.
+	{
+		Graph graph;
 
-	// Silently rewiring would make the order of two `Connect` calls decide what
-	// the pipeline does.
-	CHECK_FALSE(graph.Connect(second, fit));
-	REQUIRE(Ran(graph).empty());
-	CHECK(graph.Output(fit).Source == "engine.Cube");
+		// Only the four kinds with no configuration belong on this overload. The
+		// other kinds would silently inherit a default parameter or an invalid tag.
+		CHECK_FALSE(graph.Add(NodeKind::Source).IsValid());
+		CHECK_FALSE(graph.Add(NodeKind::Builtin).IsValid());
+		CHECK_FALSE(graph.Add(NodeKind::Fit).IsValid());
+		CHECK_FALSE(graph.Add(NodeKind::Scale).IsValid());
+		CHECK_FALSE(graph.Add(NodeKind::Resize).IsValid());
+		CHECK_FALSE(graph.Add(NodeKind::Rasterize).IsValid());
+		CHECK_FALSE(graph.Add(NodeKind::Retime).IsValid());
+		CHECK_FALSE(graph.Add(NodeKind::Flipbook).IsValid());
+		CHECK_FALSE(graph.Add(NodeKind::Write).IsValid());
+		CHECK_FALSE(graph.Add(static_cast<NodeKind>(255)).IsValid());
+		CHECK(graph.NodeCount() == 0);
+	}
+	// One node past the allocation cap.
+	{
+		Graph graph;
+		for (uint32_t index = 0; index < Graph::MAXIMUM_NODES; index++) {
+			REQUIRE(graph.Add(NodeKind::Smooth).IsValid());
+		}
+
+		CHECK(graph.NodeCount() == Graph::MAXIMUM_NODES);
+		CHECK_FALSE(graph.Add(NodeKind::Smooth).IsValid());
+		CHECK(graph.NodeCount() == Graph::MAXIMUM_NODES);
+	}
 }
 
-TEST_CASE("a cycle is refused at the wire", "[bake][graph]") {
-	Graph graph;
-	const NodeId builtin = graph.AddBuiltin("engine.Cube");
-	const NodeId first = graph.Add(NodeKind::Smooth);
-	const NodeId second = graph.Add(NodeKind::Smooth);
+TEST_CASE(
+	"a wire is refused rather than silently rewiring, looping or reaching a node that cannot take it",
+	"[bake][graph]"
+) {
+	// A second input on one node is refused rather than replacing the first.
+	{
+		Graph graph;
+		const NodeId first = graph.AddBuiltin("engine.Cube");
+		const NodeId second = graph.AddBuiltin("engine.Sphere");
+		const NodeId fit = graph.AddFit(1.0f);
 
-	REQUIRE(graph.Connect(builtin, first));
-	REQUIRE(graph.Connect(first, second));
+		REQUIRE(graph.Connect(first, fit));
 
-	// Closing the loop. Found here rather than at execution, where it would be
-	// a run that never terminates rather than a call that returns false.
-	CHECK_FALSE(graph.Connect(second, first));
-	CHECK_FALSE(graph.Connect(first, first));
+		// Silently rewiring would make the order of two `Connect` calls decide what
+		// the pipeline does.
+		CHECK_FALSE(graph.Connect(second, fit));
+		REQUIRE(Ran(graph).empty());
+		CHECK(graph.Output(fit).Source == "engine.Cube");
+	}
+	// A cycle is refused at the wire.
+	{
+		Graph graph;
+		const NodeId builtin = graph.AddBuiltin("engine.Cube");
+		const NodeId first = graph.Add(NodeKind::Smooth);
+		const NodeId second = graph.Add(NodeKind::Smooth);
 
-	REQUIRE(Ran(graph).empty());
-}
+		REQUIRE(graph.Connect(builtin, first));
+		REQUIRE(graph.Connect(first, second));
 
-TEST_CASE("an input node cannot be given an input", "[bake][graph]") {
-	Graph graph;
-	const NodeId builtin = graph.AddBuiltin("engine.Cube");
-	const NodeId source = graph.AddSource("textures/floor.bmp", Bytes(BMP));
+		// Closing the loop. Found here rather than at execution, where it would be
+		// a run that never terminates rather than a call that returns false.
+		CHECK_FALSE(graph.Connect(second, first));
+		CHECK_FALSE(graph.Connect(first, first));
 
-	CHECK_FALSE(graph.Connect(builtin, source));
-	CHECK_FALSE(graph.Connect(source, builtin));
-}
+		REQUIRE(Ran(graph).empty());
+	}
+	// An input node cannot be given an input.
+	{
+		Graph graph;
+		const NodeId builtin = graph.AddBuiltin("engine.Cube");
+		const NodeId source = graph.AddSource("textures/floor.bmp", Bytes(BMP));
 
-TEST_CASE("only bare kinds may use the generic add path", "[bake][graph]") {
-	Graph graph;
+		CHECK_FALSE(graph.Connect(builtin, source));
+		CHECK_FALSE(graph.Connect(source, builtin));
+	}
+	// An unknown node is not connectable.
+	{
+		Graph graph;
+		const NodeId real = graph.AddBuiltin("engine.Cube");
 
-	// Only the four kinds with no configuration belong on this overload. The
-	// other kinds would silently inherit a default parameter or an invalid tag.
-	CHECK_FALSE(graph.Add(NodeKind::Source).IsValid());
-	CHECK_FALSE(graph.Add(NodeKind::Builtin).IsValid());
-	CHECK_FALSE(graph.Add(NodeKind::Fit).IsValid());
-	CHECK_FALSE(graph.Add(NodeKind::Scale).IsValid());
-	CHECK_FALSE(graph.Add(NodeKind::Resize).IsValid());
-	CHECK_FALSE(graph.Add(NodeKind::Rasterize).IsValid());
-	CHECK_FALSE(graph.Add(NodeKind::Retime).IsValid());
-	CHECK_FALSE(graph.Add(NodeKind::Flipbook).IsValid());
-	CHECK_FALSE(graph.Add(NodeKind::Write).IsValid());
-	CHECK_FALSE(graph.Add(static_cast<NodeKind>(255)).IsValid());
-	CHECK(graph.NodeCount() == 0);
-}
-
-TEST_CASE("a node with no input fails the run rather than producing nothing", "[bake][graph]") {
-	Graph graph;
-	graph.Add(NodeKind::Smooth);
-
-	// The alternative is a `Write` further down emitting an empty asset, which
-	// publishes and then fails at whatever tries to draw it.
-	CHECK(Ran(graph) == "graph: a node has no input");
+		CHECK_FALSE(graph.Connect(NodeId{}, real));
+		CHECK_FALSE(graph.Connect(real, NodeId{}));
+		CHECK_FALSE(graph.Connect(real, NodeId{9999}));
+		CHECK(graph.Output(NodeId{9999}).Kind == PayloadKind::None);
+	}
 }
 
 TEST_CASE("a kind mismatch names the file it came from", "[bake][graph]") {
@@ -469,16 +493,18 @@ TEST_CASE("running twice re-evaluates from the sources", "[bake][graph]") {
 	CHECK(graph.Baked()[0].Bytes == first);
 }
 
-TEST_CASE("a failed run withdraws exports produced before the failure", "[bake][graph]") {
+TEST_CASE("a node with no input fails the run and withdraws exports produced before it", "[bake][graph]") {
 	Graph graph;
 	const NodeId builtin = graph.AddBuiltin("engine.Cube");
 	const NodeId write = graph.AddWrite("engine.Cube");
 	graph.Add(NodeKind::Smooth);
 	REQUIRE(graph.Connect(builtin, write));
 
-	// Independent chains share one run. A later failure must not leave an
-	// earlier export available for a caller that only checks Baked().
-	CHECK_FALSE(Ran(graph).empty());
+	// A node with no input fails the run rather than letting a `Write` further
+	// down emit an empty asset. Independent chains share one run, so the failure
+	// must not leave an earlier export available to a caller that only checks
+	// Baked().
+	CHECK(Ran(graph) == "graph: a node has no input");
 	CHECK(graph.Baked().empty());
 	CHECK(graph.Output(write).Kind == PayloadKind::Mesh);
 }
@@ -495,27 +521,6 @@ TEST_CASE("a source owns its bytes after the caller releases them", "[bake][grap
 	REQUIRE(Ran(graph).empty());
 	CHECK(graph.Output(import).Texture.Width == 2);
 	CHECK(graph.Output(import).Texture.Height == 2);
-}
-
-TEST_CASE("the graph refuses one node past its allocation cap", "[bake][graph]") {
-	Graph graph;
-	for (uint32_t index = 0; index < Graph::MAXIMUM_NODES; index++) {
-		REQUIRE(graph.Add(NodeKind::Smooth).IsValid());
-	}
-
-	CHECK(graph.NodeCount() == Graph::MAXIMUM_NODES);
-	CHECK_FALSE(graph.Add(NodeKind::Smooth).IsValid());
-	CHECK(graph.NodeCount() == Graph::MAXIMUM_NODES);
-}
-
-TEST_CASE("an unknown node is not connectable", "[bake][graph]") {
-	Graph graph;
-	const NodeId real = graph.AddBuiltin("engine.Cube");
-
-	CHECK_FALSE(graph.Connect(NodeId{}, real));
-	CHECK_FALSE(graph.Connect(real, NodeId{}));
-	CHECK_FALSE(graph.Connect(real, NodeId{9999}));
-	CHECK(graph.Output(NodeId{9999}).Kind == PayloadKind::None);
 }
 
 TEST_CASE("a source name travels down the chain", "[bake][graph]") {

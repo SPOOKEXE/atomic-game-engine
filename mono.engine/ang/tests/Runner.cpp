@@ -408,9 +408,12 @@ TEST_CASE("run limits stop a run part way", "[ang][runner]") {
 	CHECK(capped.Budget == 2);
 	CHECK(capped.LimitReached == "output bytes");
 
-	Runner timed(tests::MustCompile(graph, registry), {.MaximumMilliseconds = 1.0});
+	// The runner reads the wall clock and has no injected one. The first node
+	// sleeps well past the limit, and the limit is wide enough that a preempted
+	// start before the first node does not trip it.
+	Runner timed(tests::MustCompile(graph, registry), {.MaximumMilliseconds = 25.0});
 	timed.Callbacks().PostCompute = [](const NodeInfo &, ComputeResult &) {
-		std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		std::this_thread::sleep_for(std::chrono::milliseconds(50));
 	};
 	const int before = Evaluations();
 	const RunReport late = timed.Run();

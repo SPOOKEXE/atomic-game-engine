@@ -39,8 +39,7 @@ namespace studio {
 		// is taller than most windows this editor is opened in - and an imgui
 		// menu that does not fit is clamped rather than scrolled, so the last
 		// entries are simply unreachable. A child with its own scrollbar
-		// behaves the same inside a menu and inside a popup, which is what lets
-		// the three places that offer this share one function.
+		// behaves the same inside a menu and inside a popup.
 		constexpr float EXAMPLE_LIST_WIDTH = 240.0f;
 		constexpr float EXAMPLE_LIST_HEIGHT = 360.0f;
 	}
@@ -79,15 +78,6 @@ namespace studio {
 			}
 		}
 		ImGui::EndChild();
-	}
-
-	void Editor::DrawExampleSceneMenu() {
-		// Enabled while a scene runs. Stop restores one world from its own
-		// document and cannot reach a scene created after the run began.
-		if (ImGui::BeginMenu("Create World From Demo")) {
-			DrawExampleSceneItems();
-			ImGui::EndMenu();
-		}
 	}
 
 	void Editor::RequestNewWorld() {

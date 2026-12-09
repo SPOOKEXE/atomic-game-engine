@@ -307,7 +307,46 @@ namespace engine::effects {
 		}
 	}
 
+	// What each component is for, shown on hover in Studio and written into
+	// `docs/engine/ECS_COMPONENTS.md` by `just components`. Hidden rows are
+	// bookkeeping the Components panel leaves out unless asked.
+	constexpr ecs::ComponentDoc EFFECT_COMPONENT_DOCS[] = {
+		{"effects.Beam",
+		 "An authored beam drawn between two attachments: colour and transparency along its length, the "
+		 "texture and its scroll, end widths and curve control."},
+		{"effects.BeamCadenceCache",
+		 "Per-world derived beam centreline and gradient samples with fixed-tick history; each view supplies "
+		 "facing and scroll, and snapshot restore clears the cache.",
+		 true},
+		{"effects.Decal",
+		 "A single image projected onto one face of its parent BasePart, with colour, transparency and draw "
+		 "order."},
+		{"effects.EmitterSlot",
+		 "Which row of the particle pool's block table an emitter owns, kept on the emitter's own row so the "
+		 "per-frame passes read a column instead of a hash map.",
+		 true},
+		{"effects.ParticleEmitter",
+		 "The authored settings of one particle emitter: size, colour, transparency and squash over a "
+		 "particle's life, the spawn shape and rate, and the material and flipbook facts."},
+		{"effects.ParticleSystem",
+		 "Per-world singleton particle pool: the particle slots a step writes, the per-emitter blocks, the "
+		 "free lists that hand slots and blocks out, and last step's statistics.",
+		 true},
+		{"effects.RibbonBuffer",
+		 "Per-world singleton holding the vertices and per-ribbon runs that this frame's beams and trails "
+		 "were built into, ready for the renderer.",
+		 true},
+		{"effects.Trail",
+		 "A trail following two attachments: its authored colour, transparency, lifetime and texture, plus "
+		 "the ring of recorded edge points it is drawn from."},
+		{"effects.Texture",
+		 "A tiled image projected onto one face of its parent BasePart, including tile size, offset, colour, "
+		 "transparency and draw order."},
+	};
+
 	void RegisterEffectComponents() {
+		ecs::Components::Document(EFFECT_COMPONENT_DOCS);
+
 		// Script runtimes need neutral particle methods before they construct an
 		// effect class. Component registration therefore has more than one valid
 		// entry path and must preserve the public idempotence contract.

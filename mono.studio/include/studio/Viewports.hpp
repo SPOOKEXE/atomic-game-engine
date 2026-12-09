@@ -67,14 +67,6 @@ namespace studio {
 	engine::gui::Screen
 	ResolveGuiPreviewScreen(GuiPreviewSettings settings, float panelWidth, float panelHeight);
 
-	// Places GUI-preview controls over the rendered image, including when the
-	// image is fitted into only part of its docked viewport.
-	//
-	// @param imageMinimum The image's top-left display coordinate.
-	// @return The display-space position for the controls' top-left corner.
-	// @since v0.25
-	glm::vec2 GuiPreviewControlsPosition(glm::vec2 imageMinimum);
-
 	// No panel. Also what `ChooseViewportFor` says when one has to be made.
 	//
 	// **Not zero, because zero is the main viewport** - the one index in this

@@ -149,6 +149,7 @@ namespace studio {
 		"@PluginMouse!Button1Up",
 		"@PluginMouse!Move",
 		"@DockWidgetPluginGui.Title",
+		"@DockWidgetPluginGui.WindowsMenuSection",
 		"@DockWidgetPluginGui:BindToClose",
 		"@DockWidgetPluginGui:SetImageGraph",
 		"@DockWidgetPluginGui:GetImageGraph",

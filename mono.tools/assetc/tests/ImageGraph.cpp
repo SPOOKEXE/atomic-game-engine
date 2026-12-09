@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -23,7 +24,10 @@ namespace {
 	struct Scratch {
 		fs::path Root;
 		explicit Scratch(const char *label)
-			: Root(fs::temp_directory_path() / (std::string("assetc-imagegraph-") + label)) {
+			: Root(
+				  fs::temp_directory_path() /
+				  (std::string("assetc-imagegraph-") + label + "-" + std::to_string(std::random_device{}()))
+			  ) {
 			std::error_code error;
 			fs::remove_all(Root, error);
 			fs::create_directories(Root / "in");

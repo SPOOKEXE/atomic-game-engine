@@ -283,3 +283,23 @@ TEST_CASE("a default set after a store created the class reaches later instances
 	CHECK(store.Get<CachedDefault>(second)->Value == 7);
 	CHECK(store.Get<CachedDefault>(first)->Value == 0);
 }
+
+TEST_CASE("property descriptions reach derived classes and refuse unknown names", "[ecs]") {
+	const Tree &tree = ClassTree();
+	const auto describe = [](ClassId owner, std::string_view name) {
+		for (const auto &property : Classes::Describe(owner).Properties) {
+			if (property.Spelling == name) {
+				return property.Description;
+			}
+		}
+		return std::string_view{};
+	};
+
+	const engine::ecs::PropertyDoc docs[] = {{"HalfExtent", "Half the size on each axis."}};
+	CHECK(Classes::Document(tree.BasePart, docs));
+	CHECK(describe(tree.BasePart, "HalfExtent") == "Half the size on each axis.");
+	CHECK(describe(tree.Part, "HalfExtent") == "Half the size on each axis.");
+
+	const engine::ecs::PropertyDoc typo[] = {{"HalfExtnet", "Misspelled."}};
+	CHECK_FALSE(Classes::Document(tree.BasePart, typo));
+}

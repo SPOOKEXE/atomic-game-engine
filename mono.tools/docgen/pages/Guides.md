@@ -12,9 +12,6 @@ How the engine fits together, what its components hold and how its behavior is c
 - @subpage md_docs_2engine_2ECS__COMPONENTS
 
   Generated reference to the engine's component types.
-- @subpage md_mono_8tools_2componentdoc_2purposes
-
-  How components are used across their owning modules.
 - @subpage md_docs_2engine_2ENGINE__STRESS__TEST
 
   Measured workloads across engine modules.

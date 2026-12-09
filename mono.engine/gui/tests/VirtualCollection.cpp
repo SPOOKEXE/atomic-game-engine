@@ -134,57 +134,117 @@ TEST_CASE("a virtual collection maps grid records into bounded row-major cells",
 	CHECK_FALSE(ValidateVirtualCollection(grid));
 }
 
-TEST_CASE("virtual collection validation refuses ambiguous and malformed source data", "[gui][virtual]") {
-	VirtualCollection collection = Collection();
-	collection.Page.Records.push_back(collection.Page.Records.front());
-	CHECK_FALSE(ValidateVirtualCollection(collection));
+TEST_CASE(
+	"malformed and over-capacity virtual collections are refused without replacing data", "[gui][virtual]"
+) {
+	SECTION("virtual collection validation refuses ambiguous and malformed source data") {
+		VirtualCollection collection = Collection();
+		collection.Page.Records.push_back(collection.Page.Records.front());
+		CHECK_FALSE(ValidateVirtualCollection(collection));
 
-	collection = Collection();
-	collection.Page.Records.front().Fields.push_back(collection.Page.Records.front().Fields.front());
-	CHECK_FALSE(ValidateVirtualCollection(collection));
+		collection = Collection();
+		collection.Page.Records.front().Fields.push_back(collection.Page.Records.front().Fields.front());
+		CHECK_FALSE(ValidateVirtualCollection(collection));
 
-	collection = Collection();
-	collection.Page.Records.front().Key = "\xC3";
-	CHECK_FALSE(ValidateVirtualCollection(collection));
+		collection = Collection();
+		collection.Page.Records.front().Key = "\xC3";
+		CHECK_FALSE(ValidateVirtualCollection(collection));
 
-	collection = Collection();
-	collection.Page.Records.front().Fields.front().Value.String = "\xC3";
-	CHECK_FALSE(ValidateVirtualCollection(collection));
+		collection = Collection();
+		collection.Page.Records.front().Fields.front().Value.String = "\xC3";
+		CHECK_FALSE(ValidateVirtualCollection(collection));
 
-	collection = Collection();
-	collection.ExtentPolicy = VirtualExtentPolicy::Measured;
-	collection.Page.Records.front().MeasuredExtent = std::numeric_limits<float>::infinity();
-	CHECK_FALSE(ValidateVirtualCollection(collection));
+		collection = Collection();
+		collection.ExtentPolicy = VirtualExtentPolicy::Measured;
+		collection.Page.Records.front().MeasuredExtent = std::numeric_limits<float>::infinity();
+		CHECK_FALSE(ValidateVirtualCollection(collection));
 
-	collection = Collection();
-	collection.Page.Records.front().Fields.front().Value.Type = ecs::PropertyType::Reference;
-	CHECK_FALSE(ValidateVirtualCollection(collection));
+		collection = Collection();
+		collection.Page.Records.front().Fields.front().Value.Type = ecs::PropertyType::Reference;
+		CHECK_FALSE(ValidateVirtualCollection(collection));
 
-	collection = Collection();
-	collection.Page.First = collection.ItemCount;
-	collection.Page.Records.clear();
-	CHECK(ValidateVirtualCollection(collection));
-	collection.Page.First++;
-	CHECK_FALSE(ValidateVirtualCollection(collection));
+		collection = Collection();
+		collection.Page.First = collection.ItemCount;
+		collection.Page.Records.clear();
+		CHECK(ValidateVirtualCollection(collection));
+		collection.Page.First++;
+		CHECK_FALSE(ValidateVirtualCollection(collection));
 
-	collection = Collection();
-	collection.Overscan = VirtualCollection::MAXIMUM_OVERSCAN + 1;
-	CHECK_FALSE(ValidateVirtualCollection(collection));
+		collection = Collection();
+		collection.Overscan = VirtualCollection::MAXIMUM_OVERSCAN + 1;
+		CHECK_FALSE(ValidateVirtualCollection(collection));
 
-	collection = Collection();
-	collection.FixedExtent = VirtualCollection::MAXIMUM_CANVAS_EXTENT;
-	CHECK_FALSE(ValidateVirtualCollection(collection));
+		collection = Collection();
+		collection.FixedExtent = VirtualCollection::MAXIMUM_CANVAS_EXTENT;
+		CHECK_FALSE(ValidateVirtualCollection(collection));
 
-	collection = Collection();
-	collection.Page.Records.front().Fields.front().Value = IntegerValue(0);
-	collection.Page.Records.front().Fields.front().Value.Type = ecs::PropertyType::Float;
-	collection.Page.Records.front().Fields.front().Value.Float = std::numeric_limits<float>::quiet_NaN();
-	CHECK_FALSE(ValidateVirtualCollection(collection));
+		collection = Collection();
+		collection.Page.Records.front().Fields.front().Value = IntegerValue(0);
+		collection.Page.Records.front().Fields.front().Value.Type = ecs::PropertyType::Float;
+		collection.Page.Records.front().Fields.front().Value.Float = std::numeric_limits<float>::quiet_NaN();
+		CHECK_FALSE(ValidateVirtualCollection(collection));
 
-	collection = Collection();
-	collection.Page.Records.front().Fields.front().Value.Type = ecs::PropertyType::NumberSequence;
-	collection.Page.Records.front().Fields.front().Value.NumberSequence.Count = core::SEQUENCE_CAPACITY + 1;
-	CHECK_FALSE(ValidateVirtualCollection(collection));
+		collection = Collection();
+		collection.Page.Records.front().Fields.front().Value.Type = ecs::PropertyType::NumberSequence;
+		collection.Page.Records.front().Fields.front().Value.NumberSequence.Count =
+			core::SEQUENCE_CAPACITY + 1;
+		CHECK_FALSE(ValidateVirtualCollection(collection));
+	}
+
+	SECTION("a malformed virtual collection does not replace existing data") {
+		VirtualCollection written = Collection();
+		core::ByteWriter writer;
+		REQUIRE(WriteVirtualCollection(writer, written));
+		const auto bytes = writer.Bytes();
+		REQUIRE(bytes.size() > 1);
+
+		VirtualCollection preserved = Collection();
+		preserved.Revision = 99;
+		core::ByteReader reader(bytes.first(bytes.size() - 1));
+		CHECK_FALSE(ReadVirtualCollection(reader, preserved));
+		CHECK(reader.Failed());
+		CHECK(preserved.Revision == 99);
+		CHECK(preserved.Page.Records.front().Key == "player-\xF0\x9F\x9A\x80");
+	}
+
+	SECTION("a virtual collection rejects an over-capacity sequence before reading its entries") {
+		core::ByteWriter writer;
+		writer.WriteUInt8(static_cast<uint8_t>(VirtualExtentPolicy::Fixed));
+		writer.WriteFloat(20.0f);
+		writer.WriteUInt8(static_cast<uint8_t>(VirtualLayoutPolicy::List));
+		writer.WriteUInt32(1);
+		writer.WriteFloat(100.0f);
+		writer.WriteFloat(24.0f);
+		writer.WriteUInt32(0);
+		writer.WriteUInt64(7);
+		writer.WriteUInt32(1);
+		writer.WriteUInt32(0);
+		writer.WriteUInt32(1);
+		writer.WriteString("entry");
+		writer.WriteFloat(0.0f);
+		writer.WriteUInt32(1);
+		writer.WriteString("Curve");
+		writer.WriteUInt8(static_cast<uint8_t>(ecs::PropertyType::NumberSequence));
+		writer.WriteUInt32(core::SEQUENCE_CAPACITY + 1);
+
+		VirtualCollection preserved = Collection();
+		core::ByteReader reader(writer.Bytes());
+		CHECK_FALSE(ReadVirtualCollection(reader, preserved));
+		CHECK(reader.Failed());
+		CHECK(preserved.Revision == 41);
+	}
+
+	SECTION("an invalid virtual collection makes its snapshot save fail explicitly") {
+		RegisterVirtualCollectionComponents();
+		ecs::Store store("gui_virtual_collection.invalid_snapshot");
+		VirtualCollection invalid = Collection();
+		invalid.Overscan = VirtualCollection::MAXIMUM_OVERSCAN + 1;
+		store.Set(store.Create(), invalid);
+
+		core::ByteWriter writer;
+		CHECK_THROWS_AS(store.Save(writer), std::invalid_argument);
+		CHECK(writer.Empty());
+	}
 }
 
 TEST_CASE("a virtual collection round trips its revision keys fields and extents", "[gui][virtual]") {
@@ -245,61 +305,4 @@ TEST_CASE("a virtual collection page limit matches emitted bytes exactly", "[gui
 	boundary.Page.Records.front().Fields.front().Value.String.push_back('x');
 	CHECK_FALSE(ValidateVirtualCollection(boundary));
 	CHECK_FALSE(WriteVirtualCollection(writer, boundary));
-}
-
-TEST_CASE("a malformed virtual collection does not replace existing data", "[gui][virtual]") {
-	VirtualCollection written = Collection();
-	core::ByteWriter writer;
-	REQUIRE(WriteVirtualCollection(writer, written));
-	const auto bytes = writer.Bytes();
-	REQUIRE(bytes.size() > 1);
-
-	VirtualCollection preserved = Collection();
-	preserved.Revision = 99;
-	core::ByteReader reader(bytes.first(bytes.size() - 1));
-	CHECK_FALSE(ReadVirtualCollection(reader, preserved));
-	CHECK(reader.Failed());
-	CHECK(preserved.Revision == 99);
-	CHECK(preserved.Page.Records.front().Key == "player-\xF0\x9F\x9A\x80");
-}
-
-TEST_CASE(
-	"a virtual collection rejects an over-capacity sequence before reading its entries", "[gui][virtual]"
-) {
-	core::ByteWriter writer;
-	writer.WriteUInt8(static_cast<uint8_t>(VirtualExtentPolicy::Fixed));
-	writer.WriteFloat(20.0f);
-	writer.WriteUInt8(static_cast<uint8_t>(VirtualLayoutPolicy::List));
-	writer.WriteUInt32(1);
-	writer.WriteFloat(100.0f);
-	writer.WriteFloat(24.0f);
-	writer.WriteUInt32(0);
-	writer.WriteUInt64(7);
-	writer.WriteUInt32(1);
-	writer.WriteUInt32(0);
-	writer.WriteUInt32(1);
-	writer.WriteString("entry");
-	writer.WriteFloat(0.0f);
-	writer.WriteUInt32(1);
-	writer.WriteString("Curve");
-	writer.WriteUInt8(static_cast<uint8_t>(ecs::PropertyType::NumberSequence));
-	writer.WriteUInt32(core::SEQUENCE_CAPACITY + 1);
-
-	VirtualCollection preserved = Collection();
-	core::ByteReader reader(writer.Bytes());
-	CHECK_FALSE(ReadVirtualCollection(reader, preserved));
-	CHECK(reader.Failed());
-	CHECK(preserved.Revision == 41);
-}
-
-TEST_CASE("an invalid virtual collection makes its snapshot save fail explicitly", "[gui][virtual]") {
-	RegisterVirtualCollectionComponents();
-	ecs::Store store("gui_virtual_collection.invalid_snapshot");
-	VirtualCollection invalid = Collection();
-	invalid.Overscan = VirtualCollection::MAXIMUM_OVERSCAN + 1;
-	store.Set(store.Create(), invalid);
-
-	core::ByteWriter writer;
-	CHECK_THROWS_AS(store.Save(writer), std::invalid_argument);
-	CHECK(writer.Empty());
 }

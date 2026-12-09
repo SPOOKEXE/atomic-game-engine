@@ -320,6 +320,12 @@ namespace studio {
 		// property or a running world's simulation state.
 		bool ShowParticleEmitters = true;
 
+		// Whether the Explorer lists the services it hides by default.
+		bool ShowHiddenServices = false;
+
+		// Whether the Components panel draws components documented as hidden.
+		bool ShowHiddenComponents = false;
+
 		// The rest of the View menu's viewport toggles, kept with the grid
 		// because they sit in the same menu and the same toolbar row.
 		//@{

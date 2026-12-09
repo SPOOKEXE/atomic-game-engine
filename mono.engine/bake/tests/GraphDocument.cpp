@@ -128,57 +128,42 @@ TEST_CASE("a decimate operation builds a parameterized mesh node", "[bake][graph
 	CHECK(graph.Output(engine::bake::NodeId{2}).Mesh.IsValid());
 }
 
-TEST_CASE("a wire naming a node the document does not hold is refused", "[bake]") {
+TEST_CASE("a wire naming a node the document does not hold yet is refused", "[bake]") {
+	const std::map<std::string, std::vector<std::byte>> files;
 	Document document;
 	document.Record(Builtin("engine.Cube"));
 	document.Record(Wire(1, 7));
 
 	Graph graph;
 	std::string offender;
-	const std::map<std::string, std::vector<std::byte>> files;
 	CHECK(Build(document, graph, ResolverOver(files), offender) == DocumentStatus::UnknownNode);
-
 	// The operation's position, so an editor can highlight the row.
 	CHECK(offender == "2 (connect)");
-}
 
-TEST_CASE("a wire naming a node declared later is refused", "[bake]") {
 	// **Positions are resolved as the replay reaches them, not up front.** A
 	// forward wire would be a document whose meaning depended on a second pass,
 	// and `Graph::Connect` refuses cycles on the same principle.
-	Document document;
-	document.Record(Builtin("engine.Cube"));
-	document.Record(Wire(1, 2));
-	document.Record(WriteNode("box.amesh"));
-
-	Graph graph;
-	std::string offender;
-	const std::map<std::string, std::vector<std::byte>> files;
-	CHECK(Build(document, graph, ResolverOver(files), offender) == DocumentStatus::UnknownNode);
+	Document forward;
+	forward.Record(Builtin("engine.Cube"));
+	forward.Record(Wire(1, 2));
+	forward.Record(WriteNode("box.amesh"));
+	Graph forwardGraph;
+	CHECK(Build(forward, forwardGraph, ResolverOver(files), offender) == DocumentStatus::UnknownNode);
 }
 
-TEST_CASE("a parameterised kind sent as a bare node is refused", "[bake]") {
+TEST_CASE("a configured or input kind sent as a bare node is refused", "[bake]") {
 	// `Fit` carries a size and `AddNode` has nowhere to put it, so accepting
-	// this would silently build a fit-to-zero.
-	Document document;
-	document.Record(Bare(NodeKind::Fit));
-
-	Graph graph;
-	std::string offender;
+	// this would silently build a fit-to-zero. `Source` needs bytes and
+	// `Builtin` needs a name.
 	const std::map<std::string, std::vector<std::byte>> files;
-	CHECK(Build(document, graph, ResolverOver(files), offender) == DocumentStatus::WrongNodeKind);
-	CHECK(offender == "1 (node)");
-}
-
-TEST_CASE("an input kind sent as a bare node is refused", "[bake]") {
-	// Same argument: `Source` needs bytes and `Builtin` needs a name.
-	Document document;
-	document.Record(Bare(NodeKind::Source));
-
-	Graph graph;
-	std::string offender;
-	const std::map<std::string, std::vector<std::byte>> files;
-	CHECK(Build(document, graph, ResolverOver(files), offender) == DocumentStatus::WrongNodeKind);
+	for (const NodeKind kind : {NodeKind::Fit, NodeKind::Source}) {
+		Document document;
+		document.Record(Bare(kind));
+		Graph graph;
+		std::string offender;
+		CHECK(Build(document, graph, ResolverOver(files), offender) == DocumentStatus::WrongNodeKind);
+		CHECK(offender == "1 (node)");
+	}
 }
 
 TEST_CASE("an unknown built-in is refused and names itself", "[bake]") {
@@ -192,56 +177,40 @@ TEST_CASE("an unknown built-in is refused and names itself", "[bake]") {
 	CHECK(offender == "not.a.builtin");
 }
 
-TEST_CASE("a source the resolver has never heard of is refused", "[bake]") {
-	Document document;
-	Operation source;
-	source.Kind = OperationKind::AddSource;
-	source.Text = "missing.glb";
-	document.Record(std::move(source));
-
-	Graph graph;
-	std::string offender;
-	const std::map<std::string, std::vector<std::byte>> files;
-	CHECK(Build(document, graph, ResolverOver(files), offender) == DocumentStatus::Refused);
-	CHECK(offender == "missing.glb");
-}
-
-TEST_CASE("a source is resolved to bytes at build time", "[bake]") {
+TEST_CASE("a source is resolved to bytes at build time and an unresolved name is refused", "[bake]") {
 	// **The document holds a name and the bytes arrive from outside**, which is
 	// what keeps a saved pipeline small and what keeps a filesystem out of L9.
 	std::map<std::string, std::vector<std::byte>> files;
 	files["fox.glb"] = std::vector<std::byte>(16, std::byte{7});
+	const auto sourceDocument = [](const char *name) {
+		Document document;
+		Operation source;
+		source.Kind = OperationKind::AddSource;
+		source.Text = name;
+		document.Record(std::move(source));
+		return document;
+	};
 
-	Document document;
-	Operation source;
-	source.Kind = OperationKind::AddSource;
-	source.Text = "fox.glb";
-	document.Record(std::move(source));
-
-	Graph graph;
+	Graph resolved;
 	std::string offender;
-	CHECK(Build(document, graph, ResolverOver(files), offender) == DocumentStatus::Ok);
-}
+	CHECK(Build(sourceDocument("fox.glb"), resolved, ResolverOver(files), offender) == DocumentStatus::Ok);
 
-TEST_CASE("a null resolver is the same event as an unknown name", "[bake]") {
-	Document document;
-	Operation source;
-	source.Kind = OperationKind::AddSource;
-	source.Text = "fox.glb";
-	document.Record(std::move(source));
+	Graph missing;
+	CHECK(
+		Build(sourceDocument("missing.glb"), missing, ResolverOver(files), offender) ==
+		DocumentStatus::Refused
+	);
+	CHECK(offender == "missing.glb");
 
-	Graph graph;
-	std::string offender;
-	CHECK(Build(document, graph, nullptr, offender) == DocumentStatus::Refused);
+	// A null resolver is the same event as an unknown name.
+	Graph unresolved;
+	CHECK(Build(sourceDocument("fox.glb"), unresolved, nullptr, offender) == DocumentStatus::Refused);
 	CHECK(offender == "fox.glb");
-}
 
-TEST_CASE("a document with no source builds without a resolver", "[bake]") {
-	// The ordinary case for a pipeline over built-ins, and a caller should not
-	// have to invent a callback to say it has no files.
-	Graph graph;
-	std::string offender;
-	CHECK(Build(Simple(), graph, nullptr, offender) == DocumentStatus::Ok);
+	// A pipeline over built-ins should not have to invent a callback to say it
+	// has no files.
+	Graph builtins;
+	CHECK(Build(Simple(), builtins, nullptr, offender) == DocumentStatus::Ok);
 }
 
 TEST_CASE("a document refuses to replay into an existing graph", "[bake]") {

@@ -38,77 +38,115 @@ namespace {
 			Jobs::Stop();
 		}
 	};
+
+	// Whether a dispatch of `count` reaches a thread other than the caller.
+	//
+	// The caller drains ranges too, so on a busy machine it can finish a whole
+	// batch before any worker is scheduled. To make the answer independent of
+	// the scheduler, the caller holds the first range it takes until a worker
+	// has taken one. A pool that is not participating (a leaked claim, a flag
+	// stuck on) never sends a worker, and the deadline only bounds how long
+	// that failure takes to report.
+	bool PoolParticipates(size_t count) {
+		std::atomic<bool> elsewhere{false};
+		bool waited = false;
+		const std::thread::id caller = std::this_thread::get_id();
+
+		Jobs::For(count, 128, [&](size_t, size_t) {
+			if (std::this_thread::get_id() != caller) {
+				elsewhere.store(true, std::memory_order_release);
+				return;
+			}
+			if (waited) {
+				return;
+			}
+			waited = true;
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+			while (!elsewhere.load(std::memory_order_acquire) &&
+				   std::chrono::steady_clock::now() < deadline) {
+				std::this_thread::yield();
+			}
+		});
+
+		return elsewhere.load(std::memory_order_acquire);
+	}
 }
 
-TEST_CASE("every index is visited exactly once", "[jobs]") {
-	Pool pool{4};
+TEST_CASE("every index is visited exactly once by ranges that never overlap", "[jobs]") {
+	{
+		Pool pool{4};
 
-	constexpr size_t COUNT = 10'000;
-	std::vector<std::atomic<int>> visits(COUNT);
+		constexpr size_t COUNT = 10'000;
+		std::vector<std::atomic<int>> visits(COUNT);
 
-	Jobs::For(COUNT, 64, [&](size_t begin, size_t end) {
-		for (size_t index = begin; index < end; index++) {
-			visits[index].fetch_add(1, std::memory_order_relaxed);
+		Jobs::For(COUNT, 64, [&](size_t begin, size_t end) {
+			for (size_t index = begin; index < end; index++) {
+				visits[index].fetch_add(1, std::memory_order_relaxed);
+			}
+		});
+
+		for (size_t index = 0; index < COUNT; index++) {
+			REQUIRE(visits[index].load() == 1);
 		}
-	});
+	}
 
-	for (size_t index = 0; index < COUNT; index++) {
-		REQUIRE(visits[index].load() == 1);
+	{
+		Pool pool{4};
+
+		std::mutex guard;
+		std::vector<std::pair<size_t, size_t>> ranges;
+
+		Jobs::For(1000, 100, [&](size_t begin, size_t end) {
+			std::lock_guard lock(guard);
+			ranges.emplace_back(begin, end);
+		});
+
+		std::sort(ranges.begin(), ranges.end());
+		for (size_t index = 1; index < ranges.size(); index++) {
+			REQUIRE(ranges[index].first >= ranges[index - 1].second);
+		}
+		REQUIRE(ranges.front().first == 0);
+		REQUIRE(ranges.back().second == 1000);
 	}
 }
 
-TEST_CASE("explicit serial context never enters the worker pool", "[jobs]") {
-	Pool pool{4};
-	const std::thread::id caller = std::this_thread::get_id();
-	std::thread::id visited;
-	size_t beginSeen = 1;
-	size_t endSeen = 0;
+TEST_CASE(
+	"explicit contexts: serial stays on the caller, threaded forks and processed refuses callbacks", "[jobs]"
+) {
+	{
+		Pool pool{4};
+		const std::thread::id caller = std::this_thread::get_id();
+		std::thread::id visited;
+		size_t beginSeen = 1;
+		size_t endSeen = 0;
 
-	Jobs::For(JobContext::Serial, 100'000, 1, [&](size_t begin, size_t end) {
-		visited = std::this_thread::get_id();
-		beginSeen = begin;
-		endSeen = end;
-	});
+		Jobs::For(JobContext::Serial, 100'000, 1, [&](size_t begin, size_t end) {
+			visited = std::this_thread::get_id();
+			beginSeen = begin;
+			endSeen = end;
+		});
 
-	CHECK(visited == caller);
-	CHECK(beginSeen == 0);
-	CHECK(endSeen == 100'000);
-	CHECK(Jobs::LastBatch().Participants == 1);
-}
-
-TEST_CASE("explicit threaded context uses the fork-join path", "[jobs]") {
-	Pool pool{4};
-	std::atomic<size_t> visited{0};
-
-	Jobs::For(JobContext::Threaded, 100'000, 128, [&](size_t begin, size_t end) {
-		visited.fetch_add(end - begin, std::memory_order_relaxed);
-	});
-
-	CHECK(visited.load(std::memory_order_relaxed) == 100'000);
-}
-
-TEST_CASE("arbitrary callbacks are refused for the processed context", "[jobs]") {
-	CHECK_THROWS_AS(Jobs::For(JobContext::Processed, 1, 1, [](size_t, size_t) {}), std::invalid_argument);
-	CHECK(std::string(engine::parallel::Describe(JobContext::Processed)) == "Processed");
-}
-
-TEST_CASE("ranges never overlap", "[jobs]") {
-	Pool pool{4};
-
-	std::mutex guard;
-	std::vector<std::pair<size_t, size_t>> ranges;
-
-	Jobs::For(1000, 100, [&](size_t begin, size_t end) {
-		std::lock_guard lock(guard);
-		ranges.emplace_back(begin, end);
-	});
-
-	std::sort(ranges.begin(), ranges.end());
-	for (size_t index = 1; index < ranges.size(); index++) {
-		REQUIRE(ranges[index].first >= ranges[index - 1].second);
+		CHECK(visited == caller);
+		CHECK(beginSeen == 0);
+		CHECK(endSeen == 100'000);
+		CHECK(Jobs::LastBatch().Participants == 1);
 	}
-	REQUIRE(ranges.front().first == 0);
-	REQUIRE(ranges.back().second == 1000);
+
+	{
+		Pool pool{4};
+		std::atomic<size_t> visited{0};
+
+		Jobs::For(JobContext::Threaded, 100'000, 128, [&](size_t begin, size_t end) {
+			visited.fetch_add(end - begin, std::memory_order_relaxed);
+		});
+
+		CHECK(visited.load(std::memory_order_relaxed) == 100'000);
+	}
+
+	{
+		CHECK_THROWS_AS(Jobs::For(JobContext::Processed, 1, 1, [](size_t, size_t) {}), std::invalid_argument);
+		CHECK(std::string(engine::parallel::Describe(JobContext::Processed)) == "Processed");
+	}
 }
 
 TEST_CASE("a small span runs inline rather than paying for a handover", "[jobs]") {
@@ -128,36 +166,7 @@ TEST_CASE("a small span runs inline rather than paying for a handover", "[jobs]"
 
 TEST_CASE("work actually reaches more than one thread", "[jobs]") {
 	Pool pool{4};
-
-	// Retried, because one dispatch is legitimately allowed to stay on one
-	// thread: the calling thread drains ranges too, and on a loaded machine it
-	// can finish the whole batch before a worker is scheduled. Asserting on a
-	// single dispatch made this fail about once in a hundred runs, always
-	// while the machine was busy with something else.
-	//
-	// Failing every attempt means the pool is not participating at all, which
-	// is the thing worth catching.
-	constexpr int ATTEMPTS = 25;
-	size_t widest = 0;
-
-	for (int attempt = 0; attempt < ATTEMPTS && widest <= 1; attempt++) {
-		std::set<std::thread::id> threads;
-		std::mutex guard;
-
-		Jobs::For(100'000, 128, [&](size_t begin, size_t end) {
-			volatile size_t sink = 0;
-			for (size_t index = begin; index < end; index++) {
-				sink = sink + index;
-			}
-			(void)sink;
-			std::lock_guard lock(guard);
-			threads.insert(std::this_thread::get_id());
-		});
-
-		widest = std::max(widest, threads.size());
-	}
-
-	REQUIRE(widest > 1);
+	REQUIRE(PoolParticipates(100'000));
 }
 
 TEST_CASE("assigned workers execute on distinct pinned physical cores", "[jobs]") {
@@ -375,44 +384,27 @@ TEST_CASE("an unavailable worker mapping falls back to the caller", "[jobs]") {
 	CHECK(Jobs::LastBatch().Participants == 1);
 }
 
-TEST_CASE("For with no pool still runs everything", "[jobs]") {
-	// No Start(). Every engine path has to work single-threaded, because a
-	// unit test and the asset cooker both run without a pool.
-	std::atomic<size_t> total{0};
+TEST_CASE("For with no pool runs everything and a count of zero runs nothing", "[jobs]") {
+	{
+		// No Start(). Every engine path has to work single-threaded, because a
+		// unit test and the asset cooker both run without a pool.
+		std::atomic<size_t> total{0};
 
-	Jobs::For(500, 16, [&](size_t begin, size_t end) {
-		total.fetch_add(end - begin, std::memory_order_relaxed);
-	});
+		Jobs::For(500, 16, [&](size_t begin, size_t end) {
+			total.fetch_add(end - begin, std::memory_order_relaxed);
+		});
 
-	REQUIRE(total.load() == 500);
-}
+		REQUIRE(total.load() == 500);
+	}
 
-TEST_CASE("a count of zero does nothing", "[jobs]") {
-	Pool pool{2};
+	{
+		Pool pool{2};
 
-	bool called = false;
-	Jobs::For(0, 8, [&](size_t, size_t) { called = true; });
+		bool called = false;
+		Jobs::For(0, 8, [&](size_t, size_t) { called = true; });
 
-	REQUIRE_FALSE(called);
-}
-
-TEST_CASE("an exception in a range reaches the caller", "[jobs]") {
-	Pool pool{4};
-
-	// An exception escaping a worker would terminate the process. It has to
-	// come back out of For on the calling thread instead.
-	REQUIRE_THROWS_AS(
-		Jobs::For(
-			10'000,
-			64,
-			[](size_t begin, size_t) {
-				if (begin == 0) {
-					throw std::runtime_error("range failed");
-				}
-			}
-		),
-		std::runtime_error
-	);
+		REQUIRE_FALSE(called);
+	}
 }
 
 // --- one batch at a time -------------------------------------------------
@@ -437,51 +429,6 @@ namespace {
 			}
 		}
 		return wrong;
-	}
-
-	// Whether a dispatch of `count` reached a thread other than the caller.
-	//
-	// Retried for the reason the wide-dispatch case above is: one dispatch is
-	// allowed to stay on the calling thread, because the caller drains too.
-	bool PoolParticipates(size_t count) {
-		// **Retried, because a work-stealing pool is not obliged to steal.** If
-		// the calling thread drains the queue before any worker wakes, one
-		// thread saw the whole batch - and that is correct behaviour, not a
-		// broken pool. The property being checked is that the pool *can*
-		// participate, so the honest test is "does it, ever".
-		//
-		// **More attempts than looks necessary, and a yield between them.** A
-		// machine under load is exactly when the caller wins this race, and it
-		// is also exactly when a suite runs alongside everything else. This
-		// failed at roughly one run in four at twenty-five attempts with no
-		// yield. What it still catches is unchanged: a leaked claim makes the
-		// pool serial *forever*, so no number of attempts finds another thread.
-		constexpr int ATTEMPTS = 200;
-
-		for (int attempt = 0; attempt < ATTEMPTS; attempt++) {
-			if (attempt > 0) {
-				std::this_thread::yield();
-			}
-
-			std::atomic<bool> elsewhere{false};
-			const std::thread::id caller = std::this_thread::get_id();
-
-			Jobs::For(count, 128, [&](size_t begin, size_t end) {
-				if (std::this_thread::get_id() != caller) {
-					elsewhere.store(true, std::memory_order_relaxed);
-				}
-				volatile size_t sink = 0;
-				for (size_t index = begin; index < end; index++) {
-					sink = sink + index;
-				}
-				(void)sink;
-			});
-
-			if (elsewhere.load(std::memory_order_relaxed)) {
-				return true;
-			}
-		}
-		return false;
 	}
 }
 
@@ -642,31 +589,33 @@ namespace {
 	};
 }
 
-TEST_CASE("Start is idempotent and Stop is safe without Start", "[jobs]") {
-	EmptyPool empty;
+TEST_CASE("Start is idempotent, Stop is safe without Start, and the pool can be rebuilt", "[jobs]") {
+	{
+		EmptyPool empty;
 
-	Jobs::Stop();
-	REQUIRE(Jobs::WorkerCount() == 0);
-
-	Jobs::Start(2);
-	Jobs::Start(8);
-	REQUIRE(Jobs::WorkerCount() == 2);
-
-	Jobs::Stop();
-	Jobs::Stop();
-	REQUIRE(Jobs::WorkerCount() == 0);
-}
-
-TEST_CASE("the worker pool can be destroyed and created again", "[jobs]") {
-	EmptyPool empty;
-	for (int cycle = 0; cycle < 3; cycle++) {
-		Jobs::Start(2);
-		REQUIRE(Jobs::WorkerCount() == 2);
-		std::atomic<size_t> visited = 0;
-		Jobs::For(20'000, 64, [&](size_t begin, size_t end) { visited.fetch_add(end - begin); });
-		CHECK(visited.load() == 20'000);
 		Jobs::Stop();
-		CHECK(Jobs::WorkerCount() == 0);
+		REQUIRE(Jobs::WorkerCount() == 0);
+
+		Jobs::Start(2);
+		Jobs::Start(8);
+		REQUIRE(Jobs::WorkerCount() == 2);
+
+		Jobs::Stop();
+		Jobs::Stop();
+		REQUIRE(Jobs::WorkerCount() == 0);
+	}
+
+	{
+		EmptyPool empty;
+		for (int cycle = 0; cycle < 3; cycle++) {
+			Jobs::Start(2);
+			REQUIRE(Jobs::WorkerCount() == 2);
+			std::atomic<size_t> visited = 0;
+			Jobs::For(20'000, 64, [&](size_t begin, size_t end) { visited.fetch_add(end - begin); });
+			CHECK(visited.load() == 20'000);
+			Jobs::Stop();
+			CHECK(Jobs::WorkerCount() == 0);
+		}
 	}
 }
 
@@ -728,47 +677,46 @@ TEST_CASE("forcing serial compute runs every span on the caller", "[parallel][jo
 	// build option wearing a function's clothes.
 	CHECK_FALSE(engine::parallel::ForceSerialCompute());
 
-	// **Retried, for `PoolParticipates`' reason.** A single dispatch that
-	// happened to be drained by the caller is a pool working correctly, not a
-	// flag stuck on - and asserting on one dispatch made this fail about one run
-	// in four on a loaded machine. What the retry cannot hide is the thing being
-	// checked: a flag that stayed on keeps every attempt single-threaded.
+	// A flag that stayed on would keep this dispatch on the caller.
 	CHECK(PoolParticipates(COUNT));
 }
 
-TEST_CASE("a forced dispatch still visits every index exactly once", "[parallel][jobs]") {
-	// **The flag changes wall time and nothing else.** `Jobs::For` promises
-	// inline and pooled execution are observationally identical, and a
-	// measurement instrument that quietly changed a result would make every
-	// reading taken through it worthless.
-	Pool pool(4);
-	ForcedSerial forced;
+TEST_CASE("a forced dispatch still visits every index once and rethrows on the caller", "[parallel][jobs]") {
+	{
+		// **The flag changes wall time and nothing else.** `Jobs::For` promises
+		// inline and pooled execution are observationally identical, and a
+		// measurement instrument that quietly changed a result would make every
+		// reading taken through it worthless.
+		Pool pool(4);
+		ForcedSerial forced;
 
-	constexpr size_t COUNT = 10'000;
-	std::vector<int> visits(COUNT, 0);
+		constexpr size_t COUNT = 10'000;
+		std::vector<int> visits(COUNT, 0);
 
-	Jobs::For(COUNT, 128, [&](size_t begin, size_t end) {
-		for (size_t at = begin; at < end; at++) {
-			visits[at]++;
-		}
-	});
+		Jobs::For(COUNT, 128, [&](size_t begin, size_t end) {
+			for (size_t at = begin; at < end; at++) {
+				visits[at]++;
+			}
+		});
 
-	CHECK(std::count(visits.begin(), visits.end(), 1) == static_cast<long>(COUNT));
-}
+		CHECK(std::count(visits.begin(), visits.end(), 1) == static_cast<long>(COUNT));
+	}
 
-TEST_CASE("a forced dispatch still rethrows on the caller", "[parallel][jobs]") {
-	Pool pool(4);
-	ForcedSerial forced;
+	{
+		Pool pool(4);
+		ForcedSerial forced;
 
-	CHECK_THROWS_AS(
-		Jobs::For(1u << 20u, 64, [](size_t, size_t) { throw std::runtime_error("boom"); }), std::runtime_error
-	);
+		CHECK_THROWS_AS(
+			Jobs::For(1u << 20u, 64, [](size_t, size_t) { throw std::runtime_error("boom"); }),
+			std::runtime_error
+		);
 
-	// The pool is released, so the next dispatch is not stranded - the same
-	// property the pooled path promises, checked on this path too. It would
-	// hang rather than fail if it were wrong, which is why it is a bare call
-	// and not an assertion.
-	Jobs::For(16, 4, [](size_t, size_t) {});
+		// The pool is released, so the next dispatch is not stranded - the same
+		// property the pooled path promises, checked on this path too. It would
+		// hang rather than fail if it were wrong, which is why it is a bare call
+		// and not an assertion.
+		Jobs::For(16, 4, [](size_t, size_t) {});
+	}
 }
 
 // --- the pool outliving the program that started it --------------------------

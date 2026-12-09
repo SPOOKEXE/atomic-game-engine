@@ -278,51 +278,51 @@ TEST_CASE(
 }
 
 TEST_CASE(
-	"the reference raster refuses hostile dimensions and nested targets before allocation",
+	"the reference raster refuses hostile dimensions, nested targets and oversized text",
 	"[gui][reference_image]"
 ) {
-	DrawList empty;
-	CHECK_FALSE(
-		RasterizeReference(empty, std::numeric_limits<uint32_t>::max(), std::numeric_limits<uint32_t>::max())
-			.Valid()
-	);
-	CHECK_FALSE(RasterizeReference(empty, 1025, 1024).Valid());
+	SECTION("the reference raster refuses hostile dimensions and nested targets before allocation") {
+		DrawList empty;
+		CHECK_FALSE(RasterizeReference(
+						empty, std::numeric_limits<uint32_t>::max(), std::numeric_limits<uint32_t>::max()
+		)
+						.Valid());
+		CHECK_FALSE(RasterizeReference(empty, 1025, 1024).Valid());
 
-	DrawList groups;
-	for (size_t index = 0; index < MAXIMUM_REFERENCE_RASTER_GROUPS + 1; index++) {
-		groups.Operations.push_back(Operation(DrawOperationKind::BeginGroup, 0));
-	}
-	for (size_t index = 0; index < MAXIMUM_REFERENCE_RASTER_GROUPS + 1; index++) {
-		groups.Operations.push_back(Operation(DrawOperationKind::EndGroup, 0));
-	}
-	CHECK_FALSE(RasterizeReference(groups, 1, 1).Valid());
+		DrawList groups;
+		for (size_t index = 0; index < MAXIMUM_REFERENCE_RASTER_GROUPS + 1; index++) {
+			groups.Operations.push_back(Operation(DrawOperationKind::BeginGroup, 0));
+		}
+		for (size_t index = 0; index < MAXIMUM_REFERENCE_RASTER_GROUPS + 1; index++) {
+			groups.Operations.push_back(Operation(DrawOperationKind::EndGroup, 0));
+		}
+		CHECK_FALSE(RasterizeReference(groups, 1, 1).Valid());
 
-	DrawList byteBudget;
-	for (size_t index = 0; index < 4; index++) {
-		byteBudget.Operations.push_back(Operation(DrawOperationKind::BeginGroup, 0));
+		DrawList byteBudget;
+		for (size_t index = 0; index < 4; index++) {
+			byteBudget.Operations.push_back(Operation(DrawOperationKind::BeginGroup, 0));
+		}
+		for (size_t index = 0; index < 4; index++) {
+			byteBudget.Operations.push_back(Operation(DrawOperationKind::EndGroup, 0));
+		}
+		CHECK_FALSE(RasterizeReference(byteBudget, 1024, 1024).Valid());
 	}
-	for (size_t index = 0; index < 4; index++) {
-		byteBudget.Operations.push_back(Operation(DrawOperationKind::EndGroup, 0));
+
+	SECTION("the reference raster rejects text that exceeds its fixed coverage budget") {
+		const StagedAssets assets;
+		const FontPackage package = Package();
+		REQUIRE_FALSE(package.Faces().empty());
+		const ShapedText shaped = ShapeText(package, TextShapeRequest{.Text = "A", .PixelSize = 16.0f});
+		REQUIRE(shaped.Status == TextShapeStatus::Ok);
+		REQUIRE(shaped.Glyphs.size() == 1);
+
+		DrawList list;
+		DrawCommand text = Rectangle({0.0f, 0.0f, 64.0f, 32.0f}, {1.0f, 1.0f, 1.0f});
+		text.Kind = DrawKind::Text;
+		text.TextSize = 16;
+		text.Shaping.Glyphs.assign(MAXIMUM_REFERENCE_RASTER_GLYPHS / 2 + 1, shaped.Glyphs.front());
+		list.Commands.push_back(text);
+		list.Commands.push_back(text);
+		CHECK_FALSE(RasterizeReference(list, 64, 32, {}, &package).Valid());
 	}
-	CHECK_FALSE(RasterizeReference(byteBudget, 1024, 1024).Valid());
-}
-
-TEST_CASE(
-	"the reference raster rejects text that exceeds its fixed coverage budget", "[gui][reference_image][text]"
-) {
-	const StagedAssets assets;
-	const FontPackage package = Package();
-	REQUIRE_FALSE(package.Faces().empty());
-	const ShapedText shaped = ShapeText(package, TextShapeRequest{.Text = "A", .PixelSize = 16.0f});
-	REQUIRE(shaped.Status == TextShapeStatus::Ok);
-	REQUIRE(shaped.Glyphs.size() == 1);
-
-	DrawList list;
-	DrawCommand text = Rectangle({0.0f, 0.0f, 64.0f, 32.0f}, {1.0f, 1.0f, 1.0f});
-	text.Kind = DrawKind::Text;
-	text.TextSize = 16;
-	text.Shaping.Glyphs.assign(MAXIMUM_REFERENCE_RASTER_GLYPHS / 2 + 1, shaped.Glyphs.front());
-	list.Commands.push_back(text);
-	list.Commands.push_back(text);
-	CHECK_FALSE(RasterizeReference(list, 64, 32, {}, &package).Valid());
 }

@@ -465,3 +465,32 @@ TEST_CASE("an id compares and orders by registration index", "[ecs]") {
 	REQUIRE_FALSE(second < first);
 	REQUIRE(first != second);
 }
+
+namespace components_test {
+	struct DocumentedEarly {
+		float X = 0.0f;
+	};
+
+	struct DocumentedLate {
+		float X = 0.0f;
+	};
+}
+
+TEST_CASE("component documentation is keyed by name, before or after registration", "[ecs]") {
+	using engine::ecs::ComponentDoc;
+
+	const ComponentDoc before[] = {{"test.docs.early", "Documented first.", true}};
+	Components::Document(before);
+	const ComponentId early = Components::Register<components_test::DocumentedEarly>("test.docs.early");
+	const ComponentId late = Components::Register<components_test::DocumentedLate>("test.docs.late");
+	CHECK(Components::Description(late).empty());
+	CHECK_FALSE(Components::Hidden(late));
+
+	const ComponentDoc after[] = {{"test.docs.late", "Documented second."}};
+	Components::Document(after);
+	CHECK(Components::Description(early) == "Documented first.");
+	CHECK(Components::Hidden(early));
+	CHECK(Components::Description(late) == "Documented second.");
+	CHECK_FALSE(Components::Hidden(late));
+	CHECK(Components::Description(ComponentId{}).empty());
+}

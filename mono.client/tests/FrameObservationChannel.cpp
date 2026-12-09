@@ -272,7 +272,10 @@ TEST_CASE(
 	std::string failure;
 	std::jthread parent([&] {
 		std::vector<std::byte> bytes;
-		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+		// A ceiling, not a timing claim: the loop returns as soon as the report
+		// lands, and a loaded machine can hold the sending thread off well past
+		// a second.
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
 		while (std::chrono::steady_clock::now() < deadline) {
 			const auto status = endpoints.first->Receive(bytes);
 			if (status == ChannelStatus::Ok) {

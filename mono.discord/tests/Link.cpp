@@ -147,7 +147,7 @@ TEST_CASE("the first frame is the handshake", "[discord][link]") {
 	CHECK(Mentions(heard[0].Payload, R"("client_id":"123456789012345678")"));
 }
 
-TEST_CASE("READY publishes at once rather than after the interval", "[discord][link]") {
+TEST_CASE("READY publishes at once and then at most the latest state per interval", "[discord][link]") {
 	Fake discord;
 	Link link(Configured(), discord.Source());
 
@@ -155,85 +155,52 @@ TEST_CASE("READY publishes at once rather than after the interval", "[discord][l
 	link.Pump(0.0);
 	discord.Heard();
 
+	// READY publishes at once rather than after the interval.
 	discord.Ready();
 	link.Pump(0.1);
 
 	CHECK(link.State() == LinkState::Ready);
 	CHECK(link.Sent() == 1);
 
-	const std::vector<DecodedFrame> heard = discord.Heard();
+	std::vector<DecodedFrame> heard = discord.Heard();
 	REQUIRE(heard.size() == 1);
 	CHECK(heard[0].Op == Opcode::Frame);
 	CHECK(Mentions(heard[0].Payload, R"("cmd":"SET_ACTIVITY")"));
 	CHECK(Mentions(heard[0].Payload, R"("details":"Editing Portals")"));
 	CHECK(Mentions(heard[0].Payload, R"("pid":)"));
-}
 
-TEST_CASE("an unchanged activity is not sent again", "[discord][link]") {
-	Fake discord;
-	Link link(Configured(), discord.Source());
-
-	link.SetActivity(Editing("Editing Portals"));
-	link.Pump(0.0);
-	discord.Ready();
-	link.Pump(0.1);
-	discord.Heard();
-
-	// Every frame for a minute, which is what a caller in a draw loop does.
+	// An unchanged activity is not sent again, set every frame for a minute,
+	// which is what a caller in a draw loop does.
 	for (int frame = 1; frame <= 3600; frame++) {
 		link.SetActivity(Editing("Editing Portals"));
 		link.Pump(0.1 + static_cast<double>(frame) / 60.0);
 	}
-
 	CHECK(link.Sent() == 1);
 	CHECK(discord.Heard().empty());
-}
 
-TEST_CASE("a changed activity waits for the throttle", "[discord][link]") {
-	Fake discord;
-	Link link(Configured(), discord.Source());
-
+	// A changed activity waits for the throttle. The minute above sent nothing,
+	// so the interval is measured from the READY publish and has long passed:
+	// the first change goes at once and starts a new interval. A whole number
+	// of seconds, so the interval's end below is exact in a double.
+	constexpr double sentAt = 64.0;
 	link.SetActivity(Editing("one"));
-	link.Pump(0.0);
-	discord.Ready();
-	link.Pump(0.0);
-	REQUIRE(link.Sent() == 1);
+	link.Pump(sentAt);
+	REQUIRE(link.Sent() == 2);
 	discord.Heard();
 
-	link.SetActivity(Editing("two"));
-
-	// Just short of the interval, which is where a diff-only implementation
-	// would have sent it.
-	link.Pump(discord::MINIMUM_UPDATE_SECONDS - 0.01);
-	CHECK(link.Sent() == 1);
-	CHECK(discord.Heard().empty());
-
-	link.Pump(discord::MINIMUM_UPDATE_SECONDS);
-	CHECK(link.Sent() == 2);
-	const std::vector<DecodedFrame> heard = discord.Heard();
-	REQUIRE(heard.size() == 1);
-	CHECK(Mentions(heard[0].Payload, R"("details":"two")"));
-}
-
-TEST_CASE("the last state before the throttle expires is the one sent", "[discord][link]") {
-	Fake discord;
-	Link link(Configured(), discord.Source());
-
-	link.Pump(0.0);
-	discord.Ready();
-	link.Pump(0.0);
-	discord.Heard();
-
-	// Nine intermediate values inside one interval. A queue would send all of
-	// them late; state sends the last one on time.
+	// Nine intermediate values inside one interval, the last just short of
+	// it, which is where a diff-only implementation would have sent. A queue
+	// would send all of them late; state sends the last one on time.
 	for (int step = 1; step <= 9; step++) {
 		link.SetActivity(Editing("step " + std::to_string(step)));
-		link.Pump(static_cast<double>(step) * 0.1);
+		link.Pump(sentAt + (discord::MINIMUM_UPDATE_SECONDS - 0.01) * step / 9.0);
 	}
+	CHECK(link.Sent() == 2);
 	CHECK(discord.Heard().empty());
 
-	link.Pump(discord::MINIMUM_UPDATE_SECONDS);
-	const std::vector<DecodedFrame> heard = discord.Heard();
+	link.Pump(sentAt + discord::MINIMUM_UPDATE_SECONDS);
+	CHECK(link.Sent() == 3);
+	heard = discord.Heard();
 	REQUIRE(heard.size() == 1);
 	CHECK(Mentions(heard[0].Payload, R"("details":"step 9")"));
 }
@@ -357,7 +324,7 @@ TEST_CASE("an error before READY is reported and drops the connection", "[discor
 	CHECK(link.Trouble() == "Invalid Client ID");
 }
 
-TEST_CASE("an error after READY keeps the connection", "[discord][link]") {
+TEST_CASE("a ready connection survives an error, a ping and a frame that is not JSON", "[discord][link]") {
 	Fake discord;
 	Link link(Configured(), discord.Source());
 
@@ -365,41 +332,23 @@ TEST_CASE("an error after READY keeps the connection", "[discord][link]") {
 	discord.Ready();
 	link.Pump(0.0);
 	REQUIRE(link.State() == LinkState::Ready);
-
-	discord.Say(Opcode::Frame, R"({"evt":"ERROR","data":{"message":"Invalid activity"}})");
-	link.Pump(0.0);
-
-	CHECK(link.State() == LinkState::Ready);
-	CHECK(link.Trouble() == "Invalid activity");
-}
-
-TEST_CASE("a ping is echoed as a pong", "[discord][link]") {
-	Fake discord;
-	Link link(Configured(), discord.Source());
-
-	link.Pump(0.0);
-	discord.Ready();
-	link.Pump(0.0);
 	discord.Heard();
 
+	// An error after READY is reported and keeps the connection.
+	discord.Say(Opcode::Frame, R"({"evt":"ERROR","data":{"message":"Invalid activity"}})");
+	link.Pump(0.0);
+	CHECK(link.State() == LinkState::Ready);
+	CHECK(link.Trouble() == "Invalid activity");
+
+	// A ping is echoed as a pong.
 	discord.Say(Opcode::Ping, R"({"nonce":"7"})");
 	link.Pump(0.0);
-
 	const std::vector<DecodedFrame> heard = discord.Heard();
 	REQUIRE(heard.size() == 1);
 	CHECK(heard[0].Op == Opcode::Pong);
 	CHECK(heard[0].Payload == R"({"nonce":"7"})");
-}
 
-TEST_CASE("a frame that is not JSON is ignored rather than fatal", "[discord][link]") {
-	Fake discord;
-	Link link(Configured(), discord.Source());
-
-	link.Pump(0.0);
-	discord.Ready();
-	link.Pump(0.0);
-	REQUIRE(link.State() == LinkState::Ready);
-
+	// A frame that is not JSON is ignored rather than fatal.
 	discord.Say(Opcode::Frame, "not json at all");
 	link.Pump(0.0);
 	CHECK(link.State() == LinkState::Ready);

@@ -51,6 +51,7 @@
 #include <imgui_internal.h>
 #include <nlohmann/json.hpp>
 #include <optional>
+#include <set>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -371,11 +372,14 @@ namespace studio {
 		}
 
 		static void StartRebinding(Editor &editor, Action action) {
-			editor.RebindingAction = static_cast<int>(action);
+			for (const Keybind &binding : Keybinds::All()) {
+				if (binding.Bound == action) editor.RebindingId = binding.Id;
+			}
+			editor.RebindingCapture.Begin(Keybinds::HeldKeys());
 		}
 
 		static void StartRebindingThisFrame(Editor &editor, Action action) {
-			editor.RebindingAction = static_cast<int>(action);
+			StartRebinding(editor, action);
 			editor.RebindingStartFrame = ImGui::GetFrameCount();
 		}
 
@@ -400,7 +404,7 @@ namespace studio {
 		}
 
 		static bool CapturingKeybind(const Editor &editor) {
-			return editor.RebindingAction >= 0;
+			return !editor.RebindingId.empty();
 		}
 
 		static std::pair<engine::angview::View *, engine::ang::Graph *> RenderGraph(Editor &editor) {
@@ -1361,7 +1365,7 @@ namespace studio {
 		}
 
 		static void DrawViewMenu(Editor &editor) {
-			editor.DrawViewMenu();
+			editor.DrawTopbarMenu("View");
 		}
 
 		static bool UiAuthoringOpen(const Editor &editor) {
@@ -1631,7 +1635,61 @@ TEST_CASE("Escape clears a shortcut unless it has modifiers", "[studio][tools][s
 	}
 	ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
 	frame();
+	// A chord with a modifier binds once its keys are let go.
+	ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false);
+	ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, false);
+	ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, false);
+	ImGui::GetIO().AddKeyEvent(ImGuiMod_Alt, false);
+	frame();
 	CHECK(studio::Keybinds::Of(studio::Action::Duplicate) == expected);
+}
+
+TEST_CASE("Shift held on the way to Shift+P binds Shift+P", "[studio][tools][shortcuts]") {
+	Context context;
+	TemporaryConfig config;
+	struct RestoreBindings {
+		std::vector<studio::Chord> Keys;
+		RestoreBindings() {
+			for (const auto &binding : studio::Keybinds::All())
+				Keys.push_back(binding.Keys);
+		}
+		~RestoreBindings() {
+			auto bindings = studio::Keybinds::All();
+			for (size_t index = 0; index < Keys.size(); index++)
+				bindings[index].Keys = Keys[index];
+		}
+	} restore;
+	studio::Editor editor;
+	studio::Keybinds::Set(studio::Action::Duplicate, studio::Chord{ImGuiKey_F23});
+	studio::ToolsProbe::StartRebinding(editor, studio::Action::Duplicate);
+	const auto frame = [&]() {
+		ImGui::NewFrame();
+		ImGui::SetNextWindowSize({1000, 700}, ImGuiCond_Always);
+		ImGui::Begin("Preferences###Studio Settings");
+		studio::ToolsProbe::DrawKeybindSettings(editor);
+		ImGui::End();
+		studio::ToolsProbe::FinishKeybindCapture(editor);
+		ImGui::Render();
+	};
+	frame();
+	// A backend reports Shift as the left key and as imgui's mod key.
+	ImGui::GetIO().AddKeyEvent(ImGuiKey_LeftShift, true);
+	ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, true);
+	frame();
+	frame();
+	CHECK(studio::ToolsProbe::CapturingKeybind(editor));
+	CHECK(studio::Keybinds::Of(studio::Action::Duplicate) == studio::Chord{ImGuiKey_F23});
+	ImGui::GetIO().AddKeyEvent(ImGuiKey_P, true);
+	frame();
+	CHECK(studio::ToolsProbe::CapturingKeybind(editor));
+	ImGui::GetIO().AddKeyEvent(ImGuiKey_P, false);
+	ImGui::GetIO().AddKeyEvent(ImGuiKey_LeftShift, false);
+	ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, false);
+	frame();
+	frame();
+	CHECK_FALSE(studio::ToolsProbe::CapturingKeybind(editor));
+	CHECK(studio::Keybinds::Of(studio::Action::Duplicate) == studio::Chord{ImGuiKey_P, false, true});
+	CHECK(studio::Keybinds::Of(studio::Action::Duplicate).Text() == "Shift+P");
 }
 
 TEST_CASE(
@@ -1712,6 +1770,8 @@ TEST_CASE("keybind capture ignores its activation key and closing modal", "[stud
 		ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, false);
 		frame(false);
 		ImGui::GetIO().AddKeyEvent(ImGuiKey_F24, true);
+		frame(false);
+		ImGui::GetIO().AddKeyEvent(ImGuiKey_F24, false);
 		frame(false);
 		CHECK(studio::Keybinds::Of(studio::Action::Duplicate) == studio::Chord{ImGuiKey_F24});
 	}
@@ -2064,6 +2124,52 @@ TEST_CASE("view menu shows and hides all panels", "[studio][tools][view_menu]") 
 	studio::ToolsProbe::InvalidateClientViewport(editor);
 	click(2);
 	CHECK_FALSE(studio::ToolsProbe::ExtraViewportOpen(editor));
+}
+
+TEST_CASE("top bar rows come in bar order and name each binding once", "[studio][tools][view_menu]") {
+	studio::Editor editor;
+	const std::vector<studio::TopbarItem> rows = editor.TopbarItems();
+
+	const auto menuIndex = [](std::string_view menu) {
+		const auto found = std::find(std::begin(studio::TOPBAR_MENUS), std::end(studio::TOPBAR_MENUS), menu);
+		return found - std::begin(studio::TOPBAR_MENUS);
+	};
+	std::set<std::pair<std::string, std::string>> bindable;
+	ptrdiff_t previous = 0;
+	for (const studio::TopbarItem &row : rows) {
+		const ptrdiff_t index = menuIndex(row.Menu);
+		REQUIRE(index < std::ssize(studio::TOPBAR_MENUS));
+		CHECK(index >= previous);
+		previous = index;
+		const int kinds = (row.Toggle != nullptr) + row.Command.has_value() + bool(row.Run) + bool(row.Draw);
+		CHECK(kinds == 1);
+		if (!row.Draw) {
+			CHECK(bindable.insert({row.Menu, row.Label}).second);
+		}
+	}
+
+	const auto find = [&](std::string_view menu, std::string_view label) -> const studio::TopbarItem * {
+		for (const studio::TopbarItem &row : rows) {
+			if (row.Menu == menu && row.Label == label) return &row;
+		}
+		return nullptr;
+	};
+	REQUIRE(find("Profilers", "GPU FrameGraph") != nullptr);
+	CHECK(std::string_view(find("Profilers", "GPU FrameGraph")->Section) == "Frame Graphs");
+	CHECK(std::string_view(find("Profilers", "GPU Heap")->Section) == "Heaps");
+	CHECK(std::string_view(find("Profilers", "Asset Profiler")->Section) == "Profilers");
+	CHECK(find("View", "Explorer") == nullptr);
+	CHECK(find("View", "Viewport") != nullptr);
+	CHECK(std::string_view(find("Window", "Debugger")->Section) == "Script");
+	CHECK(find("Window", "Preferences") != nullptr);
+	CHECK(find("Plugins", "Plugin Widgets") != nullptr);
+	CHECK(find("UI", "Plugin Widgets") == nullptr);
+
+	// One dropdown's rows are that dropdown's rows and no others.
+	const std::vector<studio::TopbarItem> window = editor.TopbarItems("Window");
+	CHECK(window.size() == size_t(std::count_if(rows.begin(), rows.end(), [](const studio::TopbarItem &row) {
+			  return std::string_view(row.Menu) == "Window";
+		  })));
 }
 
 TEST_CASE("new game asks before discarding unsaved work", "[studio][tools][unsaved]") {
@@ -7402,6 +7508,16 @@ TEST_CASE("quit waits for a panel file picker", "[studio][tools][unsaved]") {
 	frame(button, false);
 	frame(button, true);
 	frame(button, false);
+	// Import opens a menu of file kinds; its first row is the UI document.
+	REQUIRE_FALSE(GImGui->OpenPopupStack.empty());
+	const ImGuiWindow *menu = GImGui->OpenPopupStack[0].Window;
+	REQUIRE(menu != nullptr);
+	const ImVec2 item(
+		menu->DC.CursorStartPos.x + 10, menu->DC.CursorStartPos.y + ImGui::GetTextLineHeight() * 0.5f
+	);
+	frame(item, false);
+	frame(item, true);
+	frame(item, false);
 	REQUIRE_FALSE(GImGui->OpenPopupStack.empty());
 	REQUIRE(GImGui->OpenPopupStack[0].Window != nullptr);
 	CHECK(std::string(GImGui->OpenPopupStack[0].Window->Name) == "Import UI Document");

@@ -1,6 +1,8 @@
-// A real `client::Client` against an in-process listener, disconnected and
-// redialled several times. Each cycle must hand back what the last one took:
-// the replicated world, the server's slot, and the GPU memory its content used.
+// A player drops off a server and rejoins, again and again: a real
+// `client::Client` against an in-process listener, disconnected and redialled
+// several times. Each cycle must hand back what the last one took: the
+// replicated world, the server's slot, and the GPU and heap memory its content
+// used.
 
 #include <engine/assets/Signature.hpp>
 #include <engine/core/Clock.hpp>
@@ -27,7 +29,8 @@
 #include <memory>
 #include <string>
 
-TEST_SUITE_ID("client.reconnect")
+TEST_SUITE_ID("client.e2e.reconnect")
+TEST_TIER("e2e")
 TEST_DEPENDS("engine.replication.endtoend")
 TEST_DEPENDS("engine.net.transport")
 TEST_DEPENDS("engine.core.heapprofile")

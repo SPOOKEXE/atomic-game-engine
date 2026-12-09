@@ -126,7 +126,35 @@ namespace engine::physics {
 		}
 	}
 
+	// What each component is for, shown on hover in Studio and written into
+	// `docs/engine/ECS_COMPONENTS.md` by `just components`. Hidden rows are
+	// bookkeeping the Components panel leaves out unless asked.
+	constexpr ecs::ComponentDoc PHYSICS_COMPONENT_DOCS[] = {
+		{"physics.PhysicsClock",
+		 "Per-world singleton physics clock: the step rate, simulated time owed but not yet spent, the "
+		 "running step's length, and which step of the tick it is.",
+		 true},
+		{"physics.JointState",
+		 "Per-world joint solver state: the world frame each joint with no `Attachment1` is pinned to, "
+		 "captured on the first step it is seen. Only these anchors outlive a step.",
+		 true},
+		{"physics.PhysicsWorkBudget",
+		 "Per-world deterministic scheduled physics work limits, shared tick accounting and sticky overload "
+		 "status.",
+		 true},
+		{"physics.PhysicsWorld",
+		 "Per-world singleton holding the broadphase grids, collider proxies, contact manifolds and solver "
+		 "arrays that one physics step builds and walks.",
+		 true},
+		{"physics.observation-log",
+		 "Per-world bounded log of completed physics-step summaries at the post-integration, pre-solve, and "
+		 "completed-solver boundaries.",
+		 true},
+	};
+
 	void RegisterPhysicsComponents() {
+		ecs::Components::Document(PHYSICS_COMPONENT_DOCS);
+
 		// The components this module iterates belong to `scene` and have to
 		// carry `scene`'s explicit names. Registering them here first is
 		// idempotent, and it is what keeps a caller that only prepared physics

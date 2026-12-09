@@ -196,29 +196,77 @@ TEST_CASE("a wire routes through its waypoints and shows its value", "[gui][node
 	CHECK_FALSE(scene.Data.Alive(waypoint));
 }
 
-TEST_CASE("Alt and a press on a wire puts a waypoint there, and it drags", "[gui][nodecanvas][chrome]") {
-	Scene scene;
-	scene.Link();
-	Entity link;
-	scene.Data.EachChild(scene.Canvas, [&](Entity child) {
-		if (scene.Data.Get<NodeCanvasLink>(child) != nullptr) link = child;
-	});
-	NodeCanvasLinkStyle look = *scene.Data.Get<NodeCanvasLinkStyle>(link);
-	look.ShowInsertButton = false;
-	scene.Data.Set(link, look);
-	scene.Click(180.0f, 75.0f, Keys{.Alt = true});
-	Entity waypoint;
-	scene.Data.EachChild(link, [&](Entity child) {
-		if (scene.Data.Get<NodeCanvasWaypoint>(child) != nullptr) waypoint = child;
-	});
-	REQUIRE(waypoint != NULL_ENTITY);
-	CHECK(scene.Data.Get<NodeCanvasWaypoint>(waypoint)->Position.X == Approx(180.0f).margin(1.0f));
-	CHECK(scene.Links() == 1);
+TEST_CASE("Alt puts a draggable waypoint on a wire, and its edits undo", "[gui][nodecanvas][chrome]") {
+	SECTION("Alt and a press on a wire puts a waypoint there, and it drags") {
+		Scene scene;
+		scene.Link();
+		Entity link;
+		scene.Data.EachChild(scene.Canvas, [&](Entity child) {
+			if (scene.Data.Get<NodeCanvasLink>(child) != nullptr) link = child;
+		});
+		NodeCanvasLinkStyle look = *scene.Data.Get<NodeCanvasLinkStyle>(link);
+		look.ShowInsertButton = false;
+		scene.Data.Set(link, look);
+		scene.Click(180.0f, 75.0f, Keys{.Alt = true});
+		Entity waypoint;
+		scene.Data.EachChild(link, [&](Entity child) {
+			if (scene.Data.Get<NodeCanvasWaypoint>(child) != nullptr) waypoint = child;
+		});
+		REQUIRE(waypoint != NULL_ENTITY);
+		CHECK(scene.Data.Get<NodeCanvasWaypoint>(waypoint)->Position.X == Approx(180.0f).margin(1.0f));
+		CHECK(scene.Links() == 1);
 
-	scene.Drag({180.0f, 75.0f}, {200.0f, 250.0f});
-	CHECK(scene.Data.Get<NodeCanvasWaypoint>(waypoint)->Position.Y == Approx(250.0f));
-	// The nodes did not move.
-	CHECK(scene.Data.Get<Element>(scene.Source)->Position.X.Offset == Approx(50.0f));
+		scene.Drag({180.0f, 75.0f}, {200.0f, 250.0f});
+		CHECK(scene.Data.Get<NodeCanvasWaypoint>(waypoint)->Position.Y == Approx(250.0f));
+		// The nodes did not move.
+		CHECK(scene.Data.Get<Element>(scene.Source)->Position.X.Offset == Approx(50.0f));
+	}
+
+	SECTION("waypoint edits undo, and undo brings a wire back with its look") {
+		Scene scene;
+		scene.Link();
+		const auto linkOf = [&]() {
+			Entity found;
+			scene.Data.EachChild(scene.Canvas, [&](Entity child) {
+				if (scene.Data.Get<NodeCanvasLink>(child) != nullptr) found = child;
+			});
+			return found;
+		};
+		const auto waypoints = [&]() {
+			std::vector<Vector2> points;
+			scene.Data.EachChild(linkOf(), [&](Entity child) {
+				if (const NodeCanvasWaypoint *point = scene.Data.Get<NodeCanvasWaypoint>(child)) {
+					points.push_back(point->Position);
+				}
+			});
+			return points;
+		};
+		NodeCanvasLinkStyle look = *scene.Data.Get<NodeCanvasLinkStyle>(linkOf());
+		look.ShowInsertButton = false;
+		look.Dashed = true;
+		scene.Data.Set(linkOf(), look);
+
+		scene.Click(180.0f, 75.0f, Keys{.Alt = true});
+		REQUIRE(waypoints().size() == 1);
+		scene.Drag({180.0f, 75.0f}, {200.0f, 250.0f});
+		REQUIRE(waypoints().front().Y == Approx(250.0f));
+		scene.Command(NodeCanvasAction::Undo);
+		CHECK(waypoints().front().Y == Approx(75.0f).margin(1.0f));
+		scene.Command(NodeCanvasAction::Undo);
+		CHECK(waypoints().empty());
+		scene.Command(NodeCanvasAction::Redo);
+		CHECK(waypoints().size() == 1);
+		CHECK(scene.Data.Get<NodeCanvasLinkStyle>(linkOf())->Dashed);
+
+		// Deleting the sink takes its wire; undo brings back the dashed wire and its waypoint.
+		scene.Click(350.0f, 100.0f);
+		scene.Command(NodeCanvasAction::Delete);
+		CHECK(scene.Links() == 0);
+		scene.Command(NodeCanvasAction::Undo);
+		REQUIRE(scene.Links() == 1);
+		CHECK(scene.Data.Get<NodeCanvasLinkStyle>(linkOf())->Dashed);
+		CHECK(waypoints().size() == 1);
+	}
 }
 
 TEST_CASE("a wire's + asks for the insert menu with the wire", "[gui][nodecanvas][chrome]") {
@@ -237,71 +285,109 @@ TEST_CASE("a wire's + asks for the insert menu with the wire", "[gui][nodecanvas
 	CHECK(scene.Links() == 1);
 }
 
-TEST_CASE("a slider drags, a toggle flips and a dropdown picks", "[gui][nodecanvas][chrome]") {
-	Scene scene;
-	// High on the canvas, so the dropdown's options open inside it.
-	const Entity node = HandMadeNode(scene, "made", 50.0f, 20.0f);
-	const Entity slider = Widget(scene, node, NodeWidgetKind::Slider, "amount");
-	const Entity toggle = Widget(scene, node, NodeWidgetKind::Toggle, "on");
-	const Entity choice = Widget(scene, node, NodeWidgetKind::Dropdown, "mode");
-	NodeCanvasWidget options = *scene.Data.Get<NodeCanvasWidget>(choice);
-	options.Options = "soft\nhard\nsharp";
-	scene.Data.Set(choice, options);
-	scene.Rebuild();
+TEST_CASE("node widgets drag, flip, pick, scrub and commit typed text", "[gui][nodecanvas][chrome]") {
+	SECTION("a slider drags, a toggle flips and a dropdown picks") {
+		Scene scene;
+		// High on the canvas, so the dropdown's options open inside it.
+		const Entity node = HandMadeNode(scene, "made", 50.0f, 20.0f);
+		const Entity slider = Widget(scene, node, NodeWidgetKind::Slider, "amount");
+		const Entity toggle = Widget(scene, node, NodeWidgetKind::Toggle, "on");
+		const Entity choice = Widget(scene, node, NodeWidgetKind::Dropdown, "mode");
+		NodeCanvasWidget options = *scene.Data.Get<NodeCanvasWidget>(choice);
+		options.Options = "soft\nhard\nsharp";
+		scene.Data.Set(choice, options);
+		scene.Rebuild();
 
-	const engine::core::Rect sliderBounds{
-		Where(scene, slider).AbsolutePosition,
-		Where(scene, slider).AbsolutePosition + Where(scene, slider).AbsoluteSize
-	};
-	const engine::core::Rect track = NodeCanvasSliderTrack(sliderBounds);
-	scene.Drag(Vector2{track.Min.X + 2.0f, track.Center().Y}, Vector2{track.Max.X + 40.0f, track.Center().Y});
-	CHECK(scene.Data.Get<NodeCanvasWidget>(slider)->Value == Approx(1.0));
-	CHECK(scene.Data.Get<Element>(node)->Position.X.Offset == Approx(50.0f));
-	scene.Rebuild();
-	CHECK(scene.Data.Get<Label>(slider)->Text == "1.00");
+		const engine::core::Rect sliderBounds{
+			Where(scene, slider).AbsolutePosition,
+			Where(scene, slider).AbsolutePosition + Where(scene, slider).AbsoluteSize
+		};
+		const engine::core::Rect track = NodeCanvasSliderTrack(sliderBounds);
+		scene.Drag(
+			Vector2{track.Min.X + 2.0f, track.Center().Y}, Vector2{track.Max.X + 40.0f, track.Center().Y}
+		);
+		CHECK(scene.Data.Get<NodeCanvasWidget>(slider)->Value == Approx(1.0));
+		CHECK(scene.Data.Get<Element>(node)->Position.X.Offset == Approx(50.0f));
+		scene.Rebuild();
+		CHECK(scene.Data.Get<Label>(slider)->Text == "1.00");
 
-	scene.Click(Centre(scene, toggle).X + 80.0f, Centre(scene, toggle).Y);
-	CHECK(scene.Data.Get<NodeCanvasWidget>(toggle)->Checked);
-	// A toggle never takes the keyboard.
-	CHECK(FocusedTextBox(scene.Data) == NULL_ENTITY);
+		scene.Click(Centre(scene, toggle).X + 80.0f, Centre(scene, toggle).Y);
+		CHECK(scene.Data.Get<NodeCanvasWidget>(toggle)->Checked);
+		// A toggle never takes the keyboard.
+		CHECK(FocusedTextBox(scene.Data) == NULL_ENTITY);
 
-	scene.Click(Centre(scene, choice).X + 60.0f, Centre(scene, choice).Y);
-	REQUIRE(scene.Route.NodeMenu().Widget == choice);
-	scene.Rebuild();
-	CHECK(HasText(scene, "sharp"));
-	const Vector2 third = NodeCanvasMenuRow(scene.Data, choice, 2).Center();
-	scene.Click(third.X, third.Y);
-	CHECK(scene.Data.Get<NodeCanvasWidget>(choice)->Text == "sharp");
-	CHECK(scene.Route.NodeMenu().Canvas == NULL_ENTITY);
-}
+		scene.Click(Centre(scene, choice).X + 60.0f, Centre(scene, choice).Y);
+		REQUIRE(scene.Route.NodeMenu().Widget == choice);
+		scene.Rebuild();
+		CHECK(HasText(scene, "sharp"));
+		const Vector2 third = NodeCanvasMenuRow(scene.Data, choice, 2).Center();
+		scene.Click(third.X, third.Y);
+		CHECK(scene.Data.Get<NodeCanvasWidget>(choice)->Text == "sharp");
+		CHECK(scene.Route.NodeMenu().Canvas == NULL_ENTITY);
+	}
 
-TEST_CASE("typed widget text commits into the value it edits", "[gui][nodecanvas][chrome]") {
-	NodeCanvasWidget number;
-	number.Kind = NodeWidgetKind::Number;
-	number.Minimum = 0.0;
-	number.Maximum = 10.0;
-	number.Step = 0.5;
-	CHECK(CommitNodeCanvasWidgetText(number, " 3.3 "));
-	CHECK(number.Value == Approx(3.5));
-	CHECK(CommitNodeCanvasWidgetText(number, "40"));
-	CHECK(number.Value == Approx(10.0));
-	CHECK_FALSE(CommitNodeCanvasWidgetText(number, "abc"));
-	CHECK(number.Value == Approx(10.0));
+	SECTION("typed widget text commits into the value it edits") {
+		NodeCanvasWidget number;
+		number.Kind = NodeWidgetKind::Number;
+		number.Minimum = 0.0;
+		number.Maximum = 10.0;
+		number.Step = 0.5;
+		CHECK(CommitNodeCanvasWidgetText(number, " 3.3 "));
+		CHECK(number.Value == Approx(3.5));
+		CHECK(CommitNodeCanvasWidgetText(number, "40"));
+		CHECK(number.Value == Approx(10.0));
+		CHECK_FALSE(CommitNodeCanvasWidgetText(number, "abc"));
+		CHECK(number.Value == Approx(10.0));
 
-	NodeCanvasWidget colour;
-	colour.Kind = NodeWidgetKind::Color;
-	CHECK(CommitNodeCanvasWidgetText(colour, "#FF8000"));
-	CHECK(colour.Color.G == Approx(128.0f / 255.0f));
-	CHECK(FormatNodeCanvasWidget(colour) == "#FF8000");
-	CHECK(CommitNodeCanvasWidgetText(colour, "0, 255, 0"));
-	CHECK(colour.Color.G == Approx(1.0f));
+		NodeCanvasWidget colour;
+		colour.Kind = NodeWidgetKind::Color;
+		CHECK(CommitNodeCanvasWidgetText(colour, "#FF8000"));
+		CHECK(colour.Color.G == Approx(128.0f / 255.0f));
+		CHECK(FormatNodeCanvasWidget(colour) == "#FF8000");
+		CHECK(CommitNodeCanvasWidgetText(colour, "0, 255, 0"));
+		CHECK(colour.Color.G == Approx(1.0f));
 
-	NodeCanvasWidget choice;
-	choice.Kind = NodeWidgetKind::Dropdown;
-	choice.Options = "a\nb";
-	CHECK(FormatNodeCanvasWidget(choice) == "a");
-	CHECK_FALSE(CommitNodeCanvasWidgetText(choice, "c"));
-	CHECK(CommitNodeCanvasWidgetText(choice, "b"));
+		NodeCanvasWidget choice;
+		choice.Kind = NodeWidgetKind::Dropdown;
+		choice.Options = "a\nb";
+		CHECK(FormatNodeCanvasWidget(choice) == "a");
+		CHECK_FALSE(CommitNodeCanvasWidgetText(choice, "c"));
+		CHECK(CommitNodeCanvasWidgetText(choice, "b"));
+	}
+
+	SECTION("a number scrubs with a drag and still types") {
+		Scene scene;
+		const Entity node = HandMadeNode(scene, "made", 50.0f, 20.0f);
+		const Entity number = Widget(scene, node, NodeWidgetKind::Number, "count");
+		scene.Rebuild();
+		const Vector2 at = Centre(scene, number) + Vector2{40.0f, 0.0f};
+		// Range 0 to 1: a two-hundredth a pixel.
+		scene.Drag(at, at + Vector2{40.0f, 0.0f});
+		CHECK(scene.Data.Get<NodeCanvasWidget>(number)->Value == Approx(0.2));
+		CHECK(scene.Data.Get<Element>(node)->Position.X.Offset == Approx(50.0f));
+		// The field kept the keyboard; letting go of it keeps the scrubbed value.
+		scene.Click(500.0f, 380.0f);
+		scene.Rebuild();
+		CHECK(scene.Data.Get<NodeCanvasWidget>(number)->Value == Approx(0.2));
+		CHECK(scene.Data.Get<Label>(number)->Text == "0.20");
+	}
+
+	SECTION("a dropdown near the canvas bottom opens upward") {
+		Scene scene;
+		const Entity node = HandMadeNode(scene, "low", 50.0f, 300.0f);
+		const Entity choice = Widget(scene, node, NodeWidgetKind::Dropdown, "mode");
+		NodeCanvasWidget options = *scene.Data.Get<NodeCanvasWidget>(choice);
+		options.Options = "a\nb\nc";
+		scene.Data.Set(choice, options);
+		scene.Rebuild();
+		const float top = Where(scene, choice).AbsolutePosition.Y;
+		CHECK(NodeCanvasMenuRow(scene.Data, choice, 2).Max.Y <= top);
+		scene.Click(Centre(scene, choice).X + 60.0f, Centre(scene, choice).Y);
+		REQUIRE(scene.Route.NodeMenu().Widget == choice);
+		const Vector2 last = NodeCanvasMenuRow(scene.Data, choice, 2).Center();
+		scene.Click(last.X, last.Y);
+		CHECK(scene.Data.Get<NodeCanvasWidget>(choice)->Text == "c");
+	}
 }
 
 TEST_CASE("every built-in icon draws and an unknown name does not", "[gui][nodecanvas][chrome]") {
@@ -315,86 +401,6 @@ TEST_CASE("every built-in icon draws and an unknown name does not", "[gui][nodec
 	}
 	DrawList none;
 	CHECK_FALSE(EmitNodeCanvasIcon(none, DrawCommand{}, "no such icon", engine::core::Rect{}, 1.5f));
-}
-
-TEST_CASE("waypoint edits undo, and undo brings a wire back with its look", "[gui][nodecanvas][chrome]") {
-	Scene scene;
-	scene.Link();
-	const auto linkOf = [&]() {
-		Entity found;
-		scene.Data.EachChild(scene.Canvas, [&](Entity child) {
-			if (scene.Data.Get<NodeCanvasLink>(child) != nullptr) found = child;
-		});
-		return found;
-	};
-	const auto waypoints = [&]() {
-		std::vector<Vector2> points;
-		scene.Data.EachChild(linkOf(), [&](Entity child) {
-			if (const NodeCanvasWaypoint *point = scene.Data.Get<NodeCanvasWaypoint>(child)) {
-				points.push_back(point->Position);
-			}
-		});
-		return points;
-	};
-	NodeCanvasLinkStyle look = *scene.Data.Get<NodeCanvasLinkStyle>(linkOf());
-	look.ShowInsertButton = false;
-	look.Dashed = true;
-	scene.Data.Set(linkOf(), look);
-
-	scene.Click(180.0f, 75.0f, Keys{.Alt = true});
-	REQUIRE(waypoints().size() == 1);
-	scene.Drag({180.0f, 75.0f}, {200.0f, 250.0f});
-	REQUIRE(waypoints().front().Y == Approx(250.0f));
-	scene.Command(NodeCanvasAction::Undo);
-	CHECK(waypoints().front().Y == Approx(75.0f).margin(1.0f));
-	scene.Command(NodeCanvasAction::Undo);
-	CHECK(waypoints().empty());
-	scene.Command(NodeCanvasAction::Redo);
-	CHECK(waypoints().size() == 1);
-	CHECK(scene.Data.Get<NodeCanvasLinkStyle>(linkOf())->Dashed);
-
-	// Deleting the sink takes its wire; undo brings back the dashed wire and its waypoint.
-	scene.Click(350.0f, 100.0f);
-	scene.Command(NodeCanvasAction::Delete);
-	CHECK(scene.Links() == 0);
-	scene.Command(NodeCanvasAction::Undo);
-	REQUIRE(scene.Links() == 1);
-	CHECK(scene.Data.Get<NodeCanvasLinkStyle>(linkOf())->Dashed);
-	CHECK(waypoints().size() == 1);
-}
-
-TEST_CASE("a number scrubs with a drag and still types", "[gui][nodecanvas][chrome]") {
-	Scene scene;
-	const Entity node = HandMadeNode(scene, "made", 50.0f, 20.0f);
-	const Entity number = Widget(scene, node, NodeWidgetKind::Number, "count");
-	scene.Rebuild();
-	const Vector2 at = Centre(scene, number) + Vector2{40.0f, 0.0f};
-	// Range 0 to 1: a two-hundredth a pixel.
-	scene.Drag(at, at + Vector2{40.0f, 0.0f});
-	CHECK(scene.Data.Get<NodeCanvasWidget>(number)->Value == Approx(0.2));
-	CHECK(scene.Data.Get<Element>(node)->Position.X.Offset == Approx(50.0f));
-	// The field kept the keyboard; letting go of it keeps the scrubbed value.
-	scene.Click(500.0f, 380.0f);
-	scene.Rebuild();
-	CHECK(scene.Data.Get<NodeCanvasWidget>(number)->Value == Approx(0.2));
-	CHECK(scene.Data.Get<Label>(number)->Text == "0.20");
-}
-
-TEST_CASE("a dropdown near the canvas bottom opens upward", "[gui][nodecanvas][chrome]") {
-	Scene scene;
-	const Entity node = HandMadeNode(scene, "low", 50.0f, 300.0f);
-	const Entity choice = Widget(scene, node, NodeWidgetKind::Dropdown, "mode");
-	NodeCanvasWidget options = *scene.Data.Get<NodeCanvasWidget>(choice);
-	options.Options = "a\nb\nc";
-	scene.Data.Set(choice, options);
-	scene.Rebuild();
-	const float top = Where(scene, choice).AbsolutePosition.Y;
-	CHECK(NodeCanvasMenuRow(scene.Data, choice, 2).Max.Y <= top);
-	scene.Click(Centre(scene, choice).X + 60.0f, Centre(scene, choice).Y);
-	REQUIRE(scene.Route.NodeMenu().Widget == choice);
-	const Vector2 last = NodeCanvasMenuRow(scene.Data, choice, 2).Center();
-	scene.Click(last.X, last.Y);
-	CHECK(scene.Data.Get<NodeCanvasWidget>(choice)->Text == "c");
 }
 
 TEST_CASE(

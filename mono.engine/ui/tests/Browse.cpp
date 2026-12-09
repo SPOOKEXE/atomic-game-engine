@@ -68,152 +68,165 @@ namespace {
 	};
 }
 
-TEST_CASE("a suffix filter is case-insensitive", "[studio][browse]") {
-	const std::vector<std::string> games{".agame"};
+TEST_CASE(
+	"a filter is case-insensitive, hides other files and hidden entries, and never hides folders",
+	"[studio][browse]"
+) {
+	SECTION("a suffix filter is case-insensitive") {
+		const std::vector<std::string> games{".agame"};
 
-	CHECK(MatchesExtension("world.agame", games));
+		CHECK(MatchesExtension("world.agame", games));
 
-	// A file is not case-sensitive about what it is, and a filter that hid
-	// this would hide the file somebody is looking straight at.
-	CHECK(MatchesExtension("World.AGAME", games));
-	CHECK(MatchesExtension("World.AGame", games));
+		// A file is not case-sensitive about what it is, and a filter that hid
+		// this would hide the file somebody is looking straight at.
+		CHECK(MatchesExtension("World.AGAME", games));
+		CHECK(MatchesExtension("World.AGame", games));
 
-	CHECK_FALSE(MatchesExtension("world.txt", games));
-	CHECK_FALSE(MatchesExtension("agame", games));
-}
-
-TEST_CASE("an empty filter matches everything", "[studio][browse]") {
-	CHECK(MatchesExtension("anything.at.all", {}));
-	CHECK(MatchesExtension("no-suffix", {}));
-}
-
-TEST_CASE("directories come first, then files, each by name", "[studio][browse]") {
-	Tree tree;
-	tree.File("zebra.agame");
-	tree.File("apple.agame");
-	tree.Directory("Middle");
-	tree.Directory("alpha");
-
-	const Listing listing = BrowseDirectory(tree.Root);
-
-	REQUIRE(listing.Entries.size() == 4);
-	CHECK(listing.Entries[0].Directory);
-	CHECK(listing.Entries[1].Directory);
-	CHECK_FALSE(listing.Entries[2].Directory);
-	CHECK_FALSE(listing.Entries[3].Directory);
-
-	// Case-insensitive: sorting by raw bytes puts every capital before every
-	// lowercase, which reads as an unsorted list.
-	CHECK(listing.Entries[0].Name == "alpha");
-	CHECK(listing.Entries[1].Name == "Middle");
-	CHECK(listing.Entries[2].Name == "apple.agame");
-	CHECK(listing.Entries[3].Name == "zebra.agame");
-}
-
-TEST_CASE("mixed-case names use the displayed name to break equal sort keys", "[studio][browse]") {
-	Tree tree;
-	tree.Directory("alpha");
-	tree.Directory("Alpha");
-	tree.File("beta.agame");
-	tree.File("Beta.agame");
-
-	const Listing listing = BrowseDirectory(tree.Root);
-
-	// A filesystem that folds case cannot hold both fixture names. The ordering
-	// contract is exercised wherever the operating system can represent it.
-	if (listing.Entries.size() != 4) {
-		SKIP("filesystem does not preserve names that differ only by case");
+		CHECK_FALSE(MatchesExtension("world.txt", games));
+		CHECK_FALSE(MatchesExtension("agame", games));
 	}
 
-	REQUIRE(listing.Entries.size() == 4);
-	CHECK(listing.Entries[0].Name == "Alpha");
-	CHECK(listing.Entries[1].Name == "alpha");
-	CHECK(listing.Entries[2].Name == "Beta.agame");
-	CHECK(listing.Entries[3].Name == "beta.agame");
+	SECTION("an empty filter matches everything") {
+		CHECK(MatchesExtension("anything.at.all", {}));
+		CHECK(MatchesExtension("no-suffix", {}));
+	}
+
+	SECTION("a filter hides other files but never hides folders") {
+		Tree tree;
+		tree.File("keep.agame");
+		tree.File("drop.txt");
+		tree.Directory("folder");
+
+		const Listing listing = BrowseDirectory(tree.Root, {".agame"});
+
+		CHECK(Tree::Has(listing, "keep.agame"));
+		CHECK_FALSE(Tree::Has(listing, "drop.txt"));
+
+		// Filtering folders out would leave no way to reach a folder containing
+		// what you are looking for, which is most of what browsing is.
+		CHECK(Tree::Has(listing, "folder"));
+	}
+
+	SECTION("hidden entries are left out") {
+		Tree tree;
+		tree.File("visible.agame");
+		tree.File(".hidden.agame");
+		tree.Directory(".git");
+
+		const Listing listing = BrowseDirectory(tree.Root);
+
+		CHECK(Tree::Has(listing, "visible.agame"));
+		CHECK_FALSE(Tree::Has(listing, ".hidden.agame"));
+		CHECK_FALSE(Tree::Has(listing, ".git"));
+	}
 }
 
-TEST_CASE("a filter hides other files but never hides folders", "[studio][browse]") {
-	Tree tree;
-	tree.File("keep.agame");
-	tree.File("drop.txt");
-	tree.Directory("folder");
+TEST_CASE(
+	"directories come first, then files by name, ties broken by the displayed name", "[studio][browse]"
+) {
+	SECTION("directories come first, then files, each by name") {
+		Tree tree;
+		tree.File("zebra.agame");
+		tree.File("apple.agame");
+		tree.Directory("Middle");
+		tree.Directory("alpha");
 
-	const Listing listing = BrowseDirectory(tree.Root, {".agame"});
+		const Listing listing = BrowseDirectory(tree.Root);
 
-	CHECK(Tree::Has(listing, "keep.agame"));
-	CHECK_FALSE(Tree::Has(listing, "drop.txt"));
+		REQUIRE(listing.Entries.size() == 4);
+		CHECK(listing.Entries[0].Directory);
+		CHECK(listing.Entries[1].Directory);
+		CHECK_FALSE(listing.Entries[2].Directory);
+		CHECK_FALSE(listing.Entries[3].Directory);
 
-	// Filtering folders out would leave no way to reach a folder containing
-	// what you are looking for, which is most of what browsing is.
-	CHECK(Tree::Has(listing, "folder"));
+		// Case-insensitive: sorting by raw bytes puts every capital before every
+		// lowercase, which reads as an unsorted list.
+		CHECK(listing.Entries[0].Name == "alpha");
+		CHECK(listing.Entries[1].Name == "Middle");
+		CHECK(listing.Entries[2].Name == "apple.agame");
+		CHECK(listing.Entries[3].Name == "zebra.agame");
+	}
+
+	SECTION("mixed-case names use the displayed name to break equal sort keys") {
+		Tree tree;
+		tree.Directory("alpha");
+		tree.Directory("Alpha");
+		tree.File("beta.agame");
+		tree.File("Beta.agame");
+
+		const Listing listing = BrowseDirectory(tree.Root);
+
+		// A filesystem that folds case cannot hold both fixture names. The ordering
+		// contract is exercised wherever the operating system can represent it.
+		if (listing.Entries.size() != 4) {
+			SKIP("filesystem does not preserve names that differ only by case");
+		}
+
+		REQUIRE(listing.Entries.size() == 4);
+		CHECK(listing.Entries[0].Name == "Alpha");
+		CHECK(listing.Entries[1].Name == "alpha");
+		CHECK(listing.Entries[2].Name == "Beta.agame");
+		CHECK(listing.Entries[3].Name == "beta.agame");
+	}
 }
 
-TEST_CASE("hidden entries are left out", "[studio][browse]") {
-	Tree tree;
-	tree.File("visible.agame");
-	tree.File(".hidden.agame");
-	tree.Directory(".git");
+TEST_CASE(
+	"a path resolves to the folder to list, with its parent, or says it is missing", "[studio][browse]"
+) {
+	SECTION("pointing at a file lists the folder it is in") {
+		Tree tree;
+		const std::filesystem::path game = tree.File("world.agame");
+		tree.File("other.agame");
 
-	const Listing listing = BrowseDirectory(tree.Root);
+		// The dialog opens on whatever path the game already has, and that path
+		// names a file. Refusing would make Save As unusable on a saved game.
+		const Listing listing = BrowseDirectory(game);
 
-	CHECK(Tree::Has(listing, "visible.agame"));
-	CHECK_FALSE(Tree::Has(listing, ".hidden.agame"));
-	CHECK_FALSE(Tree::Has(listing, ".git"));
-}
+		CHECK(listing.Error.empty());
+		CHECK(Tree::Has(listing, "world.agame"));
+		CHECK(Tree::Has(listing, "other.agame"));
+	}
 
-TEST_CASE("pointing at a file lists the folder it is in", "[studio][browse]") {
-	Tree tree;
-	const std::filesystem::path game = tree.File("world.agame");
-	tree.File("other.agame");
+	SECTION("a bare filename lists the working folder") {
+		const Listing listing = BrowseDirectory("Untitled.agame");
+		std::error_code code;
+		const std::filesystem::path working =
+			std::filesystem::weakly_canonical(std::filesystem::current_path(code), code);
 
-	// The dialog opens on whatever path the game already has, and that path
-	// names a file. Refusing would make Save As unusable on a saved game.
-	const Listing listing = BrowseDirectory(game);
+		REQUIRE_FALSE(code);
+		CHECK(listing.Error.empty());
+		CHECK(listing.Directory == working);
+	}
 
-	CHECK(listing.Error.empty());
-	CHECK(Tree::Has(listing, "world.agame"));
-	CHECK(Tree::Has(listing, "other.agame"));
-}
+	SECTION("a folder that is not there says so rather than looking empty") {
+		Tree tree;
+		const Listing listing = BrowseDirectory(tree.Root / "nope" / "nowhere");
 
-TEST_CASE("a bare filename lists the working folder", "[studio][browse]") {
-	const Listing listing = BrowseDirectory("Untitled.agame");
-	std::error_code code;
-	const std::filesystem::path working =
-		std::filesystem::weakly_canonical(std::filesystem::current_path(code), code);
+		// An empty listing and a failed listing look identical to a person unless
+		// one of them says why.
+		CHECK(listing.Entries.empty());
+		CHECK_FALSE(listing.Error.empty());
+	}
 
-	REQUIRE_FALSE(code);
-	CHECK(listing.Error.empty());
-	CHECK(listing.Directory == working);
-}
+	SECTION("a listing knows its parent, and a root has none") {
+		Tree tree;
+		tree.Directory("child");
 
-TEST_CASE("a folder that is not there says so rather than looking empty", "[studio][browse]") {
-	Tree tree;
-	const Listing listing = BrowseDirectory(tree.Root / "nope" / "nowhere");
+		const Listing listing = BrowseDirectory(tree.Root / "child");
+		CHECK_FALSE(listing.Parent.empty());
 
-	// An empty listing and a failed listing look identical to a person unless
-	// one of them says why.
-	CHECK(listing.Entries.empty());
-	CHECK_FALSE(listing.Error.empty());
-}
+		// At a filesystem root `parent_path()` returns the root again, so a caller
+		// comparing them itself is a caller that will forget to - hence the field.
+		const Listing top = BrowseDirectory(tree.Root.root_path());
+		CHECK(top.Parent.empty());
+	}
 
-TEST_CASE("a listing knows its parent, and a root has none", "[studio][browse]") {
-	Tree tree;
-	tree.Directory("child");
+	SECTION("an empty path lists somewhere rather than failing") {
+		const Listing listing = BrowseDirectory(std::filesystem::path{});
 
-	const Listing listing = BrowseDirectory(tree.Root / "child");
-	CHECK_FALSE(listing.Parent.empty());
-
-	// At a filesystem root `parent_path()` returns the root again, so a caller
-	// comparing them itself is a caller that will forget to - hence the field.
-	const Listing top = BrowseDirectory(tree.Root.root_path());
-	CHECK(top.Parent.empty());
-}
-
-TEST_CASE("an empty path lists somewhere rather than failing", "[studio][browse]") {
-	const Listing listing = BrowseDirectory(std::filesystem::path{});
-
-	// The working directory. A dialog opened before anything has a path has to
-	// land somewhere a person recognises.
-	CHECK(listing.Error.empty());
-	CHECK_FALSE(listing.Directory.empty());
+		// The working directory. A dialog opened before anything has a path has to
+		// land somewhere a person recognises.
+		CHECK(listing.Error.empty());
+		CHECK_FALSE(listing.Directory.empty());
+	}
 }

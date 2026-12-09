@@ -154,6 +154,7 @@ Examples: `just build engine_ecs`, `just ccache 20G`, and
 |---|---|
 | `test [args...]` | Run suites affected by the current change. |
 | `test-fast [args...]` | Run the `TEST_TIER("fast")` smoke suites, without GPU cases. Use while writing a feature. |
+| `test-e2e [args...]` | Run the `TEST_TIER("e2e")` end-to-end suites, GPU and `[slow]` cases included. |
 | `test-pre-commit [args...]` | Run every suite without GPU or `[slow]` cases. Use before each commit. |
 | `test-pr [args...]` | Run every suite with headless GPU cases, without `[slow]` cases. |
 | `test-slow [args...]` | Run only the `[slow]` cases, GPU included. |

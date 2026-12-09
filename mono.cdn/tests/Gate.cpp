@@ -58,46 +58,29 @@ namespace {
 	}
 }
 
-TEST_CASE("the gate admits a bundle the grant names", "[cdn][gate]") {
+TEST_CASE("the gate admits only what a live grant from its key names", "[cdn][gate]") {
 	const cdn::Gate gate{Key()};
 	const auto token = Token(Key());
 
 	CHECK(gate.Admits(token, Bundle("terrain"), NOW));
 	CHECK(gate.Admits(token, Bundle("characters"), NOW));
-}
-
-TEST_CASE("the gate refuses a bundle outside the grant", "[cdn][gate]") {
-	const cdn::Gate gate{Key()};
-	const auto token = Token(Key());
 
 	// A valid grant asking for content it was not given. The origin has no way
 	// to widen it and no reason to want one.
 	CHECK_FALSE(gate.Admits(token, Bundle("someone else's content"), NOW));
 	CHECK_FALSE(gate.Admits(token, ContentHash{}, NOW));
-}
 
-TEST_CASE("the gate refuses a token from another key", "[cdn][gate]") {
-	const cdn::Gate gate{Key(1)};
+	// A token from another key.
 	const auto foreign = Token(Key(200));
-
 	CHECK_FALSE(gate.Admits(foreign, Bundle("terrain"), NOW));
-}
 
-TEST_CASE("the gate refuses an expired token", "[cdn][gate]") {
-	const cdn::Gate gate{Key()};
-	const auto token = Token(Key());
-
+	// An expired token, refused from the expiry second on.
 	CHECK(gate.Admits(token, Bundle("terrain"), EXPIRY - 1));
 	CHECK_FALSE(gate.Admits(token, Bundle("terrain"), EXPIRY));
 	CHECK_FALSE(gate.Admits(token, Bundle("terrain"), EXPIRY + 100'000));
-}
 
-TEST_CASE("the gate refuses a tampered or empty token", "[cdn][gate]") {
-	const cdn::Gate gate{Key()};
-	const auto token = Token(Key());
-
+	// A tampered or empty token.
 	CHECK_FALSE(gate.Admits({}, Bundle("terrain"), NOW));
-
 	auto edited = token;
 	edited[edited.size() / 2] =
 		static_cast<std::byte>(static_cast<uint8_t>(edited[edited.size() / 2]) ^ 0x01);

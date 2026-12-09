@@ -64,7 +64,7 @@ namespace {
 	}
 }
 
-TEST_CASE("a decoder is picked from the bytes, not from a name", "[client][sounds]") {
+TEST_CASE("a decoder is picked from the bytes and a catalogue holds only keyed sounds", "[client][sounds]") {
 	// The name is what a publisher typed and the content is what arrived, and
 	// the two disagree the first time somebody renames a file.
 	const std::vector<std::byte> nothing;
@@ -75,9 +75,8 @@ TEST_CASE("a decoder is picked from the bytes, not from a name", "[client][sound
 		reinterpret_cast<const std::byte *>(text), reinterpret_cast<const std::byte *>(text) + sizeof(text)
 	);
 	CHECK_FALSE(DecodeAudio(prose).has_value());
-}
 
-TEST_CASE("a catalogue refuses what it cannot key or hold", "[client][sounds]") {
+	// A catalogue refuses what it cannot key or hold.
 	SoundCatalogue catalogue;
 
 	CHECK_FALSE(catalogue.Add(Name(), Tone()));
@@ -94,14 +93,32 @@ TEST_CASE("a catalogue refuses what it cannot key or hold", "[client][sounds]") 
 	CHECK(catalogue.Find(Name("audio/other.mp3")) == nullptr);
 }
 
-TEST_CASE("a playing sound opens a voice", "[client][sounds]") {
-	Store store("sounds_test.play");
+TEST_CASE("a sound's voice follows its row from arrival to destruction", "[client][sounds]") {
+	Store store("sounds_test.lifecycle");
 	AudioMixer mixer;
 	SoundStage stage;
 
-	const Entity sound = NewSound(store, "audio/track.mp3");
-	stage.Sync(store, mixer, With("audio/track.mp3"), EAR, mixer.Format().SampleRate);
+	SoundCatalogue catalogue;
+	REQUIRE(catalogue.Add(Name("audio/track.mp3"), Tone()));
+	REQUIRE(catalogue.Add(Name("audio/two.mp3"), Tone()));
+	const auto sync = [&](const SoundCatalogue &with) {
+		stage.Sync(store, mixer, with, EAR, mixer.Format().SampleRate);
+	};
 
+	// A sound that is not playing has no voice.
+	const Entity sound = NewSound(store, "audio/track.mp3", false);
+	sync(catalogue);
+	CHECK(stage.Count() == 0);
+
+	// Playing, with the asset still streaming: not an error and not a refusal.
+	// The row keeps asking, and the frame the asset lands is the frame it
+	// starts.
+	store.GetMutable<engine::scene::Sound>(sound)->Playing = true;
+	const SoundCatalogue nothing;
+	sync(nothing);
+	CHECK(stage.Count() == 0);
+
+	sync(catalogue);
 	CHECK(stage.Count() == 1);
 	const Voice *voice = stage.Find(sound);
 	REQUIRE(voice != nullptr);
@@ -112,128 +129,42 @@ TEST_CASE("a playing sound opens a voice", "[client][sounds]") {
 	// the world. Under a service it is heard everywhere at one level, which is
 	// the case a music track is.
 	CHECK_FALSE(voice->Placement.IsValid());
-}
+	const engine::audio::NodeId unplaced = voice->Player;
 
-TEST_CASE("a sound whose asset has not arrived waits", "[client][sounds]") {
-	Store store("sounds_test.waiting");
-	AudioMixer mixer;
-	SoundStage stage;
-
-	const Entity sound = NewSound(store, "audio/track.mp3");
-
-	// An empty catalogue: the content is still streaming. Not an error and not
-	// a refusal - the row keeps asking, and the frame the asset lands is the
-	// frame it starts.
-	const SoundCatalogue nothing;
-	stage.Sync(store, mixer, nothing, EAR, mixer.Format().SampleRate);
-	CHECK(stage.Count() == 0);
-
-	stage.Sync(store, mixer, With("audio/track.mp3"), EAR, mixer.Format().SampleRate);
-	CHECK(stage.Find(sound) != nullptr);
-}
-
-TEST_CASE("a sound that is not playing has no voice", "[client][sounds]") {
-	Store store("sounds_test.silent");
-	AudioMixer mixer;
-	SoundStage stage;
-
-	const Entity sound = NewSound(store, "audio/track.mp3", false);
-	const SoundCatalogue catalogue = With("audio/track.mp3");
-
-	stage.Sync(store, mixer, catalogue, EAR, mixer.Format().SampleRate);
-	CHECK(stage.Count() == 0);
-
-	store.GetMutable<engine::scene::Sound>(sound)->Playing = true;
-	stage.Sync(store, mixer, catalogue, EAR, mixer.Format().SampleRate);
-	CHECK(stage.Count() == 1);
-
-	// And stopping releases the nodes rather than leaving a silent player
-	// walking a buffer forever.
-	store.GetMutable<engine::scene::Sound>(sound)->Playing = false;
-	stage.Sync(store, mixer, catalogue, EAR, mixer.Format().SampleRate);
-	CHECK(stage.Count() == 0);
-}
-
-TEST_CASE("a sound inside a part is positional", "[client][sounds]") {
-	// The whole of the parent rule, arriving where it is acted on: a sound
-	// inside something with a place in the world gets an emitter and falls off
-	// from that thing's position.
-	Store store("sounds_test.positional");
-	AudioMixer mixer;
-	SoundStage stage;
-
-	const Entity part = MakePart(store, PartDesc{});
-	const Entity sound = NewSound(store, "audio/track.mp3");
-	REQUIRE(store.SetParent(sound, part));
-
-	stage.Sync(store, mixer, With("audio/track.mp3"), EAR, mixer.Format().SampleRate);
-
-	const Voice *voice = stage.Find(sound);
-	REQUIRE(voice != nullptr);
-	CHECK(voice->Placement.IsValid());
-}
-
-TEST_CASE("reparenting between a service and a part rebuilds the chain", "[client][sounds]") {
-	Store store("sounds_test.reparent");
-	AudioMixer mixer;
-	SoundStage stage;
-	const SoundCatalogue catalogue = With("audio/track.mp3");
-
-	const Entity sound = NewSound(store, "audio/track.mp3");
-	stage.Sync(store, mixer, catalogue, EAR, mixer.Format().SampleRate);
-	const engine::audio::NodeId first = stage.Find(sound)->Player;
-	CHECK_FALSE(stage.Find(sound)->Placement.IsValid());
-
+	// Inside a part it is positional. A different chain shape, so a rebuild
+	// rather than a repoint: the emitter has to sit between the fader and the
+	// output and there is no command that inserts one.
 	const Entity part = MakePart(store, PartDesc{});
 	REQUIRE(store.SetParent(sound, part));
-	stage.Sync(store, mixer, catalogue, EAR, mixer.Format().SampleRate);
-
-	// A different chain shape, so a rebuild rather than a repoint - the
-	// emitter has to sit between the fader and the output and there is no
-	// command that inserts one.
+	sync(catalogue);
 	REQUIRE(stage.Find(sound) != nullptr);
 	CHECK(stage.Find(sound)->Placement.IsValid());
-	CHECK_FALSE(stage.Find(sound)->Player == first);
-}
+	CHECK_FALSE(stage.Find(sound)->Player == unplaced);
+	const engine::audio::NodeId placed = stage.Find(sound)->Player;
 
-TEST_CASE("changing SoundId rebuilds rather than repoints", "[client][sounds]") {
-	Store store("sounds_test.swap");
-	AudioMixer mixer;
-	SoundStage stage;
-
-	SoundCatalogue catalogue;
-	REQUIRE(catalogue.Add(Name("audio/one.mp3"), Tone()));
-	REQUIRE(catalogue.Add(Name("audio/two.mp3"), Tone()));
-
-	const Entity sound = NewSound(store, "audio/one.mp3");
-	stage.Sync(store, mixer, catalogue, EAR, mixer.Format().SampleRate);
-	const engine::audio::NodeId first = stage.Find(sound)->Player;
-
-	// `SetSound` rewinds, and somebody who wrote a different name meant a
-	// different sound rather than a seek.
+	// Changing SoundId rebuilds rather than repoints. `SetSound` rewinds, and
+	// somebody who wrote a different name meant a different sound rather than
+	// a seek.
 	store.GetMutable<engine::scene::Sound>(sound)->SoundId = Name("audio/two.mp3");
-	stage.Sync(store, mixer, catalogue, EAR, mixer.Format().SampleRate);
-
+	sync(catalogue);
 	REQUIRE(stage.Find(sound) != nullptr);
-	CHECK_FALSE(stage.Find(sound)->Player == first);
+	CHECK_FALSE(stage.Find(sound)->Player == placed);
 	CHECK(stage.Find(sound)->Sound == Name("audio/two.mp3"));
-}
 
-TEST_CASE("a destroyed sound takes its voice with it", "[client][sounds]") {
-	Store store("sounds_test.destroy");
-	AudioMixer mixer;
-	SoundStage stage;
-	const SoundCatalogue catalogue = With("audio/track.mp3");
+	// Stopping releases the nodes rather than leaving a silent player walking
+	// a buffer forever.
+	store.GetMutable<engine::scene::Sound>(sound)->Playing = false;
+	sync(catalogue);
+	CHECK(stage.Count() == 0);
 
-	const Entity sound = NewSound(store, "audio/track.mp3");
-	stage.Sync(store, mixer, catalogue, EAR, mixer.Format().SampleRate);
+	// And a destroyed sound takes its voice with it. Otherwise the mixer
+	// accumulates players walking buffers nothing references - a leak that is
+	// inaudible right up until it is not.
+	store.GetMutable<engine::scene::Sound>(sound)->Playing = true;
+	sync(catalogue);
 	REQUIRE(stage.Count() == 1);
-
 	store.Destroy(sound);
-	stage.Sync(store, mixer, catalogue, EAR, mixer.Format().SampleRate);
-
-	// Otherwise the mixer accumulates players walking buffers nothing
-	// references - a leak that is inaudible right up until it is not.
+	sync(catalogue);
 	CHECK(stage.Count() == 0);
 	CHECK(stage.Find(sound) == nullptr);
 }

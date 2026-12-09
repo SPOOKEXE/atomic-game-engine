@@ -46,7 +46,7 @@ TEST_CASE("a rigid chain swings down and keeps its length", "[deform]") {
 TEST_CASE("a full-strength anchor holds its particle on the target", "[deform]") {
 	ParticleSystem chain = Chain(3);
 	chain.InverseMasses[0] = 1.0f;
-	chain.Anchors.push_back({0, Vector3(5, 5, 5), 1.0f});
+	chain.Anchors.push_back({0, Vector3(5, 5, 5), 1.0f, {}});
 	chain.Step(1.0f / 60.0f, {}, {});
 	CHECK(Length(chain.Positions[0] - Vector3(5, 5, 5)) < 1e-5f);
 	CHECK(Length(chain.Previous[0] - Vector3(5, 5, 5)) < 1e-5f);
@@ -99,7 +99,7 @@ TEST_CASE("a volume constraint holds a tetrahedron up against gravity", "[deform
 
 TEST_CASE("a link past its tear stretch tears and stops holding", "[deform]") {
 	ParticleSystem chain = Chain(2);
-	chain.Anchors.push_back({1, Vector3(10, 0, 0), 1.0f});
+	chain.Anchors.push_back({1, Vector3(10, 0, 0), 1.0f, {}});
 	Settings settings;
 	settings.TearStretch = 1.5f;
 	settings.Gravity = Vector3();

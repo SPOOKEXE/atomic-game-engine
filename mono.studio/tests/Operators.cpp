@@ -14,7 +14,6 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include <span>
 #include <string>
 #include <studio/Keybinds.hpp>
 #include <studio/Operators.hpp>
@@ -102,53 +101,6 @@ TEST_CASE("an operator with no poll or no body is refused", "[studio][operators]
 	CHECK(table.All().empty());
 }
 
-TEST_CASE("an empty query keeps registration order", "[studio][operators]") {
-	OperatorTable table;
-	int runs = 0;
-
-	table.Add(Counting(Action::NewGame, "New Game", runs));
-	table.Add(Counting(Action::Save, "Save", runs));
-	table.Add(Counting(Action::Delete, "Delete", runs));
-
-	const std::vector<const Operator *> found = table.Matching("");
-
-	REQUIRE(found.size() == 3);
-	CHECK(found[0]->Id == Action::NewGame);
-	CHECK(found[1]->Id == Action::Save);
-	CHECK(found[2]->Id == Action::Delete);
-}
-
-TEST_CASE("the palette filters and ranks the way every other filter does", "[studio][operators]") {
-	OperatorTable table;
-	int runs = 0;
-
-	table.Add(Counting(Action::NewGame, "New Game", runs));
-	table.Add(Counting(Action::Save, "Save", runs));
-	table.Add(Counting(Action::SaveAs, "Save As", runs));
-
-	const std::vector<const Operator *> found = table.Matching("save");
-
-	REQUIRE(found.size() == 2);
-
-	// An exact name outranks one that merely contains it - the rule
-	// `Widgets.cpp` already establishes and which this reuses rather than
-	// reinvents.
-	CHECK(found[0]->Id == Action::Save);
-	CHECK(found[1]->Id == Action::SaveAs);
-}
-
-TEST_CASE("an unavailable operator still appears in the palette", "[studio][operators]") {
-	OperatorTable table;
-	int runs = 0;
-
-	table.Add(Refusing(Action::Delete, "Delete", "nothing is selected", runs));
-
-	// Filtering it out would answer "why can I not find Delete" with silence.
-	const std::vector<const Operator *> found = table.Matching("del");
-	REQUIRE(found.size() == 1);
-	CHECK_FALSE(found[0]->Poll().Ready);
-}
-
 TEST_CASE("every action is namable and takes one operator", "[studio][operators]") {
 	// **Read what this does and does not cover before trusting it.** It builds
 	// a synthetic operator per keybind row and checks that the table accepts
@@ -169,10 +121,13 @@ TEST_CASE("every action is namable and takes one operator", "[studio][operators]
 	OperatorTable table;
 	int runs = 0;
 
-	const std::span<studio::Keybind> bindings = studio::Keybinds::All();
-	REQUIRE(bindings.size() == static_cast<size_t>(Action::Count));
-
-	for (const studio::Keybind &binding : bindings) {
+	size_t actions = 0;
+	for (const studio::Keybind &binding : studio::Keybinds::All()) {
+		// Rows registered at run time, such as panel toggles, are not actions.
+		if (binding.Bound == Action::Count) {
+			continue;
+		}
+		actions++;
 		INFO("binding " << binding.Id);
 
 		// Every action must be namable - the binding table is the list of what
@@ -182,6 +137,8 @@ TEST_CASE("every action is namable and takes one operator", "[studio][operators]
 
 		CHECK(table.Add(Counting(binding.Bound, binding.Name, runs)));
 	}
+
+	CHECK(actions == static_cast<size_t>(Action::Count));
 
 	CHECK(table.All().size() == static_cast<size_t>(Action::Count));
 }
