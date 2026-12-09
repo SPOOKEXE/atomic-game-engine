@@ -8,6 +8,7 @@
 #include <engine/core/Paths.hpp>
 #include <engine/deform/ClothSystem.hpp>
 #include <engine/deform/SoftBodySystem.hpp>
+#include <engine/deform/StrandSystem.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/examples/Scene.hpp>
@@ -58,6 +59,7 @@ namespace {
 		REQUIRE(loaded);
 		deform::RegisterClothSystem(systems, true);
 		deform::RegisterSoftBodySystem(systems, true);
+		deform::RegisterStrandSystem(systems, true);
 		scene::RegisterBoneControllerSystem(systems);
 	}
 

@@ -1,6 +1,7 @@
 #include <engine/core/Metrics.hpp>
 #include <engine/deform/ClothSystem.hpp>
 #include <engine/deform/SoftBodySystem.hpp>
+#include <engine/deform/StrandSystem.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/Registration.hpp>
@@ -80,6 +81,7 @@ namespace server {
 		// written into replicated rows.
 		engine::deform::RegisterClothSystem(scheduler, false);
 		engine::deform::RegisterSoftBodySystem(scheduler, false);
+		engine::deform::RegisterStrandSystem(scheduler, false);
 
 		// **This process is the authority, so this process reclaims.** A body
 		// handed to a player who then leaves is owned by a dead entity, and

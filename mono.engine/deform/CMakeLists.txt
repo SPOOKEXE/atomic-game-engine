@@ -11,7 +11,9 @@ mono_add_library(deform
 		Engine::ecs
 		Engine::scene
 		Engine::physics
-	# Cloth and soft bodies each keep private per-world helpers of the same names.
+	# Cloth, soft bodies and strands each keep private per-world helpers of
+	# the same names.
 	NO_UNITY
 		src/SoftBodySystem.cpp
+		src/StrandSystem.cpp
 )

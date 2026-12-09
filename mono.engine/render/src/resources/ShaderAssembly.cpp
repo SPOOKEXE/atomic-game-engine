@@ -181,7 +181,9 @@ namespace engine::render {
 						if (Seen.insert(module).second) {
 							if (Seen.size() > MAX_SHADER_INCLUDES) return Fail(where + "too many includes");
 							if (const auto engine = EngineShaderModule(module)) {
-								if (!Surface) {
+								// engine/wrinkle stands alone, so a whole program may
+								// name it; every other engine module needs a surface.
+								if (!Surface && module != "engine/wrinkle") {
 									return Fail(
 										where + "'" + module +
 										"' needs a Surface function, not a whole program"
@@ -231,13 +233,14 @@ namespace engine::render {
 		};
 
 		// Sorted by name for the lookup.
-		constexpr std::array<EngineModule, 6> ENGINE_MODULES{{
+		constexpr std::array<EngineModule, 7> ENGINE_MODULES{{
 			{"engine/brdf", &ENGINE_BRDF_GLSL, true, {}},
 			{"engine/pass", &ENGINE_PASS_GLSL, true, {}},
 			{"engine/rain", &ENGINE_RAIN_GLSL, false, {}},
 			{"engine/raindrops", &ENGINE_RAINDROPS_GLSL, false, "engine/wet"},
 			{"engine/surface", &ENGINE_SURFACE_GLSL, true, {}},
 			{"engine/wet", &ENGINE_WET_GLSL, false, "engine/rain"},
+			{"engine/wrinkle", &ENGINE_WRINKLE_GLSL, false, {}},
 		}};
 
 		const EngineModule *FindEngineModule(std::string_view name) {

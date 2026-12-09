@@ -14,6 +14,7 @@
 #include <engine/scene/deform/DeformCollider.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 
+#include <algorithm>
 #include <array>
 #include <string_view>
 #include <type_traits>
@@ -35,6 +36,16 @@ namespace engine::scene {
 		return name;
 	}
 
+	const core::Name &ClothStretchModeEnum() {
+		static const core::Name name("ClothStretchMode");
+		return name;
+	}
+
+	const core::Name &ClothUVModeEnum() {
+		static const core::Name name("ClothUVMode");
+		return name;
+	}
+
 	ecs::ClassId ClothGroupClass() {
 		return ecs::Classes::Find(core::Name("ClothGroup"));
 	}
@@ -51,6 +62,29 @@ namespace engine::scene {
 		return ecs::Classes::Find(core::Name("ClothAnchor"));
 	}
 
+	ecs::ClassId ClothStrandClass() {
+		return ecs::Classes::Find(core::Name("ClothStrand"));
+	}
+
+	// Values only, laid end to end, so the object representation is the format.
+	static_assert(sizeof(ClothStrand) == 68 + sizeof(core::Vector3) * STRAND_CAPACITY);
+
+	std::vector<core::Vector3> StrandPointsOf(const ecs::Store &store, ecs::Entity strand) {
+		const ClothStrand *row = store.Get<ClothStrand>(strand);
+		if (row == nullptr) return {};
+		const size_t count = std::min<size_t>(row->Count, STRAND_CAPACITY);
+		return std::vector<core::Vector3>(row->Points, row->Points + count);
+	}
+
+	bool SetStrandPoints(ecs::Store &store, ecs::Entity strand, std::span<const core::Vector3> points) {
+		ClothStrand *row = store.GetMutable<ClothStrand>(strand);
+		if (row == nullptr || points.size() > STRAND_CAPACITY) return false;
+		std::fill(std::begin(row->Points), std::end(row->Points), core::Vector3());
+		std::copy(points.begin(), points.end(), row->Points);
+		row->Count = uint32_t(points.size());
+		return true;
+	}
+
 	void RegisterClothComponents() {
 		// Every field is a value or an entity and each struct pads itself, so
 		// the object representation is the format.
@@ -58,6 +92,12 @@ namespace engine::scene {
 		ecs::Components::Register<ClothLattice>("scene.ClothLattice");
 		ecs::Components::Register<ClothSeam>("scene.ClothSeam");
 		ecs::Components::Register<ClothAnchor>("scene.ClothAnchor");
+	}
+
+	void RegisterClothTuningComponents() {
+		// Seven floats, two enums, a flag and a named spare byte: no padding.
+		static_assert(sizeof(ClothLatticeTuning) == 32);
+		ecs::Components::Register<ClothLatticeTuning>("scene.ClothLatticeTuning");
 	}
 
 	void RegisterClothClasses(ecs::ClassId instance) {
@@ -69,6 +109,12 @@ namespace engine::scene {
 		);
 		ecs::EnumTable::Register(
 			ClothCollisionModeEnum().Text(), std::array<std::string_view, 2>{"Point", "Edge"}
+		);
+		ecs::EnumTable::Register(
+			ClothStretchModeEnum().Text(), std::array<std::string_view, 2>{"Fixed", "Spring"}
+		);
+		ecs::EnumTable::Register(
+			ClothUVModeEnum().Text(), std::array<std::string_view, 2>{"Rest", "Unrolled"}
 		);
 
 		const ecs::ClassId group = ecs::Classes::Register(
@@ -98,6 +144,7 @@ namespace engine::scene {
 			)
 		);
 		ecs::Classes::Property<&ClothGroup::ShowParticles>(group, "ShowParticles");
+		ecs::Classes::Property<&ClothGroup::PushParts>(group, "PushParts");
 		RegisterColliderGroupProperty(group);
 		RegisterInertiaProperties(group);
 		TagDeclaredProperties(group, core::Name("Physics"));
@@ -119,6 +166,9 @@ namespace engine::scene {
 			 "through."},
 			{"ShowParticles",
 			 "Draw every particle as a sphere of Thickness: white free, red pinned, yellow touching."},
+			{"PushParts",
+			 "Push back the unanchored parts it meets with the momentum their contacts give it, so bricks "
+			 "heaped on a sheet rest on it and sag it."},
 		};
 		ecs::Classes::Document(group, GROUP_PROPERTY_DOCS);
 
@@ -126,6 +176,7 @@ namespace engine::scene {
 		// EditableMesh) and never simulated like one: no RigidBody, no Collider.
 		const std::array latticeComponents{
 			ecs::Components::Of<ClothLattice>(),
+			ecs::Components::Of<ClothLatticeTuning>(),
 			ecs::Components::Of<Transform>(),
 			ecs::Components::Of<PreviousTransform>(),
 			ecs::Components::Of<Bounds>(),
@@ -145,11 +196,62 @@ namespace engine::scene {
 		ecs::Classes::ClampedProperty<&ClothLattice::Elasticity, 0.0f, 1.0f>(lattice, "Elasticity");
 		ecs::Classes::ClampedProperty<&ClothLattice::Rigidity, 0.0f, 1.0f>(lattice, "Rigidity");
 		ecs::Classes::ClampedProperty<&ClothLattice::TearStretch, 0.0f, 100.0f>(lattice, "TearStretch");
+		ecs::Classes::Computed(
+			lattice,
+			deform_detail::
+				EnumField<ClothLatticeTuning, &ClothLatticeTuning::StretchMode, ClothStretchModeEnum>(
+					"StretchMode"
+				)
+		);
+		ecs::Classes::ClampedProperty<&ClothLatticeTuning::CellWidth, 0.0f, 10000.0f>(lattice, "CellWidth");
+		ecs::Classes::ClampedProperty<&ClothLatticeTuning::CellHeight, 0.0f, 10000.0f>(lattice, "CellHeight");
+		ecs::Classes::ClampedProperty<&ClothLatticeTuning::StretchStrength, 0.01f, 100000.0f>(
+			lattice, "StretchStrength"
+		);
+		ecs::Classes::ClampedProperty<&ClothLatticeTuning::ShearStrength, 0.0f, 10.0f>(
+			lattice, "ShearStrength"
+		);
+		ecs::Classes::ClampedProperty<&ClothLatticeTuning::BendStrength, 0.0f, 10.0f>(
+			lattice, "BendStrength"
+		);
+		ecs::Classes::ClampedProperty<&ClothLatticeTuning::SpringDamping, 0.0f, 1000.0f>(
+			lattice, "SpringDamping"
+		);
+		ecs::Classes::Property<&ClothLatticeTuning::CollideParticles>(lattice, "CollideParticles");
+		ecs::Classes::Computed(
+			lattice,
+			deform_detail::EnumField<ClothLatticeTuning, &ClothLatticeTuning::UVMode, ClothUVModeEnum>(
+				"UVMode"
+			)
+		);
+		ecs::Classes::ClampedProperty<&ClothLatticeTuning::TextureScale, 0.01f, 10000.0f>(
+			lattice, "TextureScale"
+		);
 		ecs::Classes::Property<&Visual::Tint>(lattice, "Color");
 		ecs::Classes::ClampedProperty<&Visual::Transparency, 0.0f, 1.0f>(lattice, "Transparency");
+		// A MeshPart's maps under a MeshPart's names, so an image, an
+		// ImageGraph output or a material's maps texture a lattice the same way.
+		ecs::Classes::Property<&SurfaceAppearance::ColourMap>(lattice, "TextureID");
+		ecs::Classes::Property<&SurfaceAppearance::NormalMap>(lattice, "NormalMap");
+		ecs::Classes::Property<&SurfaceAppearance::RoughnessMap>(lattice, "RoughnessMap");
+		ecs::Classes::Property<&SurfaceAppearance::MetalnessMap>(lattice, "MetalnessMap");
+		ecs::Classes::Property<&SurfaceAppearance::EmissiveMap>(lattice, "EmissiveMap");
+		ecs::Classes::ClampedProperty<&SurfaceAppearance::EmissiveStrength, 0.0f, 16.0f>(
+			lattice, "EmissiveStrength"
+		);
 		TagDeclaredProperties(lattice, core::Name("Physics"));
-		TagProperty(lattice, "Color", "Appearance");
-		TagProperty(lattice, "Transparency", "Appearance");
+		for (const std::string_view property :
+			 {"Color",
+			  "Transparency",
+			  "UVMode",
+			  "TextureScale",
+			  "TextureID",
+			  "NormalMap",
+			  "RoughnessMap",
+			  "MetalnessMap",
+			  "EmissiveMap",
+			  "EmissiveStrength"})
+			TagProperty(lattice, property, "Appearance");
 
 		constexpr ecs::PropertyDoc LATTICE_PROPERTY_DOCS[] = {
 			{"CFrame",
@@ -164,6 +266,33 @@ namespace engine::scene {
 			{"TearStretch", "Stretch past which a row or column link tears; 0 never tears."},
 			{"Color", "Tint of the drawn cloth."},
 			{"Transparency", "How see-through the cloth is, 0 solid to 1 invisible."},
+			{"StretchMode",
+			 "Fixed holds every link at its cell length; Spring lets links stretch and shrink like springs."},
+			{"CellWidth",
+			 "Rest length of the links between columns, in metres; 0 takes Width over the gaps between "
+			 "Columns."},
+			{"CellHeight",
+			 "Rest length of the links between rows, in metres; 0 takes Height over the gaps between Rows."},
+			{"StretchStrength",
+			 "Spring: a sheet hung by one edge lengthens by about 1 / StretchStrength under its own weight, "
+			 "at any size or resolution."},
+			{"ShearStrength", "Spring: strength of the cell diagonals as a share of StretchStrength."},
+			{"BendStrength", "Spring: strength of the bend links as a share of StretchStrength."},
+			{"SpringDamping",
+			 "Spring: how fast a stretching or shrinking spring loses that speed, per second; 0 leaves it to "
+			 "the group's Damping."},
+			{"CollideParticles",
+			 "Whether parts push this lattice's particles out; off lets it pass through them."},
+			{"UVMode",
+			 "Rest keeps each particle's grid UV so the image stretches with the cloth; Unrolled maps it by "
+			 "where the particle lies along the sheet, so the image keeps its size as the cloth grows."},
+			{"TextureScale", "Metres of cloth one image repeat covers with UVMode Unrolled."},
+			{"TextureID", "Colour image drawn on the cloth."},
+			{"NormalMap", "Normal image drawn on the cloth."},
+			{"RoughnessMap", "Roughness image drawn on the cloth."},
+			{"MetalnessMap", "Metalness image drawn on the cloth."},
+			{"EmissiveMap", "Image whose colour the cloth gives off as light."},
+			{"EmissiveStrength", "How brightly EmissiveMap glows, 0 to 16."},
 		};
 		ecs::Classes::Document(lattice, LATTICE_PROPERTY_DOCS);
 
@@ -221,5 +350,73 @@ namespace engine::scene {
 			{"Enabled", "Whether the anchor holds its particles."},
 		};
 		ecs::Classes::Document(anchor, ANCHOR_PROPERTY_DOCS);
+	}
+
+	void RegisterClothStrandComponents() {
+		ecs::Components::Register<ClothStrand>("scene.ClothStrand");
+	}
+
+	void RegisterClothStrandClasses(ecs::ClassId instance) {
+		// Drawn like a lattice: the renderer's drawable rows and its own
+		// EditableMesh, and never simulated as a part.
+		const std::array components{
+			ecs::Components::Of<ClothStrand>(),
+			ecs::Components::Of<DeformColliderGroup>(),
+			ecs::Components::Of<DeformInertia>(),
+			ecs::Components::Of<Transform>(),
+			ecs::Components::Of<PreviousTransform>(),
+			ecs::Components::Of<Bounds>(),
+			ecs::Components::Of<Visual>(),
+			ecs::Components::Of<SurfaceAppearance>(),
+			ecs::Components::Of<Tags>(),
+			ecs::Components::Of<LocalTransparency>(),
+			ecs::Components::Of<EditableMesh>(),
+		};
+		const ecs::ClassId strand = ecs::Classes::Register("ClothStrand", instance, components);
+		ecs::Classes::Property<&ClothStrand::Gravity>(strand, "Gravity");
+		ecs::Classes::Property<&ClothStrand::Wind>(strand, "Wind");
+		ecs::Classes::ClampedProperty<&ClothStrand::WindDrag, 0.0f, 100.0f>(strand, "WindDrag");
+		ecs::Classes::ClampedProperty<&ClothStrand::Damping, 0.0f, 1.0f>(strand, "Damping");
+		ecs::Classes::ClampedProperty<&ClothStrand::Radius, 0.001f, 10.0f>(strand, "Radius");
+		ecs::Classes::ClampedProperty<&ClothStrand::Bending, 0.0f, 1.0f>(strand, "Bending");
+		ecs::Classes::ClampedProperty<&ClothStrand::AngleLimit, 0.0f, 180.0f>(strand, "AngleLimit");
+		ecs::Classes::ClampedProperty<&ClothStrand::Mass, 0.001f, 100000.0f>(strand, "Mass");
+		ecs::Classes::ClampedProperty<&ClothStrand::TearStretch, 0.0f, 100.0f>(strand, "TearStretch");
+		ecs::Classes::Property<&ClothStrand::Held>(strand, "Held");
+		ecs::Classes::Property<&ClothStrand::Sides>(strand, "Sides");
+		ecs::Classes::Property<&ClothStrand::Enabled>(strand, "Enabled");
+		ecs::Classes::Property<&ClothStrand::CollideWithParts>(strand, "CollideWithParts");
+		ecs::Classes::Property<&ClothStrand::ShowParticles>(strand, "ShowParticles");
+		ecs::Classes::Property<&Visual::Tint>(strand, "Color");
+		ecs::Classes::ClampedProperty<&Visual::Transparency, 0.0f, 1.0f>(strand, "Transparency");
+		RegisterColliderGroupProperty(strand);
+		RegisterInertiaProperties(strand);
+		TagDeclaredProperties(strand, core::Name("Physics"));
+		TagProperty(strand, "Color", "Appearance");
+		TagProperty(strand, "Transparency", "Appearance");
+
+		// Strands under one parent are one solve: the air, damping, collision
+		// and inertia settings are read from the first of them.
+		constexpr ecs::PropertyDoc STRAND_PROPERTY_DOCS[] = {
+			{"Gravity", "Acceleration on every point, in metres per second squared."},
+			{"Wind", "Air velocity, in metres per second, that WindDrag carries the strand toward."},
+			{"WindDrag", "How strongly the strand is carried toward the wind's speed, per second."},
+			{"Damping", "Share of velocity kept per second, 0 to 1."},
+			{"Radius", "How thick the strand draws and how far it stays from what it meets, in metres."},
+			{"Bending", "How much it resists folding, 0 folds freely to 1 hardly bends."},
+			{"AngleLimit",
+			 "Degrees a segment may turn from its rest angle to the one before; 0 is no limit."},
+			{"Mass", "The whole strand's mass, shared by its points."},
+			{"TearStretch", "Stretch past which a segment tears; 0 never tears."},
+			{"Held", "How many leading points follow the parent."},
+			{"Sides", "Sides of the drawn tube, 3 to 8; 0 draws a ribbon facing the camera."},
+			{"Enabled", "Whether the strand is simulated."},
+			{"CollideWithParts", "Keep out of the parts it passes, other than its own parent."},
+			{"ShowParticles",
+			 "Draw every point as a sphere of Radius: white free, red held, yellow touching."},
+			{"Color", "Tint of the drawn strand."},
+			{"Transparency", "How see-through the strand is, 0 solid to 1 invisible."},
+		};
+		ecs::Classes::Document(strand, STRAND_PROPERTY_DOCS);
 	}
 }

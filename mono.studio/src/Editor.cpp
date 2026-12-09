@@ -13,6 +13,7 @@
 #include <engine/core/Profiling.hpp>
 #include <engine/deform/ClothSystem.hpp>
 #include <engine/deform/SoftBodySystem.hpp>
+#include <engine/deform/StrandSystem.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Instance.hpp>
 #include <engine/examples/DemosLoader.hpp>
@@ -4079,6 +4080,7 @@ namespace studio {
 		// The studio both simulates and draws, so it presents.
 		engine::deform::RegisterClothSystem(systems, true);
 		engine::deform::RegisterSoftBodySystem(systems, true);
+		engine::deform::RegisterStrandSystem(systems, true);
 		engine::scene::RegisterBoneControllerSystem(systems);
 
 		// **The studio is an authority too**, which is what makes this the right

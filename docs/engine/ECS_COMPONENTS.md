@@ -226,9 +226,11 @@ state until v0.19.
 | `scene.ClothAnchor` | 32 | 8 | yes | yes | . | . | . | Holds a point, edge, corner or the whole of its parent ClothLattice to a target instance, or to where it was built, with a strength from a pull to a pin. |
 | `scene.ClothGroup` | 56 | 4 | yes | yes | . | . | . | One cloth simulation: the gravity, wind, damping, thickness, friction, substeps and collision settings every ClothLattice under it steps with. |
 | `scene.ClothLattice` | 60 | 4 | yes | yes | . | . | . | One authored cloth grid: where it is built, its size, particle columns and rows, mass, elasticity, rigidity and tear stretch. Its particles live in the deform runtime, not in this row. |
+| `scene.ClothLatticeTuning` | 32 | 4 | yes | yes | . | . | . | Every ClothLattice's live settings, read each step so changing one never rebuilds the cloth: Fixed or Spring stretching, cell edge lengths, spring, shear and bend strengths, spring damping, whether parts collide with its particles, and Rest or Unrolled UVs with the studs per image. |
 | `scene.ClothLimits` | 28 | 4 | yes | yes | . | . | . | A MeshCloth's limits from its animated place: max distance, a backstop sphere, a per-vertex weight attribute, its layer and proxy edge length. |
 | `scene.ClothPin` | 20 | 4 | yes | yes | . | . | . | A sphere in its MeshCloth's part frame whose vertices follow the part, at a strength from loose to exact. |
 | `scene.ClothSeam` | 24 | 8 | yes | yes | . | . | . | Joins an edge of one ClothLattice to an edge of another, pulling them together or keeping their gap, with its own elasticity. |
+| `scene.ClothStrand` | 836 | 4 | yes | yes | . | . | . | A thread, strap, cable or fringe under a part or bone: up to 64 points in the parent's frame, how many lead points it holds, radius, bending, angle limit, mass, wind, damping, tear stretch and how it draws. Its particles live in the deform runtime. |
 | `scene.CloudCompute` | 28 | 4 | yes | . | . | . | . | The shape of a `CloudCompute` cloud's shell-marched volume: cell and layer dimensions, fractal detail, deterministic seed, generator shader and bounded ray-march quality for the resident environment texture. |
 | `scene.CloudShadows` | 24 | 4 | yes | . | . | . | . | Sun shadow settings on a `CloudShadows` child of the cloud that draws a weather field (a linked `CloudCompute` or the `WeatherCompute` itself): strength, distance, resolution, cascades and update rate. Present, it replaces the drawn weather's own shadow settings; disabled, clouds cast no shadow. |
 | `scene.CloudSource` | 8 | 8 | yes | . | . | . | . | On a `CloudCompute`: the `WeatherCompute` whose field it draws with its own look, every `Clouds` and `CloudCompute` property laid over the field as presentation relative to the default cloud. That weather then stops drawing itself; unset, each cloud draws its own volume. |
@@ -238,11 +240,14 @@ state until v0.19.
 | `scene.Color3Value` | 12 | 4 | yes | yes | . | . | . | The colour stored by a `Color3Value` instance. |
 | `scene.CompiledGraphs` | 56 | 8 | yes | . | . | . | yes | Per-world singleton cache of each `MaterialGraph` compiled to shader code, keyed by entity and rebuilt when the graph's revision moves. Derived and never saved. |
 | `scene.Constraint` | 120 | 8 | yes | yes | . | . | . | A generic six-degree-of-freedom joint between two attachments: a motion mode and a limit per axis, plus the drive target, stiffness, damping and force caps. Each Roblox constraint class is a prototype of this one row. |
+| `scene.ContactField` | 4 | 4 | yes | yes | . | . | . | `MeshPart.ContactField`: the resolution of the signed distance brick a mesh part presses SkinContacts with instead of its box. |
+| `scene.ContactFieldBrick` | 56 | 8 | . | . | . | . | yes | A mesh part's baked signed distance brick, keyed by the rest shape and Size it came from. Not saved: baked again on first use. |
 | `scene.ContentEffect` | 8 | 4 | yes | . | . | . | . | Optional row on a `Material`, `ParticleEmitter`, `Beam`, `Trail`, `PhysicalParticleField`, `GpuParticleField` or cloud: the `SurfaceEffect` grade (thermal, night vision, CCTV, swirl) its own final colour goes through, and a shader: a physical particle field's surface shader (`Shader`) or an emitter's, field's or cloud's `Content` hook (`ContentShader`). |
 | `scene.ControllerState` | 512 | 4 | yes | yes | . | . | yes | Resource: this host's mapped gamepad and raw joystick state for up to eight local devices, including connection changes and sticky button edges consumed by gameplay and scripts. |
 | `scene.DeformCollider` | 56 | 4 | yes | yes | . | . | . | A sphere, capsule, box or plane in its parent bone's, attachment's or part's frame that cloth, strands, spring chains and soft tissue of its Group in the same model are kept out of. |
 | `scene.DeformColliderGroup` | 4 | 4 | yes | yes | . | . | . | The ColliderGroup of a deformable: which DeformColliders it meets beside parts. |
 | `scene.DeformInertia` | 36 | 4 | yes | yes | . | . | . | How much of the body's motion a deformable feels: world and local inertia, speed limits, a centrifugal share and teleport handling. |
+| `scene.DeformReadback` | 64 | 8 | . | . | . | . | yes | When a script last asked for a part's deformed positions and the positions the presenting side last read back. Not saved. |
 | `scene.DepthOfFieldEffect` | 20 | 4 | yes | yes | . | . | . | On a child of `Lighting`: whether depth of field contributes and its blur intensity, focus distance, focus range and radius. |
 | `scene.DeviceProfile` | 4 | 1 | yes | yes | . | . | yes | Resource: the device a client world is played on while one is emulated (family, the input kinds it offers, ten-foot); absent on real hardware, where the input resources answer instead. |
 | `scene.EditableImage` | 64 | 8 | yes | . | . | . | . | Script-drawable RGBA8 pixels with dimensions, presentation packing policy and a revision the client watches for upload changes. |
@@ -281,7 +286,8 @@ state until v0.19.
 | `scene.MaterialRef` | 88 | 4 | yes | . | yes | . | . | On a `Material` instance: which material asset it names and which shader draws the parts wearing it. `ResolveMaterials` reads it onto every such part. |
 | `scene.MeshCatalogue` | 280 | 8 | yes | . | . | . | yes | Resource: what the content pump learned about each loaded mesh - triangle count and the texture sheets its submeshes name. It backs `MeshPart.TrianglesCount`. |
 | `scene.MeshCloth` | 88 | 8 | yes | yes | . | . | . | Makes its parent part's mesh cloth of any shape: elasticity, rigidity, wind, damping, collision, self collision and tearing, free under gravity except where its ClothPin children hold it to the part. |
-| `scene.MeshSoftBody` | 68 | 4 | yes | yes | . | . | . | Makes its parent part soft: stiffness, rigidity, recovery (the memory foam pull back to shape), pressure, damping and collision; deforms an EditableMesh in place, or draws a split copy of any other mesh in the parent's look. |
+| `scene.MeshDeformer` | 20 | 4 | yes | . | . | . | . | Runs a ComputeService graph, named by Program, over its parent part's deformed mesh each frame, in Order with the other deformers. |
+| `scene.MeshSoftBody` | 72 | 4 | yes | yes | . | . | . | Makes its parent part soft: stiffness, rigidity, recovery (the memory foam pull back to shape), pressure, damping and collision; deforms an EditableMesh in place, or draws a split copy of any other mesh in the parent's look. |
 | `scene.MeshTracker` | 16 | 8 | yes | yes | . | . | . | Names the mesh-bearing instance whose vertices and surface points its TrackedVertex and TrackedTriangle children report, and whether they compute normals and colours. |
 | `scene.Motion` | 24 | 4 | yes | yes | . | 12 | . | Linear and angular velocity in world space. Physics integrates it every tick for every body carrying `Simulated`; gravity and the control pass write it. |
 | `scene.NetworkOwner` | 8 | 8 | yes | yes | . | . | . | Which `Player` simulates this body; a null handle means the server does. `ReclaimAbandonedOwnership` scans it every tick and clears owners that have gone. |
@@ -327,12 +333,15 @@ state until v0.19.
 | `scene.ShaderSource` | 40 | 8 | yes | . | . | . | . | The fragment-stage GLSL a `ShaderScript` holds, verbatim and not interned, with a revision bumped on every write so a compiler knows when to rebuild. |
 | `scene.Simulated` | 0 | 1 | . | . | . | . | yes | Tag meaning physics owns this body's motion. `Anchored = false` adds it and `Anchored = true` removes it; every dynamic query filters on its presence. |
 | `scene.Skeleton` | 12 | 4 | yes | . | . | . | . | On a skinned drawable: what the file called the rig, and how many palette slots the mesh's vertex joint indices may name. `Bone` rows under it are the joints. |
+| `scene.SkinContact` | 56 | 4 | yes | . | . | . | . | Makes its parent part's skin dent where contactors press it: softness, falloff, rim bulge, recovery, self contact and the pressure and memory channels it writes. |
+| `scene.SkinContactLog` | 32 | 8 | . | . | . | . | yes | Resource: contactors that began touching a SkinContact, numbered so every script runtime fires `Touched` once for each. Not saved. |
+| `scene.SkinContactState` | 56 | 8 | . | . | . | . | yes | A SkinContact's contacts as the presenting side last read them back, and the contactors then in touch, for `GetContacts`. Not saved. |
 | `scene.SkyboxCompute` | 48 | 4 | yes | . | . | . | . | Procedural sky controls on a `SkyboxCompute` instance: zenith, horizon and ground colours, deterministic stars and sun size, generated into one resident environment texture. |
 | `scene.SkyboxTextures` | 28 | 4 | yes | . | . | . | . | Six CDN texture names on a `SkyboxTextures` instance, one per cube face. Only the first such instance below `Lighting` is selected and demanded. |
 | `scene.SoftBody` | 72 | 8 | yes | yes | . | . | . | Makes its Mesh soft: the stiffness, volume pressure, shape retention, damping, mass, collision and substeps the deform runtime steps it with, and which of the deformed and rest shapes a presenting side draws. |
 | `scene.SoftBodyLayer` | 24 | 4 | yes | yes | . | . | . | A sphere in its parent SoftBody's mesh frame whose vertices give way more or crease more than the rest of the body. |
-| `scene.SoftTissue` | 48 | 4 | yes | yes | . | . | . | Soft tissue on its parent part: the surface follows the part's pose closely by Recovery, except in its SoftTissueRegion children, which lag and jiggle as lumps. |
-| `scene.SoftTissueRegion` | 24 | 4 | yes | yes | . | . | . | A sphere of its SoftTissue's part that follows loosely by Softness and keeps its own shape as one lump by Jiggle. |
+| `scene.SoftTissue` | 52 | 4 | yes | yes | . | . | . | Soft tissue on its parent part: the surface follows the part's pose closely by Recovery, except in its SoftTissueRegion children, which lag and jiggle as lumps. |
+| `scene.SoftTissueRegion` | 56 | 8 | yes | yes | . | . | . | A sphere of its SoftTissue's part that follows loosely by Softness and keeps its own shape as one lump by Jiggle. |
 | `scene.Sound` | 24 | 4 | yes | . | yes | . | . | What a sound is rather than a sound playing: asset name, volume, stereo pan, roll-off distances, looped and playing. The client's mixer walks these rows every frame. |
 | `scene.SpawnLocation` | 16 | 4 | yes | yes | . | . | . | On a spawn pad: which team colour it serves, whether it takes anyone regardless, and whether it is a spawn at all. `FindSpawn` reads all three. |
 | `scene.SplitCollisionCell` | 32 | 8 | yes | yes | . | . | yes | One cell of a split mesh collider: the owning part, the `EditableMesh` it names and the revision it was cut from. Cells bake on their own, only when a body is near. |
@@ -354,6 +363,7 @@ state until v0.19.
 | `scene.TagTable` | 56 | 8 | yes | . | . | . | yes | Resource: the registered tag names, at most thirty-two, whose index is the bit `Tags::Mask` sets. A mask means nothing without the table beside it. |
 | `scene.Tags` | 4 | 4 | yes | yes | . | . | yes | One bit per registered tag, named by the world's `TagTable`. Read by tag-filtered surface cameras and by every `CollectionService:GetTagged` call. |
 | `scene.Team` | 12 | 4 | yes | yes | . | . | . | On a `Team` instance: the side's colour, which is the thing spawn pads are matched against. Deliberately nothing else. |
+| `scene.Tension` | 32 | 4 | yes | yes | . | . | . | Makes its parent part's drawn mesh report stretch and squash each frame: the attribute channel it writes, what it measures against (rest shape or a pattern attribute), slack, smoothing and memory. |
 | `scene.Terrain` | 32 | 8 | yes | . | . | . | . | Component: the authored recipe on the generated Terrain instance under Workspace. It stores the graph, seed, chunk extent and resolution, vertical extent and view distance, while generated ground remains derived. |
 | `scene.TerrainChunk` | 16 | 8 | yes | . | . | . | yes | Which chunk a generated `TerrainChunk` part is and which recipe built it. Local derived state: never saved or replicated, and a stale row is rebuilt. |
 | `scene.TextContent` | 32 | 8 | yes | . | . | . | . | The text a `StringValue` or `LocalizationTable` holds, verbatim and not interned. Written through the `Value` property and by Rojo `.txt`/`.csv` sync. |
@@ -392,6 +402,7 @@ state until v0.19.
 | `scene.WormholeRider` | 288 | 8 | . | . | yes | . | yes | A body or camera inside a throat: its point, direction, speed and carried axes on the 4D surface, and the collider and motion parked while it rides. |
 | `scene.WormholeRiding` | 192 | 8 | yes | . | yes | . | yes | The replicated view of a body rider, so observers draw it lensed and a predicting client continues it through the throat. |
 | `scene.WormholeTraveller` | 88 | 4 | . | . | yes | . | yes | What an owner-moved thing (a camera's controller, a script, a tween) wrote last and what this system wrote back, so its moves carry through a mouth smoothly. |
+| `scene.WrinkleMesh` | 44 | 4 | yes | yes | . | . | . | Draws its parent part's mesh split up to three times and solves fine folds where the coarse surface is squashed: fold radius, pre-stretch, bending, wavelength and crest sharpness. |
 
 ## `script`
 
@@ -453,4 +464,4 @@ state until v0.19.
 
 ---
 
-364 components registered by the engine, 0 without a description.
+375 components registered by the engine, 0 without a description.

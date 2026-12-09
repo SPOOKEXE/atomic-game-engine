@@ -150,6 +150,30 @@ TEST_CASE("a content hook compiles into every particle, field and cloud program"
 	CHECK_FALSE(valued.Error.empty());
 }
 
+TEST_CASE("engine/wrinkle shades folds from a Tension channel anywhere it is named", "[render][shader]") {
+	Compiles(AssembleShader(
+		"folds",
+		"#include \"engine/wrinkle\"\n"
+		"void Surface(SurfaceInput i, inout SurfaceOutput o) {\n"
+		"	DefaultSurface(i, o);\n"
+		"	vec4 t = i.Attributes[0];\n"
+		"	vec3 n = WrinkleNormal(i.MeshUV * 50.0, TensionAxis(t), TensionCompression(t), 1.2, 1.5, 0.0);\n"
+		"	float h = WrinkleHeight(i.MeshUV * 50.0, vec2(1, 0), t.x, WrinkleWavelength(1e-4, 1.0), 1.5, "
+		"0.0);\n"
+		"	o.Albedo = TensionDebugColour(t, 0.25) * (0.5 + 0.5 * n.z) + vec3(TensionStretch(t) + h);\n"
+		"}\n",
+		{}
+	));
+	// Named twice, it is pasted once.
+	Compiles(AssembleShader(
+		"twice",
+		"#include \"engine/wrinkle\"\n#include \"engine/wrinkle\"\n"
+		"void Surface(SurfaceInput i, inout SurfaceOutput o) { o.Albedo = vec3(WrinkleNoise(i.UV.x, 1.0)); "
+		"}\n",
+		{}
+	));
+}
+
 TEST_CASE("includes resolve world modules once and name the author's file and line", "[render][shader]") {
 	const auto modules = From(
 		{{"a", "#include \"b\"\nfloat A() { return B(); }\n"},

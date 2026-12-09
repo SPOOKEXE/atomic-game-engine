@@ -3645,6 +3645,10 @@ declare task: {
 				// ClothLattice: particles counted from column 0, row 0; push and
 				// place change this side's simulation only.
 				out << "\tfunction GetParticles(self): { Vector3 }\n";
+				// ClothStrand: its points in its parent's frame, at most 64.
+				out << "\tfunction SetPoints(self, points: { Vector3 }): ()\n";
+				out << "\tfunction GetPoints(self): { Vector3 }\n";
+				out << "\tfunction GetParticleUVs(self): { Vector3 }\n";
 				out << "\tfunction GetParticle(self, column: number, row: number): Vector3?\n";
 				out << "\tfunction PushParticle(self, column: number, row: number, velocity: Vector3): "
 					   "boolean\n";
@@ -3680,6 +3684,20 @@ declare task: {
 				out << "\tfunction PlaceVertex(self, vertex: number, position: Vector3): boolean\n";
 				out << "\tfunction PinVertex(self, vertex: number, pinned: boolean?): boolean\n";
 				out << "\tfunction GetVolumeRatio(self): number?\n";
+				// SoftTissue on lattices: region counts from 0.
+				out << "\tfunction GetLatticeNodes(self, region: number): { Vector3 }\n";
+				out << "\tfunction SetRestOffsets(self, region: number, direction: Vector3, offsets: { Vector3 }): "
+					   "boolean\n";
+				// The post-skin stage: a part's drawn vertices after its deformers,
+				// and a SkinContact's contacts, as last read back.
+				out << "\tfunction GetDeformedPositionsAsync(self): { Vector3 }\n";
+				out << "\tfunction GetDeformedAttributesAsync(self, channel: number): { number }\n";
+				out << "\tfunction GetDeformedReadTime(self): number\n";
+				out << "\tfunction GetContacts(self): { { Contactor: string, Point: Vector3, "
+					   "Normal: Vector3, Depth: number, Pressure: number } }\n";
+				out << "\tfunction GetContactors(self): { Instance }\n";
+				// Fires on a SkinContact with each contactor that begins pressing it.
+				out << "\tTouched: InstanceSignal\n";
 				// MeshTracker: indices count from 0; Track* creates the child.
 				out << "\tfunction TrackVertex(self, vertex: number): Instance\n";
 				out << "\tfunction TrackTriangle(self, triangle: number, weights: Vector3?, normalOffset: "
@@ -6778,6 +6796,9 @@ declare const task: {
 
 				// ClothLattice, matching the Luau half.
 				out << "\tGetParticles(): Vector3[];\n";
+				out << "\tSetPoints(points: Vector3[]): void;\n";
+				out << "\tGetPoints(): Vector3[];\n";
+				out << "\tGetParticleUVs(): Vector3[];\n";
 				out << "\tGetParticle(column: number, row: number): Vector3 | undefined;\n";
 				out << "\tPushParticle(column: number, row: number, velocity: Vector3): boolean;\n";
 				out << "\tPlaceParticle(column: number, row: number, position: Vector3): boolean;\n";
@@ -6808,6 +6829,16 @@ declare const task: {
 				out << "\tPlaceVertex(vertex: number, position: Vector3): boolean;\n";
 				out << "\tPinVertex(vertex: number, pinned?: boolean): boolean;\n";
 				out << "\tGetVolumeRatio(): number | undefined;\n";
+				out << "\tGetLatticeNodes(region: number): Vector3[];\n";
+				out << "\tSetRestOffsets(region: number, direction: Vector3, offsets: Vector3[]): boolean;\n";
+				// The post-skin stage, matching the Luau half.
+				out << "\tGetDeformedPositionsAsync(): Vector3[];\n";
+				out << "\tGetDeformedAttributesAsync(channel: number): number[];\n";
+				out << "\tGetDeformedReadTime(): number;\n";
+				out << "\tGetContacts(): { Contactor: string; Point: Vector3; Normal: Vector3; "
+					   "Depth: number; Pressure: number }[];\n";
+				out << "\tGetContactors(): Instance[];\n";
+				out << "\treadonly Touched: InstanceSignal;\n";
 				// MeshTracker, matching the Luau half.
 				out << "\tTrackVertex(vertex: number): Instance;\n";
 				out << "\tTrackTriangle(triangle: number, weights?: Vector3, normalOffset?: number): "

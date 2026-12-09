@@ -4,6 +4,7 @@
 #include "Inertia.hpp"
 #include "ParticleView.hpp"
 #include "Proxy.hpp"
+#include "TissueLattice.hpp"
 
 #include <engine/assets/Builtin.hpp>
 #include <engine/deform/BodySurface.hpp>
@@ -11,11 +12,13 @@
 #include <engine/deform/SoftBodySystem.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/physics/BodyMotion.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Enums.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
+#include <engine/scene/deform/BoneControllers.hpp>
 #include <engine/scene/deform/DeformCollider.hpp>
 #include <engine/scene/deform/MeshTracker.hpp>
 #include <engine/scene/deform/SoftBody.hpp>
@@ -107,6 +110,10 @@ namespace engine::deform {
 			// With a proxy, how each drawn vertex rides it, and its triangles.
 			std::vector<detail::ProxyBinding> Binding;
 			std::vector<uint32_t> ProxyTriangles;
+			// A SoftTissue on lattices: its regions, nodes and embedding, and the
+			// rest offsets set for its regions (kept over rebuilds).
+			std::optional<detail::TissueLattice> Tissue;
+			std::map<size_t, std::vector<std::pair<Vector3, std::vector<Vector3>>>> TissueOffsets;
 		};
 
 		// One body to step: a SoftBody as authored, or a MeshSoftBody read as
@@ -132,10 +139,14 @@ namespace engine::deform {
 			// regions come from.
 			bool ShowParticles = false;
 			bool EdgeCollision = false;
+			bool PushParts = false;
 			int32_t RegionAttribute = -1;
 			// The inertia block and, for a MeshCloth, its limits.
 			scene::DeformInertia Inertia;
 			scene::ClothLimits Limits;
+			// A SoftTissue's support, and its inertia block for its regions.
+			float Support = 1.0f;
+			scene::DeformInertia TissueInertia;
 		};
 
 		// Each triangle split in four `levels` times, midpoints shared along
@@ -409,6 +420,20 @@ namespace engine::deform {
 					state.TriangleLinks[t + k] =
 						edgeLinks[{std::min(c[k], c[(k + 1) % 3]), std::max(c[k], c[(k + 1) % 3])}];
 			}
+			// A cloth's faces, for shapes smaller than a cell (each once, by
+			// its welded corners).
+			if (state.Cloth) {
+				std::set<std::array<uint32_t, 3>> seen;
+				for (size_t t = 0; t + 2 < indices.size(); t += 3) {
+					std::array<uint32_t, 3> c{
+						state.Weld[indices[t]], state.Weld[indices[t + 1]], state.Weld[indices[t + 2]]
+					};
+					if (c[0] == c[1] || c[1] == c[2] || c[0] == c[2]) continue;
+					std::array<uint32_t, 3> key = c;
+					std::sort(key.begin(), key.end());
+					if (seen.insert(key).second) system.Faces.push_back(c);
+				}
+			}
 			// A cloth vertex no edge holds (a bounds marker, a stray point)
 			// rides the part instead of falling on its own.
 			if (state.Cloth) {
@@ -453,10 +478,21 @@ namespace engine::deform {
 
 		// The non-trigger parts near the body as colliders, each swept from
 		// where it was at the last step (`last`, updated here).
+		// The parts near the body, but `skip` (the part a body is the soft
+		// copy of); with `push`, a dynamic part's collider carries its mass so
+		// the body can push it back. `parts` gets each collider's part.
 		std::vector<Collider> Colliders(
-			ecs::Store &store, const ParticleSystem &system, float margin, std::map<uint64_t, CFrame> &last
+			ecs::Store &store,
+			const ParticleSystem &system,
+			float margin,
+			std::map<uint64_t, CFrame> &last,
+			ecs::Entity skip,
+			bool push,
+			float friction,
+			std::vector<ecs::Entity> &parts
 		) {
 			std::vector<Collider> out;
+			parts.clear();
 			std::map<uint64_t, CFrame> seen;
 			if (system.Positions.empty()) {
 				last.clear();
@@ -472,7 +508,7 @@ namespace engine::deform {
 					const scene::Transform &transform,
 					const scene::Collider &collider,
 					const scene::Bounds &bounds) {
-					if (collider.Trigger) return;
+					if (collider.Trigger || entity == skip) return;
 					const Vector3 &c = transform.Frame.Position;
 					const float r = Length(bounds.HalfExtent) + margin;
 					const float memory = r + SWEEP_REACH;
@@ -506,7 +542,18 @@ namespace engine::deform {
 						shape.Shape = ColliderShape::Box;
 						shape.Size = collider.Extent;
 					}
+					if (push)
+						if (const scene::RigidBody *rigid = store.Get<scene::RigidBody>(entity);
+							rigid != nullptr && rigid->Kind == scene::BodyKind::Dynamic)
+							shape.Mass = std::max(rigid->Mass, 1e-6f);
+					// A part with its own friction meets the cloth with the mean of
+					// the two (a slippery table, a grippy cup).
+					if (const scene::PhysicsProperties *props = store.Get<scene::PhysicsProperties>(entity);
+						props != nullptr && props->Custom)
+						shape.Friction =
+							std::sqrt(std::max(friction, 0.0f) * std::max(props->Friction, 0.0f));
 					out.push_back(shape);
+					parts.push_back(entity);
 				}
 			);
 			last = std::move(seen);
@@ -560,6 +607,10 @@ namespace engine::deform {
 		// the proxy.
 		std::vector<Vector3> DrawnPositions(const BodyState &state) {
 			std::vector<Vector3> out;
+			if (state.Tissue) {
+				detail::EmbedTissue(state.System, *state.Tissue, state.Rest, out);
+				return out;
+			}
 			if (!state.Binding.empty()) {
 				const std::span<const Vector3> proxy(state.System.Positions.data(), state.Source.size());
 				detail::EvaluateBinding(state.Binding, proxy, state.ProxyTriangles, out);
@@ -578,7 +629,8 @@ namespace engine::deform {
 			const BodyState &state, std::vector<Vector3> &positions, std::vector<detail::ParticleLook> &looks
 		) {
 			const ParticleSystem &system = state.System;
-			const size_t n = state.Source.size();
+			// A lattice's particles are all its nodes.
+			const size_t n = state.Tissue ? system.Count() : state.Source.size();
 			positions.assign(system.Positions.begin(), system.Positions.begin() + long(n));
 			looks.assign(n, detail::ParticleLook::Free);
 			for (size_t p = 0; p < n; ++p) {
@@ -683,8 +735,9 @@ namespace engine::deform {
 				geometry.Positions = positions;
 				geometry.Normals.assign(positions.size(), Vector3(0, 1, 0));
 				geometry.UVs = topology.UVs;
+				// Opaque white: Alphas holds transparency, so the part's texture shows.
 				geometry.Colours.assign(positions.size(), core::Color3(1, 1, 1));
-				geometry.Alphas.assign(positions.size(), 1.0f);
+				geometry.Alphas.assign(positions.size(), 0.0f);
 				geometry.Indices = std::move(indices);
 				if (particles) {
 					std::vector<Vector3> centres;
@@ -770,14 +823,11 @@ namespace engine::deform {
 				if (hit->Distance >= 0.0f) sewn[p] = 0;
 				if (hit->Distance >= thickness) continue;
 				if (sewn[p]) continue;
-				// An open surface keeps sides: a particle already well under it (past
-				// the thickness) when the substep began is left there, so one that
-				// crossed is not shoved back through from the far side; one only
-				// pressed into the thickness is still on top and comes back out.
-				if (std::isfinite(reach)) {
-					const auto before = surface.Nearest(system.Previous[p], from, hit->Triangle, -1, reach);
-					if (before && before->Distance < -thickness) continue;
-				}
+				// A cloth under this one (a finite reach) is always under it, the
+				// layers' order says so: what is inside it comes out whatever side
+				// it was on, except beside its open edges (past a hem), where
+				// nothing is under it.
+				if (std::isfinite(reach) && hit->Boundary) continue;
 				float push = thickness - hit->Distance;
 				Vector3 placed = x + hit->Normal * push;
 				if (surface.RegionCount() > 1) {
@@ -789,7 +839,12 @@ namespace engine::deform {
 					const std::optional<BodySurface::Hit> other =
 						surface.Nearest(x, to, UINT32_MAX, int(hit->Region), reach);
 					if (other && other->Distance < thickness && hit->Normal.Dot(other->Normal) < -0.3f) {
-						placed = (hit->Point + other->Point) * 0.5f;
+						// Across the fold only, onto the middle; along the fold it
+						// keeps its place (moving it to the middle of the two nearest
+						// points would spread it out to the fold's rim).
+						const Vector3 across = (hit->Normal - other->Normal).Unit();
+						const Vector3 middle = (hit->Point + other->Point) * 0.5f;
+						placed = x + across * (middle - x).Dot(across);
 						push = Length(placed - x);
 					}
 				}
@@ -892,6 +947,7 @@ namespace engine::deform {
 			job.ShowParticles = cloth.ShowParticles;
 			job.EdgeCollision = cloth.CollisionMode == scene::ClothCollisionMode::Edge;
 			job.RegionAttribute = cloth.RegionAttribute;
+			job.PushParts = cloth.PushParts;
 			if (const auto *inertia = store.Get<scene::DeformInertia>(e)) job.Inertia = *inertia;
 			if (const auto *limits = store.Get<scene::ClothLimits>(e)) job.Limits = *limits;
 			if (cloth.Body != ecs::NULL_ENTITY && store.Alive(cloth.Body)) EnsureBuiltin(store, cloth.Body);
@@ -925,6 +981,8 @@ namespace engine::deform {
 			row.Enabled = tissue.Enabled;
 			row.CollideWithParts = tissue.CollideWithParts;
 			job.ShowParticles = tissue.ShowParticles;
+			job.Support = tissue.Support;
+			if (const auto *inertia = store.Get<scene::DeformInertia>(e)) job.TissueInertia = *inertia;
 			row.KeepVolume = false;
 			row.DeformInPlace = scene::MeshIsEditable(store, parent);
 			job.Look = row.DeformInPlace ? ecs::NULL_ENTITY : parent;
@@ -1053,6 +1111,29 @@ namespace engine::deform {
 			for (const auto &[layer, frame] : layers)
 				signature = Mix(signature, &layer, sizeof(layer));
 
+			// A tissue with any region given a Resolution runs on lattices; each
+			// region moves with its bone's frame, or the part's.
+			const bool lattice = std::any_of(job.Regions.begin(), job.Regions.end(), [](const auto &r) {
+				return r.Resolution > 0;
+			});
+			std::vector<detail::TissueRegionInput> regionInputs;
+			if (lattice)
+				for (const scene::SoftTissueRegion &region : job.Regions) {
+					detail::TissueRegionInput input;
+					input.Frame = meshFrame;
+					if (region.Bone != ecs::NULL_ENTITY)
+						if (const auto frame = scene::TargetFrameOf(store, region.Bone)) input.Frame = *frame;
+					input.Centre = meshFrame.PointToWorldSpace(region.Center);
+					input.Radius = region.Radius;
+					input.Softness = region.Softness;
+					input.Jiggle = region.Jiggle;
+					input.Volume = region.Volume;
+					input.Squash = region.Squash;
+					input.Anisotropy = region.Anisotropy;
+					input.Resolution = region.Resolution;
+					regionInputs.push_back(input);
+				}
+
 			if (signature != state.Signature || state.System.Positions.empty()) {
 				if (!scene::TopologyOf(store, row.Mesh, state.Topology)) continue;
 				SplitTopology(state.Topology, job.Resolution, state.Split);
@@ -1067,7 +1148,38 @@ namespace engine::deform {
 						{centre.X, centre.Y, centre.Z, pin.Radius, std::clamp(pin.Strength, 0.0f, 1.0f)}
 					);
 				}
-				Build(state, row, layers, job.Cloth ? job.Limits.ProxyEdge : 0.0f);
+				if (lattice) {
+					// Only the lattices are particles; each vertex names the node
+					// that moves it most, for scripts that ask about vertices.
+					state.Tissue.emplace();
+					detail::BuildTissueLattice(
+						state.System,
+						*state.Tissue,
+						rest,
+						regionInputs,
+						row.Mass,
+						row.Stiffness,
+						row.ShapeRetention
+					);
+					for (const auto &[index, offsets] : state.TissueOffsets)
+						if (index < state.Tissue->Regions.size())
+							state.Tissue->Regions[index].Offsets = offsets;
+					state.Source.clear();
+					state.Weld.assign(rest.size(), 0);
+					for (size_t v = 0; v < rest.size(); ++v) {
+						const auto &embed = state.Tissue->Embeds[v];
+						const auto heaviest = std::max_element(embed.Weights.begin(), embed.Weights.end());
+						state.Weld[v] =
+							embed.Blend > 0.0f ? embed.Nodes[size_t(heaviest - embed.Weights.begin())] : 0;
+					}
+					state.Retention.assign(state.System.Count(), 0.0f);
+					state.BuiltRetention = state.Retention;
+					state.Centre = 0;
+					state.Pinned.clear();
+				} else {
+					state.Tissue.reset();
+					Build(state, row, layers, job.Cloth ? job.Limits.ProxyEdge : 0.0f);
+				}
 				// The drawn mesh rides the proxy when the two differ.
 				state.Binding.clear();
 				state.ProxyTriangles.clear();
@@ -1144,7 +1256,7 @@ namespace engine::deform {
 							 : std::vector<Vector3>();
 			state.LastTargets.resize(state.Source.size() + 1);
 			auto pull = [&](uint32_t p, size_t slot, const Vector3 &target, float strength) {
-				Anchor anchor{p, target, strength};
+				Anchor anchor{p, target, strength, std::nullopt};
 				if (knownTargets && !(state.LastTargets[slot] == target))
 					anchor.From = state.LastTargets[slot];
 				system.Anchors.push_back(anchor);
@@ -1165,7 +1277,8 @@ namespace engine::deform {
 				state.LastTargets[state.Source.size()] = middle;
 			}
 			// Each lump keeps the shape it has posed now, wherever it lags to.
-			system.Clusters.resize(state.Lumps.size());
+			// (A lattice's clusters are its own, built with it.)
+			if (!state.Tissue) system.Clusters.resize(state.Lumps.size());
 			for (size_t l = 0; l < state.Lumps.size(); ++l) {
 				const auto &[members, share] = state.Lumps[l];
 				Cluster &cluster = system.Clusters[l];
@@ -1194,24 +1307,19 @@ namespace engine::deform {
 			settings.Substeps = std::clamp(row.Substeps, 1, 64);
 			settings.Iterations = std::clamp(row.Iterations, 1, 64);
 			std::vector<Collider> colliders;
+			std::vector<ecs::Entity> colliderParts;
 			const scene::DeformColliderGroup *colliderGroup = store.Get<scene::DeformColliderGroup>(body);
 			if (row.CollideWithParts) {
-				colliders = Colliders(store, system, 1.0f + row.Thickness, state.LastFrames);
-				// Never collide with the part this body is the soft copy of.
-				if (const scene::Collider *own = store.Get<scene::Collider>(row.Mesh)) {
-					(void)own;
-					const scene::Transform *transform = store.Get<scene::Transform>(row.Mesh);
-					colliders.erase(
-						std::remove_if(
-							colliders.begin(),
-							colliders.end(),
-							[&](const Collider &c) {
-								return transform && c.Frame.Position == transform->Frame.Position;
-							}
-						),
-						colliders.end()
-					);
-				}
+				colliders = Colliders(
+					store,
+					system,
+					1.0f + row.Thickness,
+					state.LastFrames,
+					row.Mesh,
+					job.PushParts,
+					row.Friction,
+					colliderParts
+				);
 			}
 			detail::AppendDeformColliders(
 				store,
@@ -1248,6 +1356,27 @@ namespace engine::deform {
 						particles,
 						lastPlaces,
 						places
+					);
+				}
+			}
+
+			// A lattice tissue's nodes are pulled toward where their regions'
+			// frames carry them, each region feeling its own frame's motion.
+			if (state.Tissue) {
+				settings.PullFirst = true;
+				detail::AnchorTissueLattice(system, *state.Tissue, regionInputs, row.Gravity);
+				for (size_t r = 0; r < state.Tissue->Regions.size() && r < regionInputs.size(); ++r) {
+					detail::TissueRegion &region = state.Tissue->Regions[r];
+					std::vector<Vector3> none;
+					(void)detail::ApplyInertia(
+						system,
+						job.TissueInertia,
+						region.Reference,
+						regionInputs[r].Frame,
+						dt,
+						none,
+						settings,
+						region.Nodes
 					);
 				}
 			}
@@ -1393,6 +1522,11 @@ namespace engine::deform {
 			} else {
 				torn = system.Step(dt, settings, colliders);
 			}
+			// What the body was pushed by, it pushes back.
+			for (size_t c = 0; c < colliderParts.size() && c < system.ColliderImpulses.size(); ++c)
+				if (colliders[c].Mass > 0.0f && system.ColliderImpulses[c].MagnitudeSquared() > 0.0f)
+					(void)physics::ApplyImpulse(store, colliderParts[c], system.ColliderImpulses[c] * -1.0f);
+			if (state.Tissue) detail::ShapeTissueMotion(system, *state.Tissue, regionInputs, job.Support);
 			if (torn > 0) {
 				// Let go of a torn edge's ends so the tear gapes instead of
 				// being pulled shut.
@@ -1414,10 +1548,9 @@ namespace engine::deform {
 				// whichever way the mesh happens to be wound.
 				if (!state.FacesBody) {
 					float facing = 0.0f;
-					const auto &indices = state.Topology.Indices;
-					for (size_t t = 0; t + 2 < indices.size(); t += 3) {
-						const Vector3 a = drawn[indices[t]], b = drawn[indices[t + 1]],
-									  c = drawn[indices[t + 2]];
+					for (size_t t = 0; t + 2 < welded.size(); t += 3) {
+						const Vector3 a = drawn[welded[t]], b = drawn[welded[t + 1]],
+									  c = drawn[welded[t + 2]];
 						const auto hit = bodySurface->Nearest((a + b + c) / 3.0f, 1.0f);
 						if (hit) facing += (b - a).Cross(c - a).Dot(hit->Normal);
 					}
@@ -1547,6 +1680,41 @@ namespace engine::deform {
 		return true;
 	}
 
+	std::optional<std::vector<Vector3>>
+	TissueLatticeNodes(const ecs::Store &store, ecs::Entity tissue, size_t region) {
+		const BodyState *state = Find(store, tissue);
+		if (state == nullptr || !state->Tissue || region >= state->Tissue->Regions.size())
+			return std::nullopt;
+		return state->Tissue->Regions[region].Local;
+	}
+
+	bool SetTissueRestOffsets(
+		ecs::Store &store,
+		ecs::Entity tissue,
+		size_t region,
+		const Vector3 &direction,
+		std::vector<Vector3> offsets
+	) {
+		BodyState *state = MutableFind(store, tissue);
+		if (state == nullptr || !state->Tissue || region >= state->Tissue->Regions.size()) return false;
+		if (offsets.size() != state->Tissue->Regions[region].Nodes.size() ||
+			direction.MagnitudeSquared() < 1e-12f)
+			return false;
+		const Vector3 unit = direction.Unit();
+		auto &set = state->TissueOffsets[region];
+		auto same = std::find_if(set.begin(), set.end(), [&](const auto &entry) {
+			return entry.first.Dot(unit) > 0.9999f;
+		});
+		if (same != set.end())
+			same->second = std::move(offsets);
+		else if (set.size() < 6)
+			set.push_back({unit, std::move(offsets)});
+		else
+			return false;
+		state->Tissue->Regions[region].Offsets = set;
+		return true;
+	}
+
 	std::optional<size_t> ParticleCount(const ecs::Store &store, ecs::Entity body) {
 		const BodyState *state = Find(store, body);
 		if (state == nullptr) return std::nullopt;
@@ -1588,6 +1756,17 @@ namespace engine::deform {
 		for (const Volume &volume : state->System.Volumes) {
 			now += SignedVolume(state->System, volume);
 			rest += volume.Rest;
+		}
+		// A lattice's regions, whose volume is held as a sum.
+		for (const VolumeGroup &group : state->System.VolumeGroups) {
+			for (const auto &tet : group.Tets) {
+				const Vector3 &a = state->System.Positions[tet[0]];
+				now += (state->System.Positions[tet[1]] - a)
+						   .Cross(state->System.Positions[tet[2]] - a)
+						   .Dot(state->System.Positions[tet[3]] - a) /
+					   6.0f;
+			}
+			rest += group.Rest;
 		}
 		if (std::abs(rest) < 1e-12f) return std::nullopt;
 		return now / rest;

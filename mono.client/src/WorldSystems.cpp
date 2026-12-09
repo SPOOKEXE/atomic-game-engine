@@ -2,6 +2,7 @@
 
 #include <engine/deform/ClothSystem.hpp>
 #include <engine/deform/SoftBodySystem.hpp>
+#include <engine/deform/StrandSystem.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/PhysicalParticles.hpp>
@@ -31,6 +32,7 @@ namespace client {
 		// Presenting: lattices write their meshes for drawing.
 		engine::deform::RegisterClothSystem(systems, true);
 		engine::deform::RegisterSoftBodySystem(systems, true);
+		engine::deform::RegisterStrandSystem(systems, true);
 		engine::scene::RegisterOwnershipSystem(systems);
 		engine::scene::RegisterTerrainSystem(systems);
 		engine::weather::RegisterWeatherClockSystem(systems);

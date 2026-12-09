@@ -22,6 +22,7 @@
 
 #include <optional>
 #include <span>
+#include <vector>
 
 namespace engine::ecs {
 	class Scheduler;
@@ -47,6 +48,11 @@ namespace engine::deform {
 	// Nullopt until the lattice's group has stepped once, or when `lattice`
 	// is not a ClothLattice under a ClothGroup.
 	std::optional<LatticeParticles> ParticlesOf(const ecs::Store &store, ecs::Entity lattice);
+
+	// Each particle's texture coordinate as the lattice is drawn: its
+	// ClothLatticeTuning's UVMode and TextureScale over the particles the last
+	// step left. Empty until the group has stepped once.
+	std::vector<core::Vector2> ParticleUVsOf(const ecs::Store &store, ecs::Entity lattice);
 
 	// Adds `velocity` (units per second) to one particle.
 	bool Push(ecs::Store &store, ecs::Entity lattice, uint32_t column, uint32_t row, const Vector3 &velocity);

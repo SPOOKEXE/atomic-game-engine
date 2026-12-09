@@ -1,18 +1,29 @@
 #pragma once
 
-// The `ClothLattice`, `ClothGroup`, `SoftBody`, `MeshSoftBody` and
-// `MeshCloth` instance methods (a `body:` method takes any of the last three).
-// Columns,
-// rows and vertices count from 0, like the `Column` and `Row` properties of a
-// `ClothAnchor`. Pushing, placing, pinning, mending and resetting change only
+// The `ClothLattice`, `ClothGroup`, `ClothStrand`, `SoftBody`, `MeshSoftBody`
+// and `MeshCloth` instance methods (a `body:` method takes any of the last
+// three). Columns, rows and vertices count from 0, like the `Column` and `Row`
+// properties of a `ClothAnchor`. Pushing, placing, pinning, mending and resetting change only
 // this side's simulation: cloth and soft bodies are simulated on each side
 // and never replicated.
 namespace engine::script {
 	class ScriptCall;
 
 	// `lattice:GetParticles()` -> { Vector3 }, row by row from row 0, or an
-	// empty array before its group has stepped.
+	// empty array before its group has stepped. `strand:GetParticles()` is
+	// its points in the world from the held end, as simulated.
 	void ClothGetParticles(ScriptCall &call);
+
+	// `strand:SetPoints({ Vector3 })`: the strand's points in its parent's
+	// frame, from the held end, at most 64. Rebuilds it on its next step.
+	void StrandSetPoints(ScriptCall &call);
+
+	// `strand:GetPoints()` -> { Vector3 }, as SetPoints gave them.
+	void StrandGetPoints(ScriptCall &call);
+	// `lattice:GetParticleUVs()` -> { Vector3 }, each particle's texture
+	// coordinate as (U, V, 0) in GetParticles' order, as the lattice is drawn
+	// with its UVMode; empty before its first step.
+	void ClothGetParticleUVs(ScriptCall &call);
 
 	// `lattice:GetParticle(column, row)` -> Vector3?
 	void ClothGetParticle(ScriptCall &call);
@@ -60,14 +71,23 @@ namespace engine::script {
 	// `body:GetVolumeRatio()` -> number?, volume now over volume at rest
 	void SoftBodyGetVolumeRatio(ScriptCall &call);
 
-	// `lattice:GetTornCount()` or `body:GetTornCount()` -> number of torn
-	// links or edges
+	// `tissue:GetLatticeNodes(region)` -> {Vector3}, a lattice region's nodes
+	// at rest in its region's frame (region counts from 0).
+	void TissueGetLatticeNodes(ScriptCall &call);
+
+	// `tissue:SetRestOffsets(region, direction, offsets)` -> boolean, one
+	// offset per node for gravity along direction.
+	void TissueSetRestOffsets(ScriptCall &call);
+
+	// `lattice:GetTornCount()`, `strand:GetTornCount()` or
+	// `body:GetTornCount()` -> number of torn links, segments or edges
 	void DeformGetTornCount(ScriptCall &call);
 
 	// `lattice:Mend()` or `body:Mend()` -> number rejoined
 	void DeformMend(ScriptCall &call);
 
-	// `group:Reset()`, `lattice:Reset()` (its whole group) or `body:Reset()`
-	// -> boolean: rebuilt from the authored shape on the next step.
+	// `group:Reset()`, `lattice:Reset()` (its whole group), `strand:Reset()`
+	// (every strand of its parent) or `body:Reset()` -> boolean: rebuilt from
+	// the authored shape on the next step.
 	void DeformReset(ScriptCall &call);
 }

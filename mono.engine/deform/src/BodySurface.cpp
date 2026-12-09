@@ -211,6 +211,9 @@ namespace engine::deform {
 					open.erase(found);
 				}
 			}
+		Open.assign(count, 0);
+		for (const auto &[edge, owner] : open)
+			Open[edge.first] = Open[edge.second] = 1;
 
 		// A median-split tree over the triangles as first posed.
 		std::vector<Vector3> centres(n);
@@ -331,12 +334,17 @@ namespace engine::deform {
 						  pc = Lerp(Was[oc], Now[oc], t);
 			return Normalised((pb - pa).Cross(pc - pa));
 		};
+		bool boundary = false;
 		if (feature >= 1 && feature <= 3) {
 			const uint32_t v = Triangles[base + size_t(feature - 1)];
 			pseudo = Normalised(Lerp(WasNormals[v], NowNormals[v], t));
+			boundary = v < Open.size() && Open[v];
 		} else if (feature >= 4) {
 			const uint32_t other = Across[base + size_t(feature - 4)];
-			if (other != UINT32_MAX) pseudo = Normalised(face + faceOf(other));
+			if (other != UINT32_MAX)
+				pseudo = Normalised(face + faceOf(other));
+			else
+				boundary = true;
 		}
 		const Vector3 offset = point - q;
 		const float distance = std::sqrt(squared);
@@ -352,6 +360,7 @@ namespace engine::deform {
 		const Vector3 was = Was[ia] * weights.X + Was[ib] * weights.Y + Was[ic] * weights.Z;
 		const Vector3 now = Now[ia] * weights.X + Now[ib] * weights.Y + Now[ic] * weights.Z;
 		hit.Motion = now - was;
+		hit.Boundary = boundary;
 		hit.Corners[0] = ia;
 		hit.Corners[1] = ib;
 		hit.Corners[2] = ic;

@@ -1,0 +1,23 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// MeshDeformer, per vertex: one attribute channel (`Slots.x`) taken from a
+// program's `AttributeResult`, one vec4 a vertex, leaving the other three.
+
+layout(local_size_x = 64) in;
+
+#include "deform-common.glsl"
+
+layout(set = 0, binding = 2, std430) readonly buffer Channel {
+	vec4 rows[];
+} channel;
+
+layout(set = 1, binding = 0, std430) buffer Attributes {
+	vec4 rows[];
+} attributes;
+
+void main() {
+	uint vertex = gl_GlobalInvocationID.x;
+	if (vertex >= deform.Counts.x || deform.Slots.x >= 4u) return;
+	attributes.rows[vertex * 4u + deform.Slots.x] = channel.rows[vertex];
+}

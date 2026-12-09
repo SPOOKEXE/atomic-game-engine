@@ -32,6 +32,11 @@
 #include <string>
 #include <vector>
 
+namespace engine::scene {
+	struct MeshDeformRow;
+	struct ContactBrickRow;
+}
+
 namespace engine::render {
 	// One emitter's worth of particles, and the state they share.
 	//
@@ -474,6 +479,15 @@ namespace engine::render {
 		// otherwise; folded into the presentation signature, since wet surfaces
 		// change with no other input changing.
 		double RainSeconds = 0.0;
+		// The world's post-skin deformers by part, and the contact-field bricks
+		// their contactors name. Run once per part per frame before any pass.
+		//@{
+		std::span<const scene::MeshDeformRow> MeshDeformers;
+		std::span<const scene::ContactBrickRow> ContactBricks;
+		// World seconds the rows describe; their springs and filters advance by
+		// the change, so a paused world holds still.
+		double DeformSeconds = 0.0;
+		//@}
 
 		// Per-world lighting used when `OverrideLighting` is true.
 		scene::WorldLighting Lighting;

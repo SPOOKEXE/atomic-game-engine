@@ -7,6 +7,7 @@
 #include <engine/computegraph/Program.hpp>
 #include <engine/computegraph/Runtime.hpp>
 
+#include <array>
 #include <memory>
 #include <string>
 #include <vector>
@@ -57,6 +58,24 @@ namespace engine::render {
 		// Canceled jobs retired after device completion was proven.
 		uint64_t CanceledRetirements = 0;
 	};
+	// One kernel compiled (or loaded) and reflected against the host ABI below,
+	// shared by `ComputeGraph` and the post-skin stage's `MeshDeformer`.
+	struct ComputeKernelBinary {
+		std::vector<uint32_t> Words;
+		computegraph::KernelReflection Reflection;
+		// Whether it declares the host uniform block.
+		bool Uniform = false;
+	};
+	// Compiles an inline source or loads a staged built-in, then reflects it.
+	// False with `error` filled for anything the ABI refuses.
+	bool LoadComputeKernel(const ComputeKernelCode &code, ComputeKernelBinary &out, std::string &error);
+	// The host uniform block: `Dispatch` then one row per descriptor slot,
+	// readonly slot N at N and writable slot N at 16 + N.
+	struct ComputeKernelParameters {
+		std::array<uint32_t, 4> Dispatch{};
+		std::array<std::array<uint32_t, 4>, 32> Buffers{};
+	};
+
 	// Fixed host ABI v1: set 2/binding 0 is an optional std140 block containing
 	// uvec4 Dispatch followed by uvec4 Buffers[32]. Dispatch.x is the current
 	// invocation bound. Readonly descriptor slot N uses row N, writable slot N

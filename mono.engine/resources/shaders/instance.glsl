@@ -79,10 +79,20 @@ vec4 DecodePackedRotation(uvec4 words) {
 	return uintBitsToFloat(words);
 }
 
+// The instance's skin word: its first palette transform, ~0 for none, or with
+// the top bit set a record of the post-skin stage (`deformed-mesh.glsl`).
+uint InstanceSkinWord() {
+	return skinOffsets.first[InstanceSlot()];
+}
+
+bool InstanceDeformed(uint word) {
+	return word != 0xFFFFFFFFu && (word & 0x80000000u) != 0u;
+}
+
 void ApplySkin(uvec4 joints, vec4 weights, inout vec3 position, inout vec3 normal) {
-	uint first = skinOffsets.first[InstanceSlot()];
+	uint first = InstanceSkinWord();
 	float total = dot(weights, vec4(1.0));
-	if (first == 0xFFFFFFFFu || total <= 0.0) {
+	if (first == 0xFFFFFFFFu || InstanceDeformed(first) || total <= 0.0) {
 		return;
 	}
 

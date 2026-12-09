@@ -607,6 +607,8 @@ declare namespace Enum {
 	interface ClothAnchorRegion extends EnumItem { readonly __enum: "ClothAnchorRegion"; }
 	interface ClothCollisionMode extends EnumItem { readonly __enum: "ClothCollisionMode"; }
 	interface ClothEdge extends EnumItem { readonly __enum: "ClothEdge"; }
+	interface ClothStretchMode extends EnumItem { readonly __enum: "ClothStretchMode"; }
+	interface ClothUVMode extends EnumItem { readonly __enum: "ClothUVMode"; }
 	interface CloudComputeShader extends EnumItem { readonly __enum: "CloudComputeShader"; }
 	interface CollectorScaleMode extends EnumItem { readonly __enum: "CollectorScaleMode"; }
 	interface ConstraintMotion extends EnumItem { readonly __enum: "ConstraintMotion"; }
@@ -676,6 +678,7 @@ declare namespace Enum {
 	interface SurfaceEffect extends EnumItem { readonly __enum: "SurfaceEffect"; }
 	interface SurfaceSizingMode extends EnumItem { readonly __enum: "SurfaceSizingMode"; }
 	interface TeleportRequestDecision extends EnumItem { readonly __enum: "TeleportRequestDecision"; }
+	interface TensionSource extends EnumItem { readonly __enum: "TensionSource"; }
 	interface TextTruncate extends EnumItem { readonly __enum: "TextTruncate"; }
 	interface TextXAlignment extends EnumItem { readonly __enum: "TextXAlignment"; }
 	interface TextYAlignment extends EnumItem { readonly __enum: "TextYAlignment"; }
@@ -788,6 +791,14 @@ declare namespace Enum {
 		readonly Top: ClothEdge;
 		readonly Left: ClothEdge;
 		readonly Right: ClothEdge;
+	};
+	const ClothStretchMode: {
+		readonly Fixed: ClothStretchMode;
+		readonly Spring: ClothStretchMode;
+	};
+	const ClothUVMode: {
+		readonly Rest: ClothUVMode;
+		readonly Unrolled: ClothUVMode;
 	};
 	const CloudComputeShader: {
 		readonly Cumulus: CloudComputeShader;
@@ -1305,6 +1316,10 @@ declare namespace Enum {
 		readonly NotProcessed: TeleportRequestDecision;
 		readonly Denied: TeleportRequestDecision;
 		readonly Processed: TeleportRequestDecision;
+	};
+	const TensionSource: {
+		readonly Rest: TensionSource;
+		readonly Attribute: TensionSource;
 	};
 	const TextTruncate: {
 		readonly None: TextTruncate;
@@ -2024,6 +2039,9 @@ declare interface Instance {
 	readonly DidLoop: AnimationTrackSignal;
 	readonly Stopped: AnimationTrackSignal;
 	GetParticles(): Vector3[];
+	SetPoints(points: Vector3[]): void;
+	GetPoints(): Vector3[];
+	GetParticleUVs(): Vector3[];
 	GetParticle(column: number, row: number): Vector3 | undefined;
 	PushParticle(column: number, row: number, velocity: Vector3): boolean;
 	PlaceParticle(column: number, row: number, position: Vector3): boolean;
@@ -2048,6 +2066,14 @@ declare interface Instance {
 	PlaceVertex(vertex: number, position: Vector3): boolean;
 	PinVertex(vertex: number, pinned?: boolean): boolean;
 	GetVolumeRatio(): number | undefined;
+	GetLatticeNodes(region: number): Vector3[];
+	SetRestOffsets(region: number, direction: Vector3, offsets: Vector3[]): boolean;
+	GetDeformedPositionsAsync(): Vector3[];
+	GetDeformedAttributesAsync(channel: number): number[];
+	GetDeformedReadTime(): number;
+	GetContacts(): { Contactor: string; Point: Vector3; Normal: Vector3; Depth: number; Pressure: number }[];
+	GetContactors(): Instance[];
+	readonly Touched: InstanceSignal;
 	TrackVertex(vertex: number): Instance;
 	TrackTriangle(triangle: number, weights?: Vector3, normalOffset?: number): Instance;
 	TrackClosest(point: Vector3): Instance | undefined;
@@ -2284,6 +2310,7 @@ declare interface MeshPart extends BasePart {
 	AutoLod2MeshId: string;
 	AutoLod3MeshId: string;
 	AutoLodBillboardTexture: string;
+	ContactField: number;
 	CustomLod1MeshId: string;
 	CustomLod1Ratio: number;
 	CustomLod2MeshId: string;
@@ -2822,6 +2849,7 @@ declare interface ClothGroup extends Instance {
 	Iterations: number;
 	LocalInertia: number;
 	ParticleSpeedLimit: number;
+	PushParts: boolean;
 	SelfCollision: boolean;
 	ShowParticles: boolean;
 	Substeps: number;
@@ -2837,16 +2865,32 @@ declare interface ClothGroup extends Instance {
 }
 
 declare interface ClothLattice extends Instance {
+	BendStrength: number;
 	CFrame: CFrame;
+	CellHeight: number;
+	CellWidth: number;
+	CollideParticles: boolean;
 	Color: Color3;
 	Columns: number;
 	Elasticity: number;
+	EmissiveMap: string;
+	EmissiveStrength: number;
 	Height: number;
 	Mass: number;
+	MetalnessMap: string;
+	NormalMap: string;
 	Rigidity: number;
+	RoughnessMap: string;
 	Rows: number;
+	ShearStrength: number;
+	SpringDamping: number;
+	StretchMode: Enum.ClothStretchMode;
+	StretchStrength: number;
 	TearStretch: number;
+	TextureID: string;
+	TextureScale: number;
 	Transparency: number;
+	UVMode: Enum.ClothUVMode;
 	Width: number;
 }
 
@@ -2921,6 +2965,7 @@ declare interface SoftBody extends Instance {
 	Mesh: Instance;
 	Pressure: number;
 	PreviewMode: Enum.SoftBodyPreview;
+	ShapeMatching: number;
 	ShapeRetention: number;
 	ShowParticles: boolean;
 	Stiffness: number;
@@ -2944,6 +2989,7 @@ declare interface MeshSoftBody extends Instance {
 	Recovery: number;
 	Resolution: number;
 	Rigidity: number;
+	ShapeMatching: number;
 	ShowParticles: boolean;
 	Stiffness: number;
 	Substeps: number;
@@ -2972,6 +3018,7 @@ declare interface MeshCloth extends Instance {
 	MaxDistance: number;
 	ParticleSpeedLimit: number;
 	ProxyEdge: number;
+	PushParts: boolean;
 	RegionAttribute: number;
 	Resolution: number;
 	Rigidity: number;
@@ -2992,6 +3039,7 @@ declare interface MeshCloth extends Instance {
 }
 
 declare interface SoftTissue extends Instance {
+	CentrifugalScale: number;
 	CollideWithParts: boolean;
 	ColliderGroup: string;
 	Damping: number;
@@ -2999,19 +3047,33 @@ declare interface SoftTissue extends Instance {
 	Friction: number;
 	Gravity: Vector3;
 	Iterations: number;
+	LocalInertia: number;
 	Mass: number;
+	ParticleSpeedLimit: number;
 	Recovery: number;
 	ShowParticles: boolean;
 	Stiffness: number;
 	Substeps: number;
+	Support: number;
+	TeleportDistance: number;
+	TeleportMode: Enum.DeformTeleportMode;
+	TeleportRotation: number;
 	Thickness: number;
+	WorldInertia: number;
+	WorldRotationLimit: number;
+	WorldSpeedLimit: number;
 }
 
 declare interface SoftTissueRegion extends Instance {
+	Anisotropy: Vector3;
+	Bone: Instance;
 	Center: Vector3;
 	Jiggle: number;
 	Radius: number;
+	Resolution: number;
 	Softness: number;
+	Squash: number;
+	Volume: number;
 }
 
 declare interface ClothPin extends Instance {
@@ -3061,9 +3123,11 @@ declare interface SpringBoneController extends Instance {
 	Gravity: Vector3;
 	LocalInertia: number;
 	ParticleSpeedLimit: number;
+	Radius: number;
 	RootBone: Instance;
 	SkinMesh: Instance;
 	Stiffness: number;
+	Substeps: number;
 	TeleportDistance: number;
 	TeleportMode: Enum.DeformTeleportMode;
 	TeleportRotation: number;
@@ -3104,6 +3168,91 @@ declare interface SurfaceWetness extends Instance {
 	Resolution: number;
 	SoakTime: number;
 	Tiles: number;
+}
+
+declare interface ClothStrand extends Instance {
+	AngleLimit: number;
+	Bending: number;
+	CentrifugalScale: number;
+	CollideWithParts: boolean;
+	ColliderGroup: string;
+	Color: Color3;
+	Damping: number;
+	Enabled: boolean;
+	Gravity: Vector3;
+	Held: number;
+	LocalInertia: number;
+	Mass: number;
+	ParticleSpeedLimit: number;
+	Radius: number;
+	ShowParticles: boolean;
+	Sides: number;
+	TearStretch: number;
+	TeleportDistance: number;
+	TeleportMode: Enum.DeformTeleportMode;
+	TeleportRotation: number;
+	Transparency: number;
+	Wind: Vector3;
+	WindDrag: number;
+	WorldInertia: number;
+	WorldRotationLimit: number;
+	WorldSpeedLimit: number;
+}
+
+declare interface Tension extends Instance {
+	Enabled: boolean;
+	Memory: number;
+	Order: number;
+	OutputAttribute: number;
+	Slack: string;
+	Smoothing: number;
+	Source: Enum.TensionSource;
+	SourceAttribute: number;
+	SourceScale: number;
+}
+
+declare interface WrinkleMesh extends Instance {
+	Bending: number;
+	Enabled: boolean;
+	FabricStiffness: number;
+	Iterations: number;
+	PreStretch: number;
+	Radius: number;
+	RadiusAttribute: string;
+	Seed: number;
+	Sharpness: number;
+	Subdivision: number;
+	SubstrateStiffness: number;
+	Wavelength: number;
+}
+
+declare interface SkinContact extends Instance {
+	Bulge: number;
+	CollideWithParts: boolean;
+	ColliderGroup: string;
+	Enabled: boolean;
+	Falloff: number;
+	Iterations: number;
+	MemoryAttribute: string;
+	MemoryTime: number;
+	MinSoftness: number;
+	Order: number;
+	Overshoot: number;
+	PressureAttribute: string;
+	Recovery: number;
+	RegionAttribute: string;
+	SelfContact: boolean;
+	SelfContactDistance: number;
+	Softness: number;
+	SoftnessAttribute: string;
+	SoftnessScale: number;
+}
+
+declare interface MeshDeformer extends Instance {
+	Enabled: boolean;
+	Order: number;
+	OutputAttribute: number;
+	Program: string;
 }
 
 declare interface ShaderScript extends Instance {
@@ -5482,6 +5631,11 @@ declare const Instance: {
 		(className: "Wormhole", parent?: Instance): Wormhole;
 		(className: "DeformCollider", parent?: Instance): DeformCollider;
 		(className: "SurfaceWetness", parent?: Instance): SurfaceWetness;
+		(className: "ClothStrand", parent?: Instance): ClothStrand;
+		(className: "Tension", parent?: Instance): Tension;
+		(className: "WrinkleMesh", parent?: Instance): WrinkleMesh;
+		(className: "SkinContact", parent?: Instance): SkinContact;
+		(className: "MeshDeformer", parent?: Instance): MeshDeformer;
 		(className: "ShaderScript", parent?: Instance): ShaderScript;
 		(className: "ShaderModule", parent?: Instance): ShaderModule;
 		(className: "MaterialLayer", parent?: Instance): MaterialLayer;

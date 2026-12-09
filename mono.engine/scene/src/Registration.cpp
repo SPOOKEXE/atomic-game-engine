@@ -55,6 +55,7 @@
 #include <engine/scene/deform/BoneControllers.hpp>
 #include <engine/scene/deform/Cloth.hpp>
 #include <engine/scene/deform/DeformCollider.hpp>
+#include <engine/scene/deform/MeshDeformers.hpp>
 #include <engine/scene/deform/MeshTracker.hpp>
 #include <engine/scene/deform/SoftBody.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
@@ -1923,6 +1924,45 @@ namespace engine::scene {
 	// bookkeeping the Components panel leaves out unless asked.
 	constexpr ecs::ComponentDoc SCENE_COMPONENT_DOCS[] =
 		{
+			{"scene.ClothStrand",
+			 "A thread, strap, cable or fringe under a part or bone: up to 64 points in the parent's frame, how "
+			 "many lead points it holds, radius, bending, angle limit, mass, wind, damping, tear stretch and how "
+			 "it draws. Its particles live in the deform runtime."},
+			{"scene.Tension",
+			 "Makes its parent part's drawn mesh report stretch and squash each frame: the attribute channel it "
+			 "writes, what it measures against (rest shape or a pattern attribute), slack, smoothing and memory."},
+			{"scene.WrinkleMesh",
+			 "Draws its parent part's mesh split up to three times and solves fine folds where the coarse "
+			 "surface is squashed: fold radius, pre-stretch, bending, wavelength and crest sharpness."},
+			{"scene.ContactField",
+			 "`MeshPart.ContactField`: the resolution of the signed distance brick a mesh part presses "
+			 "SkinContacts with instead of its box."},
+			{"scene.SkinContact",
+			 "Makes its parent part's skin dent where contactors press it: softness, falloff, rim bulge, "
+			 "recovery, self contact and the pressure and memory channels it writes."},
+			{"scene.MeshDeformer",
+			 "Runs a ComputeService graph, named by Program, over its parent part's deformed mesh each frame, in "
+			 "Order with the other deformers."},
+			{"scene.ContactFieldBrick",
+			 "A mesh part's baked signed distance brick, keyed by the rest shape and Size it came from. Not "
+			 "saved: baked again on first use.",
+			 true},
+			{"scene.DeformReadback",
+			 "When a script last asked for a part's deformed positions and the positions the presenting side "
+			 "last read back. Not saved.",
+			 true},
+			{"scene.SkinContactState",
+			 "A SkinContact's contacts as the presenting side last read them back, and the contactors then in "
+			 "touch, for `GetContacts`. Not saved.",
+			 true},
+			{"scene.SkinContactLog",
+			 "Resource: contactors that began touching a SkinContact, numbered so every script runtime fires "
+			 "`Touched` once for each. Not saved.",
+			 true},
+			{"scene.ClothLatticeTuning",
+			 "Every ClothLattice's live settings, read each step so changing one never rebuilds the cloth: Fixed "
+			 "or Spring stretching, cell edge lengths, spring, shear and bend strengths, spring damping, whether "
+			 "parts collide with its particles, and Rest or Unrolled UVs with the studs per image."},
 			{"scene.AuthoredAffordance",
 			 "Opt-in bounded gameplay semantics on a BasePart, read by data-scene affordance queries without "
 			 "inferring meaning from geometry; ordinary parts do not allocate the row."},
@@ -3566,6 +3606,13 @@ namespace engine::scene {
 		RegisterSurfaceWetnessComponents();
 		// Appended for the same reason. One byte, so the object representation is the format.
 		ecs::Components::Register<ScreenSpaceReflectionSettings>("scene.ScreenSpaceReflectionSettings");
+		// Appended for the same reason: cloth strands.
+		RegisterClothStrandComponents();
+		// Appended for the same reason: the post-skin deformers, contact fields
+		// and what the presenting side reads back for them.
+		RegisterMeshDeformerComponents();
+		// Every ClothLattice's live settings, read each step.
+		RegisterClothTuningComponents();
 	}
 
 	void RegisterSceneClasses() {

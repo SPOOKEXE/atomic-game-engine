@@ -1,5 +1,6 @@
 #pragma once
 #include "capture/SpatialDepthFrames.hpp"
+#include "compute/MeshDeformStage.hpp"
 #include "compute/ScriptComputeBridge.hpp"
 #include "pipeline/GraphHistory.hpp"
 #include "presentation/FramePreparation.hpp"
@@ -1071,6 +1072,8 @@ namespace engine::render {
 
 		// One device owner accounts for ordinary graph buffers and every compute VM.
 		std::shared_ptr<ScriptComputeBridge> ComputeRegistry{};
+		// The post-skin deformation stage, created with the device.
+		std::unique_ptr<MeshDeformStage> MeshDeform{};
 		uint64_t GraphBufferBytes() const;
 		uint64_t ComputeBufferBytes() const;
 		// Bound unchecked width, height and stride before resource allocation.

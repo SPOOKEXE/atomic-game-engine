@@ -19,6 +19,7 @@
 #include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/deform/BoneControllers.hpp>
 #include <engine/scene/deform/DeformCollider.hpp>
+#include <engine/scene/deform/InertiaShaping.hpp>
 #include <engine/scene/deform/MeshTracker.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 
@@ -240,10 +241,23 @@ namespace engine::scene {
 			return frame;
 		}
 
-		// A spring chain's simulated joints, and the animated pose it last
-		// started from and wrote, by (world, controller).
+		// A spring chain's simulated joints, its clock, and the animated pose it
+		// last started from and wrote, by (world, controller).
 		struct SpringState {
 			std::vector<Vector3> Position, Previous;
+			// The joints one substep before Position, and where the animation
+			// put them at each of those two substeps. What is drawn is the
+			// animated pose now plus the joints' offset from theirs, taken
+			// between the two substeps.
+			std::vector<Vector3> Before, BeforeTarget, LastTarget;
+			// Each joint's animated place, the root bone's frame and each
+			// DeformCollider's frame (by entity) at the last step, which this
+			// step's substeps move from.
+			std::vector<Vector3> LastAnimated;
+			CFrame LastReference;
+			std::map<uint64_t, CFrame> LastColliders;
+			// Seconds the clock has run past its last substep.
+			float Clock = 0.0f;
 			std::vector<CFrame> Base, Written;
 			// The SkinMesh part, its shape captured before any write, and
 			// whether that shape has been written over and a fit box added.
@@ -461,6 +475,86 @@ namespace engine::scene {
 			);
 			state.SkinWritten = true;
 		}
+
+		// The spring clock: 60 steps a second, each `Substeps` substeps.
+		constexpr float SPRING_RATE = 60.0f;
+		// Steps one frame may run before the rest of a long frame is dropped,
+		// so a hitch does not stall the next frame on a backlog.
+		constexpr int SPRING_MOST_STEPS = 8;
+
+		// A share `S` of a 60th of a second, over a substep of `h` seconds.
+		float ShareOver(float share, float h) {
+			return 1.0f - std::pow(1.0f - std::clamp(share, 0.0f, 1.0f), SPRING_RATE * h);
+		}
+
+		// The closest points between segments p1-q1 and p2-q2, as parameters
+		// along each (Ericson, Real-Time Collision Detection, 5.1.9).
+		void ClosestSegments(
+			const Vector3 &p1, const Vector3 &q1, const Vector3 &p2, const Vector3 &q2, float &s, float &t
+		) {
+			const Vector3 d1 = q1 - p1, d2 = q2 - p2, r = p1 - p2;
+			const float a = d1.Dot(d1), e = d2.Dot(d2), f = d2.Dot(r);
+			s = t = 0.0f;
+			if (a <= 1e-12f && e <= 1e-12f) return;
+			if (a <= 1e-12f) {
+				t = std::clamp(f / e, 0.0f, 1.0f);
+				return;
+			}
+			const float c = d1.Dot(r);
+			if (e <= 1e-12f) {
+				s = std::clamp(-c / a, 0.0f, 1.0f);
+				return;
+			}
+			const float b = d1.Dot(d2), denom = a * e - b * b;
+			s = denom > 1e-12f ? std::clamp((b * f - c * e) / denom, 0.0f, 1.0f) : 0.0f;
+			t = (b * s + f) / e;
+			if (t < 0.0f) {
+				t = 0.0f;
+				s = std::clamp(-c / a, 0.0f, 1.0f);
+			} else if (t > 1.0f) {
+				t = 1.0f;
+				s = std::clamp((b - c) / a, 0.0f, 1.0f);
+			}
+		}
+
+		// A DeformCollider a chain meets, where it was at the last step and is now.
+		struct ChainCollider {
+			DeformCollider Row;
+			CFrame From, To;
+		};
+
+		// Pushes a joint's sphere of `radius` out of a collider at `frame`.
+		void PushJoint(Vector3 &joint, const DeformCollider &row, const CFrame &frame, float radius) {
+			Vector3 normal;
+			const float depth = DeformColliderDepth(row, frame, joint, normal);
+			if (depth + radius > 0.0f) joint = joint + normal * (depth + radius);
+		}
+
+		// Turns the bone from `anchor` to `joint` about its anchor until its
+		// capsule of `radius` clears a sphere's centre or a capsule's core.
+		// Where the bone touches only at its anchor, the joint before holds it.
+		void PushBone(
+			const Vector3 &anchor,
+			Vector3 &joint,
+			const DeformCollider &row,
+			const CFrame &frame,
+			float radius
+		) {
+			if (row.Shape != DeformColliderShape::Sphere && row.Shape != DeformColliderShape::Capsule) return;
+			const float half = row.Shape == DeformColliderShape::Capsule ? row.Length * 0.5f : 0.0f;
+			const Vector3 top = frame.PointToWorldSpace(Vector3(0, half, 0));
+			const Vector3 bottom = frame.PointToWorldSpace(Vector3(0, -half, 0));
+			float along = 0.0f, onCore = 0.0f;
+			ClosestSegments(anchor, joint, bottom, top, along, onCore);
+			if (along < 0.05f) return;
+			const Vector3 offset = anchor.Lerp(joint, along) - bottom.Lerp(top, onCore);
+			const float distance = offset.Magnitude();
+			const float reach = row.Radius + radius;
+			if (distance >= reach || distance < 1e-6f) return;
+			// The joint moves by the gap over the lever, so the closest point
+			// moves by the gap.
+			joint = joint + offset * ((reach - distance) / (distance * along));
+		}
 	}
 
 	size_t StepSpringBones(ecs::Store &store, float dt) {
@@ -522,40 +616,157 @@ namespace engine::scene {
 				state->Previous = animated;
 			}
 
+			const CFrame reference = worlds[0];
+			if (fresh || state->Position.size() != n) {
+				state->Position = state->Previous = state->Before = state->LastAnimated = animated;
+				state->BeforeTarget = state->LastTarget = animated;
+				state->LastReference = reference;
+				state->LastColliders.clear();
+				state->Clock = 0.0f;
+			}
 			std::vector<Vector3> &p = state->Position, &prev = state->Previous;
-			p[0] = prev[0] = animated[0];
-			const float keep = 1.0f - std::clamp(row.Damping, 0.0f, 1.0f);
-			const float pull = std::clamp(row.Stiffness, 0.0f, 1.0f);
-			const float limit = row.AngleLimit > 0.0f ? row.AngleLimit * 3.14159265f / 180.0f : 0.0f;
-			for (size_t i = 1; i < n; ++i) {
-				const Vector3 velocity = (p[i] - prev[i]) * keep;
-				prev[i] = p[i];
-				Vector3 next = p[i] + velocity + row.Gravity * (dt * dt);
-				next = next + (animated[i] - next) * pull;
-				// Its bone's length from the joint before it, and its turn
-				// from the animated direction limited.
-				const float length = std::sqrt((animated[i] - animated[i - 1]).MagnitudeSquared());
-				Vector3 direction = Unit(next - p[i - 1]);
-				if (limit > 0.0f) {
-					const Vector3 rest = Unit(animated[i] - animated[i - 1]);
-					const float angle = std::acos(std::clamp(direction.Dot(rest), -1.0f, 1.0f));
-					if (angle > limit) {
-						// Back along the arc toward the animated direction.
-						const Vector3 axis = rest.Cross(direction);
-						const float axisLength = std::sqrt(axis.MagnitudeSquared());
-						if (axisLength > 1e-6f) {
-							const Vector3 a = axis / axisLength;
-							direction = rest * std::cos(limit) + a.Cross(rest) * std::sin(limit);
-						} else {
-							direction = rest;
-						}
+
+			const DeformColliderGroup *group = store.Get<DeformColliderGroup>(controller);
+			std::vector<ChainCollider> colliders;
+			std::map<uint64_t, CFrame> seen;
+			for (const DeformColliderPlacement &placed :
+				 DeformCollidersOf(store, controller, group ? group->Group : core::Name())) {
+				const auto was = state->LastColliders.find(placed.Entity.Id);
+				colliders.push_back(
+					{placed.Row, was == state->LastColliders.end() ? placed.Frame : was->second, placed.Frame}
+				);
+				seen[placed.Entity.Id] = placed.Frame;
+			}
+			state->LastColliders = std::move(seen);
+
+			const DeformInertia *inertiaRow = store.Get<DeformInertia>(controller);
+			const DeformInertia inertia = inertiaRow ? *inertiaRow : DeformInertia{};
+			InertiaMotion motion = ShapeInertia(inertia, state->LastReference, reference, dt);
+			if (motion.Teleported && inertia.TeleportMode != DeformTeleportMode::None) {
+				// Carried through the jump with its shape, or put back on its
+				// animated pose; either way nothing is swept across it.
+				for (size_t i = 0; i < n; ++i) {
+					if (inertia.TeleportMode == DeformTeleportMode::Keep) {
+						p[i] = motion.Delta.PointToWorldSpace(p[i]);
+						prev[i] = motion.Delta.PointToWorldSpace(prev[i]);
+						for (std::vector<Vector3> *kept :
+							 {&state->Before, &state->BeforeTarget, &state->LastTarget, &state->LastAnimated})
+							(*kept)[i] = motion.Delta.PointToWorldSpace((*kept)[i]);
+					} else {
+						p[i] = prev[i] = state->Before[i] = state->LastAnimated[i] = animated[i];
+						state->BeforeTarget[i] = state->LastTarget[i] = animated[i];
 					}
 				}
-				p[i] = p[i - 1] + direction * length;
+				for (ChainCollider &collider : colliders)
+					collider.From = collider.To;
+				state->LastReference = reference;
+				motion = ShapeInertia(inertia, reference, reference, dt);
 			}
 
-			// The bones turned onto the simulated joints, blended by Weight.
-			const std::vector<CFrame> solved = kin::Aim(worlds, p);
+			// The substeps this frame runs and how far through it each ends.
+			const int substeps = std::clamp(row.Substeps, 1, 16);
+			const float h = 1.0f / (SPRING_RATE * float(substeps));
+			const int most = SPRING_MOST_STEPS * substeps;
+			const float started = state->Clock;
+			int count = int(std::floor((started + dt) / h + 1e-3f));
+			const bool dropped = count > most;
+			count = std::min(count, most);
+			auto ending = [&](int j) {
+				return dropped ? float(j) / float(count)
+							   : std::clamp((float(j) * h - started) / dt, 0.0f, 1.0f);
+			};
+			state->Clock = dropped ? 0.0f : std::max(0.0f, started + dt - float(count) * h);
+
+			const float keep = 1.0f - ShareOver(row.Damping, h);
+			const float pull = ShareOver(row.Stiffness, h);
+			const float limit = row.AngleLimit > 0.0f ? row.AngleLimit * 3.14159265f / 180.0f : 0.0f;
+			const float radius = std::max(0.0f, row.Radius);
+			const float local = 1.0f - std::clamp(inertia.LocalInertia, 0.0f, 1.0f);
+			std::vector<Vector3> target(n);
+			for (int j = 1; j <= count; ++j) {
+				const float from = ending(j - 1), to = ending(j);
+				state->Before = p;
+				state->BeforeTarget = state->LastTarget;
+				for (size_t i = 0; i < n; ++i)
+					target[i] = state->LastAnimated[i].Lerp(animated[i], to);
+				state->LastTarget = target;
+				// The root's motion carried, and each joint's animated motion
+				// relative to the root by its LocalInertia share.
+				const CFrame frameFrom = state->LastReference.Lerp(reference, from);
+				const CFrame frameTo = state->LastReference.Lerp(reference, to);
+				for (size_t i = 1; i < n; ++i) {
+					p[i] = CarryPoint(motion, p[i], from, to);
+					prev[i] = CarryPoint(motion, prev[i], from, to);
+					if (local > 0.0f) {
+						const Vector3 was = state->LastAnimated[i].Lerp(animated[i], from);
+						const Vector3 moved =
+							(target[i] - frameTo.PointToWorldSpace(frameFrom.PointToObjectSpace(was))) *
+							local;
+						p[i] = p[i] + moved;
+						prev[i] = prev[i] + moved;
+					}
+				}
+				std::vector<CFrame> shapes(colliders.size());
+				for (size_t c = 0; c < colliders.size(); ++c)
+					shapes[c] = colliders[c].From.Lerp(colliders[c].To, to);
+
+				p[0] = prev[0] = target[0];
+				for (size_t i = 1; i < n; ++i) {
+					const Vector3 velocity = (p[i] - prev[i]) * keep;
+					prev[i] = p[i];
+					Vector3 next =
+						p[i] + velocity + (row.Gravity + CentrifugalAt(motion, p[i], to)) * (h * h);
+					next = next + (target[i] - next) * pull;
+					// Its bone's length from the joint before it, and its turn
+					// from the animated direction limited.
+					const float length = std::sqrt((target[i] - target[i - 1]).MagnitudeSquared());
+					Vector3 direction = Unit(next - p[i - 1]);
+					if (limit > 0.0f) {
+						const Vector3 rest = Unit(target[i] - target[i - 1]);
+						const float angle = std::acos(std::clamp(direction.Dot(rest), -1.0f, 1.0f));
+						if (angle > limit) {
+							// Back along the arc toward the animated direction.
+							const Vector3 axis = rest.Cross(direction);
+							const float axisLength = std::sqrt(axis.MagnitudeSquared());
+							if (axisLength > 1e-6f) {
+								const Vector3 a = axis / axisLength;
+								direction = rest * std::cos(limit) + a.Cross(rest) * std::sin(limit);
+							} else {
+								direction = rest;
+							}
+						}
+					}
+					p[i] = p[i - 1] + direction * length;
+					if (!colliders.empty()) {
+						// Out of each shape as a sphere and as a bone, at its
+						// length again, and a last push so no joint ends inside.
+						for (int pass = 0; pass < 2; ++pass) {
+							for (size_t c = 0; c < colliders.size(); ++c) {
+								PushJoint(p[i], colliders[c].Row, shapes[c], radius);
+								PushBone(p[i - 1], p[i], colliders[c].Row, shapes[c], radius);
+							}
+							p[i] = p[i - 1] + Unit(p[i] - p[i - 1]) * length;
+						}
+						for (size_t c = 0; c < colliders.size(); ++c)
+							PushJoint(p[i], colliders[c].Row, shapes[c], radius);
+					}
+					LimitParticleSpeed(p[i], prev[i], inertia.ParticleSpeedLimit, h);
+				}
+			}
+			state->LastAnimated = animated;
+			state->LastReference = reference;
+
+			// Drawn on the animated pose now, each joint off its animated place
+			// by its offset between the clock's last two substeps.
+			const float alpha = std::clamp(state->Clock / h, 0.0f, 1.0f);
+			std::vector<Vector3> drawn(n);
+			for (size_t i = 0; i < n; ++i)
+				drawn[i] =
+					animated[i] +
+					(state->Before[i] - state->BeforeTarget[i]).Lerp(p[i] - state->LastTarget[i], alpha);
+
+			// The bones turned onto the drawn joints, blended by Weight.
+			const std::vector<CFrame> solved = kin::Aim(worlds, drawn);
 			for (size_t i = 0; i < n; ++i) {
 				const CFrame rest = store.Get<Bone>(chain[i])->Rest;
 				const CFrame pose = PoseOf(store, preview, chain[i]);
@@ -685,6 +896,8 @@ namespace engine::scene {
 		ecs::Classes::ClampedProperty<&SpringBoneChain::Weight, 0.0f, 1.0f>(spring, "Weight");
 		ecs::Classes::Property<&SpringBoneChain::Enabled>(spring, "Enabled");
 		ecs::Classes::Property<&SpringBoneChain::SkinMesh>(spring, "SkinMesh");
+		ecs::Classes::ClampedProperty<&SpringBoneChain::Radius, 0.0f, 100000.0f>(spring, "Radius");
+		ecs::Classes::Property<&SpringBoneChain::Substeps>(spring, "Substeps");
 		RegisterColliderGroupProperty(spring);
 		RegisterInertiaProperties(spring);
 		TagDeclaredProperties(spring, core::Name("Animation"));
@@ -699,6 +912,8 @@ namespace engine::scene {
 			{"SkinMesh",
 			 "A MeshPart drawing an EditableMesh skinned to these bones, rewritten each step so it follows "
 			 "the swing."},
+			{"Radius", "Radius of each joint's sphere and each bone's capsule against colliders, in metres."},
+			{"Substeps", "Substeps of each of the chain's 60 steps a second, 1 to 16."},
 		};
 		ecs::Classes::Document(spring, HIERARCHY_PROPERTY_DOCS);
 		ecs::Classes::Document(spring, SPRING_PROPERTY_DOCS);

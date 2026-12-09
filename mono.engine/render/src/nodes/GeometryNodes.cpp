@@ -682,14 +682,16 @@ namespace engine::render {
 				encoder.VertexBuffers(0, &vertices, 1);
 				const SDL_GPUBufferBinding indices{State->Meshes.Indices(), 0};
 				encoder.IndexBuffer(indices, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+				SDL_GPUBuffer *deformed = State->MeshDeform ? State->MeshDeform->DrawBuffer() : nullptr;
 				SDL_GPUBuffer *const storage[]{
 					State->InstanceBuffer,
 					State->InstanceIndexBuffer,
 					State->SkinOffsetBuffer,
 					State->JointBuffer,
-					State->Meshes.Attributes()
+					State->Meshes.Attributes(),
+					deformed != nullptr ? deformed : State->Meshes.Attributes()
 				};
-				encoder.VertexStorage(0, storage, 5);
+				encoder.VertexStorage(0, storage, 6);
 				struct CaptureScope {
 					GpuDrawPacket *&Capture;
 					~CaptureScope() {

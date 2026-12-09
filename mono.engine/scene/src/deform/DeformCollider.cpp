@@ -11,7 +11,9 @@
 #include <engine/scene/deform/BoneControllers.hpp>
 #include <engine/scene/deform/DeformCollider.hpp>
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 
 namespace engine::scene {
 
@@ -44,6 +46,85 @@ namespace engine::scene {
 			if (parent == ecs::NULL_ENTITY || store.ParentOf(parent) == ecs::NULL_ENTITY) return at;
 			at = parent;
 		}
+	}
+
+	std::vector<DeformColliderPlacement>
+	DeformCollidersOf(const ecs::Store &store, ecs::Entity owner, core::Name group) {
+		std::vector<DeformColliderPlacement> found;
+		if (!group.IsValid()) return found;
+		const_cast<ecs::Store &>(store).Query<const DeformCollider>().Each([&](ecs::Entity e,
+																			   const DeformCollider &row) {
+			if (row.Enabled && row.Group == group) found.push_back({e, row, core::CFrame()});
+		});
+		std::sort(found.begin(), found.end(), [](const auto &a, const auto &b) {
+			return a.Entity.Id < b.Entity.Id;
+		});
+		const ecs::Entity model = DeformModelOf(store, owner);
+		std::vector<DeformColliderPlacement> placed;
+		for (DeformColliderPlacement &entry : found) {
+			if (DeformModelOf(store, entry.Entity) != model) continue;
+			const std::optional<core::CFrame> frame = DeformColliderFrame(store, entry.Entity);
+			if (!frame) continue;
+			entry.Frame = *frame;
+			placed.push_back(entry);
+		}
+		return placed;
+	}
+
+	float DeformColliderDepth(
+		const DeformCollider &row,
+		const core::CFrame &frame,
+		const core::Vector3 &point,
+		core::Vector3 &normal
+	) {
+		const core::Vector3 local = frame.PointToObjectSpace(point);
+		core::Vector3 outward(0, 1, 0);
+		float depth = 0.0f;
+		switch (row.Shape) {
+		case DeformColliderShape::Sphere:
+		case DeformColliderShape::Capsule: {
+			core::Vector3 centre;
+			if (row.Shape == DeformColliderShape::Capsule) {
+				const float half = row.Length * 0.5f;
+				centre.Y = std::clamp(local.Y, -half, half);
+			}
+			const core::Vector3 offset = local - centre;
+			const float distance = offset.Magnitude();
+			if (distance > 1e-9f) outward = offset / distance;
+			depth = row.Radius - distance;
+			break;
+		}
+		case DeformColliderShape::Plane:
+			depth = -local.Y;
+			break;
+		case DeformColliderShape::Box: {
+			const core::Vector3 h = row.Size * 0.5f;
+			const core::Vector3 clamped(
+				std::clamp(local.X, -h.X, h.X), std::clamp(local.Y, -h.Y, h.Y), std::clamp(local.Z, -h.Z, h.Z)
+			);
+			if (clamped == local) {
+				// Inside: out through the nearest face.
+				const float faces[3] = {
+					h.X - std::abs(local.X), h.Y - std::abs(local.Y), h.Z - std::abs(local.Z)
+				};
+				const int axis =
+					faces[0] <= faces[1] && faces[0] <= faces[2] ? 0 : (faces[1] <= faces[2] ? 1 : 2);
+				const float values[3] = {local.X, local.Y, local.Z};
+				const float sign = values[axis] < 0.0f ? -1.0f : 1.0f;
+				outward =
+					core::Vector3(axis == 0 ? sign : 0.0f, axis == 1 ? sign : 0.0f, axis == 2 ? sign : 0.0f);
+				depth = faces[axis];
+				break;
+			}
+			const core::Vector3 offset = local - clamped;
+			const float distance = offset.Magnitude();
+			outward = offset / distance;
+			depth = -distance;
+			break;
+		}
+		}
+		normal = frame.VectorToWorldSpace(outward);
+		return depth;
 	}
 
 	void RegisterDeformColliderComponents() {

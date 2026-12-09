@@ -842,6 +842,30 @@ TEST_CASE(
 			"stretch"
 		);
 		wide.Storage = Precision::Wide;
+		// Every seamless node wraps its own edges, so the chain tiles.
+		Noise noise{32, 32, NoiseType::Gradient, 3.3, 3, 2.1, 0.5, 9};
+		noise.Seamless = true;
+		Noise gabor{32, 32, NoiseType::Gabor, 2.6, 2, 2, 0.5, 4, 30, 2, 1, 4};
+		gabor.Seamless = true;
+		Voronoi cells{32, 32, 4.4, 1, VoronoiFeature::Edge, 3};
+		cells.Seamless = true;
+		Blur blur{5};
+		blur.Seamless = true;
+		NormalMap normal{4};
+		normal.Seamless = true;
+		Warp warp{6, Sampling::Bilinear};
+		warp.Seamless = true;
+		const auto seamless = Procedural(
+			{{"noise", noise, {}, {}},
+			 {"gabor", gabor, {}, {}},
+			 {"cells", cells, {}, {}},
+			 {"mixed", Blend{0.5, BlendMode::Screen}, {"noise", "cells"}, {}},
+			 {"flow", Channels{{{{0, 0}, {1, 0}, {-1, 0}, {-2, 0}}}}, {"gabor", "noise"}, {}},
+			 {"warped", warp, {"mixed", "flow"}, {}},
+			 {"blurred", blur, {"warped"}, {}},
+			 {"normal", normal, {"blurred"}, {}}},
+			"normal"
+		);
 		// Float lattice and distance maths can round a few boundary pixels differently.
 		constexpr size_t LATTICE = 16;
 		struct Step {
@@ -934,6 +958,7 @@ TEST_CASE(
 				 "lookup"
 			 ),
 			 LATTICE},
+			{"seamless noise, voronoi, blur, normal and warp", seamless, 24},
 			{"wide intermediates", wide}
 		};
 		for (const auto &step : steps) {

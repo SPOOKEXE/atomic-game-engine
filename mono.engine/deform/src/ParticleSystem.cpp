@@ -209,6 +209,20 @@ namespace engine::deform {
 		}
 	}
 
+	void ExtractRotation(const glm::mat3 &fit, glm::quat &rotation, int iterations) {
+		for (int i = 0; i < iterations; ++i) {
+			const glm::mat3 r = glm::mat3_cast(rotation);
+			const glm::vec3 turn =
+				glm::cross(r[0], fit[0]) + glm::cross(r[1], fit[1]) + glm::cross(r[2], fit[2]);
+			const float scale =
+				std::abs(glm::dot(r[0], fit[0]) + glm::dot(r[1], fit[1]) + glm::dot(r[2], fit[2])) + 1e-9f;
+			const glm::vec3 omega = turn / scale;
+			const float angle = glm::length(omega);
+			if (angle < 1e-9f) break;
+			rotation = glm::normalize(glm::angleAxis(angle, omega / angle) * rotation);
+		}
+	}
+
 	CFrame Between(const CFrame &a, const CFrame &b, float t) {
 		if (t <= 0.0f) return a;
 		if (t >= 1.0f) return b;
@@ -322,12 +336,14 @@ namespace engine::deform {
 		const float h = dt / float(substeps);
 
 		Touching.assign(Positions.size(), 0);
+		ColliderImpulses.assign(colliders.size(), Vector3());
 
 		// A shape that jumped further than the sweep limit is where it landed
 		// for the whole step.
 		std::vector<Collider> moving(colliders.begin(), colliders.end());
 		for (Collider &c : moving)
-			if (c.From && ParticleLength(c.Frame.Position - c.From->Position) > settings.SweepLimit) c.From.reset();
+			if (c.From && ParticleLength(c.Frame.Position - c.From->Position) > settings.SweepLimit)
+				c.From.reset();
 
 		for (int s = 0; s < substeps; ++s) {
 			const float from = float(s) / float(substeps), to = float(s + 1) / float(substeps);
@@ -339,7 +355,8 @@ namespace engine::deform {
 		if (settings.TearStretch > 1.0f) {
 			for (Link &link : Links) {
 				if (link.Torn || (link.Kind != LinkKind::Stretch && link.Kind != LinkKind::Seam)) continue;
-				if (ParticleLength(Positions[link.B] - Positions[link.A]) > link.Rest * settings.TearStretch) {
+				if (ParticleLength(Positions[link.B] - Positions[link.A]) >
+					link.Rest * settings.TearStretch) {
 					link.Torn = true;
 					++torn;
 				}
@@ -386,12 +403,20 @@ namespace engine::deform {
 			Positions[anchor.Particle] = targetAt(anchor, to);
 			Weights[anchor.Particle] = 0.0f;
 		}
+		if (settings.PullFirst)
+			for (const Anchor &anchor : Anchors) {
+				if (anchor.Particle >= n || anchor.Strength >= 1.0f) continue;
+				Vector3 &p = Positions[anchor.Particle];
+				p = p + (targetAt(anchor, to) - p) * std::clamp(anchor.Strength, 0.0f, 1.0f);
+			}
 
 		const float h2 = h * h;
 		Pushes.assign(n, 0.0f);
 		LinkLambdas.assign(Links.size(), 0.0f);
 		TetherLambdas.assign(Tethers.size(), 0.0f);
 		VolumeLambdas.assign(Volumes.size(), 0.0f);
+		GroupLambdas.assign(VolumeGroups.size(), 0.0f);
+		GroupGradients.assign(n, Vector3());
 		for (int iteration = 0; iteration < std::clamp(settings.Iterations, 1, 64); ++iteration) {
 			for (size_t l = 0; l < Links.size(); ++l) {
 				const Link &link = Links[l];
@@ -459,33 +484,75 @@ namespace engine::deform {
 				for (int k = 0; k < 4; ++k)
 					*p[k] = *p[k] + g[k] * (dl * w[k]);
 			}
-			for (const Cluster &cluster : Clusters) {
+			for (Cluster &cluster : Clusters) {
 				if (cluster.Members.empty() || cluster.Shape.size() != cluster.Members.size()) continue;
 				Vector3 centre;
 				for (const uint32_t m : cluster.Members)
 					centre = centre + Positions[m];
 				centre = centre / float(cluster.Members.size());
 				const float share = std::clamp(cluster.Share, 0.0f, 1.0f);
+				// The shape as it should stand now: turned (and squashed) to fit.
+				glm::mat3 shape(1.0f);
+				if (cluster.Rotate) {
+					glm::mat3 fit(0.0f);
+					for (size_t k = 0; k < cluster.Members.size(); ++k) {
+						const Vector3 p = Positions[cluster.Members[k]] - centre;
+						const Vector3 &q = cluster.Shape[k];
+						fit += glm::outerProduct(glm::vec3(p.X, p.Y, p.Z), glm::vec3(q.X, q.Y, q.Z));
+					}
+					ExtractRotation(fit, cluster.Rotation, cluster.Fitted ? 3 : 40);
+					cluster.Fitted = true;
+					shape = glm::mat3_cast(cluster.Rotation);
+					const float squash = std::clamp(cluster.Squash, 0.0f, 1.0f);
+					if (squash > 0.0f) {
+						// The linear fit A Aqq^-1 with its volume kept.
+						glm::mat3 rest(0.0f);
+						for (const Vector3 &q : cluster.Shape)
+							rest += glm::outerProduct(glm::vec3(q.X, q.Y, q.Z), glm::vec3(q.X, q.Y, q.Z));
+						if (std::abs(glm::determinant(rest)) > 1e-12f) {
+							glm::mat3 linear = fit * glm::inverse(rest);
+							const float det = glm::determinant(linear);
+							if (det > 1e-9f) {
+								linear /= std::cbrt(det);
+								shape = linear * squash + shape * (1.0f - squash);
+							}
+						}
+					}
+				}
 				for (size_t k = 0; k < cluster.Members.size(); ++k) {
 					const uint32_t m = cluster.Members[k];
 					if (Weights[m] == 0.0f) continue;
-					Positions[m] = Positions[m] + (centre + cluster.Shape[k] - Positions[m]) * share;
+					const Vector3 &q = cluster.Shape[k];
+					const glm::vec3 turned = shape * glm::vec3(q.X, q.Y, q.Z);
+					const Vector3 goal = centre + Vector3(turned.x, turned.y, turned.z);
+					Positions[m] = Positions[m] + (goal - Positions[m]) * share;
 				}
 			}
+			// A region's held volume after its lumps, so a lump's fit does not
+			// undo what the volume put back.
+			SolveVolumeGroups(h2);
 			// Contact with shapes inside each iteration, so links and the
 			// friction that holds cloth on a bar settle together instead of the
 			// last pass undoing the other. Links against shapes first, so the
 			// particles' own test has the last word.
-			if (settings.EdgeCollision) CollideEdges(settings, colliders, from, to);
-			Collide(settings, colliders, from, to, iteration + 1 == std::clamp(settings.Iterations, 1, 64));
+			if (settings.EdgeCollision) {
+				CollideFaces(settings, colliders, from, to);
+				CollideEdges(settings, colliders, from, to);
+			}
+			Collide(settings, colliders, from, to, h);
 		}
+
+		// Contact has had the last word in the loop; a held region volume gets
+		// it back with what contact now holds fixed, so a press bulges round
+		// itself every substep rather than losing what contact pushed away.
+		if (!VolumeGroups.empty()) SolveVolumeGroups(h2);
 
 		// Anchors after links too: a partial pull acts on the solved position,
 		// and a pin ends the substep exactly on its target, having come from
 		// where its target was at the substep's start (so a released pin keeps
 		// its target's speed and no other).
 		for (const Anchor &anchor : Anchors) {
-			if (anchor.Particle >= n) continue;
+			if (anchor.Particle >= n || (settings.PullFirst && anchor.Strength < 1.0f)) continue;
 			const float strength = std::clamp(anchor.Strength, 0.0f, 1.0f);
 			Vector3 &p = Positions[anchor.Particle];
 			p = p + (targetAt(anchor, to) - p) * strength;
@@ -493,13 +560,56 @@ namespace engine::deform {
 		}
 
 		// A partial pull may have drawn a particle into a shape.
-		if (std::any_of(Anchors.begin(), Anchors.end(), [](const Anchor &a) { return a.Strength < 1.0f; }))
-			Collide(settings, colliders, from, to, true);
+		if (!settings.PullFirst &&
+			std::any_of(Anchors.begin(), Anchors.end(), [](const Anchor &a) { return a.Strength < 1.0f; }))
+			Collide(settings, colliders, from, to, h);
 		if (settings.SelfCollision) CollideSelf(settings.Thickness, settings.Friction);
 	}
 
+	void ParticleSystem::SolveVolumeGroups(float h2) {
+		for (size_t gi = 0; gi < VolumeGroups.size(); ++gi) {
+			const VolumeGroup &group = VolumeGroups[gi];
+			float six = 0.0f;
+			GroupTouched.clear();
+			for (const auto &tet : group.Tets) {
+				const Vector3 &p0 = Positions[tet[0]], &p1 = Positions[tet[1]], &p2 = Positions[tet[2]],
+							  &p3 = Positions[tet[3]];
+				six += SixVolume(p0, p1, p2, p3);
+				const Vector3 g[4] = {
+					(p3 - p1).Cross(p2 - p1),
+					(p2 - p0).Cross(p3 - p0),
+					(p3 - p0).Cross(p1 - p0),
+					(p1 - p0).Cross(p2 - p0),
+				};
+				for (int k = 0; k < 4; ++k) {
+					if (GroupGradients[tet[k]].MagnitudeSquared() == 0.0f) GroupTouched.push_back(tet[k]);
+					GroupGradients[tet[k]] = GroupGradients[tet[k]] + g[k];
+				}
+			}
+			std::sort(GroupTouched.begin(), GroupTouched.end());
+			GroupTouched.erase(std::unique(GroupTouched.begin(), GroupTouched.end()), GroupTouched.end());
+			// A particle a shape is holding this step counts as fixed, so the
+			// volume it gives up comes out elsewhere (a press bulges round
+			// itself) instead of pushing it back into the shape.
+			auto weight = [&](uint32_t p) { return p < Touching.size() && Touching[p] ? 0.0f : Weights[p]; };
+			float wsum = 0.0f;
+			for (const uint32_t p : GroupTouched)
+				wsum += weight(p) * GroupGradients[p].MagnitudeSquared();
+			const float alpha = group.Compliance / h2;
+			float &lambda = GroupLambdas[gi];
+			if (wsum + alpha > 1e-12f) {
+				const float dl = (-(six - group.Rest * 6.0f) - alpha * lambda) / (wsum + alpha);
+				lambda += dl;
+				for (const uint32_t p : GroupTouched)
+					Positions[p] = Positions[p] + GroupGradients[p] * (dl * weight(p));
+			}
+			for (const uint32_t p : GroupTouched)
+				GroupGradients[p] = Vector3();
+		}
+	}
+
 	void ParticleSystem::Collide(
-		const Settings &settings, std::span<const Collider> colliders, float from, float to, bool rub
+		const Settings &settings, std::span<const Collider> colliders, float from, float to, float h
 	) {
 		// Each particle is taken into the shape's own frame: where it began
 		// the substep through where the shape was then, where it is now
@@ -510,12 +620,15 @@ namespace engine::deform {
 		const size_t n = Positions.size();
 		const float grow = settings.Thickness;
 		const float mu = std::max(0.0f, settings.Friction);
-		for (const Collider &collider : colliders) {
+		for (size_t ci = 0; ci < colliders.size(); ++ci) {
+			const Collider &collider = colliders[ci];
 			const CFrame end = collider.From ? Between(*collider.From, collider.Frame, to) : collider.Frame;
 			const CFrame start =
 				collider.From ? Between(*collider.From, collider.Frame, from) : collider.Frame;
+			const float rub = collider.Friction >= 0.0f ? collider.Friction : mu;
 			for (size_t i = 0; i < n; ++i) {
 				if (InverseMasses[i] == 0.0f || Weights[i] == 0.0f) continue;
+				if (i < Collides.size() && !Collides[i]) continue;
 				const Vector3 a = start.PointToObjectSpace(Previous[i]);
 				const Vector3 b = end.PointToObjectSpace(Positions[i]);
 				Vector3 surface, normal;
@@ -568,9 +681,15 @@ namespace engine::deform {
 					const Vector3 n0 = push > 1e-12f ? pushed / push : normal;
 					const Vector3 motion = placed - a;
 					const Vector3 slide = motion - n0 * motion.Dot(n0);
-					placed = Rub(placed, slide, Pushes[i], mu);
+					placed = Rub(placed, slide, Pushes[i], rub);
 				}
-				Positions[i] = end.PointToWorldSpace(placed);
+				const Vector3 moved = end.PointToWorldSpace(placed);
+				// The momentum this contact gave the particle, for a shape that
+				// can be pushed back.
+				if (collider.Mass > 0.0f && h > 0.0f)
+					ColliderImpulses[ci] =
+						ColliderImpulses[ci] + (moved - Positions[i]) / (InverseMasses[i] * h);
+				Positions[i] = moved;
 				Touching[i] = 1;
 			}
 		}
@@ -585,6 +704,10 @@ namespace engine::deform {
 		// the side of the core the link was on when the substep began, so a link
 		// pulled across the core is put back, not pushed on through.
 		for (const Collider &collider : colliders) {
+			if (collider.Shape == ColliderShape::Box) {
+				CollideEdgesWithBox(settings, collider, from, to);
+				continue;
+			}
 			if (collider.Shape != ColliderShape::Sphere && collider.Shape != ColliderShape::Capsule) continue;
 			const CFrame end = collider.From ? Between(*collider.From, collider.Frame, to) : collider.Frame;
 			const CFrame start =
@@ -594,6 +717,9 @@ namespace engine::deform {
 			const Vector3 bottom = top * -1.0f;
 			for (const Link &link : Links) {
 				if (link.Torn || link.Kind != LinkKind::Stretch) continue;
+				if ((link.A < Collides.size() && !Collides[link.A]) ||
+					(link.B < Collides.size() && !Collides[link.B]))
+					continue;
 				const float wa = Weights[link.A], wb = Weights[link.B];
 				if (wa + wb == 0.0f) continue;
 				const Vector3 a = end.PointToObjectSpace(Positions[link.A]);
@@ -640,6 +766,163 @@ namespace engine::deform {
 				Positions[link.A] = end.PointToWorldSpace(a + da);
 				Positions[link.B] = end.PointToWorldSpace(b + db);
 				Touching[link.A] = Touching[link.B] = 1;
+			}
+		}
+	}
+
+	void ParticleSystem::CollideEdgesWithBox(
+		const Settings &settings, const Collider &collider, float from, float to
+	) {
+		// A box smaller than the particle spacing (a brick) slips between two
+		// particles; the link between them is held off it instead. Distance
+		// to a convex box is convex along a line, so the link's nearest point
+		// is found by a ternary search; out is back to the side of the box the
+		// link was on when the substep began.
+		const CFrame end = collider.From ? Between(*collider.From, collider.Frame, to) : collider.Frame;
+		const CFrame start = collider.From ? Between(*collider.From, collider.Frame, from) : collider.Frame;
+		const Vector3 &h = collider.Size;
+		const float reach = settings.Thickness;
+		auto distance = [&](const Vector3 &p) {
+			const Vector3 q(std::abs(p.X) - h.X, std::abs(p.Y) - h.Y, std::abs(p.Z) - h.Z);
+			const Vector3 outside(std::max(q.X, 0.0f), std::max(q.Y, 0.0f), std::max(q.Z, 0.0f));
+			return ParticleLength(outside) + std::min(std::max({q.X, q.Y, q.Z}), 0.0f);
+		};
+		auto nearest = [&](const Vector3 &a, const Vector3 &b) {
+			float lo = 0.0f, hi = 1.0f;
+			for (int k = 0; k < 24; ++k) {
+				const float m1 = lo + (hi - lo) / 3.0f, m2 = hi - (hi - lo) / 3.0f;
+				if (distance(ParticleLerp(a, b, m1)) <= distance(ParticleLerp(a, b, m2)))
+					hi = m2;
+				else
+					lo = m1;
+			}
+			return (lo + hi) * 0.5f;
+		};
+		for (const Link &link : Links) {
+			if (link.Torn || link.Kind != LinkKind::Stretch) continue;
+			const float wa = Weights[link.A], wb = Weights[link.B];
+			if (wa + wb == 0.0f) continue;
+			const Vector3 a = end.PointToObjectSpace(Positions[link.A]);
+			const Vector3 b = end.PointToObjectSpace(Positions[link.B]);
+			// Where an end touches, the particles' own test holds it.
+			if (distance(a) <= reach || distance(b) <= reach) continue;
+			const float s = nearest(a, b);
+			const Vector3 point = ParticleLerp(a, b, s);
+			if (distance(point) >= reach || s <= 0.0f || s >= 1.0f) continue;
+			// The side the link was on at the substep's start.
+			const Vector3 pa = start.PointToObjectSpace(Previous[link.A]);
+			const Vector3 pb = start.PointToObjectSpace(Previous[link.B]);
+			Vector3 surface, normal;
+			float depth = 0.0f;
+			ClosestLocal(collider.Shape, h, ParticleLerp(pa, pb, nearest(pa, pb)), surface, normal, depth);
+			if (depth > 0.0f) ClosestLocal(collider.Shape, h, point, surface, normal, depth);
+			const float gap = reach - (point - surface).Dot(normal);
+			if (gap <= 0.0f) continue;
+			const Vector3 push = normal * gap;
+			const float scale = 1.0f / (wa * (1.0f - s) * (1.0f - s) + wb * s * s);
+			Positions[link.A] = end.PointToWorldSpace(a + push * (wa * (1.0f - s) * scale));
+			Positions[link.B] = end.PointToWorldSpace(b + push * (wb * s * scale));
+			Touching[link.A] = Touching[link.B] = 1;
+		}
+	}
+
+	void ParticleSystem::CollideFaces(
+		const Settings &settings, std::span<const Collider> colliders, float from, float to
+	) {
+		// Points of each shape (a sphere's centre, a capsule's core, a box's
+		// corners, edge middles, face middles and centre) are kept off each
+		// face, on the side of it they were on when the substep began, by the
+		// thickness plus their own radius. The face's corners move by their
+		// weights at the nearest point, so a shape smaller than a cell meets
+		// the cloth there instead of passing through the hole between links.
+		if (Faces.empty()) return;
+		const float reach = settings.Thickness;
+		for (const Collider &collider : colliders) {
+			if (collider.Shape == ColliderShape::Plane) continue;
+			const CFrame end = collider.From ? Between(*collider.From, collider.Frame, to) : collider.Frame;
+			const CFrame start =
+				collider.From ? Between(*collider.From, collider.Frame, from) : collider.Frame;
+			std::vector<std::pair<Vector3, float>> points;
+			const Vector3 &h = collider.Size;
+			float bound = 0.0f;
+			if (collider.Shape == ColliderShape::Sphere) {
+				points.push_back({Vector3(), h.X});
+				bound = h.X;
+			} else if (collider.Shape == ColliderShape::Capsule) {
+				for (int k = -2; k <= 2; ++k)
+					points.push_back({Vector3(0, h.Y * float(k) / 2.0f, 0), h.X});
+				bound = h.X + h.Y;
+			} else {
+				for (int x = -1; x <= 1; ++x)
+					for (int y = -1; y <= 1; ++y)
+						for (int z = -1; z <= 1; ++z)
+							points.push_back({Vector3(h.X * float(x), h.Y * float(y), h.Z * float(z)), 0.0f});
+				bound = ParticleLength(h);
+			}
+			for (const auto &face : Faces) {
+				const uint32_t i = face[0], j = face[1], k = face[2];
+				const float w[3] = {Weights[i], Weights[j], Weights[k]};
+				if (w[0] + w[1] + w[2] == 0.0f) continue;
+				const Vector3 p[3] = {
+					end.PointToObjectSpace(Positions[i]),
+					end.PointToObjectSpace(Positions[j]),
+					end.PointToObjectSpace(Positions[k])
+				};
+				// Far from the shape: nothing to do.
+				const Vector3 centre = (p[0] + p[1] + p[2]) / 3.0f;
+				const float span = std::max(
+					{ParticleLength(p[0] - centre),
+					 ParticleLength(p[1] - centre),
+					 ParticleLength(p[2] - centre)}
+				);
+				if (ParticleLength(centre) > bound + span + reach) continue;
+				const Vector3 q[3] = {
+					start.PointToObjectSpace(Previous[i]),
+					start.PointToObjectSpace(Previous[j]),
+					start.PointToObjectSpace(Previous[k])
+				};
+				Vector3 normal = (p[1] - p[0]).Cross(p[2] - p[0]);
+				const float area = ParticleLength(normal);
+				if (area < 1e-12f) continue;
+				normal = normal / area;
+				const Vector3 was = (q[1] - q[0]).Cross(q[2] - q[0]);
+				for (const auto &[point, radius] : points) {
+					// Inside the face's prism only: its edges and corners are the
+					// links' and particles' own tests.
+					Vector3 weights;
+					{
+						const Vector3 v0 = p[1] - p[0], v1 = p[2] - p[0], v2 = point - p[0];
+						const float d00 = v0.Dot(v0), d01 = v0.Dot(v1), d11 = v1.Dot(v1), d20 = v2.Dot(v0),
+									d21 = v2.Dot(v1);
+						const float denom = d00 * d11 - d01 * d01;
+						if (std::abs(denom) < 1e-18f) continue;
+						const float v = (d11 * d20 - d01 * d21) / denom, u = (d00 * d21 - d01 * d20) / denom;
+						weights = Vector3(1.0f - v - u, v, u);
+					}
+					if (weights.X <= 0.0f || weights.Y <= 0.0f || weights.Z <= 0.0f) continue;
+					const float height = (point - p[0]).Dot(normal);
+					const float wanted = radius + reach;
+					if (std::abs(height) >= wanted) continue;
+					// The side the point was on, by the face as it was.
+					float side = (point - q[0]).Dot(was);
+					if (std::abs(side) < 1e-12f) side = height;
+					const float sign = side >= 0.0f ? 1.0f : -1.0f;
+					// The face must sit `wanted` below the point on that side.
+					const float gap = wanted - height * sign;
+					if (gap <= 0.0f) continue;
+					const float b[3] = {weights.X, weights.Y, weights.Z};
+					float denom = 0.0f;
+					for (int c = 0; c < 3; ++c)
+						denom += w[c] * b[c] * b[c];
+					if (denom < 1e-12f) continue;
+					const uint32_t ids[3] = {i, j, k};
+					for (int c = 0; c < 3; ++c) {
+						const Vector3 moved = p[c] - normal * (sign * gap * w[c] * b[c] / denom);
+						Positions[ids[c]] = end.PointToWorldSpace(moved);
+						Touching[ids[c]] = 1;
+					}
+					break;
+				}
 			}
 		}
 	}

@@ -5,8 +5,6 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/deform/DeformCollider.hpp>
 
-#include <algorithm>
-
 namespace engine::deform::detail {
 
 	bool SameFrame(const CFrame &a, const CFrame &b) {
@@ -21,27 +19,11 @@ namespace engine::deform::detail {
 		std::map<uint64_t, CFrame> &last,
 		std::vector<Collider> &out
 	) {
-		if (!group.IsValid()) {
-			last.clear();
-			return;
-		}
-		const ecs::Entity model = scene::DeformModelOf(store, owner);
 		std::map<uint64_t, CFrame> seen;
-		std::vector<std::pair<ecs::Entity, scene::DeformCollider>> found;
-		const_cast<ecs::Store &>(store).Query<const scene::DeformCollider>().Each(
-			[&](ecs::Entity e, const scene::DeformCollider &row) {
-				if (row.Enabled && row.Group == group) found.push_back({e, row});
-			}
-		);
-		std::sort(found.begin(), found.end(), [](const auto &a, const auto &b) {
-			return a.first.Id < b.first.Id;
-		});
-		for (const auto &[entity, row] : found) {
-			if (scene::DeformModelOf(store, entity) != model) continue;
-			const std::optional<CFrame> frame = scene::DeformColliderFrame(store, entity);
-			if (!frame) continue;
+		for (const scene::DeformColliderPlacement &placed : scene::DeformCollidersOf(store, owner, group)) {
+			const scene::DeformCollider &row = placed.Row;
 			Collider shape;
-			shape.Frame = *frame;
+			shape.Frame = placed.Frame;
 			switch (row.Shape) {
 			case scene::DeformColliderShape::Sphere:
 				shape.Shape = ColliderShape::Sphere;
@@ -59,9 +41,9 @@ namespace engine::deform::detail {
 				shape.Shape = ColliderShape::Plane;
 				break;
 			}
-			const auto was = last.find(entity.Id);
-			if (was != last.end() && !SameFrame(was->second, *frame)) shape.From = was->second;
-			seen[entity.Id] = *frame;
+			const auto was = last.find(placed.Entity.Id);
+			if (was != last.end() && !SameFrame(was->second, placed.Frame)) shape.From = was->second;
+			seen[placed.Entity.Id] = placed.Frame;
 			out.push_back(shape);
 		}
 		last = std::move(seen);

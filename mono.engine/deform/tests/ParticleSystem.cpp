@@ -239,3 +239,133 @@ TEST_CASE("tethers keep a long hanging chain within its slack", "[deform]") {
 	// The whole chain is at most 1% longer than its rest, end to end.
 	CHECK(Length(chain.Positions[63] - chain.Positions[0]) <= 6.3f * 1.01f + 1e-3f);
 }
+
+TEST_CASE("the rotation of a fit is found from a rough start", "[deform]") {
+	// A = R S, S symmetric positive: the rotation part is R.
+	const glm::mat3 stretch(
+		glm::vec3(1.4f, 0.1f, 0.0f), glm::vec3(0.1f, 0.8f, 0.05f), glm::vec3(0.0f, 0.05f, 1.1f)
+	);
+	for (const float degrees : {10.0f, 60.0f, 120.0f}) {
+		const glm::quat truth =
+			glm::angleAxis(glm::radians(degrees), glm::normalize(glm::vec3(0.3f, 1.0f, -0.2f)));
+		const glm::mat3 fit = glm::mat3_cast(truth) * stretch;
+		glm::quat found(1.0f, 0.0f, 0.0f, 0.0f);
+		ExtractRotation(fit, found, 20);
+		CHECK(std::abs(std::abs(glm::dot(found, truth)) - 1.0f) < 1e-5f);
+		// Warm started from close by, three steps are enough.
+		glm::quat warm = glm::normalize(glm::slerp(truth, glm::quat(1, 0, 0, 0), 0.1f));
+		ExtractRotation(fit, warm, 3);
+		CHECK(std::abs(std::abs(glm::dot(warm, truth)) - 1.0f) < 1e-5f);
+	}
+}
+
+TEST_CASE("a rotating cluster turns its lump with it instead of lagging as a translation", "[deform]") {
+	// Eight particles of a cube, one held still in a frame turned 90 degrees:
+	// the free ones follow the turned shape, not the unturned one.
+	ParticleSystem system;
+	std::vector<Vector3> shape;
+	for (int i = 0; i < 8; ++i) {
+		const Vector3 q((i & 1) ? 0.5f : -0.5f, (i & 2) ? 0.5f : -0.5f, (i & 4) ? 0.5f : -0.5f);
+		shape.push_back(q);
+		// Placed turned 90 degrees about Y.
+		system.AddParticle(Vector3(q.Z, q.Y, -q.X), 1.0f);
+	}
+	Cluster cluster;
+	for (uint32_t i = 0; i < 8; ++i)
+		cluster.Members.push_back(i);
+	cluster.Shape = shape;
+	cluster.Share = 1.0f;
+	cluster.Rotate = true;
+	system.Clusters.push_back(cluster);
+	Settings settings;
+	settings.Gravity = Vector3();
+	for (int i = 0; i < 10; ++i)
+		system.Step(1.0f / 60.0f, settings, {});
+	// The turned cube is already its shape: nothing moves.
+	for (int i = 0; i < 8; ++i)
+		CHECK(
+			Length(
+				system.Positions[size_t(i)] -
+				Vector3(shape[size_t(i)].Z, shape[size_t(i)].Y, -shape[size_t(i)].X)
+			) < 1e-3f
+		);
+}
+
+TEST_CASE("a collider with mass is told the momentum its contacts gave the particles", "[deform]") {
+	// A ball held pressed into a sheet held at its rim: each step its contacts
+	// push particles down, so the ball, given the opposite, would be held up.
+	ParticleSystem system;
+	const int side = 17;
+	for (int r = 0; r < side; ++r)
+		for (int c = 0; c < side; ++c) {
+			const bool rim = r == 0 || c == 0 || r == side - 1 || c == side - 1;
+			system.AddParticle(Vector3(float(c - 8) * 0.25f, 0, float(r - 8) * 0.25f), rim ? 0.0f : 100.0f);
+		}
+	for (int r = 0; r < side; ++r)
+		for (int c = 0; c < side; ++c) {
+			const uint32_t p = uint32_t(r * side + c);
+			if (c + 1 < side) system.Connect(p, p + 1, 1e-3f, LinkKind::Stretch);
+			if (r + 1 < side) system.Connect(p, p + uint32_t(side), 1e-3f, LinkKind::Stretch);
+		}
+	Collider ball;
+	ball.Size = Vector3(0.8f, 0, 0);
+	ball.Frame = CFrame(Vector3(0, 0.6f, 0));
+	ball.Mass = 5.0f;
+	Settings settings;
+	settings.Substeps = 8;
+	Vector3 total;
+	for (int i = 0; i < 60; ++i) {
+		system.Step(1.0f / 60.0f, settings, std::span(&ball, 1));
+		REQUIRE(system.ColliderImpulses.size() == 1);
+		total = total + system.ColliderImpulses[0];
+	}
+	CHECK(total.Y < -0.1f);
+	// A collider without mass is told nothing.
+	ball.Mass = 0.0f;
+	system.Step(1.0f / 60.0f, settings, std::span(&ball, 1));
+	CHECK(system.ColliderImpulses[0].MagnitudeSquared() == 0.0f);
+}
+
+TEST_CASE("a brick smaller than a cell is caught by the faces", "[deform]") {
+	// A 0.2 thick slab falling through a sheet of 0.5 spacing at 30 studs a
+	// second, between particles: with links tested it never passes.
+	ParticleSystem system;
+	const int side = 11;
+	for (int r = 0; r < side; ++r)
+		for (int c = 0; c < side; ++c) {
+			const bool rim = r == 0 || c == 0 || r == side - 1 || c == side - 1;
+			system.AddParticle(
+				Vector3(float(c - 5) * 0.5f + 0.25f, 0, float(r - 5) * 0.5f + 0.25f), rim ? 0.0f : 50.0f
+			);
+		}
+	for (int r = 0; r < side; ++r)
+		for (int c = 0; c < side; ++c) {
+			const uint32_t p = uint32_t(r * side + c);
+			if (c + 1 < side) system.Connect(p, p + 1, 1e-3f, LinkKind::Stretch);
+			if (r + 1 < side) system.Connect(p, p + uint32_t(side), 1e-3f, LinkKind::Stretch);
+		}
+	for (int r = 0; r + 1 < side; ++r)
+		for (int c = 0; c + 1 < side; ++c) {
+			const uint32_t a = uint32_t(r * side + c);
+			system.Faces.push_back({a, a + 1, a + uint32_t(side) + 1});
+			system.Faces.push_back({a, a + uint32_t(side) + 1, a + uint32_t(side)});
+		}
+	Collider brick;
+	brick.Shape = ColliderShape::Box;
+	brick.Size = Vector3(0.1f, 0.1f, 0.15f);
+	brick.Frame = CFrame(Vector3(0, 1, 0));
+	Settings settings;
+	settings.Gravity = Vector3();
+	settings.Substeps = 12;
+	settings.EdgeCollision = true;
+	for (int i = 0; i < 6; ++i) {
+		brick.From = brick.Frame;
+		brick.Frame = CFrame(brick.Frame.Position - Vector3(0, 0.3f, 0));
+		system.Step(1.0f / 60.0f, settings, std::span(&brick, 1));
+	}
+	// The brick is 0.8 below where the sheet was; the sheet is under it.
+	float lowest = 1e9f;
+	for (const Vector3 &p : system.Positions)
+		if (std::abs(p.X) < 0.5f && std::abs(p.Z) < 0.5f) lowest = std::min(lowest, p.Y);
+	CHECK(lowest < brick.Frame.Position.Y - 0.1f);
+}

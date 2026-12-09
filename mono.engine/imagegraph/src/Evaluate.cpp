@@ -167,8 +167,9 @@ namespace engine::imagegraph {
 				pixel[channel] = detail::Lerp(low.Colour[channel], high.Colour[channel], t);
 			return pixel;
 		}
-		// Premultiplied gaussian; edges clamp. Sigma is radius / 3 and taps reach ceil(radius).
-		void BlurInto(const Buffer &input, double radius, Buffer &output) {
+		// Premultiplied gaussian; edges clamp, or wrap when `seamless`. Sigma is radius / 3
+		// and taps reach ceil(radius).
+		void BlurInto(const Buffer &input, double radius, bool seamless, Buffer &output) {
 			const auto reach = static_cast<int64_t>(std::ceil(radius));
 			if (reach == 0) {
 				output.Data = input.Data;
@@ -197,9 +198,12 @@ namespace engine::imagegraph {
 					for (uint32_t x = 0; x < width; ++x) {
 						std::array<double, 4> sum{};
 						for (int64_t offset = -reach; offset <= reach; ++offset) {
-							const int64_t sx = horizontal ? std::clamp<int64_t>(x + offset, 0, width - 1) : x;
-							const int64_t sy =
-								horizontal ? y : std::clamp<int64_t>(y + offset, 0, height - 1);
+							const auto edge = [&](int64_t at, int64_t size) {
+								return seamless ? ((at % size) + size) % size
+												: std::clamp<int64_t>(at, 0, size - 1);
+							};
+							const int64_t sx = horizontal ? edge(int64_t(x) + offset, width) : x;
+							const int64_t sy = horizontal ? y : edge(int64_t(y) + offset, height);
 							const float *source = &from[(size_t(sy) * width + size_t(sx)) * 4];
 							const double weight = weights[size_t(offset + reach)];
 							for (size_t channel = 0; channel < 4; ++channel)
@@ -247,7 +251,7 @@ namespace engine::imagegraph {
 				[&](const auto &value) {
 					using T = std::decay_t<decltype(value)>;
 					if constexpr (std::is_same_v<T, Blur>) {
-						BlurInto(*input, value.Radius, output);
+						BlurInto(*input, value.Radius, value.Seamless, output);
 						return;
 					}
 					double cosine = 1, sine = 0;
@@ -299,31 +303,35 @@ namespace engine::imagegraph {
 								);
 							} else if constexpr (std::is_same_v<T, Noise>) {
 								const auto [u, v] = Position(output, input, x, y);
-								pixel = Grey(detail::NoiseAt(value, u * value.Scale, v * value.Scale));
+								pixel = Grey(detail::NoiseAt(value, u, v));
 							} else if constexpr (std::is_same_v<T, Voronoi>) {
 								const auto [u, v] = Position(output, input, x, y);
-								const auto cells = detail::Cells(
-									u * value.Scale,
-									v * value.Scale,
+								const int64_t period =
+									value.Seamless ? detail::SeamlessCells(value.Scale) : 0;
+								const double cells = value.Seamless ? double(period) : value.Scale;
+								const auto distances = detail::Cells(
+									u * cells,
+									v * cells,
 									value.Randomness,
 									value.Seed,
-									value.Feature == VoronoiFeature::Edge
+									value.Feature == VoronoiFeature::Edge,
+									period
 								);
 								switch (value.Feature) {
 								case VoronoiFeature::F1:
-									pixel = Grey(cells.F1);
+									pixel = Grey(distances.F1);
 									break;
 								case VoronoiFeature::F2:
-									pixel = Grey(cells.F2);
+									pixel = Grey(distances.F2);
 									break;
 								case VoronoiFeature::F2MinusF1:
-									pixel = Grey(cells.F2 - cells.F1);
+									pixel = Grey(distances.F2 - distances.F1);
 									break;
 								case VoronoiFeature::Edge:
-									pixel = Grey(cells.Edge);
+									pixel = Grey(distances.Edge);
 									break;
 								case VoronoiFeature::Cell:
-									pixel = Grey(cells.Cell);
+									pixel = Grey(distances.Cell);
 									break;
 								}
 							} else if constexpr (std::is_same_v<T, Gradient>) {
@@ -380,7 +388,11 @@ namespace engine::imagegraph {
 										pixel[channel] = 255.0 - pixel[channel];
 							} else if constexpr (std::is_same_v<T, NormalMap>) {
 								const auto height = [&](int64_t sx, int64_t sy) {
-									return Factor(detail::At(*input, sx, sy, true), value.Height);
+									return Factor(
+										value.Seamless ? detail::AtWrapped(*input, sx, sy)
+													   : detail::At(*input, sx, sy, true),
+										value.Height
+									);
 								};
 								const double dx = (height(int64_t(x) + 1, y) - height(int64_t(x) - 1, y)) *
 												  0.5 * value.Strength;
@@ -396,6 +408,16 @@ namespace engine::imagegraph {
 								pixel[3] = 255.0;
 							} else if constexpr (std::is_same_v<T, Warp>) {
 								const Pixel vector = detail::At(*inputs[1], x, y);
+								if (value.Seamless) {
+									pixel = detail::SampleWrapped(
+										*input,
+										x + 0.5 + (Unit255(vector[0]) * 2 - 1) * value.Strength,
+										y + 0.5 + (Unit255(vector[1]) * 2 - 1) * value.Strength,
+										value.Filter
+									);
+									detail::Put(output, x, y, pixel);
+									continue;
+								}
 								const double sx = std::clamp(
 									x + 0.5 + (Unit255(vector[0]) * 2 - 1) * value.Strength,
 									0.5,

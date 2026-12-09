@@ -28,6 +28,10 @@
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Vector3.hpp>
 
+#include <glm/gtc/quaternion.hpp>
+#include <glm/mat3x3.hpp>
+
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -83,15 +87,39 @@ namespace engine::deform {
 		float Compliance = 0.0f;
 	};
 
+	// Many tetrahedra whose summed volume is held at `Rest` by one
+	// multiplier: a press can push one part in as long as another bulges.
+	struct VolumeGroup {
+		std::vector<std::array<uint32_t, 4>> Tets;
+		float Rest = 0.0f;
+		float Compliance = 0.0f;
+	};
+
 	// A lump of particles that keeps its own shape: each substep its free
 	// members are pulled toward the cluster's current centre plus their
-	// offset in `Shape`, by `Share` (translational shape matching).
+	// offset in `Shape`, by `Share`. Translational by default; with `Rotate`,
+	// the shape turns with the members (Muller et al. 2005, "Meshless
+	// deformations based on shape matching"): the rotation of the members'
+	// best fit, found by Muller, Bender, Chentanez and Macklin 2016 ("A
+	// robust method to extract the rotational part of deformations") from
+	// last substep's, and `Squash` of the volume-kept linear fit mixed in so a
+	// lump can squash and bulge as well as turn.
 	struct Cluster {
 		std::vector<uint32_t> Members;
 		// Each member's place about the cluster's centre, in member order.
 		std::vector<Vector3> Shape;
 		float Share = 0.5f;
+		bool Rotate = false;
+		float Squash = 0.0f;
+		// The last rotation found, which the next search starts from; the
+		// first search, from nothing, runs to the end.
+		glm::quat Rotation{1.0f, 0.0f, 0.0f, 0.0f};
+		bool Fitted = false;
 	};
+
+	// The rotation part of `fit` (its columns), improved from `rotation` by
+	// `iterations` steps of Muller et al. 2016.
+	void ExtractRotation(const glm::mat3 &fit, glm::quat &rotation, int iterations);
 
 	enum class ColliderShape : uint8_t {
 		Sphere,
@@ -114,6 +142,12 @@ namespace engine::deform {
 		// is swept against it in its own frame, so a shape faster than its
 		// size a frame still meets what it passes.
 		std::optional<CFrame> From;
+		// Above 0, the shape can be pushed back: Step adds up the momentum
+		// its contacts gave the particles in `ColliderImpulses`, for the caller
+		// to give the shape the opposite.
+		float Mass = 0.0f;
+		// The friction against this shape; below 0 takes Settings::Friction.
+		float Friction = -1.0f;
 	};
 
 	// Forces, damping, substeps and contact rules for one ParticleSystem::Step.
@@ -146,6 +180,10 @@ namespace engine::deform {
 		float SweepLimit = 20.0f;
 		// Studs a second no particle may exceed; 0 for no limit.
 		float MaxSpeed = 0.0f;
+		// Pull partial anchors before the constraints rather than after, so
+		// the constraints (a held volume) have the last word over a soft
+		// retention, as tissue wants; cloth keeps them after.
+		bool PullFirst = false;
 	};
 
 	// The particles and constraints of one cloth group or soft body, and the solver step.
@@ -158,18 +196,30 @@ namespace engine::deform {
 		// started within two thicknesses plus their link length.
 		std::vector<Vector3> RestPositions;
 		std::vector<Link> Links;
+		// The cloth's triangles, for `EdgeCollision`'s face test: a shape
+		// smaller than a cell (a brick) is kept off the faces as well as the
+		// links and particles. Empty for none.
+		std::vector<std::array<uint32_t, 3>> Faces;
 		// Long-range limits, built by `Tether`: each pulls only when longer
 		// than its rest.
 		std::vector<Link> Tethers;
 		std::vector<Anchor> Anchors;
 		std::vector<Volume> Volumes;
+		std::vector<VolumeGroup> VolumeGroups;
 		std::vector<Cluster> Clusters;
 		// Per particle, an acceleration added to gravity (a turning frame's
 		// outward pull); empty for none.
 		std::vector<Vector3> Accelerations;
+		// Per collider of the last step, the momentum its contacts gave the
+		// particles (particle mass times studs a second), for colliders with
+		// a Mass; the shape takes the opposite.
+		std::vector<Vector3> ColliderImpulses;
 		// Per particle, whether it touched a collider during the last step;
 		// contact the solver does not own (a body's surface) sets it too.
 		std::vector<uint8_t> Touching;
+		// Per particle, whether colliders push it (and its Stretch links) out;
+		// empty means every particle collides. Self collision ignores it.
+		std::vector<uint8_t> Collides;
 
 		uint32_t AddParticle(const Vector3 &position, float inverseMass);
 
@@ -212,13 +262,18 @@ namespace engine::deform {
 		// of the way through their motion.
 		void
 		Substep(float h, const Settings &settings, std::span<const Collider> colliders, float from, float to);
-		// `rub` applies friction (the substep's last pass).
-		void Collide(
-			const Settings &settings, std::span<const Collider> colliders, float from, float to, bool rub
-		);
+		// Puts particles back outside the shapes; `h` totals what each
+		// pushable collider gave them into ColliderImpulses.
+		void
+		Collide(const Settings &settings, std::span<const Collider> colliders, float from, float to, float h);
 		void
 		CollideEdges(const Settings &settings, std::span<const Collider> colliders, float from, float to);
+		void CollideEdgesWithBox(const Settings &settings, const Collider &collider, float from, float to);
+		void
+		CollideFaces(const Settings &settings, std::span<const Collider> colliders, float from, float to);
 		void CollideSelf(float thickness, float friction);
+		// One pass over the held region volumes.
+		void SolveVolumeGroups(float h2);
 		void Retether();
 		// Inverse masses with pinned particles zeroed, for one substep.
 		std::vector<float> Weights;
@@ -226,6 +281,9 @@ namespace engine::deform {
 		std::vector<float> LinkLambdas;
 		std::vector<float> TetherLambdas;
 		std::vector<float> VolumeLambdas;
+		std::vector<float> GroupLambdas;
+		std::vector<Vector3> GroupGradients;
+		std::vector<uint32_t> GroupTouched;
 		// How far shapes pushed each particle out this substep, for friction.
 		std::vector<float> Pushes;
 		// What `Tether` was last given, to rebuild after a tear.

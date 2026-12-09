@@ -790,6 +790,7 @@ namespace engine::render {
 		// shader is created. `docs/DEFERRED.md` D00001's guess at what would
 		// break first on a Mac was this line naming SPIR-V and nothing else.
 		State->Binary = ShaderBinaryFor(State->Device);
+		State->MeshDeform = std::make_unique<MeshDeformStage>(State.get());
 
 		if (window != nullptr && !SDL_ClaimWindowForGPUDevice(State->Device, window)) {
 			ENGINE_ERROR("SDL_ClaimWindowForGPUDevice: {}", SDL_GetError());
@@ -962,6 +963,10 @@ namespace engine::render {
 		if (State->ComputeRegistry) {
 			State->ComputeRegistry->Shutdown();
 			State->ComputeRegistry.reset();
+		}
+		if (State->MeshDeform) {
+			State->MeshDeform->Shutdown();
+			State->MeshDeform.reset();
 		}
 		State->VisibilityWorking.Invalidate();
 		State->VisibilityCompleted = {};

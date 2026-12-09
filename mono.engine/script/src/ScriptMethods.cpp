@@ -56,6 +56,7 @@
 #include "CharacterMethods.hpp"
 #include "ClothMethods.hpp"
 #include "ImageGraphReadback.hpp"
+#include "MeshDeformMethods.hpp"
 #include "MeshTrackerMethods.hpp"
 #include "WeatherMethods.hpp"
 #include "WetnessMethods.hpp"
@@ -2735,7 +2736,7 @@ namespace engine::script {
 		// catalogue: a method table is a map from a name to a callable and no
 		// entry can be reached before another. Grouped by what they do, so a
 		// reader can see that the four attribute calls arrived together.
-		constexpr std::array<InstanceMethod, 172> SCRIPT_METHODS{{
+		constexpr std::array<InstanceMethod, 182> SCRIPT_METHODS{{
 			{"TrackSurface", TrackerTrackSurface},
 			{"Splash", WetnessSplash},
 			{"Wipe", WetnessWipe},
@@ -2759,6 +2760,9 @@ namespace engine::script {
 			{"GetTriangleVertices", TrackerGetTriangleVertices},
 			{"GetTargetError", BoneControllerGetTargetError},
 			{"GetParticles", ClothGetParticles},
+			{"SetPoints", StrandSetPoints},
+			{"GetPoints", StrandGetPoints},
+			{"GetParticleUVs", ClothGetParticleUVs},
 			{"GetParticle", ClothGetParticle},
 			{"PushParticle", ClothPushParticle},
 			{"PlaceParticle", ClothPlaceParticle},
@@ -2770,6 +2774,13 @@ namespace engine::script {
 			{"PlaceVertex", SoftBodyPlaceVertex},
 			{"PinVertex", SoftBodyPinVertex},
 			{"GetVolumeRatio", SoftBodyGetVolumeRatio},
+			{"GetLatticeNodes", TissueGetLatticeNodes},
+			{"SetRestOffsets", TissueSetRestOffsets},
+			{"GetDeformedPositionsAsync", MeshDeformGetPositions},
+			{"GetDeformedAttributesAsync", MeshDeformGetAttributes},
+			{"GetDeformedReadTime", MeshDeformGetReadTime},
+			{"GetContacts", SkinContactGetContacts},
+			{"GetContactors", SkinContactGetContactors},
 			{"GetTornCount", DeformGetTornCount},
 			{"Mend", DeformMend},
 			{"Reset", DeformReset},

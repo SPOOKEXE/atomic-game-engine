@@ -4,6 +4,7 @@
 
 #include <engine/deform/ClothSystem.hpp>
 #include <engine/deform/SoftBodySystem.hpp>
+#include <engine/deform/StrandSystem.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/deform/Cloth.hpp>
 #include <engine/scene/deform/SoftBody.hpp>
@@ -11,7 +12,9 @@
 
 #include <cmath>
 #include <optional>
+#include <span>
 #include <string>
+#include <vector>
 
 namespace engine::script {
 
@@ -43,7 +46,52 @@ namespace engine::script {
 		}
 	}
 
+	namespace {
+		ScriptValue VectorList(std::span<const core::Vector3> vectors) {
+			ScriptValue out(ValueTag::Array);
+			out.Items.reserve(vectors.size());
+			for (const core::Vector3 &v : vectors) {
+				ScriptValue item(ValueTag::Vector3);
+				item.Vector = v;
+				out.Items.push_back(std::move(item));
+			}
+			return out;
+		}
+
+		void RequireStrand(ScriptCall &call, const char *method) {
+			if (call.World().Get<scene::ClothStrand>(call.Subject()) == nullptr)
+				call.Raise((std::string(method) + " needs a ClothStrand").c_str());
+		}
+	}
+
+	void StrandSetPoints(ScriptCall &call) {
+		RequireStrand(call, "SetPoints");
+		ScriptValue list;
+		CodecStatus why = CodecStatus::Ok;
+		if (!call.ReadValue(0, list, why) || (list.Tag != ValueTag::Array && list.Tag != ValueTag::Map) ||
+			!list.Entries.empty())
+			call.Raise("SetPoints: points must be a list of Vector3s");
+		if (list.Items.size() > scene::STRAND_CAPACITY) call.Raise("SetPoints: at most 64 points");
+		std::vector<core::Vector3> points;
+		for (const ScriptValue &item : list.Items) {
+			if (item.Tag != ValueTag::Vector3) call.Raise("SetPoints: points must be a list of Vector3s");
+			points.push_back(item.Vector);
+		}
+		(void)scene::SetStrandPoints(call.World(), call.Subject(), points);
+		call.ReturnNil();
+	}
+
+	void StrandGetPoints(ScriptCall &call) {
+		RequireStrand(call, "GetPoints");
+		call.ReturnValue(VectorList(scene::StrandPointsOf(call.World(), call.Subject())));
+	}
+
 	void ClothGetParticles(ScriptCall &call) {
+		if (call.World().Get<scene::ClothStrand>(call.Subject())) {
+			const auto particles = deform::StrandParticlesOf(call.World(), call.Subject());
+			call.ReturnValue(VectorList(particles ? *particles : std::span<const core::Vector3>()));
+			return;
+		}
 		RequireLattice(call, "GetParticles");
 		ScriptValue out(ValueTag::Array);
 		if (const auto particles = deform::ParticlesOf(call.World(), call.Subject())) {
@@ -53,6 +101,19 @@ namespace engine::script {
 				item.Vector = p;
 				out.Items.push_back(std::move(item));
 			}
+		}
+		call.ReturnValue(out);
+	}
+
+	void ClothGetParticleUVs(ScriptCall &call) {
+		RequireLattice(call, "GetParticleUVs");
+		ScriptValue out(ValueTag::Array);
+		const std::vector<core::Vector2> uvs = deform::ParticleUVsOf(call.World(), call.Subject());
+		out.Items.reserve(uvs.size());
+		for (const core::Vector2 &uv : uvs) {
+			ScriptValue item(ValueTag::Vector3);
+			item.Vector = core::Vector3(uv.X, uv.Y, 0.0f);
+			out.Items.push_back(std::move(item));
 		}
 		call.ReturnValue(out);
 	}
@@ -220,14 +281,52 @@ namespace engine::script {
 			call.ReturnNil();
 	}
 
+	void TissueGetLatticeNodes(ScriptCall &call) {
+		if (call.World().Get<scene::SoftTissue>(call.Subject()) == nullptr)
+			call.Raise("GetLatticeNodes needs a SoftTissue");
+		const double region = call.AsNumber(0);
+		ScriptValue out(ValueTag::Array);
+		if (region >= 0.0)
+			if (const auto nodes = deform::TissueLatticeNodes(call.World(), call.Subject(), size_t(region)))
+				for (const core::Vector3 &p : *nodes) {
+					ScriptValue item(ValueTag::Vector3);
+					item.Vector = p;
+					out.Items.push_back(std::move(item));
+				}
+		call.ReturnValue(out);
+	}
+
+	void TissueSetRestOffsets(ScriptCall &call) {
+		if (call.World().Get<scene::SoftTissue>(call.Subject()) == nullptr)
+			call.Raise("SetRestOffsets needs a SoftTissue");
+		const double region = call.AsNumber(0);
+		const core::Vector3 direction = VectorArgument(call, 1);
+		ScriptValue list;
+		CodecStatus why;
+		if (!call.ReadValue(2, list, why) || list.Tag != ValueTag::Array)
+			call.Raise("SetRestOffsets needs a list of Vector3 offsets");
+		std::vector<core::Vector3> offsets;
+		for (const ScriptValue &item : list.Items) {
+			if (item.Tag != ValueTag::Vector3) call.Raise("SetRestOffsets needs a list of Vector3 offsets");
+			offsets.push_back(item.Vector);
+		}
+		call.ReturnBoolean(
+			region >= 0.0 && deform::SetTissueRestOffsets(
+								 call.World(), call.Subject(), size_t(region), direction, std::move(offsets)
+							 )
+		);
+	}
+
 	void DeformGetTornCount(ScriptCall &call) {
 		ecs::Store &world = call.World();
 		if (world.Get<scene::ClothLattice>(call.Subject()))
 			call.ReturnNumber(double(deform::TornLinks(world, call.Subject())));
+		else if (world.Get<scene::ClothStrand>(call.Subject()))
+			call.ReturnNumber(double(deform::TornSegments(world, call.Subject())));
 		else if (IsBody(world, call.Subject()))
 			call.ReturnNumber(double(deform::TornEdges(world, call.Subject())));
 		else
-			call.Raise("GetTornCount needs a ClothLattice, SoftBody or MeshSoftBody");
+			call.Raise("GetTornCount needs a ClothLattice, ClothStrand, SoftBody or MeshSoftBody");
 	}
 
 	void DeformMend(ScriptCall &call) {
@@ -244,9 +343,11 @@ namespace engine::script {
 		ecs::Store &world = call.World();
 		if (world.Get<scene::ClothLattice>(call.Subject()) || world.Get<scene::ClothGroup>(call.Subject()))
 			call.ReturnBoolean(deform::ResetCloth(world, call.Subject()));
+		else if (world.Get<scene::ClothStrand>(call.Subject()))
+			call.ReturnBoolean(deform::ResetStrands(world, call.Subject()));
 		else if (IsBody(world, call.Subject()))
 			call.ReturnBoolean(deform::ResetSoftBody(world, call.Subject()));
 		else
-			call.Raise("Reset needs a ClothGroup, ClothLattice, SoftBody or MeshSoftBody");
+			call.Raise("Reset needs a ClothGroup, ClothLattice, ClothStrand, SoftBody or MeshSoftBody");
 	}
 }

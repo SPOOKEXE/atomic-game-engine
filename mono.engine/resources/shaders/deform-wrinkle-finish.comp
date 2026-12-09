@@ -1,0 +1,53 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// WrinkleMesh, per fine vertex: the drawn position (its weld group's, so a
+// seam cannot open), the offset kept in its base frame for next frame, and
+// its four attribute channels interpolated from the coarse corners.
+
+layout(local_size_x = 64) in;
+
+#include "deform-common.glsl"
+
+layout(set = 0, binding = 2, std430) readonly buffer Anchors {
+	vec4 rows[];
+} anchors;
+layout(set = 0, binding = 3, std430) readonly buffer Solved {
+	vec4 rows[];
+} solved;
+layout(set = 0, binding = 4, std430) readonly buffer CoarseAttributes {
+	vec4 rows[];
+} coarseAttributes;
+
+layout(set = 1, binding = 0, std430) writeonly buffer Fine {
+	vec4 rows[];
+} fine;
+layout(set = 1, binding = 1, std430) writeonly buffer Offsets {
+	vec4 rows[];
+} offsets;
+layout(set = 1, binding = 2, std430) writeonly buffer FineAttributes {
+	vec4 rows[];
+} fineAttributes;
+
+void main() {
+	uint vertex = gl_GlobalInvocationID.x;
+	if (vertex >= deform.Counts.x) return;
+	uint group = TopologyWord(TOPOLOGY_GROUP, vertex);
+	vec3 position = solved.rows[group].xyz;
+	vec3 offset = position - anchors.rows[group * 4u].xyz;
+	vec3 frameU = anchors.rows[vertex * 4u + 2u].xyz, frameV = anchors.rows[vertex * 4u + 3u].xyz;
+	vec3 frameN = cross(frameU, frameV);
+	fine.rows[vertex * 3u] = vec4(position, 1.0);
+	offsets.rows[vertex] = vec4(dot(offset, frameU), dot(offset, frameV), dot(offset, frameN), 0.0);
+	uint base = TopologyWord(TOPOLOGY_BASE_TRIANGLE, vertex);
+	uint cornerAt = TopologyAt(TOPOLOGY_COARSE_CORNERS) + base * 3u;
+	uvec3 c = uvec3(topology.words[cornerAt], topology.words[cornerAt + 1u], topology.words[cornerAt + 2u]);
+	vec3 w = vec3(
+		TopologyFloat(TOPOLOGY_BARYCENTRIC, vertex * 3u), TopologyFloat(TOPOLOGY_BARYCENTRIC, vertex * 3u + 1u),
+		TopologyFloat(TOPOLOGY_BARYCENTRIC, vertex * 3u + 2u)
+	);
+	for (uint channel = 0u; channel < 4u; channel++)
+		fineAttributes.rows[vertex * 4u + channel] = coarseAttributes.rows[c.x * 4u + channel] * w.x +
+													 coarseAttributes.rows[c.y * 4u + channel] * w.y +
+													 coarseAttributes.rows[c.z * 4u + channel] * w.z;
+}

@@ -681,6 +681,7 @@ namespace engine::render {
 			}
 		} completeCaptures{*State};
 		State->RunSurfaceBakes(views);
+		if (State->MeshDeform) State->MeshDeform->Run(views);
 		for (const View &view : views)
 			State->RequestTextureDetail(view);
 		State->Textures.UpdateStreaming();
