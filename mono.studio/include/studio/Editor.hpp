@@ -2106,6 +2106,27 @@ namespace studio {
 		// @param panel The projection already resolved for this panel.
 		void DrawViewportGui(size_t index, const PanelProjection &panel);
 
+		// The panel that draws `world`'s plugin overlays and whose view its
+		// plugins read through `workspace.CurrentCamera`.
+		//
+		// The last open panel showing the world that the pointer was over, as
+		// of the previous frame, so every panel in one frame agrees. While the
+		// pointer is over no such panel the overlay stays in that one, which
+		// is Roblox Studio's active view; before the pointer has visited any,
+		// it is the first open panel showing the world. One panel showing the
+		// world is always the answer.
+		//
+		// @param world The world whose overlays are being placed.
+		// @return The panel index, or `NO_VIEWPORT` when no open panel shows it.
+		size_t PluginOverlayViewport(WorldId world);
+
+		// Writes each edit world's pointer and presented view for its plugins
+		// from what `DrawViewportGui` recorded, after every panel has drawn.
+		// The panel the pointer is over writes them and takes the world's
+		// plugin overlays from the next frame; with the pointer over none, the
+		// world hears once that it is elsewhere.
+		void FeedPluginPointers();
+
 		// Routes keyboard input after all panels have had a chance to take focus.
 		void RouteViewportGuiKeyboard();
 		// Cancels and forgets the router of one viewport, every viewport showing
@@ -5022,12 +5043,27 @@ namespace studio {
 			bool Presented = false;
 			//@}
 
+			// The pointer as `DrawViewportGui` saw it this frame, read by
+			// `FeedPluginPointers` once every panel has drawn: whether it is
+			// over this panel, where in the panel's GUI canvas, that canvas's
+			// size, and the eye and lens the panel drew from.
+			//@{
+			bool PointerInside = false;
+			float PointerX = 0.0f;
+			float PointerY = 0.0f;
+			float CanvasWidth = 0.0f;
+			float CanvasHeight = 0.0f;
+			engine::core::CFrame PointerEye;
+			float PointerFieldOfView = 0.0f;
+			//@}
+
 			// Drop frame-local draw state while keeping the last rendered camera.
 			void ClearFrame() {
 				List = nullptr;
 				X = Y = Width = Height = 0.0f;
 				RenderWidth = RenderHeight = 0;
 				Drawn = false;
+				PointerInside = false;
 			}
 		};
 
@@ -5127,6 +5163,10 @@ namespace studio {
 		// remembers a press across frames, so moving a panel to another world must
 		// discard that gesture before matching entity ids can target the new UI.
 		std::vector<WorldId> GuiRouterWorlds;
+
+		// The panel each edit world's plugin overlays last belonged to: the
+		// last one the pointer was over. See `PluginOverlayViewport`.
+		std::vector<std::pair<WorldId, size_t>> PluginOverlayPanels;
 
 		// A click in a viewport, waiting to be turned into a selection.
 		//

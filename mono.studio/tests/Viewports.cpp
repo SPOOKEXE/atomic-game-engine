@@ -27,6 +27,7 @@
 #include <engine/examples/DemosLoader.hpp>
 #include <engine/gui/Compile.hpp>
 #include <engine/gui/Components.hpp>
+#include <engine/gui/Layout.hpp>
 #include <engine/gui/PlayerGui.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/Services.hpp>
@@ -44,8 +45,10 @@
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/scene/cameras/ViewEye.hpp>
+#include <engine/scene/cameras/ViewportRay.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/characters/Input.hpp>
 #include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/content/TextureCatalogue.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
@@ -1022,6 +1025,64 @@ namespace studio {
 		static engine::ecs::Entity Hovered(const Editor &editor) {
 			return editor.GuiRouters[0].Hovered();
 		}
+
+		// Opens a second panel, which follows the active world.
+		static void OpenSecondPanel(Editor &editor) {
+			editor.ResizeViewports(1);
+			editor.Extras[0].Open = true;
+		}
+
+		// Draws panel `index` as an imgui window whose world image covers the
+		// rectangle, the way `DrawViewport` hands it to the GUI pass.
+		static void DrawPanel(
+			Editor &editor,
+			size_t index,
+			const char *name,
+			ImVec2 corner,
+			ImVec2 size,
+			const engine::core::CFrame &eye
+		) {
+			ImGui::SetNextWindowPos(corner, ImGuiCond_Always);
+			ImGui::SetNextWindowSize(size, ImGuiCond_Always);
+			ImGui::Begin(name, nullptr, ImGuiWindowFlags_NoDecoration);
+			ImGui::SetCursorScreenPos(corner);
+			ImGui::InvisibleButton("##surface", size);
+			auto &slot = editor.Overlays[index];
+			slot.List = ImGui::GetWindowDrawList();
+			slot.X = corner.x;
+			slot.Y = corner.y;
+			slot.Width = size.x;
+			slot.Height = size.y;
+			slot.Drawn = true;
+			PanelProjection panel;
+			panel.CameraFrame = eye;
+			panel.FieldOfViewRadians = 1.2f;
+			panel.ImageMin = {corner.x, corner.y};
+			panel.ImageSize = {size.x, size.y};
+			panel.RenderSize = {size.x, size.y};
+			editor.DrawViewportGui(index, panel);
+			ImGui::End();
+		}
+
+		static void FeedPluginPointers(Editor &editor) {
+			editor.FeedPluginPointers();
+		}
+
+		// Whether panel `index`'s compiled screen interface draws `instance`,
+		// and the canvas it was compiled for.
+		//@{
+		static bool Draws(const Editor &editor, size_t index, engine::ecs::Entity instance) {
+			const auto &commands = editor.GuiLists[index].Commands().Commands;
+			return std::any_of(
+				commands.begin(), commands.end(), [&](const engine::gui::DrawCommand &command) {
+					return command.Source == instance && !command.Spatial;
+				}
+			);
+		}
+		static engine::core::Vector2 Canvas(const Editor &editor, size_t index) {
+			return editor.GuiLists[index].Commands().CanvasSize;
+		}
+		//@}
 	};
 }
 
@@ -4522,6 +4583,128 @@ TEST_CASE(
 		CHECK(std::none_of(events.begin(), events.end(), [](const gui::GuiEvent &event) {
 			return event.Kind == gui::EventKind::Activated;
 		}));
+	}
+
+	SECTION("a plugin overlay follows the pointer between two panels of one world") {
+		using namespace engine;
+		using Probe = studio::ViewportGuiControlsProbe;
+		GuiContext context;
+		studio::Editor editor;
+		scene::RegisterSceneClasses();
+		gui::RegisterGuiClasses();
+		editor.Universe = std::make_unique<world::Universe>();
+		world::WorldSettings settings;
+		settings.Name = core::Name("viewport.plugin-overlay");
+		const auto world = editor.Universe->Create(settings);
+		editor.Active = world;
+		ecs::Entity half;
+		ecs::Entity camera;
+		editor.Universe->Enter(world, [&](ecs::Store &store) {
+			scene::InstallServices(store);
+			(void)gui::InstallGuiServices(store);
+			camera = scene::EnsureWorldCamera(store);
+			REQUIRE(store.Resource<scene::ActiveCamera>() != nullptr);
+			// The root a plugin host makes for its plugins' interface.
+			const ecs::Entity plugins = store.CreateInstance(
+				ecs::Classes::Find(core::Name("Instance")), std::string(gui::PLUGIN_GUI_SERVICE)
+			);
+			const auto overlay = store.CreateInstance(gui::GuiClass("ScreenGui"), "Tooltip");
+			REQUIRE(store.SetParent(overlay, plugins));
+			half = store.CreateInstance(gui::GuiClass("Frame"), "Half");
+			REQUIRE(store.SetParent(half, overlay));
+			gui::Element element;
+			element.Size = core::UDim2{0.5f, 0.0f, 0.5f, 0.0f};
+			store.Set(half, element);
+		});
+		Probe::OpenSecondPanel(editor);
+
+		// Two panels side by side at different sizes, looking different ways.
+		const ImVec2 cornerA(10, 10), sizeA(200, 160);
+		const ImVec2 cornerB(250, 10), sizeB(120, 80);
+		const core::CFrame eyeA(core::Vector3{0, 0, 10});
+		const core::CFrame eyeB = core::CFrame::LookAt(core::Vector3{50, 5, 0}, core::Vector3{60, 5, 0});
+		const auto frame = [&](ImVec2 mouse) {
+			ImGui::GetIO().AddMousePosEvent(mouse.x, mouse.y);
+			ImGui::NewFrame();
+			Probe::DrawPanel(editor, 0, "panel a", cornerA, sizeA, eyeA);
+			Probe::DrawPanel(editor, 1, "panel b", cornerB, sizeB, eyeB);
+			Probe::FeedPluginPointers(editor);
+			ImGui::Render();
+		};
+		const auto halfWidth = [&] {
+			float width = 0.0f;
+			editor.Universe->Enter(world, [&](const ecs::Store &store) {
+				const auto *resolved = store.Get<gui::Resolved>(half);
+				REQUIRE(resolved != nullptr);
+				width = resolved->AbsoluteSize.X;
+			});
+			return width;
+		};
+		// The pointer and the view a plugin reads, with the ray through the
+		// pointer.
+		struct Seen {
+			scene::InputState Input;
+			scene::CameraViewport View;
+			core::Ray Ray;
+		};
+		const auto seen = [&] {
+			Seen result;
+			editor.Universe->Enter(world, [&](const ecs::Store &store) {
+				const auto *input = store.Resource<scene::InputState>();
+				REQUIRE(input != nullptr);
+				result.Input = *input;
+				REQUIRE(scene::ResolveCameraViewport(store, camera, result.View));
+				result.Ray = scene::ViewportPointToRay(result.View, input->MousePosition);
+			});
+			return result;
+		};
+
+		// Before the pointer has visited a panel the overlay is the first one's.
+		for (int idle = 0; idle < 3; ++idle)
+			frame(ImVec2(300, 400));
+		CHECK(Probe::Draws(editor, 0, half));
+		CHECK_FALSE(Probe::Draws(editor, 1, half));
+
+		// Over the middle of the second panel: from the next frame the overlay
+		// lays out and draws there alone, and the plugin's pointer, viewport
+		// size and ray are that panel's.
+		const ImVec2 middleB(cornerB.x + sizeB.x / 2, cornerB.y + sizeB.y / 2);
+		frame(middleB);
+		frame(middleB);
+		frame(middleB);
+		CHECK_FALSE(Probe::Draws(editor, 0, half));
+		CHECK(Probe::Draws(editor, 1, half));
+		const core::Vector2 canvasB = Probe::Canvas(editor, 1);
+		CHECK(halfWidth() == Catch::Approx(canvasB.X / 2));
+		Seen over = seen();
+		CHECK_FALSE(over.Input.PointerElsewhere);
+		CHECK(over.Input.MousePosition.X == Catch::Approx(canvasB.X / 2));
+		CHECK(over.Input.MousePosition.Y == Catch::Approx(canvasB.Y / 2));
+		CHECK(over.View.Size == canvasB);
+		CHECK((over.Ray.Origin - eyeB.Position).Magnitude() < 1e-3f);
+		CHECK((over.Ray.Direction - eyeB.LookVector()).Magnitude() < 1e-3f);
+
+		// Back over the first panel, the overlay and the view go with it.
+		const ImVec2 insideA(cornerA.x + 40, cornerA.y + 30);
+		frame(insideA);
+		frame(insideA);
+		frame(insideA);
+		CHECK(Probe::Draws(editor, 0, half));
+		CHECK_FALSE(Probe::Draws(editor, 1, half));
+		const core::Vector2 canvasA = Probe::Canvas(editor, 0);
+		CHECK(halfWidth() == Catch::Approx(canvasA.X / 2));
+		over = seen();
+		CHECK(over.View.Size == canvasA);
+		CHECK((over.Ray.Origin - eyeA.Position).Magnitude() < 1e-3f);
+		CHECK(over.Input.MousePosition.X == Catch::Approx(40.0f * canvasA.X / sizeA.x));
+
+		// Over neither, the overlay stays in the panel it was last over and the
+		// pointer is elsewhere.
+		frame(ImVec2(300, 400));
+		frame(ImVec2(300, 400));
+		CHECK(Probe::Draws(editor, 0, half));
+		CHECK_FALSE(Probe::Draws(editor, 1, half));
+		CHECK(seen().Input.PointerElsewhere);
 	}
 
 	SECTION("a floating panel blocks viewport GUI wheel input") {

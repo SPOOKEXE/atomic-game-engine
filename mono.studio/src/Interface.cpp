@@ -530,6 +530,9 @@ namespace studio {
 		// `DrawViewport` for why asking per panel could not work.
 		ResolveFocusedViewport();
 
+		// Which panel the pointer is over is known only once all have drawn.
+		FeedPluginPointers();
+
 		// The `+` somebody pressed on a tab strip, applied out here for the
 		// reason the button records rather than acts.
 		if (PendingViewport > 0) {

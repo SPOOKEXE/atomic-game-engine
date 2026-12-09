@@ -123,6 +123,15 @@ a monotonic high-resolution clock on every call, so two reads around a loop
 time that loop. A plugin is not recorded, so it does not need the anchored
 clock a game script reads. See [SCRIPT_TIME.md](SCRIPT_TIME.md).
 
+A `ScreenGui` under `PluginGuiService` that no dock widget holds is an overlay
+on the edit view. When several views show the world, the overlay lays out and
+draws only in the view the pointer is over. `UserInputService:GetMouseLocation()`,
+`workspace.CurrentCamera.ViewportSize` and `Camera:ViewportPointToRay` use that
+view too. While the pointer is over no view of the world, the overlay stays in
+the last view it was over, as Roblox Studio keeps plugin overlays in the active
+view. Before the pointer has been over a view, the overlay is in the first open
+view of the world.
+
 `debug.profilebegin(label)` and `debug.profileend()` open and close a span in
 the frame graph (Script category, Studio owner). A span still open when the
 current callback returns or yields is closed there. The rest of Luau's `debug`

@@ -2766,8 +2766,9 @@ namespace studio {
 			bool inside,
 			engine::core::Vector2 position,
 			engine::core::Vector2 motion,
-			const engine::gui::Screen &display,
-			const PanelProjection &panel
+			engine::core::Vector2 canvas,
+			const engine::core::CFrame &eye,
+			float fieldOfViewRadians
 		) {
 			if (!store.HasResource<engine::scene::InputState>())
 				store.SetResource(engine::scene::InputState{});
@@ -2781,13 +2782,8 @@ namespace studio {
 					input->PointerElsewhere = false;
 				}
 				const auto *active = store.Resource<engine::scene::ActiveCamera>();
-				if (active == nullptr || panel.FieldOfViewRadians <= 0.0f) return;
-				const engine::scene::PresentedView view{
-					active->Entity,
-					panel.CameraFrame,
-					panel.FieldOfViewRadians,
-					engine::core::Vector2{display.Width, display.Height},
-				};
+				if (active == nullptr || fieldOfViewRadians <= 0.0f) return;
+				const engine::scene::PresentedView view{active->Entity, eye, fieldOfViewRadians, canvas};
 				const auto *existing = store.Resource<engine::scene::PresentedView>();
 				const auto same = [](const engine::core::CFrame &a, const engine::core::CFrame &b) {
 					return a.Position == b.Position && a.QuaternionX == b.QuaternionX &&
@@ -2930,6 +2926,10 @@ namespace studio {
 		request.ScreenGuis = source == ViewportGuiSource::PlayerGui
 								 ? engine::gui::ScreenGuiSource::PlayerGui
 								 : engine::gui::ScreenGuiSource::StarterGui;
+		// A plugin's overlay draws in one panel of an edit world, the one its
+		// plugins see as the view. Other panels leave its layout alone.
+		request.PluginOverlays =
+			source == ViewportGuiSource::PlayerGui || PluginOverlayViewport(shown) == index;
 
 		// The clock a page slide and a rubber band are measured against. See
 		// `CompileRequest::Seconds` for why it is handed in.
@@ -2991,6 +2991,16 @@ namespace studio {
 		// the same amount in the editor as in the game.
 		pointer.Wheel = pointer.Inside ? ImGui::GetIO().MouseWheel : 0.0f;
 
+		// An edit world's pointer is its plugins'. `FeedPluginPointers` writes
+		// it from the panel it is over once every panel has said so here.
+		slot.PointerInside = pointer.Inside;
+		slot.PointerX = pointer.Position.X;
+		slot.PointerY = pointer.Position.Y;
+		slot.CanvasWidth = request.Display.Width;
+		slot.CanvasHeight = request.Display.Height;
+		slot.PointerEye = panel.CameraFrame;
+		slot.PointerFieldOfView = panel.FieldOfViewRadians;
+
 		// A held GUI drag takes this frame's pointer motion before the layout
 		// below runs, so the list rendered this frame and the outline drawn over
 		// it both put the element under the cursor. Applying it after the
@@ -3043,33 +3053,6 @@ namespace studio {
 			if (selected && IsReplicaWorld(shown)) {
 				if (auto *input = store.ResourceMutable<engine::scene::InputState>(); input != nullptr) {
 					input->MousePosition = pointer.Position;
-				}
-			}
-
-			// An edit world's pointer is its plugins'. The panel the pointer is
-			// over writes it; when it is over no panel showing this world, the
-			// one whose rectangle holds it (covered by a floating window) or,
-			// failing that, every panel says it is elsewhere.
-			if (!IsRunning(shown) && !IsReplicaWorld(shown)) {
-				const auto holds = [&](const OverlaySlot &other) {
-					return other.Drawn && mouse.x >= other.X && mouse.x < other.X + other.Width &&
-						   mouse.y >= other.Y && mouse.y < other.Y + other.Height;
-				};
-				bool anotherHolds = false;
-				for (size_t other = 0; other < Overlays.size(); other++) {
-					if (other != index && holds(Overlays[other]) && ViewportWorld(other) == shown)
-						anotherHolds = true;
-				}
-				if (pointer.Inside || holds(slot) || !anotherHolds) {
-					const ImVec2 motion = ImGui::GetIO().MouseDelta;
-					FeedEditPointer(
-						store,
-						pointer.Inside,
-						pointer.Position,
-						engine::core::Vector2{motion.x, motion.y},
-						request.Display,
-						panel
-					);
 				}
 			}
 
@@ -3287,6 +3270,69 @@ namespace studio {
 		// hover and press shades behave while authoring, and there is no VM to
 		// tell. That is the same split `RunMode` already draws everywhere else.
 		DeliverViewportGuiEvents(shown, events);
+	}
+
+	size_t Editor::PluginOverlayViewport(WorldId world) {
+		const auto shows = [&](size_t panel) {
+			const ViewportState *extra = ExtraAt(panel);
+			const bool open = extra != nullptr ? extra->Open : ShowViewport;
+			return panel < Overlays.size() && open && ViewportWorld(panel) == world;
+		};
+		for (const auto &[owner, panel] : PluginOverlayPanels)
+			if (owner == world && shows(panel)) return panel;
+		for (size_t panel = 0; panel < Overlays.size(); panel++)
+			if (shows(panel)) return panel;
+		return NO_VIEWPORT;
+	}
+
+	void Editor::FeedPluginPointers() {
+		if (Universe == nullptr) return;
+		// Panels of a world that is gone, or of one no panel shows, lose their
+		// claim, so the list stays as long as the worlds on screen.
+		std::erase_if(PluginOverlayPanels, [&](const std::pair<WorldId, size_t> &claim) {
+			return PluginOverlayViewport(claim.first) == NO_VIEWPORT;
+		});
+
+		const ImVec2 motion = ImGui::GetIO().MouseDelta;
+		std::vector<WorldId> fed;
+		for (size_t index = 0; index < Overlays.size(); index++) {
+			if (!Overlays[index].Drawn) continue;
+			const WorldId world = ViewportWorld(index);
+			if (!world.IsValid() || IsRunning(world) || IsReplicaWorld(world) ||
+				std::find(fed.begin(), fed.end(), world) != fed.end())
+				continue;
+			fed.push_back(world);
+
+			size_t hovered = NO_VIEWPORT;
+			for (size_t other = index; other < Overlays.size() && hovered == NO_VIEWPORT; other++) {
+				if (Overlays[other].Drawn && Overlays[other].PointerInside && ViewportWorld(other) == world)
+					hovered = other;
+			}
+			if (hovered != NO_VIEWPORT) {
+				const auto claim = std::find_if(
+					PluginOverlayPanels.begin(), PluginOverlayPanels.end(), [&](const auto &entry) {
+						return entry.first == world;
+					}
+				);
+				if (claim != PluginOverlayPanels.end())
+					claim->second = hovered;
+				else
+					PluginOverlayPanels.emplace_back(world, hovered);
+			}
+
+			const OverlaySlot &slot = Overlays[hovered != NO_VIEWPORT ? hovered : index];
+			Universe->Enter(world, [&](Store &store) {
+				FeedEditPointer(
+					store,
+					hovered != NO_VIEWPORT,
+					engine::core::Vector2{slot.PointerX, slot.PointerY},
+					engine::core::Vector2{motion.x, motion.y},
+					engine::core::Vector2{slot.CanvasWidth, slot.CanvasHeight},
+					slot.PointerEye,
+					slot.PointerFieldOfView
+				);
+			});
+		}
 	}
 
 	// Routes the selected viewport's GUI keys: arrow and pad navigation,
