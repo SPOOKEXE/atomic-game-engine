@@ -337,6 +337,7 @@ namespace engine::deform {
 
 		Touching.assign(Positions.size(), 0);
 		ColliderImpulses.assign(colliders.size(), Vector3());
+		ColliderDrags.assign(colliders.size(), Vector3());
 
 		// A shape that jumped further than the sweep limit is where it landed
 		// for the whole step.
@@ -539,7 +540,9 @@ namespace engine::deform {
 				CollideFaces(settings, colliders, from, to);
 				CollideEdges(settings, colliders, from, to);
 			}
-			Collide(settings, colliders, from, to, h);
+			Collide(
+				settings, colliders, from, to, iteration + 1 == std::clamp(settings.Iterations, 1, 64), h
+			);
 		}
 
 		// Contact has had the last word in the loop; a held region volume gets
@@ -562,7 +565,7 @@ namespace engine::deform {
 		// A partial pull may have drawn a particle into a shape.
 		if (!settings.PullFirst &&
 			std::any_of(Anchors.begin(), Anchors.end(), [](const Anchor &a) { return a.Strength < 1.0f; }))
-			Collide(settings, colliders, from, to, h);
+			Collide(settings, colliders, from, to, true, h);
 		if (settings.SelfCollision) CollideSelf(settings.Thickness, settings.Friction);
 	}
 
@@ -609,7 +612,12 @@ namespace engine::deform {
 	}
 
 	void ParticleSystem::Collide(
-		const Settings &settings, std::span<const Collider> colliders, float from, float to, float h
+		const Settings &settings,
+		std::span<const Collider> colliders,
+		float from,
+		float to,
+		bool last,
+		float h
 	) {
 		// Each particle is taken into the shape's own frame: where it began
 		// the substep through where the shape was then, where it is now
@@ -625,7 +633,7 @@ namespace engine::deform {
 			const CFrame end = collider.From ? Between(*collider.From, collider.Frame, to) : collider.Frame;
 			const CFrame start =
 				collider.From ? Between(*collider.From, collider.Frame, from) : collider.Frame;
-			const float rub = collider.Friction >= 0.0f ? collider.Friction : mu;
+			const float friction = collider.Friction >= 0.0f ? collider.Friction : mu;
 			for (size_t i = 0; i < n; ++i) {
 				if (InverseMasses[i] == 0.0f || Weights[i] == 0.0f) continue;
 				if (i < Collides.size() && !Collides[i]) continue;
@@ -670,25 +678,29 @@ namespace engine::deform {
 				}
 				// Untouched this pass: nothing to do, unless an earlier pass of
 				// this substep pushed it and this one rubs.
-				if (placed == b && (!rub || Pushes[i] == 0.0f)) continue;
+				if (placed == b && (!last || Pushes[i] == 0.0f)) continue;
 				const Vector3 pushed = placed - b;
 				const float push = ParticleLength(pushed);
 				Pushes[i] += push;
 				// Friction once a substep, on the last pass, against everything
 				// the shape pushed this substep: rubbing on every pass would
 				// hold the cloth several times harder than Coulomb says.
-				if (rub) {
+				const Vector3 out = placed;
+				if (last && friction > 0.0f) {
 					const Vector3 n0 = push > 1e-12f ? pushed / push : normal;
 					const Vector3 motion = placed - a;
 					const Vector3 slide = motion - n0 * motion.Dot(n0);
-					placed = Rub(placed, slide, Pushes[i], rub);
+					placed = Rub(placed, slide, Pushes[i], friction);
 				}
 				const Vector3 moved = end.PointToWorldSpace(placed);
-				// The momentum this contact gave the particle, for a shape that
-				// can be pushed back.
-				if (collider.Mass > 0.0f && h > 0.0f)
-					ColliderImpulses[ci] =
-						ColliderImpulses[ci] + (moved - Positions[i]) / (InverseMasses[i] * h);
+				// The momentum this contact gave the particle, pushing it out
+				// and dragging it along, for a shape that can be pushed back.
+				if (collider.Mass > 0.0f && h > 0.0f) {
+					const float scale = 1.0f / (InverseMasses[i] * h);
+					const Vector3 pushedOut = end.PointToWorldSpace(out);
+					ColliderImpulses[ci] = ColliderImpulses[ci] + (pushedOut - Positions[i]) * scale;
+					ColliderDrags[ci] = ColliderDrags[ci] + (moved - pushedOut) * scale;
+				}
 				Positions[i] = moved;
 				Touching[i] = 1;
 			}
@@ -1036,5 +1048,25 @@ namespace engine::deform {
 						}
 					}
 		}
+	}
+
+	Vector3
+	PushBack(const Vector3 &push, const Vector3 &drag, float mass, const Vector3 &velocity, float friction) {
+		const float size = ParticleLength(push);
+		if (size <= 0.0f || mass <= 0.0f) return Vector3();
+		// The particles were pushed along `along`; the shape approaches them
+		// moving the same way.
+		const Vector3 along = push / size;
+		const float normal = std::min(size, mass * std::max(velocity.Dot(along), 0.0f));
+		Vector3 back = along * -normal;
+		// Friction acts across the push: what of the drag lies along it is
+		// the tilt of single contacts on a round shape, not sliding.
+		const Vector3 across = drag - along * drag.Dot(along);
+		const float dragSize = ParticleLength(across);
+		if (dragSize > 0.0f) {
+			const float most = std::max(friction, 0.0f) * normal;
+			back = back - across * (std::min(dragSize, most) / dragSize);
+		}
+		return back;
 	}
 }

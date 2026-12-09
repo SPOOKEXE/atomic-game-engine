@@ -326,6 +326,54 @@ TEST_CASE("a collider with mass is told the momentum its contacts gave the parti
 	CHECK(system.ColliderImpulses[0].MagnitudeSquared() == 0.0f);
 }
 
+TEST_CASE("cloth pressed between a cup and a table holds the cup and no more", "[deform]") {
+	// A sheet lying on a fixed slab, a 0.5 kg ball resting on it. The solver
+	// meets the ball on every pass while the slab undoes it, so what the
+	// contacts gave the particles is several times the ball's weight a step;
+	// the push back stops the ball's approach and never throws it.
+	ParticleSystem system;
+	const int side = 9;
+	for (int r = 0; r < side; ++r)
+		for (int c = 0; c < side; ++c)
+			system.AddParticle(Vector3(float(c - 4) * 0.25f, 0.05f, float(r - 4) * 0.25f), 100.0f);
+	for (int r = 0; r < side; ++r)
+		for (int c = 0; c < side; ++c) {
+			const uint32_t p = uint32_t(r * side + c);
+			if (c + 1 < side) system.Connect(p, p + 1, 1e-4f, LinkKind::Stretch);
+			if (r + 1 < side) system.Connect(p, p + uint32_t(side), 1e-4f, LinkKind::Stretch);
+		}
+	Collider slab;
+	slab.Shape = ColliderShape::Box;
+	slab.Size = Vector3(2, 0.5f, 2);
+	slab.Frame = CFrame(Vector3(0, -0.5f, 0));
+	Collider ball;
+	ball.Size = Vector3(0.4f, 0, 0);
+	ball.Frame = CFrame(Vector3(0, 0.4f, 0));
+	ball.Mass = 0.5f;
+	Settings settings;
+	settings.Substeps = 10;
+	settings.Iterations = 2;
+	settings.Thickness = 0.05f;
+	settings.Friction = 0.8f;
+	const std::array colliders{slab, ball};
+	const float dt = 1.0f / 60.0f, g = 196.2f;
+	for (int i = 0; i < 30; ++i)
+		system.Step(dt, settings, colliders);
+	const Vector3 push = system.ColliderImpulses[1];
+	const float weight = ball.Mass * g * dt;
+	CHECK(push.Y < -2.0f * weight);
+	// Falling at what one step of gravity gives it, the ball gets its weight back.
+	const Vector3 back = PushBack(push, system.ColliderDrags[1], ball.Mass, Vector3(0, -g * dt, 0), 0.8f);
+	CHECK(back.Y == Approx(weight).margin(1e-4f));
+	// Still, or lifting off, it gets nothing.
+	CHECK(PushBack(push, Vector3(), ball.Mass, Vector3(), 0.8f).MagnitudeSquared() == 0.0f);
+	CHECK(PushBack(push, Vector3(), ball.Mass, Vector3(0, 3, 0), 0.8f).MagnitudeSquared() == 0.0f);
+	// A drag is held to Coulomb's share of the push.
+	const Vector3 dragged = PushBack(Vector3(0, -1, 0), Vector3(5, 0, 0), 2.0f, Vector3(0, -1, 0), 0.5f);
+	CHECK(dragged.Y == Approx(1.0f));
+	CHECK(dragged.X == Approx(-0.5f));
+}
+
 TEST_CASE("a brick smaller than a cell is caught by the faces", "[deform]") {
 	// A 0.2 thick slab falling through a sheet of 0.5 spacing at 30 studs a
 	// second, between particles: with links tested it never passes.

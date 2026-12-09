@@ -1523,9 +1523,19 @@ namespace engine::deform {
 				torn = system.Step(dt, settings, colliders);
 			}
 			// What the body was pushed by, it pushes back.
-			for (size_t c = 0; c < colliderParts.size() && c < system.ColliderImpulses.size(); ++c)
-				if (colliders[c].Mass > 0.0f && system.ColliderImpulses[c].MagnitudeSquared() > 0.0f)
-					(void)physics::ApplyImpulse(store, colliderParts[c], system.ColliderImpulses[c] * -1.0f);
+			for (size_t c = 0; c < colliderParts.size() && c < system.ColliderImpulses.size(); ++c) {
+				const Collider &collider = colliders[c];
+				if (collider.Mass <= 0.0f || system.ColliderImpulses[c].MagnitudeSquared() <= 0.0f) continue;
+				const Vector3 back = PushBack(
+					system.ColliderImpulses[c],
+					system.ColliderDrags[c],
+					collider.Mass,
+					physics::LinearVelocity(store, colliderParts[c]),
+					collider.Friction >= 0.0f ? collider.Friction : settings.Friction
+				);
+				if (back.MagnitudeSquared() > 0.0f)
+					(void)physics::ApplyImpulse(store, colliderParts[c], back);
+			}
 			if (state.Tissue) detail::ShapeTissueMotion(system, *state.Tissue, regionInputs, job.Support);
 			if (torn > 0) {
 				// Let go of a torn edge's ends so the tear gapes instead of

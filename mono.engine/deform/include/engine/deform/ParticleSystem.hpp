@@ -212,8 +212,10 @@ namespace engine::deform {
 		std::vector<Vector3> Accelerations;
 		// Per collider of the last step, the momentum its contacts gave the
 		// particles (particle mass times studs a second), for colliders with
-		// a Mass; the shape takes the opposite.
+		// a Mass: pushing them out of it, and dragging them along it by
+		// friction. The shape takes back what `PushBack` allows of them.
 		std::vector<Vector3> ColliderImpulses;
+		std::vector<Vector3> ColliderDrags;
 		// Per particle, whether it touched a collider during the last step;
 		// contact the solver does not own (a body's surface) sets it too.
 		std::vector<uint8_t> Touching;
@@ -262,10 +264,18 @@ namespace engine::deform {
 		// of the way through their motion.
 		void
 		Substep(float h, const Settings &settings, std::span<const Collider> colliders, float from, float to);
-		// Puts particles back outside the shapes; `h` totals what each
-		// pushable collider gave them into ColliderImpulses.
-		void
-		Collide(const Settings &settings, std::span<const Collider> colliders, float from, float to, float h);
+		// Puts particles back outside the shapes; on the substep's `last`
+		// pass it also applies friction, once, against everything the shapes
+		// pushed this substep. `h` totals what each pushable collider gave
+		// the particles into ColliderImpulses.
+		void Collide(
+			const Settings &settings,
+			std::span<const Collider> colliders,
+			float from,
+			float to,
+			bool last,
+			float h
+		);
 		void
 		CollideEdges(const Settings &settings, std::span<const Collider> colliders, float from, float to);
 		void CollideEdgesWithBox(const Settings &settings, const Collider &collider, float from, float to);
@@ -308,4 +318,15 @@ namespace engine::deform {
 	// `a` moved `t` of the way to `b`: position along the line, rotation along
 	// the shorter arc.
 	CFrame Between(const CFrame &a, const CFrame &b, float t);
+
+	// The impulse a pushable shape of `mass` moving at `velocity` takes from
+	// cloth whose contacts gave the particles `push` (out of the shape) and
+	// `drag` (along it, by friction): the opposite of the push, but never
+	// more than stops the shape's approach along it, and the drag no more
+	// than the push's share of Coulomb friction allows. The solver meets a
+	// shape on every pass while what is under the cloth undoes it, so the
+	// raw sums count a resting cup's weight several times over; capped, the
+	// cloth holds the cup and slows a brick without launching either.
+	Vector3
+	PushBack(const Vector3 &push, const Vector3 &drag, float mass, const Vector3 &velocity, float friction);
 }

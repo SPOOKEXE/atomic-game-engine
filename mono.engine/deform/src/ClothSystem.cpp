@@ -816,11 +816,20 @@ namespace engine::deform {
 			if (torn > 0) UntetherSprings(state);
 			state.Torn += torn;
 			// What the cloth was pushed by, it pushes back.
-			for (size_t c = 0; c < colliderParts.size() && c < state.System.ColliderImpulses.size(); ++c)
-				if (colliders[c].Mass > 0.0f && state.System.ColliderImpulses[c].MagnitudeSquared() > 0.0f)
-					(void)physics::ApplyImpulse(
-						store, colliderParts[c], state.System.ColliderImpulses[c] * -1.0f
-					);
+			for (size_t c = 0; c < colliderParts.size() && c < state.System.ColliderImpulses.size(); ++c) {
+				const Collider &collider = colliders[c];
+				if (collider.Mass <= 0.0f || state.System.ColliderImpulses[c].MagnitudeSquared() <= 0.0f)
+					continue;
+				const Vector3 back = PushBack(
+					state.System.ColliderImpulses[c],
+					state.System.ColliderDrags[c],
+					collider.Mass,
+					physics::LinearVelocity(store, colliderParts[c]),
+					collider.Friction >= 0.0f ? collider.Friction : settings.Friction
+				);
+				if (back.MagnitudeSquared() > 0.0f)
+					(void)physics::ApplyImpulse(store, colliderParts[c], back);
+			}
 			++stepped;
 			if (present) Publish(store, state, settingsRow.ShowParticles, settingsRow.Thickness);
 		}
