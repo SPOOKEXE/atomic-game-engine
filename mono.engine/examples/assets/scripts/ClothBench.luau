@@ -26,6 +26,15 @@
 --             patch sewn to its end, hang still, then the ball spins up to
 --             two turns a second and they fly out, and it slows again: seen
 --             from above, how far the strips stretch when flung
+----   turntable a post spun at two turns a second, reversing every two
+--             seconds, with a skirt (a MeshCloth cone pinned at its waist)
+--             and a fringe of sixteen ClothStrands on a ring below it; every
+--             four seconds the inertia block changes: the post's turn carried
+--             (a speed limit near 0), limited to 2 studs a second at the
+--             hem, or felt in full, each with CentrifugalScale 0 and 1
+--   fringe    twenty ClothStrands hanging from a hem round a capsule leg (a
+--             DeformCollider) that swings from the hip; the threads meet the
+--             leg as segments, so none ends inside it
 --
 -- Run with `client --script examples/scripts/ClothBench.luau`. `VIEW` picks
 -- the camera: "overview" or a station's name. `SHOW_PARTICLES` draws every
@@ -189,7 +198,7 @@ local function GlideCorner(c: number, t: number): Vector3
 	local after = math.max(t - 3, 0)
 	local spin = CFrame.Angles(0, after * 2 * math.pi / 6, 0)
 	local rise = 1.25 - 1.25 * math.cos(after * 2 * math.pi / 8)
-	return GLIDE_BALL + spin * Vector3.new(x, 0, z) + Vector3.new(0, 5 - 6 * eased + rise, 0)
+	return GLIDE_BALL + spin:VectorToWorldSpace(Vector3.new(x, 0, z)) + Vector3.new(0, 5 - 6 * eased + rise, 0)
 end
 
 -- Rubbing: a strip over a bar, its two ends held below either side.
@@ -393,6 +402,264 @@ local function SpinRate(t: number): number
 end
 local spinAngle = 0
 
+-- Turntable: a post spun at two turns a second, reversing every two
+-- seconds, a skirt round its top and a fringe of strands on a ring below.
+local TURN = Vector3.new(2, 0, 14)
+local TURN_RATE = 2
+local SKIRT_RADIUS, SKIRT_LENGTH = 1, 2.5
+local FRINGE_RING, FRINGE_LENGTH, FRINGE_COUNT = 0.8, 1.6, 16
+local turnPost = Instance.new("MeshPart")
+turnPost.Name = "TurnPost"
+turnPost.MeshId = "engine.Cylinder"
+turnPost.CollisionShape = Enum.ShapeKind.Cylinder
+turnPost.Anchored = true
+turnPost.Size = Vector3.new(0.5, 7.5, 0.5)
+turnPost.Position = TURN + Vector3.new(0, 3.75, 0)
+turnPost.Color = IRON
+turnPost.Parent = workspace
+-- The skirt: a cone lathed from its hem up to its waist, pinned at the
+-- waist. Its hem is wider than its waist, so it can flare as a skirt does;
+-- a straight tube would have to stretch to open.
+local SKIRT_HEM = 1.8
+local skirtProfile = {}
+for row = 10, 0, -1 do
+	local along = row / 10
+	table.insert(skirtProfile, Vector3.new(SKIRT_RADIUS + (SKIRT_HEM - SKIRT_RADIUS) * along, SKIRT_LENGTH / 2 - SKIRT_LENGTH * along, 0))
+end
+local skirtMesh = Instance.new("EditableMesh")
+skirtMesh.Name = "SkirtMesh"
+GeometryService:ApplyTo(GeometryService:Weld(GeometryService:Lathe(skirtProfile, 24), 1e-4), skirtMesh)
+local skirt = Instance.new("MeshPart")
+skirt.Name = "Skirt"
+skirt.Anchored = true
+skirt.CanCollide = false
+skirt.MeshId = skirtMesh.ContentId
+skirt.Size = Vector3.new(SKIRT_HEM * 2, SKIRT_LENGTH, SKIRT_HEM * 2)
+skirt.Color = Color3.fromRGB(220, 90, 120)
+skirt.Parent = workspace
+skirtMesh.Parent = skirt
+local SKIRT_CENTRE = TURN + Vector3.new(0, 7 - SKIRT_LENGTH / 2, 0)
+local skirtCloth = Instance.new("MeshCloth")
+skirtCloth.Name = "SkirtCloth"
+skirtCloth.Thickness = 0.05
+skirtCloth.Rigidity = 0.05
+skirtCloth.Elasticity = 0.05
+skirtCloth.SelfCollision = true
+skirtCloth.Substeps = 8
+skirtCloth.Iterations = 2
+skirtCloth.ShowParticles = SHOW_PARTICLES
+skirtCloth.Parent = skirt
+local waist = Instance.new("ClothPin")
+waist.Name = "Waist"
+waist.Center = Vector3.new(0, SKIRT_LENGTH / 2, 0)
+waist.Radius = SKIRT_RADIUS * 1.01
+waist.Parent = skirtCloth
+-- The fringe: sixteen strands from a ring part below the skirt.
+local fringeRing = Instance.new("Part")
+fringeRing.Name = "FringeRing"
+fringeRing.Anchored = true
+fringeRing.CanCollide = false
+fringeRing.Size = Vector3.new(FRINGE_RING * 2 + 0.2, 0.1, FRINGE_RING * 2 + 0.2)
+fringeRing.Color = IRON
+fringeRing.Parent = workspace
+local FRINGE_HEIGHT = 3
+local turnStrands: { ClothStrand } = {}
+local function Strand(parent: Instance, name: string, from: Vector3, count: number, length: number, color: Color3): ClothStrand
+	local strand = Instance.new("ClothStrand")
+	strand.Name = name
+	strand.Radius = 0.03
+	strand.Mass = 0.05
+	strand.Bending = 0.1
+	strand.Damping = 0.6
+	strand.Held = 1
+	strand.Sides = 4
+	strand.Color = color
+	strand.ShowParticles = SHOW_PARTICLES
+	local points = {}
+	for k = 0, count - 1 do
+		table.insert(points, from + Vector3.new(0, -length * k / (count - 1), 0))
+	end
+	strand:SetPoints(points)
+	strand.Parent = parent
+	return strand
+end
+for k = 0, FRINGE_COUNT - 1 do
+	local a = k * 2 * math.pi / FRINGE_COUNT
+	local from = Vector3.new(FRINGE_RING * math.cos(a), 0, FRINGE_RING * math.sin(a))
+	table.insert(turnStrands, Strand(fringeRing, `TurnStrand{k}`, from, 8, FRINGE_LENGTH, Color3.fromRGB(240, 200, 80)))
+end
+-- Every four seconds the next of six inertia settings: the turn carried
+-- (a speed limit near 0), limited to 2 studs a second at the hem, or felt in
+-- full, each with CentrifugalScale 0 and then 1. A limit in studs a second
+-- is also a turn rate: the one that moves the skirt's hem that fast.
+local TURN_MODES = {
+	{ Name = "carried", Limit = 0.01, Centrifugal = 0 },
+	{ Name = "carried", Limit = 0.01, Centrifugal = 1 },
+	{ Name = "limit 2", Limit = 2, Centrifugal = 0 },
+	{ Name = "limit 2", Limit = 2, Centrifugal = 1 },
+	{ Name = "off", Limit = 0, Centrifugal = 0 },
+	{ Name = "off", Limit = 0, Centrifugal = 1 },
+}
+local TURN_PHASE = 4
+local turnMode = 0
+local function SetTurnMode(index: number)
+	turnMode = index
+	local mode = TURN_MODES[index]
+	local degrees = mode.Limit / SKIRT_HEM * 180 / math.pi
+	for _, target in { skirtCloth :: Instance, table.unpack(turnStrands) } do
+		local inertia = target :: any
+		inertia.WorldSpeedLimit = mode.Limit
+		inertia.WorldRotationLimit = degrees
+		inertia.CentrifugalScale = mode.Centrifugal
+	end
+end
+SetTurnMode(1)
+local turnAngle = 0
+-- The post's turn rate at `t`: two turns a second, its sign flipping every
+-- two seconds.
+local function TurnRate(t: number): number
+	return if math.floor(t / 2) % 2 == 0 then TURN_RATE else -TURN_RATE
+end
+-- Each particle's speed relative to the post, from one read to the next:
+-- where it is now against where the post's turn since the last read carried
+-- its last place.
+local turnLast: { [Instance]: { Vector3 } } = {}
+local turnFastest = { Skirt = 0, Fringe = 0 }
+local turnStepAngle = 0
+local function RelativeFastest(target: Instance, points: { Vector3 }, turned: number, dt: number): number
+	local last = turnLast[target]
+	turnLast[target] = points
+	if last == nil or #last ~= #points or dt <= 0 then
+		return 0
+	end
+	local spin = CFrame.Angles(0, turned, 0)
+	local fastest = 0
+	for i, p in points do
+		local carried = TURN + spin:VectorToWorldSpace(last[i] - TURN)
+		fastest = math.max(fastest, (p - carried).Magnitude / dt)
+	end
+	return fastest
+end
+-- The fringe's mean distance from the post's axis, over every particle.
+local function FringeRadius(): number
+	local sum, count = 0, 0
+	for _, strand in turnStrands do
+		for _, p in strand:GetParticles() do
+			sum += Vector3.new(p.X - TURN.X, 0, p.Z - TURN.Z).Magnitude
+			count += 1
+		end
+	end
+	return if count > 0 then sum / count else 0
+end
+local function Turntable(t: number, dt: number)
+	-- The particles read now are the last step's, taken at the angle the
+	-- last heartbeat set.
+	local turned = turnAngle - turnStepAngle
+	turnStepAngle = turnAngle
+	turnFastest.Skirt = math.max(turnFastest.Skirt, RelativeFastest(skirtCloth, skirtCloth:GetDeformedVertices(), turned, dt))
+	local fringePoints = {}
+	for _, strand in turnStrands do
+		for _, p in strand:GetParticles() do
+			table.insert(fringePoints, p)
+		end
+	end
+	turnFastest.Fringe = math.max(turnFastest.Fringe, RelativeFastest(fringeRing, fringePoints, turned, dt))
+	local mode = math.floor(t / TURN_PHASE) % #TURN_MODES + 1
+	if mode ~= turnMode then
+		SetTurnMode(mode)
+	end
+	turnAngle += TurnRate(t) * 2 * math.pi * dt
+	local spin = CFrame.new(TURN) * CFrame.Angles(0, turnAngle, 0)
+	turnPost.CFrame = spin * CFrame.new(0, 3.75, 0)
+	skirt.CFrame = spin * CFrame.new(0, SKIRT_CENTRE.Y - TURN.Y, 0)
+	fringeRing.CFrame = spin * CFrame.new(0, FRINGE_HEIGHT, 0)
+end
+local function MeasureTurntable()
+	local mode = TURN_MODES[turnMode]
+	local limit = if mode.Limit > 0 then string.format("%.2f", mode.Limit) else "off"
+	print(`turntable [{mode.Name}, centrifugal {mode.Centrifugal}]: fastest particle relative to the post: skirt {string.format("%.2f", turnFastest.Skirt)}, fringe {string.format("%.2f", turnFastest.Fringe)} studs a second (limit {limit}); fringe mean radius {string.format("%.2f", FringeRadius())} (ring {FRINGE_RING})`)
+	turnFastest.Skirt, turnFastest.Fringe = 0, 0
+end
+
+-- Fringe: twenty strands from a hem round a capsule leg that swings from the
+-- hip. The leg is a DeformCollider in the strands' model and ColliderGroup.
+local FRINGE = Vector3.new(20, 0, 14)
+local HIP = FRINGE + Vector3.new(0, 8, 0)
+local LEG_RADIUS, LEG_LENGTH = 0.5, 3
+local HEM_RADIUS, HEM_COUNT, THREAD_LENGTH = 1, 20, 2.4
+local fringeRig = Instance.new("Model")
+fringeRig.Name = "FringeRig"
+fringeRig.Parent = workspace
+local thigh = Instance.new("MeshPart")
+thigh.Name = "Thigh"
+thigh.MeshId = "engine.Cylinder"
+thigh.Anchored = true
+thigh.CanCollide = false
+thigh.Size = Vector3.new(LEG_RADIUS * 2, LEG_LENGTH + LEG_RADIUS * 2, LEG_RADIUS * 2)
+thigh.Color = Color3.fromRGB(210, 170, 140)
+thigh.Parent = fringeRig
+local legCollider = Instance.new("DeformCollider")
+legCollider.Name = "Leg"
+legCollider.Shape = Enum.DeformColliderShape.Capsule
+legCollider.Radius = LEG_RADIUS
+legCollider.Length = LEG_LENGTH
+legCollider.Group = "Legs"
+legCollider.Parent = thigh
+local hem = Instance.new("Part")
+hem.Name = "Hem"
+hem.Anchored = true
+hem.CanCollide = false
+hem.Size = Vector3.new(HEM_RADIUS * 2 + 0.2, 0.1, HEM_RADIUS * 2 + 0.2)
+hem.Position = HIP + Vector3.new(0, -0.4, 0)
+hem.Color = IRON
+hem.Parent = fringeRig
+local hemStrands: { ClothStrand } = {}
+for k = 0, HEM_COUNT - 1 do
+	local a = k * 2 * math.pi / HEM_COUNT
+	local from = Vector3.new(HEM_RADIUS * math.cos(a), 0, HEM_RADIUS * math.sin(a))
+	local strand = Strand(hem, `HemStrand{k}`, from, 13, THREAD_LENGTH, Color3.fromRGB(120, 210, 240))
+	strand.ColliderGroup = "Legs"
+	table.insert(hemStrands, strand)
+end
+-- The thigh hangs from the hip and swings half a radian either way about Z,
+-- a swing every two seconds; the hem's held points stay clear of it.
+local function ThighFrame(t: number): CFrame
+	return CFrame.new(HIP) * CFrame.Angles(0, 0, 0.5 * math.sin(t * math.pi)) * CFrame.new(0, -LEG_LENGTH / 2 - 0.3, 0)
+end
+thigh.CFrame = ThighFrame(0)
+-- How far a point is from the leg's core segment.
+local function FromLegCore(p: Vector3, a: Vector3, b: Vector3): number
+	local d = b - a
+	local t = math.clamp((p - a):Dot(d) / d:Dot(d), 0, 1)
+	return (p - (a + d * t)).Magnitude
+end
+local fringeDeepest = 0
+local function Fringe(t: number)
+	-- The particles read now were stepped with the leg where the last
+	-- heartbeat put it.
+	local axis = thigh.CFrame
+	local a, b = axis:PointToWorldSpace(Vector3.new(0, -LEG_LENGTH / 2, 0)), axis:PointToWorldSpace(Vector3.new(0, LEG_LENGTH / 2, 0))
+	for _, strand in hemStrands do
+		local p = strand:GetParticles()
+		for k = 1, #p - 1 do
+			-- Each segment sampled along its length.
+			for s = 0, 8 do
+				local point = p[k]:Lerp(p[k + 1], s / 8)
+				fringeDeepest = math.max(fringeDeepest, LEG_RADIUS - FromLegCore(point, a, b))
+			end
+		end
+	end
+	thigh.CFrame = ThighFrame(t)
+end
+local function MeasureFringe()
+	local inside = if fringeDeepest > 0
+		then string.format("%.3f", fringeDeepest)
+		else `none (the nearest {string.format("%.3f", -fringeDeepest)} clear of it)`
+	print(`fringe: deepest segment inside the leg {inside}`)
+	fringeDeepest = -math.huge
+end
+fringeDeepest = -math.huge
+
 -- Measures, printed every two seconds, for the checks each station gates.
 
 -- The largest stretch of a row or column link, as a share of its rest.
@@ -460,7 +727,9 @@ local function Measure(now: number)
 		local top = Top(points) - (ball.Position.Y + 2)
 		print(`{drape[1]}: deepest inside the ball {string.format("%.3f", Deepest(points, ball.Position, 2))}, top {string.format("%.2f", top)} above the ball`)
 	end
-	print(`soft: deepest cover point inside the ball {string.format("%.3f", Deepest(coverCloth:GetDeformedVertices(), soft.Position, SOFT_SIZE / 2))}, ball at height {string.format("%.1f", soft.Position.Y)}`)
+	print(`soft: deepest cover point inside the ball {string.format("%.3f", Deepest(coverCloth:GetDeformedVertices(), soft.Position, SOFT_SIZE / 2))}, ball at height {string.format("%.1f", soft.Position.Y)}`)	-- Turntable and fringe.
+	MeasureTurntable()
+	MeasureFringe()
 end
 local measured = 0
 
@@ -487,6 +756,10 @@ RunService.Heartbeat:Connect(function(dt: number)
 	end
 	spinAngle += SpinRate(elapsed) * 2 * math.pi * dt
 	spinBall.CFrame = CFrame.new(SPIN_CENTRE) * CFrame.Angles(0, spinAngle, 0)
+
+	-- The turntable spins and the thigh swings under the fringe.
+	Turntable(elapsed, dt)
+	Fringe(elapsed)
 
 	-- The cover rides the ball (its pins hold it at the poles); every ten
 	-- seconds the ball is thrown up with a spin.
@@ -522,6 +795,8 @@ local VIEWS = {
 	metal = CFrame.lookAt(METAL + Vector3.new(0, 8, 15), METAL + Vector3.new(0, 2.5, 0)),
 	soft = CFrame.lookAt(SOFT + Vector3.new(4, 9, -20), SOFT + Vector3.new(0, 6, 0)),
 	spinner = CFrame.lookAt(SPIN_CENTRE + Vector3.new(0, 16, 0.01), SPIN_CENTRE),
+	turntable = CFrame.lookAt(TURN + Vector3.new(0, 7.5, 7), TURN + Vector3.new(0, 4.5, 0)),
+	fringe = CFrame.lookAt(FRINGE + Vector3.new(0, 6.5, 6), FRINGE + Vector3.new(0, 5.5, 0)),
 }
 local starterPlayerScripts = game:GetService("StarterPlayer"):FindFirstChild("StarterPlayerScripts")
 assert(starterPlayerScripts ~= nil, "the starter player scripts container is missing")
