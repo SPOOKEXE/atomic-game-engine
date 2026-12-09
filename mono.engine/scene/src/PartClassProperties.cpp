@@ -571,7 +571,7 @@ namespace engine::scene::part_detail {
 	// `RegisterClassProperties`.
 	constexpr ecs::PropertyDoc PV_INSTANCE_PROPERTY_DOCS[] = {
 		{"CFrame", "Position and rotation in the world."},
-		{"Position", "World position in studs; writing it keeps the rotation."},
+		{"Position", "World position in metres; writing it keeps the rotation."},
 		{"Orientation", "Rotation as Y-X-Z turns in degrees; writing it keeps the position."},
 		{"PivotOffset", "Where the pivot handle sits, relative to this instance's own frame."},
 	};
@@ -583,13 +583,13 @@ namespace engine::scene::part_detail {
 		{"Layers", "Bit mask of the three particle groups that are drawn, 0 to 7."},
 		{"RequestedCount", "Desired particle count, rounded to a supported preset up to fifty million."},
 		{"Seed", "Seed that picks the particle layout."},
-		{"Bounds", "Half size of the box particles recycle within, in studs, around the field."},
+		{"Bounds", "Half size of the box particles recycle within, in metres, around the field."},
 		{"VelocityResponse", "How fast particles follow the nearest vector field; 0 does not follow."},
 		{"Definition", "Saved styles and spawn samples as encoded text; not scriptable."},
 	};
 
 	constexpr ecs::PropertyDoc BASE_PART_PROPERTY_DOCS[] = {
-		{"Size", "Full size of the part's box in studs, for both drawing and collision."},
+		{"Size", "Full size of the part's box in metres, for both drawing and collision."},
 		{"CanCollide", "Whether contacts push other bodies; off still reports touches."},
 		{"CanTouch", "Whether contacts with this part fire touch events."},
 		{"CanQuery", "Whether raycasts, overlaps and shape casts can find this part."},
@@ -610,7 +610,7 @@ namespace engine::scene::part_detail {
 		{"CollisionGeometry", "Baked hull or mesh the Hull and Mesh collision shapes use."},
 		{"CustomPhysicalProperties",
 		 "Use Density, Friction and Elasticity instead of the material's values."},
-		{"Density", "Kilograms per cubic stud, used with CustomPhysicalProperties."},
+		{"Density", "Kilograms per cubic metre, used with CustomPhysicalProperties."},
 		{"Friction", "Friction coefficient, used with CustomPhysicalProperties."},
 		{"Elasticity",
 		 "Bounce, 0 for a dead stop to 1 for no energy lost, used with CustomPhysicalProperties."},
@@ -639,11 +639,11 @@ namespace engine::scene::part_detail {
 		{"AutoLod2Ratio", "Share of source triangles baked into level 2, 0 to 1."},
 		{"AutoLod3Ratio", "Share of source triangles baked into level 3, 0 to 1."},
 		{"AutoLodTargetQuadArea", "Screen pixels per triangle the level picker aims for; 0 uses 4."},
-		{"Lod1Distance", "Camera distance in studs that forces level 1; all three at 0 use the defaults."},
-		{"Lod2Distance", "Camera distance in studs that forces level 2; all three at 0 use the defaults."},
-		{"Lod3Distance", "Camera distance in studs that forces level 3; all three at 0 use the defaults."},
+		{"Lod1Distance", "Camera distance in metres that forces level 1; all three at 0 use the defaults."},
+		{"Lod2Distance", "Camera distance in metres that forces level 2; all three at 0 use the defaults."},
+		{"Lod3Distance", "Camera distance in metres that forces level 3; all three at 0 use the defaults."},
 		{"LODHideDistance",
-		 "Past this camera distance in studs, this and its descendants are not drawn; 0 never hides."},
+		 "Past this camera distance in metres, this and its descendants are not drawn; 0 never hides."},
 	};
 
 	constexpr ecs::PropertyDoc PART_PROPERTY_DOCS[] = {
@@ -652,7 +652,7 @@ namespace engine::scene::part_detail {
 
 	constexpr ecs::PropertyDoc VECTOR_FIELD_2D_PROPERTY_DOCS[] = {
 		{"Vector", "Constant XZ vector added at every point."},
-		{"Bounds", "Half size of the field on X and Z in studs; 0 on an axis is unbounded."},
+		{"Bounds", "Half size of the field on X and Z in metres; 0 on an axis is unbounded."},
 		{"Radial", "Outward strength that grows with distance from the centre; negative pulls in."},
 		{"Tangential", "Orbiting strength that grows with distance from the centre."},
 		{"Falloff", "Width of the fade at the bounds' edge, as a fraction of the field; 0 is a hard edge."},
@@ -661,7 +661,7 @@ namespace engine::scene::part_detail {
 
 	constexpr ecs::PropertyDoc VECTOR_FIELD_3D_PROPERTY_DOCS[] = {
 		{"Vector", "Constant vector added at every point."},
-		{"Bounds", "Half size of the field on each axis in studs; 0 on an axis is unbounded."},
+		{"Bounds", "Half size of the field on each axis in metres; 0 on an axis is unbounded."},
 		{"Axis", "Axis the tangential term orbits around."},
 		{"Radial", "Outward strength that grows with distance from the centre; negative pulls in."},
 		{"Tangential", "Orbiting strength around Axis."},
@@ -761,14 +761,14 @@ namespace engine::scene::part_detail {
 
 	constexpr ecs::PropertyDoc CAMERA_PROPERTY_DOCS[] = {
 		{"CFrame", "Position and rotation of the camera."},
-		{"Position", "Camera position in studs; writing it keeps the rotation."},
+		{"Position", "Camera position in metres; writing it keeps the rotation."},
 		{"Orientation", "Camera rotation as Y-X-Z turns in degrees; writing it keeps the position."},
 		{"FieldOfView", "Vertical view angle, in degrees."},
 		{"CameraSubject", "The humanoid or instance the camera follows."},
 		{"CameraType", "How the pose is driven; Scriptable leaves it entirely to scripts."},
 		{"CameraSubjectAutomatic", "Whether the local player's character supplies CameraSubject."},
-		{"NearPlaneZ", "Near clipping distance, in studs."},
-		{"FarPlaneZ", "Far clipping distance, in studs."},
+		{"NearPlaneZ", "Near clipping distance, in metres."},
+		{"FarPlaneZ", "Far clipping distance, in metres."},
 		{"MaxImageWidth", "Widest image the renderer may allocate for this camera, in pixels."},
 		{"MaxImageHeight", "Tallest image the renderer may allocate for this camera, in pixels."},
 		{"ImageWidth", "Fixed render width in pixels; 0 uses the host's width."},
@@ -794,15 +794,15 @@ namespace engine::scene::part_detail {
 		{"Pan", "Stereo placement, -1 full left to 1 full right."},
 		{"Looped", "Starts again when it ends."},
 		{"Playing", "Whether it is sounding now."},
-		{"RollOffMinDistance", "Distance in studs within which a positional sound is at full volume."},
-		{"RollOffMaxDistance", "Distance in studs at which a positional sound falls silent."},
+		{"RollOffMinDistance", "Distance in metres within which a positional sound is at full volume."},
+		{"RollOffMaxDistance", "Distance in metres at which a positional sound falls silent."},
 	};
 
 	constexpr ecs::PropertyDoc ATTACHMENT_PROPERTY_DOCS[] = {
 		{"CFrame", "Offset and rotation relative to the parent."},
-		{"Position", "Offset from the parent in studs; writing it keeps the rotation."},
+		{"Position", "Offset from the parent in metres; writing it keeps the rotation."},
 		{"WorldCFrame", "Position and rotation in the world, read-only."},
-		{"WorldPosition", "Position in the world in studs, read-only."},
+		{"WorldPosition", "Position in the world in metres, read-only."},
 	};
 
 	constexpr ecs::PropertyDoc MATERIAL_PROPERTY_DOCS[] = {
@@ -819,7 +819,7 @@ namespace engine::scene::part_detail {
 		{"Enabled", "Whether the light is on."},
 		{"Shadows", "Requests shadows; the renderer may decline."},
 		{"Brightness", "Light strength, 1 by default, 0 to 10000."},
-		{"Range", "How far the light reaches in studs, a hard cutoff, 0 to 60."},
+		{"Range", "How far the light reaches in metres, a hard cutoff, 0 to 60."},
 	};
 
 	// Declared on both SpotLight and SurfaceLight.
@@ -833,17 +833,17 @@ namespace engine::scene::part_detail {
 		{"MoveDirection", "World direction walked on the last step, read-only."},
 		{"Jump", "Whether a jump is requested for the next step."},
 		{"SimulationTier", "Detail level the character is simulated at: Full, Reduced, Coarse or Dormant."},
-		{"WalkSpeed", "Walking speed in studs per second."},
-		{"JumpPower", "Upward speed at take-off in studs per second."},
-		{"HipHeight", "Gap in studs between the ground and the bottom of the root part's legs."},
+		{"WalkSpeed", "Walking speed in metres per second."},
+		{"JumpPower", "Upward speed at take-off in metres per second."},
+		{"HipHeight", "Gap in metres between the ground and the bottom of the root part's legs."},
 		{"Enabled", "Whether the controller may move the character."},
 		{"AutoRotate", "Turns the body to face where it walks."},
-		{"StepHeight", "Tallest ledge walked up without jumping, in studs."},
+		{"StepHeight", "Tallest ledge walked up without jumping, in metres."},
 		{"MaxSlopeAngle", "Steepest ground stood on, in degrees from level."},
-		{"GroundSnapDistance", "How far below the feet ground is still stood on, in studs."},
+		{"GroundSnapDistance", "How far below the feet ground is still stood on, in metres."},
 		{"GroundNormal",
 		 "Normal of the ground stood on at the last step, read-only; straight up in the air."},
-		{"ExternalVelocity", "Knockback in studs per second, decaying each step, read-only."},
+		{"ExternalVelocity", "Knockback in metres per second, decaying each step, read-only."},
 		{"Health", "Life left, 0 to MaxHealth; 0 is dead."},
 		{"MaxHealth", "Most life the humanoid can have; lowering it lowers Health too."},
 		{"Grounded", "Whether the last step found ground under the feet, read-only."},

@@ -163,7 +163,29 @@ f -4/-4/-1 -2/-2/-1 -3/-3/-1
 		AppendWord(bytes, word);
 	}
 
-	std::vector<uint8_t> SkinnedGlb(bool includeWeights = true, uint8_t firstJoint = 0) {
+	// A `.glb` of `document` and `binary`, each padded to four bytes.
+	std::vector<uint8_t> Glb(std::string document, std::vector<uint8_t> binary) {
+		while (document.size() % 4 != 0) {
+			document.push_back(' ');
+		}
+		while (binary.size() % 4 != 0) {
+			binary.push_back(0);
+		}
+		std::vector<uint8_t> glb;
+		AppendWord(glb, 0x46546C67);
+		AppendWord(glb, 2);
+		AppendWord(glb, static_cast<uint32_t>(12 + 8 + document.size() + 8 + binary.size()));
+		AppendWord(glb, static_cast<uint32_t>(document.size()));
+		AppendWord(glb, 0x4E4F534A);
+		glb.insert(glb.end(), document.begin(), document.end());
+		AppendWord(glb, static_cast<uint32_t>(binary.size()));
+		AppendWord(glb, 0x004E4942);
+		glb.insert(glb.end(), binary.begin(), binary.end());
+		return glb;
+	}
+
+	std::vector<uint8_t>
+	SkinnedGlb(bool includeWeights = true, uint8_t firstJoint = 0, std::string_view skinJoints = "[1,2]") {
 		std::vector<uint8_t> binary;
 		for (const float value : std::array<float, 9>{0, 0, 0, 1, 0, 0, 0, 1, 0}) {
 			AppendFloat(binary, value);
@@ -183,7 +205,9 @@ f -4/-4/-1 -2/-2/-1 -3/-3/-1
 
 		const std::string weightAttribute = includeWeights ? R"(,"WEIGHTS_0":2)" : "";
 		std::string document = R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],)"
-							   R"("nodes":[{"mesh":0,"skin":0},{},{}],"skins":[{"joints":[1,2]}],)"
+							   R"("nodes":[{"mesh":0,"skin":0},{},{}],"skins":[{"joints":)" +
+							   std::string(skinJoints) +
+							   R"(}],)"
 							   R"("meshes":[{"primitives":[{"attributes":{"POSITION":0,"JOINTS_0":1)" +
 							   weightAttribute +
 							   R"(},"indices":3}]}],)"
@@ -197,21 +221,7 @@ f -4/-4/-1 -2/-2/-1 -3/-3/-1
 							   R"({"buffer":0,"byteOffset":48,"byteLength":48},)"
 							   R"({"buffer":0,"byteOffset":96,"byteLength":6}],)"
 							   R"("buffers":[{"byteLength":104}]})";
-		while (document.size() % 4 != 0) {
-			document.push_back(' ');
-		}
-
-		std::vector<uint8_t> glb;
-		AppendWord(glb, 0x46546C67);
-		AppendWord(glb, 2);
-		AppendWord(glb, static_cast<uint32_t>(12 + 8 + document.size() + 8 + binary.size()));
-		AppendWord(glb, static_cast<uint32_t>(document.size()));
-		AppendWord(glb, 0x4E4F534A);
-		glb.insert(glb.end(), document.begin(), document.end());
-		AppendWord(glb, static_cast<uint32_t>(binary.size()));
-		AppendWord(glb, 0x004E4942);
-		glb.insert(glb.end(), binary.begin(), binary.end());
-		return glb;
+		return Glb(document, binary);
 	}
 
 	// A triangle skinned to a two-joint chain whose skin lists the child
@@ -255,21 +265,140 @@ f -4/-4/-1 -2/-2/-1 -3/-3/-1
 			R"({"buffer":0,"byteOffset":96,"byteLength":6},)"
 			R"({"buffer":0,"byteOffset":104,"byteLength":128}],)"
 			R"("buffers":[{"byteLength":232}]})";
-		while (document.size() % 4 != 0) {
-			document.push_back(' ');
+		return Glb(document, binary);
+	}
+
+	// The triangle and index streams every skin fixture below shares.
+	void AppendTriangle(std::vector<uint8_t> &binary) {
+		for (const float value : std::array<float, 9>{0, 0, 0, 1, 0, 0, 0, 1, 0}) {
+			AppendFloat(binary, value);
+		}
+	}
+
+	// Six flat joints and two influence sets: u8 joints with float weights,
+	// then u16 joints with normalized u8 weights. Vertex 0 spreads a fifth of
+	// its weight over set 0 and puts the rest on set 1's joints 4 and 5;
+	// vertex 1 weights nothing; vertex 2 is all joint 2.
+	std::vector<uint8_t> EightInfluenceGlb() {
+		std::vector<uint8_t> binary;
+		AppendTriangle(binary);
+		binary.insert(binary.end(), {0, 1, 2, 3, 0, 0, 0, 0, 2, 0, 0, 0});
+		for (const float weight : std::array<float, 12>{0.05f, 0.05f, 0.05f, 0.05f, 0, 0, 0, 0, 1, 0, 0, 0}) {
+			AppendFloat(binary, weight);
+		}
+		for (const uint16_t joint : std::array<uint16_t, 12>{4, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}) {
+			binary.push_back(static_cast<uint8_t>(joint));
+			binary.push_back(static_cast<uint8_t>(joint >> 8));
+		}
+		binary.insert(binary.end(), {128, 77, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
+		binary.insert(binary.end(), {0, 0, 1, 0, 2, 0});
+
+		const std::string document =
+			R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],)"
+			R"("nodes":[{"mesh":0,"skin":0},{},{},{},{},{},{}],"skins":[{"joints":[1,2,3,4,5,6]}],)"
+			R"("meshes":[{"primitives":[{"attributes":{"POSITION":0,"JOINTS_0":1,"WEIGHTS_0":2,)"
+			R"("JOINTS_1":3,"WEIGHTS_1":4},"indices":5}]}],)"
+			R"("accessors":[)"
+			R"({"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},)"
+			R"({"bufferView":1,"componentType":5121,"count":3,"type":"VEC4"},)"
+			R"({"bufferView":2,"componentType":5126,"count":3,"type":"VEC4"},)"
+			R"({"bufferView":3,"componentType":5123,"count":3,"type":"VEC4"},)"
+			R"({"bufferView":4,"componentType":5121,"normalized":true,"count":3,"type":"VEC4"},)"
+			R"({"bufferView":5,"componentType":5123,"count":3,"type":"SCALAR"}],)"
+			R"("bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},)"
+			R"({"buffer":0,"byteOffset":36,"byteLength":12},)"
+			R"({"buffer":0,"byteOffset":48,"byteLength":48},)"
+			R"({"buffer":0,"byteOffset":96,"byteLength":24},)"
+			R"({"buffer":0,"byteOffset":120,"byteLength":12},)"
+			R"({"buffer":0,"byteOffset":132,"byteLength":6}],)"
+			R"("buffers":[{"byteLength":140}]})";
+		return Glb(document, binary);
+	}
+
+	// Hips and Spine under a non-joint Armature node turned upright about X
+	// and scaled to centimetres, as an FBX-converted rig arrives. The inverse
+	// binds are the exact inverses of the joints' scene transforms.
+	std::vector<uint8_t> ArmatureGlb() {
+		std::vector<uint8_t> binary;
+		AppendTriangle(binary);
+		binary.insert(binary.end(), {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
+		for (size_t vertex = 0; vertex < 3; vertex++) {
+			for (const float weight : std::array<float, 4>{1, 0, 0, 0}) {
+				AppendFloat(binary, weight);
+			}
+		}
+		binary.insert(binary.end(), {0, 0, 1, 0, 2, 0, 0, 0});
+		// Column-major: 100 times the transposed turn, then the joint's
+		// position brought back to the origin.
+		for (const float y : {-100.0f, -150.0f}) {
+			for (const float value :
+				 std::array<float, 16>{100, 0, 0, 0, 0, 0, -100, 0, 0, 100, 0, 0, 0, y, 0, 1}) {
+				AppendFloat(binary, value);
+			}
 		}
 
-		std::vector<uint8_t> glb;
-		AppendWord(glb, 0x46546C67);
-		AppendWord(glb, 2);
-		AppendWord(glb, static_cast<uint32_t>(12 + 8 + document.size() + 8 + binary.size()));
-		AppendWord(glb, static_cast<uint32_t>(document.size()));
-		AppendWord(glb, 0x4E4F534A);
-		glb.insert(glb.end(), document.begin(), document.end());
-		AppendWord(glb, static_cast<uint32_t>(binary.size()));
-		AppendWord(glb, 0x004E4942);
-		glb.insert(glb.end(), binary.begin(), binary.end());
-		return glb;
+		const std::string document =
+			R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0,1]}],)"
+			R"("nodes":[{"mesh":0,"skin":0},)"
+			R"({"name":"Armature","rotation":[0.70710678,0,0,0.70710678],"scale":[0.01,0.01,0.01],)"
+			R"("children":[2]},)"
+			R"({"name":"Hips","translation":[0,100,0],"children":[3]},)"
+			R"({"name":"Spine","translation":[0,50,0]}],)"
+			R"("skins":[{"joints":[2,3],"inverseBindMatrices":4}],)"
+			R"("meshes":[{"primitives":[{"attributes":{"POSITION":0,"JOINTS_0":1,"WEIGHTS_0":2},"indices":3}]}],)"
+			R"("accessors":[)"
+			R"({"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},)"
+			R"({"bufferView":1,"componentType":5121,"count":3,"type":"VEC4"},)"
+			R"({"bufferView":2,"componentType":5126,"count":3,"type":"VEC4"},)"
+			R"({"bufferView":3,"componentType":5123,"count":3,"type":"SCALAR"},)"
+			R"({"bufferView":4,"componentType":5126,"count":2,"type":"MAT4"}],)"
+			R"("bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},)"
+			R"({"buffer":0,"byteOffset":36,"byteLength":12},)"
+			R"({"buffer":0,"byteOffset":48,"byteLength":48},)"
+			R"({"buffer":0,"byteOffset":96,"byteLength":6},)"
+			R"({"buffer":0,"byteOffset":104,"byteLength":128}],)"
+			R"("buffers":[{"byteLength":232}]})";
+		return Glb(document, binary);
+	}
+
+	// A chain of 300 joints, each one unit above its parent, past the 256
+	// slot palette. Only joints 0, 7, 150 and 299 carry weight.
+	std::vector<uint8_t> LongChainGlb() {
+		std::vector<uint8_t> binary;
+		AppendTriangle(binary);
+		for (const uint16_t joint : std::array<uint16_t, 12>{0, 0, 0, 0, 150, 0, 0, 0, 299, 7, 0, 0}) {
+			binary.push_back(static_cast<uint8_t>(joint));
+			binary.push_back(static_cast<uint8_t>(joint >> 8));
+		}
+		for (const float weight : std::array<float, 12>{1, 0, 0, 0, 1, 0, 0, 0, 0.5f, 0.5f, 0, 0}) {
+			AppendFloat(binary, weight);
+		}
+		binary.insert(binary.end(), {0, 0, 1, 0, 2, 0});
+
+		constexpr size_t JOINTS = 300;
+		std::string nodes = R"({"mesh":0,"skin":0})";
+		std::string joints;
+		for (size_t joint = 0; joint < JOINTS; joint++) {
+			nodes += R"(,{"name":"B)" + std::to_string(joint) + R"(","translation":[0,1,0])";
+			if (joint + 1 < JOINTS) nodes += R"(,"children":[)" + std::to_string(joint + 2) + "]";
+			nodes += "}";
+			joints += (joint == 0 ? "" : ",") + std::to_string(joint + 1);
+		}
+		const std::string document =
+			R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0,1]}],"nodes":[)" + nodes +
+			R"(],"skins":[{"joints":[)" + joints + R"(]}],)" +
+			R"("meshes":[{"primitives":[{"attributes":{"POSITION":0,"JOINTS_0":1,"WEIGHTS_0":2},"indices":3}]}],)"
+			R"("accessors":[)"
+			R"({"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},)"
+			R"({"bufferView":1,"componentType":5123,"count":3,"type":"VEC4"},)"
+			R"({"bufferView":2,"componentType":5126,"count":3,"type":"VEC4"},)"
+			R"({"bufferView":3,"componentType":5123,"count":3,"type":"SCALAR"}],)"
+			R"("bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},)"
+			R"({"buffer":0,"byteOffset":36,"byteLength":24},)"
+			R"({"buffer":0,"byteOffset":60,"byteLength":48},)"
+			R"({"buffer":0,"byteOffset":108,"byteLength":6}],)"
+			R"("buffers":[{"byteLength":116}]})";
+		return Glb(document, binary);
 	}
 
 	ImportedModel Imported(ModelFormat format, std::span<const std::byte> bytes) {
@@ -400,6 +529,88 @@ TEST_CASE("malformed glb skin influences are refused", "[bake][model]") {
 		CHECK_FALSE(ReadModel(ModelFormat::Gltf, Bytes(std::span(glb)), model, failure));
 		CHECK(failure.find("outside the skin palette") != std::string::npos);
 	}
+
+	SECTION("a skin joint is not a node index") {
+		const std::vector<uint8_t> glb = SkinnedGlb(true, 0, R"([1,"Hips"])");
+		ImportedModel model;
+		std::string failure;
+		CHECK_FALSE(ReadModel(ModelFormat::Gltf, Bytes(std::span(glb)), model, failure));
+		CHECK(failure.find("wrong type") != std::string::npos);
+	}
+}
+
+TEST_CASE(
+	"a glb skin keeps the four heaviest of eight influences and leaves an unweighted vertex unskinned",
+	"[bake][model]"
+) {
+	const std::vector<uint8_t> glb = EightInfluenceGlb();
+	const ImportedModel model = Imported(ModelFormat::Gltf, Bytes(std::span(glb)));
+	CHECK(model.Mesh.JointCount == 6);
+	REQUIRE(model.Mesh.Vertices.size() == 3);
+
+	// 128/255 and 77/255 from set 1 and the first two of set 0's equal
+	// twentieths, in file order, renormalized over what was kept.
+	const MeshVertex &spread = model.Mesh.Vertices[0];
+	const double kept = 128.0 / 255.0 + 77.0 / 255.0 + 0.1;
+	CHECK(spread.Joints[0] == 0);
+	CHECK(spread.Joints[1] == 1);
+	CHECK(spread.Joints[2] == 4);
+	CHECK(spread.Joints[3] == 5);
+	CHECK(spread.Weights[2] == Approx(128.0 / 255.0 / kept * 65535.0).margin(2));
+	CHECK(spread.Weights[3] == Approx(77.0 / 255.0 / kept * 65535.0).margin(2));
+	CHECK(spread.Weights[0] + spread.Weights[1] + spread.Weights[2] + spread.Weights[3] == 65535);
+
+	const MeshVertex &unweighted = model.Mesh.Vertices[1];
+	CHECK(unweighted.Weights[0] + unweighted.Weights[1] + unweighted.Weights[2] + unweighted.Weights[3] == 0);
+
+	CHECK(model.Mesh.Vertices[2].Joints[0] == 2);
+	CHECK(model.Mesh.Vertices[2].Weights[0] == 65535);
+}
+
+TEST_CASE(
+	"a glb skeleton under a turned, scaled armature node binds the mesh where it lies", "[bake][model]"
+) {
+	const std::vector<uint8_t> glb = ArmatureGlb();
+	const ImportedModel model = Imported(ModelFormat::Gltf, Bytes(std::span(glb)));
+	REQUIRE(model.Mesh.Skeleton.size() == 2);
+	const auto &hips = model.Mesh.Skeleton[0];
+	const auto &spine = model.Mesh.Skeleton[1];
+
+	// The armature's turn and centimetres are in the root's rest frame.
+	CHECK(hips.Rest.Position.Y == Approx(0.0f).margin(1e-4f));
+	CHECK(hips.Rest.Position.Z == Approx(1.0f));
+	CHECK(hips.Rest.UpVector().Z == Approx(1.0f));
+	CHECK(spine.Rest.Position.Y == Approx(0.5f));
+
+	// At rest every palette entry is the identity, so the mesh is drawn
+	// exactly where its vertices say.
+	const engine::core::CFrame worlds[2] = {hips.Rest, hips.Rest * spine.Rest};
+	const engine::core::Vector3 probe(1, 2, 3);
+	for (size_t joint = 0; joint < 2; joint++) {
+		const engine::core::Vector3 moved =
+			(worlds[joint] * model.Mesh.Skeleton[joint].InverseBind).PointToWorldSpace(probe);
+		CHECK(moved.X == Approx(probe.X).margin(1e-3f));
+		CHECK(moved.Y == Approx(probe.Y).margin(1e-3f));
+		CHECK(moved.Z == Approx(probe.Z).margin(1e-3f));
+	}
+}
+
+TEST_CASE("a glb skin past the palette ceiling keeps the joints a vertex weights", "[bake][model]") {
+	const std::vector<uint8_t> glb = LongChainGlb();
+	const ImportedModel model = Imported(ModelFormat::Gltf, Bytes(std::span(glb)));
+	REQUIRE(model.Mesh.JointCount == 4);
+	REQUIRE(model.Mesh.Skeleton.size() == 4);
+	CHECK(model.Mesh.Skeleton[0].Name == "B0");
+	CHECK(model.Mesh.Skeleton[1].Name == "B7");
+	CHECK(model.Mesh.Skeleton[2].Name == "B150");
+	CHECK(model.Mesh.Skeleton[3].Name == "B299");
+	CHECK(model.Mesh.Skeleton[0].Parent == engine::assets::MeshJoint::NO_PARENT);
+	CHECK(model.Mesh.Skeleton[3].Parent == 2);
+	// The joints left out between two kept ones fold into the child's rest.
+	CHECK(model.Mesh.Skeleton[2].Rest.Position.Y == Approx(143.0f));
+	CHECK(model.Mesh.Vertices[1].Joints[0] == 2);
+	CHECK(model.Mesh.Vertices[2].Joints[0] == 3);
+	CHECK(model.Mesh.Vertices[2].Joints[1] == 1);
 }
 
 TEST_CASE("a pmx is mirrored into a right-handed space and rewound", "[bake][model]") {

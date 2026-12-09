@@ -719,7 +719,10 @@ static void CheckCloudPresetProfiles(test::FixtureDevice &fixture) {
 	constexpr uint32_t EXTENT = 65;
 	SceneTarget target{EXTENT, EXTENT};
 	View view;
-	view.World = 775;
+	// The same world and pipeline name as the stale shadow check before it:
+	// reinstalling the pipeline must drop that world's weather state, not
+	// hand this view the old pipeline's freed field and shadow resources.
+	view.World = 774;
 	view.WorldName = core::Name("weather.gpu.presets.world");
 	view.Pipeline = pipeline;
 	view.Target = &target;

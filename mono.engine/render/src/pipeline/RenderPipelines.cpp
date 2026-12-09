@@ -2436,6 +2436,7 @@ namespace engine::render {
 		std::erase_if(GraphCaptureReceipts, [pipeline](const GraphCaptureReceipt &receipt) {
 			return receipt.Pipeline == pipeline;
 		});
+		ForgetWeatherPipeline(pipeline);
 		for (size_t index = GraphResources.Targets.size(); index > 0; index--) {
 			GraphTarget &target = GraphResources.Targets[index - 1];
 			if (target.Pipeline != pipeline) {

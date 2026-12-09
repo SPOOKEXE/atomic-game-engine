@@ -116,13 +116,13 @@ namespace engine::scene {
 		constexpr ecs::PropertyDoc SOFT_BODY_PROPERTY_DOCS[] = {
 			{"Mesh",
 			 "The posed mesh this softens: a MeshPart, SkinnedMeshPart or part drawing an EditableMesh."},
-			{"Gravity", "Acceleration on every particle, in studs per second squared."},
+			{"Gravity", "Acceleration on every particle, in metres per second squared."},
 			{"Stiffness", "How firmly edges hold their length, 0 jelly to 1 rigid."},
 			{"Pressure", "How well it keeps its volume, 0 squashes flat to 1 full volume."},
 			{"ShapeRetention", "How hard each vertex is pulled back to its place on the Mesh, 0 to 1."},
 			{"Damping", "Share of velocity kept per second, 0 to 1."},
 			{"Mass", "Total mass, spread evenly over the particles."},
-			{"Thickness", "Collision radius of each particle, in studs."},
+			{"Thickness", "Collision radius of each particle, in metres."},
 			{"Friction", "Friction against what it touches, 0 to 1."},
 			{"TearStretch",
 			 "Stretch past which a surface edge tears (1.5 is half again its length); 0 never tears."},
@@ -188,14 +188,14 @@ namespace engine::scene {
 		TagProperty(mesh, "PreviewMode", "Appearance");
 
 		constexpr ecs::PropertyDoc MESH_SOFT_BODY_PROPERTY_DOCS[] = {
-			{"Gravity", "Acceleration on every particle, in studs per second squared."},
+			{"Gravity", "Acceleration on every particle, in metres per second squared."},
 			{"Stiffness", "How firmly edges hold their length, 0 jelly to 1 rigid."},
 			{"Rigidity", "How much it resists folding, 0 folds freely to 1 resists every fold."},
 			{"Recovery", "How hard it springs back to its own shape, 0 to 1; low with high Damping is slow."},
 			{"Pressure", "How well it keeps its volume with KeepVolume, 0 squashes flat to 1 full volume."},
 			{"Damping", "Share of velocity kept per second, 0 to 1."},
 			{"Mass", "Total mass, spread evenly over the particles."},
-			{"Thickness", "Collision radius of each particle, in studs."},
+			{"Thickness", "Collision radius of each particle, in metres."},
 			{"Friction", "Friction against what it touches, 0 to 1."},
 			{"TearStretch", "Stretch past which a surface edge tears; 0 never tears."},
 			{"Substeps", "Simulation steps per frame."},
@@ -261,14 +261,14 @@ namespace engine::scene {
 			{"Body",
 			 "A part whose posed mesh surface the cloth stays outside of by Thickness, such as the body "
 			 "under a garment."},
-			{"Gravity", "Acceleration on every particle, in studs per second squared."},
-			{"Wind", "Air velocity, in studs per second, that WindDrag carries the cloth toward."},
+			{"Gravity", "Acceleration on every particle, in metres per second squared."},
+			{"Wind", "Air velocity, in metres per second, that WindDrag carries the cloth toward."},
 			{"WindDrag", "How far a vertex settles toward the wind's speed per second."},
 			{"Elasticity", "How much edges stretch, 0 barely to 1 like elastic."},
 			{"Rigidity", "How much it resists folding, 0 like silk to 1 barely folds."},
 			{"Damping", "Share of velocity kept per second, 0 to 1."},
 			{"Mass", "Total mass, spread evenly over the particles."},
-			{"Thickness", "Collision radius of each particle, in studs."},
+			{"Thickness", "Collision radius of each particle, in metres."},
 			{"Friction", "Friction against what it touches, 0 to 1."},
 			{"TearStretch", "Stretch past which an edge tears; 0 never tears."},
 			{"Substeps", "Simulation steps per frame."},
@@ -320,12 +320,12 @@ namespace engine::scene {
 		TagDeclaredProperties(tissue, core::Name("Physics"));
 
 		constexpr ecs::PropertyDoc SOFT_TISSUE_PROPERTY_DOCS[] = {
-			{"Gravity", "Acceleration on every particle, in studs per second squared."},
+			{"Gravity", "Acceleration on every particle, in metres per second squared."},
 			{"Recovery", "How firmly the surface outside the regions follows the part, 0 to 1."},
 			{"Stiffness", "How firmly edges hold their length, 0 stretches to 1 holds."},
 			{"Damping", "Share of velocity kept per second; lower settles the jiggle sooner."},
 			{"Mass", "Total mass, spread evenly over the particles."},
-			{"Thickness", "Collision radius of each particle, in studs."},
+			{"Thickness", "Collision radius of each particle, in metres."},
 			{"Friction", "Friction against what it touches, 0 to 1."},
 			{"Substeps", "Simulation steps per frame."},
 			{"Iterations", "Constraint solver passes per substep."},
@@ -351,7 +351,7 @@ namespace engine::scene {
 
 		constexpr ecs::PropertyDoc SOFT_TISSUE_REGION_PROPERTY_DOCS[] = {
 			{"Center", "Centre of the region's sphere, in the part's frame."},
-			{"Radius", "Radius of the region's sphere, in studs."},
+			{"Radius", "Radius of the region's sphere, in metres."},
 			{"Softness",
 			 "How much looser than the surrounding surface the region follows the part, 0 to 1, fading to "
 			 "the edge."},
@@ -368,7 +368,7 @@ namespace engine::scene {
 
 		constexpr ecs::PropertyDoc CLOTH_PIN_PROPERTY_DOCS[] = {
 			{"Center", "Centre of the pinned sphere, in the part's frame."},
-			{"Radius", "Radius of the pinned sphere, in studs; vertices inside it follow the part."},
+			{"Radius", "Radius of the pinned sphere, in metres; vertices inside it follow the part."},
 			{"Strength",
 			 "1 holds the vertices exactly; less pulls them that fraction of the way each substep."},
 		};
@@ -385,7 +385,7 @@ namespace engine::scene {
 
 		constexpr ecs::PropertyDoc SOFT_BODY_LAYER_PROPERTY_DOCS[] = {
 			{"Center", "Centre of the layer's sphere, in the Mesh's frame."},
-			{"Radius", "Radius of the layer's sphere, in studs."},
+			{"Radius", "Radius of the layer's sphere, in metres."},
 			{"Softness", "How much the region gives way, 0 unchanged to 1 entirely."},
 			{"Crease", "How sharply the region may fold, 0 unchanged to 1 sharply."},
 		};

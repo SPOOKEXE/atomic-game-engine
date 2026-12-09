@@ -95,8 +95,12 @@ track.IsPlaying, track.WeightCurrent, track.WeightTarget, track.FadeTime
 ```
 
 Priority order is `Core < Idle < Movement < Action < Override`. Within a priority, weights normalise; a higher priority overrides a
-lower one per bone in proportion to its weight. Interrupting a fade starts the
-new fade from the current composite weight, not the previous endpoint; a track
+lower one per bone in proportion to its weight. A fade takes its `FadeTime`
+whatever weight it starts from (`AnimationTrack::FadeRemaining` counts it
+down), so interrupting a fade starts the new one from the current composite
+weight and a crossfade that is cut short keeps its weights summing to one.
+Asking for the weight a fade is already heading to keeps its progress, so a
+blend that sends the same target every tick still arrives on time. A track
 played again after it stopped or finished fades in from zero.
 
 ### Markers
@@ -163,7 +167,9 @@ group follower moves the body at its leader's phase. For a character it
 becomes `ctx.RootMotion` and `ctx.RootMotionYaw` (a velocity and a turn rate)
 that the motor passes through `ctx:Move`; any other rig is moved directly. The
 pose evaluator removes the same fraction from the root joint, so nothing is
-counted twice. Root motion is off on the default R6 character.
+counted twice. It moves exactly the rigs the pose samples, in Workspace or a
+ViewportFrame, and never one kept in storage. Root motion is off on the
+default R6 character.
 
 ## `AnimationBuffer` authoring
 

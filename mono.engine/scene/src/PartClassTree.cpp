@@ -22,8 +22,8 @@ namespace engine::scene {
 
 		constexpr ecs::PropertyDoc DEPTH_OF_FIELD_EFFECT_PROPERTY_DOCS[] = {
 			{"Intensity", "Blur strength, 0 to 1; 0 turns the blur off."},
-			{"FocusDistance", "Camera distance to the middle of the sharp range, in studs."},
-			{"FocusRange", "Sharp distance either side of FocusDistance, in studs."},
+			{"FocusDistance", "Camera distance to the middle of the sharp range, in metres."},
+			{"FocusRange", "Sharp distance either side of FocusDistance, in metres."},
 			{"Radius", "Blur size, in screen pixels, 0 to 128."},
 			{"Enabled", "Whether this effect applies; the first one under Lighting wins even when off."},
 		};
@@ -37,8 +37,8 @@ namespace engine::scene {
 
 		constexpr ecs::PropertyDoc FOG_EFFECT_PROPERTY_DOCS[] = {
 			{"Color", "Fog colour at full strength."},
-			{"Start", "Camera distance where fog begins, in studs."},
-			{"End", "Camera distance where fog reaches full strength, in studs."},
+			{"Start", "Camera distance where fog begins, in metres."},
+			{"End", "Camera distance where fog reaches full strength, in metres."},
 			{"Enabled", "Whether this effect applies; the first one under Lighting wins even when off."},
 		};
 

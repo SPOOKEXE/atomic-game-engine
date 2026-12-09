@@ -14,7 +14,9 @@
 //
 // Streams are flat number arrays: three per vertex for positions, normals and
 // target deltas, two for UVs (v down from the top, as glTF has it), four for
-// joints and weights. Indices, materials and parents count from 0, with -1 for
+// joints and weights. A primitive with more than one `JOINTS_n`/`WEIGHTS_n`
+// set decodes each vertex's four heaviest influences across all of them,
+// renormalised. Indices, materials and parents count from 0, with -1 for
 // a root joint. `Rest` is a joint's transform in its parent, `World` its
 // transform in the model, both in the positions' units. Every mesh with joints
 // is skinned to the one skeleton.

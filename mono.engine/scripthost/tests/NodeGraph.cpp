@@ -669,7 +669,10 @@ task.spawn(async () => {
 		Beat(store, *runtime);
 		CHECK(!engine::ecs::GetAttribute(store, marker, engine::core::Name("done"), done));
 		host.Release->store(true);
-		for (int beat = 0; beat < 500 && runtime->LastError().empty(); ++beat) {
+		// The host's work finishes on another thread, so beats are polled until
+		// it lands. The bound only limits how long a failure takes to report, and
+		// is ten seconds so a loaded machine starving that thread still passes.
+		for (int beat = 0; beat < 5000 && runtime->LastError().empty(); ++beat) {
 			Beat(store, *runtime);
 			if (engine::ecs::GetAttribute(store, marker, engine::core::Name("done"), done)) {
 				break;

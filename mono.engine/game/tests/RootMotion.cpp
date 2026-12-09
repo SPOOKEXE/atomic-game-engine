@@ -2,8 +2,11 @@
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/RootMotion.hpp>
+#include <engine/gui/Registration.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/Services.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
@@ -222,4 +225,29 @@ TEST_CASE("a sync group follower moves the body as far as its clip travels", "[g
 	Walk(store);
 	// (4 * 1 + 8 * 0.5) / 1.5 studs a second for 1.5 seconds.
 	CHECK(store.Get<scene::Transform>(rig.Model)->Frame.Position.Z == Catch::Approx(-8).margin(1e-3));
+}
+
+// Root motion moves the rigs the pose samples: one in a ViewportFrame walks
+// out of its spot, one kept in storage holds still.
+TEST_CASE("root motion moves a rig in a ViewportFrame and not one in storage", "[game][animation]") {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	gui::RegisterGuiClasses();
+	ecs::Store store("root-motion.viewport");
+	scene::InstallServices(store);
+	const ecs::Entity storage = scene::ServiceOf(store, ecs::Classes::Find(Name("ServerStorage")));
+	const ecs::Entity viewport = store.CreateInstance(gui::GuiClass("ViewportFrame"), "Preview");
+	REQUIRE(store.SetParent(viewport, storage));
+	const WalkingRig shown = MakeWalkingRig(store, true, 1.0f);
+	REQUIRE(store.SetParent(shown.Model, viewport));
+	const WalkingRig stored = MakeWalkingRig(store, true, 1.0f);
+	REQUIRE(store.SetParent(stored.Model, storage));
+	scene::SyncWorldMembership(store);
+	REQUIRE(store.Has<scene::OutsideWorld>(shown.Animator));
+	REQUIRE_FALSE(store.Has<scene::Unpresented>(shown.Animator));
+	REQUIRE(store.Has<scene::Unpresented>(stored.Animator));
+
+	Walk(store);
+	CHECK(store.Get<scene::Transform>(shown.Model)->Frame.Position.Z == Catch::Approx(-6).margin(1e-3));
+	CHECK(store.Get<scene::Transform>(stored.Model)->Frame.Position.Z == 0.0f);
 }
