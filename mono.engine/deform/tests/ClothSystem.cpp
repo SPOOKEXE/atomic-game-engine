@@ -622,3 +622,109 @@ TEST_CASE(
 		CHECK(world.Cup(k).Y > 4.3f);
 	}
 }
+
+// Hidden (`[.trampoline]`): it fails today, and is the reproduction for the
+// trampoline item in ROADMAP.md.
+TEST_CASE("bricks fired at a trampoline from all sides never pass through it", "[.trampoline]") {
+	// ClothBench's trampoline: a 10 stud sheet of 30 by 30 particles held on
+	// all four sides, meeting parts with its faces and links, fired at with
+	// small bricks from above and around at 10 to 120 studs a second, aimed
+	// across the middle 6 studs. Every brick over the sheet stays above it
+	// (as the bench counts, 0.3 below the sheet particle nearest across).
+	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
+	INFO((solver == scene::ClothSolver::VBD ? "VBD" : "XPBD"));
+	ecs::Store store{"trampoline"};
+	ecs::Scheduler scheduler;
+	scene::EnsureClassTree();
+	physics::PreparePhysicsWorld(store);
+	physics::RegisterPhysicsSystems(scheduler);
+	deform::RegisterClothSystem(scheduler, false);
+	scene::PrepareGravity(store);
+	scene::RegisterGravitySystem(scheduler);
+	auto write = [&](ecs::Entity part, const char *property, const auto &value) {
+		REQUIRE(store.SetProperty(part, core::Name(property), &value, sizeof(value)));
+	};
+	const ecs::Entity floor = store.CreateInstance(scene::PartClass());
+	REQUIRE(store.SetParent(floor, scene::WorkspaceOf(store)));
+	write(floor, "Size", core::Vector3(40, 1, 40));
+	write(floor, "CFrame", core::CFrame(core::Vector3(0, -0.5f, 0)));
+	write(floor, "Anchored", true);
+	const ecs::Entity group = store.CreateInstance(scene::ClothGroupClass());
+	REQUIRE(store.SetParent(group, scene::WorkspaceOf(store)));
+	auto *settings = store.GetMutable<scene::ClothGroup>(group);
+	settings->CollisionMode = scene::ClothCollisionMode::Edge;
+	settings->PushParts = true;
+	settings->Substeps = 12;
+	settings->Iterations = 3;
+	settings->Thickness = 0.08f;
+	settings->Solver = solver;
+	const ecs::Entity sheet = store.CreateInstance(scene::ClothLatticeClass());
+	store.SetParent(sheet, group);
+	auto *lattice = store.GetMutable<scene::ClothLattice>(sheet);
+	lattice->Columns = lattice->Rows = 30;
+	lattice->Width = lattice->Height = 10;
+	lattice->Elasticity = 0.35f;
+	lattice->Origin = core::CFrame(core::Vector3(0, 5, 0)) * core::CFrame::Angles(-1.5707963f, 0, 0);
+	for (const scene::ClothEdge edge :
+		 {scene::ClothEdge::Top, scene::ClothEdge::Bottom, scene::ClothEdge::Left, scene::ClothEdge::Right}) {
+		const ecs::Entity anchor = store.CreateInstance(scene::ClothAnchorClass());
+		store.SetParent(anchor, sheet);
+		store.GetMutable<scene::ClothAnchor>(anchor)->Edge = edge;
+	}
+	std::vector<ecs::Entity> bricks;
+	auto fire = [&](int k) {
+		const float angle = std::fmod(float(k) * 2.39996f, 6.2831853f);
+		const float lift = 0.4f + 0.5f * std::fmod(float(k) * 0.618f, 1.0f);
+		const core::Vector3 from(
+			std::cos(angle) * 12 * (1 - lift), 5 + 12 * lift, std::sin(angle) * 12 * (1 - lift)
+		);
+		const core::Vector3 aim(
+			(std::fmod(float(k) * 0.37f, 1.0f) - 0.5f) * 6, 5, (std::fmod(float(k) * 0.71f, 1.0f) - 0.5f) * 6
+		);
+		const ecs::Entity brick = store.CreateInstance(scene::PartClass());
+		REQUIRE(store.SetParent(brick, scene::WorkspaceOf(store)));
+		write(brick, "Size", core::Vector3(0.6f, 0.3f, 0.4f));
+		write(brick, "CFrame", core::CFrame(from));
+		write(brick, "Anchored", false);
+		const core::Vector3 d = aim - from;
+		const float speed = float(10 + (k * 53) % 111);
+		physics::SetLinearVelocity(store, brick, d * (speed / std::sqrt(d.MagnitudeSquared())));
+		bricks.push_back(brick);
+	};
+	int through = 0;
+	float worst = 0.0f;
+	const float rest = 10.0f / 29.0f;
+	for (int tick = 0; tick < 60 * 8; ++tick) {
+		if (tick % 15 == 0) fire(int(bricks.size()) + 1);
+		scheduler.Tick(store, 1.0f / 60.0f);
+		const auto particles = deform::ParticlesOf(store, sheet);
+		if (!particles) continue;
+		const std::vector<core::Vector3> p(particles->Positions.begin(), particles->Positions.end());
+		for (size_t k = 0; k < bricks.size(); ++k) {
+			const core::Vector3 at = store.Get<scene::Transform>(bricks[k])->Frame.Position;
+			if (std::abs(at.X) >= 5 || std::abs(at.Z) >= 5) continue;
+			float nearest = 1e9f, height = 0.0f;
+			for (const core::Vector3 &q : p) {
+				const float d = (q.X - at.X) * (q.X - at.X) + (q.Z - at.Z) * (q.Z - at.Z);
+				if (d < nearest) nearest = d, height = q.Y;
+			}
+			if (at.Y < height - 0.3f) {
+				UNSCOPED_INFO("brick " << k + 1 << " under the sheet at tick " << tick);
+				++through;
+				bricks.erase(bricks.begin() + std::ptrdiff_t(k));
+				break;
+			}
+		}
+		for (int r = 0; r < 30; ++r)
+			for (int c = 0; c + 1 < 30; ++c) {
+				const auto length = [&](size_t a, size_t b) {
+					return std::sqrt((p[a] - p[b]).MagnitudeSquared());
+				};
+				worst = std::max(worst, length(size_t(r * 30 + c), size_t(r * 30 + c + 1)) / rest - 1.0f);
+				worst = std::max(worst, length(size_t(c * 30 + r), size_t((c + 1) * 30 + r)) / rest - 1.0f);
+			}
+	}
+	INFO("largest stretch " << worst);
+	CHECK(through == 0);
+	CHECK(worst < 0.5f);
+}
