@@ -941,9 +941,13 @@ namespace engine::script {
 				// `DescendantAdded` is every ancestor's, not just the new
 				// parent's - that is the whole difference between it and
 				// `ChildAdded`. Walked upwards from the parent, which is a
-				// handful of steps rather than a search.
+				// handful of steps rather than a search. It stops at the first
+				// ancestor the old parent shares, which already had it.
 				for (Entity above = change.To; above != ecs::NULL_ENTITY;
 					 above = InstanceParentOf(*context.World, above)) {
+					if (change.From != ecs::NULL_ENTITY && context.World->IsDescendantOf(change.From, above)) {
+						break;
+					}
 					PushInstance(state, change.Instance);
 					note(FireSignal(state, SignalKind::DescendantAdded, above, 1));
 				}

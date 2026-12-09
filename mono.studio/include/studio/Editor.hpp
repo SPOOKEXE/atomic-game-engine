@@ -2975,6 +2975,9 @@ namespace studio {
 
 		// Draws every open plugin panel, each in its own window.
 		void DrawPluginWidgets();
+		// Settles a script widget's open state between `PluginWidget::Open`,
+		// which menus write, and its `Enabled`, which the script writes.
+		void SyncScriptWidgetOpen(PluginPresentation &plugin);
 
 		// The context menu a plugin's `PluginMenu:ShowAsync` opened, if any.
 		// The choice is held until `ResolvePluginMenus` answers the caller.

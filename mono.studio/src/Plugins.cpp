@@ -2078,6 +2078,29 @@ namespace studio {
 		PluginSelectionChanged = true;
 	}
 
+	// A script widget's open state has two writers: the host's menus and
+	// toolbar, which set `PluginWidget::Open`, and the script, which sets its
+	// `DockWidgetPluginGui.Enabled` layer. `SynchronizedOpen` is the value both
+	// agreed on last, so whichever side moved away from it wins.
+	void Editor::SyncScriptWidgetOpen(PluginPresentation &plugin) {
+		LoadedPlugin *script = ScriptOwner(plugin);
+		if (script == nullptr || Universe == nullptr || !script->World.IsValid()) {
+			return;
+		}
+		Universe->Enter(script->World, [&](Store &store) {
+			for (PluginWidget &widget : plugin.Widgets) {
+				engine::gui::Layer *layer = store.GetMutable<engine::gui::Layer>(widget.Gui);
+				if (layer == nullptr) continue;
+				if (widget.Open != widget.SynchronizedOpen) {
+					layer->Enabled = widget.Open;
+				} else {
+					widget.Open = layer->Enabled;
+				}
+				widget.SynchronizedOpen = widget.Open;
+			}
+		});
+	}
+
 	void Editor::PumpPlugins(float delta) {
 		ENGINE_PROFILE_CAT("plugins", engine::core::ProfileCategory::Render);
 		if (Universe == nullptr || ShutdownPending || WorldLifecycleBlocked()) {
@@ -2132,6 +2155,12 @@ namespace studio {
 			// same source revision and closes their old bindings first.
 			LoadPlugins();
 			return;
+		}
+
+		// A menu's open or close reaches `widget.Enabled` before the heartbeat
+		// reads it.
+		for (PluginPresentation *plugin : Plugins) {
+			if (plugin->Running) SyncScriptWidgetOpen(*plugin);
 		}
 
 		// **The selection first, so a plugin's heartbeat sees this frame's.** A
@@ -2416,13 +2445,7 @@ namespace studio {
 				if (widgetIndex >= plugin.Widgets.size()) break;
 				PluginWidget &widget = plugin.Widgets[widgetIndex];
 				LoadedPlugin *script = ScriptOwner(plugin);
-				if (script != nullptr && Universe != nullptr && script->World.IsValid()) {
-					Universe->Enter(script->World, [&](Store &store) {
-						if (const engine::gui::Layer *layer = store.Get<engine::gui::Layer>(widget.Gui)) {
-							widget.Open = layer->Enabled;
-						}
-					});
-				}
+				SyncScriptWidgetOpen(plugin);
 				bool *builtinOpen = nullptr;
 				switch (widget.BuiltinPanel) {
 				case BuiltinStudioPanel::Explorer:
@@ -2806,9 +2829,10 @@ namespace studio {
 				if (script != nullptr && Universe != nullptr && script->World.IsValid() &&
 					widgetIndex < plugin.Widgets.size()) {
 					Universe->Enter(script->World, [&](Store &store) {
-						const PluginWidget &current = plugin.Widgets[widgetIndex];
+						PluginWidget &current = plugin.Widgets[widgetIndex];
 						if (engine::gui::Layer *layer = store.GetMutable<engine::gui::Layer>(current.Gui)) {
 							layer->Enabled = current.Open;
+							current.SynchronizedOpen = current.Open;
 						}
 					});
 				}

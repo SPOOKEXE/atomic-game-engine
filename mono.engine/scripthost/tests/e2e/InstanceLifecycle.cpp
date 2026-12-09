@@ -52,6 +52,8 @@ namespace {
 				local intact = leaving:IsDescendantOf(workspace) and leaving.Parent ~= nil
 				note((intact and 'removing:' or 'gone:') .. leaving.Name)
 			end)
+			workspace.DescendantAdded:Connect(function(added) note('added:' .. added.Name) end)
+			shelf.DescendantAdded:Connect(function(added) note('shelf-added:' .. added.Name) end)
 
 			local crate = Instance.new('Part')
 			crate.Name = 'Crate'
@@ -124,6 +126,8 @@ namespace {
 				const intact = leaving.IsDescendantOf(workspace) && leaving.Parent !== null;
 				note((intact ? 'removing:' : 'gone:') + leaving.Name);
 			});
+			workspace.DescendantAdded.Connect((added) => note('added:' + added.Name));
+			shelf.DescendantAdded.Connect((added) => note('shelf-added:' + added.Name));
 
 			const crate = Instance.new('Part');
 			crate.Name = 'Crate';
@@ -208,6 +212,7 @@ TEST_CASE("a script spawns, moves and destroys a crate", "[scripting][e2e]") {
 		// The creations are reparents too; this beat drains them.
 		Beat(store, *runtime);
 		CHECK(Heard(store, "hinge-ancestry") == 0);
+		CHECK(Heard(store, "added:Crate") == 1);
 
 		// Moved: one stud a frame, and the handler disconnects itself at three.
 		MustRunNoted(*runtime, scenario.Which, scenario.Move);
@@ -222,10 +227,16 @@ TEST_CASE("a script spawns, moves and destroys a crate", "[scripting][e2e]") {
 		CHECK(store.ParentOf(crate) == shelf);
 
 		// The reparent reaches the shelf's ChildAdded and the hinge's
-		// AncestryChanged at a barrier, never from inside the write.
+		// AncestryChanged at a barrier, never from inside the write. The
+		// workspace kept the crate as a descendant throughout, so it heard
+		// neither a removal nor a second arrival; only the shelf gained it.
 		Beat(store, *runtime);
 		CHECK(Heard(store, "shelf+Crate") == 1);
 		CHECK(Heard(store, "hinge-ancestry") == 1);
+		CHECK(Heard(store, "shelf-added:Crate") == 1);
+		CHECK(Heard(store, "added:Crate") == 1);
+		CHECK(Heard(store, "removing:Crate") == 0);
+		CHECK(Heard(store, "removing:Hinge") == 0);
 
 		// Disconnected: more beats leave the crate where it stopped.
 		Beat(store, *runtime);
@@ -233,16 +244,13 @@ TEST_CASE("a script spawns, moves and destroys a crate", "[scripting][e2e]") {
 		CHECK_THAT(x(), Catch::Matchers::WithinAbs(3.0, 1e-5));
 
 		// Destroyed: `DescendantRemoving` fired once per instance, before the
-		// removal, with each one still in the tree. Counted from here, because
-		// the move onto the shelf also announces to the workspace.
+		// removal, with each one still in the tree.
 		const auto removing = [&](const char *name) { return Heard(store, std::string("removing:") + name); };
-		const size_t crateBefore = removing("Crate");
-		const size_t hingeBefore = removing("Hinge");
 		MustRun(*runtime, scenario.Destroy);
-		CHECK(removing("Crate") == crateBefore + 1);
-		CHECK(removing("Lid") == crateBefore + 1);
-		CHECK(removing("Hinge") == hingeBefore + 1);
-		CHECK(removing("Size") == crateBefore + 1);
+		CHECK(removing("Crate") == 1);
+		CHECK(removing("Lid") == 1);
+		CHECK(removing("Hinge") == 1);
+		CHECK(removing("Size") == 1);
 		CHECK(Log(store).find("gone:") == std::string::npos);
 		CHECK(store.FindFirstChild(shelf, "Crate") == engine::ecs::NULL_ENTITY);
 		CHECK_FALSE(store.Alive(hinge));

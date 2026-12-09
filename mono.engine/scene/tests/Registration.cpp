@@ -113,8 +113,21 @@ namespace registration_test {
 	};
 }
 
-TEST_CASE("every type is registered under its explicit name", "[scene][registration]") {
+TEST_CASE(
+	"every type registers once under its explicit name and can be snapshotted", "[scene][registration]"
+) {
+	// A class is a set of component ids, so it cannot be declared before they
+	// exist. The class entry point does the ordering so no caller can get it
+	// wrong.
+	RegisterSceneClasses();
+	CHECK(Classes::Find(Name("Part")).IsValid());
+
+	const size_t before = Components::Count();
+	const ComponentId transform = Components::Find(Name("scene.Transform"));
 	RegisterSceneComponents();
+	RegisterSceneComponents();
+	CHECK(Components::Count() == before);
+	CHECK(Components::Find(Name("scene.Transform")) == transform);
 
 	for (const std::string_view expected : registration_test::EXPECTED) {
 		const ComponentId id = Components::Find(Name(expected));
@@ -124,31 +137,18 @@ TEST_CASE("every type is registered under its explicit name", "[scene][registrat
 		// Explicit rather than the compiler's spelling, which differs between
 		// compilers and would put `engine::scene::Transform` as GCC happens to
 		// print it into a recording.
-		CHECK(Components::Describe(id).Name.Text() == expected);
+		const TypeDescriptor &descriptor = Components::Describe(id);
+		CHECK(descriptor.Name.Text() == expected);
+
+		// `Store::Save` refuses a world holding one component with bytes and no
+		// serialisation, so one missing writer takes out every recording, replay
+		// and migration. A tag has no bytes, crosses as presence and needs no
+		// writer.
+		if (descriptor.Kind == engine::ecs::ComponentKind::Tag)
+			CHECK(descriptor.Size == 0);
+		else
+			CHECK(descriptor.Serialisable);
 	}
-}
-
-TEST_CASE("registering twice mints nothing new", "[scene][registration]") {
-	RegisterSceneComponents();
-
-	const size_t before = Components::Count();
-	const ComponentId transform = Components::Find(Name("scene.Transform"));
-
-	RegisterSceneComponents();
-	RegisterSceneComponents();
-
-	CHECK(Components::Count() == before);
-	CHECK(Components::Find(Name("scene.Transform")) == transform);
-}
-
-TEST_CASE("registering classes registers the components first", "[scene][registration]") {
-	// A class is a set of component ids, so it cannot be declared before they
-	// exist. Making the class entry point do the ordering is what stops a
-	// caller getting it wrong.
-	RegisterSceneClasses();
-
-	CHECK(Classes::Find(Name("Part")).IsValid());
-	CHECK(Components::Find(Name("scene.Collider")).IsValid());
 }
 
 TEST_CASE("built-in scene properties have inspector groups", "[scene][registration][properties]") {
@@ -268,45 +268,77 @@ TEST_CASE("built-in scene properties have inspector groups", "[scene][registrati
 	CHECK(tagOf("FogEffect", "Color") == Name("Lighting"));
 }
 
-TEST_CASE("everything registered here can be snapshotted", "[scene][registration]") {
-	// `Store::Save` refuses outright when a world holds one component with no
-	// serialisation, so a single unregistered writer here takes out every
-	// recording, replay and world migration rather than just its own type.
-	RegisterSceneComponents();
-
-	for (const std::string_view expected : registration_test::EXPECTED) {
-		const TypeDescriptor &descriptor = Components::Describe(Components::Find(Name(expected)));
-		INFO(expected);
-
-		// **A tag is exempt, and `Store::Save` agrees.** It refuses a component
-		// with bytes and no serialisation; a tag has no bytes, crosses as
-		// presence, and is restored by being in the archetype at all. Requiring
-		// a writer for one would be asking for a function that writes nothing.
-		if (descriptor.Kind == engine::ecs::ComponentKind::Tag) {
-			CHECK(descriptor.Size == 0);
-			continue;
-		}
-
-		CHECK(descriptor.Serialisable);
-	}
-}
-
-TEST_CASE("a name-carrying component crosses as text, not as an id", "[scene][registration]") {
-	// The reason `Surface` and `Visual` are registered with explicit writers. A
-	// name's id is a counter this process assigned in first-seen order; written
-	// raw it would restore in another process as whatever string happened to
-	// take the same number, which is a file that loads and is wrong.
+TEST_CASE("scene rows and resources survive a snapshot with their names as text", "[scene][registration]") {
+	// A name's id is a counter this process assigned in first-seen order;
+	// written raw it would restore in another process as whatever string took
+	// the same number, which is a file that loads and is wrong. That is why
+	// `Surface`, `Visual`, the LOD rows, the environment rows and the resources
+	// below have explicit writers.
+	using namespace engine;
 	RegisterSceneComponents();
 
 	Store source("registration_test.source");
 	const Entity entity = source.Create();
 	source.Set(entity, Transform{CFrame(Vector3(1.0f, 2.0f, 3.0f))});
 	source.Set(entity, Surface{Name("registration_test.Granite")});
-
 	Visual visual;
 	visual.Mesh = Name("registration_test.Column");
 	visual.Visible = false;
 	source.Set(entity, visual);
+
+	const Entity lod = source.Create();
+	scene::LODAuto automatic;
+	automatic.Meshes[0] = Name("registration_test.auto-half");
+	automatic.Meshes[1] = Name("registration_test.auto-quarter");
+	automatic.Ratios[1] = 0.2f;
+	automatic.TargetQuadArea = 7.0f;
+	automatic.Billboard = Name("registration_test.auto-impostor");
+	automatic.Strategy = scene::LodStrategy::Reduced;
+	automatic.Levels = 3;
+	source.Set(lod, automatic);
+	scene::LODCustom custom;
+	custom.Meshes[0] = Name("registration_test.custom-half");
+	custom.Ratios[0] = 0.4f;
+	custom.TargetQuadArea = 11.0f;
+	custom.Billboard = Name("registration_test.custom-impostor");
+	custom.Levels = 4;
+	source.Set(lod, custom);
+	scene::LODSettings settings;
+	settings.MinimumDistances[0] = 17.0f;
+	settings.MinimumDistances[1] = 43.0f;
+	settings.MinimumDistances[2] = 91.0f;
+	source.Set(lod, settings);
+
+	const Entity sky = source.Create();
+	scene::SkyboxTextures textures;
+	textures.Front = Name("sky/front.atex");
+	textures.Up = Name("sky/up.atex");
+	source.Set(sky, textures);
+	scene::SkyboxCompute skyCompute;
+	skyCompute.Shader = scene::SkyboxComputeShader::Nebula;
+	source.Set(sky, skyCompute);
+	scene::CloudCompute clouds;
+	clouds.Shader = scene::CloudComputeShader::Voxel;
+	source.Set(sky, clouds);
+	scene::Clouds cloudLayer;
+	cloudLayer.WindDirection = {0.25f, -0.75f};
+	source.Set(sky, cloudLayer);
+	scene::AtmosphereProcedural atmosphere;
+	atmosphere.Shader = scene::AtmosphereProceduralShader::Mars;
+	source.Set(sky, atmosphere);
+
+	// The surface table is stored in program order so two runs agree, and a
+	// restore that reordered it would break that quietly.
+	SurfaceTable table;
+	table.Set(Name("registration_test.Ice"), SurfaceProperties{0.02f, 0.1f});
+	table.Set(Name("registration_test.Tar"), SurfaceProperties{1.4f, 0.0f});
+	source.SetResource(table);
+
+	// A resource is keyed by a component id too; one never named here would be
+	// minted by the first `SetResource` under the compiler's spelling.
+	ActiveCamera active;
+	active.AspectRatio = 16.0f / 9.0f;
+	source.SetResource(active);
 
 	ByteWriter writer;
 	REQUIRE(source.Save(writer));
@@ -324,52 +356,14 @@ TEST_CASE("a name-carrying component crosses as text, not as an id", "[scene][re
 	const Surface *surface = restored.Get<Surface>(entity);
 	REQUIRE(surface != nullptr);
 	CHECK(surface->Material.Text() == "registration_test.Granite");
-
 	const Visual *back = restored.Get<Visual>(entity);
 	REQUIRE(back != nullptr);
 	CHECK(back->Mesh.Text() == "registration_test.Column");
 	CHECK_FALSE(back->Visible);
-}
 
-TEST_CASE("automatic and custom mesh lod components survive a snapshot", "[scene][registration][lod]") {
-	using namespace engine;
-	scene::RegisterSceneComponents();
-
-	ecs::Store source("registration_test.lod.source");
-	const ecs::Entity entity = source.Create();
-	scene::LODAuto automatic;
-	automatic.Meshes[0] = core::Name("registration_test.auto-half");
-	automatic.Meshes[1] = core::Name("registration_test.auto-quarter");
-	automatic.Ratios[1] = 0.2f;
-	automatic.TargetQuadArea = 7.0f;
-	automatic.Billboard = core::Name("registration_test.auto-impostor");
-	automatic.Strategy = scene::LodStrategy::Reduced;
-	automatic.Levels = 3;
-	source.Set(entity, automatic);
-	scene::LODCustom custom;
-	custom.Meshes[0] = core::Name("registration_test.custom-half");
-	custom.Ratios[0] = 0.4f;
-	custom.TargetQuadArea = 11.0f;
-	custom.Billboard = core::Name("registration_test.custom-impostor");
-	custom.Levels = 4;
-	source.Set(entity, custom);
-	scene::LODSettings settings;
-	settings.MinimumDistances[0] = 17.0f;
-	settings.MinimumDistances[1] = 43.0f;
-	settings.MinimumDistances[2] = 91.0f;
-	source.Set(entity, settings);
-
-	core::ByteWriter writer;
-	REQUIRE(source.Save(writer));
-	const core::Name shifter("registration_test.LodShiftsTheIdSpace");
-	CHECK(shifter.IsValid());
-
-	ecs::Store restored("registration_test.lod.restored");
-	core::ByteReader reader(writer.Bytes());
-	REQUIRE(restored.Load(reader));
-	const auto *automaticBack = restored.Get<scene::LODAuto>(entity);
-	const auto *customBack = restored.Get<scene::LODCustom>(entity);
-	const auto *settingsBack = restored.Get<scene::LODSettings>(entity);
+	const auto *automaticBack = restored.Get<scene::LODAuto>(lod);
+	const auto *customBack = restored.Get<scene::LODCustom>(lod);
+	const auto *settingsBack = restored.Get<scene::LODSettings>(lod);
 	REQUIRE(automaticBack != nullptr);
 	REQUIRE(customBack != nullptr);
 	REQUIRE(settingsBack != nullptr);
@@ -389,136 +383,43 @@ TEST_CASE("automatic and custom mesh lod components survive a snapshot", "[scene
 	CHECK(settingsBack->MinimumDistances[0] == 17.0f);
 	CHECK(settingsBack->MinimumDistances[1] == 43.0f);
 	CHECK(settingsBack->MinimumDistances[2] == 91.0f);
+
+	REQUIRE(restored.Get<scene::SkyboxTextures>(sky) != nullptr);
+	REQUIRE(restored.Get<scene::SkyboxCompute>(sky) != nullptr);
+	REQUIRE(restored.Get<scene::CloudCompute>(sky) != nullptr);
+	REQUIRE(restored.Get<scene::Clouds>(sky) != nullptr);
+	REQUIRE(restored.Get<scene::AtmosphereProcedural>(sky) != nullptr);
+	CHECK(restored.Get<scene::SkyboxTextures>(sky)->Front == Name("sky/front.atex"));
+	CHECK(restored.Get<scene::SkyboxTextures>(sky)->Up == Name("sky/up.atex"));
+	CHECK(restored.Get<scene::SkyboxCompute>(sky)->Shader == scene::SkyboxComputeShader::Nebula);
+	CHECK(restored.Get<scene::CloudCompute>(sky)->Shader == scene::CloudComputeShader::Voxel);
+	CHECK(restored.Get<scene::Clouds>(sky)->WindDirection == core::Vector2{0.25f, -0.75f});
+	CHECK(restored.Get<scene::AtmosphereProcedural>(sky)->Shader == scene::AtmosphereProceduralShader::Mars);
+
+	const SurfaceTable *tableBack = restored.Resource<SurfaceTable>();
+	REQUIRE(tableBack != nullptr);
+	REQUIRE(tableBack->Rows.size() == 2);
+	CHECK(tableBack->Rows[0].Material.Text() == "registration_test.Ice");
+	CHECK(tableBack->Rows[1].Material.Text() == "registration_test.Tar");
+	CHECK(tableBack->Rows[1].Properties.Friction == 1.4f);
+
+	const ActiveCamera *camera = restored.Resource<ActiveCamera>();
+	REQUIRE(camera != nullptr);
+	CHECK(camera->AspectRatio == 16.0f / 9.0f);
 }
 
-TEST_CASE("environment shader names and texture faces survive a snapshot", "[scene][registration]") {
-	RegisterSceneComponents();
-
-	Store source("registration_test.environment.source");
-	const Entity entity = source.Create();
-	engine::scene::SkyboxTextures textures;
-	textures.Front = Name("sky/front.atex");
-	textures.Up = Name("sky/up.atex");
-	source.Set(entity, textures);
-
-	engine::scene::SkyboxCompute sky;
-	sky.Shader = engine::scene::SkyboxComputeShader::Nebula;
-	source.Set(entity, sky);
-	engine::scene::CloudCompute clouds;
-	clouds.Shader = engine::scene::CloudComputeShader::Voxel;
-	source.Set(entity, clouds);
-	engine::scene::Clouds cloudLayer;
-	cloudLayer.WindDirection = {0.25f, -0.75f};
-	source.Set(entity, cloudLayer);
-	engine::scene::AtmosphereProcedural atmosphere;
-	atmosphere.Shader = engine::scene::AtmosphereProceduralShader::Mars;
-	source.Set(entity, atmosphere);
-
-	ByteWriter writer;
-	REQUIRE(source.Save(writer));
-	const Name shifter("registration_test.EnvironmentShiftsTheIdSpace");
-	CHECK(shifter.IsValid());
-
-	Store restored("registration_test.environment.restored");
-	ByteReader reader(writer.Bytes());
-	REQUIRE(restored.Load(reader));
-	REQUIRE(restored.Get<engine::scene::SkyboxTextures>(entity) != nullptr);
-	REQUIRE(restored.Get<engine::scene::SkyboxCompute>(entity) != nullptr);
-	REQUIRE(restored.Get<engine::scene::CloudCompute>(entity) != nullptr);
-	REQUIRE(restored.Get<engine::scene::Clouds>(entity) != nullptr);
-	REQUIRE(restored.Get<engine::scene::AtmosphereProcedural>(entity) != nullptr);
-	CHECK(restored.Get<engine::scene::SkyboxTextures>(entity)->Front == Name("sky/front.atex"));
-	CHECK(restored.Get<engine::scene::SkyboxTextures>(entity)->Up == Name("sky/up.atex"));
-	CHECK(
-		restored.Get<engine::scene::SkyboxCompute>(entity)->Shader ==
-		engine::scene::SkyboxComputeShader::Nebula
-	);
-	CHECK(
-		restored.Get<engine::scene::CloudCompute>(entity)->Shader == engine::scene::CloudComputeShader::Voxel
-	);
-	CHECK(restored.Get<engine::scene::Clouds>(entity)->WindDirection == engine::core::Vector2{0.25f, -0.75f});
-	CHECK(
-		restored.Get<engine::scene::AtmosphereProcedural>(entity)->Shader ==
-		engine::scene::AtmosphereProceduralShader::Mars
-	);
-}
-
-TEST_CASE("the surface table crosses a snapshot in order", "[scene][registration]") {
-	// A resource holding a vector and a name has no raw representation worth
-	// writing, and `Save` refuses a world containing one without a writer. Its
-	// order has to survive too: the table is stored in program order precisely
-	// so two runs agree, and a restore that reordered it would break that
-	// quietly.
-	RegisterSceneComponents();
-
-	SurfaceTable table;
-	table.Set(Name("registration_test.Ice"), SurfaceProperties{0.02f, 0.1f});
-	table.Set(Name("registration_test.Tar"), SurfaceProperties{1.4f, 0.0f});
-
-	Store source("registration_test.table.source");
-	source.SetResource(table);
-
-	ByteWriter writer;
-	REQUIRE(source.Save(writer));
-
-	Store restored("registration_test.table.restored");
-	ByteReader reader(writer.Bytes());
-	REQUIRE(restored.Load(reader));
-
-	const SurfaceTable *back = restored.Resource<SurfaceTable>();
-	REQUIRE(back != nullptr);
-	REQUIRE(back->Rows.size() == 2);
-	CHECK(back->Rows[0].Material.Text() == "registration_test.Ice");
-	CHECK(back->Rows[1].Material.Text() == "registration_test.Tar");
-	CHECK(back->Rows[1].Properties.Friction == 1.4f);
-}
-
-TEST_CASE("the active camera resource survives a snapshot", "[scene][registration]") {
-	// Registered because a resource is keyed by a component id too - one that
-	// is never named here would be minted by the first `SetResource` under the
-	// compiler's spelling, and would abort once the table is sealed.
-	RegisterSceneComponents();
-
-	Store source("registration_test.camera.source");
-	ActiveCamera active;
-	active.AspectRatio = 16.0f / 9.0f;
-	source.SetResource(active);
-
-	ByteWriter writer;
-	REQUIRE(source.Save(writer));
-
-	Store restored("registration_test.camera.restored");
-	ByteReader reader(writer.Bytes());
-	REQUIRE(restored.Load(reader));
-
-	const ActiveCamera *back = restored.Resource<ActiveCamera>();
-	REQUIRE(back != nullptr);
-	CHECK(back->AspectRatio == 16.0f / 9.0f);
-}
-
-// **The test that catches the field somebody forgets, rather than the field
-// somebody already forgot.**
-//
-// `Visual` is registered with a hand-written writer and reader, because it
-// holds `core::Name`s that have to cross as text. The cost of that pair is that
-// a field added to the struct crosses only if a person remembers to add two
-// lines, and nothing in the build checks - so the field silently resets to its
-// default on every load, which looks like a bug in whatever reads it.
-//
-// This has happened three times. `Transparency` and `Surface` were both added
-// at v0.6 and neither was written, so a glass pane turned solid and a mirror
-// went blank the first time a world was saved and reopened. `CastShadow`
-// arrived at v0.7 and was written the same day, because of this.
+// `Visual` has a hand-written writer and reader because it holds `core::Name`s
+// that cross as text, so a field added to the struct crosses only if somebody
+// adds it to both. A skipped field silently resets to its default on every
+// load, which looks like a bug in whatever reads it.
 //
 // The check is per field and it is a *difference* rather than a round trip: two
 // visuals that differ in exactly one field must produce different bytes. A
-// round-trip test passes for a field the writer skips whenever the reader
-// leaves the default in place, which is exactly the case that goes wrong.
-//
-// Adding a field to `Visual` and not adding a case here leaves it untested -
-// which is why `engine.scene.components` pins `sizeof(Visual)`. That assertion
-// fails first, and it fails in a file whose comment points back at this one.
-TEST_CASE("every field of Visual reaches the wire", "[scene][registration]") {
+// round-trip test passes for a field the writer skips whenever the reader leaves
+// the default in place. `engine.scene.components` pins `sizeof(Visual)`, so a
+// new field fails there first and points back here. A field's width is as easy
+// to get wrong as the field, so `Surface` is checked across its whole range.
+TEST_CASE("every field of Visual reaches the wire at its full width", "[scene][registration]") {
 	RegisterSceneComponents();
 
 	const TypeDescriptor &descriptor = Components::Describe(Components::Find(Name("scene.Visual")));
@@ -619,25 +520,9 @@ TEST_CASE("every field of Visual reaches the wire", "[scene][registration]") {
 	CHECK(restored.RenderFeatures.Disable == authored.RenderFeatures.Disable);
 	CHECK(restored.Fitted == authored.Fitted);
 	CHECK(restored.Locked == authored.Locked);
-}
 
-// **A field's *width* is as easy to forget as the field, and this is the case
-// that says so.**
-//
-// `Visual::Surface` was widened from `int8_t` to `int16_t` at v0.17 expressly to
-// lift a ceiling of a hundred and twenty-seven mirrors, and its serialiser went
-// on writing and reading eight bits until v0.19. Every slot index from 128 up
-// was truncated on the way into an `.agame` and came back as a different pane or
-// as -1, in a world that had gone to the trouble of authoring that many.
-//
-// The case above never caught it because it used slot 3. This one uses the whole
-// range: the two extremes an `int16_t` reaches, the first value an `int8_t`
-// cannot hold, and the sentinel.
-TEST_CASE("a surface slot survives the whole width of its field", "[scene][registration]") {
-	RegisterSceneComponents();
-
-	const TypeDescriptor &descriptor = Components::Describe(Components::Find(Name("scene.Visual")));
-
+	// The two extremes an `int16_t` reaches, the first value an `int8_t` cannot
+	// hold, and the sentinel.
 	for (const int16_t slot :
 		 {int16_t(-1),
 		  int16_t(0),
@@ -648,18 +533,18 @@ TEST_CASE("a surface slot survives the whole width of its field", "[scene][regis
 		  int16_t(-32768)}) {
 		INFO("slot " << slot);
 
-		Visual authored;
-		authored.Surface = slot;
+		Visual slotted;
+		slotted.Surface = slot;
 
 		ByteWriter writer;
-		descriptor.Write(writer, &authored, 1);
-		ByteReader reader(writer.Bytes());
+		descriptor.Write(writer, &slotted, 1);
+		ByteReader slotReader(writer.Bytes());
 
-		Visual restored;
-		restored.Surface = 9;
-		descriptor.Read(reader, &restored, 1);
+		Visual widened;
+		widened.Surface = 9;
+		descriptor.Read(slotReader, &widened, 1);
 
-		CHECK(restored.Surface == slot);
+		CHECK(widened.Surface == slot);
 	}
 }
 

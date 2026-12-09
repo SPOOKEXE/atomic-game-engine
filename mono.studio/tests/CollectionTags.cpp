@@ -111,10 +111,21 @@ TEST_CASE(
 	REQUIRE(plugin.Toolbars.front().Buttons.size() == 1);
 	REQUIRE(plugin.Widgets.size() == 1);
 	CHECK_FALSE(plugin.Widgets.front().Open);
+	// Its button joins Studio's View tab and its widget is a Window menu row.
+	CHECK(plugin.Toolbars.front().Tab == "atomic.default-studio/view");
+	CHECK(plugin.Widgets.front().WindowsMenuSection == "General");
+
+	// Opening it the way the Window menu does lights the button on the next beat.
+	const auto beat = [&] { editor.PumpPlugins(1.0f / 60.0f); };
+	plugin.Widgets.front().Open = true;
+	beat();
+	CHECK(plugin.Toolbars.front().Buttons.front().Active);
+	plugin.Widgets.front().Open = false;
+	beat();
+	CHECK_FALSE(plugin.Toolbars.front().Buttons.front().Active);
 
 	// Its toolbar button opens the panel.
 	REQUIRE(plugin.Vm->FireHostEvent(plugin.Toolbars.front().Buttons.front().Instance, "Click", {}));
-	const auto beat = [&] { editor.PumpPlugins(1.0f / 60.0f); };
 	beat();
 	REQUIRE(Run(plugin, std::string(PANEL) + R"(
 		assert(TagManager.Create('Door') == 'Door')
