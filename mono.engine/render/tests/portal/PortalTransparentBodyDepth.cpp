@@ -9,7 +9,6 @@
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/testing/Suite.hpp>
 
-#include <catch2/generators/catch_generators.hpp>
 #include <glm/packing.hpp>
 
 TEST_SUITE_ID("engine.render.portaltransparentbodydepth")
@@ -117,16 +116,10 @@ namespace {
 	}
 }
 
-TEST_CASE(
-	"retained glass respects a newly inserted opaque body's exact depth",
-	"[render][gpu][transparent-body-depth][.]"
-) {
-	const bool transformed = GENERATE(false, true);
-	const float scale = GENERATE(.37f, 1.f, 3.1f);
-	const float offset = GENERATE(-.05f, 0.f, .05f);
+// Retained glass respects a newly inserted opaque body's exact depth.
+static void
+CheckGlassOverBody(render::test::FixtureDevice &fixture, bool transformed, float scale, float offset) {
 	CAPTURE(transformed, offset, scale);
-	render::test::FixtureDevice fixture;
-	fixture.Initialise();
 	auto &renderer = fixture.Render;
 	Install(renderer, false);
 	Install(renderer, true);
@@ -234,4 +227,16 @@ TEST_CASE(
 		tolerance
 	);
 	REQUIRE(render::DropPortalImage(renderer, handle));
+}
+
+TEST_CASE(
+	"retained glass respects a newly inserted opaque body's exact depth",
+	"[render][gpu][transparent-body-depth][.]"
+) {
+	render::test::FixtureDevice fixture;
+	fixture.Initialise();
+	for (const bool transformed : {false, true})
+		for (const float scale : {.37f, 1.f, 3.1f})
+			for (const float offset : {-.05f, 0.f, .05f})
+				CheckGlassOverBody(fixture, transformed, scale, offset);
 }

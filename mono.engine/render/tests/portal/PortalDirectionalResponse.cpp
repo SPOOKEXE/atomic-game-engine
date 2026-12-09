@@ -8,7 +8,6 @@
 #include <engine/render/portal/PortalImageRuntime.hpp>
 #include <engine/testing/Suite.hpp>
 
-#include <catch2/generators/catch_generators.hpp>
 #include <glm/packing.hpp>
 
 TEST_SUITE_ID("engine.render.portaldirectionalresponse")
@@ -297,13 +296,9 @@ namespace {
 
 }
 
-TEST_CASE(
-	"native directional response restores changed shadow visibility", "[render][gpu][directional-response][.]"
-) {
-	const bool materialFog = GENERATE(false, true);
+// Native directional response restores changed shadow visibility.
+static void CheckShadowVisibility(test::FixtureDevice &fixture, bool materialFog) {
 	CAPTURE(materialFog);
-	test::FixtureDevice fixture;
-	fixture.Initialise();
 	auto &renderer = fixture.Render;
 	Install(renderer);
 	const core::Name planeName("directional-receiver");
@@ -501,18 +496,12 @@ TEST_CASE(
 	}
 }
 
-TEST_CASE(
-	"directional response extent validation follows colour in either output order",
-	"[render][gpu][directional-response-extent][.]"
-) {
+// Directional response extent validation follows colour in either output order.
+static void CheckExtentValidation(test::FixtureDevice &fixture, bool responseFirst, bool matchingExtent) {
 	using namespace engine;
 	using namespace engine::render;
 	using namespace engine::graph;
-	const bool responseFirst = GENERATE(false, true);
-	const bool matchingExtent = GENERATE(false, true);
 	CAPTURE(responseFirst, matchingExtent);
-	test::FixtureDevice fixture;
-	fixture.Initialise();
 	PipelineDocument document;
 	for (const char *name : {"lighting-baseline", "directional-response"}) {
 		const bool response = core::Name(name) == core::Name("directional-response");
@@ -562,15 +551,11 @@ TEST_CASE(
 	CHECK(report.Ran(core::Name("deferred-lighting")) == matchingExtent);
 }
 
-TEST_CASE(
-	"directional response requires paired distinct outputs", "[render][gpu][directional-response-extent][.]"
-) {
+// Directional response requires paired distinct outputs.
+static void CheckPairedDistinctOutputs(render::test::FixtureDevice &fixture, bool includeBaseline) {
 	using namespace engine;
 	using namespace engine::graph;
-	const bool includeBaseline = GENERATE(false, true);
 	CAPTURE(includeBaseline);
-	render::test::FixtureDevice fixture;
-	fixture.Initialise();
 	PipelineDocument document;
 	document.Record(
 		{.Kind = EditKind::AddResource,
@@ -595,4 +580,19 @@ TEST_CASE(
 	core::Name offender;
 	REQUIRE(Build(document, graph, offender) == PipelineDocumentStatus::Ok);
 	CHECK_FALSE(fixture.Render.SetPipeline(core::Name("directional-shared-response"), graph));
+}
+
+TEST_CASE(
+	"directional response pairs distinct outputs and restores shadow visibility",
+	"[render][gpu][directional-response][.]"
+) {
+	render::test::FixtureDevice fixture;
+	fixture.Initialise();
+	for (const bool responseFirst : {false, true})
+		for (const bool matchingExtent : {false, true})
+			CheckExtentValidation(fixture, responseFirst, matchingExtent);
+	for (const bool includeBaseline : {false, true})
+		CheckPairedDistinctOutputs(fixture, includeBaseline);
+	for (const bool materialFog : {false, true})
+		CheckShadowVisibility(fixture, materialFog);
 }

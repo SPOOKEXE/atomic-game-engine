@@ -467,65 +467,69 @@ TEST_CASE("portal source coalesces the latest in-flight camera demand", "[render
 	}
 }
 
-TEST_CASE("portal source bounds configured expiry at steady clock maximum", "[render][portal-runtime]") {
-	RuntimeWorlds worlds;
-	Renderer renderer;
-	PortalInboxLimits limits;
-	limits.Timeout = std::chrono::minutes(2);
-	PortalImageSource source(worlds.Universe, renderer, worlds.Source, worlds.Replies, limits);
-	const auto nearMaximum = PortalImageInbox::Time::max() - std::chrono::minutes(1);
-	CHECK(
-		source.Issue(worlds.Requests, Request(), Binding(), nearMaximum).Status == PortalInboxStatus::Invalid
-	);
-	CHECK(source.Poll(nearMaximum).empty());
-	const auto valid = nearMaximum - std::chrono::minutes(2);
-	CHECK(source.Issue(worlds.Requests, Request(), Binding(), valid).Status == PortalInboxStatus::Issued);
-	CHECK(source.Poll(nearMaximum).empty());
-	CHECK(source.Image("Door") == 0);
-}
-
 TEST_CASE(
-	"source expiry retires its resident reservation at the configured deadline", "[render][portal-runtime]"
+	"portal source expiry and clear bound and retire resident reservations", "[render][portal-runtime]"
 ) {
-	RuntimeWorlds worlds;
-	Renderer renderer;
-	PortalResidentImages images(renderer);
-	PortalInboxLimits limits;
-	limits.Timeout = std::chrono::milliseconds(20);
-	PortalImageSource source(worlds.Universe, renderer, worlds.Source, worlds.Replies, limits, &images);
-	auto request = Request();
-	const auto issued = source.Issue(worlds.Requests, request, Binding(), START);
-	REQUIRE(issued.Status == PortalInboxStatus::Issued);
-	request.Key.RequestId = issued.RequestId;
-	CHECK(images.Contains(worlds.Replies, worlds.Requests, request, START));
-	CHECK(source.Poll(START + limits.Timeout).empty());
-	CHECK_FALSE(images.Contains(worlds.Replies, worlds.Requests, request, START + limits.Timeout));
-}
+	{
+		// Portal source bounds configured expiry at steady clock maximum.
+		RuntimeWorlds worlds;
+		Renderer renderer;
+		PortalInboxLimits limits;
+		limits.Timeout = std::chrono::minutes(2);
+		PortalImageSource source(worlds.Universe, renderer, worlds.Source, worlds.Replies, limits);
+		const auto nearMaximum = PortalImageInbox::Time::max() - std::chrono::minutes(1);
+		CHECK(
+			source.Issue(worlds.Requests, Request(), Binding(), nearMaximum).Status ==
+			PortalInboxStatus::Invalid
+		);
+		CHECK(source.Poll(nearMaximum).empty());
+		const auto valid = nearMaximum - std::chrono::minutes(2);
+		CHECK(source.Issue(worlds.Requests, Request(), Binding(), valid).Status == PortalInboxStatus::Issued);
+		CHECK(source.Poll(nearMaximum).empty());
+		CHECK(source.Image("Door") == 0);
+	}
+	{
+		// Source expiry retires its resident reservation at the configured deadline.
+		RuntimeWorlds worlds;
+		Renderer renderer;
+		PortalResidentImages images(renderer);
+		PortalInboxLimits limits;
+		limits.Timeout = std::chrono::milliseconds(20);
+		PortalImageSource source(worlds.Universe, renderer, worlds.Source, worlds.Replies, limits, &images);
+		auto request = Request();
+		const auto issued = source.Issue(worlds.Requests, request, Binding(), START);
+		REQUIRE(issued.Status == PortalInboxStatus::Issued);
+		request.Key.RequestId = issued.RequestId;
+		CHECK(images.Contains(worlds.Replies, worlds.Requests, request, START));
+		CHECK(source.Poll(START + limits.Timeout).empty());
+		CHECK_FALSE(images.Contains(worlds.Replies, worlds.Requests, request, START + limits.Timeout));
+	}
+	{
+		// Source clear retires its resident reservation.
+		RuntimeWorlds worlds;
+		Renderer renderer;
+		PortalResidentImages images(renderer);
+		PortalImageSource source(worlds.Universe, renderer, worlds.Source, worlds.Replies, {}, &images);
+		auto request = Request();
+		const auto issued = source.Issue(worlds.Requests, request, Binding(), START);
+		REQUIRE(issued.Status == PortalInboxStatus::Issued);
+		request.Key.RequestId = issued.RequestId;
+		CHECK(images.Contains(worlds.Replies, worlds.Requests, request, START));
 
-TEST_CASE("source clear retires its resident reservation", "[render][portal-runtime]") {
-	RuntimeWorlds worlds;
-	Renderer renderer;
-	PortalResidentImages images(renderer);
-	PortalImageSource source(worlds.Universe, renderer, worlds.Source, worlds.Replies, {}, &images);
-	auto request = Request();
-	const auto issued = source.Issue(worlds.Requests, request, Binding(), START);
-	REQUIRE(issued.Status == PortalInboxStatus::Issued);
-	request.Key.RequestId = issued.RequestId;
-	CHECK(images.Contains(worlds.Replies, worlds.Requests, request, START));
-
-	source.Clear();
-	CHECK_FALSE(images.Contains(worlds.Replies, worlds.Requests, request, START));
-	source.Clear();
-}
-
-TEST_CASE("source rejects a resident table owned by another renderer", "[render][portal-runtime]") {
-	RuntimeWorlds worlds;
-	Renderer renderer, other;
-	PortalResidentImages images(other);
-	PortalImageSource source(worlds.Universe, renderer, worlds.Source, worlds.Replies, {}, &images);
-	const auto request = Request();
-	CHECK(source.Issue(worlds.Requests, request, Binding(), START).Status == PortalInboxStatus::Invalid);
-	CHECK_FALSE(images.Contains(worlds.Replies, worlds.Requests, request, START));
+		source.Clear();
+		CHECK_FALSE(images.Contains(worlds.Replies, worlds.Requests, request, START));
+		source.Clear();
+	}
+	{
+		// Source rejects a resident table owned by another renderer.
+		RuntimeWorlds worlds;
+		Renderer renderer, other;
+		PortalResidentImages images(other);
+		PortalImageSource source(worlds.Universe, renderer, worlds.Source, worlds.Replies, {}, &images);
+		const auto request = Request();
+		CHECK(source.Issue(worlds.Requests, request, Binding(), START).Status == PortalInboxStatus::Invalid);
+		CHECK_FALSE(images.Contains(worlds.Replies, worlds.Requests, request, START));
+	}
 }
 
 TEST_CASE("portal reply endpoints isolate views of the same world and mouth", "[render][portal-runtime]") {

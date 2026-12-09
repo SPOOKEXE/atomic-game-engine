@@ -243,8 +243,12 @@ TEST_CASE(
 	CHECK(plan.Roots[0] == NO_SURFACE_CAPTURE);
 }
 
-TEST_CASE("mirror depth bounds mirror-in-mirror recursion", "[render][surface-capture-plan]") {
+TEST_CASE(
+	"mirror depth and a requested recursion bound end mirror-in-mirror recursion",
+	"[render][surface-capture-plan]"
+) {
 	MirrorCaptures scene;
+	const auto defaultMirrorDepth = scene.Request.MirrorDepth;
 	scene.Request.MirrorDepth = 1;
 	SurfaceCapturePlan plan;
 	REQUIRE(PlanSurfaceCaptures(scene.Request, plan) == SurfaceCaptureStatus::Ok);
@@ -254,14 +258,11 @@ TEST_CASE("mirror depth bounds mirror-in-mirror recursion", "[render][surface-ca
 	REQUIRE(PlanSurfaceCaptures(scene.Request, plan) == SurfaceCaptureStatus::Ok);
 	REQUIRE(plan.Entries.size() == 2);
 	CHECK(plan.Entries[0].Children[1] == 1);
-}
-TEST_CASE(
-	"a requested recursion bound permits an explicit terminal surface", "[render][surface-capture-plan]"
-) {
-	MirrorCaptures scene;
+
+	// A requested recursion bound permits an explicit terminal surface.
+	scene.Request.MirrorDepth = defaultMirrorDepth;
 	scene.Request.Depth = 1;
 	scene.Request.PixelBudget = 128;
-	SurfaceCapturePlan plan;
 	REQUIRE(PlanSurfaceCaptures(scene.Request, plan) == SurfaceCaptureStatus::Ok);
 	REQUIRE(plan.Entries.size() == 1);
 	CHECK(plan.Entries[0].Children[1] == NO_SURFACE_CAPTURE);

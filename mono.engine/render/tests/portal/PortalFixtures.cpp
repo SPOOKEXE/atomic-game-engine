@@ -28,7 +28,6 @@
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/testing/Suite.hpp>
 
-#include <catch2/generators/catch_generators.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/packing.hpp>
 
@@ -167,12 +166,8 @@ namespace {
 
 }
 
-TEST_CASE(
-	"lens pipelines stay within each view's content owner and compose across skipped passes",
-	"[render][gpu][lens-owner-draw][lens-chain-parity][.]"
-) {
-	FixtureDevice fixture;
-	fixture.Initialise();
+// Lens pipelines stay within each view's content owner and compose across skipped passes.
+static void CheckLensOwners(FixtureDevice &fixture) {
 	const auto lensDocument = InstallPortalFixture(fixture.Render);
 	const core::Name first("lens:first"), second("lens:second"), name("lens.common");
 	render::ShaderCompiler compiler;
@@ -601,13 +596,9 @@ void main(){vec3 value=texture(sceneColour,uv).rgb;
 	}
 }
 
-TEST_CASE("gravitational lens keeps inward curvature across spin phases", "[render][gpu][lens-gradient][.]") {
-	const auto projection = GENERATE(
-		std::string_view{"perspective"}, std::string_view{"orthographic"}, std::string_view{"oblique"}
-	);
+// Gravitational lens keeps inward curvature across spin phases.
+static void CheckLensInwardCurvature(FixtureDevice &fixture, std::string_view projection) {
 	INFO(projection);
-	FixtureDevice fixture;
-	fixture.Initialise();
 	auto lensDocument = InstallPortalFixture(fixture.Render);
 	const core::Name pipeline("portal.fixture.pbr"), captureNode("lens-export");
 	lensDocument.Record(
@@ -732,11 +723,8 @@ void main(){float blue=gl_FragCoord.x/64.0;colour=vec4(0,0,blue,1);}
 	}
 }
 
-TEST_CASE(
-	"postprocess grades stay within each view's content owner", "[render][gpu][postprocess-owner-draw][.]"
-) {
-	FixtureDevice fixture;
-	fixture.Initialise();
+// Postprocess grades stay within each view's content owner.
+static void CheckPostprocessOwners(FixtureDevice &fixture) {
 	InstallPortalFixture(fixture.Render);
 	const core::Name first("grade:first"), second("grade:second"), name("grade.common");
 	render::ShaderCompiler compiler;
@@ -868,20 +856,11 @@ TEST_CASE(
 	CHECK(CompareImages(expectedGreen.View(), capture(0).View()).Passed());
 }
 
-TEST_CASE("interface shaders follow the submitted content owner", "[render][gpu][interface-owner-draw][.]") {
+// Interface shaders follow the submitted content owner.
+// Placement 0 draws on screen, 1 depth-tested in space and 2 always on top in space.
+static void CheckInterfaceOwner(FixtureDevice &fixture, bool hdr, int placement) {
 	gui::RegisterGuiClasses();
-	const bool hdr = GENERATE(false, true);
-	int placement = 0;
-	SECTION("screen") {}
-	SECTION("depth-tested spatial") {
-		placement = 1;
-	}
-	SECTION("always-on-top spatial") {
-		placement = 2;
-	}
 	CAPTURE(placement, hdr);
-	FixtureDevice fixture;
-	fixture.Initialise();
 	const auto document = InstallPortalFixture(fixture.Render, hdr);
 	const auto display = std::find_if(document.Edits().begin(), document.Edits().end(), [](const auto &edit) {
 		return edit.Kind == graph::EditKind::AddResource && edit.Name == core::Name("display");
@@ -1060,14 +1039,9 @@ TEST_CASE("interface shaders follow the submitted content owner", "[render][gpu]
 	CHECK(CompareImages(missing.View(), capture(&lagging).View()).Passed());
 }
 
-TEST_CASE(
-	"weather clouds reflect inside a horizontal mirror without leaking outside",
-	"[render][gpu][weather][mirror][.]"
-) {
-	const bool separateCaptures = GENERATE(false, true);
+// Weather clouds reflect inside a horizontal mirror without leaking outside.
+static void CheckWeatherMirror(FixtureDevice &fixture, bool separateCaptures) {
 	INFO("separate captures=" << separateCaptures);
-	FixtureDevice fixture;
-	fixture.Initialise();
 	REQUIRE(
 		fixture.Render.Backend().ColourFormat == static_cast<uint32_t>(SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM)
 	);
@@ -1329,10 +1303,9 @@ TEST_CASE(
 	);
 }
 
-TEST_CASE("device particles reach mirror captures", "[render][gpu][surface-particles][.]") {
-	const bool separateCaptures = GENERATE(false, true);
-	FixtureDevice fixture;
-	fixture.Initialise();
+// Device particles reach mirror captures.
+static void CheckParticlesInMirror(FixtureDevice &fixture, bool separateCaptures) {
+	INFO("separate captures=" << separateCaptures);
 	InstallPortalFixture(fixture.Render, true, separateCaptures);
 	const render::SceneTarget target{WIDTH, HEIGHT};
 	// Mirrors multiply the captured image by their pane tint.
@@ -1410,10 +1383,9 @@ TEST_CASE("device particles reach mirror captures", "[render][gpu][surface-parti
 	CHECK(redPixels > 30);
 }
 
-TEST_CASE("editor ground grid reaches mirror captures", "[render][gpu][surface-grid][.]") {
-	const bool separateCaptures = GENERATE(false, true);
-	FixtureDevice fixture;
-	fixture.Initialise();
+// Editor ground grid reaches mirror captures.
+static void CheckGridInMirror(FixtureDevice &fixture, bool separateCaptures) {
+	INFO("separate captures=" << separateCaptures);
 	// Exact roundtrips cover current-frame recursion, without prior-frame feedback at the cutoff.
 	InstallPortalFixture(fixture.Render, true, separateCaptures, true);
 	const render::SceneTarget target{WIDTH, HEIGHT};
@@ -1537,10 +1509,9 @@ TEST_CASE("editor ground grid reaches mirror captures", "[render][gpu][surface-g
 	CHECK(reactivated.Bytes == enabled.Bytes);
 }
 
-TEST_CASE("interface pass matches the reference raster coverage", "[render][gpu][interface-reference][.]") {
+// Interface pass matches the reference raster coverage.
+static void CheckInterfaceReferenceCoverage(FixtureDevice &fixture) {
 	gui::RegisterGuiClasses();
-	FixtureDevice fixture;
-	fixture.Initialise();
 	InstallPortalFixture(fixture.Render);
 	render::InterfacePass interface;
 	const auto backend = fixture.Render.Backend();
@@ -1619,10 +1590,9 @@ TEST_CASE("interface pass matches the reference raster coverage", "[render][gpu]
 	CHECK(comparison.WithinChangedAreaCap);
 }
 
-TEST_CASE("authored surfaces reach mirror captures", "[render][gpu][surface-authored][.]") {
-	const bool lightFunction = GENERATE(false, true);
-	FixtureDevice fixture;
-	fixture.Initialise();
+// Authored surfaces reach mirror captures.
+static void CheckAuthoredSurfacesInMirror(FixtureDevice &fixture, bool lightFunction) {
+	INFO("light function=" << lightFunction);
 	InstallPortalFixture(fixture.Render, true);
 	// One surface the engine lights, one that lights itself. Both must keep
 	// their colour when only a capture can see them.
@@ -1705,4 +1675,28 @@ TEST_CASE("authored surfaces reach mirror captures", "[render][gpu][surface-auth
 		}
 	INFO("light=" << lightFunction << " pixels=" << pixels);
 	CHECK(pixels > 30);
+}
+
+TEST_CASE(
+	"mirror captures, lenses, grades and interface draws follow their content owners",
+	"[render][gpu][mirror][lens][interface][.]"
+) {
+	// One device runs every check. Post-process grades go last because their owners stay set.
+	FixtureDevice fixture;
+	fixture.Initialise();
+	CheckInterfaceReferenceCoverage(fixture);
+	for (const bool hdr : {false, true})
+		for (const int placement : {0, 1, 2})
+			CheckInterfaceOwner(fixture, hdr, placement);
+	for (const auto projection : {"perspective", "orthographic", "oblique"})
+		CheckLensInwardCurvature(fixture, projection);
+	for (const bool separateCaptures : {false, true}) {
+		CheckWeatherMirror(fixture, separateCaptures);
+		CheckParticlesInMirror(fixture, separateCaptures);
+		CheckGridInMirror(fixture, separateCaptures);
+	}
+	for (const bool lightFunction : {false, true})
+		CheckAuthoredSurfacesInMirror(fixture, lightFunction);
+	CheckLensOwners(fixture);
+	CheckPostprocessOwners(fixture);
 }
