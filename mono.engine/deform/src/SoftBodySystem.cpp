@@ -1414,7 +1414,7 @@ namespace engine::deform {
 				// whichever way the mesh happens to be wound.
 				if (!state.FacesBody) {
 					float facing = 0.0f;
-					const auto &indices = state.Topology.Indices;
+					const auto &indices = welded;
 					for (size_t t = 0; t + 2 < indices.size(); t += 3) {
 						const Vector3 a = drawn[indices[t]], b = drawn[indices[t + 1]],
 									  c = drawn[indices[t + 2]];
