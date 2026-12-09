@@ -28,7 +28,8 @@
 #include <string_view>
 #include <tuple>
 
-TEST_SUITE_ID("engine.examples.renderfeaturesdemo")
+TEST_SUITE_ID("engine.examples.e2e.renderfeaturesdemo")
+TEST_TIER("e2e")
 TEST_DEPENDS("engine.graph.pipelinedocument")
 TEST_DEPENDS("engine.scripthost.scripting")
 

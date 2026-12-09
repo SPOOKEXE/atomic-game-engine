@@ -20,7 +20,8 @@
 #include <filesystem>
 #include <string>
 
-TEST_SUITE_ID("engine.examples.contentdemos")
+TEST_SUITE_ID("engine.examples.e2e.contentdemos")
+TEST_TIER("e2e")
 TEST_DEPENDS("engine.scripthost.scripting")
 
 using engine::core::Name;

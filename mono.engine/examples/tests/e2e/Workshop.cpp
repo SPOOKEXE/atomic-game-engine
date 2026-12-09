@@ -29,7 +29,8 @@
 #include <string>
 #include <string_view>
 
-TEST_SUITE_ID("engine.examples.workshop")
+TEST_SUITE_ID("engine.examples.e2e.workshop")
+TEST_TIER("e2e")
 TEST_DEPENDS("engine.scripthost.scripting")
 
 using engine::core::Name;
@@ -124,10 +125,16 @@ namespace {
 	}
 }
 
+// One workshop, checked as it runs: images imported onto every consumer,
+// editables and generated LOD as built, the editables edited and painted every
+// heartbeat, and the active camera switching from the main view (first four
+// seconds) to the observer (next four) and back.
 TEST_CASE(
-	"the workshop imports raw, PNG and JPEG images onto every texture consumer", "[examples][workshop]"
+	"the workshop imports, builds, edits and paints its editables and switches cameras",
+	"[examples][workshop][lod]"
 ) {
 	Workshop workshop;
+	auto &world = workshop.World;
 
 	const auto &raw = workshop.Required<engine::scene::EditableImage>("RawBuffer");
 	CHECK(raw.Width == 64);
@@ -172,10 +179,58 @@ TEST_CASE(
 	const auto *particles = workshop.World.Get<engine::effects::ParticleEmitter>(emitter);
 	REQUIRE(particles != nullptr);
 	CHECK(IsEditableImage(particles->Texture));
-}
 
-TEST_CASE("the workshop builds, edits and paints its editables every heartbeat", "[examples][workshop]") {
-	Workshop workshop;
+	const Entity mainCamera = workshop.Find("WorkshopMainCamera");
+	const Entity observerCamera = workshop.Find("WorkshopObserverCamera");
+	REQUIRE(mainCamera != NULL_ENTITY);
+	REQUIRE(observerCamera != NULL_ENTITY);
+
+	const auto &normalVisual = workshop.Required<engine::scene::Visual>("NormalMeshLodSource");
+	const auto &editableVisual = workshop.Required<engine::scene::Visual>("EditableMeshLodSource");
+	const auto &normalLod = workshop.Required<engine::scene::LODAuto>("NormalMeshLodSource");
+	const auto &editableLod = workshop.Required<engine::scene::LODAuto>("EditableMeshLodSource");
+	CHECK(normalVisual.Mesh == Name("engine.Sphere"));
+	CHECK(editableVisual.Mesh.IsValid());
+	CHECK(editableVisual.Mesh != normalVisual.Mesh);
+	CheckAutomaticDecimation(normalLod);
+	CheckAutomaticDecimation(editableLod);
+
+	const engine::scene::LevelOfDetail normalLevels =
+		engine::scene::ResolveMeshLOD(normalVisual.Mesh, &normalLod, nullptr);
+	const engine::scene::LevelOfDetail editableLevels =
+		engine::scene::ResolveMeshLOD(editableVisual.Mesh, &editableLod, nullptr);
+	CHECK(normalLevels.Levels == 3);
+	CHECK(editableLevels.Levels == 3);
+	CHECK(normalLevels.Meshes[0] != normalVisual.Mesh);
+	CHECK(editableLevels.Meshes[0] != editableVisual.Mesh);
+
+	const auto &relief = workshop.Required<engine::scene::EditableMesh>("ReliefMesh");
+	const size_t reliefTriangles = relief.Indices.size() / 3;
+	CHECK(reliefTriangles == 24 * 24 * 2);
+
+	engine::scene::MeshCatalogue catalogue;
+	catalogue.Triangles[normalVisual.Mesh.Id()] = 720;
+	catalogue.Triangles[editableVisual.Mesh.Id()] = static_cast<uint32_t>(reliefTriangles);
+	CHECK(engine::scene::SelectLevel(normalLevels, catalogue, normalVisual.Mesh, 50000.0f) == 0);
+	CHECK(engine::scene::SelectLevel(editableLevels, catalogue, editableVisual.Mesh, 50000.0f) == 0);
+	CHECK(engine::scene::SelectLevel(normalLevels, catalogue, normalVisual.Mesh, 1000.0f) == 2);
+	CHECK(engine::scene::SelectLevel(editableLevels, catalogue, editableVisual.Mesh, 1000.0f) == 2);
+
+	const auto *main = world.Get<engine::scene::Camera>(mainCamera);
+	const auto *observer = world.Get<engine::scene::Camera>(observerCamera);
+	const auto *observerFrame = world.Get<engine::scene::Transform>(observerCamera);
+	REQUIRE(main != nullptr);
+	REQUIRE(observer != nullptr);
+	REQUIRE(observerFrame != nullptr);
+	CHECK(main->FieldOfViewRadians < observer->FieldOfViewRadians);
+	CHECK(observer->FarPlane == 400.0f);
+	CHECK(observerFrame->Frame.Position.Z == 110.0f);
+
+	// Main for the first four seconds, observer for the next four.
+	const auto *active = world.Resource<engine::scene::ActiveCamera>();
+	REQUIRE(active != nullptr);
+	CHECK(active->Entity == mainCamera);
+
 	// Fetched afresh after every tick: a component may move in its pool.
 	const auto pyramid = [&] { return workshop.Required<engine::scene::EditableMesh>("PyramidMesh"); };
 	const auto vase = [&] { return workshop.Required<engine::scene::EditableMesh>("VaseMesh"); };
@@ -232,66 +287,7 @@ TEST_CASE("the workshop builds, edits and paints its editables every heartbeat",
 	workshop.Tick(150);
 	CHECK(vase().Positions.size() < VASE_VERTICES);
 	CHECK(vase().Positions.size() > 3);
-}
-
-TEST_CASE(
-	"the workshop requests generated LOD for built-in and editable sources and switches to the observer",
-	"[examples][workshop][lod]"
-) {
-	Workshop workshop;
-	auto &world = workshop.World;
-
-	const Entity mainCamera = workshop.Find("WorkshopMainCamera");
-	const Entity observerCamera = workshop.Find("WorkshopObserverCamera");
-	REQUIRE(mainCamera != NULL_ENTITY);
-	REQUIRE(observerCamera != NULL_ENTITY);
-
-	const auto &normalVisual = workshop.Required<engine::scene::Visual>("NormalMeshLodSource");
-	const auto &editableVisual = workshop.Required<engine::scene::Visual>("EditableMeshLodSource");
-	const auto &normalLod = workshop.Required<engine::scene::LODAuto>("NormalMeshLodSource");
-	const auto &editableLod = workshop.Required<engine::scene::LODAuto>("EditableMeshLodSource");
-	CHECK(normalVisual.Mesh == Name("engine.Sphere"));
-	CHECK(editableVisual.Mesh.IsValid());
-	CHECK(editableVisual.Mesh != normalVisual.Mesh);
-	CheckAutomaticDecimation(normalLod);
-	CheckAutomaticDecimation(editableLod);
-
-	const engine::scene::LevelOfDetail normalLevels =
-		engine::scene::ResolveMeshLOD(normalVisual.Mesh, &normalLod, nullptr);
-	const engine::scene::LevelOfDetail editableLevels =
-		engine::scene::ResolveMeshLOD(editableVisual.Mesh, &editableLod, nullptr);
-	CHECK(normalLevels.Levels == 3);
-	CHECK(editableLevels.Levels == 3);
-	CHECK(normalLevels.Meshes[0] != normalVisual.Mesh);
-	CHECK(editableLevels.Meshes[0] != editableVisual.Mesh);
-
-	const auto &relief = workshop.Required<engine::scene::EditableMesh>("ReliefMesh");
-	const size_t reliefTriangles = relief.Indices.size() / 3;
-	CHECK(reliefTriangles == 24 * 24 * 2);
-
-	engine::scene::MeshCatalogue catalogue;
-	catalogue.Triangles[normalVisual.Mesh.Id()] = 720;
-	catalogue.Triangles[editableVisual.Mesh.Id()] = static_cast<uint32_t>(reliefTriangles);
-	CHECK(engine::scene::SelectLevel(normalLevels, catalogue, normalVisual.Mesh, 50000.0f) == 0);
-	CHECK(engine::scene::SelectLevel(editableLevels, catalogue, editableVisual.Mesh, 50000.0f) == 0);
-	CHECK(engine::scene::SelectLevel(normalLevels, catalogue, normalVisual.Mesh, 1000.0f) == 2);
-	CHECK(engine::scene::SelectLevel(editableLevels, catalogue, editableVisual.Mesh, 1000.0f) == 2);
-
-	const auto *main = world.Get<engine::scene::Camera>(mainCamera);
-	const auto *observer = world.Get<engine::scene::Camera>(observerCamera);
-	const auto *observerFrame = world.Get<engine::scene::Transform>(observerCamera);
-	REQUIRE(main != nullptr);
-	REQUIRE(observer != nullptr);
-	REQUIRE(observerFrame != nullptr);
-	CHECK(main->FieldOfViewRadians < observer->FieldOfViewRadians);
-	CHECK(observer->FarPlane == 400.0f);
-	CHECK(observerFrame->Frame.Position.Z == 110.0f);
-
-	// Main for the first four seconds, observer for the next four.
-	const auto *active = world.Resource<engine::scene::ActiveCamera>();
-	REQUIRE(active != nullptr);
-	CHECK(active->Entity == mainCamera);
-	workshop.Tick(250);
+	// 331 ticks in: the observer's four seconds; 240 later, the main view again.
 	CHECK(active->Entity == observerCamera);
 	workshop.Tick(240);
 	CHECK(active->Entity == mainCamera);

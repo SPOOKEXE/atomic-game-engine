@@ -21,7 +21,8 @@
 #include <filesystem>
 #include <string>
 
-TEST_SUITE_ID("engine.examples.blackholesimulator")
+TEST_SUITE_ID("engine.examples.e2e.blackholesimulator")
+TEST_TIER("e2e")
 TEST_DEPENDS("engine.graph.frustum")
 TEST_DEPENDS("engine.scripthost.scripting")
 

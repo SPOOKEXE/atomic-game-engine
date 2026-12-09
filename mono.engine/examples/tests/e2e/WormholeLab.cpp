@@ -20,7 +20,8 @@
 #include <string>
 #include <string_view>
 
-TEST_SUITE_ID("engine.examples.wormholelab")
+TEST_SUITE_ID("engine.examples.e2e.wormholelab")
+TEST_TIER("e2e")
 TEST_DEPENDS("engine.examples.scene")
 
 namespace {

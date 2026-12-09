@@ -37,7 +37,8 @@
 #include <string_view>
 #include <vector>
 
-TEST_SUITE_ID("engine.examples.mirrors")
+TEST_SUITE_ID("engine.examples.e2e.mirrors")
+TEST_TIER("e2e")
 TEST_DEPENDS("engine.scripthost.scripting")
 
 using Catch::Approx;
@@ -250,323 +251,317 @@ namespace {
 	constexpr size_t HALL_MIRRORS = 4 + 2 + 3 + 20;
 }
 
-// The four graded walls each own a surface slot, the casters cast inside them,
-// and the world states the budget and depth every other case relies on.
-TEST_CASE("the hall of mirrors builds what the render passes need", "[examples][scene][mirrors]") {
+// One hall of mirrors, checked before and after its aiming pass and as it
+// runs: the graded walls, slots, budget and casters; each reflected camera
+// mirrored through its plane; the chain three levels deep; the facet net
+// reflecting as one mirror; and the corridor's panes nesting around the
+// moving cube.
+TEST_CASE("the hall of mirrors reflects every pane as the render passes need", "[examples][scene][mirrors]") {
 	Hall hall;
 	INFO(hall.Error);
 	REQUIRE(hall.Load());
 	Store &store = hall.World;
+	// The four graded walls each own a surface slot, the casters cast inside them,
+	// and the world states the budget and depth every other case relies on.
+	{
 
-	// Unrotated walls, so each face is the inward normal directly: a swapped
-	// `Left` and `Right` would still load and reflect the outside of the room.
-	struct Wall {
-		const char *Name;
-		engine::scene::NormalId Face;
-		engine::scene::SurfaceEffect Effect;
-	};
-	const Wall walls[] = {
-		{"MirrorNorth", engine::scene::NormalId::Back, engine::scene::SurfaceEffect::NightVision},
-		{"MirrorEast", engine::scene::NormalId::Left, engine::scene::SurfaceEffect::Thermal},
-		{"MirrorWest", engine::scene::NormalId::Right, engine::scene::SurfaceEffect::Cctv},
-		{"MirrorSouth", engine::scene::NormalId::Front, engine::scene::SurfaceEffect::Swirl},
-	};
+		// Unrotated walls, so each face is the inward normal directly: a swapped
+		// `Left` and `Right` would still load and reflect the outside of the room.
+		struct Wall {
+			const char *Name;
+			engine::scene::NormalId Face;
+			engine::scene::SurfaceEffect Effect;
+		};
+		const Wall walls[] = {
+			{"MirrorNorth", engine::scene::NormalId::Back, engine::scene::SurfaceEffect::NightVision},
+			{"MirrorEast", engine::scene::NormalId::Left, engine::scene::SurfaceEffect::Thermal},
+			{"MirrorWest", engine::scene::NormalId::Right, engine::scene::SurfaceEffect::Cctv},
+			{"MirrorSouth", engine::scene::NormalId::Front, engine::scene::SurfaceEffect::Swirl},
+		};
 
-	Entity north = engine::ecs::NULL_ENTITY;
-	Entity lowest = engine::ecs::NULL_ENTITY;
-	for (const Wall &wall : walls) {
-		INFO(wall.Name);
-		const Entity pane = InScene(store, wall.Name);
-		REQUIRE(pane != engine::ecs::NULL_ENTITY);
+		Entity north = engine::ecs::NULL_ENTITY;
+		Entity lowest = engine::ecs::NULL_ENTITY;
+		for (const Wall &wall : walls) {
+			INFO(wall.Name);
+			const Entity pane = InScene(store, wall.Name);
+			REQUIRE(pane != engine::ecs::NULL_ENTITY);
 
-		// Parented to the pane it reflects, which is what places it.
-		const Entity reflection = store.FindFirstChild(pane, "Reflection");
-		REQUIRE(reflection != engine::ecs::NULL_ENTITY);
-		const auto *surface = store.Get<SurfaceCamera>(reflection);
-		REQUIRE(surface != nullptr);
-		CHECK(surface->Face == wall.Face);
-		CHECK(surface->Effect == wall.Effect);
-		CHECK(surface->Width == 2048);
-		CHECK(surface->Height == 512);
+			// Parented to the pane it reflects, which is what places it.
+			const Entity reflection = store.FindFirstChild(pane, "Reflection");
+			REQUIRE(reflection != engine::ecs::NULL_ENTITY);
+			const auto *surface = store.Get<SurfaceCamera>(reflection);
+			REQUIRE(surface != nullptr);
+			CHECK(surface->Face == wall.Face);
+			CHECK(surface->Effect == wall.Effect);
+			CHECK(surface->Width == 2048);
+			CHECK(surface->Height == 512);
 
-		// The aiming pass, not the script, tells the pane what it shows.
-		CHECK(store.Get<Visual>(pane)->Surface == -1);
+			// The aiming pass, not the script, tells the pane what it shows.
+			CHECK(store.Get<Visual>(pane)->Surface == -1);
 
-		if (lowest == engine::ecs::NULL_ENTITY || reflection.Id < lowest.Id) {
-			lowest = reflection;
-		}
-		if (std::string_view(wall.Name) == "MirrorNorth") {
-			north = reflection;
-		}
-	}
-	CHECK(lowest == north);
-
-	REQUIRE(CountSurfaceCameras(store) == HALL_MIRRORS);
-	REQUIRE(engine::scene::AimSurfaceCameras(store) == HALL_MIRRORS);
-
-	// Every mirror on a slot of its own.
-	std::vector<bool> seen(engine::scene::MAX_SURFACES, false);
-	store.Each<const SurfaceCamera>([&](Entity, const SurfaceCamera &surface) {
-		REQUIRE(surface.Surface >= 0);
-		REQUIRE(static_cast<size_t>(surface.Surface) < engine::scene::MAX_SURFACES);
-		CHECK_FALSE(seen[surface.Surface]);
-		seen[surface.Surface] = true;
-	});
-	for (const Wall &wall : walls) {
-		const Entity pane = InScene(store, wall.Name);
-		const Entity reflection = store.FindFirstChild(pane, "Reflection");
-		CHECK(store.Get<Visual>(pane)->Surface == store.Get<SurfaceCamera>(reflection)->Surface);
-	}
-
-	// Every pane drawn, three levels deep: the chain's length.
-	CHECK(engine::scene::SurfaceLimitOf(store) == static_cast<int32_t>(HALL_MIRRORS));
-	CHECK(engine::scene::SurfaceBouncesOf(store) == 3);
-
-	const auto *active = store.Resource<engine::scene::ActiveCamera>();
-	REQUIRE(active != nullptr);
-	CHECK(active->Entity == InScene(store, "Viewer"));
-	CHECK(active->Entity != north);
-
-	// An open sky over the room and a lamp ring for the mirrors to show.
-	CHECK(CountOfClass(store, "SkyboxCompute") == 1);
-	CHECK(CountOfClass(store, "AtmosphereProcedural") == 1);
-	CHECK(CountNamed(store, "Lamp") == 48);
-	CHECK(InScene(store, "Baseplate") != engine::ecs::NULL_ENTITY);
-
-	// The casters stay inside every pane, and turn and bob once the Heartbeat
-	// runs.
-	std::vector<std::pair<Entity, engine::core::CFrame>> casters;
-	store.Each<const engine::scene::Transform, const Visual>(
-		[&](Entity entity, const engine::scene::Transform &placement, const Visual &) {
-			if (store.InstanceNameOf(entity) != Name("Caster")) {
-				return;
+			if (lowest == engine::ecs::NULL_ENTITY || reflection.Id < lowest.Id) {
+				lowest = reflection;
 			}
-			CHECK(std::abs(placement.Frame.Position.X) <= 13.0f);
-			CHECK(std::abs(placement.Frame.Position.Z) <= 13.0f);
-			casters.emplace_back(entity, placement.Frame);
+			if (std::string_view(wall.Name) == "MirrorNorth") {
+				north = reflection;
+			}
 		}
-	);
-	REQUIRE(casters.size() == 24);
-	hall.Systems.Tick(store, 0.25f);
-	size_t turned = 0;
-	size_t bobbed = 0;
-	for (const auto &[caster, before] : casters) {
-		const engine::core::CFrame &after = store.Get<engine::scene::Transform>(caster)->Frame;
-		turned += (after.LookVector() - before.LookVector()).Magnitude() > 0.01f;
-		bobbed += std::abs(after.Position.Y - before.Position.Y) > 0.001f;
-	}
-	CHECK(turned == casters.size());
-	CHECK(bobbed > casters.size() / 2);
-}
+		CHECK(lowest == north);
 
-TEST_CASE("the reflected camera is the eye mirrored through the plane", "[examples][scene][mirrors]") {
-	Hall hall;
-	REQUIRE(hall.Load());
-	Store &store = hall.World;
+		REQUIRE(CountSurfaceCameras(store) == HALL_MIRRORS);
+		REQUIRE(engine::scene::AimSurfaceCameras(store) == HALL_MIRRORS);
 
-	REQUIRE(engine::scene::AimSurfaceCameras(store) == HALL_MIRRORS);
-
-	const auto *viewer = store.Get<engine::scene::Transform>(InScene(store, "Viewer"));
-	REQUIRE(viewer != nullptr);
-
-	SECTION("the north wall, mirroring Z") {
-		const Entity pane_ = InScene(store, "MirrorNorth");
-		const auto *pane = store.Get<engine::scene::Transform>(pane_);
-		const auto *bounds = store.Get<engine::scene::Bounds>(pane_);
-		const auto *reflected =
-			store.Get<engine::scene::Transform>(store.FindFirstChild(pane_, "Reflection"));
-		REQUIRE(pane != nullptr);
-		REQUIRE(bounds != nullptr);
-		REQUIRE(reflected != nullptr);
-
-		const float plane = pane->Frame.Position.Z + bounds->HalfExtent.Z;
-		CHECK(reflected->Frame.Position.Z == Approx(2.0f * plane - viewer->Frame.Position.Z));
-
-		// And the two axes the plane does not mirror are unchanged.
-		CHECK(reflected->Frame.Position.X == Approx(viewer->Frame.Position.X));
-		CHECK(reflected->Frame.Position.Y == Approx(viewer->Frame.Position.Y));
-	}
-
-	SECTION("the east wall, mirroring X") {
-		const Entity pane_ = InScene(store, "MirrorEast");
-		const auto *pane = store.Get<engine::scene::Transform>(pane_);
-		const auto *bounds = store.Get<engine::scene::Bounds>(pane_);
-		const auto *reflected =
-			store.Get<engine::scene::Transform>(store.FindFirstChild(pane_, "Reflection"));
-		REQUIRE(pane != nullptr);
-		REQUIRE(bounds != nullptr);
-		REQUIRE(reflected != nullptr);
-
-		const float plane = pane->Frame.Position.X - bounds->HalfExtent.X;
-		CHECK(reflected->Frame.Position.X == Approx(2.0f * plane - viewer->Frame.Position.X));
-		CHECK(reflected->Frame.Position.Y == Approx(viewer->Frame.Position.Y));
-		CHECK(reflected->Frame.Position.Z == Approx(viewer->Frame.Position.Z));
-	}
-}
-
-// Two panes facing each other with the viewer between them and within their
-// width, so each one's fitted frustum covers the other and the far pane's
-// picture nests the near one, which nests the far one again. The cube moving
-// between them refreshes every level at 60 FPS.
-TEST_CASE("the corridor nests its panes around a moving cube", "[examples][scene][mirrors]") {
-	Hall hall;
-	REQUIRE(hall.Load());
-	Store &store = hall.World;
-
-	static thread_local std::vector<SurfacePane> panes;
-	REQUIRE(engine::scene::GatherSurfacePanes(store, panes) == HALL_MIRRORS);
-	const SurfacePane *far = PaneNamed(store, panes, "CorridorFar");
-	const SurfacePane *near = PaneNamed(store, panes, "CorridorNear");
-	REQUIRE(far != nullptr);
-	REQUIRE(near != nullptr);
-
-	CHECK(far->Normal.Dot(near->Normal) == Approx(-1.0f));
-	CHECK((near->Centre - far->Centre).Dot(far->Normal) > 0.0f);
-	CHECK((far->Centre - near->Centre).Dot(near->Normal) > 0.0f);
-
-	const auto *viewer = store.Get<engine::scene::Transform>(InScene(store, "Viewer"));
-	REQUIRE(viewer != nullptr);
-	const Vector3 eye = viewer->Frame.Position;
-	for (const SurfacePane *pane : {far, near}) {
-		CHECK((eye - pane->Centre).Dot(pane->Normal) > 0.0f);
-		CHECK(std::abs((eye - pane->Centre).Dot(pane->First.Unit())) < pane->First.Magnitude());
-		CHECK(std::abs((eye - pane->Centre).Dot(pane->Second.Unit())) < pane->Second.Magnitude());
-		CHECK(store.Get<SurfaceCamera>(pane->Camera)->FPS == Approx(60.0f));
-	}
-
-	// Two levels of the corridor: the far pane shows the near one, and the
-	// near one, seen in that picture, shows the far one again.
-	const auto inFar = engine::scene::ReflectCamera(*far, viewer->Frame, {});
-	REQUIRE(inFar.Renders);
-	CHECK(Shows(inFar, near->Centre));
-	const auto inNear = engine::scene::ReflectCamera(*near, inFar.Frame, {});
-	REQUIRE(inNear.Renders);
-	CHECK(Shows(inNear, far->Centre));
-
-	// The cube moves, and stays between the panes and inside their width.
-	const Entity cube = InScene(store, "RecursiveCube");
-	REQUIRE(cube != engine::ecs::NULL_ENTITY);
-	for (int step = 0; step < 8; step++) {
-		const Vector3 before = store.Get<engine::scene::Transform>(cube)->Frame.Position;
-		hall.Systems.Tick(store, 0.25f);
-		const Vector3 after = store.Get<engine::scene::Transform>(cube)->Frame.Position;
-		CHECK((after - before).Magnitude() > 0.1f);
-		CHECK((after - far->Centre).Dot(far->Normal) > 1.5f);
-		CHECK((after - near->Centre).Dot(near->Normal) > 1.5f);
-		CHECK(std::abs((after - far->Centre).Dot(far->First.Unit())) < far->First.Magnitude());
-	}
-}
-
-// The chain the surface-visibility rule is measured on: ChainA is outside the
-// viewer's frustum, so it is reachable only as the third level, through ChainB
-// on screen and then ChainC. A sweep that followed one level of visibility
-// would cull it.
-TEST_CASE("the mirror chain reaches an off-screen pane three levels deep", "[examples][scene][mirrors]") {
-	Hall hall;
-	REQUIRE(hall.Load());
-	Store &store = hall.World;
-
-	static thread_local std::vector<SurfacePane> panes;
-	REQUIRE(engine::scene::GatherSurfacePanes(store, panes) == HALL_MIRRORS);
-	const SurfacePane *a = PaneNamed(store, panes, "ChainA");
-	const SurfacePane *b = PaneNamed(store, panes, "ChainB");
-	const SurfacePane *c = PaneNamed(store, panes, "ChainC");
-	REQUIRE(a != nullptr);
-	REQUIRE(b != nullptr);
-	REQUIRE(c != nullptr);
-
-	const Entity viewerEntity = InScene(store, "Viewer");
-	const auto *viewer = store.Get<engine::scene::Transform>(viewerEntity);
-	const auto *lens = store.Get<engine::scene::Camera>(viewerEntity);
-	REQUIRE(viewer != nullptr);
-	REQUIRE(lens != nullptr);
-
-	// Off screen even on a wide window, and on screen even on a narrow one.
-	CHECK_FALSE(InView(viewer->Frame, lens->FieldOfViewRadians, 21.0f / 9.0f, a->Centre));
-	CHECK(InView(viewer->Frame, lens->FieldOfViewRadians, 4.0f / 3.0f, b->Centre));
-
-	const auto inB = engine::scene::ReflectCamera(*b, viewer->Frame, {});
-	REQUIRE(inB.Renders);
-	CHECK(Shows(inB, c->Centre));
-	const auto inC = engine::scene::ReflectCamera(*c, inB.Frame, {});
-	REQUIRE(inC.Renders);
-	CHECK(Shows(inC, a->Centre));
-
-	CHECK(engine::scene::SurfaceBouncesOf(store) >= 3);
-}
-
-// The mirror ball's facets laid flat on one plane reflect exactly like one
-// large mirror: each cell's capture renders, at every point of its triangle,
-// the same ray a single pane over the whole net renders there. The cells come
-// from the module the ball itself is built with, so a construction the mirror
-// path mishandled (a facet's turn in its plane, its winding or its shared mesh)
-// shows up as a cell rendering a different ray.
-TEST_CASE("the hall's facet net reflects like one mirror", "[examples][scene][mirrors]") {
-	Hall hall;
-	REQUIRE(hall.Load());
-	Store &store = hall.World;
-
-	constexpr float EPSILON = 1.0e-4f;
-	const Vector3 eye = store.Get<engine::scene::Transform>(InScene(store, "Viewer"))->Frame.Position;
-
-	const std::vector<MirrorFacet> facets = MirrorFacetsOf(store, "Facet_", EPSILON);
-	REQUIRE(facets.size() == 20);
-
-	static thread_local std::vector<SurfacePane> panes;
-	REQUIRE(engine::scene::GatherSurfacePanes(store, panes) == HALL_MIRRORS);
-	std::vector<const SurfacePane *> cells;
-	for (const SurfacePane &pane : panes) {
-		if (std::any_of(facets.begin(), facets.end(), [&](const MirrorFacet &facet) {
-				return facet.Part == pane.Part;
-			})) {
-			cells.push_back(&pane);
-		}
-	}
-	REQUIRE(cells.size() == facets.size());
-
-	// Every corner on one plane, facing the viewer, and one pane over all of
-	// them spanned by that plane's horizontal and its in-plane upright.
-	const Vector3 normal = cells.front()->Normal;
-	const Vector3 origin = facets.front().Corners[0];
-	CHECK((eye - origin).Dot(normal) > 0.0f);
-	const Vector3 across = Vector3{0.0f, 1.0f, 0.0f}.Cross(normal).Unit();
-	const Vector3 upright = normal.Cross(across);
-	float leastAcross = 1.0e9f, mostAcross = -1.0e9f, leastUp = 1.0e9f, mostUp = -1.0e9f;
-	for (const MirrorFacet &facet : facets) {
-		for (const auto &corner : facet.Corners) {
-			CHECK(std::abs((corner - origin).Dot(normal)) < EPSILON);
-			leastAcross = std::min(leastAcross, (corner - origin).Dot(across));
-			mostAcross = std::max(mostAcross, (corner - origin).Dot(across));
-			leastUp = std::min(leastUp, (corner - origin).Dot(upright));
-			mostUp = std::max(mostUp, (corner - origin).Dot(upright));
-		}
-	}
-	SurfacePane whole;
-	whole.Centre =
-		origin + across * ((leastAcross + mostAcross) * 0.5f) + upright * ((leastUp + mostUp) * 0.5f);
-	whole.Normal = normal;
-	whole.First = across * ((mostAcross - leastAcross) * 0.5f);
-	whole.Second = upright * ((mostUp - leastUp) * 0.5f);
-
-	size_t different = 0;
-	for (const SurfacePane *pane : cells) {
-		CHECK((pane->Normal - normal).Magnitude() < EPSILON);
-		const auto facet = std::find_if(facets.begin(), facets.end(), [&](const MirrorFacet &candidate) {
-			return candidate.Part == pane->Part;
+		// Every mirror on a slot of its own.
+		std::vector<bool> seen(engine::scene::MAX_SURFACES, false);
+		store.Each<const SurfaceCamera>([&](Entity, const SurfaceCamera &surface) {
+			REQUIRE(surface.Surface >= 0);
+			REQUIRE(static_cast<size_t>(surface.Surface) < engine::scene::MAX_SURFACES);
+			CHECK_FALSE(seen[surface.Surface]);
+			seen[surface.Surface] = true;
 		});
-		REQUIRE(facet != facets.end());
-		const auto centre = (facet->Corners[0] + facet->Corners[1] + facet->Corners[2]) * (1.0f / 3.0f);
-		for (const auto &point :
-			 {centre,
-			  centre + (facet->Corners[0] - centre) * 0.95f,
-			  centre + (facet->Corners[1] - centre) * 0.95f,
-			  centre + (facet->Corners[2] - centre) * 0.95f}) {
-			different +=
-				(CapturedRay(*pane, eye, point) - CapturedRay(whole, eye, point)).Magnitude() < 1.0e-3f ? 0
-																										: 1;
+		for (const Wall &wall : walls) {
+			const Entity pane = InScene(store, wall.Name);
+			const Entity reflection = store.FindFirstChild(pane, "Reflection");
+			CHECK(store.Get<Visual>(pane)->Surface == store.Get<SurfaceCamera>(reflection)->Surface);
+		}
+
+		// Every pane drawn, three levels deep: the chain's length.
+		CHECK(engine::scene::SurfaceLimitOf(store) == static_cast<int32_t>(HALL_MIRRORS));
+		CHECK(engine::scene::SurfaceBouncesOf(store) == 3);
+
+		const auto *active = store.Resource<engine::scene::ActiveCamera>();
+		REQUIRE(active != nullptr);
+		CHECK(active->Entity == InScene(store, "Viewer"));
+		CHECK(active->Entity != north);
+
+		// An open sky over the room and a lamp ring for the mirrors to show.
+		CHECK(CountOfClass(store, "SkyboxCompute") == 1);
+		CHECK(CountOfClass(store, "AtmosphereProcedural") == 1);
+		CHECK(CountNamed(store, "Lamp") == 48);
+		CHECK(InScene(store, "Baseplate") != engine::ecs::NULL_ENTITY);
+
+		// The casters stay inside every pane, and turn and bob once the Heartbeat
+		// runs.
+		std::vector<std::pair<Entity, engine::core::CFrame>> casters;
+		store.Each<const engine::scene::Transform, const Visual>(
+			[&](Entity entity, const engine::scene::Transform &placement, const Visual &) {
+				if (store.InstanceNameOf(entity) != Name("Caster")) {
+					return;
+				}
+				CHECK(std::abs(placement.Frame.Position.X) <= 13.0f);
+				CHECK(std::abs(placement.Frame.Position.Z) <= 13.0f);
+				casters.emplace_back(entity, placement.Frame);
+			}
+		);
+		REQUIRE(casters.size() == 24);
+		hall.Systems.Tick(store, 0.25f);
+		size_t turned = 0;
+		size_t bobbed = 0;
+		for (const auto &[caster, before] : casters) {
+			const engine::core::CFrame &after = store.Get<engine::scene::Transform>(caster)->Frame;
+			turned += (after.LookVector() - before.LookVector()).Magnitude() > 0.01f;
+			bobbed += std::abs(after.Position.Y - before.Position.Y) > 0.001f;
+		}
+		CHECK(turned == casters.size());
+		CHECK(bobbed > casters.size() / 2);
+	}
+	{
+
+		REQUIRE(engine::scene::AimSurfaceCameras(store) == HALL_MIRRORS);
+
+		const auto *viewer = store.Get<engine::scene::Transform>(InScene(store, "Viewer"));
+		REQUIRE(viewer != nullptr);
+
+		// The north wall, mirroring Z.
+		{
+			const Entity pane_ = InScene(store, "MirrorNorth");
+			const auto *pane = store.Get<engine::scene::Transform>(pane_);
+			const auto *bounds = store.Get<engine::scene::Bounds>(pane_);
+			const auto *reflected =
+				store.Get<engine::scene::Transform>(store.FindFirstChild(pane_, "Reflection"));
+			REQUIRE(pane != nullptr);
+			REQUIRE(bounds != nullptr);
+			REQUIRE(reflected != nullptr);
+
+			const float plane = pane->Frame.Position.Z + bounds->HalfExtent.Z;
+			CHECK(reflected->Frame.Position.Z == Approx(2.0f * plane - viewer->Frame.Position.Z));
+
+			// And the two axes the plane does not mirror are unchanged.
+			CHECK(reflected->Frame.Position.X == Approx(viewer->Frame.Position.X));
+			CHECK(reflected->Frame.Position.Y == Approx(viewer->Frame.Position.Y));
+		}
+
+		// The east wall, mirroring X.
+		{
+			const Entity pane_ = InScene(store, "MirrorEast");
+			const auto *pane = store.Get<engine::scene::Transform>(pane_);
+			const auto *bounds = store.Get<engine::scene::Bounds>(pane_);
+			const auto *reflected =
+				store.Get<engine::scene::Transform>(store.FindFirstChild(pane_, "Reflection"));
+			REQUIRE(pane != nullptr);
+			REQUIRE(bounds != nullptr);
+			REQUIRE(reflected != nullptr);
+
+			const float plane = pane->Frame.Position.X - bounds->HalfExtent.X;
+			CHECK(reflected->Frame.Position.X == Approx(2.0f * plane - viewer->Frame.Position.X));
+			CHECK(reflected->Frame.Position.Y == Approx(viewer->Frame.Position.Y));
+			CHECK(reflected->Frame.Position.Z == Approx(viewer->Frame.Position.Z));
 		}
 	}
-	CHECK(different == 0);
+	// The chain the surface-visibility rule is measured on: ChainA is outside the
+	// viewer's frustum, so it is reachable only as the third level, through ChainB
+	// on screen and then ChainC. A sweep that followed one level of visibility
+	// would cull it.
+	{
+
+		static thread_local std::vector<SurfacePane> panes;
+		REQUIRE(engine::scene::GatherSurfacePanes(store, panes) == HALL_MIRRORS);
+		const SurfacePane *a = PaneNamed(store, panes, "ChainA");
+		const SurfacePane *b = PaneNamed(store, panes, "ChainB");
+		const SurfacePane *c = PaneNamed(store, panes, "ChainC");
+		REQUIRE(a != nullptr);
+		REQUIRE(b != nullptr);
+		REQUIRE(c != nullptr);
+
+		const Entity viewerEntity = InScene(store, "Viewer");
+		const auto *viewer = store.Get<engine::scene::Transform>(viewerEntity);
+		const auto *lens = store.Get<engine::scene::Camera>(viewerEntity);
+		REQUIRE(viewer != nullptr);
+		REQUIRE(lens != nullptr);
+
+		// Off screen even on a wide window, and on screen even on a narrow one.
+		CHECK_FALSE(InView(viewer->Frame, lens->FieldOfViewRadians, 21.0f / 9.0f, a->Centre));
+		CHECK(InView(viewer->Frame, lens->FieldOfViewRadians, 4.0f / 3.0f, b->Centre));
+
+		const auto inB = engine::scene::ReflectCamera(*b, viewer->Frame, {});
+		REQUIRE(inB.Renders);
+		CHECK(Shows(inB, c->Centre));
+		const auto inC = engine::scene::ReflectCamera(*c, inB.Frame, {});
+		REQUIRE(inC.Renders);
+		CHECK(Shows(inC, a->Centre));
+
+		CHECK(engine::scene::SurfaceBouncesOf(store) >= 3);
+	}
+	// The mirror ball's facets laid flat on one plane reflect exactly like one
+	// large mirror: each cell's capture renders, at every point of its triangle,
+	// the same ray a single pane over the whole net renders there. The cells come
+	// from the module the ball itself is built with, so a construction the mirror
+	// path mishandled (a facet's turn in its plane, its winding or its shared mesh)
+	// shows up as a cell rendering a different ray.
+	{
+
+		constexpr float EPSILON = 1.0e-4f;
+		const Vector3 eye = store.Get<engine::scene::Transform>(InScene(store, "Viewer"))->Frame.Position;
+
+		const std::vector<MirrorFacet> facets = MirrorFacetsOf(store, "Facet_", EPSILON);
+		REQUIRE(facets.size() == 20);
+
+		static thread_local std::vector<SurfacePane> panes;
+		REQUIRE(engine::scene::GatherSurfacePanes(store, panes) == HALL_MIRRORS);
+		std::vector<const SurfacePane *> cells;
+		for (const SurfacePane &pane : panes) {
+			if (std::any_of(facets.begin(), facets.end(), [&](const MirrorFacet &facet) {
+					return facet.Part == pane.Part;
+				})) {
+				cells.push_back(&pane);
+			}
+		}
+		REQUIRE(cells.size() == facets.size());
+
+		// Every corner on one plane, facing the viewer, and one pane over all of
+		// them spanned by that plane's horizontal and its in-plane upright.
+		const Vector3 normal = cells.front()->Normal;
+		const Vector3 origin = facets.front().Corners[0];
+		CHECK((eye - origin).Dot(normal) > 0.0f);
+		const Vector3 across = Vector3{0.0f, 1.0f, 0.0f}.Cross(normal).Unit();
+		const Vector3 upright = normal.Cross(across);
+		float leastAcross = 1.0e9f, mostAcross = -1.0e9f, leastUp = 1.0e9f, mostUp = -1.0e9f;
+		for (const MirrorFacet &facet : facets) {
+			for (const auto &corner : facet.Corners) {
+				CHECK(std::abs((corner - origin).Dot(normal)) < EPSILON);
+				leastAcross = std::min(leastAcross, (corner - origin).Dot(across));
+				mostAcross = std::max(mostAcross, (corner - origin).Dot(across));
+				leastUp = std::min(leastUp, (corner - origin).Dot(upright));
+				mostUp = std::max(mostUp, (corner - origin).Dot(upright));
+			}
+		}
+		SurfacePane whole;
+		whole.Centre =
+			origin + across * ((leastAcross + mostAcross) * 0.5f) + upright * ((leastUp + mostUp) * 0.5f);
+		whole.Normal = normal;
+		whole.First = across * ((mostAcross - leastAcross) * 0.5f);
+		whole.Second = upright * ((mostUp - leastUp) * 0.5f);
+
+		size_t different = 0;
+		for (const SurfacePane *pane : cells) {
+			CHECK((pane->Normal - normal).Magnitude() < EPSILON);
+			const auto facet = std::find_if(facets.begin(), facets.end(), [&](const MirrorFacet &candidate) {
+				return candidate.Part == pane->Part;
+			});
+			REQUIRE(facet != facets.end());
+			const auto centre = (facet->Corners[0] + facet->Corners[1] + facet->Corners[2]) * (1.0f / 3.0f);
+			for (const auto &point :
+				 {centre,
+				  centre + (facet->Corners[0] - centre) * 0.95f,
+				  centre + (facet->Corners[1] - centre) * 0.95f,
+				  centre + (facet->Corners[2] - centre) * 0.95f}) {
+				different +=
+					(CapturedRay(*pane, eye, point) - CapturedRay(whole, eye, point)).Magnitude() < 1.0e-3f
+						? 0
+						: 1;
+			}
+		}
+		CHECK(different == 0);
+	}
+	// Two panes facing each other with the viewer between them and within their
+	// width, so each one's fitted frustum covers the other and the far pane's
+	// picture nests the near one, which nests the far one again. The cube moving
+	// between them refreshes every level at 60 FPS.
+	{
+
+		static thread_local std::vector<SurfacePane> panes;
+		REQUIRE(engine::scene::GatherSurfacePanes(store, panes) == HALL_MIRRORS);
+		const SurfacePane *far = PaneNamed(store, panes, "CorridorFar");
+		const SurfacePane *near = PaneNamed(store, panes, "CorridorNear");
+		REQUIRE(far != nullptr);
+		REQUIRE(near != nullptr);
+
+		CHECK(far->Normal.Dot(near->Normal) == Approx(-1.0f));
+		CHECK((near->Centre - far->Centre).Dot(far->Normal) > 0.0f);
+		CHECK((far->Centre - near->Centre).Dot(near->Normal) > 0.0f);
+
+		const auto *viewer = store.Get<engine::scene::Transform>(InScene(store, "Viewer"));
+		REQUIRE(viewer != nullptr);
+		const Vector3 eye = viewer->Frame.Position;
+		for (const SurfacePane *pane : {far, near}) {
+			CHECK((eye - pane->Centre).Dot(pane->Normal) > 0.0f);
+			CHECK(std::abs((eye - pane->Centre).Dot(pane->First.Unit())) < pane->First.Magnitude());
+			CHECK(std::abs((eye - pane->Centre).Dot(pane->Second.Unit())) < pane->Second.Magnitude());
+			CHECK(store.Get<SurfaceCamera>(pane->Camera)->FPS == Approx(60.0f));
+		}
+
+		// Two levels of the corridor: the far pane shows the near one, and the
+		// near one, seen in that picture, shows the far one again.
+		const auto inFar = engine::scene::ReflectCamera(*far, viewer->Frame, {});
+		REQUIRE(inFar.Renders);
+		CHECK(Shows(inFar, near->Centre));
+		const auto inNear = engine::scene::ReflectCamera(*near, inFar.Frame, {});
+		REQUIRE(inNear.Renders);
+		CHECK(Shows(inNear, far->Centre));
+
+		// The cube moves, and stays between the panes and inside their width.
+		const Entity cube = InScene(store, "RecursiveCube");
+		REQUIRE(cube != engine::ecs::NULL_ENTITY);
+		for (int step = 0; step < 8; step++) {
+			const Vector3 before = store.Get<engine::scene::Transform>(cube)->Frame.Position;
+			hall.Systems.Tick(store, 0.25f);
+			const Vector3 after = store.Get<engine::scene::Transform>(cube)->Frame.Position;
+			CHECK((after - before).Magnitude() > 0.1f);
+			CHECK((after - far->Centre).Dot(far->Normal) > 1.5f);
+			CHECK((after - near->Centre).Dot(near->Normal) > 1.5f);
+			CHECK(std::abs((after - far->Centre).Dot(far->First.Unit())) < far->First.Magnitude());
+		}
+	}
 }
 
 TEST_CASE("the four-world mirrors scene varies by world", "[examples][scene][worlds]") {

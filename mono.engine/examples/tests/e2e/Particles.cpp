@@ -29,7 +29,8 @@
 #include <string_view>
 #include <vector>
 
-TEST_SUITE_ID("engine.examples.particles")
+TEST_SUITE_ID("engine.examples.e2e.particles")
+TEST_TIER("e2e")
 TEST_DEPENDS("engine.scripthost.scripting")
 TEST_DEPENDS("engine.effects.particles")
 TEST_DEPENDS("engine.effects.ribbon")
@@ -123,7 +124,14 @@ namespace {
 	};
 }
 
-TEST_CASE("the packaged particle flipbook resolves without a CDN", "[examples][scene][particles]") {
+// The packaged atlas resolves without a CDN, every fox bay plays its flipbook
+// mode from it, and once simulated as a client does, every stall, the beam,
+// the trail and the firefly grid emit with the scene's Heartbeat checks of the
+// recorded atlas facts passing.
+TEST_CASE(
+	"the night fair plays every flipbook mode and every emitter from one atlas",
+	"[examples][scene][particles]"
+) {
 	const StagedAssets assets;
 	const engine::assets::TextureData atlas = ReadFoxAtlas();
 	CHECK(atlas.IsFlipbook());
@@ -131,19 +139,8 @@ TEST_CASE("the packaged particle flipbook resolves without a CDN", "[examples][s
 	CHECK(atlas.FlipbookFrames == 64);
 	CHECK(atlas.FlipbookFrameRate == Approx(24.0f).margin(0.1f));
 
-	// The scene's Heartbeat asserts the recorded facts; an error here is one of
-	// those asserts failing.
 	Fair fair;
-	RecordFoxAtlas(fair.World, atlas);
-	fair.Systems.Tick(fair.World, 1.0f / 60.0f);
-	INFO(fair.Runtime->LastError());
-	CHECK(fair.Runtime->LastError().empty());
-}
-
-TEST_CASE("the night fair plays every flipbook mode from one atlas", "[examples][scene][particles]") {
-	const StagedAssets assets;
-	Fair fair;
-
+	Store &world = fair.World;
 	struct Bay {
 		const char *Name;
 		FlipbookMode Mode;
@@ -170,12 +167,6 @@ TEST_CASE("the night fair plays every flipbook mode from one atlas", "[examples]
 	REQUIRE(stage != engine::ecs::NULL_ENTITY);
 	CHECK(fair.World.ClassOf(stage) == engine::ecs::Classes::Find(Name("Attachment")));
 	CHECK(fair.World.FindFirstChild(stage, "OneShotFoxes") != engine::ecs::NULL_ENTITY);
-}
-
-TEST_CASE("the night fair's stalls, beam, trail and firefly grid all emit", "[examples][scene][particles]") {
-	const StagedAssets assets;
-	Fair fair;
-	Store &world = fair.World;
 
 	// The firefly grid: invisible hosts, one emitter each, submitting nothing.
 	const engine::ecs::ClassId emitterClass = engine::ecs::Classes::Find(Name("ParticleEmitter"));
@@ -227,7 +218,7 @@ TEST_CASE("the night fair's stalls, beam, trail and firefly grid all emit", "[ex
 
 	// Simulate as a client does: resolve attachments, refresh emitters, step.
 	// Every emitter claims a block and particles come alive.
-	RecordFoxAtlas(world, ReadFoxAtlas());
+	RecordFoxAtlas(world, atlas);
 	engine::effects::InstallParticles(world, static_cast<uint32_t>(fireflies + 64) * 16);
 	engine::effects::ParticleStatistics statistics;
 	for (int tick = 0; tick < 60; ++tick) {

@@ -29,7 +29,8 @@
 #include <string_view>
 #include <vector>
 
-TEST_SUITE_ID("engine.examples.data_factory_acceptance")
+TEST_SUITE_ID("engine.examples.e2e.data_factory_acceptance")
+TEST_TIER("e2e")
 TEST_DEPENDS("engine.scripthost.scripting")
 
 using Catch::Approx;

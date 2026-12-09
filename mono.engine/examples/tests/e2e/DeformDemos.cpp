@@ -32,7 +32,8 @@
 #include <utility>
 #include <vector>
 
-TEST_SUITE_ID("engine.examples.deformdemos")
+TEST_SUITE_ID("engine.examples.e2e.deformdemos")
+TEST_TIER("e2e")
 TEST_DEPENDS("engine.examples.scene")
 
 using namespace engine;

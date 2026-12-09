@@ -35,7 +35,8 @@
 #include <string_view>
 #include <vector>
 
-TEST_SUITE_ID("engine.examples.weather")
+TEST_SUITE_ID("engine.examples.e2e.weather")
+TEST_TIER("e2e")
 TEST_DEPENDS("engine.scripthost.scripting")
 TEST_DEPENDS("engine.weather.consumers")
 

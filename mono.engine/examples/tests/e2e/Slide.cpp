@@ -24,7 +24,8 @@
 #include <string>
 #include <string_view>
 
-TEST_SUITE_ID("engine.examples.slide")
+TEST_SUITE_ID("engine.examples.e2e.slide")
+TEST_TIER("e2e")
 TEST_DEPENDS("engine.scripthost.scripting")
 TEST_DEPENDS("engine.physics.pipeline")
 TEST_DEPENDS("engine.physics.welds")
@@ -89,7 +90,7 @@ namespace {
 		// Ticks at 60 Hz, committing each tick the way `world::World` does so
 		// the scene's `Changed` handlers see what the previous tick wrote.
 		void Run(float seconds) {
-			const int ticks = static_cast<int>(seconds * 60.0f);
+			const int ticks = static_cast<int>(std::lround(seconds * 60.0f));
 			for (int tick = 0; tick < ticks; ++tick) {
 				Systems.Tick(World, 1.0f / 60.0f);
 				World.FlushSignals();
@@ -107,16 +108,53 @@ namespace {
 	};
 }
 
-TEST_CASE("the slide gives the ramp and riders their intended friction", "[examples][scene][physics]") {
+// One run of the park, checked as it goes: the welded machines as authored,
+// the ramp's friction once it settles, the machines after three seconds, every
+// adornment after six, the scored landings after eight and the reaper after
+// twelve.
+TEST_CASE(
+	"the slide park slides, welds, scores and adorns as authored",
+	"[examples][scene][physics][welds][adornments]"
+) {
 	const StagedAssets assets;
 	Park park;
+	Store &world = park.World;
+
+	const Entity craneRoot = InScene(world, "CraneRoot");
+	const Entity craneBoom = InScene(world, "CraneBoom");
+	const Entity hub = InScene(world, "SweeperHub");
+	const Entity paddle = InScene(world, "SweeperPaddle");
+	REQUIRE(craneRoot != engine::ecs::NULL_ENTITY);
+	REQUIRE(craneBoom != engine::ecs::NULL_ENTITY);
+	REQUIRE(hub != engine::ecs::NULL_ENTITY);
+	REQUIRE(paddle != engine::ecs::NULL_ENTITY);
+
+	// Both rigid joint families, wired as authored.
+	const Entity craneWeld = world.FindFirstChild(craneRoot, "CraneWeld");
+	const Entity firstLink = world.FindFirstChild(hub, "FirstLink");
+	REQUIRE(craneWeld != engine::ecs::NULL_ENTITY);
+	REQUIRE(firstLink != engine::ecs::NULL_ENTITY);
+	const auto *joint = world.Get<engine::scene::JointInstance>(craneWeld);
+	const auto *constraint = world.Get<engine::scene::WeldConstraint>(firstLink);
+	REQUIRE(joint != nullptr);
+	REQUIRE(constraint != nullptr);
+	CHECK(joint->Part0 == craneRoot);
+	CHECK(joint->Part1 == craneBoom);
+	CHECK(constraint->Part0 == hub);
+	CHECK(CountOfClass(world, "Weld") == 1);
+	CHECK(CountOfClass(world, "WeldConstraint") == 2);
+
+	const engine::core::Vector3 paddleStart = FrameOf(world, paddle).Position;
+	const float paddleReach = std::hypot(
+		paddleStart.X - FrameOf(world, hub).Position.X, paddleStart.Z - FrameOf(world, hub).Position.Z
+	);
 	park.Run(0.1f);
 
-	const auto propertiesOf = [&park](const char *name) {
-		const Entity part = InScene(park.World, name);
+	const auto propertiesOf = [&world](const char *name) {
+		const Entity part = InScene(world, name);
 		INFO(name);
 		REQUIRE(part != engine::ecs::NULL_ENTITY);
-		const auto *properties = park.World.Get<engine::scene::PhysicsProperties>(part);
+		const auto *properties = world.Get<engine::scene::PhysicsProperties>(part);
 		REQUIRE(properties != nullptr);
 		return *properties;
 	};
@@ -129,18 +167,51 @@ TEST_CASE("the slide gives the ramp and riders their intended friction", "[examp
 	const engine::scene::PhysicsProperties rider = propertiesOf("Block_1");
 	CHECK(rider.Custom);
 	CHECK(rider.Friction == Approx(0.2f));
-}
+	park.Run(2.9f);
 
-TEST_CASE(
-	"the slide park runs blocks down the ramp and scores their landings", "[examples][scene][physics]"
-) {
-	const StagedAssets assets;
-	Park park;
-	park.Run(8.0f);
+	// The crane head moved through its CFrameValue, and the boom held the
+	// weld's C0 offset from it.
+	const engine::core::CFrame root = FrameOf(world, craneRoot);
+	const auto *pose = world.Get<engine::scene::CFrameValue>(park.Value("CranePose"));
+	REQUIRE(pose != nullptr);
+	CHECK(root.Position.Y == Approx(pose->Value.Position.Y).margin(0.05f));
+	const engine::core::Vector3 expected = root.PointToWorldSpace(joint->C0.Position);
+	const engine::core::Vector3 boom = FrameOf(world, craneBoom).Position;
+	CHECK(boom.X == Approx(expected.X).margin(0.1f));
+	CHECK(boom.Y == Approx(expected.Y).margin(0.1f));
+	CHECK(boom.Z == Approx(expected.Z).margin(0.1f));
+
+	// The sweeper turned, and the paddle two links out kept its reach.
+	const engine::core::Vector3 paddleNow = FrameOf(world, paddle).Position;
+	const engine::core::Vector3 hubNow = FrameOf(world, hub).Position;
+	CHECK(std::hypot(paddleNow.X - hubNow.X, paddleNow.Z - hubNow.Z) == Approx(paddleReach).margin(0.1f));
+	CHECK(std::hypot(paddleNow.X - paddleStart.X, paddleNow.Z - paddleStart.Z) > 2.0f);
+	park.Run(3.0f);
+
+	for (const char *klass : {
+			 "SelectionBox",
+			 "SelectionSphere",
+			 "BoxHandleAdornment",
+			 "SphereHandleAdornment",
+			 "CylinderHandleAdornment",
+			 "LineHandleAdornment",
+			 "ConeHandleAdornment",
+			 "Handles",
+			 "ArcHandles",
+		 }) {
+		INFO(klass);
+		CHECK(CountOfClass(world, klass) == 1);
+	}
+
+	size_t linked = 0;
+	world.Each<const engine::gui::Adornment>([&](Entity, const engine::gui::Adornment &adornment) {
+		if (adornment.Adornee != engine::ecs::NULL_ENTITY && world.Alive(adornment.Adornee)) linked++;
+	});
+	CHECK(linked == 9);
+	park.Run(2.0f);
 	INFO(park.Runtime->LastError());
 	CHECK(park.Runtime->LastError().empty());
 
-	Store &world = park.World;
 	const Entity seed = park.Value("Seed");
 	const Entity landed = park.Value("Landed");
 	const Entity lastRun = park.Value("LastRunSeconds");
@@ -204,86 +275,4 @@ TEST_CASE(
 	CHECK(blocks > 0);
 	CHECK(blocks <= 24);
 	CHECK(world.Get<engine::scene::IntValue>(landed)->Value > landings);
-}
-
-TEST_CASE("the slide park's welded machines follow their moving anchored roots", "[examples][scene][welds]") {
-	const StagedAssets assets;
-	Park park;
-	Store &world = park.World;
-
-	const Entity craneRoot = InScene(world, "CraneRoot");
-	const Entity craneBoom = InScene(world, "CraneBoom");
-	const Entity hub = InScene(world, "SweeperHub");
-	const Entity paddle = InScene(world, "SweeperPaddle");
-	REQUIRE(craneRoot != engine::ecs::NULL_ENTITY);
-	REQUIRE(craneBoom != engine::ecs::NULL_ENTITY);
-	REQUIRE(hub != engine::ecs::NULL_ENTITY);
-	REQUIRE(paddle != engine::ecs::NULL_ENTITY);
-
-	// Both rigid joint families, wired as authored.
-	const Entity craneWeld = world.FindFirstChild(craneRoot, "CraneWeld");
-	const Entity firstLink = world.FindFirstChild(hub, "FirstLink");
-	REQUIRE(craneWeld != engine::ecs::NULL_ENTITY);
-	REQUIRE(firstLink != engine::ecs::NULL_ENTITY);
-	const auto *joint = world.Get<engine::scene::JointInstance>(craneWeld);
-	const auto *constraint = world.Get<engine::scene::WeldConstraint>(firstLink);
-	REQUIRE(joint != nullptr);
-	REQUIRE(constraint != nullptr);
-	CHECK(joint->Part0 == craneRoot);
-	CHECK(joint->Part1 == craneBoom);
-	CHECK(constraint->Part0 == hub);
-	CHECK(CountOfClass(world, "Weld") == 1);
-	CHECK(CountOfClass(world, "WeldConstraint") == 2);
-
-	const engine::core::Vector3 paddleStart = FrameOf(world, paddle).Position;
-	const float paddleReach = std::hypot(
-		paddleStart.X - FrameOf(world, hub).Position.X, paddleStart.Z - FrameOf(world, hub).Position.Z
-	);
-	park.Run(3.0f);
-
-	// The crane head moved through its CFrameValue, and the boom held the
-	// weld's C0 offset from it.
-	const engine::core::CFrame root = FrameOf(world, craneRoot);
-	const auto *pose = world.Get<engine::scene::CFrameValue>(park.Value("CranePose"));
-	REQUIRE(pose != nullptr);
-	CHECK(root.Position.Y == Approx(pose->Value.Position.Y).margin(0.05f));
-	const engine::core::Vector3 expected = root.PointToWorldSpace(joint->C0.Position);
-	const engine::core::Vector3 boom = FrameOf(world, craneBoom).Position;
-	CHECK(boom.X == Approx(expected.X).margin(0.1f));
-	CHECK(boom.Y == Approx(expected.Y).margin(0.1f));
-	CHECK(boom.Z == Approx(expected.Z).margin(0.1f));
-
-	// The sweeper turned, and the paddle two links out kept its reach.
-	const engine::core::Vector3 paddleNow = FrameOf(world, paddle).Position;
-	const engine::core::Vector3 hubNow = FrameOf(world, hub).Position;
-	CHECK(std::hypot(paddleNow.X - hubNow.X, paddleNow.Z - hubNow.Z) == Approx(paddleReach).margin(0.1f));
-	CHECK(std::hypot(paddleNow.X - paddleStart.X, paddleNow.Z - paddleStart.Z) > 2.0f);
-}
-
-TEST_CASE("the slide park marks itself with every concrete 3D adornment", "[examples][scene][adornments]") {
-	const StagedAssets assets;
-	Park park;
-	park.Run(6.0f);
-	Store &world = park.World;
-
-	for (const char *klass : {
-			 "SelectionBox",
-			 "SelectionSphere",
-			 "BoxHandleAdornment",
-			 "SphereHandleAdornment",
-			 "CylinderHandleAdornment",
-			 "LineHandleAdornment",
-			 "ConeHandleAdornment",
-			 "Handles",
-			 "ArcHandles",
-		 }) {
-		INFO(klass);
-		CHECK(CountOfClass(world, klass) == 1);
-	}
-
-	size_t linked = 0;
-	world.Each<const engine::gui::Adornment>([&](Entity, const engine::gui::Adornment &adornment) {
-		if (adornment.Adornee != engine::ecs::NULL_ENTITY && world.Alive(adornment.Adornee)) linked++;
-	});
-	CHECK(linked == 9);
 }

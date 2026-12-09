@@ -29,7 +29,8 @@
 #include <string>
 #include <vector>
 
-TEST_SUITE_ID("engine.examples.crowd-stress")
+TEST_SUITE_ID("engine.examples.e2e.crowd-stress")
+TEST_TIER("e2e")
 TEST_DEPENDS("engine.scripthost.scripting")
 TEST_DEPENDS("engine.game.charactercontroller")
 TEST_DEPENDS("engine.scene.fidelity")

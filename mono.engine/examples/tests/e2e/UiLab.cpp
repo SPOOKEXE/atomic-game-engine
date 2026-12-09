@@ -31,7 +31,8 @@
 #include <string_view>
 #include <vector>
 
-TEST_SUITE_ID("engine.examples.ui-lab")
+TEST_SUITE_ID("engine.examples.e2e.ui-lab")
+TEST_TIER("e2e")
 TEST_DEPENDS("engine.scripthost.scripting")
 
 using Catch::Approx;

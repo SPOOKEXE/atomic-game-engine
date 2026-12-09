@@ -23,7 +23,8 @@
 #include <unordered_map>
 #include <vector>
 
-TEST_SUITE_ID("engine.examples.planet")
+TEST_SUITE_ID("engine.examples.e2e.planet")
+TEST_TIER("e2e")
 TEST_DEPENDS("engine.examples.scene")
 
 namespace {

@@ -21,7 +21,8 @@
 #include <filesystem>
 #include <string>
 
-TEST_SUITE_ID("engine.examples.lighting-stress")
+TEST_SUITE_ID("engine.examples.e2e.lighting-stress")
+TEST_TIER("e2e")
 TEST_DEPENDS("engine.scripthost.scripting")
 
 namespace {

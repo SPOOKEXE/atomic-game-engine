@@ -20,7 +20,8 @@
 #include <memory>
 #include <string>
 
-TEST_SUITE_ID("engine.examples.joint-chain-stress")
+TEST_SUITE_ID("engine.examples.e2e.joint-chain-stress")
+TEST_TIER("e2e")
 TEST_DEPENDS("engine.scripthost.scripting")
 TEST_DEPENDS("engine.physics.welds")
 

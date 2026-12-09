@@ -24,6 +24,7 @@
 #include <string_view>
 
 TEST_SUITE_ID("engine.examples.tornado-sim")
+TEST_TIER("e2e")
 TEST_DEPENDS("engine.examples.demos-loader")
 TEST_DEPENDS("engine.scriptluau.runtime")
 

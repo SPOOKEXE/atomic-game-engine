@@ -22,7 +22,8 @@
 #include <filesystem>
 #include <string>
 
-TEST_SUITE_ID("engine.examples.playground")
+TEST_SUITE_ID("engine.examples.e2e.playground")
+TEST_TIER("e2e")
 TEST_DEPENDS("engine.scripthost.scripting")
 
 using engine::core::Name;
