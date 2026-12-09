@@ -476,6 +476,7 @@ namespace {
 		ecs::Store Store{"tablecloth"};
 		ecs::Scheduler Scheduler;
 		ecs::Entity Group, Cloth, Puller, Top;
+		bool Edge = false;
 		std::array<ecs::Entity, 4> Cups{};
 		static constexpr std::array<core::Vector3, 4> PLACES{
 			core::Vector3(-2, 0, -1.2f),
@@ -501,7 +502,10 @@ namespace {
 			return part;
 		}
 
-		explicit Tablecloth(scene::ClothSolver solver) {
+		// With `faces`, as ClothBench sets it: the group meets parts with its
+		// faces and links too, and the cups are upright cylinders (round to the
+		// cloth), met on a face between particles rather than on particles.
+		Tablecloth(scene::ClothSolver solver, bool faces) : Edge(faces) {
 			scene::EnsureClassTree();
 			physics::PreparePhysicsWorld(Store);
 			physics::RegisterPhysicsSystems(Scheduler);
@@ -517,6 +521,7 @@ namespace {
 			group->Substeps = 10;
 			group->Thickness = 0.05f;
 			group->Solver = solver;
+			if (faces) group->CollisionMode = scene::ClothCollisionMode::Edge;
 			Cloth = Store.CreateInstance(scene::ClothLatticeClass());
 			Store.SetParent(Cloth, Group);
 			auto *lattice = Store.GetMutable<scene::ClothLattice>(Cloth);
@@ -533,9 +538,17 @@ namespace {
 			auto *edge = Store.GetMutable<scene::ClothAnchor>(anchor);
 			edge->Target = Puller;
 			edge->Edge = scene::ClothEdge::Right;
-			for (size_t k = 0; k < Cups.size(); ++k)
-				Cups[k] =
-					Part(PLACES[k] + core::Vector3(0, 4.6f, 0), core::Vector3(0.8f, 0.8f, 0.8f), false, 1.0f);
+			for (size_t k = 0; k < Cups.size(); ++k) {
+				Cups[k] = Part(PLACES[k], core::Vector3(0.8f, 0.8f, 0.8f), false, 1.0f);
+				if (faces) Write(Cups[k], "Shape", core::Name("Cylinder"));
+				SetCup(k);
+			}
+		}
+
+		// Cup k set down 4.6 up over its place, standing.
+		void SetCup(size_t k) {
+			const core::CFrame at(PLACES[k] + core::Vector3(0, 4.6f, 0));
+			Write(Cups[k], "CFrame", Edge ? at * core::CFrame::Angles(0, 0, 1.5707963f) : at);
 		}
 
 		void PullTo(float x) {
@@ -573,8 +586,9 @@ TEST_CASE(
 	"cups on a tablecloth rest on it, ride a slow pull, stay for a yank and are never thrown", "[deform]"
 ) {
 	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
-	INFO((solver == scene::ClothSolver::VBD ? "VBD" : "XPBD"));
-	Tablecloth world(solver);
+	const bool edge = GENERATE(false, true);
+	INFO((solver == scene::ClothSolver::VBD ? "VBD" : "XPBD") << (edge ? " edge" : " point"));
+	Tablecloth world(solver, edge);
 	world.Run(1.0f, 0, 0);
 	// Resting on the cloth, which rests on the table: the cloth's thickness
 	// twice over the table top (4) and the cup's half, less a tick's fall.
@@ -595,7 +609,7 @@ TEST_CASE(
 	// Put back: the cloth rebuilt and the cups set down where they began.
 	REQUIRE(deform::ResetCloth(world.Store, world.Group));
 	for (size_t k = 0; k < 4; ++k) {
-		world.Write(world.Cups[k], "CFrame", core::CFrame(Tablecloth::PLACES[k] + core::Vector3(0, 4.6f, 0)));
+		world.SetCup(k);
 		physics::SetLinearVelocity(world.Store, world.Cups[k], core::Vector3());
 	}
 	world.Run(1.0f, 0, 0);

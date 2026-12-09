@@ -370,7 +370,8 @@ namespace engine::deform {
 		std::vector<Vector3> GroupGradients;
 		std::vector<uint32_t> GroupTouched;
 		// How hard each shape pushed each particle out this substep
-		// (shape-major), as a distance over the weight that took it, for that
+		// (shape-major), itself or through a link or face it is an end or
+		// corner of, as a distance over the weight that took it, for that
 		// shape's friction: a cup on a tablecloth rubs with the push of its own
 		// weight, not with the table's under it.
 		std::vector<float> Pushes;

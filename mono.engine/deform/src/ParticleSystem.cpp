@@ -546,8 +546,8 @@ namespace engine::deform {
 						keepOutside(hit, normal);
 					}
 				}
-				// Untouched this pass: nothing to do, unless an earlier pass of
-				// this substep pushed it and this one rubs.
+				// Untouched this pass: nothing to do, unless this substep pushed
+				// it (here or through a link or face) and this pass rubs.
 				float &pushes = Pushes[ci * n + i];
 				if (placed == b && (!last || pushes == 0.0f)) continue;
 				const Vector3 pushed = placed - b;
@@ -669,6 +669,8 @@ namespace engine::deform {
 				const Vector3 da = push * (wa * (1.0f - s) * scale), db = push * (wb * s * scale);
 				Positions[link.A] = end.PointToWorldSpace(a + da) + shove;
 				Positions[link.B] = end.PointToWorldSpace(b + db) + shove;
+				Pushes[ci * Positions.size() + link.A] += gap * (1.0f - s) * scale;
+				Pushes[ci * Positions.size() + link.B] += gap * s * scale;
 				ColliderShoves[ci] =
 					ColliderShoves[ci] - end.VectorToWorldSpace(push) * (shoveWeight * scale);
 				Touching[link.A] = Touching[link.B] = 1;
@@ -737,6 +739,8 @@ namespace engine::deform {
 			const float scale = 1.0f / (wa * (1.0f - s) * (1.0f - s) + wb * s * s + shoveWeight);
 			Positions[link.A] = end.PointToWorldSpace(a + push * (wa * (1.0f - s) * scale)) + shove;
 			Positions[link.B] = end.PointToWorldSpace(b + push * (wb * s * scale)) + shove;
+			Pushes[index * Positions.size() + link.A] += gap * (1.0f - s) * scale;
+			Pushes[index * Positions.size() + link.B] += gap * s * scale;
 			ColliderShoves[index] =
 				ColliderShoves[index] - end.VectorToWorldSpace(push) * (shoveWeight * scale);
 			Touching[link.A] = Touching[link.B] = 1;
@@ -847,6 +851,7 @@ namespace engine::deform {
 					for (int c = 0; c < 3; ++c) {
 						const Vector3 moved = p[c] - normal * (sign * gap * w[c] * b[c] / denom);
 						Positions[ids[c]] = end.PointToWorldSpace(moved) + shove;
+						Pushes[ci * Positions.size() + ids[c]] += gap * b[c] / denom;
 						Touching[ids[c]] = 1;
 					}
 					ColliderShoves[ci] = ColliderShoves[ci] +

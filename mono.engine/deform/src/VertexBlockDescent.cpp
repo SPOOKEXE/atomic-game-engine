@@ -673,6 +673,7 @@ namespace engine::deform {
 						touch.Blend[0] = 1.0f - s;
 						touch.Blend[1] = s;
 						touch.Offset = std::sqrt(std::max(reach * reach - half * half, 0.0f));
+						touch.Friction = collider.Friction >= 0.0f ? collider.Friction : mu;
 						state.Touches.push_back(touch);
 					}
 				}
@@ -744,6 +745,7 @@ namespace engine::deform {
 						touch.Blend[0] = 1.0f - s;
 						touch.Blend[1] = s;
 						touch.Offset = thickness;
+						touch.Friction = collider.Friction >= 0.0f ? collider.Friction : mu;
 						state.Touches.push_back(touch);
 					}
 				}
@@ -837,6 +839,7 @@ namespace engine::deform {
 								// Out of the shape, toward the face.
 								touch.Normal = normal * -sign;
 								touch.Offset = wanted;
+								touch.Friction = collider.Friction >= 0.0f ? collider.Friction : mu;
 								state.Touches.push_back(touch);
 							}
 						}
