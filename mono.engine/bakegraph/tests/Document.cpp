@@ -92,44 +92,43 @@ namespace {
 	}
 }
 
-TEST_CASE("a document records edits in order", "[bakegraph]") {
-	const Document document = Simple();
+TEST_CASE("a document records edits unchecked and undo drops only the last", "[bakegraph]") {
+	{
+		const Document document = Simple();
 
-	REQUIRE(document.Count() == 5);
-	CHECK(document.Operations()[0].Kind == OperationKind::AddBuiltin);
-	CHECK(document.Operations()[4].Kind == OperationKind::Connect);
+		REQUIRE(document.Count() == 5);
+		CHECK(document.Operations()[0].Kind == OperationKind::AddBuiltin);
+		CHECK(document.Operations()[4].Kind == OperationKind::Connect);
 
-	// Wires are not nodes, so positions count three.
-	CHECK(document.NodeCount() == 3);
-}
+		// Wires are not nodes, so positions count three.
+		CHECK(document.NodeCount() == 3);
+	}
+	{
+		Document document = Simple();
 
-TEST_CASE("undo drops the last edit and nothing else", "[bakegraph]") {
-	Document document = Simple();
+		REQUIRE(document.Undo());
+		CHECK(document.Count() == 4);
+		CHECK(document.NodeCount() == 3);
 
-	REQUIRE(document.Undo());
-	CHECK(document.Count() == 4);
-	CHECK(document.NodeCount() == 3);
+		// **The whole of undo, and the reason the log is the document.** There is no
+		// inverse operation to write and no state to unwind - the graph is whatever
+		// replaying what is left produces.
+		CHECK(document.Operations().back().Kind == OperationKind::Connect);
+	}
+	{
+		Document document;
+		CHECK_FALSE(document.Undo());
+		CHECK(document.Count() == 0);
+	}
+	{
+		// An editor lets somebody wire two nodes and then delete one, so a record
+		// that refused mid-edit would be a panel nobody could use in the order
+		// people work in. Being wrong is `Build`'s business.
+		Document document;
+		document.Record(Wire(9, 12));
 
-	// **The whole of undo, and the reason the log is the document.** There is no
-	// inverse operation to write and no state to unwind - the graph is whatever
-	// replaying what is left produces.
-	CHECK(document.Operations().back().Kind == OperationKind::Connect);
-}
-
-TEST_CASE("undo on an empty document is refused rather than wrapping", "[bakegraph]") {
-	Document document;
-	CHECK_FALSE(document.Undo());
-	CHECK(document.Count() == 0);
-}
-
-TEST_CASE("recording validates nothing", "[bakegraph]") {
-	// An editor lets somebody wire two nodes and then delete one, so a record
-	// that refused mid-edit would be a panel nobody could use in the order
-	// people work in. Being wrong is `Build`'s business.
-	Document document;
-	document.Record(Wire(9, 12));
-
-	CHECK(document.Count() == 1);
+		CHECK(document.Count() == 1);
+	}
 }
 
 // --- building ----------------------------------------------------------------
@@ -230,116 +229,115 @@ TEST_CASE("every operation kind round trips", "[bakegraph]") {
 	CHECK(reloaded.Operations()[14].To == 6);
 }
 
-TEST_CASE("a name holding a newline cannot forge an operation", "[bakegraph]") {
-	// The attack this escaping exists for: an asset named with a newline and a
-	// `write` after it would otherwise add a node nobody asked for.
-	Document document;
-	document.Record(Builtin("cube\nwrite \"stolen.amesh\""));
+TEST_CASE("names are escaped so they round trip and cannot forge an operation", "[bakegraph]") {
+	{
+		// The attack this escaping exists for: an asset named with a newline and a
+		// `write` after it would otherwise add a node nobody asked for.
+		Document document;
+		document.Record(Builtin("cube\nwrite \"stolen.amesh\""));
 
-	Document reloaded;
-	std::string offender;
-	REQUIRE(Read(Write(document), reloaded, offender) == DocumentStatus::Ok);
+		Document reloaded;
+		std::string offender;
+		REQUIRE(Read(Write(document), reloaded, offender) == DocumentStatus::Ok);
 
-	REQUIRE(reloaded.Count() == 1);
-	CHECK(reloaded.Operations()[0].Text == "cube\nwrite \"stolen.amesh\"");
+		REQUIRE(reloaded.Count() == 1);
+		CHECK(reloaded.Operations()[0].Text == "cube\nwrite \"stolen.amesh\"");
+	}
+	{
+		Document document;
+		document.Record(WriteNode("a\\b\"c\td"));
+
+		Document reloaded;
+		std::string offender;
+		REQUIRE(Read(Write(document), reloaded, offender) == DocumentStatus::Ok);
+		CHECK(reloaded.Operations()[0].Text == "a\\b\"c\td");
+	}
 }
 
-TEST_CASE("names holding quotes, tabs and backslashes round trip", "[bakegraph]") {
-	Document document;
-	document.Record(WriteNode("a\\b\"c\td"));
+TEST_CASE("malformed text is refused, quoting the line, rather than defaulted", "[bakegraph]") {
+	{
+		Document document;
+		std::string offender;
 
-	Document reloaded;
-	std::string offender;
-	REQUIRE(Read(Write(document), reloaded, offender) == DocumentStatus::Ok);
-	CHECK(reloaded.Operations()[0].Text == "a\\b\"c\td");
+		CHECK(Read("builtin \"cube\"\n", document, offender) == DocumentStatus::Malformed);
+		CHECK(Read("", document, offender) == DocumentStatus::Malformed);
+		CHECK(Read("bakegraph 2\n", document, offender) == DocumentStatus::Malformed);
+	}
+	{
+		Document document;
+		std::string offender;
+
+		CHECK(Read("bakegraph 1\nexplode 3\n", document, offender) == DocumentStatus::Malformed);
+		CHECK(offender == "explode 3");
+	}
+	{
+		Document document;
+		std::string offender;
+
+		CHECK(Read("bakegraph 1\nfit later\n", document, offender) == DocumentStatus::Malformed);
+		CHECK(Read("bakegraph 1\nresize 256\n", document, offender) == DocumentStatus::Malformed);
+		CHECK(Read("bakegraph 1\nconnect 1\n", document, offender) == DocumentStatus::Malformed);
+		CHECK(Read("bakegraph 1\nscale 1 2\n", document, offender) == DocumentStatus::Malformed);
+	}
+	{
+		// Accepting it would bake something other than what was written.
+		Document document;
+		std::string offender;
+
+		CHECK(Read("bakegraph 1\nresize 256 128 64\n", document, offender) == DocumentStatus::Malformed);
+		CHECK(offender == "resize 256 128 64");
+	}
+	{
+		Document document;
+		std::string offender;
+
+		CHECK(Read("bakegraph 1\nbuiltin \"cube\n", document, offender) == DocumentStatus::Malformed);
+	}
+	{
+		// One spelling per name, so `Read(Write(d))` cannot be ambiguous.
+		Document document;
+		std::string offender;
+
+		CHECK(Read("bakegraph 1\nbuiltin \"cu\\qbe\"\n", document, offender) == DocumentStatus::Malformed);
+	}
+	{
+		Document document;
+		std::string offender;
+
+		CHECK(
+			Read("bakegraph 1\nbuiltin \"cube\"\nexplode\n", document, offender) == DocumentStatus::Malformed
+		);
+
+		// One good line was read before the bad one. A caller that ignored the
+		// status would otherwise build half a pipeline and publish it.
+		CHECK(document.Count() == 1);
+	}
 }
 
-TEST_CASE("text with no header is refused", "[bakegraph]") {
-	Document document;
-	std::string offender;
+TEST_CASE("reading replaces the document, skips blank lines and round trips an empty one", "[bakegraph]") {
+	{
+		Document document = Simple();
+		std::string offender;
 
-	CHECK(Read("builtin \"cube\"\n", document, offender) == DocumentStatus::Malformed);
-	CHECK(Read("", document, offender) == DocumentStatus::Malformed);
-	CHECK(Read("bakegraph 2\n", document, offender) == DocumentStatus::Malformed);
-}
+		REQUIRE(Read("bakegraph 1\nbuiltin \"cube\"\n", document, offender) == DocumentStatus::Ok);
+		CHECK(document.Count() == 1);
+	}
+	{
+		const Document document;
+		CHECK(Write(document) == "bakegraph 1\n");
 
-TEST_CASE("an unknown operation is refused and quotes the line", "[bakegraph]") {
-	Document document;
-	std::string offender;
+		Document reloaded;
+		std::string offender;
+		CHECK(Read(Write(document), reloaded, offender) == DocumentStatus::Ok);
+		CHECK(reloaded.Count() == 0);
+	}
+	{
+		Document document;
+		std::string offender;
 
-	CHECK(Read("bakegraph 1\nexplode 3\n", document, offender) == DocumentStatus::Malformed);
-	CHECK(offender == "explode 3");
-}
-
-TEST_CASE("a malformed number is refused rather than defaulted", "[bakegraph]") {
-	Document document;
-	std::string offender;
-
-	CHECK(Read("bakegraph 1\nfit later\n", document, offender) == DocumentStatus::Malformed);
-	CHECK(Read("bakegraph 1\nresize 256\n", document, offender) == DocumentStatus::Malformed);
-	CHECK(Read("bakegraph 1\nconnect 1\n", document, offender) == DocumentStatus::Malformed);
-	CHECK(Read("bakegraph 1\nscale 1 2\n", document, offender) == DocumentStatus::Malformed);
-}
-
-TEST_CASE("trailing text on a line is refused", "[bakegraph]") {
-	// Accepting it would bake something other than what was written.
-	Document document;
-	std::string offender;
-
-	CHECK(Read("bakegraph 1\nresize 256 128 64\n", document, offender) == DocumentStatus::Malformed);
-	CHECK(offender == "resize 256 128 64");
-}
-
-TEST_CASE("an unterminated quote is refused", "[bakegraph]") {
-	Document document;
-	std::string offender;
-
-	CHECK(Read("bakegraph 1\nbuiltin \"cube\n", document, offender) == DocumentStatus::Malformed);
-}
-
-TEST_CASE("an escape nothing writes is refused", "[bakegraph]") {
-	// One spelling per name, so `Read(Write(d))` cannot be ambiguous.
-	Document document;
-	std::string offender;
-
-	CHECK(Read("bakegraph 1\nbuiltin \"cu\\qbe\"\n", document, offender) == DocumentStatus::Malformed);
-}
-
-TEST_CASE("reading clears whatever the document held", "[bakegraph]") {
-	Document document = Simple();
-	std::string offender;
-
-	REQUIRE(Read("bakegraph 1\nbuiltin \"cube\"\n", document, offender) == DocumentStatus::Ok);
-	CHECK(document.Count() == 1);
-}
-
-TEST_CASE("a refused read leaves nothing half-parsed", "[bakegraph]") {
-	Document document;
-	std::string offender;
-
-	CHECK(Read("bakegraph 1\nbuiltin \"cube\"\nexplode\n", document, offender) == DocumentStatus::Malformed);
-
-	// One good line was read before the bad one. A caller that ignored the
-	// status would otherwise build half a pipeline and publish it.
-	CHECK(document.Count() == 1);
-}
-
-TEST_CASE("an empty document round trips to a header and nothing else", "[bakegraph]") {
-	const Document document;
-	CHECK(Write(document) == "bakegraph 1\n");
-
-	Document reloaded;
-	std::string offender;
-	CHECK(Read(Write(document), reloaded, offender) == DocumentStatus::Ok);
-	CHECK(reloaded.Count() == 0);
-}
-
-TEST_CASE("blank lines are skipped rather than refused", "[bakegraph]") {
-	Document document;
-	std::string offender;
-
-	REQUIRE(Read("bakegraph 1\n\nbuiltin \"cube\"\n\n", document, offender) == DocumentStatus::Ok);
-	CHECK(document.Count() == 1);
+		REQUIRE(Read("bakegraph 1\n\nbuiltin \"cube\"\n\n", document, offender) == DocumentStatus::Ok);
+		CHECK(document.Count() == 1);
+	}
 }
 
 TEST_CASE("every status and operation kind has a description", "[bakegraph]") {
@@ -401,77 +399,78 @@ TEST_CASE("a set round trips and orders its names by text", "[bakegraph]") {
 	CHECK(Write(set).find(operations) != std::string::npos);
 }
 
-TEST_CASE("setting a name twice replaces rather than appends", "[bakegraph]") {
-	// Saving over a pipeline is what "save" means; a duplicate is only a
-	// mistake inside one graph.
-	PipelineSet set;
-	REQUIRE(set.Set(Name("main"), Simple()));
-	REQUIRE(set.Set(Name("main"), Document()));
-
-	REQUIRE(set.Count() == 1);
-	REQUIRE(set.Find(Name("main")) != nullptr);
-	CHECK(set.Find(Name("main"))->Count() == 0);
-
-	CHECK(set.Remove(Name("main")));
-	CHECK_FALSE(set.Remove(Name("main")));
-	CHECK(set.Find(Name("main")) == nullptr);
-	CHECK(set.Count() == 0);
-}
-
 TEST_CASE("a set finds, replaces and removes many text-sorted names", "[bakegraph]") {
-	// Names arrive in editor order, while lookup and writing follow text order.
-	// Each tag travels with its name through replacement and erasure, which
-	// catches the parallel vectors losing their shared index.
-	PipelineSet set;
-	const std::vector<std::pair<std::string, float>> pipelines{
-		{"zebra", 1.0f},
-		{"alpha", 2.0f},
-		{"marble", 3.0f},
-		{"brick", 4.0f},
-		{"quartz", 5.0f},
-		{"cedar", 6.0f},
-		{"yellow", 7.0f},
-		{"denim", 8.0f},
-		{"violet", 9.0f},
-		{"ember", 10.0f},
-	};
-	for (const auto &[text, tag] : pipelines) {
-		REQUIRE(set.Set(Name(text), Tagged(tag)));
-	}
-
-	REQUIRE(set.Count() == pipelines.size());
-	for (const auto &[text, tag] : pipelines) {
-		const Document *document = set.Find(Name(text));
-		REQUIRE(document != nullptr);
-		REQUIRE(document->Count() == 1);
-		CHECK(document->Operations()[0].Number == tag);
-	}
-	for (size_t index = 1; index < set.Names().size(); ++index) {
-		CHECK(set.Names()[index - 1].Text() < set.Names()[index].Text());
-	}
-	CHECK(set.Find(Name("bamboo")) == nullptr);
-
-	REQUIRE(set.Set(Name("marble"), Tagged(30.0f)));
-	REQUIRE(set.Find(Name("marble")) != nullptr);
-	CHECK(set.Find(Name("marble"))->Operations()[0].Number == 30.0f);
-	CHECK(set.Count() == pipelines.size());
-
-	for (const std::string_view text : {"alpha", "marble", "yellow", "zebra"}) {
-		REQUIRE(set.Remove(Name(text)));
-		CHECK(set.Find(Name(text)) == nullptr);
-	}
-	CHECK_FALSE(set.Remove(Name("missing")));
-	CHECK(set.Count() == pipelines.size() - 4);
-	for (const auto &[text, tag] : pipelines) {
-		if (text == "alpha" || text == "marble" || text == "yellow" || text == "zebra") {
-			continue;
+	{
+		// Names arrive in editor order, while lookup and writing follow text order.
+		// Each tag travels with its name through replacement and erasure, which
+		// catches the parallel vectors losing their shared index.
+		PipelineSet set;
+		const std::vector<std::pair<std::string, float>> pipelines{
+			{"zebra", 1.0f},
+			{"alpha", 2.0f},
+			{"marble", 3.0f},
+			{"brick", 4.0f},
+			{"quartz", 5.0f},
+			{"cedar", 6.0f},
+			{"yellow", 7.0f},
+			{"denim", 8.0f},
+			{"violet", 9.0f},
+			{"ember", 10.0f},
+		};
+		for (const auto &[text, tag] : pipelines) {
+			REQUIRE(set.Set(Name(text), Tagged(tag)));
 		}
-		const Document *document = set.Find(Name(text));
-		REQUIRE(document != nullptr);
-		CHECK(document->Operations()[0].Number == tag);
+
+		REQUIRE(set.Count() == pipelines.size());
+		for (const auto &[text, tag] : pipelines) {
+			const Document *document = set.Find(Name(text));
+			REQUIRE(document != nullptr);
+			REQUIRE(document->Count() == 1);
+			CHECK(document->Operations()[0].Number == tag);
+		}
+		for (size_t index = 1; index < set.Names().size(); ++index) {
+			CHECK(set.Names()[index - 1].Text() < set.Names()[index].Text());
+		}
+		CHECK(set.Find(Name("bamboo")) == nullptr);
+
+		REQUIRE(set.Set(Name("marble"), Tagged(30.0f)));
+		REQUIRE(set.Find(Name("marble")) != nullptr);
+		CHECK(set.Find(Name("marble"))->Operations()[0].Number == 30.0f);
+		CHECK(set.Count() == pipelines.size());
+
+		for (const std::string_view text : {"alpha", "marble", "yellow", "zebra"}) {
+			REQUIRE(set.Remove(Name(text)));
+			CHECK(set.Find(Name(text)) == nullptr);
+		}
+		CHECK_FALSE(set.Remove(Name("missing")));
+		CHECK(set.Count() == pipelines.size() - 4);
+		for (const auto &[text, tag] : pipelines) {
+			if (text == "alpha" || text == "marble" || text == "yellow" || text == "zebra") {
+				continue;
+			}
+			const Document *document = set.Find(Name(text));
+			REQUIRE(document != nullptr);
+			CHECK(document->Operations()[0].Number == tag);
+		}
+		for (size_t index = 1; index < set.Names().size(); ++index) {
+			CHECK(set.Names()[index - 1].Text() < set.Names()[index].Text());
+		}
 	}
-	for (size_t index = 1; index < set.Names().size(); ++index) {
-		CHECK(set.Names()[index - 1].Text() < set.Names()[index].Text());
+	{
+		// Saving over a pipeline is what "save" means; a duplicate is only a
+		// mistake inside one graph.
+		PipelineSet set;
+		REQUIRE(set.Set(Name("main"), Simple()));
+		REQUIRE(set.Set(Name("main"), Document()));
+
+		REQUIRE(set.Count() == 1);
+		REQUIRE(set.Find(Name("main")) != nullptr);
+		CHECK(set.Find(Name("main"))->Count() == 0);
+
+		CHECK(set.Remove(Name("main")));
+		CHECK_FALSE(set.Remove(Name("main")));
+		CHECK(set.Find(Name("main")) == nullptr);
+		CHECK(set.Count() == 0);
 	}
 }
 
@@ -502,55 +501,57 @@ TEST_CASE("a large set keeps document associations through binary lookup", "[bak
 	CHECK(set.Count() == 4095);
 }
 
-TEST_CASE("an unnamed pipeline is refused, in memory and in text", "[bakegraph]") {
-	// A pipeline this cannot name is a pipeline it cannot write back.
-	PipelineSet set;
-	CHECK_FALSE(set.Set(Name(""), Simple()));
-	CHECK(set.Count() == 0);
+TEST_CASE(
+	"a set refuses unnamed, unknown-kind and headless pipelines and writes an empty set as a header",
+	"[bakegraph]"
+) {
+	{
+		// A pipeline this cannot name is a pipeline it cannot write back.
+		PipelineSet set;
+		CHECK_FALSE(set.Set(Name(""), Simple()));
+		CHECK(set.Count() == 0);
 
-	std::string offender;
-	CHECK(Read("bakegraph 1\npipeline \"\"\n", set, offender) == DocumentStatus::Malformed);
-	CHECK(offender == "pipeline \"\"");
-}
+		std::string offender;
+		CHECK(Read("bakegraph 1\npipeline \"\"\n", set, offender) == DocumentStatus::Malformed);
+		CHECK(offender == "pipeline \"\"");
+	}
+	{
+		// **The load-time validation the split was taken to keep.** A newer editor's
+		// `bevel` is indistinguishable from a typo - the vocabulary is a closed list
+		// - so the text is refused here and the caller decides what that costs. For
+		// a world document it costs the pipelines and not the world; see
+		// `game::ReadAssetPipelines`.
+		PipelineSet set;
+		std::string offender;
 
-TEST_CASE("a pipeline naming a node kind this build lacks is refused", "[bakegraph]") {
-	// **The load-time validation the split was taken to keep.** A newer editor's
-	// `bevel` is indistinguishable from a typo - the vocabulary is a closed list
-	// - so the text is refused here and the caller decides what that costs. For
-	// a world document it costs the pipelines and not the world; see
-	// `game::ReadAssetPipelines`.
-	PipelineSet set;
-	std::string offender;
+		CHECK(
+			Read("bakegraph 1\npipeline \"main\"\nbuiltin \"engine.Cube\"\nnode bevel\n", set, offender) ==
+			DocumentStatus::Malformed
+		);
+		CHECK(offender == "node bevel");
+	}
+	{
+		// A set is not a document with extra parts. An operation belonging to no
+		// named pipeline is a file somebody hand-edited into a shape this cannot
+		// represent, and accepting it would silently drop those operations on the
+		// next save.
+		PipelineSet set;
+		std::string offender;
 
-	CHECK(
-		Read("bakegraph 1\npipeline \"main\"\nbuiltin \"engine.Cube\"\nnode bevel\n", set, offender) ==
-		DocumentStatus::Malformed
-	);
-	CHECK(offender == "node bevel");
-}
+		CHECK(Read("bakegraph 1\nbuiltin \"engine.Cube\"\n", set, offender) == DocumentStatus::Malformed);
+		CHECK(offender == "builtin \"engine.Cube\"");
 
-TEST_CASE("operations before the first pipeline line are refused", "[bakegraph]") {
-	// A set is not a document with extra parts. An operation belonging to no
-	// named pipeline is a file somebody hand-edited into a shape this cannot
-	// represent, and accepting it would silently drop those operations on the
-	// next save.
-	PipelineSet set;
-	std::string offender;
-
-	CHECK(Read("bakegraph 1\nbuiltin \"engine.Cube\"\n", set, offender) == DocumentStatus::Malformed);
-	CHECK(offender == "builtin \"engine.Cube\"");
-
-	CHECK(Read("pipeline \"main\"\n", set, offender) == DocumentStatus::Malformed);
-	CHECK(Read("bakegraph 1\n", set, offender) == DocumentStatus::Ok);
-	CHECK(set.Count() == 0);
-}
-
-TEST_CASE("an empty set writes a header and nothing else", "[bakegraph]") {
-	// **What a world with no pipelines must cost, and it is zero.** `game` skips
-	// the element entirely for an empty set, so this is only the format's half
-	// of that promise.
-	const PipelineSet set;
-	CHECK(Write(set) == "bakegraph 1\n");
+		CHECK(Read("pipeline \"main\"\n", set, offender) == DocumentStatus::Malformed);
+		CHECK(Read("bakegraph 1\n", set, offender) == DocumentStatus::Ok);
+		CHECK(set.Count() == 0);
+	}
+	{
+		// **What a world with no pipelines must cost, and it is zero.** `game` skips
+		// the element entirely for an empty set, so this is only the format's half
+		// of that promise.
+		const PipelineSet set;
+		CHECK(Write(set) == "bakegraph 1\n");
+	}
 }
 
 TEST_CASE("every node kind ordinal maps to one text id and back", "[bakegraph][document]") {
