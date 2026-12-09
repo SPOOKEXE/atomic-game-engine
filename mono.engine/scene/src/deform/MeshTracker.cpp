@@ -905,7 +905,7 @@ namespace engine::scene {
 		constexpr ecs::PropertyDoc TRIANGLE_PROPERTY_DOCS[] = {
 			{"Triangle", "Index of the tracked triangle in the MeshTracker's mesh."},
 			{"Weights", "Barycentric weights of the spot on the triangle, normalised on read."},
-			{"NormalOffset", "How far the point is lifted off the surface along its normal, in studs."},
+			{"NormalOffset", "How far the point is lifted off the surface along its normal, in metres."},
 			{"Position", "Where the point is now, in world space, read-only."},
 			{"Normal", "The surface normal there now, in world space, read-only."},
 			{"Frame", "A frame at Position whose up vector is Normal, read-only."},

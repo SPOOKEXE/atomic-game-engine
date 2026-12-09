@@ -101,30 +101,29 @@ namespace engine::scene {
 			)
 		);
 
-		constexpr ecs::PropertyDoc INERTIA_PROPERTY_DOCS[] =
-			{
-				{"WorldInertia",
-				 "How much of the body's motion through the world the simulation feels, 0 carried along to 1 "
-				 "full inertia."},
-				{"WorldSpeedLimit",
-				 "Body speed, in studs per second, past which the motion is carried rigidly; 0 is no limit."},
-				{"WorldRotationLimit",
-				 "Body turn rate, in degrees per second, past which the turn is carried rigidly; 0 is no "
-				 "limit."},
-				{"LocalInertia",
-				 "How much of the body's motion relative to its root (a swinging limb) is felt, 0 none to 1 "
-				 "all."},
-				{"CentrifugalScale",
-				 "Share of the outward pull of a rigidly carried turn that is added back, 0 none to 1 all."},
-				{"ParticleSpeedLimit", "Speed no particle may exceed, in studs per second; 0 is no limit."},
-				{"TeleportDistance",
-				 "A step moving the body further than this, in studs, is a teleport; 0 never."},
-				{"TeleportRotation",
-				 "A step turning the body further than this, in degrees, is a teleport; 0 never."},
-				{"TeleportMode",
-				 "What a teleport does: None feels it, Keep carries the simulation along, Reset restarts at "
-				 "rest."},
-			};
+		constexpr ecs::PropertyDoc INERTIA_PROPERTY_DOCS[] = {
+			{"WorldInertia",
+			 "How much of the body's motion through the world the simulation feels, 0 carried along to 1 "
+			 "full inertia."},
+			{"WorldSpeedLimit",
+			 "Body speed, in metres per second, past which the motion is carried rigidly; 0 is no limit."},
+			{"WorldRotationLimit",
+			 "Body turn rate, in degrees per second, past which the turn is carried rigidly; 0 is no "
+			 "limit."},
+			{"LocalInertia",
+			 "How much of the body's motion relative to its root (a swinging limb) is felt, 0 none to 1 "
+			 "all."},
+			{"CentrifugalScale",
+			 "Share of the outward pull of a rigidly carried turn that is added back, 0 none to 1 all."},
+			{"ParticleSpeedLimit", "Speed no particle may exceed, in metres per second; 0 is no limit."},
+			{"TeleportDistance",
+			 "A step moving the body further than this, in metres, is a teleport; 0 never."},
+			{"TeleportRotation",
+			 "A step turning the body further than this, in degrees, is a teleport; 0 never."},
+			{"TeleportMode",
+			 "What a teleport does: None feels it, Keep carries the simulation along, Reset restarts at "
+			 "rest."},
+		};
 		ecs::Classes::Document(owner, INERTIA_PROPERTY_DOCS);
 	}
 
@@ -142,9 +141,9 @@ namespace engine::scene {
 		constexpr ecs::PropertyDoc CLOTH_LIMIT_PROPERTY_DOCS[] = {
 			{"MaxDistance", "Studs a vertex may move from its animated place; 0 is no limit."},
 			{"BackstopDistance",
-			 "How far behind each vertex, along its animated normal, the backstop sphere sits, in studs."},
+			 "How far behind each vertex, along its animated normal, the backstop sphere sits, in metres."},
 			{"BackstopRadius",
-			 "Radius of the sphere behind each vertex that it stays outside of, in studs; 0 for none."},
+			 "Radius of the sphere behind each vertex that it stays outside of, in metres; 0 for none."},
 			{"WeightAttribute",
 			 "Mesh attribute channel, 0 to 3, read per vertex as move, max distance, backstop and friction "
 			 "scales; -1 for none."},
@@ -152,7 +151,7 @@ namespace engine::scene {
 			 "Order among cloths sharing a Body: lower layers step first and are surfaces for higher ones."},
 			{"LayerCoupling", "How much this layer pushes back on the layer under it, 0 to 1."},
 			{"ProxyEdge",
-			 "Simulate a mesh reduced until no edge is shorter than this, in studs; 0 simulates the drawn "
+			 "Simulate a mesh reduced until no edge is shorter than this, in metres; 0 simulates the drawn "
 			 "mesh."},
 		};
 		ecs::Classes::Document(owner, CLOTH_LIMIT_PROPERTY_DOCS);
@@ -176,9 +175,9 @@ namespace engine::scene {
 		constexpr ecs::PropertyDoc COLLIDER_PROPERTY_DOCS[] = {
 			{"Shape", "Sphere, Capsule, Box, or Plane (the half-space below the frame's up vector)."},
 			{"Offset", "Where the shape sits in its parent's frame; a capsule runs along its up vector."},
-			{"Size", "A box's full size, in studs."},
-			{"Radius", "A sphere's or capsule's radius, in studs."},
-			{"Length", "A capsule's length between its two cap centres, in studs."},
+			{"Size", "A box's full size, in metres."},
+			{"Radius", "A sphere's or capsule's radius, in metres."},
+			{"Length", "A capsule's length between its two cap centres, in metres."},
 			{"Group", "Name a deformable's ColliderGroup uses to pick this collider."},
 			{"Enabled", "Whether deformables collide with this shape."},
 		};

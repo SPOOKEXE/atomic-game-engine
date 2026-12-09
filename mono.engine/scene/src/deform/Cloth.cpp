@@ -103,11 +103,11 @@ namespace engine::scene {
 		TagDeclaredProperties(group, core::Name("Physics"));
 
 		constexpr ecs::PropertyDoc GROUP_PROPERTY_DOCS[] = {
-			{"Gravity", "Acceleration on every particle, in studs per second squared."},
-			{"Wind", "Air velocity, in studs per second, that WindDrag carries the cloth toward."},
+			{"Gravity", "Acceleration on every particle, in metres per second squared."},
+			{"Wind", "Air velocity, in metres per second, that WindDrag carries the cloth toward."},
 			{"WindDrag", "How strongly cloth is carried toward the wind's speed, per second."},
 			{"Damping", "Share of velocity kept per second, 0 to 1."},
-			{"Thickness", "Distance kept from parts and, with SelfCollision, from itself, in studs."},
+			{"Thickness", "Distance kept from parts and, with SelfCollision, from itself, in metres."},
 			{"Friction", "Friction against what the cloth touches, 0 to 1."},
 			{"Substeps", "Simulation steps per frame."},
 			{"Iterations", "Constraint solver passes per substep."},
@@ -154,8 +154,8 @@ namespace engine::scene {
 		constexpr ecs::PropertyDoc LATTICE_PROPERTY_DOCS[] = {
 			{"CFrame",
 			 "Where the lattice is built: a grid in this frame's XY plane, centred on its position."},
-			{"Width", "Width of the grid along X, in studs."},
-			{"Height", "Height of the grid along Y, in studs."},
+			{"Width", "Width of the grid along X, in metres."},
+			{"Height", "Height of the grid along Y, in metres."},
 			{"Columns", "Particles across the grid, clamped to 2 to 256 when built."},
 			{"Rows", "Particles up the grid, clamped to 2 to 256 when built."},
 			{"Mass", "Total mass, spread evenly over the particles."},

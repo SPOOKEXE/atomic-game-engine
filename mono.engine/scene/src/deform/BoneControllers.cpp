@@ -643,7 +643,7 @@ namespace engine::scene {
 			{"Target", "What the chain's tip reaches for: a part, attachment, bone or tracked mesh point."},
 			{"Pole", "What the chain's middle bends toward."},
 			{"Weight", "Blend from the animated pose, 0, to the full solve, 1."},
-			{"Tolerance", "Distance from the tip to Target, in studs, at which Fabrik and Ccd stop early."},
+			{"Tolerance", "Distance from the tip to Target, in metres, at which Fabrik and Ccd stop early."},
 			{"Iterations", "Most solver passes per solve for Fabrik and Ccd."},
 			{"Solver", "TwoBone for a chain of exactly three joints, or Fabrik or Ccd for any length."},
 			{"AutoTick", "Solve every presented frame; off solves only when a script calls Solve."},
@@ -690,7 +690,7 @@ namespace engine::scene {
 		TagDeclaredProperties(spring, core::Name("Animation"));
 
 		constexpr ecs::PropertyDoc SPRING_PROPERTY_DOCS[] = {
-			{"Gravity", "Acceleration the joints sag under, in studs per second squared, in world space."},
+			{"Gravity", "Acceleration the joints sag under, in metres per second squared, in world space."},
 			{"Stiffness", "How hard each joint is pulled to its animated place, 0 to 1."},
 			{"Damping", "Share of a joint's velocity lost each tick, 0 to 1."},
 			{"AngleLimit", "Degrees a bone may turn from its animated direction; 0 is no limit."},

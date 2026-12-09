@@ -932,13 +932,13 @@ namespace engine::gui {
 
 		constexpr ecs::PropertyDoc SURFACE_GUI_PROPERTY_DOCS[] = {
 			{"Adornee", "Part it is drawn on; empty uses the parent."},
-			{"PixelsPerStud", "Canvas pixels per stud when SizingMode is PixelsPerStud."},
+			{"PixelsPerStud", "Canvas pixels per metre when SizingMode is PixelsPerStud."},
 			{"CanvasSize", "Canvas size, in pixels, when SizingMode is FixedSize."},
 			{"AlwaysOnTop", "Draws over geometry in front of it."},
 			{"LightInfluence", "How much scene lighting tints it, 0 fullbright to 1 fully lit."},
 			{"Brightness", "Multiplier on the fullbright part of the colour."},
-			{"ZOffset", "Extra distance the canvas floats off the face, in studs."},
-			{"MaxDistance", "Beyond this many studs from the camera it is not drawn; 0 means no limit."},
+			{"ZOffset", "Extra distance the canvas floats off the face, in metres."},
+			{"MaxDistance", "Beyond this many metres from the camera it is not drawn; 0 means no limit."},
 			{"ClipsDescendants", "Cuts what the subtree draws to the canvas."},
 			{"Active", "Whether a pointer in the world can land on it."},
 			{"Face", "Which face of the part it is on."},
@@ -948,9 +948,9 @@ namespace engine::gui {
 		constexpr ecs::PropertyDoc BILLBOARD_GUI_PROPERTY_DOCS[] = {
 			{"Adornee", "Part it hangs off; empty uses the parent."},
 			{"PlayerToHideFrom", "Player who does not see it; empty shows it to everyone."},
-			{"Size", "Billboard size; scale is in studs and offset in pixels."},
-			{"StudsOffset", "Offset in the camera's own axes, in studs."},
-			{"StudsOffsetWorldSpace", "Offset in world axes, in studs."},
+			{"Size", "Billboard size; scale is in metres and offset in pixels."},
+			{"StudsOffset", "Offset in the camera's own axes, in metres."},
+			{"StudsOffsetWorldSpace", "Offset in world axes, in metres."},
 			{"ExtentsOffset", "Offset in multiples of the adornee's size, in the adornee's axes."},
 			{"ExtentsOffsetWorldSpace", "Offset in multiples of the adornee's size, in world axes."},
 			{"SizeOffset",
@@ -958,13 +958,13 @@ namespace engine::gui {
 			{"AlwaysOnTop", "Draws over geometry in front of it."},
 			{"LightInfluence", "How much scene lighting tints it, 0 fullbright to 1 fully lit."},
 			{"Brightness", "Multiplier on the fullbright part of the colour."},
-			{"MaxDistance", "Beyond this many studs from the camera it is not drawn; 0 means no limit."},
+			{"MaxDistance", "Beyond this many metres from the camera it is not drawn; 0 means no limit."},
 			{"DistanceStep",
-			 "Rounds the distance used for sizing to this many studs, so size changes in steps."},
+			 "Rounds the distance used for sizing to this many metres, so size changes in steps."},
 			{"ClipsDescendants", "Cuts what the subtree draws to the canvas."},
 			{"Active", "Whether a pointer in the world can land on it."},
 			{"CurrentDistance",
-			 "Distance from the camera that last placed it, in studs; 0 before any did. Read-only."},
+			 "Distance from the camera that last placed it, in metres; 0 before any did. Read-only."},
 		};
 
 		constexpr ecs::PropertyDoc UI_PADDING_PROPERTY_DOCS[] = {
@@ -1123,7 +1123,7 @@ namespace engine::gui {
 
 		// On SelectionBox and SelectionSphere alike.
 		constexpr ecs::PropertyDoc SELECTION_OUTLINE_PROPERTY_DOCS[] = {
-			{"LineThickness", "Width of the outline lines, in studs."},
+			{"LineThickness", "Width of the outline lines, in metres."},
 			{"SurfaceColor3", "Colour of the filled faces."},
 			{"SurfaceTransparency", "How see-through the filled faces are; 1, the default, omits them."},
 		};
@@ -1135,28 +1135,28 @@ namespace engine::gui {
 		};
 
 		constexpr ecs::PropertyDoc BOX_HANDLE_PROPERTY_DOCS[] = {
-			{"Size", "Full width, height and depth, in studs."},
+			{"Size", "Full width, height and depth, in metres."},
 		};
 
 		constexpr ecs::PropertyDoc SPHERE_HANDLE_PROPERTY_DOCS[] = {
-			{"Radius", "Radius, in studs."},
+			{"Radius", "Radius, in metres."},
 		};
 
 		constexpr ecs::PropertyDoc CYLINDER_HANDLE_PROPERTY_DOCS[] = {
-			{"Radius", "Outer radius, in studs."},
-			{"InnerRadius", "Inner radius, in studs; 0 makes it solid."},
-			{"Height", "Length along its local Z axis, in studs."},
+			{"Radius", "Outer radius, in metres."},
+			{"InnerRadius", "Inner radius, in metres; 0 makes it solid."},
+			{"Height", "Length along its local Z axis, in metres."},
 			{"Angle", "How much of the circle is drawn, in degrees."},
 		};
 
 		constexpr ecs::PropertyDoc LINE_HANDLE_PROPERTY_DOCS[] = {
-			{"Length", "Length along its local Z axis, in studs."},
+			{"Length", "Length along its local Z axis, in metres."},
 			{"Thickness", "Width of the drawn line."},
 		};
 
 		constexpr ecs::PropertyDoc CONE_HANDLE_PROPERTY_DOCS[] = {
-			{"Height", "Length from base to tip, in studs."},
-			{"Radius", "Radius of the base, in studs."},
+			{"Height", "Length from base to tip, in metres."},
+			{"Radius", "Radius of the base, in metres."},
 			{"Hollow", "Leaves off the base cap."},
 		};
 
