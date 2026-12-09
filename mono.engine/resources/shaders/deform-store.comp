@@ -1,0 +1,41 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Post-skin stage, last pass: each drawn vertex back into the instance's mesh
+// space (the inverse of `opaque.vert`'s instance transform), with its normal
+// and four attribute channels, into this part's rows of the frame's deformed
+// draw buffer, which every pass reads in place of skinning. Mesh space rather
+// than world space, so a portal copy of the part, drawn through its own
+// instance row, is deformed too. `Slots.x` is the part's first row.
+
+layout(local_size_x = 64) in;
+
+#include "deform-common.glsl"
+
+layout(set = 0, binding = 2, std430) readonly buffer Deformed {
+	vec4 rows[];
+} deformed;
+layout(set = 0, binding = 3, std430) readonly buffer Attributes {
+	vec4 rows[];
+} attributes;
+
+layout(set = 1, binding = 0, std430) buffer Draw {
+	vec4 rows[];
+} draw;
+
+void main() {
+	uint vertex = gl_GlobalInvocationID.x;
+	if (vertex >= deform.Counts.x) return;
+	vec4 inverse = ConjugateQuaternion(deform.Rotation);
+	vec3 scale = deform.Scale.xyz;
+	bvec3 usable = greaterThan(scale * scale, vec3(1e-12));
+	vec3 safeScale = mix(vec3(1.0), scale, usable);
+	vec3 position = RotateByQuaternion(inverse, deformed.rows[vertex * 3u].xyz - deform.Position.xyz) / safeScale;
+	// The shader takes a mesh normal to the world as R (n / scale); this undoes it.
+	vec3 normal = RotateByQuaternion(inverse, deformed.rows[vertex * 3u + 1u].xyz) * safeScale;
+	uint at = deform.Slots.x + vertex * 6u;
+	draw.rows[at] = vec4(position, 1.0);
+	draw.rows[at + 1u] = vec4(normal, 0.0);
+	for (uint channel = 0u; channel < 4u; channel++)
+		draw.rows[at + 2u + channel] = attributes.rows[vertex * 4u + channel];
+}

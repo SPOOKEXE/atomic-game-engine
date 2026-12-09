@@ -4,6 +4,7 @@
 #include "PartInternal.hpp"
 
 #include <engine/scene/SurfaceAppearance.hpp>
+#include <engine/scene/deform/MeshDeformers.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 
@@ -938,6 +939,8 @@ namespace engine::scene {
 			RegisterSurfaceWetnessClasses(instance);
 			// Cloth strands. Appended to keep existing class ids.
 			RegisterClothStrandClasses(instance);
+			// Post-skin deformers and `MeshPart.ContactField`. Appended to keep existing class ids.
+			RegisterMeshDeformerClasses(instance);
 
 			return part;
 		}

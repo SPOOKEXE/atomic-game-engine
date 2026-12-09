@@ -922,6 +922,9 @@ end
 declare extern type Enum_TeleportRequestDecision extends EnumItem with
 end
 
+declare extern type Enum_TensionSource extends EnumItem with
+end
+
 declare extern type Enum_TextTruncate extends EnumItem with
 end
 
@@ -1594,6 +1597,10 @@ declare Enum: {
 		Denied: Enum_TeleportRequestDecision,
 		Processed: Enum_TeleportRequestDecision,
 	},
+	TensionSource: {
+		Rest: Enum_TensionSource,
+		Attribute: Enum_TensionSource,
+	},
 	TextTruncate: {
 		None: Enum_TextTruncate,
 		AtEnd: Enum_TextTruncate,
@@ -2255,6 +2262,12 @@ declare extern type Instance with
 	function GetVolumeRatio(self): number?
 	function GetLatticeNodes(self, region: number): { Vector3 }
 	function SetRestOffsets(self, region: number, direction: Vector3, offsets: { Vector3 }): boolean
+	function GetDeformedPositionsAsync(self): { Vector3 }
+	function GetDeformedAttributesAsync(self, channel: number): { number }
+	function GetDeformedReadTime(self): number
+	function GetContacts(self): { { Contactor: string, Point: Vector3, Normal: Vector3, Depth: number, Pressure: number } }
+	function GetContactors(self): { Instance }
+	Touched: InstanceSignal
 	function TrackVertex(self, vertex: number): Instance
 	function TrackTriangle(self, triangle: number, weights: Vector3?, normalOffset: number?): Instance
 	function TrackClosest(self, point: Vector3): Instance?
@@ -2499,6 +2512,7 @@ declare extern type MeshPart extends BasePart with
 	write AutoLod3MeshId: string?
 	read AutoLodBillboardTexture: string
 	write AutoLodBillboardTexture: string?
+	ContactField: number
 	read CustomLod1MeshId: string
 	write CustomLod1MeshId: string?
 	CustomLod1Ratio: number
@@ -3418,6 +3432,70 @@ declare extern type ClothStrand extends Instance with
 	WorldInertia: number
 	WorldRotationLimit: number
 	WorldSpeedLimit: number
+end
+
+declare extern type Tension extends Instance with
+	Enabled: boolean
+	Memory: number
+	Order: number
+	OutputAttribute: number
+	read Slack: string
+	write Slack: string?
+	Smoothing: number
+	Source: Enum_TensionSource
+	SourceAttribute: number
+	SourceScale: number
+end
+
+declare extern type WrinkleMesh extends Instance with
+	Bending: number
+	Enabled: boolean
+	FabricStiffness: number
+	Iterations: number
+	PreStretch: number
+	Radius: number
+	read RadiusAttribute: string
+	write RadiusAttribute: string?
+	Seed: number
+	Sharpness: number
+	Subdivision: number
+	SubstrateStiffness: number
+	Wavelength: number
+end
+
+declare extern type SkinContact extends Instance with
+	Bulge: number
+	CollideWithParts: boolean
+	read ColliderGroup: string
+	write ColliderGroup: string?
+	Enabled: boolean
+	Falloff: number
+	Iterations: number
+	read MemoryAttribute: string
+	write MemoryAttribute: string?
+	MemoryTime: number
+	MinSoftness: number
+	Order: number
+	Overshoot: number
+	read PressureAttribute: string
+	write PressureAttribute: string?
+	Recovery: number
+	read RegionAttribute: string
+	write RegionAttribute: string?
+	SelfContact: boolean
+	SelfContactDistance: number
+	Softness: number
+	read SoftnessAttribute: string
+	write SoftnessAttribute: string?
+	SoftnessScale: number
+end
+
+declare extern type MeshDeformer extends Instance with
+	Enabled: boolean
+	Order: number
+	OutputAttribute: number
+	read Program: string
+	write Program: string?
 end
 
 declare extern type ShaderScript extends Instance with
@@ -6016,6 +6094,10 @@ type CreatableInstances = {
 	DeformCollider: DeformCollider,
 	SurfaceWetness: SurfaceWetness,
 	ClothStrand: ClothStrand,
+	Tension: Tension,
+	WrinkleMesh: WrinkleMesh,
+	SkinContact: SkinContact,
+	MeshDeformer: MeshDeformer,
 	ShaderScript: ShaderScript,
 	ShaderModule: ShaderModule,
 	MaterialLayer: MaterialLayer,

@@ -1405,4 +1405,14 @@ namespace engine::render {
 		}
 		return computegraph::Status::Ok;
 	}
+
+	bool LoadComputeKernel(const ComputeKernelCode &code, ComputeKernelBinary &out, std::string &error) {
+		computegraph_detail::Binary binary;
+		if (!computegraph_detail::Load(code, binary, error)) return false;
+		out.Words = std::move(binary.Words);
+		out.Reflection = std::move(binary.Reflection);
+		out.Uniform = binary.Uniform;
+		return true;
+	}
+	static_assert(sizeof(ComputeKernelParameters) == sizeof(computegraph_detail::Parameters));
 }

@@ -306,7 +306,7 @@ namespace engine::render {
 		};
 
 		beginGroup(ShaderGroup::Modules);
-		SDL_GPUShader *opaqueVertex = LoadShader("opaque.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 5);
+		SDL_GPUShader *opaqueVertex = LoadShader("opaque.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 6);
 		SDL_GPUShader *packedOpaqueVertex =
 			LoadShader("packed-opaque.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 2, 5);
 
@@ -327,7 +327,7 @@ namespace engine::render {
 			3
 		);
 
-		SDL_GPUShader *shadowVertex = LoadShader("shadow.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 4);
+		SDL_GPUShader *shadowVertex = LoadShader("shadow.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 6);
 		SDL_GPUShader *packedShadowVertex =
 			LoadShader("packed-shadow.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 2, 5);
 		SDL_GPUShader *shadowFragment = LoadShader("shadow.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
@@ -1936,6 +1936,8 @@ namespace engine::render {
 				return false;
 			}
 			constexpr std::array<uint32_t, 4> UNIFORMS{2, 3, 2, 3};
+			// The full-format stages also read the post-skin stage's rows.
+			constexpr std::array<uint32_t, 4> STORAGE{6, 5, 6, 5};
 			for (size_t stage = 0; stage < variant.Vertex.size(); ++stage) {
 				SDL_GPUShaderCreateInfo info{};
 				info.code = reinterpret_cast<const Uint8 *>(vertexWords[stage].data());
@@ -1943,7 +1945,7 @@ namespace engine::render {
 				info.entrypoint = Binary.EntryPoint;
 				info.format = Binary.Format;
 				info.stage = SDL_GPU_SHADERSTAGE_VERTEX;
-				info.num_storage_buffers = 5;
+				info.num_storage_buffers = STORAGE[stage];
 				info.num_uniform_buffers = UNIFORMS[stage];
 				variant.Vertex[stage] = SDL_CreateGPUShader(Device, &info);
 				if (variant.Vertex[stage] == nullptr) {

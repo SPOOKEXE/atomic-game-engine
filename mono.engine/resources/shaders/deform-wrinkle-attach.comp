@@ -1,0 +1,119 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// WrinkleMesh, per fine vertex: its PN-triangle attachment point and normal on
+// the deformed coarse triangle, its base frame, its radius, and the first guess
+// (last frame's offset carried in the base frame, lifted to the fabric's crest
+// pattern where the base is squashed). The first half of `SolveWrinkles`.
+//
+// Binding 0 is the fine topology. Slots: x radius attribute (channel * 4 +
+// component, ~0 none), w 1 when last frame's offsets are valid. A: Radius,
+// wavelength, Sharpness, Seed.
+
+layout(local_size_x = 64) in;
+
+#include "deform-common.glsl"
+#include "engine-wrinkle.glsl"
+
+layout(set = 0, binding = 2, std430) readonly buffer Coarse {
+	vec4 rows[];
+} coarse;
+layout(set = 0, binding = 3, std430) readonly buffer Tension {
+	vec4 rows[];
+} tension;
+layout(set = 0, binding = 4, std430) readonly buffer CoarseAttributes {
+	vec4 rows[];
+} coarseAttributes;
+
+// Four per fine vertex: [anchor, radius], [anchor normal], [frame u, base
+// plane offset], [frame v]; the frame's normal is the coarse triangle's.
+layout(set = 1, binding = 0, std430) writeonly buffer Anchors {
+	vec4 rows[];
+} anchors;
+layout(set = 1, binding = 1, std430) writeonly buffer Guess {
+	vec4 rows[];
+} guess;
+layout(set = 1, binding = 2, std430) buffer Offsets {
+	vec4 rows[];
+} offsets;
+
+vec3 PnPoint(vec3 p[3], vec3 n[3], vec3 w) {
+	vec3 b210 = (2.0 * p[0] + p[1] - dot(p[1] - p[0], n[0]) * n[0]) / 3.0;
+	vec3 b120 = (2.0 * p[1] + p[0] - dot(p[0] - p[1], n[1]) * n[1]) / 3.0;
+	vec3 b021 = (2.0 * p[1] + p[2] - dot(p[2] - p[1], n[1]) * n[1]) / 3.0;
+	vec3 b012 = (2.0 * p[2] + p[1] - dot(p[1] - p[2], n[2]) * n[2]) / 3.0;
+	vec3 b102 = (2.0 * p[2] + p[0] - dot(p[0] - p[2], n[2]) * n[2]) / 3.0;
+	vec3 b201 = (2.0 * p[0] + p[2] - dot(p[2] - p[0], n[0]) * n[0]) / 3.0;
+	vec3 edges = (b210 + b120 + b021 + b012 + b102 + b201) / 6.0;
+	vec3 centre = (p[0] + p[1] + p[2]) / 3.0;
+	vec3 b111 = edges + (edges - centre) * 0.5;
+	float a = w.x, b = w.y, c = w.z;
+	return p[0] * (a * a * a) + p[1] * (b * b * b) + p[2] * (c * c * c) + b210 * (3.0 * a * a * b) +
+		   b120 * (3.0 * a * b * b) + b201 * (3.0 * a * a * c) + b021 * (3.0 * b * b * c) + b102 * (3.0 * a * c * c) +
+		   b012 * (3.0 * b * c * c) + b111 * (6.0 * a * b * c);
+}
+
+// The same clamp as `deform-wrinkle-solve.comp`.
+vec3 Project(vec3 position, vec3 anchor, vec3 normal, float radius, vec3 faceNormal, float plane) {
+	vec3 offset = position - anchor;
+	float along = clamp(dot(offset, normal), 0.0, radius);
+	vec3 slide = offset - normal * dot(offset, normal);
+	float slideLength = length(slide);
+	float slideLimit = 0.2 * radius;
+	if (slideLength > slideLimit) slide *= slideLimit / slideLength;
+	offset = normal * along + slide;
+	float total = length(offset);
+	if (total > radius) offset *= radius / max(total, 1e-20);
+	// Never under the coarse triangle's own plane.
+	vec3 projected = anchor + offset;
+	return projected + faceNormal * max(0.0, plane - dot(projected, faceNormal));
+}
+
+void main() {
+	uint vertex = gl_GlobalInvocationID.x;
+	if (vertex >= deform.Counts.x) return;
+	uint base = TopologyWord(TOPOLOGY_BASE_TRIANGLE, vertex);
+	uint cornerAt = TopologyAt(TOPOLOGY_COARSE_CORNERS) + base * 3u;
+	uvec3 c = uvec3(topology.words[cornerAt], topology.words[cornerAt + 1u], topology.words[cornerAt + 2u]);
+	vec3 p[3] = vec3[3](coarse.rows[c.x * 3u].xyz, coarse.rows[c.y * 3u].xyz, coarse.rows[c.z * 3u].xyz);
+	vec3 n[3] = vec3[3](
+		SafeNormalize(coarse.rows[c.x * 3u + 1u].xyz, vec3(0.0, 1.0, 0.0)),
+		SafeNormalize(coarse.rows[c.y * 3u + 1u].xyz, vec3(0.0, 1.0, 0.0)),
+		SafeNormalize(coarse.rows[c.z * 3u + 1u].xyz, vec3(0.0, 1.0, 0.0))
+	);
+	vec3 w = vec3(
+		TopologyFloat(TOPOLOGY_BARYCENTRIC, vertex * 3u), TopologyFloat(TOPOLOGY_BARYCENTRIC, vertex * 3u + 1u),
+		TopologyFloat(TOPOLOGY_BARYCENTRIC, vertex * 3u + 2u)
+	);
+	vec3 anchorNormal = SafeNormalize(n[0] * w.x + n[1] * w.y + n[2] * w.z, vec3(0.0, 1.0, 0.0));
+	vec3 frameU = SafeNormalize(p[1] - p[0], vec3(1.0, 0.0, 0.0));
+	vec3 frameN = SafeNormalize(cross(p[1] - p[0], p[2] - p[0]), anchorNormal);
+	vec3 frameV = cross(frameN, frameU);
+	float plane = dot(p[0] * w.x + p[1] * w.y + p[2] * w.z, frameN);
+	// The PN point, lifted onto the triangle where a concave crease would put it under.
+	vec3 curved = PnPoint(p, n, w);
+	vec3 anchor = curved + frameN * max(0.0, plane - dot(curved, frameN));
+	float scale = 1.0;
+	if (deform.Slots.x != 0xFFFFFFFFu) {
+		uint channel = deform.Slots.x >> 2u, component = deform.Slots.x & 3u;
+		scale = coarseAttributes.rows[c.x * 4u + channel][component] * w.x +
+				coarseAttributes.rows[c.y * 4u + channel][component] * w.y +
+				coarseAttributes.rows[c.z * 4u + channel][component] * w.z;
+	}
+	float radius = TopologyWord(TOPOLOGY_PINNED, vertex) != 0u ? 0.0 : max(deform.A.x * scale, 0.0);
+	vec3 held = deform.Slots.w != 0u ? offsets.rows[vertex].xyz : vec3(0.0);
+	vec3 position = anchor + frameU * held.x + frameV * held.y + frameN * held.z;
+	vec4 measured = tension.rows[c.x] * w.x + tension.rows[c.y] * w.y + tension.rows[c.z] * w.z;
+	float turn = 0.5 * atan(measured.w, measured.z);
+	if (measured.x > 0.0 && (measured.z != 0.0 || measured.w != 0.0)) {
+		vec2 at = vec2(TopologyFloat(TOPOLOGY_COORDINATES, vertex * 2u), TopologyFloat(TOPOLOGY_COORDINATES, vertex * 2u + 1u));
+		float seed = WrinkleHeight(at, vec2(cos(turn), sin(turn)), measured.x, deform.A.y, deform.A.z, deform.A.w);
+		float lifted = dot(position - anchor, anchorNormal);
+		if (lifted < seed) position += anchorNormal * (seed - lifted);
+	}
+	anchors.rows[vertex * 4u] = vec4(anchor, radius);
+	anchors.rows[vertex * 4u + 1u] = vec4(anchorNormal, 0.0);
+	anchors.rows[vertex * 4u + 2u] = vec4(frameU, plane);
+	anchors.rows[vertex * 4u + 3u] = vec4(frameV, 0.0);
+	guess.rows[vertex] = vec4(Project(position, anchor, anchorNormal, radius, frameN, plane), 0.0);
+}

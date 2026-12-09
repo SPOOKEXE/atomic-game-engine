@@ -1,0 +1,72 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Tension, per vertex: the area-weighted mean strain tensor over the vertex's
+// ring, its principal stretches and compression axis as
+// (compression, tension, cos 2phi, sin 2phi), less a slack attribute, through
+// the smoothing and memory filters against last frame's output, into an
+// attribute channel. `MeasureTension` and `FilterTension` on the CPU.
+//
+// Slots: x output channel (~0 none), y slack (channel * 4 + component, ~0
+// none). A: x smoothing seconds, y memory seconds, z 1 when last frame's
+// output is valid, w seconds since it.
+
+layout(local_size_x = 64) in;
+
+#include "deform-common.glsl"
+
+layout(set = 0, binding = 2, std430) readonly buffer Frames {
+	vec4 rows[];
+} frames;
+
+layout(set = 1, binding = 0, std430) buffer Attributes {
+	vec4 rows[];
+} attributes;
+layout(set = 1, binding = 1, std430) buffer State {
+	vec4 rows[];
+} state;
+
+vec4 TensionOfStrain(float a, float b, float c) {
+	float mean = 0.5 * (a + c);
+	float difference = 0.5 * (a - c);
+	float radius = sqrt(difference * difference + b * b);
+	float major = sqrt(max(mean + radius, 0.0));
+	float minor = sqrt(max(mean - radius, 0.0));
+	vec4 result = vec4(max(0.0, 1.0 - minor), max(0.0, major - 1.0), 0.0, 0.0);
+	if (radius > 1e-6 * max(mean, 1e-6)) {
+		result.z = -difference / radius;
+		result.w = -b / radius;
+	}
+	return result;
+}
+
+void main() {
+	uint vertex = gl_GlobalInvocationID.x;
+	if (vertex >= deform.Counts.x) return;
+	vec4 sum = vec4(0.0);
+	uint first = TopologyWord(TOPOLOGY_TRIANGLE_START, vertex), last = TopologyWord(TOPOLOGY_TRIANGLE_START, vertex + 1u);
+	for (uint at = first; at < last; ++at) {
+		vec4 s = frames.rows[TopologyWord(TOPOLOGY_TRIANGLE_RING, at) * 4u + 3u];
+		sum += vec4(s.x * s.w, s.y * s.w, s.z * s.w, s.w);
+	}
+	vec4 value = vec4(0.0);
+	if (sum.w > 0.0) value = TensionOfStrain(sum.x / sum.w, sum.y / sum.w, sum.z / sum.w);
+	if (deform.Slots.y != 0xFFFFFFFFu) {
+		uint channel = deform.Slots.y >> 2u, component = deform.Slots.y & 3u;
+		value.x = max(0.0, value.x - attributes.rows[vertex * 4u + channel][component]);
+	}
+	if (deform.A.z > 0.5) {
+		float dt = deform.A.w;
+		float keep = deform.A.x > 0.0 ? exp(-dt / deform.A.x) : 0.0;
+		float fade = deform.A.y > 0.0 ? exp(-dt / deform.A.y) : 0.0;
+		vec4 last = state.rows[vertex];
+		value = last * keep + value * (1.0 - keep);
+		float held = last.x * fade;
+		if (value.x < held) {
+			value.x = held;
+			value.zw = last.zw;
+		}
+	}
+	state.rows[vertex] = value;
+	if (deform.Slots.x < 4u) attributes.rows[vertex * 4u + deform.Slots.x] = value;
+}
