@@ -167,6 +167,10 @@ namespace engine::ecs {
 		// Studio's presentation group. An invalid name leaves the property unassigned.
 		core::Name PropertiesTag;
 
+		// What the property does, shown when Studio's name cell is hovered.
+		// Empty when undocumented. Static lifetime; set by `Classes::Document`.
+		std::string_view Description;
+
 		// That same name's text, resolved once when the property is declared.
 		//
 		// **`core::Name::Text()` takes the process-wide name registry's lock**,
@@ -402,6 +406,19 @@ namespace engine::ecs {
 		ClassKind Kind = ClassKind::Concrete;
 	};
 
+	// One property's description, for `Classes::Document`.
+	//
+	// Both strings are views and must have static lifetime: write them as
+	// literals in a `constexpr` table beside the class's declarations.
+	//
+	// @since v0.26
+	struct PropertyDoc {
+		// The declared property name.
+		std::string_view Property;
+		// One short sentence on what it does, with units where they matter.
+		std::string_view Description;
+	};
+
 	// Registers classes and answers questions about them.
 	//
 	// @since v0.2
@@ -609,6 +626,17 @@ namespace engine::ecs {
 		// @param tag          The presentation group, or invalid to leave it unassigned.
 		// @return Whether that exact class declares the property.
 		static bool SetPropertiesTag(ClassId owner, std::string_view propertyName, core::Name tag);
+
+		// Sets descriptions on properties declared by one exact class.
+		//
+		// Descendants receive them through the merged descriptor. A name the
+		// class does not declare is logged as an error, so a typo in a table
+		// shows up on the first run rather than as a silently missing tooltip.
+		//
+		// @param owner The class that declares the properties.
+		// @param docs  Property names and descriptions, with static lifetime.
+		// @return Whether every name was declared by `owner`.
+		static bool Document(ClassId owner, std::span<const PropertyDoc> docs);
 
 		// Reports whether `derived` is `base` or descends from it.
 		//

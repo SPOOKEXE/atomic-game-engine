@@ -929,6 +929,7 @@ namespace engine::ecs {
 			field.Spelling = field.Name.Text();
 			field.Type = spec.Type;
 			field.Enum = spec.Enum.empty() ? core::Name{} : core::Name(spec.Enum);
+			field.Description = std::string(spec.Description);
 			field.Packing = packing;
 			field.StorageBits = BitsOf(packing, spec.Type);
 			field.Size = static_cast<uint32_t>((field.StorageBits + 7) / 8);
