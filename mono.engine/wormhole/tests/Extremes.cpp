@@ -62,23 +62,28 @@ TEST_CASE("Every combination of extreme parameters runs to an answer") {
 		shape.Softness = pick();
 		Exercise(shape, pick());
 	}
-}
-
-TEST_CASE("A mouth smaller than its own step floor still marches") {
 	// Found by the sweep: a 1 mm sphere whose softness reads as its depth made
 	// the step's minimum exceed its maximum, and std::clamp aborted.
-	const WormholeShape shape{
+	const WormholeShape tiny{
 		.Kind = ShapeKind::Sphere,
 		.Size = {NOT_A_NUMBER, -1.0, -1.0},
 		.Depth = 0.0,
 		.Squash = -1.0,
 		.Softness = INFINITE
 	};
-	Exercise(shape, 0.0);
-	CHECK(EffectiveSoftness(shape) == EffectiveDepth(shape));
+	Exercise(tiny, 0.0);
+	CHECK(EffectiveSoftness(tiny) == EffectiveDepth(tiny));
 }
 
-TEST_CASE("Non-finite authored numbers read as the floor, the cap or the neutral value") {
+TEST_CASE("Zero and non-finite authored numbers read as the floor, the cap or the neutral value") {
+	// A zero depth is floored at 1 mm, and softness is capped at that depth.
+	const WormholeShape flat{
+		.Kind = ShapeKind::Sphere, .Size = {1.0, 1.0, 1.0}, .Depth = 0.0, .Softness = 0.5
+	};
+	CHECK(EffectiveDepth(flat) == MINIMUM_LENGTH);
+	CHECK(EffectiveSoftness(flat) == MINIMUM_LENGTH);
+	CHECK(FeatureLength(flat) == MINIMUM_LENGTH);
+
 	const WormholeShape shape{
 		.Kind = ShapeKind::Box,
 		.Size = {NOT_A_NUMBER, INFINITE, -2.0},

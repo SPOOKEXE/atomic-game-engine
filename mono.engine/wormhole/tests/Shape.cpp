@@ -45,12 +45,3 @@ TEST_CASE("Squash scales the throat waist and leaves the rims alone") {
 	shape.Squash = 1.5;
 	CHECK(std::abs(SurfaceDistance(shape, {1.5, 0.0, 0.0, 0.0})) < 1e-12);
 }
-
-TEST_CASE("Depth and lengths are floored at 1 mm and softness at depth") {
-	const WormholeShape shape{
-		.Kind = ShapeKind::Sphere, .Size = {1.0, 1.0, 1.0}, .Depth = 0.0, .Softness = 0.5
-	};
-	CHECK(EffectiveDepth(shape) == MINIMUM_LENGTH);
-	CHECK(EffectiveSoftness(shape) == MINIMUM_LENGTH);
-	CHECK(FeatureLength(shape) == MINIMUM_LENGTH);
-}
