@@ -929,20 +929,18 @@ function(mono_add_program name)
 	if(TARGET SDL3-shared)
 		list(FIND all_deps SDL3-shared links_sdl)
 		if(links_sdl GREATER_EQUAL 0)
-			add_custom_command(TARGET ${target} POST_BUILD
-				COMMAND ${CMAKE_COMMAND} -E copy_if_different
-					"$<TARGET_FILE:SDL3-shared>" "${stage}"
-				VERBATIM)
-
-			# The binary asks the loader for the soname - libSDL3.so.0 - and
-			# not for the versioned file. Copying only the latter produces a
-			# staged tree that is missing the name it actually looks up.
+			# On Linux the binary asks the loader for the soname - libSDL3.so.0 -
+			# and never for the versioned file, so the soname file is the one
+			# copy staged. `copy_if_different` follows the symlink, so a second
+			# copy under the versioned name would be a second whole library.
 			if(UNIX AND NOT APPLE)
-				add_custom_command(TARGET ${target} POST_BUILD
-					COMMAND ${CMAKE_COMMAND} -E copy_if_different
-						"$<TARGET_SONAME_FILE:SDL3-shared>" "${stage}"
-					VERBATIM)
+				set(sdl_file "$<TARGET_SONAME_FILE:SDL3-shared>")
+			else()
+				set(sdl_file "$<TARGET_FILE:SDL3-shared>")
 			endif()
+			add_custom_command(TARGET ${target} POST_BUILD
+				COMMAND ${CMAKE_COMMAND} -E copy_if_different "${sdl_file}" "${stage}"
+				VERBATIM)
 		endif()
 	endif()
 
