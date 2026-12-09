@@ -127,6 +127,11 @@ cube A or cube B, the 4D velocity maps back to a 3D direction.
    pixel, so neither the lens edge nor the eye leaving `R` shows a step.
 3. Depth: write the proxy depth only where the ray exits on the far side; the
    near side keeps scene depth so objects in front of the mouth still occlude.
+   A pixel keeps the scene when its geometry is nearer than where the ray can
+   first bend: the lens sphere for a sphere mouth, and for a marched shape the
+   first point within `Softness` plus `Depth` of the shape, found by sphere
+   tracing its distance field. A body in front of a doorway sits inside the
+   lens sphere but short of the opening, and stays in front of the view.
 4. Parallax: a cube is exact only for things far from the mouth. A depth cube
    and a search along each exit line (Illinois regula falsi, up to ten depth
    reads) find what the line meets within 6 `R`, or 48 `R` with the eye

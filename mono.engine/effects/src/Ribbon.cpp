@@ -29,48 +29,61 @@ namespace engine::effects {
 		ENGINE_PROFILE_CAT("record trails", core::ProfileCategory::Simulation);
 
 		size_t recorded = 0;
-		store.Each<Trail>([&store, delta, &recorded](ecs::Entity, Trail &trail) {
-			// Ageing happens whether or not the trail is enabled, so a disabled
-			// trail fades out rather than freezing. That is the other half of
-			// "disabling does not clear": it stops recording and lets what is
-			// there expire.
-			for (uint32_t index = 0; index < trail.Recorded; index++) {
-				trail.Age[(trail.Head + index) % TRAIL_POINTS] += delta;
-			}
-
-			// Retire from the tail, which is where the oldest is. One per step is
-			// enough at any frame rate that matters - sixteen points over a
-			// lifetime means a point expires every lifetime/16 seconds, and a step
-			// long enough to expire two is a step in which the trail has already
-			// stopped being continuous.
-			while (trail.Recorded > 0) {
-				const uint32_t tail = (trail.Head + trail.Recorded - 1) % TRAIL_POINTS;
-				if (trail.Age[tail] < trail.Lifetime) {
-					break;
-				}
-				trail.Recorded--;
-			}
-
-			if (!trail.Enabled) {
-				return;
-			}
-
-			const CFrame top = scene::ResolveAttachment(store, trail.Attachment0);
-			const CFrame bottom = scene::ResolveAttachment(store, trail.Attachment1);
-
-			// **A new point every step, not only when the trail has moved.** A
-			// stationary trail recording nothing looks correct until it starts
-			// moving again, at which point the newest point is however old the
-			// pause was and the first segment stretches across it. Recording
-			// always keeps the ring's ages honest, and the minimum-angle test
-			// below is what removes the segments that are not worth drawing.
-			trail.Head = (trail.Head + TRAIL_POINTS - 1) % TRAIL_POINTS;
-			trail.Top[trail.Head] = top.Position;
-			trail.Bottom[trail.Head] = bottom.Position;
-			trail.Age[trail.Head] = 0.0f;
-			trail.Recorded = std::min(trail.Recorded + 1, TRAIL_POINTS);
-			recorded++;
+		// A trail in storage records nothing and keeps no points, so one taken
+		// back into Workspace does not draw a streak from where it was stored.
+		static thread_local std::vector<ecs::Entity> stale;
+		stale.clear();
+		store.Query<const Trail>().With<scene::OutsideWorld>().Each([](ecs::Entity entity,
+																	   const Trail &trail) {
+			if (trail.Recorded > 0) stale.push_back(entity);
 		});
+		for (const ecs::Entity entity : stale)
+			store.GetMutable<Trail>(entity)->Recorded = 0;
+
+		store.Query<Trail>().Without<scene::OutsideWorld>().Each(
+			[&store, delta, &recorded](ecs::Entity, Trail &trail) {
+				// Ageing happens whether or not the trail is enabled, so a disabled
+				// trail fades out rather than freezing. That is the other half of
+				// "disabling does not clear": it stops recording and lets what is
+				// there expire.
+				for (uint32_t index = 0; index < trail.Recorded; index++) {
+					trail.Age[(trail.Head + index) % TRAIL_POINTS] += delta;
+				}
+
+				// Retire from the tail, which is where the oldest is. One per step is
+				// enough at any frame rate that matters - sixteen points over a
+				// lifetime means a point expires every lifetime/16 seconds, and a step
+				// long enough to expire two is a step in which the trail has already
+				// stopped being continuous.
+				while (trail.Recorded > 0) {
+					const uint32_t tail = (trail.Head + trail.Recorded - 1) % TRAIL_POINTS;
+					if (trail.Age[tail] < trail.Lifetime) {
+						break;
+					}
+					trail.Recorded--;
+				}
+
+				if (!trail.Enabled) {
+					return;
+				}
+
+				const CFrame top = scene::ResolveAttachment(store, trail.Attachment0);
+				const CFrame bottom = scene::ResolveAttachment(store, trail.Attachment1);
+
+				// **A new point every step, not only when the trail has moved.** A
+				// stationary trail recording nothing looks correct until it starts
+				// moving again, at which point the newest point is however old the
+				// pause was and the first segment stretches across it. Recording
+				// always keeps the ring's ages honest, and the minimum-angle test
+				// below is what removes the segments that are not worth drawing.
+				trail.Head = (trail.Head + TRAIL_POINTS - 1) % TRAIL_POINTS;
+				trail.Top[trail.Head] = top.Position;
+				trail.Bottom[trail.Head] = bottom.Position;
+				trail.Age[trail.Head] = 0.0f;
+				trail.Recorded = std::min(trail.Recorded + 1, TRAIL_POINTS);
+				recorded++;
+			}
+		);
 
 		return recorded;
 	}

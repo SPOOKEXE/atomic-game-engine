@@ -162,6 +162,9 @@ namespace engine::testing {
 
 // Places this file's suite in a named tier. "fast" is the smoke set
 // `just test-fast` runs: cheap, GPU-free suites that cover the engine broadly.
+// "e2e" is the end-to-end set `just test-e2e` runs: suites under a module's
+// `tests/e2e/` that each drive a whole system through one goal, such as
+// travelling through a wormhole, rather than checking one function.
 #define TEST_TIER(tier)                                                                                      \
 	namespace {                                                                                              \
 		const ::engine::testing::SuiteTier MonoTestSuiteTier{MonoTestSuiteId, tier};                         \

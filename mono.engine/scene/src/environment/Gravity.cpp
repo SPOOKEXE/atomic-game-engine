@@ -1,6 +1,7 @@
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 
 namespace engine::scene {
@@ -36,7 +37,10 @@ namespace engine::scene {
 				// `With` rather than naming it in the `Query<>` row, because it is a
 				// tag: there is nothing to hand the callback, and a parameter for an
 				// empty struct would be a parameter every reader has to look up.
-				store.Query<Motion, const RigidBody>().With<Simulated>().Each(
+				// Never a body in storage: it is not integrated, so velocity
+				// added here would only pile up until a clone into Workspace
+				// set off with it.
+				store.Query<Motion, const RigidBody>().With<Simulated>().Without<OutsideWorld>().Each(
 					[acceleration, delta](ecs::Entity, Motion &motion, const RigidBody &body) {
 						// Dynamic only. A static or kinematic body is moved by
 						// whatever owns it, and accelerating it here would fight

@@ -66,6 +66,9 @@ namespace engine::scene {
 	// than an error: it makes an attachment usable as a bare point in space,
 	// which is what a beam between two world positions needs.
 	//
+	// Skips attachments marked `Unpresented` (in storage, outside Workspace and
+	// any ViewportFrame); they keep the world frame they last had.
+	//
 	// @param store The world to resolve in.
 	// @return How many attachments were resolved.
 	size_t ResolveAttachments(ecs::Store &store);

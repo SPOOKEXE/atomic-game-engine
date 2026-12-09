@@ -1350,6 +1350,7 @@ TEST_CASE("the default Studio plugin owns the standard toolbar", "[studio][plugi
 	CHECK(plugin.Builtin);
 	CHECK(plugin.Running);
 	CHECK(plugin.Manifest.Id == "atomic.default-studio");
+	CHECK(plugin.Manifest.Description == "Default Widgets");
 	REQUIRE(plugin.Toolbars.size() == 6);
 	REQUIRE(plugin.Widgets.size() == 5);
 
@@ -1414,8 +1415,6 @@ TEST_CASE("the default Studio plugin owns the standard toolbar", "[studio][plugi
 		std::pair{"output", BuiltinStudioTool::OutputPanel},
 		std::pair{"assets", BuiltinStudioTool::AssetsPanel},
 		std::pair{"statistics", BuiltinStudioTool::StatisticsPanel},
-		std::pair{"frame-graph", BuiltinStudioTool::FrameGraphPanel},
-		std::pair{"heap", BuiltinStudioTool::HeapPanel},
 		std::pair{"datasets", BuiltinStudioTool::DatasetEditorPanel},
 		std::pair{"camera", BuiltinStudioTool::CameraSpeed},
 	};
@@ -1424,6 +1423,43 @@ TEST_CASE("the default Studio plugin owns the standard toolbar", "[studio][plugi
 		CHECK(view->Buttons[index].Id == expected[index].first);
 		CHECK(view->Buttons[index].Kind == PluginControlKind::Builtin);
 		CHECK(view->Buttons[index].Builtin == expected[index].second);
+	}
+	const auto toolbarNamed = [&](std::string_view id) -> const PluginToolbar & {
+		const auto found =
+			std::find_if(plugin.Toolbars.begin(), plugin.Toolbars.end(), [&](const PluginToolbar &toolbar) {
+				return toolbar.Id == id;
+			});
+		REQUIRE(found != plugin.Toolbars.end());
+		return *found;
+	};
+
+	// Insert Object closes the Home tab; the selection modes it does not edit
+	// live on Model, which ends with the two viewport display toggles.
+	const PluginToolbar &home = toolbarNamed("home");
+	REQUIRE_FALSE(home.Buttons.empty());
+	CHECK(home.Buttons.back().Builtin == BuiltinStudioTool::InsertObject);
+	for (const PluginButton &button : home.Buttons) {
+		CHECK(button.Builtin != BuiltinStudioTool::ScaleFaces);
+		CHECK(button.Builtin != BuiltinStudioTool::Lock);
+		CHECK(button.Builtin != BuiltinStudioTool::Align);
+		CHECK(button.Builtin != BuiltinStudioTool::Facing);
+	}
+	const PluginToolbar &model = toolbarNamed("model");
+	const std::array modelTail = {
+		std::tuple{"scale-faces", "Faces", BuiltinStudioTool::ScaleFaces},
+		std::tuple{"lock", "Lock", BuiltinStudioTool::Lock},
+		std::tuple{"align", "Align", BuiltinStudioTool::Align},
+		std::tuple{"facing", "View Orientation", BuiltinStudioTool::Facing},
+		std::tuple{"wireframe", "Wireframe", BuiltinStudioTool::Wireframe},
+		std::tuple{"indicator", "Direction Gizmo", BuiltinStudioTool::ViewportIndicator},
+	};
+	REQUIRE(model.Buttons.size() >= modelTail.size());
+	const size_t tailStart = model.Buttons.size() - modelTail.size();
+	for (size_t index = 0; index < modelTail.size(); index++) {
+		const auto &[id, name, tool] = modelTail[index];
+		CHECK(model.Buttons[tailStart + index].Id == id);
+		CHECK(model.Buttons[tailStart + index].Name == name);
+		CHECK(model.Buttons[tailStart + index].Builtin == tool);
 	}
 }
 
@@ -1618,7 +1654,8 @@ TEST_CASE("toolbar grids preserve declared cells and flat plugin compatibility",
 	REQUIRE(layout.Tabs.front().Rows.size() == 1);
 	REQUIRE(layout.Tabs.front().Rows.front().Cells.size() == 2);
 	CHECK(ItemsOf(layout.Tabs.front()).size() == 2);
-	CHECK(layout.VisualRows == 3);
+	// Two pinned rows, the tab strip, and the tab's one row.
+	CHECK(layout.VisualRows == 4);
 
 	ToolbarPreferences hidden;
 	hidden.Tabs.push_back(

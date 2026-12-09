@@ -2605,9 +2605,10 @@ namespace studio {
 		// without drawing over the dockspace. Default Studio declares transport as
 		// pinned and the editing tools as tabs, but both use the same layout path.
 		//
-		// The tab bar reserves part of a frame-height row even though it is not a
-		// control row. Counting that row explicitly keeps `NoScrollbar` from
-		// silently clipping the final plugin row.
+		// The tab strip is a row of its own and costs one frame height like a
+		// control row; `VisualRows` counts it. When the selected tab's controls
+		// overflow sideways, the scrollbar's height is added too, so the
+		// scrollbar sits below the last row instead of over it.
 		if (ToolbarLayoutDirty) {
 			ENGINE_PROFILE_CAT("toolbar compose layout", engine::core::ProfileCategory::Render);
 			ToolbarLayout = ComposeToolbar(Plugins, ToolbarPrefs);
@@ -2616,7 +2617,7 @@ namespace studio {
 		const ImGuiStyle &style = ImGui::GetStyle();
 		const float height = ImGui::GetFrameHeight() * static_cast<float>(ToolbarLayout.VisualRows) +
 							 style.ItemSpacing.y * static_cast<float>(ToolbarLayout.VisualRows) +
-							 style.WindowPadding.y * 2.0f;
+							 style.WindowPadding.y * 2.0f + (ToolbarRowsScroll ? style.ScrollbarSize : 0.0f);
 
 		constexpr ImGuiWindowFlags FLAGS = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
 										   ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings |

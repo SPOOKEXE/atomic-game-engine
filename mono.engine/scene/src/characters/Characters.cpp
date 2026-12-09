@@ -10,6 +10,7 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/Teams.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/characters/Accessories.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/CharacterOutfits.hpp>
@@ -1140,7 +1141,9 @@ namespace engine::scene {
 		// bones', and neither a root nor a bone is a limb, so limbs pose on workers.
 		std::atomic<size_t> placed{0};
 		const ecs::Store &reader = store;
-		store.EachParallel<const CharacterLimb, Transform>(
+		// A rig in storage is not shown, so its limbs are not posed; one in a
+		// ViewportFrame is.
+		store.Query<const CharacterLimb, Transform>().Without<Unpresented>().EachParallel(
 			[&](ecs::Entity, const CharacterLimb &limb, Transform &placement) {
 				const Transform *root = reader.Get<Transform>(limb.Root);
 				if (root == nullptr) {

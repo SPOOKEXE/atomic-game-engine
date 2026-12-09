@@ -4684,6 +4684,55 @@ TEST_CASE(
 	CHECK(runs() == 2.0);
 }
 
+// A tool's server Script runs once the tool is in a player's Backpack; the
+// template it was copied from in StarterPack is storage.
+TEST_CASE("a Script runs in a player's Backpack and not in StarterPack", "[scripting][instances]") {
+	RegisterClasses();
+	Store store("script_test");
+	engine::scene::InstallServices(store);
+	const Entity player = engine::scene::AddPlayer(store, "Ada", false);
+	REQUIRE(player != engine::ecs::NULL_ENTITY);
+	(void)Into(store, engine::script::MakeScript(store, "a.luau", "Template"), "StarterPack");
+	const Entity held = engine::script::MakeScript(store, "a.luau", "Held");
+	REQUIRE(store.SetParent(held, store.FindFirstChild(player, engine::scene::BACKPACK_NAME)));
+
+	CHECK(engine::script::ScriptsIn(store, true, false) == std::vector<Entity>{held});
+	CHECK(engine::script::ScriptsIn(store, false, true).empty());
+}
+
+TEST_CASE(
+	"a LocalScript moved into its player's PlayerScripts starts and one moved out stops",
+	"[scripting][instances]"
+) {
+	RegisterClasses();
+	Store store("script_test");
+	engine::scene::InstallServices(store);
+	const Entity player = engine::scene::AddPlayer(store, "Ada", true);
+	REQUIRE(player != engine::ecs::NULL_ENTITY);
+	store.SetResource(engine::script::SourceCache{});
+	store.ResourceMutable<engine::script::SourceCache>()->Set(engine::core::Name("count.luau"), "return\n");
+	const Entity program =
+		Into(store, engine::script::MakeScript(store, "count.luau", "Counter", true), "ReplicatedStorage");
+
+	// A single-process host, server and client at once: still no LocalScript
+	// runs in Workspace or ReplicatedStorage.
+	RuntimeLimits limits;
+	limits.Role = HostRole::OfBoth();
+	const auto runtime = MakeRuntime(store, Language::Luau, limits);
+
+	CHECK(runtime->UpdateScripts() == 0);
+
+	REQUIRE(store.SetParent(program, store.FindFirstChild(player, engine::scene::PLAYER_SCRIPTS_NAME)));
+	CHECK(runtime->UpdateScripts() == 1);
+	INFO(runtime->LastError());
+
+	// Out stops it, so back in starts it again.
+	REQUIRE(store.SetParent(program, engine::scene::WorkspaceOf(store)));
+	CHECK(runtime->UpdateScripts() == 0);
+	REQUIRE(store.SetParent(program, store.FindFirstRoot("ReplicatedFirst")));
+	CHECK(runtime->UpdateScripts() == 1);
+}
+
 TEST_CASE("a disabled script is not selected", "[scripting][instances]") {
 	RegisterClasses();
 	Store store("script_test");

@@ -380,8 +380,6 @@ namespace studio {
 		case BuiltinStudioTool::OutputPanel:
 		case BuiltinStudioTool::AssetsPanel:
 		case BuiltinStudioTool::StatisticsPanel:
-		case BuiltinStudioTool::FrameGraphPanel:
-		case BuiltinStudioTool::HeapPanel:
 		case BuiltinStudioTool::DatasetEditorPanel:
 			return "panels";
 		case BuiltinStudioTool::PluginReload:
@@ -675,8 +673,9 @@ namespace studio {
 		for (const ToolbarTabView &tab : layout.Tabs) {
 			tabRows = std::max(tabRows, tab.Rows.size());
 		}
-		const size_t pinnedRows = layout.PinnedRows.empty() ? 0 : layout.PinnedRows.size() - 1;
-		layout.VisualRows = std::max<size_t>(1, 1 + pinnedRows + tabRows);
+		const size_t pinnedRows = layout.PinnedRows.size();
+		const size_t tabStrip = layout.Tabs.empty() ? 0 : 1;
+		layout.VisualRows = std::max<size_t>(1, pinnedRows + tabStrip + tabRows);
 		return layout;
 	}
 
@@ -825,7 +824,7 @@ namespace studio {
 	CppPluginDefinition MakeDefaultStudioPlugin() {
 		CppPluginDefinition definition;
 		definition.Manifest.Name = "Default Studio";
-		definition.Manifest.Description = "The standard Studio toolbar and management surfaces.";
+		definition.Manifest.Description = "Default Widgets";
 		definition.Manifest.Id = "atomic.default-studio";
 		definition.Manifest.Version = "1";
 		definition.Manifest.Author = "Atomic Game Engine";
@@ -885,7 +884,6 @@ namespace studio {
 				"Home",
 				PluginToolbarPlacement::Tabbed,
 				std::initializer_list<Row>{
-					{"insert", "Insert Object", BuiltinStudioTool::InsertObject},
 					{"select", "Select", BuiltinStudioTool::SelectMode},
 					{"move", "Move", BuiltinStudioTool::MoveMode},
 					{"rotate", "Rotate", BuiltinStudioTool::RotateMode},
@@ -893,11 +891,8 @@ namespace studio {
 					{"snap-toggle", "Snap", BuiltinStudioTool::SnapToggle},
 					{"snap-distance", "Stud Amount", BuiltinStudioTool::SnapDistance},
 					{"snap-degrees", "Rotate Amount", BuiltinStudioTool::SnapDegrees},
-					{"scale-faces", "Faces", BuiltinStudioTool::ScaleFaces},
 					{"anchor", "Anchor", BuiltinStudioTool::Anchor},
-					{"lock", "Lock", BuiltinStudioTool::Lock},
-					{"align", "Align", BuiltinStudioTool::Align},
-					{"facing", "Facing", BuiltinStudioTool::Facing},
+					{"insert", "Insert Object", BuiltinStudioTool::InsertObject},
 				}
 			);
 			addToolbar(
@@ -914,6 +909,12 @@ namespace studio {
 					{"undo", "Undo", BuiltinStudioTool::Undo},
 					{"redo", "Redo", BuiltinStudioTool::Redo},
 					{"selection-count", "Selection Count", BuiltinStudioTool::SelectionCount},
+					{"scale-faces", "Faces", BuiltinStudioTool::ScaleFaces},
+					{"lock", "Lock", BuiltinStudioTool::Lock},
+					{"align", "Align", BuiltinStudioTool::Align},
+					{"facing", "View Orientation", BuiltinStudioTool::Facing},
+					{"wireframe", "Wireframe", BuiltinStudioTool::Wireframe},
+					{"indicator", "Direction Gizmo", BuiltinStudioTool::ViewportIndicator},
 				}
 			);
 			addToolbar(
@@ -945,8 +946,6 @@ namespace studio {
 					{"output", "Output", BuiltinStudioTool::OutputPanel},
 					{"assets", "Assets", BuiltinStudioTool::AssetsPanel},
 					{"statistics", "Statistics", BuiltinStudioTool::StatisticsPanel},
-					{"frame-graph", "FrameGraph", BuiltinStudioTool::FrameGraphPanel},
-					{"heap", "Heap", BuiltinStudioTool::HeapPanel},
 					{"datasets", "DataStore", BuiltinStudioTool::DatasetEditorPanel},
 					{"camera", "Camera Speed", BuiltinStudioTool::CameraSpeed},
 				}
@@ -2628,6 +2627,7 @@ namespace studio {
 		case BuiltinStudioTool::Undo:
 		case BuiltinStudioTool::Redo:
 		case BuiltinStudioTool::SelectionCount:
+		case BuiltinStudioTool::Wireframe:
 			DrawModelTools();
 			break;
 		case BuiltinStudioTool::CreateScript:
@@ -2646,8 +2646,6 @@ namespace studio {
 		case BuiltinStudioTool::OutputPanel:
 		case BuiltinStudioTool::AssetsPanel:
 		case BuiltinStudioTool::StatisticsPanel:
-		case BuiltinStudioTool::FrameGraphPanel:
-		case BuiltinStudioTool::HeapPanel:
 		case BuiltinStudioTool::DatasetEditorPanel:
 			DrawViewTools();
 			break;
@@ -2924,13 +2922,10 @@ namespace studio {
 					shown = true;
 				}
 			}
-			if (shown && !ToolbarLayout.Tabs.empty()) {
-				ImGui::SameLine();
-				ImGui::TextDisabled("|");
-				ImGui::SameLine();
-			}
 		}
 
+		// The category names get a row of their own, directly above the controls
+		// they switch between. `ToolbarLayoutView::VisualRows` counts this row.
 		int selected = -1;
 		{
 			ENGINE_PROFILE_CAT("toolbar tab strip", engine::core::ProfileCategory::Render);
@@ -3019,6 +3014,9 @@ namespace studio {
 			const bool visible = ImGui::BeginChild(
 				"toolbar-rows", ImVec2(0.0f, 0.0f), false, ImGuiWindowFlags_HorizontalScrollbar
 			);
+			// The side bar adds the scrollbar's height on the next frame, so an
+			// overflowing row scrolls rather than hiding under its own scrollbar.
+			ToolbarRowsScroll = ImGui::GetScrollMaxX() > 0.0f;
 			if (visible) {
 				if (ToolbarLayout.PinnedRows.size() > 1) {
 					drawRows(ToolbarLayout.PinnedRows, 1);
@@ -3482,7 +3480,11 @@ namespace studio {
 		bool reloadAfterTable = false;
 		bool saveState = false;
 		const bool compact = ImGui::GetContentRegionAvail().x < engine::ui::Scaled(440.0f);
-		if (ImGui::BeginTable("plugins", compact ? 3 : 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY)) {
+		// The last column fits its widest line and the table scrolls sideways,
+		// so a plugin with many widget toggles or a long error is never clipped.
+		constexpr ImGuiTableFlags TABLE_FLAGS =
+			ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY;
+		if (ImGui::BeginTable("plugins", compact ? 3 : 4, TABLE_FLAGS)) {
 			ImGui::TableSetupColumn("On", ImGuiTableColumnFlags_WidthFixed, 36.0f);
 			ImGui::TableSetupColumn(
 				"Plugin",
@@ -3490,7 +3492,7 @@ namespace studio {
 				150.0f
 			);
 			ImGui::TableSetupColumn("State", ImGuiTableColumnFlags_WidthFixed, 90.0f);
-			if (!compact) ImGui::TableSetupColumn("What it is doing", ImGuiTableColumnFlags_WidthStretch);
+			if (!compact) ImGui::TableSetupColumn("What it is doing", ImGuiTableColumnFlags_WidthFixed);
 			ImGui::TableSetupScrollFreeze(0, 1);
 			ImGui::TableHeadersRow();
 
@@ -3543,10 +3545,19 @@ namespace studio {
 						ImGui::Checkbox(id.c_str(), &widget.Open);
 						if (!compact) ImGui::SameLine();
 					}
+					// Wrapping against a column that fits its content would never
+					// widen it, so the wide layout prints whole lines and scrolls.
+					const auto text = [&](const std::string &line) {
+						if (compact) {
+							ImGui::TextWrapped("%s", line.c_str());
+						} else {
+							ImGui::TextUnformatted(line.c_str());
+						}
+					};
 					if (!plugin.Error.empty()) {
-						ImGui::TextWrapped("%s", plugin.Error.c_str());
+						text(plugin.Error);
 					} else if (!plugin.Manifest.Description.empty()) {
-						ImGui::TextWrapped("%s", plugin.Manifest.Description.c_str());
+						text(plugin.Manifest.Description);
 					} else {
 						ImGui::TextDisabled("-");
 					}

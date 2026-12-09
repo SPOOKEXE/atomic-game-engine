@@ -4,6 +4,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
@@ -146,7 +147,9 @@ namespace engine::scene {
 					viewers.emplace_back(transform->Frame.Position.X, transform->Frame.Position.Z);
 			};
 			if (const ActiveCamera *camera = store.Resource<ActiveCamera>()) place(camera->Entity);
-			store.Each<const Character>([&](ecs::Entity model, const Character &character) {
+			// A character in storage is nowhere, so it streams no terrain.
+			store.Query<const Character>().Without<OutsideWorld>().Each([&](ecs::Entity model,
+																			const Character &character) {
 				if (store.Has<RosterMember>(model)) place(character.Root);
 			});
 			return viewers;

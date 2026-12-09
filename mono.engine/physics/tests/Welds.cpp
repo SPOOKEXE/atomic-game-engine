@@ -15,6 +15,7 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -353,4 +354,49 @@ TEST_CASE("joints past the cap sit out and are admitted again", "[physics][welds
 		CHECK(scene::JointAdmitted(world.Rig.Store, world.Welds[index]));
 		CHECK(world.Drift(index) == Catch::Approx(1.0f / 60.0f).margin(1e-5));
 	}
+}
+
+// Joints kept in storage are templates. They are never solved, and they take no
+// place under the joint cap, even with lower ids than every joint in Workspace.
+TEST_CASE(
+	"joints in storage are not solved and take no place under the cap", "[physics][welds][work-budget]"
+) {
+	World world;
+	const ecs::Entity storage =
+		scene::ServiceOf(world.Store, ecs::Classes::Find(core::Name("ServerStorage")));
+	for (int index = 0; index < 3; ++index) {
+		const ecs::Entity root = world.Part("StoredRoot", {0, 50, 0}, true);
+		const ecs::Entity child = world.Part("StoredChild", {0, 48, 0});
+		REQUIRE(world.Store.SetParent(root, storage));
+		REQUIRE(world.Store.SetParent(child, root));
+		const ecs::Entity weld =
+			world.Store.CreateInstance(ecs::Classes::Find(core::Name("WeldConstraint")), "Link");
+		REQUIRE(world.Store.SetParent(weld, root));
+		world.Store.Set(weld, scene::WeldConstraint{root, child});
+	}
+	const ecs::Entity root = world.Part("Root", {0, 0, 0}, true);
+	const ecs::Entity child = world.Part("Child", {0, -2, 0});
+	world.Store.Set(child, scene::Motion{{1, 0, 0}, core::Vector3::Zero});
+	const ecs::Entity weld =
+		world.Store.CreateInstance(ecs::Classes::Find(core::Name("WeldConstraint")), "Link");
+	REQUIRE(world.Store.SetParent(weld, root));
+	world.Store.Set(weld, scene::WeldConstraint{root, child});
+
+	physics::PhysicsWorkLimits limits;
+	limits.Joints = 1;
+	physics::SetPhysicsWorkLimits(world.Store, limits);
+	ecs::Scheduler systems;
+	physics::RegisterPhysicsSystems(systems);
+	for (int tick = 0; tick < 3; ++tick)
+		REQUIRE_NOTHROW(systems.Tick(world.Store, 1.0f / 60.0f));
+
+	// Nothing past the cap, so no admission was recorded at all.
+	const auto *admission = world.Store.Resource<scene::JointAdmission>();
+	CHECK((admission == nullptr || admission->Inactive == 0));
+	// The Workspace weld is admitted and holds its child: one tick of drift
+	// before it captured its pose, none after.
+	CHECK(scene::JointAdmitted(world.Store, weld));
+	CHECK(
+		world.Store.Get<scene::Transform>(child)->Frame.Position.X == Catch::Approx(1.0f / 60.0f).margin(1e-5)
+	);
 }

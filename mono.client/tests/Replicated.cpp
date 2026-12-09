@@ -1126,6 +1126,8 @@ TEST_CASE("a replica resolves the attachments that arrived", "[client][replicati
 	const Entity post = replica.World.CreateInstance(engine::scene::PartClass(), "Post");
 	REQUIRE(post != engine::ecs::NULL_ENTITY);
 	replica.World.GetMutable<Transform>(post)->Frame = CFrame(Vector3{7.0f, 0.0f, 0.0f});
+	// In Workspace, as anything lit or drawn is; storage does not resolve.
+	REQUIRE(replica.World.SetParent(post, engine::scene::WorkspaceOf(replica.World)));
 
 	const Entity point = replica.World.CreateInstance(engine::scene::AttachmentClass(), "Top");
 	REQUIRE(replica.World.SetParent(point, post));

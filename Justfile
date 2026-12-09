@@ -343,6 +343,7 @@ test-all *args: (test "--all" args)
 # **Three tiers, cheapest first.** Pick the one that matches the moment:
 #
 #   test-fast        while writing a feature  - the TEST_TIER("fast") smoke set, seconds
+#   test-e2e         after touching a system  - the TEST_TIER("e2e") end-to-end set, GPU included
 #   test-pre-commit  before each commit       - every suite, no GPU, no [slow] cases, minutes
 #   test-pr          before a pull request    - test-pre-commit plus headless GPU cases
 #
@@ -355,6 +356,12 @@ test-all *args: (test "--all" args)
 [group('test')]
 [doc('Run the `TEST_TIER("fast")` smoke suites, without GPU cases. Use while writing a feature.')]
 test-fast *args: (test "--tier" "fast" "--all" args)
+
+# The TEST_TIER("e2e") end-to-end suites, GPU and [slow] cases included. Each
+# one drives a whole system through one goal; they live in `<module>/tests/e2e/`.
+[group('test')]
+[doc('Run the `TEST_TIER("e2e")` end-to-end suites, GPU and `[slow]` cases included.')]
+test-e2e *args: (test "--tier" "e2e" "--all" "--gpu-tests" args)
 
 # Every suite without GPU or [slow] cases. Run before committing.
 [group('test')]

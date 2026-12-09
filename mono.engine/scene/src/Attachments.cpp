@@ -3,6 +3,7 @@
 #include <engine/scene/Attachments.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
+#include <engine/scene/WorldMembership.hpp>
 
 #include <utility>
 #include <vector>
@@ -96,20 +97,24 @@ namespace engine::scene {
 		// carries that argument at length; this is the other side of it.
 		std::vector<std::pair<ecs::Entity, core::CFrame>> moved;
 
-		store.Each<const Attachment>([&store,
-									  &resolved,
-									  &moved](ecs::Entity entity, const Attachment &point) {
-			const Transform *placement = ParentPlacement(store, entity);
-			const core::CFrame world = placement == nullptr ? point.Frame : placement->Frame * point.Frame;
-			resolved++;
+		// An attachment in storage (`Unpresented`) keeps its last world frame:
+		// nothing draws, emits or constrains from it there, and a script read of
+		// `WorldCFrame` computes on demand. A ViewportFrame's contents resolve.
+		store.Query<const Attachment>().Without<Unpresented>().Each(
+			[&store, &resolved, &moved](ecs::Entity entity, const Attachment &point) {
+				const Transform *placement = ParentPlacement(store, entity);
+				const core::CFrame world =
+					placement == nullptr ? point.Frame : placement->Frame * point.Frame;
+				resolved++;
 
-			// Exact rather than tolerant. This is a cache of a product the same
-			// two inputs produce bit for bit, so anything but equality would be
-			// a threshold below which a signal is silently dropped.
-			if (!Same(world, point.WorldFrame)) {
-				moved.emplace_back(entity, world);
+				// Exact rather than tolerant. This is a cache of a product the same
+				// two inputs produce bit for bit, so anything but equality would be
+				// a threshold below which a signal is silently dropped.
+				if (!Same(world, point.WorldFrame)) {
+					moved.emplace_back(entity, world);
+				}
 			}
-		});
+		);
 
 		// **Through `GetMutable`, deliberately.** It is the call that reports a
 		// write, which is the whole point of this shape - see above.

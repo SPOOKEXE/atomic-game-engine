@@ -46,6 +46,27 @@ namespace engine::scene {
 	// @since v0.26
 	struct OutsideWorld {};
 
+	// On an instance that is neither in the world nor a `ViewportFrame` or
+	// inside one: what Roblox never shows, so nothing animates or skins it.
+	// Every `Unpresented` row is also `OutsideWorld`; a ViewportFrame's
+	// contents are `OutsideWorld` but not `Unpresented`.
+	//
+	// Derived; written only by `SyncWorldMembership`, like `OutsideWorld`.
+	//
+	// @since v0.26
+	struct Unpresented {};
+
+	// Whether `instance` is presented: in `Workspace` or inside a
+	// `ViewportFrame`. A row the sync has not seen (or a bare row that is not
+	// an instance) counts as presented. Presentation systems that touch rigs,
+	// such as animation and skinning, skip what this rejects.
+	//
+	// @param store    The world.
+	// @param instance Any row.
+	// @return False only for a row marked `Unpresented`.
+	// @since v0.26
+	bool IsPresented(const ecs::Store &store, ecs::Entity instance);
+
 	// What `SyncWorldMembership` compares the tree against. Derived state: it
 	// saves nothing and loads empty, so the first sync after a load walks.
 	//
@@ -68,7 +89,7 @@ namespace engine::scene {
 		size_t ParentsKept = 0;
 	};
 
-	// Brings `OutsideWorld` in line with the tree.
+	// Brings `OutsideWorld` and `Unpresented` in line with the tree.
 	//
 	// @param store The world.
 	// @return How many rows carry `OutsideWorld` afterwards.

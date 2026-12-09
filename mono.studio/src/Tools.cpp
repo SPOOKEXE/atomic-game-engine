@@ -41,6 +41,7 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/Values.hpp>
+#include <engine/render/Renderer.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/ui/Metrics.hpp>
 #include <engine/ui/Theme.hpp>
@@ -354,10 +355,9 @@ namespace studio {
 
 		// --- which faces a resize moves --------------------------------------
 		//
-		// **Beside the steps rather than in Preferences**, because it is the
-		// same kind of decision: how far a drag goes and which end of the part
-		// it goes from are one thought, and separating them puts half of it two
-		// clicks away.
+		// **On the ribbon rather than in Preferences**, because it is changed
+		// mid-job: which end of the part a drag goes from is decided per edit,
+		// and a setting two clicks away is a setting nobody changes.
 		//
 		// Not disabled when the scale tool is not selected. A person sets this
 		// before reaching for the tool as often as after, and a control that
@@ -432,12 +432,12 @@ namespace studio {
 			ImGui::EndDisabled();
 		}
 
-		// **Two buttons about a drag, beside the two about the selection**,
-		// because that is what somebody is doing when they reach for either:
-		// Anchor and Lock decide what a drag may touch, and these two decide
-		// what it does and what it shows while it does it.
+		// **Two buttons about a drag, beside Lock on the Model tab**, because
+		// that is what somebody is doing when they reach for either: Lock
+		// decides what a drag may touch, and these two decide what it does and
+		// what it shows while it does it.
 		//
-		// Not disabled with an empty selection, unlike the pair above. Both are
+		// Not disabled with an empty selection, unlike Anchor and Lock. Both are
 		// modes rather than edits - there is nothing to apply them to and
 		// nothing to fail - and greying a mode until you have chosen a target
 		// is the wrong way round for somebody who sets it before reaching for
@@ -464,7 +464,7 @@ namespace studio {
 			if (all) {
 				ImGui::SameLine();
 			}
-			if (RunButton("Facing", ShowFacing, engine::ui::AccentColour())) {
+			if (RunButton("View Orientation", ShowFacing, engine::ui::AccentColour())) {
 				ShowFacing = !ShowFacing;
 			}
 			if (ImGui::IsItemHovered()) {
@@ -569,6 +569,21 @@ namespace studio {
 			ImGui::BeginDisabled(nothing);
 			ImGui::Text("%zu selected", Selection.size());
 			ImGui::EndDisabled();
+		}
+
+		// The renderer owns the fill mode; the viewport's own Wireframe button
+		// under the direction gizmo flips the same setting.
+		if (all || DrawingBuiltinTool == BuiltinStudioTool::Wireframe) {
+			if (all) {
+				ImGui::SameLine();
+			}
+			const bool wireframe = Renderer.Wireframe();
+			if (RunButton("Wireframe", wireframe, engine::ui::AccentColour())) {
+				Renderer.SetWireframe(!wireframe);
+			}
+			if (ImGui::IsItemHovered()) {
+				ImGui::SetTooltip("draw every viewport as triangle edges");
+			}
 		}
 	}
 
@@ -724,18 +739,6 @@ namespace studio {
 		if (all || DrawingBuiltinTool == BuiltinStudioTool::StatisticsPanel) {
 			if (all) ImGui::SameLine();
 			ImGui::Checkbox("Statistics", &ShowStatistics);
-		}
-		if (all || DrawingBuiltinTool == BuiltinStudioTool::FrameGraphPanel) {
-			if (all) ImGui::SameLine();
-			ImGui::Checkbox("CPU FrameGraph", &ShowFrameGraph);
-			ImGui::SameLine();
-			ImGui::Checkbox("GPU FrameGraph", &ShowGpuFrameGraph);
-		}
-		if (all || DrawingBuiltinTool == BuiltinStudioTool::HeapPanel) {
-			if (all) ImGui::SameLine();
-			ImGui::Checkbox("CPU Heap", &ShowHeap);
-			ImGui::SameLine();
-			ImGui::Checkbox("GPU Heap", &ShowGpuHeap);
 		}
 		if (all || DrawingBuiltinTool == BuiltinStudioTool::DatasetEditorPanel) {
 			if (all) ImGui::SameLine();
