@@ -6,6 +6,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <cmath>
 
@@ -291,9 +292,9 @@ TEST_CASE("a rotating cluster turns its lump with it instead of lagging as a tra
 		);
 }
 
-TEST_CASE("a collider with mass is told the momentum its contacts gave the particles", "[deform]") {
-	// A ball held pressed into a sheet held at its rim: each step its contacts
-	// push particles down, so the ball, given the opposite, would be held up.
+TEST_CASE("a collider with mass is told the momentum the cloth gave it", "[deform]") {
+	// A ball held pressed into a sheet held at its rim: the sheet takes its
+	// share of each contact and pushes the ball up by the rest.
 	ParticleSystem system;
 	const int side = 17;
 	for (int r = 0; r < side; ++r)
@@ -319,7 +320,7 @@ TEST_CASE("a collider with mass is told the momentum its contacts gave the parti
 		REQUIRE(system.ColliderImpulses.size() == 1);
 		total = total + system.ColliderImpulses[0];
 	}
-	CHECK(total.Y < -0.1f);
+	CHECK(total.Y > 0.1f);
 	// A collider without mass is told nothing.
 	ball.Mass = 0.0f;
 	system.Step(1.0f / 60.0f, settings, std::span(&ball, 1));
@@ -327,10 +328,10 @@ TEST_CASE("a collider with mass is told the momentum its contacts gave the parti
 }
 
 TEST_CASE("cloth pressed between a cup and a table holds the cup and no more", "[deform]") {
-	// A sheet lying on a fixed slab, a 0.5 kg ball resting on it. The solver
-	// meets the ball on every pass while the slab undoes it, so what the
-	// contacts gave the particles is several times the ball's weight a step;
-	// the push back stops the ball's approach and never throws it.
+	// A sheet lying on a fixed slab, a 0.5 kg ball dropped on it and moved by
+	// what the cloth gives it, as the scene does. The solver meets the ball on
+	// every pass while the slab undoes it; the ball comes to rest on the cloth,
+	// neither thrown off nor sinking through.
 	ParticleSystem system;
 	const int side = 9;
 	for (int r = 0; r < side; ++r)
@@ -348,30 +349,32 @@ TEST_CASE("cloth pressed between a cup and a table holds the cup and no more", "
 	slab.Frame = CFrame(Vector3(0, -0.5f, 0));
 	Collider ball;
 	ball.Size = Vector3(0.4f, 0, 0);
-	ball.Frame = CFrame(Vector3(0, 0.4f, 0));
+	ball.Frame = CFrame(Vector3(0, 0.6f, 0));
 	ball.Mass = 0.5f;
 	Settings settings;
 	settings.Substeps = 10;
 	settings.Iterations = 2;
 	settings.Thickness = 0.05f;
 	settings.Friction = 0.8f;
-	const std::array colliders{slab, ball};
 	const float dt = 1.0f / 60.0f, g = 196.2f;
-	for (int i = 0; i < 30; ++i)
+	Vector3 v;
+	float highest = 0.0f;
+	for (int i = 0; i < 120; ++i) {
+		v = v + Vector3(0, -g * dt, 0);
+		ball.From = ball.Frame;
+		ball.Frame = CFrame(ball.Frame.Position + v * dt);
+		const std::array colliders{slab, ball};
 		system.Step(dt, settings, colliders);
-	const Vector3 push = system.ColliderImpulses[1];
-	const float weight = ball.Mass * g * dt;
-	CHECK(push.Y < -2.0f * weight);
-	// Falling at what one step of gravity gives it, the ball gets its weight back.
-	const Vector3 back = PushBack(push, system.ColliderDrags[1], ball.Mass, Vector3(0, -g * dt, 0), 0.8f);
-	CHECK(back.Y == Approx(weight).margin(1e-4f));
-	// Still, or lifting off, it gets nothing.
-	CHECK(PushBack(push, Vector3(), ball.Mass, Vector3(), 0.8f).MagnitudeSquared() == 0.0f);
-	CHECK(PushBack(push, Vector3(), ball.Mass, Vector3(0, 3, 0), 0.8f).MagnitudeSquared() == 0.0f);
-	// A drag is held to Coulomb's share of the push.
-	const Vector3 dragged = PushBack(Vector3(0, -1, 0), Vector3(5, 0, 0), 2.0f, Vector3(0, -1, 0), 0.5f);
-	CHECK(dragged.Y == Approx(1.0f));
-	CHECK(dragged.X == Approx(-0.5f));
+		v = v + system.ColliderImpulses[1] / ball.Mass;
+		// The scene moves the ball where the solver left it.
+		ball.Frame = CFrame(ball.Frame.Position + system.ColliderShoves[1]);
+		if (i > 30) highest = std::max(highest, ball.Frame.Position.Y);
+	}
+	// Resting on the cloth: sheet top 0.05 + thickness + radius.
+	CHECK(highest < 0.6f);
+	CHECK(ball.Frame.Position.Y > 0.4f);
+	CHECK(std::abs(v.Y) < 2.0f);
+	CHECK(system.ColliderImpulses[0].MagnitudeSquared() == 0.0f);
 }
 
 TEST_CASE("a brick smaller than a cell is caught by the faces", "[deform]") {
@@ -416,4 +419,67 @@ TEST_CASE("a brick smaller than a cell is caught by the faces", "[deform]") {
 	for (const Vector3 &p : system.Positions)
 		if (std::abs(p.X) < 0.5f && std::abs(p.Z) < 0.5f) lowest = std::min(lowest, p.Y);
 	CHECK(lowest < brick.Frame.Position.Y - 0.1f);
+}
+
+TEST_CASE("a brick fired into a trampoline is caught and thrown back", "[deform]") {
+	// A light brick, smaller than a cell, fired down at a taut sheet held at
+	// its rim and moved by what the cloth gives it. However fast, it stays on
+	// the side it came from and the sheet throws it back up.
+	ParticleSystem system;
+	const int side = 30;
+	const float span = 10.0f, gap = span / float(side - 1);
+	for (int r = 0; r < side; ++r)
+		for (int c = 0; c < side; ++c) {
+			const bool rim = r == 0 || c == 0 || r == side - 1 || c == side - 1;
+			system.AddParticle(
+				Vector3(float(c) * gap - span / 2, 0, float(r) * gap - span / 2),
+				rim ? 0.0f : float(side * side)
+			);
+		}
+	for (int r = 0; r < side; ++r)
+		for (int c = 0; c < side; ++c) {
+			const uint32_t p = uint32_t(r * side + c);
+			if (c + 1 < side) system.Connect(p, p + 1, 1e-4f, LinkKind::Stretch);
+			if (r + 1 < side) system.Connect(p, p + uint32_t(side), 1e-4f, LinkKind::Stretch);
+		}
+	for (int r = 0; r + 1 < side; ++r)
+		for (int c = 0; c + 1 < side; ++c) {
+			const uint32_t a = uint32_t(r * side + c);
+			system.Faces.push_back({a, a + 1, a + uint32_t(side) + 1});
+			system.Faces.push_back({a, a + uint32_t(side) + 1, a + uint32_t(side)});
+		}
+	const float speed = GENERATE(30.0f, 60.0f, 120.0f);
+	Collider brick;
+	brick.Shape = ColliderShape::Box;
+	brick.Size = Vector3(0.3f, 0.15f, 0.2f);
+	brick.Frame = CFrame(Vector3(0.1f, 1, 0.13f));
+	brick.Mass = 0.05f;
+	Vector3 v(0, -speed, 0);
+	Settings settings;
+	settings.Substeps = 12;
+	// At 2 the links beside a 120 studs/s brick stretch to near three times
+	// their rest, opening cells wider than the brick.
+	settings.Iterations = 3;
+	settings.Thickness = 0.08f;
+	settings.EdgeCollision = true;
+	const float dt = 1.0f / 60.0f;
+	bool thrown = false;
+	for (int i = 0; i < 90; ++i) {
+		v = v + Vector3(0, -196.2f * dt, 0);
+		brick.From = brick.Frame;
+		brick.Frame = CFrame(brick.Frame.Position + v * dt);
+		system.Step(dt, settings, std::span(&brick, 1));
+		v = v + system.ColliderImpulses[0] / brick.Mass;
+		brick.Frame = CFrame(brick.Frame.Position + system.ColliderShoves[0]);
+		if (v.Y > 1.0f) thrown = true;
+		// Through the sheet, it would spring back above the brick. Thrown off
+		// at a slant it may land past the frame.
+		float lowest = 1e9f;
+		for (const Vector3 &p : system.Positions)
+			lowest = std::min(lowest, p.Y);
+		INFO("speed " << speed << " step " << i);
+		const Vector3 &at = brick.Frame.Position;
+		if (std::abs(at.X) < span / 2 && std::abs(at.Z) < span / 2) REQUIRE(lowest < at.Y);
+	}
+	CHECK(thrown);
 }

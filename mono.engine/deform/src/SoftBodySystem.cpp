@@ -1526,15 +1526,17 @@ namespace engine::deform {
 			for (size_t c = 0; c < colliderParts.size() && c < system.ColliderImpulses.size(); ++c) {
 				const Collider &collider = colliders[c];
 				if (collider.Mass <= 0.0f || system.ColliderImpulses[c].MagnitudeSquared() <= 0.0f) continue;
-				const Vector3 back = PushBack(
-					system.ColliderImpulses[c],
-					system.ColliderDrags[c],
-					collider.Mass,
-					physics::LinearVelocity(store, colliderParts[c]),
-					collider.Friction >= 0.0f ? collider.Friction : settings.Friction
-				);
-				if (back.MagnitudeSquared() > 0.0f)
-					(void)physics::ApplyImpulse(store, colliderParts[c], back);
+				if (!physics::ApplyImpulse(store, colliderParts[c], system.ColliderImpulses[c])) continue;
+				// And moved where the solver left it, so the overlap it resolved
+				// stays resolved, and met there next step.
+				const ecs::Entity part = colliderParts[c];
+				if (const scene::Transform *placed = store.Get<scene::Transform>(part)) {
+					CFrame moved = placed->Frame;
+					moved.Position = moved.Position + system.ColliderShoves[c];
+					(void)scene::BulkMoveTo(store, std::span(&part, 1), std::span(&moved, 1));
+				}
+				if (const auto last = state.LastFrames.find(part.Id); last != state.LastFrames.end())
+					last->second.Position = last->second.Position + system.ColliderShoves[c];
 			}
 			if (state.Tissue) detail::ShapeTissueMotion(system, *state.Tissue, regionInputs, job.Support);
 			if (torn > 0) {

@@ -384,7 +384,7 @@ end
 local trampolineGroup = Group("Trampoline")
 trampolineGroup.PushParts = true
 trampolineGroup.Substeps = 12
-trampolineGroup.Iterations = 2
+trampolineGroup.Iterations = 3
 trampolineGroup.Thickness = 0.08
 local trampoline = Lattice(trampolineGroup, "TrampolineSheet", CFrame.new(TRAMPOLINE + Vector3.new(0, 5, 0)) * FLAT, Vector2.new(TRAMPOLINE_SIZE, TRAMPOLINE_SIZE), Vector2.new(30, 30), Color3.fromRGB(70, 160, 120))
 trampoline.Elasticity = 0.35

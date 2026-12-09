@@ -10,6 +10,7 @@
 #include <engine/physics/BodyMotion.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Enums.hpp>
+#include <engine/scene/Part.hpp>
 #include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/deform/BoneControllers.hpp>
 #include <engine/scene/deform/Cloth.hpp>
@@ -820,15 +821,18 @@ namespace engine::deform {
 				const Collider &collider = colliders[c];
 				if (collider.Mass <= 0.0f || state.System.ColliderImpulses[c].MagnitudeSquared() <= 0.0f)
 					continue;
-				const Vector3 back = PushBack(
-					state.System.ColliderImpulses[c],
-					state.System.ColliderDrags[c],
-					collider.Mass,
-					physics::LinearVelocity(store, colliderParts[c]),
-					collider.Friction >= 0.0f ? collider.Friction : settings.Friction
-				);
-				if (back.MagnitudeSquared() > 0.0f)
-					(void)physics::ApplyImpulse(store, colliderParts[c], back);
+				if (!physics::ApplyImpulse(store, colliderParts[c], state.System.ColliderImpulses[c]))
+					continue;
+				// And moved where the solver left it, so the overlap it resolved
+				// stays resolved, and met there next step.
+				const ecs::Entity part = colliderParts[c];
+				if (const scene::Transform *placed = store.Get<scene::Transform>(part)) {
+					CFrame moved = placed->Frame;
+					moved.Position = moved.Position + state.System.ColliderShoves[c];
+					(void)scene::BulkMoveTo(store, std::span(&part, 1), std::span(&moved, 1));
+				}
+				if (const auto last = state.LastFrames.find(part.Id); last != state.LastFrames.end())
+					last->second.Position = last->second.Position + state.System.ColliderShoves[c];
 			}
 			++stepped;
 			if (present) Publish(store, state, settingsRow.ShowParticles, settingsRow.Thickness);

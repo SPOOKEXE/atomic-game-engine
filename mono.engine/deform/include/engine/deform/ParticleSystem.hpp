@@ -142,9 +142,10 @@ namespace engine::deform {
 		// is swept against it in its own frame, so a shape faster than its
 		// size a frame still meets what it passes.
 		std::optional<CFrame> From;
-		// Above 0, the shape can be pushed back: Step adds up the momentum
-		// its contacts gave the particles in `ColliderImpulses`, for the caller
-		// to give the shape the opposite.
+		// Above 0, the shape can be pushed back: inside the solver every
+		// contact moves it as well as the cloth, by their inverse masses,
+		// and Step reports in `ColliderImpulses` the momentum that gave it,
+		// for the caller to give the shape.
 		float Mass = 0.0f;
 		// The friction against this shape; below 0 takes Settings::Friction.
 		float Friction = -1.0f;
@@ -210,12 +211,18 @@ namespace engine::deform {
 		// Per particle, an acceleration added to gravity (a turning frame's
 		// outward pull); empty for none.
 		std::vector<Vector3> Accelerations;
-		// Per collider of the last step, the momentum its contacts gave the
-		// particles (particle mass times studs a second), for colliders with
-		// a Mass: pushing them out of it, and dragging them along it by
-		// friction. The shape takes back what `PushBack` allows of them.
+		// Per collider of the last step, for colliders with a Mass, the
+		// momentum the cloth gave it (mass times studs a second): how far its
+		// contacts moved it inside the solver, over the step. Cloth on a table
+		// under a cup lifts the cup by the overlap once and then holds its
+		// weight; a sheet stretched by a brick throws it back.
 		std::vector<Vector3> ColliderImpulses;
-		std::vector<Vector3> ColliderDrags;
+		// Per collider of the last step, how far its contacts moved it inside
+		// the solver (world space). The caller gives the shape the impulse,
+		// which moves it this far over the next step, and meets it next step
+		// from where the solver left it (its last frame moved by this), so the
+		// overlap the solver already resolved is not resolved again.
+		std::vector<Vector3> ColliderShoves;
 		// Per particle, whether it touched a collider during the last step;
 		// contact the solver does not own (a body's surface) sets it too.
 		std::vector<uint8_t> Touching;
@@ -266,19 +273,15 @@ namespace engine::deform {
 		Substep(float h, const Settings &settings, std::span<const Collider> colliders, float from, float to);
 		// Puts particles back outside the shapes; on the substep's `last`
 		// pass it also applies friction, once, against everything the shapes
-		// pushed this substep. `h` totals what each pushable collider gave
-		// the particles into ColliderImpulses.
+		// pushed this substep.
 		void Collide(
-			const Settings &settings,
-			std::span<const Collider> colliders,
-			float from,
-			float to,
-			bool last,
-			float h
+			const Settings &settings, std::span<const Collider> colliders, float from, float to, bool last
 		);
 		void
 		CollideEdges(const Settings &settings, std::span<const Collider> colliders, float from, float to);
-		void CollideEdgesWithBox(const Settings &settings, const Collider &collider, float from, float to);
+		void CollideEdgesWithBox(
+			const Settings &settings, const Collider &collider, size_t index, float from, float to
+		);
 		void
 		CollideFaces(const Settings &settings, std::span<const Collider> colliders, float from, float to);
 		void CollideSelf(float thickness, float friction);
@@ -296,6 +299,22 @@ namespace engine::deform {
 		std::vector<uint32_t> GroupTouched;
 		// How far shapes pushed each particle out this substep, for friction.
 		std::vector<float> Pushes;
+		// Particles a fixed shape has pushed this step. Pressed between that
+		// shape and a pushable one, a particle has nothing to give, so the
+		// pushable shape takes the whole correction (a cup on a tablecloth on a
+		// table rests on the table instead of sinking into a light sheet).
+		std::vector<uint8_t> Grounded;
+		// `ColliderShoves` as the substep began: where a pushed shape was then,
+		// so its moves within the substep are swept like any other.
+		std::vector<Vector3> SubstepShoves;
+		// A particle's weight against a pushable shape.
+		float WeightAgainst(uint32_t i, float shoveWeight) const {
+			return shoveWeight > 0.0f && i < Grounded.size() && Grounded[i] ? 0.0f : Weights[i];
+		}
+		// One over a collider's mass, 0 for one that cannot be pushed.
+		static float ShoveWeight(const Collider &collider) {
+			return collider.Mass > 0.0f ? 1.0f / collider.Mass : 0.0f;
+		}
 		// What `Tether` was last given, to rebuild after a tear.
 		std::vector<uint32_t> TetherHeld;
 		float TetherSlack = 0.0f;
@@ -319,14 +338,4 @@ namespace engine::deform {
 	// the shorter arc.
 	CFrame Between(const CFrame &a, const CFrame &b, float t);
 
-	// The impulse a pushable shape of `mass` moving at `velocity` takes from
-	// cloth whose contacts gave the particles `push` (out of the shape) and
-	// `drag` (along it, by friction): the opposite of the push, but never
-	// more than stops the shape's approach along it, and the drag no more
-	// than the push's share of Coulomb friction allows. The solver meets a
-	// shape on every pass while what is under the cloth undoes it, so the
-	// raw sums count a resting cup's weight several times over; capped, the
-	// cloth holds the cup and slows a brick without launching either.
-	Vector3
-	PushBack(const Vector3 &push, const Vector3 &drag, float mass, const Vector3 &velocity, float friction);
 }
