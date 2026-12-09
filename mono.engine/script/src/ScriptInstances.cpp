@@ -195,6 +195,18 @@ namespace engine::script {
 			return property;
 		}
 
+		// What each `LuaSourceContainer` property does, shown when Studio's name
+		// cell is hovered. Applied at the end of `RegisterScriptClasses`.
+		constexpr ecs::PropertyDoc SOURCE_CONTAINER_PROPERTY_DOCS[] = {
+			{"Source",
+			 "Path of the program that runs, from the active language; a .js path switches to JavaScript."},
+			{"LuaSource", "Path of the Luau source, relative to the assets root. Scripts cannot set it."},
+			{"JavaScriptSource",
+			 "Path of the JavaScript source, relative to the assets root. Scripts cannot set it."},
+			{"Language", "Which source runs: Luau or JavaScript."},
+			{"Disabled", "Stops the script from running while set."},
+		};
+
 		// The class tree, built once for the process.
 		//
 		// A function-local static, so the tree exists before the first caller
@@ -331,6 +343,7 @@ namespace engine::script {
 				(void)ecs::Classes::SetPropertiesTag(container, property.Spelling, core::Name("Scripting"));
 			for (const std::string_view property : {"Language", "Disabled"})
 				(void)ecs::Classes::SetPropertiesTag(container, property, core::Name("Behavior"));
+			ecs::Classes::Document(container, SOURCE_CONTAINER_PROPERTY_DOCS);
 			return script;
 		}
 	}
