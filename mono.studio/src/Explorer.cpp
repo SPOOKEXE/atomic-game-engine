@@ -1186,6 +1186,7 @@ namespace studio {
 							HierarchyRequest request;
 							request.Filter = ExplorerFilter;
 							request.Open = tree.Open;
+							request.ShowHiddenServices = ShowHiddenServices;
 
 							// The selection reveals its own path, and only on
 							// the frame something outside this panel asked for

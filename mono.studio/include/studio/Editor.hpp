@@ -5859,6 +5859,10 @@ namespace studio {
 		// decision and cannot modify the game being authored.
 		bool ShowParticleEmitters = true;
 
+		// Whether the Explorer lists `studio::HIDDEN_SERVICES`. View > View
+		// Hidden Services.
+		bool ShowHiddenServices = false;
+
 		// Whether every nearby part's collider is outlined.
 		//
 		// **Off by default, which the grid is not**, and the difference is what
