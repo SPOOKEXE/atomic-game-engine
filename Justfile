@@ -120,9 +120,10 @@ setup: install-hooks
 # somebody else set - a hook you did not install running on your push is worse
 # than no hook.
 #
-# Installs `.githooks/pre-push`, which runs `just preset=ci check-pr` before a push.
+# Installs `.githooks/pre-commit`, a few seconds of checks scoped to the staged
+# paths, and `.githooks/pre-push`, which runs `just preset=ci check-pr`.
 [group('setup')]
-[doc("Install the repository pre-push hook.")]
+[doc("Install the repository pre-commit and pre-push hooks.")]
 install-hooks:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -134,8 +135,8 @@ install-hooks:
     fi
     git config --local core.hooksPath .githooks
     chmod +x .githooks/*
-    echo "hooks installed - .githooks/pre-push runs 'just preset=ci check-pr' before a push."
-    echo "Escape one deliberately with: git push --no-verify"
+    echo "hooks installed - .githooks/pre-commit checks the staged paths, .githooks/pre-push runs 'just preset=ci check-pr'."
+    echo "Escape one deliberately with --no-verify on the commit or push"
 
 # Compiler cache status, and its size. The build uses ccache or sccache when
 # one is on PATH, shared across every preset - and the ccache default 5 GB cap

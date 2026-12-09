@@ -126,7 +126,7 @@ Then run `just preset=windows-cross configure` and
 | Recipe | Purpose |
 |---|---|
 | `setup` | Initialize submodules, shader dependencies, and hooks. |
-| `install-hooks` | Install the repository pre-push hook. |
+| `install-hooks` | Install the repository hooks: `pre-commit` (em dashes, unity names, generated bindings and components, for the staged paths) and `pre-push` (`check-pr`). |
 | `ccache [size]` | Show compiler-cache status, or set its size. |
 | `configure` | Configure the selected preset. |
 | `build [target]` | Build the selected preset, optionally one target. |

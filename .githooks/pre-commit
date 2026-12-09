@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+#
+# **The per-commit gate: seconds, and only what the commit touches.**
+#
+# `pre-push` runs the whole `check-pr` chain and costs tens of minutes, so it
+# gets skipped. This hook keeps to the checks whose failures kept landing and
+# being fixed by a later commit, each one gated on the staged paths:
+#
+#   em dashes      lines the commit adds, in the files `just em-dash-check` reads
+#   unity-name     `sourcecheck --rule unity-name`, when a .cpp or CMakeLists.txt
+#                  is staged, reported for the modules the commit touches
+#   bindings       `bindings --check` and `componentdoc --check`, when engine
+#   components     C++ or one of their generated files is staged
+#
+# Builds use the `dev` tree at low priority. A finding prints the command that
+# reproduces it. `git commit --no-verify` skips the hook.
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+
+mapfile -t staged < <(git diff --cached --name-only --diff-filter=ACMR)
+[ "${#staged[@]}" -eq 0 ] && exit 0
+
+failed=0
+build=.cache/build/dev
+log=$(mktemp)
+trap 'rm -f "$log"' EXIT
+
+# Builds one dev target quietly. The log is printed only when the build fails.
+build_tool() {
+    if ! nice -n 19 ionice -c3 just build "$1" >"$log" 2>&1; then
+        echo "pre-commit: building $1 failed:" >&2
+        tail -20 "$log" >&2
+        return 1
+    fi
+}
+
+# --- em dashes in added lines -------------------------------------------------
+dash=$(printf '\xe2\x80\x94')
+for file in "${staged[@]}"; do
+    case "$file" in
+        mono.vendor/* | mono.tools/emdash/* | .claude/RESUME.md) continue ;;
+        *.cpp | *.hpp | *.luau | *.ts | *.cmake | *.md | *CMakeLists.txt | *Justfile) ;;
+        *) continue ;;
+    esac
+    if git diff --cached -U0 --no-color -- "$file" | grep -E '^\+' | grep -v '^+++' | grep -qF "$dash"; then
+        echo "pre-commit: $file adds an em dash. Use a hyphen, colon or a new sentence." >&2
+        failed=1
+    fi
+done
+
+# --- unity-name -----------------------------------------------------------------
+modules=()
+cpp_or_cmake=0
+engine_cpp=0
+generated=0
+for file in "${staged[@]}"; do
+    case "$file" in
+        *.cpp | *CMakeLists.txt) cpp_or_cmake=1 ;;
+    esac
+    case "$file" in
+        */src/*.cpp) modules+=("${file%%/src/*}/src/") ;;
+        */CMakeLists.txt) modules+=("${file%/CMakeLists.txt}/src/") ;;
+    esac
+    case "$file" in
+        mono.vendor/* | mono.tools/*) ;;
+        *.cpp | *.hpp) engine_cpp=1 ;;
+    esac
+    case "$file" in
+        docs/engine/ECS_COMPONENTS.md | */engine.d.luau | */engine.d.ts | */api-dump.json) generated=1 ;;
+    esac
+done
+
+if [ "$cpp_or_cmake" -eq 1 ] && [ "${#modules[@]}" -gt 0 ]; then
+    if build_tool sourcecheck; then
+        # The scan reads the working tree, which is what CMake globs. A finding
+        # in a module the commit does not touch is somebody else's to fix.
+        report=$("$build/tools/sourcecheck" . --rule unity-name || true)
+        hits=$(printf '%s\n' "$report" | grep -A1 -E '^  open ' | grep -v '^--$' || true)
+        relevant=""
+        keep=0
+        while IFS= read -r line; do
+            [ -z "$line" ] && continue
+            if [[ "$line" == "  open "* ]]; then
+                keep=0
+                for module in "${modules[@]}"; do
+                    [[ "$line" == *" $module"* ]] && keep=1
+                done
+            fi
+            [ "$keep" -eq 1 ] && relevant+="$line"$'\n'
+        done <<<"$hits"
+        if [ -n "$relevant" ]; then
+            echo "pre-commit: the unity build would not compile ($build/tools/sourcecheck . --rule unity-name):" >&2
+            printf '%s' "$relevant" >&2
+            failed=1
+        fi
+    else
+        failed=1
+    fi
+fi
+
+# --- generated bindings and component catalogue -----------------------------------
+if [ "$engine_cpp" -eq 1 ] || [ "$generated" -eq 1 ]; then
+    for pair in "bindings:just bindings" "componentdoc:just components"; do
+        tool=${pair%%:*}
+        regenerate=${pair#*:}
+        if ! build_tool "$tool"; then
+            failed=1
+            continue
+        fi
+        if ! "$build/tools/$tool" --check >"$log" 2>&1; then
+            echo "pre-commit: $tool --check failed. Run \`$regenerate\` and stage what it writes:" >&2
+            grep -v '^\[' "$log" | tail -10 >&2
+            failed=1
+        fi
+    done
+fi
+
+exit "$failed"
