@@ -502,12 +502,10 @@ namespace engine::deform {
 					const float under = (b - point).Dot(n);
 					if (under < 0.0f) placed = b - n * under;
 				};
-				// Out the nearest way from where it is now; false when clear.
+				// Out the nearest way from where it is now, if not clear.
 				auto nearestOut = [&]() {
 					ClosestLocal(collider.Shape, collider.Size, b, surface, normal, depth);
-					if (depth + grow <= 0.0f) return false;
-					placed = b + normal * (depth + grow);
-					return true;
+					if (depth + grow > 0.0f) placed = b + normal * (depth + grow);
 				};
 				// A path through the thickness alone never reached the shape, so
 				// there is nothing to go through. Cloth drawn past a shape moving
@@ -526,20 +524,20 @@ namespace engine::deform {
 				if (depth > 0.0f) {
 					// Began inside the shape itself (it was placed or jumped
 					// there).
-					if (!nearestOut()) continue;
+					nearestOut();
 				} else if (depth + grow >= 0.0f) {
 					// Began touching: stays on that side. Resting on a fixed
 					// shape counts as held by it.
 					if (shoveWeight == 0.0f) Grounds[i] = end.VectorToWorldSpace(normal);
 					if (skims()) {
-						if (!nearestOut()) continue;
+						nearestOut();
 					} else
 						keepOutside(surface + normal * grow, normal);
 				} else {
 					const float t = Enter(collider.Shape, collider.Size, grow, a, b);
 					if (t < 0.0f || skims()) {
 						// Missed by rounding at a grazing touch, or skimmed.
-						if (!nearestOut()) continue;
+						nearestOut();
 					} else {
 						// Came in from outside: back onto the plane where it entered,
 						// keeping its sliding.
@@ -554,26 +552,40 @@ namespace engine::deform {
 				if (placed == b && (!last || pushes == 0.0f)) continue;
 				const Vector3 pushed = placed - b;
 				const float push = ParticleLength(pushed);
-				pushes += push;
-				// Friction once a substep, on the last pass, against everything
-				// the shape pushed this substep: rubbing on every pass would
-				// hold the cloth several times harder than Coulomb says.
-				if (last && friction > 0.0f) {
-					const Vector3 n0 = push > 1e-12f ? pushed / push : normal;
-					const Vector3 motion = placed - a;
-					const Vector3 slide = motion - n0 * motion.Dot(n0);
-					placed = Rub(placed, slide, pushes, friction);
-				}
-				// A shape with a mass takes its share of the correction (push and
-				// rub alike) the other way, and all of what would press the
-				// particle into a fixed shape.
-				Vector3 correction = placed - b;
+				const Vector3 n0 = push > 1e-12f ? pushed / push : normal;
+				// The push as an impulse: its length over the weight that takes
+				// it, the particle's along the push (none into a fixed shape
+				// under it) and the shape's. A cup on a tablecloth on a table
+				// presses with its own weight though the cloth cannot move.
+				pushes += push /
+						  (WeightAgainst(uint32_t(i), shoveWeight, end.VectorToWorldSpace(n0)) + shoveWeight);
+				// A shape with a mass takes its share of the push the other way,
+				// and all of what would press the particle into a fixed shape.
+				Vector3 correction = pushed;
 				if (shoveWeight > 0.0f) {
 					const Vector3 world = end.VectorToWorldSpace(correction);
 					const Vector3 held = Held(uint32_t(i), world);
 					const float share = Weights[i] / (Weights[i] + shoveWeight);
 					ColliderShoves[ci] = ColliderShoves[ci] - held - (world - held) * (1.0f - share);
 					correction = end.VectorToObjectSpace((world - held) * share);
+				}
+				// Friction once a substep, on the last pass, against everything
+				// the shape pushed this substep: rubbing on every pass would
+				// hold the cloth several times harder than Coulomb says. Each
+				// side moves at most as far as that impulse (`mu d`) moves it,
+				// and together they take out at most the slide. A shape with a
+				// mass goes first: a particle is held in its sheet far harder
+				// than its own mass says, so a cup rides a tablecloth pulled
+				// slowly and slides on one yanked.
+				if (last && friction > 0.0f) {
+					const Vector3 motion = b + correction - a;
+					const Vector3 slide = motion - n0 * motion.Dot(n0);
+					Vector3 carried;
+					if (shoveWeight > 0.0f) {
+						carried = slide - Rub(slide, slide, pushes * shoveWeight, friction);
+						ColliderShoves[ci] = ColliderShoves[ci] + end.VectorToWorldSpace(carried);
+					}
+					correction = Rub(correction, slide - carried, pushes * Weights[i], friction);
 				}
 				Positions[i] = end.PointToWorldSpace(b + correction) + shove;
 				if (shoveWeight == 0.0f && push > 0.0f) Grounds[i] = end.VectorToWorldSpace(pushed / push);

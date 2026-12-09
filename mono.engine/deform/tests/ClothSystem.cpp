@@ -572,7 +572,9 @@ namespace {
 TEST_CASE(
 	"cups on a tablecloth rest on it, ride a slow pull, stay for a yank and are never thrown", "[deform]"
 ) {
-	Tablecloth world(GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD));
+	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
+	INFO((solver == scene::ClothSolver::VBD ? "VBD" : "XPBD"));
+	Tablecloth world(solver);
 	world.Run(1.0f, 0, 0);
 	// Resting on the cloth, which rests on the table: the cloth's thickness
 	// twice over the table top (4) and the cup's half, less a tick's fall.

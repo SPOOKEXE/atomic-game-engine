@@ -548,9 +548,11 @@ namespace engine::deform {
 					}
 					if (push)
 						if (const scene::RigidBody *rigid = store.Get<scene::RigidBody>(entity);
-							rigid != nullptr && rigid->Kind == scene::BodyKind::Dynamic)
+							rigid != nullptr && rigid->Kind == scene::BodyKind::Dynamic &&
+							store.Has<scene::Simulated>(entity))
 							// The mass the physics moves it with, which an impulse
-							// is divided by.
+							// is divided by. An anchored part (no `Simulated`) keeps
+							// its authored kind but never moves, so it has none.
 							shape.Mass = std::max(
 								scene::MassOf(collider, *rigid, store.Get<scene::PhysicsProperties>(entity)),
 								1e-6f

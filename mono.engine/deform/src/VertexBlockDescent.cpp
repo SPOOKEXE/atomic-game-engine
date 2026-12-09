@@ -479,6 +479,15 @@ namespace engine::deform {
 							   touch.Kind == TouchKind::Face;
 			return shape ? ShoveWeight(colliders[touch.Shape]) : 0.0f;
 		};
+		// The normal force a touch rubs with. Against a shape with a mass it is
+		// at most what the touch carried into the substep: a pushable shape
+		// held off cloth that a fixed one holds takes its whole correction,
+		// so a millimetre the cloth slid in under a cup presses hundreds of
+		// times the cup's weight for a substep, and rubbing with that pins
+		// the cloth under the cup, buckles it and throws the cup.
+		auto rubbing = [&](const Touch &touch, float pressure) {
+			return shoveWeightOf(touch) > 0.0f ? std::min(pressure, touch.Pressed) : pressure;
+		};
 		// A touch's inverse mass along its normal: its particles' by their
 		// shares (none into a fixed shape under them) and its shape's.
 		auto inverseOf = [&](const Touch &touch, const TouchNow &now) {
@@ -531,6 +540,7 @@ namespace engine::deform {
 			warm(Tethers[l], state.TetherDuals[l], true);
 		for (Touch &touch : state.Touches) {
 			touch.Lambda *= MULTIPLIER_KEPT;
+			touch.Pressed = touch.Lambda;
 			touch.Grip = touch.Grip * MULTIPLIER_KEPT;
 			touch.Penalty *= PENALTY_KEPT;
 		}
@@ -869,6 +879,7 @@ namespace engine::deform {
 				if (found != state.Kept.end() && KeyOf(*found) == KeyOf(touch)) {
 					touch.Penalty = std::clamp(found->Penalty, touch.Penalty, CONTACT_MOST * unit);
 					touch.Lambda = found->Lambda;
+					touch.Pressed = found->Pressed;
 					touch.Grip = found->Grip;
 				}
 			}
@@ -1004,7 +1015,7 @@ namespace engine::deform {
 				force = force + normal * (pressure * share);
 				hessian.AddOuter(normal, touch.Penalty * share * share);
 				float grip = 0.0f;
-				const Vector3 friction = FrictionOf(touch, now, pressure, grip);
+				const Vector3 friction = FrictionOf(touch, now, rubbing(touch, pressure), grip);
 				if (grip > 0.0f) {
 					force = force - friction * share;
 					hessian.AddAcross(now.Normal, grip * share * share);
@@ -1046,7 +1057,7 @@ namespace engine::deform {
 					continue;
 				}
 				float grip = 0.0f;
-				touch.Grip = FrictionOf(touch, now, touch.Lambda, grip);
+				touch.Grip = FrictionOf(touch, now, rubbing(touch, touch.Lambda), grip);
 				// A particle a fixed shape presses rests against it.
 				if (touch.Kind == TouchKind::Shape && shoveWeightOf(touch) == 0.0f)
 					Grounds[touch.Particles[0]] = now.Normal;
@@ -1106,7 +1117,7 @@ namespace engine::deform {
 					force = force - now.Normal * pressure;
 					hessian.AddOuter(now.Normal, touch.Penalty);
 					float grip = 0.0f;
-					const Vector3 friction = FrictionOf(touch, now, pressure, grip);
+					const Vector3 friction = FrictionOf(touch, now, rubbing(touch, pressure), grip);
 					if (grip > 0.0f) {
 						force = force + friction;
 						hessian.AddAcross(now.Normal, grip);

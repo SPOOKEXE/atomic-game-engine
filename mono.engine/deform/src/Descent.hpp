@@ -77,6 +77,9 @@ namespace engine::deform::detail {
 		float Friction = 0.0f;
 		float Penalty = 0.0f;
 		float Lambda = 0.0f;
+		// The normal force it carried into the substep: what a pushable
+		// shape's contact rubs with (see `SubstepDescent`).
+		float Pressed = 0.0f;
 		Vector3 Grip;
 		// How far it was already pressing in when the substep began, which
 		// AVBD's stabilisation takes out gradually rather than at once.
