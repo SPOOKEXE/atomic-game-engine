@@ -364,40 +364,89 @@ namespace engine::bake {
 			return value;
 		}
 
-		bool
-		ReadWeights(const Accessor &accessor, uint32_t element, uint16_t (&out)[4], std::string &failure) {
-			std::array<double, 4> weights{};
+		// One `JOINTS_n` and `WEIGHTS_n` pair, each a VEC4.
+		struct InfluenceSet {
+			Accessor Joints;
+			Accessor Weights;
+		};
+
+		struct Influence {
+			uint16_t Joint = 0;
+			double Weight = 0.0;
+			// Where it was read, so the kept four stay in file order.
+			size_t Order = 0;
+		};
+
+		// Gathers one vertex's weighted influences from every set, a joint named
+		// twice summed into one entry. Zero weights are dropped, so their joint
+		// slot never reaches the vertex.
+		bool ReadInfluences(
+			std::span<const InfluenceSet> sets,
+			uint32_t element,
+			size_t jointCount,
+			std::vector<Influence> &out,
+			std::string &failure
+		) {
+			out.clear();
+			for (const InfluenceSet &set : sets) {
+				for (uint32_t component = 0; component < 4; component++) {
+					const uint16_t joint = ReadJointComponent(set.Joints, element, component);
+					const float weight = ReadFloatComponent(set.Weights, element, component);
+					if (joint >= jointCount) {
+						failure = "gltf: joint index is outside the skin palette";
+						return false;
+					}
+					if (!std::isfinite(weight) || weight < 0.0f) {
+						failure = "gltf: skin weight is negative or non-finite";
+						return false;
+					}
+					if (weight == 0.0f) continue;
+					const auto same = std::find_if(out.begin(), out.end(), [joint](const Influence &entry) {
+						return entry.Joint == joint;
+					});
+					if (same != out.end()) {
+						same->Weight += weight;
+					} else {
+						out.push_back({joint, weight, out.size()});
+					}
+				}
+			}
+			return true;
+		}
+
+		// Keeps the four heaviest influences, in the order the file gave them,
+		// and quantizes them to sum to 65535. A vertex with no weight at all
+		// keeps four zeros, which every
+		// consumer draws unskinned, in mesh space, as Blender leaves a vertex in
+		// no group.
+		void QuantizeInfluences(std::vector<Influence> &influences, assets::MeshVertex &vertex) {
+			std::stable_sort(
+				influences.begin(), influences.end(), [](const Influence &a, const Influence &b) {
+					return a.Weight > b.Weight;
+				}
+			);
+			if (influences.size() > 4) influences.resize(4);
+			std::sort(influences.begin(), influences.end(), [](const Influence &a, const Influence &b) {
+				return a.Order < b.Order;
+			});
 			double total = 0.0;
-			size_t largest = 0;
-			for (size_t influence = 0; influence < weights.size(); influence++) {
-				const float value = ReadFloatComponent(accessor, element, static_cast<uint32_t>(influence));
-				if (!std::isfinite(value) || value < 0.0f) {
-					failure = "gltf: skin weight is negative or non-finite";
-					return false;
-				}
-				weights[influence] = value;
-				total += value;
-				if (weights[influence] > weights[largest]) {
-					largest = influence;
-				}
-			}
-			if (total <= 0.0) {
-				failure = "gltf: skinned vertex has no weight";
-				return false;
-			}
+			size_t heaviest = 0;
+			for (const Influence &influence : influences)
+				total += influence.Weight;
+			if (!(total > 0.0)) return;
 
 			int32_t quantizedTotal = 0;
-			for (size_t influence = 0; influence < weights.size(); influence++) {
-				out[influence] = static_cast<uint16_t>(std::lround(weights[influence] / total * 65535.0));
-				quantizedTotal += out[influence];
+			for (size_t slot = 0; slot < influences.size(); slot++) {
+				vertex.Joints[slot] = influences[slot].Joint;
+				vertex.Weights[slot] =
+					static_cast<uint16_t>(std::lround(influences[slot].Weight / total * 65535.0));
+				quantizedTotal += vertex.Weights[slot];
+				if (influences[slot].Weight > influences[heaviest].Weight) heaviest = slot;
 			}
-			const int32_t corrected = static_cast<int32_t>(out[largest]) + 65535 - quantizedTotal;
-			if (corrected < 0 || corrected > 65535) {
-				failure = "gltf: skin weights cannot be normalized";
-				return false;
-			}
-			out[largest] = static_cast<uint16_t>(corrected);
-			return true;
+			// The heaviest takes the rounding remainder: it becomes 65535 minus
+			// the others, which cannot leave its range.
+			vertex.Weights[heaviest] =
+				static_cast<uint16_t>(vertex.Weights[heaviest] + 65535 - quantizedTotal);
 		}
 
 		// A rigid frame from a glTF matrix. Scale is dropped by normalising the
@@ -416,12 +465,42 @@ namespace engine::bake {
 			return core::CFrame::FromMatrix(column(3), right, up);
 		}
 
+		// The node's transform in the scene, every ancestor folded in. The walk
+		// is bounded by the node count, so a parent cycle ends rather than spins.
+		Matrix SceneTransformOf(const json &nodes, const std::vector<size_t> &nodeParent, size_t node) {
+			Matrix transform = TransformOf(nodes[node]);
+			size_t walk = nodeParent[node];
+			for (size_t steps = 0; walk != std::numeric_limits<size_t>::max() && steps < nodes.size();
+				 steps++) {
+				transform = Multiply(TransformOf(nodes[walk]), transform);
+				walk = nodeParent[walk];
+			}
+			return transform;
+		}
+
 		// Reads the skin's joints in palette order, reordered so every parent
-		// precedes its children. `remap[old]` is the new slot of old slot `old`.
+		// precedes its children. `remap[old]` is the new slot of old slot `old`,
+		// or `NO_PARENT` for a joint left out.
+		//
+		// **Rest frames come from each joint's place in the scene, not from its
+		// node alone.** A non-joint node above a joint, an exporter's `Armature`
+		// turned upright and scaled to centimetres, is part of where the joint
+		// is at bind time, and the inverse bind matrices include it. Each
+		// joint's scene transform is split into a rigid frame and its axis
+		// scales; `Rest` is the rigid frame relative to the parent joint's, and
+		// the scale moves onto the inverse bind, so `Rest` chain times
+		// `InverseBind` equals the file's joint matrix times its inverse bind
+		// whenever the scale is uniform.
+		//
+		// **A skin past the palette ceiling keeps only the joints a vertex
+		// weights**, each hanging off its nearest kept ancestor, rather than
+		// refusing the model: a face rig's hundreds of helper joints often bind
+		// nothing. `used` is per old slot.
 		bool ReadSkeleton(
 			const json &document,
 			const json &skin,
 			std::span<const std::byte> binary,
+			const std::vector<bool> &used,
 			std::vector<assets::MeshJoint> &out,
 			std::vector<uint16_t> &remap,
 			std::string &failure
@@ -448,13 +527,34 @@ namespace engine::bake {
 				}
 			}
 
-			// The nearest ancestor that is itself a joint, in old slots.
+			std::vector<bool> kept(count, true);
+			size_t keptCount = count;
+			if (count > assets::Mesh::MAXIMUM_JOINTS) {
+				keptCount = 0;
+				for (size_t joint = 0; joint < count; joint++) {
+					kept[joint] = used[joint];
+					keptCount += used[joint] ? 1 : 0;
+				}
+				if (keptCount > assets::Mesh::MAXIMUM_JOINTS) {
+					failure = "gltf: the skin weights more joints than the palette holds";
+					return false;
+				}
+				ENGINE_WARN(
+					"gltf: the skin has {} joints, past the palette's {}; the {} no vertex weights are left "
+					"out",
+					count,
+					assets::Mesh::MAXIMUM_JOINTS,
+					count - keptCount
+				);
+			}
+
+			// The nearest ancestor that is itself a kept joint, in old slots.
 			std::vector<size_t> parentSlot(count, std::numeric_limits<size_t>::max());
 			for (size_t joint = 0; joint < count; joint++) {
 				size_t walk = nodeParent[jointNodes[joint]];
 				for (size_t steps = 0; walk != std::numeric_limits<size_t>::max() && steps < nodes.size();
 					 steps++) {
-					if (nodeSlot[walk] != std::numeric_limits<size_t>::max()) {
+					if (nodeSlot[walk] != std::numeric_limits<size_t>::max() && kept[nodeSlot[walk]]) {
 						parentSlot[joint] = nodeSlot[walk];
 						break;
 					}
@@ -462,9 +562,13 @@ namespace engine::bake {
 				}
 			}
 
+			// Each joint's scene transform as a rigid frame, and its inverse bind
+			// with the joint's axis scales applied on the left.
+			std::vector<core::CFrame> worlds(count);
 			std::vector<core::CFrame> inverseBinds(count);
-			if (skin.contains("inverseBindMatrices")) {
-				Accessor matrices;
+			Accessor matrices;
+			const bool haveMatrices = skin.contains("inverseBindMatrices");
+			if (haveMatrices) {
 				if (!Resolve(
 						document, skin["inverseBindMatrices"].get<size_t>(), binary, matrices, failure
 					)) {
@@ -474,13 +578,28 @@ namespace engine::bake {
 					failure = "gltf: inverseBindMatrices is not one float MAT4 per joint";
 					return false;
 				}
-				for (uint32_t joint = 0; joint < count; joint++) {
-					Matrix matrix;
+			}
+			for (uint32_t joint = 0; joint < count; joint++) {
+				if (!kept[joint]) continue;
+				const Matrix world = SceneTransformOf(nodes, nodeParent, jointNodes[joint]);
+				worlds[joint] = FrameOf(world);
+				// Missing inverse bind matrices are identities by the specification.
+				Matrix inverse;
+				if (haveMatrices) {
 					for (uint32_t component = 0; component < 16; component++) {
-						matrix.Values[component] = ReadFloatComponent(matrices, joint, component);
+						inverse.Values[component] = ReadFloatComponent(matrices, joint, component);
 					}
-					inverseBinds[joint] = FrameOf(matrix);
 				}
+				for (int axis = 0; axis < 3; axis++) {
+					const float scale = std::sqrt(
+						world.At(0, axis) * world.At(0, axis) + world.At(1, axis) * world.At(1, axis) +
+						world.At(2, axis) * world.At(2, axis)
+					);
+					for (int column = 0; column < 4; column++) {
+						inverse.At(axis, column) *= scale;
+					}
+				}
+				inverseBinds[joint] = FrameOf(inverse);
 			}
 
 			// Parents first, keeping file order among siblings. A joint whose
@@ -488,11 +607,11 @@ namespace engine::bake {
 			// would never place, and glTF forbids one.
 			remap.assign(count, assets::MeshJoint::NO_PARENT);
 			std::vector<size_t> order;
-			order.reserve(count);
-			while (order.size() < count) {
+			order.reserve(keptCount);
+			while (order.size() < keptCount) {
 				const size_t before = order.size();
 				for (size_t joint = 0; joint < count; joint++) {
-					if (remap[joint] != assets::MeshJoint::NO_PARENT) continue;
+					if (!kept[joint] || remap[joint] != assets::MeshJoint::NO_PARENT) continue;
 					const size_t parent = parentSlot[joint];
 					if (parent != std::numeric_limits<size_t>::max() &&
 						remap[parent] == assets::MeshJoint::NO_PARENT)
@@ -506,18 +625,17 @@ namespace engine::bake {
 				}
 			}
 
-			out.resize(count);
-			for (size_t slot = 0; slot < count; slot++) {
+			out.resize(keptCount);
+			for (size_t slot = 0; slot < keptCount; slot++) {
 				const size_t joint = order[slot];
 				const json &node = nodes[jointNodes[joint]];
 				assets::MeshJoint &entry = out[slot];
 				entry.Name = node.value("name", std::string("joint") + std::to_string(joint));
 				if (entry.Name.size() > assets::Mesh::MAXIMUM_MATERIAL_BYTES)
 					entry.Name.resize(assets::Mesh::MAXIMUM_MATERIAL_BYTES);
-				entry.Parent = parentSlot[joint] == std::numeric_limits<size_t>::max()
-								   ? assets::MeshJoint::NO_PARENT
-								   : remap[parentSlot[joint]];
-				entry.Rest = FrameOf(TransformOf(node));
+				const bool root = parentSlot[joint] == std::numeric_limits<size_t>::max();
+				entry.Parent = root ? assets::MeshJoint::NO_PARENT : remap[parentSlot[joint]];
+				entry.Rest = root ? worlds[joint] : worlds[parentSlot[joint]].Inverse() * worlds[joint];
 				entry.InverseBind = inverseBinds[joint];
 			}
 			return true;
@@ -586,7 +704,7 @@ namespace engine::bake {
 		}
 	}
 
-	bool ReadGltf(std::span<const std::byte> bytes, ImportedModel &out, std::string &failure) {
+	static bool ReadGltfDocument(std::span<const std::byte> bytes, ImportedModel &out, std::string &failure) {
 		std::span<const std::byte> jsonBytes = bytes;
 		std::span<const std::byte> binary;
 
@@ -687,6 +805,9 @@ namespace engine::bake {
 
 		ImportedModel imported;
 		size_t importedSkin = std::numeric_limits<size_t>::max();
+		// Which of the skin's joints some vertex weights, by file slot.
+		std::vector<bool> usedJoints;
+		std::vector<Influence> influences;
 
 		// Material index to where its texture landed in `Textures`, so a
 		// texture used by three materials is named once.
@@ -695,7 +816,7 @@ namespace engine::bake {
 		for (const Piece &piece : pieces) {
 			const json &primitive = document["meshes"][piece.MeshIndex]["primitives"][piece.PrimitiveIndex];
 			const bool skinned = piece.SkinIndex != std::numeric_limits<size_t>::max();
-			uint16_t jointCount = 0;
+			size_t jointCount = 0;
 			if (skinned) {
 				if (!document.contains("skins") || !document["skins"].is_array() ||
 					piece.SkinIndex >= document["skins"].size()) {
@@ -703,9 +824,11 @@ namespace engine::bake {
 					return false;
 				}
 				const json &skin = document["skins"][piece.SkinIndex];
+				// A vertex names a joint in sixteen bits; a skin past the
+				// palette ceiling is trimmed to its weighted joints later.
 				if (!skin.contains("joints") || !skin["joints"].is_array() || skin["joints"].empty() ||
-					skin["joints"].size() > assets::Mesh::MAXIMUM_JOINTS) {
-					failure = "gltf: skin has no joints or exceeds the palette ceiling";
+					skin["joints"].size() > std::numeric_limits<uint16_t>::max()) {
+					failure = "gltf: skin has no joints or more than a joint index can name";
 					return false;
 				}
 				if (importedSkin != std::numeric_limits<size_t>::max() && importedSkin != piece.SkinIndex) {
@@ -713,8 +836,8 @@ namespace engine::bake {
 					return false;
 				}
 				importedSkin = piece.SkinIndex;
-				jointCount = static_cast<uint16_t>(skin["joints"].size());
-				imported.Mesh.JointCount = jointCount;
+				jointCount = skin["joints"].size();
+				usedJoints.resize(jointCount, false);
 			}
 
 			// Mode 4 is triangles. The strip and fan modes are a different
@@ -759,28 +882,36 @@ namespace engine::bake {
 					document, primitive["attributes"]["TEXCOORD_0"].get<size_t>(), binary, texCoords, failure
 				);
 
-			const bool hasJoints = primitive["attributes"].contains("JOINTS_0");
-			const bool hasWeights = primitive["attributes"].contains("WEIGHTS_0");
-			if (hasJoints != hasWeights || skinned != hasJoints) {
-				failure = "gltf: a skinned primitive requires matching JOINTS_0 and WEIGHTS_0 attributes";
-				return false;
-			}
-
-			Accessor joints;
-			Accessor weights;
-			if (skinned) {
+			// Every `JOINTS_n` and `WEIGHTS_n` pair, so a vertex with more than
+			// four influences keeps its heaviest four rather than whichever
+			// four the exporter wrote first.
+			std::vector<InfluenceSet> influenceSets;
+			for (size_t set = 0;; set++) {
+				const std::string jointsName = "JOINTS_" + std::to_string(set);
+				const std::string weightsName = "WEIGHTS_" + std::to_string(set);
+				const bool hasJoints = primitive["attributes"].contains(jointsName);
+				const bool hasWeights = primitive["attributes"].contains(weightsName);
+				if (!hasJoints && !hasWeights && (set > 0 || !skinned)) break;
+				if (hasJoints != hasWeights || !skinned) {
+					failure = "gltf: a skinned primitive requires matching " + jointsName + " and " +
+							  weightsName + " attributes";
+					return false;
+				}
+				InfluenceSet influence;
+				Accessor &joints = influence.Joints;
+				Accessor &weights = influence.Weights;
 				if (!Resolve(
-						document, primitive["attributes"]["JOINTS_0"].get<size_t>(), binary, joints, failure
+						document, primitive["attributes"][jointsName].get<size_t>(), binary, joints, failure
 					) ||
 					!Resolve(
-						document, primitive["attributes"]["WEIGHTS_0"].get<size_t>(), binary, weights, failure
+						document, primitive["attributes"][weightsName].get<size_t>(), binary, weights, failure
 					)) {
 					return false;
 				}
 				if (joints.Components != 4 ||
 					(joints.ComponentType != UNSIGNED_BYTE && joints.ComponentType != UNSIGNED_SHORT) ||
 					joints.Normalised) {
-					failure = "gltf: JOINTS_0 must be an unnormalized unsigned VEC4";
+					failure = "gltf: " + jointsName + " must be an unnormalized unsigned VEC4";
 					return false;
 				}
 				const bool validWeightType =
@@ -788,13 +919,14 @@ namespace engine::bake {
 					((weights.ComponentType == UNSIGNED_BYTE || weights.ComponentType == UNSIGNED_SHORT) &&
 					 weights.Normalised);
 				if (weights.Components != 4 || !validWeightType) {
-					failure = "gltf: WEIGHTS_0 must be a float or normalized unsigned VEC4";
+					failure = "gltf: " + weightsName + " must be a float or normalized unsigned VEC4";
 					return false;
 				}
 				if (joints.Count != positions.Count || weights.Count != positions.Count) {
 					failure = "gltf: skin attribute counts do not match POSITION";
 					return false;
 				}
+				influenceSets.push_back(influence);
 			}
 
 			const uint32_t firstVertex = static_cast<uint32_t>(imported.Mesh.Vertices.size());
@@ -835,16 +967,12 @@ namespace engine::bake {
 				}
 
 				if (skinned) {
-					for (uint32_t influence = 0; influence < 4; influence++) {
-						vertex.Joints[influence] = ReadJointComponent(joints, index, influence);
-						if (vertex.Joints[influence] >= jointCount) {
-							failure = "gltf: joint index is outside the skin palette";
-							return false;
-						}
-					}
-					if (!ReadWeights(weights, index, vertex.Weights, failure)) {
+					if (!ReadInfluences(influenceSets, index, jointCount, influences, failure)) {
 						return false;
 					}
+					QuantizeInfluences(influences, vertex);
+					for (const Influence &influence : influences)
+						usedJoints[influence.Joint] = true;
 				}
 
 				imported.Mesh.Vertices.push_back(vertex);
@@ -990,13 +1118,22 @@ namespace engine::bake {
 		if (importedSkin != std::numeric_limits<size_t>::max()) {
 			std::vector<uint16_t> remap;
 			if (!ReadSkeleton(
-					document, document["skins"][importedSkin], binary, imported.Mesh.Skeleton, remap, failure
+					document,
+					document["skins"][importedSkin],
+					binary,
+					usedJoints,
+					imported.Mesh.Skeleton,
+					remap,
+					failure
 				)) {
 				return false;
 			}
+			imported.Mesh.JointCount = static_cast<uint16_t>(imported.Mesh.Skeleton.size());
+			// An unweighted slot names joint 0, so no slot points at a joint
+			// the palette left out.
 			for (assets::MeshVertex &vertex : imported.Mesh.Vertices) {
-				for (uint16_t &joint : vertex.Joints) {
-					if (joint < remap.size()) joint = remap[joint];
+				for (size_t slot = 0; slot < 4; slot++) {
+					vertex.Joints[slot] = vertex.Weights[slot] == 0 ? 0 : remap[vertex.Joints[slot]];
 				}
 			}
 		}
@@ -1011,5 +1148,18 @@ namespace engine::bake {
 
 		out = std::move(imported);
 		return true;
+	}
+
+	// A field of the wrong JSON type, a string where a node index belongs,
+	// throws out of `nlohmann::json`'s `get`. Caught here once, because it is
+	// an ordinary property of a hostile file and the caller is a bake that
+	// names the file and carries on.
+	bool ReadGltf(std::span<const std::byte> bytes, ImportedModel &out, std::string &failure) {
+		try {
+			return ReadGltfDocument(bytes, out, failure);
+		} catch (const json::exception &error) {
+			failure = std::string("gltf: a field has the wrong type: ") + error.what();
+			return false;
+		}
 	}
 }

@@ -69,7 +69,8 @@ namespace engine::assets {
 	//
 	// Carried so a script can rebuild the rig the importer saw without the
 	// source file. Scale is not representable, matching `scene::Bone`; an
-	// importer drops it from both frames.
+	// importer moves a joint's scale onto its inverse bind, so `Rest` chain
+	// times `InverseBind` still binds the mesh where the file did.
 	struct MeshJoint {
 		// What the source file called the joint. At most
 		// `Mesh::MAXIMUM_MATERIAL_BYTES` bytes.
@@ -80,7 +81,8 @@ namespace engine::assets {
 		// forward pass exactly as `scene::Bone::ParentJoint` does.
 		uint16_t Parent = 0xFFFFu;
 
-		// Where the joint sits relative to its parent when nothing plays.
+		// Where the joint sits relative to its parent when nothing plays. A
+		// root's includes every non-joint node above it in the source scene.
 		core::CFrame Rest;
 
 		// Mesh space into joint space at bind time.
