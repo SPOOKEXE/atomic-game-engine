@@ -89,6 +89,7 @@
 #include <studio/AssetCatalogue.hpp>
 #include <studio/AssetGrounding.hpp>
 #include <studio/CodeMetrics.hpp>
+#include <studio/CommandList.hpp>
 #include <studio/Commands.hpp>
 #include <studio/Complete.hpp>
 #include <studio/Config.hpp>
@@ -1546,7 +1547,8 @@ namespace studio {
 		// directly, so it cannot drift from what the keys actually do.
 		void DrawKeybindSettings();
 
-		// Applies a captured key after all panels have settled their focus.
+		// Feeds the keys held to the Keybinds page's capture once all panels
+		// have settled their focus, and binds them when they settle.
 		void FinishKeybindCapture(bool modalAtFrameStart);
 
 		// The Preferences page that decides what Discord says this editor is
@@ -1596,11 +1598,27 @@ namespace studio {
 		// Opens or closes every panel, extra viewport and running plugin widget.
 		void SetEveryPanel(bool open);
 
-		// Every panel's open flag with the id `panels.json` stores it under.
-		// The one list `SetEveryPanel` and the per-scene memory both walk, so
-		// a panel added here is covered by both. Viewports other than the
-		// main one are not here: they are counted per scene instead.
-		std::vector<std::pair<const char *, bool *>> PanelToggles();
+		// One panel's open flag, the id `panels.json` stores it under and the
+		// name a person reads.
+		struct PanelToggle {
+			const char *Id;
+			const char *Label;
+			bool *Open;
+		};
+
+		// Every panel's open flag. The one list `SetEveryPanel`, the per-scene
+		// memory, the palette and the keybind table walk, so a panel added
+		// here is covered by all of them. Viewports other than the main one
+		// are not here: they are counted per scene instead.
+		std::vector<PanelToggle> PanelToggles();
+
+		// The commands of `PaletteCommands` that are not an `Action`: panel,
+		// plugin widget and viewport toggles. Each gets a keybind row.
+		std::vector<EditorCommand> ToggleCommands();
+
+		// Registers a keybind row for every toggle command and runs the ones
+		// whose chord was pressed. Called from `DrawShortcuts`.
+		void RunToggleShortcuts();
 
 		// Swaps the open panels when the active scene changes, once a frame.
 		// What the scene being left had open is remembered, and what the scene
@@ -4202,6 +4220,15 @@ namespace studio {
 		// meaningfully the second for the next.
 		int PaletteCursor = 0;
 
+		// Ids of the commands the palette ran, most recent first, listed first
+		// while the query is empty. For this run only.
+		std::vector<std::string> PaletteRecent;
+
+		// Every command the palette lists, built from the operator table, the
+		// panels, the running plugins' dock widgets and the viewport toggles.
+		// See `studio/CommandList.hpp`. The control surface lists the same.
+		std::vector<EditorCommand> PaletteCommands();
+
 		// The game's name and where it came from. An empty path is a game that
 		// has never been saved, which is what makes Save fall through to Save
 		// As rather than writing somewhere arbitrary.
@@ -6283,12 +6310,10 @@ namespace studio {
 		std::string KeybindFilter;
 		//@}
 
-		// Which action is waiting for a key, as a `studio::Action` cast to int,
-		// or -1 for none.
-		//
-		// An `int` rather than the enum so that `Keybinds.hpp` - and through it
-		// imgui - stays out of this header.
-		int RebindingAction = -1;
+		// The id of the keybind row waiting for keys, or empty for none, and
+		// the keys gathered for it so far.
+		std::string RebindingId;
+		KeyCapture RebindingCapture;
 		// Frame on which the capture row was activated.
 		int RebindingStartFrame = -1;
 

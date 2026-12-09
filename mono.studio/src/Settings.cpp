@@ -609,17 +609,25 @@ namespace studio {
 	}
 
 	void Editor::DrawKeybindSettings() {
-		if (!ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)) RebindingAction = -1;
+		if (!ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)) RebindingId.clear();
 		// **The table is the source of truth, not a picture of one.**
 		// `DrawShortcuts` reads exactly these rows, so a key changed here is
 		// changed everywhere - including the labels in the menus, which ask the
 		// same table what to print. A settings page that listed keys some other
 		// code had hard-coded would be a page that lies the first time somebody
 		// edits one of them.
+		//
+		// Panel and plugin widget rows are registered here as well as in
+		// `RunToggleShortcuts`, so they are listed while somebody types in the
+		// filter, a frame on which the shortcuts do not run.
+		for (const EditorCommand &command : ToggleCommands()) {
+			Keybinds::Register(command.Id, command.Name, command.Description, Scope::Global);
+		}
+
 		ImGui::SetNextItemWidth(-1.0f);
 		TextField("##keybind-filter", KeybindFilter, "Search Actions");
-		if (ImGui::IsItemActive()) RebindingAction = -1;
-		ImGui::TextDisabled("Use ESC to set as unbound");
+		if (ImGui::IsItemActive()) RebindingId.clear();
+		ImGui::TextDisabled("Hold the keys for a second or release them to bind; ESC to set as unbound");
 
 		ImGui::Spacing();
 
@@ -643,26 +651,27 @@ namespace studio {
 					continue;
 				}
 
-				const auto index = static_cast<int>(binding.Bound);
-				const bool rebinding = RebindingAction == index;
+				const bool rebinding = RebindingId == binding.Id;
 
-				ImGui::PushID(index);
+				ImGui::PushID(binding.Id.c_str());
 				ImGui::TableNextRow();
 
 				ImGui::TableSetColumnIndex(0);
-				ImGui::TextUnformatted(binding.Name);
+				ImGui::TextUnformatted(binding.Name.c_str());
 
 				// --- the shortcut ---------------------------------------------
 
 				ImGui::TableSetColumnIndex(1);
 
 				if (rebinding) {
-					// **Captured from the next key, not typed into a field.**
+					// **Captured from the keys held, not typed into a field.**
 					// Nobody knows how to spell `Ctrl+Shift+S` in a way a
 					// parser would accept, and asking them to is how a
-					// rebinding UI becomes one nobody uses.
+					// rebinding UI becomes one nobody uses. What is held so far
+					// is shown live, so the combination is seen before it lands.
+					const std::string held = RebindingCapture.Text();
 					ImGui::PushStyleColor(ImGuiCol_Text, engine::ui::AccentColour());
-					ImGui::TextUnformatted("press a key…");
+					ImGui::TextUnformatted(held.empty() ? "press keys…" : held.c_str());
 					ImGui::PopStyleColor();
 
 				} else {
@@ -674,8 +683,9 @@ namespace studio {
 					}
 
 					if (ImGui::Selectable(bound ? text.c_str() : "unbound##none", false)) {
-						RebindingAction = index;
+						RebindingId = binding.Id;
 						RebindingStartFrame = ImGui::GetFrameCount();
+						RebindingCapture.Begin(Keybinds::HeldKeys());
 					}
 
 					if (!bound) {
@@ -687,7 +697,7 @@ namespace studio {
 					}
 
 					if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
-						Keybinds::Set(binding.Bound, Chord{});
+						Keybinds::Set(binding.Id, Chord{});
 					}
 				}
 
@@ -718,7 +728,7 @@ namespace studio {
 
 				ImGui::TableSetColumnIndex(3);
 				ImGui::PushStyleColor(ImGuiCol_Text, engine::ui::MutedColour());
-				ImGui::TextUnformatted(binding.Description);
+				ImGui::TextUnformatted(binding.Description.c_str());
 				ImGui::PopStyleColor();
 
 				ImGui::PopID();
@@ -729,7 +739,7 @@ namespace studio {
 
 		if (ImGui::Button("Reset to Defaults")) {
 			Keybinds::Reset();
-			RebindingAction = -1;
+			RebindingId.clear();
 			Say("keybinds are back to their defaults");
 		}
 
@@ -742,35 +752,35 @@ namespace studio {
 	}
 
 	void Editor::FinishKeybindCapture(bool modalAtFrameStart) {
-		if (RebindingAction < 0) return;
+		if (RebindingId.empty()) return;
 		ImGuiWindow *preferences = ImGui::FindWindowByName(PREFERENCES);
 		ImGuiWindow *focused = GImGui->NavWindow;
 		if (preferences == nullptr || !preferences->Active || preferences->Collapsed || focused == nullptr ||
 			modalAtFrameStart || ImGui::GetTopMostPopupModal() != nullptr ||
 			!ImGui::IsWindowChildOf(focused, preferences, true, false)) {
-			RebindingAction = -1;
+			RebindingId.clear();
 			return;
 		}
 		if (RebindingStartFrame == ImGui::GetFrameCount()) return;
-		const ImGuiIO &io = ImGui::GetIO();
-		if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !io.KeyCtrl && !io.KeyShift && !io.KeyAlt) {
-			Keybinds::Set(static_cast<Action>(RebindingAction), Chord{});
-			RebindingAction = -1;
+
+		// Held keys settle before they bind, so Shift on the way to Shift+P is
+		// not the binding. See `KeyCapture`.
+		const KeyCapture::Outcome outcome = RebindingCapture.Update(Keybinds::HeldKeys(), ImGui::GetTime());
+		if (outcome == KeyCapture::Outcome::Waiting) return;
+
+		const std::string id = RebindingId;
+		RebindingId.clear();
+		if (outcome == KeyCapture::Outcome::Cleared) {
+			Keybinds::Set(id, Chord{});
 			return;
 		}
-		const Chord pressed = Keybinds::Pressed();
-		if (!pressed.IsBound()) return;
-		const Action action = static_cast<Action>(RebindingAction);
-		const Action holder = Keybinds::Holder(pressed, action);
-		std::string name;
-		std::string previous;
-		for (const Keybind &binding : Keybinds::All()) {
-			if (binding.Bound == action) name = binding.Name;
-			if (binding.Bound == holder) previous = binding.Name;
-		}
-		Keybinds::Set(action, pressed);
-		RebindingAction = -1;
-		std::string said = name + " is now " + pressed.Text();
+
+		const Chord chord = RebindingCapture.Gathered();
+		const Keybind *holder = Keybinds::Holder(chord, id);
+		const std::string previous = holder != nullptr ? holder->Name : std::string();
+		Keybinds::Set(id, chord);
+		const Keybind *row = Keybinds::Find(id);
+		std::string said = (row != nullptr ? row->Name : id) + " is now " + chord.Text();
 		if (!previous.empty()) said += " - taken from " + previous;
 		Say(said);
 	}
@@ -1303,7 +1313,9 @@ namespace studio {
 		// they expected several, is a surprise worth spending a line on.
 		ImGui::PushStyleColor(ImGuiCol_Text, engine::ui::MutedColour());
 		if (chosen == 0) {
-			ImGui::TextUnformatted("nothing ticked - a new game opens one empty world called Start");
+			ImGui::TextUnformatted(
+				"nothing ticked - a new game opens one world called Start, with a baseplate"
+			);
 		} else {
 			ImGui::Text("%zu world(s) - the first is the one selected on open", chosen);
 		}
@@ -1312,7 +1324,7 @@ namespace studio {
 
 	void Editor::DrawSettings() {
 		if (!ShowSettings) {
-			RebindingAction = -1;
+			RebindingId.clear();
 			return;
 		}
 
@@ -1323,7 +1335,7 @@ namespace studio {
 			ImGui::SetNextWindowFocus();
 		}
 		if (!BeginPanel(PREFERENCES, &ShowSettings)) {
-			RebindingAction = -1;
+			RebindingId.clear();
 			ImGui::End();
 			return;
 		}
@@ -1347,7 +1359,7 @@ namespace studio {
 			page("Discord Presence", &Editor::DrawDiscordSettings);
 			if (!page("Keybinds", &Editor::DrawKeybindSettings)) {
 				// Hidden captures must not bind the next key typed on another page.
-				RebindingAction = -1;
+				RebindingId.clear();
 			}
 			ImGui::EndTabBar();
 		}

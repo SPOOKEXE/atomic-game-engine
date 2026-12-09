@@ -80,15 +80,6 @@ namespace studio {
 			return directory;
 		}
 
-		const Keybind *BindingFor(Action action) {
-			for (const Keybind &binding : Keybinds::All()) {
-				if (binding.Bound == action) {
-					return &binding;
-				}
-			}
-			return nullptr;
-		}
-
 		json CameraPose(const engine::core::CFrame &frame) {
 			return {
 				{"position", {frame.Position.X, frame.Position.Y, frame.Position.Z}},
@@ -441,7 +432,8 @@ namespace studio {
 		registration.Add(
 			Tool{
 				"list_command_palette",
-				"Lists Studio command-palette entries from the live operator table, including stable ids, "
+				"Lists Studio command-palette entries: every operator, panel, plugin widget and view toggle, "
+				"with stable ids, "
 				"shortcuts, availability and refusal reasons.",
 				[] {
 					return json{
@@ -464,22 +456,23 @@ namespace studio {
 
 					const std::string query = arguments.value("query", std::string());
 					json commands = json::array();
-					for (const Operator *op : editor->Operators.Matching(query)) {
-						const Keybind *binding = BindingFor(op->Id);
-						if (binding == nullptr) {
-							continue;
+					const std::vector<EditorCommand> palette = editor->PaletteCommands();
+					for (const CommandMatch &match : RankCommands(palette, query, editor->PaletteRecent)) {
+						const EditorCommand &command = palette[match.Index];
+						const Keybind *binding = Keybinds::Find(command.Id);
+						const Availability state = CommandAvailability(command, editor->Operators);
+						json entry{
+							{"id", command.Id},
+							{"name", CommandLabel(command)},
+							{"description", command.Description},
+							{"shortcut", binding != nullptr ? binding->Keys.Text() : std::string()},
+							{"ready", state.Ready},
+							{"reason", state.Reason},
+						};
+						if (IsToggle(command)) {
+							entry["checked"] = IsChecked(command);
 						}
-						const Availability state = op->Poll();
-						commands.push_back(
-							json{
-								{"id", binding->Id},
-								{"name", op->Name},
-								{"description", op->Description},
-								{"shortcut", binding->Keys.Text()},
-								{"ready", state.Ready},
-								{"reason", state.Reason},
-							}
-						);
+						commands.push_back(std::move(entry));
 					}
 					return json{{"commands", std::move(commands)}, {"query", query}};
 				},
@@ -505,26 +498,26 @@ namespace studio {
 					}
 
 					const std::string id = arguments["id"].get<std::string>();
-					const Keybind *binding = Keybinds::Find(id);
-					if (binding == nullptr) {
+					const std::vector<EditorCommand> palette = editor->PaletteCommands();
+					const auto found =
+						std::find_if(palette.begin(), palette.end(), [&](const EditorCommand &command) {
+							return command.Id == id;
+						});
+					if (found == palette.end()) {
 						failure = "no palette command has id '" + id + "'";
 						return nullptr;
 					}
-					const Operator *op = editor->Operators.Find(binding->Bound);
-					if (op == nullptr) {
-						failure = "palette command '" + id + "' has no operator";
-						return nullptr;
-					}
-					const Availability state = op->Poll();
+					const Availability state = CommandAvailability(*found, editor->Operators);
 					if (!state.Ready) {
 						failure = state.Reason;
 						return nullptr;
 					}
-					if (!editor->Operators.Run(binding->Bound)) {
+					if (!studio::RunCommand(*found, editor->Operators)) {
 						failure = "palette command became unavailable before it ran";
 						return nullptr;
 					}
-					return json{{"ran", true}, {"id", id}, {"name", op->Name}};
+					RememberCommand(editor->PaletteRecent, id);
+					return json{{"ran", true}, {"id", id}, {"name", CommandLabel(*found)}};
 				},
 			}
 		);

@@ -372,11 +372,14 @@ namespace studio {
 		}
 
 		static void StartRebinding(Editor &editor, Action action) {
-			editor.RebindingAction = static_cast<int>(action);
+			for (const Keybind &binding : Keybinds::All()) {
+				if (binding.Bound == action) editor.RebindingId = binding.Id;
+			}
+			editor.RebindingCapture.Begin(Keybinds::HeldKeys());
 		}
 
 		static void StartRebindingThisFrame(Editor &editor, Action action) {
-			editor.RebindingAction = static_cast<int>(action);
+			StartRebinding(editor, action);
 			editor.RebindingStartFrame = ImGui::GetFrameCount();
 		}
 
@@ -401,7 +404,7 @@ namespace studio {
 		}
 
 		static bool CapturingKeybind(const Editor &editor) {
-			return editor.RebindingAction >= 0;
+			return !editor.RebindingId.empty();
 		}
 
 		static std::pair<engine::angview::View *, engine::ang::Graph *> RenderGraph(Editor &editor) {
@@ -1632,7 +1635,61 @@ TEST_CASE("Escape clears a shortcut unless it has modifiers", "[studio][tools][s
 	}
 	ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
 	frame();
+	// A chord with a modifier binds once its keys are let go.
+	ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false);
+	ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, false);
+	ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, false);
+	ImGui::GetIO().AddKeyEvent(ImGuiMod_Alt, false);
+	frame();
 	CHECK(studio::Keybinds::Of(studio::Action::Duplicate) == expected);
+}
+
+TEST_CASE("Shift held on the way to Shift+P binds Shift+P", "[studio][tools][shortcuts]") {
+	Context context;
+	TemporaryConfig config;
+	struct RestoreBindings {
+		std::vector<studio::Chord> Keys;
+		RestoreBindings() {
+			for (const auto &binding : studio::Keybinds::All())
+				Keys.push_back(binding.Keys);
+		}
+		~RestoreBindings() {
+			auto bindings = studio::Keybinds::All();
+			for (size_t index = 0; index < Keys.size(); index++)
+				bindings[index].Keys = Keys[index];
+		}
+	} restore;
+	studio::Editor editor;
+	studio::Keybinds::Set(studio::Action::Duplicate, studio::Chord{ImGuiKey_F23});
+	studio::ToolsProbe::StartRebinding(editor, studio::Action::Duplicate);
+	const auto frame = [&]() {
+		ImGui::NewFrame();
+		ImGui::SetNextWindowSize({1000, 700}, ImGuiCond_Always);
+		ImGui::Begin("Preferences###Studio Settings");
+		studio::ToolsProbe::DrawKeybindSettings(editor);
+		ImGui::End();
+		studio::ToolsProbe::FinishKeybindCapture(editor);
+		ImGui::Render();
+	};
+	frame();
+	// A backend reports Shift as the left key and as imgui's mod key.
+	ImGui::GetIO().AddKeyEvent(ImGuiKey_LeftShift, true);
+	ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, true);
+	frame();
+	frame();
+	CHECK(studio::ToolsProbe::CapturingKeybind(editor));
+	CHECK(studio::Keybinds::Of(studio::Action::Duplicate) == studio::Chord{ImGuiKey_F23});
+	ImGui::GetIO().AddKeyEvent(ImGuiKey_P, true);
+	frame();
+	CHECK(studio::ToolsProbe::CapturingKeybind(editor));
+	ImGui::GetIO().AddKeyEvent(ImGuiKey_P, false);
+	ImGui::GetIO().AddKeyEvent(ImGuiKey_LeftShift, false);
+	ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, false);
+	frame();
+	frame();
+	CHECK_FALSE(studio::ToolsProbe::CapturingKeybind(editor));
+	CHECK(studio::Keybinds::Of(studio::Action::Duplicate) == studio::Chord{ImGuiKey_P, false, true});
+	CHECK(studio::Keybinds::Of(studio::Action::Duplicate).Text() == "Shift+P");
 }
 
 TEST_CASE(
@@ -1713,6 +1770,8 @@ TEST_CASE("keybind capture ignores its activation key and closing modal", "[stud
 		ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, false);
 		frame(false);
 		ImGui::GetIO().AddKeyEvent(ImGuiKey_F24, true);
+		frame(false);
+		ImGui::GetIO().AddKeyEvent(ImGuiKey_F24, false);
 		frame(false);
 		CHECK(studio::Keybinds::Of(studio::Action::Duplicate) == studio::Chord{ImGuiKey_F24});
 	}

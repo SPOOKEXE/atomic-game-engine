@@ -1611,53 +1611,53 @@ namespace studio {
 		ImGui::End();
 	}
 
-	std::vector<std::pair<const char *, bool *>> Editor::PanelToggles() {
+	std::vector<Editor::PanelToggle> Editor::PanelToggles() {
 		return {
-			{"viewport", &ShowViewport},
-			{"explorer", &ShowExplorer},
-			{"worlds", &ShowWorlds},
-			{"liveInstances", &ShowLiveInstances},
-			{"properties", &ShowProperties},
-			{"uiAuthoring", &ShowUiAuthoring},
-			{"components", &ShowComponents},
-			{"scripts", &ShowScripts},
-			{"datasets", &ShowDatasets},
-			{"dataStores", &ShowDataStores},
-			{"cdn", &ShowCdn},
-			{"output", &ShowOutput},
-			{"preferences", &ShowSettings},
-			{"history", &ShowHistory},
-			{"assets", &ShowAssets},
-			{"assetProfiler", &ShowAssetProfiler},
-			{"physicsProfiler", &ShowPhysicsSolver},
-			{"renderPipeline", &ShowRenderPipeline},
-			{"pipelineProfile", &ShowPipelineProfile},
-			{"imageComposer", &ShowImageComposer},
-			{"assetPipeline", &ShowAssetPipeline},
-			{"procedural", &ShowProcedural},
-			{"materialPreview", &ShowMaterialPreview},
-			{"network", &ShowNetwork},
-			{"control", &ShowControl},
-			{"teamCreate", &ShowTeamCreate},
-			{"teamChat", &ShowTeamChat},
-			{"commandBar", &ShowCommandBar},
-			{"plugins", &ShowPlugins},
-			{"toolbarEditor", &ShowToolbarEditor},
-			{"dockWidgets", &ShowDockWidgetEditor},
-			{"robloxImport", &ShowRobloxImport},
-			{"bus", &ShowBus},
-			{"scriptProfiler", &ShowScriptProfile},
-			{"scripting", &ShowScripting},
-			{"changes", &ShowDiff},
-			{"debugger", &ShowDebugger},
-			{"statistics", &ShowStatistics},
-			{"frameGraph", &ShowFrameGraph},
-			{"gpuFrameGraph", &ShowGpuFrameGraph},
-			{"heap", &ShowHeap},
-			{"gpuHeap", &ShowGpuHeap},
-			{"callStack", &ShowCallStack},
-			{"breakpoints", &ShowBreakpointsWatch},
-			{"rojoSync", &ShowRojoSync},
+			{"viewport", "Viewport", &ShowViewport},
+			{"explorer", "Explorer", &ShowExplorer},
+			{"worlds", "Worlds", &ShowWorlds},
+			{"liveInstances", "Live Instances", &ShowLiveInstances},
+			{"properties", "Properties", &ShowProperties},
+			{"uiAuthoring", "UI Authoring", &ShowUiAuthoring},
+			{"components", "Components", &ShowComponents},
+			{"scripts", "Scripts", &ShowScripts},
+			{"datasets", "DataStore Editor", &ShowDatasets},
+			{"dataStores", "DataStore Config", &ShowDataStores},
+			{"cdn", "CDN", &ShowCdn},
+			{"output", "Output", &ShowOutput},
+			{"preferences", "Preferences", &ShowSettings},
+			{"history", "History", &ShowHistory},
+			{"assets", "Assets", &ShowAssets},
+			{"assetProfiler", "Asset Profiler", &ShowAssetProfiler},
+			{"physicsProfiler", "Physics Profiler", &ShowPhysicsSolver},
+			{"renderPipeline", "Render Pipeline", &ShowRenderPipeline},
+			{"pipelineProfile", "Pipeline Profile", &ShowPipelineProfile},
+			{"imageComposer", "Image Composer", &ShowImageComposer},
+			{"assetPipeline", "Asset Pipeline", &ShowAssetPipeline},
+			{"procedural", "Procedural Generation", &ShowProcedural},
+			{"materialPreview", "Material Preview", &ShowMaterialPreview},
+			{"network", "Network", &ShowNetwork},
+			{"control", "Control (MCP)", &ShowControl},
+			{"teamCreate", "Team Create", &ShowTeamCreate},
+			{"teamChat", "Team Chat", &ShowTeamChat},
+			{"commandBar", "Command Bar", &ShowCommandBar},
+			{"plugins", "Plugins", &ShowPlugins},
+			{"toolbarEditor", "Toolbar Editor", &ShowToolbarEditor},
+			{"dockWidgets", "Dock Widgets", &ShowDockWidgetEditor},
+			{"robloxImport", "Roblox Import", &ShowRobloxImport},
+			{"bus", "Bus", &ShowBus},
+			{"scriptProfiler", "Script Profiler", &ShowScriptProfile},
+			{"scripting", "Scripting", &ShowScripting},
+			{"changes", "Changes", &ShowDiff},
+			{"debugger", "Debugger", &ShowDebugger},
+			{"statistics", "Statistics", &ShowStatistics},
+			{"frameGraph", "CPU FrameGraph", &ShowFrameGraph},
+			{"gpuFrameGraph", "GPU FrameGraph", &ShowGpuFrameGraph},
+			{"heap", "CPU Heap", &ShowHeap},
+			{"gpuHeap", "GPU Heap", &ShowGpuHeap},
+			{"callStack", "Call Stack", &ShowCallStack},
+			{"breakpoints", "Breakpoints", &ShowBreakpointsWatch},
+			{"rojoSync", "Sync Rojo", &ShowRojoSync},
 		};
 	}
 
@@ -1667,8 +1667,8 @@ namespace studio {
 		}
 		ScenePanels::Layout &layout = ScenePanelMemory.Scenes[PanelSceneKey];
 		layout.Open.clear();
-		for (const auto &[id, flag] : PanelToggles()) {
-			layout.Open[id] = *flag;
+		for (const PanelToggle &panel : PanelToggles()) {
+			layout.Open[panel.Id] = *panel.Open;
 		}
 
 		// Only the extra viewports pinned to this scene. One pinned elsewhere
@@ -1699,9 +1699,9 @@ namespace studio {
 		const auto found = ScenePanelMemory.Scenes.find(key);
 		if (found != ScenePanelMemory.Scenes.end()) {
 			const ScenePanels::Layout &layout = found->second;
-			for (const auto &[id, flag] : PanelToggles()) {
-				if (const auto open = layout.Open.find(id); open != layout.Open.end()) {
-					*flag = open->second;
+			for (const PanelToggle &panel : PanelToggles()) {
+				if (const auto open = layout.Open.find(panel.Id); open != layout.Open.end()) {
+					*panel.Open = open->second;
 				}
 			}
 
@@ -1737,8 +1737,8 @@ namespace studio {
 	}
 
 	void Editor::SetEveryPanel(bool open) {
-		for (const auto &[id, flag] : PanelToggles()) {
-			*flag = open;
+		for (const PanelToggle &panel : PanelToggles()) {
+			*panel.Open = open;
 		}
 		for (ViewportState &viewport : Extras) {
 			if (open) {
@@ -1766,8 +1766,17 @@ namespace studio {
 		if (GuiTextInputFrame == ImGui::GetFrameCount()) {
 			return;
 		}
+		// The keys being held are a chord the Keybinds page is still capturing.
+		if (!RebindingId.empty()) {
+			return;
+		}
+		// Search and the palette work from inside a text field, as they do in
+		// every code editor: they open something rather than edit the text.
 		if (Keybinds::Fired(Action::SearchAllReplaceAll)) {
 			Operators.Run(Action::SearchAllReplaceAll);
+		}
+		if (Keybinds::Fired(Action::CommandPalette)) {
+			Operators.Run(Action::CommandPalette);
 		}
 
 		// **At the end of the frame, and that is the whole reason this is its own
@@ -1803,14 +1812,29 @@ namespace studio {
 		// order says which is meant to win if somebody binds them to the same
 		// chord anyway.
 		for (const Action id : {
-				 Action::SaveAs,		 Action::NewGame,			Action::OpenGame,
-				 Action::NewWorld,		 Action::CommandPalette,	Action::Undo,
-				 Action::Redo,			 Action::Duplicate,			Action::Delete,
-				 Action::Rename,		 Action::SelectNone,		Action::ToolSelect,
-				 Action::ToolMove,		 Action::ToolRotate,		Action::ToolScale,
-				 Action::ClientSettings, Action::StopAll,			Action::ShowStatistics,
-				 Action::ShowFrameGraph, Action::ShowGpuFrameGraph, Action::ShowHeap,
-				 Action::ShowGpuHeap,	 Action::ShowPreferences,	Action::TakeScreenshot,
+				 Action::SaveAs,
+				 Action::NewGame,
+				 Action::OpenGame,
+				 Action::NewWorld,
+				 Action::Undo,
+				 Action::Redo,
+				 Action::Duplicate,
+				 Action::Delete,
+				 Action::Rename,
+				 Action::SelectNone,
+				 Action::ToolSelect,
+				 Action::ToolMove,
+				 Action::ToolRotate,
+				 Action::ToolScale,
+				 Action::ClientSettings,
+				 Action::StopAll,
+				 Action::ShowStatistics,
+				 Action::ShowFrameGraph,
+				 Action::ShowGpuFrameGraph,
+				 Action::ShowHeap,
+				 Action::ShowGpuHeap,
+				 Action::ShowPreferences,
+				 Action::TakeScreenshot,
 			 }) {
 			if (Keybinds::Fired(id)) {
 				Operators.Run(id);
@@ -1825,6 +1849,8 @@ namespace studio {
 		if (Keybinds::Fired(Action::RunServer)) {
 			Operators.Run(Action::RunServer);
 		}
+
+		RunToggleShortcuts();
 	}
 
 	void Editor::ResolveFocusedViewport() {

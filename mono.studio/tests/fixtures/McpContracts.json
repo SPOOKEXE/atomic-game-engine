@@ -1907,7 +1907,7 @@
         "name": "layer_table"
       },
       "list_command_palette": {
-        "description": "Lists Studio command-palette entries from the live operator table, including stable ids, shortcuts, availability and refusal reasons.",
+        "description": "Lists Studio command-palette entries: every operator, panel, plugin widget and view toggle, with stable ids, shortcuts, availability and refusal reasons.",
         "inputSchema": {
           "properties": {
             "query": {
