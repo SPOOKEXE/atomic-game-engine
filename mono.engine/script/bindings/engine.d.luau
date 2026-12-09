@@ -2360,6 +2360,9 @@ declare extern type Folder extends Instance with
 	Lod3Distance: number
 end
 
+declare extern type Configuration extends Instance with
+end
+
 declare extern type PVInstance extends Instance with
 	CFrame: CFrame
 	Orientation: Vector3
@@ -5903,6 +5906,7 @@ type Services = {
 
 type CreatableInstances = {
 	Folder: Folder,
+	Configuration: Configuration,
 	VectorField2D: VectorField2D,
 	VectorField3D: VectorField3D,
 	GpuParticleField: GpuParticleField,

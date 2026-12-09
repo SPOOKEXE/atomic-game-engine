@@ -2146,6 +2146,9 @@ declare interface Folder extends Instance {
 	Lod3Distance: number;
 }
 
+declare interface Configuration extends Instance {
+}
+
 declare interface PVInstance extends Instance {
 	CFrame: CFrame;
 	Orientation: Vector3;
