@@ -188,11 +188,14 @@ STUDIO:
 - [x] Make keybind setting wait 1 second to register all held keys as the keybind itself. Its too instant (i can't set SHIFT+P as comamnd palette keybind). Also when i try it says `Shift+ModShift`, idk what ModShift is im only pressing left shift. Set `CTRL+SHIFT+F` as `Search-All-Replace-All` as default keybind.
 
 ENGINE:
-- [_] In components viewer for a selected object, add a hover over property and hover-over-component-name that views a description of the component set by code documentation. Default to `No Description Set`. Create a mono.tools tool to find all components that don't have them set. Add descriptions to them all and check studio shows them.
-- [_] For each component in engine, add a `hidden` tag to those that users don't usually interact with, e.g. `ecs.InstanceClass`, `ecs.OutsideWorld`, `ecs.DirtyBits`, `gui.ResolvedStyle`, `studio.Selected` and `engine::scene::Unpresented`. Add a `View` button to toggle viewing these called `View Hidden Components`, default hidden.
-- [_] Might be worth to make a `ecs.InsideWorld` and then adapt that to all systems that need it. This makes memory contiguous and filtering far easier to work with by having both `ecs.InsideWorld` and `ecs.OutsideWorld` (being Workspace).
-- [_] Finish polishing the cloth physics, animation work, skinned meshes, etc.
-- [_] [replication] replication: 'scene.SurfaceWetnessStrokes' is 900 bytes stored and cannot fit a delta message. (Authoriy.cpp:684)
+- [x] In components viewer for a selected object, add a hover over property and hover-over-component-name that views a description of the component set by code documentation. Default to `No Description Set`. Create a mono.tools tool to find all components that don't have them set. Add descriptions to them all and check studio shows them.
+- [x] For each component in engine, add a `hidden` tag to those that users don't usually interact with, e.g. `ecs.InstanceClass`, `ecs.OutsideWorld`, `ecs.DirtyBits`, `gui.ResolvedStyle`, `studio.Selected` and `engine::scene::Unpresented`. Add a `View` button to toggle viewing these called `View Hidden Components`, default hidden.
+  (Descriptions are `ecs::ComponentDoc` / `ecs::PropertyDoc` tables in code; `just component-descriptions` lists gaps and `components-check` now fails on any. 168 components hidden.)
+- [x] Might be worth to make a `ecs.InsideWorld` and then adapt that to all systems that need it. This makes memory contiguous and filtering far easier to work with by having both `ecs.InsideWorld` and `ecs.OutsideWorld` (being Workspace).
+  (Added as `scene.InsideWorld` beside `scene.OutsideWorld`. No walk switched: both are archetype filters so neither is cheaper, storage rows were already in their own archetypes, and `With<InsideWorld>` would drop bare rows and instances created since the last sync.)
+- [x] Finish polishing the animation work and skinned meshes: markers at a clip's start fire, a replayed track fades in from zero, FadeTime is the whole fade's length, root motion blends by priority and mask and follows sync groups and ViewportFrames, IK refuses non-finite targets and handles zero-length bones; glTF skins keep the four heaviest of any number of influence sets, bind under non-joint parent nodes, degrade past 256 joints, and EditableMesh glTF round trips keep the skin.
+- [_] Finish polishing the cloth physics: on the `cloth-work`, `strands`, `lattice-modes` and `polish-gpu-deform` branches (another session), to merge into v0.26.2.
+- [x] [replication] replication: 'scene.SurfaceWetnessStrokes' is 900 bytes stored and cannot fit a delta message. (Authoriy.cpp:684)
 
 PLUGINS:
 - [_] Ensure the `Explorer/Properties plugin` is what adds the buttons to the `View` tab, the new `Windows` dropdown (previously in `View`), and auto-registers in the plugin-widgets dropdown. This way we know plugins can define these variety of buttons themselves.
