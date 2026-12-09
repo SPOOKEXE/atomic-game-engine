@@ -1435,6 +1435,7 @@ TEST_CASE("the default Studio plugin owns the standard toolbar", "[studio][plugi
 		CHECK(view->Buttons[index].Kind == PluginControlKind::Builtin);
 		CHECK(view->Buttons[index].Builtin == expected[index].second);
 	}
+
 	const auto toolbarNamed = [&](std::string_view id) -> const PluginToolbar & {
 		const auto found =
 			std::find_if(plugin.Toolbars.begin(), plugin.Toolbars.end(), [&](const PluginToolbar &toolbar) {
