@@ -11,9 +11,6 @@
 namespace engine::bake {
 
 	namespace {
-		using detail::Colour;
-		using detail::Cursor;
-
 		// The obfuscation cycle versions 2 and 4 XOR over the whole blob, and
 		// version 5 over its first ten bytes.
 		constexpr std::array<uint8_t, 31> OBFUSCATION = {
@@ -29,7 +26,7 @@ namespace engine::bake {
 			return false;
 		}
 
-		bool ReadVersion2(Cursor &cursor, uint32_t version, RobloxMesh &mesh, std::string &failure) {
+		bool ReadVersion2(detail::Cursor &cursor, uint32_t version, RobloxMesh &mesh, std::string &failure) {
 			cursor.Skip(HASH);
 			const uint32_t vertices = cursor.Word();
 			const uint32_t stride = cursor.Word();
@@ -43,7 +40,7 @@ namespace engine::bake {
 				mesh.Positions.push_back(cursor.Vector());
 				mesh.Normals.push_back(cursor.Vector());
 				const uint8_t r = cursor.Byte(), g = cursor.Byte(), b = cursor.Byte(), a = cursor.Byte();
-				Colour(mesh, r, g, b, a);
+				detail::Colour(mesh, r, g, b, a);
 				cursor.Skip(4);  // face id
 				const float u = cursor.Real();
 				mesh.UVs.push_back({u, cursor.Real()});
@@ -62,7 +59,7 @@ namespace engine::bake {
 			return true;
 		}
 
-		bool ReadVersion5(Cursor &cursor, RobloxMesh &mesh, std::string &failure) {
+		bool ReadVersion5(detail::Cursor &cursor, RobloxMesh &mesh, std::string &failure) {
 			// Each per-vertex array must hold exactly one entry per position.
 			const uint16_t vertices = cursor.Half();
 			if (!cursor.Has(vertices, 12)) return Fail(failure, "position count exceeds the data");
@@ -86,7 +83,7 @@ namespace engine::bake {
 			if (!expect(colours, "colour") || !cursor.Has(colours, 4)) return Fail(failure, "colours do not fit");
 			for (uint16_t i = 0; i < vertices; ++i) {
 				const uint8_t r = cursor.Byte(), g = cursor.Byte(), b = cursor.Byte(), a = cursor.Byte();
-				Colour(mesh, r, g, b, a);
+				detail::Colour(mesh, r, g, b, a);
 			}
 
 			const uint16_t faceIds = cursor.Half();
@@ -114,7 +111,7 @@ namespace engine::bake {
 			std::vector<uint32_t> all;
 			all.reserve(indexCount);
 			{
-				Cursor deltas = cursor;
+				detail::Cursor deltas = cursor;
 				uint32_t running = 0;
 				size_t used = 0;
 				for (uint32_t i = 0; i < indexCount; ++i) {
@@ -167,7 +164,7 @@ namespace engine::bake {
 
 		RobloxMesh mesh;
 		mesh.Version = version;
-		Cursor cursor(bytes, HEADER);
+		detail::Cursor cursor(bytes, HEADER);
 		bool read = false;
 		if (version == 2 || version == 4) read = ReadVersion2(cursor, version, mesh, failure);
 		else if (version == 5) read = ReadVersion5(cursor, mesh, failure);
