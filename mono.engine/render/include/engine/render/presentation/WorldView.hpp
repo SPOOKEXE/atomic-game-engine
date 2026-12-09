@@ -160,6 +160,9 @@ namespace engine::render {
 		bool CrossWorld = false;
 		// Long layer stacks' prefixes to bake into their parts' UVs.
 		std::vector<SurfaceBake> Bakes;
+		// `Workspace.RainExposureExtent`, and whether any `SurfaceWetness` is enabled.
+		float RainExposureExtentMetres = 64.0f;
+		bool HasSurfaceWetness = false;
 		// Post-skin deformer rows, by part, and the bricks they name.
 		scene::MeshDeformRows MeshDeformers;
 		// Detached particle data owned by this packet.
@@ -228,7 +231,8 @@ namespace engine::render {
 	// in for them, and a part with a subdividing `WrinkleMesh` draws its split
 	// mesh (`WrinkleMeshName`), which the post-skin stage registers. Returns a
 	// signature of what it changed, for the rows' revision.
-	uint64_t ApplyMeshDeformers(std::vector<scene::DrawInstance> &instances, const scene::MeshDeformRows &rows);
+	uint64_t
+	ApplyMeshDeformers(std::vector<scene::DrawInstance> &instances, const scene::MeshDeformRows &rows);
 
 	// The name a part's mesh split `subdivision` times is drawn under.
 	core::Name WrinkleMeshName(core::Name source, int32_t subdivision);

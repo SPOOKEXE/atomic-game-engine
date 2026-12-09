@@ -492,12 +492,11 @@ TEST_CASE(
 	for (const auto language : {script::Language::Luau, script::Language::JavaScript}) {
 		INFO(static_cast<int>(language));
 		Fixture fixture;
-		// A single-player host runs both classes; a LocalScript under the
-		// StarterGui template does not run anywhere.
+		// Nothing under the StarterGui template runs anywhere.
 		fixture.Limits.Role = script::HostRole::OfBoth();
 		const auto starterGui = scene::ServiceOf(fixture.Store, ecs::Classes::Find(core::Name("StarterGui")));
 		REQUIRE(starterGui != ecs::NULL_ENTITY);
-		const auto moved = fixture.AddScript(language, "Moved", CounterSource(language), true);
+		const auto moved = fixture.AddScript(language, "Moved", CounterSource(language));
 		const auto doomed = fixture.AddScript(language, "Doomed", CounterSource(language));
 		const auto runtime = fixture.Start();
 		REQUIRE(runtime != nullptr);

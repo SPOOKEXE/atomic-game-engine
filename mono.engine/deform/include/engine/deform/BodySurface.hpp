@@ -54,6 +54,12 @@ namespace engine::deform {
 			uint16_t Region = 0;
 			// How far that surface point moves over the whole step.
 			Vector3 Motion;
+			// The triangle's welded corners and the point's weights on them.
+			// Corners are numbered in the order vertices were first given, so a
+			// surface built from distinct points numbers its corners as those
+			// points.
+			uint32_t Corners[3] = {};
+			Vector3 Weights;
 		};
 
 		// Where labels come from: an attribute channel's fourth component

@@ -5,6 +5,7 @@
 #include "SurfaceScale.hpp"
 #include "capture/ViewRecording.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
+#include "weather/RainGpu.hpp"
 
 #include <engine/assets/Builtin.hpp>
 #include <engine/core/Log.hpp>
@@ -78,6 +79,10 @@ namespace engine::render {
 			ownStore ? Request.Source->ParticleWorldName : Request.Source->WorldName
 		);
 		State->ActiveInstanceWorld = &residentWorld;
+		State->ActiveRain = nullptr;
+		if (State->Rain)
+			if (const auto rain = State->Rain->Worlds.find(Request.World); rain != State->Rain->Worlds.end())
+				State->ActiveRain = &rain->second;
 		InstanceResidency &residency = residentWorld.Instances;
 		{
 			ENGINE_PROFILE_CAT("begin instance residency", core::ProfileCategory::Render);
@@ -392,6 +397,24 @@ namespace engine::render {
 				parallel::Jobs::For(
 					State->DrawOrder.size(), CAMERA_ROWS_GRAIN, mapCameraRows, CAMERA_ROWS_PARALLEL_MINIMUM
 				);
+			}
+		}
+
+		{
+			ENGINE_PROFILE_CAT("slot wetness", core::ProfileCategory::Render);
+			const RainResources *rain = State->Rain.get();
+			if (rain == nullptr || rain->Wetness.empty()) {
+				State->SlotWetness.clear();
+			} else {
+				State->SlotWetness.assign(uploadCount, 0);
+				for (uint32_t slot = 0; slot < uploadCount; ++slot) {
+					const uint32_t row = slot < ownCount	 ? State->SceneOrder[slot]
+										 : slot < sceneCount ? slot
+															 : State->DrawOrder[slot - cameraBase];
+					const uint64_t part = State->SceneInstances[row].Source;
+					if (rain->Find(State->SlotContentOwner[slot], part) != nullptr)
+						State->SlotWetness[slot] = part;
+				}
 			}
 		}
 

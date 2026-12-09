@@ -87,6 +87,9 @@
 namespace engine::render {
 	class StartupCompilation;
 	struct WormholeResources;
+	struct RainResources;
+	struct RainWorld;
+	struct ReflectionResources;
 	// Which half of the two-pass transparent-layer capture a draw records.
 	enum class TransparentLayerPhase : uint8_t { None, Nearest, Colour };
 
@@ -1599,11 +1602,23 @@ namespace engine::render {
 		// `nodes/WormholeNodes.cpp`. Shared rather than unique so the complete
 		// type stays in that file; nothing else holds a reference.
 		std::shared_ptr<WormholeResources> WormholeCache;
+		// Rain exposure maps and `SurfaceWetness` state images, owned by
+		// `weather/RainGpu.hpp`; shared for `WormholeCache`'s reason.
+		std::shared_ptr<RainResources> Rain;
+		RainResources &RainState();
+		// The rain of the world being drawn, set by the `rain-exposure` node;
+		// `DrawSlots` hands its map and uniforms to every draw.
+		RainWorld *ActiveRain = nullptr;
+		// The screen-space reflection pyramid, trace and composite, owned by
+		// `nodes/ReflectionNodes.cpp`.
+		std::shared_ptr<ReflectionResources> Reflections;
 		// The world feature layer and occlusion quality from the last
 		// `SetLighting`, kept so `CurrentLighting` hands every pass what the
 		// world authored rather than defaults.
 		scene::RenderFeaturePolicy WorldRenderFeatures;
 		bool HalfResolutionAmbientOcclusion = false;
+		scene::ScreenSpaceReflectionsQuality ScreenSpaceReflections =
+			scene::ScreenSpaceReflectionsQuality::Off;
 
 		// What is in each slot of the instance buffer, filled in the same loop
 		// that fills the buffer itself.
@@ -1652,6 +1667,12 @@ namespace engine::render {
 		// the same reason every array here is parallel rather than a struct. The
 		// lookup happens once per run, where the pipeline is bound.
 		std::vector<core::Name> SlotShader;
+
+		// The part each slot draws when it has a `SurfaceWetness` state image,
+		// else zero; empty while no part has one. Refreshed every pack while
+		// any does (one lookup a slot), and compared by the run loop so two
+		// parts never share one image.
+		std::vector<uint64_t> SlotWetness;
 
 		// Each slot's tag mask, for the surface passes that filter by one.
 		std::vector<uint32_t> SlotTags;
@@ -1880,7 +1901,8 @@ namespace engine::render {
 				   SlotMaterialTexture1[next] == SlotMaterialTexture1[slot] &&
 				   SlotMaterialValues[next] == SlotMaterialValues[slot] &&
 				   SlotResample[next] == SlotResample[slot] && SlotShader[next] == SlotShader[slot] &&
-				   SlotTwoSided[next] == SlotTwoSided[slot];
+				   SlotTwoSided[next] == SlotTwoSided[slot] &&
+				   (SlotWetness.size() <= next || SlotWetness[next] == SlotWetness[slot]);
 		}
 
 		// One phase of the occlusion-culled pass for `DrawSlots`: where its
@@ -2017,6 +2039,15 @@ namespace engine::render {
 			WorldColourTarget target
 		);
 		void ReleaseGpuParticleField();
+		// The splashes rain left where it landed, over the weather's falling
+		// drops; see `rain-splash.vert`.
+		uint32_t DrawRainSplashes(
+			SDL_GPUCommandBuffer *command,
+			SDL_GPURenderPass *pass,
+			const glm::mat4 &viewProjection,
+			const core::CFrame &eye,
+			WorldColourTarget target
+		);
 
 		// One run of particles that share every uniform and every binding.
 		//
@@ -2953,6 +2984,8 @@ namespace engine::render {
 		// buffer** the colour pass binds, which is what makes a shadow map one
 		// more draw over data that is already on the device.
 		SDL_GPUGraphicsPipeline *ShadowPipeline = nullptr;
+		// The shadow pipeline with neither face culled, for the rain map.
+		SDL_GPUGraphicsPipeline *RainCasterPipeline = nullptr;
 		SDL_GPUGraphicsPipeline *PackedMeshShadowPipeline = nullptr;
 		SDL_GPUTexture *ShadowTexture = nullptr;
 

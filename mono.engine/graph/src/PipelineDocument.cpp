@@ -804,6 +804,11 @@ namespace engine::graph {
 		resource("interface-image", ResourceKind::Colour, ResourceFormat::RGBA8_SRGB, 1, true);
 		resource("composed-image", ResourceKind::Colour, ResourceFormat::RGBA8_SRGB);
 
+		// The rain exposure map and the SurfaceWetness states: the renderer owns
+		// both, so these only order their writers before the G-buffer.
+		resource("rain-exposure", ResourceKind::Buffer, ResourceFormat::R8);
+		resource("surface-wetness", ResourceKind::Buffer, ResourceFormat::R8);
+
 		node("world", NodeScope::World);
 		touches(EditKind::Writes, "world-entities", "entities");
 
@@ -814,6 +819,16 @@ namespace engine::graph {
 		touches(EditKind::Reads, "world-entities", "entities");
 		touches(EditKind::Reads, "resident-meshes", "meshes");
 		touches(EditKind::Writes, "shadow", "shadow");
+
+		node("rain-exposure", NodeScope::World);
+		touches(EditKind::Reads, "world-entities", "entities");
+		touches(EditKind::Reads, "resident-meshes", "meshes");
+		touches(EditKind::Writes, "rain-exposure", "rain");
+
+		node("surface-wetness", NodeScope::World);
+		touches(EditKind::Reads, "rain-exposure", "rain");
+		touches(EditKind::Reads, "resident-meshes", "meshes");
+		touches(EditKind::Writes, "surface-wetness", "wetness");
 
 		node("skybox-compute", NodeScope::World);
 		touches(EditKind::Writes, "environment-sky", "sky");
@@ -878,6 +893,8 @@ namespace engine::graph {
 
 		node("gbuffer", NodeScope::View);
 		touches(EditKind::Reads, "shadow", "shadow");
+		touches(EditKind::Reads, "rain-exposure", "rain");
+		touches(EditKind::Reads, "surface-wetness", "wetness");
 		touches(EditKind::Reads, "ordered-entities", "entities");
 		touches(EditKind::Reads, "lod-instances", "instances");
 		touches(EditKind::Writes, "albedo", "albedo");

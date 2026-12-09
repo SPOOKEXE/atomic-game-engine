@@ -39,13 +39,23 @@ Each player's `PlayerScripts` receives a copy of `StarterPlayerScripts` on join.
 arrives) and calls `PlayerModule:Start()`, which enables the camera and
 controls once.
 
-Where a `LocalScript` runs (`script::ScriptsIn`, `script::ClientScriptsIn`):
-a client runs one under its own `Player` (`PlayerScripts`, `PlayerGui`,
-`Backpack`), inside the character it drives, or under `ReplicatedFirst`.
-Never on a server: a dedicated server and Studio's Play and Run authorities
-start with the server role only, so a `LocalScript` in `Lighting` or
-`Workspace` runs nowhere. A single-process offline host is server and client
-at once and also runs a `LocalScript` outside those containers.
+Where a script runs (`script::ScriptsIn`, `script::ClientScriptsIn`):
+
+- A `LocalScript` runs on a client under its own `Player` (`PlayerScripts`,
+  `PlayerGui`, `Backpack`), inside the character it drives, or under
+  `ReplicatedFirst`. Never on a server: a dedicated server and Studio's Play
+  and Run authorities start with the server role only. A single-process
+  offline host is server and client at once and follows the same rule, so a
+  `LocalScript` in `Lighting` or `Workspace` runs nowhere.
+- A `Script` runs on a server under `Workspace`, `ServerScriptService` or a
+  player's `Backpack`. In `ServerStorage`, `ReplicatedStorage`,
+  `ReplicatedFirst`, `Lighting`, `SoundService`, the `Starter*` containers or
+  with no parent it does not run. `Script.RunContext` is not implemented, so
+  every `Script` follows Roblox's Legacy rule.
+- `ModuleScript`s run only when required, wherever they are.
+
+The selection is redone when the tree changes, so a script moved into one of
+these containers starts and one moved out stops.
 
 ## `PlayerModule`
 

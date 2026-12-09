@@ -1064,13 +1064,13 @@ namespace engine::render {
 			return true;
 		}; // Passes scripts added, over the lit image.
 		const auto applyPasses = [&]() {
-			return recording.RunAuthoredPasses(
-				scene::PassStage::Lighting,
-				pbr.Lit,
-				pbrDimensions.LitWidth,
-				pbrDimensions.LitHeight,
-				context.Name
-			);
+			return recording.RecordScreenSpaceReflections(context.Name) && recording.RunAuthoredPasses(
+																			   scene::PassStage::Lighting,
+																			   pbr.Lit,
+																			   pbrDimensions.LitWidth,
+																			   pbrDimensions.LitHeight,
+																			   context.Name
+																		   );
 		};
 
 		if (baselinePort != node->WritePorts.end()) {

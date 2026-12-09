@@ -779,3 +779,149 @@ TEST_CASE("max distance and a backstop hold MeshCloth vertices near their animat
 	REQUIRE(after);
 	CHECK(std::sqrt(((*after)[4 * 9 + 4] - centre).MagnitudeSquared()) >= 1.0f - 1e-3f);
 }
+
+namespace {
+	// Two 9 x 9 sheets over one ball, the outer 0.4 above the inner on layer
+	// 1 with `mass` and `coupling`. Returns the closest the two sheets' middles
+	// came after landing and the height of the inner sheet's middle.
+	std::pair<float, float> Layered(float mass, float coupling, bool hammock = false) {
+		Sheet sheet;
+		// As a hammock, the inner sheet hangs between two pinned rows with the
+		// ball far below.
+		const ecs::Entity ball = Unpinned(sheet, hammock ? 0.0f : 7.0f);
+		if (hammock)
+			for (const float z : {-2.0f, 2.0f})
+				for (int x = 0; x < 9; ++x) {
+					const ecs::Entity pin = sheet.Store.CreateInstance(scene::ClothPinClass());
+					sheet.Store.SetParent(pin, sheet.Cloth);
+					auto *held = sheet.Store.GetMutable<scene::ClothPin>(pin);
+					held->Center = Vector3(-2 + x * 0.5f, 0, z);
+					held->Radius = 0.1f;
+				}
+		auto *inner = sheet.Store.GetMutable<scene::MeshCloth>(sheet.Cloth);
+		inner->Friction = 0.8f;
+		inner->Thickness = 0.06f;
+		inner->Substeps = 12;
+		// The outer sheet: the same mesh on a second part 0.4 higher.
+		const ecs::Entity part = sheet.Store.CreateInstance(ecs::Classes::Find(core::Name("MeshPart")));
+		sheet.Store.GetMutable<scene::Visual>(part)->Mesh = sheet.Store.Get<scene::Visual>(sheet.Part)->Mesh;
+		sheet.Store.GetMutable<scene::Transform>(part)->Frame = core::CFrame(Vector3(0, 10.4f, 0));
+		sheet.Store.GetMutable<scene::Bounds>(part)->HalfExtent = Vector3(2, 0.01f, 2);
+		sheet.Store.GetMutable<scene::Collider>(part)->Trigger = true;
+		const ecs::Entity outer = sheet.Store.CreateInstance(scene::MeshClothClass());
+		sheet.Store.SetParent(outer, part);
+		auto *row = sheet.Store.GetMutable<scene::MeshCloth>(outer);
+		row->Body = ball;
+		row->Friction = 0.8f;
+		row->Thickness = 0.06f;
+		row->Mass = mass;
+		row->Substeps = 12;
+		auto *limits = sheet.Store.GetMutable<scene::ClothLimits>(outer);
+		limits->Layer = 1;
+		limits->LayerCoupling = coupling;
+		float closest = 1e9f;
+		for (int i = 0; i < 240; ++i) {
+			sheet.Run(1);
+			if (i < 60) continue;
+			const auto a = deform::DeformedVertices(sheet.Store, sheet.Cloth);
+			const auto b = deform::DeformedVertices(sheet.Store, outer);
+			REQUIRE(a);
+			REQUIRE(b);
+			closest = std::min(closest, (*b)[4 * 9 + 4].Y - (*a)[4 * 9 + 4].Y);
+		}
+		// How far the inner sheet's middle sank.
+		const auto a = deform::DeformedVertices(sheet.Store, sheet.Cloth);
+		return {closest, (*a)[4 * 9 + 4].Y};
+	}
+}
+
+TEST_CASE("a MeshCloth on an outer layer stays off the layer under it", "[deform]") {
+	// Rests on the inner sheet, kept off by both thicknesses, rather than
+	// passing through it onto the ball.
+	CHECK(Layered(1.0f, 0.0f).first >= 0.9f * 0.12f);
+}
+
+TEST_CASE("a heavy outer layer with coupling presses the one under it down", "[deform]") {
+	const float sagLoose = Layered(4.0f, 0.0f, true).second;
+	const float sagCoupled = Layered(4.0f, 1.0f, true).second;
+	// The hammock sags further under the weight it now carries. (A springy
+	// layer with nothing under it can still let an outer one through between
+	// substeps; offset contact, cloth-contact.md, is what closes that.)
+	UNSCOPED_INFO("middle loose " << sagLoose << " coupled " << sagCoupled);
+	CHECK(sagCoupled < sagLoose - 0.05f);
+}
+
+TEST_CASE("a MeshCloth with a proxy edge simulates fewer particles and draws its mesh on them", "[deform]") {
+	// A 33 x 33 sheet (0.125 spacing) reduced to edges of at least 0.5: the
+	// drawn mesh is exactly where it was at rest, and hanging it moves every
+	// drawn vertex with the proxy.
+	ecs::Store store{"proxy"};
+	scene::EnsureClassTree();
+	scene::RegisterSceneClasses();
+	const ecs::Entity mesh = store.CreateInstance(ecs::Classes::Find(core::Name("EditableMesh")));
+	scene::EditableMeshGeometry geometry;
+	const int side = 33;
+	for (int y = 0; y < side; ++y)
+		for (int x = 0; x < side; ++x)
+			geometry.Positions.push_back(Vector3(-2 + x * 0.125f, 0, -2 + y * 0.125f));
+	for (int y = 0; y + 1 < side; ++y)
+		for (int x = 0; x + 1 < side; ++x) {
+			const uint32_t a = uint32_t(y * side + x);
+			geometry.Indices.insert(
+				geometry.Indices.end(),
+				{a, a + 1, a + uint32_t(side), a + 1, a + uint32_t(side) + 1, a + uint32_t(side)}
+			);
+		}
+	const size_t count = geometry.Positions.size();
+	geometry.Normals.assign(count, Vector3(0, 1, 0));
+	geometry.UVs.assign(count, core::Vector2());
+	geometry.Colours.assign(count, core::Color3(1, 1, 1));
+	geometry.Alphas.assign(count, 1.0f);
+	REQUIRE(scene::ReplaceEditableMesh(store, mesh, geometry) == scene::EditableMeshCommit::Applied);
+	const ecs::Entity part = store.CreateInstance(ecs::Classes::Find(core::Name("MeshPart")));
+	store.GetMutable<scene::Visual>(part)->Mesh = scene::EditableMeshContentName(store, mesh);
+	store.GetMutable<scene::Transform>(part)->Frame = core::CFrame(Vector3(0, 10, 0));
+	store.GetMutable<scene::Bounds>(part)->HalfExtent = Vector3(2, 0.01f, 2);
+	store.GetMutable<scene::Collider>(part)->Trigger = true;
+	const ecs::Entity cloth = store.CreateInstance(scene::MeshClothClass());
+	store.SetParent(cloth, part);
+	store.GetMutable<scene::MeshCloth>(cloth)->Gravity = Vector3();
+	store.GetMutable<scene::ClothLimits>(cloth)->ProxyEdge = 0.5f;
+	const ecs::Entity pin = store.CreateInstance(scene::ClothPinClass());
+	store.SetParent(pin, cloth);
+	store.GetMutable<scene::ClothPin>(pin)->Center = Vector3(0, 0, 2);
+	store.GetMutable<scene::ClothPin>(pin)->Radius = 0.3f;
+	deform::StepSoftBodies(store, 1.0f / 60.0f, false);
+	// 1089 drawn vertices; edges of 0.5 leave about a sixteenth of them, plus
+	// the outline, which is kept.
+	const auto particles = deform::ParticleCount(store, cloth);
+	REQUIRE(particles);
+	CHECK(*particles < 300);
+	const auto rest = deform::DeformedVertices(store, cloth);
+	REQUIRE(rest);
+	float furthest = 0.0f;
+	for (size_t v = 0; v < count; ++v)
+		furthest = std::max(
+			furthest, std::sqrt(((*rest)[v] - (geometry.Positions[v] + Vector3(0, 10, 0))).MagnitudeSquared())
+		);
+	CHECK(furthest < 1e-4f);
+	// Now hang it: no drawn vertex stays put except near the pinned edge.
+	store.GetMutable<scene::MeshCloth>(cloth)->Gravity = Vector3(0, -50, 0);
+	for (int i = 0; i < 30; ++i)
+		deform::StepSoftBodies(store, 1.0f / 60.0f, false);
+	const auto hung = deform::DeformedVertices(store, cloth);
+	REQUIRE(hung);
+	// The far corner from the pin dropped.
+	CHECK((*hung)[0].Y < 9.5f);
+	// Vertices between proxy particles follow smoothly: neighbours stay close.
+	float widest = 0.0f;
+	for (int y = 0; y < side; ++y)
+		for (int x = 0; x + 1 < side; ++x)
+			widest = std::max(
+				widest,
+				std::sqrt(
+					((*hung)[size_t(y * side + x + 1)] - (*hung)[size_t(y * side + x)]).MagnitudeSquared()
+				)
+			);
+	CHECK(widest < 0.25f);
+}

@@ -68,6 +68,7 @@
 #include <engine/scene/environment/LightingEffects.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
+#include <engine/scene/environment/SurfaceWetness.hpp>
 #include <engine/scene/environment/VectorField.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
 #include <engine/scene/environment/WeatherCompute.hpp>
@@ -2798,6 +2799,10 @@ namespace engine::scene {
 		// Appended for the same reason: deform colliders and the rows deformable
 		// classes share (collider group, inertia, cloth limits).
 		RegisterDeformColliderComponents();
+		// Appended for the same reason: surface wetness and the rain settings.
+		RegisterSurfaceWetnessComponents();
+		// Appended for the same reason. One byte, so the object representation is the format.
+		ecs::Components::Register<ScreenSpaceReflectionSettings>("scene.ScreenSpaceReflectionSettings");
 		// Appended for the same reason: the post-skin deformers, contact fields
 		// and what the presenting side reads back for them.
 		RegisterMeshDeformerComponents();

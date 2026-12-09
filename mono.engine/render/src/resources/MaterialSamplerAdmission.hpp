@@ -28,9 +28,11 @@ namespace engine::render {
 			// The shader's own, under any name.
 			"*",
 			"*",
-			// Owned by the pass: transparent layers.
-			"",
-			"",
+			// The part's `SurfaceWetness` state and the rain map (engine/wet,
+			// engine/rain). The transparent layer pass binds its own images
+			// here, and no authored variant draws in it.
+			"surfaceWetnessImage",
+			"rainExposureImage",
 			"weatherShadowImage"
 		};
 		std::array<bool, names.size()> occupied{};

@@ -37,6 +37,7 @@
 #include <engine/render/interface/SpatialCanvas.hpp>
 #include <engine/render/presentation/Animation.hpp>
 #include <engine/render/presentation/WorldView.hpp>
+#include <engine/render/weather/SurfaceWetness.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Interpolation.hpp>
 #include <engine/scene/Ownership.hpp>
@@ -3270,6 +3271,7 @@ namespace studio {
 							VisualResourceRevision += uploaded > 0 ? 1u : 0u;
 						}
 					}
+					engine::render::SyncSurfaceWetness(Renderer, store, Universe->NameOf(visual));
 
 					// **And the collision shapes, which the editor needs on a
 					// world that is not ticking.** `physics::

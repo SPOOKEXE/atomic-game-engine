@@ -11,6 +11,7 @@
 #include "resources/ResourcePreview.hpp"
 #include "resources/ShaderBinary.hpp"
 #include "resources/StartupCompilation.hpp"
+#include "weather/RainGpu.hpp"
 
 #include <engine/assets/Builtin.hpp>
 #include <engine/core/GpuFrameGraph.hpp>
@@ -1201,6 +1202,9 @@ namespace engine::render {
 		if (State->ShadowPipeline) {
 			SDL_ReleaseGPUGraphicsPipeline(device, State->ShadowPipeline);
 		}
+		if (State->RainCasterPipeline) {
+			SDL_ReleaseGPUGraphicsPipeline(device, State->RainCasterPipeline);
+		}
 		if (State->ShadowTexture) {
 			gpu::ReleaseTexture(device, State->ShadowTexture);
 		}
@@ -1241,6 +1245,9 @@ namespace engine::render {
 		// Its destructor releases the cubes, lens tables and sampler, so it goes
 		// while the device is still alive.
 		State->WormholeCache.reset();
+		// Rain maps, wetness states and reflections, the same way and for the same reason.
+		State->Rain.reset();
+		State->Reflections.reset();
 		if (State->SurfaceSampler) {
 			SDL_ReleaseGPUSampler(device, State->SurfaceSampler);
 		}

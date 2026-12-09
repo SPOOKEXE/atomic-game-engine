@@ -52,6 +52,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -114,8 +115,13 @@ namespace engine::scene {
 	// @return The class id.
 	ecs::ClassId ShaderModuleClass();
 
+	// The engine's stock layer modules, by name: `Wet` (engine/wet, with a
+	// `wetPuddles` parameter for ground water) and `RainDrops`
+	// (engine/raindrops, with `dropsMetresPerUv`). Nothing for other names.
+	std::optional<std::string_view> StockShaderModule(std::string_view name);
+
 	// The text of the module with that instance name, found as `ShaderScriptNamed`
-	// finds a script.
+	// finds a script, or a stock module of that name when the world has none.
 	ShaderText ShaderModuleTextOf(ecs::Store &store, const core::Name &name);
 
 	// A value that changes when any module is added, removed, renamed or edited,

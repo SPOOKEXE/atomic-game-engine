@@ -37,6 +37,15 @@ namespace client {
 	void BindDisplayedSceneFields(const ActiveScene *scene, engine::render::View &view) {
 		view.GpuParticles =
 			scene == nullptr || scene->Frame == nullptr ? std::nullopt : scene->Frame->GpuParticles;
+		if (scene == nullptr) return;
+		// The weather's falling rain and what it wets, as the scene's camera
+		// layers bound them; the particles are borrowed from those layers,
+		// which outlive the frame.
+		view.WeatherParticles = scene->View.WeatherParticles;
+		view.RainMillimetresPerHour = scene->View.RainMillimetresPerHour;
+		view.RainDirection = scene->View.RainDirection;
+		view.RainExposureExtentMetres = scene->View.RainExposureExtentMetres;
+		view.RainSeconds = scene->View.RainSeconds;
 	}
 
 	size_t ActiveSceneCollector::Collect(
@@ -99,6 +108,9 @@ namespace client {
 			engine::render::CollectWorldView(store, scene.Name, *scene.Frame);
 			scene.View.CameraFrame = placement->Frame;
 			scene.View.Camera = *lens;
+			// The camera layers read the world's lighting for its weather; the
+			// view is fresh each collect, so it takes the packet's before binding.
+			scene.View.Lighting = scene.Frame->Lighting;
 			engine::render::CollectWorldCamera(store, scene.View, extent, *scene.CameraLayers, frozen);
 			if (!engine::render::BindWorldView(
 					*scene.Frame,

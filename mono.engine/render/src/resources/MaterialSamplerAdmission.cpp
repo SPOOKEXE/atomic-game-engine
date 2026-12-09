@@ -109,11 +109,12 @@ namespace engine::render {
 					std::to_string(module.get_decoration(resource.id, spv::DecorationDescriptorSet)) +
 					" binding " + std::to_string(module.get_decoration(resource.id, spv::DecorationBinding));
 				if (!type.array.empty()) return location + " must be a single descriptor";
-				// An authored texture array sits in one of the two material slots.
+				// An authored texture array sits in one of the two material slots;
+				// the `SurfaceWetness` state (engine/wet) is always one.
 				const uint32_t binding = module.get_decoration(resource.id, spv::DecorationBinding);
 				const bool arraySlot =
 					module.get_decoration(resource.id, spv::DecorationDescriptorSet) == 2 &&
-					(binding == 11 || binding == 12);
+					(binding == 11 || binding == 12 || binding == 13);
 				if (type.image.dim != spv::Dim2D || (type.image.arrayed && !arraySlot) || type.image.ms ||
 					type.image.depth)
 					return location + " must sample a non-comparison, non-multisampled 2D texture";

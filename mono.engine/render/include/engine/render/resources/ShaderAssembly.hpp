@@ -20,6 +20,12 @@
 //   engine/vertex    VertexInput for an optional `void Vertex(inout VertexInput v)`,
 //                    which runs after skinning in world space in every pass the
 //                    surface draws through, shadows included
+//   engine/rain      RainExposure, RainRate, RainDirection and Lagarde's ripples
+//   engine/wet       ApplyWetness, standing water and the part's `SurfaceWetness`
+//                    state (brings engine/rain)
+//   engine/raindrops ApplyRainDrops, drops drawn as lenses (brings engine/wet)
+//
+// The last three are included only when asked, since each declares a sampler.
 //   engine/wrinkle   folds shaded from a Tension channel (`WrinkleHeight`,
 //                    `WrinkleNormal`, `TensionAxis`, `TensionDebugColour`)
 //
@@ -113,4 +119,10 @@ namespace engine::render {
 
 	// The text of an engine module, or nothing.
 	std::optional<std::string_view> EngineShaderModule(std::string_view name);
+
+	// Whether every surface already holds an engine module, so including it adds nothing.
+	bool AlwaysPresentEngineModule(std::string_view name);
+
+	// The engine module another one needs included before it, or nothing.
+	std::optional<std::string_view> EngineModuleNeeds(std::string_view name);
 }

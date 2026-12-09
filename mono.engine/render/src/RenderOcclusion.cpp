@@ -249,12 +249,16 @@ namespace engine::render {
 			SDL_BindGPUComputeSamplers(pass, 0, &source, 1);
 
 			// The seed reads xy as its own size; the reduce reads source then
-			// destination.
-			const int32_t sizes[4] = {
+			// destination, and keeps the farthest depth (mode 0).
+			const int32_t sizes[8] = {
 				static_cast<int32_t>(level == 0 ? destinationWidth : sourceWidth),
 				static_cast<int32_t>(level == 0 ? destinationHeight : sourceHeight),
 				static_cast<int32_t>(destinationWidth),
 				static_cast<int32_t>(destinationHeight),
+				0,
+				0,
+				0,
+				0,
 			};
 			SDL_PushGPUComputeUniformData(command, 0, sizes, sizeof(sizes));
 			SDL_DispatchGPUCompute(pass, (destinationWidth + 7) / 8, (destinationHeight + 7) / 8, 1);

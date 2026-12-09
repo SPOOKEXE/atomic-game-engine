@@ -181,16 +181,24 @@ namespace engine::render {
 						if (Seen.insert(module).second) {
 							if (Seen.size() > MAX_SHADER_INCLUDES) return Fail(where + "too many includes");
 							if (const auto engine = EngineShaderModule(module)) {
-								// engine/wrinkle stands alone and is pasted where it is
-								// named; a surface already holds every other engine module.
-								if (module == "engine/wrinkle") {
-									if (!Append(module, *engine)) return false;
-								} else if (!Surface) {
+								// engine/wrinkle stands alone, so a whole program may
+								// name it; every other engine module needs a surface.
+								if (!Surface && module != "engine/wrinkle") {
 									return Fail(
 										where + "'" + module +
 										"' needs a Surface function, not a whole program"
 									);
 								}
+								// The wrapper holds surface, brdf and pass already;
+								// the rain modules come in when asked, after what they need.
+								if (const auto needs = EngineModuleNeeds(module)) {
+									const std::string needed(*needs);
+									if (Seen.insert(needed).second &&
+										!Append(needed, *EngineShaderModule(needed)))
+										return false;
+								}
+								if (!AlwaysPresentEngineModule(module) && !Append(module, *engine))
+									return false;
 							} else if (const auto text = Modules ? Modules(module) : std::nullopt) {
 								if (!Append(module, *text)) return false;
 							} else {
@@ -214,12 +222,48 @@ namespace engine::render {
 		};
 	}
 
+	namespace {
+		// One engine module: its text, whether every surface already holds
+		// it, and the module it needs included first.
+		struct EngineModule {
+			std::string_view Name;
+			const std::string_view *Text;
+			bool AlwaysPresent;
+			std::string_view Needs;
+		};
+
+		// Sorted by name for the lookup.
+		constexpr std::array<EngineModule, 7> ENGINE_MODULES{{
+			{"engine/brdf", &ENGINE_BRDF_GLSL, true, {}},
+			{"engine/pass", &ENGINE_PASS_GLSL, true, {}},
+			{"engine/rain", &ENGINE_RAIN_GLSL, false, {}},
+			{"engine/raindrops", &ENGINE_RAINDROPS_GLSL, false, "engine/wet"},
+			{"engine/surface", &ENGINE_SURFACE_GLSL, true, {}},
+			{"engine/wet", &ENGINE_WET_GLSL, false, "engine/rain"},
+			{"engine/wrinkle", &ENGINE_WRINKLE_GLSL, false, {}},
+		}};
+
+		const EngineModule *FindEngineModule(std::string_view name) {
+			const auto found = std::ranges::lower_bound(ENGINE_MODULES, name, {}, &EngineModule::Name);
+			return found != ENGINE_MODULES.end() && found->Name == name ? &*found : nullptr;
+		}
+	}
+
 	std::optional<std::string_view> EngineShaderModule(std::string_view name) {
-		if (name == "engine/surface") return ENGINE_SURFACE_GLSL;
-		if (name == "engine/brdf") return ENGINE_BRDF_GLSL;
-		if (name == "engine/pass") return ENGINE_PASS_GLSL;
-		if (name == "engine/wrinkle") return ENGINE_WRINKLE_GLSL;
-		return std::nullopt;
+		const EngineModule *module = FindEngineModule(name);
+		if (module == nullptr) return std::nullopt;
+		return *module->Text;
+	}
+
+	bool AlwaysPresentEngineModule(std::string_view name) {
+		const EngineModule *module = FindEngineModule(name);
+		return module != nullptr && module->AlwaysPresent;
+	}
+
+	std::optional<std::string_view> EngineModuleNeeds(std::string_view name) {
+		const EngineModule *module = FindEngineModule(name);
+		if (module == nullptr || module->Needs.empty()) return std::nullopt;
+		return module->Needs;
 	}
 
 	ShaderAssembly

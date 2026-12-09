@@ -467,6 +467,18 @@ namespace engine::render {
 		// Surfaces to bake before this view draws; each runs once per revision.
 		std::span<const SurfaceBake> Bakes;
 
+		// Rain at the eye, for the rain exposure map and `engine/rain`: the
+		// liquid rate in mm/h (zero when dry), the unit direction it falls,
+		// and the side in metres of the box round the eye the map covers.
+		//@{
+		float RainMillimetresPerHour = 0.0f;
+		core::Vector3 RainDirection{0.0f, -1.0f, 0.0f};
+		float RainExposureExtentMetres = 64.0f;
+		//@}
+		// The world's clock while rain falls or a `SurfaceWetness` exists, zero
+		// otherwise; folded into the presentation signature, since wet surfaces
+		// change with no other input changing.
+		double RainSeconds = 0.0;
 		// The world's post-skin deformers by part, and the contact-field bricks
 		// their contactors name. Run once per part per frame before any pass.
 		//@{

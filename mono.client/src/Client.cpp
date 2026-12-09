@@ -48,14 +48,14 @@
 #include <engine/parallel/ProcessChannel.hpp>
 #include <engine/parallel/Settings.hpp>
 #include <engine/physics/Clock.hpp>
-#include <engine/render/compute/MeshDeform.hpp>
 #include <engine/render/capture/FrameCapture.hpp>
+#include <engine/render/compute/MeshDeform.hpp>
 #include <engine/render/interface/DebugText.hpp>
 #include <engine/render/presentation/WorldView.hpp>
 #include <engine/render/resources/MeshTable.hpp>
 #include <engine/render/resources/TextureStreaming.hpp>
 #include <engine/render/resources/TextureTable.hpp>
-#include <engine/scene/deform/MeshDeformers.hpp>
+#include <engine/render/weather/SurfaceWetness.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
@@ -65,6 +65,7 @@
 #include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/content/Materials.hpp>
 #include <engine/scene/content/Shaders.hpp>
+#include <engine/scene/deform/MeshDeformers.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
@@ -4737,6 +4738,7 @@ namespace client {
 				editableImagesChanged = images > 0 || editableImagesChanged;
 				engine::render::PublishMeshDeformReadbacks(Renderer, store, owner);
 				VisualResourcesChanged = meshes > 0 || images > 0 || VisualResourcesChanged;
+				engine::render::SyncSurfaceWetness(Renderer, store, owner);
 			});
 		};
 		{
