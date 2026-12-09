@@ -12,6 +12,7 @@
 #include <engine/render/presentation/WorldView.hpp>
 #include <engine/render/resources/ShaderLibrary.hpp>
 #include <engine/scene/SurfaceAppearance.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/content/ContentEffect.hpp>
 #include <engine/scene/content/MaterialLayers.hpp>
@@ -20,7 +21,9 @@
 #include <engine/scene/content/ShaderLens.hpp>
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
+#include <engine/scene/environment/SurfaceWetness.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
+#include <engine/weather/Consumers.hpp>
 #include <engine/weather/Runtime.hpp>
 #include <engine/weather/StatefulRuntime.hpp>
 
@@ -383,6 +386,15 @@ namespace engine::render {
 				view.GpuParticles->Field.SpawnSamples.size() * sizeof(scene::GpuParticleSpawnSample)
 			);
 		view.Bakes = frame.Bakes;
+		view.RainExposureExtentMetres = frame.RainExposureExtentMetres;
+		view.RainMillimetresPerHour = 0.0f;
+		view.RainDirection = {0.0f, -1.0f, 0.0f};
+		if (const auto &sample = camera.WeatherEffects.Sample; sample && camera.WeatherEffects.HasLighting) {
+			view.RainMillimetresPerHour = sample->Precipitation.LiquidMillimetresPerHour;
+			view.RainDirection = weather::RainDirection(*sample);
+		}
+		view.RainSeconds =
+			view.RainMillimetresPerHour > 0.0f || frame.HasSurfaceWetness ? frame.Seconds : 0.0;
 		view.EyeImage = 0;
 		view.EyeTransparentImages = {};
 		view.EyeSpatialOverlayImage = 0;
@@ -408,10 +420,11 @@ namespace engine::render {
 		bool fieldCollected = false;
 		store.Observe<scene::GpuParticleField>();
 		const uint64_t fieldDefinitionRevision = store.ComponentChangeVersion<scene::GpuParticleField>() + 1;
-		store.Each<const scene::GpuParticleField, const scene::Transform>(
-			[&](ecs::Entity instance,
-				const scene::GpuParticleField &field,
-				const scene::Transform &transform) {
+		store.Query<const scene::GpuParticleField, const scene::Transform>()
+			.Without<scene::OutsideWorld>()
+			.Each([&](ecs::Entity instance,
+					  const scene::GpuParticleField &field,
+					  const scene::Transform &transform) {
 				if (!fieldCollected && field.Enabled && !field.SpawnSamples.empty() &&
 					scene::ValidGpuParticleField(field)) {
 					// Refresh the owned packet in place so its sample capacity survives each tick.
@@ -434,8 +447,7 @@ namespace engine::render {
 					packet.Seconds = time.Elapsed;
 					fieldCollected = true;
 				}
-			}
-		);
+			});
 		if (!fieldCollected) frame.GpuParticles.reset();
 
 		frame.Lighting = scene::LightingOf(store);
@@ -480,6 +492,13 @@ namespace engine::render {
 			frame.CrossWorld = !routes.empty();
 		}
 		CollectSurfaceBakes(store, frame.Bakes);
+		const auto *rain = store.Resource<scene::RainSettings>();
+		frame.RainExposureExtentMetres =
+			rain != nullptr ? rain->ExposureExtentMetres : scene::RainSettings{}.ExposureExtentMetres;
+		frame.HasSurfaceWetness = false;
+		store.Each<const scene::SurfaceWetness>([&](ecs::Entity, const scene::SurfaceWetness &wetness) {
+			frame.HasSurfaceWetness = frame.HasSurfaceWetness || wetness.Enabled;
+		});
 		CollectParticleBatches(store, frame.Particles);
 		frame.Particles.Detach();
 	}

@@ -209,9 +209,10 @@ for side = -1, 1, 2 do
 	Block(`RubLeg{side}`, RUB + Vector3.new(side * 3.2, 4.5, 0), Vector3.new(0.3, 9, 0.3), IRON)
 end
 local rubGroup = Group("Rubbing")
-rubGroup.Substeps = 8
-rubGroup.Iterations = 4
+rubGroup.Substeps = 16
+rubGroup.Iterations = 2
 rubGroup.Thickness = 0.06
+rubGroup.CollisionMode = Enum.ClothCollisionMode.Point
 -- Laid flat over the bar, across it (its length along Z).
 local RUB_LENGTH = 14
 local rub = Lattice(rubGroup, "RubStrip", CFrame.new(RUB_BAR + Vector3.new(0, RUB_RADIUS + 0.2, 0)) * FLAT, Vector2.new(2.5, RUB_LENGTH), Vector2.new(10, 56), Color3.fromRGB(230, 150, 60))
@@ -364,7 +365,7 @@ for k = 0, 7 do
 	strip.Elasticity = 0.05
 	strip.Rigidity = 0.05
 	Edge(strip, Enum.ClothEdge.Bottom, spinBall)
-	local weight = Lattice(spinGroup, `Weight{k}`, CFrame.new(SPIN_CENTRE + out * (SPIN_RADIUS + STRIP_LENGTH + 0.35)) * turn * FLAT, Vector2.new(0.6, 0.6), Vector2.new(3, 3), Color3.fromRGB(220, 50, 50))
+	local weight = Lattice(spinGroup, `Weight{k}`, CFrame.new(SPIN_CENTRE + out * (SPIN_RADIUS + STRIP_LENGTH + 0.35)) * turn * FLAT, Vector2.new(STRIP_WIDTH, 0.6), Vector2.new(3, 3), Color3.fromRGB(220, 50, 50))
 	weight.Mass = 0.6
 	weight.Elasticity = 0
 	local seam = Instance.new("ClothSeam")

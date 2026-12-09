@@ -76,7 +76,8 @@ namespace engine::scene {
 	// @param entity  The emitter instance.
 	// @param emitter Its authored field.
 	// @param out     Filled when the field can be drawn.
-	// @return `false` when it is disabled, dark, has no reach or no placed parent.
+	// @return `false` when it is disabled, dark, has no reach, has no placed parent
+	//         or carries `OutsideWorld`.
 	bool ResolveLightEmitter(
 		const ecs::Store &store, ecs::Entity entity, const LightEmitter &emitter, ShaderLensState &out
 	);

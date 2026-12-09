@@ -117,10 +117,13 @@ TEST_CASE("game scripts require by path relative to themselves", "[scripting][re
 			   "try { require('../../../Nowhere'); } catch (e) { refused = String(e); }\n"
 			   "if (!refused.includes('leaves the game')) throw new Error(refused);\n"
 			   "workspace.SetAttribute('Server', true);\n";
-	const char *client = luau ? "assert(require('./Lib').answer == 42)\n"
-							  : "if (require('./Lib').answer !== 42) throw new Error('client');\n";
+	// A LocalScript runs from `ReplicatedFirst`, not `Workspace`, so it climbs
+	// to the game's root to reach the same module.
+	const char *client =
+		luau ? "assert(require('../Workspace/Game/Lib').answer == 42)\n"
+			 : "if (require('../Workspace/Game/Lib').answer !== 42) throw new Error('client');\n";
 	Script(store, language, "Main", server, game, false);
-	Script(store, language, "Local", client, game, true);
+	Script(store, language, "Local", client, store.FindFirstRoot("ReplicatedFirst"), true);
 
 	const auto runtime =
 		engine::script::MakeRuntime(store, language, {.Role = engine::script::HostRole::OfBoth()});

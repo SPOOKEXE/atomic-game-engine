@@ -50,7 +50,7 @@ state until v0.19.
 | `effects.Decal` | 28 | 4 | yes | . | . | . | A single image projected onto one face of its parent BasePart, with colour, transparency and draw order. |
 | `effects.EmitterSlot` | 12 | 4 | yes | . | . | . | Which row of the particle pool's block table an emitter owns, kept on the emitter's own row so the per-frame passes read a column instead of a hash map. |
 | `effects.ParticleEmitter` | 1300 | 4 | yes | . | yes | . | The authored settings of one particle emitter: size, colour, transparency and squash over a particle's life, the spawn shape and rate, and the material and flipbook facts. |
-| `effects.ParticleSystem` | 432 | 8 | yes | . | . | . | Per-world singleton particle pool: the particle slots a step writes, the per-emitter blocks, the free lists that hand slots and blocks out, and last step's statistics. |
+| `effects.ParticleSystem` | 440 | 8 | yes | . | . | . | Per-world singleton particle pool: the particle slots a step writes, the per-emitter blocks, the free lists that hand slots and blocks out, and last step's statistics. |
 | `effects.RibbonBuffer` | 48 | 8 | yes | . | . | . | Per-world singleton holding the vertices and per-ribbon runs that this frame's beams and trails were built into, ready for the renderer. |
 | `effects.Texture` | 44 | 4 | yes | . | . | . | A tiled image projected onto one face of its parent BasePart, including tile size, offset, colour, transparency and draw order. |
 | `effects.Trail` | 1152 | 8 | yes | . | yes | . | A trail following two attachments: its authored colour, transparency, lifetime and texture, plus the ring of recorded edge points it is drawn from. |
@@ -223,6 +223,7 @@ state until v0.19.
 | `scene.ClothGroup` | 56 | 4 | yes | yes | . | . | One cloth simulation: the gravity, wind, damping, thickness, friction, substeps and collision settings every ClothLattice under it steps with. |
 | `scene.ClothLattice` | 60 | 4 | yes | yes | . | . | One authored cloth grid: where it is built, its size, particle columns and rows, mass, elasticity, rigidity and tear stretch. Its particles live in the deform runtime, not in this row. |
 | `scene.ClothLatticeTuning` | 32 | 4 | yes | yes | . | . | Every ClothLattice's live settings, read each step so changing one never rebuilds the cloth: Fixed or Spring stretching, cell edge lengths, spring, shear and bend strengths, spring damping, whether parts collide with its particles, and Rest or Unrolled UVs with the studs per image. |
+| `scene.ClothLimits` | 28 | 4 | yes | yes | . | . | A MeshCloth's limits from its animated place: max distance, a backstop sphere, a per-vertex weight attribute, its layer and proxy edge length. |
 | `scene.ClothPin` | 20 | 4 | yes | yes | . | . | A sphere in its MeshCloth's part frame whose vertices follow the part, at a strength from loose to exact. |
 | `scene.ClothSeam` | 24 | 8 | yes | yes | . | . | Joins an edge of one ClothLattice to an edge of another, pulling them together or keeping their gap, with its own elasticity. |
 | `scene.CloudCompute` | 28 | 4 | yes | . | . | . | The shape of a `CloudCompute` cloud's shell-marched volume: cell and layer dimensions, fractal detail, deterministic seed, generator shader and bounded ray-march quality for the resident environment texture. |
@@ -236,6 +237,9 @@ state until v0.19.
 | `scene.Constraint` | 120 | 8 | yes | yes | . | . | A generic six-degree-of-freedom joint between two attachments: a motion mode and a limit per axis, plus the drive target, stiffness, damping and force caps. Each Roblox constraint class is a prototype of this one row. |
 | `scene.ContentEffect` | 8 | 4 | yes | . | . | . | Optional row on a `Material`, `ParticleEmitter`, `Beam`, `Trail`, `PhysicalParticleField`, `GpuParticleField` or cloud: the `SurfaceEffect` grade (thermal, night vision, CCTV, swirl) its own final colour goes through, and a shader: a physical particle field's surface shader (`Shader`) or an emitter's, field's or cloud's `Content` hook (`ContentShader`). |
 | `scene.ControllerState` | 512 | 4 | yes | yes | . | . | Resource: this host's mapped gamepad and raw joystick state for up to eight local devices, including connection changes and sticky button edges consumed by gameplay and scripts. |
+| `scene.DeformCollider` | 56 | 4 | yes | yes | . | . | A sphere, capsule, box or plane in its parent bone's, attachment's or part's frame that cloth, strands, spring chains and soft tissue of its Group in the same model are kept out of. |
+| `scene.DeformColliderGroup` | 4 | 4 | yes | yes | . | . | The ColliderGroup of a deformable: which DeformColliders it meets beside parts. |
+| `scene.DeformInertia` | 36 | 4 | yes | yes | . | . | How much of the body's motion a deformable feels: world and local inertia, speed limits, a centrifugal share and teleport handling. |
 | `scene.DepthOfFieldEffect` | 20 | 4 | yes | yes | . | . | On a child of `Lighting`: whether depth of field contributes and its blur intensity, focus distance, focus range and radius. |
 | `scene.DeviceProfile` | 4 | 1 | yes | yes | . | . | Resource: the device a client world is played on while one is emulated (family, the input kinds it offers, ten-foot); absent on real hardware, where the input resources answer instead. |
 | `scene.EditableImage` | 64 | 8 | yes | . | . | . | Script-drawable RGBA8 pixels with dimensions, presentation packing policy and a revision the client watches for upload changes. |
@@ -299,6 +303,7 @@ state until v0.19.
 | `scene.PostProcessing` | 4 | 4 | yes | . | . | . | Resource: the fragment shader that replaces the engine's own tonemap for this world. An invalid name leaves the default pass in place. |
 | `scene.PreviousTransform` | 28 | 4 | yes | yes | . | . | Where `Transform::Frame` stood when the current tick began. The presentation pass blends between the two so drawing stays smooth between ticks. |
 | `scene.PublishedCatalogue` | 24 | 8 | yes | . | . | . | Resource: the published mesh names in manifest order, as the content pump saw them. It backs `ContentService:GetPublishedMeshes`. |
+| `scene.RainSettings` | 4 | 4 | yes | yes | . | . | Resource: the side of the camera-centred box the renderer's rain exposure map covers (Workspace.RainExposureExtent). |
 | `scene.RenderEffects` | 88 | 4 | yes | . | . | . | A bounded list of compute and post-processing graph nodes attached to one visual, with selection masks, ordering, revisions, stages, and enabled state; Studio offers compatible enabled visual nodes from the active profile plus `None` to clear a slot. |
 | `scene.RenderPass` | 92 | 4 | yes | . | yes | . | On a `RenderPass` instance: a full-screen shader run after lighting or transparent draws, the surface that asks for it, and the image it writes. |
 | `scene.RenderPose` | 40 | 8 | yes | yes | . | . | Resource on a predicting client: where its own character's root is drawn this frame, read by `BasePart:GetRenderCFrame`. Never replicated. |
@@ -309,6 +314,7 @@ state until v0.19.
 | `scene.RootMotionClips` | 168 | 8 | yes | . | . | . | Per-world root-joint curves and clip timelines (length and markers) the simulation reads for root motion and the track clock. Not saved: hosts record them again from the content they hold. |
 | `scene.RootMotionDrives` | 56 | 8 | yes | . | . | . | This tick's root-motion velocity and turn rate by body, rebuilt each tick by `ApplyRootMotion` and read by `StepCharacters`. |
 | `scene.RosterMember` | 0 | 1 | . | . | . | . | Tag on a character `Model` some player's roster holds, so `ReclaimOrphanedCharacters` can tell a character whose player left from an NPC. |
+| `scene.ScreenSpaceReflectionSettings` | 1 | 1 | yes | yes | . | . | `Lighting.ScreenSpaceReflections`: whether screen-space reflections trace off, at half or at full resolution; a service without one traces none. |
 | `scene.Service` | 4 | 1 | yes | yes | . | . | On each service instance: who may see its children, and whether an author is allowed to delete or reparent it. Checked at install and at lookup. |
 | `scene.ShaderDiagnostics` | 56 | 8 | yes | . | . | . | Per-world singleton of why each shader script's latest text did not compile, by entity id. Process-local, so its saved form is empty. |
 | `scene.ShaderLens` | 32 | 4 | yes | . | . | . | A placed spherical HDR image-warp region. It only bends what is behind it and adds no colour. Its lens shader name and numeric controls are authored world data; the renderer resolves a bounded value snapshot before presentation. |
@@ -335,6 +341,10 @@ state until v0.19.
 | `scene.SurfaceLens` | 84 | 4 | yes | yes | . | . | The off-axis frustum, oblique clip plane and pane mapping `AimSurfaceCameras` fits to a mirror every frame. Derived from where the local eye stands, never authored. |
 | `scene.SurfaceLimit` | 4 | 4 | yes | . | . | . | Resource: how many surface panes may be drawn at once, from zero upward. Set through the `workspace.MaxSurfaces` property. |
 | `scene.SurfaceTable` | 24 | 8 | yes | . | . | . | Resource: the world's material table, mapping a `Surface::Material` name to the friction and restitution the narrow phase combines with. |
+| `scene.SurfaceWetness` | 32 | 4 | yes | yes | . | . | Asks the renderer for a UV-space water state over its parent part (film, soak, drops, dry clock), stepped from rain, splashes and wipes with the part's Porosity, Absorb, Bead, DryTime and SoakTime; the Wet and RainDrops layers draw it. |
+| `scene.SurfaceWetnessDrops` | 32 | 8 | yes | . | . | . | The drop list a script last gave a SurfaceWetness with SetDrops, drawn as the RainDrops layer draws its own; never saved or sent. |
+| `scene.SurfaceWetnessReading` | 48 | 8 | yes | . | . | . | The SurfaceWetness state as the renderer last read it back: means and a coarse grid for GetWetness; never saved or sent. |
+| `scene.SurfaceWetnessStrokes` | 900 | 4 | yes | . | . | . | This machine's ring of recent Splash and Wipe calls on a SurfaceWetness, applied once each by serial; never saved or sent. |
 | `scene.TagTable` | 24 | 8 | yes | . | . | . | Resource: the registered tag names, at most thirty-two, whose index is the bit `Tags::Mask` sets. A mask means nothing without the table beside it. |
 | `scene.Tags` | 4 | 4 | yes | yes | . | . | One bit per registered tag, named by the world's `TagTable`. Read by tag-filtered surface cameras and by every `CollectionService:GetTagged` call. |
 | `scene.Team` | 12 | 4 | yes | yes | . | . | On a `Team` instance: the side's colour, which is the thing spawn pads are matched against. Deliberately nothing else. |
@@ -436,4 +446,4 @@ state until v0.19.
 
 ---
 
-349 components registered by the engine, 0 without a purpose line.
+359 components registered by the engine, 0 without a purpose line.

@@ -58,6 +58,7 @@
 #include "ImageGraphReadback.hpp"
 #include "MeshTrackerMethods.hpp"
 #include "WeatherMethods.hpp"
+#include "WetnessMethods.hpp"
 
 #include <engine/assets/Animation.hpp>
 #include <engine/core/Bytes.hpp>
@@ -1743,7 +1744,7 @@ namespace engine::script {
 				);
 			}
 			geometry.Colours.assign(count, core::Color3(1, 1, 1));
-			geometry.Alphas.assign(count, 1.0f);
+			geometry.Alphas.assign(count, 0.0f); // transparency: opaque
 			if (indices.empty())
 				for (uint32_t i = 0; i < count; ++i)
 					geometry.Indices.push_back(i);
@@ -2652,8 +2653,12 @@ namespace engine::script {
 		// catalogue: a method table is a map from a name to a callable and no
 		// entry can be reached before another. Grouped by what they do, so a
 		// reader can see that the four attribute calls arrived together.
-		constexpr std::array<InstanceMethod, 169> SCRIPT_METHODS{{
+		constexpr std::array<InstanceMethod, 173> SCRIPT_METHODS{{
 			{"TrackSurface", TrackerTrackSurface},
+			{"Splash", WetnessSplash},
+			{"Wipe", WetnessWipe},
+			{"SetDrops", WetnessSetDrops},
+			{"GetWetness", WetnessGetWetness},
 			{"Solve", BoneControllerSolve},
 			{"GetChain", BoneControllerGetChain},
 			{"SetChain", BoneControllerSetChain},

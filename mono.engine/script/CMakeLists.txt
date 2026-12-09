@@ -98,6 +98,7 @@ mono_add_library(script
 		src/GeometryKernels.cpp
 		src/RasterKernels.cpp
 		src/MeshTrackerMethods.cpp
+		src/WetnessMethods.cpp
 		src/KinematicsService.cpp
 		src/GeometryService.cpp
 		src/RigExport.cpp

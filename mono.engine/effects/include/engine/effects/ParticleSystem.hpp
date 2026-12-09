@@ -616,6 +616,9 @@ namespace engine::effects {
 		uint64_t VectorField2DChangeVersion = 0;
 		uint64_t VectorField3DChangeVersion = 0;
 		uint64_t HierarchyChangeVersion = 0;
+		// `scene::OutsideWorld` membership: an emitter whose ancestor left or
+		// entered Workspace changes eligibility without a row of its own changing.
+		uint64_t OutsideWorldMembership = 0;
 		//@}
 
 		// Caller-owned activation policy revision already applied to resident
@@ -778,6 +781,10 @@ namespace engine::effects {
 	//
 	// Registered in `PreSimulation`, before `StepParticles`, because a block
 	// handed out after the step is a block that emits nothing for one frame.
+	//
+	// An emitter marked `scene::OutsideWorld` (in storage, not in Workspace) is
+	// never eligible: it emits nothing and its block is given back once its
+	// particles are gone, whatever `activation` says.
 	//
 	// @param store              The world.
 	// @param activation         Optional caller policy for whether an emitter may own a block.

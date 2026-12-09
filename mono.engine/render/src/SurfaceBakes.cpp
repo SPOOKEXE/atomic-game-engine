@@ -142,6 +142,8 @@ namespace engine::render {
 				};
 				samplers[11].texture = material0 != nullptr ? material0 : standIn(1);
 				samplers[12].texture = material1 != nullptr ? material1 : standIn(2);
+				// A baked wet layer reads no state: the `SurfaceWetness` slot is an array.
+				if (SDL_GPUTexture *array = EnsureFallbackArrayTexture()) samplers[13].texture = array;
 				SDL_BindGPUFragmentSamplers(pass, 0, samplers.data(), static_cast<Uint32>(samplers.size()));
 
 				LightingUniforms uniforms{};

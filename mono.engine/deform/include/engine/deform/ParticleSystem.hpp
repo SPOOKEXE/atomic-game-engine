@@ -144,6 +144,8 @@ namespace engine::deform {
 		// A collider that moves further than this in one step is taken to have
 		// jumped there (a teleport) and is not swept.
 		float SweepLimit = 20.0f;
+		// Studs a second no particle may exceed; 0 for no limit.
+		float MaxSpeed = 0.0f;
 	};
 
 	// The particles and constraints of one cloth group or soft body, and the solver step.
@@ -162,6 +164,9 @@ namespace engine::deform {
 		std::vector<Anchor> Anchors;
 		std::vector<Volume> Volumes;
 		std::vector<Cluster> Clusters;
+		// Per particle, an acceleration added to gravity (a turning frame's
+		// outward pull); empty for none.
+		std::vector<Vector3> Accelerations;
 		// Per particle, whether it touched a collider during the last step;
 		// contact the solver does not own (a body's surface) sets it too.
 		std::vector<uint8_t> Touching;

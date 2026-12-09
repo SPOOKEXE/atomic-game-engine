@@ -91,6 +91,8 @@ TEST_CASE("the default graph is dispatched in authored order", "[render][graph]"
 				   "world",
 				   "mesh-residency",
 				   "shadow",
+				   "rain-exposure",
+				   "surface-wetness",
 				   "skybox-compute",
 				   "clouds-compute",
 				   "weather-residency",
@@ -128,7 +130,7 @@ TEST_CASE("the default graph is dispatched in authored order", "[render][graph]"
 				   "output-image",
 			   }
 	);
-	CHECK(runner.Submitted() == 38);
+	CHECK(runner.Submitted() == 40);
 	CHECK_FALSE(runner.Unhandled().IsValid());
 }
 
@@ -608,7 +610,7 @@ TEST_CASE("GraphRunner owns profiling tiers and dropped mark accounting", "[rend
 	REQUIRE(engine::graph::ExecuteRenderStage(graph, execution, full, worlds));
 	// Bloom is a separate HDR graph pass and is profiled with the rest of the
 	// view chain, even when its authored intensity leaves it pass-through.
-	CHECK(opened == 37);
+	CHECK(opened == 39);
 	CHECK(closed == opened);
 	CHECK(full.DroppedProfileMarks() == 2);
 

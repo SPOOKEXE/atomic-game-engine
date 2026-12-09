@@ -63,6 +63,20 @@ TEST_CASE("a palette png expands through its palette and transparency", "[imagec
 	CHECK(At(image, 1, 0) == Pixel{6, 5, 4, 128});
 }
 
+TEST_CASE("sub-byte grey and palette pngs unpack their bits", "[imagecodec]") {
+	const Image grey = Decoded(PNG_GREY_ONE_BIT);
+	CHECK(At(grey, 0, 0) == Pixel{255, 255, 255, 255});
+	CHECK(At(grey, 1, 0) == Pixel{0, 0, 0, 0});
+	CHECK(At(grey, 8, 0) == Pixel{255, 255, 255, 255});
+	CHECK(At(grey, 7, 1) == Pixel{0, 0, 0, 0});
+	CHECK(At(grey, 8, 1) == Pixel{255, 255, 255, 255});
+
+	const Image palette = Decoded(PNG_PALETTE_TWO_BIT);
+	CHECK(At(palette, 0, 0) == Pixel{70, 80, 90, 255});
+	CHECK(At(palette, 1, 0) == Pixel{10, 20, 30, 255});
+	CHECK(At(palette, 2, 0) == Pixel{40, 50, 60, 255});
+}
+
 TEST_CASE("a grey-alpha png widens to four channels", "[imagecodec]") {
 	const Image image = Decoded(PNG_GREY_ALPHA);
 

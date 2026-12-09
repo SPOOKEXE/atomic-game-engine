@@ -6,6 +6,7 @@
 #include <engine/parallel/Jobs.hpp>
 #include <engine/scene/Attachments.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/content/ContentEffect.hpp>
 #include <engine/scene/content/TextureCatalogue.hpp>
 #include <engine/scene/environment/VectorField.hpp>
@@ -912,6 +913,9 @@ namespace engine::effects {
 			return 0;
 		}
 
+		// Membership epochs read zero for a component nobody observes.
+		store.Observe<scene::OutsideWorld>();
+
 		const scene::TextureCatalogue *catalogue = store.Resource<scene::TextureCatalogue>();
 		const uint64_t textureRevision = catalogue == nullptr ? 0 : catalogue->Revision;
 		const bool catalogueChanged = system->TextureRevision != textureRevision;
@@ -933,6 +937,7 @@ namespace engine::effects {
 			system->VectorField2DChangeVersion = store.ComponentChangeVersion<scene::VectorField2D>();
 			system->VectorField3DChangeVersion = store.ComponentChangeVersion<scene::VectorField3D>();
 			system->HierarchyChangeVersion = store.ComponentChangeVersion<ecs::Hierarchy>();
+			system->OutsideWorldMembership = store.ComponentMembershipVersion<scene::OutsideWorld>();
 			system->EmitterChangeVersion = store.ComponentChangeVersion<ParticleEmitter>();
 			system->ContentEffectChangeVersion = store.ComponentChangeVersion<scene::ContentEffect>();
 			system->EmitterSlotChangeVersion = store.ComponentChangeVersion<EmitterSlot>();
@@ -1168,9 +1173,13 @@ namespace engine::effects {
 			emitterRows = store.CountMatching<EmitterSlot>();
 		}
 		const bool explicitlyRequested = std::exchange(system->RefreshRequested, false);
-		if (changedEmitters == 0 && !gradesChanged && !emitterHierarchyChanged && movedParents.empty() &&
-			changedFields.empty() && !catalogueChanged && !activationChanged && !retryRefused &&
-			!queuedOperations && !explicitlyRequested && emitterRows == system->EmitterRows) {
+		const uint64_t outsideMembership = store.ComponentMembershipVersion<scene::OutsideWorld>();
+		const bool membershipChanged =
+			std::exchange(system->OutsideWorldMembership, outsideMembership) != outsideMembership;
+		if (!membershipChanged && changedEmitters == 0 && !gradesChanged && !emitterHierarchyChanged &&
+			movedParents.empty() && changedFields.empty() && !catalogueChanged && !activationChanged &&
+			!retryRefused && !queuedOperations && !explicitlyRequested &&
+			emitterRows == system->EmitterRows) {
 			return system->Statistics.Blocks;
 		}
 		system->Statistics.EmittersRefused = 0;
@@ -1211,7 +1220,8 @@ namespace engine::effects {
 					slot.Configured = true;
 				}
 
-				const bool eligible = activation == nullptr || activation(store, entity);
+				const bool eligible = !store.Has<scene::OutsideWorld>(entity) &&
+									  (activation == nullptr || activation(store, entity));
 				const bool continuouslyEnabled = slot.Enabled && eligible;
 
 				// An emitter that is off and has nothing left alive gives its

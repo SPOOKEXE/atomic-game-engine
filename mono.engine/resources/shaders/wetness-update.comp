@@ -1,0 +1,124 @@
+#version 450
+
+// One step of a `SurfaceWetness` state image, in place: film, soak, drop
+// density and dry clock per texel from what `wetness-uv.frag` gathered.
+// `scene::StepWetness` and `scene::ApplyStroke` are the CPU reference; the
+// arithmetic here follows them line for line.
+//
+// A texel the mesh does not reach borrows the nearest covered texel's inputs
+// within two texels, so bilinear reads across a UV seam see wet on both sides;
+// past that it is marked uncovered with a clock of -1.
+//
+// Half floats cannot hold a step smaller than half their spacing, and a film
+// drying over minutes moves less than that each frame. Each value is rounded
+// up or down at random in proportion to where it falls, so the stored state
+// follows the equations on average instead of sticking.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform sampler2D inputsImage;
+// Layer 0 of the state image, bound on its own: SDL binds one layer of an
+// array for read-write storage.
+layout(set = 1, binding = 0, rgba16f) uniform image2D stateImage;
+layout(set = 2, binding = 0) uniform Step {
+	// x film gained per second at exposure 1 (fill times rate, bead included),
+	// y drying rate, z soak drying rate, w absorb rate.
+	vec4 Rates;
+	// x seconds since the last step, y the rain rate over 10 mm/h, z the drop
+	// rise rate, w 1 to start from dry.
+	vec4 Timing;
+	// xy the image size, z the frame (for the rounding), w unused.
+	uvec4 Size;
+} step;
+
+uint Mix(uint value) {
+	value ^= value >> 16u;
+	value *= 0x7feb352du;
+	value ^= value >> 15u;
+	value *= 0x846ca68bu;
+	value ^= value >> 16u;
+	return value;
+}
+
+// `value` rounded to a neighbouring half float, up with the probability of its
+// distance from the lower one.
+float RoundHalf(float value, uint seed) {
+	float magnitude = abs(value);
+	if (magnitude < 6.1035e-5) return 0.0;
+	float spacing = exp2(floor(log2(magnitude)) - 10.0);
+	float random = float(Mix(seed) >> 8u) * (1.0 / 16777216.0);
+	return sign(value) * floor(magnitude / spacing + random) * spacing;
+}
+
+void main() {
+	ivec2 texel = ivec2(gl_GlobalInvocationID.xy);
+	ivec2 size = ivec2(step.Size.xy);
+	if (texel.x >= size.x || texel.y >= size.y) return;
+	vec4 inputs = texelFetch(inputsImage, texel, 0);
+	if (inputs.w < 0.5) {
+		float nearest = 1e9;
+		vec4 borrowed = vec4(0.0);
+		for (int y = -2; y <= 2; y++) {
+			for (int x = -2; x <= 2; x++) {
+				ivec2 other = clamp(texel + ivec2(x, y), ivec2(0), size - 1);
+				vec4 candidate = texelFetch(inputsImage, other, 0);
+				float distance = float(x * x + y * y);
+				if (candidate.w > 0.5 && distance < nearest) {
+					nearest = distance;
+					borrowed = candidate;
+				}
+			}
+		}
+		if (borrowed.w < 0.5) {
+			imageStore(stateImage, texel, vec4(0.0, 0.0, 0.0, -1.0));
+			return;
+		}
+		inputs = borrowed;
+	}
+	vec4 state = imageLoad(stateImage, texel);
+	if (step.Timing.w > 0.5 || state.w < 0.0) state = vec4(0.0);
+
+	float seconds = max(step.Timing.x, 0.0);
+	float exposure = clamp(inputs.x, 0.0, 1.0);
+	float fill = step.Rates.x * exposure;
+	// A full soak drinks no more.
+	float dry = step.Rates.y, soakDry = step.Rates.z, absorb = step.Rates.w * (1.0 - clamp(state.y, 0.0, 1.0));
+	// Film and soak, exact for inputs held over the step.
+	float k = fill + dry + absorb;
+	float steady = fill / k;
+	float offset = state.x - steady;
+	float filmDecay = exp(-k * seconds);
+	float soakDecay = exp(-soakDry * seconds);
+	float gap = soakDry - k;
+	float overlap = abs(gap) > 1e-5 ? (filmDecay - soakDecay) / gap : seconds * filmDecay;
+	float film = steady + offset * filmDecay;
+	float soak = state.y * soakDecay + absorb * (steady * (1.0 - soakDecay) / soakDry + offset * overlap);
+	// Drops follow what lands while it lands, and evaporate as the film dries.
+	float arriving = exposure * step.Timing.y;
+	float target = clamp(arriving, 0.0, 1.0);
+	float relax = target >= state.z || arriving > 0.01 ? step.Timing.z : dry;
+	float drops = target + (state.z - target) * exp(-relax * seconds);
+	float clock = arriving > 0.01 ? 0.0 : min(state.w + seconds, 4096.0);
+	// Strokes, after the step.
+	float splash = clamp(inputs.y, 0.0, 1.0);
+	if (splash > 0.0) {
+		film = min(1.0, film + splash);
+		drops = max(drops, 0.6 * splash);
+		clock = 0.0;
+	}
+	float wipe = clamp(inputs.z, 0.0, 1.0);
+	film *= 1.0 - wipe;
+	drops *= 1.0 - wipe;
+
+	uint seed = (uint(texel.x) * 1973u + uint(texel.y) * 9277u + step.Size.z * 26699u) | 1u;
+	imageStore(
+		stateImage,
+		texel,
+		vec4(
+			RoundHalf(clamp(film, 0.0, 1.0), seed),
+			RoundHalf(clamp(soak, 0.0, 1.0), seed ^ 0x68e31da4u),
+			RoundHalf(clamp(drops, 0.0, 1.0), seed ^ 0xb5297a4du),
+			RoundHalf(clock, seed ^ 0x1b56c4e9u)
+		)
+	);
+}

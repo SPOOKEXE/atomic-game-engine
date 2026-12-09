@@ -195,6 +195,12 @@ namespace {
 				return child;
 			}
 		}
+		// A scene's own script runs from `ServerScriptService`.
+		if (const Entity scripts = store.FindFirstRoot("ServerScriptService");
+			scripts != engine::ecs::NULL_ENTITY) {
+			if (const Entity child = store.FindFirstChild(scripts, name); child != engine::ecs::NULL_ENTITY)
+				return child;
+		}
 		return store.FindFirstRoot(name);
 	}
 	// The staged assets root, not the test binary's own directory.

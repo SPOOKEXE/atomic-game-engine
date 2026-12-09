@@ -1,5 +1,6 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/content/ShaderLens.hpp>
 #include <engine/scene/environment/LightEmitter.hpp>
 
@@ -59,7 +60,8 @@ namespace engine::scene {
 	size_t ResolveShaderLenses(const ecs::Store &store, std::span<ShaderLensState> out) {
 		size_t count = 0;
 		auto &mutableStore = const_cast<ecs::Store &>(store);
-		mutableStore.Each<const ShaderLens, const Transform>(
+		// A lens in storage bends nothing; see WorldMembership.hpp.
+		mutableStore.Query<const ShaderLens, const Transform>().Without<OutsideWorld>().Each(
 			[&](ecs::Entity entity, const ShaderLens &lens, const Transform &transform) {
 				if (!lens.Enabled || !lens.Shader.IsValid() || !(lens.Radius > 0.0f)) {
 					return;

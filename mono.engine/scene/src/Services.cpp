@@ -24,6 +24,7 @@
 #include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/environment/Gravity.hpp>
+#include <engine/scene/environment/SurfaceWetness.hpp>
 
 #include <algorithm>
 #include <array>
@@ -931,6 +932,45 @@ namespace engine::scene {
 			return property;
 		}
 
+		constexpr std::array<std::string_view, 3> SCREEN_SPACE_REFLECTION_QUALITIES{"Off", "Half", "Full"};
+
+		// `Lighting.ScreenSpaceReflections`, by member name, as
+		// `AmbientOcclusionQualityProperty` is. Reads `Off` for a service that
+		// has never been given a choice.
+		PropertyDescriptor ScreenSpaceReflectionsProperty() {
+			PropertyDescriptor property;
+			property.Name = core::Name("ScreenSpaceReflections");
+			property.Type = PropertyType::Enum;
+			property.EnumName = core::Name("ScreenSpaceReflectionsQuality");
+			property.Size = sizeof(core::Name);
+			property.Kind = PropertyKind::Computed;
+			property.Reads =
+				&ecs::ComponentSet::Intern({ecs::Components::Of<ScreenSpaceReflectionSettings>()});
+			property.Writes = property.Reads;
+			property.Get = [](const Store &store, Entity instance, void *out) -> bool {
+				const auto *settings = store.Get<ScreenSpaceReflectionSettings>(instance);
+				const size_t index = settings == nullptr ? 0 : static_cast<size_t>(settings->Quality);
+				if (index >= SCREEN_SPACE_REFLECTION_QUALITIES.size()) return false;
+				*static_cast<core::Name *>(out) = core::Name(SCREEN_SPACE_REFLECTION_QUALITIES[index]);
+				return true;
+			};
+			property.Set = [](Store &store, Entity instance, const void *value) -> bool {
+				const core::Name named = *static_cast<const core::Name *>(value);
+				for (size_t index = 0; index < SCREEN_SPACE_REFLECTION_QUALITIES.size(); index++) {
+					if (named != core::Name(SCREEN_SPACE_REFLECTION_QUALITIES[index])) continue;
+					const auto quality = static_cast<ScreenSpaceReflectionsQuality>(index);
+					if (auto *settings = store.GetMutable<ScreenSpaceReflectionSettings>(instance)) {
+						settings->Quality = quality;
+					} else {
+						store.Set(instance, ScreenSpaceReflectionSettings{quality});
+					}
+					return true;
+				}
+				return false;
+			};
+			return property;
+		}
+
 		// **`Lighting`'s reach, and `SurfaceBouncesProperty`'s exact shape** -
 		// `scene::PostProcessing` is a resource for `ActiveCamera`'s reason,
 		// so `instance` is unread here too.
@@ -1109,6 +1149,7 @@ namespace engine::scene {
 			Classes::Computed(workspace, SurfaceBouncesProperty());
 			Classes::Computed(workspace, MaxSurfacesProperty());
 			Classes::Computed(workspace, GravityProperty());
+			RegisterRainWorkspaceProperties(workspace);
 
 			Classes::Computed(workspace, WorkspaceTerrainProperty());
 
@@ -1203,6 +1244,8 @@ namespace engine::scene {
 			Classes::Computed(lighting, PostProcessShaderProperty());
 			ecs::EnumTable::Register("AmbientOcclusionQuality", AMBIENT_OCCLUSION_QUALITIES);
 			Classes::Computed(lighting, AmbientOcclusionQualityProperty());
+			ecs::EnumTable::Register("ScreenSpaceReflectionsQuality", SCREEN_SPACE_REFLECTION_QUALITIES);
+			Classes::Computed(lighting, ScreenSpaceReflectionsProperty());
 
 			TagDeclaredProperties(service, core::Name("Behavior"));
 			TagDeclaredProperties(workspace, core::Name("World"));
@@ -1239,10 +1282,11 @@ namespace engine::scene {
 				 {"RenderFeatureEnableMask",
 				  "RenderFeatureDisableMask",
 				  "PostProcessShader",
-				  "AmbientOcclusionQuality"})
+				  "AmbientOcclusionQuality",
+				  "ScreenSpaceReflections"})
 				TagProperty(lighting, property, "Rendering");
 			for (const std::string_view property :
-				 {"CurrentCamera", "SurfaceBounces", "MaxSurfaces", "Terrain"})
+				 {"CurrentCamera", "SurfaceBounces", "MaxSurfaces", "Terrain", "RainExposureExtent"})
 				TagProperty(workspace, property, property == "CurrentCamera" ? "Camera" : "Rendering");
 
 			return service;

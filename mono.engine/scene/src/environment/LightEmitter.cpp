@@ -1,5 +1,6 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/content/ShaderLens.hpp>
 #include <engine/scene/environment/LightEmitter.hpp>
 
@@ -16,6 +17,10 @@ namespace engine::scene {
 		const ecs::Store &store, ecs::Entity entity, const LightEmitter &emitter, ShaderLensState &out
 	) {
 		if (!emitter.Enabled || !(emitter.Brightness > 0.0f) || !(emitter.Range > 0.0f)) {
+			return false;
+		}
+		// Storage glows nowhere; see WorldMembership.hpp.
+		if (store.Has<OutsideWorld>(entity)) {
 			return false;
 		}
 

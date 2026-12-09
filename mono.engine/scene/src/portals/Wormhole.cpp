@@ -10,6 +10,7 @@
 #include <engine/ecs/Property.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
@@ -204,12 +205,13 @@ namespace engine::scene {
 			return property;
 		}
 
-		// A mouth that may take part in a pair this frame.
+		// A mouth that may take part in a pair this frame. One in storage is not
+		// open; see WorldMembership.hpp.
 		const Wormhole *Usable(const ecs::Store &store, ecs::Entity entity, const Transform *&transform) {
 			const Wormhole *mouth = store.Get<Wormhole>(entity);
 			transform = store.Get<Transform>(entity);
 			if (mouth == nullptr || transform == nullptr || !mouth->Enabled || !Valid(*mouth) ||
-				!FiniteFrame(transform->Frame))
+				!FiniteFrame(transform->Frame) || store.Has<OutsideWorld>(entity))
 				return nullptr;
 			return mouth;
 		}

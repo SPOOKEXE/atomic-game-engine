@@ -26,6 +26,8 @@ namespace engine::scene {
 		NonPositiveRange,
 		MissingParent,
 		ParentHasNoPlacement,
+		// The light carries `OutsideWorld`: it is in storage, not in Workspace.
+		OutsideWorkspace,
 	};
 
 	// The renderer's source row before portal duplication and the camera light cap.
@@ -45,6 +47,7 @@ namespace engine::scene {
 
 	// Resolves a local light from its parent Transform or Attachment. The returned
 	// value says why an authored light cannot enter the renderer's source stage.
+	// A light marked `OutsideWorld` (see WorldMembership.hpp) lights nothing.
 	LocalLightRejection ResolveLocalLight(
 		const ecs::Store &store, ecs::Entity entity, const Light &light, ResolvedLocalLight &resolved
 	);

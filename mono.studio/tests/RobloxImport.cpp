@@ -6,6 +6,7 @@
 #include <engine/effects/Registration.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/gui/Components.hpp>
+#include <engine/imagecodec/Image.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/Tagging.hpp>
@@ -1496,6 +1497,10 @@ TEST_CASE("roblox unions draw their baked meshes from a roblox assets folder", "
 	AddValue(byPhysics, "UsePartColor", true);
 	AddValue(byPhysics, "Color", engine::core::Color3{0.0f, 1.0f, 0.0f});
 	model.Roots.push_back(std::move(byPhysics));
+	// Roblox's spelling since release 645.
+	engine::bake::RobloxInstance byContent = PartNode("UnionOperation", "ByContent");
+	AddValue(byContent, "Content", std::string("https://www.roblox.com//asset/?id=42"));
+	model.Roots.push_back(std::move(byContent));
 	engine::bake::RobloxInstance unknown = PartNode("UnionOperation", "Unknown");
 	AddValue(unknown, "AssetId", std::string("rbxassetid://7"));
 	model.Roots.push_back(std::move(unknown));
@@ -1506,8 +1511,8 @@ TEST_CASE("roblox unions draw their baked meshes from a roblox assets folder", "
 	studio::RobloxImportOptions options;
 	options.RobloxAssets = folder;
 	REQUIRE(studio::ImportRobloxPlace(store, model, {}, {}, report, error, options));
-	CHECK(report.UnionMeshes == 2);
-	CHECK(report.UnionTriangles == 2);
+	CHECK(report.UnionMeshes == 3);
+	CHECK(report.UnionTriangles == 3);
 	CHECK(report.UnionBoxes == 1);
 	CHECK(std::ranges::any_of(report.Notes, [](const std::string &note) {
 		return note.find("7.rbxm") != std::string::npos;
@@ -1542,4 +1547,70 @@ TEST_CASE("roblox unions draw their baked meshes from a roblox assets folder", "
 	CHECK(colour == engine::core::Color3{0.0f, 1.0f, 0.0f});
 
 	CHECK(store.ClassOf(store.FindFirstRoot("Unknown")) == engine::scene::PartClass());
+}
+
+TEST_CASE("roblox surface textures import as shared editable images", "[studio][robloximport][texture]") {
+	ScratchConfig config;
+	const std::filesystem::path folder = config.Root / "assets";
+	std::filesystem::create_directories(folder);
+	const std::vector<std::byte> pixels(2 * 2 * 4, std::byte{200});
+	std::vector<std::byte> png;
+	std::string failure;
+	REQUIRE(engine::imagecodec::EncodePng(2, 2, pixels, png, failure));
+	std::ofstream(folder / "10.png", std::ios::binary)
+		.write(reinterpret_cast<const char *>(png.data()), static_cast<std::streamsize>(png.size()));
+
+	engine::bake::RobloxModel model;
+	engine::bake::RobloxInstance part = PartNode("MeshPart", "Leaves");
+	AddValue(part, "TextureID", std::string("rbxassetid://10"));
+	engine::bake::RobloxInstance surface = PartNode("SurfaceAppearance", "SurfaceAppearance");
+	AddValue(surface, "NormalMapContent", std::string("rbxassetid://10"));
+	AddValue(surface, "RoughnessMapContent", std::string("rbxassetid://11"));
+	AddValue(surface, "AlphaMode", std::string("Transparency"));
+	AddValue(surface, "EmissiveStrength", 1.0);
+	part.Children.push_back(std::move(surface));
+	engine::bake::RobloxInstance sparks = PartNode("ParticleEmitter", "Sparks");
+	AddValue(sparks, "TextureContent", std::string("rbxassetid://10"));
+	part.Children.push_back(std::move(sparks));
+	engine::bake::RobloxInstance decal = PartNode("Decal", "Sign");
+	AddValue(decal, "Texture", std::string("rbxassetid://10"));
+	part.Children.push_back(std::move(decal));
+	model.Roots.push_back(std::move(part));
+
+	engine::ecs::Store store("roblox-textures");
+	studio::RobloxImportResult report;
+	std::string error;
+	studio::RobloxImportOptions options;
+	options.RobloxAssets = folder;
+	REQUIRE(studio::ImportRobloxPlace(store, model, {}, {}, report, error, options));
+	// One sRGB image for the colour map and the decal, one linear for the normal map.
+	CHECK(report.Textures == 2);
+	CHECK(report.TextureSlots == 4);
+	CHECK(report.TextureSlotsMissing == 1);
+
+	const engine::ecs::Entity storage = store.FindFirstRoot("ReplicatedStorage");
+	REQUIRE(storage != engine::ecs::NULL_ENTITY);
+	const engine::ecs::Entity images = store.FindFirstChild(storage, "ImportedTextures");
+	REQUIRE(images != engine::ecs::NULL_ENTITY);
+	const engine::ecs::Entity colour = store.FindFirstChild(images, "Image 10");
+	const engine::ecs::Entity linear = store.FindFirstChild(images, "Image 10 linear");
+	REQUIRE(colour != engine::ecs::NULL_ENTITY);
+	REQUIRE(linear != engine::ecs::NULL_ENTITY);
+
+	const engine::ecs::Entity leaves = store.FindFirstRoot("Leaves");
+	engine::core::Name name;
+	REQUIRE(store.GetProperty(leaves, engine::core::Name("TextureID"), &name, sizeof(name)));
+	CHECK(name == engine::scene::EditableImageContentName(store, colour));
+	REQUIRE(store.GetProperty(leaves, engine::core::Name("NormalMap"), &name, sizeof(name)));
+	CHECK(name == engine::scene::EditableImageContentName(store, linear));
+	// Without Roblox's emissive mask, a strength of 1 would light the whole surface.
+	float emission = -1.0f;
+	REQUIRE(store.GetProperty(leaves, engine::core::Name("EmissiveStrength"), &emission, sizeof(emission)));
+	CHECK(emission == 0.0f);
+	REQUIRE(store.GetProperty(leaves, engine::core::Name("RoughnessMap"), &name, sizeof(name)));
+	CHECK(name.Text() == "rbxassetid://11");
+	REQUIRE(store.GetProperty(store.FindFirstChild(leaves, "Sign"), engine::core::Name("Texture"), &name, sizeof(name)));
+	CHECK(name == engine::scene::EditableImageContentName(store, colour));
+	REQUIRE(store.GetProperty(store.FindFirstChild(leaves, "Sparks"), engine::core::Name("Texture"), &name, sizeof(name)));
+	CHECK(name == engine::scene::EditableImageContentName(store, colour));
 }

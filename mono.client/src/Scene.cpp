@@ -40,6 +40,7 @@
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/Wire.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/scene/cameras/ViewEye.hpp>
@@ -935,6 +936,7 @@ namespace client {
 		engine::render::RegisterAnimationPresentationSystems(scheduler);
 		engine::scene::RegisterBoneControllerSystem(scheduler);
 
+		engine::scene::RegisterPresentedWorldMembership(scheduler);
 		scheduler.Add(
 			"collect-instances",
 			Phase::PreRender,
@@ -1216,6 +1218,7 @@ namespace client {
 		engine::render::RegisterAnimationPresentationSystems(scheduler);
 		engine::scene::RegisterBoneControllerSystem(scheduler);
 
+		engine::scene::RegisterPresentedWorldMembership(scheduler);
 		scheduler.Add(
 			"collect-instances",
 			Phase::PreRender,

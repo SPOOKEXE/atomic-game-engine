@@ -100,6 +100,7 @@ namespace engine::scene {
 	// lenses by priority, then every `LightEmitter` field, so a glow is added
 	// after the scene has been warped and is never bent by a lens. When the
 	// authored set exceeds `out`, light fields win, then the highest priorities.
+	// Lenses and fields marked `OutsideWorld` (see WorldMembership.hpp) are skipped.
 	size_t ResolveShaderLenses(const ecs::Store &store, std::span<ShaderLensState> out);
 
 	// Collects distinct lens shader names in stable Name-id order, including the

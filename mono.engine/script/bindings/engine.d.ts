@@ -603,6 +603,8 @@ declare namespace Enum {
 	interface CollectorScaleMode extends EnumItem { readonly __enum: "CollectorScaleMode"; }
 	interface ConstraintMotion extends EnumItem { readonly __enum: "ConstraintMotion"; }
 	interface ContextActionResult extends EnumItem { readonly __enum: "ContextActionResult"; }
+	interface DeformColliderShape extends EnumItem { readonly __enum: "DeformColliderShape"; }
+	interface DeformTeleportMode extends EnumItem { readonly __enum: "DeformTeleportMode"; }
 	interface DevComputerMovementMode extends EnumItem { readonly __enum: "DevComputerMovementMode"; }
 	interface DevTouchMovementMode extends EnumItem { readonly __enum: "DevTouchMovementMode"; }
 	interface DominantAxis extends EnumItem { readonly __enum: "DominantAxis"; }
@@ -650,6 +652,7 @@ declare namespace Enum {
 	interface ResamplerMode extends EnumItem { readonly __enum: "ResamplerMode"; }
 	interface RibbonTool extends EnumItem { readonly __enum: "RibbonTool"; }
 	interface ScaleType extends EnumItem { readonly __enum: "ScaleType"; }
+	interface ScreenSpaceReflectionsQuality extends EnumItem { readonly __enum: "ScreenSpaceReflectionsQuality"; }
 	interface ScriptLanguage extends EnumItem { readonly __enum: "ScriptLanguage"; }
 	interface ScrollBarInset extends EnumItem { readonly __enum: "ScrollBarInset"; }
 	interface ScrollingDirection extends EnumItem { readonly __enum: "ScrollingDirection"; }
@@ -807,6 +810,17 @@ declare namespace Enum {
 	const ContextActionResult: {
 		readonly Sink: ContextActionResult;
 		readonly Pass: ContextActionResult;
+	};
+	const DeformColliderShape: {
+		readonly Sphere: DeformColliderShape;
+		readonly Capsule: DeformColliderShape;
+		readonly Box: DeformColliderShape;
+		readonly Plane: DeformColliderShape;
+	};
+	const DeformTeleportMode: {
+		readonly None: DeformTeleportMode;
+		readonly Keep: DeformTeleportMode;
+		readonly Reset: DeformTeleportMode;
 	};
 	const DevComputerMovementMode: {
 		readonly UserChoice: DevComputerMovementMode;
@@ -1205,6 +1219,11 @@ declare namespace Enum {
 		readonly Tile: ScaleType;
 		readonly Fit: ScaleType;
 		readonly Crop: ScaleType;
+	};
+	const ScreenSpaceReflectionsQuality: {
+		readonly Off: ScreenSpaceReflectionsQuality;
+		readonly Half: ScreenSpaceReflectionsQuality;
+		readonly Full: ScreenSpaceReflectionsQuality;
 	};
 	const ScriptLanguage: {
 		readonly Luau: ScriptLanguage;
@@ -2038,6 +2057,10 @@ declare interface Instance {
 	GetVertexPosition(vertex: number): Vector3 | undefined;
 	GetVertexPositions(): Vector3[];
 	GetTriangleVertices(triangle: number): number[] | undefined;
+	Splash(point: Vector3, radius: number, amount?: number): void;
+	Wipe(point: Vector3, radius: number): void;
+	SetDrops(drops: ArrayBuffer): void;
+	GetWetness(at?: Vector3 | Vector2): { Film: number; Soak: number; Drops: number; Covered: number; Readings: number };
 	Resize(width: number, height: number): boolean;
 	DrawRectangle(position: Vector2, size: Vector2, colour: Color3, transparency?: number): boolean;
 	DrawLine(from: Vector2, to: Vector2, colour: Color3, transparency?: number): boolean;
@@ -2786,19 +2809,29 @@ declare interface LightEmitter extends Instance {
 }
 
 declare interface ClothGroup extends Instance {
+	CentrifugalScale: number;
 	CollideWithParts: boolean;
+	ColliderGroup: string;
 	CollisionMode: Enum.ClothCollisionMode;
 	Damping: number;
 	Enabled: boolean;
 	Friction: number;
 	Gravity: Vector3;
 	Iterations: number;
+	LocalInertia: number;
+	ParticleSpeedLimit: number;
 	SelfCollision: boolean;
 	ShowParticles: boolean;
 	Substeps: number;
+	TeleportDistance: number;
+	TeleportMode: Enum.DeformTeleportMode;
+	TeleportRotation: number;
 	Thickness: number;
 	Wind: Vector3;
 	WindDrag: number;
+	WorldInertia: number;
+	WorldRotationLimit: number;
+	WorldSpeedLimit: number;
 }
 
 declare interface ClothLattice extends Instance {
@@ -2933,8 +2966,12 @@ declare interface MeshSoftBody extends Instance {
 }
 
 declare interface MeshCloth extends Instance {
+	BackstopDistance: number;
+	BackstopRadius: number;
 	Body: Instance;
+	CentrifugalScale: number;
 	CollideWithParts: boolean;
+	ColliderGroup: string;
 	CollisionMode: Enum.ClothCollisionMode;
 	Damping: number;
 	Elasticity: number;
@@ -2942,7 +2979,13 @@ declare interface MeshCloth extends Instance {
 	Friction: number;
 	Gravity: Vector3;
 	Iterations: number;
+	Layer: number;
+	LayerCoupling: number;
+	LocalInertia: number;
 	Mass: number;
+	MaxDistance: number;
+	ParticleSpeedLimit: number;
+	ProxyEdge: number;
 	RegionAttribute: number;
 	Resolution: number;
 	Rigidity: number;
@@ -2950,13 +2993,21 @@ declare interface MeshCloth extends Instance {
 	ShowParticles: boolean;
 	Substeps: number;
 	TearStretch: number;
+	TeleportDistance: number;
+	TeleportMode: Enum.DeformTeleportMode;
+	TeleportRotation: number;
 	Thickness: number;
+	WeightAttribute: number;
 	Wind: Vector3;
 	WindDrag: number;
+	WorldInertia: number;
+	WorldRotationLimit: number;
+	WorldSpeedLimit: number;
 }
 
 declare interface SoftTissue extends Instance {
 	CollideWithParts: boolean;
+	ColliderGroup: string;
 	Damping: number;
 	Enabled: boolean;
 	Friction: number;
@@ -3016,14 +3067,24 @@ declare interface IKCustomBoneController extends Instance {
 
 declare interface SpringBoneController extends Instance {
 	AngleLimit: number;
+	CentrifugalScale: number;
 	ChainLength: number;
+	ColliderGroup: string;
 	Damping: number;
 	Enabled: boolean;
 	Gravity: Vector3;
+	LocalInertia: number;
+	ParticleSpeedLimit: number;
 	RootBone: Instance;
 	SkinMesh: Instance;
 	Stiffness: number;
+	TeleportDistance: number;
+	TeleportMode: Enum.DeformTeleportMode;
+	TeleportRotation: number;
 	Weight: number;
+	WorldInertia: number;
+	WorldRotationLimit: number;
+	WorldSpeedLimit: number;
 }
 
 declare interface Wormhole extends PVInstance {
@@ -3036,6 +3097,27 @@ declare interface Wormhole extends PVInstance {
 	Size: Vector3;
 	Softness: number;
 	Squash: number;
+}
+
+declare interface DeformCollider extends Instance {
+	Enabled: boolean;
+	Group: string;
+	Length: number;
+	Offset: CFrame;
+	Radius: number;
+	Shape: Enum.DeformColliderShape;
+	Size: Vector3;
+}
+
+declare interface SurfaceWetness extends Instance {
+	Absorb: number;
+	Bead: number;
+	DryTime: number;
+	Enabled: boolean;
+	Porosity: number;
+	Resolution: number;
+	SoakTime: number;
+	Tiles: number;
 }
 
 declare interface ShaderScript extends Instance {
@@ -3918,10 +4000,12 @@ declare interface Workspace extends WorldRoot {
 	CurrentCamera: Instance;
 	Gravity: number;
 	MaxSurfaces: number;
+	RainExposureExtent: number;
 	SurfaceBounces: number;
 	readonly Terrain: Terrain;
 	Raycast(origin: Vector3, direction: Vector3, params?: RaycastParams): RaycastResult | null;
 	RaycastThroughPortals(origin: Vector3, direction: Vector3, params?: RaycastParams): RaycastResult | null;
+	GetRainExposure(position: Vector3): number;
 	GetWormholeArm(origin: Vector3, direction: Vector3): { EntryDistance: number; Exits: boolean; ExitPosition?: Vector3; ExitDirection?: Vector3; ExitLength?: number; ExitWorld?: string; FarDistance?: number } | null;
 	OverlapBox(centre: Vector3, size: Vector3, params?: RaycastParams): Instance[];
 	OverlapSphere(centre: Vector3, radius: number, params?: RaycastParams): Instance[];
@@ -3940,6 +4024,7 @@ declare interface Lighting extends Service {
 	PostProcessShader: string;
 	RenderFeatureDisableMask: number;
 	RenderFeatureEnableMask: number;
+	ScreenSpaceReflections: Enum.ScreenSpaceReflectionsQuality;
 }
 
 declare interface ReplicatedFirst extends Service {
@@ -5396,6 +5481,8 @@ declare const Instance: {
 		(className: "IKCustomBoneController", parent?: Instance): IKCustomBoneController;
 		(className: "SpringBoneController", parent?: Instance): SpringBoneController;
 		(className: "Wormhole", parent?: Instance): Wormhole;
+		(className: "DeformCollider", parent?: Instance): DeformCollider;
+		(className: "SurfaceWetness", parent?: Instance): SurfaceWetness;
 		(className: "ShaderScript", parent?: Instance): ShaderScript;
 		(className: "ShaderModule", parent?: Instance): ShaderModule;
 		(className: "MaterialLayer", parent?: Instance): MaterialLayer;

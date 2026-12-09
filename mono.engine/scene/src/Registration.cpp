@@ -54,6 +54,7 @@
 #include <engine/scene/content/TextureCatalogue.hpp>
 #include <engine/scene/deform/BoneControllers.hpp>
 #include <engine/scene/deform/Cloth.hpp>
+#include <engine/scene/deform/DeformCollider.hpp>
 #include <engine/scene/deform/MeshTracker.hpp>
 #include <engine/scene/deform/SoftBody.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
@@ -66,6 +67,7 @@
 #include <engine/scene/environment/LightingEffects.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
+#include <engine/scene/environment/SurfaceWetness.hpp>
 #include <engine/scene/environment/VectorField.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
 #include <engine/scene/environment/WeatherCompute.hpp>
@@ -2793,6 +2795,13 @@ namespace engine::scene {
 		RegisterFidelityComponents();
 		// The emulated device and the headset's tracked poses.
 		RegisterDeviceComponents();
+		// Appended for the same reason: deform colliders and the rows deformable
+		// classes share (collider group, inertia, cloth limits).
+		RegisterDeformColliderComponents();
+		// Appended for the same reason: surface wetness and the rain settings.
+		RegisterSurfaceWetnessComponents();
+		// Appended for the same reason. One byte, so the object representation is the format.
+		ecs::Components::Register<ScreenSpaceReflectionSettings>("scene.ScreenSpaceReflectionSettings");
 		// Every ClothLattice's live settings, read each step.
 		RegisterClothTuningComponents();
 	}

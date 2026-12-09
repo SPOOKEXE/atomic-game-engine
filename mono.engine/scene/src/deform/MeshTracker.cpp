@@ -605,6 +605,18 @@ namespace engine::scene {
 		return true;
 	}
 
+	bool VertexAttributes(
+		const ecs::Store &store, ecs::Entity mesh, int channel, std::vector<std::array<float, 4>> &out
+	) {
+		const auto r = Resolve(store, mesh);
+		if (!r || r->Mesh.Editable == nullptr || channel < 0 || channel >= int(EDITABLE_ATTRIBUTE_CHANNELS))
+			return false;
+		const auto &values = r->Mesh.Editable->Attributes[size_t(channel)];
+		if (values.size() < r->Mesh.Vertices()) return false;
+		out.assign(values.begin(), values.begin() + long(r->Mesh.Vertices()));
+		return true;
+	}
+
 	bool MeshIsEditable(const ecs::Store &store, ecs::Entity mesh) {
 		const auto r = Resolve(store, mesh);
 		return r && r->Mesh.Editable != nullptr;

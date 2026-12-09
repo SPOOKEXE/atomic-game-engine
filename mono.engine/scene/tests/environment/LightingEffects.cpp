@@ -184,6 +184,24 @@ TEST_CASE("first descendant of each effect kind wins until moved or destroyed", 
 	CHECK(LightingOf(store).BloomIntensity == 2.0f);
 }
 
+// Games keep template rigs under Lighting. A part or model there is storage,
+// and an effect inside one is not read; a Folder is still walked through.
+TEST_CASE("an effect inside a model under Lighting is storage", "[scene][lighting-effects]") {
+	engine::scene::RegisterSceneClasses();
+	Store store("lighting-effects.storage");
+	const Entity lighting = Lighting(store);
+	const Entity rig = Add(store, "Model", lighting);
+	const Entity limb = Add(store, "Part", rig);
+	store.GetMutable<BloomEffect>(Add(store, "BloomEffect", rig))->Intensity = 5.0f;
+	store.GetMutable<GodRaysEffect>(Add(store, "GodRaysEffect", limb))->Intensity = 6.0f;
+	CHECK(LightingOf(store).BloomIntensity == 0.0f);
+	CHECK(LightingOf(store).GodRayIntensity == 0.0f);
+
+	const Entity folder = Add(store, "Folder", lighting);
+	store.GetMutable<BloomEffect>(Add(store, "BloomEffect", folder))->Intensity = 7.0f;
+	CHECK(LightingOf(store).BloomIntensity == 7.0f);
+}
+
 TEST_CASE("disabled fog leaves a black background and a far no-fog range", "[scene][lighting-effects]") {
 	engine::scene::RegisterSceneClasses();
 	Store store("lighting-effects.fog");

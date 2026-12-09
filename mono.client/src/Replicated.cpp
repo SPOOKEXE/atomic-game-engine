@@ -25,6 +25,7 @@
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/SurfaceAppearance.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/CameraContinuation.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
@@ -420,7 +421,10 @@ namespace client {
 			drawList->RowsRevision = engine::render::NextDrawRowsRevision();
 			drawList->Instances.reserve(store.CountMatching<Transform, Bounds, Visual>());
 
-			// The authority owns ancestry filtering; the replica only honors `Visible`.
+			// Only Workspace is drawn. The authority sends shared storage too
+			// (`ReplicatedStorage`, `Lighting` and their template rigs), so rows
+			// marked `scene::OutsideWorld` by `scene.world-membership.present`
+			// are left out here, and so is a row the replica hid with `Visible`.
 			// Optional appearance and tag components must not be query requirements.
 			//
 			// **Serial, and the reason is not the crossover.** Rule 5 asks for
@@ -495,10 +499,14 @@ namespace client {
 				optional.LodSettings = has(std::type_identity<engine::scene::LODSettings>{});
 				optional.Effects = has(std::type_identity<engine::scene::RenderEffects>{});
 			};
-			store.Each<const Transform, const Bounds, const Visual>(
-				[drawList, buffer, &store, reckonSeconds, &presented, &optional, &columnsFor](
-					Entity entity, const Transform &transform, const Bounds &bounds, const Visual &visual
-				) {
+			store.Query<const Transform, const Bounds, const Visual>()
+				.Without<engine::scene::OutsideWorld>()
+				.Each([drawList, buffer, &store, reckonSeconds, &presented, &optional, &columnsFor](
+						  Entity entity,
+						  const Transform &transform,
+						  const Bounds &bounds,
+						  const Visual &visual
+					  ) {
 					if (!visual.Visible) {
 						return;
 					}
@@ -569,8 +577,7 @@ namespace client {
 					if (!(instance.Transparency >= 1.0f)) {
 						drawList->Instances.push_back(instance);
 					}
-				}
-			);
+				});
 
 			engine::render::CollectSkinPalettes(store, *drawList);
 			const bool continuedBody = engine::scene::ContinueCameraBodyPose(
@@ -732,6 +739,10 @@ namespace client {
 		});
 		engine::render::RegisterAnimationPresentationSystems(scheduler);
 		engine::scene::RegisterBoneControllerSystem(scheduler);
+		// What `collect-replicated` and the effect collectors leave out. A
+		// derived local tag: it never crosses the wire, and writing it advances
+		// nothing the authority owns.
+		engine::scene::RegisterPresentedWorldMembership(scheduler);
 		scheduler.Add(
 			"collect-replicated",
 			Phase::PreRender,
