@@ -762,6 +762,11 @@ namespace engine::render {
 			return false;
 		}
 		void ForgetWeatherWorld(uint64_t world);
+		// Drops every world's weather state kept under a pipeline whose graph
+		// resources are being released. A generation points at that pipeline's
+		// page, field and shadow resources, so one left behind would hand a
+		// reinstalled pipeline of the same name freed buffers and textures.
+		void ForgetWeatherPipeline(core::Name pipeline);
 		void ReleaseWeatherPipelines();
 
 		// Each owner selects one grade. Missing owners use the engine tonemap.
