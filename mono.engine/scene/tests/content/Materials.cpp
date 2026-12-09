@@ -72,14 +72,30 @@ TEST_CASE("the material class is an instance rather than a part", "[scene][mater
 	CHECK_FALSE(engine::ecs::Classes::IsA(material, engine::ecs::Classes::Find(Name("PVInstance"))));
 }
 
-TEST_CASE("a recorded material resolves to its colour map", "[scene][materials]") {
+TEST_CASE("the catalogue resolves what was recorded and nothing else", "[scene][materials]") {
 	Store store = Fresh("materials.catalogue");
+
+	// **The pass leaves an untouched world untouched.** `ColourMapOf` is the
+	// non-creating reader precisely so this holds, and the resolved set is
+	// recorded only when there is something to remember, so a world with no
+	// materials acquires no catalogue.
+	const Entity plain = store.CreateInstance(engine::ecs::Classes::Find(Name("Part")), "Plain");
+	REQUIRE(plain != NULL_ENTITY);
+	CHECK(ResolveMaterials(store) == 0);
+	CHECK_FALSE(ColourMapOf(store, Name("materials/nothing.amat")).IsValid());
+	CHECK_FALSE(store.HasResource<engine::scene::MaterialCatalogue>());
 
 	const Name material("materials/ambientcg/Bricks075A.amat");
 	const Name colour("materials/ambientcg/Bricks075A_Color.atex");
-
 	REQUIRE(RecordMaterial(store, material, MaterialMaps{.Colour = colour}));
 	CHECK(ColourMapOf(store, material).Colour == colour);
+
+	// **An unknown material and an untextured one give the same answer on
+	// purpose.** Neither is something to sample, and the renderer draws its own
+	// default either way.
+	CHECK_FALSE(ColourMapOf(store, Name("materials/nothing.amat")).IsValid());
+	REQUIRE(RecordMaterial(store, Name("materials/blank.amat"), MaterialMaps{.Colour = Name()}));
+	CHECK_FALSE(ColourMapOf(store, Name("materials/blank.amat")).IsValid());
 }
 
 TEST_CASE("every PBR map resolves onto the surface appearance", "[scene][materials]") {
@@ -122,107 +138,101 @@ TEST_CASE("every PBR map resolves onto the surface appearance", "[scene][materia
 
 	CHECK(MaterialMaps{.Emissive = maps.Emissive}.IsValid());
 	CHECK(MaterialMaps{.Metalness = maps.Metalness}.IsValid());
-}
 
-TEST_CASE("a packed material retains only its selected PBR semantics", "[scene][materials]") {
-	Store store = Fresh("materials.packed");
-	const MaterialMaps maps{
+	// A packed map retains only the channels it selects; the rest read as
+	// unused (255).
+	const MaterialMaps packed{
 		.PackedPbr = Name("pbr-orm"),
 		.RoughnessChannel = 1,
 		.OcclusionChannel = 0,
 		.MetalnessChannel = 2,
 	};
-	const Name asset("materials/packed.amat");
-	REQUIRE(RecordMaterial(store, asset, maps));
-	const Entity part = store.CreateInstance(engine::ecs::Classes::Find(Name("Part")), "Packed");
-	Dress(store, part, asset);
-	REQUIRE(ResolveMaterials(store) == 1);
-	const SurfaceAppearance *appearance = store.Get<SurfaceAppearance>(part);
-	REQUIRE(appearance != nullptr);
-	CHECK(appearance->PackedPbrMap == maps.PackedPbr);
-	CHECK(appearance->RoughnessChannel == 1);
-	CHECK(appearance->OcclusionChannel == 0);
-	CHECK(appearance->MetalnessChannel == 2);
-	CHECK(appearance->HeightChannel == 255);
+	const Name packedAsset("materials/packed.amat");
+	REQUIRE(RecordMaterial(store, packedAsset, packed));
+	const Entity packedPart = store.CreateInstance(engine::ecs::Classes::Find(Name("Part")), "Packed");
+	Dress(store, packedPart, packedAsset);
+	REQUIRE(ResolveMaterials(store) == 2);
+	const SurfaceAppearance *packedAppearance = store.Get<SurfaceAppearance>(packedPart);
+	REQUIRE(packedAppearance != nullptr);
+	CHECK(packedAppearance->PackedPbrMap == packed.PackedPbr);
+	CHECK(packedAppearance->RoughnessChannel == 1);
+	CHECK(packedAppearance->OcclusionChannel == 0);
+	CHECK(packedAppearance->MetalnessChannel == 2);
+	CHECK(packedAppearance->HeightChannel == 255);
 }
 
-TEST_CASE("a material nobody recorded resolves to nothing", "[scene][materials]") {
-	Store store = Fresh("materials.unknown");
-
-	// **An unknown material and an untextured one give the same answer on
-	// purpose.** Neither is something to sample, and the renderer draws its own
-	// default either way - a consumer that had to tell them apart would be
-	// asking a question with no use.
-	CHECK_FALSE(ColourMapOf(store, Name("materials/nothing.amat")).IsValid());
-
-	REQUIRE(RecordMaterial(store, Name("materials/blank.amat"), MaterialMaps{.Colour = Name()}));
-	CHECK_FALSE(ColourMapOf(store, Name("materials/blank.amat")).IsValid());
-}
-
-TEST_CASE("resolving writes the texture onto the parent part", "[scene][materials]") {
-	Store store = Fresh("materials.resolve");
+TEST_CASE(
+	"a material dresses its parent part and undresses it when cleared, moved or deleted", "[scene][materials]"
+) {
+	Store store = Fresh("materials.lifecycle");
 
 	const Name asset("materials/oak.amat");
 	const Name colour("materials/oak_Color.atex");
 	REQUIRE(RecordMaterial(store, asset, MaterialMaps{.Colour = colour}));
 
-	const Entity part = store.CreateInstance(engine::ecs::Classes::Find(Name("Part")), "Crate");
-	REQUIRE(part != NULL_ENTITY);
-	Dress(store, part, asset);
-
-	CHECK(ResolveMaterials(store) == 1);
+	const engine::ecs::ClassId partClass = engine::ecs::Classes::Find(Name("Part"));
+	const Entity first = store.CreateInstance(partClass, "First");
+	const Entity second = store.CreateInstance(partClass, "Second");
+	REQUIRE(first != NULL_ENTITY);
+	const Entity material = Dress(store, first, asset);
 
 	// **`SurfaceAppearance::ColourMap` and not a field of its own**, because
 	// that is what the draw-list pass already reads - `engine::render::CollectInstances`
 	// is a batched parallel loop over a fixed signature and cannot follow a
 	// child. `scene/Materials.hpp` carries the argument.
-	const SurfaceAppearance *appearance = store.Get<SurfaceAppearance>(part);
-	REQUIRE(appearance != nullptr);
-	CHECK(appearance->ColourMap == colour);
-}
-
-TEST_CASE("a material set back to none clears the part", "[scene][materials]") {
-	Store store = Fresh("materials.none");
-
-	const Name asset("materials/oak.amat");
-	REQUIRE(RecordMaterial(store, asset, MaterialMaps{.Colour = Name("materials/oak_Color.atex")}));
-
-	const Entity part = store.CreateInstance(engine::ecs::Classes::Find(Name("Part")), "Crate");
-	const Entity material = Dress(store, part, asset);
-
-	REQUIRE(ResolveMaterials(store) == 1);
-	REQUIRE(store.Get<SurfaceAppearance>(part)->ColourMap.IsValid());
+	CHECK(ResolveMaterials(store) == 1);
+	CHECK(store.Get<SurfaceAppearance>(first)->ColourMap == colour);
 
 	// **The case that makes `None` mean something.** The pass writes even when
 	// it resolves to nothing, so setting a material back to none goes back to
-	// the engine's default rather than leaving whatever it last pointed at - a
-	// pass that skipped the empty answer would make "None" mean "keep the
-	// previous one".
+	// the engine's default rather than leaving whatever it last pointed at.
 	store.GetMutable<MaterialRef>(material)->Asset = Name();
 	CHECK(ResolveMaterials(store) == 1);
-	CHECK_FALSE(store.Get<SurfaceAppearance>(part)->ColourMap.IsValid());
-}
+	CHECK_FALSE(store.Get<SurfaceAppearance>(first)->ColourMap.IsValid());
+	store.GetMutable<MaterialRef>(material)->Asset = asset;
+	CHECK(ResolveMaterials(store) == 1);
+	CHECK(store.Get<SurfaceAppearance>(first)->ColourMap == colour);
 
-TEST_CASE("a part with no material instance is left alone", "[scene][materials]") {
-	Store store = Fresh("materials.untouched");
+	// **The case a destruction hook would not catch**, and why the clear is a
+	// difference between passes rather than a hook on the row leaving. Nothing
+	// was destroyed: the row is alive and names a different parent.
+	REQUIRE(store.SetParent(material, second));
+	CHECK(ResolveMaterials(store) == 1);
+	CHECK_FALSE(store.Get<SurfaceAppearance>(first)->ColourMap.IsValid());
+	CHECK(store.Get<SurfaceAppearance>(second)->ColourMap == colour);
 
-	const Entity part = store.CreateInstance(engine::ecs::Classes::Find(Name("Part")), "Painted");
-	REQUIRE(part != NULL_ENTITY);
-
-	// Authoring `BasePart.ColorMap` directly still works and still means what it
-	// did. The pass visits `MaterialRef` rows, so a part without one is never
-	// touched - which is what keeps the direct path and the material path from
-	// fighting over the same field every tick.
-	const Name authored("textures/hand_painted.atex");
-	store.GetMutable<SurfaceAppearance>(part)->ColourMap = authored;
-
+	// **D00032: deleting the material clears the part, and the pass never
+	// visits the part directly.** The clear comes from the difference between
+	// what this pass wrote and what the last one did, so it costs the number of
+	// materials rather than the number of parts.
+	store.DestroyInstance(material);
 	CHECK(ResolveMaterials(store) == 0);
-	CHECK(store.Get<SurfaceAppearance>(part)->ColourMap == authored);
+	CHECK_FALSE(store.Get<SurfaceAppearance>(second)->ColourMap.IsValid());
+
+	// A `Material` at the root of a world is legal - an author drags one in
+	// before deciding where it goes - and resolves onto nothing rather than
+	// raising. Counted as unresolved, because nothing was written.
+	const Entity loose = store.CreateInstance(MaterialClass(), "Loose");
+	REQUIRE(loose != NULL_ENTITY);
+	store.GetMutable<MaterialRef>(loose)->Asset = asset;
+	CHECK(ResolveMaterials(store) == 0);
 }
 
-TEST_CASE("a shader-only material preserves maps authored on its part", "[scene][materials]") {
-	Store store = Fresh("materials.shader_only");
+TEST_CASE("maps authored on a part survive the pass", "[scene][materials]") {
+	Store store = Fresh("materials.authored");
 
+	// Authoring `BasePart.ColorMap` directly still works. The pass visits
+	// `MaterialRef` rows, so a part without one is never touched - which keeps
+	// the direct path and the material path from fighting over the same field
+	// every tick.
+	const Entity painted = store.CreateInstance(engine::ecs::Classes::Find(Name("Part")), "Painted");
+	REQUIRE(painted != NULL_ENTITY);
+	const Name authored("textures/hand_painted.atex");
+	store.GetMutable<SurfaceAppearance>(painted)->ColourMap = authored;
+	CHECK(ResolveMaterials(store) == 0);
+	CHECK(store.Get<SurfaceAppearance>(painted)->ColourMap == authored);
+
+	// A shader-only material sets the shader and leaves the part's maps alone.
 	const Entity part = store.CreateInstance(engine::ecs::Classes::Find(Name("Part")), "Terrain");
 	REQUIRE(part != NULL_ENTITY);
 	SurfaceAppearance *appearance = store.GetMutable<SurfaceAppearance>(part);
@@ -236,88 +246,11 @@ TEST_CASE("a shader-only material preserves maps authored on its part", "[scene]
 	reference->Shader = Name("PlanetSurface");
 
 	REQUIRE(ResolveMaterials(store) == 1);
+	appearance = store.GetMutable<SurfaceAppearance>(part);
 	CHECK(appearance->ColourMap == Name("textures/procedural_lut.atex"));
 	CHECK(appearance->NormalMap == Name("textures/procedural_normal.atex"));
 	CHECK(appearance->Shader == Name("PlanetSurface"));
-}
-
-TEST_CASE("a material parented to nothing resolves onto nothing", "[scene][materials]") {
-	Store store = Fresh("materials.orphan");
-
-	const Name asset("materials/oak.amat");
-	REQUIRE(RecordMaterial(store, asset, MaterialMaps{.Colour = Name("materials/oak_Color.atex")}));
-
-	// A `Material` at the root of a world is legal - an author drags one in
-	// before deciding where it goes - and resolves onto nothing rather than
-	// raising. Counted as unresolved, because nothing was written.
-	const Entity material = store.CreateInstance(MaterialClass(), "Loose");
-	REQUIRE(material != NULL_ENTITY);
-	store.GetMutable<MaterialRef>(material)->Asset = asset;
-
-	CHECK(ResolveMaterials(store) == 0);
-}
-
-TEST_CASE("deleting a material clears the part it dressed", "[scene][materials]") {
-	Store store = Fresh("materials.deleted");
-
-	const Name asset("materials/oak.amat");
-	REQUIRE(RecordMaterial(store, asset, MaterialMaps{.Colour = Name("materials/oak_Color.atex")}));
-
-	const Entity part = store.CreateInstance(engine::ecs::Classes::Find(Name("Part")), "Crate");
-	const Entity material = Dress(store, part, asset);
-
-	REQUIRE(ResolveMaterials(store) == 1);
-	REQUIRE(store.Get<SurfaceAppearance>(part)->ColourMap.IsValid());
-
-	// **D00032, and the pass that fixes it never visits the part directly.**
-	// Nothing walks a part that has no material - the clear comes from the
-	// difference between what this pass wrote and what the last one did, so it
-	// costs the number of materials rather than the number of parts.
-	store.DestroyInstance(material);
-
-	CHECK(ResolveMaterials(store) == 0);
-	CHECK_FALSE(store.Get<SurfaceAppearance>(part)->ColourMap.IsValid());
-}
-
-TEST_CASE("a material moved to another part clears the first", "[scene][materials]") {
-	Store store = Fresh("materials.reparented");
-
-	const Name asset("materials/oak.amat");
-	const Name colour("materials/oak_Color.atex");
-	REQUIRE(RecordMaterial(store, asset, MaterialMaps{.Colour = colour}));
-
-	const engine::ecs::ClassId partClass = engine::ecs::Classes::Find(Name("Part"));
-	const Entity first = store.CreateInstance(partClass, "First");
-	const Entity second = store.CreateInstance(partClass, "Second");
-	const Entity material = Dress(store, first, asset);
-
-	REQUIRE(ResolveMaterials(store) == 1);
-	REQUIRE(store.Get<SurfaceAppearance>(first)->ColourMap == colour);
-
-	// **This is the case a destruction hook would not have caught**, and it is
-	// why the fix is a difference between passes rather than a hook on the row
-	// leaving. Nothing was destroyed: the row is alive and simply names a
-	// different parent, and the part it left keeps its texture for ever without
-	// this.
-	REQUIRE(store.SetParent(material, second));
-
-	CHECK(ResolveMaterials(store) == 1);
-	CHECK_FALSE(store.Get<SurfaceAppearance>(first)->ColourMap.IsValid());
-	CHECK(store.Get<SurfaceAppearance>(second)->ColourMap == colour);
-}
-
-TEST_CASE("a world with no materials acquires no catalogue", "[scene][materials]") {
-	Store store = Fresh("materials.noresource");
-
-	const Entity part = store.CreateInstance(engine::ecs::Classes::Find(Name("Part")), "Plain");
-	REQUIRE(part != NULL_ENTITY);
-
-	// **The pass leaves an untouched world untouched.** `ColourMapOf` is the
-	// non-creating reader precisely so this holds, and recording the resolved
-	// set would undo it for every world in a universe if it were written
-	// unconditionally rather than only when there is something to remember.
-	CHECK(ResolveMaterials(store) == 0);
-	CHECK_FALSE(store.HasResource<engine::scene::MaterialCatalogue>());
+	CHECK(store.Get<SurfaceAppearance>(painted)->ColourMap == authored);
 }
 
 TEST_CASE("shader values come from the asset, then the material, then the part", "[scene][materials]") {
