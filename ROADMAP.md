@@ -194,7 +194,7 @@ ENGINE:
 - [x] Might be worth to make a `ecs.InsideWorld` and then adapt that to all systems that need it. This makes memory contiguous and filtering far easier to work with by having both `ecs.InsideWorld` and `ecs.OutsideWorld` (being Workspace).
   (Added as `scene.InsideWorld` beside `scene.OutsideWorld`. No walk switched: both are archetype filters so neither is cheaper, storage rows were already in their own archetypes, and `With<InsideWorld>` would drop bare rows and instances created since the last sync.)
 - [x] Finish polishing the animation work and skinned meshes: markers at a clip's start fire, a replayed track fades in from zero, FadeTime is the whole fade's length, root motion blends by priority and mask and follows sync groups and ViewportFrames, IK refuses non-finite targets and handles zero-length bones; glTF skins keep the four heaviest of any number of influence sets, bind under non-joint parent nodes, degrade past 256 joints, and EditableMesh glTF round trips keep the skin.
-- [_] Finish polishing the cloth physics: on the `cloth-work`, `strands`, `lattice-modes` and `polish-gpu-deform` branches (another session), to merge into v0.26.2.
+- [x] Finish polishing the cloth physics: the `cloth-work`, `strands`, `lattice-modes` and `polish-gpu-deform` branches are merged into v0.26.2 (6a37f9d4d), with every cloth, strand, soft body and deformer property described.
 - [x] [replication] replication: 'scene.SurfaceWetnessStrokes' is 900 bytes stored and cannot fit a delta message. (Authoriy.cpp:684)
 
 PLUGINS:
