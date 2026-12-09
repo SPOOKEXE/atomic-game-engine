@@ -9,8 +9,10 @@
 # `DrawInstance` and a client-tier consumer reads it, so the payload cannot be
 # either tier - see AGENTS.md on why no device type may appear here.
 #
-# No vendor. glm reaches the resolved camera matrices through `Engine::core`,
-# which already propagates it for `CFrame`; nothing else here needs one.
+# One private vendor, zstd, which packs the pixels and arrays an EditableImage
+# or EditableMesh saves as text (`src/editable/SavedBlob.cpp`). It reaches no
+# public header. glm reaches the resolved camera matrices through
+# `Engine::core`, which already propagates it for `CFrame`.
 #
 # `spatial` is here for one type. `Collider` carries the layer it is on and the
 # set it collides with, and those are the same two numbers a query takes - so
@@ -41,4 +43,6 @@ mono_add_library(scene
 		# L2, for `wormhole::Sanitized`: the one place a mouth's valid ranges
 		# live, so the snapshot every reader takes is already clamped.
 		Engine::wormhole
+	VENDOR
+		Vendor::zstd
 )
