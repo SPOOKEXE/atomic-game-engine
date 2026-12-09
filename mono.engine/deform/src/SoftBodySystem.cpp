@@ -1579,10 +1579,10 @@ namespace engine::deform {
 				// whichever way the mesh happens to be wound.
 				if (!state.FacesBody) {
 					float facing = 0.0f;
-					const auto &indices = state.Topology.Indices;
-					for (size_t t = 0; t + 2 < indices.size(); t += 3) {
-						const Vector3 a = drawn[indices[t]], b = drawn[indices[t + 1]],
-									  c = drawn[indices[t + 2]];
+					// Particle numbers: `drawn` holds one point per particle.
+					for (size_t t = 0; t + 2 < welded.size(); t += 3) {
+						const Vector3 a = drawn[welded[t]], b = drawn[welded[t + 1]],
+									  c = drawn[welded[t + 2]];
 						const auto hit = bodySurface->Nearest((a + b + c) / 3.0f, 1.0f);
 						if (hit) facing += (b - a).Cross(c - a).Dot(hit->Normal);
 					}
