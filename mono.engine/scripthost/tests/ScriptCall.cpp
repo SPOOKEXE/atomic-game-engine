@@ -2073,12 +2073,20 @@ TEST_CASE("the two input surfaces answer the same in both languages", "[scriptin
 		 0,
 		 OneOfEverything},
 
-		{"GetKeysPressed is empty on a world with no window",
+		// **A server is this world, and it is the ordinary one**: a script that
+		// guarded every input query could not be shared between the two halves
+		// of a game, so the queries answer "nothing pressed" rather than raise.
+		{"a world with no window holds no key down",
 		 [](Language language) {
 			 return AService(language, "UserInputService") +
-					Say(language, Length(language, Call(language, "UserInputService", "GetKeysPressed()")));
+					Say(language,
+						Join(
+							language,
+							Call(language, "UserInputService", "IsKeyDown(Enum.KeyCode.W)"),
+							Length(language, Call(language, "UserInputService", "GetKeysPressed()"))
+						));
 		 },
-		 "0"},
+		 "false/0"},
 
 		{"a connected gamepad is listed and reads its standardized buttons",
 		 [](Language language) {

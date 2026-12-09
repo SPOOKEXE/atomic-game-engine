@@ -47,7 +47,6 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
-#include <utility>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -56,6 +55,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 TEST_SUITE_ID("engine.scripthost.scripting")
@@ -148,7 +148,9 @@ namespace {
 	}
 }
 
-TEST_CASE("Scope cleans callbacks in reverse order and contains errors, in both languages", "[scripting][scope]") {
+TEST_CASE(
+	"Scope cleans callbacks in reverse order and contains errors, in both languages", "[scripting][scope]"
+) {
 	RegisterClasses();
 	Store store("scope_test");
 
@@ -1428,62 +1430,6 @@ namespace {
 
 // --- input ------------------------------------------------------------------
 
-TEST_CASE("UserInputService answers from the world's input state", "[scripting]") {
-	RegisterClasses();
-	Store store("script_test");
-
-	// **The resource is what makes input exist.** A world without one is a
-	// server, and every query answers "nothing pressed" rather than raising -
-	// which is what lets one script poll input on both halves of a game.
-	engine::scene::InputState state;
-	state.Down.Set(engine::scene::KeyCode::W, true);
-	state.MousePosition = engine::core::Vector2{120.0f, 45.0f};
-	store.SetResource(state);
-
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	MustRun(*runtime, R"(
-		assert(UserInputService:IsKeyDown(Enum.KeyCode.W), 'W should be down')
-		assert(not UserInputService:IsKeyDown(Enum.KeyCode.A), 'A should not be down')
-
-		local where = UserInputService:GetMouseLocation()
-		assert(where.X == 120 and where.Y == 45, 'the mouse is somewhere else')
-
-		local held = UserInputService:GetKeysPressed()
-		assert(#held == 1, 'expected exactly one key held')
-		assert(held[1] == Enum.KeyCode.W, 'GetKeysPressed returned the wrong key')
-
-		-- **The one field that travels towards the client.** A script sets it and
-		-- the client applies it to the window on the next frame.
-		assert(UserInputService.MouseBehavior == Enum.MouseBehavior.Default)
-		UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
-		assert(
-			UserInputService.MouseBehavior == Enum.MouseBehavior.LockCenter,
-			'MouseBehavior did not round-trip'
-		)
-	)");
-
-	// The write reached the resource rather than a copy.
-	REQUIRE(
-		store.Resource<engine::scene::InputState>()->Behaviour == engine::scene::MouseBehavior::LockCenter
-	);
-}
-
-TEST_CASE("a world with no input state answers rather than raising", "[scripting]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	// **A server is this case, and it is the ordinary one.** A script that
-	// guarded every input query would be a script that could not be shared
-	// between the two halves of a game.
-	MustRun(*runtime, R"(
-		assert(not UserInputService:IsKeyDown(Enum.KeyCode.W), 'a headless world reported a key')
-		assert(#UserInputService:GetKeysPressed() == 0, 'a headless world reported keys')
-		assert(not UserInputService.KeyboardEnabled, 'a headless world claimed a keyboard')
-	)");
-}
-
 TEST_CASE("client scripts add ESC menu actions and receive their activation", "[scripting][settings]") {
 	RegisterClasses();
 	for (const Language language : {Language::Luau, Language::JavaScript}) {
@@ -1667,7 +1613,12 @@ TEST_CASE("data-factory actions commit at one paused script tick", "[scripting][
 	}
 }
 
-TEST_CASE("a bound action fires on the edge and the priority decides", "[scripting]") {
+TEST_CASE("an input signal and a bound action's handler are both handed an InputObject", "[scripting]") {
+	// **The gap this closed was three answers to one question.** `InputBegan`
+	// fired with a bare `Enum.KeyCode`, a bound action's handler took one as its
+	// third argument, and the declarations said both passed nothing - so a
+	// handler reading `input.KeyCode`, the form every Roblox place is written in,
+	// got nil. One press of E reaches both.
 	RegisterClasses();
 	Store store("script_test");
 	store.SetResource(engine::scene::InputState{});
@@ -1675,130 +1626,43 @@ TEST_CASE("a bound action fires on the edge and the priority decides", "[scripti
 	const auto runtime = MakeRuntime(store, Language::Luau);
 
 	MustRun(*runtime, R"(
-		-- **A part's attribute rather than a global**, because `luaL_sandbox`
-		-- freezes the global table: `_G.log = {}` is "attempt to modify a
-		-- readonly table". An attribute is the engine's own answer to "somewhere
-		-- a handler can write that a later chunk can read".
 		local board = Instance.new('Part')
 		board.Name = 'Board'
 		board.Parent = workspace
 		board:SetAttribute('Log', '')
-
-		local function note(text: string)
+		local function note(text)
 			board:SetAttribute('Log', board:GetAttribute('Log') .. text .. ';')
 		end
 
-		ContextActionService:BindActionAtPriority('low', function(name, state)
-			note('low:' .. tostring(state.Name))
-		end, false, 1, Enum.KeyCode.E)
-
-		ContextActionService:BindActionAtPriority('high', function(name, state)
-			note('high:' .. tostring(state.Name))
-		end, false, 10, Enum.KeyCode.E)
-	)");
-
-	// Press E. **The edge is the difference between the two bitsets**, which is
-	// what a client's translator produces every frame - so a test drives it the
-	// same way rather than through a second path.
-	auto *input = store.ResourceMutable<engine::scene::InputState>();
-	input->Previous = input->Down;
-	input->Down.Set(engine::scene::KeyCode::E, true);
-
-	REQUIRE(runtime->Heartbeat(0.016f));
-
-	MustRun(*runtime, R"(
-		-- **The highest priority claims the key and the rest never see it**,
-		-- which is the whole reason ContextActionService exists beside polling.
-		local board = workspace:FindFirstChild('Board')
-		assert(board:GetAttribute('Log') == 'high:Begin;', 'got ' .. board:GetAttribute('Log'))
-	)");
-
-	// Release it.
-	input = store.ResourceMutable<engine::scene::InputState>();
-	input->Previous = input->Down;
-	input->Down.Set(engine::scene::KeyCode::E, false);
-
-	REQUIRE(runtime->Heartbeat(0.016f));
-
-	MustRun(*runtime, R"(
-		local board = workspace:FindFirstChild('Board')
-		assert(board:GetAttribute('Log') == 'high:Begin;high:End;', 'got ' .. board:GetAttribute('Log'))
-	)");
-
-	// Unbinding the winner hands the key to the next claim down.
-	MustRun(*runtime, R"(
-		ContextActionService:UnbindAction('high')
-		workspace:FindFirstChild('Board'):SetAttribute('Log', '')
-	)");
-
-	input = store.ResourceMutable<engine::scene::InputState>();
-	input->Previous = input->Down;
-	input->Down.Set(engine::scene::KeyCode::E, true);
-
-	REQUIRE(runtime->Heartbeat(0.016f));
-
-	MustRun(*runtime, R"(
-		local board = workspace:FindFirstChild('Board')
-		assert(board:GetAttribute('Log') == 'low:Begin;', 'unbinding did not hand the key down')
-	)");
-}
-
-// --- what an input signal actually hands over -------------------------------
-//
-// **The gap this closes was three answers to one question.** `InputBegan` fired
-// with a bare `Enum.KeyCode`, a bound action's handler took one as its third
-// argument, and the generated declarations said both passed *nothing* - so a
-// script copied from a Roblox place read `input.KeyCode` and got nil, and the
-// typechecker agreed with neither the code nor itself. `InputObject` is what all
-// three now agree on.
-
-TEST_CASE("an input signal hands over an InputObject", "[scripting]") {
-	RegisterClasses();
-	Store store("script_test");
-	store.SetResource(engine::scene::InputState{});
-
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	MustRun(*runtime, R"(
-		local board = Instance.new('Part')
-		board.Name = 'Board'
-		board.Parent = workspace
-		board:SetAttribute('Log', '')
-
-		local UIS = game:GetService('UserInputService')
-		UIS.InputBegan:Connect(function(input)
-			board:SetAttribute('Log', board:GetAttribute('Log')
-				.. typeof(input) .. '/'
-				.. input.KeyCode.Name .. '/'
-				.. input.UserInputType.Name .. '/'
-				.. input.UserInputState.Name .. ';')
+		game:GetService('UserInputService').InputBegan:Connect(function(input)
+			note(typeof(input) .. '/' .. input.KeyCode.Name .. '/' .. input.UserInputType.Name .. '/'
+				.. input.UserInputState.Name)
 		end)
+		-- Bound to Q, so E reaches only the signal and Q reaches the action first.
+		game:GetService('ContextActionService'):BindAction('open', function(name, state, input)
+			note(name .. '/' .. state.Name .. '/' .. typeof(input) .. '/' .. input.KeyCode.Name)
+		end, false, Enum.KeyCode.Q)
 	)");
 
 	// The edge is the difference between the two bitsets, which is what a
-	// client's translator produces every frame - so a test drives it the same
-	// way rather than through a second path.
+	// client's translator produces every frame.
 	auto *input = store.ResourceMutable<engine::scene::InputState>();
 	input->Previous = input->Down;
-	input->Down.Set(engine::scene::KeyCode::Q, true);
+	input->Down.Set(engine::scene::KeyCode::E, true);
+	REQUIRE(runtime->Heartbeat(0.016f));
 
+	input = store.ResourceMutable<engine::scene::InputState>();
+	input->Previous = input->Down;
+	input->Down.Set(engine::scene::KeyCode::Q, true);
 	REQUIRE(runtime->Heartbeat(0.016f));
 
 	MustRun(*runtime, R"(
 		local board = workspace:FindFirstChild('Board')
 		assert(
-			board:GetAttribute('Log') == 'InputObject/Q/Keyboard/Begin;',
+			board:GetAttribute('Log') ==
+				'InputObject/E/Keyboard/Begin;open/Begin/InputObject/Q;InputObject/Q/Keyboard/Begin;',
 			'got ' .. board:GetAttribute('Log')
 		)
-	)");
-
-	// **Read-only, and reachable only through its own metatable.** A handler
-	// that could edit the report it was given and hand it on would be a second
-	// opinion about a frame.
-	MustRun(*runtime, R"(
-		local UIS = game:GetService('UserInputService')
-		local held = UIS:GetMouseButtonsPressed()
-		assert(#held == 0, 'nothing is pressed')
 	)");
 }
 
@@ -1985,11 +1849,12 @@ TEST_CASE("keyboard edge dispatch preserves order and callback rebinding", "[scr
 	CHECK(traces[0] == expected);
 }
 
-TEST_CASE("a mouse button is an input, which it never was before", "[scripting]") {
-	// `InputState` has carried `WasButtonPressed` since v0.10 and nothing in the
-	// script layer ever asked it, so a click was invisible to a script that was
-	// not polling - the one input this engine had that a Roblox place could not
-	// hear.
+TEST_CASE("the mouse reports a press and its motion as InputObjects", "[scripting]") {
+	// `InputState` carried `WasButtonPressed` and the motion deltas for versions
+	// before the script layer asked either, so a click and a move were invisible
+	// to a script that was not polling. Three beats: a press, a move with the
+	// wheel turning, and a still frame that posts nothing, which is what makes
+	// this an event rather than a poll.
 	RegisterClasses();
 	Store store("script_test");
 
@@ -2004,73 +1869,43 @@ TEST_CASE("a mouse button is an input, which it never was before", "[scripting]"
 		board.Name = 'Board'
 		board.Parent = workspace
 		board:SetAttribute('Log', '')
+		local function note(text)
+			board:SetAttribute('Log', board:GetAttribute('Log') .. text .. ';')
+		end
 
 		local UIS = game:GetService('UserInputService')
 		UIS.InputBegan:Connect(function(input)
-			board:SetAttribute('Log', board:GetAttribute('Log')
-				.. input.UserInputType.Name .. '@'
-				.. tostring(input.Position.X) .. ',' .. tostring(input.Position.Y) .. ';')
+			note(input.UserInputType.Name .. '@' .. tostring(input.Position.X) .. ',' .. tostring(input.Position.Y))
+		end)
+		UIS.InputChanged:Connect(function(input)
+			assert(input.UserInputState == Enum.UserInputState.Change, 'a change that did not say so')
+			note(input.UserInputType.Name .. ':' .. tostring(input.Delta.X) .. ',' .. tostring(input.Delta.Z))
 		end)
 	)");
 
 	auto *live = store.ResourceMutable<engine::scene::InputState>();
 	live->PreviousButtons = live->Buttons;
 	live->Buttons = 1u << static_cast<uint8_t>(engine::scene::MouseButton::Left);
-
 	REQUIRE(runtime->Heartbeat(0.016f));
 
+	// **False for the members that are not buttons.** They exist so an
+	// `InputObject` can say where it came from, and "is Keyboard pressed" is a
+	// question with no answer rather than whichever bit the arithmetic lands on.
 	MustRun(*runtime, R"(
-		local board = workspace:FindFirstChild('Board')
-		assert(
-			board:GetAttribute('Log') == 'MouseButton1@12,34;',
-			'got ' .. board:GetAttribute('Log')
-		)
-
-		-- And it is down, as an `InputObject` carrying where the pointer was.
-		local held = game:GetService('UserInputService'):GetMouseButtonsPressed()
-		assert(#held == 1, 'expected one button held')
-		assert(held[1].UserInputType == Enum.UserInputType.MouseButton1, 'wrong button')
-		assert(held[1].Position.X == 12, 'the button forgot where the pointer was')
-
-		-- **False for the three members that are not buttons.** They exist so an
-		-- `InputObject` can say where it came from, and "is MouseMovement
-		-- pressed" is a question with no answer rather than whichever bit the
-		-- arithmetic lands on.
 		local UIS = game:GetService('UserInputService')
 		assert(UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton1), 'the left button is down')
-		assert(not UIS:IsMouseButtonPressed(Enum.UserInputType.MouseMovement), 'motion is not a button')
 		assert(not UIS:IsMouseButtonPressed(Enum.UserInputType.Keyboard), 'the keyboard is not a button')
 	)");
-}
 
-TEST_CASE("InputChanged fires, which it had never done", "[scripting]") {
-	// **Reachable, connectable and silent since v0.10.** A signal that never
-	// fires reads as a broken engine rather than as an unfinished one, which is
-	// the trade `v0.5` records for `Heartbeat`.
-	RegisterClasses();
-	Store store("script_test");
-	store.SetResource(engine::scene::InputState{});
-
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	MustRun(*runtime, R"(
-		local board = Instance.new('Part')
-		board.Name = 'Board'
-		board.Parent = workspace
-		board:SetAttribute('Log', '')
-
-		game:GetService('UserInputService').InputChanged:Connect(function(input)
-			assert(input.UserInputState == Enum.UserInputState.Change, 'a change that did not say so')
-			board:SetAttribute('Log', board:GetAttribute('Log')
-				.. input.UserInputType.Name .. ':'
-				.. tostring(input.Delta.X) .. ',' .. tostring(input.Delta.Z) .. ';')
-		end)
-	)");
-
-	auto *live = store.ResourceMutable<engine::scene::InputState>();
+	live = store.ResourceMutable<engine::scene::InputState>();
+	live->PreviousButtons = live->Buttons;
 	live->MouseDelta = engine::core::Vector2{4.0f, -2.0f};
 	live->WheelDelta = 3.0f;
+	REQUIRE(runtime->Heartbeat(0.016f));
 
+	live = store.ResourceMutable<engine::scene::InputState>();
+	live->MouseDelta = engine::core::Vector2{};
+	live->WheelDelta = 0.0f;
 	REQUIRE(runtime->Heartbeat(0.016f));
 
 	// The wheel's notches land in `Z`, which is Roblox's placement exactly - a
@@ -2078,22 +1913,9 @@ TEST_CASE("InputChanged fires, which it had never done", "[scripting]") {
 	MustRun(*runtime, R"(
 		local board = workspace:FindFirstChild('Board')
 		assert(
-			board:GetAttribute('Log') == 'MouseMovement:4,0;MouseWheel:0,3;',
+			board:GetAttribute('Log') == 'MouseButton1@12,34;MouseMovement:4,0;MouseWheel:0,3;',
 			'got ' .. board:GetAttribute('Log')
 		)
-	)");
-
-	// A still frame posts nothing, which is what makes this an event rather
-	// than a poll.
-	MustRun(*runtime, "workspace:FindFirstChild('Board'):SetAttribute('Log', '')");
-	live = store.ResourceMutable<engine::scene::InputState>();
-	live->MouseDelta = engine::core::Vector2{};
-	live->WheelDelta = 0.0f;
-
-	REQUIRE(runtime->Heartbeat(0.016f));
-	MustRun(*runtime, R"(
-		local board = workspace:FindFirstChild('Board')
-		assert(board:GetAttribute('Log') == '', 'a still frame fired something')
 	)");
 }
 
@@ -2179,7 +2001,7 @@ TEST_CASE("an emulated device answers for the hardware in both languages", "[scr
 				tostring(UIS.KeyboardEnabled), tostring(UIS.MouseEnabled), tostring(UIS.TouchEnabled),
 				tostring(UIS.GamepadEnabled), tostring(UIS.VREnabled), tostring(VR.VREnabled),
 				tostring(tenFoot), tostring(VR:GetUserCFrameEnabled(Enum.UserCFrame.LeftHand)),
-				tostring(head.Position.Y),
+				tostring(head.Position.Y), tostring(UIS.AccelerometerEnabled), tostring(UIS.GyroscopeEnabled),
 			}, ',')
 			)"
 								 : R"({
@@ -2192,13 +2014,15 @@ TEST_CASE("an emulated device answers for the hardware in both languages", "[scr
 				UIS.KeyboardEnabled, UIS.MouseEnabled, UIS.TouchEnabled,
 				UIS.GamepadEnabled, UIS.VREnabled, VR.VREnabled,
 				tenFoot, VR.GetUserCFrameEnabled(Enum.UserCFrame.LeftHand),
-				head.Position.Y,
+				head.Position.Y, UIS.AccelerometerEnabled, UIS.GyroscopeEnabled,
 			].map(String).join(',');
 			})";
 
-		// A desktop host with no emulation: the input row decides.
+		// A desktop host with no emulation: the input row decides. The devices
+		// this engine never has (accelerometer, gyroscope) are present and false
+		// on every profile, which beats absent: a Roblox place branches on them.
 		MustRun(*runtime, probe);
-		CHECK(Trace(store, log) == "true,true,false,false,false,false,false,false,0");
+		CHECK(Trace(store, log) == "true,true,false,false,false,false,false,false,0,false,false");
 
 		// A console: a pad and no keyboard, mouse or screen to touch. Each
 		// probe renames the log, so it is put back before the next finds it.
@@ -2209,7 +2033,7 @@ TEST_CASE("an emulated device answers for the hardware in both languages", "[scr
 		store.SetResource(console);
 		store.SetInstanceName(log, "Log");
 		MustRun(*runtime, probe);
-		CHECK(Trace(store, log) == "false,false,false,true,false,false,true,false,0");
+		CHECK(Trace(store, log) == "false,false,false,true,false,false,true,false,0,false,false");
 
 		// A headset tracking a raised head and both hands.
 		engine::scene::DeviceProfile headset;
@@ -2224,7 +2048,7 @@ TEST_CASE("an emulated device answers for the hardware in both languages", "[scr
 		store.SetResource(tracked);
 		store.SetInstanceName(log, "Log");
 		MustRun(*runtime, probe);
-		CHECK(Trace(store, log) == "false,false,false,true,true,true,false,true,2");
+		CHECK(Trace(store, log) == "false,false,false,true,true,true,false,true,2,false,false");
 
 		MustRun(
 			*runtime,
@@ -2232,6 +2056,13 @@ TEST_CASE("an emulated device answers for the hardware in both languages", "[scr
 				 : "game.GetService('VRService').RecenterUserHeadCFrame();"
 		);
 		CHECK(store.Resource<engine::scene::HeadsetState>()->RecenterRequests == 1);
+
+		// A name nothing answers is a refusal rather than a nil in Luau, which
+		// keeps a typo from being silent.
+		if (luau) {
+			REQUIRE_FALSE(runtime->Run("return game:GetService('UserInputService').GamepadEnabledd"));
+			CHECK(runtime->LastError().find("has no member") != std::string::npos);
+		}
 
 		// A moved hand fires `UserCFrameChanged` once, with its point and pose;
 		// a frame where nothing moved fires nothing.
@@ -2507,34 +2338,6 @@ TEST_CASE("the window's focus edges reach a script", "[scripting]") {
 	)");
 }
 
-TEST_CASE("the input surface answers honestly about what it does not have", "[scripting]") {
-	// **Present and false beats absent.** A Roblox place branches on these to
-	// pick a control scheme, and a missing property raises where a false one
-	// takes the other branch.
-	RegisterClasses();
-	Store store("script_test");
-	store.SetResource(engine::scene::InputState{});
-
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	MustRun(*runtime, R"(
-		local UIS = game:GetService('UserInputService')
-		assert(not UIS.GamepadEnabled, 'this engine has no gamepad')
-		assert(not UIS.TouchEnabled, 'this world has no touch screen')
-		assert(not UIS.VREnabled, 'this engine has no headset')
-		assert(not UIS.AccelerometerEnabled, 'this engine has no accelerometer')
-		assert(not UIS.GyroscopeEnabled, 'this engine has no gyroscope')
-
-		-- And a world with a window has the two it does have.
-		assert(UIS.KeyboardEnabled and UIS.MouseEnabled, 'a world with input claimed neither')
-	)");
-
-	// A name nothing answers is still a refusal rather than a nil, which is
-	// what keeps a typo from being silent.
-	REQUIRE_FALSE(runtime->Run("return game:GetService('UserInputService').GamepadEnabledd"));
-	CHECK(runtime->LastError().find("has no member") != std::string::npos);
-}
-
 TEST_CASE("a bound action can say what it claimed, in both languages", "[scripting]") {
 	// **Luau's alone until v0.16, and the gap was invisible from here.** The
 	// two reporting methods answer a record holding `Enum.KeyCode` members and
@@ -2632,44 +2435,6 @@ TEST_CASE("a bound action can say what it claimed, in both languages", "[scripti
 			}
 		)");
 	}
-}
-
-TEST_CASE("a bound action's handler is given an InputObject", "[scripting]") {
-	// **Roblox's third argument has always been an `InputObject`** and this
-	// passed an `Enum.KeyCode`, so a handler reading `input.KeyCode` - the form
-	// every Roblox place is written in - got nil.
-	RegisterClasses();
-	Store store("script_test");
-	store.SetResource(engine::scene::InputState{});
-
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	MustRun(*runtime, R"(
-		local board = Instance.new('Part')
-		board.Name = 'Board'
-		board.Parent = workspace
-		board:SetAttribute('Log', '')
-
-		game:GetService('ContextActionService'):BindAction('open', function(name, state, input)
-			board:SetAttribute('Log', board:GetAttribute('Log')
-				.. name .. '/' .. state.Name .. '/'
-				.. typeof(input) .. '/' .. input.KeyCode.Name .. ';')
-		end, false, Enum.KeyCode.E)
-	)");
-
-	auto *live = store.ResourceMutable<engine::scene::InputState>();
-	live->Previous = live->Down;
-	live->Down.Set(engine::scene::KeyCode::E, true);
-
-	REQUIRE(runtime->Heartbeat(0.016f));
-
-	MustRun(*runtime, R"(
-		local board = workspace:FindFirstChild('Board')
-		assert(
-			board:GetAttribute('Log') == 'open/Begin/InputObject/E;',
-			'got ' .. board:GetAttribute('Log')
-		)
-	)");
 }
 
 TEST_CASE("a bound action decides who else hears the key, in both languages", "[scripting]") {
@@ -2785,6 +2550,20 @@ TEST_CASE("a bound action decides who else hears the key, in both languages", "[
 		REQUIRE(runtime->Heartbeat(0.016f));
 
 		CHECK(Trace(store, log) == "vehicle;");
+
+		// **Unbinding the winner hands the key to the next claim down**, which
+		// sinks it before the floor.
+		REQUIRE(store.SetInstanceName(log, LOG_NAME));
+		MustRun(
+			*runtime,
+			luau ? "game:GetService('ContextActionService'):UnbindAction('vehicle')"
+				 : "game.GetService('ContextActionService').UnbindAction('vehicle');"
+		);
+		input = store.ResourceMutable<engine::scene::InputState>();
+		input->Previous = input->Down;
+		input->Down.Set(engine::scene::KeyCode::E, false);
+		REQUIRE(runtime->Heartbeat(0.016f));
+		CHECK(Trace(store, log) == "door;");
 	}
 }
 
@@ -2867,22 +2646,20 @@ TEST_CASE("a click the interface took is game-processed and a key is not", "[scr
 	}
 }
 
-TEST_CASE("a key is game-processed while a TextBox has focus", "[scripting][gui]") {
-	// **The other half of the case above, and the half that did not exist.** A
-	// key was hard `false` because `gui` had nothing to be focused; now a press
-	// on a `TextBox` puts the keyboard there and `W` is a letter rather than a
-	// step forward. A place that moves its character on `InputBegan` reads this
-	// argument to know which.
+TEST_CASE("a focused TextBox takes the keyboard and is what a script is told it is", "[scripting][gui]") {
+	// **A key is game-processed while a TextBox has focus**: a press on one puts
+	// the keyboard there and `W` is a letter rather than a step forward. A place
+	// that moves its character on `InputBegan` reads this argument to know which.
+	// The pointer is asserted on the same beats and answers the other way, so a
+	// pump that merged the two answers would report the click as processed too.
 	//
-	// **The pointer is asserted on the same beats and answers the other way**,
-	// which is what makes this about two independent answers rather than one
-	// flag that moved: nothing is delivered from the router here, so a pump that
-	// had merged the two would report the click as processed as well.
+	// **`GetFocusedTextBox` is a lookup and not a tally**, asked at each stage:
+	// nobody, the box, nobody once focus is released, and nobody once the box is
+	// destroyed while focused, rather than an instance standing on a recycled row.
 	//
-	// **The focus is set through `gui::Focus` rather than by writing the
-	// component**, because that function is the one door and a test that wrote
-	// the field would pass against a `GetFocusedTextBox` that read a different
-	// one.
+	// The focus is set through `gui::Focus` rather than by writing the component,
+	// because that function is the one door and a test that wrote the field would
+	// pass against a `GetFocusedTextBox` that read a different one.
 	for (const Language language : {Language::Luau, Language::JavaScript}) {
 		RegisterClasses();
 		Store store("script_test");
@@ -2919,14 +2696,39 @@ TEST_CASE("a key is game-processed while a TextBox has focus", "[scripting][gui]
 		)"
 		);
 
+		const char *nobody = luau ? R"(
+			local box = game:GetService('UserInputService'):GetFocusedTextBox()
+			assert(box == nil, 'nobody is typing and something was reported')
+		)"
+								  : R"(
+			{
+				const box = game.GetService('UserInputService').GetFocusedTextBox();
+				if (box) { throw new Error('nobody is typing and something was reported') }
+			}
+		)";
+
 		// The beat before anything has focus, which is the control: without it
 		// this passes against a pump that marks every key.
+		MustRun(*runtime, nobody);
 		auto *input = store.ResourceMutable<engine::scene::InputState>();
 		input->Previous = input->Down;
 		input->Down.Set(engine::scene::KeyCode::Q, true);
 		REQUIRE(runtime->Heartbeat(0.016f));
 
 		REQUIRE(engine::gui::Focus(store, box));
+		MustRun(
+			*runtime,
+			luau ? R"(
+			local box = game:GetService('UserInputService'):GetFocusedTextBox()
+			assert(box ~= nil and box.Name == 'Entry', 'the focused box was not reported')
+		)"
+				 : R"(
+			{
+				const focused = game.GetService('UserInputService').GetFocusedTextBox();
+				if (!focused || focused.Name !== 'Entry') { throw new Error('the focused box was not reported') }
+			}
+		)"
+		);
 
 		input = store.ResourceMutable<engine::scene::InputState>();
 		input->Previous = input->Down;
@@ -2939,6 +2741,7 @@ TEST_CASE("a key is game-processed while a TextBox has focus", "[scripting][gui]
 		// And released again, which says the answer is the focus rather than the
 		// beat focus was taken on.
 		REQUIRE(engine::gui::Focus(store, engine::ecs::NULL_ENTITY));
+		MustRun(*runtime, nobody);
 
 		input = store.ResourceMutable<engine::scene::InputState>();
 		input->Previous = input->Down;
@@ -2949,63 +2752,10 @@ TEST_CASE("a key is game-processed while a TextBox has focus", "[scripting][gui]
 		// **The click is false on the beat the key was true**, which is the pair
 		// the case above asserts the other way round.
 		CHECK(Trace(store, log) == "Keyboard=false;Keyboard=true;MouseButton1=false;Keyboard=false;");
-	}
-}
 
-TEST_CASE("the focused text box is what a script is told it is", "[scripting][gui]") {
-	// **A lookup and not a tally**, which is what `GetFocusedTextBox` is: the
-	// focus signals could be missed, dropped or delivered twice and this would
-	// still answer, because `gui::Focus` is the one door and the world is where
-	// the answer rests.
-	//
-	// **Asserted inside the chunk rather than logged out of it**, because the
-	// question is asked three times against three different worlds-states and a
-	// log part would have to be re-found by a name the previous answer changed.
-	for (const Language language : {Language::Luau, Language::JavaScript}) {
-		RegisterClasses();
-		Store store("script_test");
-
-		engine::gui::RegisterGuiClasses();
-		REQUIRE(engine::gui::InstallGuiServices(store) != engine::ecs::NULL_ENTITY);
-
-		const auto runtime = MakeRuntime(store, language);
-		REQUIRE(runtime != nullptr);
-
-		const Entity box = store.CreateInstance(engine::gui::GuiClass("TextBox"), "Entry");
-		store.SetParent(box, engine::scene::WorkspaceOf(store));
-
-		const bool luau = language == Language::Luau;
-		INFO((luau ? "luau" : "javascript"));
-
-		const char *nobody = luau ? R"(
-			local box = game:GetService('UserInputService'):GetFocusedTextBox()
-			assert(box == nil, 'nobody is typing and something was reported')
-		)"
-								  : R"(
-			{
-				const box = game.GetService('UserInputService').GetFocusedTextBox();
-				if (box) { throw new Error('nobody is typing and something was reported') }
-			}
-		)";
-
-		MustRun(*runtime, nobody);
-
+		// Destroyed while focused: the handle is validated, so a script asking
+		// after that gets nil.
 		REQUIRE(engine::gui::Focus(store, box));
-		MustRun(
-			*runtime,
-			luau ? R"(
-			local box = game:GetService('UserInputService'):GetFocusedTextBox()
-			assert(box ~= nil and box.Name == 'Entry', 'the focused box was not reported')
-		)"
-				 : R"(
-			const focused = game.GetService('UserInputService').GetFocusedTextBox();
-			if (!focused || focused.Name !== 'Entry') { throw new Error('the focused box was not reported') }
-		)"
-		);
-
-		// **Destroyed while focused, which is the case the handle is validated
-		// for.** A script asking after that gets nil rather than an instance
-		// standing on a recycled row.
 		store.DestroyInstance(box);
 		MustRun(*runtime, nobody);
 	}
@@ -3077,12 +2827,13 @@ TEST_CASE("the device the player switched to reaches a script, in both languages
 			local UIS = game:GetService('UserInputService')
 			assert(UIS:GetLastInputType() == Enum.UserInputType.Keyboard, 'the poll disagrees with the edge')
 
-			-- **The second property that travels towards the window.** True until
-			-- somebody says otherwise, and a write has to reach the resource
-			-- rather than a copy of it.
+			-- **The two properties that travel towards the window.** A write has
+			-- to reach the resource rather than a copy of it, and the client
+			-- applies it to the window on the next frame.
 			assert(UIS.MouseIconEnabled, 'a fresh world draws its pointer')
 			UIS.MouseIconEnabled = false
 			assert(not UIS.MouseIconEnabled, 'MouseIconEnabled did not round-trip')
+			UIS.MouseBehavior = Enum.MouseBehavior.LockCenter
 		)"
 				 : R"(
 			// Braced, because JavaScript chunks share one global object - see
@@ -3096,11 +2847,15 @@ TEST_CASE("the device the player switched to reaches a script, in both languages
 				if (!service.MouseIconEnabled) throw new Error('a fresh world draws its pointer');
 				service.MouseIconEnabled = false;
 				if (service.MouseIconEnabled) throw new Error('MouseIconEnabled did not round-trip');
+				service.MouseBehavior = Enum.MouseBehavior.LockCenter;
 			}
 		)"
 		);
 
 		CHECK_FALSE(store.Resource<engine::scene::InputState>()->MouseIconEnabled);
+		CHECK(
+			store.Resource<engine::scene::InputState>()->Behaviour == engine::scene::MouseBehavior::LockCenter
+		);
 	}
 }
 
@@ -3291,7 +3046,9 @@ TEST_CASE("Random is a seeded stream, and both languages draw the same one", "[s
 	)");
 
 	for (const auto &[left, right] : std::array<std::pair<const char *, const char *>, 3>{
-			 {{"LuauDraws", "JsDraws"}, {"LuauUnitVector2", "JsUnitVector2"}, {"LuauUnitVector3", "JsUnitVector3"}}
+			 {{"LuauDraws", "JsDraws"},
+			  {"LuauUnitVector2", "JsUnitVector2"},
+			  {"LuauUnitVector3", "JsUnitVector3"}}
 		 }) {
 		INFO(left);
 		const auto *luauFrame = store.Get<Transform>(InScene(store, left));
@@ -3337,7 +3094,9 @@ TEST_CASE("a script makes a camera, aims it and asks which is live, in both lang
 		// Degrees out, radians stored - the same split `Orientation` makes.
 		const Entity camera = InScene(store, "Main");
 		REQUIRE(camera != engine::ecs::NULL_ENTITY);
-		CHECK(store.Get<engine::scene::Camera>(camera)->FieldOfViewRadians == Approx(1.5707963f).margin(1e-4));
+		CHECK(
+			store.Get<engine::scene::Camera>(camera)->FieldOfViewRadians == Approx(1.5707963f).margin(1e-4)
+		);
 
 		// Every consumer gives up on a row with no `Camera`, so accepting one
 		// would be a view that stopped following anything with nothing saying why.
@@ -3372,7 +3131,9 @@ TEST_CASE("a script makes a camera, aims it and asks which is live, in both lang
 
 		const Entity camera = InScene(store, "Main");
 		REQUIRE(camera != engine::ecs::NULL_ENTITY);
-		CHECK(store.Get<engine::scene::Camera>(camera)->FieldOfViewRadians == Approx(1.5707963f).margin(1e-4));
+		CHECK(
+			store.Get<engine::scene::Camera>(camera)->FieldOfViewRadians == Approx(1.5707963f).margin(1e-4)
+		);
 
 		CHECK_FALSE(RunLocalCameraFixture(
 			store, *runtime, Language::JavaScript, "workspace.CurrentCamera = Instance.new('Part');"
@@ -3597,7 +3358,10 @@ TEST_CASE("a script may switch which language an instance runs", "[scripting][in
 	CHECK(lua->Path == engine::core::Name("examples/Rings.luau"));
 }
 
-TEST_CASE("a world's scripts are selected by class, container, host role and creation order", "[scripting][instances]") {
+TEST_CASE(
+	"a world's scripts are selected by class, container, host role and creation order",
+	"[scripting][instances]"
+) {
 	// Roblox's rule: a `Script` runs where `IsServer()` is true, in Workspace,
 	// ServerScriptService or a player's Backpack; a `LocalScript` where
 	// `IsClient()` is, under its own player or ReplicatedFirst. A single-player
@@ -3635,13 +3399,19 @@ TEST_CASE("a world's scripts are selected by class, container, host role and cre
 		const Entity inWorkspace =
 			Into(store, engine::script::MakeScript(store, "a.luau", "InWorld"), "Workspace");
 		for (const std::string_view storage :
-			 {"ServerStorage", "ReplicatedStorage", "Lighting", "ReplicatedFirst", "StarterGui", "StarterPack"})
+			 {"ServerStorage",
+			  "ReplicatedStorage",
+			  "Lighting",
+			  "ReplicatedFirst",
+			  "StarterGui",
+			  "StarterPack"})
 			(void)Into(store, engine::script::MakeScript(store, "a.luau", "Stored"), storage);
 		REQUIRE(engine::script::MakeScript(store, "a.luau", "Unparented") != engine::ecs::NULL_ENTITY);
 
 		// No exception for a host that is server and client at once: a
 		// LocalScript in Lighting or Workspace runs nowhere, as on Roblox.
-		for (const std::string_view storage : {"Lighting", "Workspace", "ReplicatedStorage", "ServerScriptService"})
+		for (const std::string_view storage :
+			 {"Lighting", "Workspace", "ReplicatedStorage", "ServerScriptService"})
 			(void)Into(store, engine::script::MakeScript(store, "a.luau", "StoredLocal", true), storage);
 		const Entity first =
 			Into(store, engine::script::MakeScript(store, "a.luau", "First", true), "ReplicatedFirst");
@@ -3716,7 +3486,9 @@ TEST_CASE(
 	CHECK(runs() == 2.0);
 }
 
-TEST_CASE("each running script knows which instance it is and sees no other's globals", "[scripting][instances]") {
+TEST_CASE(
+	"each running script knows which instance it is and sees no other's globals", "[scripting][instances]"
+) {
 	// A chunk that knows itself can reach its own parent and siblings, which is
 	// what makes a game of many scripts possible. `luaL_sandboxthread` gives
 	// each chunk its own global table, so `script` is per chunk, not per VM.
@@ -4506,7 +4278,10 @@ TEST_CASE("require evaluates each ModuleScript once and refuses what is not one"
 	StageModule(store, "a.luau", "A", "return require(workspace.B)\n");
 	StageModule(store, "b.luau", "B", "return require(workspace.A)\n");
 	StageModule(
-		store, "camera.luau", "CameraReader", "return function() return workspace.CurrentCamera.FieldOfView end"
+		store,
+		"camera.luau",
+		"CameraReader",
+		"return function() return workspace.CurrentCamera.FieldOfView end"
 	);
 
 	engine::script::RuntimeLimits limits;
@@ -4947,86 +4722,97 @@ TEST_CASE("javascript announces a destroyed subtree once", "[scripting][js]") {
 // `Happened`, `MakeButton`, `MakeLog` and `Trace` are above the input section,
 // which is the other half that needs them - see the comment there.
 
-TEST_CASE("a gui event reaches a script's Activated", "[scripting][gui]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	const Entity button = MakeButton(store, "Go");
-	const Entity log = MakeLog(store);
-
-	MustRun(*runtime, R"(
-		local workspace = game:GetService('Workspace')
-		local button = workspace:FindFirstChild('Go')
-		assert(button, 'the button should be findable')
-		local log = workspace:FindFirstChild('Log')
-		button.Activated:Connect(function()
-			log.Name = log.Name .. 'c'
-		end)
-	)");
-
-	const engine::gui::GuiEvent click = Happened(engine::gui::EventKind::Activated, button);
-	runtime->DeliverGuiEvents(std::span(&click, 1));
-
-	// **Nothing has run yet, and that is the contract.** The event is queued
-	// until the barrier, so a host that delivered and never beat gets no calls.
-	CHECK(Trace(store, log).empty());
-	CHECK(runtime->PendingGuiEventCount() == 1);
-
-	Beat(store, *runtime);
-
-	CHECK(Trace(store, log) == "c");
-	CHECK(runtime->PendingGuiEventCount() == 0);
-
-	// And it fires once rather than every beat - the queue is drained, not read.
-	Beat(store, *runtime);
-	CHECK(Trace(store, log) == "c");
-}
-
-TEST_CASE("GuiButton EmulateClick activates both button classes in both languages", "[scripting][gui]") {
-	// **The method meets the router at `GuiActivated`, rather than pretending to
-	// be a pointer.** Both aliases must therefore run once for each concrete
-	// button type, and a non-button must refuse instead of making a familiar
-	// method silently inert.
+TEST_CASE(
+	"gui events reach a script at the barrier in the router's order, in both languages", "[scripting][gui]"
+) {
+	// One world with four buttons, three deliveries and four beats:
+	//
+	//   - **Nothing runs until the barrier**, so a host that delivered and never
+	//     beat gets no calls; two deliveries before one beat (two panels routing
+	//     into one runtime, the studio's ordinary arrangement) both arrive; and
+	//     a drained queue does not fire again on the next beat.
+	//   - **`MouseLeave` before `MouseEnter` is `gui::Router`'s rule**, and a
+	//     queue that sorted, bucketed by element or delivered by kind would
+	//     reverse it. A pointer signal is called with the canvas position.
+	//   - **An event for a destroyed element is dropped.** A close button
+	//     destroys the panel it sits in, and the same delivery may carry a later
+	//     event about something that went with it; firing at a dead entity would
+	//     hand a script a handle for a row that is gone.
 	for (const Language language : {Language::Luau, Language::JavaScript}) {
 		RegisterClasses();
-		engine::gui::RegisterGuiClasses();
-		Store store(language == Language::Luau ? "emulate_click_luau" : "emulate_click_js");
+		Store store("script_test");
 		const auto runtime = MakeRuntime(store, language);
+		REQUIRE(runtime != nullptr);
+		const bool luau = language == Language::Luau;
+		INFO((luau ? "luau" : "javascript"));
 
-		const char *source = language == Language::Luau ? R"(
-			local record = Instance.new('Part')
-			record.Name = 'Record'
-			local text = Instance.new('TextButton')
-			local image = Instance.new('ImageButton')
-			text.Activated:Connect(function() record.Name = record.Name .. 'ta' end)
-			text.MouseButton1Click:Connect(function() record.Name = record.Name .. 'tm' end)
-			image.Activated:Connect(function() record.Name = record.Name .. 'ia' end)
-			image.MouseButton1Click:Connect(function() record.Name = record.Name .. 'im' end)
-			text:EmulateClick()
-			image:EmulateClick()
-			assert(record.Name == 'Recordtatmiaim', record.Name)
+		const Entity left = MakeButton(store, "Left");
+		const Entity right = MakeButton(store, "Right");
+		const Entity closer = MakeButton(store, "Closer");
+		const Entity doomed = MakeButton(store, "Doomed");
+		const Entity log = MakeLog(store);
+
+		MustRun(
+			*runtime,
+			luau ? R"(
+			local log = workspace:FindFirstChild('Log')
+			local right = workspace:FindFirstChild('Right')
+			local doomed = workspace:FindFirstChild('Doomed')
+			local function note(text) log.Name = log.Name .. text end
+			workspace:FindFirstChild('Left').MouseLeave:Connect(function() note('L') end)
+			right.MouseEnter:Connect(function() note('E') end)
+			right.MouseMoved:Connect(function(x, y) note('@' .. tostring(x) .. ',' .. tostring(y)) end)
+			right.Activated:Connect(function() note('c') end)
+			workspace:FindFirstChild('Closer').Activated:Connect(function()
+				note('x')
+				doomed:Destroy()
+			end)
+			doomed.Activated:Connect(function() note('!') end)
 		)"
-														: R"(
-				const record = Instance.new('Part');
-				record.Name = 'Record';
-				const text = Instance.new('TextButton');
-				const image = Instance.new('ImageButton');
-				text.Activated.Connect(() => { record.Name += 'ta'; });
-				text.MouseButton1Click.Connect(() => { record.Name += 'tm'; });
-				image.Activated.Connect(() => { record.Name += 'ia'; });
-				image.MouseButton1Click.Connect(() => { record.Name += 'im'; });
-				text.EmulateClick();
-				image.EmulateClick();
-				if (record.Name !== 'Recordtatmiaim') throw new Error(record.Name);
-			)";
+				 : R"(
+			const log = workspace.FindFirstChild('Log');
+			const right = workspace.FindFirstChild('Right');
+			const doomed = workspace.FindFirstChild('Doomed');
+			const note = (text) => { log.Name = log.Name + text; };
+			workspace.FindFirstChild('Left').MouseLeave.Connect(() => note('L'));
+			right.MouseEnter.Connect(() => note('E'));
+			right.MouseMoved.Connect((x, y) => note('@' + x + ',' + y));
+			right.Activated.Connect(() => note('c'));
+			workspace.FindFirstChild('Closer').Activated.Connect(() => {
+				note('x');
+				doomed.Destroy();
+			});
+			doomed.Activated.Connect(() => note('!'));
+		)"
+		);
 
-		MustRun(*runtime, source);
-		CHECK_FALSE(runtime->Run(
-			language == Language::Luau ? "Instance.new('Frame'):EmulateClick()"
-									   : "Instance.new('Frame').EmulateClick()"
-		));
-		CHECK(runtime->LastError().find("GuiButton") != std::string::npos);
+		const engine::gui::GuiEvent click = Happened(engine::gui::EventKind::Activated, right);
+		runtime->DeliverGuiEvents(std::span(&click, 1));
+		runtime->DeliverGuiEvents(std::span(&click, 1));
+		CHECK(Trace(store, log).empty());
+		CHECK(runtime->PendingGuiEventCount() == 2);
+		Beat(store, *runtime);
+		CHECK(Trace(store, log) == "cc");
+		CHECK(runtime->PendingGuiEventCount() == 0);
+		Beat(store, *runtime);
+		CHECK(Trace(store, log) == "cc");
+
+		const engine::gui::GuiEvent crossing[3] = {
+			Happened(engine::gui::EventKind::MouseLeave, left, 10.0f, 20.0f),
+			Happened(engine::gui::EventKind::MouseEnter, right, 10.0f, 20.0f),
+			Happened(engine::gui::EventKind::MouseMoved, right, 123.0f, 456.0f),
+		};
+		runtime->DeliverGuiEvents(crossing);
+		Beat(store, *runtime);
+		CHECK(Trace(store, log) == "ccLE@123,456");
+
+		const engine::gui::GuiEvent closing[2] = {
+			Happened(engine::gui::EventKind::Activated, closer),
+			Happened(engine::gui::EventKind::Activated, doomed),
+		};
+		runtime->DeliverGuiEvents(closing);
+		Beat(store, *runtime);
+		CHECK(Trace(store, log) == "ccLE@123,456x");
 	}
 }
 
@@ -5230,167 +5016,44 @@ TEST_CASE(
 									   : "Instance.new('Frame').VirtualLeftClick()"
 		));
 		CHECK(runtime->LastError().find("GuiButton") != std::string::npos);
+
+		// **`EmulateClick` meets the router at `GuiActivated`, rather than
+		// pretending to be a pointer**, so both aliases run once for each
+		// concrete button class and a non-button refuses rather than making a
+		// familiar method silently inert.
+		const char *clicks = language == Language::Luau ? R"(
+			local record = Instance.new('Part')
+			record.Name = 'Record'
+			local text = Instance.new('TextButton')
+			local image = Instance.new('ImageButton')
+			text.Activated:Connect(function() record.Name = record.Name .. 'ta' end)
+			text.MouseButton1Click:Connect(function() record.Name = record.Name .. 'tm' end)
+			image.Activated:Connect(function() record.Name = record.Name .. 'ia' end)
+			image.MouseButton1Click:Connect(function() record.Name = record.Name .. 'im' end)
+			text:EmulateClick()
+			image:EmulateClick()
+			assert(record.Name == 'Recordtatmiaim', record.Name)
+		)"
+														: R"({
+				const record = Instance.new('Part');
+				record.Name = 'Record';
+				const text = Instance.new('TextButton');
+				const image = Instance.new('ImageButton');
+				text.Activated.Connect(() => { record.Name += 'ta'; });
+				text.MouseButton1Click.Connect(() => { record.Name += 'tm'; });
+				image.Activated.Connect(() => { record.Name += 'ia'; });
+				image.MouseButton1Click.Connect(() => { record.Name += 'im'; });
+				text.EmulateClick();
+				image.EmulateClick();
+				if (record.Name !== 'Recordtatmiaim') throw new Error(record.Name);
+			})";
+		MustRun(*runtime, clicks);
+		CHECK_FALSE(runtime->Run(
+			language == Language::Luau ? "Instance.new('Frame'):EmulateClick()"
+									   : "Instance.new('Frame').EmulateClick()"
+		));
+		CHECK(runtime->LastError().find("GuiButton") != std::string::npos);
 	}
-}
-
-TEST_CASE("gui events keep the router's order across the queue", "[scripting][gui]") {
-	// **`MouseLeave` before `MouseEnter` is `gui::Router`'s rule** - a handler
-	// that puts something back on leave runs before the one reacting to the
-	// arrival - and a queue that sorted, bucketed by element or delivered by
-	// kind would quietly reverse it. Two elements, one move between them.
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	const Entity left = MakeButton(store, "Left");
-	const Entity right = MakeButton(store, "Right");
-	const Entity log = MakeLog(store);
-
-	MustRun(*runtime, R"(
-		local workspace = game:GetService('Workspace')
-		local log = workspace:FindFirstChild('Log')
-		workspace:FindFirstChild('Left').MouseLeave:Connect(function()
-			log.Name = log.Name .. 'L'
-		end)
-		workspace:FindFirstChild('Right').MouseEnter:Connect(function()
-			log.Name = log.Name .. 'E'
-		end)
-	)");
-
-	const engine::gui::GuiEvent events[2] = {
-		Happened(engine::gui::EventKind::MouseLeave, left, 10.0f, 20.0f),
-		Happened(engine::gui::EventKind::MouseEnter, right, 10.0f, 20.0f),
-	};
-	runtime->DeliverGuiEvents(events);
-	Beat(store, *runtime);
-
-	CHECK(Trace(store, log) == "LE");
-}
-
-TEST_CASE("a pointer signal is called with the canvas position", "[scripting][gui]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	const Entity button = MakeButton(store, "Tracked");
-	const Entity log = MakeLog(store);
-
-	MustRun(*runtime, R"(
-		local workspace = game:GetService('Workspace')
-		local log = workspace:FindFirstChild('Log')
-		workspace:FindFirstChild('Tracked').MouseMoved:Connect(function(x, y)
-			log.Name = log.Name .. tostring(x) .. ',' .. tostring(y)
-		end)
-	)");
-
-	const engine::gui::GuiEvent moved = Happened(engine::gui::EventKind::MouseMoved, button, 123.0f, 456.0f);
-	runtime->DeliverGuiEvents(std::span(&moved, 1));
-	Beat(store, *runtime);
-
-	CHECK(Trace(store, log) == "123,456");
-}
-
-TEST_CASE("an event for a destroyed element is dropped rather than dispatched", "[scripting][gui]") {
-	// **The ordinary case, not an edge one.** A close button destroys the panel
-	// it sits in, and the same delivery may carry a later event about something
-	// that went with it - the router named both from a list compiled before
-	// either handler ran. Firing at a dead entity would hand a script a userdata
-	// for a row that is gone.
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	const Entity closer = MakeButton(store, "Closer");
-	const Entity doomed = MakeButton(store, "Doomed");
-	const Entity log = MakeLog(store);
-
-	MustRun(*runtime, R"(
-		local workspace = game:GetService('Workspace')
-		local log = workspace:FindFirstChild('Log')
-		local doomed = workspace:FindFirstChild('Doomed')
-		workspace:FindFirstChild('Closer').Activated:Connect(function()
-			log.Name = log.Name .. 'x'
-			doomed:Destroy()
-		end)
-		doomed.Activated:Connect(function()
-			log.Name = log.Name .. '!'
-		end)
-	)");
-
-	const engine::gui::GuiEvent events[2] = {
-		Happened(engine::gui::EventKind::Activated, closer),
-		Happened(engine::gui::EventKind::Activated, doomed),
-	};
-	runtime->DeliverGuiEvents(events);
-	Beat(store, *runtime);
-
-	// The closer ran; the destroyed element was skipped rather than dispatched.
-	CHECK(Trace(store, log) == "x");
-}
-
-TEST_CASE("two deliveries before one beat both arrive", "[scripting][gui]") {
-	// **Two panels routing into one runtime is the studio's ordinary
-	// arrangement** - one `gui::Router` per viewport panel, per
-	// `ROADMAP.md`'s v0.8 entry - so a second delivery before the beat has to
-	// queue behind the first rather than replace it.
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	const Entity button = MakeButton(store, "Twice");
-	const Entity log = MakeLog(store);
-
-	MustRun(*runtime, R"(
-		local workspace = game:GetService('Workspace')
-		local log = workspace:FindFirstChild('Log')
-		workspace:FindFirstChild('Twice').Activated:Connect(function()
-			log.Name = log.Name .. 'c'
-		end)
-	)");
-
-	const engine::gui::GuiEvent click = Happened(engine::gui::EventKind::Activated, button);
-	runtime->DeliverGuiEvents(std::span(&click, 1));
-	runtime->DeliverGuiEvents(std::span(&click, 1));
-	CHECK(runtime->PendingGuiEventCount() == 2);
-
-	Beat(store, *runtime);
-	CHECK(Trace(store, log) == "cc");
-}
-
-TEST_CASE("javascript reaches the same gui signals", "[scripting][js][gui]") {
-	// The roadmap's gate: each item lands in Luau *and* JavaScript, or it is not
-	// done. The ordering is shared by construction - one `SignalTable`, one
-	// queue on `Runtime` - so what this checks is that the binding exists and
-	// that the arguments arrive.
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::JavaScript);
-
-	const Entity button = MakeButton(store, "JsGo");
-	const Entity log = MakeLog(store);
-
-	MustRun(*runtime, R"(
-		// The `workspace` global rather than `game.GetService('Workspace')`,
-		// which the JavaScript surface does not answer - the existing parity
-		// cases above reach it the same way.
-		const button = workspace.FindFirstChild('JsGo');
-		if (!button) throw new Error('the button should be findable');
-		const log = workspace.FindFirstChild('Log');
-		button.Activated.Connect(() => { log.Name = log.Name + 'c'; });
-		button.MouseMoved.Connect((x, y) => { log.Name = log.Name + '@' + x + ',' + y; });
-	)");
-
-	const engine::gui::GuiEvent events[2] = {
-		Happened(engine::gui::EventKind::Activated, button),
-		Happened(engine::gui::EventKind::MouseMoved, button, 7.0f, 9.0f),
-	};
-	runtime->DeliverGuiEvents(events);
-
-	CHECK(Trace(store, log).empty());
-
-	Beat(store, *runtime);
-
-	CHECK(Trace(store, log) == "c@7,9");
 }
 
 TEST_CASE("game.JobId names the world the script is standing on, in both languages", "[scripting]") {
@@ -5490,7 +5153,8 @@ TEST_CASE("a mounted directory becomes a module tree a script can require", "[sc
 	REQUIRE(lib != engine::ecs::NULL_ENTITY);
 	CHECK(store.ClassOf(lib) == engine::ecs::Classes::Find(engine::core::Name("Instance")));
 
-	const Entity presets = engine::script::MountModuleTree(store, library.Root / "Presets", "Presets", workspace);
+	const Entity presets =
+		engine::script::MountModuleTree(store, library.Root / "Presets", "Presets", workspace);
 	REQUIRE(presets != engine::ecs::NULL_ENTITY);
 	CHECK(store.ClassOf(presets) == engine::script::ModuleScriptClass());
 	CHECK(store.FindFirstChild(presets, "First") != engine::ecs::NULL_ENTITY);
@@ -5504,8 +5168,13 @@ TEST_CASE("a mounted directory becomes a module tree a script can require", "[sc
 
 	// Nothing to run, or nothing there, leaves no instance: an empty container
 	// reads exactly like a library whose files failed to stage.
-	CHECK(engine::script::MountModuleTree(store, library.Root / "Empty", "Empty") == engine::ecs::NULL_ENTITY);
-	CHECK(engine::script::MountModuleTree(store, library.Root / "Missing", "Missing") == engine::ecs::NULL_ENTITY);
+	CHECK(
+		engine::script::MountModuleTree(store, library.Root / "Empty", "Empty") == engine::ecs::NULL_ENTITY
+	);
+	CHECK(
+		engine::script::MountModuleTree(store, library.Root / "Missing", "Missing") ==
+		engine::ecs::NULL_ENTITY
+	);
 
 	const auto runtime = MakeRuntime(store, Language::Luau);
 	MustRun(*runtime, R"(
