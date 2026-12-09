@@ -2673,6 +2673,16 @@ persistent-manifold-bench samples="5":
     cmake --build --preset bench --target benchrunner bench_physics
     ./.cache/build/bench/tools/benchrunner --build .cache/build/bench --filter engine.physics.bench.narrowphase --all --samples {{samples}}
 
+# What a cloth step costs under XPBD and VBD (with and without offset self
+# contact, on the job system and serial) for 32 x 32 and 64 x 64 lattices at 4
+# substeps of 3 iterations, against cloth-contact.md's estimates.
+[group('bench')]
+[doc("Measure cloth steps under XPBD and VBD.")]
+cloth-solver-bench samples="5":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_deform
+    ./.cache/build/bench/bench/bench_deform --suite engine.deform.bench.cloth-solvers --samples {{samples}}
+
 # Compare candidate counts and stage costs for the deterministic 4,000-body pile.
 [group('bench-physics')]
 [doc("Compare candidate counts and stage costs for the deterministic 4,000-body pile.")]

@@ -92,9 +92,14 @@ namespace engine::deform {
 		// Self contact is searched this many contact radii around each feature.
 		constexpr float QUERY_RADII = 2.0f;
 		// Particles per pooled range when a colour is solved on the job system,
-		// and the fewest a colour must hold to be worth handing over.
+		// and the fewest a colour must hold to be handed over. Measured in
+		// `engine.deform.bench.cloth-solvers` (bench preset, 24 logical
+		// processors, 4 substeps of 3 iterations): a 64 x 64 lattice (colours
+		// of about 300) took 33 ms a step dispatched against 18 ms inline, the
+		// wake cost of some two hundred small batches a step outweighing the
+		// work; a 128 x 128 one (colours of about 1300) took 59 ms against 72.
 		constexpr size_t COLOUR_GRAIN = 64;
-		constexpr size_t COLOUR_MINIMUM = 512;
+		constexpr size_t COLOUR_MINIMUM = 1024;
 
 		// A symmetric 3x3: a particle's Hessian.
 		struct Symmetric {

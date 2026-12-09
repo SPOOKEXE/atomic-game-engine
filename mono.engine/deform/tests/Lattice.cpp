@@ -627,15 +627,16 @@ TEST_CASE("under VBD two towels wrung together never pass through each other", "
 	CHECK(vbd.Stretch < 0.1f);
 }
 
-TEST_CASE("under VBD two runs agree, on one thread or on the job system", "[deform]") {
-	// A 100 x 100 sheet (colours of about 800 particles, past the job
+TEST_CASE("under VBD two runs agree, on one thread or on the job system", "[deform][slow]") {
+	// A 128 x 128 sheet (colours of about 1300 particles, past the job
 	// system's floor) draped on a ball with self contact: a colour reads only
 	// committed positions, so how its particles are split between threads
 	// changes nothing.
-	auto run = [] {
+	uint32_t threads = 0;
+	auto run = [&threads] {
 		ParticleSystem system;
 		LatticeShape shape;
-		shape.Columns = shape.Rows = 100;
+		shape.Columns = shape.Rows = 128;
 		shape.Width = shape.Height = 6.0f;
 		shape.Elasticity = 0.1f;
 		shape.Frame = CFrame(Vector3(0, 3.2f, 0)) * CFrame::FromAxisAngle(Vector3(1, 0, 0), -3.14159265f / 2);
@@ -650,6 +651,7 @@ TEST_CASE("under VBD two runs agree, on one thread or on the job system", "[defo
 		settings.Iterations = 2;
 		for (int i = 0; i < 2; ++i)
 			system.Step(1.0f / 60.0f, settings, std::span(&ball, 1));
+		threads = engine::parallel::Jobs::LastBatch().Participants;
 		return system.Positions;
 	};
 	engine::parallel::Jobs::Start(4);
@@ -657,6 +659,8 @@ TEST_CASE("under VBD two runs agree, on one thread or on the job system", "[defo
 	const auto serial = run();
 	engine::parallel::SetForceSerialCompute(false);
 	const auto pooled = run();
+	// The last colour was handed to the pool.
+	CHECK(threads > 1);
 	const auto again = run();
 	engine::parallel::Jobs::Stop();
 	CHECK(pooled == serial);
