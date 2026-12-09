@@ -452,3 +452,14 @@ release. The entities stay the only saved and replicated graph: the mirror is
 rebuilt per check or per gesture and dropped after, and every result is
 written back to elements, the canvas pan or link instances. A press only
 becomes a gesture after it travels, so clicks on ports still reach scripts.
+
+## `ViewportFrame.PhysicsEnabled` is a tag that `scene` reads by name
+
+The property is the `gui.ViewportPhysicsEnabled` tag (`Components.hpp`), so it
+saves, replicates and is scriptable like any authored `gui.` component. This
+module does not link `scene`, and `scene` does not link this module, so
+`scene::SyncWorldMembership` finds the tag by its registered name
+(`scene::VIEWPORT_PHYSICS_COMPONENT`) and derives `scene::PhysicsRoot` from it.
+Renaming the tag breaks that silently; the physics-roots tests in `game` catch
+it. The property draws nothing, so the compile signature does not cover it.
+See `mono.engine/physics/AGENTS.md`, "One physics world per physics root".

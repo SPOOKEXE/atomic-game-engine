@@ -692,6 +692,88 @@ convex shapes, which is in the list below.
 - **A cross-world rider is not released here.** At the stand-in's flat sheet
   it is held at the throat's edge, and `script`'s `wormhole.transfer` seals it.
 
+## One physics world per physics root
+
+A world has one physics scene per physics root (`scene::PhysicsRoot`):
+`Workspace`, and each `ViewportFrame` whose `PhysicsEnabled` property is true.
+`scene::SyncWorldMembership` keeps the markers. It puts `PhysicsRoot` on the
+roots and `PhysicsRootMember{Root}` on every instance below a physics-enabled
+frame (the nearest one wins). Workspace's bodies carry no member row, so a world
+without such a frame has the same archetypes it had before roots existed. A row
+that is `OutsideWorld` and has no member row is inert (`scene::PhysicsInert`).
+
+**Each root owns all of its state.** Workspace's state is the resources it
+always was: `PhysicsWorld`, `PhysicsWorkBudget`, `JointState`. A frame root's
+state is one `PhysicsRootState` in `PhysicsRootWorlds` (`src/RootScope.hpp`):
+its own `PhysicsWorld` (indexes, pairs, manifolds, islands, solver arrays,
+resting list, weld poses), its own budget, and its own joint anchors.
+`SyncPhysicsRoots` adds a fresh entry when a frame becomes a root and drops the
+entry when it stops being one, logging both. A snapshot carries none of it.
+Sleep is a body's `Motion` taken away plus a record in its root's world, so a
+body whose root changes (moved between roots, or its frame toggled off and on)
+gets its `Motion` back from `SyncWorldMembership` and arrives awake. Without
+that it would sit in the new world as static geometry.
+
+**Every stage takes a `PhysicsScope`.** The scope names the root and points at
+that root's state. A stage narrows each walk with `Scoped` (per archetype) and,
+for a frame root, `InScopeRow` (per row, because all frame roots share the
+member tag). A stage reads and writes only its own root's state and rows. The
+overloads without a scope run Workspace's root, so a direct call, a test or a
+benchmark works as before.
+
+Refuse:
+
+- **A stage that reaches `PreparedWorldMutable` or the budget resource
+  directly.** It must use `scope.World` and `scope.Budget`. The store lookup
+  always gives Workspace's state, and a frame root would then write
+  Workspace's arrays.
+- **A walk that keeps `Without<OutsideWorld>` alone.** Workspace's filter is
+  `Without<OutsideWorld, PhysicsRootMember>`, so that a physics-enabled frame
+  inside Workspace keeps its bodies out of Workspace's world.
+- **A joint or weld that joins two roots.** `SolveRigidJoints` and
+  `SolveConstraintJoints` refuse it and report it once per joint
+  (`ReportCrossRootJoint`). A row joining a simulated part to an inert one is
+  refused without a report, as a part in storage always was.
+
+**Stepping.** `physics.simulation` and `physics.contacts` run Workspace's root
+first, then each frame root in entity id order, for every physics step the
+world's clock owes. The clock and gravity are shared, read-only configuration.
+A frame root's budget takes Workspace's limits each tick and counts its own
+work. The moving-body window and the joint cap apply only to Workspace. A frame
+root that runs out of budget stops stepping and logs why; Workspace goes on.
+Observation records are Workspace's only.
+
+**Queries.** `RaycastFilter::Root` and the `root` argument of `OverlapBox`,
+`OverlapOrientedBox`, `OverlapSphere` and `ShapeCast` pick the world to ask.
+Null or Workspace asks Workspace's world, so every existing caller (scripts,
+characters, cameras) still asks Workspace. `PhysicsWorldOfRoot` reads one
+root's world. `BodyMotion.hpp` wakes a body in the world of its own root.
+
+**Cost of one root.** With no physics-enabled frame, the only additions are one
+more `Without` term per walk (decided per archetype, so free per row), one
+`PhysicsRoot` count per tick in `SyncPhysicsRoots`, and a scope made per stage.
+The budget pointer is now resolved once per stage instead of once per charge.
+Measured in the `bench` preset (`engine.physics.bench.stepping`, best of four
+interleaved runs, before and after the change): a tick of 1000 stacked bodies
+took 53.3 µs both times, and 4000 stacked bodies 222 µs before and 229 µs
+after, inside the run-to-run spread on a loaded machine. Queries and the
+stage-only cases moved by less than 5 percent either way.
+
+**What stays shared, and what separate processes or threads would need.** The
+stages share the `ecs::Store`: each root reads its own rows, but the rows live
+in one store, and `Publish` writes `Motion` and change marks to it. Gravity, the
+clock and the work limits are shared read-only configuration. `scene::
+CollisionShapes` (baked hulls and meshes) is shared and read-only during a step.
+To step roots on threads, the structural writes in `Publish` (taking `Motion`
+away from a sleeper, giving it back on wake) and `MarkChangedWhere` must be
+deferred and applied on the owner thread after the roots join. The parallel
+jobs inside each stage would also need their own pools or a pool that nests. To
+step a root in another process, that process needs a copy of the root's rows
+(transforms, colliders, bodies, joints, attachments) and the baked shapes it
+names, and it must send back transforms, motions and contact events. The
+per-root state already has no pointer into another root's state, so it can
+move as it is.
+
 ## Not here yet, so do not add half of one
 
 **An empty manifold list now means nothing touched.** It did not always: while
