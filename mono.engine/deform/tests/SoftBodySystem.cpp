@@ -925,3 +925,123 @@ TEST_CASE("a MeshCloth with a proxy edge simulates fewer particles and draws its
 			);
 	CHECK(widest < 0.25f);
 }
+
+TEST_CASE("cloth pinched in a fold of its Body lies on the middle of the fold", "[deform]") {
+	// The Body: two unit spheres in one mesh, labelled 1 and 2 in attribute
+	// 0's fourth component, closing from 0.4 apart to overlapping 0.1 (a
+	// skinning crease). A sheet hangs between them. Pushed out of one sphere a
+	// particle would land inside the other and back, each substep; in the
+	// crease it lies on the middle instead.
+	ecs::Store store{"pinch"};
+	scene::EnsureClassTree();
+	scene::RegisterSceneClasses();
+	const int columns = 24, rows = 12;
+	auto spheres = [&](float gap) {
+		std::vector<Vector3> positions;
+		for (const float side : {-1.0f, 1.0f})
+			for (int r = 0; r <= rows; ++r)
+				for (int c = 0; c <= columns; ++c) {
+					const float theta = 3.14159265f * float(r) / rows, phi = 6.2831853f * float(c) / columns;
+					positions.push_back(
+						Vector3(side * (1.0f + gap * 0.5f), 10, 0) +
+						Vector3(
+							std::sin(theta) * std::cos(phi), std::cos(theta), std::sin(theta) * std::sin(phi)
+						)
+					);
+				}
+		return positions;
+	};
+	scene::EditableMeshGeometry geometry;
+	geometry.Positions = spheres(0.4f);
+	const uint32_t stride = uint32_t(columns + 1), half = uint32_t((rows + 1) * stride);
+	for (uint32_t s = 0; s < 2; ++s)
+		for (int r = 0; r < rows; ++r)
+			for (int c = 0; c < columns; ++c) {
+				const uint32_t a = s * half + uint32_t(r) * stride + uint32_t(c);
+				geometry.Indices.insert(
+					geometry.Indices.end(), {a, a + stride, a + 1, a + 1, a + stride, a + stride + 1}
+				);
+			}
+	const size_t count = geometry.Positions.size();
+	geometry.Normals.assign(count, Vector3(0, 1, 0));
+	geometry.UVs.assign(count, core::Vector2());
+	geometry.Colours.assign(count, core::Color3(1, 1, 1));
+	geometry.Alphas.assign(count, 1.0f);
+	geometry.Attributes[0].resize(count);
+	for (size_t v = 0; v < count; ++v)
+		geometry.Attributes[0][v] = {0, 0, 0, v < half ? 1.0f : 2.0f};
+	const ecs::Entity bodyMesh = store.CreateInstance(ecs::Classes::Find(core::Name("EditableMesh")));
+	REQUIRE(scene::ReplaceEditableMesh(store, bodyMesh, geometry) == scene::EditableMeshCommit::Applied);
+	const ecs::Entity body = store.CreateInstance(ecs::Classes::Find(core::Name("MeshPart")));
+	store.GetMutable<scene::Visual>(body)->Mesh = scene::EditableMeshContentName(store, bodyMesh);
+	store.GetMutable<scene::Collider>(body)->Trigger = true;
+	// Fitted unscaled at the box's own centre, so its mesh positions are world
+	// positions.
+	store.Set(bodyMesh, scene::EditableMeshFit{Vector3(-3, 7, -3), Vector3(3, 13, 3)});
+	store.GetMutable<scene::Transform>(body)->Frame = core::CFrame(Vector3(0, 10, 0));
+	store.GetMutable<scene::Bounds>(body)->HalfExtent = Vector3(3, 3, 3);
+
+	// A 0.8 square sheet in the YZ plane between the spheres.
+	const ecs::Entity sheetMesh = store.CreateInstance(ecs::Classes::Find(core::Name("EditableMesh")));
+	scene::EditableMeshGeometry sheet;
+	for (int y = 0; y < 9; ++y)
+		for (int z = 0; z < 9; ++z)
+			sheet.Positions.push_back(Vector3(0, -0.4f + y * 0.1f, -0.4f + z * 0.1f));
+	for (int y = 0; y < 8; ++y)
+		for (int z = 0; z < 8; ++z) {
+			const uint32_t a = uint32_t(y * 9 + z);
+			sheet.Indices.insert(sheet.Indices.end(), {a, a + 1, a + 9, a + 1, a + 10, a + 9});
+		}
+	sheet.Normals.assign(81, Vector3(1, 0, 0));
+	sheet.UVs.assign(81, core::Vector2());
+	sheet.Colours.assign(81, core::Color3(1, 1, 1));
+	sheet.Alphas.assign(81, 1.0f);
+	REQUIRE(scene::ReplaceEditableMesh(store, sheetMesh, sheet) == scene::EditableMeshCommit::Applied);
+	const ecs::Entity part = store.CreateInstance(ecs::Classes::Find(core::Name("MeshPart")));
+	store.GetMutable<scene::Visual>(part)->Mesh = scene::EditableMeshContentName(store, sheetMesh);
+	store.GetMutable<scene::Transform>(part)->Frame = core::CFrame(Vector3(0, 10, 0));
+	store.GetMutable<scene::Bounds>(part)->HalfExtent = Vector3(0.01f, 0.4f, 0.4f);
+	store.GetMutable<scene::Collider>(part)->Trigger = true;
+	const ecs::Entity cloth = store.CreateInstance(scene::MeshClothClass());
+	store.SetParent(cloth, part);
+	auto *row = store.GetMutable<scene::MeshCloth>(cloth);
+	row->Body = body;
+	row->RegionAttribute = 0;
+	row->Thickness = 0.02f;
+	row->Gravity = Vector3();
+	row->Substeps = 8;
+	// Its top and bottom rows held, outside where the spheres meet.
+	for (const float y : {-0.4f, 0.4f})
+		for (int z = 0; z < 9; ++z) {
+			const ecs::Entity pin = store.CreateInstance(scene::ClothPinClass());
+			store.SetParent(pin, cloth);
+			store.GetMutable<scene::ClothPin>(pin)->Center = Vector3(0, y, -0.4f + z * 0.1f);
+			store.GetMutable<scene::ClothPin>(pin)->Radius = 0.03f;
+		}
+
+	float deepest = 0.0f, widest = 0.0f;
+	for (int i = 0; i < 120; ++i) {
+		const float gap = std::max(0.4f - 0.5f * float(i) / 60.0f, -0.1f);
+		const std::vector<Vector3> moved = spheres(gap);
+		REQUIRE(
+			scene::SetEditableVertexStream(
+				store, bodyMesh, scene::EditableVertexStream::Position, std::as_bytes(std::span(moved))
+			)
+		);
+		deform::StepSoftBodies(store, 1.0f / 60.0f, false);
+		if (i < 90) continue;
+		const auto drawn = deform::DeformedVertices(store, cloth);
+		REQUIRE(drawn);
+		for (const Vector3 &p : *drawn) {
+			widest = std::max(widest, std::abs(p.X));
+			for (const float side : {-1.0f, 1.0f}) {
+				const float depth =
+					1.0f - std::sqrt((p - Vector3(side * (1.0f + gap * 0.5f), 10, 0)).MagnitudeSquared());
+				deepest = std::max(deepest, depth);
+			}
+		}
+	}
+	// Overlapping 0.1, the middle is 0.05 inside each, and every particle is on it.
+	CHECK(deepest <= 0.05f + 2e-3f);
+	CHECK(widest <= 0.02f);
+}
