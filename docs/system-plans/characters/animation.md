@@ -96,7 +96,8 @@ track.IsPlaying, track.WeightCurrent, track.WeightTarget, track.FadeTime
 
 Priority order is `Core < Idle < Movement < Action < Override`. Within a priority, weights normalise; a higher priority overrides a
 lower one per bone in proportion to its weight. Interrupting a fade starts the
-new fade from the current composite weight, not the previous endpoint.
+new fade from the current composite weight, not the previous endpoint; a track
+played again after it stopped or finished fades in from zero.
 
 ### Markers
 
@@ -105,7 +106,9 @@ Markers and scalar curves live in the clip's AAN data; `AnimationBuffer`
 `advance-animation-tracks` traverses each playing track over the tick:
 
 - forward, reverse, looping and multi-loop steps each define exactly which
-  occurrences were crossed: `(from, to]` going forward, `[to, from)` going back
+  occurrences were crossed: `(from, to]` going forward, `[to, from)` going back;
+  the step that first leaves the clip's start also reports a marker at time
+  zero (`Land`'s footstep)
 - each crossed occurrence is reported once with its loop index; a marker at the
   loop boundary fires once per loop
 - a seek (`TimePosition =`) is silent

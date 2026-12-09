@@ -451,3 +451,45 @@ TEST_CASE("tracks in one sync group follow the heaviest track's phase", "[scene]
 	CHECK(Step(store, 0.3f).empty());
 	CHECK(store.Get<AnimationTrack>(follower)->TimePosition == Catch::Approx(1.8f));
 }
+
+// The default `Land` clip puts its footstep at time zero, so the step that
+// leaves the start has to report it; a looped clip's wrap reports it after.
+TEST_CASE("a marker at a clip's start fires as the track leaves it", "[scene][animation]") {
+	RegisterSceneClasses();
+	Store store("animation_test.start-marker");
+	using Kind = AnimationEventKind;
+	const TimedRig land = MakeTimedRig(store, "animation_test.start.land", 0.5f, {{Name("Footstep"), 0.0f}});
+	(void)MakeTrack(store, land, false, 1.0f);
+	CHECK(Step(store, 0.1f) == decltype(Step(store, 0.0f)){{Kind::MarkerReached, "Footstep", 0}});
+	CHECK(Step(store, 0.1f).empty());
+
+	Store looping("animation_test.start-marker.looped");
+	const TimedRig walk =
+		MakeTimedRig(looping, "animation_test.start.walk", 1.0f, {{Name("Footstep"), 0.0f}});
+	(void)MakeTrack(looping, walk, true, 1.0f);
+	CHECK(Step(looping, 0.5f) == decltype(Step(looping, 0.0f)){{Kind::MarkerReached, "Footstep", 0}});
+	CHECK(
+		Step(looping, 0.6f) ==
+		decltype(Step(store, 0.0f)){{Kind::DidLoop, "", 1}, {Kind::MarkerReached, "Footstep", 1}}
+	);
+}
+
+// `Animate` plays the unlooped `Jump` on every jump; a replay after the clip
+// ended at full weight must fade in again, not pop.
+TEST_CASE("a track replayed after it finished fades in from zero", "[scene][animation]") {
+	RegisterSceneClasses();
+	Store store("animation_test.replay");
+	const TimedRig jump = MakeTimedRig(store, "animation_test.replay.jump", 0.5f, {});
+	const Entity track = MakeTrack(store, jump, false, 1.0f);
+	(void)Step(store, 1.0f);
+	REQUIRE_FALSE(store.Get<AnimationTrack>(track)->Playing);
+	REQUIRE(engine::scene::PlayAnimationTrack(store, track, 0.4f, 1.0f, 1.0f));
+	(void)Step(store, 0.1f);
+	CHECK(store.Get<AnimationTrack>(track)->Weight == Catch::Approx(0.25f));
+
+	// A stopping track played again fades from where it is.
+	REQUIRE(engine::scene::StopAnimationTrack(store, track, 1.0f));
+	(void)Step(store, 0.1f);
+	REQUIRE(engine::scene::PlayAnimationTrack(store, track, 1.0f, 1.0f, 1.0f));
+	CHECK(store.Get<AnimationTrack>(track)->Weight == Catch::Approx(0.15f));
+}

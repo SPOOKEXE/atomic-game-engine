@@ -318,7 +318,8 @@ namespace engine::scene {
 
 	// Starts or retargets a track the way Roblox's `AnimationTrack:Play` does.
 	// A track that was not playing, or was stopping, restarts at time zero with
-	// its loop count cleared; a playing one keeps its time.
+	// its loop count cleared; a playing one keeps its time. A track that was
+	// not playing fades in from weight zero, a stopping one from its weight.
 	// @return `false` when the entity is not a track.
 	bool PlayAnimationTrack(ecs::Store &store, ecs::Entity track, float fadeTime, float weight, float speed);
 
@@ -432,7 +433,8 @@ namespace engine::scene {
 	// A track whose clip timeline is known wraps or ends here: a looped head
 	// stays within [0, Length) and counts each wrap, an unlooped one stops at
 	// either end. Every marker occurrence the head crosses this tick is
-	// reported once, forward or reverse and across several wraps, and a write
+	// reported once, forward or reverse and across several wraps (a marker at
+	// time zero when the head first leaves the clip's start), and a write
 	// to `TimePosition` between ticks moves the head without reporting what it
 	// skipped. Tracks sharing a sync group under one animator follow the
 	// playing track with the highest weight (ties to the lower entity), taking

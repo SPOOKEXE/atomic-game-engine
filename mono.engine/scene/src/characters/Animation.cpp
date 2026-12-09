@@ -58,7 +58,8 @@ namespace engine::scene {
 		// the direction of travel, each wrap, and an unlooped track's end.
 		// `from` is already inside the clip. Occurrences in (from, to] going
 		// forward and [to, from) going back, so consecutive steps never report
-		// one twice.
+		// one twice. A head leaving the clip's start on its first loop also
+		// reports a marker at time zero, which no earlier step can have reached.
 		void TravelTrack(
 			AnimationTrack &next,
 			ecs::Entity entity,
@@ -69,11 +70,15 @@ namespace engine::scene {
 		) {
 			const float length = timeline.Duration;
 			const bool forward = to >= from;
+			const bool leavesStart = forward && to > from && from == 0.0f && next.LoopCount == 0;
+			const auto ahead = [&](float at, float end) {
+				return (at > from || (leavesStart && at == 0.0f)) && at <= end;
+			};
 			if (!next.Looped) {
 				const float end = std::clamp(to, 0.0f, length);
 				for (const ClipMarker &marker : timeline.Markers) {
-					const bool crossed = forward ? marker.Time > from && marker.Time <= end
-												 : marker.Time >= end && marker.Time < from;
+					const bool crossed =
+						forward ? ahead(marker.Time, end) : marker.Time >= end && marker.Time < from;
 					if (crossed) {
 						ReportTrackEvent(
 							events, entity, AnimationEventKind::MarkerReached, marker.Name, next.LoopCount
@@ -117,7 +122,7 @@ namespace engine::scene {
 				const float base = static_cast<float>(cycle) * length;
 				const auto visit = [&](const ClipMarker &marker) {
 					const float at = base + marker.Time;
-					const bool crossed = forward ? at > from && at <= to : at >= to && at < from;
+					const bool crossed = forward ? ahead(at, to) : at >= to && at < from;
 					if (crossed) {
 						ReportTrackEvent(
 							events, entity, AnimationEventKind::MarkerReached, marker.Name, loopOf(cycle)
@@ -289,6 +294,12 @@ namespace engine::scene {
 		if (!next.Playing || next.Stopping) {
 			next.TimePosition = 0.0f;
 			next.LoopCount = 0;
+		}
+		// A track that is not playing draws nothing, so it fades in from zero
+		// even when it ended at full weight. A stopping one fades from where
+		// it is.
+		if (!next.Playing) {
+			next.Weight = 0.0f;
 		}
 		next.Playing = true;
 		next.Stopping = false;
