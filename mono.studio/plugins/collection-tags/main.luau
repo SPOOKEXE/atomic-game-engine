@@ -889,7 +889,7 @@ local function render()
 	local chosen = selected()
 	status.Text = if state.message ~= ""
 		then state.message
-		else `{#tags} tags, {#chosen} selected`
+		else `{#tags} {if #tags == 1 then "tag" else "tags"}, {#chosen} selected`
 	renderList(tags, chosen)
 	renderDetail(tags)
 end

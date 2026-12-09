@@ -197,9 +197,12 @@ namespace engine::ui {
 			const std::array<gui::ShapedGlyph, 1> one{glyph};
 			const std::vector<render::ShapedAtlasGlyph> resolved =
 				cache.Atlas.Resolve(fonts, one, ++cache.Use);
-			if (resolved.empty() || !resolved.front().Present) return nullptr;
+			if (resolved.empty()) return nullptr;
 			const render::ShapedAtlasGlyph source = resolved.front();
-			if (source.Width == 0 || source.Height == 0) {
+			// A glyph with no coverage, such as a space, is kept as an invisible
+			// entry: it advances the pen and draws nothing, as the renderer's
+			// interface mesh treats it.
+			if (!source.Present || source.Width == 0 || source.Height == 0) {
 				return &cache.Entries.emplace(key, CachedGlyph{.Glyph = source}).first->second;
 			}
 			uint16_t destinationX = 0;
@@ -1259,16 +1262,15 @@ namespace engine::ui {
 						gui::ShapedLine{
 							.GlyphCount = static_cast<uint32_t>(command.Shaping.Glyphs.size()),
 							.Advance = command.Shaping.Advance,
+							.Ascent = static_cast<float>(command.TextSize),
 						}
 					);
 				}
-				const auto heightOf = [&](const gui::ShapedLine &line) {
-					return std::max(line.Ascent + line.Descent, static_cast<float>(command.TextSize)) *
-						   space.Scale * std::max(command.LineHeight, 0.0f);
-				};
-				float blockHeight = 0.0f;
-				for (const gui::ShapedLine &line : lines)
-					blockHeight += heightOf(line);
+				// `ShapedLine::Baseline` is the line's top within the block, so the
+				// block ends at the last line's top plus its height. Same placement
+				// as the renderer's interface mesh and the reference raster.
+				const float blockHeight =
+					(lines.back().Baseline + lines.back().Ascent + lines.back().Descent) * space.Scale;
 				float top = min.y;
 				if (command.YAlignment == TextYAlignment::Center) {
 					top += (max.y - min.y - blockHeight) * 0.5f;
@@ -1296,12 +1298,7 @@ namespace engine::ui {
 						} else if (command.XAlignment == TextXAlignment::Right) {
 							originX = max.x - line.Advance * space.Scale;
 						}
-						float preceding = 0.0f;
-						for (const gui::ShapedLine &before : lines) {
-							if (&before == &line) break;
-							preceding += heightOf(before);
-						}
-						const float baseline = top + preceding + line.Baseline * space.Scale;
+						const float baseline = top + (line.Baseline + line.Ascent) * space.Scale;
 						if (cached == nullptr) {
 							const ImVec2 mark{
 								originX + glyph.X * space.Scale + offset.x,

@@ -552,6 +552,55 @@ TEST_CASE("the studio painter emits package glyph ids into custom atlas quads", 
 	CHECK(target->VtxBuffer[0].pos.x < target->VtxBuffer[target->VtxBuffer.Size - 1].pos.x);
 }
 
+TEST_CASE(
+	"the studio painter sets top-aligned text below its box top and draws nothing for a space",
+	"[ui][guipainter][text]"
+) {
+	const ImGuiContextScope context;
+	const std::filesystem::path fontPath = engine::core::Paths::Fonts() / "Inter.ttf";
+	if (!std::filesystem::exists(fontPath)) {
+		SUCCEED("no staged font package");
+		return;
+	}
+
+	const engine::gui::FontPackage package = StagedFontPackage();
+	// Laid out as the compiler lays out a label, so glyphs carry their size and
+	// the result carries its line.
+	const engine::gui::ShapedText shaped = engine::gui::LayoutText(
+		package,
+		{.Text = "A V", .Role = engine::gui::FontFace::Regular, .PixelSize = 18.0f},
+		200.0f,
+		false,
+		engine::gui::TextTruncate::None
+	);
+	REQUIRE(shaped.Status == engine::gui::TextShapeStatus::Ok);
+	REQUIRE(shaped.Glyphs.size() == 3);
+	REQUIRE(shaped.Lines.size() == 1);
+
+	ImDrawList *target = ImGui::GetBackgroundDrawList();
+	engine::gui::DrawList list;
+	auto command = Command(engine::gui::DrawKind::Text);
+	command.Text = "A V";
+	command.TextSize = 18;
+	command.StrokeTransparency = 1.0f;
+	command.XAlignment = engine::gui::TextXAlignment::Left;
+	command.YAlignment = engine::gui::TextYAlignment::Top;
+	command.Shaping = shaped;
+	list.Commands.push_back(command);
+	engine::ui::ImageSource images;
+	images.Fonts = &package;
+	CHECK(engine::ui::PaintGui(list, target, {}, images) == 1);
+
+	// Two glyph quads: the space adds no missing-glyph rectangle.
+	CHECK(target->VtxBuffer.Size == 8);
+	// The pen's baseline is the line's top plus its ascent, so no glyph rises
+	// above the box and none falls past one line below it.
+	for (int index = 0; index < target->VtxBuffer.Size; index++) {
+		CHECK(target->VtxBuffer[index].pos.y >= command.Bounds.Min.Y - 0.5f);
+		CHECK(target->VtxBuffer[index].pos.y <= command.Bounds.Min.Y + 18.0f * 1.5f);
+	}
+}
+
 TEST_CASE("the shaped glyph atlas stays fixed while studio paint records", "[ui][guipainter][text]") {
 	const ImGuiContextScope context;
 	const std::filesystem::path fontPath = engine::core::Paths::Fonts() / "Inter.ttf";
