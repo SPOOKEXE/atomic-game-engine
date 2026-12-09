@@ -9,6 +9,7 @@
 #include <engine/game/Values.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Pipeline.hpp>
+#include <engine/physics/Query.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
@@ -20,6 +21,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <array>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -285,4 +287,37 @@ TEST_CASE("two physics roots step without touching each other's state", "[game][
 		CHECK(alone[tick] == beside[tick]);
 	}
 	CHECK(alone.back().Y == Catch::Approx(1.0f).margin(0.1f));
+}
+
+TEST_CASE("a raycast hits only the colliders of the root it asks", "[game][physics-roots]") {
+	Simulation world;
+	const ecs::Entity frame = ViewportFrame(world.Store, world.Gui);
+	REQUIRE(SetPhysicsEnabled(world.Store, frame, true));
+	const ecs::Entity inside = world.Part(frame, {0, 2, 0}, {4, 1, 4}, false);
+	const ecs::Entity floor = world.Part(world.Workspace, {0, -2, 0}, {4, 1, 4}, false);
+	world.Run(2);
+
+	const core::Ray down{{0, 10, 0}, {0, -1, 0}};
+	const auto workspace = physics::Raycast(world.Store, down, 100.0f);
+	REQUIRE(workspace.has_value());
+	CHECK(workspace->Owner == floor);
+
+	physics::RaycastFilter own;
+	own.Root = frame;
+	const auto framed = physics::Raycast(world.Store, down, 100.0f, own);
+	REQUIRE(framed.has_value());
+	CHECK(framed->Owner == inside);
+
+	std::array<ecs::Entity, 4> found{};
+	const auto overlap = physics::OverlapBox(
+		world.Store, core::AABB::FromCentre({0, 0, 0}, {5, 5, 5}), spatial::LayerMask::All(), found
+	);
+	REQUIRE(overlap.Written == 1);
+	CHECK(found[0] == floor);
+
+	const auto framedOverlap = physics::OverlapBox(
+		world.Store, core::AABB::FromCentre({0, 0, 0}, {5, 5, 5}), spatial::LayerMask::All(), found, frame
+	);
+	REQUIRE(framedOverlap.Written == 1);
+	CHECK(found[0] == inside);
 }

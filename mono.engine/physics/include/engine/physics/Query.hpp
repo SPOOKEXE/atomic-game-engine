@@ -213,6 +213,11 @@ namespace engine::physics {
 		// passes the ray through that collider. For rules a mask cannot say,
 		// such as "not a simulated body" or "not tagged camera-transparent".
 		bool (*Accept)(const ecs::Store &store, ecs::Entity collider) = nullptr;
+
+		// The physics root to cast in: null or Workspace for Workspace's
+		// world, or a ViewportFrame whose PhysicsEnabled is true for that
+		// frame's own world. A ray never sees another root's colliders.
+		ecs::Entity Root{};
 	};
 
 	// Finds the nearest collider a ray meets.
@@ -279,10 +284,16 @@ namespace engine::physics {
 	// @param box   The volume to test, in world space.
 	// @param mask  Which layers to consider.
 	// @param found Where to write the entities, owned by the caller.
+	// @param root The physics root to ask: null or Workspace for Workspace's world, or
+	//             a ViewportFrame whose PhysicsEnabled is true. Defaults to Workspace.
 	// @return How many were written, and whether there were more.
 	// @threadsafe
 	spatial::QueryResult OverlapBox(
-		const ecs::Store &store, const core::AABB &box, spatial::LayerMask mask, std::span<ecs::Entity> found
+		const ecs::Store &store,
+		const core::AABB &box,
+		spatial::LayerMask mask,
+		std::span<ecs::Entity> found,
+		ecs::Entity root = ecs::NULL_ENTITY
 	);
 
 	// Tests up to a caller-bounded batch of world-space AABBs. Contact includes
@@ -317,12 +328,14 @@ namespace engine::physics {
 
 	// Finds colliders whose exact shape overlaps an oriented box. The broad phase
 	// uses its conservative world bound; the final admission is narrow phase.
+	// `root` picks the physics root as `OverlapBox` describes.
 	spatial::QueryResult OverlapOrientedBox(
 		const ecs::Store &store,
 		const core::CFrame &frame,
 		const core::Vector3 &halfExtent,
 		spatial::LayerMask mask,
-		std::span<ecs::Entity> found
+		std::span<ecs::Entity> found,
+		ecs::Entity root = ecs::NULL_ENTITY
 	);
 
 	// Finds every collider whose exact shape overlaps a sphere.
@@ -337,6 +350,8 @@ namespace engine::physics {
 	// @param radius Its radius in metres. A negative radius finds nothing.
 	// @param mask   Which layers to consider.
 	// @param found  Where to write the entities, owned by the caller.
+	// @param root  The physics root to ask: null or Workspace for Workspace's world, or
+	//              a ViewportFrame whose PhysicsEnabled is true. Defaults to Workspace.
 	// @return How many were written, and whether there were more.
 	// @threadsafe
 	spatial::QueryResult OverlapSphere(
@@ -344,7 +359,8 @@ namespace engine::physics {
 		const core::Vector3 &centre,
 		float radius,
 		spatial::LayerMask mask,
-		std::span<ecs::Entity> found
+		std::span<ecs::Entity> found,
+		ecs::Entity root = ecs::NULL_ENTITY
 	);
 
 	// Finds every collider a moving shape could meet on its way.
@@ -374,6 +390,8 @@ namespace engine::physics {
 	//                 is an overlap and is answered as one.
 	// @param mask     Which layers to consider.
 	// @param found    Where to write the entities, owned by the caller.
+	// @param root    The physics root to ask: null or Workspace for Workspace's world, or
+	//                a ViewportFrame whose PhysicsEnabled is true. Defaults to Workspace.
 	// @return How many were written, and whether there were more.
 	// @threadsafe
 	spatial::QueryResult ShapeCast(
@@ -382,7 +400,8 @@ namespace engine::physics {
 		const core::CFrame &from,
 		const core::Vector3 &motion,
 		spatial::LayerMask mask,
-		std::span<ecs::Entity> found
+		std::span<ecs::Entity> found,
+		ecs::Entity root = ecs::NULL_ENTITY
 	);
 	// Placement Sweep declaration.
 	struct PlacementSweep {
