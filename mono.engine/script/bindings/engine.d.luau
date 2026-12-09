@@ -4067,6 +4067,7 @@ declare extern type ViewportFrame extends GuiObject with
 	InvalidationRevision: number
 	LightColor: Color3
 	LightDirection: Vector3
+	PhysicsEnabled: boolean
 	ResolutionScale: number
 	UpdateEveryFrames: number
 	UpdateMode: Enum_ViewportUpdateMode

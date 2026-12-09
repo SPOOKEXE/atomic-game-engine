@@ -5393,6 +5393,7 @@ declare const game: {
 declare const Instance: {
 	new: {
 		(className: "Folder", parent?: Instance): Folder;
+		(className: "Configuration", parent?: Instance): Configuration;
 		(className: "VectorField2D", parent?: Instance): VectorField2D;
 		(className: "VectorField3D", parent?: Instance): VectorField3D;
 		(className: "GpuParticleField", parent?: Instance): GpuParticleField;

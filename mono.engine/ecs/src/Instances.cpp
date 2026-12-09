@@ -574,6 +574,10 @@ namespace engine::ecs {
 		// virtual `Instance` remains a relationship rather than an insertable row.
 		Classes::Register("Folder", instance, {});
 
+		// Roblox's settings container: a folder by another name whose
+		// attributes hold the settings, as Collection Tags keeps its tag list.
+		Classes::Register("Configuration", instance, {});
+
 		// **A real property over the hierarchy, not a courtesy.**
 		// `Instance.hpp` states the model: the tree is organisational, exactly
 		// as Roblox's is, and parenting moves nothing and re-resolves nothing.

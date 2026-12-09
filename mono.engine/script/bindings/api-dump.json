@@ -226,6 +226,12 @@
 			]
 		},
 		{
+			"name": "Configuration",
+			"superclass": "Instance",
+			"tags": [],
+			"members": []
+		},
+		{
 			"name": "PVInstance",
 			"superclass": "Instance",
 			"tags": ["NotCreatable"],
@@ -6251,6 +6257,7 @@
 				{"name":"CloudShadows","type":"CloudShadows"},
 				{"name":"Color3Value","type":"Color3Value"},
 				{"name":"ConeHandleAdornment","type":"ConeHandleAdornment"},
+				{"name":"Configuration","type":"Configuration"},
 				{"name":"CylinderHandleAdornment","type":"CylinderHandleAdornment"},
 				{"name":"CylindricalConstraint","type":"CylindricalConstraint"},
 				{"name":"Decal","type":"Decal"},
