@@ -5,8 +5,10 @@
 #include <set>
 #include <sourcecheck/Rules.hpp>
 #include <sourcecheck/Source.hpp>
+#include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 namespace sourcecheck {
@@ -656,8 +658,104 @@ namespace sourcecheck {
 		return findings;
 	}
 
+	std::vector<Finding> CheckUnityName(const Tree &tree) {
+		std::vector<Finding> findings;
+		const std::set<std::string> targets(tree.UnityTargets.begin(), tree.UnityTargets.end());
+		const std::set<std::string> excluded(tree.NoUnity.begin(), tree.NoUnity.end());
+		std::set<std::tuple<std::string, size_t, std::string>> reported;
+
+		// The platforms whose batches differ: `posix` is every one but Windows.
+		static constexpr std::string_view OTHERS_ON_LINUX[] = {"windows", "macos", "android", "ios"};
+		static constexpr std::string_view OTHERS_ON_WINDOWS[] = {"linux", "macos", "android", "ios", "posix"};
+
+		for (const std::span<const std::string_view> others :
+			 {std::span<const std::string_view>(OTHERS_ON_LINUX),
+			  std::span<const std::string_view>(OTHERS_ON_WINDOWS)}) {
+			std::map<std::string, std::vector<const File *>> byTarget;
+			for (const File &file : tree.Files) {
+				const size_t src = file.Path.find("/src/");
+				if (file.Test || src == std::string::npos || !file.Path.ends_with(".cpp")) {
+					continue;
+				}
+				const std::string target = file.Path.substr(0, src);
+				if (!targets.contains(target) || excluded.contains(file.Path)) {
+					continue;
+				}
+				if (std::any_of(others.begin(), others.end(), [&](std::string_view os) {
+						return file.Path.find("/src/platform/" + std::string(os) + "/") != std::string::npos;
+					})) {
+					continue;
+				}
+				// CMake leaves a source that includes spdlog out of the batches.
+				if (std::any_of(file.Includes.begin(), file.Includes.end(), [](const std::string &include) {
+						return include.starts_with("spdlog/");
+					})) {
+					continue;
+				}
+				byTarget[target].push_back(&file);
+			}
+
+			for (auto &[target, files] : byTarget) {
+				// CMake's glob sorts as strings, which puts `a.cpp` before `a/b.cpp`.
+				std::sort(files.begin(), files.end(), [](const File *a, const File *b) {
+					return a->Path < b->Path;
+				});
+				const size_t size = std::max<size_t>(tree.UnityBatch, 1);
+				for (size_t first = 0; first < files.size(); first += size) {
+					std::map<
+						std::pair<std::string, std::string>,
+						std::vector<std::pair<const File *, const Internal *>>>
+						seen;
+					for (size_t index = first; index < std::min(files.size(), first + size); index++) {
+						const File &file = *files[index];
+						for (const Internal &name : file.Internals) {
+							auto &earlier = seen[{name.Namespace, name.Name}];
+							for (const auto &[other, prior] : earlier) {
+								if (other == &file) {
+									continue;
+								}
+								const bool overloads = name.What == Internal::Kind::Function &&
+													   prior->What == Internal::Kind::Function &&
+													   name.Shape != prior->Shape;
+								const bool sameAlias = name.What == Internal::Kind::Alias &&
+													   prior->What == Internal::Kind::Alias &&
+													   name.Shape == prior->Shape;
+								if (overloads || sameAlias) {
+									continue;
+								}
+								const std::string qualified =
+									name.Namespace.empty() ? name.Name : name.Namespace + "::" + name.Name;
+								if (!reported.insert({file.Path, name.Line, qualified}).second) {
+									continue;
+								}
+								Finding finding;
+								finding.Rule = "unity-name";
+								finding.Path = file.Path;
+								finding.Line = name.Line;
+								finding.Message = "`" + qualified + "` is also defined privately at " +
+												  other->Path + ":" + std::to_string(prior->Line) +
+												  ". The unity build compiles both in batch " +
+												  std::to_string(first / size) + " of " + target +
+												  ", where the second definition does not compile. Give one "
+												  "a name of its own.";
+								Apply(finding, WaiverFor(file, "unity-name", finding.Line));
+								findings.push_back(finding);
+							}
+							earlier.emplace_back(&file, &name);
+						}
+					}
+				}
+			}
+		}
+
+		std::sort(findings.begin(), findings.end(), [](const Finding &a, const Finding &b) {
+			return std::tie(a.Path, a.Line) < std::tie(b.Path, b.Line);
+		});
+		return findings;
+	}
+
 	std::vector<std::string> RuleNames() {
-		return {"ecs-copy", "world-pointer", "name-id", "public-header"};
+		return {"ecs-copy", "world-pointer", "name-id", "public-header", "unity-name"};
 	}
 
 	bool Gating(std::string_view rule) {
@@ -691,6 +789,9 @@ namespace sourcecheck {
 			report.Findings.push_back(finding);
 		}
 		for (const Finding &finding : CheckPublicHeader(tree)) {
+			report.Findings.push_back(finding);
+		}
+		for (const Finding &finding : CheckUnityName(tree)) {
 			report.Findings.push_back(finding);
 		}
 

@@ -215,3 +215,71 @@ TEST_CASE("Parse fills a file in one pass", "[sourcecheck]") {
 	REQUIRE(file.Crossings.size() == 1);
 	CHECK(file.Crossings[0] == file.Records[0].Line);
 }
+
+TEST_CASE("Internals reads the definitions a file keeps to itself", "[sourcecheck]") {
+	const std::string text = Strip(R"CPP(
+#define HELPER(name) \
+	int name(int x) { return x; }
+namespace engine::scene {
+	namespace {
+		constexpr uint64_t LIMIT = (uint64_t{1} << 53) - 1;
+		constexpr Vec ORIGIN{0, 0};
+		struct Cell { int Width = 0; };
+		enum class Mode : uint8_t { A, B };
+		using Rows = std::vector<Cell>;
+		bool Finite(const Vec &value, float scale = 1.0f) {
+			int local = 0;
+			return local == 0;
+		}
+		template <typename T> T Pick(T a, T b) { return a; }
+		void Declared(int);
+		struct Forward;
+	}
+
+	static int Counter = 0;
+	static void Reset() {}
+	int Public(int value) { return value; }
+	void Owner::Method() {}
+}
+)CPP");
+	const std::vector<sourcecheck::Internal> found = sourcecheck::Internals(text);
+
+	std::vector<std::string> names;
+	for (const sourcecheck::Internal &name : found) {
+		CHECK(name.Namespace == "engine::scene");
+		names.push_back(name.Name);
+	}
+	CHECK(
+		names == std::vector<std::string>{
+					 "LIMIT", "ORIGIN", "Cell", "Mode", "Rows", "Finite", "Pick", "Counter", "Reset"
+				 }
+	);
+
+	const auto shape = [&found](std::string_view name) {
+		for (const sourcecheck::Internal &internal : found) {
+			if (internal.Name == name) {
+				return internal.Shape;
+			}
+		}
+		return std::string("missing");
+	};
+	// Names and defaults drop out, so a renamed parameter is still the same signature.
+	CHECK(shape("Finite") == "constVec&,float");
+	CHECK(shape("Pick") == "template T,T");
+	CHECK(shape("Rows") == "std::vector<Cell>");
+	CHECK(found[5].Line == 11);
+}
+
+TEST_CASE("NoUnitySources reads the list up to the next keyword", "[sourcecheck]") {
+	CHECK(
+		sourcecheck::NoUnitySources(
+			"mono_add_library(script\n"
+			"\tDEPS a b\n"
+			"\tNO_UNITY\n"
+			"\t\tsrc/A.cpp # kernel\n"
+			"\t\tsrc/B.cpp\n"
+			"\tVENDOR c\n)\n"
+		) == std::vector<std::string>{"src/A.cpp", "src/B.cpp"}
+	);
+	CHECK(sourcecheck::NoUnitySources("mono_add_library(core)\n").empty());
+}

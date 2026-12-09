@@ -429,7 +429,8 @@ TEST_CASE("Only the reporting rule declines to gate", "[sourcecheck]") {
 	CHECK(sourcecheck::Gating("world-pointer"));
 	CHECK(sourcecheck::Gating("name-id"));
 	CHECK_FALSE(sourcecheck::Gating("public-header"));
-	CHECK(sourcecheck::RuleNames().size() == 4);
+	CHECK(sourcecheck::Gating("unity-name"));
+	CHECK(sourcecheck::RuleNames().size() == 5);
 }
 
 TEST_CASE("A tests directory is read for includes and never reported against", "[sourcecheck]") {
@@ -454,4 +455,69 @@ namespace beta {
 	// so the header is not reported even though its only outside reader is a
 	// test.
 	CHECK_FALSE(Mentions(CheckPublicHeader(builder.Result), "alpha/Health.hpp"));
+}
+
+TEST_CASE("Two private definitions of one name in a unity batch collide", "[sourcecheck]") {
+	constexpr std::string_view FINITE =
+		"namespace mod {\n\tnamespace {\n\t\tbool Finite(float v) { return true; }\n\t}\n}\n";
+	constexpr std::string_view OVERLOAD =
+		"namespace mod {\n\tnamespace {\n\t\tbool Finite(double v) { return true; }\n\t}\n}\n";
+	constexpr std::string_view OTHER_NAMESPACE =
+		"namespace mod::detail {\n\tnamespace {\n\t\tbool Finite(float v) { return true; }\n\t}\n}\n";
+
+	const auto tree = [](std::vector<std::pair<std::string_view, std::string_view>> sources) {
+		Builder builder;
+		for (const auto &[path, text] : sources) {
+			builder.Add(path, text);
+		}
+		builder.Result.UnityTargets = {"mod"};
+		builder.Result.UnityBatch = 2;
+		return builder.Result;
+	};
+
+	const std::vector<Finding> clash =
+		sourcecheck::CheckUnityName(tree({{"mod/src/A.cpp", FINITE}, {"mod/src/B.cpp", FINITE}}));
+	REQUIRE(clash.size() == 1);
+	CHECK(clash[0].Path == "mod/src/B.cpp");
+	CHECK(clash[0].Line == 3);
+	CHECK(Mentions(clash, "`mod::Finite` is also defined privately at mod/src/A.cpp:3"));
+
+	// Overloads, another namespace, another batch, a header, a test, NO_UNITY
+	// and a target that is not a library all compile.
+	CHECK(
+		sourcecheck::CheckUnityName(tree({{"mod/src/A.cpp", FINITE}, {"mod/src/B.cpp", OVERLOAD}})).empty()
+	);
+	CHECK(
+		sourcecheck::CheckUnityName(
+			tree({{"mod/src/A.cpp", FINITE}, {"mod/src/B.cpp", OTHER_NAMESPACE}})
+		).empty()
+	);
+	CHECK(
+		sourcecheck::CheckUnityName(
+			tree({{"mod/src/A.cpp", FINITE}, {"mod/src/B.cpp", ""}, {"mod/src/C.cpp", FINITE}})
+		).empty()
+	);
+	CHECK(sourcecheck::CheckUnityName(tree({{"mod/src/A.cpp", FINITE}, {"mod/src/B.hpp", FINITE}})).empty());
+	Tree skipped = tree({{"mod/src/A.cpp", FINITE}, {"mod/src/B.cpp", FINITE}});
+	skipped.NoUnity = {"mod/src/B.cpp"};
+	CHECK(sourcecheck::CheckUnityName(skipped).empty());
+	skipped.NoUnity.clear();
+	skipped.UnityTargets.clear();
+	CHECK(sourcecheck::CheckUnityName(skipped).empty());
+
+	// Batches follow CMake's string order, where `B.cpp` sorts before `B/C.cpp`,
+	// so `A.cpp` and `B/C.cpp` are in different batches.
+	CHECK(
+		sourcecheck::CheckUnityName(
+			tree({{"mod/src/A.cpp", FINITE}, {"mod/src/B/C.cpp", FINITE}, {"mod/src/B.cpp", ""}})
+		)
+			.empty()
+	);
+
+	// Only the other platform's files leave a batch, so each platform is checked.
+	CHECK(
+		sourcecheck::CheckUnityName(
+			tree({{"mod/src/platform/windows/A.cpp", FINITE}, {"mod/src/platform/windows/B.cpp", FINITE}})
+		).size() == 1
+	);
 }

@@ -11,6 +11,11 @@
 // | `world-pointer` | rule 3 | a type marked as crossing that reaches a pointer |
 // | `name-id` | rule 4 | `core::Name::Id()` reaching a serialiser |
 // | `public-header` | §3 | a header in `include/` unreachable from external or application demand |
+// | `unity-name` | none | two sources in one unity batch defining the same private name |
+//
+// `unity-name` is a build rule rather than an architecture one: it guards the
+// `release` and `ci` presets, which concatenate sources, from a name that
+// only collides once they do.
 //
 // Each rule documents its limits. Fixtures cover both a named refusal and a
 // permitted input.
@@ -50,7 +55,8 @@ namespace sourcecheck {
 	// One thing wrong with one declaration, phrased for somebody reading a
 	// build log.
 	struct Finding {
-		// `ecs-copy`, `world-pointer`, `name-id` or `public-header`.
+		// `ecs-copy`, `world-pointer`, `name-id`, `public-header` or
+		// `unity-name`.
 		std::string Rule;
 
 		// Relative to the scanned root.
@@ -174,7 +180,30 @@ namespace sourcecheck {
 	// @return Findings, waived or open.
 	std::vector<Finding> CheckPublicHeader(const Tree &tree);
 
-	// Every rule, in the order `docs/CODE_ARCH.md` §11 lists them.
+	// Two sources the unity build concatenates do not define the same private name.
+	//
+	// **Catches** a function, record, alias or variable declared in an
+	// anonymous namespace or `static` at namespace scope, defined in two `.cpp`
+	// files that land in one batch. The batches are worked out the way CMake
+	// cuts them: a `mono_add_library` module's `src/**/*.cpp` sorted as
+	// strings, less its `NO_UNITY` list, sources including `<spdlog/...>`
+	// and other platforms' `src/platform/<os>/` files, in runs of
+	// `MONO_UNITY_BATCH`. Linux and Windows batches are both checked.
+	//
+	// Batches move whenever a source is added or removed, so a collision can
+	// surface in two files the change never touched. Renaming either is the fix.
+	//
+	// **Does not catch** a clash with a name a header declares, two overloads
+	// that are ambiguous at a call, or a record whose head has a `(` such as
+	// `alignas(16)`. Two functions with different parameter types are taken to
+	// be overloads and pass.
+	//
+	// @param tree The scanned tree.
+	// @return Findings, waived or open.
+	std::vector<Finding> CheckUnityName(const Tree &tree);
+
+	// Every rule: §11's four in the order `docs/CODE_ARCH.md` lists them, then
+	// `unity-name`.
 	//
 	// @param tree The scanned tree.
 	// @return The findings and what the scan had to work with.
@@ -188,8 +217,8 @@ namespace sourcecheck {
 	// @return `true` when an open finding is fatal.
 	bool Gating(std::string_view rule);
 
-	// The rule names, in §11's order.
+	// The rule names, in §11's order, then `unity-name`.
 	//
-	// @return Four names.
+	// @return Five names.
 	std::vector<std::string> RuleNames();
 }
