@@ -7502,6 +7502,16 @@ namespace studio {
 		// other worlds; only instance and particle buffers are world-local.
 		ReleaseWorldResidency(world);
 
+		// Studio plugin VMs borrow the active Store, and their Unloading
+		// handlers read it. Unload them while that Store is still alive; the
+		// LoadPlugins calls below start them again against the restored world.
+		if (wasActive) {
+			StudioPluginBindings.OnChanged({});
+			Plugins.clear();
+			UnloadPlugins(ScriptPlugins);
+			StopCppPlugins(CppPlugins);
+		}
+
 		// **Destroyed and rebuilt, because `ReadWorldDocument` creates a scene
 		// rather than restoring into one.** `Universe::Adopt` reuses the hole a
 		// destroy leaves, so the handle survives and a viewport pinned to this
