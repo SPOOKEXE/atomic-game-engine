@@ -1129,6 +1129,9 @@ namespace studio {
 		void DrawGpuFrameGraph();
 		// The body both frame graph panels share; `gpu` picks the source.
 		void DrawFrameGraphPanel(bool gpu);
+		// "GPU Traffic": bytes up and down and CPU waits per frame, by source,
+		// from `core::GpuTraffic`.
+		void DrawGpuTraffic();
 
 		// Draws the "CPU Heap" panel. Coarse: process resident bytes and each
 		// world's ECS storage, in any build. Precise: the allocator tag tree,
@@ -7320,6 +7323,7 @@ namespace studio {
 		bool ShowStatistics = false;
 		bool ShowFrameGraph = false;
 		bool ShowGpuFrameGraph = false;
+		bool ShowGpuTraffic = false;
 		// How many more frames an explicit `--graph` should select the dock tab.
 		// A few frames outlast the first-run dock rebuild, as `FocusWorlds` does.
 		int FocusFrameGraphFrames = 0;
@@ -7563,12 +7567,15 @@ namespace studio {
 		std::vector<engine::core::FrameSpan> GpuFrameSpans;
 		bool GpuFrameGraphEnabled = true;
 		bool GpuFrameGraphPrecise = false;
+		// Holds the GPU Traffic panel's last reading while recording carries on.
+		bool GpuTrafficPaused = false;
 
 		// Whether each profiling panel drew its body last frame: open and not
 		// a hidden dock tab. Recording follows these, not the Show flags, so a
 		// panel tucked behind another tab costs nothing.
 		bool FrameGraphVisible = false;
 		bool GpuFrameGraphVisible = false;
+		bool GpuTrafficVisible = false;
 		bool HeapVisible = false;
 		bool GpuHeapVisible = false;
 

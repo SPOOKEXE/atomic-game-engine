@@ -2,6 +2,7 @@
 #include "RendererState.hpp"
 #include "SecondSurfaceDepth.hpp"
 #include "capture/AmbientOcclusionCapture.hpp"
+#include "diagnostics/GpuTransfers.hpp"
 #include "portal/PortalRendererTerminalObserver.hpp"
 
 #include <engine/core/Log.hpp>
@@ -680,7 +681,13 @@ namespace engine::render {
 					destination.offset = offsets[plane];
 					destination.pixels_per_row = strides[plane] / pixelBytes[plane];
 					destination.rows_per_layer = source.Height;
-					SDL_DownloadFromGPUTexture(copy, &region, &destination);
+					gpu::DownloadTexture(
+						copy,
+						&region,
+						&destination,
+						static_cast<uint64_t>(strides[plane]) * source.Height,
+						"resource image readback"
+					);
 				}
 				SDL_EndGPUCopyPass(copy);
 				if (opened < VulkanTimestamps::MARKS) {

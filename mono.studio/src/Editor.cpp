@@ -6,6 +6,7 @@
 
 #include <engine/assets/Mesh.hpp>
 #include <engine/core/Bytes.hpp>
+#include <engine/core/GpuTraffic.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Paths.hpp>
@@ -2389,6 +2390,12 @@ namespace studio {
 		const bool gpuGraph = GpuFrameGraphVisible && GpuFrameGraphEnabled && !GpuFrameGraphState.Paused;
 		engine::core::GpuFrameGraph::SetEnabled(gpuGraph);
 		engine::core::GpuFrameGraph::SetPrecise(GpuFrameGraphPrecise);
+
+		// **GPU traffic records only while its panel is drawn**, and one editor
+		// frame is one traffic frame: what the renderer moved since the last
+		// call closes here. Pausing the panel holds its reading, not this.
+		engine::core::GpuTraffic::SetEnabled(GpuTrafficVisible);
+		engine::core::GpuTraffic::EndFrame();
 		if (!ShowPipelineProfile) {
 			Renderer.SetProfiling(
 				gpuGraph || ShowRenderPipeline			? engine::render::ProfilingTier::Full

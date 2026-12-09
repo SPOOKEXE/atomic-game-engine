@@ -1,4 +1,5 @@
 #include "capture/ViewRecording.hpp"
+#include "diagnostics/GpuTransfers.hpp"
 
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
@@ -60,7 +61,7 @@ namespace engine::render {
 			const SDL_GPUBufferRegion destination{
 				State->RibbonBuffer, 0, count * uint32_t(sizeof(effects::RibbonVertex))
 			};
-			SDL_UploadToGPUBuffer(copy, &source, &destination, true);
+			gpu::UploadBuffer(copy, &source, &destination, true, "surface ribbon vertices");
 			SDL_EndGPUCopyPass(copy);
 			Result.UploadedBytes += destination.size;
 			captureUploadedRibbons = true;

@@ -19,6 +19,7 @@
 #include "RenderTypes.hpp"
 #include "capture/SurfaceOcclusion.hpp"
 #include "compute/ImageGraphGpu.hpp"
+#include "diagnostics/GpuTransfers.hpp"
 #include "diagnostics/RenderStageProbe.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "pipeline/PipelineCompiler.hpp"
@@ -2852,10 +2853,13 @@ namespace engine::render {
 				ENGINE_PROFILE_CAT("display waiting", core::ProfileCategory::Idle);
 				// A poll asks once and never sleeps: no free image is a null
 				// texture, handled below like a minimised window.
-				acquired =
-					PollAcquire
-						? SDL_AcquireGPUSwapchainTexture(command, Window, &swapchain, &width, &height)
-						: SDL_WaitAndAcquireGPUSwapchainTexture(command, Window, &swapchain, &width, &height);
+				acquired = PollAcquire
+							   ? SDL_AcquireGPUSwapchainTexture(command, Window, &swapchain, &width, &height)
+							   : gpu::RecordWait("swapchain acquire", [&] {
+									 return SDL_WaitAndAcquireGPUSwapchainTexture(
+										 command, Window, &swapchain, &width, &height
+									 );
+								 });
 			}
 
 			if (!acquired || swapchain == nullptr) {

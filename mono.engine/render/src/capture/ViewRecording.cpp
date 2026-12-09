@@ -18,6 +18,7 @@
 
 #include "DisplayColour.hpp"
 #include "SurfaceScale.hpp"
+#include "diagnostics/GpuTransfers.hpp"
 #include "portal/WormholeLens.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
 
@@ -96,7 +97,7 @@ namespace engine::render {
 		if (!copy) return false;
 		const SDL_GPUTransferBufferLocation source{State->CloudDensityTransfer, 0};
 		const SDL_GPUBufferRegion destination{State->CloudDensityBuffer, 0, static_cast<uint32_t>(bytes)};
-		SDL_UploadToGPUBuffer(copy, &source, &destination, true);
+		gpu::UploadBuffer(copy, &source, &destination, true, "cloud density");
 		SDL_EndGPUCopyPass(copy);
 		State->CloudDensityUploadedNodes.assign(nodes.begin(), nodes.end());
 		Result.UploadedBytes += bytes;

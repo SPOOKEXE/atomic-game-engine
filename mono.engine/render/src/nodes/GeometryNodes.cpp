@@ -10,6 +10,7 @@
 #include "../SecondSurfaceDepth.hpp"
 #include "TransparentLayerWork.hpp"
 #include "capture/ViewRecording.hpp"
+#include "diagnostics/GpuTransfers.hpp"
 #include "presentation/GpuDrawPackets.hpp"
 #include "resources/Tessellation.hpp"
 
@@ -170,7 +171,7 @@ namespace engine::render {
 			0,
 			static_cast<uint32_t>(plan.Entries.size() * sizeof(GpuTessellationPlan))
 		};
-		SDL_UploadToGPUBuffer(copy, &source, &destination, false);
+		gpu::UploadBuffer(copy, &source, &destination, false, "tessellation plans");
 		SDL_EndGPUCopyPass(copy);
 		if (State->Tessellation.Compute == nullptr)
 			State->Tessellation.Compute = State->LoadComputePipeline("tessellate.comp", 0, 3, 0, 3, 64, 1);

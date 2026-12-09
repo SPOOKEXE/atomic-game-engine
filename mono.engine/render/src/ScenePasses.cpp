@@ -17,6 +17,7 @@
 #include "DisplayColour.hpp"
 #include "SsaoSettings.hpp"
 #include "capture/ViewRecording.hpp"
+#include "diagnostics/GpuTransfers.hpp"
 #include "pipeline/GraphHistory.hpp"
 #include "weather/WeatherFallback.hpp"
 #include "weather/WeatherShadows.hpp"
@@ -327,7 +328,7 @@ namespace engine::render {
 			if (uploadPrefixes) {
 				const SDL_GPUTransferBufferLocation source{State->InstanceTransfer, 0};
 				const SDL_GPUBufferRegion destination{State->InstancePrefixBuffer, 0, prefixBytes};
-				SDL_UploadToGPUBuffer(copy, &source, &destination, true);
+				gpu::UploadBuffer(copy, &source, &destination, true, "instance prefixes");
 				uploadedBytes += prefixBytes;
 				core::Metrics::Count("render.instances.prefix_upload_bytes", prefixBytes);
 				core::Metrics::Count("render.instances.row_upload_operations", 1);
@@ -342,7 +343,7 @@ namespace engine::render {
 					};
 					// Queue order protects unchanged resident rows. Cycling here would
 					// select fresh storage and discard every row this partial copy omits.
-					SDL_UploadToGPUBuffer(copy, &source, &destination, false);
+					gpu::UploadBuffer(copy, &source, &destination, false, "instance rows");
 					uploadedBytes += destination.size;
 					core::Metrics::Count("render.instances.full_upload_bytes", destination.size);
 					core::Metrics::Count("render.instances.row_upload_operations", 1);
@@ -357,7 +358,7 @@ namespace engine::render {
 					offset,
 					range.Count * static_cast<uint32_t>(sizeof(uint32_t)),
 				};
-				SDL_UploadToGPUBuffer(copy, &source, &destination, false);
+				gpu::UploadBuffer(copy, &source, &destination, false, "instance indices");
 				uploadedBytes += destination.size;
 			}
 		}
@@ -369,7 +370,7 @@ namespace engine::render {
 				0,
 				static_cast<uint32_t>(target.SkinOffsets.size() * sizeof(uint32_t)),
 			};
-			SDL_UploadToGPUBuffer(copy, &source, &destination, true);
+			gpu::UploadBuffer(copy, &source, &destination, true, "skin offsets");
 			uploadedBytes += destination.size;
 		}
 
@@ -380,7 +381,7 @@ namespace engine::render {
 				0,
 				static_cast<uint32_t>(target.JointWords.size() * sizeof(uint32_t)),
 			};
-			SDL_UploadToGPUBuffer(copy, &source, &destination, true);
+			gpu::UploadBuffer(copy, &source, &destination, true, "joint words");
 			uploadedBytes += destination.size;
 		}
 
@@ -493,7 +494,7 @@ namespace engine::render {
 			const auto stage = [&](SDL_GPUBuffer *buffer, uint32_t sourceOffset, uint32_t bytes) {
 				const SDL_GPUTransferBufferLocation source{State->Lod.Transfer, sourceOffset};
 				const SDL_GPUBufferRegion destination{buffer, 0, bytes};
-				SDL_UploadToGPUBuffer(copy, &source, &destination, true);
+				gpu::UploadBuffer(copy, &source, &destination, true, "lod plan");
 				uploadedBytes += bytes;
 			};
 			stage(
@@ -540,7 +541,7 @@ namespace engine::render {
 			const auto stage = [&](SDL_GPUBuffer *buffer, uint32_t bytes) {
 				const SDL_GPUTransferBufferLocation source{State->Occlusion.Transfer, offset};
 				const SDL_GPUBufferRegion destination{buffer, 0, bytes};
-				SDL_UploadToGPUBuffer(copy, &source, &destination, true);
+				gpu::UploadBuffer(copy, &source, &destination, true, "occlusion plan");
 				offset += bytes;
 				uploadedBytes += bytes;
 			};
@@ -564,7 +565,7 @@ namespace engine::render {
 				0,
 				ribbonCount * static_cast<uint32_t>(sizeof(effects::RibbonVertex)),
 			};
-			SDL_UploadToGPUBuffer(copy, &source, &destination, true);
+			gpu::UploadBuffer(copy, &source, &destination, true, "ribbon vertices");
 			uploadedBytes += destination.size;
 		}
 
@@ -589,7 +590,15 @@ namespace engine::render {
 
 			// Keep the texture allocation because a partial upload must preserve
 			// every pixel outside the dirty rectangle.
-			SDL_UploadToGPUTexture(copy, &source, &destination, false);
+			gpu::UploadTexture(
+				copy,
+				&source,
+				&destination,
+				false,
+				static_cast<uint64_t>(overlayRegion.Width) * overlayRegion.Height *
+					OverlayImage::BYTES_PER_PIXEL,
+				"debug overlay"
+			);
 			uploadedBytes += static_cast<uint64_t>(overlayRegion.Width) * overlayRegion.Height *
 							 OverlayImage::BYTES_PER_PIXEL;
 		}
