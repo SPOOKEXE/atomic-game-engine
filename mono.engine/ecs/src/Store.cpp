@@ -528,6 +528,10 @@ namespace engine::ecs {
 		engine::ecs::RemoveComponent(*State, entity, id);
 	}
 
+	void Store::RetagEachRaw(std::span<const Entity> entities, ComponentId id, const void *value) {
+		engine::ecs::RetagEach(*State, entities, id, value);
+	}
+
 	// --- resources ---------------------------------------------------------
 
 	void Store::SetResourceRaw(ComponentId id, const void *value) {

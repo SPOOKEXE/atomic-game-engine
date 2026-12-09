@@ -509,6 +509,34 @@ namespace engine::ecs {
 			RemoveRaw(entity, Components::Of<T>());
 		}
 
+		// Adds the tag `T`, a component with no data, to every listed entity.
+		//
+		// The same result as `Set(entity, T{})` on each. The difference is the
+		// cost: when every row of a table is listed and the table it moves to
+		// has no rows yet, the table's columns are handed over whole instead of
+		// copied row by row, so tagging every row of an archetype allocates no
+		// second copy of it. Order within the moved table is kept.
+		//
+		// Deferred, one entity at a time, when called from inside Each.
+		//
+		// @param entities The entities to tag. Dead ones are skipped.
+		template <class T> void TagEach(std::span<const Entity> entities) {
+			static_assert(std::is_empty_v<T>, "TagEach takes a tag, a component with no data");
+			RequireOwningThread("TagEach");
+			const T value{};
+			RetagEachRaw(entities, Components::Of<T>(), &value);
+		}
+
+		// Removes the tag `T` from every listed entity: `Remove<T>` on each,
+		// with whole tables moving as `TagEach` describes.
+		//
+		// @param entities The entities to untag. Dead ones are skipped.
+		template <class T> void UntagEach(std::span<const Entity> entities) {
+			static_assert(std::is_empty_v<T>, "UntagEach takes a tag, a component with no data");
+			RequireOwningThread("UntagEach");
+			RetagEachRaw(entities, Components::Of<T>(), nullptr);
+		}
+
 		// --- resources -----------------------------------------------------
 		//
 		// World-scoped state: one of it, for the whole world. The clock, the
@@ -2635,6 +2663,7 @@ namespace engine::ecs {
 		const void *GetRaw(Entity entity, ComponentId id) const;
 		void *GetRawMutable(Entity entity, ComponentId id);
 		void RemoveRaw(Entity entity, ComponentId id);
+		void RetagEachRaw(std::span<const Entity> entities, ComponentId id, const void *value);
 
 		void SetResourceRaw(ComponentId id, const void *value);
 		const void *GetResourceRaw(ComponentId id) const;

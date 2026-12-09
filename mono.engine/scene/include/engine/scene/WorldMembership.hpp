@@ -38,7 +38,7 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <unordered_map>
+#include <vector>
 
 namespace engine::ecs {
 	class Scheduler;
@@ -159,9 +159,18 @@ namespace engine::scene {
 		// Instance class writes and membership, which can change which root is Workspace.
 		uint64_t ClassWrites = 0;
 		uint64_t ClassMembership = 0;
+		// One instance's parent at the last sync, both as entity ids.
+		struct ParentEntry {
+			uint64_t Row = 0;
+			uint64_t Parent = 0;
+		};
 		// Each instance's parent at the last sync, to tell a moved subtree from a
-		// row whose sibling or child links changed around it.
-		std::unordered_map<uint64_t, uint64_t> Parents;
+		// row whose sibling or child links changed around it. Sorted by `Row`:
+		// one flat array rather than a node per instance.
+		std::vector<ParentEntry> Parents;
+		// Rows a subtree walk met that `Parents` did not hold yet, merged into
+		// it at the end of the sync. Empty between syncs.
+		std::vector<ParentEntry> NewParents;
 		// Size of `Parents` after its last prune.
 		size_t ParentsKept = 0;
 	};

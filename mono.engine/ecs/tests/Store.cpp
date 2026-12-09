@@ -32,6 +32,8 @@ namespace store_test {
 	struct Tag {
 		int Value = 0;
 	};
+
+	struct Flag {};
 }
 
 using namespace store_test;
@@ -564,4 +566,84 @@ TEST_CASE("MarkChangedWhere marks what MarkChanged on each kept row marks", "[ec
 		batched.ComponentMutationVersion(positionId) - batchedBefore
 	);
 	CHECK(single.ChangeVersion() == batched.ChangeVersion());
+}
+
+TEST_CASE("TagEach and UntagEach leave what Set and Remove on each leave", "[ecs][store]") {
+	const auto build = [](Store &store) {
+		std::vector<Entity> entities;
+		for (int index = 0; index < 40; index++) {
+			const Entity entity = store.Create();
+			store.Set(entity, Position{static_cast<float>(index), 0});
+			if (index % 4 == 0) store.Set(entity, Velocity{1, 0});
+			entities.push_back(entity);
+		}
+		store.Observe<Position>();
+		store.Observe<Flag>();
+		store.ClearChanges();
+		// A dirty bit that has to survive its row changing table.
+		store.Set(entities[1], Position{-1, 0});
+		return entities;
+	};
+	// Every Position-only row, a whole table, and half the Velocity rows, a
+	// partial one, with one entity listed twice.
+	std::vector<size_t> picked;
+	for (size_t index = 0; index < 40; index++)
+		if (index % 4 != 0 || index % 8 == 0) picked.push_back(index);
+	picked.push_back(2);
+
+	const auto compare = [&](Store &single,
+							 const std::vector<Entity> &singleEntities,
+							 Store &batched,
+							 const std::vector<Entity> &batchedEntities) {
+		for (size_t index = 0; index < singleEntities.size(); index++) {
+			const Entity one = singleEntities[index];
+			const Entity other = batchedEntities[index];
+			CHECK(single.Has<Flag>(one) == batched.Has<Flag>(other));
+			CHECK(single.Has<Velocity>(one) == batched.Has<Velocity>(other));
+			CHECK(single.Get<Position>(one)->X == batched.Get<Position>(other)->X);
+			CHECK(single.Changed<Position>(one) == batched.Changed<Position>(other));
+			CHECK(single.Changed<Flag>(one) == batched.Changed<Flag>(other));
+		}
+		const auto sorted = [](std::span<const Entity> entities) {
+			std::vector<uint64_t> ids;
+			for (const Entity entity : entities)
+				ids.push_back(entity.Id);
+			std::sort(ids.begin(), ids.end());
+			return ids;
+		};
+		CHECK(sorted(single.ChangedEntitiesOf<Flag>()) == sorted(batched.ChangedEntitiesOf<Flag>()));
+		CHECK(single.ComponentMembershipVersion<Flag>() == batched.ComponentMembershipVersion<Flag>());
+		const auto flag = engine::ecs::Components::Of<Flag>();
+		CHECK(single.ComponentMutationVersion(flag) == batched.ComponentMutationVersion(flag));
+		CHECK(single.LayoutRevision() == batched.LayoutRevision());
+		CHECK(single.CountMatching<Flag>() == batched.CountMatching<Flag>());
+	};
+
+	Store single("tag single");
+	const std::vector<Entity> singleEntities = build(single);
+	for (const size_t index : picked)
+		single.Set(singleEntities[index], Flag{});
+
+	Store batched("tag batched");
+	const std::vector<Entity> batchedEntities = build(batched);
+	std::vector<Entity> listed;
+	for (const size_t index : picked)
+		listed.push_back(batchedEntities[index]);
+	batched.TagEach<Flag>(listed);
+	compare(single, singleEntities, batched, batchedEntities);
+
+	single.ClearChanges();
+	batched.ClearChanges();
+	for (const size_t index : picked)
+		single.Remove<Flag>(singleEntities[index]);
+	batched.UntagEach<Flag>(listed);
+	compare(single, singleEntities, batched, batchedEntities);
+	CHECK(batched.CountMatching<Flag>() == 0);
+
+	// Inside an iteration each one is deferred and lands when it ends.
+	batched.Each<const Velocity>([&](Entity, const Velocity &) {
+		batched.TagEach<Flag>(listed);
+		CHECK(batched.CountMatching<Flag>() == 0);
+	});
+	CHECK(batched.CountMatching<Flag>() == picked.size() - 1);
 }

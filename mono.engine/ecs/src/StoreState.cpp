@@ -20,14 +20,48 @@ namespace engine::ecs {
 
 		// Row removal cannot be represented by ChangedRows, so cache consumers
 		// also get an epoch for observed components entering or leaving a table.
-		void MarkMembershipChanged(StoreState &state, ComponentId id) {
+		// `rows` is how many rows entered or left at once.
+		void MarkMembershipChanged(StoreState &state, ComponentId id, uint64_t rows = 1) {
 			if (state.ComponentMutations.size() <= id.Index) {
 				state.ComponentMutations.resize(static_cast<size_t>(id.Index) + 1);
 			}
-			state.ComponentMutations[id.Index].Version++;
+			state.ComponentMutations[id.Index].Version += rows;
 			if (id.Index < state.ComponentMembershipChanges.size() &&
 				state.ComponentMembershipChanges[id.Index] != 0) {
-				state.ComponentMembershipChanges[id.Index]++;
+				state.ComponentMembershipChanges[id.Index] += rows;
+			}
+		}
+
+		// Membership epochs for every component one set has and the other lacks,
+		// as `rows` rows move from `fromSet` to `toSet`.
+		void MarkMembershipMoved(
+			StoreState &state, const ComponentSet &fromSet, const ComponentSet &toSet, uint64_t rows
+		) {
+			for (const ComponentId id : fromSet.Ids()) {
+				if (!toSet.Contains(id)) MarkMembershipChanged(state, id, rows);
+			}
+			for (const ComponentId id : toSet.Ids()) {
+				if (!fromSet.Contains(id)) MarkMembershipChanged(state, id, rows);
+			}
+		}
+
+		// A dropped component with its bit set stays in its changed list, so a
+		// re-add before the next clear must not list the entity again.
+		void KeepDroppedListed(
+			StoreState &state, const Archetype &source, size_t row, const ComponentSet &toSet, Entity entity
+		) {
+			const Column *bits = source.Find(Components::Of<DirtyBits>());
+			if (bits == nullptr) return;
+			const uint64_t mask = static_cast<const DirtyBits *>(bits->At(row))->Mask;
+			const std::span<const ComponentId> ids = source.Set().Ids();
+			for (size_t position = 0; mask != 0 && position < ids.size() && position < DirtyBits::CAPACITY;
+				 position++) {
+				const ComponentId id = ids[position];
+				if ((mask & (uint64_t{1} << position)) == 0 || toSet.Contains(id)) continue;
+				if (id.Index >= state.ComponentChanges.size() || state.ComponentChanges[id.Index] == 0)
+					continue;
+				if (state.ListedWithoutBit.size() <= id.Index) state.ListedWithoutBit.resize(id.Index + 1);
+				state.ListedWithoutBit[id.Index].insert(entity.Id);
 			}
 		}
 
@@ -176,35 +210,14 @@ namespace engine::ecs {
 		const ComponentSet &toSet = destination.Set();
 		// DirtyBits can change with tracking setup, but observed user membership
 		// only changes when one of these watched IDs differs between the sets.
-		for (const ComponentId id : fromSet.Ids()) {
-			if (!toSet.Contains(id)) MarkMembershipChanged(state, id);
-		}
-		for (const ComponentId id : toSet.Ids()) {
-			if (!fromSet.Contains(id)) MarkMembershipChanged(state, id);
-		}
+		MarkMembershipMoved(state, fromSet, toSet, 1);
 
 		uint32_t row = 0;
 		if (from.Archetype == EntityLocation::NO_ARCHETYPE) {
 			row = static_cast<uint32_t>(destination.Append(entity));
 		} else {
 			Archetype &source = state.Tables[from.Archetype];
-			// A dropped component with its bit set stays in its changed list, so a
-			// re-add before the next clear must not list the entity again.
-			if (const Column *bits = source.Find(Components::Of<DirtyBits>()); bits != nullptr) {
-				const uint64_t mask = static_cast<const DirtyBits *>(bits->At(from.Row))->Mask;
-				const std::span<const ComponentId> ids = fromSet.Ids();
-				for (size_t position = 0;
-					 mask != 0 && position < ids.size() && position < DirtyBits::CAPACITY;
-					 position++) {
-					const ComponentId id = ids[position];
-					if ((mask & (uint64_t{1} << position)) == 0 || toSet.Contains(id)) continue;
-					if (id.Index >= state.ComponentChanges.size() || state.ComponentChanges[id.Index] == 0)
-						continue;
-					if (state.ListedWithoutBit.size() <= id.Index)
-						state.ListedWithoutBit.resize(id.Index + 1);
-					state.ListedWithoutBit[id.Index].insert(entity.Id);
-				}
-			}
+			KeepDroppedListed(state, source, from.Row, toSet, entity);
 			row = static_cast<uint32_t>(destination.AdoptRow(source, from.Row, entity));
 
 			const Entity moved = source.RemoveSwapBack(from.Row);
@@ -488,6 +501,109 @@ namespace engine::ecs {
 		const uint32_t destination = TableFor(state, reduced);
 		state.Edges.RecordRemoval(state.WatchEpoch, location.Archetype, id, destination);
 		Relocate(state, key.Index, location, destination);
+	}
+
+	namespace {
+		// The table a row of `table` lands in when it gains (`add`) or loses
+		// `id`, or `NO_TABLE` when losing it leaves no components at all.
+		uint32_t RetagDestination(StoreState &state, uint32_t table, ComponentId id, bool add) {
+			if (add) {
+				uint32_t destination = state.Edges.Added(state.WatchEpoch, table, id);
+				if (destination != ArchetypeEdges::NO_TABLE) return destination;
+				destination = TableFor(state, state.Tables[table].Set().With(id));
+				state.Edges.RecordAddition(state.WatchEpoch, table, id, destination);
+				return destination;
+			}
+			uint32_t destination = state.Edges.Removed(state.WatchEpoch, table, id);
+			if (destination != ArchetypeEdges::NO_TABLE) return destination;
+			const ComponentSet &reduced = state.Tables[table].Set().Without(id);
+			if (reduced.IsEmpty()) return ArchetypeEdges::NO_TABLE;
+			destination = TableFor(state, reduced);
+			state.Edges.RecordRemoval(state.WatchEpoch, table, id, destination);
+			return destination;
+		}
+
+		// Moves every row of `from` into the empty table `to`, recording what
+		// `Relocate` (and, for an added tag, `MarkWritten`) records per row.
+		void RetagTable(StoreState &state, uint32_t from, uint32_t to, ComponentId id, bool add) {
+			Archetype &source = state.Tables[from];
+			Archetype &destination = state.Tables[to];
+			const size_t rows = source.Rows();
+			state.LayoutRevision += rows;
+			MarkMembershipMoved(state, source.Set(), destination.Set(), rows);
+			for (size_t row = 0; row < rows; row++) {
+				KeepDroppedListed(state, source, row, destination.Set(), source.EntityAt(row));
+			}
+			destination.AdoptAll(source);
+			for (size_t row = 0; row < rows; row++) {
+				const uint32_t index = EntityId::Of(destination.EntityAt(row)).Index;
+				state.Directory.Relocate(index, EntityLocation{to, static_cast<uint32_t>(row)});
+			}
+			if (!add) return;
+			for (size_t row = 0; row < rows; row++) {
+				MarkWritten(state, to, static_cast<uint32_t>(row), id);
+			}
+		}
+	}
+
+	void RetagEach(StoreState &state, std::span<const Entity> entities, ComponentId id, const void *value) {
+		if (!id.IsValid()) return;
+		const bool add = value != nullptr;
+		std::vector<bool> handled(entities.size(), false);
+
+		if (state.DeferDepth == 0) {
+			// (table, row) of each listed entity that would move, and where in
+			// `entities` it was listed. Sorted, so each table's rows are one run.
+			struct Listed {
+				uint64_t At;
+				size_t Position;
+			};
+			std::vector<Listed> listed;
+			listed.reserve(entities.size());
+			for (size_t position = 0; position < entities.size(); position++) {
+				const EntityId key = EntityId::Of(entities[position]);
+				if (!state.Directory.Alive(key.Index, key.Generation)) continue;
+				const EntityLocation location = *state.Directory.Locate(key.Index);
+				if (location.Archetype == EntityLocation::NO_ARCHETYPE) continue;
+				if (state.Tables[location.Archetype].Set().Contains(id) == add) continue;
+				listed.push_back({(uint64_t{location.Archetype} << 32) | location.Row, position});
+			}
+			std::sort(listed.begin(), listed.end(), [](const Listed &a, const Listed &b) {
+				return a.At != b.At ? a.At < b.At : a.Position < b.Position;
+			});
+
+			for (size_t begin = 0; begin < listed.size();) {
+				const auto table = static_cast<uint32_t>(listed[begin].At >> 32);
+				size_t end = begin;
+				size_t distinct = 0;
+				while (end < listed.size() && (listed[end].At >> 32) == table) {
+					if (end == begin || listed[end].At != listed[end - 1].At) distinct++;
+					end++;
+				}
+				if (distinct == state.Tables[table].Rows()) {
+					const uint32_t destination = RetagDestination(state, table, id, add);
+					if (destination != ArchetypeEdges::NO_TABLE && destination != table &&
+						state.Tables[destination].Rows() == 0) {
+						RetagTable(state, table, destination, id, add);
+						// A repeat of an entity is left to the one-row path below,
+						// which treats it as sequential calls would.
+						for (size_t at = begin; at < end; at++) {
+							if (at == begin || listed[at].At != listed[at - 1].At)
+								handled[listed[at].Position] = true;
+						}
+					}
+				}
+				begin = end;
+			}
+		}
+
+		for (size_t position = 0; position < entities.size(); position++) {
+			if (handled[position]) continue;
+			if (add)
+				SetComponent(state, entities[position], id, value);
+			else
+				RemoveComponent(state, entities[position], id);
+		}
 	}
 
 	void SetResourceValue(StoreState &state, ComponentId id, const void *value) {

@@ -176,6 +176,47 @@ namespace engine::ecs {
 
 		return row;
 	}
+
+	void Archetype::AdoptAll(Archetype &source) {
+		const size_t rows = source.Rows();
+		const std::span<const ComponentId> theirs = source.Members->Ids();
+		const std::span<const ComponentId> ours = Members->Ids();
+
+		// A source column is either handed over or dropped, and either way the
+		// source keeps an empty column of its own type in that slot.
+		size_t there = 0;
+		for (size_t here = 0; here < ours.size(); here++) {
+			while (there < theirs.size() && theirs[there] < ours[here]) {
+				source.Columns[there] = Column(theirs[there]);
+				there++;
+			}
+			if (there < theirs.size() && theirs[there] == ours[here]) {
+				Columns[here] = std::move(source.Columns[there]);
+				source.Columns[there] = Column(theirs[there]);
+				there++;
+			} else {
+				Columns[here].Reserve(rows);
+				for (size_t row = 0; row < rows; row++) {
+					Columns[here].PushDefault();
+				}
+			}
+		}
+		for (; there < theirs.size(); there++) {
+			source.Columns[there] = Column(theirs[there]);
+		}
+
+		Ids = std::move(source.Ids);
+		source.Ids = {};
+
+		const ComponentId dirty = Components::Assigned<DirtyBits>();
+		if (!dirty.IsValid()) return;
+		Column *bits = Find(dirty);
+		if (bits == nullptr) return;
+		for (size_t row = 0; row < rows; row++) {
+			auto &value = *static_cast<DirtyBits *>(bits->At(row));
+			if (value.Mask != 0) value.Mask = RemapDirtyBits(value.Mask, theirs, ours);
+		}
+	}
 }
 
 namespace engine::ecs {

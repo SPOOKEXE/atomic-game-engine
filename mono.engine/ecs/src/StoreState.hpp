@@ -593,6 +593,21 @@ namespace engine::ecs {
 	// @param id     The component to remove.
 	void RemoveComponent(StoreState &state, Entity entity, ComponentId id);
 
+	// Adds a tag to, or removes it from, every listed entity: the result of
+	// `SetComponent` or `RemoveComponent` on each in turn.
+	//
+	// A table whose every row is listed, moving to a table with no rows yet,
+	// moves whole: its columns are handed over instead of copied a row at a
+	// time, so tagging an archetype of a hundred thousand rows allocates no
+	// second copy of them. Its rows keep their order. Everything else, and
+	// everything while commands are deferred, takes the one-row path.
+	//
+	// @param state    The world to write into.
+	// @param entities The entities to change.
+	// @param id       The tag, a component with no data.
+	// @param value    Any non-null pointer to add the tag, null to remove it.
+	void RetagEach(StoreState &state, std::span<const Entity> entities, ComponentId id, const void *value);
+
 	// Adds or replaces one world-scoped value.
 	//
 	// @param state The world to write into.

@@ -10,6 +10,8 @@
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/characters/Characters.hpp>
 
+#include <algorithm>
+#include <cstddef>
 #include <utility>
 #include <vector>
 
@@ -20,6 +22,7 @@ namespace engine::scene {
 		using ecs::Hierarchy;
 		using ecs::NULL_ENTITY;
 		using ecs::Store;
+		using ParentEntry = WorldMembershipMemo::ParentEntry;
 
 		// Past this many changed tree rows a full walk is the cheaper answer.
 		constexpr size_t LOCAL_SYNC_LIMIT = 4096;
@@ -177,6 +180,43 @@ namespace engine::scene {
 			}
 		}
 
+		// Records `row`'s parent. An entry already in `Parents` is updated in
+		// place; a new one waits in `NewParents` until `SettleParents`.
+		void RememberParent(WorldMembershipMemo &memo, uint64_t row, uint64_t parent) {
+			const auto known = std::lower_bound(
+				memo.Parents.begin(), memo.Parents.end(), row, [](const ParentEntry &entry, uint64_t key) {
+					return entry.Row < key;
+				}
+			);
+			if (known != memo.Parents.end() && known->Row == row)
+				known->Parent = parent;
+			else
+				memo.NewParents.push_back({row, parent});
+		}
+
+		// Sorts the entries `RememberParent` queued into `Parents`. A row
+		// queued twice in one sync was given the same parent both times.
+		void SettleParents(WorldMembershipMemo &memo) {
+			if (memo.NewParents.empty()) return;
+			const auto byRow = [](const ParentEntry &a, const ParentEntry &b) { return a.Row < b.Row; };
+			std::sort(memo.NewParents.begin(), memo.NewParents.end(), byRow);
+			const auto last = std::unique(
+				memo.NewParents.begin(),
+				memo.NewParents.end(),
+				[](const ParentEntry &a, const ParentEntry &b) { return a.Row == b.Row; }
+			);
+			const size_t kept = memo.Parents.size();
+			memo.Parents.insert(memo.Parents.end(), memo.NewParents.begin(), last);
+			std::inplace_merge(
+				memo.Parents.begin(),
+				memo.Parents.begin() + static_cast<ptrdiff_t>(kept),
+				memo.Parents.end(),
+				byRow
+			);
+			memo.NewParents.clear();
+			memo.NewParents.shrink_to_fit();
+		}
+
 		// Walks `root` and everything under it, which all share its world
 		// answer. Presentation also turns on below a ViewportFrame, and a
 		// physics-enabled ViewportFrame becomes the physics root of everything
@@ -197,7 +237,7 @@ namespace engine::scene {
 			while (!pending.empty()) {
 				const PendingRow current = pending.back();
 				pending.pop_back();
-				memo.Parents[current.Row.Id] = store.ParentOf(current.Row).Id;
+				RememberParent(memo, current.Row.Id, store.ParentOf(current.Row).Id);
 				const bool viewport = classes.Viewport.IsValid() && store.IsA(current.Row, classes.Viewport);
 				const bool presented = inWorld || current.Presented || viewport;
 				const bool subRoot = viewport && IsSubRoot(store, current.Row, classes);
@@ -233,23 +273,17 @@ namespace engine::scene {
 			store.Set(entity, Motion{});
 		}
 
+		// Tags go on and off in bulk, so a first walk that tags every row of a
+		// table moves the table whole instead of copying it a row at a time.
 		void Apply(Store &store) {
-			for (const Entity entity : Marks())
-				store.Set(entity, OutsideWorld{});
-			for (const Entity entity : Clears())
-				store.Remove<OutsideWorld>(entity);
-			for (const Entity entity : EnterMarks())
-				store.Set(entity, InsideWorld{});
-			for (const Entity entity : EnterClears())
-				store.Remove<InsideWorld>(entity);
-			for (const Entity entity : HideMarks())
-				store.Set(entity, Unpresented{});
-			for (const Entity entity : HideClears())
-				store.Remove<Unpresented>(entity);
-			for (const Entity entity : RootMarks())
-				store.Set(entity, PhysicsRoot{});
-			for (const Entity entity : RootClears())
-				store.Remove<PhysicsRoot>(entity);
+			store.TagEach<OutsideWorld>(Marks());
+			store.UntagEach<OutsideWorld>(Clears());
+			store.TagEach<InsideWorld>(EnterMarks());
+			store.UntagEach<InsideWorld>(EnterClears());
+			store.TagEach<Unpresented>(HideMarks());
+			store.UntagEach<Unpresented>(HideClears());
+			store.TagEach<PhysicsRoot>(RootMarks());
+			store.UntagEach<PhysicsRoot>(RootClears());
 			for (const auto &[entity, root] : MemberSets()) {
 				store.Set(entity, PhysicsRootMember{root});
 				WakeRehomed(store, entity);
@@ -276,6 +310,7 @@ namespace engine::scene {
 		void FullWalk(Store &store, WorldMembershipMemo &memo, Entity workspace) {
 			ENGINE_PROFILE_CAT("world membership.walk", core::ProfileCategory::ECS);
 			memo.Parents.clear();
+			memo.NewParents.clear();
 			const RootClasses classes = FindRootClasses();
 			store.Each<const Hierarchy>([&](Entity entity, const Hierarchy &hierarchy) {
 				if (hierarchy.Parent != NULL_ENTITY) return;
@@ -306,6 +341,15 @@ namespace engine::scene {
 			store.Query<const PhysicsRootMember>().Without<Hierarchy>().Each(
 				[&](Entity entity, const PhysicsRootMember &) { MemberClears().push_back(entity); }
 			);
+			// Every row was new to the cleared list, so it all sits in
+			// `NewParents`; hand it over and sort it once.
+			memo.Parents.swap(memo.NewParents);
+			std::sort(
+				memo.Parents.begin(), memo.Parents.end(), [](const ParentEntry &a, const ParentEntry &b) {
+					return a.Row < b.Row;
+				}
+			);
+			memo.NewParents = {};
 			memo.ParentsKept = memo.Parents.size();
 			core::Metrics::Count("scene.world_membership.walks", 1);
 		}
@@ -330,8 +374,14 @@ namespace engine::scene {
 			bool overflow = false;
 			store.EachChanged<const Hierarchy>([&](Entity entity, const Hierarchy &hierarchy) {
 				if (overflow) return;
-				const auto known = memo.Parents.find(entity.Id);
-				if (known == memo.Parents.end() || known->second != hierarchy.Parent.Id) {
+				const auto known = std::lower_bound(
+					memo.Parents.begin(),
+					memo.Parents.end(),
+					entity.Id,
+					[](const ParentEntry &entry, uint64_t key) { return entry.Row < key; }
+				);
+				if (known == memo.Parents.end() || known->Row != entity.Id ||
+					known->Parent != hierarchy.Parent.Id) {
 					moved.push_back(entity);
 					overflow = moved.size() > LOCAL_SYNC_LIMIT;
 				}
@@ -358,10 +408,11 @@ namespace engine::scene {
 					memo
 				);
 			}
+			SettleParents(memo);
 			// Destroyed rows leave entries behind.
 			if (memo.Parents.size() > memo.ParentsKept * 2 + LOCAL_SYNC_LIMIT) {
-				std::erase_if(memo.Parents, [&store](const auto &entry) {
-					return !store.Alive(Entity(entry.first));
+				std::erase_if(memo.Parents, [&store](const ParentEntry &entry) {
+					return !store.Alive(Entity(entry.Row));
 				});
 				memo.ParentsKept = memo.Parents.size();
 			}
