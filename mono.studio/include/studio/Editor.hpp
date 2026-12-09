@@ -6837,6 +6837,10 @@ namespace studio {
 		BuiltinStudioTool DrawingBuiltinTool = BuiltinStudioTool::None;
 		//@}
 
+		// Whether the selected tab's controls showed a horizontal scrollbar last
+		// frame. `DrawToolbar` reserves its height so it never covers a row.
+		bool ToolbarRowsScroll = false;
+
 		// Event-driven Roblox analysis and asset mapping state. The place is
 		// decoded only when a path is confirmed, never once per frame.
 		//@{

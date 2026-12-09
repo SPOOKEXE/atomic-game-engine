@@ -312,6 +312,7 @@ namespace studio {
 		Lock,
 		Align,
 		Facing,
+		Wireframe,
 		EditPivot,
 		ResetPivot,
 		PivotNotice,
@@ -339,8 +340,6 @@ namespace studio {
 		OutputPanel,
 		AssetsPanel,
 		StatisticsPanel,
-		FrameGraphPanel,
-		HeapPanel,
 		DatasetEditorPanel,
 		CameraSpeed,
 		PluginReload,
@@ -1390,8 +1389,11 @@ namespace studio {
 		//@{
 		std::vector<ToolbarRowView> PinnedRows;
 		std::vector<ToolbarTabView> Tabs;
-		size_t VisualRows = 1;
 		//@}
+
+		// Control-height rows the toolbar reserves: every pinned row, the tab
+		// strip when there are tabs, and the tallest tab's rows.
+		size_t VisualRows = 1;
 	};
 
 	// Pure toolbar model helpers used by the editor and its suite.
