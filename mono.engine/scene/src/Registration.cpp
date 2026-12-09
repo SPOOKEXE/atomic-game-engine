@@ -2797,6 +2797,8 @@ namespace engine::scene {
 		// Appended for the same reason: deform colliders and the rows deformable
 		// classes share (collider group, inertia, cloth limits).
 		RegisterDeformColliderComponents();
+		// Appended for the same reason: cloth strands.
+		RegisterClothStrandComponents();
 	}
 
 	void RegisterSceneClasses() {

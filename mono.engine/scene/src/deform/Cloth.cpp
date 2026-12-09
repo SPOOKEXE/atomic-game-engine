@@ -14,6 +14,7 @@
 #include <engine/scene/deform/DeformCollider.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 
+#include <algorithm>
 #include <array>
 #include <string_view>
 #include <type_traits>
@@ -49,6 +50,29 @@ namespace engine::scene {
 
 	ecs::ClassId ClothAnchorClass() {
 		return ecs::Classes::Find(core::Name("ClothAnchor"));
+	}
+
+	ecs::ClassId ClothStrandClass() {
+		return ecs::Classes::Find(core::Name("ClothStrand"));
+	}
+
+	// Values only, laid end to end, so the object representation is the format.
+	static_assert(sizeof(ClothStrand) == 68 + sizeof(core::Vector3) * STRAND_CAPACITY);
+
+	std::vector<core::Vector3> StrandPointsOf(const ecs::Store &store, ecs::Entity strand) {
+		const ClothStrand *row = store.Get<ClothStrand>(strand);
+		if (row == nullptr) return {};
+		const size_t count = std::min<size_t>(row->Count, STRAND_CAPACITY);
+		return std::vector<core::Vector3>(row->Points, row->Points + count);
+	}
+
+	bool SetStrandPoints(ecs::Store &store, ecs::Entity strand, std::span<const core::Vector3> points) {
+		ClothStrand *row = store.GetMutable<ClothStrand>(strand);
+		if (row == nullptr || points.size() > STRAND_CAPACITY) return false;
+		std::fill(std::begin(row->Points), std::end(row->Points), core::Vector3());
+		std::copy(points.begin(), points.end(), row->Points);
+		row->Count = uint32_t(points.size());
+		return true;
 	}
 
 	void RegisterClothComponents() {
@@ -161,5 +185,49 @@ namespace engine::scene {
 		ecs::Classes::ClampedProperty<&ClothAnchor::Strength, 0.0f, 1.0f>(anchor, "Strength");
 		ecs::Classes::Property<&ClothAnchor::Enabled>(anchor, "Enabled");
 		TagDeclaredProperties(anchor, core::Name("Physics"));
+	}
+
+	void RegisterClothStrandComponents() {
+		ecs::Components::Register<ClothStrand>("scene.ClothStrand");
+	}
+
+	void RegisterClothStrandClasses(ecs::ClassId instance) {
+		// Drawn like a lattice: the renderer's drawable rows and its own
+		// EditableMesh, and never simulated as a part.
+		const std::array components{
+			ecs::Components::Of<ClothStrand>(),
+			ecs::Components::Of<DeformColliderGroup>(),
+			ecs::Components::Of<DeformInertia>(),
+			ecs::Components::Of<Transform>(),
+			ecs::Components::Of<PreviousTransform>(),
+			ecs::Components::Of<Bounds>(),
+			ecs::Components::Of<Visual>(),
+			ecs::Components::Of<SurfaceAppearance>(),
+			ecs::Components::Of<Tags>(),
+			ecs::Components::Of<LocalTransparency>(),
+			ecs::Components::Of<EditableMesh>(),
+		};
+		const ecs::ClassId strand = ecs::Classes::Register("ClothStrand", instance, components);
+		ecs::Classes::Property<&ClothStrand::Gravity>(strand, "Gravity");
+		ecs::Classes::Property<&ClothStrand::Wind>(strand, "Wind");
+		ecs::Classes::ClampedProperty<&ClothStrand::WindDrag, 0.0f, 100.0f>(strand, "WindDrag");
+		ecs::Classes::ClampedProperty<&ClothStrand::Damping, 0.0f, 1.0f>(strand, "Damping");
+		ecs::Classes::ClampedProperty<&ClothStrand::Radius, 0.001f, 10.0f>(strand, "Radius");
+		ecs::Classes::ClampedProperty<&ClothStrand::Bending, 0.0f, 1.0f>(strand, "Bending");
+		ecs::Classes::ClampedProperty<&ClothStrand::AngleLimit, 0.0f, 180.0f>(strand, "AngleLimit");
+		ecs::Classes::ClampedProperty<&ClothStrand::Mass, 0.001f, 100000.0f>(strand, "Mass");
+		ecs::Classes::ClampedProperty<&ClothStrand::TearStretch, 0.0f, 100.0f>(strand, "TearStretch");
+		ecs::Classes::Property<&ClothStrand::Held>(strand, "Held");
+		ecs::Classes::Property<&ClothStrand::Sides>(strand, "Sides");
+		ecs::Classes::Property<&ClothStrand::Enabled>(strand, "Enabled");
+		ecs::Classes::Property<&ClothStrand::CollideWithParts>(strand, "CollideWithParts");
+		ecs::Classes::Property<&ClothStrand::ShowParticles>(strand, "ShowParticles");
+		ecs::Classes::Property<&Visual::Tint>(strand, "Color");
+		ecs::Classes::ClampedProperty<&Visual::Transparency, 0.0f, 1.0f>(strand, "Transparency");
+		RegisterColliderGroupProperty(strand);
+		RegisterInertiaProperties(strand);
+		TagDeclaredProperties(strand, core::Name("Physics"));
+		TagProperty(strand, "Color", "Appearance");
+		TagProperty(strand, "Transparency", "Appearance");
 	}
 }

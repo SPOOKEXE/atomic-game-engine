@@ -15,8 +15,9 @@
 //   DeformInertia        how much of the body's own motion the simulation
 //                        feels: world and local inertia, speed limits, a
 //                        centrifugal share and teleport handling (MagicaCloth
-//                        style), shared by MeshCloth, ClothGroup and
-//                        SpringBoneController
+//                        style), shared by MeshCloth, ClothGroup,
+//                        ClothStrand and SpringBoneController; the
+//                        shaping itself is `InertiaShaping.hpp`
 //   ClothLimits          per-vertex limits for a MeshCloth: how far a vertex
 //                        may leave its animated place, a backstop sphere that
 //                        keeps it out of the body, and a weight attribute

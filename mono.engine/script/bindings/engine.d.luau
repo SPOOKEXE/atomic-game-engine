@@ -2219,6 +2219,8 @@ declare extern type Instance with
 	DidLoop: AnimationTrackSignal
 	Stopped: AnimationTrackSignal
 	function GetParticles(self): { Vector3 }
+	function SetPoints(self, points: { Vector3 }): ()
+	function GetPoints(self): { Vector3 }
 	function GetParticle(self, column: number, row: number): Vector3?
 	function PushParticle(self, column: number, row: number, velocity: Vector3): boolean
 	function PlaceParticle(self, column: number, row: number, position: Vector3): boolean
@@ -3342,6 +3344,36 @@ declare extern type DeformCollider extends Instance with
 	Radius: number
 	Shape: Enum_DeformColliderShape
 	Size: Vector3
+end
+
+declare extern type ClothStrand extends Instance with
+	AngleLimit: number
+	Bending: number
+	CentrifugalScale: number
+	CollideWithParts: boolean
+	read ColliderGroup: string
+	write ColliderGroup: string?
+	Color: Color3
+	Damping: number
+	Enabled: boolean
+	Gravity: Vector3
+	Held: number
+	LocalInertia: number
+	Mass: number
+	ParticleSpeedLimit: number
+	Radius: number
+	ShowParticles: boolean
+	Sides: number
+	TearStretch: number
+	TeleportDistance: number
+	TeleportMode: Enum_DeformTeleportMode
+	TeleportRotation: number
+	Transparency: number
+	Wind: Vector3
+	WindDrag: number
+	WorldInertia: number
+	WorldRotationLimit: number
+	WorldSpeedLimit: number
 end
 
 declare extern type ShaderScript extends Instance with
@@ -5935,6 +5967,7 @@ type CreatableInstances = {
 	SpringBoneController: SpringBoneController,
 	Wormhole: Wormhole,
 	DeformCollider: DeformCollider,
+	ClothStrand: ClothStrand,
 	ShaderScript: ShaderScript,
 	ShaderModule: ShaderModule,
 	MaterialLayer: MaterialLayer,

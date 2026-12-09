@@ -933,6 +933,8 @@ namespace engine::scene {
 			RegisterWormholeClasses(pvInstance);
 			// Deform colliders. Appended to keep existing class ids.
 			RegisterDeformColliderClasses(instance);
+			// Cloth strands. Appended to keep existing class ids.
+			RegisterClothStrandClasses(instance);
 
 			return part;
 		}

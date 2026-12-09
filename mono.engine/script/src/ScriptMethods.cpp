@@ -1743,7 +1743,7 @@ namespace engine::script {
 				);
 			}
 			geometry.Colours.assign(count, core::Color3(1, 1, 1));
-			geometry.Alphas.assign(count, 0.0f);  // transparency: opaque
+			geometry.Alphas.assign(count, 0.0f); // transparency: opaque
 			if (indices.empty())
 				for (uint32_t i = 0; i < count; ++i)
 					geometry.Indices.push_back(i);
@@ -2652,7 +2652,7 @@ namespace engine::script {
 		// catalogue: a method table is a map from a name to a callable and no
 		// entry can be reached before another. Grouped by what they do, so a
 		// reader can see that the four attribute calls arrived together.
-		constexpr std::array<InstanceMethod, 168> SCRIPT_METHODS{{
+		constexpr std::array<InstanceMethod, 170> SCRIPT_METHODS{{
 			{"TrackSurface", TrackerTrackSurface},
 			{"Solve", BoneControllerSolve},
 			{"GetChain", BoneControllerGetChain},
@@ -2672,6 +2672,8 @@ namespace engine::script {
 			{"GetTriangleVertices", TrackerGetTriangleVertices},
 			{"GetTargetError", BoneControllerGetTargetError},
 			{"GetParticles", ClothGetParticles},
+			{"SetPoints", StrandSetPoints},
+			{"GetPoints", StrandGetPoints},
 			{"GetParticle", ClothGetParticle},
 			{"PushParticle", ClothPushParticle},
 			{"PlaceParticle", ClothPlaceParticle},

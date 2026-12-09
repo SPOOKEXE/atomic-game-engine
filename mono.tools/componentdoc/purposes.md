@@ -150,6 +150,7 @@ scene.DeformCollider | A sphere, capsule, box or plane in its parent bone's, att
 scene.DeformColliderGroup | The ColliderGroup of a deformable: which DeformColliders it meets beside parts.
 scene.DeformInertia | How much of the body's motion a deformable feels: world and local inertia, speed limits, a centrifugal share and teleport handling.
 scene.ClothLimits | A MeshCloth's limits from its animated place: max distance, a backstop sphere, a per-vertex weight attribute, its layer and proxy edge length.
+scene.ClothStrand | A thread, strap, cable or fringe under a part or bone: up to 64 points in the parent's frame, how many lead points it holds, radius, bending, angle limit, mass, wind, damping, tear stretch and how it draws. Its particles live in the deform runtime.
 scene.SpringBoneChain | A SpringBoneController's swing: gravity, stiffness back to the animated pose, damping, an angle limit and a blend weight for the bone chain its IKHierarchyChain names, and the SkinMesh part it dual-quaternion skins onto that chain.
 scene.EditableMeshFit | A fixed box the renderer and mesh tracking fit an `EditableMesh` into its part with, instead of the box its positions span, so a mesh whose vertices move every frame (an in-place soft body) does not shift; local to the writing machine.
 scene.EditableMesh | Script-built geometry with presentation packing policy and a revision the client watches for upload changes; authored arrays remain canonical for editing and collision.
