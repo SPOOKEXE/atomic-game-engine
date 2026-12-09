@@ -217,6 +217,10 @@ namespace engine::scene {
 			mix("Roughness", LAYER_ROUGHNESS, false);
 			mix("Metalness", LAYER_METALNESS, false);
 			mix("Occlusion", LAYER_OCCLUSION, false);
+			// Reflectance follows roughness and coverage follows colour, so a
+			// wet or dropped layer can set water's F0 and a soaked sheer one its alpha.
+			mix("Specular", LAYER_ROUGHNESS, false);
+			mix("Alpha", LAYER_ALBEDO, false);
 			blend += "\t\to.Height = mix(o.Height, l.Height, w);\n";
 			if ((layer.Channels & LAYER_NORMAL) != 0)
 				blend += "\t\to.Normal = normalize(mix(o.Normal, l.Normal, w));\n";

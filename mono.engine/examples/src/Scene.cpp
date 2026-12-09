@@ -328,6 +328,8 @@ namespace engine::examples {
 			error = "the world refused a script instance";
 			return false;
 		}
+		// A `Script` runs only under `Workspace` or `ServerScriptService`.
+		store.SetParent(program, store.FindFirstRoot("ServerScriptService"));
 
 		// **The scene's own modules, under the scene's own script, before it
 		// runs.** A scene's first line is a `require` and what it requires is

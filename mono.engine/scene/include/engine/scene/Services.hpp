@@ -138,6 +138,15 @@ namespace engine::scene {
 		AmbientOcclusionQuality Quality = AmbientOcclusionQuality::Full;
 	};
 
+	// `Lighting.ScreenSpaceReflections`: a component of its own on the Lighting
+	// service for `AmbientOcclusionSettings`' reasons. A service without one
+	// traces none.
+	//
+	// @since v0.26
+	struct ScreenSpaceReflectionSettings {
+		ScreenSpaceReflectionsQuality Quality = ScreenSpaceReflectionsQuality::Off;
+	};
+
 	// What `Players` holds that no other service does.
 	//
 	// **A component of its own rather than fields on `ServiceComponent`**, for

@@ -651,8 +651,6 @@ namespace engine::scene {
 					collider.From = collider.To;
 				state->LastReference = reference;
 				motion = ShapeInertia(inertia, reference, reference, dt);
-			} else if (motion.Teleported) {
-				motion = ShapeInertia(DeformInertia{}, state->LastReference, reference, dt);
 			}
 
 			// The substeps this frame runs and how far through it each ends.

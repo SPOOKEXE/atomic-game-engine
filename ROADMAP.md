@@ -163,18 +163,62 @@ CHARACTER:
 - [x] C02: simulation and animation LOD tiers. See [runtime](docs/system-plans/characters/runtime.md#simulation-lod) and [animation](docs/system-plans/characters/animation.md#animation-lod).
 - [x] Stress demos: a crowd of a few hundred animated, skinned characters, and long joint and weld chains where the 4,096 joint cap degrades instead of faulting. See [runtime](docs/system-plans/characters/runtime.md#stress-demos).
 
+STUDIO:
+- [_] Create a new "GPU Traffic" frame graph that shows upload and download from GPU with markers stating WHICH pipelines or whatever are actually doing the uploading. This finds always-copying issues and will help nail down residency and reduce cpu-gpu synchronisations to only necessary locations, and helps keeps gpu locking clean.
+- [_] Move the "frame graph", "heaps" and "profilers" from `View` dropdown to `Profilers` dropdown, located next to the `View` dropdown. Copy the dividers into `Dev`.
+- [_] Move the `UI 1.00` `Text 1.00` `en` and `State` boxes to `UI` dropdown from the viewport screen.
+- [_] Move the `Viewport` device selector dropdown into a new dropdown called `Emulation` in the topbar next to `Plugins`. Remove `Device` in the `View` dropdown as this replaces it.
+- [_] Move the `Home`, `Model`, `Scripts`, `View` and `Plugins` into a separate row above where it current sits. These are `category` tabs which swap the buttons below them.
+- [_] Remove the Frame Graph and Heap buttons from the View category tab.
+- [_] The `View` category tab in topbar needs slightly more Y height as the scrollbar cuts it off. Always add that padding in all categories when scrollbar appears so it autofits there.
+- [_] Move all buttons under `General` in the `View` dropdown, except Viewport buttons, and the `Render` buttons, and the `Engine` buttons, and the `Script` buttons, to a new dropdown called `Window` next to `View` in the topbar.
+- [_] Move `Plugin Widgets` from under `UI` to `Plugins` dropdown.
+- [_] Add scroll-wheel scrolling to the dock widget tabs so i can scroll through many of them.
+- [_] Revisit and redesign / polish the `UI Authoring` widget. Confused how its used.
+- [_] Create a list of hidden services in studio and add `ChangeHistoryService`, `GuiService` and `CharacterService` to them. Add a button in `View` dropdown that toggles making them visible called `View Hidden Services` with default false.
+- [_] When im dragging ui elements around in studio, it lags behind a little. Make it snappy.
+- [_] Improve the "command palette" like vscode/blender that lists all 'commands' like opening widgets, running game, wireframe toggle, etc.
+- [_] Move `faces` dropdown select, `lock`, `align` and `facing` to the model tab from home tab. Rename `Facing` to `View Orientation`
+- [_] Move `Insert Object` after all other buttons in `Home` tab.
+- [_] Add a `Wireframe` and `Direction Gizmo` toggle button in `Model` tab far right as well.
+- [_] Rename dropdown `Demo` to `Demos` and move out the `Create World From Demo` items under to under `Demos` instead (i want to remove the `Create World From Demo` and just have the demos listed there).
+- [_] Add horizontal scrolling to the `Plugins` plugin list as the `What is it doing` cuts off. Change `Default Studio` plugin description to `Default Widgets`.
+- [_] By default, have no default demo worlds. Make it an empty studio place with a baseplate of 512x1x512.
+- [_] Make any defined dock widget automatically have a keybind registered. Make any topbar dropdown button automatically have one as well (not second-order dropdown ones, just dropdown buttons in the topbar).
+- [_] Make keybind setting wait 1 second to register all held keys as the keybind itself. Its too instant (i can't set SHIFT+P as comamnd palette keybind). Also when i try it says `Shift+ModShift`, idk what ModShift is im only pressing left shift. Set `CTRL+SHIFT+F` as `Search-All-Replace-All` as default keybind.
+
+ENGINE:
+- [_] In components viewer for a selected object, add a hover over property and hover-over-component-name that views a description of the component set by code documentation. Default to `No Description Set`. Create a mono.tools tool to find all components that don't have them set. Add descriptions to them all and check studio shows them.
+- [_] For each component in engine, add a `hidden` tag to those that users don't usually interact with, e.g. `ecs.InstanceClass`, `ecs.OutsideWorld`, `ecs.DirtyBits`, `gui.ResolvedStyle`, `studio.Selected` and `engine::scene::Unpresented`. Add a `View` button to toggle viewing these called `View Hidden Components`, default hidden.
+- [_] Might be worth to make a `ecs.InsideWorld` and then adapt that to all systems that need it. This makes memory contiguous and filtering far easier to work with by having both `ecs.InsideWorld` and `ecs.OutsideWorld` (being Workspace).
+- [_] Finish polishing the cloth physics, animation work, skinned meshes, etc.
+- [_] [replication] replication: 'scene.SurfaceWetnessStrokes' is 900 bytes stored and cannot fit a delta message. (Authoriy.cpp:684)
+
+PLUGINS:
+- [_] Ensure the `Explorer/Properties plugin` is what adds the buttons to the `View` tab, the new `Windows` dropdown (previously in `View`), and auto-registers in the plugin-widgets dropdown. This way we know plugins can define these variety of buttons themselves.
+- [_] Create a new plugin called `Collection Tags` that makes a CollectionService tags viewer with color customisation and such. Ask user for reference plugin.
+
+TOOLS:
+- [_] Create a tool to find overlapping build locations that cause re-compilation of same files over and over. There should be something of the sort existing, but I want a more "static analyser" that can do a quicker check as its really slow right now (requiring a full build).
+
+TESTS:
+- [_] Prune unrequired tests from the codebase an merge groupable tests into more meaningful many-in-one verifications. Maybe categorise into "end-to-end" tests that test many features in a system at once instead of "unit" tests that test a specific part. We can have many overlapping tests as long as their goals are different (i.e. wormhole -> one end-to-end for checking travel through it, one end-to-end for traveling along the circumference but not in/entering, one end-to-end for sitting in the middle of the wormhole).
+- [_] Review tests for potentially flaky ones around physics and such. Epsilon / tolerable, more deterministic tests, less flaky, etc, tests.
+- [_] I want to reduce memory usage in the application. I also want to reduce the studio file where I can. See what we can do.
+
 FINAL:
 - [_] Playtest through demos and find bugs.
 - [_] Fix found bugs.
 - [_] Polish anything that looks like it needs polishing or changing.
 
-### v0.26.3
+### v0.27
 
 PHYSICS:
 - [_] P02 (contact policies & complete physical events)
 - [_] P03 (complete fast-body collision and batched world queries)
 - [_] R08 (real geometry ray queries and reference path tracing)
 - [_] Physics expansion (docs/system-plans/physics-expansion.md)
+- [_] Physics, spatial-cast and raycast to extreme (docs/system-plans/extreme-physics-streaming-spatial.md)
 - [_] World / scene management (docs/system-plans/world-streaming.md)
 - [_] Consider `Augmented Vertex Block Descent (AVBD) https://graphics.cs.utah.edu/research/projects/avbd/` as the physics runtime and then attach the other items on top or as part of it.
 
@@ -190,68 +234,93 @@ RENDER (docs/render-hooks.toml, planned cleanup):
 - [_] Split `ViewRecording` into `ViewInput`, `PreparedView` and `RecordingState`.
 - [_] One bounded surface frontier for mirrors and portals, then delete the recursive recorders.
 - [_] Separate each main rendering system into subgraphs, then hook those subgraphs as a `composite` node then connect them together in the main rendering graph. This way users can modify each subsystem.
+- [_] Review and polish the render graph. Should be super easy to edit and setup. I want far more configuration like changing the precision of each node (int8, int16, float8, float16, etc), further granularity of nodes that can share with each other, etc.
 
 ENGINE:
 - [_] localization support
 - [_] Plan a consolidation of services and functions to better-named locations (i.e. resolve what mesh-related functions go where - MeshTracker, MeshPart entities/components, PBR, etc)
 - [_] Maybe move all the mathematical helper functions (i.e. standalone computations) under one math library like math.raycast.nearest, math.triangles.closestTo, etc. Also make/use particular data types for those functions as well in a expected format, like defining Triangle/Quad/Mesh, using  and expecting a certain layout with a optional validate function (IsBufferCompatible) etc.
+- [_] Rebuild the task system around "resumable tasks" where if its waiting for data we can simply skip it until that data arrives and do other work that is not dependant on that.
 
-### v0.26.4
+DATA-GEN:
+- [_] [data-gen](docs/system-plans/data-gen.md)
+
+### v0.28
+
+ENGINE:
+- [_] Input actions, normalized devices, and a bounded `VirtualDeviceService`
+  for custom controllers and external ingress. See the [input system
+  plan](docs/system-plans/input-system.md) and [virtual device service
+  plan](docs/system-plans/virtual-device-service.md).
+- [_] expose automation tools (AutomationService) like mouse clicks and keyboard inputs to luau scripts (so we can create ai that plays for you)
+- [_] breakpoint history list per-script (show each iteration of breakpoint, can see change overtime)
+- [_] expand breakpoint system to also include profilers like the heap allocation and timed flamegraph, you can see bottlenecks per iteration then (e.g. we can setup a "total compute", "total memory alloc", "total memory release", etc)
+- [_] Ability to "paint" locations with a "mask" which are tagged like collection service tags that allow us to generate off that surface. e.g. we paint an area red, mark as "Vegetation", then we can generate grass and flowers from it using noise maps for temperature to decide the type of vegetation and color mixing of grass/moss.
+- [_] Full procedural vegetation generator.
 
 RENDERING:
+- [_] 2D Particle Emitters (no physics ones)
 - [_] R3 (material graphs, instances and permutation control)
 - [_] R4 (projected decals and mesh-particle effect authoring)
 - [_] C03 (Reusable graph assets, versioning, and live replacement)
 - [_] more imagegraph implementation work (2D images, 3D mesh projection - textures/editable-image)
 - [_] idea: for the LOD system, could we make support for the imagegraph with rescaled and resampled images (like normal, roughness, color, etc) maps as part of the LOD? this way far away we simplify textures used and reduce memory pressure (stream lower quality from cpu to gpu in update polls with prediction).
 - [_] `New Terrain improvements are now in Early Access. Signed Distance Fields for smoother terrain, Virtual Texturing for sharper materials at far distances, and Projected Decals that follow terrain's every curve.` This Roblox update could be a really nice feature which can be used in more complex demos.
-
-DEMO:
-- [_] Was thinking of making a "foilage" and "forest" test world based on `[Chlorophyll Engine] 10M Trees - 15km² Test` video.
-- [_] Was thinking for the `Screen Space Shadows and Micro Shadows test in the forest demo` and level-of-detail shadow system and adding it to the forest demo and engine as a whole too.
-- [_] Also `Custom Engine Forest Showcase [uR5EvBWxN14].webm` is another great demo.
+- [_] Build towards real-time raytracing features. Reduce precision on further objects or simplify their renderer down so it at least looks good. Look at farcry island? forgot what demo it was but a very luscious green island with render distance in hundreds of kilometers and you can see all the trees and all on the island.
 - [_] Was thinking how we can make the render graph more convenient and conventional. Need ways to mark recursivity in renders (e.g. portals, mirrors, etc), and showing them in graph and making them editable - i.e. modular.
-
-### v0.26.5
-
 - [_] R5 (HLOD, imposters & foliage authoring)
 - [_] add two render graph nodes for: `path tracing` and `ray tracing` as built-in extras with mixed scales (upsampling? dlss support? amd one? etc.) and add presets to use them.
+- [_] godot's render graphs (design-wise, separate into layers)
+- [_] 2D & PSEUDO & ORTHOG & 3D view graph modes (also allow for orthogonal views/projections)
+- [_] could we try some minecraft shaders / pbr texture packs as test items? maybe upload to my cdn and then load it and ill check if it works
 
-### v0.26.6
+### v0.29
 
-- [_] breakpoint history list per-script (show each iteration of breakpoint, can see change overtime)
-- [_] expand breakpoint system to also include profilers like the heap allocation and timed flamegraph, you can see bottlenecks per iteration then (e.g. we can setup a "total compute", "total memory alloc", "total memory release", etc)
-- [_] Input actions, normalized devices, and a bounded `VirtualDeviceService`
-  for custom controllers and external ingress. See the [input system
-  plan](docs/system-plans/input-system.md) and [virtual device service
-  plan](docs/system-plans/virtual-device-service.md).
-- [_] expose automation tools (AutomationService) like mouse clicks and keyboard inputs to luau scripts (so we can create ai that plays for you)
-
-### v0.26.7
-
-- [_] W04 (Parties, matchmaking, and cross-server travel)
-- [_] U01 (Project-owned gameplay actions and device profiles)
-- [_] U02 (Audio effects, spatial filtering, and acoustic zones)
-- [_] U03 (Streaming media, adaptive music, and voice transport)
-- [_] U04 (Camera rigs, sequences, and cinematic authoring)
-
-### v0.26.8
-
-- [_] gtlf default character (unreal style)
+\[POLISH / REVISIT / PLAN\] THEN IMPLEMENT:
 - [_] docs/system-plans/terrain-system.md
-- [_] Player-independent characters, controller state, animation graphs, and
-  player roster/possession, plus calibrated body/hand tracking mapped to rig
-  bones, in the [character plans](docs/system-plans/characters/overview.md).
-- [_] docs/system-plans/vfx-system.md
-
-### FUTURE
-
+- [_] terrain diffusion as a noise generation option
+- [_] U02 (Audio effects, spatial filtering, and acoustic zones, roll-off, echoing, raytraced-audio (ask user for references)).
+- [_] U03 (Streaming media, adaptive music, and voice transport)
 - [_] Renderer residency program: virtual geometry, virtual texturing, virtual shadow maps and GPU-driven submission, measured as one.
 - [_] Frame-budget policy: temporal rendering, dynamic resolution, variable-rate shading and automatic quality allocation.
 - [_] Frame capture and replay format for renderer diagnosis.
 - [_] Shared signed-distance-field service, only once two or more subsystems have a measured need.
 - [_] Engine-wide performance-budget regression suite based on real release scenes.
 - [_] Studio time-travel inspection and subsystem freezing, after recording exposes a stable snapshot contract.
+- [_] (procedural, node-based) terrain generator (refer to discord references) - editablemesh, greedymesh, noise layers, node graph with previews, chunk-based, etc.
+Add voxel mode (which separates cardinal facing direction Fnt/Bk/Lft/Rgt/Top/Bott faces into groups - only renders the two groups it can see).
+- [_] full procedural terrain studio tools (plugin)
+
+PHYSICS:
+- [_] improved custom version of lumen based on what it does? (real-time global illumination)
+- [_] improve physics to real-time (look at arxiv papers?)
+- [_] Physics stress rewrites (docs/system-plans/physics-performance.md): contact setup that writes the SIMD lane layout directly so the wide solver sweep pays off (rejected attempt saved in that doc's table), and a dynamic grid with stable proxy slots and single-proxy insert and remove so only bodies that change cells move.
+
+### v0.30
+
+ENGINE:
+- [_] docs/system-plans/prefab-package-system.md
+- [_] docs/system-plans/procedural-generation.md
+- [_] docs/system-plans/vfx-system.md
+- [_] ability to change the "worlds gravity" for an entity. i.e. roblox gravity controller module but native and rotates character and whatnot. 'gravity controller' of sorts.
+
+DEMO:
+- [_] Was thinking of making a "foilage" and "forest" test world based on `[Chlorophyll Engine] 10M Trees - 15km² Test` video.
+- [_] Was thinking for the `Screen Space Shadows and Micro Shadows test in the forest demo` and level-of-detail shadow system and adding it to the forest demo and engine as a whole too.
+- [_] Also `Custom Engine Forest Showcase [uR5EvBWxN14].webm` is another great demo.
+- [_] Building upon every demo idea listed above, I want to make a demo that generates realistic survival configurable islands with 7 days to die modular generation but super high quality realism. Trees, plants, grass, bushes, water, etc. They will all be polished. GPU driven interactable and non-interactable vegetation, seed-based, full gpu resident, bush trails (when things move through bushes leave trail), wind shaking in bushes and trees and whatnot, sunlight casting shadows in trees, water and foam on water, sun reflection in water, different sounds around those, smoothly mixing terrain/ground (seed-based, gpu mixing), etc.
+
+### v0.32
+
+ENGINE:
+- [_] docs/system-plans/audio-system.md
+- [_] full audio DAW (digital audio workbench) system (nodes) - NEEDS A PLAN (if audio-system.md doesnt have it)
+
+CHARACTER:
+- [_] gtlf default character (unreal style)
+- [_] Player-independent characters, controller state, animation graphs, and
+  player roster/possession, plus calibrated body/hand tracking mapped to rig
+  bones, in the [character plans](docs/system-plans/characters/overview.md).
 
 AI/NAV:
 - [_] Navigation and AI: bounded navigation, perception, named inspectable AI
@@ -261,23 +330,24 @@ AI/NAV:
 - [_] more advanced pathfinding where you can specify wall climbing and stuff, like a "can climb" zone or stuff lik that for ai too
 - [_] Pathed click-to-move: `ControlModule`'s ClickToMove mode follows a path around obstacles instead of walking a straight line to the clicked or tapped point.
 
+### v0.33
+
 DEMOS:
 - [_] project demos:
 * space engineers asteroids + planets full demo (`docs/FULL-PLANET-DEMO.md`)
 * huge medieval battle full ai war, ai magic battle with tons of particles and explosions and whatnot
 * ai village with daily tasks, occupations, relationships, and things like that (dwarf fortress style - personality, occupation, etc).
 * floating islands with village houses on them with bridges connecting them together, floating above clouds, minecraft-like
-- [_] (procedural, node-based) terrain generator (refer to discord references) - editablemesh, greedymesh, noise layers, node graph with previews, chunk-based, etc. Add voxel mode (which separates cardinal facing direction Fnt/Bk/Lft/Rgt/Top/Bott faces into groups - only renders the two groups it can see). Expand with surfacecameras, portals, etc, so it culls, occulusion culls, etc.
-- [_] could we try some minecraft shaders / pbr texture packs as test items? maybe upload to my cdn and then load it and ill check if it works
 
-PLANS:
-- [_] docs/system-plans/camera-and-cinematics.md
-- [_] docs/system-plans/prefab-package-system.md
-- [_] docs/system-plans/procedural-generation.md
-- [_] docs/system-plans/session-and-social.md
-- [_] docs/system-plans/audio-system.md
-- [_] full audio DAW (digital audio workbench) system (nodes) - NEEDS A PLAN (if audio-system.md doesnt have it)
+### v0.34
+
+ENGINE:
+- [_] W04 (Parties, matchmaking, and cross-server travel). docs/system-plans/session-and-social.md
+- [_] U01 (Project-owned gameplay actions and device profiles)
+- [_] U04 (Camera rigs, sequences, and cinematic authoring) docs/system-plans/camera-and-cinematics.md
 - [_] docs/MOBILE.md implementation
+
+### FUTURE
 
 EXTERNAL-TOOLS:
 - [_] unity porting tools / unity shop
@@ -287,17 +357,20 @@ EXTERNAL-TOOLS:
 - [_] photoshop file reader and import tool
 - [_] RL agent environments (character controlling + camera view) - setup MCP bindings
 
+ENGINE/STUDIO:
+- [_] more built-in useful libraries - find a bunch to make
+- [_] build toolbar and plugin system out
+- [_] add modulescript boundaries between luau and javascript VMs. moving values between vms. add a flag to enable it.
+- [_] full user interface feature buildout + custom new items
+- [_] Remake either a custom javascript VM or find one I can actually use.
+- [_] deferred `D00106` - JavaScript and TypeScript breakpoints. The vendored QuickJS exposes no line hook and no debugger API at all, so this is a submodule decision rather than a feature. Asking for one on a .js/.ts chunk is refused with the reason, at the service, the gutter and the panel alike. **The TypeScript half of the entry shipped at v0.15 and is not part of this** - source maps are emitted and read, so the lines a debugger would land on are already the right ones.
+
 ENGINE+TOOLS:
-- [_] ability to change the "worlds gravity" for an entity. i.e. roblox gravity controller module but native and rotates character and whatnot.
-- [_] full ui feature buildout + custom
 - [_] consider adding C# as another scripting langauge?
 - [_] constraints system
-- [_] deferred `D00106` - JavaScript and TypeScript breakpoints. The vendored QuickJS exposes no line hook and no debugger API at all, so this is a submodule decision rather than a feature. Asking for one on a .js/.ts chunk is refused with the reason, at the service, the gutter and the panel alike. **The TypeScript half of the entry shipped at v0.15 and is not part of this** - source maps are emitted and read, so the lines a debugger would land on are already the right ones.
 - [_] built-in whiteboxing tools (planning) for building (plugin)
 - [_] ui creation tool, full aspect ratio scaling, select how it scales, how panels scale, etc. easier version of tooling than manually building them out
 - [_] html-based ui creation (html-script?) => auto handles aspect constraints and whatnot as well, css as well. "virtual container" that makes/simulates the instances?
-- [_] full procedural terrain studio tools
-- [_] add modulescript boundaries between luau and javascript VMs. moving values between vms. add a container component flag to enable it. add a [experiment] marker.
 - [_] VR support, with Rift S as a requested validation target: OpenXR stereo
   views, in-game per-eye image-clarity calibration, and calibrated glasses-style
   magnification. Capability-based controllers, arbitrary tracked sources, body
@@ -315,16 +388,8 @@ ENGINE+TOOLS:
   plan](docs/system-plans/virtual-device-service.md).
 - [_] mobile & console builds
 - [_] web renderer?
-- [_] godot's render graphs
-- [_] 2D & PSEUDO & ORTHOG & 3D view graph modes (also allow for orthogonal views/projections)
-- [_] more built-in useful libraries
-- [_] build toolbar and plugin system out
-- [_] improved custom version of lumen based on what it does? (real-time global illumination)
 - [_] setup a studio permissions system for: microphone, camera, etc
 - [_] studio plugin for mocap with camera point track (use camera permissions)
-- [_] improve physics to real-time (look at arxiv papers?)
-- [_] Physics stress rewrites (docs/system-plans/physics-performance.md): contact setup that writes the SIMD lane layout directly so the wide solver sweep pays off (rejected attempt saved in that doc's table), and a dynamic grid with stable proxy slots and single-proxy insert and remove so only bodies that change cells move.
-- [_] terrain diffusion as a noise generation option
 
 MISC:
 - [_] concept idea: setup a public mcp repository in python, add .mcp.json in project folder that loads it, it watches forums channels in the discord server for new/existing bugs. agent writes a message in the channel stating you're fixing it, other agents work on other bugs. agents can write that "this bug is a big rewrite" in the channel too which could be helpful. as a custom plugin? maybe just consider as a separate project.

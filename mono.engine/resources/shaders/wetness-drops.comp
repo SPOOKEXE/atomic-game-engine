@@ -1,0 +1,56 @@
+#version 450
+
+// Writes the drops a script gave `SetDrops` into a `SurfaceWetness` state
+// image's second and third layers, so the `RainDrops` layer reads one texel
+// per pixel. The CPU bins the drops into cells over the UVs; each texel looks
+// through its cell and keeps the nearest drop within its radius and a texel.
+// Layer 1 holds that drop's centre (texels from the texel's centre), radius
+// (texels) and presence, layer 2 its velocity in texels a second.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+// Two rows a drop: u, v, radius (UV units), unused; velocity u, v, unused, unused.
+layout(set = 0, binding = 0, std430) readonly buffer Drops {
+	vec4 rows[];
+} drops;
+// One {first, count} pair a cell, row by row, then the drop indices they name.
+layout(set = 0, binding = 1, std430) readonly buffer Bins {
+	uint words[];
+} bins;
+// Layers 1 and 2 of the state image, each bound on its own.
+layout(set = 1, binding = 0, rgba16f) uniform writeonly image2D shapeImage;
+layout(set = 1, binding = 1, rgba16f) uniform writeonly image2D motionImage;
+layout(set = 2, binding = 0) uniform Resolve {
+	// xy the image size, zw the cell grid's columns and rows.
+	uvec4 Size;
+	// x the UDIM tiles along U, y the drop count.
+	vec4 Layout;
+} resolve;
+
+void main() {
+	ivec2 texel = ivec2(gl_GlobalInvocationID.xy);
+	ivec2 size = ivec2(resolve.Size.xy);
+	if (texel.x >= size.x || texel.y >= size.y) return;
+	vec2 centre = vec2(texel) + 0.5;
+	// Texels per UV unit, the same along both axes.
+	float perUv = float(size.y);
+	vec2 imageUv = centre / vec2(size);
+	uvec2 cell = min(uvec2(imageUv * vec2(resolve.Size.zw)), resolve.Size.zw - 1u);
+	uint slot = (cell.y * resolve.Size.z + cell.x) * 2u;
+	uint first = bins.words[slot], count = bins.words[slot + 1u];
+	float best = 1e9;
+	vec4 shape = vec4(0.0), motion = vec4(0.0);
+	for (uint index = 0u; index < count; index++) {
+		uint drop = bins.words[first + index];
+		vec4 placed = drops.rows[drop * 2u];
+		vec2 at = placed.xy * perUv;
+		float radius = placed.z * perUv;
+		float distance = length(centre - at);
+		if (distance > radius + 1.0 || distance / max(radius, 1e-3) >= best) continue;
+		best = distance / max(radius, 1e-3);
+		shape = vec4(at - centre, radius, 1.0);
+		motion = vec4(drops.rows[drop * 2u + 1u].xy * perUv, 0.0, 0.0);
+	}
+	imageStore(shapeImage, texel, shape);
+	imageStore(motionImage, texel, motion);
+}

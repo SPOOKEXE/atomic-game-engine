@@ -114,6 +114,15 @@ namespace {
 		engine::scene::EnsureClassTree();
 	}
 
+	// Parents `script` under `service`, a root `InstallServices` makes. A
+	// `Script` runs only in `Workspace` or `ServerScriptService` and a
+	// `LocalScript` only in a player's containers or `ReplicatedFirst`.
+	Entity Into(Store &store, Entity script, std::string_view service = "ServerScriptService") {
+		engine::scene::InstallServices(store);
+		REQUIRE(store.SetParent(script, store.FindFirstRoot(service)));
+		return script;
+	}
+
 	// Runs a chunk and reports the error rather than a bare false, so a failing
 	// assertion names what the script actually said.
 	void MustRun(Runtime &runtime, const char *source) {
@@ -4579,14 +4588,13 @@ TEST_CASE("a script may switch which language an instance runs", "[scripting][in
 TEST_CASE("a world's scripts are selected by the host's role", "[scripting][instances]") {
 	// Roblox's rule: a `Script` runs where `IsServer()` is true and a
 	// `LocalScript` where `IsClient()` is. A single-player host is both and
-	// runs both, which is right rather than a special case.
+	// runs both.
 	RegisterClasses();
 	Store store("script_test");
 
-	const Entity onServer = engine::script::MakeScript(store, "a.luau", "OnServer", false);
-	const Entity onClient = engine::script::MakeScript(store, "b.luau", "OnClient", true);
-	REQUIRE(onServer != engine::ecs::NULL_ENTITY);
-	REQUIRE(onClient != engine::ecs::NULL_ENTITY);
+	const Entity onServer = Into(store, engine::script::MakeScript(store, "a.luau", "OnServer", false));
+	const Entity onClient =
+		Into(store, engine::script::MakeScript(store, "b.luau", "OnClient", true), "ReplicatedFirst");
 
 	CHECK(engine::script::ScriptsIn(store, true, false) == std::vector<Entity>{onServer});
 	CHECK(engine::script::ScriptsIn(store, false, true) == std::vector<Entity>{onClient});
@@ -4594,11 +4602,93 @@ TEST_CASE("a world's scripts are selected by the host's role", "[scripting][inst
 	CHECK(engine::script::ScriptsIn(store, false, false).empty());
 }
 
+TEST_CASE("a Script runs only in Workspace and ServerScriptService", "[scripting][instances]") {
+	RegisterClasses();
+	Store store("script_test");
+	engine::scene::InstallServices(store);
+
+	const Entity inService = Into(store, engine::script::MakeScript(store, "a.luau", "InService"));
+	const Entity inWorkspace =
+		Into(store, engine::script::MakeScript(store, "a.luau", "InWorld"), "Workspace");
+	for (const std::string_view storage :
+		 {"ServerStorage", "ReplicatedStorage", "Lighting", "ReplicatedFirst", "StarterGui"})
+		(void)Into(store, engine::script::MakeScript(store, "a.luau", "Stored"), storage);
+	REQUIRE(engine::script::MakeScript(store, "a.luau", "Unparented") != engine::ecs::NULL_ENTITY);
+
+	CHECK(engine::script::ScriptsIn(store, true, true) == std::vector<Entity>{inService, inWorkspace});
+}
+
+TEST_CASE(
+	"a LocalScript runs only in its player's containers and ReplicatedFirst", "[scripting][instances]"
+) {
+	// No exception for a single-process host that is server and client at
+	// once: a LocalScript in `Lighting` or `Workspace` runs nowhere, as on
+	// Roblox.
+	RegisterClasses();
+	Store store("script_test");
+	engine::scene::InstallServices(store);
+	const Entity player = engine::scene::AddPlayer(store, "Ada", true);
+	REQUIRE(player != engine::ecs::NULL_ENTITY);
+
+	for (const std::string_view storage :
+		 {"Lighting", "Workspace", "ReplicatedStorage", "ServerScriptService"})
+		(void)Into(store, engine::script::MakeScript(store, "a.luau", "Stored", true), storage);
+	const Entity first =
+		Into(store, engine::script::MakeScript(store, "a.luau", "First", true), "ReplicatedFirst");
+	const Entity own = engine::script::MakeScript(store, "a.luau", "Own", true);
+	REQUIRE(store.SetParent(own, store.FindFirstChild(player, engine::scene::PLAYER_SCRIPTS_NAME)));
+
+	CHECK(engine::script::ScriptsIn(store, true, true) == std::vector<Entity>{first, own});
+	CHECK(engine::script::ScriptsIn(store, true, false).empty());
+}
+
+TEST_CASE(
+	"a Script moved into ServerScriptService starts and one moved out stops", "[scripting][instances]"
+) {
+	RegisterClasses();
+	Store store("script_test");
+	engine::scene::InstallServices(store);
+	store.SetResource(engine::script::SourceCache{});
+	store.ResourceMutable<engine::script::SourceCache>()->Set(
+		engine::core::Name("count.luau"),
+		"workspace:SetAttribute('Runs', (workspace:GetAttribute('Runs') or 0) + 1)\n"
+	);
+	const Entity program =
+		Into(store, engine::script::MakeScript(store, "count.luau", "Counter"), "ServerStorage");
+
+	RuntimeLimits limits;
+	limits.Role = HostRole::OfServer();
+	const auto runtime = MakeRuntime(store, Language::Luau, limits);
+	const auto runs = [&] {
+		engine::ecs::AttributeValue value;
+		if (!engine::ecs::GetAttribute(
+				store, engine::scene::WorkspaceOf(store), engine::core::Name("Runs"), value
+			))
+			return 0.0;
+		return value.Double;
+	};
+
+	CHECK(runtime->UpdateScripts() == 0);
+	CHECK(runs() == 0.0);
+
+	REQUIRE(store.SetParent(program, store.FindFirstRoot("ServerScriptService")));
+	CHECK(runtime->UpdateScripts() == 1);
+	INFO(runtime->LastError());
+	CHECK(runs() == 1.0);
+
+	// Out stops it, so back in runs its top level again.
+	REQUIRE(store.SetParent(program, store.FindFirstRoot("Lighting")));
+	CHECK(runtime->UpdateScripts() == 0);
+	REQUIRE(store.SetParent(program, engine::scene::WorkspaceOf(store)));
+	CHECK(runtime->UpdateScripts() == 1);
+	CHECK(runs() == 2.0);
+}
+
 TEST_CASE("a disabled script is not selected", "[scripting][instances]") {
 	RegisterClasses();
 	Store store("script_test");
 
-	const Entity program = engine::script::MakeScript(store, "a.luau", "Off", false);
+	const Entity program = Into(store, engine::script::MakeScript(store, "a.luau", "Off", false));
 	REQUIRE(engine::script::ScriptsIn(store, true, false).size() == 1);
 
 	store.Set(program, engine::script::Disabled{});
@@ -4617,9 +4707,12 @@ TEST_CASE("scripts are selected in creation order", "[scripting][instances]") {
 
 	std::vector<Entity> made;
 	for (int index = 0; index < 8; index++) {
-		made.push_back(
-			engine::script::MakeScript(store, "a.luau", "S" + std::to_string(index), index % 2 == 0)
-		);
+		const bool local = index % 2 == 0;
+		made.push_back(Into(
+			store,
+			engine::script::MakeScript(store, "a.luau", "S" + std::to_string(index), local),
+			local ? "ReplicatedFirst" : "ServerScriptService"
+		));
 	}
 
 	// Something that changes one script's archetype without changing which
@@ -4660,7 +4753,7 @@ TEST_CASE("a running script knows which instance it is", "[scripting][instances]
 	const std::filesystem::path previous = engine::core::Paths::Assets();
 	engine::core::Paths::SetAssetsOverride(directory);
 
-	const Entity holder = store.CreateInstance(PartClass(), "Holder");
+	const Entity holder = Into(store, store.CreateInstance(PartClass(), "Holder"), "Workspace");
 	const Entity program = engine::script::MakeScript(store, "scripts/self.luau", "Self");
 	REQUIRE(store.SetParent(program, holder));
 
@@ -4701,8 +4794,8 @@ TEST_CASE("two scripts each see themselves and not each other", "[scripting][ins
 	const std::filesystem::path previous = engine::core::Paths::Assets();
 	engine::core::Paths::SetAssetsOverride(directory);
 
-	engine::script::MakeScript(store, "first.luau", "First");
-	engine::script::MakeScript(store, "second.luau", "Second");
+	Into(store, engine::script::MakeScript(store, "first.luau", "First"));
+	Into(store, engine::script::MakeScript(store, "second.luau", "Second"));
 
 	RuntimeLimits limits;
 	limits.Role = HostRole::OfServer();
@@ -5383,8 +5476,8 @@ TEST_CASE("each script's steps are recorded against it", "[scripting]") {
 	)");
 	cache.Set(engine::core::Name("idle.luau"), "local x = 1\n");
 
-	const Entity busy = engine::script::MakeScript(store, "busy.luau", "Busy", false);
-	const Entity idle = engine::script::MakeScript(store, "idle.luau", "Idle", false);
+	const Entity busy = Into(store, engine::script::MakeScript(store, "busy.luau", "Busy", false));
+	const Entity idle = Into(store, engine::script::MakeScript(store, "idle.luau", "Idle", false));
 	REQUIRE(busy != engine::ecs::NULL_ENTITY);
 	REQUIRE(idle != engine::ecs::NULL_ENTITY);
 
@@ -5691,8 +5784,9 @@ TEST_CASE("a LocalScript runs on a client and a Script does not", "[scripting]")
 	cache.Set(engine::core::Name("c.luau"), "return\n");
 	cache.Set(engine::core::Name("m.luau"), "return {}\n");
 
-	const Entity server = engine::script::MakeScript(store, "s.luau", "OnServer", false);
-	const Entity client = engine::script::MakeScript(store, "c.luau", "OnClient", true);
+	const Entity server = Into(store, engine::script::MakeScript(store, "s.luau", "OnServer", false));
+	const Entity client =
+		Into(store, engine::script::MakeScript(store, "c.luau", "OnClient", true), "ReplicatedFirst");
 	REQUIRE(engine::script::MakeModule(store, "m.luau", "Mod") != engine::ecs::NULL_ENTITY);
 
 	// Three classes, three contexts: server-only, client-only, and never.

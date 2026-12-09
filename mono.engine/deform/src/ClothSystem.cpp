@@ -1,6 +1,7 @@
 // See `engine/deform/ClothSystem.hpp`.
 
 #include "DeformColliders.hpp"
+#include "Inertia.hpp"
 #include "ParticleView.hpp"
 
 #include <engine/deform/ClothSystem.hpp>
@@ -71,6 +72,8 @@ namespace engine::deform {
 			std::map<uint64_t, CFrame> LastFrames;
 			// The same for the DeformColliders of its ColliderGroup.
 			std::map<uint64_t, CFrame> LastColliderFrames;
+			// The inertia block's reference frame at the last step.
+			std::optional<CFrame> Reference;
 		};
 
 		struct WorldState {
@@ -542,6 +545,26 @@ namespace engine::deform {
 				state.LastColliderFrames,
 				colliders
 			);
+			// The inertia block, against the first held anchor's target: what
+			// the cloth hangs from.
+			if (const scene::DeformInertia *inertia = store.Get<scene::DeformInertia>(group)) {
+				std::optional<CFrame> reference;
+				for (const AnchorSlot &anchor : state.Anchors)
+					if (anchor.Target != ecs::NULL_ENTITY && anchor.Strength >= 1.0f)
+						if ((reference = TargetFrame(store, anchor.Target))) break;
+				if (reference) {
+					const detail::InertiaOutcome outcome = detail::ApplyInertia(
+						state.System, *inertia, state.Reference, *reference, dt, {}, settings
+					);
+					// A reset teleport rebuilds the group at its targets.
+					if (outcome == detail::InertiaOutcome::Reset) {
+						state.Signature = 0;
+						continue;
+					}
+				} else {
+					state.Reference.reset();
+				}
+			}
 			state.Substep = dt / float(settings.Substeps);
 			state.Torn += state.System.Step(dt, settings, colliders);
 			++stepped;

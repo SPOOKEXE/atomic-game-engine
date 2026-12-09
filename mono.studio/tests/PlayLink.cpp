@@ -264,10 +264,11 @@ namespace {
 			engine::scene::RegisterGravitySystem(systems);
 			engine::scene::RegisterOwnershipSystem(systems);
 
-			REQUIRE(
-				engine::script::MakeScript(store, engine::examples::ExamplePath(script), script) !=
-				engine::ecs::NULL_ENTITY
-			);
+			// A Script runs from ServerScriptService.
+			const Entity program =
+				engine::script::MakeScript(store, engine::examples::ExamplePath(script), script);
+			REQUIRE(program != engine::ecs::NULL_ENTITY);
+			REQUIRE(store.SetParent(program, store.FindFirstRoot("ServerScriptService")));
 			REQUIRE(
 				engine::examples::MountDemoCamera(store, engine::examples::ExamplePath(script)) !=
 				engine::ecs::NULL_ENTITY
@@ -3142,10 +3143,10 @@ WalkTunnelsPortal(bool gpu, bool authorityVisual = false, bool diagonal = true, 
 		engine::scene::PrepareGravity(store);
 		engine::scene::RegisterGravitySystem(systems);
 		engine::scene::RegisterOwnershipSystem(systems);
-		REQUIRE(
-			engine::script::MakeScript(store, engine::examples::ExamplePath("Tunnels.luau"), "Tunnels") !=
-			engine::ecs::NULL_ENTITY
-		);
+		const Entity program =
+			engine::script::MakeScript(store, engine::examples::ExamplePath("Tunnels.luau"), "Tunnels");
+		REQUIRE(program != engine::ecs::NULL_ENTITY);
+		REQUIRE(store.SetParent(program, store.FindFirstRoot("ServerScriptService")));
 		REQUIRE(
 			engine::examples::MountDemoCamera(store, engine::examples::ExamplePath("Tunnels.luau")) !=
 			engine::ecs::NULL_ENTITY

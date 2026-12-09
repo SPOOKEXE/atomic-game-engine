@@ -65,7 +65,11 @@ namespace engine::render {
 	}
 
 	bool ViewRecording::RecordCasterDepth(
-		SDL_GPUTexture *texture, const glm::mat4 &viewProjection, const AtlasQuadrant *region, bool clear
+		SDL_GPUTexture *texture,
+		const glm::mat4 &viewProjection,
+		const AtlasQuadrant *region,
+		bool clear,
+		SDL_GPUGraphicsPipeline *pipeline
 	) {
 		SDL_GPUDepthStencilTargetInfo target{};
 		target.texture = texture;
@@ -91,7 +95,9 @@ namespace engine::render {
 		}
 		// With no casters the pass is only a clear, and there may be no instance buffers.
 		if (ReflectedCasters > 0 || SurfaceCasters > 0) {
-			State->BindPipeline(pass, State->ShadowPipeline, Impl::PipelineFamily::Shadow);
+			State->BindPipeline(
+				pass, pipeline != nullptr ? pipeline : State->ShadowPipeline, Impl::PipelineFamily::Shadow
+			);
 			State->BindInstanceBuffers(pass);
 			const SDL_GPUBufferBinding indices{State->Meshes.Indices(), 0};
 			SDL_BindGPUIndexBuffer(pass, &indices, SDL_GPU_INDEXELEMENTSIZE_32BIT);
@@ -122,6 +128,8 @@ namespace engine::render {
 
 	void ViewRecording::RegisterShadowNodes(ContextNodeTable<ViewRecording> &frameNodes) {
 		frameNodes.Set(core::Name("shadow"), &ViewRecording::RecordNodeShadow);
+		// The rain map draws the same casters; the wetness update reads it.
+		RegisterRainNodes(frameNodes);
 	}
 
 	bool ViewRecording::RecordNodeShadow(const graph::RunContext &context) {

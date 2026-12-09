@@ -303,6 +303,7 @@ state until v0.19.
 | `scene.PostProcessing` | 4 | 4 | yes | . | . | . | Resource: the fragment shader that replaces the engine's own tonemap for this world. An invalid name leaves the default pass in place. |
 | `scene.PreviousTransform` | 28 | 4 | yes | yes | . | . | Where `Transform::Frame` stood when the current tick began. The presentation pass blends between the two so drawing stays smooth between ticks. |
 | `scene.PublishedCatalogue` | 24 | 8 | yes | . | . | . | Resource: the published mesh names in manifest order, as the content pump saw them. It backs `ContentService:GetPublishedMeshes`. |
+| `scene.RainSettings` | 4 | 4 | yes | yes | . | . | Resource: the side of the camera-centred box the renderer's rain exposure map covers (Workspace.RainExposureExtent). |
 | `scene.RenderEffects` | 88 | 4 | yes | . | . | . | A bounded list of compute and post-processing graph nodes attached to one visual, with selection masks, ordering, revisions, stages, and enabled state; Studio offers compatible enabled visual nodes from the active profile plus `None` to clear a slot. |
 | `scene.RenderPass` | 92 | 4 | yes | . | yes | . | On a `RenderPass` instance: a full-screen shader run after lighting or transparent draws, the surface that asks for it, and the image it writes. |
 | `scene.RenderPose` | 40 | 8 | yes | yes | . | . | Resource on a predicting client: where its own character's root is drawn this frame, read by `BasePart:GetRenderCFrame`. Never replicated. |
@@ -313,6 +314,7 @@ state until v0.19.
 | `scene.RootMotionClips` | 168 | 8 | yes | . | . | . | Per-world root-joint curves and clip timelines (length and markers) the simulation reads for root motion and the track clock. Not saved: hosts record them again from the content they hold. |
 | `scene.RootMotionDrives` | 56 | 8 | yes | . | . | . | This tick's root-motion velocity and turn rate by body, rebuilt each tick by `ApplyRootMotion` and read by `StepCharacters`. |
 | `scene.RosterMember` | 0 | 1 | . | . | . | . | Tag on a character `Model` some player's roster holds, so `ReclaimOrphanedCharacters` can tell a character whose player left from an NPC. |
+| `scene.ScreenSpaceReflectionSettings` | 1 | 1 | yes | yes | . | . | `Lighting.ScreenSpaceReflections`: whether screen-space reflections trace off, at half or at full resolution; a service without one traces none. |
 | `scene.Service` | 4 | 1 | yes | yes | . | . | On each service instance: who may see its children, and whether an author is allowed to delete or reparent it. Checked at install and at lookup. |
 | `scene.ShaderDiagnostics` | 56 | 8 | yes | . | . | . | Per-world singleton of why each shader script's latest text did not compile, by entity id. Process-local, so its saved form is empty. |
 | `scene.ShaderLens` | 32 | 4 | yes | . | . | . | A placed spherical HDR image-warp region. It only bends what is behind it and adds no colour. Its lens shader name and numeric controls are authored world data; the renderer resolves a bounded value snapshot before presentation. |
@@ -339,6 +341,10 @@ state until v0.19.
 | `scene.SurfaceLens` | 84 | 4 | yes | yes | . | . | The off-axis frustum, oblique clip plane and pane mapping `AimSurfaceCameras` fits to a mirror every frame. Derived from where the local eye stands, never authored. |
 | `scene.SurfaceLimit` | 4 | 4 | yes | . | . | . | Resource: how many surface panes may be drawn at once, from zero upward. Set through the `workspace.MaxSurfaces` property. |
 | `scene.SurfaceTable` | 24 | 8 | yes | . | . | . | Resource: the world's material table, mapping a `Surface::Material` name to the friction and restitution the narrow phase combines with. |
+| `scene.SurfaceWetness` | 32 | 4 | yes | yes | . | . | Asks the renderer for a UV-space water state over its parent part (film, soak, drops, dry clock), stepped from rain, splashes and wipes with the part's Porosity, Absorb, Bead, DryTime and SoakTime; the Wet and RainDrops layers draw it. |
+| `scene.SurfaceWetnessDrops` | 32 | 8 | yes | . | . | . | The drop list a script last gave a SurfaceWetness with SetDrops, drawn as the RainDrops layer draws its own; never saved or sent. |
+| `scene.SurfaceWetnessReading` | 48 | 8 | yes | . | . | . | The SurfaceWetness state as the renderer last read it back: means and a coarse grid for GetWetness; never saved or sent. |
+| `scene.SurfaceWetnessStrokes` | 900 | 4 | yes | . | . | . | This machine's ring of recent Splash and Wipe calls on a SurfaceWetness, applied once each by serial; never saved or sent. |
 | `scene.TagTable` | 24 | 8 | yes | . | . | . | Resource: the registered tag names, at most thirty-two, whose index is the bit `Tags::Mask` sets. A mask means nothing without the table beside it. |
 | `scene.Tags` | 4 | 4 | yes | yes | . | . | One bit per registered tag, named by the world's `TagTable`. Read by tag-filtered surface cameras and by every `CollectionService:GetTagged` call. |
 | `scene.Team` | 12 | 4 | yes | yes | . | . | On a `Team` instance: the side's colour, which is the thing spawn pads are matched against. Deliberately nothing else. |
@@ -440,4 +446,4 @@ state until v0.19.
 
 ---
 
-353 components registered by the engine, 0 without a purpose line.
+359 components registered by the engine, 0 without a purpose line.

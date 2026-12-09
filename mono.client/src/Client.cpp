@@ -54,6 +54,7 @@
 #include <engine/render/resources/MeshTable.hpp>
 #include <engine/render/resources/TextureStreaming.hpp>
 #include <engine/render/resources/TextureTable.hpp>
+#include <engine/render/weather/SurfaceWetness.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
@@ -4734,6 +4735,7 @@ namespace client {
 					Settings.EnableEditableImages ? EditableImages.Refresh(store, Renderer, owner) : 0;
 				editableImagesChanged = images > 0 || editableImagesChanged;
 				VisualResourcesChanged = meshes > 0 || images > 0 || VisualResourcesChanged;
+				engine::render::SyncSurfaceWetness(Renderer, store, owner);
 			});
 		};
 		{

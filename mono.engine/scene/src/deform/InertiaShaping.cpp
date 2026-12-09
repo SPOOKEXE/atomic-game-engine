@@ -30,11 +30,9 @@ namespace engine::scene {
 		const float half = std::sin(angle * 0.5f);
 		if (half > 1e-7f) motion.Axis = core::Vector3(turn.x, turn.y, turn.z) / half;
 
-		if ((inertia.TeleportDistance > 0.0f && distance > inertia.TeleportDistance) ||
-			(inertia.TeleportRotation > 0.0f && angle > inertia.TeleportRotation * RADIANS_PER_DEGREE)) {
-			motion.Teleported = true;
-			return motion;
-		}
+		motion.Teleported =
+			(inertia.TeleportDistance > 0.0f && distance > inertia.TeleportDistance) ||
+			(inertia.TeleportRotation > 0.0f && angle > inertia.TeleportRotation * RADIANS_PER_DEGREE);
 
 		const float share = 1.0f - std::clamp(inertia.WorldInertia, 0.0f, 1.0f);
 		core::Vector3 excess;

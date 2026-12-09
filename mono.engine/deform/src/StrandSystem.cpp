@@ -1,6 +1,7 @@
 // See `engine/deform/StrandSystem.hpp`.
 
 #include "DeformColliders.hpp"
+#include "Inertia.hpp"
 #include "PartColliders.hpp"
 #include "ParticleView.hpp"
 
@@ -15,7 +16,6 @@
 #include <engine/scene/deform/BoneControllers.hpp>
 #include <engine/scene/deform/Cloth.hpp>
 #include <engine/scene/deform/DeformCollider.hpp>
-#include <engine/scene/deform/InertiaShaping.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 
 #include <algorithm>
@@ -428,54 +428,23 @@ namespace engine::deform {
 			const CFrame reference = ReferenceOf(store, parent).value_or(parentFrame);
 			const scene::DeformInertia *inertiaRow = store.Get<scene::DeformInertia>(lead);
 			const scene::DeformInertia inertia = inertiaRow ? *inertiaRow : scene::DeformInertia{};
-			if (!set.LastReference) set.LastReference = reference;
 			if (!set.LastParent) set.LastParent = parentFrame;
-			auto free = [&](size_t i) { return !set.Held[i] && system.InverseMasses[i] > 0.0f; };
-
-			scene::InertiaMotion motion = scene::ShapeInertia(inertia, *set.LastReference, reference, dt);
-			const CFrame moved = reference * set.LastReference->Inverse();
-			bool jumped = false;
-			if (motion.Teleported && inertia.TeleportMode != scene::DeformTeleportMode::None) {
-				for (size_t i = 0; i < system.Count(); ++i) {
-					if (inertia.TeleportMode == scene::DeformTeleportMode::Keep) {
-						system.Positions[i] = motion.Delta.PointToWorldSpace(system.Positions[i]);
-						system.Previous[i] = motion.Delta.PointToWorldSpace(system.Previous[i]);
-					}
-				}
-				if (inertia.TeleportMode == scene::DeformTeleportMode::Reset)
-					for (const StrandSlot &slot : set.Strands)
-						for (uint32_t k = 0; k < slot.Count; ++k)
-							system.Positions[slot.First + k] = system.Previous[slot.First + k] =
-								parentFrame.PointToWorldSpace(slot.Points[k]);
-				jumped = true;
-				motion = scene::ShapeInertia(inertia, reference, reference, dt);
-			} else if (motion.Teleported) {
-				motion = scene::ShapeInertia(scene::DeformInertia{}, *set.LastReference, reference, dt);
-			}
-
-			// The parent's motion relative to the inertia frame (a limb under a
-			// root bone), carried by its LocalInertia share.
-			const float local = 1.0f - std::clamp(inertia.LocalInertia, 0.0f, 1.0f);
-			if (!jumped && local > 0.0f) {
-				const CFrame expected = moved * *set.LastParent;
-				const CFrame carry = expected.Lerp(parentFrame, local) * expected.Inverse();
-				for (size_t i = 0; i < system.Count(); ++i) {
-					if (!free(i)) continue;
-					system.Positions[i] = carry.PointToWorldSpace(system.Positions[i]);
-					system.Previous[i] = carry.PointToWorldSpace(system.Previous[i]);
-				}
-			}
+			const std::optional<CFrame> lastReference = set.LastReference;
 
 			// Held points follow the parent from where it was last step.
 			system.Anchors.clear();
+			std::vector<uint32_t> particles;
+			std::vector<Vector3> lastPlaces, places;
 			for (const StrandSlot &slot : set.Strands)
 				for (uint32_t k = 0; k < slot.Count; ++k) {
+					particles.push_back(slot.First + k);
+					places.push_back(parentFrame.PointToWorldSpace(slot.Points[k]));
+					lastPlaces.push_back(set.LastParent->PointToWorldSpace(slot.Points[k]));
 					if (!set.Held[slot.First + k]) continue;
 					Anchor anchor;
 					anchor.Particle = slot.First + k;
-					anchor.Target = parentFrame.PointToWorldSpace(slot.Points[k]);
-					const Vector3 from = set.LastParent->PointToWorldSpace(slot.Points[k]);
-					if (!jumped && !(from == anchor.Target)) anchor.From = from;
+					anchor.Target = places.back();
+					if (!(lastPlaces.back() == anchor.Target)) anchor.From = lastPlaces.back();
 					system.Anchors.push_back(anchor);
 				}
 
@@ -498,6 +467,23 @@ namespace engine::deform {
 			settings.Thickness = thickness;
 			settings.TearStretch = tear;
 
+			// The inertia frame's motion, as cloth takes it; then the parent's
+			// motion relative to that frame (a limb under a root bone) by its
+			// LocalInertia share.
+			const detail::InertiaOutcome outcome =
+				detail::ApplyInertia(system, inertia, set.LastReference, reference, dt, lastPlaces, settings);
+			if (outcome == detail::InertiaOutcome::Reset) {
+				for (size_t k = 0; k < particles.size(); ++k)
+					system.Positions[particles[k]] = system.Previous[particles[k]] = places[k];
+				for (Anchor &anchor : system.Anchors)
+					anchor.From.reset();
+			} else if (outcome == detail::InertiaOutcome::Felt && lastReference) {
+				detail::ApplyLocalInertia(
+					system, inertia.LocalInertia, *lastReference, reference, particles, lastPlaces, places
+				);
+			}
+			const bool jumped = outcome != detail::InertiaOutcome::Felt;
+
 			std::vector<Collider> colliders;
 			if (row.CollideWithParts)
 				detail::CollectPartColliders(
@@ -513,31 +499,10 @@ namespace engine::deform {
 				for (Collider &collider : colliders)
 					collider.From.reset();
 
-			// The inertia frame's carried motion, a substep's share before
-			// each substep, with the outward pull of a carried turn.
-			const float share = 1.0f / float(STRAND_SUBSTEPS);
-			const float h = dt * share;
-			auto carry = [&](float from, float to) {
-				if (!scene::Carries(motion)) return;
-				for (size_t i = 0; i < system.Count(); ++i) {
-					if (!free(i)) continue;
-					system.Positions[i] = scene::CarryPoint(motion, system.Positions[i], from, to);
-					system.Previous[i] = scene::CarryPoint(motion, system.Previous[i], from, to) -
-										 scene::CentrifugalAt(motion, system.Positions[i], to) * (h * h);
-				}
-			};
-			carry(0.0f, share);
-			set.Torn += system.Step(dt, settings, colliders, [&](float substep, float, float to) {
+			set.Torn += system.Step(dt, settings, colliders, [&](float, float, float to) {
 				HoldStrands(store, set, parentFrame, colliders, thickness, to);
-				for (size_t i = 0; i < system.Count(); ++i)
-					if (free(i))
-						scene::LimitParticleSpeed(
-							system.Positions[i], system.Previous[i], inertia.ParticleSpeedLimit, substep
-						);
-				if (to < 1.0f - 1e-6f) carry(to, std::min(1.0f, to + share));
 			});
 			set.LastParent = parentFrame;
-			set.LastReference = reference;
 		}
 
 		const StrandSlot *FindStrand(const StrandWorld &world, ecs::Entity strand, const StrandSet *&set) {

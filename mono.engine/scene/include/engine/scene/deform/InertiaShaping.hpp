@@ -49,8 +49,9 @@ namespace engine::scene {
 		float CarriedSpin = 0.0f;
 		float CentrifugalScale = 0.0f;
 		// The frame moved further than TeleportDistance or turned further than
-		// TeleportRotation: nothing is carried, and the caller applies
-		// TeleportMode (Keep moves everything by Delta).
+		// TeleportRotation. The caller applies TeleportMode: Keep moves
+		// everything by Delta and Reset starts again, either way instead of the
+		// carry above; None carries as for any move.
 		bool Teleported = false;
 	};
 

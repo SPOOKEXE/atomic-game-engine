@@ -135,6 +135,20 @@ layout(set = 3, binding = 0) uniform Lighting {
 	vec4 Parameter3;
 	// x mask of the floats set. y, z whether texture 0 and 1 are bound.
 	vec4 ParameterState;
+	// The rain map's affine transform, one row each: world to clip x, y and
+	// depth along the fall. See engine-rain.glsl.
+	vec4 RainMapX;
+	vec4 RainMapY;
+	vec4 RainMapZ;
+	// xyz the direction rain falls, w the liquid rate over 10 mm/h.
+	vec4 Rain;
+	// x the film and y the standing water of an exposed surface with no
+	// state of its own; z one map texel in UV, 0 without a map; w map depth
+	// units per metre.
+	vec4 RainState;
+	// This draw's `SurfaceWetness`: x porosity, y bead, z 1 when its state
+	// image is bound at 13, w the UDIM tiles it spans.
+	vec4 Wetness;
 } lighting;
 
 #define WEATHER_SHADOW_INLINE_STATE

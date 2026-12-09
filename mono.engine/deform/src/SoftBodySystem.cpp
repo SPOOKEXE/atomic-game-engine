@@ -1,7 +1,9 @@
 // See `engine/deform/SoftBodySystem.hpp`.
 
 #include "DeformColliders.hpp"
+#include "Inertia.hpp"
 #include "ParticleView.hpp"
+#include "Proxy.hpp"
 
 #include <engine/assets/Builtin.hpp>
 #include <engine/deform/BodySurface.hpp>
@@ -22,8 +24,11 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <functional>
 #include <map>
 #include <mutex>
+#include <set>
+#include <tuple>
 
 namespace engine::deform {
 
@@ -82,11 +87,26 @@ namespace engine::deform {
 			std::vector<uint32_t> Hints;
 			std::vector<uint8_t> SewnUnder;
 			bool SewnKnown = false;
+			// As a layer under others: whether its triangles face the body (so
+			// they are turned over to face away); unknown until it first has one.
+			std::optional<bool> FacesBody;
+			// One particle's mass, for how hard a layer over it pushes back.
+			float ParticleMass = 0.0f;
+			// The same against each cloth under this one, by that cloth.
+			std::map<uint64_t, std::pair<std::vector<uint32_t>, std::vector<uint8_t>>> Under;
 			// Each collider part's frame and each anchor's target at the last
 			// step, so this step sweeps from them.
 			std::map<uint64_t, CFrame> LastFrames;
 			std::map<uint64_t, CFrame> LastColliderFrames;
 			std::vector<Vector3> LastTargets;
+			// The part's frame at the last step, for the inertia block.
+			std::optional<CFrame> Reference;
+			// A MeshCloth's per-particle weights from its WeightAttribute:
+			// (move, max distance scale, backstop scale, friction scale).
+			std::vector<std::array<float, 4>> Weighting;
+			// With a proxy, how each drawn vertex rides it, and its triangles.
+			std::vector<detail::ProxyBinding> Binding;
+			std::vector<uint32_t> ProxyTriangles;
 		};
 
 		// One body to step: a SoftBody as authored, or a MeshSoftBody read as
@@ -113,6 +133,9 @@ namespace engine::deform {
 			bool ShowParticles = false;
 			bool EdgeCollision = false;
 			int32_t RegionAttribute = -1;
+			// The inertia block and, for a MeshCloth, its limits.
+			scene::DeformInertia Inertia;
+			scene::ClothLimits Limits;
 		};
 
 		// Each triangle split in four `levels` times, midpoints shared along
@@ -186,6 +209,11 @@ namespace engine::deform {
 			// Each part some MeshCloth names as its Body, posed once a step and
 			// shared by every cloth on it.
 			std::map<uint64_t, BodySurface> Surfaces;
+			// Each MeshCloth on a Body as a surface for the layers above it,
+			// by cloth, and this step's finished layers by Body: (layer,
+			// cloth, thickness), in the order they stepped.
+			std::map<uint64_t, BodySurface> Layers;
+			std::map<uint64_t, std::vector<std::tuple<int32_t, uint64_t, float>>> Finished;
 		};
 
 		std::mutex &Lock() {
@@ -230,10 +258,12 @@ namespace engine::deform {
 			}
 		}
 
+		// `proxyEdge` above 0 simulates a cloth's reduced mesh (see Proxy.hpp).
 		void Build(
 			BodyState &state,
 			const scene::SoftBody &row,
-			const std::vector<std::pair<scene::SoftBodyLayer, CFrame>> &layers
+			const std::vector<std::pair<scene::SoftBodyLayer, CFrame>> &layers,
+			float proxyEdge
 		) {
 			ParticleSystem &system = state.System;
 			system = ParticleSystem();
@@ -245,8 +275,8 @@ namespace engine::deform {
 
 			// Weld seam duplicates so the body stays closed.
 			std::map<std::array<int64_t, 3>, uint32_t> welded;
-			state.Weld.assign(vertices, 0);
-			state.Source.clear();
+			std::vector<uint32_t> weld(vertices, 0), first;
+			std::vector<Vector3> at;
 			for (size_t v = 0; v < vertices; ++v) {
 				const Vector3 &p = state.Rest[v];
 				const std::array<int64_t, 3> key{
@@ -254,16 +284,41 @@ namespace engine::deform {
 					int64_t(std::llround(p.Y / cell)),
 					int64_t(std::llround(p.Z / cell))
 				};
-				const auto found = welded.find(key);
-				if (found != welded.end()) {
-					state.Weld[v] = found->second;
-					continue;
+				const auto [found, added] = welded.emplace(key, uint32_t(at.size()));
+				if (added) {
+					at.push_back(p);
+					first.push_back(uint32_t(v));
 				}
-				const uint32_t particle = system.AddParticle(p, 1.0f);
-				welded[key] = particle;
-				state.Weld[v] = particle;
-				state.Source.push_back(uint32_t(v));
+				weld[v] = found->second;
 			}
+			// A cloth with a proxy edge simulates a coarser mesh: short edges
+			// collapsed, never removing a pinned vertex.
+			std::vector<uint32_t> into(at.size());
+			for (uint32_t w = 0; w < into.size(); ++w)
+				into[w] = w;
+			if (state.Cloth && proxyEdge > 0.0f) {
+				std::vector<uint32_t> triangles;
+				const auto &indices = state.Topology.Indices;
+				for (size_t t = 0; t + 2 < indices.size(); t += 3) {
+					const uint32_t a = weld[indices[t]], b = weld[indices[t + 1]], c = weld[indices[t + 2]];
+					if (a != b && b != c && a != c) triangles.insert(triangles.end(), {a, b, c});
+				}
+				std::vector<uint8_t> keep(at.size(), 0);
+				for (uint32_t w = 0; w < at.size(); ++w)
+					for (const auto &pin : state.Pins)
+						if (Length(at[w] - Vector3(pin[0], pin[1], pin[2])) <= pin[3]) keep[w] = 1;
+				into = detail::ReduceMesh(at, triangles, keep, proxyEdge);
+			}
+			std::vector<uint32_t> particleOf(at.size(), UINT32_MAX);
+			state.Source.clear();
+			for (uint32_t w = 0; w < at.size(); ++w) {
+				if (into[w] != w) continue;
+				particleOf[w] = system.AddParticle(at[w], 1.0f);
+				state.Source.push_back(first[w]);
+			}
+			state.Weld.assign(vertices, 0);
+			for (size_t v = 0; v < vertices; ++v)
+				state.Weld[v] = particleOf[into[weld[v]]];
 			const uint32_t surface = uint32_t(system.Count());
 			Vector3 centroid;
 			for (uint32_t p = 0; p < surface; ++p)
@@ -501,6 +556,21 @@ namespace engine::deform {
 			};
 		}
 
+		// Each Mesh vertex where the body has it now: on its particle, or riding
+		// the proxy.
+		std::vector<Vector3> DrawnPositions(const BodyState &state) {
+			std::vector<Vector3> out;
+			if (!state.Binding.empty()) {
+				const std::span<const Vector3> proxy(state.System.Positions.data(), state.Source.size());
+				detail::EvaluateBinding(state.Binding, proxy, state.ProxyTriangles, out);
+				return out;
+			}
+			out.resize(state.Weld.size());
+			for (size_t v = 0; v < out.size(); ++v)
+				out[v] = state.System.Positions[state.Weld[v]];
+			return out;
+		}
+
 		// The surface particles (not the centre) and how each is drawn with
 		// ShowParticles: pinned where held fully, touching where it met
 		// something this step.
@@ -551,8 +621,9 @@ namespace engine::deform {
 			}
 			std::vector<Vector3> local(state.Captured.Local);
 			if (preview != scene::SoftBodyPreview::Rest) {
+				const std::vector<Vector3> drawn = DrawnPositions(state);
 				for (size_t v = 0; v < n; ++v) {
-					const Vector3 offset = state.System.Positions[state.Weld[v]] - state.Rest[v];
+					const Vector3 offset = drawn[v] - state.Rest[v];
 					const std::optional<scene::VertexLinear> inverse = Inverse(state.Linear[v]);
 					if (!inverse) continue;
 					local[v] =
@@ -599,9 +670,8 @@ namespace engine::deform {
 						*to = *from;
 			}
 			const auto &topology = state.Topology;
-			std::vector<Vector3> positions(topology.Positions.size());
-			for (size_t v = 0; v < positions.size(); ++v)
-				positions[v] = state.System.Positions[state.Weld[v]];
+			std::vector<Vector3> positions = DrawnPositions(state);
+			positions.resize(topology.Positions.size());
 			std::vector<uint32_t> indices;
 			const size_t torn = Untorn(state, indices);
 			// Particle spheres move every vertex, so drawing them rebuilds.
@@ -670,12 +740,15 @@ namespace engine::deform {
 			const BodySurface &surface,
 			ParticleSystem &system,
 			std::span<const float> retention,
+			std::span<const std::array<float, 4>> weighting,
 			std::vector<uint32_t> &hints,
 			std::vector<uint8_t> &sewn,
 			float thickness,
 			float friction,
 			float from,
-			float to
+			float to,
+			float reach = INFINITY,
+			const std::function<void(const BodySurface::Hit &, float)> &pushed = {}
 		) {
 			const size_t n = system.Count();
 			hints.resize(n, UINT32_MAX);
@@ -689,12 +762,22 @@ namespace engine::deform {
 					sewn[p] = 0;
 					continue;
 				}
-				const std::optional<BodySurface::Hit> hit = surface.Nearest(x, to, hints[p]);
+				// An open surface (a cloth under this one) has no inside away from
+				// it, so only what is within reach of it counts there.
+				const std::optional<BodySurface::Hit> hit = surface.Nearest(x, to, hints[p], -1, reach);
 				if (!hit) continue;
 				hints[p] = hit->Triangle;
 				if (hit->Distance >= 0.0f) sewn[p] = 0;
 				if (hit->Distance >= thickness) continue;
 				if (sewn[p]) continue;
+				// An open surface keeps sides: a particle already well under it (past
+				// the thickness) when the substep began is left there, so one that
+				// crossed is not shoved back through from the far side; one only
+				// pressed into the thickness is still on top and comes back out.
+				if (std::isfinite(reach)) {
+					const auto before = surface.Nearest(system.Previous[p], from, hit->Triangle, -1, reach);
+					if (before && before->Distance < -thickness) continue;
+				}
 				float push = thickness - hit->Distance;
 				Vector3 placed = x + hit->Normal * push;
 				if (surface.RegionCount() > 1) {
@@ -715,9 +798,12 @@ namespace engine::deform {
 				const Vector3 motion = (placed - system.Previous[p]) - surfaceMotion;
 				const Vector3 slide = motion - hit->Normal * motion.Dot(hit->Normal);
 				const float length = Length(slide);
-				if (length > 1e-12f && mu > 0.0f)
-					placed = placed - slide * std::min(mu * push / length, 1.0f);
+				const float rub = p < weighting.size() ? mu * std::max(weighting[p][3], 0.0f) : mu;
+				if (length > 1e-12f && rub > 0.0f)
+					placed = placed - slide * std::min(rub * push / length, 1.0f);
 				x = placed;
+				if (p < system.Touching.size()) system.Touching[p] = 1;
+				if (pushed) pushed(*hit, push);
 			}
 		}
 
@@ -806,6 +892,8 @@ namespace engine::deform {
 			job.ShowParticles = cloth.ShowParticles;
 			job.EdgeCollision = cloth.CollisionMode == scene::ClothCollisionMode::Edge;
 			job.RegionAttribute = cloth.RegionAttribute;
+			if (const auto *inertia = store.Get<scene::DeformInertia>(e)) job.Inertia = *inertia;
+			if (const auto *limits = store.Get<scene::ClothLimits>(e)) job.Limits = *limits;
 			if (cloth.Body != ecs::NULL_ENTITY && store.Alive(cloth.Body)) EnsureBuiltin(store, cloth.Body);
 			std::vector<ecs::Entity> pins;
 			store.EachChild(e, [&](ecs::Entity c) {
@@ -851,7 +939,11 @@ namespace engine::deform {
 				job.Regions.push_back(*store.Get<scene::SoftTissueRegion>(region));
 			jobs.push_back(std::move(job));
 		});
-		std::sort(jobs.begin(), jobs.end(), [](const Job &a, const Job &b) { return a.Body.Id < b.Body.Id; });
+		// Inner layers first, so each finished cloth is there for the ones over it.
+		std::sort(jobs.begin(), jobs.end(), [](const Job &a, const Job &b) {
+			return a.Limits.Layer != b.Limits.Layer ? a.Limits.Layer < b.Limits.Layer : a.Body.Id < b.Body.Id;
+		});
+		world.Finished.clear();
 
 		// Every Body some cloth presses on, posed once for all of them; one no
 		// cloth names any more is forgotten.
@@ -952,6 +1044,8 @@ namespace engine::deform {
 			signature = Mix(signature, &job.Rigidity, sizeof(job.Rigidity));
 			signature = Mix(signature, &job.Resolution, sizeof(job.Resolution));
 			signature = Mix(signature, &job.Cloth, sizeof(job.Cloth));
+			signature = Mix(signature, &job.Limits.WeightAttribute, sizeof(job.Limits.WeightAttribute));
+			signature = Mix(signature, &job.Limits.ProxyEdge, sizeof(job.Limits.ProxyEdge));
 			for (const scene::ClothPin &pin : job.Pins)
 				signature = Mix(signature, &pin, sizeof(pin));
 			for (const scene::SoftTissueRegion &region : job.Regions)
@@ -973,7 +1067,50 @@ namespace engine::deform {
 						{centre.X, centre.Y, centre.Z, pin.Radius, std::clamp(pin.Strength, 0.0f, 1.0f)}
 					);
 				}
-				Build(state, row, layers);
+				Build(state, row, layers, job.Cloth ? job.Limits.ProxyEdge : 0.0f);
+				// The drawn mesh rides the proxy when the two differ.
+				state.Binding.clear();
+				state.ProxyTriangles.clear();
+				if (state.Source.size() < state.Weld.size() && job.Cloth && job.Limits.ProxyEdge > 0.0f) {
+					std::set<std::array<uint32_t, 3>> seen;
+					const auto &indices = state.Topology.Indices;
+					for (size_t t = 0; t + 2 < indices.size(); t += 3) {
+						const uint32_t a = state.Weld[indices[t]], b = state.Weld[indices[t + 1]],
+									   c = state.Weld[indices[t + 2]];
+						if (a == b || b == c || a == c) continue;
+						std::array<uint32_t, 3> key{a, b, c};
+						std::rotate(key.begin(), std::min_element(key.begin(), key.end()), key.end());
+						if (seen.insert(key).second)
+							state.ProxyTriangles.insert(state.ProxyTriangles.end(), {a, b, c});
+					}
+					const std::span<const Vector3> proxy(state.System.Positions.data(), state.Source.size());
+					state.Binding = detail::BindToProxy(state.Rest, proxy, state.ProxyTriangles);
+				}
+				// A weight attribute fixes, frees or loosens each vertex; a
+				// particle takes the most held of the vertices welded into it.
+				state.Weighting.clear();
+				std::vector<std::array<float, 4>> weights;
+				if (job.Cloth && job.Limits.WeightAttribute >= 0 &&
+					scene::VertexAttributes(store, row.Mesh, job.Limits.WeightAttribute, weights)) {
+					state.Weighting.assign(state.System.Count(), {1.0f, 1.0f, 1.0f, 1.0f});
+					std::vector<uint8_t> seen(state.System.Count(), 0);
+					for (size_t v = 0; v < weights.size() && v < state.Weld.size(); ++v) {
+						const uint32_t p = state.Weld[v];
+						auto &w = state.Weighting[p];
+						const auto &read = weights[v];
+						w = seen[p]
+								? std::array<
+									  float,
+									  4>{std::min(w[0], read[0]), std::min(w[1], read[1]), std::min(w[2], read[2]), std::min(w[3], read[3])}
+								: read;
+						seen[p] = 1;
+					}
+					for (uint32_t p = 0; p < uint32_t(state.Source.size()); ++p) {
+						const float move = state.Weighting[p][0];
+						const float hold = move < 0.0f ? 1.0f : 1.0f - std::clamp(move, 0.0f, 1.0f);
+						state.Retention[p] = state.BuiltRetention[p] = std::max(state.Retention[p], hold);
+					}
+				}
 				// Each region's lump: the particles inside it at rest.
 				state.Lumps.clear();
 				for (const scene::SoftTissueRegion &region : job.Regions) {
@@ -987,6 +1124,7 @@ namespace engine::deform {
 				state.Signature = signature;
 				state.MeshBuilt = false;
 				state.SewnKnown = false;
+				state.FacesBody.reset();
 				state.LastTargets.clear();
 			} else if (!state.Split.empty()) {
 				// A split copy's added vertices, posed as the middles of their ends.
@@ -999,6 +1137,11 @@ namespace engine::deform {
 			ParticleSystem &system = state.System;
 			system.Anchors.clear();
 			const bool knownTargets = state.LastTargets.size() == state.Source.size() + 1;
+			// Where the part put each particle last step, for the limits and
+			// local inertia.
+			const std::vector<Vector3> lastPlaces =
+				knownTargets ? std::vector<Vector3>(state.LastTargets.begin(), state.LastTargets.end() - 1)
+							 : std::vector<Vector3>();
 			state.LastTargets.resize(state.Source.size() + 1);
 			auto pull = [&](uint32_t p, size_t slot, const Vector3 &target, float strength) {
 				Anchor anchor{p, target, strength};
@@ -1079,33 +1222,173 @@ namespace engine::deform {
 			);
 			state.Substep = dt / float(settings.Substeps);
 			size_t torn = 0;
+			// The inertia block, against the part the body hangs from.
+			std::vector<Vector3> places(state.Source.size());
+			for (uint32_t p = 0; p < state.Source.size(); ++p)
+				places[p] = rest[state.Source[p]];
+			if (const scene::Transform *reference = store.Get<scene::Transform>(row.Mesh)) {
+				const std::optional<CFrame> was = state.Reference;
+				std::vector<Vector3> carried = lastPlaces;
+				const detail::InertiaOutcome outcome = detail::ApplyInertia(
+					system, job.Inertia, state.Reference, reference->Frame, dt, carried, settings
+				);
+				if (outcome == detail::InertiaOutcome::Reset) {
+					for (uint32_t p = 0; p < state.Source.size(); ++p)
+						system.Positions[p] = system.Previous[p] = places[p];
+				} else if (outcome == detail::InertiaOutcome::Felt && was &&
+						   lastPlaces.size() == places.size()) {
+					std::vector<uint32_t> particles(places.size());
+					for (uint32_t p = 0; p < particles.size(); ++p)
+						particles[p] = p;
+					detail::ApplyLocalInertia(
+						system,
+						job.Inertia.LocalInertia,
+						*was,
+						reference->Frame,
+						particles,
+						lastPlaces,
+						places
+					);
+				}
+			}
+
+			// The animated normal at each particle's place, for the backstop.
+			const scene::ClothLimits &limits = job.Limits;
+			const bool limited = job.Cloth && lastPlaces.size() == places.size() &&
+								 (limits.MaxDistance > 0.0f || limits.BackstopRadius > 0.0f);
+			std::vector<Vector3> placeNormals;
+			if (limited && limits.BackstopRadius > 0.0f) {
+				std::vector<Vector3> normals(rest.size());
+				const auto &indices = state.Topology.Indices;
+				for (size_t t = 0; t + 2 < indices.size(); t += 3) {
+					const uint32_t a = indices[t], b = indices[t + 1], c = indices[t + 2];
+					if (a >= rest.size() || b >= rest.size() || c >= rest.size()) continue;
+					const Vector3 n = (rest[b] - rest[a]).Cross(rest[c] - rest[a]);
+					normals[a] = normals[a] + n;
+					normals[b] = normals[b] + n;
+					normals[c] = normals[c] + n;
+				}
+				placeNormals.resize(state.Source.size());
+				for (uint32_t v = 0; v < state.Weld.size() && v < normals.size(); ++v)
+					placeNormals[state.Weld[v]] = placeNormals[state.Weld[v]] + normals[v];
+				for (Vector3 &n : placeNormals)
+					n = n.MagnitudeSquared() > 1e-18f ? n.Unit() : Vector3(0, 1, 0);
+			}
+			// Keeps each free particle within MaxDistance of its animated place
+			// and outside its backstop sphere, `to` of the way through the step.
+			auto limit = [&](float to) {
+				for (uint32_t p = 0; p < state.Source.size(); ++p) {
+					if (system.InverseMasses[p] == 0.0f || state.Retention[p] >= 1.0f) continue;
+					const std::array<float, 4> w =
+						p < state.Weighting.size() ? state.Weighting[p] : std::array<float, 4>{1, 1, 1, 1};
+					const Vector3 place = lastPlaces[p] + (places[p] - lastPlaces[p]) * to;
+					Vector3 &x = system.Positions[p];
+					const float most = limits.MaxDistance * std::max(w[1], 0.0f);
+					if (limits.MaxDistance > 0.0f) {
+						const Vector3 away = x - place;
+						const float distance = Length(away);
+						if (distance > most) {
+							const Vector3 back = away * (most / std::max(distance, 1e-9f)) - away;
+							x = x + back;
+							system.Previous[p] = system.Previous[p] + back;
+						}
+					}
+					const float radius = limits.BackstopRadius * std::max(w[2], 0.0f);
+					if (radius > 0.0f && p < placeNormals.size()) {
+						const Vector3 centre = place - placeNormals[p] * (radius + limits.BackstopDistance *
+																					   std::max(w[2], 0.0f));
+						const Vector3 out = x - centre;
+						const float distance = Length(out);
+						if (distance < radius && distance > 1e-9f) x = centre + out * (radius / distance);
+					}
+				}
+			};
+
 			const auto surface =
 				job.Contact != ecs::NULL_ENTITY ? world.Surfaces.find(job.Contact.Id) : world.Surfaces.end();
-			if (surface != world.Surfaces.end() && !surface->second.Empty()) {
-				// Against a body's surface: after every substep, as it stands
-				// then. What is inside it when first met was sewn there.
-				const BodySurface &body = surface->second;
-				if (!state.SewnKnown) {
-					state.SewnUnder.assign(system.Count(), 0);
-					state.Hints.assign(system.Count(), UINT32_MAX);
-					for (size_t p = 0; p < system.Count(); ++p) {
-						const auto hit = body.Nearest(system.Positions[p], 0.0f);
-						if (hit && hit->Distance < 0.0f) state.SewnUnder[p] = 1;
-					}
-					state.SewnKnown = true;
+			const BodySurface *bodySurface =
+				surface != world.Surfaces.end() && !surface->second.Empty() ? &surface->second : nullptr;
+			if (bodySurface != nullptr && !state.SewnKnown) {
+				// What is inside the body's surface when first met was sewn there.
+				state.SewnUnder.assign(system.Count(), 0);
+				state.Hints.assign(system.Count(), UINT32_MAX);
+				for (size_t p = 0; p < system.Count(); ++p) {
+					const auto hit = bodySurface->Nearest(system.Positions[p], 0.0f);
+					if (hit && hit->Distance < 0.0f) state.SewnUnder[p] = 1;
 				}
+				state.SewnKnown = true;
+			}
+			// The cloths under this one on the same Body, finished this step.
+			std::vector<std::pair<const BodySurface *, std::pair<uint64_t, float>>> under;
+			if (bodySurface != nullptr)
+				for (const auto &[layer, cloth, thickness] : world.Finished[job.Contact.Id])
+					if (layer < job.Limits.Layer)
+						if (const auto found = world.Layers.find(cloth); found != world.Layers.end())
+							under.push_back({&found->second, {cloth, thickness}});
+			for (auto it = state.Under.begin(); it != state.Under.end();)
+				it =
+					std::any_of(
+						under.begin(), under.end(), [&](const auto &u) { return u.second.first == it->first; }
+					)
+						? std::next(it)
+						: state.Under.erase(it);
+			if (bodySurface != nullptr || limited) {
+				// After every substep: against the body's surface as it stands
+				// then, the cloths under it, and within the limits.
 				torn = system.Step(dt, settings, colliders, [&](float, float from, float to) {
-					SurfaceContact(
-						body,
-						system,
-						state.Retention,
-						state.Hints,
-						state.SewnUnder,
-						row.Thickness,
-						row.Friction,
-						from,
-						to
-					);
+					for (const auto &[layer, info] : under) {
+						// Kept off by both thicknesses, within a few of them.
+						const float apart = row.Thickness + info.second;
+						auto &[hints, sewn] = state.Under[info.first];
+						// Two-way: the cloth under is pushed back by LayerCoupling of the
+						// push, by this cloth's share of the two particles' mass.
+						std::function<void(const BodySurface::Hit &, float)> pushBack;
+						const auto lower = world.Bodies.find(info.first);
+						if (job.Limits.LayerCoupling > 0.0f && lower != world.Bodies.end()) {
+							BodyState &other = lower->second;
+							const float mine = row.Mass / float(std::max<size_t>(state.Source.size(), 1));
+							const float share =
+								job.Limits.LayerCoupling * mine / std::max(mine + other.ParticleMass, 1e-9f);
+							pushBack = [&other, share](const BodySurface::Hit &hit, float push) {
+								ParticleSystem &under = other.System;
+								for (int k = 0; k < 3; ++k) {
+									const uint32_t q = hit.Corners[k];
+									if (q >= under.Count() || under.InverseMasses[q] == 0.0f) continue;
+									const float w =
+										k == 0 ? hit.Weights.X : (k == 1 ? hit.Weights.Y : hit.Weights.Z);
+									under.Positions[q] = under.Positions[q] - hit.Normal * (push * share * w);
+								}
+							};
+						}
+						SurfaceContact(
+							*layer,
+							system,
+							state.Retention,
+							state.Weighting,
+							hints,
+							sewn,
+							apart,
+							row.Friction,
+							from,
+							to,
+							apart * 4.0f,
+							pushBack
+						);
+					}
+					if (bodySurface != nullptr)
+						SurfaceContact(
+							*bodySurface,
+							system,
+							state.Retention,
+							state.Weighting,
+							state.Hints,
+							state.SewnUnder,
+							row.Thickness,
+							row.Friction,
+							from,
+							to
+						);
+					if (limited) limit(to);
 				});
 			} else {
 				torn = system.Step(dt, settings, colliders);
@@ -1115,6 +1398,38 @@ namespace engine::deform {
 				// being pulled shut.
 				for (const Link &link : system.Links)
 					if (link.Torn) state.Retention[link.A] = state.Retention[link.B] = 0.0f;
+			}
+			// A cloth on a Body is a surface for the layers over it.
+			if (job.Cloth && bodySurface != nullptr) {
+				// Built from the particles themselves, so the surface's corners are
+				// particle numbers and a layer over it can push them back.
+				std::vector<Vector3> drawn(
+					system.Positions.begin(), system.Positions.begin() + long(state.Source.size())
+				);
+				std::vector<uint32_t> welded;
+				welded.reserve(state.Topology.Indices.size());
+				for (const uint32_t v : state.Topology.Indices)
+					welded.push_back(v < state.Weld.size() ? state.Weld[v] : 0);
+				// Outside, for the layers over it, is away from the body,
+				// whichever way the mesh happens to be wound.
+				if (!state.FacesBody) {
+					float facing = 0.0f;
+					const auto &indices = state.Topology.Indices;
+					for (size_t t = 0; t + 2 < indices.size(); t += 3) {
+						const Vector3 a = drawn[indices[t]], b = drawn[indices[t + 1]],
+									  c = drawn[indices[t + 2]];
+						const auto hit = bodySurface->Nearest((a + b + c) / 3.0f, 1.0f);
+						if (hit) facing += (b - a).Cross(c - a).Dot(hit->Normal);
+					}
+					state.FacesBody = facing < 0.0f;
+				}
+				std::vector<uint32_t> indices = std::move(welded);
+				if (*state.FacesBody)
+					for (size_t t = 0; t + 2 < indices.size(); t += 3)
+						std::swap(indices[t + 1], indices[t + 2]);
+				world.Layers[body.Id].Update(drawn, indices, {});
+				world.Finished[job.Contact.Id].push_back({job.Limits.Layer, body.Id, row.Thickness});
+				state.ParticleMass = row.Mass / float(std::max<size_t>(state.Source.size(), 1));
 			}
 			++stepped;
 			if (present) {
@@ -1141,18 +1456,16 @@ namespace engine::deform {
 	std::optional<std::vector<Vector3>> DeformedVertices(const ecs::Store &store, ecs::Entity body) {
 		const BodyState *state = Find(store, body);
 		if (state == nullptr) return std::nullopt;
-		std::vector<Vector3> out(state->Weld.size());
-		for (size_t v = 0; v < out.size(); ++v)
-			out[v] = state->System.Positions[state->Weld[v]];
-		return out;
+		return DrawnPositions(*state);
 	}
 
 	std::optional<std::vector<float>> Displacements(const ecs::Store &store, ecs::Entity body) {
 		const BodyState *state = Find(store, body);
 		if (state == nullptr) return std::nullopt;
+		const std::vector<Vector3> drawn = DrawnPositions(*state);
 		std::vector<float> out(state->Weld.size());
 		for (size_t v = 0; v < out.size(); ++v)
-			out[v] = Length(state->System.Positions[state->Weld[v]] - state->Rest[v]);
+			out[v] = Length(drawn[v] - state->Rest[v]);
 		return out;
 	}
 
@@ -1232,6 +1545,12 @@ namespace engine::deform {
 			state->Pinned.erase(held);
 		}
 		return true;
+	}
+
+	std::optional<size_t> ParticleCount(const ecs::Store &store, ecs::Entity body) {
+		const BodyState *state = Find(store, body);
+		if (state == nullptr) return std::nullopt;
+		return state->Source.size();
 	}
 
 	size_t TornEdges(const ecs::Store &store, ecs::Entity body) {

@@ -368,8 +368,13 @@ namespace engine::deform {
 			}
 			Vector3 velocity = (Positions[i] - Previous[i]) * keep;
 			velocity = velocity + (settings.Wind * h - velocity) * drag;
+			if (settings.MaxSpeed > 0.0f) {
+				const float most = settings.MaxSpeed * h, length = Length(velocity);
+				if (length > most) velocity = velocity * (most / length);
+			}
 			Previous[i] = Positions[i];
 			Positions[i] = Positions[i] + velocity + gravity;
+			if (i < Accelerations.size()) Positions[i] = Positions[i] + Accelerations[i] * (h * h);
 		}
 
 		// Pinned particles go on their targets first and weigh nothing to the
