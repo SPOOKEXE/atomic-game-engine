@@ -636,7 +636,19 @@ namespace engine::graph {
 		return PipelineDocumentStatus::Ok;
 	}
 
+	// What each component is for, shown on hover in Studio and written into
+	// `docs/engine/ECS_COMPONENTS.md` by `just components`. Hidden rows are
+	// bookkeeping the Components panel leaves out unless asked.
+	constexpr ecs::ComponentDoc GRAPH_COMPONENT_DOCS[] = {
+		{"graph.PipelineSet",
+		 "Per-world singleton holding the named render pipeline documents a game file carried. A legacy load "
+		 "path: `game` reads it once and then removes it.",
+		 true},
+	};
+
 	void RegisterPipelineComponents() {
+		ecs::Components::Document(GRAPH_COMPONENT_DOCS);
+
 		// No writer or reader: a pipeline set is authored content that travels
 		// in the world document, not state that travels in a replication
 		// snapshot. Registering it with serialisers would claim it belonged on

@@ -257,7 +257,121 @@ namespace engine::script {
 		return true;
 	}
 
+	// What each component is for, shown on hover in Studio and written into
+	// `docs/engine/ECS_COMPONENTS.md` by `just components`. Hidden rows are
+	// bookkeeping the Components panel leaves out unless asked.
+	constexpr ecs::ComponentDoc SCRIPT_COMPONENT_DOCS[] = {
+		{"script.CodeSourceContainerSelector",
+		 "Which language container the script actually runs, and the one part of the script trio a game may "
+		 "set at run time. Absent means Luau."},
+		{"script.DataCaptureDriver",
+		 "Per-world singleton holding the scene's retained data-capture callback. The client invokes it only "
+		 "at a paused capture barrier, and snapshot restore clears the VM-local handle.",
+		 true},
+		{"script.EventNarratives",
+		 "Per-world canonical bundle of validated script-declared narrative records, retained for data-scene "
+		 "reads and checkpoint serialization.",
+		 true},
+		{"script.Disabled",
+		 "A tag: the host must not run this script. Presence moves it to a different archetype so the run "
+		 "loop never visits the row at all.",
+		 true},
+		{"script.JavaScriptSourceContainer",
+		 "Where a script's JavaScript program is read from, as an asset-relative path. A separate component, "
+		 "so a world of Luau scripts pays nothing for the column."},
+		{"script.LuaSourceContainer",
+		 "Where a script's Luau program is read from, as an asset-relative path. Deliberately not "
+		 "scriptable, which is the sandbox boundary rather than a preference."},
+		{"script.NpcPerception",
+		 "One NPC's last committed visibility and target position, refreshed by perception cadence before "
+		 "combat consumes it.",
+		 true},
+		{"script.NpcBehaviour",
+		 "A tag: the behaviour cadence owns this NPC's movement. The committed direction lives on its "
+		 "Humanoid MoveDirection.",
+		 true},
+		{"script.NpcCadencePending",
+		 "Two transient NPC work admissions tied to the exact runtime, store incarnation and source "
+		 "revision; snapshot restore clears pending tokens.",
+		 true},
+		{"script.ProceduralAuthority",
+		 "Per-world authored recipe, named source facts and registered regions, with local revisions fencing "
+		 "asynchronous generation.",
+		 true},
+		{"script.ProceduralPublished",
+		 "Per-world accepted canonical regional artifacts and activation receipts, replaced atomically after "
+		 "source and digest checks.",
+		 true},
+		{"script.ProceduralQueueOwner",
+		 "Transient per-store procedural job host shared by runtime leases; teardown cancels and joins "
+		 "copied work, and snapshots restore an empty owner.",
+		 true},
+		{"script.CharacterControllerHost",
+		 "Per-world singleton naming the script runtime whose binding steps and predicts characters, held "
+		 "weakly; snapshots restore it empty and character.step sets it again.",
+		 true},
+		{"script.BakedProceduralReference",
+		 "A local world's signed-content demand for one ordinary procedural placement description, its "
+		 "region scope and its same-world MeshPart target."},
+		{"script.ProceduralSceneRegion",
+		 "Derived aggregate mesh ranges and canonical content digest for one procedural region; snapshot "
+		 "restore clears the local geometry index.",
+		 true},
+		{"script.Program",
+		 "The mirrored text of the source a client-runnable script points at, with the path it was read for "
+		 "as the freshness key. Written only by the mirror pass.",
+		 true},
+		{"script.ScriptClock",
+		 "Per-world singleton script clock: the update rate, simulated time owed but not yet spent, and "
+		 "which world tick was last observed.",
+		 true},
+		{"script.SourceCache",
+		 "Per-world singleton table of script text keyed by asset path, in the order programs were first "
+		 "set, with a write counter that makes noticing a change cheap.",
+		 true},
+		{"script.SourceRoot",
+		 "Per-world singleton folder that relative script source paths are read from on a cache miss, set "
+		 "from a Rojo project file's folder.",
+		 true},
+		{"script.TextChatState",
+		 "Per-world singleton chat message state: the recent log, the client's queued sends, the authority's "
+		 "fan-out queue and its rate-limit record. A restored world starts with none.",
+		 true},
+		{"script.TeleportRequestHandler",
+		 "Per-world singleton holding the `TeleportService.TeleportRequested` callback that decides whether "
+		 "the server processes a requested teleport. Transient, because a restored world must not revive a "
+		 "host callback.",
+		 true},
+		{"script.TeleportHandoffs",
+		 "Per-world singleton a listening server sets to hand teleported players between server processes: "
+		 "the places other servers hold, each player's client key, departures awaiting an answer, players "
+		 "with a teleport in flight, arrivals awaiting a claim, and answers collected from the handoff "
+		 "channel. Transient, because a handoff belongs to live connections.",
+		 true},
+		{"script.TeleportRequestOutbox",
+		 "Per-world singleton FIFO of local teleport requests waiting for the client to send, with the next "
+		 "monotonic request id. Transient, because an old request must not send after a world is restored.",
+		 true},
+		{"script.PortalObservationLog",
+		 "Resource: bounded rings of portal arrival, input and handoff records, stamped with each subject's "
+		 "trace id. Hooks and the server observation sink read them; the oldest rows are overwritten and "
+		 "counted.",
+		 true},
+		{"script.PortalPlayerInput",
+		 "Per-player forwarded input clock and bounded native movement queue. Preserves control timing "
+		 "across route adoption and reports physics-applied input; character replacement invalidates the "
+		 "queue.",
+		 true},
+		{"script.PortalTransfers",
+		 "Snapshot state for bounded portal handoffs: host incarnation, pending source fences, destination "
+		 "reservations, authenticated peer receipts and retry ticks. The installed transfer admission system "
+		 "consumes owned simulation messages.",
+		 true},
+	};
+
 	void RegisterScriptComponents() {
+		ecs::Components::Document(SCRIPT_COMPONENT_DOCS);
+
 		// **Three where there was one `script.Source`.** An instance holds a
 		// program per language and something choosing between them -
 		// `LuaSourceContainer` carries why that is not one field with a flag.

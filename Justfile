@@ -772,9 +772,10 @@ check-one-node-graph:
 # padding a raw writer would leak into a file - is already in `ecs::Components`.
 # The tool walks that table.
 #
-# The one thing the table cannot know is what a component is *for*, so that
-# lives in `mono.tools/componentdoc/purposes.md`, one line per component, and
-# **that is the file to edit.** `docs/engine/ECS_COMPONENTS.md` is output.
+# What a component is *for* is written in code: an `ecs::ComponentDoc` table
+# beside each module's component registration, which Studio also shows on
+# hover. **That table is what to edit.** `docs/engine/ECS_COMPONENTS.md` is
+# output.
 #
 # The tool builds in a `server` preset as well as a `dev` one: every module it
 # links is `shared`, which is correct rather than incidental - a dedicated
@@ -784,17 +785,25 @@ check-one-node-graph:
 components: (build "componentdoc")
     ./{{build}}/tools/componentdoc
 
-# The catalogue against the registry, and the registry against the purposes.
+# The catalogue against the registry.
 #
-# Three ways to fail, and the third is the one worth having: the checked-in
-# catalogue is stale; a purpose line names a component nothing registers, which
-# is what a rename leaves behind; or a registered component has no purpose line,
-# which is what adding one leaves behind. Without the third, adding a component
-# would regenerate a row reading "undocumented" and nothing would object.
+# Two ways to fail, and the second is the one worth having: the checked-in
+# catalogue is stale, or a registered component has no description, which is
+# what adding one leaves behind. Without the second, adding a component would
+# regenerate a row reading "undocumented" and nothing would object.
 [group('check')]
 [doc("Check component documentation.")]
 components-check: (build "componentdoc")
     ./{{build}}/tools/componentdoc --check
+
+# Every component and every class property without a description, with counts,
+# failing when any are missing. Property descriptions are `ecs::PropertyDoc`
+# tables beside each class's declarations; `components-check` does not yet
+# require them.
+[group('check')]
+[doc("List components and class properties without a description.")]
+component-descriptions: (build "componentdoc")
+    ./{{build}}/tools/componentdoc --missing
 
 # Regenerate the scripting manifest, the type declarations and the engine API
 # dump (`api-dump.json`), which Studio's completion embeds.

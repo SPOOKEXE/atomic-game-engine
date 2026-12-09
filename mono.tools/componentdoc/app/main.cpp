@@ -6,12 +6,16 @@
 // compact wire form, whether it has padding a raw writer would leak - is already
 // in `ecs::Components`. This walks that table and writes it out.
 //
-// The one thing the table cannot know is what a component is *for*, so that
-// lives in `purposes.md` beside this file, one line per component, and the two
-// are merged here. Run with `--check` the tool regenerates and compares instead
-// of writing, and it fails when a registered component has no purpose written -
-// which is what makes adding a component to the engine also add it to the
-// catalogue, rather than leaving the catalogue to drift.
+// What a component is *for* is written in code, as an `ecs::ComponentDoc` table
+// beside each module's registration and applied with `Components::Document`,
+// so Studio can show the same text on hover. Run with `--check` the tool
+// regenerates and compares instead of writing, and it fails when a registered
+// component has no description - which is what makes adding a component to the
+// engine also add it to the catalogue, rather than leaving the catalogue to
+// drift.
+//
+// `--missing` lists every component and every class property without a
+// description, and exits 1 when there are any.
 //
 // **It also refuses a component that is saved, raw-serialised and padded at
 // once**, which is the trio that leaks uninitialised bytes into an `.agame` and
@@ -33,6 +37,7 @@
 #include <engine/core/Arguments.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Attributes.hpp>
+#include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/Registration.hpp>
@@ -40,7 +45,17 @@
 #include <engine/gui/Registration.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/replication/SnapshotBuffer.hpp>
+#include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/Services.hpp>
+#include <engine/scene/content/MaterialGraphs.hpp>
+#include <engine/scene/content/MaterialLayers.hpp>
+#include <engine/scene/content/RenderPasses.hpp>
+#include <engine/scene/content/Shaders.hpp>
+#include <engine/scene/editable/EditableImage.hpp>
+#include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/editable/ImageGraph.hpp>
+#include <engine/script/Instances.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/weather/Runtime.hpp>
 #include <engine/world/Postbox.hpp>
@@ -51,6 +66,7 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <span>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -74,6 +90,7 @@ namespace {
 		bool RawSerialisation = false;
 		bool Padded = false;
 		uint32_t WireSize = 0;
+		bool Hidden = false;
 		std::string Purpose;
 	};
 
@@ -86,68 +103,11 @@ namespace {
 		return dot == std::string_view::npos ? std::string("(unprefixed)") : std::string(name.substr(0, dot));
 	}
 
-	std::string Trim(std::string_view text) {
-		size_t from = 0;
-		size_t to = text.size();
-		while (from < to && (text[from] == ' ' || text[from] == '\t')) {
-			from++;
-		}
-		while (to > from && (text[to - 1] == ' ' || text[to - 1] == '\t' || text[to - 1] == '\r')) {
-			to--;
-		}
-		return std::string(text.substr(from, to - from));
-	}
-
-	// `purposes.md` is one component per line, `name | purpose`.
-	//
-	// **A data line is one whose name part is non-empty and holds no
-	// whitespace.** Everything else is prose, which is what lets the file be a
-	// real document with headings and paragraphs rather than a table wearing
-	// `#` on every explanatory line. The rule is deliberately mechanical: a
-	// component name never contains a space, so "prose" and "typo" cannot be
-	// confused with each other - a misspelled name still parses as a data line
-	// and is reported as naming nothing, which is the failure a reader can act
-	// on. A markdown table row starts with `|`, so its name part is empty and
-	// it is prose.
-	std::map<std::string, std::string> ReadPurposes(const std::filesystem::path &path, std::string &error) {
-		std::map<std::string, std::string> purposes;
-		std::ifstream file(path);
-		if (!file) {
-			error = "cannot read " + path.string();
-			return purposes;
-		}
-
-		std::string line;
-		int number = 0;
-		while (std::getline(file, line)) {
-			number++;
-			const std::string trimmed = Trim(line);
-			const size_t bar = trimmed.find('|');
-			if (bar == std::string::npos) {
-				continue;
-			}
-
-			const std::string name = Trim(std::string_view(trimmed).substr(0, bar));
-			if (name.empty() || name.find_first_of(" \t") != std::string::npos) {
-				continue;
-			}
-
-			const auto [entry, fresh] =
-				purposes.emplace(name, Trim(std::string_view(trimmed).substr(bar + 1)));
-			if (!fresh) {
-				error = path.string() + ":" + std::to_string(number) + ": '" + name +
-						"' has a second purpose line. One component, one line.";
-				return purposes;
-			}
-		}
-		return purposes;
-	}
-
 	// Registration order depends on which translation unit ran first, so the
 	// output sorts by name. A document that reordered itself when a link line
 	// moved would fail its own drift check for a reason nobody could act on -
 	// the same argument `bindings::ComponentNames` makes.
-	std::vector<Row> Collect(const std::map<std::string, std::string> &purposes) {
+	std::vector<Row> Collect() {
 		std::vector<Row> rows;
 		rows.reserve(Components::Count());
 
@@ -164,9 +124,8 @@ namespace {
 			row.RawSerialisation = type.RawSerialisation;
 			row.Padded = type.Padded;
 			row.WireSize = type.Wire.Present() ? type.Wire.Size : 0;
-
-			const auto found = purposes.find(row.Name);
-			row.Purpose = found == purposes.end() ? std::string() : found->second;
+			row.Hidden = Components::Hidden(ComponentId(index));
+			row.Purpose = std::string(Components::Description(ComponentId(index)));
 			rows.push_back(std::move(row));
 		}
 
@@ -207,6 +166,98 @@ namespace {
 		// what a system reads and not what a world can hold.
 		engine::scene::RegisterSceneClasses();
 		engine::effects::RegisterEffectClasses();
+
+		// The classes `RegisterSceneClasses` does not reach, as `bindings`
+		// lists them, so `--missing` walks every property a script can name.
+		(void)engine::scene::PartClass();
+		(void)engine::scene::ShaderScriptClass();
+		(void)engine::scene::ShaderModuleClass();
+		(void)engine::scene::MaterialLayerClass();
+		(void)engine::scene::MaterialGraphClass();
+		(void)engine::scene::RenderPassClass();
+		(void)engine::scene::LensShaderClass();
+		(void)engine::scene::EditableMeshClass();
+		(void)engine::scene::EditableImageClass();
+		(void)engine::scene::ImageGraphClass();
+		(void)engine::scene::ServiceClass();
+		(void)engine::script::ScriptClass();
+		(void)engine::gui::RegisterGuiClasses();
+	}
+
+	// One class property with no description, named by the class that
+	// declares it.
+	struct MissingProperty {
+		std::string Class;
+		std::string Property;
+	};
+
+	// Every class property without a description, reported once at the class
+	// that declares it. An inherited property is the parent's to document; an
+	// override that drops a parent's description is reported on the override.
+	std::vector<MissingProperty> UndocumentedProperties() {
+		using engine::ecs::Classes;
+		using engine::ecs::ClassId;
+		using engine::ecs::PropertyDescriptor;
+
+		std::vector<MissingProperty> missing;
+		for (uint32_t index = 0; index < static_cast<uint32_t>(Classes::Count()); index++) {
+			const auto &info = Classes::Describe(ClassId(index));
+			const std::span<const PropertyDescriptor> inherited =
+				info.Parent.IsValid() ? Classes::Describe(info.Parent).Properties
+									  : std::span<const PropertyDescriptor>{};
+			for (const PropertyDescriptor &property : info.Properties) {
+				if (!property.Description.empty()) {
+					continue;
+				}
+				const auto parent = std::find_if(
+					inherited.begin(), inherited.end(), [&](const PropertyDescriptor &candidate) {
+						return candidate.Name == property.Name;
+					}
+				);
+				if (parent != inherited.end() && parent->Description.empty()) {
+					continue;
+				}
+				missing.push_back({std::string(info.Name.Text()), std::string(property.Spelling)});
+			}
+		}
+		std::sort(missing.begin(), missing.end(), [](const MissingProperty &a, const MissingProperty &b) {
+			return a.Class == b.Class ? a.Property < b.Property : a.Class < b.Class;
+		});
+		return missing;
+	}
+
+	// Prints every undocumented component and class property with counts per
+	// module or class, and returns the exit status `--missing` reports.
+	int ReportMissing(const std::vector<Row> &rows) {
+		std::map<std::string, size_t> components;
+		size_t componentTotal = 0;
+		for (const Row &row : rows) {
+			if (row.Purpose.empty()) {
+				std::cout << "component " << row.Name << "\n";
+				components[row.Module]++;
+				componentTotal++;
+			}
+		}
+
+		const std::vector<MissingProperty> properties = UndocumentedProperties();
+		std::map<std::string, size_t> classes;
+		for (const MissingProperty &missing : properties) {
+			std::cout << "property " << missing.Class << "." << missing.Property << "\n";
+			classes[missing.Class]++;
+		}
+
+		std::cout << "\n" << componentTotal << " component(s) without a description";
+		for (const auto &[module, count] : components) {
+			std::cout << (module == components.begin()->first ? ": " : ", ") << module << " " << count;
+		}
+		std::cout << "\n"
+				  << properties.size() << " class propert" << (properties.size() == 1 ? "y" : "ies")
+				  << " without a description";
+		for (const auto &[name, count] : classes) {
+			std::cout << (name == classes.begin()->first ? ": " : ", ") << name << " " << count;
+		}
+		std::cout << "\n";
+		return componentTotal == 0 && properties.empty() ? 0 : 1;
 	}
 
 	std::string Yes(bool value) {
@@ -217,9 +268,10 @@ namespace {
 		std::ostringstream out;
 
 		out << "# ECS components\n\n";
-		out << "**Generated by `just components`. Do not edit this file.** The mechanical\n";
-		out << "columns come from `ecs::Components` at runtime; the purpose column comes from\n";
-		out << "`mono.tools/componentdoc/purposes.md`, which is where to write.\n\n";
+		out << "**Generated by `just components`. Do not edit this file.** Every column comes\n";
+		out << "from `ecs::Components` at runtime. The description and `hidden` come from the\n";
+		out << "`ecs::ComponentDoc` table beside each module's component registration, which\n";
+		out << "is where to write.\n\n";
 		out << "**Components a *program* registers rather than the engine are absent**:\n";
 		out << "`mono.server` has two and `mono.client` one, and linking a program library into\n";
 		out << "a build tool to document three rows is the worse trade.\n\n";
@@ -241,7 +293,9 @@ namespace {
 			   "that is `save` **and** `raw` **and** `pad` at once: that trio writes uninitialised "
 			   "bytes into every `.agame` |\n";
 		out << "| wire | bytes in the compact replication form. Blank means the wire carries `Write`'s bytes "
-			   "unchanged |\n\n";
+			   "unchanged |\n";
+		out << "| hidden | internal bookkeeping Studio's Components panel leaves out unless View Hidden "
+			   "Components is on |\n\n";
 
 		std::string module;
 		size_t undocumented = 0;
@@ -249,8 +303,8 @@ namespace {
 			if (row.Module != module) {
 				module = row.Module;
 				out << "\n## `" << module << "`\n\n";
-				out << "| component | size | align | save | raw | pad | wire | what it is for |\n";
-				out << "|---|---|---|---|---|---|---|---|\n";
+				out << "| component | size | align | save | raw | pad | wire | hidden | what it is for |\n";
+				out << "|---|---|---|---|---|---|---|---|---|\n";
 			}
 
 			out << "| `" << row.Name << "` | " << row.Size << " | " << row.Alignment << " | "
@@ -261,7 +315,8 @@ namespace {
 			} else {
 				out << ".";
 			}
-			out << " | " << (row.Purpose.empty() ? "**undocumented**" : row.Purpose) << " |\n";
+			out << " | " << Yes(row.Hidden) << " | "
+				<< (row.Purpose.empty() ? "**undocumented**" : row.Purpose) << " |\n";
 			if (row.Purpose.empty()) {
 				undocumented++;
 			}
@@ -269,7 +324,7 @@ namespace {
 
 		out << "\n---\n\n";
 		out << rows.size() << " components registered by the engine, " << undocumented
-			<< " without a purpose line.\n";
+			<< " without a description.\n";
 		return out.str();
 	}
 
@@ -331,7 +386,7 @@ int main(int argc, char **argv) {
 	);
 	arguments.Flag("check", "Compare against the checked-in catalogue instead of writing it");
 	arguments.Value("out", "FILE", "Where the catalogue is written");
-	arguments.Value("purposes", "FILE", "The checked-in purpose lines");
+	arguments.Flag("missing", "List every component and class property without a description");
 
 	const engine::core::Arguments::Result parsed = arguments.Parse(argc, argv);
 	if (parsed.Ok && parsed.VersionRequested) {
@@ -351,37 +406,18 @@ int main(int argc, char **argv) {
 	const std::filesystem::path out{
 		std::string(arguments.Get("out").value_or("docs/engine/ECS_COMPONENTS.md"))
 	};
-	const std::filesystem::path purposesPath{
-		std::string(arguments.Get("purposes").value_or("mono.tools/componentdoc/purposes.md"))
-	};
-
-	std::string error;
-	const std::map<std::string, std::string> purposes = ReadPurposes(purposesPath, error);
-	if (!error.empty()) {
-		std::cerr << error << "\n";
-		return 2;
-	}
 
 	Registrations();
-	const std::vector<Row> rows = Collect(purposes);
+	const std::vector<Row> rows = Collect();
 	if (rows.empty()) {
 		std::cerr << "no components registered - the catalogue would describe nothing.\n";
 		return 2;
 	}
+	if (arguments.Has("missing")) {
+		return ReportMissing(rows);
+	}
 
 	const std::string rendered = Render(rows);
-
-	// A purpose line for a name nothing registers is the other half of the
-	// drift: a component that was renamed or deleted leaves its line behind,
-	// and nothing else would notice.
-	std::vector<std::string> orphans;
-	for (const auto &[name, purpose] : purposes) {
-		const auto found =
-			std::find_if(rows.begin(), rows.end(), [&](const Row &row) { return row.Name == name; });
-		if (found == rows.end()) {
-			orphans.push_back(name);
-		}
-	}
 
 	size_t undocumented = 0;
 	for (const Row &row : rows) {
@@ -452,16 +488,12 @@ int main(int argc, char **argv) {
 		std::cerr << out.string() << " is out of date. Run `just components`.\n";
 		status = 1;
 	}
-	for (const std::string &orphan : orphans) {
-		std::cerr << purposesPath.string() << ": '" << orphan
-				  << "' has a purpose line and is not registered. Renamed, or removed?\n";
-		status = 1;
-	}
 	if (undocumented > 0) {
 		for (const Row &row : rows) {
 			if (row.Purpose.empty()) {
-				std::cerr << purposesPath.string() << ": '" << row.Name
-						  << "' is registered and has no purpose line.\n";
+				std::cerr << "'" << row.Name
+						  << "' is registered and has no description. Add it to its module's "
+							 "ecs::ComponentDoc table.\n";
 			}
 		}
 		status = 1;
