@@ -1,7 +1,8 @@
 // The codec instance methods: an EditableImage written to PNG with
 // `ToEncodedBuffer` reads back through `FromEncodedBuffer` pixel for pixel,
 // and an EditableMesh written to glTF with `ToGltf` reads back through
-// `FromGltf` with its positions, UVs and triangles; and `SetGeometryFromFields`
+// `FromGltf` with its positions, UVs, triangles and skin, the skeleton named
+// from its rig's bones; and `SetGeometryFromFields`
 // builds the mesh `SetGeometryFromBuffer` builds from the bytes it packs.
 
 #include <engine/ecs/Store.hpp>
@@ -71,6 +72,35 @@ TEST_CASE("an EditableMesh round-trips through glTF", "[scripting][codecs]") {
 		workspace.Name = `{ok} {refused}`
 	)");
 	CHECK(answer == "true true");
+}
+
+TEST_CASE("an EditableMesh's skin and its rig's bones round-trip through glTF", "[scripting][codecs]") {
+	const std::string answer = Answer(R"(
+		local rig = Instance.new("SkinnedMeshPart")
+		local root = Instance.new("Bone")
+		root.Name = "Root"
+		root.Parent = rig
+		local arm = Instance.new("Bone")
+		arm.Name = "Arm"
+		arm.Parent = root
+		rig:SetBones({ root, arm })
+		local mesh = Instance.new("EditableMesh")
+		mesh.Parent = rig
+		local a = mesh:AddVertex(Vector3.new(0, 0, 0))
+		local b = mesh:AddVertex(Vector3.new(1, 0, 0))
+		local c = mesh:AddVertex(Vector3.new(0, 2, 0))
+		mesh:AddTriangle(a, b, c)
+		mesh:SetVertexSkin(a, { 0 }, { 1 })
+		mesh:SetVertexSkin(b, { 0, 1 }, { 1, 3 })
+		mesh:SetVertexSkin(c, { 1 }, { 2 })
+		local glb = mesh:ToGltf()
+		local skeleton = GltfService:Decode(glb).Skeleton
+		local back = Instance.new("EditableMesh")
+		assert(back:FromGltf(glb))
+		local skin = back:GetVertexSkin(b)
+		workspace.Name = `{skin.Joints[1]} {skin.Joints[2]} {skin.Weights[1]} {skin.Weights[2]} {skeleton[2].Name} {skeleton[2].Parent}`
+	)");
+	CHECK(answer == "0 1 0.25 0.75 Arm 0");
 }
 
 TEST_CASE(
