@@ -60,9 +60,13 @@ namespace engine::gui {
 			return false;
 		}
 
+		return InsideAdornmentContainer(store, adornment);
+	}
+
+	bool InsideAdornmentContainer(const Store &store, Entity instance) {
 		const Containers &roots = Roots();
 
-		for (Entity above = store.ParentOf(adornment); above != ecs::NULL_ENTITY;
+		for (Entity above = store.ParentOf(instance); above != ecs::NULL_ENTITY;
 			 above = store.ParentOf(above)) {
 			const core::Name name = store.InstanceNameOf(above);
 			if (name == roots.Workspace || name == roots.StarterGui || name == roots.PlayerGui ||

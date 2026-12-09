@@ -125,6 +125,7 @@ namespace {
 		"gui.NodeCanvasLinkStyle",
 		"gui.NodeCanvasWaypoint",
 		"gui.NodeCanvasWidget",
+		"gui.Highlight",
 	};
 
 	struct ExpectedProperty {
@@ -341,7 +342,7 @@ TEST_CASE("the class tree registers every promised class", "[gui][registration]"
 	// `scene`'s because it is a `gui` class - the two modules may not link each
 	// other - and it is registered at all because it owns the selection, which
 	// is what finally gave `GuiObject::Selectable` a reader.
-	CHECK(GuiClassNames().size() == 65);
+	CHECK(GuiClassNames().size() == 66);
 }
 
 TEST_CASE("the 2D tree descends the way a script expects", "[gui][registration]") {

@@ -2177,6 +2177,42 @@ namespace engine::gui {
 		uint32_t Axes = 0x7u;
 	};
 
+	// What a `Highlight` tints and outlines, and how.
+	//
+	// **Not an `Adornment`**, which is Roblox's tree as well: a `Highlight`
+	// derives from `Instance`, has no `Visible`, `ZIndex` or `Color3`, and
+	// covers everything under its adornee rather than one box. `Highlights.hpp`
+	// resolves the adornee and the drawn subtree; the renderer draws the fill
+	// over that subtree's geometry and the outline around its silhouette.
+	struct Highlight {
+		// What it covers, or null to mean "my parent". Resolved by
+		// `HighlightAdornee`, for `Adornment::Adornee`'s reason.
+		ecs::Entity Adornee;
+
+		// The tint laid over the adornee's surfaces.
+		core::Color3 FillColor{1.0f, 0.0f, 0.0f};
+
+		// 0 is opaque and 1 is invisible. Roblox's default lets the surface
+		// show through half way.
+		float FillTransparency = 0.5f;
+
+		// The line drawn around the adornee's silhouette on screen.
+		core::Color3 OutlineColor{1.0f, 1.0f, 1.0f};
+
+		// 0 is opaque and 1 is invisible.
+		float OutlineTransparency = 0.0f;
+
+		// Whether it is drawn at all.
+		bool Enabled = true;
+
+		// Whether it draws through what stands in front of the adornee.
+		HighlightDepthMode DepthMode = HighlightDepthMode::AlwaysOnTop;
+
+		// Explicit padding, for the reason every other `Reserved` gives.
+		// `Adornee` aligns the whole component to eight.
+		uint8_t Reserved[6] = {};
+	};
+
 	// What `GuiService` holds.
 	//
 	// **A component on the service instance rather than a resource**, which is

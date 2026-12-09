@@ -984,6 +984,9 @@ namespace engine::gui {
 		{"gui.ConeHandleShape", "The height, radius and hollow-base choice of a `ConeHandleAdornment`."},
 		{"gui.HandlesShape", "The face mask drawn by a `Handles` instance."},
 		{"gui.ArcHandlesShape", "The axis mask drawn by an `ArcHandles` instance."},
+		{"gui.Highlight",
+		 "What a `Highlight` draws over its adornee and everything under it: the fill tint, the "
+		 "silhouette outline, their transparencies, and whether it shows through what is in front."},
 		{"gui.Label",
 		 "The text a `TextLabel`, `TextButton` or `TextBox` shows: the string, font, size, colour and "
 		 "alignment, with the wrap, scale and rich-text flags."},
@@ -1377,5 +1380,9 @@ namespace engine::gui {
 		ecs::Components::Register<NodeCanvasWidget>(
 			"gui.NodeCanvasWidget", WriteNodeCanvasWidgets, ReadNodeCanvasWidgets
 		);
+
+		// Appended for the same reason. Authored and trivially copied: the
+		// adornee is an entity, which `ecs::Store::Load` remaps.
+		ecs::Components::Register<Highlight>("gui.Highlight");
 	}
 }

@@ -554,6 +554,16 @@ namespace engine::gui {
 		Manual = 3,
 	};
 
+	// Whether a `Highlight` draws over the world or is hidden by what stands in
+	// front of its adornee.
+	//
+	// Roblox's `HighlightDepthMode`, in Roblox's order. The ordinal is stored in
+	// `Highlight::DepthMode`, so it is the save format.
+	enum class HighlightDepthMode : uint8_t {
+		AlwaysOnTop = 0,
+		Occluded = 1,
+	};
+
 	// A face of a box, for a surface gui.
 	//
 	// **The same six names in the same six positions as `scene::NormalId`**,
@@ -639,5 +649,6 @@ namespace engine::gui {
 	const char *Describe(SurfaceSizingMode value);
 	const char *Describe(ViewportUpdateMode value);
 	const char *Describe(Face value);
+	const char *Describe(HighlightDepthMode value);
 	//@}
 }

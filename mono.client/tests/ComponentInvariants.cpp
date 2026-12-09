@@ -95,4 +95,8 @@ TEST_CASE("every authored GUI component has a replication policy", "[client][inv
 		else
 			CHECK(local);
 	}
+
+	// A Highlight is authored on the authority and replicates, as in Roblox.
+	CHECK_FALSE(engine::replication::LocalToTheClient("gui.Highlight"));
+	CHECK(std::ranges::any_of(replicated, [](const auto &row) { return row.Name == "gui.Highlight"; }));
 }

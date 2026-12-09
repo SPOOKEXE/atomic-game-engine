@@ -573,4 +573,14 @@ namespace engine::gui {
 		}
 		return "Front";
 	}
+
+	const char *Describe(HighlightDepthMode value) {
+		switch (value) {
+		case HighlightDepthMode::AlwaysOnTop:
+			return "AlwaysOnTop";
+		case HighlightDepthMode::Occluded:
+			return "Occluded";
+		}
+		return "AlwaysOnTop";
+	}
 }

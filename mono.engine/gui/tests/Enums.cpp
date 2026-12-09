@@ -72,6 +72,7 @@ TEST_CASE("every stored enum set keeps Roblox's order", "[gui][enums]") {
 	Expect<ZIndexBehavior, 2>({"Global", "Sibling"});
 	Expect<SurfaceSizingMode, 2>({"FixedSize", "PixelsPerStud"});
 	Expect<ViewportUpdateMode, 4>({"OnChange", "EveryFrame", "FixedRate", "Manual"});
+	Expect<HighlightDepthMode, 2>({"AlwaysOnTop", "Occluded"});
 
 	// **Starts at one.** `ScrollingDirection` is a bit pair in Roblox - X is 1,
 	// Y is 2 and XY is 3 - rather than a counter, and the ordinal is the format

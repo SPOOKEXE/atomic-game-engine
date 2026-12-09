@@ -115,6 +115,7 @@ namespace engine::gui {
 		GUI_ENUM_NAME(SurfaceSizingMode, "SurfaceSizingMode")
 		GUI_ENUM_NAME(ViewportUpdateMode, "ViewportUpdateMode")
 		GUI_ENUM_NAME(Face, "NormalId")
+		GUI_ENUM_NAME(HighlightDepthMode, "HighlightDepthMode")
 
 #undef GUI_ENUM_NAME
 
@@ -189,6 +190,7 @@ namespace engine::gui {
 		GUI_ENUM_COUNT(SurfaceSizingMode, 2)
 		GUI_ENUM_COUNT(ViewportUpdateMode, 4)
 		GUI_ENUM_COUNT(Face, 6)
+		GUI_ENUM_COUNT(HighlightDepthMode, 2)
 
 #undef GUI_ENUM_COUNT
 
@@ -661,6 +663,10 @@ namespace engine::gui {
 			"ConeHandleAdornment",
 			"Handles",
 			"ArcHandles",
+
+			// Roblox's `Highlight` is an `Instance` rather than a `GuiBase3d`,
+			// and is listed here because this module owns it.
+			"Highlight",
 		};
 
 		// What each property does, shown when Studio's name cell is hovered.
@@ -1121,6 +1127,16 @@ namespace engine::gui {
 			{"InteractionEnabled", "Whether the adornment receives pointer hit tests."},
 		};
 
+		constexpr ecs::PropertyDoc HIGHLIGHT_PROPERTY_DOCS[] = {
+			{"Adornee", "What it covers, with everything under it; empty uses the parent."},
+			{"Enabled", "Whether it is drawn."},
+			{"FillColor", "Tint laid over the adornee's surfaces."},
+			{"FillTransparency", "How see-through the tint is, 0 solid to 1 invisible."},
+			{"OutlineColor", "Colour of the line around the adornee's silhouette."},
+			{"OutlineTransparency", "How see-through the outline is, 0 solid to 1 invisible."},
+			{"DepthMode", "AlwaysOnTop draws through what is in front; Occluded is hidden by it."},
+		};
+
 		// On SelectionBox and SelectionSphere alike.
 		constexpr ecs::PropertyDoc SELECTION_OUTLINE_PROPERTY_DOCS[] = {
 			{"LineThickness", "Width of the outline lines, in metres."},
@@ -1294,6 +1310,7 @@ namespace engine::gui {
 			// since the ordinal is what a game file carries. `Enums.hpp` says
 			// so at the declaration and `gui/tests/Enums.cpp` pins it.
 			RegisterEnum<Face>();
+			RegisterEnum<HighlightDepthMode>();
 
 			const ClassId instance = Classes::RegisterInstanceRoot();
 
@@ -1383,6 +1400,12 @@ namespace engine::gui {
 			const ClassId handles = Classes::Register("Handles", pvAdornment, faceHandles);
 			const std::array arcShape{Components::Of<ArcHandlesShape>()};
 			const ClassId arcHandles = Classes::Register("ArcHandles", pvAdornment, arcShape);
+
+			// **Off `Instance`, not `GuiBase3d`**, which is Roblox's tree: a
+			// highlight covers a whole subtree's geometry rather than drawing a
+			// shape of its own, so it has none of an adornment's properties.
+			const std::array highlightState{Components::Of<Highlight>()};
+			const ClassId highlight = Classes::Register("Highlight", instance, highlightState);
 
 			// `Resolved` arrives here because both halves below need it: a
 			// `LayerCollector` has an absolute rectangle just as an element
@@ -2059,6 +2082,14 @@ namespace engine::gui {
 			Classes::Property<&HandlesShape::Faces>(handles, "Faces");
 			Classes::Property<&ArcHandlesShape::Axes>(arcHandles, "Axes");
 
+			Classes::Property<&Highlight::Adornee>(highlight, "Adornee");
+			Classes::Property<&Highlight::Enabled>(highlight, "Enabled");
+			Classes::Property<&Highlight::FillColor>(highlight, "FillColor");
+			Classes::Property<&Highlight::FillTransparency>(highlight, "FillTransparency");
+			Classes::Property<&Highlight::OutlineColor>(highlight, "OutlineColor");
+			Classes::Property<&Highlight::OutlineTransparency>(highlight, "OutlineTransparency");
+			Classes::Computed(highlight, EnumField<&Highlight::DepthMode>("DepthMode"));
+
 			Classes::Property<&GuiServiceState::SelectedObject>(guiService, "SelectedObject");
 			Classes::Property<&GuiServiceState::MenuIsOpen>(guiService, "MenuIsOpen");
 			Classes::Property<&GuiServiceState::AutoSelectGuiEnabled>(guiService, "AutoSelectGuiEnabled");
@@ -2117,6 +2148,7 @@ namespace engine::gui {
 				TagDeclaredProperties(owner, core::Name("Layout"));
 			for (const ClassId owner :
 				 {pvAdornment,
+				  highlight,
 				  selectionBox,
 				  selectionSphere,
 				  canvasGroup,
@@ -2225,6 +2257,9 @@ namespace engine::gui {
 				TagProperty(scrollingFrame, property, "Behavior");
 			TagProperty(scrollingFrame, "ScrollBarThickness", "Geometry");
 			TagProperty(pvAdornment, "Adornee", "Geometry");
+			TagProperty(highlight, "Adornee", "Geometry");
+			TagProperty(highlight, "Enabled", "Behavior");
+			TagProperty(highlight, "DepthMode", "Rendering");
 			TagProperty(pvAdornment, "Visible", "Rendering");
 			TagProperty(pvAdornment, "AlwaysOnTop", "Rendering");
 			TagProperty(pvAdornment, "ZIndex", "Rendering");
@@ -2327,6 +2362,7 @@ namespace engine::gui {
 			Classes::Document(uiVirtualCollection, UI_VIRTUAL_COLLECTION_PROPERTY_DOCS);
 			Classes::Document(uiFlexItem, UI_FLEX_ITEM_PROPERTY_DOCS);
 			Classes::Document(pvAdornment, PV_ADORNMENT_PROPERTY_DOCS);
+			Classes::Document(highlight, HIGHLIGHT_PROPERTY_DOCS);
 			for (const ClassId owner : {selectionBox, selectionSphere})
 				Classes::Document(owner, SELECTION_OUTLINE_PROPERTY_DOCS);
 			Classes::Document(handleAdornment, HANDLE_ADORNMENT_PROPERTY_DOCS);

@@ -62,6 +62,16 @@ namespace engine::gui {
 	// @return Whether a drawer should draw it.
 	bool AdornmentDrawn(const ecs::Store &store, ecs::Entity adornment);
 
+	// Whether an instance sits under one of the containers an adornment may
+	// draw from: `Workspace`, `StarterGui`, a player's `PlayerGui` or
+	// `PluginGuiService`. `AdornmentDrawn` and `HighlightDrawn` both ask this,
+	// so the two cannot disagree about where a drawable world visual may live.
+	//
+	// @param store    The world.
+	// @param instance The adornment or highlight.
+	// @return Whether any ancestor is one of those containers.
+	bool InsideAdornmentContainer(const ecs::Store &store, ecs::Entity instance);
+
 	// Visits every adornment a drawer should draw, in `ZIndex` order.
 	//
 	// **Ordered here rather than by each drawer**, because two drawers sorting
