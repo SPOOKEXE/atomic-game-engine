@@ -49,10 +49,6 @@ namespace {
 				indices.insert(indices.end(), {a, a + 1, a + stride, a + 1, a + stride + 1, a + stride});
 			}
 	}
-
-	float Length(const Vector3 &v) {
-		return std::sqrt(v.MagnitudeSquared());
-	}
 }
 
 TEST_CASE("a closed surface tells inside from outside however deep", "[deform]") {

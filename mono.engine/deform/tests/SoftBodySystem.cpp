@@ -835,13 +835,11 @@ namespace {
 	}
 }
 
-TEST_CASE("a MeshCloth on an outer layer stays off the layer under it", "[deform]") {
+TEST_CASE("a MeshCloth outer layer stays off the one under it, and coupling presses it down", "[deform]") {
 	// Rests on the inner sheet, kept off by both thicknesses, rather than
 	// passing through it onto the ball.
 	CHECK(Layered(1.0f, 0.0f).first >= 0.9f * 0.12f);
-}
 
-TEST_CASE("a heavy outer layer with coupling presses the one under it down", "[deform]") {
 	const float sagLoose = Layered(4.0f, 0.0f, true).second;
 	const float sagCoupled = Layered(4.0f, 1.0f, true).second;
 	// The hammock sags further under the weight it now carries. (A springy
