@@ -1011,7 +1011,7 @@ namespace studio {
 		"Insert",
 		"World",
 		"View",
-		"Window",
+		"Windows",
 		"Profilers",
 		"UI",
 		"Plugins",

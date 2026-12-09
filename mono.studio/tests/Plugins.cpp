@@ -3114,7 +3114,7 @@ TEST_CASE("plugin is a Plugin instance with Roblox's members", "[studio][plugins
 }
 
 TEST_CASE(
-	"a Luau plugin joins an existing tab and lists its widget in the Window menu", "[studio][plugins]"
+	"a Luau plugin joins an existing tab and lists its widget in the Windows menu", "[studio][plugins]"
 ) {
 	engine::scene::EnsureClassTree();
 	Folder folder;
@@ -3162,7 +3162,7 @@ TEST_CASE(
 	// General section, the Luau widget follows them, and a new section follows
 	// Studio's own.
 	studio::FactoryPluginProbe::SetPlugins(editor, presented);
-	const std::vector<studio::TopbarItem> window = editor.TopbarItems("Window");
+	const std::vector<studio::TopbarItem> window = editor.TopbarItems("Windows");
 	std::vector<std::pair<std::string, std::string>> rows;
 	for (const studio::TopbarItem &row : window) {
 		rows.emplace_back(row.Section, row.Label);

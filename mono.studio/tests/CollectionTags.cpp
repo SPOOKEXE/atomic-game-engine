@@ -111,11 +111,11 @@ TEST_CASE(
 	REQUIRE(plugin.Toolbars.front().Buttons.size() == 1);
 	REQUIRE(plugin.Widgets.size() == 1);
 	CHECK_FALSE(plugin.Widgets.front().Open);
-	// Its button joins Studio's View tab and its widget is a Window menu row.
+	// Its button joins Studio's View tab and its widget is a Windows menu row.
 	CHECK(plugin.Toolbars.front().Tab == "atomic.default-studio/view");
 	CHECK(plugin.Widgets.front().WindowsMenuSection == "General");
 
-	// Opening it the way the Window menu does lights the button on the next beat.
+	// Opening it the way the Windows menu does lights the button on the next beat.
 	const auto beat = [&] { editor.PumpPlugins(1.0f / 60.0f); };
 	plugin.Widgets.front().Open = true;
 	beat();

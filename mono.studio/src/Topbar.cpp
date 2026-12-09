@@ -239,62 +239,62 @@ namespace studio {
 		// Explorer/Properties lists these from its widgets. Without it they are
 		// still drawn, so they keep a row here.
 		if (!HostsBuiltinPanel(Plugins, BuiltinStudioPanel::Explorer))
-			toggle("Window", "General", "Explorer", &ShowExplorer);
-		toggle("Window", "General", "Worlds", &ShowWorlds);
-		toggle("Window", "General", "Live Instances", &ShowLiveInstances);
+			toggle("Windows", "General", "Explorer", &ShowExplorer);
+		toggle("Windows", "General", "Worlds", &ShowWorlds);
+		toggle("Windows", "General", "Live Instances", &ShowLiveInstances);
 		if (!HostsBuiltinPanel(Plugins, BuiltinStudioPanel::Properties))
-			toggle("Window", "General", "Properties", &ShowProperties);
-		toggle("Window", "General", "UI Authoring", &ShowUiAuthoring);
-		toggle("Window", "General", "Components", &ShowComponents);
-		toggle("Window", "General", "Output", &ShowOutput);
-		command("Window", "General", "Preferences", Action::ShowPreferences, ShowSettings);
-		toggle("Window", "General", "History", &ShowHistory);
-		toggle("Window", "General", "Assets", &ShowAssets);
-		toggle("Window", "General", "CDN", &ShowCdn);
-		toggle("Window", "General", "Plugins", &ShowPlugins);
+			toggle("Windows", "General", "Properties", &ShowProperties);
+		toggle("Windows", "General", "UI Authoring", &ShowUiAuthoring);
+		toggle("Windows", "General", "Components", &ShowComponents);
+		toggle("Windows", "General", "Output", &ShowOutput);
+		command("Windows", "General", "Preferences", Action::ShowPreferences, ShowSettings);
+		toggle("Windows", "General", "History", &ShowHistory);
+		toggle("Windows", "General", "Assets", &ShowAssets);
+		toggle("Windows", "General", "CDN", &ShowCdn);
+		toggle("Windows", "General", "Plugins", &ShowPlugins);
 
 		// Greyed with no tab open: the panel is its tabs, and `DrawScripts`
 		// closes it again the frame it finds none.
 		run(
-			{.Menu = "Window",
+			{.Menu = "Windows",
 			 .Label = "Scripts",
 			 .Section = "Script",
 			 .Hint = Scripts.empty() ? "open a script from the Explorer first" : "",
 			 .Toggle = &ShowScripts,
 			 .Enabled = !Scripts.empty()}
 		);
-		toggle("Window", "Script", "Command Bar", &ShowCommandBar);
-		toggle("Window", "Script", "Scripting", &ShowScripting);
-		toggle("Window", "Script", "Call Stack", &ShowCallStack);
-		toggle("Window", "Script", "Breakpoints", &ShowBreakpointsWatch);
-		toggle("Window", "Script", "Debugger", &ShowDebugger);
+		toggle("Windows", "Script", "Command Bar", &ShowCommandBar);
+		toggle("Windows", "Script", "Scripting", &ShowScripting);
+		toggle("Windows", "Script", "Call Stack", &ShowCallStack);
+		toggle("Windows", "Script", "Breakpoints", &ShowBreakpointsWatch);
+		toggle("Windows", "Script", "Debugger", &ShowDebugger);
 
-		toggle("Window", "Render", "Render Pipeline", &ShowRenderPipeline);
-		toggle("Window", "Render", "Image Composer", &ShowImageComposer);
-		toggle("Window", "Render", "Asset Pipeline", &ShowAssetPipeline);
-		toggle("Window", "Render", "Procedural Generation", &ShowProcedural);
-		toggle("Window", "Render", "Material Preview", &ShowMaterialPreview);
+		toggle("Windows", "Render", "Render Pipeline", &ShowRenderPipeline);
+		toggle("Windows", "Render", "Image Composer", &ShowImageComposer);
+		toggle("Windows", "Render", "Asset Pipeline", &ShowAssetPipeline);
+		toggle("Windows", "Render", "Procedural Generation", &ShowProcedural);
+		toggle("Windows", "Render", "Material Preview", &ShowMaterialPreview);
 
-		toggle("Window", "Engine", "DataStore Config", &ShowDataStores);
-		toggle("Window", "Engine", "DataStore Editor", &ShowDatasets);
-		toggle("Window", "Engine", "Network", &ShowNetwork);
-		toggle("Window", "Engine", "Team Create", &ShowTeamCreate);
-		toggle("Window", "Engine", "Team Chat", &ShowTeamChat);
-		toggle("Window", "Engine", "Control (MCP)", &ShowControl);
-		toggle("Window", "Engine", "Bus", &ShowBus);
-		toggle("Window", "Engine", "Changes", &ShowDiff);
+		toggle("Windows", "Engine", "DataStore Config", &ShowDataStores);
+		toggle("Windows", "Engine", "DataStore Editor", &ShowDatasets);
+		toggle("Windows", "Engine", "Network", &ShowNetwork);
+		toggle("Windows", "Engine", "Team Create", &ShowTeamCreate);
+		toggle("Windows", "Engine", "Team Chat", &ShowTeamChat);
+		toggle("Windows", "Engine", "Control (MCP)", &ShowControl);
+		toggle("Windows", "Engine", "Bus", &ShowBus);
+		toggle("Windows", "Engine", "Changes", &ShowDiff);
 
 		// Plugin widgets with a `WindowsMenuSection`, at the end of that section
 		// or in a section of their own after Studio's. Drawn rows, so a plugin
 		// widget never takes a binding name.
-		if (wanted("Window")) {
+		if (wanted("Windows")) {
 			for (PluginPresentation *plugin : Plugins) {
 				if (plugin == nullptr || !plugin->Running) continue;
 				for (PluginWidget &widget : plugin->Widgets) {
 					if (widget.WindowsMenuSection.empty()) continue;
 					const std::string id = PluginIdentity(*plugin) + "." + widget.Id;
 					TopbarItem row{
-						.Menu = "Window",
+						.Menu = "Windows",
 						.Label = widget.Title,
 						.Section = widget.WindowsMenuSection.c_str(),
 						.Draw = [&widget, id] {
@@ -305,7 +305,7 @@ namespace studio {
 					};
 					auto at = rows.end();
 					for (auto scan = rows.begin(); scan != rows.end(); ++scan) {
-						if (std::string_view(scan->Menu) == "Window" &&
+						if (std::string_view(scan->Menu) == "Windows" &&
 							std::string_view(scan->Section) == widget.WindowsMenuSection)
 							at = std::next(scan);
 					}

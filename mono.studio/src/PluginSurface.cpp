@@ -813,7 +813,7 @@ namespace studio {
 					}
 					return true;
 				}
-				// A section name lists the widget in Studio's Window menu.
+				// A section name lists the widget in Studio's Windows menu.
 				if (name == "@DockWidgetPluginGui.WindowsMenuSection") {
 					if (arguments.size() > 1)
 						widget->WindowsMenuSection = std::string(first.AsText());

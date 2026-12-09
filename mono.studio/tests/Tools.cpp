@@ -1685,17 +1685,17 @@ TEST_CASE("the view menu and top bar list every panel and binding once", "[studi
 		CHECK(std::string_view(find("Profilers", "Asset Profiler")->Section) == "Profilers");
 		CHECK(find("View", "Explorer") == nullptr);
 		CHECK(find("View", "Viewport") != nullptr);
-		CHECK(std::string_view(find("Window", "Debugger")->Section) == "Script");
-		CHECK(find("Window", "Preferences") != nullptr);
+		CHECK(std::string_view(find("Windows", "Debugger")->Section) == "Script");
+		CHECK(find("Windows", "Preferences") != nullptr);
 		CHECK(find("Plugins", "Plugin Widgets") != nullptr);
 		CHECK(find("UI", "Plugin Widgets") == nullptr);
 
 		// One dropdown's rows are that dropdown's rows and no others.
-		const std::vector<studio::TopbarItem> window = editor.TopbarItems("Window");
+		const std::vector<studio::TopbarItem> window = editor.TopbarItems("Windows");
 		CHECK(
 			window.size() ==
 			size_t(std::count_if(rows.begin(), rows.end(), [](const studio::TopbarItem &row) {
-				return std::string_view(row.Menu) == "Window";
+				return std::string_view(row.Menu) == "Windows";
 			}))
 		);
 

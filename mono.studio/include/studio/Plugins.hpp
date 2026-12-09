@@ -751,9 +751,9 @@ namespace studio {
 		float MaximumHeight = 0.0f;
 		//@}
 
-		// The Window menu section that lists this widget as an open toggle,
+		// The Windows menu section that lists this widget as an open toggle,
 		// such as `General` or a new name of the plugin's own. Empty leaves it
-		// out of the Window menu; Plugins > Plugin Widgets lists it either way.
+		// out of the Windows menu; Plugins > Plugin Widgets lists it either way.
 		std::string WindowsMenuSection;
 	};
 
@@ -1469,7 +1469,7 @@ namespace studio {
 
 	// Creates the engine-owned native plugin `atomic.explorer-properties`. It
 	// owns the Explorer and Properties dock widgets, their toggles in Default
-	// Studio's View tab, and their rows in the Window menu, all declared as
+	// Studio's View tab, and their rows in the Windows menu, all declared as
 	// plugin data rather than Default Studio built-ins.
 	// @since v0.26
 	CppPluginDefinition MakeExplorerPropertiesPlugin();

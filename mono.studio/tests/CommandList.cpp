@@ -42,7 +42,7 @@ namespace {
 
 TEST_CASE("ids and categories come from the source's own names", "[studio][commandlist]") {
 	CHECK(studio::CommandId("View", "Ground Grid") == "view.ground_grid");
-	CHECK(studio::CommandId("Window", "Control (MCP)") == "window.control_mcp");
+	CHECK(studio::CommandId("Windows", "Control (MCP)") == "windows.control_mcp");
 	CHECK(studio::CommandId("com.example", "dock widget") == "com_example.dock_widget");
 	CHECK(studio::CommandCategory("file.save") == "File");
 	CHECK(studio::CommandCategory("panel.explorer") == "Panel");
@@ -70,7 +70,7 @@ TEST_CASE("a command named by two sources is listed once", "[studio][commandlist
 	studio::AddCommand(
 		list, studio::FlagCommand("panel.explorer", "Panel", "Toggle Explorer", "", &explorer)
 	);
-	studio::AddCommand(list, studio::FlagCommand("window.explorer", "Window", "Explorer", "", &explorer));
+	studio::AddCommand(list, studio::FlagCommand("windows.explorer", "Windows", "Explorer", "", &explorer));
 	CHECK(list.size() == 2);
 
 	// And an action listed twice is one row.

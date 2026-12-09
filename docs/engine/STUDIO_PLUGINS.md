@@ -225,7 +225,7 @@ calls also accept in place of an index. `menu.ShowAsync()` returns a promise.
 a relative path; a module's value is what its file `return`s. Only scripts in
 the main file's language run.
 
-## Buttons in an existing tab, and the Window menu
+## Buttons in an existing tab, and the Windows menu
 
 A toolbar can put its buttons into another plugin's tab instead of adding a
 tab of its own. Name the tab as `<plugin id>/<toolbar id>`. Studio's own tabs
@@ -252,7 +252,7 @@ end)
 - The Toolbar Editor and the saved layout treat the buttons like any other.
 - A malformed `tab` (no `/`, or an empty half) raises an error.
 
-`widget.WindowsMenuSection` lists the widget in Studio's Window menu as a
+`widget.WindowsMenuSection` lists the widget in Studio's Windows menu as a
 toggle under that section heading. `General`, `Script`, `Render` and `Engine`
 add it to Studio's own sections. Any other name makes a new section after them.
 An empty string, the default, leaves it out.

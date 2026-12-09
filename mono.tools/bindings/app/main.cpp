@@ -3338,7 +3338,7 @@ declare task: {
 			}
 			if (name == "DockWidgetPluginGui") {
 				out << "\tTitle: string\n";
-				// A section name lists the widget in Studio's Window menu.
+				// A section name lists the widget in Studio's Windows menu.
 				out << "\tWindowsMenuSection: string\n";
 				out << "\tfunction BindToClose(self, callback: (() -> ())?): ()\n";
 			}

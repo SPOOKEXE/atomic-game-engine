@@ -151,7 +151,7 @@ local info = DockWidgetPluginGuiInfo.new(
 )
 local widget = plugin:CreateDockWidgetPluginGui("CollectionTags", info)
 widget.Title = "Collection Tags"
--- Listed as a toggle in Studio's Window menu, beside Explorer and Properties.
+-- Listed as a toggle in Studio's Windows menu, beside Explorer and Properties.
 widget.WindowsMenuSection = "General"
 
 -- The button joins Studio's View tab rather than making a tab of its own.
@@ -721,7 +721,7 @@ end)
 local sincePoll = 0
 local shownOpen = widget.Enabled
 RunService.Heartbeat:Connect(function(delta: number)
-	-- The Window menu and the dock's close box change Enabled without the
+	-- The Windows menu and the dock's close box change Enabled without the
 	-- button, so the button and saved setting follow the widget here.
 	if widget.Enabled ~= shownOpen then
 		shownOpen = widget.Enabled
