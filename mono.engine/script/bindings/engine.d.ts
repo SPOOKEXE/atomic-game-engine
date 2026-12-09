@@ -1982,6 +1982,7 @@ declare interface Instance {
 	LoadCharacter(): Instance | undefined;
 	AddAccessory(accessory: Instance): boolean;
 	CutTo(frame: CFrame): boolean;
+	ViewportPointToRay(x: number, y: number, depth?: number): Ray;
 	KeepWorldAwake(reason: string): void;
 	LetWorldSleep(): void;
 	IsKeepingWorldAwake(): boolean;
@@ -2370,6 +2371,7 @@ declare interface Camera extends PVInstance {
 	RenderFeatureDisableMask: number;
 	RenderFeatureEnableMask: number;
 	SurfaceSize: Vector3;
+	readonly ViewportSize: Vector2;
 }
 
 declare interface WorldCamera extends Camera {

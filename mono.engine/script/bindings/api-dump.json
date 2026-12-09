@@ -214,6 +214,7 @@
 				{"kind":"method","name":"TweenPosition","parameters":[{"name":"endPosition","type":"UDim2 | Vector3"},{"name":"easingDirection","type":"Enum.EasingDirection?"},{"name":"easingStyle","type":"Enum.EasingStyle?"},{"name":"time","type":"number?"},{"name":"override","type":"boolean?"},{"name":"callback","type":"(() -> ())?"}],"returns":"boolean"},
 				{"kind":"method","name":"TweenSize","parameters":[{"name":"endSize","type":"UDim2 | Vector3"},{"name":"easingDirection","type":"Enum.EasingDirection?"},{"name":"easingStyle","type":"Enum.EasingStyle?"},{"name":"time","type":"number?"},{"name":"override","type":"boolean?"},{"name":"callback","type":"(() -> ())?"}],"returns":"boolean"},
 				{"kind":"method","name":"TweenSizeAndPosition","parameters":[{"name":"endSize","type":"UDim2 | Vector3"},{"name":"endPosition","type":"UDim2 | Vector3"},{"name":"easingDirection","type":"Enum.EasingDirection?"},{"name":"easingStyle","type":"Enum.EasingStyle?"},{"name":"time","type":"number?"},{"name":"override","type":"boolean?"},{"name":"callback","type":"(() -> ())?"}],"returns":"boolean"},
+				{"kind":"method","name":"ViewportPointToRay","parameters":[{"name":"x","type":"number"},{"name":"y","type":"number"},{"name":"depth","type":"number?"}],"returns":"Ray"},
 				{"kind":"method","name":"WaitForChild","parameters":[{"name":"name","type":"string"},{"name":"timeout","type":"number"}],"returns":"Instance?"},
 				{"kind":"method","name":"Wipe","parameters":[{"name":"point","type":"Vector3"},{"name":"radius","type":"number"}],"returns":"()"}
 			]
@@ -496,7 +497,8 @@
 				{"kind":"property","name":"NearPlaneZ","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"RenderFeatureDisableMask","type":"number","writable":true,"valueType":"int32","storage":"computed"},
 				{"kind":"property","name":"RenderFeatureEnableMask","type":"number","writable":true,"valueType":"int32","storage":"computed"},
-				{"kind":"property","name":"SurfaceSize","type":"Vector3","writable":true,"valueType":"Vector3","storage":"structural"}
+				{"kind":"property","name":"SurfaceSize","type":"Vector3","writable":true,"valueType":"Vector3","storage":"structural"},
+				{"kind":"property","name":"ViewportSize","type":"Vector2","writable":false,"valueType":"Vector2","storage":"computed"}
 			]
 		},
 		{

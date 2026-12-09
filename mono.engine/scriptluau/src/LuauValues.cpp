@@ -1040,6 +1040,11 @@ namespace engine::script {
 		return value;
 	}
 
+	core::Ray *PushRay(lua_State *state) {
+		void *memory = NewTypedUserdata(state, sizeof(core::Ray), TAG_RAY, "Ray");
+		return new (memory) core::Ray();
+	}
+
 	core::UDim *PushUDim(lua_State *state) {
 		void *memory = NewTypedUserdata(state, sizeof(core::UDim), TAG_UDIM, "UDim");
 		auto *value = new (memory) core::UDim();

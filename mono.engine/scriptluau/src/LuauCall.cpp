@@ -850,6 +850,11 @@ namespace engine::script {
 				Pushed++;
 			}
 
+			void ReturnRay(const core::Ray &value) override {
+				*PushRay(State) = value;
+				Pushed++;
+			}
+
 			void ReturnEnum(Name enumName, Name member) override {
 				PushEnumItem(State, enumName, member);
 				Pushed++;

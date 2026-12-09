@@ -980,6 +980,10 @@ namespace engine::script {
 				Set(MakeVector2(Context, value));
 			}
 
+			void ReturnRay(const core::Ray &value) override {
+				Set(MakeRay(Context, value));
+			}
+
 			void ReturnEnum(Name enumName, Name member) override {
 				Set(MakeJsEnumItem(Context, enumName, member));
 			}

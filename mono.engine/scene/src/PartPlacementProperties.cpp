@@ -746,6 +746,26 @@ namespace engine::scene::part_detail {
 		return property;
 	}
 
+	// `Camera.ViewportSize`: the image this camera maps pointer pixels against,
+	// read-only. `ResolveCameraViewport` decides where it comes from; a camera
+	// nothing draws reads zero.
+	PropertyDescriptor ViewportSizeProperty() {
+		PropertyDescriptor property;
+		property.Name = core::Name("ViewportSize");
+		property.Writable = false;
+		property.Type = PropertyType::Vector2;
+		property.Size = sizeof(core::Vector2);
+		property.Kind = PropertyKind::Computed;
+		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Camera>()});
+		property.Get = [](const ecs::Store &store, ecs::Entity camera, void *out) -> bool {
+			CameraViewport viewport;
+			if (!ResolveCameraViewport(store, camera, viewport)) return false;
+			*static_cast<core::Vector2 *>(out) = viewport.Size;
+			return true;
+		};
+		return property;
+	}
+
 	// FieldOfView: the camera's vertical angle, in degrees.
 	//
 	// Degrees out, radians stored - Roblox's `Camera.FieldOfView` is

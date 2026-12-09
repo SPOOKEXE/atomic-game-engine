@@ -764,6 +764,7 @@ namespace engine::scene::part_detail {
 		{"Position", "Camera position in metres; writing it keeps the rotation."},
 		{"Orientation", "Camera rotation as Y-X-Z turns in degrees; writing it keeps the position."},
 		{"FieldOfView", "Vertical view angle, in degrees."},
+		{"ViewportSize", "Pixel size of the image this camera is drawn into; zero until something draws it."},
 		{"CameraSubject", "The humanoid or instance the camera follows."},
 		{"CameraType", "How the pose is driven; Scriptable leaves it entirely to scripts."},
 		{"CameraSubjectAutomatic", "Whether the local player's character supplies CameraSubject."},
@@ -1296,6 +1297,7 @@ namespace engine::scene::part_detail {
 		ecs::Classes::Computed(cameraClass, CameraSubjectProperty());
 		ecs::Classes::Computed(cameraClass, CameraTypeProperty());
 		ecs::Classes::Computed(cameraClass, CameraSubjectAutomaticProperty());
+		ecs::Classes::Computed(cameraClass, ViewportSizeProperty());
 		ecs::Classes::Property<&Camera::NearPlane>(cameraClass, "NearPlaneZ");
 		ecs::Classes::Property<&Camera::FarPlane>(cameraClass, "FarPlaneZ");
 		ecs::Classes::Property<&Camera::MaxImageWidth>(cameraClass, "MaxImageWidth");

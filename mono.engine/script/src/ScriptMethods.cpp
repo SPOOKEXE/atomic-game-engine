@@ -81,6 +81,7 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/Tagging.hpp>
+#include <engine/scene/cameras/ViewportRay.hpp>
 #include <engine/scene/characters/Accessories.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Characters.hpp>
@@ -404,6 +405,28 @@ namespace engine::script {
 		void CutTo(ScriptCall &call) {
 			RequireOwnedMutation(call, call.Subject());
 			call.ReturnBoolean(scene::CutCamera(call.World(), call.Subject(), call.AsCFrame(0)));
+		}
+
+		// `camera:ViewportPointToRay(x, y, depth?)`: the unit ray from the eye
+		// through one pixel, starting `depth` metres out. Pixels are
+		// `GetMouseLocation`'s, so a pointer maps straight into the world.
+		//
+		// `ScreenPointToRay` is not here: it subtracts the GUI inset, which is a
+		// fact about the host's `gui::Screen` that this layer cannot name (see
+		// `gui::GuiInset`).
+		void ViewportPointToRay(ScriptCall &call) {
+			scene::CameraViewport viewport;
+			if (!scene::ResolveCameraViewport(call.World(), call.Subject(), viewport)) {
+				call.Raise("ViewportPointToRay needs a Camera");
+			}
+			const double depth = call.Arguments() > 2 && !call.IsNil(2) ? call.AsNumber(2) : 0.0;
+			call.ReturnRay(
+				scene::ViewportPointToRay(
+					viewport,
+					core::Vector2{static_cast<float>(call.AsNumber(0)), static_cast<float>(call.AsNumber(1))},
+					static_cast<float>(depth)
+				)
+			);
 		}
 
 		// Humanoid:AddAccessory uses the same authority and matching rules as C++.
@@ -2736,7 +2759,7 @@ namespace engine::script {
 		// catalogue: a method table is a map from a name to a callable and no
 		// entry can be reached before another. Grouped by what they do, so a
 		// reader can see that the four attribute calls arrived together.
-		constexpr std::array<InstanceMethod, 182> SCRIPT_METHODS{{
+		constexpr std::array<InstanceMethod, 183> SCRIPT_METHODS{{
 			{"TrackSurface", TrackerTrackSurface},
 			{"Splash", WetnessSplash},
 			{"Wipe", WetnessWipe},
@@ -2902,6 +2925,7 @@ namespace engine::script {
 			{"GetStateEnabled", HumanoidGetStateEnabled},
 			{"AddAccessory", AddAccessory},
 			{"CutTo", CutTo},
+			{"ViewportPointToRay", ViewportPointToRay},
 
 			{"IsA", IsA},
 			{"Destroy", Destroy},

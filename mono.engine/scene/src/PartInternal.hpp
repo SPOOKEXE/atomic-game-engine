@@ -26,6 +26,7 @@
 #include <engine/scene/Teams.hpp>
 #include <engine/scene/Volume.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/cameras/ViewportRay.hpp>
 #include <engine/scene/characters/Accessories.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Controls.hpp>
@@ -226,6 +227,7 @@ namespace engine::scene::part_detail {
 	PropertyDescriptor CameraTypeProperty();
 	PropertyDescriptor CameraSubjectAutomaticProperty();
 	PropertyDescriptor FieldOfViewProperty();
+	PropertyDescriptor ViewportSizeProperty();
 	PropertyDescriptor GpuParticleLayersProperty();
 	PropertyDescriptor SurfaceEffectProperty();
 	PropertyDescriptor FaceProperty();

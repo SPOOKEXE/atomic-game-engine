@@ -24,6 +24,7 @@
 #include <engine/scene/cameras/CameraContinuation.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/scene/cameras/ViewEye.hpp>
+#include <engine/scene/cameras/ViewportRay.hpp>
 #include <engine/scene/cameras/Visibility.hpp>
 #include <engine/scene/characters/Accessories.hpp>
 #include <engine/scene/characters/Animation.hpp>
@@ -2018,6 +2019,11 @@ namespace engine::scene {
 			 "Temporary per-view camera frame used during presentation without changing the camera's "
 			 "authored transform.",
 			 true},
+			{"scene.PresentedView",
+			 "The eye, field of view and image size a host last presented one camera through, kept "
+			 "between frames so `Camera:ViewportPointToRay` maps the pointer through the drawn view. "
+			 "Never saved.",
+			 true},
 			{"scene.AnimationBuffer",
 			 "World-owned canonical animation bytes and the revision presentation uses to decode a "
 			 "procedural clip once per edit.",
@@ -3015,6 +3021,15 @@ namespace engine::scene {
 			[](core::ByteWriter &, const void *, size_t) {},
 			[](core::ByteReader &, void *destination, size_t count) {
 				auto *views = static_cast<ViewEye *>(destination);
+				for (size_t index = 0; index < count; ++index)
+					views[index] = {};
+			}
+		);
+		ecs::Components::Register<PresentedView>(
+			"scene.PresentedView",
+			[](core::ByteWriter &, const void *, size_t) {},
+			[](core::ByteReader &, void *destination, size_t count) {
+				auto *views = static_cast<PresentedView *>(destination);
 				for (size_t index = 0; index < count; ++index)
 					views[index] = {};
 			}

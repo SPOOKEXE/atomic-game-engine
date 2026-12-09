@@ -109,6 +109,10 @@ namespace engine::script {
 		return MakeValue(context, JsOf(context).Vector2Class, value);
 	}
 
+	JSValue MakeRay(JSContext *context, const core::Ray &value) {
+		return MakeValue(context, JsOf(context).RayClass, value);
+	}
+
 	JSValue MakeUDim(JSContext *context, const core::UDim &value) {
 		return MakeValue(context, JsOf(context).UDimClass, value);
 	}

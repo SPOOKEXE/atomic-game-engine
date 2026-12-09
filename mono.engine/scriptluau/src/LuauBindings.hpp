@@ -16,6 +16,7 @@
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Color3.hpp>
 #include <engine/core/types/NumberRange.hpp>
+#include <engine/core/types/Ray.hpp>
 #include <engine/core/types/Rect.hpp>
 #include <engine/core/types/Sequence.hpp>
 #include <engine/core/types/TweenInfo.hpp>
@@ -625,6 +626,10 @@ namespace engine::script {
 	// merging the two is a tidy-up worth doing and not one to do inside the
 	// change that adds four property types.
 	core::Vector2 *PushVector2(lua_State *state);
+
+	// A `Ray`, for a method that answers with one. `Ray.new` and its members
+	// are `LuauDatatypes.cpp`'s.
+	core::Ray *PushRay(lua_State *state);
 	core::UDim *PushUDim(lua_State *state);
 	core::UDim2 *PushUDim2(lua_State *state);
 	core::Rect *PushRect(lua_State *state);

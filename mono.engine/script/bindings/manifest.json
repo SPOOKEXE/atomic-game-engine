@@ -749,7 +749,8 @@
 				{"name": "RenderFeatureEnableMask", "type": "int32", "kind": "computed", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.Camera"], "writes": ["scene.Camera"]},
 				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
 				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
-				{"name": "SurfaceSize", "type": "Vector3", "kind": "structural", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.SurfaceCamera"], "writes": ["scene.SurfaceCamera"]}
+				{"name": "SurfaceSize", "type": "Vector3", "kind": "structural", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.SurfaceCamera"], "writes": ["scene.SurfaceCamera"]},
+				{"name": "ViewportSize", "type": "Vector2", "kind": "computed", "bytes": 8, "writable": false, "nullable": false, "reads": ["scene.Camera"], "writes": []}
 			]
 		},
 		{
@@ -778,7 +779,8 @@
 				{"name": "RenderFeatureEnableMask", "type": "int32", "kind": "computed", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.Camera"], "writes": ["scene.Camera"]},
 				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
 				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
-				{"name": "SurfaceSize", "type": "Vector3", "kind": "structural", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.SurfaceCamera"], "writes": ["scene.SurfaceCamera"]}
+				{"name": "SurfaceSize", "type": "Vector3", "kind": "structural", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.SurfaceCamera"], "writes": ["scene.SurfaceCamera"]},
+				{"name": "ViewportSize", "type": "Vector2", "kind": "computed", "bytes": 8, "writable": false, "nullable": false, "reads": ["scene.Camera"], "writes": []}
 			]
 		},
 		{
@@ -813,7 +815,8 @@
 				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
 				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
 				{"name": "SurfaceSize", "type": "Vector3", "kind": "structural", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.SurfaceCamera"], "writes": ["scene.SurfaceCamera"]},
-				{"name": "TagFilter", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SurfaceCamera"], "writes": ["scene.SurfaceCamera"]}
+				{"name": "TagFilter", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SurfaceCamera"], "writes": ["scene.SurfaceCamera"]},
+				{"name": "ViewportSize", "type": "Vector2", "kind": "computed", "bytes": 8, "writable": false, "nullable": false, "reads": ["scene.Camera"], "writes": []}
 			]
 		},
 		{

@@ -36,6 +36,7 @@
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Color3.hpp>
 #include <engine/core/types/NumberRange.hpp>
+#include <engine/core/types/Ray.hpp>
 #include <engine/core/types/Rect.hpp>
 #include <engine/core/types/Sequence.hpp>
 #include <engine/core/types/TweenInfo.hpp>
@@ -373,6 +374,7 @@ namespace engine::script {
 
 	// The four `gui` is authored in, added at v0.8 with the property types.
 	JSValue MakeVector2(JSContext *context, const core::Vector2 &value);
+	JSValue MakeRay(JSContext *context, const core::Ray &value);
 	JSValue MakeUDim(JSContext *context, const core::UDim &value);
 	JSValue MakeUDim2(JSContext *context, const core::UDim2 &value);
 	JSValue MakeRect(JSContext *context, const core::Rect &value);

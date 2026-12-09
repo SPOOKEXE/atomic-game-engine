@@ -17,6 +17,7 @@
 
 #include <engine/core/Name.hpp>
 #include <engine/core/types/CFrame.hpp>
+#include <engine/core/types/Ray.hpp>
 #include <engine/core/types/TweenInfo.hpp>
 #include <engine/core/types/Vector2.hpp>
 #include <engine/core/types/Vector3.hpp>
@@ -573,6 +574,9 @@ namespace engine::script {
 		// datatype both VMs already build and `GetMouseLocation` answers with one
 		// in Roblox. The pair that wanted it is `UserInputService`'s.
 		virtual void ReturnVector2(const core::Vector2 &value) = 0;
+
+		// One `Ray`, which is what `Camera:ViewportPointToRay` answers with.
+		virtual void ReturnRay(const core::Ray &value) = 0;
 
 		// One member of one enum, as an `EnumItem`.
 		//

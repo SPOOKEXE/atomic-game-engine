@@ -3515,6 +3515,7 @@ declare task: {
 				out << "\tfunction LoadCharacter(self): Instance?\n";
 				out << "\tfunction AddAccessory(self, accessory: Instance): boolean\n";
 				out << "\tfunction CutTo(self, frame: CFrame): boolean\n";
+				out << "\tfunction ViewportPointToRay(self, x: number, y: number, depth: number?): Ray\n";
 
 				out << "\tfunction KeepWorldAwake(self, reason: string): ()\n";
 				out << "\tfunction LetWorldSleep(self): ()\n";
@@ -6710,6 +6711,7 @@ declare const task: {
 				out << "\tLoadCharacter(): Instance | undefined;\n";
 				out << "\tAddAccessory(accessory: Instance): boolean;\n";
 				out << "\tCutTo(frame: CFrame): boolean;\n";
+				out << "\tViewportPointToRay(x: number, y: number, depth?: number): Ray;\n";
 
 				out << "\tKeepWorldAwake(reason: string): void;\n";
 				out << "\tLetWorldSleep(): void;\n";

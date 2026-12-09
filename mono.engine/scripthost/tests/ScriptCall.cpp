@@ -34,6 +34,7 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/cameras/ViewportRay.hpp>
 #include <engine/scene/characters/Accessories.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
@@ -51,6 +52,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <cmath>
 #include <functional>
 #include <initializer_list>
 #include <string>
@@ -2575,6 +2577,44 @@ TEST_CASE(
 			store.Get<engine::scene::PreviousTransform>(camera)->Frame.Position ==
 			engine::core::Vector3(7, 8, 9)
 		);
+	}
+}
+
+TEST_CASE("both VMs map a viewport pixel through a camera", "[scripting][scriptcall][camera]") {
+	for (const auto language : LANGUAGES) {
+		CAPTURE(static_cast<int>(language));
+		Store store = Fresh("scriptcall-viewport-ray");
+		engine::script::RuntimeLimits limits;
+		limits.Role = engine::script::HostRole::OfClient();
+		const auto runtime = MakeRuntime(store, language, limits);
+		REQUIRE(runtime != nullptr);
+		const auto camera = store.CreatePredictedInstance(engine::scene::CameraClass(), "Eye");
+		REQUIRE(store.SetParent(camera, engine::scene::WorkspaceOf(store)));
+		store.Set(camera, engine::scene::Transform{engine::core::CFrame(engine::core::Vector3{0, 0, 10})});
+		store.GetMutable<engine::scene::Camera>(camera)->FieldOfViewRadians = 2.0f * std::atan(1.0f);
+		store.SetResource(
+			engine::scene::PresentedView{
+				camera,
+				engine::core::CFrame(engine::core::Vector3{0, 0, 10}),
+				2.0f * std::atan(1.0f),
+				engine::core::Vector2{200, 100}
+			}
+		);
+
+		// The right edge of a 2:1 image at 90 degrees is (2, 0, -1) from the eye.
+		const std::string colon = language == Language::Luau ? ":" : ".";
+		const std::string source =
+			Let(language, "eye", "workspace" + colon + "FindFirstChild('Eye')") +
+			Let(language, "ray", "eye" + colon + "ViewportPointToRay(200, 50, 5)") +
+			(language == Language::Luau
+				 ? "eye.Name = string.format('%.3f/%.3f/%.2f/%d', ray.Direction.X, ray.Direction.Z, "
+				   "ray.Origin.Z, eye.ViewportSize.X)\n"
+				 : "eye.Name = ray.Direction.X.toFixed(3) + '/' + ray.Direction.Z.toFixed(3) + '/' + "
+				   "ray.Origin.Z.toFixed(2) + '/' + eye.ViewportSize.X\n");
+		const bool ran = runtime->Run(source.c_str());
+		INFO(runtime->LastError());
+		REQUIRE(ran);
+		CHECK(store.InstanceNameOf(camera).Text() == "0.894/-0.447/7.76/200");
 	}
 }
 

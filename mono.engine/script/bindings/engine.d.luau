@@ -2201,6 +2201,7 @@ declare extern type Instance with
 	function LoadCharacter(self): Instance?
 	function AddAccessory(self, accessory: Instance): boolean
 	function CutTo(self, frame: CFrame): boolean
+	function ViewportPointToRay(self, x: number, y: number, depth: number?): Ray
 	function KeepWorldAwake(self, reason: string): ()
 	function LetWorldSleep(self): ()
 	function IsKeepingWorldAwake(self): boolean
@@ -2620,6 +2621,7 @@ declare extern type Camera extends PVInstance with
 	RenderFeatureDisableMask: number
 	RenderFeatureEnableMask: number
 	SurfaceSize: Vector3
+	read ViewportSize: Vector2
 end
 
 declare extern type WorldCamera extends Camera with
