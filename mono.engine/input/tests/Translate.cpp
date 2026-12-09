@@ -257,25 +257,43 @@ TEST_CASE("presentation retains ordered fast clicks across update frames", "[inp
 	CHECK(translator.PendingPresentation().PrimarySamples.empty());
 }
 
-TEST_CASE("presentation keeps held motion between press and release", "[input][presentation]") {
-	Translator translator;
-	translator.EnablePresentationInput();
-	translator.BeginFrame();
-	REQUIRE(translator.HandleEvent(ButtonEvent(SDL_BUTTON_LEFT, true, 10.0f, 20.0f)));
-	REQUIRE(translator.HandleEvent(MotionEvent(40.0f, 50.0f, 30.0f, 30.0f)));
-	REQUIRE(translator.HandleEvent(MotionEvent(60.0f, 70.0f, 20.0f, 20.0f)));
-	translator.BeginFrame();
-	REQUIRE(translator.HandleEvent(ButtonEvent(SDL_BUTTON_LEFT, false, 80.0f, 90.0f)));
-	const auto &samples = translator.PendingPresentation().PrimarySamples;
-	REQUIRE(samples.size() == 3);
-	CHECK(samples[0].Down);
-	CHECK_FALSE(samples[0].Motion);
-	CHECK(samples[0].Position.X == 10.0f);
-	CHECK(samples[1].Down);
-	CHECK(samples[1].Motion);
-	CHECK(samples[1].Position.X == 60.0f);
-	CHECK_FALSE(samples[2].Down);
-	CHECK(samples[2].Position.X == 80.0f);
+TEST_CASE(
+	"presentation keeps held motion until release and focus loss cancels the hold", "[input][presentation]"
+) {
+	{
+		Translator translator;
+		translator.EnablePresentationInput();
+		translator.BeginFrame();
+		REQUIRE(translator.HandleEvent(ButtonEvent(SDL_BUTTON_LEFT, true, 10.0f, 20.0f)));
+		REQUIRE(translator.HandleEvent(MotionEvent(40.0f, 50.0f, 30.0f, 30.0f)));
+		REQUIRE(translator.HandleEvent(MotionEvent(60.0f, 70.0f, 20.0f, 20.0f)));
+		translator.BeginFrame();
+		REQUIRE(translator.HandleEvent(ButtonEvent(SDL_BUTTON_LEFT, false, 80.0f, 90.0f)));
+		const auto &samples = translator.PendingPresentation().PrimarySamples;
+		REQUIRE(samples.size() == 3);
+		CHECK(samples[0].Down);
+		CHECK_FALSE(samples[0].Motion);
+		CHECK(samples[0].Position.X == 10.0f);
+		CHECK(samples[1].Down);
+		CHECK(samples[1].Motion);
+		CHECK(samples[1].Position.X == 60.0f);
+		CHECK_FALSE(samples[2].Down);
+		CHECK(samples[2].Position.X == 80.0f);
+	}
+
+	{
+		Translator translator;
+		translator.EnablePresentationInput();
+		translator.BeginFrame();
+		REQUIRE(translator.HandleEvent(ButtonEvent(SDL_BUTTON_LEFT, true, 5.0f, 7.0f)));
+		translator.BeginFrame();
+		REQUIRE(translator.HandleEvent(WindowEvent(false)));
+		translator.ReleaseAll();
+		const auto &pending = translator.PendingPresentation();
+		REQUIRE(pending.PrimarySamples.size() == 1);
+		CHECK(pending.PrimarySamples[0].Cancelled);
+		CHECK_FALSE(pending.PrimarySamples[0].Down);
+	}
 }
 
 TEST_CASE("presentation retains text key presses and wheel until consumed", "[input][presentation]") {
@@ -320,20 +338,6 @@ TEST_CASE("presentation retains a controller tap until routed", "[input][present
 	CHECK_FALSE(
 		translator.ControllersForPresentation().Slots[0].WasPressed(engine::scene::ControllerButton::A)
 	);
-}
-
-TEST_CASE("focus loss cancels a held presentation press", "[input][presentation]") {
-	Translator translator;
-	translator.EnablePresentationInput();
-	translator.BeginFrame();
-	REQUIRE(translator.HandleEvent(ButtonEvent(SDL_BUTTON_LEFT, true, 5.0f, 7.0f)));
-	translator.BeginFrame();
-	REQUIRE(translator.HandleEvent(WindowEvent(false)));
-	translator.ReleaseAll();
-	const auto &pending = translator.PendingPresentation();
-	REQUIRE(pending.PrimarySamples.size() == 1);
-	CHECK(pending.PrimarySamples[0].Cancelled);
-	CHECK_FALSE(pending.PrimarySamples[0].Down);
 }
 
 TEST_CASE("presentation retention is opt in and bounded while draws stop", "[input][presentation]") {
@@ -621,61 +625,66 @@ TEST_CASE("raw joysticks use their first standard controls and apply a deadzone"
 	CHECK(translator.Controllers().Slots[0].IsDown(engine::scene::ControllerButton::A));
 }
 
-TEST_CASE("physical and synthetic holds release independently", "[input][translation]") {
-	Translator translator;
-	translator.EnablePresentationInput();
-	REQUIRE(translator.HandleEvent(KeyEvent(SDLK_A, true)));
-	REQUIRE(translator.HandleSyntheticEvent(KeyEvent(SDLK_A, true)));
-	REQUIRE(translator.HandleSyntheticEvent(KeyEvent(SDLK_B, true)));
-	REQUIRE(translator.HandleEvent(ButtonEvent(SDL_BUTTON_LEFT, true)));
-	REQUIRE(translator.HandleSyntheticEvent(ButtonEvent(SDL_BUTTON_LEFT, true)));
-	REQUIRE(translator.HandleSyntheticEvent(ButtonEvent(SDL_BUTTON_RIGHT, true)));
-	translator.ConsumePresentation();
+TEST_CASE(
+	"physical and synthetic holds release independently, edge on the last owner and clear on focus loss",
+	"[input][translation]"
+) {
+	{
+		Translator translator;
+		translator.EnablePresentationInput();
+		REQUIRE(translator.HandleEvent(KeyEvent(SDLK_A, true)));
+		REQUIRE(translator.HandleSyntheticEvent(KeyEvent(SDLK_A, true)));
+		REQUIRE(translator.HandleSyntheticEvent(KeyEvent(SDLK_B, true)));
+		REQUIRE(translator.HandleEvent(ButtonEvent(SDL_BUTTON_LEFT, true)));
+		REQUIRE(translator.HandleSyntheticEvent(ButtonEvent(SDL_BUTTON_LEFT, true)));
+		REQUIRE(translator.HandleSyntheticEvent(ButtonEvent(SDL_BUTTON_RIGHT, true)));
+		translator.ConsumePresentation();
 
-	translator.CancelSyntheticInput();
-	CHECK(translator.State().Down.Has(KeyCode::A));
-	CHECK_FALSE(translator.State().Down.Has(KeyCode::B));
-	CHECK(translator.State().IsButtonDown(MouseButton::Left));
-	CHECK_FALSE(translator.State().IsButtonDown(MouseButton::Right));
-	REQUIRE(translator.PendingPresentation().PrimarySamples.size() == 1);
-	CHECK(translator.PendingPresentation().PrimarySamples[0].Cancelled);
-	CHECK_FALSE(translator.PrimaryDownForPresentation());
-	translator.ConsumePresentation();
-	REQUIRE(translator.HandleEvent(ButtonEvent(SDL_BUTTON_LEFT, false)));
-	REQUIRE(translator.HandleEvent(ButtonEvent(SDL_BUTTON_LEFT, true)));
-	CHECK(translator.PrimaryDownForPresentation());
-}
+		translator.CancelSyntheticInput();
+		CHECK(translator.State().Down.Has(KeyCode::A));
+		CHECK_FALSE(translator.State().Down.Has(KeyCode::B));
+		CHECK(translator.State().IsButtonDown(MouseButton::Left));
+		CHECK_FALSE(translator.State().IsButtonDown(MouseButton::Right));
+		REQUIRE(translator.PendingPresentation().PrimarySamples.size() == 1);
+		CHECK(translator.PendingPresentation().PrimarySamples[0].Cancelled);
+		CHECK_FALSE(translator.PrimaryDownForPresentation());
+		translator.ConsumePresentation();
+		REQUIRE(translator.HandleEvent(ButtonEvent(SDL_BUTTON_LEFT, false)));
+		REQUIRE(translator.HandleEvent(ButtonEvent(SDL_BUTTON_LEFT, true)));
+		CHECK(translator.PrimaryDownForPresentation());
+	}
 
-TEST_CASE("combined input emits edges only when its final owner releases", "[input][translation]") {
-	Translator translator;
-	translator.EnablePresentationInput();
-	REQUIRE(translator.HandleSyntheticEvent(KeyEvent(SDLK_A, true)));
-	REQUIRE(translator.HandleEvent(KeyEvent(SDLK_A, true)));
-	REQUIRE(translator.HandleSyntheticEvent(KeyEvent(SDLK_A, false)));
-	CHECK(translator.State().Down.Has(KeyCode::A));
-	CHECK(translator.PendingPresentation().KeyPresses.size() == 1);
-	REQUIRE(translator.HandleSyntheticEvent(ButtonEvent(SDL_BUTTON_LEFT, true)));
-	REQUIRE(translator.HandleEvent(ButtonEvent(SDL_BUTTON_LEFT, true)));
-	REQUIRE(translator.HandleSyntheticEvent(ButtonEvent(SDL_BUTTON_LEFT, false)));
-	CHECK(translator.State().IsButtonDown(MouseButton::Left));
-	REQUIRE(translator.PendingPresentation().PrimarySamples.size() == 1);
-	REQUIRE(translator.HandleEvent(ButtonEvent(SDL_BUTTON_LEFT, false)));
-	CHECK(translator.PendingPresentation().PrimarySamples.size() == 2);
-}
+	{
+		Translator translator;
+		translator.EnablePresentationInput();
+		REQUIRE(translator.HandleSyntheticEvent(KeyEvent(SDLK_A, true)));
+		REQUIRE(translator.HandleEvent(KeyEvent(SDLK_A, true)));
+		REQUIRE(translator.HandleSyntheticEvent(KeyEvent(SDLK_A, false)));
+		CHECK(translator.State().Down.Has(KeyCode::A));
+		CHECK(translator.PendingPresentation().KeyPresses.size() == 1);
+		REQUIRE(translator.HandleSyntheticEvent(ButtonEvent(SDL_BUTTON_LEFT, true)));
+		REQUIRE(translator.HandleEvent(ButtonEvent(SDL_BUTTON_LEFT, true)));
+		REQUIRE(translator.HandleSyntheticEvent(ButtonEvent(SDL_BUTTON_LEFT, false)));
+		CHECK(translator.State().IsButtonDown(MouseButton::Left));
+		REQUIRE(translator.PendingPresentation().PrimarySamples.size() == 1);
+		REQUIRE(translator.HandleEvent(ButtonEvent(SDL_BUTTON_LEFT, false)));
+		CHECK(translator.PendingPresentation().PrimarySamples.size() == 2);
+	}
 
-TEST_CASE("focus loss clears both physical and synthetic ownership", "[input][translation]") {
-	Translator translator;
-	REQUIRE(translator.HandleEvent(KeyEvent(SDLK_A, true)));
-	REQUIRE(translator.HandleSyntheticEvent(KeyEvent(SDLK_B, true)));
-	REQUIRE(translator.HandleSyntheticEvent(ButtonEvent(SDL_BUTTON_LEFT, true)));
-	REQUIRE(translator.HandleEvent(WindowEvent(false)));
-	CHECK_FALSE(translator.State().Down.Has(KeyCode::A));
-	CHECK_FALSE(translator.State().Down.Has(KeyCode::B));
-	CHECK_FALSE(translator.State().IsButtonDown(MouseButton::Left));
-	REQUIRE(translator.HandleEvent(WindowEvent(true)));
-	REQUIRE(translator.HandleEvent(KeyEvent(SDLK_B, true)));
-	REQUIRE(translator.HandleEvent(KeyEvent(SDLK_B, false)));
-	CHECK_FALSE(translator.State().Down.Has(KeyCode::B));
+	{
+		Translator translator;
+		REQUIRE(translator.HandleEvent(KeyEvent(SDLK_A, true)));
+		REQUIRE(translator.HandleSyntheticEvent(KeyEvent(SDLK_B, true)));
+		REQUIRE(translator.HandleSyntheticEvent(ButtonEvent(SDL_BUTTON_LEFT, true)));
+		REQUIRE(translator.HandleEvent(WindowEvent(false)));
+		CHECK_FALSE(translator.State().Down.Has(KeyCode::A));
+		CHECK_FALSE(translator.State().Down.Has(KeyCode::B));
+		CHECK_FALSE(translator.State().IsButtonDown(MouseButton::Left));
+		REQUIRE(translator.HandleEvent(WindowEvent(true)));
+		REQUIRE(translator.HandleEvent(KeyEvent(SDLK_B, true)));
+		REQUIRE(translator.HandleEvent(KeyEvent(SDLK_B, false)));
+		CHECK_FALSE(translator.State().Down.Has(KeyCode::B));
+	}
 }
 
 namespace {
