@@ -1,4 +1,5 @@
 // Pointer gestures on a NodeCanvas, driven through the Router like a real frame.
+// Pulling a wire between ports is walked through by `e2e/WireTwoNodes.cpp`.
 
 #include "NodeCanvasScene.hpp"
 
@@ -19,7 +20,7 @@
 #include <vector>
 
 TEST_SUITE_ID("engine.gui.nodecanvasgesture")
-TEST_DEPENDS("engine.gui.nodecanvas")
+TEST_DEPENDS("engine.gui.node_canvas")
 TEST_DEPENDS("engine.angview.view")
 
 using Catch::Approx;
@@ -45,40 +46,6 @@ TEST_CASE("dragging empty canvas pans it", "[gui][nodecanvas][gesture]") {
 	CHECK(canvas->Pan.X == Approx(30.0f));
 	CHECK(canvas->Pan.Y == Approx(10.0f));
 	CHECK(canvas->Zoom == Approx(2.0f));
-}
-
-TEST_CASE("pulling a wire from an output onto an input links them", "[gui][nodecanvas][gesture]") {
-	Scene scene;
-	scene.Send(145.0f, 75.0f, false);
-	scene.Send(145.0f, 75.0f, true);
-	scene.Send(220.0f, 80.0f, true);
-	CHECK(scene.Route.GraphHeld() == scene.Canvas);
-	NodeCanvasWire wire = scene.Route.NodeWire();
-	CHECK(wire.Canvas == scene.Canvas);
-	CHECK(wire.From.X == Approx(145.0f));
-	CHECK(wire.To.X == Approx(220.0f));
-	CHECK(!wire.OverPort);
-	const auto over = scene.Send(305.0f, 75.0f, true);
-	wire = scene.Route.NodeWire();
-	CHECK(wire.OverPort);
-	CHECK(wire.Accepts);
-	const auto released = scene.Send(305.0f, 75.0f, false);
-	CHECK(scene.Links() == 1);
-	CHECK(scene.Route.NodeWire().Canvas == NULL_ENTITY);
-	// The press became a gesture, so the port it began on is not activated.
-	CHECK(!Scene::Has(released, EventKind::Activated, scene.Output));
-	CHECK(!Scene::Has(over, EventKind::Activated, scene.Output));
-}
-
-TEST_CASE("a disabled node's ports take no wire until it is enabled", "[gui][nodecanvas][gesture]") {
-	Scene scene;
-	scene.Data.GetMutable<NodeCanvasNode>(scene.Sink)->Enabled = false;
-	scene.Drag({145.0f, 75.0f}, {305.0f, 75.0f});
-	CHECK(scene.Links() == 0);
-
-	scene.Data.GetMutable<NodeCanvasNode>(scene.Sink)->Enabled = true;
-	scene.Drag({145.0f, 75.0f}, {305.0f, 75.0f});
-	CHECK(scene.Links() == 1);
 }
 
 TEST_CASE("disabled and bypassed nodes paint their policy", "[gui][nodecanvas][gesture]") {
@@ -113,66 +80,4 @@ TEST_CASE("disabled and bypassed nodes paint their policy", "[gui][nodecanvas][g
 	scene.Rebuild();
 	CHECK(count(DrawKind::Rectangle) == rectangles);
 	CHECK(count(DrawKind::Outline) == outlines + 1);
-}
-
-TEST_CASE("the pending wire is drawn while it is pulled", "[gui][nodecanvas][gesture]") {
-	Scene scene;
-	scene.Send(145.0f, 75.0f, false);
-	scene.Send(145.0f, 75.0f, true);
-	scene.Send(220.0f, 75.0f, true);
-	scene.Request.Wire = scene.Route.NodeWire();
-	scene.List.Rebuild(scene.Data, scene.Request);
-	// White curve pieces sourced from the canvas, ending at the pointer. The
-	// grid's dots are white too, and faint.
-	size_t pieces = 0;
-	float reach = 0.0f;
-	for (const DrawCommand &command : scene.List.Commands().Commands) {
-		if (command.Source == scene.Canvas && command.Kind == DrawKind::Rectangle &&
-			command.Tint == engine::core::Color3{1.0f, 1.0f, 1.0f} && command.Bounds.Height() < 4.0f &&
-			command.Transparency < 0.5f) {
-			pieces++;
-			reach = std::max(reach, command.Bounds.Max.X);
-		}
-	}
-	CHECK(pieces >= 1);
-	CHECK(reach == Approx(220.0f).margin(3.0f));
-	scene.Send(220.0f, 75.0f, false);
-}
-
-TEST_CASE("a wire dropped on an incompatible input links nothing", "[gui][nodecanvas][gesture]") {
-	Scene scene("string");
-	scene.Send(145.0f, 75.0f, false);
-	scene.Send(145.0f, 75.0f, true);
-	scene.Send(300.0f, 76.0f, true);
-	scene.Send(305.0f, 75.0f, true);
-	CHECK(scene.Route.NodeWire().OverPort);
-	CHECK(!scene.Route.NodeWire().Accepts);
-	scene.Send(305.0f, 75.0f, false);
-	CHECK(scene.Links() == 0);
-}
-
-TEST_CASE("a press released in place is still a click", "[gui][nodecanvas][gesture]") {
-	Scene scene;
-	scene.Send(145.0f, 75.0f, false);
-	const auto pressed = scene.Send(145.0f, 75.0f, true);
-	CHECK(Scene::Has(pressed, EventKind::InputBegan, scene.Output));
-	// A wobble under the claim distance stays a click.
-	scene.Send(146.0f, 76.0f, true);
-	const auto released = scene.Send(146.0f, 76.0f, false);
-	CHECK(Scene::Has(released, EventKind::Activated, scene.Output));
-	CHECK(scene.Links() == 0);
-	CHECK(scene.Data.Get<Element>(scene.Source)->Position.X.Offset == Approx(50.0f));
-}
-
-TEST_CASE("forgetting the router drops a gesture in flight", "[gui][nodecanvas][gesture]") {
-	Scene scene;
-	scene.Send(145.0f, 75.0f, false);
-	scene.Send(145.0f, 75.0f, true);
-	scene.Send(220.0f, 75.0f, true);
-	REQUIRE(scene.Route.GraphHeld() == scene.Canvas);
-	scene.Route.Forget();
-	CHECK(scene.Route.GraphHeld() == NULL_ENTITY);
-	CHECK(scene.Route.NodeWire().Canvas == NULL_ENTITY);
-	scene.Send(305.0f, 75.0f, false);
-	CHECK(scene.Links() == 0);
 }

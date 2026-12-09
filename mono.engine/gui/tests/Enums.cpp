@@ -30,7 +30,7 @@ namespace {
 	}
 }
 
-TEST_CASE("the layout sets keep Roblox's order", "[gui][enums]") {
+TEST_CASE("every stored enum set keeps Roblox's order", "[gui][enums]") {
 	Expect<SizeConstraint, 3>({"RelativeXY", "RelativeXX", "RelativeYY"});
 	Expect<AutomaticSize, 4>({"None", "X", "Y", "XY"});
 	Expect<BorderMode, 3>({"Outline", "Middle", "Inset"});
@@ -41,9 +41,7 @@ TEST_CASE("the layout sets keep Roblox's order", "[gui][enums]") {
 	Expect<StartCorner, 4>({"TopLeft", "TopRight", "BottomLeft", "BottomRight"});
 	Expect<AspectType, 2>({"FitWithinMaxSize", "ScaleWithParentSize"});
 	Expect<DominantAxis, 2>({"Width", "Height"});
-}
 
-TEST_CASE("the flex sets keep Roblox's order", "[gui][enums]") {
 	// Roblox's `UIFlexAlignment`, `ItemLineAlignment` and `UIFlexMode`, from
 	// the engine reference. All three ride in trivially-copied components, so
 	// the ordinal is the format - the file comment's argument, three more
@@ -57,9 +55,7 @@ TEST_CASE("the flex sets keep Roblox's order", "[gui][enums]") {
 	// than as every child of every list sliding one alignment over.
 	CHECK(static_cast<int>(ItemLineAlignment::Automatic) == 0);
 	CHECK(static_cast<int>(ItemLineAlignment::Start) == 1);
-}
 
-TEST_CASE("the text sets keep Roblox's order", "[gui][enums]") {
 	Expect<TextXAlignment, 3>({"Left", "Center", "Right"});
 
 	// **Not the same order as `TextXAlignment`'s**, which is the one a tidy-up
@@ -72,9 +68,7 @@ TEST_CASE("the text sets keep Roblox's order", "[gui][enums]") {
 	Expect<LocalizedArgumentType, 3>({"String", "Number", "Date"});
 	Expect<FontFace, 4>({"Regular", "Bold", "Italic", "Code"});
 	Expect<ScaleType, 5>({"Stretch", "Slice", "Tile", "Fit", "Crop"});
-}
 
-TEST_CASE("the collector sets keep Roblox's order", "[gui][enums]") {
 	Expect<ZIndexBehavior, 2>({"Global", "Sibling"});
 	Expect<SurfaceSizingMode, 2>({"FixedSize", "PixelsPerStud"});
 	Expect<ViewportUpdateMode, 4>({"OnChange", "EveryFrame", "FixedRate", "Manual"});
@@ -108,11 +102,4 @@ TEST_CASE("gui::Face agrees with scene::NormalId", "[gui][enums]") {
 	// values written out below are the ones it pins: a face of 1 is `Top` in a
 	// game file, whichever module wrote it.
 	Expect<Face, 6>({"Right", "Top", "Back", "Left", "Bottom", "Front"});
-
-	CHECK(static_cast<int>(Face::Right) == 0);
-	CHECK(static_cast<int>(Face::Top) == 1);
-	CHECK(static_cast<int>(Face::Back) == 2);
-	CHECK(static_cast<int>(Face::Left) == 3);
-	CHECK(static_cast<int>(Face::Bottom) == 4);
-	CHECK(static_cast<int>(Face::Front) == 5);
 }
