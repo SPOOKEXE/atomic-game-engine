@@ -66,9 +66,12 @@ namespace publish_lanes_test {
 	// `parallel::Jobs`' own static destructor destroys condition variables its
 	// workers are still parked on, and `pthread_cond_destroy` waits for the last
 	// waiter. `ecs/tests/Parallel.cpp` owns its pool through the same shape.
+	//
+	// Three workers rather than `Start(0)`, which picks none on a one-CPU
+	// machine and would leave the case comparing serial with serial.
 	struct Pool {
 		Pool() {
-			engine::parallel::Jobs::Start(0);
+			engine::parallel::Jobs::Start(3);
 		}
 		~Pool() {
 			engine::parallel::Jobs::Stop();
