@@ -12,15 +12,15 @@ TEST_SUITE_ID("engine.scripthost.source-lint")
 using engine::script::Language;
 using engine::script::LintSource;
 
-TEST_CASE("a missing end is a syntax error on the block it leaves open", "[scripthost][lint]") {
-	const auto found = LintSource(Language::Luau, "local ready = true\nif ready then\n\tprint(1)\n");
+TEST_CASE("the live check reports syntax and unknown names and passes clean code", "[scripthost][lint]") {
+	// A missing end is a syntax error on the block it leaves open.
+	auto found = LintSource(Language::Luau, "local ready = true\nif ready then\n\tprint(1)\n");
 	REQUIRE_FALSE(found.empty());
 	CHECK(found.front().Syntax);
 	CHECK(found.front().Message.find("end") != std::string::npos);
-}
 
-TEST_CASE("an unknown name is reported with the closest known one", "[scripthost][lint]") {
-	auto found = LintSource(Language::Luau, "pirnt(1)\n");
+	// An unknown name is reported with the closest known one.
+	found = LintSource(Language::Luau, "pirnt(1)\n");
 	REQUIRE(found.size() == 1);
 	CHECK_FALSE(found.front().Syntax);
 	CHECK(found.front().Line == 1);
@@ -37,10 +37,10 @@ TEST_CASE("an unknown name is reported with the closest known one", "[scripthost
 	found = LintSource(Language::Luau, "zzzqqq()\n");
 	REQUIRE(found.size() == 1);
 	CHECK(found.front().Message == "unknown name 'zzzqqq'");
-}
 
-TEST_CASE("engine globals and an ordinary script check clean", "[scripthost][lint]") {
-	const auto found = LintSource(
+	// Engine globals and an ordinary script check clean, and JavaScript has no
+	// live check, so it reports nothing.
+	found = LintSource(
 		Language::Luau,
 		"local part = Instance.new(\"Part\")\npart.Parent = workspace\nprint(game, script, Vector3.new(1, 2, "
 		"3))\n"
@@ -52,7 +52,8 @@ TEST_CASE("engine globals and an ordinary script check clean", "[scripthost][lin
 	CHECK(LintSource(Language::JavaScript, "pirnt(").empty());
 }
 
-TEST_CASE("a warm check is fast enough to run after a pause in typing", "[scripthost][lint]") {
+// Wall-clock, so hidden: run it by hand on an idle machine with `[bench]`.
+TEST_CASE("a warm check is fast enough to run after a pause in typing", "[scripthost][lint][.][bench]") {
 	(void)LintSource(Language::Luau, "print(1)\n");
 	std::string source;
 	for (int line = 0; line < 300; line++)
