@@ -201,7 +201,7 @@ PLUGINS:
 - [x] Ensure the `Explorer/Properties plugin` is what adds the buttons to the `View` tab, the new `Windows` dropdown (previously in `View`), and auto-registers in the plugin-widgets dropdown. This way we know plugins can define these variety of buttons themselves.
   (Native plugin `atomic.explorer-properties`. Any plugin can do the same: `plugin:CreateToolbar(name, "atomic.default-studio/view")` joins a tab, `widget.WindowsMenuSection = "General"` adds a Windows row.)
 - [x] Create a new plugin called `Collection Tags` that makes a CollectionService tags viewer with color customisation and such. Ask user for reference plugin.
-  (Bundled Luau plugin `mono.studio/plugins/collection-tags`, modelled on the TagEditor rbxm. Tag settings live in `ServerStorage/TagList`. Undo of its edits does not work yet: Studio's command log does not record plugin script writes.)
+  (Bundled Luau plugin `mono.studio/plugins/collection-tags`, modelled on the TagEditor rbxm. Tag settings live in `ServerStorage/TagList`. Each edit is one ChangeHistoryService recording, so Ctrl+Z in Studio takes it back as one step.)
 
 TOOLS:
 - [x] Create a tool to find overlapping build locations that cause re-compilation of same files over and over. There should be something of the sort existing, but I want a more "static analyser" that can do a quicker check as its really slow right now (requiring a full build).
