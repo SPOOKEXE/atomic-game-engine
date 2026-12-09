@@ -66,7 +66,7 @@ TEST_CASE("an assertion that holds does nothing", "[assert]") {
 	CHECK(Handled == 0);
 }
 
-TEST_CASE("a failed assertion says what was asserted and where", "[assert]") {
+TEST_CASE("a failed assertion says what was asserted, where, and why", "[assert]") {
 	const Handling handling;
 	if (!Assert::IsCompiledIn()) {
 		SUCCEED("this build compiles ENGINE_ASSERT out");
@@ -82,20 +82,12 @@ TEST_CASE("a failed assertion says what was asserted and where", "[assert]") {
 	CHECK(LastLine == static_cast<uint32_t>(line));
 	CHECK(LastFile.find("Assert.cpp") != std::string::npos);
 	CHECK(Assert::Failures() == before + 1);
-}
-
-TEST_CASE("a failed assertion carries its explanation", "[assert]") {
-	const Handling handling;
-	if (!Assert::IsCompiledIn()) {
-		SUCCEED("this build compiles ENGINE_ASSERT out");
-		return;
-	}
 
 	const int index = 7;
 	const int count = 4;
 	ENGINE_ASSERT_MSG(index < count, "chunk index {} is past the end of {}", index, count);
 
-	CHECK(Handled == 1);
+	CHECK(Handled == 2);
 	CHECK(LastExpression == "index < count");
 }
 
@@ -117,41 +109,45 @@ TEST_CASE("an assertion compiled out evaluates nothing", "[assert]") {
 	CHECK(Handled == 0);
 }
 
-TEST_CASE("a check yields its condition and never aborts", "[assert]") {
-	const Handling handling;
-	Log::SetLevel(LogLevel::Info);
+TEST_CASE(
+	"a check is always compiled in, yields its condition, counts every failure and never aborts", "[assert]"
+) {
+	{
+		const Handling handling;
+		Log::SetLevel(LogLevel::Info);
 
-	CHECK(ENGINE_ENSURE(1 + 1 == 2));
+		CHECK(ENGINE_ENSURE(1 + 1 == 2));
 
-	// The false case is the point: it reports and returns rather than ending
-	// the process, so a caller can decide what to do about it.
-	const uint64_t before = Assert::Failures();
-	CHECK_FALSE(ENGINE_ENSURE(2 + 2 == 5));
-	CHECK(Assert::Failures() == before + 1);
+		// The false case is the point: it reports and returns rather than ending
+		// the process, so a caller can decide what to do about it.
+		const uint64_t before = Assert::Failures();
+		CHECK_FALSE(ENGINE_ENSURE(2 + 2 == 5));
+		CHECK(Assert::Failures() == before + 1);
 
-	// And it does not run the handler, because an ensure is a check the caller
-	// intends to survive.
-	CHECK(Handled == 0);
-}
-
-TEST_CASE("a check is compiled in whatever the assert switch says", "[assert]") {
-	const Handling handling;
-
-	Evaluations = 0;
-	CHECK(ENGINE_ENSURE(Counted(true)));
-	CHECK(Evaluations == 1);
-}
-
-TEST_CASE("a check repeating every frame reports once", "[assert]") {
-	const Handling handling;
-
-	const uint64_t before = Assert::Failures();
-	for (int frame = 0; frame < 200; frame++) {
-		CHECK_FALSE(ENGINE_ENSURE(false));
+		// And it does not run the handler, because an ensure is a check the caller
+		// intends to survive.
+		CHECK(Handled == 0);
 	}
 
-	// Every failure is counted, and the point of the throttle is that they are
-	// not every one of them printed: one line a second per call site, because
-	// sixty identical lines a second is how a real fault stops being read.
-	CHECK(Assert::Failures() == before + 200);
+	{
+		const Handling handling;
+
+		Evaluations = 0;
+		CHECK(ENGINE_ENSURE(Counted(true)));
+		CHECK(Evaluations == 1);
+	}
+
+	{
+		const Handling handling;
+
+		const uint64_t before = Assert::Failures();
+		for (int frame = 0; frame < 200; frame++) {
+			CHECK_FALSE(ENGINE_ENSURE(false));
+		}
+
+		// Every failure is counted, and the point of the throttle is that they are
+		// not every one of them printed: one line a second per call site, because
+		// sixty identical lines a second is how a real fault stops being read.
+		CHECK(Assert::Failures() == before + 200);
+	}
 }

@@ -52,163 +52,170 @@ namespace {
 // happily against a big-endian writer paired with a big-endian reader, and the
 // point of specifying a format is that a *different* build agrees.
 
-TEST_CASE("integers are written little-endian", "[bytes]") {
-	ByteWriter writer;
-	writer.WriteUInt16(0x1234);
-	writer.WriteUInt32(0x89ABCDEFu);
-	writer.WriteUInt64(0x0123456789ABCDEFull);
+TEST_CASE("the wire layout: little-endian, unpadded, length-prefixed strings and one-byte bools", "[bytes]") {
+	{
+		ByteWriter writer;
+		writer.WriteUInt16(0x1234);
+		writer.WriteUInt32(0x89ABCDEFu);
+		writer.WriteUInt64(0x0123456789ABCDEFull);
 
-	REQUIRE(
-		Raw(writer) == std::vector<uint8_t>{
-						   0x34, 0x12, 0xEF, 0xCD, 0xAB, 0x89, 0xEF, 0xCD, 0xAB, 0x89, 0x67, 0x45, 0x23, 0x01
-					   }
-	);
-}
+		REQUIRE(
+			Raw(writer) ==
+			std::vector<uint8_t>{
+				0x34, 0x12, 0xEF, 0xCD, 0xAB, 0x89, 0xEF, 0xCD, 0xAB, 0x89, 0x67, 0x45, 0x23, 0x01
+			}
+		);
+	}
 
-TEST_CASE("a string is a four-byte length and then the bytes", "[bytes]") {
-	ByteWriter writer;
-	writer.WriteString("hi");
+	{
+		ByteWriter writer;
+		writer.WriteString("hi");
 
-	REQUIRE(Raw(writer) == std::vector<uint8_t>{0x02, 0x00, 0x00, 0x00, 'h', 'i'});
-}
+		REQUIRE(Raw(writer) == std::vector<uint8_t>{0x02, 0x00, 0x00, 0x00, 'h', 'i'});
+	}
 
-TEST_CASE("taking bytes transfers the encoded buffer", "[bytes]") {
-	ByteWriter writer;
-	writer.WriteUInt16(0x1234);
+	{
+		ByteWriter writer;
+		writer.WriteUInt8(1);
+		writer.WriteUInt64(2);
+		writer.WriteUInt8(3);
 
-	const std::vector<std::byte> bytes = writer.TakeBytes();
-	CHECK(bytes == std::vector<std::byte>{std::byte{0x34}, std::byte{0x12}});
-	CHECK(writer.Bytes().empty());
-}
+		// A struct with this layout would be 24 bytes with padding. The format is 10.
+		REQUIRE(writer.Size() == 10);
+	}
 
-TEST_CASE("nothing is padded or aligned", "[bytes]") {
-	ByteWriter writer;
-	writer.WriteUInt8(1);
-	writer.WriteUInt64(2);
-	writer.WriteUInt8(3);
+	{
+		ByteWriter writer;
+		writer.WriteBool(true);
+		writer.WriteBool(false);
 
-	// A struct with this layout would be 24 bytes with padding. The format is 10.
-	REQUIRE(writer.Size() == 10);
-}
+		REQUIRE(Raw(writer) == std::vector<uint8_t>{1, 0});
+	}
 
-TEST_CASE("a bool is exactly one byte, normalised", "[bytes]") {
-	ByteWriter writer;
-	writer.WriteBool(true);
-	writer.WriteBool(false);
+	{
+		ByteWriter writer;
+		writer.WriteUInt16(0x1234);
 
-	REQUIRE(Raw(writer) == std::vector<uint8_t>{1, 0});
+		const std::vector<std::byte> bytes = writer.TakeBytes();
+		CHECK(bytes == std::vector<std::byte>{std::byte{0x34}, std::byte{0x12}});
+		CHECK(writer.Bytes().empty());
+	}
 }
 
 // --- round trips ---------------------------------------------------------
 
-TEST_CASE("unsigned integers survive their whole range", "[bytes]") {
-	ByteWriter writer;
-	for (const uint8_t value : {uint8_t{0}, uint8_t{1}, uint8_t{0x7F}, uint8_t{0xFF}}) {
-		writer.WriteUInt8(value);
-	}
-	writer.WriteUInt16(0);
-	writer.WriteUInt16(std::numeric_limits<uint16_t>::max());
-	writer.WriteUInt32(0);
-	writer.WriteUInt32(std::numeric_limits<uint32_t>::max());
-	writer.WriteUInt64(0);
-	writer.WriteUInt64(std::numeric_limits<uint64_t>::max());
-
-	ByteReader reader = ReaderOver(writer);
-	REQUIRE(reader.ReadUInt8() == 0);
-	REQUIRE(reader.ReadUInt8() == 1);
-	REQUIRE(reader.ReadUInt8() == 0x7F);
-	REQUIRE(reader.ReadUInt8() == 0xFF);
-	REQUIRE(reader.ReadUInt16() == 0);
-	REQUIRE(reader.ReadUInt16() == std::numeric_limits<uint16_t>::max());
-	REQUIRE(reader.ReadUInt32() == 0);
-	REQUIRE(reader.ReadUInt32() == std::numeric_limits<uint32_t>::max());
-	REQUIRE(reader.ReadUInt64() == 0);
-	REQUIRE(reader.ReadUInt64() == std::numeric_limits<uint64_t>::max());
-	REQUIRE(reader.AtEnd());
-}
-
-TEST_CASE("signed integers survive their whole range", "[bytes]") {
-	ByteWriter writer;
-	writer.WriteInt8(std::numeric_limits<int8_t>::min());
-	writer.WriteInt8(-1);
-	writer.WriteInt8(0);
-	writer.WriteInt8(std::numeric_limits<int8_t>::max());
-	writer.WriteInt16(std::numeric_limits<int16_t>::min());
-	writer.WriteInt16(std::numeric_limits<int16_t>::max());
-	writer.WriteInt32(std::numeric_limits<int32_t>::min());
-	writer.WriteInt32(std::numeric_limits<int32_t>::max());
-	writer.WriteInt64(std::numeric_limits<int64_t>::min());
-	writer.WriteInt64(std::numeric_limits<int64_t>::max());
-
-	ByteReader reader = ReaderOver(writer);
-	REQUIRE(reader.ReadInt8() == std::numeric_limits<int8_t>::min());
-	REQUIRE(reader.ReadInt8() == -1);
-	REQUIRE(reader.ReadInt8() == 0);
-	REQUIRE(reader.ReadInt8() == std::numeric_limits<int8_t>::max());
-	REQUIRE(reader.ReadInt16() == std::numeric_limits<int16_t>::min());
-	REQUIRE(reader.ReadInt16() == std::numeric_limits<int16_t>::max());
-	REQUIRE(reader.ReadInt32() == std::numeric_limits<int32_t>::min());
-	REQUIRE(reader.ReadInt32() == std::numeric_limits<int32_t>::max());
-	REQUIRE(reader.ReadInt64() == std::numeric_limits<int64_t>::min());
-	REQUIRE(reader.ReadInt64() == std::numeric_limits<int64_t>::max());
-	REQUIRE(reader.AtEnd());
-}
-
-TEST_CASE("floating point survives bit-for-bit, specials included", "[bytes]") {
-	// The bit pattern rather than the value, because a format that turns -0.0
-	// into 0.0 or collapses a NaN payload has lost information the simulation
-	// may be relying on being identical between two runs.
-	const float floats[] = {
-		0.0f,
-		-0.0f,
-		1.0f,
-		-1.0f,
-		std::numeric_limits<float>::min(),
-		std::numeric_limits<float>::max(),
-		std::numeric_limits<float>::lowest(),
-		std::numeric_limits<float>::denorm_min(),
-		std::numeric_limits<float>::epsilon(),
-		std::numeric_limits<float>::infinity(),
-		-std::numeric_limits<float>::infinity(),
-		std::numeric_limits<float>::quiet_NaN(),
-	};
-
-	ByteWriter writer;
-	for (const float value : floats) {
-		writer.WriteFloat(value);
-	}
-	writer.WriteDouble(-0.0);
-	writer.WriteDouble(std::numeric_limits<double>::denorm_min());
-	writer.WriteDouble(std::numeric_limits<double>::infinity());
-	writer.WriteDouble(std::numeric_limits<double>::quiet_NaN());
-
-	ByteReader reader = ReaderOver(writer);
-	size_t mismatches = 0;
-	for (const float value : floats) {
-		if (!SameBits(reader.ReadFloat(), value)) {
-			mismatches++;
+TEST_CASE("integers survive their whole range, signed and unsigned", "[bytes]") {
+	{
+		ByteWriter writer;
+		for (const uint8_t value : {uint8_t{0}, uint8_t{1}, uint8_t{0x7F}, uint8_t{0xFF}}) {
+			writer.WriteUInt8(value);
 		}
+		writer.WriteUInt16(0);
+		writer.WriteUInt16(std::numeric_limits<uint16_t>::max());
+		writer.WriteUInt32(0);
+		writer.WriteUInt32(std::numeric_limits<uint32_t>::max());
+		writer.WriteUInt64(0);
+		writer.WriteUInt64(std::numeric_limits<uint64_t>::max());
+
+		ByteReader reader = ReaderOver(writer);
+		REQUIRE(reader.ReadUInt8() == 0);
+		REQUIRE(reader.ReadUInt8() == 1);
+		REQUIRE(reader.ReadUInt8() == 0x7F);
+		REQUIRE(reader.ReadUInt8() == 0xFF);
+		REQUIRE(reader.ReadUInt16() == 0);
+		REQUIRE(reader.ReadUInt16() == std::numeric_limits<uint16_t>::max());
+		REQUIRE(reader.ReadUInt32() == 0);
+		REQUIRE(reader.ReadUInt32() == std::numeric_limits<uint32_t>::max());
+		REQUIRE(reader.ReadUInt64() == 0);
+		REQUIRE(reader.ReadUInt64() == std::numeric_limits<uint64_t>::max());
+		REQUIRE(reader.AtEnd());
 	}
 
-	REQUIRE(mismatches == 0);
-	REQUIRE(SameBits(reader.ReadDouble(), -0.0));
-	REQUIRE(SameBits(reader.ReadDouble(), std::numeric_limits<double>::denorm_min()));
-	REQUIRE(SameBits(reader.ReadDouble(), std::numeric_limits<double>::infinity()));
-	REQUIRE(std::isnan(reader.ReadDouble()));
-	REQUIRE(reader.AtEnd());
+	{
+		ByteWriter writer;
+		writer.WriteInt8(std::numeric_limits<int8_t>::min());
+		writer.WriteInt8(-1);
+		writer.WriteInt8(0);
+		writer.WriteInt8(std::numeric_limits<int8_t>::max());
+		writer.WriteInt16(std::numeric_limits<int16_t>::min());
+		writer.WriteInt16(std::numeric_limits<int16_t>::max());
+		writer.WriteInt32(std::numeric_limits<int32_t>::min());
+		writer.WriteInt32(std::numeric_limits<int32_t>::max());
+		writer.WriteInt64(std::numeric_limits<int64_t>::min());
+		writer.WriteInt64(std::numeric_limits<int64_t>::max());
+
+		ByteReader reader = ReaderOver(writer);
+		REQUIRE(reader.ReadInt8() == std::numeric_limits<int8_t>::min());
+		REQUIRE(reader.ReadInt8() == -1);
+		REQUIRE(reader.ReadInt8() == 0);
+		REQUIRE(reader.ReadInt8() == std::numeric_limits<int8_t>::max());
+		REQUIRE(reader.ReadInt16() == std::numeric_limits<int16_t>::min());
+		REQUIRE(reader.ReadInt16() == std::numeric_limits<int16_t>::max());
+		REQUIRE(reader.ReadInt32() == std::numeric_limits<int32_t>::min());
+		REQUIRE(reader.ReadInt32() == std::numeric_limits<int32_t>::max());
+		REQUIRE(reader.ReadInt64() == std::numeric_limits<int64_t>::min());
+		REQUIRE(reader.ReadInt64() == std::numeric_limits<int64_t>::max());
+		REQUIRE(reader.AtEnd());
+	}
 }
 
-TEST_CASE("a signalling NaN keeps its payload", "[bytes]") {
-	// Separate from the case above because this is the one a bit_cast round
-	// trip protects and a float-to-double-to-float one would quietly destroy.
-	const uint32_t pattern = 0x7FA0'1234u;
-	const float value = std::bit_cast<float>(pattern);
+TEST_CASE("floating point survives bit-for-bit, specials and NaN payloads included", "[bytes]") {
+	{
+		// The bit pattern rather than the value, because a format that turns -0.0
+		// into 0.0 or collapses a NaN payload has lost information the simulation
+		// may be relying on being identical between two runs.
+		const float floats[] = {
+			0.0f,
+			-0.0f,
+			1.0f,
+			-1.0f,
+			std::numeric_limits<float>::min(),
+			std::numeric_limits<float>::max(),
+			std::numeric_limits<float>::lowest(),
+			std::numeric_limits<float>::denorm_min(),
+			std::numeric_limits<float>::epsilon(),
+			std::numeric_limits<float>::infinity(),
+			-std::numeric_limits<float>::infinity(),
+			std::numeric_limits<float>::quiet_NaN(),
+		};
 
-	ByteWriter writer;
-	writer.WriteFloat(value);
+		ByteWriter writer;
+		for (const float value : floats) {
+			writer.WriteFloat(value);
+		}
+		writer.WriteDouble(-0.0);
+		writer.WriteDouble(std::numeric_limits<double>::denorm_min());
+		writer.WriteDouble(std::numeric_limits<double>::infinity());
+		writer.WriteDouble(std::numeric_limits<double>::quiet_NaN());
 
-	ByteReader reader = ReaderOver(writer);
-	REQUIRE(std::bit_cast<uint32_t>(reader.ReadFloat()) == pattern);
+		ByteReader reader = ReaderOver(writer);
+		size_t mismatches = 0;
+		for (const float value : floats) {
+			if (!SameBits(reader.ReadFloat(), value)) {
+				mismatches++;
+			}
+		}
+
+		REQUIRE(mismatches == 0);
+		REQUIRE(SameBits(reader.ReadDouble(), -0.0));
+		REQUIRE(SameBits(reader.ReadDouble(), std::numeric_limits<double>::denorm_min()));
+		REQUIRE(SameBits(reader.ReadDouble(), std::numeric_limits<double>::infinity()));
+		REQUIRE(std::isnan(reader.ReadDouble()));
+		REQUIRE(reader.AtEnd());
+	}
+
+	{
+		// Separate from the case above because this is the one a bit_cast round
+		// trip protects and a float-to-double-to-float one would quietly destroy.
+		const uint32_t pattern = 0x7FA0'1234u;
+		const float value = std::bit_cast<float>(pattern);
+
+		ByteWriter writer;
+		writer.WriteFloat(value);
+
+		ByteReader reader = ReaderOver(writer);
+		REQUIRE(std::bit_cast<uint32_t>(reader.ReadFloat()) == pattern);
+	}
 }
 
 TEST_CASE("strings survive emptiness, nulls and length", "[bytes]") {
@@ -233,44 +240,48 @@ TEST_CASE("strings survive emptiness, nulls and length", "[bytes]") {
 	REQUIRE(reader.AtEnd());
 }
 
-TEST_CASE("a name round-trips through its text", "[bytes]") {
-	const Name original("engine.core.bytes.round-trip");
+TEST_CASE(
+	"a name round-trips through its text, invalid stays invalid and an unseen one interns on read", "[bytes]"
+) {
+	{
+		const Name original("engine.core.bytes.round-trip");
 
-	ByteWriter writer;
-	writer.WriteName(original);
+		ByteWriter writer;
+		writer.WriteName(original);
 
-	// The id must not be on the wire: an id is first-seen order in one process.
-	// Four bytes of length plus the text is the whole record.
-	REQUIRE(writer.Size() == 4 + original.Text().size());
+		// The id must not be on the wire: an id is first-seen order in one process.
+		// Four bytes of length plus the text is the whole record.
+		REQUIRE(writer.Size() == 4 + original.Text().size());
 
-	ByteReader reader = ReaderOver(writer);
-	const Name read = reader.ReadName();
-	REQUIRE(read == original);
-	REQUIRE(read.Text() == original.Text());
-	REQUIRE(reader.AtEnd());
-}
+		ByteReader reader = ReaderOver(writer);
+		const Name read = reader.ReadName();
+		REQUIRE(read == original);
+		REQUIRE(read.Text() == original.Text());
+		REQUIRE(reader.AtEnd());
+	}
 
-TEST_CASE("an invalid name round-trips as invalid", "[bytes]") {
-	ByteWriter writer;
-	writer.WriteName(Name{});
+	{
+		ByteWriter writer;
+		writer.WriteName(Name{});
 
-	ByteReader reader = ReaderOver(writer);
-	const Name read = reader.ReadName();
-	REQUIRE_FALSE(read.IsValid());
-	REQUIRE(reader.AtEnd());
-}
+		ByteReader reader = ReaderOver(writer);
+		const Name read = reader.ReadName();
+		REQUIRE_FALSE(read.IsValid());
+		REQUIRE(reader.AtEnd());
+	}
 
-TEST_CASE("a name interns on read when the process has not seen it", "[bytes]") {
-	// The reading process is a different one in every case that matters - a
-	// restored snapshot, a packet from a server. Nothing may assume the text
-	// was already interned.
-	ByteWriter writer;
-	writer.WriteString("engine.core.bytes.not-yet-interned");
+	{
+		// The reading process is a different one in every case that matters - a
+		// restored snapshot, a packet from a server. Nothing may assume the text
+		// was already interned.
+		ByteWriter writer;
+		writer.WriteString("engine.core.bytes.not-yet-interned");
 
-	ByteReader reader = ReaderOver(writer);
-	const Name read = reader.ReadName();
-	REQUIRE(read.IsValid());
-	REQUIRE(read.Text() == "engine.core.bytes.not-yet-interned");
+		ByteReader reader = ReaderOver(writer);
+		const Name read = reader.ReadName();
+		REQUIRE(read.IsValid());
+		REQUIRE(read.Text() == "engine.core.bytes.not-yet-interned");
+	}
 }
 
 TEST_CASE("raw blocks copy and borrow the same bytes", "[bytes]") {
@@ -439,78 +450,82 @@ TEST_CASE("failure is sticky", "[bytes]") {
 	REQUIRE_FALSE(poisoned.AtEnd());
 }
 
-TEST_CASE("AtEnd distinguishes exhausted from failed", "[bytes]") {
-	ByteWriter writer;
-	writer.WriteUInt8(1);
+TEST_CASE("position, remaining and AtEnd track the cursor and tell exhausted from failed", "[bytes]") {
+	{
+		ByteWriter writer;
+		writer.WriteUInt8(1);
 
-	ByteReader consumed = ReaderOver(writer);
-	REQUIRE(consumed.ReadUInt8() == 1);
-	REQUIRE(consumed.AtEnd());
+		ByteReader consumed = ReaderOver(writer);
+		REQUIRE(consumed.ReadUInt8() == 1);
+		REQUIRE(consumed.AtEnd());
 
-	ByteReader overrun = ReaderOver(writer);
-	REQUIRE(overrun.ReadUInt32() == 0);
-	REQUIRE_FALSE(overrun.AtEnd());
-	REQUIRE(overrun.Failed());
+		ByteReader overrun = ReaderOver(writer);
+		REQUIRE(overrun.ReadUInt32() == 0);
+		REQUIRE_FALSE(overrun.AtEnd());
+		REQUIRE(overrun.Failed());
 
-	ByteReader leftover = ReaderOver(writer);
-	REQUIRE_FALSE(leftover.AtEnd());
-}
+		ByteReader leftover = ReaderOver(writer);
+		REQUIRE_FALSE(leftover.AtEnd());
+	}
 
-TEST_CASE("position and remaining track the cursor", "[bytes]") {
-	ByteWriter writer;
-	writer.WriteUInt32(1);
-	writer.WriteUInt32(2);
+	{
+		ByteWriter writer;
+		writer.WriteUInt32(1);
+		writer.WriteUInt32(2);
 
-	ByteReader reader = ReaderOver(writer);
-	REQUIRE(reader.Position() == 0);
-	REQUIRE(reader.Remaining() == 8);
+		ByteReader reader = ReaderOver(writer);
+		REQUIRE(reader.Position() == 0);
+		REQUIRE(reader.Remaining() == 8);
 
-	reader.ReadUInt32();
-	REQUIRE(reader.Position() == 4);
-	REQUIRE(reader.Remaining() == 4);
+		reader.ReadUInt32();
+		REQUIRE(reader.Position() == 4);
+		REQUIRE(reader.Remaining() == 4);
 
-	REQUIRE(reader.Skip(4));
-	REQUIRE(reader.Remaining() == 0);
-	REQUIRE(reader.AtEnd());
+		REQUIRE(reader.Skip(4));
+		REQUIRE(reader.Remaining() == 0);
+		REQUIRE(reader.AtEnd());
+	}
 }
 
 // --- reuse ---------------------------------------------------------------
 
-TEST_CASE("Clear keeps the capacity", "[bytes]") {
-	// The reason a writer is worth holding across ticks rather than
-	// constructing per message.
-	ByteWriter writer;
-	for (int index = 0; index < 1000; index++) {
-		writer.WriteUInt64(static_cast<uint64_t>(index));
+TEST_CASE("Clear and Reserve keep the writer's storage in place", "[bytes]") {
+	{
+		// The reason a writer is worth holding across ticks rather than
+		// constructing per message.
+		ByteWriter writer;
+		for (int index = 0; index < 1000; index++) {
+			writer.WriteUInt64(static_cast<uint64_t>(index));
+		}
+
+		const size_t grown = writer.Size();
+		writer.Clear();
+
+		REQUIRE(writer.Empty());
+		REQUIRE(writer.Size() == 0);
+
+		// Refilling to the same size must not have to grow again. Measured
+		// indirectly: the data pointer is stable across the refill.
+		const void *before = writer.Bytes().data();
+		for (int index = 0; index < 1000; index++) {
+			writer.WriteUInt64(static_cast<uint64_t>(index));
+		}
+
+		REQUIRE(writer.Size() == grown);
+		REQUIRE(writer.Bytes().data() == before);
 	}
 
-	const size_t grown = writer.Size();
-	writer.Clear();
+	{
+		ByteWriter writer(4096);
+		const void *before = writer.Bytes().data();
 
-	REQUIRE(writer.Empty());
-	REQUIRE(writer.Size() == 0);
+		for (int index = 0; index < 512; index++) {
+			writer.WriteUInt64(static_cast<uint64_t>(index));
+		}
 
-	// Refilling to the same size must not have to grow again. Measured
-	// indirectly: the data pointer is stable across the refill.
-	const void *before = writer.Bytes().data();
-	for (int index = 0; index < 1000; index++) {
-		writer.WriteUInt64(static_cast<uint64_t>(index));
+		REQUIRE(writer.Size() == 4096);
+		REQUIRE(writer.Bytes().data() == before);
 	}
-
-	REQUIRE(writer.Size() == grown);
-	REQUIRE(writer.Bytes().data() == before);
-}
-
-TEST_CASE("a reserved writer does not reallocate under its reservation", "[bytes]") {
-	ByteWriter writer(4096);
-	const void *before = writer.Bytes().data();
-
-	for (int index = 0; index < 512; index++) {
-		writer.WriteUInt64(static_cast<uint64_t>(index));
-	}
-
-	REQUIRE(writer.Size() == 4096);
-	REQUIRE(writer.Bytes().data() == before);
 }
 
 TEST_CASE("a bounded writer rejects whole writes without changing earlier bytes", "[bytes]") {

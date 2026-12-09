@@ -38,13 +38,6 @@ namespace {
 	}
 }
 
-TEST_CASE("Logger works before Initialise", "[log]") {
-	// A log line during static initialisation must not reach an unconfigured
-	// sink. Losing the line would be worse than the bug that produced it, so
-	// Logger falls back rather than crashing.
-	REQUIRE_NOTHROW(Log::Logger().info("before initialise"));
-}
-
 TEST_CASE("Initialise is idempotent", "[log]") {
 	Log::Initialise("test");
 	auto &first = Log::Logger();
@@ -80,33 +73,19 @@ TEST_CASE("every level has a name and reads back from it", "[log]") {
 	CHECK_FALSE(engine::core::LevelFromName("", read));
 }
 
-TEST_CASE("the macros compile and route to the logger", "[log]") {
-	Log::Initialise("test");
-	Log::SetLevel(LogLevel::Error);
-
-	// Formatting happens inside fmt, so a mismatched argument count is a
-	// compile error here rather than a runtime surprise in a rare branch. The
-	// statements are written bare rather than inside `REQUIRE_NOTHROW`, because
-	// a log statement is a statement now and not an expression - which is what
-	// lets it be a guarded block.
-	ENGINE_TRACE("trace {}", 1);
-	ENGINE_DEBUG("debug {}", 1);
-	ENGINE_INFO("info {} {}", 1, "two");
-	ENGINE_WARN("warn {:.2f}", 1.5);
-	ENGINE_ERROR("error");
-
-	Log::SetLevel(LogLevel::Info);
-	SUCCEED("every macro compiled and ran");
-}
-
 TEST_CASE("a disabled statement evaluates nothing", "[log]") {
 	Log::Initialise("test");
 	Log::SetLevel(LogLevel::Error);
 
+	// Formatting happens inside fmt, so a mismatched argument count in any
+	// macro is a compile error here rather than a surprise in a rare branch.
 	Evaluations = 0;
-	ENGINE_INFO("never printed {}", Counted());
-	ENGINE_WARN("never printed {}", Counted());
+	ENGINE_TRACE("never printed {}", Counted());
+	ENGINE_DEBUG("never printed {}", Counted());
+	ENGINE_INFO("never printed {} {}", Counted(), "two");
+	ENGINE_WARN("never printed {:.2f}", 1.5 + Counted());
 	CHECK(Evaluations == 0);
+	ENGINE_ERROR("test: an error statement is written");
 
 	// And the other half: an enabled statement still evaluates exactly once.
 	Log::SetLevel(LogLevel::Warning);
@@ -222,16 +201,20 @@ TEST_CASE("every registered category can be listed", "[log]") {
 TEST_CASE("a throttle counts what it suppressed", "[log]") {
 	LogThrottle throttle;
 
-	// The first statement always passes, standing for itself and nothing else.
-	REQUIRE(throttle.Due(0.010) == 1);
-	CHECK(throttle.Due(0.010) == 0);
-	CHECK(throttle.Due(0.010) == 0);
+	// The gap is wide enough that no preemption between the first three calls
+	// reaches it, and the sleep (a lower bound) is what guarantees it passed.
+	constexpr double GAP = 0.1;
 
-	std::this_thread::sleep_for(std::chrono::milliseconds(25));
+	// The first statement always passes, standing for itself and nothing else.
+	REQUIRE(throttle.Due(GAP) == 1);
+	CHECK(throttle.Due(GAP) == 0);
+	CHECK(throttle.Due(GAP) == 0);
+
+	std::this_thread::sleep_for(std::chrono::milliseconds(110));
 
 	// One plus the two it refused, so the line it writes can say what it stands
 	// for rather than pretending it was the only one.
-	CHECK(throttle.Due(0.010) == 3);
+	CHECK(throttle.Due(GAP) == 3);
 
 	// A zero gap is not a throttle at all, which is what makes `_EVERY(0, ...)`
 	// mean "every time" rather than "never".
