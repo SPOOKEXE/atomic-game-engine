@@ -511,11 +511,12 @@ namespace engine::deform {
 				};
 				// A path through the thickness alone never reached the shape, so
 				// there is nothing to go through. Cloth drawn past a shape moving
-				// at under half its speed slides over its skin the nearest way: a tablecloth pulled from
-				// under a cup passes beneath its edge (lifting it) instead of
-				// catching on the side of its skin. A shape sweeping into slower
-				// cloth carries what its skin meets on the side it came from, so
-				// a sheet holds a brick narrower than its cells.
+				// at under half its speed slides over its skin the nearest way: a
+				// tablecloth pulled from under a cup passes beneath its edge
+				// (lifting it) instead of catching on the side of its skin. A
+				// shape sweeping into slower cloth carries what its skin meets on
+				// the side it came from, so a sheet holds a brick narrower than
+				// its cells.
 				auto skims = [&]() {
 					const float own = ParticleLength(Positions[i] - Previous[i]);
 					const float shape =

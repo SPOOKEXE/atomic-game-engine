@@ -485,7 +485,8 @@ namespace engine::deform {
 			const float shove = shoveWeightOf(touch);
 			float inverse = shove;
 			for (int k = 0; k < touch.Count; ++k)
-				inverse += now.Shares[k] * now.Shares[k] * WeightAgainst(touch.Particles[k], shove, now.Normal);
+				inverse +=
+					now.Shares[k] * now.Shares[k] * WeightAgainst(touch.Particles[k], shove, now.Normal);
 			return inverse;
 		};
 
@@ -561,12 +562,26 @@ namespace engine::deform {
 					Vector3 surface, normal;
 					float depth = 0.0f;
 					ClosestLocal(collider.Shape, collider.Size, a, surface, normal, depth);
+					// Skimming: a particle far quicker than the shape that never
+					// enters the shape itself goes out the nearest way from where
+					// it is heading, so cloth pulled from under a cup slides
+					// beneath it instead of catching on the side of its skin.
+					auto skims = [&]() {
+						const float own = ParticleLength(aim[i] - state.Start[i]);
+						const float shape = ParticleLength(
+							end.Position - begin.Position + state.Shoves[c] - state.StartShoves[c]
+						);
+						return own > 2.0f * shape && Enter(collider.Shape, collider.Size, 0.0f, a, b) < 0.0f;
+					};
 					if (depth > 0.0f) {
 						// Began inside: out the nearest way from where it is now.
 						ClosestLocal(collider.Shape, collider.Size, b, surface, normal, depth);
-					} else if (-depth > reach) {
+					} else if (-depth <= reach) {
+						// Near: the side it began on, unless it skims.
+						if (skims()) ClosestLocal(collider.Shape, collider.Size, b, surface, normal, depth);
+					} else {
 						const float t = Enter(collider.Shape, collider.Size, thickness, a, b);
-						if (t >= 0.0f) {
+						if (t >= 0.0f && !skims()) {
 							ClosestLocal(
 								collider.Shape, collider.Size, ParticleLerp(a, b, t), surface, normal, depth
 							);
@@ -984,7 +999,8 @@ namespace engine::deform {
 				const float share = now.Shares[slot];
 				// Against a fixed shape, a pushable one does not press it in
 				// further: the pushable shape takes that part whole.
-				const Vector3 normal = shoveWeightOf(touch) > 0.0f ? now.Normal - Held(i, now.Normal) : now.Normal;
+				const Vector3 normal =
+					shoveWeightOf(touch) > 0.0f ? now.Normal - Held(i, now.Normal) : now.Normal;
 				force = force + normal * (pressure * share);
 				hessian.AddOuter(normal, touch.Penalty * share * share);
 				float grip = 0.0f;
