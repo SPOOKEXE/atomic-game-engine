@@ -447,4 +447,4 @@ state until v0.19.
 
 ---
 
-359 components registered by the engine, 0 without a purpose line.
+360 components registered by the engine, 0 without a purpose line.

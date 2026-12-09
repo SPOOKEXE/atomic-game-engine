@@ -17,6 +17,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 
@@ -421,4 +422,38 @@ TEST_CASE("spring damping settles a released spring sheet sooner", "[deform]") {
 		return speed;
 	};
 	CHECK(motion(30.0f) < motion(0.0f) * 0.5f);
+}
+TEST_CASE("CollideParticles off lets a sheet through a ball and on pushes it back out", "[deform]") {
+	Scene world;
+	world.Store.GetMutable<scene::ClothGroup>(world.Group)->CollideWithParts = true;
+	auto *lattice = world.Store.GetMutable<scene::ClothLattice>(world.Lattice);
+	lattice->Columns = 10;
+	lattice->Rows = 16;
+	lattice->Width = 3;
+	lattice->Height = 5;
+	lattice->Origin = core::CFrame(core::Vector3(0, 8.5, 0));
+	world.Store.GetMutable<scene::ClothAnchor>(world.Anchor)->Region = scene::ClothAnchorRegion::Edge;
+	world.Store.GetMutable<scene::ClothLatticeTuning>(world.Lattice)->StretchMode =
+		scene::ClothStretchMode::Spring;
+	// A ball just behind the sheet's plane, standing 0.3 through it.
+	const core::Vector3 centre(0, 7, -1.2f);
+	const ecs::Entity ball = world.Store.CreateInstance(scene::PartClass());
+	world.Store.GetMutable<scene::Transform>(ball)->Frame = core::CFrame(centre);
+	world.Store.GetMutable<scene::Bounds>(ball)->HalfExtent = core::Vector3(1.5f, 1.5f, 1.5f);
+	world.Store.GetMutable<scene::Collider>(ball)->Shape = scene::ShapeKind::Sphere;
+	world.Store.GetMutable<scene::Collider>(ball)->Extent = core::Vector3(1.5f, 1.5f, 1.5f);
+	const auto deepest = [&] {
+		float depth = 0.0f;
+		for (const core::Vector3 &p : deform::ParticlesOf(world.Store, world.Lattice)->Positions)
+			depth = std::max(depth, 1.5f - std::sqrt((p - centre).MagnitudeSquared()));
+		return depth;
+	};
+	world.Run(60, false);
+	CHECK(deepest() == 0.0f);
+	world.Store.GetMutable<scene::ClothLatticeTuning>(world.Lattice)->CollideParticles = false;
+	world.Run(60, false);
+	CHECK(deepest() > 0.15f);
+	world.Store.GetMutable<scene::ClothLatticeTuning>(world.Lattice)->CollideParticles = true;
+	world.Run(30, false);
+	CHECK(deepest() == 0.0f);
 }
