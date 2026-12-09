@@ -7449,6 +7449,16 @@ TEST_CASE("quit waits for a panel file picker", "[studio][tools][unsaved]") {
 	frame(button, false);
 	frame(button, true);
 	frame(button, false);
+	// Import opens a menu of file kinds; its first row is the UI document.
+	REQUIRE_FALSE(GImGui->OpenPopupStack.empty());
+	const ImGuiWindow *menu = GImGui->OpenPopupStack[0].Window;
+	REQUIRE(menu != nullptr);
+	const ImVec2 item(
+		menu->DC.CursorStartPos.x + 10, menu->DC.CursorStartPos.y + ImGui::GetTextLineHeight() * 0.5f
+	);
+	frame(item, false);
+	frame(item, true);
+	frame(item, false);
 	REQUIRE_FALSE(GImGui->OpenPopupStack.empty());
 	REQUIRE(GImGui->OpenPopupStack[0].Window != nullptr);
 	CHECK(std::string(GImGui->OpenPopupStack[0].Window->Name) == "Import UI Document");

@@ -1201,6 +1201,7 @@ namespace studio {
 		void ResolveFocusedViewport();
 		void DrawProperties();
 		void DrawUiAuthoring();
+		void DrawUiAuthoringFiles();
 		void DrawShaderCapabilities(
 			Entity shader, const engine::scene::ShaderSource &source, engine::core::Name name
 		);
@@ -6407,8 +6408,9 @@ namespace studio {
 		std::string UiThemeTokenImportPath;
 		std::string UiLocalizationImportPath;
 		std::string UiDocumentStatus;
-		std::string UiThemeTokenDraft = "token";
-		std::string UiAnimationMarkerDraft = "marker";
+		// The name typed for a new theme token, style declaration or animation
+		// marker. One panel section shows at a time, so they share it.
+		std::string UiAuthoringNameDraft;
 		std::unordered_map<std::string, std::string> UiAuthoringTextDrafts;
 		// The selected world, store incarnation and entity form the draft identity.
 		WorldId UiAuthoringDraftWorld;

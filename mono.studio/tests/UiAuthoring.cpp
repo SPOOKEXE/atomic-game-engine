@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <imgui.h>
 #include <imgui_internal.h>
+#include <initializer_list>
 #include <memory>
 #include <string>
 #include <studio/Commands.hpp>
@@ -44,7 +45,10 @@ namespace studio {
 			editor.Select(world, instance, false);
 		}
 
-		static ImGuiID SelectedItemId(const Editor &editor, const char *label) {
+		// The ImGui ID of a widget under the selected instance's ID scope,
+		// reached through `path`: each element is a pushed string ID and the
+		// last is the widget's own label.
+		static ImGuiID SelectedItemId(const Editor &editor, std::initializer_list<const char *> path) {
 			ImGuiWindow *window = ImGui::FindWindowByName("UI Authoring");
 			if (window == nullptr || editor.Selection.empty()) return 0;
 			const int world = static_cast<int>(editor.SelectionWorld.Index);
@@ -55,16 +59,21 @@ namespace studio {
 			id = ImHashData(&high, sizeof(high), id);
 			const int epoch = static_cast<int>(editor.UiAuthoringDraftEpoch);
 			id = ImHashData(&epoch, sizeof(epoch), id);
-			return ImHashStr(label, 0, id);
+			for (const char *segment : path)
+				id = ImHashStr(segment, 0, id);
+			return id;
+		}
+
+		static bool Hovered(const Editor &editor, std::initializer_list<const char *> path) {
+			return ImGui::GetCurrentContext()->HoveredId == SelectedItemId(editor, path);
 		}
 
 		static bool ExtractButtonHovered(const Editor &editor) {
-			return ImGui::GetCurrentContext()->HoveredId ==
-				   SelectedItemId(editor, "Extract repeated direct values");
+			return Hovered(editor, {"Extract to theme"});
 		}
 
 		static bool RuleClassHovered(const Editor &editor) {
-			return ImGui::GetCurrentContext()->HoveredId == SelectedItemId(editor, "rule class");
+			return Hovered(editor, {"Class"});
 		}
 
 		static engine::ecs::Entity Insert(
@@ -548,12 +557,15 @@ TEST_CASE("UI authoring exposes canonical values and preserves opaque undo", "[s
 	const std::string log = GImGui->LogBuffer.c_str();
 	ImGui::LogFinish();
 	ImGui::Render();
-	CHECK(log.find("Styles") != std::string::npos);
-	CHECK(log.find("Resolved style trace") != std::string::npos);
-	CHECK(log.find("BackgroundColor3: class rule") != std::string::npos);
-	CHECK(log.find("Binding") != std::string::npos);
-	CHECK(log.find("Presentation animation") != std::string::npos);
-	CHECK(log.find("Accessibility and diagnostics") != std::string::npos);
+	CHECK(log.find("Style") != std::string::npos);
+	CHECK(log.find("Resolved values") != std::string::npos);
+	CHECK(log.find("BackgroundColor3") != std::string::npos);
+	CHECK(log.find("class rule") != std::string::npos);
+	// The frame's style and animation children are listed as its modifiers.
+	CHECK(log.find("Modifiers") != std::string::npos);
+	CHECK(log.find("UIStyle") != std::string::npos);
+	CHECK(log.find("UIAnimation") != std::string::npos);
+	CHECK(log.find("Accessibility") != std::string::npos);
 
 	editor.Selection = {style};
 	ImGui::NewFrame();
@@ -563,7 +575,7 @@ TEST_CASE("UI authoring exposes canonical values and preserves opaque undo", "[s
 	ImGui::LogFinish();
 	ImGui::Render();
 	CHECK(styleLog.find("Style rule") != std::string::npos);
-	CHECK(styleLog.find("add color declaration") != std::string::npos);
+	CHECK(styleLog.find("Add colour") != std::string::npos);
 
 	editor.Selection = {label};
 	ImGui::NewFrame();
@@ -572,7 +584,7 @@ TEST_CASE("UI authoring exposes canonical values and preserves opaque undo", "[s
 	const std::string localizationLog = GImGui->LogBuffer.c_str();
 	ImGui::LogFinish();
 	ImGui::Render();
-	CHECK(localizationLog.find("Add string argument") != std::string::npos);
+	CHECK(localizationLog.find("Add argument") != std::string::npos);
 
 	editor.Selection = {theme};
 	ImGui::NewFrame();
@@ -591,8 +603,9 @@ TEST_CASE("UI authoring exposes canonical values and preserves opaque undo", "[s
 	const std::string animationLog = GImGui->LogBuffer.c_str();
 	ImGui::LogFinish();
 	ImGui::Render();
-	CHECK(animationLog.find("track 1: 2 keyframes") != std::string::npos);
-	CHECK(animationLog.find("markers: 2") != std::string::npos);
+	CHECK(animationLog.find("BackgroundTransparency") != std::string::npos);
+	CHECK(animationLog.find("Markers") != std::string::npos);
+	CHECK(animationLog.find("middle") != std::string::npos);
 
 	const auto serialise = [](const auto &value) {
 		const auto &type =
@@ -724,15 +737,27 @@ TEST_CASE("UI authoring exposes canonical values and preserves opaque undo", "[s
 		io.AddMouseButtonEvent(0, pressed);
 		ImGui::NewFrame();
 		ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
-		ImGui::SetNextWindowSize(ImVec2(600.0f, 500.0f), ImGuiCond_Always);
+		ImGui::SetNextWindowSize(ImVec2(600.0f, 680.0f), ImGuiCond_Always);
 		studio::UiAuthoringProbe::Draw(editor);
 		ImGui::Render();
 	};
+	// Value fields sit at the left of their rows. Finds the row whose widget
+	// at `x` has the ID `path`, so a layout change cannot aim a drag at a
+	// different field.
+	const auto findRow = [&](float x, std::initializer_list<const char *> path) {
+		for (float y = 20.0f; y < 700.0f; y += 2.0f) {
+			drawAuthoring({x, y}, false);
+			if (studio::UiAuthoringProbe::Hovered(editor, path)) return y;
+		}
+		return -1.0f;
+	};
 	const size_t beforeDrag = editor.Commands->Undoable().size();
-	drawAuthoring({110.0f, 125.0f}, false);
-	drawAuthoring({110.0f, 125.0f}, true);
-	drawAuthoring({70.0f, 125.0f}, true);
-	drawAuthoring({70.0f, 125.0f}, false);
+	const float tokenRow = findRow(60.0f, {"surface", "##value", "##X"});
+	REQUIRE(tokenRow > 0.0f);
+	drawAuthoring({60.0f, tokenRow}, false);
+	drawAuthoring({60.0f, tokenRow}, true);
+	drawAuthoring({20.0f, tokenRow}, true);
+	drawAuthoring({20.0f, tokenRow}, false);
 	REQUIRE(editor.Commands->Undoable().size() == beforeDrag + 1);
 	editor.Universe->Enter(world, [&](engine::ecs::Store &store) {
 		const auto *surface =
@@ -766,18 +791,10 @@ TEST_CASE("UI authoring exposes canonical values and preserves opaque undo", "[s
 		CHECK(arguments->Count == 0);
 	});
 	const size_t beforeArgument = editor.Commands->Undoable().size();
-	// Localization follows the property sections. Limit probing to that region,
-	// where the only action is the typed-argument add button.
-	for (float y = 390.0f; y < 500.0f; y += 10.0f) {
-		drawAuthoring({90.0f, y}, false);
-		drawAuthoring({90.0f, y}, true);
-		drawAuthoring({90.0f, y}, false);
-		bool added = false;
-		editor.Universe->Enter(world, [&](engine::ecs::Store &store) {
-			added = store.Get<engine::gui::LabelLocalizationArguments>(label)->Count == 1;
-		});
-		if (added) break;
-	}
+	const float addArgumentRow = findRow(60.0f, {"Add argument"});
+	REQUIRE(addArgumentRow > 0.0f);
+	drawAuthoring({60.0f, addArgumentRow}, true);
+	drawAuthoring({60.0f, addArgumentRow}, false);
 	editor.Universe->Enter(world, [&](engine::ecs::Store &store) {
 		const auto *arguments = store.Get<engine::gui::LabelLocalizationArguments>(label);
 		REQUIRE(arguments != nullptr);
@@ -797,10 +814,12 @@ TEST_CASE("UI authoring exposes canonical values and preserves opaque undo", "[s
 	// complete drag becomes one component replacement and one undo step.
 	editor.Selection = {style};
 	const size_t beforeStyleDrag = editor.Commands->Undoable().size();
-	drawAuthoring({105.0f, 174.0f}, false);
-	drawAuthoring({105.0f, 174.0f}, true);
-	drawAuthoring({160.0f, 174.0f}, true);
-	drawAuthoring({160.0f, 174.0f}, false);
+	const float numberRow = findRow(60.0f, {"BackgroundTransparency", "##value"});
+	REQUIRE(numberRow > 0.0f);
+	drawAuthoring({60.0f, numberRow}, false);
+	drawAuthoring({60.0f, numberRow}, true);
+	drawAuthoring({115.0f, numberRow}, true);
+	drawAuthoring({115.0f, numberRow}, false);
 	REQUIRE(editor.Commands->Undoable().size() == beforeStyleDrag + 1);
 	editor.Universe->Enter(world, [&](engine::ecs::Store &store) {
 		const auto *value = store.Get<engine::gui::UIStyle>(style);
@@ -819,10 +838,12 @@ TEST_CASE("UI authoring exposes canonical values and preserves opaque undo", "[s
 	});
 	REQUIRE(editor.Commands->Redo());
 	const size_t beforeStyleColor = editor.Commands->Undoable().size();
-	drawAuthoring({105.0f, 198.0f}, false);
-	drawAuthoring({105.0f, 198.0f}, true);
-	drawAuthoring({70.0f, 198.0f}, true);
-	drawAuthoring({70.0f, 198.0f}, false);
+	const float colourRow = findRow(60.0f, {"BackgroundColor3", "##value", "##X"});
+	REQUIRE(colourRow > 0.0f);
+	drawAuthoring({60.0f, colourRow}, false);
+	drawAuthoring({60.0f, colourRow}, true);
+	drawAuthoring({20.0f, colourRow}, true);
+	drawAuthoring({20.0f, colourRow}, false);
 	REQUIRE(editor.Commands->Undoable().size() == beforeStyleColor + 1);
 	editor.Universe->Enter(world, [&](engine::ecs::Store &store) {
 		const auto *color = store.Get<engine::gui::UIStyle>(style)->Rule.Declarations.Find(
@@ -901,9 +922,9 @@ TEST_CASE(
 		// Find the item by its ImGui ID so unrelated panels and prior UI layout do
 		// not turn a guessed coordinate into a different authoring action.
 		for (float y = 20.0f; y < 500.0f; y += 2.0f) {
-			if (!draw(250.0f, y, false)) continue;
-			draw(250.0f, y, true);
-			draw(250.0f, y, false);
+			if (!draw(60.0f, y, false)) continue;
+			draw(60.0f, y, true);
+			draw(60.0f, y, false);
 			return true;
 		}
 		return false;
