@@ -17,6 +17,7 @@
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -1304,6 +1305,60 @@ TEST_CASE(
 	store.Destroy(replacement);
 	CHECK(engine::scene::ServiceOf(store, lighting) == NULL_ENTITY);
 	CHECK(engine::scene::ServiceOf(store, workspace) == other);
+}
+
+TEST_CASE(
+	"a remembered service answer is dropped when the tree changes in any world",
+	"[scene][services][service-lookup]"
+) {
+	services_test::Ready();
+	const auto lighting = Classes::Find(Name("Lighting"));
+	const auto terrain = Classes::Find(Name("Terrain"));
+	Store edit("services.lookup.edit");
+	Store play("services.lookup.play");
+	// Observed columns write through dirty bits; the earlier case covers the
+	// unobserved path.
+	play.Observe<engine::ecs::Hierarchy>();
+	play.Observe<engine::ecs::InstanceClass>();
+	const Entity editWorkspace = InstallServices(edit);
+	const Entity playWorkspace = InstallServices(play);
+
+	// Two worlds on one thread answer for themselves, however often each asks.
+	for (int repeat = 0; repeat < 3; repeat++) {
+		CHECK(WorkspaceOf(edit) == editWorkspace);
+		CHECK(WorkspaceOf(play) == playWorkspace);
+	}
+
+	// Removed after a remembered answer, then made again.
+	const Entity lit = engine::scene::ServiceOf(play, lighting);
+	REQUIRE(lit != NULL_ENTITY);
+	play.DestroyInstance(lit);
+	CHECK(engine::scene::ServiceOf(play, lighting) == NULL_ENTITY);
+	CHECK(engine::scene::ServiceOf(edit, lighting) != NULL_ENTITY);
+	const Entity relit = play.CreateInstance(lighting, "Lighting");
+	CHECK(engine::scene::ServiceOf(play, lighting) == relit);
+
+	// Reparented away from the root and back.
+	const Entity holder = play.CreateInstance(Classes::Find(Name("Folder")), "Holder");
+	REQUIRE(play.SetParent(relit, holder));
+	CHECK(engine::scene::ServiceOf(play, lighting) == NULL_ENTITY);
+	REQUIRE(play.SetParent(relit, NULL_ENTITY));
+	CHECK(engine::scene::ServiceOf(play, lighting) == relit);
+
+	// A child lookup under a service follows the same rule.
+	const Entity ground = engine::scene::TerrainInstanceOf(play);
+	REQUIRE(ground != NULL_ENTITY);
+	CHECK(engine::scene::ServiceUnder(play, playWorkspace, terrain) == ground);
+	REQUIRE(play.SetParent(ground, holder));
+	CHECK(engine::scene::TerrainInstanceOf(play) == NULL_ENTITY);
+	REQUIRE(play.SetParent(ground, playWorkspace));
+	CHECK(engine::scene::TerrainInstanceOf(play) == ground);
+
+	// A cleared world has no services, even though its handle is the same.
+	play.Clear();
+	CHECK(WorkspaceOf(play) == NULL_ENTITY);
+	CHECK(engine::scene::TerrainInstanceOf(play) == NULL_ENTITY);
+	CHECK(WorkspaceOf(edit) == editWorkspace);
 }
 
 TEST_CASE(

@@ -31,6 +31,7 @@
 #include <cassert>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -1414,29 +1415,97 @@ namespace engine::scene {
 		return service;
 	}
 
+	namespace {
+		// What the tree looked like when a service lookup was answered. Roots,
+		// sibling order and classes move only through `Hierarchy` and
+		// `InstanceClass` rows: a create, destroy, reparent or snapshot write
+		// advances one of their mutation epochs, and a load or apply changes the
+		// store's identity. A relocation that leaves both columns alone (a
+		// component added elsewhere) keeps the answer.
+		struct TreeStamp {
+			uint64_t Store = 0;
+			uint64_t Parents = 0;
+			uint64_t Classes = 0;
+			uint64_t ClassRevision = 0;
+
+			bool operator==(const TreeStamp &) const = default;
+		};
+
+		// One remembered `ServiceOf` (Parent null) or `ServiceUnder` answer.
+		struct ServiceLookup {
+			TreeStamp Stamp;
+			uint64_t Parent = 0;
+			uint32_t Class = ClassId::INVALID;
+			Entity Found;
+		};
+
+		// Direct mapped per thread; a collision recomputes. Physics asks for
+		// the workspace several times a tick, and a studio runs an edit and a
+		// play world side by side, so a few slots cover every caller.
+		constexpr size_t SERVICE_LOOKUP_SLOTS = 32;
+		thread_local std::array<ServiceLookup, SERVICE_LOOKUP_SLOTS> serviceLookups{};
+
+		// The stamp for `store` now, or nullopt when a mutable pointer to
+		// either column has escaped and a write may have gone unrecorded.
+		std::optional<TreeStamp> StampOf(const Store &store) {
+			const ecs::ComponentId parents = ecs::Components::Of<ecs::Hierarchy>();
+			const ecs::ComponentId classes = ecs::Components::Of<ecs::InstanceClass>();
+			if (store.ComponentMutationEscaped(parents) || store.ComponentMutationEscaped(classes))
+				return std::nullopt;
+			return TreeStamp{
+				store.Identity(),
+				store.ComponentMutationVersion(parents),
+				store.ComponentMutationVersion(classes),
+				Classes::Revision(),
+			};
+		}
+
+		ServiceLookup &SlotFor(const TreeStamp &stamp, Entity parent, ClassId klass) {
+			uint64_t key = stamp.Store * 0x9E3779B97F4A7C15ull;
+			key ^= parent.Id + 0x7F4A7C159E3779B9ull + (key << 6) + (key >> 2);
+			key ^= klass.Index + 0x9E3779B97F4A7C15ull + (key << 6) + (key >> 2);
+			return serviceLookups[key % SERVICE_LOOKUP_SLOTS];
+		}
+
+		// Runs `find` unless this thread already answered the same question
+		// while the tree stood still.
+		template <class Find> Entity Remembered(const Store &store, Entity parent, ClassId klass, Find &&find) {
+			const std::optional<TreeStamp> stamp = StampOf(store);
+			if (!stamp) return find();
+			ServiceLookup &slot = SlotFor(*stamp, parent, klass);
+			if (slot.Stamp == *stamp && slot.Parent == parent.Id && slot.Class == klass.Index)
+				return slot.Found;
+			const Entity found = find();
+			slot = {*stamp, parent.Id, klass.Index, found};
+			return found;
+		}
+	}
+
 	Entity ServiceOf(const Store &store, ecs::ClassId klass) {
-		ENGINE_HEAP_SCOPE("scene service lookup");
 		if (!klass.IsValid()) {
 			return NULL_ENTITY;
 		}
 
-		Entity found = NULL_ENTITY;
-		// This lookup has no mutating callback. Scan the hierarchy directly and
-		// retain EachRoot's smallest-id tie-break without collecting its snapshot.
-		auto &mutableStore = const_cast<Store &>(store);
-		mutableStore.Each<const ecs::Hierarchy>([&](Entity root, const ecs::Hierarchy &node) {
-			if (node.Parent == NULL_ENTITY && store.IsA(root, klass) &&
-				(found == NULL_ENTITY || root.Id < found.Id))
-				found = root;
+		return Remembered(store, NULL_ENTITY, klass, [&] {
+			ENGINE_HEAP_SCOPE("scene service lookup");
+			Entity found = NULL_ENTITY;
+			// This lookup has no mutating callback. Scan the hierarchy directly and
+			// retain EachRoot's smallest-id tie-break without collecting its snapshot.
+			auto &mutableStore = const_cast<Store &>(store);
+			mutableStore.Each<const ecs::Hierarchy>([&](Entity root, const ecs::Hierarchy &node) {
+				if (node.Parent == NULL_ENTITY && store.IsA(root, klass) &&
+					(found == NULL_ENTITY || root.Id < found.Id))
+					found = root;
+			});
+			return found;
 		});
-		return found;
 	}
 
 	Entity ServiceUnder(const Store &store, Entity parent, ecs::ClassId klass) {
 		if (parent == NULL_ENTITY || !klass.IsValid()) {
 			return NULL_ENTITY;
 		}
-		return store.FindFirstChildWhichIsA(parent, klass);
+		return Remembered(store, parent, klass, [&] { return store.FindFirstChildWhichIsA(parent, klass); });
 	}
 
 	Entity WorkspaceOf(const Store &store) {

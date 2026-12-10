@@ -372,13 +372,20 @@ namespace engine::scene {
 	// `StarterCharacterScripts` to `StarterPlayer`. Those two are found through
 	// `ServiceUnder`.
 	//
+	// **Remembered while the tree stands still.** The first call scans every
+	// root; a repeat on the same thread is a slot read until a create, destroy,
+	// reparent, snapshot write or load moves the `Hierarchy` or `InstanceClass`
+	// column, so the physics stages and per-tick lookups that ask for the
+	// workspace do not each walk the world.
+	//
 	// @param store The world.
 	// @param klass The service's class.
 	// @return The instance, or `ecs::NULL_ENTITY`.
 	// @since v0.17
 	ecs::Entity ServiceOf(const ecs::Store &store, ecs::ClassId klass);
 
-	// The same, for a service that lives under another one.
+	// The same, for a service that lives under another one. Remembered the
+	// same way.
 	//
 	// @param store  The world.
 	// @param parent The service it sits under.

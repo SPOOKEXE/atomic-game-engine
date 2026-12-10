@@ -29,11 +29,7 @@ namespace engine::scene {
 
 	ecs::Entity TerrainInstanceOf(const ecs::Store &store) {
 		const ecs::Entity workspace = WorkspaceOf(store);
-		const ecs::ClassId terrainClass = ecs::Classes::Find(core::Name("Terrain"));
-		if (workspace == ecs::NULL_ENTITY || !terrainClass.IsValid()) {
-			return ecs::NULL_ENTITY;
-		}
-		return store.FindFirstChildWhichIsA(workspace, terrainClass);
+		return ServiceUnder(store, workspace, ecs::Classes::Find(core::Name("Terrain")));
 	}
 
 	Terrain &TerrainOf(ecs::Store &store) {
