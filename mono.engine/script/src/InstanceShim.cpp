@@ -9,6 +9,9 @@
 
 #include <array>
 #include <cstdint>
+#include <string>
+#include <unordered_map>
+#include <vector>
 
 namespace engine::script {
 
@@ -126,14 +129,55 @@ namespace engine::script {
 		return properties;
 	}
 
+	namespace {
+		// Which scriptable property each name read on a class resolves to,
+		// null included, so a script's member reads stop scanning the class's
+		// property list. Kept while `Classes::Revision` holds still, which is
+		// also what keeps descriptor pointers in place; per class index, and
+		// started again past a size a script's vocabulary does not reach.
+		struct PropertyLookups {
+			static constexpr size_t MAXIMUM = 8192;
+
+			struct TextHash {
+				using is_transparent = void;
+				size_t operator()(std::string_view text) const {
+					return std::hash<std::string_view>{}(text);
+				}
+			};
+			using Names = std::unordered_map<std::string, const ecs::PropertyDescriptor *, TextHash, std::equal_to<>>;
+
+			uint64_t Revision = 0;
+			size_t Size = 0;
+			std::vector<Names> Classes;
+		};
+	}
+
 	const ecs::PropertyDescriptor *
 	ScriptableProperty(const ecs::Store &store, ecs::Entity instance, std::string_view name) {
-		for (const ecs::PropertyDescriptor &property : store.PropertiesOf(instance)) {
+		const ecs::ClassId id = store.ClassOf(instance);
+		if (!id.IsValid()) return nullptr;
+
+		thread_local PropertyLookups lookups;
+		const uint64_t revision = ecs::Classes::Revision();
+		if (lookups.Revision != revision || lookups.Size >= PropertyLookups::MAXIMUM) {
+			lookups.Revision = revision;
+			lookups.Size = 0;
+			lookups.Classes.clear();
+		}
+		if (lookups.Classes.size() <= id.Index) lookups.Classes.resize(static_cast<size_t>(id.Index) + 1);
+		PropertyLookups::Names &names = lookups.Classes[id.Index];
+		if (const auto found = names.find(name); found != names.end()) return found->second;
+
+		const ecs::PropertyDescriptor *resolved = nullptr;
+		for (const ecs::PropertyDescriptor &property : ecs::Classes::Describe(id).Properties) {
 			if (property.Spelling == name) {
-				return property.Scriptable ? &property : nullptr;
+				resolved = property.Scriptable ? &property : nullptr;
+				break;
 			}
 		}
-		return nullptr;
+		names.emplace(std::string(name), resolved);
+		lookups.Size++;
+		return resolved;
 	}
 
 	bool ReadInstanceProperty(
