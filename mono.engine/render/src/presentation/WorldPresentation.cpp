@@ -1030,9 +1030,16 @@ namespace engine::render {
 				portals = FoldPresentationObject(portals, surface.FPS);
 				portals = FoldPresentationObject(portals, surface.InstanceFirst);
 				portals = FoldPresentationObject(portals, surface.InstanceCount);
-				portals = FoldPresentationObject(portals, surface.Lighting);
-				portals = FoldPresentationSpan(portals, std::span<const SceneLight>(surface.Lights));
 				portals = FoldPresentation(portals, surface.OverrideLighting ? 1u : 0u);
+				// A surface reads its own lighting only when it overrides the view's.
+				// Folded by field, since the whole WorldLighting is several kilobytes
+				// and a mirror ball carries a thousand surfaces.
+				if (surface.OverrideLighting) {
+					portals = FoldWorldLighting(portals, surface.Lighting);
+					portals = FoldPresentation(portals, surface.Lights.size());
+					for (const SceneLight &light : surface.Lights)
+						portals = FoldSceneLight(portals, light);
+				}
 			}
 		}
 		return signatures;
@@ -1885,10 +1892,27 @@ namespace engine::render {
 		);
 	}
 	namespace {
-		using OrderedView = std::pair<uint32_t, SurfaceView>;
+		// A collected surface view's sort key (its camera's entity id) and its
+		// place in the collected list. The views themselves are several
+		// kilobytes, so they are ordered through these rather than moved.
+		using OrderedView = std::pair<uint32_t, uint32_t>;
 		std::vector<OrderedView> &OrderedSurfaceViews() {
 			static thread_local std::vector<OrderedView> ordered;
 			return ordered;
+		}
+
+		// A camera entity id and the position of the first record naming it,
+		// sorted so the first record for a camera is found by binary search.
+		using CameraRecord = std::pair<uint64_t, uint32_t>;
+
+		void IndexByCamera(std::vector<CameraRecord> &index) {
+			std::sort(index.begin(), index.end());
+		}
+
+		// The position of the first record naming `camera`, or UINT32_MAX.
+		uint32_t FirstForCamera(const std::vector<CameraRecord> &index, uint64_t camera) {
+			const auto found = std::lower_bound(index.begin(), index.end(), CameraRecord{camera, 0u});
+			return found != index.end() && found->first == camera ? found->second : UINT32_MAX;
 		}
 	}
 	void ApplySurfaceSlots(
@@ -1942,11 +1966,26 @@ namespace engine::render {
 		static thread_local std::vector<scene::SurfacePane> panes;
 		(void)scene::GatherSurfacePanes(store, panes);
 
+		// The slot and the pane of each camera, looked up by entity: a mirror
+		// ball has a thousand of each, and the first match in list order wins.
+		static thread_local std::vector<CameraRecord> slotOf;
+		static thread_local std::vector<CameraRecord> paneOf;
+		slotOf.clear();
+		paneOf.clear();
+		if (viewer != nullptr) {
+			for (size_t at = 0; at < slots.size(); ++at)
+				slotOf.push_back({slots[at].Camera.Id, uint32_t(at)});
+			IndexByCamera(slotOf);
+		}
+		for (size_t at = 0; at < panes.size(); ++at)
+			paneOf.push_back({panes[at].Camera.Id, uint32_t(at)});
+		IndexByCamera(paneOf);
+
 		store.Each<const scene::SurfaceCamera, const scene::Camera, const scene::Transform>(
 			// `panes` needs no capture: it has static storage duration, for the
 			// reason every other scratch buffer in this file does - a per-frame
 			// allocation in a walk that runs once per world per frame.
-			[&store, viewer, slots](
+			[&store, &views, viewer, slots](
 				ecs::Entity entity,
 				const scene::SurfaceCamera &target,
 				const scene::Camera &lens,
@@ -1959,18 +1998,15 @@ namespace engine::render {
 				}
 				int16_t index = target.Surface;
 				if (viewer != nullptr) {
-					for (const auto &slot : slots) {
-						if (slot.Camera == entity) {
-							index = slot.Index;
-							break;
-						}
+					if (const uint32_t slot = FirstForCamera(slotOf, entity.Id); slot != UINT32_MAX) {
+						index = slots[slot].Index;
 					}
 				}
 				if (index < 0) {
 					return;
 				}
 
-				SurfaceView view;
+				SurfaceView &view = views.emplace_back();
 				view.Index = index;
 				view.Frame = placement.Frame;
 				view.Width = target.Width;
@@ -1988,11 +2024,8 @@ namespace engine::render {
 				// first, and matching on the number here would hand the survivor
 				// the loser's rectangle - a camera reflecting through a pane it is
 				// not on, which reads as a mirror showing the wrong room.
-				for (const scene::SurfacePane &pane : panes) {
-					if (pane.Camera != entity) {
-						continue;
-					}
-
+				if (const uint32_t at = FirstForCamera(paneOf, entity.Id); at != UINT32_MAX) {
+					const scene::SurfacePane &pane = panes[at];
 					view.PaneCentre = pane.Centre;
 					view.PaneNormal = pane.Normal;
 					view.PaneFirst = pane.First;
@@ -2004,14 +2037,13 @@ namespace engine::render {
 						const auto reflected =
 							scene::ReflectCamera(pane, viewer->VisibilityCameraFrame(), {});
 						if (!reflected.Renders) {
+							views.pop_back();
 							return;
 						}
 						view.Frame = reflected.Frame;
 						view.Projection = scene::SurfaceProjection(reflected.Lens, reflected.Frame);
 						view.Mapping = scene::SurfaceMapping(reflected.Lens);
 					}
-
-					break;
 				}
 
 				// **The fitted frustum when there is one, and the plain camera
@@ -2089,19 +2121,25 @@ namespace engine::render {
 				// without a stable order there is no first. `Each` walks
 				// archetypes in an order that moves whenever anything changes a
 				// component set.
-				OrderedSurfaceViews().push_back({entity.Id, view});
+				OrderedSurfaceViews().push_back({uint32_t(entity.Id), uint32_t(views.size() - 1)});
 			}
 		);
 
-		std::sort(
-			OrderedSurfaceViews().begin(),
-			OrderedSurfaceViews().end(),
-			[](const OrderedView &left, const OrderedView &right) { return left.first < right.first; }
-		);
-
-		views.reserve(OrderedSurfaceViews().size());
-		for (const OrderedView &ordered : OrderedSurfaceViews()) {
-			views.push_back(ordered.second);
+		auto &ordered = OrderedSurfaceViews();
+		const auto byEntity = [](const OrderedView &left, const OrderedView &right) {
+			return left.first < right.first;
+		};
+		// `Each` usually walks the cameras in entity order already, and then
+		// nothing moves.
+		if (!std::is_sorted(ordered.begin(), ordered.end(), byEntity)) {
+			std::sort(ordered.begin(), ordered.end(), byEntity);
+			static thread_local std::vector<SurfaceView> sorted;
+			sorted.clear();
+			sorted.reserve(ordered.size());
+			for (const OrderedView &entry : ordered) {
+				sorted.push_back(std::move(views[entry.second]));
+			}
+			views.swap(sorted);
 		}
 
 		return views.size();
