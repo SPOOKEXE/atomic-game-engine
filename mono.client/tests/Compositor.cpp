@@ -66,7 +66,10 @@ TEST_CASE("a selected player world keeps its camera and rows through replacement
 	CHECK(views.CameraFrame().Position.X == 3);
 	CHECK(views.Instances()[0].Frame.Position.X == 5);
 	CHECK(views.Instances()[0].SourceWorld == Name("source"));
+	// The drawn rows outlive their view's channel until the next compose.
 	views.Untrack(WorldId{1});
+	REQUIRE(views.Instances().size() == 2);
+	CHECK(views.Instances()[1].Frame.Position.X == 6);
 	views.Compose(40, WorldId{2});
 	REQUIRE(views.Instances().size() == 3);
 	CHECK(views.CameraFrame().Position.X == 23);
