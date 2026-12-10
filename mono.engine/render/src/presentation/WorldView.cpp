@@ -6,6 +6,7 @@
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/graph/Cull.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/gui/Components.hpp>
 #include <engine/render/interface/InterfacePass.hpp>
 #include <engine/render/interface/SpatialCanvas.hpp>
@@ -30,6 +31,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <optional>
 #include <typeinfo>
 
@@ -441,6 +443,22 @@ namespace engine::render {
 		);
 	}
 
+	namespace {
+		// Rows per job when a draw list is copied over the pool. The copy is
+		// memory bound, so more threads means more loads in flight.
+		constexpr size_t DRAW_ROW_COPY_GRAIN = 2048;
+
+		// Copies a draw list into a frame's rows. Sized once, so a steady list
+		// neither reallocates nor value-initialises rows about to be overwritten.
+		void CopyDrawRows(std::span<const scene::DrawInstance> source, std::vector<scene::DrawInstance> &rows) {
+			rows.resize(source.size());
+			scene::DrawInstance *const out = rows.data();
+			parallel::Jobs::For(source.size(), DRAW_ROW_COPY_GRAIN, [&](size_t begin, size_t end) {
+				std::memcpy(out + begin, source.data() + begin, (end - begin) * sizeof(scene::DrawInstance));
+			});
+		}
+	}
+
 	void CollectWorldView(ecs::Store &store, core::Name owner, WorldViewFrame &frame) {
 		ENGINE_PROFILE_CAT("world view collect", core::ProfileCategory::Render);
 		const ecs::WorldTime time = store.Time();
@@ -495,11 +513,12 @@ namespace engine::render {
 		if (EnvironmentModesOf(frame.Lighting.EnvironmentState).Clouds == 0 ||
 			frame.Lighting.EnvironmentState.CloudLayer.WindSpeed <= 0)
 			frame.Lighting.EnvironmentState.CloudTime = 0;
-		frame.Instances.clear();
 		frame.Joints.clear();
 		frame.InstanceRevision = 0;
-		if (const auto *draw = store.Resource<DrawList>()) {
-			frame.Instances = draw->Instances;
+		const auto *draw = store.Resource<DrawList>();
+		if (draw == nullptr) frame.Instances.clear();
+		if (draw != nullptr) {
+			CopyDrawRows(draw->Instances, frame.Instances);
 			frame.InstanceRevision = draw->RowsRevision;
 			frame.ObjectLabels = draw->ObjectLabels;
 			frame.SemanticLabels = draw->SemanticLabels;

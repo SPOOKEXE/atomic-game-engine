@@ -344,6 +344,51 @@ namespace engine::render {
 			return changed;
 		}
 
+		// Assigns object, semantic and part labels; returns whether any row's
+		// label changed. A world naming none of the three attributes, which is
+		// most of them, zeroes every row's labels in one pass rather than three.
+		bool AssignCaptureLabels(ecs::Store &store, DrawList &drawList) {
+			if (!ecs::AnyAttributeNamed(store, core::Name("DataFactoryId")) &&
+				!ecs::AnyAttributeNamed(store, core::Name("DataFactorySemanticId")) &&
+				!ecs::AnyAttributeNamed(store, core::Name("DataFactoryPartId"))) {
+				bool changed = false;
+				drawList.ObjectLabels.clear();
+				drawList.SemanticLabels.clear();
+				drawList.PartLabels.clear();
+				drawList.ObjectLabelsValid = true;
+				drawList.SemanticLabelsValid = true;
+				drawList.PartLabelsValid = true;
+				for (scene::DrawInstance &instance : drawList.Instances) {
+					SetLabel(instance.ObjectLabel, 0, changed);
+					SetLabel(instance.SemanticLabel, 0, changed);
+					SetLabel(instance.PartLabel, 0, changed);
+				}
+				return changed;
+			}
+			bool changed = AssignObjectLabels(store, drawList);
+			changed = AssignAuthoredLabels(
+						  store,
+						  drawList,
+						  "DataFactorySemanticId",
+						  drawList.SemanticLabels,
+						  drawList.SemanticLabelsValid,
+						  &scene::DrawInstance::SemanticLabel,
+						  true
+					  ) ||
+					  changed;
+			changed = AssignAuthoredLabels(
+						  store,
+						  drawList,
+						  "DataFactoryPartId",
+						  drawList.PartLabels,
+						  drawList.PartLabelsValid,
+						  &scene::DrawInstance::PartLabel,
+						  false
+					  ) ||
+					  changed;
+			return changed;
+		}
+
 		uint64_t FoldPresentation(uint64_t signature, uint64_t word) {
 			return scene::MixSignature(signature, word);
 		}
@@ -1159,38 +1204,8 @@ namespace engine::render {
 				return;
 			}
 			{
-				ENGINE_PROFILE_CAT(
-					"reuse draw list.object labels", engine::core::ProfileCategory::Simulation
-				);
-				changed = AssignObjectLabels(store, *drawList) || changed;
-			}
-			{
-				ENGINE_PROFILE_CAT(
-					"reuse draw list.semantic labels", engine::core::ProfileCategory::Simulation
-				);
-				changed = AssignAuthoredLabels(
-							  store,
-							  *drawList,
-							  "DataFactorySemanticId",
-							  drawList->SemanticLabels,
-							  drawList->SemanticLabelsValid,
-							  &scene::DrawInstance::SemanticLabel,
-							  true
-						  ) ||
-						  changed;
-			}
-			{
-				ENGINE_PROFILE_CAT("reuse draw list.part labels", engine::core::ProfileCategory::Simulation);
-				changed = AssignAuthoredLabels(
-							  store,
-							  *drawList,
-							  "DataFactoryPartId",
-							  drawList->PartLabels,
-							  drawList->PartLabelsValid,
-							  &scene::DrawInstance::PartLabel,
-							  false
-						  ) ||
-						  changed;
+				ENGINE_PROFILE_CAT("reuse draw list.labels", engine::core::ProfileCategory::Simulation);
+				changed = AssignCaptureLabels(store, *drawList) || changed;
 			}
 			if (changed) drawList->RowsRevision = NextDrawRowsRevision();
 			return;
@@ -1219,37 +1234,9 @@ namespace engine::render {
 				if (ClearAbsentCaptureLabels(store, *drawList, labelsChanged)) return;
 				{
 					ENGINE_PROFILE_CAT(
-						"update draw frames.object labels", engine::core::ProfileCategory::Simulation
+						"update draw frames.labels", engine::core::ProfileCategory::Simulation
 					);
-					(void)AssignObjectLabels(store, *drawList);
-				}
-				{
-					ENGINE_PROFILE_CAT(
-						"update draw frames.semantic labels", engine::core::ProfileCategory::Simulation
-					);
-					AssignAuthoredLabels(
-						store,
-						*drawList,
-						"DataFactorySemanticId",
-						drawList->SemanticLabels,
-						drawList->SemanticLabelsValid,
-						&scene::DrawInstance::SemanticLabel,
-						true
-					);
-				}
-				{
-					ENGINE_PROFILE_CAT(
-						"update draw frames.part labels", engine::core::ProfileCategory::Simulation
-					);
-					AssignAuthoredLabels(
-						store,
-						*drawList,
-						"DataFactoryPartId",
-						drawList->PartLabels,
-						drawList->PartLabelsValid,
-						&scene::DrawInstance::PartLabel,
-						false
-					);
+					(void)AssignCaptureLabels(store, *drawList);
 				}
 				return;
 			}
@@ -1492,25 +1479,7 @@ namespace engine::render {
 		(void)AppendPresentationDerivedRows(store, *drawList);
 		bool labelsChanged = false;
 		if (ClearAbsentCaptureLabels(store, *drawList, labelsChanged)) return;
-		(void)AssignObjectLabels(store, *drawList);
-		AssignAuthoredLabels(
-			store,
-			*drawList,
-			"DataFactorySemanticId",
-			drawList->SemanticLabels,
-			drawList->SemanticLabelsValid,
-			&scene::DrawInstance::SemanticLabel,
-			true
-		);
-		AssignAuthoredLabels(
-			store,
-			*drawList,
-			"DataFactoryPartId",
-			drawList->PartLabels,
-			drawList->PartLabelsValid,
-			&scene::DrawInstance::PartLabel,
-			false
-		);
+		(void)AssignCaptureLabels(store, *drawList);
 	}
 
 	void ParticleFrame::Detach() {
@@ -1918,6 +1887,7 @@ namespace engine::render {
 	void ApplySurfaceSlots(
 		std::span<scene::DrawInstance> instances, std::span<const scene::SurfaceSlot> slots, core::Name world
 	) {
+		if (slots.empty()) return;
 		static thread_local std::vector<scene::SurfaceSlot> parts;
 		parts.assign(slots.begin(), slots.end());
 		// Multiple cameras on one part follow AimSurfaceCameras' last-camera

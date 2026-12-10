@@ -121,12 +121,7 @@ namespace presentation_bench {
 		}
 		uint64_t allocatedBytes = 0, allocatedBlocks = 0, nanoseconds = 0, dropped = 0;
 		int64_t liveBytes = 0, liveBlocks = 0;
-		constexpr std::array<std::string_view, 3> labelScopes{
-			"reuse draw list.object labels",
-			"reuse draw list.semantic labels",
-			"reuse draw list.part labels",
-		};
-		std::array<double, 3> labelMilliseconds{};
+		double labelMilliseconds = 0.0;
 		for (size_t frame = 0; frame < frames; ++frame) {
 			core::FrameGraph::BeginFrame();
 			const auto before = core::HeapProfile::Totals();
@@ -143,9 +138,7 @@ namespace presentation_bench {
 			core::FrameGraph::EndFrame();
 			dropped += core::FrameGraph::Dropped();
 			for (const auto &span : core::FrameGraph::Spans()) {
-				for (size_t label = 0; label < labelScopes.size(); ++label) {
-					if (span.Name == labelScopes[label]) labelMilliseconds[label] += span.Milliseconds;
-				}
+				if (span.Name == "reuse draw list.labels") labelMilliseconds += span.Milliseconds;
 			}
 		}
 		std::cout << "presentation-collect-report rows="
@@ -156,9 +149,7 @@ namespace presentation_bench {
 				  << " allocated_bytes_per_collect=" << allocatedBytes / frames
 				  << " allocated_blocks_per_collect=" << allocatedBlocks / frames
 				  << " live_bytes_delta=" << liveBytes << " live_blocks_delta=" << liveBlocks
-				  << " object_labels_ns_mean=" << labelMilliseconds[0] * 1.0e6 / frames
-				  << " semantic_labels_ns_mean=" << labelMilliseconds[1] * 1.0e6 / frames
-				  << " part_labels_ns_mean=" << labelMilliseconds[2] * 1.0e6 / frames
+				  << " labels_ns_mean=" << labelMilliseconds * 1.0e6 / frames
 				  << " dropped_spans=" << dropped << '\n';
 	}
 
