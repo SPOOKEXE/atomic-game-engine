@@ -43,6 +43,14 @@ namespace engine::render {
 				);
 			}
 		}
+
+		// What a probe found for a draw slot, kept in `SlotInstanceCurrent`.
+		// The packed row is current, the key holds a stale slot, or neither.
+		constexpr uint8_t RESIDENT_MISSING = 0;
+		constexpr uint8_t RESIDENT_CURRENT = 1;
+		constexpr uint8_t RESIDENT_HELD = 2;
+		// Set beside the state when a parallel finish claimed the slot.
+		constexpr uint8_t RESIDENT_CLAIMED = 0x80;
 	}
 
 	// The instance rows, the slot tables beside them, and the occlusion plan
@@ -212,13 +220,16 @@ namespace engine::render {
 				instance.Source == 0 ? fallback + 1u : 0u,
 			};
 			uint32_t residentSlot = std::numeric_limits<uint32_t>::max();
-			State->SlotInstanceCurrent[drawSlot] =
-				cached != nullptr && cached->Key == key
-					? residency.ProbeSlot(cached->ResidentSlot, key, instance, mesh)
-					: residency.Probe(key, instance, mesh, residentSlot);
+			bool current = false;
 			if (cached != nullptr && cached->Key == key) {
 				residentSlot = cached->ResidentSlot;
+				current = residency.ProbeSlot(residentSlot, key, instance, mesh);
+			} else {
+				current = residency.Probe(key, instance, mesh, residentSlot);
 			}
+			State->SlotInstanceCurrent[drawSlot] = current								? RESIDENT_CURRENT
+												   : residency.Holds(residentSlot, key) ? RESIDENT_HELD
+																						: RESIDENT_MISSING;
 			target.InstanceIndices[drawSlot] = residentSlot;
 		};
 		const auto rememberSource = [&](uint32_t source, uint32_t drawSlot) {
@@ -230,7 +241,7 @@ namespace engine::render {
 		};
 		const auto finishResident =
 			[&](uint32_t drawSlot, const scene::DrawInstance &instance, const MeshEntry &mesh) {
-				if (State->SlotInstanceCurrent[drawSlot] != 0) {
+				if (State->SlotInstanceCurrent[drawSlot] == RESIDENT_CURRENT) {
 					residency.Touch(target.InstanceIndices[drawSlot]);
 					return;
 				}
@@ -276,16 +287,19 @@ namespace engine::render {
 					}
 				} else {
 					// At 100,000 resident rows this probe and metadata pass measured 10.9 ms
-					// serial in release. Sixteen thousand rows leaves far more work than the
-					// job system's measured handover. Smaller scenes keep the same two phases
-					// visible so a resident rebuild says whether lookup or packing cost it.
-					constexpr size_t RESIDENT_GRAIN = 4096;
-					constexpr size_t RESIDENT_PARALLEL_MINIMUM = 16'384;
-					if (State->SceneOrder.size() < RESIDENT_PARALLEL_MINIMUM) {
+					// serial in release, and a 10,000 row scene whose parts all move spent
+					// 1.7 ms here, most of it waiting on scattered scene rows. Four thousand
+					// rows leave far more work than the job system's measured handover.
+					// Smaller scenes keep the same two phases visible so a resident rebuild
+					// says whether lookup or packing cost it.
+					constexpr size_t RESIDENT_GRAIN = 1024;
+					constexpr size_t RESIDENT_PARALLEL_MINIMUM = 4096;
+					const size_t rows = State->SceneOrder.size();
+					if (rows < RESIDENT_PARALLEL_MINIMUM) {
 						ENGINE_PROFILE_CAT("resident.scene.rebuild serial", core::ProfileCategory::Render);
 						{
 							ENGINE_PROFILE_CAT("resident.scene.serial probe", core::ProfileCategory::Render);
-							for (uint32_t index = 0; index < State->SceneOrder.size(); index++) {
+							for (uint32_t index = 0; index < rows; index++) {
 								const uint32_t source = State->SceneOrder[index];
 								probe(
 									index,
@@ -297,7 +311,7 @@ namespace engine::render {
 						}
 						{
 							ENGINE_PROFILE_CAT("resident.scene.serial finish", core::ProfileCategory::Render);
-							for (uint32_t index = 0; index < State->SceneOrder.size(); index++) {
+							for (uint32_t index = 0; index < rows; index++) {
 								const uint32_t source = State->SceneOrder[index];
 								const scene::DrawInstance &instance = State->SceneInstances[source];
 								State->SceneSlotOfSource[source] = index;
@@ -311,7 +325,7 @@ namespace engine::render {
 								"resident.scene.parallel probe", core::ProfileCategory::Render
 							);
 							parallel::Jobs::For(
-								State->SceneOrder.size(),
+								rows,
 								RESIDENT_GRAIN,
 								[&](size_t begin, size_t end) {
 									for (size_t index = begin; index < end; index++) {
@@ -331,7 +345,58 @@ namespace engine::render {
 							ENGINE_PROFILE_CAT(
 								"resident.scene.parallel finish", core::ProfileCategory::Render
 							);
-							for (uint32_t index = 0; index < State->SceneOrder.size(); index++) {
+							// Every row whose key holds its slot is claimed in draw order, then
+							// touched or rewritten across the pool. A slot a second row names,
+							// and a key with no slot yet, finish serially afterwards in draw
+							// order, so the result matches the serial finish.
+							residency.BeginClaims();
+							for (size_t index = 0; index < rows; index++) {
+								uint8_t &state = State->SlotInstanceCurrent[index];
+								if (state != RESIDENT_MISSING &&
+									residency.ClaimHeld(target.InstanceIndices[index]))
+									state |= RESIDENT_CLAIMED;
+							}
+							const size_t ranges = (rows + RESIDENT_GRAIN - 1) / RESIDENT_GRAIN;
+							const std::span<InstanceResidency::HeldPass> passes =
+								residency.HeldPasses(ranges);
+							parallel::Jobs::For(
+								ranges,
+								1,
+								[&](size_t firstRange, size_t endRange) {
+									for (size_t range = firstRange; range < endRange; range++) {
+										const size_t end = std::min(rows, (range + 1) * RESIDENT_GRAIN);
+										for (size_t index = range * RESIDENT_GRAIN; index < end; index++) {
+											const uint8_t state = State->SlotInstanceCurrent[index];
+											if ((state & RESIDENT_CLAIMED) == 0) continue;
+											const uint32_t drawSlot = static_cast<uint32_t>(index);
+											const uint32_t source = State->SceneOrder[index];
+											const scene::DrawInstance &instance =
+												State->SceneInstances[source];
+											const uint32_t residentSlot = target.InstanceIndices[index];
+											State->SceneSlotOfSource[source] = drawSlot;
+											if ((state & ~RESIDENT_CLAIMED) == RESIDENT_CURRENT) {
+												residency.TouchHeld(residentSlot, passes[range]);
+											} else {
+												const MeshEntry &mesh = *State->SlotMesh[index];
+												residency.RefreshHeld(
+													residentSlot,
+													ToGpu(instance, mesh),
+													instance,
+													mesh,
+													passes[range]
+												);
+											}
+											rememberSource(source, drawSlot);
+										}
+									}
+								},
+								2
+							);
+							for (InstanceResidency::HeldPass &pass : passes) {
+								residency.MergeHeld(pass);
+							}
+							for (uint32_t index = 0; index < rows; index++) {
+								if ((State->SlotInstanceCurrent[index] & RESIDENT_CLAIMED) != 0) continue;
 								const uint32_t source = State->SceneOrder[index];
 								State->SceneSlotOfSource[source] = index;
 								finishResident(index, State->SceneInstances[source], *State->SlotMesh[index]);

@@ -422,3 +422,48 @@ TEST_CASE("a release changes the generation that vouches for retained slots", "[
 	CHECK_FALSE(rows.Holds(second, Key(2)));
 	CHECK(second >= rows.SlotCount());
 }
+
+TEST_CASE("a parallel refresh of held slots matches serial updates", "[render][residency]") {
+	InstanceResidency rows;
+	DrawInstance moving;
+	DrawInstance still;
+	MeshEntry mesh;
+
+	rows.BeginFrame();
+	const uint32_t first = rows.Upsert(Key(1), ToGpu(moving, mesh), moving, mesh);
+	const uint32_t second = rows.Upsert(Key(2), ToGpu(still, mesh), still, mesh);
+	const uint32_t third = rows.Upsert(Key(3), ToGpu(still, mesh), still, mesh);
+	rows.EndFrame();
+	rows.AcknowledgeDirty();
+
+	rows.BeginFrame();
+	moving.Frame.Position.X = 4.0f;
+	rows.BeginClaims();
+	CHECK(rows.ClaimHeld(first));
+	CHECK(rows.ClaimHeld(second));
+	// A slot two rows name is claimed once; the second row finishes serially.
+	CHECK_FALSE(rows.ClaimHeld(second));
+	CHECK_FALSE(rows.ClaimHeld(rows.SlotCount()));
+
+	const auto passes = rows.HeldPasses(2);
+	rows.RefreshHeld(first, ToGpu(moving, mesh), moving, mesh, passes[0]);
+	rows.TouchHeld(second, passes[1]);
+	for (InstanceResidency::HeldPass &pass : passes) {
+		rows.MergeHeld(pass);
+	}
+	CHECK(rows.Row(first).Position.x == 4.0f);
+	CHECK(rows.ProbeSlot(first, Key(1), moving, mesh));
+	CHECK(rows.DirtyCount() == 1);
+	CHECK(rows.PrefixesOnly());
+	const auto ranges = rows.DirtyRanges();
+	REQUIRE(ranges.size() == 1);
+	CHECK(ranges[0].First == first);
+	CHECK(ranges[0].Count == 1);
+
+	// Both refreshed rows count as seen, so only the untouched one is released.
+	rows.EndFrame();
+	CHECK(rows.LiveCount() == 2);
+	CHECK(rows.Holds(first, Key(1)));
+	CHECK(rows.Holds(second, Key(2)));
+	CHECK_FALSE(rows.Holds(third, Key(3)));
+}

@@ -171,30 +171,7 @@ namespace engine::render {
 		Packed[slot] = row;
 		entry.Occupied = true;
 		MarkSeen(entry);
-		entry.SourceKnown = source != nullptr && mesh != nullptr;
-		entry.Mesh = entry.SourceKnown ? source->Mesh : core::Name{};
-		if (entry.SourceKnown) {
-			entry.Source = PackingSource{
-				source->Frame,
-				source->HalfExtent,
-				source->Tint,
-				source->SurfaceColour,
-				source->EmissiveTint,
-				source->EmissiveStrength,
-			};
-			entry.Transparency = source->Transparency;
-			entry.AlphaCutoff = source->AlphaCutoff;
-			entry.FeatureEnable = source->RenderFeatures.Enable & scene::ALL_RENDER_FEATURES;
-			entry.FeatureDisable = source->RenderFeatures.Disable & scene::ALL_RENDER_FEATURES;
-			entry.ObjectLabel = source->ObjectLabel;
-			entry.SemanticLabel = source->SemanticLabel;
-			entry.PartLabel = source->PartLabel;
-			entry.Alpha = source->Alpha;
-			entry.Resample = source->Resample;
-			entry.Effect = source->Effect;
-			entry.MeshCentre = mesh->Centre;
-			entry.MeshExtent = mesh->Extent;
-		}
+		RecordSource(entry, source, mesh);
 		Slots.emplace(key, slot);
 		Live++;
 		FullRowsDirty = true;
@@ -218,19 +195,36 @@ namespace engine::render {
 	uint32_t InstanceResidency::UpdateSlot(
 		uint32_t slot, const GpuInstance &row, const scene::DrawInstance *source, const MeshEntry *mesh
 	) {
-		Entry &entry = Entries[slot];
-		MarkSeen(entry);
+		MarkSeen(Entries[slot]);
+		const RowChange change = WriteSlot(slot, row, source, mesh);
+		if (change != RowChange::Same) {
+			// A later prefix edit cannot erase a tail edit still awaiting submission.
+			FullRowsDirty = FullRowsDirty || change == RowChange::Full;
+			MarkDirty(slot);
+		}
+		return slot;
+	}
+
+	InstanceResidency::RowChange InstanceResidency::WriteSlot(
+		uint32_t slot, const GpuInstance &row, const scene::DrawInstance *source, const MeshEntry *mesh
+	) {
+		RowChange change = RowChange::Same;
 		if (std::memcmp(&Packed[slot], &row, sizeof(row)) != 0) {
 			constexpr size_t prefixBytes = PREFIX_WORDS * sizeof(uint32_t);
 			const auto *previous = reinterpret_cast<const std::byte *>(&Packed[slot]);
 			const auto *current = reinterpret_cast<const std::byte *>(&row);
-			// A later prefix edit cannot erase a tail edit still awaiting submission.
-			FullRowsDirty =
-				FullRowsDirty ||
-				std::memcmp(previous + prefixBytes, current + prefixBytes, sizeof(row) - prefixBytes) != 0;
+			change =
+				std::memcmp(previous + prefixBytes, current + prefixBytes, sizeof(row) - prefixBytes) != 0
+					? RowChange::Full
+					: RowChange::Prefix;
 			Packed[slot] = row;
-			MarkDirty(slot);
 		}
+		RecordSource(Entries[slot], source, mesh);
+		return change;
+	}
+
+	void
+	InstanceResidency::RecordSource(Entry &entry, const scene::DrawInstance *source, const MeshEntry *mesh) {
 		entry.SourceKnown = source != nullptr && mesh != nullptr;
 		entry.Mesh = entry.SourceKnown ? source->Mesh : core::Name{};
 		if (entry.SourceKnown) {
@@ -255,7 +249,57 @@ namespace engine::render {
 			entry.MeshCentre = mesh->Centre;
 			entry.MeshExtent = mesh->Extent;
 		}
-		return slot;
+	}
+
+	void InstanceResidency::BeginClaims() {
+		Claims.assign(Entries.size(), 0);
+	}
+
+	void InstanceResidency::TouchHeld(uint32_t slot, HeldPass &pass) {
+		Entry &entry = Entries[slot];
+		if (entry.Seen == Frame) return;
+		entry.Seen = Frame;
+		pass.Seen++;
+	}
+
+	void InstanceResidency::RefreshHeld(
+		uint32_t slot,
+		const GpuInstance &row,
+		const scene::DrawInstance &source,
+		const MeshEntry &mesh,
+		HeldPass &pass
+	) {
+		TouchHeld(slot, pass);
+		const RowChange change = WriteSlot(slot, row, &source, &mesh);
+		if (change == RowChange::Same) return;
+		pass.FullRows = pass.FullRows || change == RowChange::Full;
+		Entry &entry = Entries[slot];
+		if (!entry.Dirty) {
+			entry.Dirty = true;
+			pass.Dirty.push_back(slot);
+		}
+	}
+
+	void InstanceResidency::MergeHeld(HeldPass &pass) {
+		SeenLive += pass.Seen;
+		if (!pass.Dirty.empty()) {
+			Dirty.insert(Dirty.end(), pass.Dirty.begin(), pass.Dirty.end());
+			RangesReady = false;
+		}
+		FullRowsDirty = FullRowsDirty || pass.FullRows;
+		pass.Dirty.clear();
+		pass.Seen = 0;
+		pass.FullRows = false;
+	}
+
+	std::span<InstanceResidency::HeldPass> InstanceResidency::HeldPasses(size_t count) {
+		if (Passes.size() < count) Passes.resize(count);
+		for (size_t index = 0; index < count; index++) {
+			Passes[index].Dirty.clear();
+			Passes[index].Seen = 0;
+			Passes[index].FullRows = false;
+		}
+		return std::span(Passes).first(count);
 	}
 
 	void InstanceResidency::EndFrame() {
