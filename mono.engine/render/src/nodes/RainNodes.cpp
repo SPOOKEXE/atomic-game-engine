@@ -164,6 +164,7 @@ namespace engine::render {
 			if (budget == 0) return;
 			if (entry.Fence != nullptr) {
 				if (!SDL_QueryGPUFence(rain.Device, entry.Fence)) return;
+				ENGINE_PROFILE_CAT("surface wetness reduce", core::ProfileCategory::Render);
 				--budget;
 				SDL_ReleaseGPUFence(rain.Device, entry.Fence);
 				entry.Fence = nullptr;

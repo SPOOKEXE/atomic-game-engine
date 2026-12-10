@@ -5,9 +5,8 @@
 #include "diagnostics/GpuTransfers.hpp"
 #include "resources/GpuHeap.hpp"
 
-#include <engine/core/Float16.hpp>
-
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 
@@ -26,6 +25,20 @@ namespace engine::render {
 		};
 		// A frame longer than this is a pause, not rain falling.
 		constexpr double LONGEST_STEP_SECONDS = 0.25;
+
+		// `core::DecodeFloat16` with the same result for every bit pattern,
+		// built from bits instead of `std::ldexp`: `ReduceWetness` decodes
+		// four halves per texel of every wet part twice a second.
+		inline float DecodeHalf(uint16_t bits) noexcept {
+			const uint32_t sign = uint32_t(bits & 0x8000) << 16;
+			const uint32_t exponent = (bits >> 10) & 31, fraction = bits & 1023;
+			if (exponent == 0) {
+				const float tiny = float(fraction) * 0x1p-24f;
+				return sign != 0 ? -tiny : tiny;
+			}
+			if (exponent == 31) return std::bit_cast<float>(sign | (fraction ? 0x7fc00000u : 0x7f800000u));
+			return std::bit_cast<float>(sign | ((exponent + 112) << 23) | (fraction << 13));
+		}
 	}
 
 	RainResources::~RainResources() {
@@ -228,17 +241,20 @@ namespace engine::render {
 		std::vector<uint32_t> texels(size_t(columns) * rows, 0);
 		std::array<double, 3> total{};
 		double covered = 0.0;
+		std::vector<uint32_t> columnOf(width);
+		for (uint32_t x = 0; x < width; ++x)
+			columnOf[x] = std::min(x * columns / width, columns - 1);
 		for (uint32_t y = 0; y < height; ++y) {
 			const uint32_t row = std::min(y * rows / height, rows - 1);
-			for (uint32_t x = 0; x < width; ++x) {
-				const uint32_t column = std::min(x * columns / width, columns - 1);
-				const size_t cell = size_t(row) * columns + column;
+			const size_t rowCells = size_t(row) * columns;
+			const uint16_t *texel = halves.data() + size_t(y) * width * 4;
+			for (uint32_t x = 0; x < width; ++x, texel += 4) {
+				const size_t cell = rowCells + columnOf[x];
 				++texels[cell];
-				const size_t at = (size_t(y) * width + x) * 4;
-				const float clock = core::DecodeFloat16(halves[at + 3]);
+				const float clock = DecodeHalf(texel[3]);
 				if (!(clock >= 0.0f)) continue;
 				for (size_t channel = 0; channel < 3; ++channel) {
-					const double value = core::DecodeFloat16(halves[at + channel]);
+					const double value = DecodeHalf(texel[channel]);
 					sums[cell][channel] += value;
 					total[channel] += value;
 				}
