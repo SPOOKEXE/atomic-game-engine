@@ -128,10 +128,13 @@ namespace engine::script {
 		// across every path that returns an instance. The current Workspace
 		// always comes back as the builtin `workspace` global.
 		void PushInstance(lua_State *state, Entity entity) {
-			if (entity != ecs::NULL_ENTITY) {
+			// `WorkspaceOf` scans every root, so it is asked only about an
+			// instance of the Workspace class: the one that can be the service.
+			static const core::Name WORKSPACE("Workspace");
+			const Store *world = ContextOf(state).World;
+			if (entity != ecs::NULL_ENTITY && world != nullptr && world->IsA(entity, ecs::Classes::Find(WORKSPACE))) {
 				lua_getfield(state, LUA_REGISTRYINDEX, "engine.workspace");
-				if (lua_touserdatatagged(state, -1, TAG_INSTANCE) != nullptr &&
-					entity == scene::WorkspaceOf(*ContextOf(state).World)) {
+				if (lua_touserdatatagged(state, -1, TAG_INSTANCE) != nullptr && entity == scene::WorkspaceOf(*world)) {
 					return;
 				}
 				lua_pop(state, 1);
