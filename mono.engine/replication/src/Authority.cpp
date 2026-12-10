@@ -559,6 +559,7 @@ namespace engine::replication {
 				crossing.Descriptor = nullptr;
 				crossing.Sendable = false;
 				crossing.Resource = false;
+				crossing.Attributes = false;
 				crossing.Pose = false;
 				crossing.Changed.clear();
 				crossing.ObservedFull = false;
@@ -575,6 +576,7 @@ namespace engine::replication {
 				crossing.Descriptor = &ecs::Components::Describe(id);
 				if (id != previousId) crossing.Description = ecs::Schemas::Of(id);
 				crossing.Resource = Resources[slot];
+				crossing.Attributes = crossing.Resource && id == ecs::Components::Assigned<ecs::AttributeTable>();
 				if (crossing.Description != nullptr && crossing.Definition.empty()) {
 					core::ByteWriter definition;
 					if (crossing.Descriptor->Name.Text().size() >
@@ -820,7 +822,17 @@ namespace engine::replication {
 				crossing.CarrierStoreIdentity = store.Identity();
 				crossing.CarrierVersion = membership;
 			}
-			if (crossing.Resource) {
+			if (crossing.Attributes) {
+				// Read through the table's journal rather than encoded whole:
+				// what changed is the rows, and what a client is sent is too.
+				const bool present = store.ResourceById(crossing.Id) != nullptr;
+				crossing.ResourceChanged = crossing.ResourceStoreIdentity != store.Identity() ||
+										   crossing.ResourcePresent != present;
+				crossing.ResourcePresent = present;
+				crossing.ResourceStoreIdentity = store.Identity();
+				crossing.ResourceBytes.clear();
+				SurveyAttributes(store, crossing);
+			} else if (crossing.Resource) {
 				const void *value = store.ResourceById(crossing.Id);
 				const bool present = value != nullptr;
 				std::vector<std::byte> bytes;
@@ -1533,6 +1545,7 @@ namespace engine::replication {
 		for (OutstandingSet &unconfirmed : client.Unconfirmed) {
 			unconfirmed.Clear();
 		}
+		SettleAttributes(store, client, lane.Visible);
 		// Every slot is bound again after a snapshot; a binding replaces
 		// whatever the receiver held in that slot.
 		ResetPoses(client);
@@ -1541,6 +1554,65 @@ namespace engine::replication {
 		// value at any size, so whatever the oversized list was asking for is
 		// already in the bytes above.
 		client.Oversize.clear();
+	}
+
+	void Authority::SurveyAttributes(ecs::Store &store, Crossing &crossing) {
+		crossing.AttributeChanged.clear();
+		const auto *table = store.Resource<ecs::AttributeTable>();
+		if (table == nullptr) {
+			if (AttributeJournal != 0) {
+				AttributeJournal = 0;
+				AttributeEpoch++;
+			}
+			return;
+		}
+
+		// **A table this authority has not read before is read whole, once.**
+		// A copy, a load or another store carries revisions no client's
+		// `AttributeAcked` was measured against, so the epoch moves and every
+		// client is sent its rows again whole.
+		AttributeIndices.clear();
+		if (table->JournalId() != AttributeJournal || store.Identity() != AttributeStore) {
+			for (const ecs::AttributeRow &row : table->Rows())
+				AttributeIndices.push_back(row.Entity);
+			AttributeJournal = table->JournalId();
+			AttributeStore = store.Identity();
+			AttributeEpoch++;
+		} else {
+			table->ChangedSince(AttributeCursor, AttributeIndices);
+		}
+		AttributeCursor = table->JournalCursor();
+
+		// Filtered here once for every client, by the rule `SelectAttributes`
+		// applies to a snapshot's table.
+		for (const uint32_t index : AttributeIndices) {
+			const ecs::Entity entity = store.LiveAt(index);
+			if (entity == ecs::NULL_ENTITY || ecs::Store::IsPredicted(entity) ||
+				ecs::IsClientLocalInstance(store, entity))
+				continue;
+			crossing.AttributeChanged.push_back(entity.Id);
+		}
+		if (!std::is_sorted(crossing.AttributeChanged.begin(), crossing.AttributeChanged.end()))
+			std::sort(crossing.AttributeChanged.begin(), crossing.AttributeChanged.end());
+	}
+
+	void Authority::SettleAttributes(const ecs::Store &store, Client &client, std::span<const ecs::Entity> carried) {
+		client.AttributeAcked.clear();
+		if (client.AttributeEpoch != AttributeEpoch) {
+			// Entries offered against an older table would acknowledge
+			// revisions that mean nothing in this one.
+			for (size_t slot = 0; slot < Crossings.size() && slot < client.Unconfirmed.size(); ++slot)
+				if (Crossings[slot].Attributes) client.Unconfirmed[slot].Clear();
+			client.AttributeEpoch = AttributeEpoch;
+		}
+		const auto *table = store.Resource<ecs::AttributeTable>();
+		if (table == nullptr) return;
+		// Every revision handed out so far is at most this one.
+		const uint64_t through = table->NextRevision - 1;
+		for (const ecs::Entity entity : carried) {
+			if (client.Known.contains(entity.Id) && table->Find(static_cast<uint32_t>(entity.Id)) != nullptr)
+				client.AttributeAcked[entity.Id] = through;
+		}
 	}
 
 	// Slots are independent: each writes only its own `Unconfirmed` map and
@@ -1558,8 +1630,11 @@ namespace engine::replication {
 				slot < ResolvedSuppressors.size() ? ResolvedSuppressors[slot] : ecs::ComponentId{};
 			auto &unconfirmed = client.Unconfirmed[slot];
 			const auto retain = [&](ecs::Entity entity, bool removed = false) {
-				if (entity != ecs::NULL_ENTITY && (!client.Known.contains(entity.Id) ||
-												   (!removed && !store.HasComponent(entity, crossing.Id))))
+				// An attribute row is not a component the entity carries, and
+				// `AttributeChanged` lists only rows that exist.
+				if (entity != ecs::NULL_ENTITY &&
+					(!client.Known.contains(entity.Id) ||
+					 (!removed && !crossing.Attributes && !store.HasComponent(entity, crossing.Id))))
 					return;
 				if (suppressor.IsValid() && store.HasComponent(entity, suppressor)) return;
 				auto &pending = unconfirmed[entity.Id];
@@ -1569,6 +1644,12 @@ namespace engine::replication {
 				pending.Removal = removed;
 				if (pending.WaitingSince == 0) pending.WaitingSince = tick;
 			};
+			if (crossing.Attributes) {
+				if (crossing.ResourceChanged && !crossing.ResourcePresent) retain(ecs::NULL_ENTITY, true);
+				for (const uint64_t changed : crossing.AttributeChanged)
+					retain(ecs::Entity{changed});
+				return;
+			}
 			if (crossing.Resource && crossing.ResourceChanged) retain(ecs::NULL_ENTITY, true);
 			for (const uint64_t removed : crossing.Removed)
 				retain(ecs::Entity{removed}, true);
@@ -1613,6 +1694,25 @@ namespace engine::replication {
 			return;
 		}
 
+		// **The ancestors the client knows go in with it.** A row created this
+		// tick may have a parent whose own hierarchy row is still waiting in a
+		// delta, and no delta goes out while this slice is owed - so a slice
+		// naming that parent could never be ordered on arrival, and would be
+		// refused and resent for ever.
+		const size_t named = Preceding.size();
+		for (size_t at = 0; at < named; ++at) {
+			for (ecs::Entity parent = store.ParentOf(Preceding[at]);
+				 parent != ecs::NULL_ENTITY && client.Known.contains(parent.Id);
+				 parent = store.ParentOf(parent))
+				Preceding.push_back(parent);
+		}
+		if (Preceding.size() != named) {
+			std::sort(Preceding.begin(), Preceding.end(), [](ecs::Entity left, ecs::Entity right) {
+				return left.Id < right.Id;
+			});
+			Preceding.erase(std::unique(Preceding.begin(), Preceding.end()), Preceding.end());
+		}
+
 		// **The preface slot, and it cannot collide with a join.** The caller
 		// only reaches here with nothing owed, so both staged blobs are empty -
 		// and a join beginning later overwrites this one deliberately, because a
@@ -1627,6 +1727,8 @@ namespace engine::replication {
 		if (resources) {
 			SelectVisible(lane, handle, store);
 			staged.Bytes = Capture(store, Preceding, true, lane.Visible, client.OversizeResourceHashes);
+			// The overlay replaces the client's attribute table with this one.
+			SettleAttributes(store, client, lane.Visible);
 		} else
 			staged.Bytes = Capture(store, Preceding, true);
 		staged.Tick = tick;
@@ -2397,6 +2499,104 @@ namespace engine::replication {
 		return true;
 	}
 
+	template <class Offer>
+	void Authority::OfferAttributes(
+		Lane &lane,
+		const ecs::Store &store,
+		const Crossing &crossing,
+		Client &client,
+		OutstandingSet &unconfirmed,
+		uint64_t tick,
+		Offer &&offer
+	) {
+		// The server's table was replaced since this client's revisions were
+		// taken, so they say nothing: every row it is shown goes again whole.
+		bool everything = false;
+		if (client.AttributeEpoch != AttributeEpoch) {
+			client.AttributeAcked.clear();
+			unconfirmed.Clear();
+			client.AttributeEpoch = AttributeEpoch;
+			everything = true;
+		}
+
+		const auto *table = store.Resource<ecs::AttributeTable>();
+		if (table == nullptr) {
+			// Gone whole, which the resource removal says.
+			if (crossing.ResourceChanged || unconfirmed.Contains(0)) offer(ecs::NULL_ENTITY, nullptr, true);
+			return;
+		}
+
+		lane.Dropping.clear();
+		// Offers `entity`'s row when the client lacks part of it, and reports
+		// whether it did.
+		const auto offerRow = [&](uint64_t entity) {
+			const ecs::Entity handle{entity};
+			const ecs::AttributeRow *row = table->Find(static_cast<uint32_t>(entity));
+			if (row == nullptr || !client.Known.contains(entity) || !store.Alive(handle)) return false;
+			if (ecs::Store::IsPredicted(handle) || ecs::IsClientLocalInstance(store, handle)) return false;
+			const auto acked = client.AttributeAcked.find(entity);
+			const uint64_t after = acked == client.AttributeAcked.end() ? 0 : acked->second;
+			bool owed = after == 0;
+			for (size_t at = 0; !owed && at < row->Slots.size(); ++at)
+				owed = row->Slots[at].Revision > after;
+			if (!owed) return false;
+			const AttributeOffer pending{row, after};
+			offer(handle, &pending);
+			return true;
+		};
+
+		// **Rows this client has just been told about go whole**, and an entry
+		// left from before the instance left its view is reset, so an old
+		// acknowledgement cannot move its revision.
+		lane.AttributeRows.clear();
+		for (const uint64_t appearing : lane.Appearing) {
+			client.AttributeAcked.erase(appearing);
+			if (table->Find(static_cast<uint32_t>(appearing)) == nullptr) continue;
+			Outstanding &pending = unconfirmed[appearing];
+			pending = Outstanding{};
+			pending.Initial = true;
+			lane.AttributeRows.push_back(appearing);
+		}
+
+		std::sort(lane.AttributeRows.begin(), lane.AttributeRows.end());
+		unconfirmed.EmplaceSorted(lane.AttributeRows);
+		for (const uint64_t entity : lane.AttributeRows) {
+			if (!offerRow(entity)) lane.Dropping.push_back(entity);
+		}
+
+		// **Changed rows are owed, not offered.** Each goes into the
+		// unconfirmed set with its last send forgotten, since an
+		// acknowledgement of that send cannot cover this change, and the
+		// bounded walk below offers them. A world rewriting thousands of rows
+		// a tick then costs each client the walk's bound, not every row: the
+		// message fits a few hundred anyway, and the walk's rotation is fair.
+		lane.Recovering.clear();
+		if (everything) {
+			for (const uint64_t known : client.Known)
+				if (table->Find(static_cast<uint32_t>(known)) != nullptr) lane.Recovering.push_back(known);
+			std::sort(lane.Recovering.begin(), lane.Recovering.end());
+		} else {
+			for (const uint64_t changed : crossing.AttributeChanged)
+				if (client.Known.contains(changed)) lane.Recovering.push_back(changed);
+		}
+		unconfirmed.EmplaceSorted(lane.Recovering);
+		for (const uint64_t entity : lane.Recovering) {
+			Outstanding &pending = unconfirmed[entity];
+			pending.SentAt = 0;
+			pending.SentRevision = 0;
+			if (pending.WaitingSince == 0) pending.WaitingSince = tick;
+		}
+
+		// The bounded walk, which carries changes and lost entries alike.
+		unconfirmed.SelectRecovering(ObservationRound, Settings_.RecoveryRowsPerTick, lane.Recovering);
+		for (const uint64_t entity : lane.Recovering) {
+			if (!offerRow(entity)) lane.Dropping.push_back(entity);
+		}
+		std::sort(lane.Dropping.begin(), lane.Dropping.end());
+		lane.Dropping.erase(std::unique(lane.Dropping.begin(), lane.Dropping.end()), lane.Dropping.end());
+		unconfirmed.EraseSorted(lane.Dropping);
+	}
+
 	void
 	Authority::BuildComponents(Lane &lane, ecs::Store &store, Client &client, Delta &delta, uint64_t tick) {
 		client.Unconfirmed.resize(Components.size());
@@ -2518,9 +2718,10 @@ namespace engine::replication {
 					return;
 				}
 				if (!removed && descriptor.Size > 0) {
-					if (crossing.Resource && id == ecs::Components::Assigned<ecs::AttributeTable>())
-						values.WriteRaw(lane.Attributes.Bytes.data(), lane.Attributes.Bytes.size());
-					else if (crossing.Resource)
+					if (crossing.Attributes) {
+						const auto &row = *static_cast<const AttributeOffer *>(value);
+						pending.Through = ecs::WriteAttributeChanges(values, *row.Row, row.After);
+					} else if (crossing.Resource)
 						values.WriteRaw(crossing.ResourceBytes.data(), crossing.ResourceBytes.size());
 					else
 						WriteValue(values, descriptor, value);
@@ -2558,6 +2759,14 @@ namespace engine::replication {
 				const size_t wrote = values.Bytes().size() - at;
 				if (MESSAGE_OVERHEAD + ENTRY_OVERHEAD + sizeof(uint64_t) + wrote > Settings_.ChunkBytes) {
 					unconfirmed.Erase(entity.Id);
+					if (crossing.Attributes) {
+						// No message holds this row, so the table goes whole in an
+						// overlay, which `StageOversize` stages for the resource
+						// marker and `SettleAttributes` accounts for.
+						client.Oversize.push_back(0);
+						lane.Stats.Oversized++;
+						return;
+					}
 					if (crossing.Resource) {
 						const auto hash = HashBytes(values.Bytes().data() + at, wrote);
 						if (client.OversizeResourceHashes[slot] == hash) return;
@@ -2588,47 +2797,27 @@ namespace engine::replication {
 					component.Entities.push_back(entity);
 			};
 
+			if (crossing.Attributes) {
+				{
+					const Lane::Timed timed(lane, Lane::Phase::Attributes);
+					OfferAttributes(lane, store, crossing, client, unconfirmed, tick, offer);
+				}
+				if (component.Entities.empty() && component.Removed.empty()) {
+					lane.Candidates.resize(before);
+					continue;
+				}
+				component.Values = values.TakeBytes();
+				lane.SourceSlot.push_back(slot);
+				delta.Components.push_back(std::move(component));
+				continue;
+			}
+
 			if (crossing.Resource) {
-				const bool attributes = id == ecs::Components::Assigned<ecs::AttributeTable>();
-				if (attributes || crossing.ResourceChanged || unconfirmed.Size() != 0) {
-					if (const void *value = store.ResourceById(id)) {
-						if (attributes) {
-							// Selected once per publish for each distinct set of
-							// visible instances holding attributes, so clients whose
-							// visible sets differ only in rows without attributes
-							// (each one's own player, say) share it. `offer` writes
-							// the selection's bytes.
-							const Lane::Timed timed(lane, Lane::Phase::Attributes);
-							lane.AttributeOwners.clear();
-							const auto *table = store.Resource<ecs::AttributeTable>();
-							if (table != nullptr && table->HasValues()) {
-								for (const ecs::Entity entity : lane.Visible) {
-									const ecs::AttributeRow *row = table->Find(static_cast<uint32_t>(entity.Id));
-									if (row != nullptr && row->Live != 0) lane.AttributeOwners.push_back(entity);
-								}
-							}
-							Lane::AttributeSelection &selection = lane.Attributes;
-							if (selection.Round != ObservationRound || selection.World != store.Identity() ||
-								selection.Owners != lane.AttributeOwners) {
-								const auto selected = ecs::SelectAttributes(store, lane.AttributeOwners);
-								core::ByteWriter encoded;
-								WriteValue(encoded, descriptor, &selected);
-								selection.Hash = HashBytes(encoded.Bytes().data(), encoded.Bytes().size());
-								selection.Bytes = encoded.TakeBytes();
-								selection.Owners = lane.AttributeOwners;
-								selection.Round = ObservationRound;
-								selection.World = store.Identity();
-							}
-							if (selection.Hash != client.AttributeTableHash || unconfirmed.Size() != 0) {
-								client.AttributeTableHash = selection.Hash;
-								offer(ecs::NULL_ENTITY, value);
-							}
-						} else
-							offer(ecs::NULL_ENTITY, value);
-					} else if (crossing.ResourceChanged || unconfirmed.Size() != 0) {
-						if (attributes) client.AttributeTableHash.reset();
+				if (crossing.ResourceChanged || unconfirmed.Size() != 0) {
+					if (const void *value = store.ResourceById(id))
+						offer(ecs::NULL_ENTITY, value);
+					else
 						offer(ecs::NULL_ENTITY, nullptr, true);
-					}
 				}
 				if (component.Entities.empty() && component.Removed.empty() && component.PoseCount == 0) {
 					lane.Candidates.resize(before);
@@ -2999,9 +3188,11 @@ namespace engine::replication {
 				}
 				for (const ecs::Entity entity : structure.Destroyed) {
 					client.Known.erase(entity.Id);
+					client.AttributeAcked.erase(entity.Id);
 				}
 				for (const ecs::Entity entity : structure.Forgotten) {
 					client.Known.erase(entity.Id);
+					client.AttributeAcked.erase(entity.Id);
 				}
 				ReleasePoses(client, structure.Destroyed);
 				ReleasePoses(client, structure.Forgotten);
@@ -3482,6 +3673,7 @@ namespace engine::replication {
 		}
 
 		if (Steady.empty()) {
+			core::Metrics::Observe("replication.publish.bytes", static_cast<double>(Stats_.Bytes));
 			return;
 		}
 
@@ -3556,6 +3748,9 @@ namespace engine::replication {
 		}
 
 		ReportPhases(lanes);
+		// Every byte this publish built, snapshot chunks included, so a headless
+		// server's `--metrics-every` shows what each tick put on the wire.
+		core::Metrics::Observe("replication.publish.bytes", static_cast<double>(Stats_.Bytes));
 	}
 
 	// Folds every lane's phase timings into the frame graph and the metrics
@@ -3702,6 +3897,7 @@ namespace engine::replication {
 				found->Known.insert(edit.Entity);
 			} else {
 				found->Known.erase(edit.Entity);
+				found->AttributeAcked.erase(edit.Entity);
 			}
 		}
 		if (carried.Count > 0) found->KnownRevision++;
@@ -3827,8 +4023,17 @@ namespace engine::replication {
 				for (OutstandingSet &unconfirmed : found->Unconfirmed) {
 					const auto slot = size_t(&unconfirmed - found->Unconfirmed.data());
 					const bool traceSlot = traceRows && Components[slot].Text() == "scene.Humanoid";
+					const bool attributes = slot < Crossings.size() && Crossings[slot].Attributes;
 					const uint64_t applied = found->AppliedRevision;
 					unconfirmed.EraseIf([&, applied](const OutstandingSet::Row &row) {
+						// An acknowledged attribute entry brings the client's row up
+						// to the revision it carried. Only for an instance still
+						// known: one that left gets its whole row when it returns.
+						if (attributes && row.Value.SentRevision == applied && row.Value.Through != 0 &&
+							found->Known.contains(row.Entity)) {
+							uint64_t &acked = found->AttributeAcked[row.Entity];
+							acked = std::max(acked, row.Value.Through);
+						}
 						if (traceSlot && row.Value.SentRevision == applied)
 							ENGINE_LOG(
 								core::LogLevel::Trace,

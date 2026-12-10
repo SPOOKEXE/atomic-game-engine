@@ -388,8 +388,8 @@ TEST_CASE(
 }
 
 TEST_CASE("clients sharing a publish receive only the attributes they see", "[replication][schema]") {
-	// Two clients publish in one lane, which shares one attribute selection
-	// between clients whose visible instances with attributes are the same.
+	// Two clients in one lane, each sent the attribute rows of the instances
+	// it sees and no others.
 	Link link;
 	ecs::RegisterAttributeComponents();
 	for (const auto &component : replication::DefaultReplicatedComponents())
@@ -747,6 +747,56 @@ TEST_CASE("resource freshness survives reordered snapshot and delta channels", "
 	}
 	REQUIRE(ecs::GetAttribute(link.Client, visible, key, received));
 	CHECK(received.String == value.String);
+}
+
+TEST_CASE("an oversized row applies while its parent's hierarchy row is still owed", "[replication][schema]") {
+	// The child's row needs a blob, and the delta carrying its parent's links
+	// is lost; no delta goes out while the blob is owed, so the blob has to
+	// carry that parent itself.
+	Link link;
+	ecs::Components::Register<BulkValue>(
+		"replication_dynamic.BulkValue",
+		[](core::ByteWriter &writer, const void *values, size_t count) {
+			const auto *rows = static_cast<const BulkValue *>(values);
+			for (size_t index = 0; index < count; ++index)
+				writer.WriteString(rows[index].Text);
+		},
+		[](core::ByteReader &reader, void *values, size_t count) {
+			auto *rows = static_cast<BulkValue *>(values);
+			for (size_t index = 0; index < count; ++index)
+				rows[index].Text = reader.ReadString();
+		},
+		16384
+	);
+	link.Authority.Replicate(core::Name("replication_dynamic.BulkValue"), replication::ChangeDetection::Observed);
+	const auto folder =
+		ecs::Classes::Register("ReplicationOversizeParentFolder", ecs::Classes::RegisterInstanceRoot(), {});
+	for (const auto &component : replication::DefaultReplicatedComponents())
+		link.Authority.Replicate(core::Name(component.Name), component.Detection, component.Resource);
+	const auto root = link.Server.CreateInstance(folder, "root");
+	link.Server.Set(root, Anchor{1});
+	link.Steps();
+	REQUIRE(link.Replica.Joined());
+
+	const auto parent = link.Server.CreateInstance(folder, "parent");
+	const auto child = link.Server.CreateInstance(folder, "child");
+	REQUIRE(link.Server.SetParent(parent, root));
+	REQUIRE(link.Server.SetParent(child, parent));
+	link.Server.Set(parent, Anchor{2});
+	link.Server.Set(child, Anchor{3});
+	link.Server.Set(child, BulkValue{std::string(8192, 'b')});
+	link.Authority.Publish(link.Server, ++link.Tick);
+	for (const auto &message : link.Authority.Outgoing(link.Peer))
+		if (replication::PeekMessageKind(message) != replication::MessageKind::Delta)
+			REQUIRE(link.Replica.Receive(link.Client, message) == replication::ApplyStatus::Ok);
+	link.Server.ClearChanges();
+	link.Steps(48);
+
+	REQUIRE(link.Client.Get<BulkValue>(child) != nullptr);
+	CHECK(link.Client.Get<BulkValue>(child)->Text == std::string(8192, 'b'));
+	CHECK(link.Client.ParentOf(child) == parent);
+	CHECK(link.Client.ParentOf(parent) == root);
+	CHECK_FALSE(link.Authority.StatusOf(link.Peer).Streaming);
 }
 
 TEST_CASE(

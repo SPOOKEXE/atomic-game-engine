@@ -23,6 +23,7 @@
 
 namespace engine::ecs {
 	class Schema;
+	struct AttributeRow;
 }
 
 namespace engine::replication {
@@ -822,6 +823,11 @@ namespace engine::replication {
 			uint64_t WaitingSince = 0;
 
 			uint64_t ConsideredAt = 0;
+
+			// For an attribute row, the table revision its last offer brought the
+			// receiver up to. Acknowledging the publication that carried it moves
+			// `Client::AttributeAcked` there.
+			uint64_t Through = 0;
 		};
 
 		// What one client still owes an acknowledgement for, in one component.
@@ -1145,11 +1151,20 @@ namespace engine::replication {
 			// Reliable resource overlays already queued, by encoded value. The
 			// resource path is checked every tick, so unchanged bytes need no retry.
 			std::vector<std::optional<uint64_t>> OversizeResourceHashes;
-			// Encoded hash of the attribute table last offered to this client.
-			// The table is selected per client from its visible entities, so the
-			// world-wide `ResourceChanged` cannot say whether this client's copy
-			// moved; an equal hash with nothing unconfirmed is not offered again.
-			std::optional<uint64_t> AttributeTableHash;
+
+			// **Attributes cross per instance, as changes against this.** For
+			// each instance the newest table revision this client is known to
+			// hold every attribute through: set for every row a snapshot carried
+			// to the revision it was taken at, and moved forward when the
+			// publication carrying an entry is acknowledged. An instance with no
+			// entry is sent its whole row next, which is also what an instance
+			// gets after leaving and re-entering interest.
+			std::unordered_map<uint64_t, uint64_t> AttributeAcked;
+
+			// The `Authority::AttributeEpoch` the map above was built against.
+			// A mismatch means the server's table was replaced and every revision
+			// in the map means nothing.
+			uint64_t AttributeEpoch = 0;
 		};
 
 		// One entity's value for one component, built and waiting for a place
@@ -1266,6 +1281,17 @@ namespace engine::replication {
 			bool Sendable = false;
 
 			bool Resource = false;
+
+			// Whether this slot is the attribute table, which crosses as one
+			// entry per instance holding changed attributes rather than as a
+			// resource value. See `Client::AttributeAcked`.
+			bool Attributes = false;
+
+			// For the attribute slot: the instances whose attribute rows changed
+			// since the last survey, ascending, alive, and neither predicted nor
+			// client-local. Read from the table's change journal, so it costs
+			// the changes and not the table.
+			std::vector<uint64_t> AttributeChanged;
 
 			// Whether this slot is `AuthoritySettings::PoseComponent` with a
 			// wire form the pose lane can carry.
@@ -1433,22 +1459,9 @@ namespace engine::replication {
 			// them.
 			std::vector<uint64_t> Appearing;
 
-			// The visible instances holding attributes, for the client being
-			// published. Scratch, refilled per client.
-			std::vector<ecs::Entity> AttributeOwners;
-
-			// The attribute table one publish selected for one set of owners,
-			// encoded, with its hash. A lane's clients that see the same owners
-			// in the same publish reuse it instead of each selecting, encoding
-			// and hashing the table again.
-			struct AttributeSelection {
-				uint64_t Round = 0;
-				uint64_t World = 0;
-				std::vector<ecs::Entity> Owners;
-				std::vector<std::byte> Bytes;
-				uint64_t Hash = 0;
-			};
-			AttributeSelection Attributes;
+			// The attribute rows one client is offered this tick before the
+			// recovery walk, ascending. Scratch, refilled per client.
+			std::vector<uint64_t> AttributeRows;
 
 			// One client's known set in handle order, for the audit.
 			//
@@ -1490,7 +1503,7 @@ namespace engine::replication {
 				Pack,				///< Cutting the delta into messages.
 				Record,				///< The acknowledgement bookkeeping.
 				Audit,				///< Hashing a slice of what the client holds.
-				Attributes,			///< Selecting, encoding and hashing the attribute table.
+				Attributes,			///< Offering and encoding attribute rows.
 
 				Count
 			};
@@ -1647,6 +1660,40 @@ namespace engine::replication {
 
 		// Keeps changes newer than a streaming snapshot eligible for recovery.
 		void RetainStreamingChanges(const ecs::Store &store, Client &client, uint64_t tick);
+
+		// Records that a blob about to be sent carries the attribute table as
+		// it stands for the instances in `carried`: the client is current
+		// through the table's newest revision for each of them that `Known`
+		// holds and has a row, and owes a whole row for anything else.
+		void SettleAttributes(const ecs::Store &store, Client &client, std::span<const ecs::Entity> carried);
+
+		// Reads the attribute table's journal into the attribute slot's
+		// `Crossing::AttributeChanged`, or every row when the table is new to
+		// this authority.
+		void SurveyAttributes(ecs::Store &store, Crossing &crossing);
+
+		// Offers one client the attribute rows owed to it: rows of instances
+		// it has just been told about, then a bounded walk of the unconfirmed
+		// rest, which this tick's changed rows join. `offer` is
+		// `BuildComponents`' row writer.
+		template <class Offer>
+		void OfferAttributes(
+			Lane &lane,
+			const ecs::Store &store,
+			const Crossing &crossing,
+			Client &client,
+			OutstandingSet &unconfirmed,
+			uint64_t tick,
+			Offer &&offer
+		);
+
+		// What `OfferAttributes` hands the row writer for one instance: its row
+		// and the revision the client already holds it through (zero for the
+		// whole row).
+		struct AttributeOffer {
+			const ecs::AttributeRow *Row = nullptr;
+			uint64_t After = 0;
+		};
 
 		// Stages the entities `Client::Oversize` names as an overlay blob.
 		//
@@ -1842,6 +1889,16 @@ namespace engine::replication {
 		// about a component, which is what lets that loop take the registry's
 		// process-wide mutex **zero** times. See `Crossing`.
 		std::vector<Crossing> Crossings;
+
+		// The attribute table's journal as this authority last read it: which
+		// table (`ecs::AttributeTable::JournalId`) in which store, and the
+		// cursor after the read. `AttributeEpoch` advances when the table is
+		// replaced or removed, which voids every client's `AttributeAcked`.
+		uint64_t AttributeJournal = 0;
+		uint64_t AttributeStore = 0;
+		uint64_t AttributeCursor = 0;
+		uint64_t AttributeEpoch = 1;
+		std::vector<uint32_t> AttributeIndices;
 
 		// The same list as names, which is what an audit puts on the wire. Kept
 		// beside `Resolved` rather than derived from `Components`, because a

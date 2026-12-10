@@ -39,6 +39,15 @@ Make replication scale with moving parts and clients.
   reselects a row whose own `Replicate` changed and the subtree of a row with
   children whose parent, name, class or `Replicate` changed. Only a clear that
   dropped a write redoes the whole list.
+- **Attribute deltas** (protocol 18). `ecs.AttributeTable` crosses as one
+  entry per instance holding the slots changed since the revision that client
+  acknowledged, found through the table's change journal, instead of the whole
+  table as an overlay blob each tick. A join or resync still carries the table
+  whole. See the replication `AGENTS.md`.
+- **Overlay slices carry the known ancestors.** A slice staged for an oversize
+  row also names every ancestor the client knows, so the receiver can order its
+  hierarchy while the ancestors' own delta rows are held back behind the slice.
+  Before this, a client could retry such a slice for ever.
 
 ## Results
 
@@ -101,6 +110,23 @@ rebuild. `collect-replicated` is render-side and the same within noise.
 Deliver and `replica.delta` grow because five times as many rows are applied a
 tick. Churn bytes and deferred rows are identical before and after, which is
 the selection agreeing with the full one.
+
+Attribute deltas: a local release server running `StressScripts` (5,000
+instances, each rewriting attributes every tick) with three headless
+`--connect` clients, means per tick over the whole run:
+
+| Measure | Before | After |
+|---|---|---|
+| clients that finished joining | 1 of 3 | 3 of 3 |
+| server tick | 18.3 ms | 15.4 ms |
+| `Authority::Streaming` | 2.41 ms | 0.46 ms (joins only, 0 once joined) |
+| `Authority::RetainStreaming` | 1.96 ms | 0.24 ms |
+| bytes a tick, per client | 5.6 KB | 27.4 KB |
+
+Before, the table went as a blob that the clients never finished, so they
+received almost no deltas. After, the 27 KB is the link budget spent on poses
+and attribute entries. Client attribute hashes match the server's within 40
+ticks of the writes stopping and stay equal on every later compared tick.
 
 ## Experiments
 

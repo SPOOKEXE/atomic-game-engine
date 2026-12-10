@@ -115,7 +115,10 @@ namespace engine::replication {
 	// Snapshot, delta and acknowledgement messages carry publication revisions.
 	// Admission refuses peers that cannot distinguish edits at one simulation tick.
 	// Version 17 added the pose lane: `ComponentDelta::Poses` and `Applied::Lanes`.
-	inline constexpr uint16_t PROTOCOL_VERSION = 17;
+	// Version 18 sends `ecs.AttributeTable` as one entry per instance holding its
+	// changed attributes (`ecs::WriteAttributeChanges`) instead of the whole table
+	// as a resource value; snapshots still carry the table whole.
+	inline constexpr uint16_t PROTOCOL_VERSION = 18;
 
 	// One piece of one immutable script-defined component description.
 	struct SchemaChunk {

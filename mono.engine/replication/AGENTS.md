@@ -861,6 +861,40 @@ Three things about it, and each was reached by getting it wrong first:
 `Statistics::Oversized` is the number that says it is happening, and it is
 cumulative rather than per-`Publish`.
 
+## Attributes cross per instance, as changes against what the client holds
+
+`ecs.AttributeTable` is a resource, but a resource crosses whole, and a table
+that a game writes every tick and that is larger than one message then crosses
+as an overlay blob every tick: the client spends its life streaming it and
+`RetainStreamingChanges` runs for it on every tick of that. Since protocol 18 a
+delta carries one entry per instance instead, written by
+`ecs::WriteAttributeChanges`, holding the slots whose revision is above what
+`Client::AttributeAcked` says that client holds, removals included.
+
+- **The table's revisions are the version vector.** `AttributeAcked` is set for
+  every row a snapshot carried (to the table's newest revision then, in
+  `SettleAttributes`) and moved forward when the publication carrying an entry
+  is acknowledged (`Outstanding::Through`). An instance with no entry is sent its
+  whole row, marked to replace what the client holds, which is what a newly
+  visible instance gets; its entry is dropped when it leaves the client's view.
+- **What changed comes from the table's journal**, read once a tick in
+  `SurveyAttributes`, so the work scales with the attributes written and not with
+  the table. A table this authority has not read (a copy, a load, another store)
+  advances `AttributeEpoch`, which voids every client's revisions and sends their
+  rows whole once.
+- **Changed rows join the unconfirmed set; the recovery walk sends them.** A
+  changed row has its last send cleared, since an acknowledgement of that send
+  cannot cover the change, and only rows just made visible are offered
+  directly. A game rewriting thousands of rows a tick then costs each client
+  `RecoveryRowsPerTick` offers, not every row, and the walk's rotation keeps it
+  fair. Loss is the same path: an unacknowledged entry stays in the set and the
+  walk offers it again, computed afresh against `AttributeAcked`. A late older
+  publication is refused as stale by `Replica` before it can overwrite a newer
+  value.
+- **The whole table still goes in a blob for a join, and for a row no message
+  can hold**, which stages a resource overlay through `StageOversize`. Saved
+  files and recordings carry the table as before; only the delta changed.
+
 ## The detector is declared once and turned on here
 
 `ChangeDetection::Observed` means "read the store's dirty bits", and a store that
