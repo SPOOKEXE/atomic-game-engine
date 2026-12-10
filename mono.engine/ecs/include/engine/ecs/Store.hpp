@@ -334,6 +334,13 @@ namespace engine::ecs {
 		// @return `false` for NULL_ENTITY, destroyed entities, and stale generations.
 		bool Alive(Entity entity) const;
 
+		// The live entity at a directory index, for a caller that keys rows by
+		// index alone (the attribute table does).
+		//
+		// @param index The entity's index, the low half of its handle.
+		// @return The live handle, or NULL_ENTITY when nothing lives there.
+		Entity LiveAt(uint32_t index) const;
+
 		// The name an entity was created with.
 		//
 		// @param entity The entity to ask about.

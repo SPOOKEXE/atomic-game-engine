@@ -5,6 +5,7 @@
 #include <engine/ecs/Store.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <memory>
 #include <type_traits>
@@ -33,6 +34,12 @@ namespace engine::ecs {
 		// apart, such as the predicted range, still spread.
 		size_t HashEntity(uint32_t entity) {
 			return entity ^ (entity >> 16);
+		}
+
+		// A process-unique journal identity for a new, copied or cleared table.
+		uint64_t NewJournalId() {
+			static std::atomic<uint64_t> next{1};
+			return next.fetch_add(1, std::memory_order_relaxed);
 		}
 
 		// Calls `visit` with the field of `value` that `type` selects, when that
@@ -160,6 +167,47 @@ namespace engine::ecs {
 		out.Type = Type;
 	}
 
+	AttributeTable::AttributeTable() : journalId(NewJournalId()) {}
+
+	AttributeTable::AttributeTable(const AttributeTable &other)
+		: NextRevision(other.NextRevision), rows(other.rows), index(other.index), values(other.values),
+		  journal(other.journal), stamp(other.stamp), journalId(NewJournalId()) {}
+
+	AttributeTable::AttributeTable(AttributeTable &&other) noexcept
+		: NextRevision(other.NextRevision), rows(std::move(other.rows)), index(std::move(other.index)),
+		  values(other.values), journal(std::move(other.journal)), stamp(other.stamp), journalId(NewJournalId()) {
+		other.Clear();
+	}
+
+	AttributeTable &AttributeTable::operator=(const AttributeTable &other) {
+		if (this != &other) {
+			NextRevision = other.NextRevision;
+			rows = other.rows;
+			index = other.index;
+			values = other.values;
+			journal = other.journal;
+			stamp = other.stamp;
+			journalId = NewJournalId();
+		}
+		return *this;
+	}
+
+	AttributeTable &AttributeTable::operator=(AttributeTable &&other) noexcept {
+		if (this != &other) {
+			NextRevision = other.NextRevision;
+			rows = std::move(other.rows);
+			index = std::move(other.index);
+			values = other.values;
+			journal = std::move(other.journal);
+			stamp = other.stamp;
+			journalId = NewJournalId();
+			other.Clear();
+		}
+		return *this;
+	}
+
+	AttributeTable::~AttributeTable() = default;
+
 	const AttributeSlot *AttributeRow::Find(uint32_t name) const {
 		for (const AttributeSlot &slot : Slots) {
 			if (slot.Name == name) return &slot;
@@ -222,7 +270,7 @@ namespace engine::ecs {
 		if (entry.Position != 0) {
 			return rows[entry.Position - 1];
 		}
-		rows.push_back(AttributeRow{entity, 0, {}});
+		rows.push_back(AttributeRow{entity, 0, 0, {}});
 		entry = IndexEntry{entity, static_cast<uint32_t>(rows.size())};
 		return rows.back();
 	}
@@ -246,10 +294,13 @@ namespace engine::ecs {
 			}
 		}
 		slot.Revision = revision;
+		Touch(row);
 	}
 
 	void AttributeTable::SetRevision(uint32_t entity, uint32_t name, uint64_t revision) {
-		SlotIn(RowFor(entity), name).Revision = revision;
+		AttributeRow &row = RowFor(entity);
+		SlotIn(row, name).Revision = revision;
+		Touch(row);
 	}
 
 	void AttributeTable::ReplaceRow(AttributeRow row) {
@@ -257,6 +308,40 @@ namespace engine::ecs {
 		values -= held.Live;
 		held = std::move(row);
 		values += held.Live;
+		Touch(held);
+	}
+
+	void AttributeTable::Touch(AttributeRow &row) {
+		// Every change takes a new stamp, so a reader whose cursor is the last
+		// one still sees it. A row that already holds the newest entry moves
+		// that entry forward rather than adding one.
+		const uint64_t previous = row.Stamp;
+		row.Stamp = ++stamp;
+		if (previous != 0 && !journal.empty() && journal.back().Stamp == previous) {
+			journal.back().Stamp = row.Stamp;
+			return;
+		}
+		journal.push_back(Change{row.Stamp, row.Entity});
+
+		// Superseded entries go once the journal is twice the rows, so it stays
+		// bounded by the table and each write pays for its own removal.
+		if (journal.size() > 2 * rows.size() + 64) {
+			std::erase_if(journal, [this](const Change &change) {
+				const AttributeRow *held = Find(change.Entity);
+				return held == nullptr || held->Stamp != change.Stamp;
+			});
+		}
+	}
+
+	void AttributeTable::ChangedSince(uint64_t cursor, std::vector<uint32_t> &out) const {
+		auto at = std::upper_bound(journal.begin(), journal.end(), cursor, [](uint64_t value, const Change &change) {
+			return value < change.Stamp;
+		});
+		for (; at != journal.end(); ++at) {
+			// Only a row's newest entry names it, so each row is listed once.
+			const AttributeRow *held = Find(at->Entity);
+			if (held != nullptr && held->Stamp == at->Stamp) out.push_back(at->Entity);
+		}
 	}
 
 	bool AttributeTable::EraseRow(uint32_t entity) {
@@ -291,6 +376,10 @@ namespace engine::ecs {
 		rows.clear();
 		index.clear();
 		values = 0;
+		// Every row went at once, which no journal entry says, so a reader's
+		// cursor is void.
+		journal.clear();
+		journalId = NewJournalId();
 	}
 
 	AttributeTable SelectAttributes(const Store &store, std::span<const Entity> instances) {
@@ -779,6 +868,97 @@ namespace engine::ecs {
 			const uint64_t revision = entry.Revision != 0 ? entry.Revision : incoming.TakeRevision();
 			incoming.SetRevision(entry.Entity, entry.Name, revision);
 		}
+	}
+
+	// An entry is a header, then each slot as its name's text and its value
+	// with the type first (`Opaque` for a removal). The header is the slot
+	// count shifted left once with the whole-row flag in the low bit; a count
+	// too large for it is written as the largest one, followed by the count
+	// in full.
+	namespace {
+		constexpr uint32_t HEADER_COUNT_LIMIT = 0x7FFF;
+	}
+
+	uint64_t WriteAttributeChanges(core::ByteWriter &writer, const AttributeRow &row, uint64_t after) {
+		const bool whole = after == 0;
+		uint64_t newest = after;
+		uint32_t count = 0;
+		for (const AttributeSlot &slot : row.Slots) {
+			newest = std::max(newest, slot.Revision);
+			if (whole ? slot.Live() : slot.Revision > after) count++;
+		}
+		if (!whole && count == 0) return 0;
+
+		const uint16_t flag = whole ? 1 : 0;
+		if (count < HEADER_COUNT_LIMIT) {
+			writer.WriteUInt16(static_cast<uint16_t>((count << 1) | flag));
+		} else {
+			writer.WriteUInt16(static_cast<uint16_t>((HEADER_COUNT_LIMIT << 1) | flag));
+			writer.WriteUInt32(count);
+		}
+
+		static thread_local AttributeValue scratch;
+		for (const AttributeSlot &slot : row.Slots) {
+			if (whole ? !slot.Live() : slot.Revision <= after) continue;
+			writer.WriteName(core::Name::FromId(slot.Name));
+			if (slot.Live()) {
+				slot.Read(scratch);
+				WriteValue(writer, scratch);
+			} else {
+				writer.WriteUInt8(static_cast<uint8_t>(PropertyType::Opaque));
+			}
+		}
+		return newest;
+	}
+
+	bool ReadAttributeChanges(core::ByteReader &reader, AttributeTable *table, uint32_t entity) {
+		const uint16_t header = reader.ReadUInt16();
+		const bool whole = (header & 1) != 0;
+		uint32_t count = header >> 1;
+		if (count == HEADER_COUNT_LIMIT) count = reader.ReadUInt32();
+		// Every slot takes at least a name length and a type byte, so a count
+		// past the bytes left is a lie told before anything is allocated.
+		if (reader.Failed() || count > reader.Remaining()) return false;
+
+		static thread_local std::vector<uint32_t> named;
+		named.clear();
+		for (uint32_t at = 0; at < count; at++) {
+			const core::Name name = reader.ReadName();
+			const AttributeValue value = ReadValue(reader);
+			if (reader.Failed()) return false;
+			if (table == nullptr || !name.IsValid()) continue;
+			named.push_back(name.Id());
+
+			const AttributeSlot *held = table->FindSlot(entity, name.Id());
+			const bool live = held != nullptr && held->Live();
+			if (value.Type == PropertyType::Opaque) {
+				if (live) table->Write(entity, name.Id(), value, table->TakeRevision());
+				continue;
+			}
+			if (!AttributeTypeAllowed(value.Type)) continue;
+			if (live) {
+				AttributeSlot incoming;
+				Hold(incoming, value);
+				if (SameValue(*held, incoming)) continue;
+			}
+			table->Write(entity, name.Id(), value, table->TakeRevision());
+		}
+
+		if (whole && table != nullptr) {
+			// A whole row replaces what the reader held: a value it does not
+			// name is gone, and the removal is a change a listener must hear.
+			if (const AttributeRow *row = table->Find(entity)) {
+				static thread_local std::vector<uint32_t> stale;
+				stale.clear();
+				for (const AttributeSlot &slot : row->Slots) {
+					if (slot.Live() && std::find(named.begin(), named.end(), slot.Name) == named.end())
+						stale.push_back(slot.Name);
+				}
+				for (const uint32_t name : stale)
+					table->Write(entity, name, AttributeValue{}, table->TakeRevision());
+			}
+		}
+		return true;
 	}
 
 	void RegisterAttributeComponents() {

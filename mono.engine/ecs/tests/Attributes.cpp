@@ -636,3 +636,127 @@ TEST_CASE("a truncated attribute table is refused rather than half-read", "[ecs]
 	}
 }
 
+
+TEST_CASE("the attribute journal lists each changed row once and only what changed", "[ecs][attributes]") {
+	AttributeTable table;
+	AttributeValue value;
+	value.Type = PropertyType::Double;
+	const uint32_t health = Name("Health").Id();
+	const uint32_t speed = Name("Speed").Id();
+
+	for (uint32_t entity = 1; entity <= 100; entity++)
+		table.Write(entity, health, value, table.TakeRevision());
+	const uint64_t cursor = table.JournalCursor();
+	std::vector<uint32_t> changed;
+	table.ChangedSince(cursor, changed);
+	CHECK(changed.empty());
+
+	// Rewritten many times, removed, and written on another name: still once,
+	// in the order of each row's newest change.
+	for (int round = 0; round < 50; round++) {
+		table.Write(7, health, value, table.TakeRevision());
+		table.Write(3, speed, value, table.TakeRevision());
+	}
+	table.Write(9, health, AttributeValue{}, table.TakeRevision());
+	table.Write(50, health, value, table.TakeRevision());
+	REQUIRE(table.EraseRow(50));
+	table.ChangedSince(cursor, changed);
+	CHECK(changed == std::vector<uint32_t>{7, 3, 9});
+
+	// Every row once, however many writes it has seen.
+	for (int round = 0; round < 10'000; round++)
+		table.Write(static_cast<uint32_t>(round % 100 + 1), health, value, table.TakeRevision());
+	changed.clear();
+	table.ChangedSince(0, changed);
+	CHECK(changed.size() == 100);
+
+	// A row written again straight after a reader caught up is listed again.
+	const uint64_t caught = table.JournalCursor();
+	table.Write(7, health, value, table.TakeRevision());
+	table.Write(7, speed, value, table.TakeRevision());
+	changed.clear();
+	table.ChangedSince(caught, changed);
+	CHECK(changed == std::vector<uint32_t>{7});
+	const uint64_t again = table.JournalCursor();
+	table.Write(7, health, value, table.TakeRevision());
+	changed.clear();
+	table.ChangedSince(again, changed);
+	CHECK(changed == std::vector<uint32_t>{7});
+
+	// A copy is a different journal, so a cursor into the original says
+	// nothing about it.
+	const AttributeTable copy = table;
+	CHECK(copy.JournalId() != table.JournalId());
+	AttributeTable cleared = table;
+	const uint64_t before = cleared.JournalId();
+	cleared.Clear();
+	CHECK(cleared.JournalId() != before);
+}
+
+TEST_CASE("attribute changes are written since a revision and read back onto a row", "[ecs][attributes]") {
+	using engine::ecs::ReadAttributeChanges;
+	using engine::ecs::WriteAttributeChanges;
+	AttributeTable server;
+	AttributeTable client;
+	const uint32_t entity = 4;
+	const auto write = [&](std::string_view name, const AttributeValue &value) {
+		server.Write(entity, Name(name).Id(), value, server.TakeRevision());
+	};
+	const auto send = [&](uint64_t after) {
+		ByteWriter writer;
+		const uint64_t through = WriteAttributeChanges(writer, *server.Find(entity), after);
+		ByteReader reader(writer.Bytes());
+		REQUIRE(ReadAttributeChanges(reader, &client, entity));
+		CHECK(reader.AtEnd());
+		return through;
+	};
+	const auto holds = [&](std::string_view name, double expected) {
+		AttributeValue read;
+		return client.Read(entity, Name(name).Id(), read) && read.Type == PropertyType::Double &&
+			   read.Double == expected;
+	};
+
+	AttributeValue number;
+	number.Type = PropertyType::Double;
+	number.Double = 1;
+	write("A", number);
+	write("B", number);
+	// A value the server never held: the whole row takes it away.
+	client.Write(entity, Name("Stale").Id(), number, client.TakeRevision());
+	const uint64_t whole = send(0);
+	CHECK(holds("A", 1));
+	CHECK(holds("B", 1));
+	CHECK_FALSE(client.Read(entity, Name("Stale").Id(), number));
+
+	// Since `whole`: one change, one removal, one type change.
+	number.Double = 2;
+	write("A", number);
+	write("B", AttributeValue{});
+	AttributeValue text;
+	text.Type = PropertyType::String;
+	text.String = "c";
+	write("C", text);
+	ByteWriter partial;
+	const uint64_t through = WriteAttributeChanges(partial, *server.Find(entity), whole);
+	CHECK(through > whole);
+	ByteReader reader(partial.Bytes());
+	REQUIRE(ReadAttributeChanges(reader, &client, entity));
+	CHECK(holds("A", 2));
+	CHECK_FALSE(client.Read(entity, Name("B").Id(), number));
+	AttributeValue read;
+	REQUIRE(client.Read(entity, Name("C").Id(), read));
+	CHECK(read.String == "c");
+
+	// Nothing newer, nothing written; an unchanged value keeps its revision.
+	ByteWriter none;
+	CHECK(WriteAttributeChanges(none, *server.Find(entity), through) == 0);
+	CHECK(none.Size() == 0);
+	const uint64_t revision = client.FindSlot(entity, Name("A").Id())->Revision;
+	ByteReader again(partial.Bytes());
+	REQUIRE(ReadAttributeChanges(again, &client, entity));
+	CHECK(client.FindSlot(entity, Name("A").Id())->Revision == revision);
+
+	// A truncated entry is refused.
+	ByteReader cut(std::span(partial.Bytes()).first(partial.Size() - 1));
+	CHECK_FALSE(ReadAttributeChanges(cut, nullptr, entity));
+}

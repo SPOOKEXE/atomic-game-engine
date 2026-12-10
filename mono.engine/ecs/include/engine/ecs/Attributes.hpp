@@ -52,6 +52,11 @@
 #include <string>
 #include <vector>
 
+namespace engine::core {
+	class ByteReader;
+	class ByteWriter;
+}
+
 namespace engine::ecs {
 
 	class Store;
@@ -191,6 +196,10 @@ namespace engine::ecs {
 		// How many slots hold a value rather than a removal.
 		uint32_t Live = 0;
 
+		// The table's journal stamp for this row's newest change. See
+		// `AttributeTable::ChangedSince`.
+		uint64_t Stamp = 0;
+
 		// Unordered and scanned linearly: an instance carries a handful of
 		// attributes, and the name and revision sit at the front of each slot.
 		std::vector<AttributeSlot> Slots;
@@ -214,6 +223,13 @@ namespace engine::ecs {
 	// @since v0.10
 	class AttributeTable {
 	public:
+		AttributeTable();
+		AttributeTable(const AttributeTable &other);
+		AttributeTable(AttributeTable &&other) noexcept;
+		AttributeTable &operator=(const AttributeTable &other);
+		AttributeTable &operator=(AttributeTable &&other) noexcept;
+		~AttributeTable();
+
 		// The next revision `TakeRevision` hands out. Runtime only, never saved.
 		uint64_t NextRevision = 1;
 
@@ -263,6 +279,30 @@ namespace engine::ecs {
 		// Drops every row. `NextRevision` is left alone.
 		void Clear();
 
+		// **The change journal**, which lets a reader find the rows written
+		// since it last looked without walking the table. Every write, removal
+		// or replaced row stamps its row and notes it here; a reader keeps the
+		// `JournalCursor` it last read and asks `ChangedSince` for what moved
+		// after it. Runtime only, never saved.
+		//
+		// A copied or moved table starts a journal of its own with a new
+		// `JournalId`, so a reader holding a cursor into another table can tell
+		// that the cursor means nothing here and walk the rows once instead.
+		uint64_t JournalId() const {
+			return journalId;
+		}
+
+		// The stamp of the newest change. A later `ChangedSince` with this
+		// cursor lists only rows written after this call.
+		uint64_t JournalCursor() const {
+			return stamp;
+		}
+
+		// Appends to `out` the entity index of every row changed after
+		// `cursor`, once each, in the order of their newest change. Erased rows
+		// are left out. Costs the changes since `cursor`, not the table.
+		void ChangedSince(uint64_t cursor, std::vector<uint32_t> &out) const;
+
 	private:
 		// One entry of the open-addressed index. `Position` is the row's place
 		// in `rows` plus one, so zero marks an empty entry.
@@ -271,13 +311,26 @@ namespace engine::ecs {
 			uint32_t Position = 0;
 		};
 
+		// One journal entry: a row and the stamp it was given.
+		struct Change {
+			uint64_t Stamp = 0;
+			uint32_t Entity = 0;
+		};
+
 		size_t Probe(uint32_t entity) const;
 		AttributeRow &RowFor(uint32_t entity);
 		void Grow();
+		void Touch(AttributeRow &row);
 
 		std::vector<AttributeRow> rows;
 		std::vector<IndexEntry> index; // Power-of-two size, at most half full.
 		size_t values = 0;             // Live slots across every row.
+
+		// Ascending by stamp. An entry whose row now holds a newer stamp is
+		// superseded and is dropped when the journal outgrows the rows.
+		std::vector<Change> journal;
+		uint64_t stamp = 0;
+		uint64_t journalId = 0;
 	};
 
 	// Copies attributes for the supplied visible authority instances only.
@@ -291,6 +344,28 @@ namespace engine::ecs {
 	// and a changed value could repeat its old revision. Unchanged values keep
 	// their revision; changed, added and removed ones get a new one.
 	void CarryAttributeRevisions(const AttributeTable &previous, AttributeTable &incoming);
+
+	// Writes one instance's attribute changes for a replica: every slot of
+	// `row` whose revision is above `after`, removals included, by name as
+	// text. With `after` zero the entry is the whole row instead (live slots
+	// only), marked to replace whatever the reader holds for the instance.
+	// The format is private to this pair; `ReadAttributeChanges` reads it.
+	//
+	// @return The newest revision `row` holds, which a reader of this entry is
+	//         current through. A partial entry with no slot above `after` is
+	//         not written and returns zero; a whole entry is always written,
+	//         and returns zero only for a row with no revisions at all.
+	uint64_t WriteAttributeChanges(core::ByteWriter &writer, const AttributeRow &row, uint64_t after);
+
+	// Reads one entry written by `WriteAttributeChanges` into `entity`'s row.
+	// A value that differs from the one held takes a fresh revision of
+	// `table`, as does a removal of a live value, so a listener polling
+	// revisions hears exactly what changed. A whole-row entry removes every
+	// live value it does not name. With a null `table` the entry is read and
+	// dropped, which keeps a reader in step past a refused row.
+	//
+	// @return `false` when the entry is malformed.
+	bool ReadAttributeChanges(core::ByteReader &reader, AttributeTable *table, uint32_t entity);
 
 	// Reads one attribute.
 	//

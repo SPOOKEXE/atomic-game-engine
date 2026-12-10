@@ -31,7 +31,7 @@ state until v0.19.
 
 | component | size | align | save | raw | pad | wire | hidden | what it is for |
 |---|---|---|---|---|---|---|---|---|
-| `ecs.AttributeTable` | 64 | 8 | yes | . | . | . | yes | Per-world singleton holding every instance attribute a game has set, as one row per entity of slots keyed by interned attribute name, each beside its revision. |
+| `ecs.AttributeTable` | 104 | 8 | yes | . | . | . | yes | Per-world singleton holding every instance attribute a game has set, as one row per entity of slots keyed by interned attribute name, each beside its revision. |
 | `ecs.ClientLocal` | 0 | 1 | . | . | . | . | yes | Viewer-owned provenance for predicted instances; replication and game saves exclude the tagged instance and its descendants, and client mutation is allowed only on predicted rows. |
 | `ecs.DirtyBits` | 8 | 8 | yes | yes | . | . | yes | One row's changed-component bits, one bit per column position in its archetype's sorted set, so marking a write is an index the store already holds. |
 | `ecs.Hierarchy` | 40 | 8 | yes | yes | . | 8 | yes | Parent, first and last child and both sibling links for one instance, which is how the instance tree is stored rather than as a child vector per node. |

@@ -396,6 +396,11 @@ namespace engine::ecs {
 		return IsEntityAlive(*State, entity);
 	}
 
+	Entity Store::LiveAt(uint32_t index) const {
+		if (!State->Directory.Live(index)) return NULL_ENTITY;
+		return EntityId::Pack(index, State->Directory.Generation(index));
+	}
+
 	bool Store::CreateAt(Entity entity) {
 		RequireOwningThread("CreateAt");
 
