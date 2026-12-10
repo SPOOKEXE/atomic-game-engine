@@ -502,9 +502,10 @@ namespace engine::ecs {
 		// have changed: markers, parents and creation move the layout revision,
 		// classes move their mutation version (an escaped class pointer
 		// disables the memo) and class declarations move the class revision.
-		// Direct mapped by entity id; a collision recomputes.
+		// Direct mapped by entity id; a collision recomputes, so it is sized
+		// above a scene of several thousand scripted parts.
 		struct LocalityMemo {
-			static constexpr size_t SLOTS = 4096;
+			static constexpr size_t SLOTS = 16384;
 
 			uint64_t Identity = 0;
 			uint64_t Layout = 0;
