@@ -197,6 +197,18 @@ type Binding = {
 	SyncGroup: string?,
 }
 
+-- What a BlendSpace2D's band weight reads of one point `i` against another
+-- `j` that does not depend on the sample. `AngleIJ` is already scaled by
+-- `ANGLE_SCALE`; an `Opposite` pair turns toward the sample instead.
+type BandPair = {
+	Mean: number,
+	RadialIJ: number,
+	AngleIJ: number,
+	Polar: boolean,
+	Opposite: boolean,
+	LengthSquared: number,
+}
+
 -- A node after compilation: children compiled, clips numbered.
 type Compiled = {
 	Kind: string,
@@ -210,8 +222,9 @@ type Compiled = {
 	ValuesY: { number },
 	Magnitudes: { number },
 	Angles: { number },
-	-- A BlendSpace2D's per-point weights for the sample being evaluated,
-	-- reused across calls.
+		-- A BlendSpace2D's point pairs per point (see `bandPairs`), and its
+	-- per-point weights for the sample being evaluated, reused across calls.
+	Pairs: { { BandPair } },
 	Shares: { number },
 	Cases: { any },
 	Fallback: Compiled?,
@@ -362,6 +375,7 @@ local function blank(kind: string): Compiled
 		ValuesY = {},
 		Magnitudes = {},
 		Angles = {},
+		Pairs = {},
 		Shares = {},
 		Cases = {},
 		Fallback = nil,
@@ -384,6 +398,49 @@ local function finite(value: any): boolean
 end
 
 local compileNode: (Node, Context) -> Compiled
+
+-- An angle in [-pi, pi).
+local function wrap(angle: number): number
+	return (angle + PI) % TAU - PI
+end
+
+-- The sample-independent half of `bandWeight` for every point of a
+-- BlendSpace2D: per point, the other points in order, leaving out a pair
+-- with no length to measure along.
+local function bandPairs(magnitudes: { number }, angles: { number }): { { BandPair } }
+	local all: { { BandPair } } = {}
+	for index = 1, #magnitudes do
+		local mi, ai = magnitudes[index], angles[index]
+		local list: { BandPair } = {}
+		for other = 1, #magnitudes do
+			if other ~= index then
+				local mj = magnitudes[other]
+				local mean = (mi + mj) * 0.5
+				local radialIJ = if mean > 0 then (mj - mi) / mean else 0
+				local polar = mi > 0 and mj > 0
+				local angleIJ = if polar then wrap(angles[other] - ai) else 0
+				local opposite = polar and math.abs(angleIJ) > PI - 1e-6
+				if opposite then
+					angleIJ = PI
+				end
+				angleIJ *= ANGLE_SCALE
+				local lengthSquared = radialIJ * radialIJ + angleIJ * angleIJ
+				if lengthSquared > 0 then
+					table.insert(list, {
+						Mean = mean,
+						RadialIJ = radialIJ,
+						AngleIJ = angleIJ,
+						Polar = polar,
+						Opposite = opposite,
+						LengthSquared = lengthSquared,
+					})
+				end
+			end
+		end
+		all[index] = list
+	end
+	return all
+end
 
 -- The binding indices compiled while `body` runs.
 local function owned(context: Context, body: () -> ()): { number }
@@ -470,6 +527,7 @@ function compileNode(node: Node, context: Context): Compiled
 			table.insert(out.Angles, math.atan2(point.Y, point.X))
 			table.insert(out.Children, compileNode(point.Node, context))
 		end
+		out.Pairs = bandPairs(out.Magnitudes, out.Angles)
 		compileFallback(node, out, context)
 		context.SyncGroup = outer
 	elseif kind == "Select" then
@@ -689,43 +747,28 @@ local function stepMachine(node: Compiled, state: MachineState, parameters: Para
 	return nil
 end
 
--- An angle in [-pi, pi).
-local function wrap(angle: number): number
-	return (angle + PI) % TAU - PI
-end
-
 -- Point `index`'s unnormalised polar gradient-band weight at a sample of
 -- `magnitude` and `angle`: the smallest, over every other point, of how far
 -- the sample still is from that point's side, by radius (relative to the pair's
 -- mean radius) and by angle. A point at the origin has no angle.
 local function bandWeight(node: Compiled, index: number, magnitude: number, angle: number): number
-	local magnitudes, angles = node.Magnitudes, node.Angles
-	local mi, ai = magnitudes[index], angles[index]
+	local mi = node.Magnitudes[index]
+	-- The sample's angle from this point, scaled. Only a polar pair reads it.
+	local sampleAngle = if mi > 0 and magnitude > 0 then wrap(angle - node.Angles[index]) * ANGLE_SCALE else 0
 	local weight = 1
-	for other = 1, #magnitudes do
-		if other ~= index then
-			local mj = magnitudes[other]
-			local mean = (mi + mj) * 0.5
-			local radialIJ = if mean > 0 then (mj - mi) / mean else 0
-			local radialIP = if mean > 0 then (magnitude - mi) / mean else 0
-			local angleIJ, angleIP = 0, 0
-			if mi > 0 and mj > 0 then
-				angleIJ = wrap(angles[other] - ai)
-				if magnitude > 0 then
-					angleIP = wrap(angle - ai)
-				end
-				-- Opposite points: turn toward the sample.
-				if math.abs(angleIJ) > PI - 1e-6 then
-					angleIJ = if angleIP < 0 then -PI else PI
-				end
-			end
-			angleIJ *= ANGLE_SCALE
-			angleIP *= ANGLE_SCALE
-			local lengthSquared = radialIJ * radialIJ + angleIJ * angleIJ
-			if lengthSquared > 0 then
-				weight = math.min(weight, 1 - (radialIP * radialIJ + angleIP * angleIJ) / lengthSquared)
+	for _, pair in node.Pairs[index] do
+		local mean = pair.Mean
+		local radialIP = if mean > 0 then (magnitude - mi) / mean else 0
+		local angleIJ, angleIP = 0, 0
+		if pair.Polar then
+			angleIP = sampleAngle
+			angleIJ = pair.AngleIJ
+			-- Opposite points: turn toward the sample.
+			if pair.Opposite and angleIP < 0 then
+				angleIJ = -angleIJ
 			end
 		end
+		weight = math.min(weight, 1 - (radialIP * pair.RadialIJ + angleIP * angleIJ) / pair.LengthSquared)
 	end
 	return math.max(weight, 0)
 end
