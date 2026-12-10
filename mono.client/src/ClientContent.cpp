@@ -859,6 +859,7 @@ namespace client {
 
 	void
 	Client::RecordGraphReferences(ContentSession &content, std::span<const engine::world::WorldId> worlds) {
+		ENGINE_PROFILE_CAT("content.graph-references", engine::core::ProfileCategory::Assets);
 		std::vector<engine::core::Name> wanted;
 		for (const engine::world::WorldId world : worlds) {
 			if (!world.IsValid()) continue;
