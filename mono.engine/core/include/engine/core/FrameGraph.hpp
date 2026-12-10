@@ -449,6 +449,13 @@ namespace engine::core {
 		// paid only while something is watching.
 		static constexpr size_t MAXIMUM_SPANS = 65536;
 
+		// How many spans a frame may hold before RecordNamed() stops adding a
+		// span per call. Past it a record folds into the earlier one with the
+		// same name and parent, so per-call records (a script's bindings, tens
+		// of thousands a frame in ClothBench) cannot use up the buffer and drop
+		// every scope that opens after them.
+		static constexpr size_t MAXIMUM_RECORDED_SPANS = MAXIMUM_SPANS / 2;
+
 		// Deep enough to reach past the schedule. The first levels are spent
 		// before any real work starts - frame, phase, system - so a smaller
 		// budget records the schedule and throws away the frame.
@@ -634,6 +641,9 @@ namespace engine::core {
 		// the completed call and records it here instead. Unlike ReportNamed(),
 		// the work happened on this frame's owner thread, so it is an ordinary
 		// child whose duration contributes to its parent's self-time arithmetic.
+		// Once the frame holds MAXIMUM_RECORDED_SPANS spans, a repeated name
+		// under the same parent adds its duration to that name's earlier span
+		// instead (the bar then starts at its first call and covers them all).
 		//
 		// @param fallback Stable name used when `name` is empty.
 		// @param name Runtime name copied into frame-owned storage.

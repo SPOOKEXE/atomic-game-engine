@@ -84,6 +84,9 @@ namespace engine::core {
 			// Built during the frame.
 			std::vector<FrameSpan> Building;
 			std::vector<size_t> Open;
+			// RecordNamed() spans opened past MAXIMUM_RECORDED_SPANS, which
+			// later records of the same name fold into. Cleared every frame.
+			std::vector<size_t> FoldTargets;
 			// Logical placement scratch for reported worker hierarchies. Retained
 			// because EndFrame is part of the profiler and must not allocate every
 			// frame in order to describe allocations elsewhere.
@@ -161,6 +164,9 @@ namespace engine::core {
 			size_t HistoryStart = 0;
 			size_t HistoryCount = 0;
 			size_t HistoryNamesDropped = 0;
+			// Spans the collecting thread dropped (span or depth budget, or a
+			// negative duration) in the frames since the window was emptied.
+			size_t HistorySpansDropped = 0;
 
 			// Every retained frame's span readings, in one ring.
 			//
@@ -230,6 +236,7 @@ namespace engine::core {
 			state.HistoryStart = 0;
 			state.HistoryCount = 0;
 			state.HistoryNamesDropped = 0;
+			state.HistorySpansDropped = 0;
 		}
 
 		uint32_t HistoryNameId(State &state, std::string_view name) {
@@ -389,6 +396,26 @@ namespace engine::core {
 				state.BuildingNames[state.BuildingNameCount].assign(name);
 			}
 			return state.BuildingNames[state.BuildingNameCount++];
+		}
+
+		// Past RecordNamed()'s budget, the span this record repeats: the
+		// earlier record past the budget with the same parent, depth, category
+		// and name. Only the last FOLD_LOOK_BACK targets are searched, which
+		// covers the handful of bindings a script loop alternates between.
+		FrameSpan *FoldTarget(State &state, std::string_view name, ProfileCategory category) {
+			constexpr size_t FOLD_LOOK_BACK = 256;
+			const uint32_t parent =
+				state.Open.empty() ? FrameGraph::NO_PARENT : static_cast<uint32_t>(state.Open.back());
+			const size_t count = state.FoldTargets.size();
+			const size_t stop = count > FOLD_LOOK_BACK ? count - FOLD_LOOK_BACK : 0;
+			for (size_t at = count; at > stop; at--) {
+				FrameSpan &span = state.Building[state.FoldTargets[at - 1]];
+				if (span.Parent == parent && span.Depth == state.Depth && span.Category == category &&
+					span.Name == name) {
+					return &span;
+				}
+			}
+			return nullptr;
 		}
 
 		// Nearest-rank from sorted readings. Not interpolated: with thousands of
@@ -601,6 +628,7 @@ namespace engine::core {
 		state.FrameStartNanoseconds = Clock::Nanoseconds();
 		state.Building.clear();
 		state.Open.clear();
+		state.FoldTargets.clear();
 		state.Depth = 0;
 		state.BuildingNameCount = 0;
 		state.DroppedThisFrame.store(0, std::memory_order_relaxed);
@@ -994,6 +1022,7 @@ namespace engine::core {
 		state.PublishedMilliseconds = total;
 		state.PublishedOffThreadDropped = state.OffThreadDroppedThisFrame.load(std::memory_order_relaxed);
 		state.PublishedOwnerDropped = state.OwnerDroppedThisFrame;
+		state.HistorySpansDropped += state.OwnerDroppedThisFrame;
 		state.PublishedDropped = state.PublishedOwnerDropped + state.PublishedOffThreadDropped;
 
 		// **Reported rather than left silent**, which is what `docs/retired/ARCH_REVIEW.md`
@@ -1200,6 +1229,20 @@ namespace engine::core {
 				"WARNING  %zu span names past the %zu tracked were not recorded\n",
 				state.HistoryNamesDropped,
 				MAXIMUM_HISTORY_NAMES
+			);
+			out << line;
+		}
+		// A frame that ran out of span budget lost the spans after it, and its
+		// parents' time then reads as unaccounted. Said here so a truncated
+		// window does not look complete.
+		if (state.HistorySpansDropped > 0) {
+			std::snprintf(
+				line,
+				sizeof(line),
+				"WARNING  %zu spans were dropped on the recording thread (past %zu spans or %u deep)\n",
+				state.HistorySpansDropped,
+				MAXIMUM_SPANS,
+				MAXIMUM_DEPTH
 			);
 			out << line;
 		}
@@ -1578,7 +1621,24 @@ namespace engine::core {
 			return;
 		}
 
-		if (state.Depth >= MAXIMUM_DEPTH || state.Building.size() >= MAXIMUM_SPANS) {
+		if (state.Depth >= MAXIMUM_DEPTH) {
+			state.DroppedThisFrame.fetch_add(1, std::memory_order_relaxed);
+			state.OwnerDroppedThisFrame++;
+			return;
+		}
+
+		// Past the budget a repeated name adds to its earlier span instead of
+		// taking a new one, so per-call records cannot fill the buffer and drop
+		// the scopes that open after them. The folded bar starts at its first
+		// call and lasts as long as all of them.
+		const bool folding = state.Building.size() >= MAXIMUM_RECORDED_SPANS;
+		if (folding) {
+			if (FrameSpan *target = FoldTarget(state, name.empty() ? fallback : name, category)) {
+				target->Milliseconds += milliseconds;
+				return;
+			}
+		}
+		if (state.Building.size() >= MAXIMUM_SPANS) {
 			state.DroppedThisFrame.fetch_add(1, std::memory_order_relaxed);
 			state.OwnerDroppedThisFrame++;
 			return;
@@ -1592,6 +1652,9 @@ namespace engine::core {
 		}
 
 		Pop(index);
+		if (folding) {
+			state.FoldTargets.push_back(index);
+		}
 		FrameSpan &span = state.Building[index];
 		span.Milliseconds = milliseconds;
 		span.StartMilliseconds = std::max(0.0f, span.StartMilliseconds - milliseconds);

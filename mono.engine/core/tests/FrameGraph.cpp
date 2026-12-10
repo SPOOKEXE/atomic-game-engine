@@ -465,6 +465,25 @@ TEST_CASE("a snapshot uses nearest-rank percentiles for unsorted span readings",
 	REQUIRE(maximum == 10.0f);
 }
 
+TEST_CASE("a snapshot says when frames lost spans to the budget", "[framegraph]") {
+	const auto path = std::filesystem::temp_directory_path() / "atomic-framegraph-dropped.txt";
+	std::filesystem::remove(path);
+
+	{
+		Collecting collecting;
+		FrameGraph::BeginFrame();
+		for (size_t span = 0; span < FrameGraph::MAXIMUM_SPANS + 3; span++) {
+			FrameGraph::Scope scope("filler", ProfileCategory::Engine);
+		}
+		FrameGraph::EndFrame();
+
+		REQUIRE(FrameGraph::WriteSnapshot(path));
+	}
+
+	const std::string text = ReadAndRemove(path);
+	REQUIRE(text.find("WARNING  3 spans were dropped") != std::string::npos);
+}
+
 TEST_CASE("a snapshot with nothing retained refuses rather than writing an empty file", "[framegraph]") {
 	FrameGraph::SetEnabled(false);
 
@@ -527,6 +546,40 @@ TEST_CASE("a completed synchronous record stays part of its parent", "[framegrap
 	CHECK(spans[1].Milliseconds == 2.5f);
 	CHECK(spans[0].SelfMilliseconds >= 0.0f);
 	CHECK(spans[0].SelfMilliseconds < spans[0].Milliseconds);
+}
+
+TEST_CASE("a flood of records cannot drop the scopes after it", "[framegraph]") {
+	// A script loop calling two bindings far more often than the buffer holds.
+	// The scope that opens afterwards must still be recorded, and the calls past
+	// the budget fold into their own name's bar rather than vanishing.
+	Collecting collecting;
+	constexpr size_t CALLS = FrameGraph::MAXIMUM_SPANS;
+
+	FrameGraph::BeginFrame();
+	{
+		FrameGraph::Scope script("script beat", ProfileCategory::Script);
+		for (size_t call = 0; call < CALLS; call++) {
+			const std::string_view name = call % 2 == 0 ? "luau.__index" : "luau.__sub";
+			FrameGraph::RecordNamed("binding", name, ProfileCategory::Script, 0.001f);
+		}
+	}
+	{
+		FrameGraph::Scope cloth("deform.cloth", ProfileCategory::Simulation);
+	}
+	FrameGraph::EndFrame();
+
+	const auto &spans = FrameGraph::Spans();
+	CHECK(spans.size() < FrameGraph::MAXIMUM_RECORDED_SPANS + 8);
+	CHECK(spans.back().Name == "deform.cloth");
+	CHECK(FrameGraph::Dropped() == 0);
+
+	double recorded = 0.0;
+	for (const auto &span : spans) {
+		if (span.Name == "luau.__index" || span.Name == "luau.__sub") {
+			recorded += span.Milliseconds;
+		}
+	}
+	CHECK(recorded > static_cast<double>(CALLS) * 0.001 * 0.99);
 }
 
 TEST_CASE("a reported child does not make its parent's self time negative", "[framegraph]") {
