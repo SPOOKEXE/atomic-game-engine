@@ -116,14 +116,14 @@ void main() {
 	#ifdef SURFACE_LIT
 	// Normal alpha 1/3: a real normal on a pixel deferred lighting leaves alone.
 	outNormal = vec4(o.Normal * 0.5 + 0.5, 1.0 / 3.0);
-	outEmissive = vec4(ContentGrade(ShadeAuthored(o), gl_FragCoord.xy, effect, i.Time), clamp(o.User, 0.0, 1.0));
+	outEmissive = vec4(ContentGrade(ShadeAuthored(o), CapturePixel(gl_FragCoord.xy, lighting.Mirror.w), effect, i.Time), clamp(o.User, 0.0, 1.0));
 	#else
 	outNormal = vec4(o.Normal * 0.5 + 0.5, 1.0);
 	outEmissive = vec4(o.Emissive, 0.0);
 	if (effect > 0.5) {
 		// A graded surface is shaded here and handed on as final colour.
 		outNormal.a = 1.0 / 3.0;
-		outEmissive = vec4(ContentGrade(ShadeAuthored(o), gl_FragCoord.xy, effect, i.Time), 0.0);
+		outEmissive = vec4(ContentGrade(ShadeAuthored(o), CapturePixel(gl_FragCoord.xy, lighting.Mirror.w), effect, i.Time), 0.0);
 	}
 	#endif
 	outObjectId = inLabels.x;
@@ -131,6 +131,6 @@ void main() {
 	outPartId = inLabels.z;
 	outMeshUv = inTexCoord;
 #else
-	outColour = vec4(Encode(ContentGrade(ShadeAuthored(o), gl_FragCoord.xy, ContentEffectOf(inAppearance), i.Time)), o.Alpha);
+	outColour = vec4(Encode(ContentGrade(ShadeAuthored(o), CapturePixel(gl_FragCoord.xy, lighting.Mirror.w), ContentEffectOf(inAppearance), i.Time)), o.Alpha);
 #endif
 }

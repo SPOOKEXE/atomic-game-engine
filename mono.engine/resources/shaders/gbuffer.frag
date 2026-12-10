@@ -110,7 +110,7 @@ void main() {
 		float lambert = max(dot(normal, -normalize(lighting.Direction.xyz)), 0.0);
 		vec3 lit = albedo * (lighting.Ambient.rgb + lighting.Direct.rgb * lambert) + emissive;
 		outNormal.a = 1.0 / 3.0;
-		outEmissive = vec4(ContentGrade(lit, gl_FragCoord.xy, effect, lighting.Mirror.y), 0.0);
+		outEmissive = vec4(ContentGrade(lit, CapturePixel(gl_FragCoord.xy, lighting.Mirror.w), effect, lighting.Mirror.y), 0.0);
 	}
 	outObjectId = inLabels.x;
 	outSemanticId = inLabels.y;

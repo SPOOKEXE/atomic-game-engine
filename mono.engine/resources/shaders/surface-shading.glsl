@@ -164,13 +164,20 @@ layout(set = 3, binding = 0) uniform Lighting {
 // Where `uv`, over a mirror's own picture, lies in `surfaceMap`. A picture in
 // an atlas cell is clamped half a texel inside its rectangle, so filtering
 // never reads the cell beside it: what clamp-to-edge gives a whole texture.
+// The position within the cell is rounded to the nearest 1/256 texel, the
+// sampler's precision, before the cell's corner is added, so the sum is
+// exact in fp32 and the filter weights match those of the picture in a
+// texture of its own.
 vec2 SurfaceMapUv(vec2 uv) {
 	vec4 rect = lighting.SurfaceRect;
 	if (rect == vec4(0.0, 0.0, 1.0, 1.0)) {
 		return uv;
 	}
-	vec2 texel = 0.5 / vec2(textureSize(surfaceMap, 0));
-	return clamp(rect.xy + uv * rect.zw, rect.xy + texel, rect.xy + rect.zw - texel);
+	vec2 page = vec2(textureSize(surfaceMap, 0));
+	vec2 cell = rect.zw * page;
+	vec2 texels = clamp(uv * cell, vec2(0.5), cell - 0.5);
+	texels = floor(texels * 256.0 + 0.5) / 256.0;
+	return (rect.xy * page + texels) / page;
 }
 
 float PackedPbrValue(vec2 uv, float channel) {
@@ -488,7 +495,7 @@ void shadeSurface() {
 	vec3 lit = ambient + direct + diffuse * LocalLight(normal) + emissive;
 	lit = mix(lit, lighting.FogColour.rgb, FogFactor());
 	// The surface's own grade. A pane's image keeps the camera's effect below.
-	lit = ContentGrade(lit, gl_FragCoord.xy, ContentEffectOf(inAppearance), lighting.Mirror.y);
+	lit = ContentGrade(lit, CapturePixel(gl_FragCoord.xy, lighting.Mirror.w), ContentEffectOf(inAppearance), lighting.Mirror.y);
 
 	// **A portal pane reads the sub-render by screen position**, which is the
 	// whole of CodeParade's `portal.frag` and the reason the recursive pass can
@@ -541,7 +548,7 @@ void shadeSurface() {
 	}
 
 	if (lighting.Flags.z > 1.5 && lighting.Flags.z < 2.5 && onPane) {
-		vec2 portalUv = gl_FragCoord.xy / vec2(textureSize(surfaceMap, 0));
+		vec2 portalUv = CapturePixel(gl_FragCoord.xy, lighting.Mirror.w) / vec2(textureSize(surfaceMap, 0));
 
 		// **Untinted, unlike the mirror below, because a hole is not glass.**
 		// A coloured mirror is a real thing and multiplying its image by the
@@ -609,7 +616,7 @@ void shadeSurface() {
 	float thickness = max(lighting.Transmission.y, 0.0);
 	float refractionScale = (1.0 - 1.0 / ior) * 0.08;
 	vec2 sourceSize = vec2(textureSize(refractionImage, 0));
-	vec2 screenUv = gl_FragCoord.xy / max(sourceSize, vec2(1.0));
+	vec2 screenUv = CapturePixel(gl_FragCoord.xy, lighting.Mirror.w) / max(sourceSize, vec2(1.0));
 	vec2 offset = normal.xy * (refractionScale * transmission / max(abs(normal.z), 0.2));
 	if (thickness > 0.0) {
 		vec3 incident = normalize(inWorldPosition - lighting.Eye.xyz);

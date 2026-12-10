@@ -103,5 +103,5 @@ void main() {
 		colour = inColour.rgb * mappedColour * mix(vec3(1.0), inSurfaceColour, materialAlpha);
 	}
 	vec3 fogged = mix(colour, lighting.FogColour.rgb, FogFactor());
-	outColour = vec4(ContentGrade(fogged, gl_FragCoord.xy, ContentEffectOf(inAppearance), lighting.Mirror.y), alpha);
+	outColour = vec4(ContentGrade(fogged, CapturePixel(gl_FragCoord.xy, lighting.Mirror.w), ContentEffectOf(inAppearance), lighting.Mirror.y), alpha);
 }

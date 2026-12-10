@@ -132,7 +132,9 @@ namespace engine::render {
 
 		// x: which `scene::SurfaceEffect` the projected image goes through.
 		// y: the animation clock, for the effects that move.
-		// z: encode radiance for a display attachment. w: unused.
+		// z: encode radiance for a display attachment. w: the corner of the
+		// capture atlas cell being drawn into, as x + y * 4096, which
+		// `CapturePixel` takes off the fragment's position; zero elsewhere.
 		//
 		// **A field of its own rather than the spare lanes in `Surface` or
 		// `Flipbook`.** Both of those are rewritten wholesale per submesh by

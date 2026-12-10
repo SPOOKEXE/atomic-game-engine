@@ -204,8 +204,12 @@ namespace engine::render {
 			return false;
 		};
 		// Everything one capture draws, into an open pass whose viewport is
-		// already its rectangle.
-		const auto drawCapture = [&](const SurfaceCaptureEntry &entry, SDL_GPURenderPass *pass) {
+		// already its rectangle. `cornerX`, `cornerY` is where that rectangle
+		// starts in the target, for the shaders that read pixel positions.
+		const auto drawCapture = [&](const SurfaceCaptureEntry &entry,
+									 SDL_GPURenderPass *pass,
+									 uint32_t cornerX = 0,
+									 uint32_t cornerY = 0) {
 			if (!OrderCaptureTransparency(
 					State->SceneInstances,
 					State->SceneOrder,
@@ -219,7 +223,8 @@ namespace engine::render {
 			const uint32_t filter = Request.Surfaces[entry.Source].TagFilter;
 			const FrameUniforms frame{entry.Matrices.ViewProjection, LightViewProjection, glm::mat4{1}};
 			SDL_PushGPUVertexUniformData(Command, 0, &frame, sizeof(frame));
-			const auto lighting = LightingAt(entry.Frame.Position, 0, 1);
+			auto lighting = LightingAt(entry.Frame.Position, 0, 1);
+			lighting.Mirror.w = float(cornerX + cornerY * 4096);
 			const graph::Frustum frustum = graph::Frustum::FromViewProjection(entry.Matrices.ViewProjection);
 			if (cullWorld) {
 				CullCaptureSlots(worldBounds, frustum, worldMask);
@@ -519,7 +524,7 @@ namespace engine::render {
 			SDL_SetGPUViewport(pass, &viewport);
 			SDL_SetGPUScissor(pass, &scissor);
 			PrimeScenePass(pass, SceneLights, WorldColourTarget::Hdr);
-			if (!drawCapture(entry, pass)) {
+			if (!drawCapture(entry, pass, x, y)) {
 				return false;
 			}
 			finishCapture(entry);

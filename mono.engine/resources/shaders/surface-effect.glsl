@@ -159,6 +159,15 @@ float ContentEffectOf(uint appearance) {
 	return float((appearance >> 24u) & 0x7u);
 }
 
+// A fragment's pixel in the picture being drawn. A capture drawn into a cell
+// of an atlas page carries the cell's corner in `Mirror.w` as x + y * 4096
+// (exact in fp32 up to a 4096 page), so screen-space patterns and fetches
+// land where they would in a texture of the capture's own; zero elsewhere.
+vec2 CapturePixel(vec2 fragment, float origin) {
+	float y = floor(origin / 4096.0);
+	return fragment - vec2(origin - y * 4096.0, y);
+}
+
 // Grades content's own final colour at a fragment. Scanlines and grain run in
 // screen space, at the density a pane has on a 1080-line screen, so every
 // graded part, particle and cloud in a frame lines up. Content has no frame of
