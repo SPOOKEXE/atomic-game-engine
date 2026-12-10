@@ -2185,6 +2185,10 @@ namespace engine::render {
 		//
 		// @param triangles Added to, rather than set - `DrawSlots` takes the
 		//        frame's running total the same way.
+		// @param firstVertex Where the runs' vertices start in `RibbonBuffer`,
+		//        for captures that share one upload of several faced copies.
+		// @param captureCorner A capture atlas cell's corner, as `DrawParticles`
+		//        takes it.
 		// @return How many draw calls were issued.
 		uint32_t DrawRibbons(
 			SDL_GPUCommandBuffer *command,
@@ -2194,7 +2198,9 @@ namespace engine::render {
 			std::span<const effects::RibbonRun> runs,
 			uint64_t &triangles,
 			WorldColourTarget target = WorldColourTarget::Display,
-			TransparentLayerPhase layer = TransparentLayerPhase::None
+			TransparentLayerPhase layer = TransparentLayerPhase::None,
+			uint32_t firstVertex = 0,
+			float captureCorner = 0.0f
 		);
 
 		// --- the device-resident pool -----------------------------------------

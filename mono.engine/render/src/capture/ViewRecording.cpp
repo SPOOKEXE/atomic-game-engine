@@ -1176,11 +1176,11 @@ namespace engine::render {
 		// with many mirrors.
 		size_t liveCount = 0;
 		const uint32_t allocationsBefore = State->SurfaceAllocationsThisFrame();
-		// Weather and ribbons are drawn per capture outside its render pass, so
-		// each of them keeps every capture in a texture of its own.
+		// Capture weather runs compute passes over a whole capture texture
+		// after its render pass (`RecordCaptureWeather`), so while it shows,
+		// every capture keeps a texture of its own.
 		AtlasCaptures = sharedCaptures && MirrorFormat == Impl::CAPTURE_ATLAS_FORMAT &&
-						Request.RibbonRuns.empty() && !CaptureWeatherVisible(Owner.CurrentLighting()) &&
-						State->EnsureCaptureClearPipeline();
+						!CaptureWeatherVisible(Owner.CurrentLighting()) && State->EnsureCaptureClearPipeline();
 		if (!sharedCaptures) {
 			// The one-texture-per-slot path cannot write an atlas cell.
 			State->ReleaseSurfaceAtlas(bank);

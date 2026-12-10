@@ -20,8 +20,10 @@ layout(set = 3, binding = 0) uniform Material {
 	// draws its gradient flat, which is a visible strip rather than nothing -
 	// the missing-texture rule the mesh and particle paths both follow.
 	// y: wrap V as well as U for a tiled face Texture.
-	// z, w: unused, named so the struct's size is stated.
+	// z: the run's grade. w: the clock its grain moves on.
 	vec4 Flags;
+	// x: a capture atlas cell's corner; always zero on the main view's layers.
+	vec4 Capture;
 } material;
 
 layout(location = 0) out vec4 outColour;

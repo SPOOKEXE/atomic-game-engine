@@ -1116,6 +1116,8 @@ namespace engine::render {
 		// shader declares on backends that validate uniform ranges.
 		struct RibbonMaterial {
 			glm::vec4 Flags;
+			// x: a capture atlas cell's corner, packed for `CapturePixel`.
+			glm::vec4 Capture;
 		};
 
 		// Whether two batches can be drawn as one call.
@@ -2436,7 +2438,9 @@ namespace engine::render {
 		std::span<const effects::RibbonRun> runs,
 		uint64_t &triangles,
 		WorldColourTarget target,
-		TransparentLayerPhase layer
+		TransparentLayerPhase layer,
+		uint32_t firstVertex,
+		float captureCorner
 	) {
 		auto *selectedPipeline = target == WorldColourTarget::Hdr ? HdrRibbonPipeline : RibbonPipeline;
 		auto *selectedAdditive =
@@ -2459,7 +2463,7 @@ namespace engine::render {
 
 		SDL_GPUBufferBinding vertexBinding{};
 		vertexBinding.buffer = RibbonBuffer;
-		vertexBinding.offset = 0;
+		vertexBinding.offset = firstVertex * static_cast<uint32_t>(sizeof(effects::RibbonVertex));
 		SDL_BindGPUVertexBuffers(pass, 0, &vertexBinding, 1);
 
 		uint32_t draws = 0;
@@ -2507,6 +2511,7 @@ namespace engine::render {
 					static_cast<float>(run.Effect),
 					static_cast<float>(std::fmod(AnimationSeconds, 1000.0))
 				};
+				material.Capture = glm::vec4{captureCorner, 0.0f, 0.0f, 0.0f};
 				SDL_PushGPUFragmentUniformData(command, 0, &material, sizeof(material));
 
 				// The fallback is bound rather than the sampler left unbound, for

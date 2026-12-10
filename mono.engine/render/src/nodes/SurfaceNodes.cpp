@@ -200,11 +200,13 @@ namespace engine::render {
 		};
 		// Everything one capture draws, into an open pass whose viewport is
 		// already its rectangle. `cornerX`, `cornerY` is where that rectangle
-		// starts in the target, for the shaders that read pixel positions.
+		// starts in the target, for the shaders that read pixel positions, and
+		// `ribbonFirst` where its faced ribbon vertices start in the buffer.
 		const auto drawCapture = [&](const SurfaceCaptureEntry &entry,
 									 SDL_GPURenderPass *pass,
 									 uint32_t cornerX = 0,
-									 uint32_t cornerY = 0) {
+									 uint32_t cornerY = 0,
+									 uint32_t ribbonFirst = 0) {
 			if (!OrderCaptureTransparency(
 					State->SceneInstances,
 					State->SceneOrder,
@@ -492,7 +494,10 @@ namespace engine::render {
 					entry.Frame,
 					Request.RibbonRuns,
 					Result.Triangles,
-					WorldColourTarget::Hdr
+					WorldColourTarget::Hdr,
+					TransparentLayerPhase::None,
+					ribbonFirst,
+					lighting.Mirror.w
 				);
 			}
 			drawInterface(true);
@@ -519,13 +524,14 @@ namespace engine::render {
 		const auto captureInto = [&](const SurfaceCaptureEntry &entry,
 									 SDL_GPURenderPass *pass,
 									 uint32_t x,
-									 uint32_t y) {
+									 uint32_t y,
+									 uint32_t ribbonFirst) {
 			const SDL_GPUViewport viewport{float(x), float(y), float(entry.Width), float(entry.Height), 0, 1};
 			const SDL_Rect scissor{int(x), int(y), int(entry.Width), int(entry.Height)};
 			SDL_SetGPUViewport(pass, &viewport);
 			SDL_SetGPUScissor(pass, &scissor);
 			PrimeScenePass(pass, SceneLights, WorldColourTarget::Hdr);
-			if (!drawCapture(entry, pass, x, y)) {
+			if (!drawCapture(entry, pass, x, y, ribbonFirst)) {
 				return false;
 			}
 			finishCapture(entry);
@@ -564,6 +570,14 @@ namespace engine::render {
 		// in `Postorder`, which is what lets one mirror target per level and
 		// slot serve every parent in turn.
 		const auto captureAlone = [&](const SurfaceCaptureEntry &entry) {
+			if (RibbonCount > 0) {
+				if (!effects::FaceRibbonVertices(
+						Request.RibbonVertices, Request.RibbonRuns, entry.Frame.Position, bank.CaptureRibbons
+					) ||
+					!uploadRibbons(bank.CaptureRibbons)) {
+					return false;
+				}
+			}
 			if (entry.Depth == 1 && bank.Surfaces[entry.Slot].Atlas) {
 				const CaptureCells::Cell &cell = *bank.Surfaces[entry.Slot].Atlas;
 				const SDL_Rect cleared{int(cell.X), int(cell.Y), int(entry.Width), int(entry.Height)};
@@ -571,7 +585,7 @@ namespace engine::render {
 				if (pass == nullptr) {
 					return false;
 				}
-				const bool drawn = captureInto(entry, pass, cell.X, cell.Y);
+				const bool drawn = captureInto(entry, pass, cell.X, cell.Y, 0);
 				SDL_EndGPURenderPass(pass);
 				return drawn;
 			}
@@ -597,14 +611,6 @@ namespace engine::render {
 				}
 				colour = mirror->Colour;
 				depth = mirror->Depth;
-			}
-			if (RibbonCount > 0) {
-				if (!effects::FaceRibbonVertices(
-						Request.RibbonVertices, Request.RibbonRuns, entry.Frame.Position, bank.CaptureRibbons
-					) ||
-					!uploadRibbons(bank.CaptureRibbons)) {
-					return false;
-				}
 			}
 			const SDL_GPUViewport viewport{0, 0, float(entry.Width), float(entry.Height), 0, 1};
 			auto *pass = OpenScenePass(
@@ -640,7 +646,10 @@ namespace engine::render {
 		// A deeper capture's mirror target is reused by the next root's
 		// subtree, so a root with deeper captures is drawn right after them,
 		// in `Postorder`; a root with none waits for the page pass its cell
-		// shares with other such roots.
+		// shares with other such roots. Ribbons face each capture's eye, so a
+		// page pass draws from one upload of every one of its captures' faced
+		// copies, and a page whose copies would pass `RIBBON_BATCH_VERTICES`
+		// takes several passes.
 		static thread_local std::vector<uint16_t> rootOrder;
 		static thread_local std::vector<SDL_Rect> cleared;
 		std::array<bool, scene::MAX_SURFACES> parents{};
@@ -673,15 +682,32 @@ namespace engine::render {
 		std::stable_sort(rootOrder.begin(), rootOrder.end(), [&](uint16_t left, uint16_t right) {
 			return pageOf(left) < pageOf(right);
 		});
+		constexpr size_t RIBBON_BATCH_VERTICES = size_t(1) << 18;
+		const size_t ribbonVertices = RibbonCount > 0 ? Request.RibbonVertices.size() : 0;
+		const size_t batchLimit = ribbonVertices > 0 ? std::max<size_t>(1, RIBBON_BATCH_VERTICES / ribbonVertices)
+													 : rootOrder.size();
+		static thread_local std::vector<effects::RibbonVertex> batchRibbons;
 		for (size_t begin = 0; begin < rootOrder.size();) {
 			const uint32_t page = pageOf(rootOrder[begin]);
 			size_t end = begin;
 			cleared.clear();
-			while (end < rootOrder.size() && pageOf(rootOrder[end]) == page) {
+			batchRibbons.clear();
+			while (end < rootOrder.size() && pageOf(rootOrder[end]) == page && end - begin < batchLimit) {
 				const auto &entry = captures.Entries[rootOrder[end]];
 				const CaptureCells::Cell &cell = *bank.Surfaces[entry.Slot].Atlas;
 				cleared.push_back({int(cell.X), int(cell.Y), int(entry.Width), int(entry.Height)});
+				if (ribbonVertices > 0) {
+					if (!effects::FaceRibbonVertices(
+							Request.RibbonVertices, Request.RibbonRuns, entry.Frame.Position, bank.CaptureRibbons
+						)) {
+						return false;
+					}
+					batchRibbons.insert(batchRibbons.end(), bank.CaptureRibbons.begin(), bank.CaptureRibbons.end());
+				}
 				++end;
+			}
+			if (!uploadRibbons(batchRibbons)) {
+				return false;
 			}
 			auto *pass = openPage(bank.RootPages[page], cleared);
 			if (pass == nullptr) {
@@ -690,7 +716,8 @@ namespace engine::render {
 			for (size_t at = begin; at < end; ++at) {
 				const auto &entry = captures.Entries[rootOrder[at]];
 				const CaptureCells::Cell &cell = *bank.Surfaces[entry.Slot].Atlas;
-				if (!captureInto(entry, pass, cell.X, cell.Y)) {
+				const auto ribbonFirst = uint32_t((at - begin) * ribbonVertices);
+				if (!captureInto(entry, pass, cell.X, cell.Y, ribbonFirst)) {
 					SDL_EndGPURenderPass(pass);
 					return false;
 				}
