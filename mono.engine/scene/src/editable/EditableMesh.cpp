@@ -151,7 +151,38 @@ namespace engine::scene {
 			changes = {mesh.Revision, mesh.Revision, streams, first, end};
 		}
 
+		// The vertex streams a whole replacement rewrites when it keeps the
+		// vertex count, triangles, colours, skin, welds and channel presence,
+		// so a consumer can patch them as it would a SetEditableVertexStream()
+		// write. Zero when anything else changed and the replacement is a
+		// rebuild.
+		uint16_t ReplacedStreams(const EditableMesh &mesh, const EditableMeshGeometry &geometry) {
+			if (mesh.Positions.size() != geometry.Positions.size() || !mesh.Welds.empty() ||
+				mesh.Indices != geometry.Indices || mesh.Colours != geometry.Colours ||
+				mesh.Alphas != geometry.Alphas || mesh.Joints != geometry.Joints ||
+				mesh.Weights != geometry.Weights)
+				return 0;
+			uint16_t streams = 0;
+			if (mesh.Positions != geometry.Positions)
+				streams |= EditableStreamBit(EditableVertexStream::Position);
+			if (mesh.Normals != geometry.Normals) streams |= EditableStreamBit(EditableVertexStream::Normal);
+			if (mesh.UVs != geometry.UVs) streams |= EditableStreamBit(EditableVertexStream::UV);
+			for (size_t channel = 0; channel < EDITABLE_ATTRIBUTE_CHANNELS; channel++) {
+				const auto &before = mesh.Attributes[channel];
+				const auto &after = geometry.Attributes[channel];
+				if (before.empty() != after.empty()) return 0;
+				if (before != after)
+					streams |= EditableStreamBit(
+						static_cast<EditableVertexStream>(
+							static_cast<uint8_t>(EditableVertexStream::Attribute0) + channel
+						)
+					);
+			}
+			return streams;
+		}
+
 		void ApplyPreparedEditableMesh(EditableMesh &mesh, PreparedEditableMesh &prepared) noexcept {
+			const uint16_t streams = ReplacedStreams(mesh, prepared.Geometry);
 			static_assert(std::is_nothrow_swappable_v<std::vector<core::Vector3>>);
 			static_assert(std::is_nothrow_swappable_v<std::vector<core::Vector2>>);
 			static_assert(std::is_nothrow_swappable_v<std::vector<core::Color3>>);
@@ -170,6 +201,7 @@ namespace engine::scene {
 			mesh.Welds.clear();
 			mesh.Signature = prepared.Signature;
 			++mesh.Revision;
+			if (streams != 0) NoteStreams(mesh, streams, 0, static_cast<uint32_t>(mesh.Positions.size()));
 			prepared.Valid = false;
 		}
 

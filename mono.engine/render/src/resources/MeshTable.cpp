@@ -167,7 +167,10 @@ namespace engine::render {
 			}
 			if (PackedVertexBuffer != nullptr) gpu::ReleaseBuffer(Device, PackedVertexBuffer);
 			if (AttributeBuffer != nullptr) gpu::ReleaseBuffer(Device, AttributeBuffer);
+			if (Staging != nullptr) gpu::ReleaseTransferBuffer(Device, Staging);
 		}
+		Staging = nullptr;
+		StagingCapacity = 0;
 		AttributeBuffer = nullptr;
 		AttributeCapacity = 0;
 		AttributeRowCapacity = 0;
@@ -794,19 +797,28 @@ namespace engine::render {
 		const size_t vertexBytes = vertexCount * sizeof(assets::MeshVertex);
 		const size_t indexBytes = indexCount * sizeof(uint32_t);
 
-		SDL_GPUTransferBufferCreateInfo transferInfo{};
-		transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-		transferInfo.size = static_cast<uint32_t>(vertexBytes + indexBytes + packedBytes);
-
-		SDL_GPUTransferBuffer *transfer = gpu::CreateTransferBuffer(Device, &transferInfo);
+		const size_t uploadBytes = vertexBytes + indexBytes + packedBytes;
+		if (Staging == nullptr || uploadBytes > StagingCapacity) {
+			if (Staging != nullptr) gpu::ReleaseTransferBuffer(Device, Staging);
+			size_t capacity = StagingCapacity == 0 ? uploadBytes : StagingCapacity;
+			while (capacity < uploadBytes)
+				capacity *= 2;
+			SDL_GPUTransferBufferCreateInfo transferInfo{};
+			transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+			transferInfo.size = static_cast<uint32_t>(capacity);
+			Staging = gpu::CreateTransferBuffer(Device, &transferInfo);
+			StagingCapacity = Staging == nullptr ? 0 : capacity;
+		}
+		SDL_GPUTransferBuffer *transfer = Staging;
 		if (transfer == nullptr) {
 			ENGINE_ERROR("mesh table: transfer buffer: {}", SDL_GetError());
 			return false;
 		}
 
 		// The spans laid end to end, vertices then indices, so one transfer
-		// buffer carries a frame's worth of scattered edits.
-		auto *mapped = static_cast<uint8_t *>(SDL_MapGPUTransferBuffer(Device, transfer, false));
+		// buffer carries a frame's worth of scattered edits. Cycled, so a
+		// staging buffer an earlier frame's copy still reads is not written.
+		auto *mapped = static_cast<uint8_t *>(SDL_MapGPUTransferBuffer(Device, transfer, true));
 		size_t written = 0;
 		for (const Span &span : DirtyVertices) {
 			const size_t bytes = span.Count * sizeof(assets::MeshVertex);
@@ -827,7 +839,6 @@ namespace engine::render {
 		SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(command);
 		if (copy == nullptr) {
 			ENGINE_ERROR("mesh table: begin copy pass: {}", SDL_GetError());
-			gpu::ReleaseTransferBuffer(Device, transfer);
 			return false;
 		}
 
@@ -879,7 +890,6 @@ namespace engine::render {
 
 		const bool attributesUploaded = !AttributesPending() || UploadAttributes(copy);
 		SDL_EndGPUCopyPass(copy);
-		gpu::ReleaseTransferBuffer(Device, transfer);
 		if (!attributesUploaded) return false;
 
 		DirtyVertices.clear();

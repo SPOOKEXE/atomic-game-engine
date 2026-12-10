@@ -29,6 +29,7 @@ struct SDL_GPUBuffer;
 struct SDL_GPUCommandBuffer;
 struct SDL_GPUCopyPass;
 struct SDL_GPUDevice;
+struct SDL_GPUTransferBuffer;
 
 namespace engine::render {
 
@@ -509,6 +510,12 @@ namespace engine::render {
 		SDL_GPUBuffer *VertexBuffer = nullptr;
 		SDL_GPUBuffer *IndexBuffer = nullptr;
 		SDL_GPUBuffer *PackedVertexBuffer = nullptr;
+		// The upload staging buffer, kept between uploads and mapped with
+		// cycling: creating one per upload cost up to 2.5 ms a frame in
+		// ClothBench, where every deformed mesh is resent each frame. Grown
+		// geometrically to the largest upload seen.
+		SDL_GPUTransferBuffer *Staging = nullptr;
+		size_t StagingCapacity = 0;
 
 		// What is on the device, so a growth is a re-create rather than a
 		// re-create every time.

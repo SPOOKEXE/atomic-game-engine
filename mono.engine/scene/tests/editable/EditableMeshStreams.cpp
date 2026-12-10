@@ -197,6 +197,46 @@ TEST_CASE("colour, weld and new channel writes are not vertex patches", "[scene]
 	CHECK(store.Get<scene::EditableMesh>(mesh)->Welds.empty());
 }
 
+TEST_CASE("a replacement that only moves vertices records a patchable revision", "[scene][editablemesh]") {
+	// Cloth drawn with its particle spheres replaces its whole mesh every
+	// frame. When the triangles and colours stay, that is a vertex patch.
+	Store store("streams.replace");
+	const Entity mesh = MakeStrip(store, 5);
+	const scene::EditableMesh before = *store.Get<scene::EditableMesh>(mesh);
+
+	scene::EditableMeshGeometry moved;
+	moved.Positions = before.Positions;
+	moved.Normals = before.Normals;
+	moved.UVs = before.UVs;
+	moved.Colours = before.Colours;
+	moved.Alphas = before.Alphas;
+	moved.Indices = before.Indices;
+	moved.Joints = before.Joints;
+	moved.Weights = before.Weights;
+	moved.Attributes = before.Attributes;
+	moved.Positions[3] = {7, 8, 9};
+	REQUIRE(scene::ReplaceEditableMesh(store, mesh, moved) == scene::EditableMeshCommit::Applied);
+	const auto *held = store.Get<scene::EditableMesh>(mesh);
+	CHECK(held->StreamChanges.Covers(before.Revision, held->Revision));
+	CHECK(held->StreamChanges.Streams == scene::EditableStreamBit(Stream::Position));
+	CHECK(held->StreamChanges.First == 0);
+	CHECK(held->StreamChanges.End == 5);
+
+	// A colour change regroups draw runs, so it is a rebuild.
+	const uint32_t seen = held->Revision;
+	moved.Colours[1] = {0, 1, 0};
+	REQUIRE(scene::ReplaceEditableMesh(store, mesh, moved) == scene::EditableMeshCommit::Applied);
+	held = store.Get<scene::EditableMesh>(mesh);
+	CHECK_FALSE(held->StreamChanges.Covers(seen, held->Revision));
+
+	// So is a new triangle list.
+	const uint32_t recoloured = held->Revision;
+	moved.Indices.resize(3);
+	REQUIRE(scene::ReplaceEditableMesh(store, mesh, moved) == scene::EditableMeshCommit::Applied);
+	held = store.Get<scene::EditableMesh>(mesh);
+	CHECK_FALSE(held->StreamChanges.Covers(recoloured, held->Revision));
+}
+
 TEST_CASE("recalculated normals are area weighted and shared across a welded seam", "[scene][editablemesh]") {
 	Store store("streams.normals");
 	constexpr uint32_t rings = 8;
