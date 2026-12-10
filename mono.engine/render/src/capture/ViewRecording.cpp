@@ -55,6 +55,24 @@ namespace engine::render {
 			});
 		}
 
+		// Drops each skin range `available` joint frames cannot hold, moves a kept
+		// one by `jointBase`, and says whether any row draws authored LOD or a skin.
+		uint8_t ValidateSceneRows(std::span<scene::DrawInstance> rows, size_t available, uint32_t jointBase) {
+			uint8_t flags = 0;
+			for (scene::DrawInstance &instance : rows) {
+				const uint64_t end = static_cast<uint64_t>(instance.SkinFirst) + instance.SkinCount;
+				if (instance.SkinCount == 0 || end > available) {
+					instance.SkinFirst = 0;
+					instance.SkinCount = 0;
+				} else {
+					instance.SkinFirst += jointBase;
+					flags |= ViewRecording::SCENE_ROWS_SKINNED;
+				}
+				if (instance.LodStrategyMode != scene::LodStrategy::None && instance.LodLevels >= 2)
+					flags |= ViewRecording::SCENE_ROWS_AUTHORED_LOD;
+			}
+			return flags;
+		}
 	}
 
 	bool ViewRecording::UploadCloudDensity() {
@@ -1361,8 +1379,42 @@ namespace engine::render {
 		// Joining them before the plan is what drew two rooms on top of each
 		// other until v0.14, and is why `foreign` is its own argument.
 		{
+			// One pass copies this world's rows, drops a skin range its palette
+			// cannot hold, and notes whether any row draws authored LOD or a
+			// skin, so packing can skip those walks for a scene with neither.
+			// Split across the pool: at 100,000 rows the serial copy and check
+			// cost 3 to 4 ms of memory traffic.
 			ENGINE_PROFILE_CAT("copy scene instances", core::ProfileCategory::Render);
-			State->SceneInstances.assign(instances.begin(), instances.end());
+			constexpr size_t COPY_GRAIN = 4096;
+			constexpr size_t COPY_PARALLEL_MINIMUM = 16'384;
+			const size_t rows = instances.size();
+			const size_t ranges = (rows + COPY_GRAIN - 1) / COPY_GRAIN;
+			State->SceneInstances.resize(rows);
+			State->SceneRangeFlags.assign(ranges, 0);
+			const size_t joints = Request.JointFrames.size();
+			parallel::Jobs::For(
+				ranges,
+				1,
+				[&](size_t firstRange, size_t endRange) {
+					for (size_t range = firstRange; range < endRange; range++) {
+						const size_t begin = range * COPY_GRAIN;
+						const size_t end = std::min(rows, begin + COPY_GRAIN);
+						std::copy(
+							instances.begin() + static_cast<ptrdiff_t>(begin),
+							instances.begin() + static_cast<ptrdiff_t>(end),
+							State->SceneInstances.begin() + static_cast<ptrdiff_t>(begin)
+						);
+						State->SceneRangeFlags[range] = ValidateSceneRows(
+							std::span(State->SceneInstances).subspan(begin, end - begin), joints, 0
+						);
+					}
+				},
+				rows < COPY_PARALLEL_MINIMUM ? std::numeric_limits<size_t>::max() : 2
+			);
+			SceneRowFlags = 0;
+			for (const uint8_t flags : State->SceneRangeFlags) {
+				SceneRowFlags |= flags;
+			}
 			State->SceneJointFrames.assign(Request.JointFrames.begin(), Request.JointFrames.end());
 			// Throat riders are drawn once, at their apparent place in the lens.
 			State->WormholeRiderSphereCount = PlaceWormholeRiders(
@@ -1383,18 +1435,11 @@ namespace engine::render {
 				Request.ForeignJointFrames.begin(),
 				Request.ForeignJointFrames.end()
 			);
-			for (uint32_t index = 0; index < State->SceneInstances.size(); index++) {
-				scene::DrawInstance &instance = State->SceneInstances[index];
-				const size_t available =
-					index < ownCount ? Request.JointFrames.size() : Request.ForeignJointFrames.size();
-				const uint64_t end = static_cast<uint64_t>(instance.SkinFirst) + instance.SkinCount;
-				if (instance.SkinCount == 0 || end > available) {
-					instance.SkinFirst = 0;
-					instance.SkinCount = 0;
-				} else if (index >= ownCount) {
-					instance.SkinFirst += foreignJointBase;
-				}
-			}
+			SceneRowFlags |= ValidateSceneRows(
+				std::span(State->SceneInstances).subspan(ownCount),
+				Request.ForeignJointFrames.size(),
+				foreignJointBase
+			);
 		}
 
 		// **Every range the three scene passes submit, from one call.** The

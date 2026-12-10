@@ -483,7 +483,7 @@ namespace engine::render {
 			}
 		}
 
-		{
+		if ((SceneRowFlags & SCENE_ROWS_AUTHORED_LOD) != 0) {
 			ENGINE_PROFILE_CAT("build authored lod", core::ProfileCategory::Render);
 			const auto instanceAt = [&](uint32_t slot) -> const scene::DrawInstance & {
 				if (slot < ownCount) {
@@ -713,15 +713,22 @@ namespace engine::render {
 					target.SkinOffsets[residentSlot] = instance.SkinFirst;
 				}
 			};
-			for (uint32_t drawSlot = 0; drawSlot < ownCount; drawSlot++) {
-				assignSkin(drawSlot, State->SceneInstances[State->SceneOrder[drawSlot]]);
-			}
-			for (uint32_t drawSlot = ownCount; drawSlot < sceneCount; drawSlot++) {
-				assignSkin(drawSlot, State->SceneInstances[drawSlot]);
-			}
-			uint64_t skinOffsetSignature = scene::MixSignature(1, target.SkinOffsets.size());
-			for (const uint32_t offset : target.SkinOffsets) {
-				skinOffsetSignature = scene::MixSignature(skinOffsetSignature, offset);
+			// With no skinned row and no deformed part every offset stays empty,
+			// which its own signature seed says without walking the slots.
+			const bool anySkin = (SceneRowFlags & SCENE_ROWS_SKINNED) != 0 ||
+								 (State->MeshDeform && State->MeshDeform->HasDeformed());
+			uint64_t skinOffsetSignature = scene::MixSignature(2, target.SkinOffsets.size());
+			if (anySkin) {
+				for (uint32_t drawSlot = 0; drawSlot < ownCount; drawSlot++) {
+					assignSkin(drawSlot, State->SceneInstances[State->SceneOrder[drawSlot]]);
+				}
+				for (uint32_t drawSlot = ownCount; drawSlot < sceneCount; drawSlot++) {
+					assignSkin(drawSlot, State->SceneInstances[drawSlot]);
+				}
+				skinOffsetSignature = scene::MixSignature(1, target.SkinOffsets.size());
+				for (const uint32_t offset : target.SkinOffsets) {
+					skinOffsetSignature = scene::MixSignature(skinOffsetSignature, offset);
+				}
 			}
 			target.SkinOffsetsDirty = target.SkinOffsetsDirty || !target.SkinOffsetsReady ||
 									  target.SkinOffsetSignature != skinOffsetSignature;

@@ -1474,6 +1474,8 @@ namespace engine::render {
 		// it can reuse their resident slots instead of resolving and packing each
 		// visible instance a second time.
 		std::vector<uint32_t> SceneSlotOfSource;
+		// Per copy range `ViewRecording::SceneRowFlags`, folded after the parallel copy.
+		std::vector<uint8_t> SceneRangeFlags;
 		// The target whose own-world metadata still occupies the shared slot
 		// arrays. A repeated single-target view can retain that dense prefix.
 		size_t PackedMetadataTarget = std::numeric_limits<size_t>::max();

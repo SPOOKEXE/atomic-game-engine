@@ -1684,6 +1684,10 @@ namespace engine::render {
 		return 0x80000000u | entry.Record;
 	}
 
+	bool MeshDeformStage::HasDeformed() const {
+		return !Held->Entries.empty();
+	}
+
 	SDL_GPUBuffer *MeshDeformStage::DrawBuffer() const {
 		return Held->Draw.Handle;
 	}

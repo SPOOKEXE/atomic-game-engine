@@ -226,6 +226,10 @@ namespace engine::render {
 		scene::ScenePlan Plan;
 		uint32_t OwnCount = 0;
 		uint32_t SceneCount = 0;
+		// Whether any scene row, own or foreign, draws a skin or authored LOD.
+		static constexpr uint8_t SCENE_ROWS_SKINNED = 1;
+		static constexpr uint8_t SCENE_ROWS_AUTHORED_LOD = 2;
+		uint8_t SceneRowFlags = 0;
 		size_t SceneOpaque = 0;
 		uint32_t SceneTransparent = 0;
 		uint32_t SceneReflected = 0;

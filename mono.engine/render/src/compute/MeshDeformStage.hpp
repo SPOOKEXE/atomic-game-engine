@@ -64,6 +64,9 @@ namespace engine::render {
 		// deformed vertices for that part drawing `mesh`.
 		uint32_t SkinWord(core::Name world, uint64_t source, const MeshEntry &mesh) const;
 
+		// Whether any part holds deformed vertices, so `SkinWord` can answer other than ~0.
+		bool HasDeformed() const;
+
 		// The frame's deformed draw buffer, or null before any part was deformed.
 		SDL_GPUBuffer *DrawBuffer() const;
 
