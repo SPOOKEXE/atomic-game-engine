@@ -1421,12 +1421,16 @@ namespace engine::scene {
 		// `InstanceClass` rows: a create, destroy, reparent or snapshot write
 		// advances one of their mutation epochs, and a load or apply changes the
 		// store's identity. A relocation that leaves both columns alone (a
-		// component added elsewhere) keeps the answer.
+		// component added elsewhere) keeps the answer. A `ServiceOf` answer
+		// depends only on the roots of its class, so it carries the store's
+		// `RootRevision` instead of the column epochs when the store has one:
+		// a part made and parented under `Workspace` keeps it.
 		struct TreeStamp {
 			uint64_t Store = 0;
 			uint64_t Parents = 0;
 			uint64_t Classes = 0;
 			uint64_t ClassRevision = 0;
+			uint64_t Roots = 0;
 
 			bool operator==(const TreeStamp &) const = default;
 		};
@@ -1447,7 +1451,12 @@ namespace engine::scene {
 
 		// The stamp for `store` now, or nullopt when a mutable pointer to
 		// either column has escaped and a write may have gone unrecorded.
-		std::optional<TreeStamp> StampOf(const Store &store) {
+		// `parent` null asks for the roots of `klass` only.
+		std::optional<TreeStamp> StampOf(const Store &store, Entity parent, ClassId klass) {
+			if (parent == NULL_ENTITY) {
+				if (const uint64_t roots = store.RootRevision(klass); roots != 0)
+					return TreeStamp{store.Identity(), 0, 0, Classes::Revision(), roots};
+			}
 			const ecs::ComponentId parents = ecs::Components::Of<ecs::Hierarchy>();
 			const ecs::ComponentId classes = ecs::Components::Of<ecs::InstanceClass>();
 			if (store.ComponentMutationEscaped(parents) || store.ComponentMutationEscaped(classes))
@@ -1470,7 +1479,7 @@ namespace engine::scene {
 		// Runs `find` unless this thread already answered the same question
 		// while the tree stood still.
 		template <class Find> Entity Remembered(const Store &store, Entity parent, ClassId klass, Find &&find) {
-			const std::optional<TreeStamp> stamp = StampOf(store);
+			const std::optional<TreeStamp> stamp = StampOf(store, parent, klass);
 			if (!stamp) return find();
 			ServiceLookup &slot = SlotFor(*stamp, parent, klass);
 			if (slot.Stamp == *stamp && slot.Parent == parent.Id && slot.Class == klass.Index)

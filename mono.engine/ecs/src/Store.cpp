@@ -1338,6 +1338,20 @@ namespace engine::ecs {
 		return State->LayoutRevision;
 	}
 
+	uint64_t Store::RootRevision(ClassId klass) const {
+		const ComponentId parents = Components::Assigned<Hierarchy>();
+		const ComponentId classes = Components::Assigned<InstanceClass>();
+		const StoreState::RootTracking &roots = State->Roots;
+		if (ComponentMutationEscaped(parents) || ComponentMutationEscaped(classes) ||
+			ComponentMutationVersion(parents) != roots.SeenParents ||
+			ComponentMutationVersion(classes) != roots.SeenClasses)
+			return 0;
+		const uint64_t byClass =
+			klass.IsValid() && klass.Index < roots.ByClass.size() ? roots.ByClass[klass.Index] : 0;
+		// Both terms only increase, so the sum repeats only while each does.
+		return roots.Unattributed + byClass;
+	}
+
 	uint64_t Store::ComponentMutationVersion(ComponentId id) const {
 		return id.IsValid() && id.Index < State->ComponentMutations.size()
 				   ? State->ComponentMutations[id.Index].Version

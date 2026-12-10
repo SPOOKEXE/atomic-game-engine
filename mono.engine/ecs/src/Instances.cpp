@@ -728,6 +728,10 @@ namespace engine::ecs {
 
 		const EntityId key = EntityId::Of(entity);
 
+		// A new instance is parentless until somebody parents it.
+		const RootWriteScope scope(state);
+		MarkRootChanged(state, id);
+
 		// Straight into the class's archetype rather than one component at a
 		// time. Adding them one by one would walk the entity through every
 		// intermediate table on the way, creating each of them.
@@ -1151,6 +1155,11 @@ namespace engine::ecs {
 			}
 			PrepareReparent(state);
 		}
+		// From here to the end only this function writes the tree. Joining or
+		// leaving the parentless set is a root change for the instance's class.
+		const RootWriteScope scope(state);
+		if (leaving == NULL_ENTITY || parent == NULL_ENTITY) MarkRootChanged(state, ClassOf(state, instance));
+
 		// An unobserved store has no dirty marks to publish.
 		Hierarchy *moving =
 			state.Watched.empty() ? const_cast<Hierarchy *>(node) : MutableNodeOf(state, instance);

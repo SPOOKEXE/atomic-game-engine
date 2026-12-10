@@ -2297,6 +2297,20 @@ namespace engine::ecs {
 		// @return A counter that only increases within this store.
 		uint64_t LayoutRevision() const;
 
+		// Which parentless instances are `klass` or derive from it. Advances
+		// when one is made, destroyed or moved to or from the root, and on any
+		// `Hierarchy` or `InstanceClass` write the store cannot attribute to a
+		// class (a snapshot apply, a clone, a typed write). Creating and
+		// parenting a part leaves `Workspace`'s revision still. A caller keeps
+		// a root lookup while this and `Identity` both repeat.
+		//
+		// @param klass The class asked about.
+		// @return A counter that only increases within this store, or zero
+		//         while an unattributed write is pending or a mutable pointer
+		//         to either column has escaped; compare the columns' mutation
+		//         versions then.
+		uint64_t RootRevision(ClassId klass) const;
+
 		// --- snapshots -----------------------------------------------------
 
 		// Writes the whole world: entities, tables, resources, names, clock.

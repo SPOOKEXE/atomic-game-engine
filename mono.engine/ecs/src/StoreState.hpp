@@ -354,6 +354,21 @@ namespace engine::ecs {
 		std::array<RootLookup, 4> RootLookups{};
 		uint8_t NextRootLookup = 0;
 
+		// What `Store::RootRevision` reads. `ByClass[c]` counts parentless
+		// instances of `c` or a class derived from it made, destroyed or moved
+		// to or from the root. Only `RootWriteScope` writes are attributed to a
+		// class; any other `Hierarchy` or `InstanceClass` write (a snapshot
+		// apply, a clone, a typed `Set`) leaves the columns' versions apart from
+		// `Seen*`, and the next scope folds it into `Unattributed`, which every
+		// class's revision includes.
+		struct RootTracking {
+			std::vector<uint64_t> ByClass;
+			uint64_t Unattributed = 1;
+			uint64_t SeenParents = 0;
+			uint64_t SeenClasses = 0;
+		};
+		RootTracking Roots;
+
 		// Active authored deletion, scoped to its synchronous removal callbacks.
 		struct NestedDestroy {
 			Entity Subject;
@@ -533,6 +548,26 @@ namespace engine::ecs {
 	// @return A live handle carrying no components and occupying no row, or
 	//         NULL_ENTITY when that range has issued every index it owns.
 	Entity CreateEntity(StoreState &state, EntityRange range = EntityRange::Authoritative);
+
+	// Brackets a tree write whose root changes are attributed by
+	// `MarkRootChanged`. Opening folds any unattributed write since the last
+	// scope into `RootTracking::Unattributed`; closing records the columns'
+	// versions as seen. No caller code may run inside one.
+	class RootWriteScope {
+	  public:
+		explicit RootWriteScope(StoreState &state);
+		~RootWriteScope();
+		RootWriteScope(const RootWriteScope &) = delete;
+		RootWriteScope &operator=(const RootWriteScope &) = delete;
+
+	  private:
+		StoreState &State;
+	};
+
+	// Advances the root revision of `id` and every class it derives from.
+	// Called inside a `RootWriteScope` when an instance of `id` joins or
+	// leaves the parentless set.
+	void MarkRootChanged(StoreState &state, ClassId id);
 
 	// Frees an entity's row, its name and its directory slot.
 	//

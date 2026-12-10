@@ -3,6 +3,7 @@
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/ChangeChannel.hpp>
+#include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Time.hpp>
 
@@ -284,6 +285,34 @@ namespace engine::ecs {
 		}
 	}
 
+	namespace {
+		uint64_t MutationVersionOf(const StoreState &state, ComponentId id) {
+			return id.IsValid() && id.Index < state.ComponentMutations.size()
+					   ? state.ComponentMutations[id.Index].Version
+					   : 0;
+		}
+	}
+
+	RootWriteScope::RootWriteScope(StoreState &state) : State(state) {
+		StoreState::RootTracking &roots = state.Roots;
+		if (MutationVersionOf(state, Components::Assigned<Hierarchy>()) != roots.SeenParents ||
+			MutationVersionOf(state, Components::Assigned<InstanceClass>()) != roots.SeenClasses)
+			roots.Unattributed++;
+	}
+
+	RootWriteScope::~RootWriteScope() {
+		State.Roots.SeenParents = MutationVersionOf(State, Components::Assigned<Hierarchy>());
+		State.Roots.SeenClasses = MutationVersionOf(State, Components::Assigned<InstanceClass>());
+	}
+
+	void MarkRootChanged(StoreState &state, ClassId id) {
+		std::vector<uint64_t> &byClass = state.Roots.ByClass;
+		for (const ClassId ancestor : Classes::Describe(id).Ancestry) {
+			if (byClass.size() <= ancestor.Index) byClass.resize(static_cast<size_t>(ancestor.Index) + 1);
+			byClass[ancestor.Index]++;
+		}
+	}
+
 	void DestroyEntity(StoreState &state, Entity entity) {
 		const EntityId id = EntityId::Of(entity);
 		if (!state.Directory.Alive(id.Index, id.Generation)) {
@@ -309,7 +338,22 @@ namespace engine::ecs {
 		// pin it.
 		DropAttributes(state, entity);
 
-		Vacate(state, *state.Directory.Locate(id.Index));
+		// An instance's row leaving moves the tree columns inside a scope, so
+		// only a parentless one counts as a root change.
+		const auto *node =
+			static_cast<const Hierarchy *>(GetComponent(state, entity, Components::Assigned<Hierarchy>()));
+		if (node != nullptr) {
+			const RootWriteScope scope(state);
+			if (node->Parent == NULL_ENTITY) {
+				const auto *declared = static_cast<const InstanceClass *>(
+					GetComponent(state, entity, Components::Assigned<InstanceClass>())
+				);
+				if (declared != nullptr) MarkRootChanged(state, declared->Class);
+			}
+			Vacate(state, *state.Directory.Locate(id.Index));
+		} else {
+			Vacate(state, *state.Directory.Locate(id.Index));
+		}
 
 		const auto named = state.NamesByIndex.find(id.Index);
 		if (named != state.NamesByIndex.end()) {

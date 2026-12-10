@@ -8,6 +8,7 @@
 // old game would get a duplicate holding none of their scene - and the first
 // symptom would be a script resolving the empty one.
 
+#include <engine/core/Bytes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Instance.hpp>
@@ -1359,6 +1360,66 @@ TEST_CASE(
 	CHECK(WorkspaceOf(play) == NULL_ENTITY);
 	CHECK(engine::scene::TerrainInstanceOf(play) == NULL_ENTITY);
 	CHECK(WorkspaceOf(edit) == editWorkspace);
+}
+
+TEST_CASE(
+	"a remembered root service survives parts made and parented but not a change to its roots",
+	"[scene][services][service-lookup]"
+) {
+	services_test::Ready();
+	const auto workspace = Classes::Find(Name("Workspace"));
+	const auto lighting = Classes::Find(Name("Lighting"));
+	const auto folder = Classes::Find(Name("Folder"));
+	const auto part = Classes::Find(Name("Part"));
+	Store store("services.lookup.roots");
+	const Entity world = InstallServices(store);
+	const Entity lit = engine::scene::ServiceOf(store, lighting);
+	REQUIRE(lit != NULL_ENTITY);
+	REQUIRE(WorkspaceOf(store) == world);
+
+	// A part made, parented deep and destroyed leaves no root of either class.
+	const uint64_t before = store.RootRevision(workspace);
+	REQUIRE(before != 0);
+	const Entity holder = store.CreateInstance(folder, "Holder");
+	REQUIRE(store.SetParent(holder, world));
+	for (int repeat = 0; repeat < 3; repeat++) {
+		const Entity block = store.CreateInstance(part, "Block");
+		REQUIRE(store.SetParent(block, holder));
+		CHECK(WorkspaceOf(store) == world);
+		store.DestroyInstance(block);
+	}
+	CHECK(store.RootRevision(workspace) == before);
+	CHECK(engine::scene::ServiceOf(store, lighting) == lit);
+
+	// A new root of the class moves it, and so does one moved to the root.
+	const Entity spare = store.CreateInstance(workspace, "Spare");
+	CHECK(store.RootRevision(workspace) != before);
+	CHECK(WorkspaceOf(store) == world);
+	store.DestroyInstance(world);
+	CHECK(WorkspaceOf(store) == spare);
+	const Entity shelf = store.CreateInstance(folder, "Shelf");
+	REQUIRE(store.SetParent(spare, shelf));
+	CHECK(WorkspaceOf(store) == NULL_ENTITY);
+	REQUIRE(store.SetParent(spare, NULL_ENTITY));
+	CHECK(WorkspaceOf(store) == spare);
+
+	// A root whose class is rewritten becomes the service.
+	store.DestroyInstance(lit);
+	CHECK(engine::scene::ServiceOf(store, lighting) == NULL_ENTITY);
+	const Entity loose = store.CreateInstance(folder, "Loose");
+	CHECK(engine::scene::ServiceOf(store, lighting) == NULL_ENTITY);
+	store.Set(loose, engine::ecs::InstanceClass{lighting});
+	CHECK(engine::scene::ServiceOf(store, lighting) == loose);
+
+	// A snapshot applied over the world brings back what it held.
+	engine::core::ByteWriter writer;
+	REQUIRE(store.Save(writer));
+	const std::vector<std::byte> saved(writer.Bytes().begin(), writer.Bytes().end());
+	store.DestroyInstance(loose);
+	CHECK(engine::scene::ServiceOf(store, lighting) == NULL_ENTITY);
+	engine::core::ByteReader reader(saved);
+	REQUIRE(store.Apply(reader, engine::ecs::ApplyMode::Authoritative));
+	CHECK(engine::scene::ServiceOf(store, lighting) == loose);
 }
 
 TEST_CASE(
