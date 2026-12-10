@@ -413,6 +413,11 @@ namespace engine::render {
 				gpu::ReleaseTexture(gpu, static_cast<SDL_GPUTexture *>(layer.Target));
 		}
 		GroupLayers.clear();
+		for (const SpareGroupTarget &spare : SpareGroupTargets) {
+			gpu::ReleaseTexture(gpu, static_cast<SDL_GPUTexture *>(spare.Target));
+		}
+		SpareGroupTargets.clear();
+		GroupFrame = 0;
 		Targets.Clear();
 		PendingTargetWrites.clear();
 		DirectTargetRanges.clear();
@@ -1506,14 +1511,32 @@ namespace engine::render {
 	}
 
 	bool InterfacePass::PrepareGroups(void *commandBuffer) {
+		ENGINE_PROFILE_CAT("interface groups", core::ProfileCategory::Render);
 		constexpr size_t maximumGroups = 8;
 		constexpr uint64_t maximumBytes = 64ull * 1024 * 1024;
 		auto *gpu = static_cast<SDL_GPUDevice *>(Device);
+		// Last frame's group targets are parked as spares; each group below takes
+		// one of its size back, and its render pass cycles it, so a target still
+		// read by a frame in flight is not overwritten.
+		GroupFrame++;
 		for (const GroupLayer &layer : GroupLayers) {
-			if (layer.Target != nullptr)
-				gpu::ReleaseTexture(gpu, static_cast<SDL_GPUTexture *>(layer.Target));
+			if (layer.Target == nullptr) continue;
+			SpareGroupTargets.push_back(
+				SpareGroupTarget{
+					layer.Target,
+					static_cast<uint32_t>(layer.Pixels.X),
+					static_cast<uint32_t>(layer.Pixels.Y),
+					SwapchainFormat,
+					GroupFrame,
+				}
+			);
 		}
 		GroupLayers.clear();
+		std::erase_if(SpareGroupTargets, [&](const SpareGroupTarget &spare) {
+			if (spare.Parked + SPARE_GROUP_FRAMES >= GroupFrame) return false;
+			gpu::ReleaseTexture(gpu, static_cast<SDL_GPUTexture *>(spare.Target));
+			return true;
+		});
 		if (Pending.Operations.empty() || Canvas.X <= 0.0f || Canvas.Y <= 0.0f) return true;
 		// Groups retain their source commands when the shared composite geometry
 		// cannot be prepared. Returning success lets Record use that direct path
@@ -1588,15 +1611,29 @@ namespace engine::render {
 				);
 				continue;
 			}
-			SDL_GPUTextureCreateInfo texture{};
-			texture.type = SDL_GPU_TEXTURETYPE_2D;
-			texture.format = static_cast<SDL_GPUTextureFormat>(SwapchainFormat);
-			texture.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-			texture.width = width;
-			texture.height = height;
-			texture.layer_count_or_depth = 1;
-			texture.num_levels = 1;
-			auto *target = gpu::CreateTexture(gpu, &texture);
+			SDL_GPUTexture *target = nullptr;
+			// The most recently parked spare first: it is the likeliest match.
+			for (size_t at = SpareGroupTargets.size(); at-- > 0;) {
+				const SpareGroupTarget &spare = SpareGroupTargets[at];
+				if (spare.Width != width || spare.Height != height || spare.Format != SwapchainFormat) {
+					continue;
+				}
+				target = static_cast<SDL_GPUTexture *>(spare.Target);
+				SpareGroupTargets[at] = SpareGroupTargets.back();
+				SpareGroupTargets.pop_back();
+				break;
+			}
+			if (target == nullptr) {
+				SDL_GPUTextureCreateInfo texture{};
+				texture.type = SDL_GPU_TEXTURETYPE_2D;
+				texture.format = static_cast<SDL_GPUTextureFormat>(SwapchainFormat);
+				texture.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+				texture.width = width;
+				texture.height = height;
+				texture.layer_count_or_depth = 1;
+				texture.num_levels = 1;
+				target = gpu::CreateTexture(gpu, &texture);
+			}
 			if (target == nullptr) continue;
 			SDL_GPUColorTargetInfo colour{};
 			colour.texture = target;

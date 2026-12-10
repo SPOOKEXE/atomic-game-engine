@@ -521,6 +521,20 @@ namespace engine::render {
 			void *Target = nullptr;
 		};
 		std::vector<GroupLayer> GroupLayers;
+		// A group target no layer holds this frame, kept for a later group of the
+		// same size and format instead of creating a texture each frame.
+		struct SpareGroupTarget {
+			void *Target = nullptr;
+			uint32_t Width = 0;
+			uint32_t Height = 0;
+			uint32_t Format = 0;
+			uint64_t Parked = 0;
+		};
+		// How many group preparations a spare waits unused before it is freed.
+		static constexpr uint64_t SPARE_GROUP_FRAMES = 120;
+		std::vector<SpareGroupTarget> SpareGroupTargets;
+		// Counts `PrepareGroups` calls, for aging `SpareGroupTargets`.
+		uint64_t GroupFrame = 0;
 
 		struct ResolvedImage {
 			core::Name Name;
