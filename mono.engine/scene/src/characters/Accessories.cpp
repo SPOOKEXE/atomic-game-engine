@@ -20,9 +20,22 @@ namespace engine::scene {
 			return std::isfinite(frame.Position.X) && std::isfinite(frame.Position.Y) &&
 				   std::isfinite(frame.Position.Z) && std::isfinite(norm) && std::abs(norm - 1) < .001f;
 		}
+		// The accessory's first child named "Handle", when it is a part. Asked
+		// for every accessory every frame, so the names are interned once.
 		Entity Handle(const ecs::Store &store, Entity accessory) {
-			const Entity handle = store.FindFirstChild(accessory, "Handle");
-			return store.IsA(handle, ecs::Classes::Find(core::Name("BasePart"))) ? handle : NULL_ENTITY;
+			static const core::Name HANDLE("Handle");
+			static const core::Name BASE_PART("BasePart");
+			Entity handle = NULL_ENTITY;
+			const ecs::Hierarchy *node = store.Get<ecs::Hierarchy>(accessory);
+			for (Entity child = node != nullptr ? node->FirstChild : NULL_ENTITY; child != NULL_ENTITY;) {
+				if (store.InstanceNameOf(child) == HANDLE) {
+					handle = child;
+					break;
+				}
+				const ecs::Hierarchy *link = store.Get<ecs::Hierarchy>(child);
+				child = link != nullptr ? link->NextSibling : NULL_ENTITY;
+			}
+			return store.IsA(handle, ecs::Classes::Find(BASE_PART)) ? handle : NULL_ENTITY;
 		}
 		// The limb row a character attachment sits at: on the root itself, or on
 		// a limb's part, following that limb's bone.
@@ -91,7 +104,9 @@ namespace engine::scene {
 			return matches == 1;
 		}
 		void Carry(ecs::Store &store, Entity accessory, const Accessory &points, const CharacterLimb &limb) {
-			const Entity handle = Handle(store, accessory);
+			// The binding names its handle's attachment, so its parent is the
+			// handle `Bound` checked.
+			const Entity handle = store.ParentOf(points.HandleAttachment);
 			const auto *old = store.Get<Accessory>(accessory);
 			if (!old || old->HandleAttachment != points.HandleAttachment ||
 				old->CharacterAttachment != points.CharacterAttachment)

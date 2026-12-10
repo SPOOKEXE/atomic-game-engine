@@ -1928,7 +1928,8 @@ namespace engine::scene {
 		// `PlayerGui` and what a script puts in it - and the answer for
 		// everything else is found by reaching a root that is not a player,
 		// which is the ordinary case and costs the same walk either way.
-		const ClassId player = Classes::Find(core::Name("Player"));
+		static const core::Name PLAYER("Player");
+		const ClassId player = Classes::Find(PLAYER);
 		if (!player.IsValid()) {
 			return NULL_ENTITY;
 		}
