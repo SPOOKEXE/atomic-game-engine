@@ -1245,6 +1245,11 @@ namespace engine::render {
 				gpu::ReleaseTexture(device, spare.Colour);
 				gpu::ReleaseTexture(device, spare.Depth);
 			}
+			for (const Impl::SpareSurface &spare : bank.SpareSurfaces) {
+				gpu::ReleaseTexture(device, spare.Texture[0]);
+				gpu::ReleaseTexture(device, spare.Texture[1]);
+				gpu::ReleaseTexture(device, spare.Depth);
+			}
 		}
 		State->SurfaceBanks.clear();
 		// Its destructor releases the cubes, lens tables and sampler, so it goes

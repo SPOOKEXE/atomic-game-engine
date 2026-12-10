@@ -3216,7 +3216,7 @@ namespace engine::render {
 		// at one level several times, each sized to that pane's footprint in a
 		// different parent, so the slot's size alternates within the frame; a
 		// spare of the asked size is taken back instead of creating textures.
-		// `Parked` is the bank's `MirrorFrame` when it was last set aside.
+		// `Parked` is the bank's `SpareFrame` when it was last set aside.
 		struct SpareMirror {
 			SDL_GPUTexture *Colour = nullptr;
 			SDL_GPUTexture *Depth = nullptr;
@@ -3226,9 +3226,22 @@ namespace engine::render {
 			uint64_t Parked = 0;
 		};
 
-		// How many of a bank's frames a spare mirror target waits unused before
-		// `ReleaseStaleMirrors` frees it.
-		static constexpr uint64_t SPARE_MIRROR_FRAMES = 120;
+		// A surface slot's colour pair and depth set aside by `EnsureSurface`
+		// on a resize, for whichever slot next asks for that size: the facets
+		// of a turning mirror ball trade the same few footprint sizes every
+		// frame. `Parked` as for `SpareMirror`.
+		struct SpareSurface {
+			SDL_GPUTexture *Texture[2] = {nullptr, nullptr};
+			SDL_GPUTexture *Depth = nullptr;
+			SDL_GPUTextureFormat Format = SDL_GPU_TEXTUREFORMAT_INVALID;
+			uint32_t Width = 0;
+			uint32_t Height = 0;
+			uint64_t Parked = 0;
+		};
+
+		// How many of a bank's frames a spare target waits unused before
+		// `ReleaseStaleSpares` frees it.
+		static constexpr uint64_t SPARE_TARGET_FRAMES = 120;
 
 		// One portal mouth-side's light-field capture, rendered against a lit void
 		// from a stand-in eye in that receiving half-space.
@@ -3260,11 +3273,13 @@ namespace engine::render {
 			// recursive mirrors costs one empty vector per viewport.
 			std::vector<MirrorLevel> Mirrors;
 
-			// Mirror textures not held by any slot now, any size; see `SpareMirror`.
+			// Textures not held by any slot now, any size; see `SpareMirror`
+			// and `SpareSurface`.
 			std::vector<SpareMirror> SpareMirrors;
+			std::vector<SpareSurface> SpareSurfaces;
 
-			// Counts the frames this bank was drawn, for aging `SpareMirrors`.
-			uint64_t MirrorFrame = 0;
+			// Counts the frames this bank was drawn, for aging the spares.
+			uint64_t SpareFrame = 0;
 
 			// What the last frame drawn into this bank reached, which is what an
 			// automatic depth reads.
@@ -3379,9 +3394,9 @@ namespace engine::render {
 			SDL_GPUTextureFormat format
 		);
 
-		// Starts a frame of `bank`'s mirror targets: counts the frame and frees
-		// the spare targets no slot has taken for `SPARE_MIRROR_FRAMES` frames.
-		void ReleaseStaleMirrors(SurfaceBank &bank);
+		// Starts a frame of `bank`'s spare targets: counts the frame and frees
+		// the spares no slot has taken for `SPARE_TARGET_FRAMES` frames.
+		void ReleaseStaleSpares(SurfaceBank &bank);
 
 		// One opaque white texel, bound wherever a real texture is missing.
 		//

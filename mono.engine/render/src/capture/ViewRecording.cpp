@@ -1733,7 +1733,7 @@ namespace engine::render {
 				target.Ready = false;
 			}
 		}
-		State->ReleaseStaleMirrors(bank);
+		State->ReleaseStaleSpares(bank);
 
 		// --- view targets ---------------------------------------------------
 

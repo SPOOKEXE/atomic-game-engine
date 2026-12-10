@@ -1267,7 +1267,8 @@ namespace engine::render {
 			return false;
 		}
 
-		SurfaceSlotState &state = SurfacesAt(viewport).Surfaces[index];
+		SurfaceBank &bank = SurfacesAt(viewport);
+		SurfaceSlotState &state = bank.Surfaces[index];
 
 		if (state.Texture[0] != nullptr && width == state.Width && height == state.Height &&
 			format == state.Format) {
@@ -1281,6 +1282,60 @@ namespace engine::render {
 
 		if (!EnsureSurfaceSampler()) {
 			return false;
+		}
+
+		// The slot's textures go to the spares rather than the device, since
+		// another slot is likely to ask for this size soon.
+		const auto parkHeld = [&]() {
+			if (state.Texture[0] != nullptr && state.Texture[1] != nullptr && state.Depth != nullptr) {
+				bank.SpareSurfaces.push_back(
+					{{state.Texture[0], state.Texture[1]},
+					 state.Depth,
+					 state.Format,
+					 state.Width,
+					 state.Height,
+					 bank.SpareFrame}
+				);
+			} else {
+				for (SDL_GPUTexture *texture : state.Texture) {
+					if (texture != nullptr) {
+						gpu::ReleaseTexture(Device, texture);
+					}
+				}
+				if (state.Depth != nullptr) {
+					gpu::ReleaseTexture(Device, state.Depth);
+				}
+			}
+		};
+		// Resized, so whatever it held is gone. A mirror that showed the last
+		// frame at the old resolution stretched across the new one would be a
+		// visible artefact on exactly the frame a window was dragged.
+		//
+		// And it owes a draw immediately rather than at the end of its next
+		// interval, which is what a resized slot with a live stamp would do:
+		// hold an empty texture for up to a frame's worth of cap while the pane
+		// showed its own tint.
+		const auto install = [&](SDL_GPUTexture *first, SDL_GPUTexture *second, SDL_GPUTexture *depth) {
+			state.Texture[0] = first;
+			state.Texture[1] = second;
+			state.Depth = depth;
+			state.Ready = false;
+			state.Drawn = -1.0;
+			state.Format = format;
+			state.Width = width;
+			state.Height = height;
+		};
+
+		for (size_t at = bank.SpareSurfaces.size(); at-- > 0;) {
+			const SpareSurface spare = bank.SpareSurfaces[at];
+			if (spare.Width != width || spare.Height != height || spare.Format != format) {
+				continue;
+			}
+			bank.SpareSurfaces[at] = bank.SpareSurfaces.back();
+			bank.SpareSurfaces.pop_back();
+			parkHeld();
+			install(spare.Texture[0], spare.Texture[1], spare.Depth);
+			return true;
 		}
 
 		// **Built beside what the slot already holds, and swapped in only once
@@ -1345,33 +1400,8 @@ namespace engine::render {
 			return abandon();
 		}
 
-		for (SDL_GPUTexture *&texture : state.Texture) {
-			if (texture != nullptr) {
-				gpu::ReleaseTexture(Device, texture);
-			}
-		}
-		if (state.Depth != nullptr) {
-			gpu::ReleaseTexture(Device, state.Depth);
-		}
-
-		state.Texture[0] = made[0];
-		state.Texture[1] = made[1];
-		state.Depth = madeDepth;
-
-		// Resized, so whatever it held is gone. A mirror that showed the last
-		// frame at the old resolution stretched across the new one would be a
-		// visible artefact on exactly the frame a window was dragged.
-		state.Ready = false;
-
-		// And it owes a draw immediately rather than at the end of its next
-		// interval, which is what a resized slot with a live stamp would do:
-		// hold an empty texture for up to a frame's worth of cap while the pane
-		// showed its own tint.
-		state.Drawn = -1.0;
-
-		state.Format = format;
-		state.Width = width;
-		state.Height = height;
+		parkHeld();
+		install(made[0], made[1], madeDepth);
 		return true;
 	}
 
@@ -1400,7 +1430,7 @@ namespace engine::render {
 
 		if (target.Colour != nullptr && target.Depth != nullptr) {
 			bank.SpareMirrors.push_back(
-				{target.Colour, target.Depth, target.Format, target.Width, target.Height, bank.MirrorFrame}
+				{target.Colour, target.Depth, target.Format, target.Width, target.Height, bank.SpareFrame}
 			);
 		} else {
 			if (target.Colour != nullptr) {
@@ -1494,13 +1524,22 @@ namespace engine::render {
 		return &target;
 	}
 
-	void Renderer::Impl::ReleaseStaleMirrors(SurfaceBank &bank) {
-		++bank.MirrorFrame;
+	void Renderer::Impl::ReleaseStaleSpares(SurfaceBank &bank) {
+		++bank.SpareFrame;
 		std::erase_if(bank.SpareMirrors, [&](const SpareMirror &spare) {
-			if (spare.Parked + SPARE_MIRROR_FRAMES >= bank.MirrorFrame) {
+			if (spare.Parked + SPARE_TARGET_FRAMES >= bank.SpareFrame) {
 				return false;
 			}
 			gpu::ReleaseTexture(Device, spare.Colour);
+			gpu::ReleaseTexture(Device, spare.Depth);
+			return true;
+		});
+		std::erase_if(bank.SpareSurfaces, [&](const SpareSurface &spare) {
+			if (spare.Parked + SPARE_TARGET_FRAMES >= bank.SpareFrame) {
+				return false;
+			}
+			gpu::ReleaseTexture(Device, spare.Texture[0]);
+			gpu::ReleaseTexture(Device, spare.Texture[1]);
 			gpu::ReleaseTexture(Device, spare.Depth);
 			return true;
 		});
