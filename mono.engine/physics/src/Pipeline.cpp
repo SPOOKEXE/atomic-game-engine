@@ -143,6 +143,7 @@ namespace engine::physics {
 				budget.GridEntriesUsed = 0;
 				budget.Windowed = false;
 				budget.Active.clear();
+				budget.ActiveBits.clear();
 				budget.InProgress = primary != nullptr && primary->InProgress;
 			}
 		}

@@ -53,6 +53,12 @@ namespace engine::physics {
 	// false outside a tick, so direct stage calls simulate every body.
 	inline bool PhysicsBodyParked(const PhysicsWorkBudget *budget, ecs::Entity body) {
 		if (budget == nullptr || !budget->InProgress || !budget->Windowed) return false;
+		if (!budget->ActiveBits.empty()) {
+			// An id below `ActiveLow` wraps to far past the last word.
+			const uint64_t offset = body.Id - budget->ActiveLow;
+			if (offset / 64 >= budget->ActiveBits.size()) return true;
+			return ((budget->ActiveBits[offset / 64] >> (offset % 64)) & 1u) == 0;
+		}
 		return !std::binary_search(budget->Active.begin(), budget->Active.end(), body.Id);
 	}
 	// Whether a joint row is solved in the scheduled tick in progress: inside

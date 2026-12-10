@@ -250,6 +250,7 @@ namespace engine::physics {
 		uint64_t AdmitMovingWindow(ecs::Store &store, PhysicsWorkBudget &budget) {
 			budget.Windowed = false;
 			budget.Active.clear();
+			budget.ActiveBits.clear();
 			if (budget.RegionQuota == 0) budget.RegionQuota = INITIAL_REGION_QUOTA;
 			const uint64_t perRegion = std::min(budget.Limits.MovingBodies, budget.RegionQuota);
 			if (perRegion == 0)
@@ -346,6 +347,20 @@ namespace engine::physics {
 			budget.Active.insert(budget.Active.end(), pinned.begin(), pinned.end());
 			std::sort(budget.Active.begin(), budget.Active.end());
 			budget.Active.erase(std::unique(budget.Active.begin(), budget.Active.end()), budget.Active.end());
+			// Bits for the parked test, unless the ids spread past a few
+			// words per active body.
+			if (!budget.Active.empty()) {
+				const uint64_t span = budget.Active.back() - budget.Active.front();
+				const uint64_t words = span / 64 + 1;
+				if (words <= budget.Active.size() * 8 + 1024) {
+					budget.ActiveLow = budget.Active.front();
+					budget.ActiveBits.assign(static_cast<size_t>(words), 0);
+					for (const uint64_t id : budget.Active) {
+						const uint64_t offset = id - budget.ActiveLow;
+						budget.ActiveBits[offset / 64] |= uint64_t{1} << (offset % 64);
+					}
+				}
+			}
 			return budget.Active.size();
 		}
 	}

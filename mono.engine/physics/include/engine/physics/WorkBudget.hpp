@@ -105,6 +105,11 @@ namespace engine::physics {
 		//@{
 		bool Windowed = false;
 		std::vector<uint64_t> Active;
+		// `Active` as one bit per id from `ActiveLow`, so asking whether a body
+		// is parked is one load rather than a search. Empty when the ids spread
+		// too far for that to be small, and `Active` is searched instead.
+		uint64_t ActiveLow = 0;
+		std::vector<uint64_t> ActiveBits;
 		//@}
 	};
 
