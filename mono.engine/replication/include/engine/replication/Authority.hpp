@@ -1433,6 +1433,23 @@ namespace engine::replication {
 			// them.
 			std::vector<uint64_t> Appearing;
 
+			// The visible instances holding attributes, for the client being
+			// published. Scratch, refilled per client.
+			std::vector<ecs::Entity> AttributeOwners;
+
+			// The attribute table one publish selected for one set of owners,
+			// encoded, with its hash. A lane's clients that see the same owners
+			// in the same publish reuse it instead of each selecting, encoding
+			// and hashing the table again.
+			struct AttributeSelection {
+				uint64_t Round = 0;
+				uint64_t World = 0;
+				std::vector<ecs::Entity> Owners;
+				std::vector<std::byte> Bytes;
+				uint64_t Hash = 0;
+			};
+			AttributeSelection Attributes;
+
 			// One client's known set in handle order, for the audit.
 			//
 			// Sorted rather than walked in place, for `Recovering`'s reason: the
@@ -1473,6 +1490,7 @@ namespace engine::replication {
 				Pack,				///< Cutting the delta into messages.
 				Record,				///< The acknowledgement bookkeeping.
 				Audit,				///< Hashing a slice of what the client holds.
+				Attributes,			///< Selecting, encoding and hashing the attribute table.
 
 				Count
 			};

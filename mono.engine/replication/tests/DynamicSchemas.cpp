@@ -19,6 +19,7 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #if defined(__linux__)
@@ -384,6 +385,83 @@ TEST_CASE(
 	CHECK(link.Client.Resource<ecs::AttributeTable>()->Rows().size() == 2);
 	REQUIRE(ecs::GetAttribute(link.Client, clientLocal, key, received));
 	CHECK(received.Double == 71);
+}
+
+TEST_CASE("clients sharing a publish receive only the attributes they see", "[replication][schema]") {
+	// Two clients publish in one lane, which shares one attribute selection
+	// between clients whose visible instances with attributes are the same.
+	Link link;
+	ecs::RegisterAttributeComponents();
+	for (const auto &component : replication::DefaultReplicatedComponents())
+		link.Authority.Replicate(core::Name(component.Name), component.Detection, component.Resource);
+	const replication::ClientId other = link.Authority.Admit();
+	ecs::Store otherStore{"dynamic-replica-other"};
+	replication::Replica otherReplica;
+
+	const auto shared = link.Server.Create();
+	const auto first = link.Server.Create();
+	const auto second = link.Server.Create();
+	link.Authority.SetInterest([&](replication::ClientId client, ecs::Entity entity, const ecs::Store &) {
+		return entity == shared || entity == (client == link.Peer ? first : second);
+	});
+	const auto key = core::Name("Value");
+	ecs::AttributeValue value;
+	value.Type = ecs::PropertyType::Double;
+	for (const auto entity : {shared, first, second}) {
+		link.Server.Set(entity, Anchor{1});
+		value.Double = static_cast<double>(entity.Id & 0xFFFF);
+		REQUIRE(ecs::SetAttribute(link.Server, entity, key, value));
+	}
+
+	const auto step = [&] {
+		link.Authority.Publish(link.Server, ++link.Tick);
+		for (const auto &[peer, store, replica] :
+			 {std::tuple{link.Peer, &link.Client, &link.Replica}, std::tuple{other, &otherStore, &otherReplica}}) {
+			for (const auto &message : link.Authority.Outgoing(peer))
+				REQUIRE(replica->Receive(*store, message) == replication::ApplyStatus::Ok);
+			const auto acknowledgement = replica->Acknowledge();
+			if (!acknowledgement.empty()) REQUIRE(link.Authority.Receive(peer, acknowledgement));
+		}
+		link.Server.ClearChanges();
+	};
+	const auto holds = [&](const ecs::Store &store, ecs::Entity entity, double expected) {
+		ecs::AttributeValue received;
+		return ecs::GetAttribute(store, entity, key, received) && received.Double == expected;
+	};
+	for (int index = 0; index < 24; ++index)
+		step();
+	REQUIRE(link.Replica.Joined());
+	REQUIRE(otherReplica.Joined());
+	CHECK(link.Client.Resource<ecs::AttributeTable>()->Rows().size() == 2);
+	CHECK(otherStore.Resource<ecs::AttributeTable>()->Rows().size() == 2);
+	CHECK(holds(link.Client, first, static_cast<double>(first.Id & 0xFFFF)));
+	CHECK(holds(otherStore, second, static_cast<double>(second.Id & 0xFFFF)));
+
+	// A change seen by both, then one seen by one client only.
+	value.Double = 40;
+	REQUIRE(ecs::SetAttribute(link.Server, shared, key, value));
+	value.Double = 41;
+	REQUIRE(ecs::SetAttribute(link.Server, second, key, value));
+	for (int index = 0; index < 8; ++index)
+		step();
+	CHECK(holds(link.Client, shared, 40));
+	CHECK(holds(otherStore, shared, 40));
+	CHECK(holds(otherStore, second, 41));
+	CHECK(link.Client.Resource<ecs::AttributeTable>()->Rows().size() == 2);
+	CHECK(holds(link.Client, first, static_cast<double>(first.Id & 0xFFFF)));
+
+	// Removed from the private two, the clients' visible sets still differ but
+	// hold the same attributes, and both receive the one table.
+	REQUIRE(ecs::SetAttribute(link.Server, first, key, ecs::AttributeValue{}));
+	REQUIRE(ecs::SetAttribute(link.Server, second, key, ecs::AttributeValue{}));
+	value.Double = 42;
+	REQUIRE(ecs::SetAttribute(link.Server, shared, key, value));
+	for (int index = 0; index < 8; ++index)
+		step();
+	CHECK(holds(link.Client, shared, 42));
+	CHECK(holds(otherStore, shared, 42));
+	CHECK_FALSE(holds(link.Client, first, static_cast<double>(first.Id & 0xFFFF)));
+	CHECK_FALSE(holds(otherStore, second, 41));
 }
 
 TEST_CASE("an unchanged attribute table is not resent on quiet ticks", "[replication][schema]") {

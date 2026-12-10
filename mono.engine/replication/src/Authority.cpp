@@ -2518,7 +2518,9 @@ namespace engine::replication {
 					return;
 				}
 				if (!removed && descriptor.Size > 0) {
-					if (crossing.Resource && id != ecs::Components::Assigned<ecs::AttributeTable>())
+					if (crossing.Resource && id == ecs::Components::Assigned<ecs::AttributeTable>())
+						values.WriteRaw(lane.Attributes.Bytes.data(), lane.Attributes.Bytes.size());
+					else if (crossing.Resource)
 						values.WriteRaw(crossing.ResourceBytes.data(), crossing.ResourceBytes.size());
 					else
 						WriteValue(values, descriptor, value);
@@ -2591,13 +2593,35 @@ namespace engine::replication {
 				if (attributes || crossing.ResourceChanged || unconfirmed.Size() != 0) {
 					if (const void *value = store.ResourceById(id)) {
 						if (attributes) {
-							const auto selected = ecs::SelectAttributes(store, lane.Visible);
-							core::ByteWriter encoded;
-							WriteValue(encoded, descriptor, &selected);
-							const uint64_t hash = HashBytes(encoded.Bytes().data(), encoded.Bytes().size());
-							if (hash != client.AttributeTableHash || unconfirmed.Size() != 0) {
-								client.AttributeTableHash = hash;
-								offer(ecs::NULL_ENTITY, &selected);
+							// Selected once per publish for each distinct set of
+							// visible instances holding attributes, so clients whose
+							// visible sets differ only in rows without attributes
+							// (each one's own player, say) share it. `offer` writes
+							// the selection's bytes.
+							const Lane::Timed timed(lane, Lane::Phase::Attributes);
+							lane.AttributeOwners.clear();
+							const auto *table = store.Resource<ecs::AttributeTable>();
+							if (table != nullptr && table->HasValues()) {
+								for (const ecs::Entity entity : lane.Visible) {
+									const ecs::AttributeRow *row = table->Find(static_cast<uint32_t>(entity.Id));
+									if (row != nullptr && row->Live != 0) lane.AttributeOwners.push_back(entity);
+								}
+							}
+							Lane::AttributeSelection &selection = lane.Attributes;
+							if (selection.Round != ObservationRound || selection.World != store.Identity() ||
+								selection.Owners != lane.AttributeOwners) {
+								const auto selected = ecs::SelectAttributes(store, lane.AttributeOwners);
+								core::ByteWriter encoded;
+								WriteValue(encoded, descriptor, &selected);
+								selection.Hash = HashBytes(encoded.Bytes().data(), encoded.Bytes().size());
+								selection.Bytes = encoded.TakeBytes();
+								selection.Owners = lane.AttributeOwners;
+								selection.Round = ObservationRound;
+								selection.World = store.Identity();
+							}
+							if (selection.Hash != client.AttributeTableHash || unconfirmed.Size() != 0) {
+								client.AttributeTableHash = selection.Hash;
+								offer(ecs::NULL_ENTITY, value);
 							}
 						} else
 							offer(ecs::NULL_ENTITY, value);
@@ -3555,6 +3579,7 @@ namespace engine::replication {
 					{"Authority::Pack", "replication.publish.pack"},
 					{"Authority::Record", "replication.publish.record"},
 					{"Authority::EmitAudit", "replication.publish.audit"},
+					{"Authority::Attributes", "replication.publish.attributes"},
 				}};
 
 		for (size_t phase = 0; phase < PHASES.size(); phase++) {
