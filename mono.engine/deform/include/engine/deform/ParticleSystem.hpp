@@ -388,6 +388,12 @@ namespace engine::deform {
 		std::vector<Vector3> SubstepShoves;
 		// Each particle in a fixed shape's own frame, for the face pass.
 		std::vector<Vector3> FaceLocal;
+		// Each particle's previous position in each shape's frame as the
+		// substep began (shape-major), for the face pass: neither moves within
+		// a substep, so a shape's row is turned once, on the substep's first
+		// face pass, flagged by `FaceStartReady`.
+		std::vector<Vector3> FaceStart;
+		std::vector<uint8_t> FaceStartReady;
 		// The part of a move `d` that would press particle `i` into the fixed
 		// shape under it.
 		Vector3 Held(uint32_t i, const Vector3 &d) const {

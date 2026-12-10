@@ -15,8 +15,10 @@ namespace engine::deform {
 		using detail::ClosestLocal;
 		using detail::ClosestSegments;
 		using detail::Enter;
+		using detail::FaceClear;
 		using detail::FrameMath;
 		using detail::ParticleLength;
+		using detail::OutsidePrism;
 		using detail::ParticleLerp;
 		using detail::PathClear;
 		using detail::SegmentBeyond;
@@ -261,6 +263,7 @@ namespace engine::deform {
 
 		const float h2 = h * h;
 		Pushes.assign(n * colliders.size(), 0.0f);
+		FaceStartReady.assign(colliders.size(), 0);
 		ResetMultipliers();
 		for (int iteration = 0; iteration < std::clamp(settings.Iterations, 1, 64); ++iteration) {
 			for (size_t l = 0; l < Links.size(); ++l) {
@@ -824,6 +827,18 @@ namespace engine::deform {
 							points.push_back({Vector3(h.X * float(x), h.Y * float(y), h.Z * float(z)), 0.0f});
 				bound = ParticleLength(h);
 			}
+			// How far the points reach from the shape's centre on each axis,
+			// and the widest of them.
+			Vector3 extent;
+			float widest = 0.0f;
+			for (const auto &[point, radius] : points) {
+				widest = std::max(widest, radius);
+				extent = Vector3(
+					std::max(extent.X, std::abs(point.X)),
+					std::max(extent.Y, std::abs(point.Y)),
+					std::max(extent.Z, std::abs(point.Z))
+				);
+			}
 			// Each particle in the shape's frame, kept as faces move them. A
 			// shape that is pushed moves itself as faces act, so it is met
 			// afresh each face.
@@ -837,6 +852,15 @@ namespace engine::deform {
 			auto local = [&](uint32_t p, const Vector3 &shove) {
 				return cache ? FaceLocal[p] : end.PointToObjectSpace(Positions[p] - shove);
 			};
+			const size_t n = Positions.size();
+			FaceStart.resize(colliders.size() * n);
+			FaceStartReady.resize(colliders.size(), 0);
+			const Vector3 *began = &FaceStart[ci * n];
+			if (!FaceStartReady[ci]) {
+				for (size_t p = 0; p < n; ++p)
+					FaceStart[ci * n + p] = start.PointToObjectSpace(Previous[p] - SubstepShoves[ci]);
+				FaceStartReady[ci] = 1;
+			}
 			for (const auto &face : Faces) {
 				const uint32_t i = face[0], j = face[1], k = face[2];
 				if (Weights[i] + Weights[j] + Weights[k] == 0.0f) continue;
@@ -851,21 +875,21 @@ namespace engine::deform {
 					 ParticleLength(p[2] - centre)}
 				);
 				if (ParticleLength(centre) > bound + span + reach) continue;
-				const Vector3 q[3] = {
-					start.PointToObjectSpace(Previous[i] - SubstepShoves[ci]),
-					start.PointToObjectSpace(Previous[j] - SubstepShoves[ci]),
-					start.PointToObjectSpace(Previous[k] - SubstepShoves[ci])
-				};
 				Vector3 normal = (p[1] - p[0]).Cross(p[2] - p[0]);
 				const float area = ParticleLength(normal);
 				if (area < 1e-12f) continue;
 				normal = normal / area;
+				const Vector3 q[3] = {began[i], began[j], began[k]};
 				const Vector3 was = (q[1] - q[0]).Cross(q[2] - q[0]);
+				// Most faces near the shape are clear of all of it, or have
+				// none of its points over them.
+				if (FaceClear(p, q, normal, area, was, extent, widest + reach)) continue;
 				// The face's own share of each point's place in it.
 				const Vector3 v0 = p[1] - p[0], v1 = p[2] - p[0];
 				const float d00 = v0.Dot(v0), d01 = v0.Dot(v1), d11 = v1.Dot(v1);
 				const float spread = d00 * d11 - d01 * d01;
 				if (std::abs(spread) < 1e-18f) continue;
+				if (OutsidePrism(p[0], v0, v1, d00, d01, d11, spread, extent)) continue;
 				for (const auto &[point, radius] : points) {
 					const float height = (point - p[0]).Dot(normal);
 					const float wanted = radius + reach;

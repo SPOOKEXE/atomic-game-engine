@@ -127,6 +127,95 @@ namespace engine::deform::detail {
 		return past(a.X, b.X, size.X) || past(a.Y, b.Y, size.Y) || past(a.Z, b.Z, size.Z);
 	}
 
+	// Whether no point within `extent` of the origin on each axis lies inside
+	// the prism of the triangle `p0`, `p0 + v0`, `p0 + v1`, as the face pass
+	// reads it: some barycentric weight it computes from `d00 = v0.v0`,
+	// `d01 = v0.v1`, `d11 = v1.v1` and `spread = d00 d11 - d01 d01` comes out
+	// at most zero for every such point. Each weight's numerator is linear in
+	// the point, so its range over the box is exact here (in double); only a
+	// weight below zero by far more than the face pass's float rounding counts.
+	inline bool OutsidePrism(
+		const Vector3 &p0,
+		const Vector3 &v0,
+		const Vector3 &v1,
+		float d00,
+		float d01,
+		float d11,
+		float spread,
+		const Vector3 &extent
+	) {
+		const double e[3] = {extent.X, extent.Y, extent.Z};
+		const double o[3] = {p0.X, p0.Y, p0.Z};
+		const double a[3] = {v0.X, v0.Y, v0.Z};
+		const double b[3] = {v1.X, v1.Y, v1.Z};
+		// The numerators of the second and third weights for a point x are
+		// (x - p0).nv and (x - p0).nu; the first weight is 1 less both over
+		// `spread`.
+		double centreV = 0.0, centreU = 0.0, rangeV = 0.0, rangeU = 0.0, rangeW = 0.0;
+		double scaleA = 0.0, scaleB = 0.0;
+		for (int c = 0; c < 3; ++c) {
+			const double nv = double(d11) * a[c] - double(d01) * b[c];
+			const double nu = double(d00) * b[c] - double(d01) * a[c];
+			centreV -= o[c] * nv;
+			centreU -= o[c] * nu;
+			rangeV += e[c] * std::abs(nv);
+			rangeU += e[c] * std::abs(nu);
+			rangeW += e[c] * std::abs(nv + nu);
+			scaleA += (e[c] + std::abs(o[c])) * std::abs(a[c]);
+			scaleB += (e[c] + std::abs(o[c])) * std::abs(b[c]);
+		}
+		// What float rounding could move a numerator (a few ulps of its
+		// terms), with a wide margin.
+		const double scaleV = std::abs(double(d11)) * scaleA + std::abs(double(d01)) * scaleB;
+		const double scaleU = std::abs(double(d00)) * scaleB + std::abs(double(d01)) * scaleA;
+		const double whole = std::abs(double(spread));
+		const double margin = 1e-5 * (scaleV + scaleU + whole);
+		const double sign = spread > 0.0f ? 1.0 : -1.0;
+		return sign * centreV + rangeV < -margin || sign * centreU + rangeU < -margin ||
+			   sign * (centreV + centreU) - rangeW - whole > margin;
+	}
+
+	// Whether the face pass surely leaves the face `p` (as it is now, `q` as
+	// the substep began, both in a shape's frame) alone for every point of the
+	// shape within `extent` of its centre on each axis, kept up to `wanted`
+	// off the face. A point it acts on lies over the face and either within
+	// `wanted` of its plane or on the other side of it from where it was by
+	// the face as it began. While the face keeps its facing (its normal
+	// `normal`, `was` as it began, within 60 degrees), that other side is
+	// within how far a corner moved over the facing of the face, so such a
+	// point is within that or `wanted` of the face's box. A face whose box,
+	// grown by that and a margin for the pass's rounding, misses the extent
+	// is clear. Thin triangles, whose normals round badly, are not judged.
+	inline bool FaceClear(
+		const Vector3 (&p)[3],
+		const Vector3 (&q)[3],
+		const Vector3 &normal,
+		float area,
+		const Vector3 &was,
+		const Vector3 &extent,
+		float wanted
+	) {
+		const Vector3 v0 = p[1] - p[0], v1 = p[2] - p[0];
+		if (!(area >= 0.01f * ParticleLength(v0) * ParticleLength(v1))) return false;
+		const float wasLength = ParticleLength(was);
+		if (!(wasLength >= 0.01f * ParticleLength(q[1] - q[0]) * ParticleLength(q[2] - q[0]))) return false;
+		const float facing = normal.Dot(was) / wasLength;
+		if (!(facing > 0.5f)) return false;
+		float moved = 0.0f;
+		float scale = std::max({std::abs(extent.X), std::abs(extent.Y), std::abs(extent.Z), std::abs(wanted)});
+		for (int c = 0; c < 3; ++c) {
+			moved = std::max(moved, ParticleLength(p[c] - q[c]));
+			for (const float v : {p[c].X, p[c].Y, p[c].Z, q[c].X, q[c].Y, q[c].Z})
+				scale = std::max(scale, std::abs(v));
+		}
+		const float grown = std::max(wanted, moved / facing) * 1.01f + 1e-3f * scale + 1e-6f;
+		auto misses = [&](float a, float b, float c, float half) {
+			return std::min({a, b, c}) - grown > std::abs(half) || std::max({a, b, c}) + grown < -std::abs(half);
+		};
+		return misses(p[0].X, p[1].X, p[2].X, extent.X) || misses(p[0].Y, p[1].Y, p[2].Y, extent.Y) ||
+			   misses(p[0].Z, p[1].Z, p[2].Z, extent.Z);
+	}
+
 	// The nearest surface point of a shape at the origin of its own frame,
 	// as for ClosestOnCollider.
 	inline void ClosestLocal(
