@@ -487,6 +487,8 @@ namespace engine::render {
 		std::optional<ShapedGlyphAtlas> ShapedGlyphs;
 		std::vector<void *> ShapedAtlasTextures;
 		std::vector<void *> ShapedAtlasTransferBuffers;
+		// The atlas page revision each texture holds; zero before its first upload.
+		std::vector<uint64_t> ShapedAtlasRevisions;
 		uint64_t ShapedUse = 0;
 		InterfaceMesh Mesh;
 		void SubmitCommands(

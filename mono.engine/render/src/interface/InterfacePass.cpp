@@ -459,6 +459,7 @@ namespace engine::render {
 		AtlasTransferBuffer = nullptr;
 		ShapedAtlasTransferBuffers.clear();
 		ShapedAtlasTextures.clear();
+		ShapedAtlasRevisions.clear();
 		ShapedGlyphs.reset();
 		ShapedUse = 0;
 		Sampler = nullptr;
@@ -851,11 +852,21 @@ namespace engine::render {
 				return false;
 			}
 			ShapedAtlasTransferBuffers.push_back(buffer);
+			ShapedAtlasRevisions.push_back(0);
 		}
+
+		// Only pages whose coverage changed since their last upload are sent.
+		bool changed = false;
+		for (size_t page = 0; page < pages; page++) {
+			changed |= ShapedAtlasRevisions[page] != ShapedGlyphs->Revision(static_cast<uint16_t>(page));
+		}
+		if (!changed) return true;
 
 		SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(static_cast<SDL_GPUCommandBuffer *>(commandBuffer));
 		if (copy == nullptr) return false;
 		for (size_t page = 0; page < pages; page++) {
+			const uint64_t revision = ShapedGlyphs->Revision(static_cast<uint16_t>(page));
+			if (ShapedAtlasRevisions[page] == revision) continue;
 			const std::vector<uint8_t> &coverage = ShapedGlyphs->Coverage(static_cast<uint16_t>(page));
 			if (coverage.size() !=
 				static_cast<size_t>(ShapedGlyphAtlas::PAGE_EXTENT) * ShapedGlyphAtlas::PAGE_EXTENT) {
@@ -889,6 +900,7 @@ namespace engine::render {
 			target.h = ShapedGlyphAtlas::PAGE_EXTENT;
 			target.d = 1;
 			gpu::UploadTexture(copy, &source, &target, false, coverage.size() * 4, "shaped glyph atlas");
+			ShapedAtlasRevisions[page] = revision;
 			LastUploadBytes += coverage.size() * 4;
 		}
 		SDL_EndGPUCopyPass(copy);

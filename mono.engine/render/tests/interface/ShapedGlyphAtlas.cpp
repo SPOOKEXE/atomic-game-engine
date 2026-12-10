@@ -49,7 +49,19 @@ TEST_CASE("shaped glyph atlas resolves shape identities and drops coverage on cl
 	CHECK_FALSE(atlas.Coverage(0).empty());
 	for (const auto &glyph : first)
 		CHECK(glyph.Present);
+	const uint64_t revision = atlas.Revision(0);
+	CHECK(revision != 0);
 	CHECK(atlas.Resolve(package, shaped.Glyphs, 2) == first);
+
+	// A redraw packs nothing, so the page keeps its revision and needs no upload. A space
+	// draws no coverage and resolves absent each time without touching the page.
+	CHECK(atlas.Revision(0) == revision);
+	const auto spaced = engine::gui::ShapeText(package, {.Text = "of fice", .PixelSize = 18.0f});
+	REQUIRE(spaced.Glyphs.size() == shaped.Glyphs.size() + 1);
+	const auto withSpace = atlas.Resolve(package, spaced.Glyphs, 2);
+	CHECK_FALSE(withSpace[2].Present);
+	CHECK(atlas.Resolve(package, spaced.Glyphs, 2) == withSpace);
+	CHECK(atlas.Revision(0) == revision);
 
 	// Clearing drops coverage owned by replaced font bytes, and resolving afterwards rebakes.
 	atlas.Clear();
@@ -57,6 +69,7 @@ TEST_CASE("shaped glyph atlas resolves shape identities and drops coverage on cl
 	CHECK(atlas.Coverage(0).empty());
 	REQUIRE(atlas.Resolve(package, shaped.Glyphs, 3).front().Present);
 	CHECK(atlas.PageCount() == 1);
+	CHECK(atlas.Revision(0) > revision);
 }
 
 TEST_CASE(

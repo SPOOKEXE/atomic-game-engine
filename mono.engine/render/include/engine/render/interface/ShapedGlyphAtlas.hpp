@@ -5,15 +5,21 @@
 // This cache only rasterizes and packs. Placement stays the shaped glyph's X,
 // Y and advances, so an atlas miss never becomes a second text measurement.
 // A full page is evicted as one unit, which makes residency fixed and avoids a
-// fragmented free-list that could grow without bound.
+// fragmented free-list that could grow without bound. Glyphs that draw no
+// coverage (spaces and other blanks) are remembered apart from the pages, and
+// each face stays open between misses while its package's bytes are the same.
 
 #include <engine/gui/ShapedText.hpp>
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
+#include <unordered_set>
 #include <unordered_map>
 #include <vector>
+
+struct FT_FaceRec_;
 
 namespace engine::render {
 
@@ -53,9 +59,13 @@ namespace engine::render {
 		uint16_t PageCount() const;
 		// Returns one page's alpha coverage.
 		const std::vector<uint8_t> &Coverage(uint16_t page) const;
+		// Returns a stamp that changes whenever that page's coverage changes and
+		// is never reused by this atlas, so an uploader can skip unchanged pages.
+		// Zero for a page that does not exist.
+		uint64_t Revision(uint16_t page) const;
 
-		// Drops all coverage when the bytes behind a face identity change. A face
-		// name alone cannot identify a rasterized glyph.
+		// Drops all coverage and open faces when the bytes behind a face identity
+		// change. A face name alone cannot identify a rasterized glyph.
 		void Clear();
 
 	  private:
@@ -78,13 +88,34 @@ namespace engine::render {
 			uint16_t NextY = 1;
 			uint16_t RowHeight = 0;
 			uint64_t LastUse = 0;
+			uint64_t Revision = 0;
 			std::vector<Key> Keys;
 		};
+		struct FaceCloser {
+			void operator()(FT_FaceRec_ *face) const;
+		};
+		// One package face opened from its bytes, at the raster size it was last
+		// set to. Bytes and Size tie it to the memory it reads.
+		struct OpenFace {
+			core::Name Name;
+			const std::byte *Bytes = nullptr;
+			size_t Size = 0;
+			uint16_t PixelSize = 0;
+			std::unique_ptr<FT_FaceRec_, FaceCloser> Face;
+		};
+
+		// Blank glyphs remembered before the set is emptied and refilled.
+		static constexpr size_t MAXIMUM_BLANKS = 4096;
 
 		Page *AllocatePage(uint64_t use);
+		FT_FaceRec_ *Face(const gui::FontPackage &package, core::Name name, uint16_t pixelSize);
 		float PixelSize;
 		uint16_t PackingPage = UINT16_MAX;
+		uint64_t Revisions = 0;
 		std::vector<Page> Pages;
 		std::unordered_map<Key, Entry, KeyHash> Entries;
+		std::unordered_set<Key, KeyHash> Blanks;
+		uint64_t FacePackage = 0;
+		std::vector<OpenFace> Faces;
 	};
 }
