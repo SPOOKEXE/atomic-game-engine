@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <queue>
 
 namespace engine::deform {
@@ -1245,7 +1246,8 @@ namespace engine::deform {
 		};
 
 		// A spatial hash filled by counting sort in particle order, so the
-		// visiting order never depends on memory layout.
+		// visiting order never depends on memory layout. `bucketOf` and the
+		// search below hash a cell the same way.
 		const float minimum = thickness * 2.0f;
 		const float cell = minimum;
 		const uint32_t buckets = uint32_t(std::max<size_t>(64, n * 2));
@@ -1260,7 +1262,8 @@ namespace engine::deform {
 			z = int64_t(std::floor(p.Z / cell));
 		};
 		BucketStart.assign(buckets + 1, 0);
-		BucketItems.resize(n);
+		// Padded so a short bucket is copied whole in one move of fixed size.
+		BucketItems.resize(n + 8);
 		std::vector<uint32_t> bucket(n);
 		for (uint32_t i = 0; i < n; ++i) {
 			int64_t x, y, z;
@@ -1279,59 +1282,68 @@ namespace engine::deform {
 		const float mu = std::max(0.0f, friction);
 		// Past this squared distance a pair is surely at least `minimum` apart.
 		const float reject = minimum * minimum * 1.001f;
+		BucketSeen.assign(buckets, 0);
 		for (uint32_t i = 0; i < n; ++i) {
 			int64_t cx, cy, cz;
 			cellOf(Positions[i], cx, cy, cz);
-			uint32_t seen[27];
-			int seenCount = 0;
-			for (int64_t dx = -1; dx <= 1; ++dx)
-				for (int64_t dy = -1; dy <= 1; ++dy)
-					for (int64_t dz = -1; dz <= 1; ++dz) {
-						const uint32_t b = bucketOf(cx + dx, cy + dy, cz + dz);
-						// Two neighbouring cells can share a bucket; visit it once.
-						if (std::find(seen, seen + seenCount, b) != seen + seenCount) continue;
-						seen[seenCount++] = b;
-						for (uint32_t k = BucketStart[b]; k < BucketStart[b + 1]; ++k) {
-							const uint32_t j = BucketItems[k];
-							if (j <= i) continue;
-							// Most candidates are out of reach: rejected on the squared
-							// distance (with room for rounding) before the costlier tests.
-							const Vector3 d = Positions[j] - Positions[i];
-							if (d.MagnitudeSquared() > reject) continue;
-							if (linked(i, j)) continue;
-							// Pairs built close together are a surface's own neighbours.
-							if (ParticleLength(RestPositions[j] - RestPositions[i]) < minimum) continue;
-							const float wi = Weights[i], wj = Weights[j];
-							if (wi + wj == 0.0f) continue;
-							const float distance = ParticleLength(d);
-							if (distance >= minimum || distance < 1e-9f) continue;
-							const Vector3 normal = d / distance;
-							const float overlap = minimum - distance;
-							const Vector3 correction = normal * (overlap / (wi + wj));
-							Positions[i] = Positions[i] - correction * wi;
-							Positions[j] = Positions[j] + correction * wj;
-							// Overlap they already had when the substep began is
-							// put right without becoming speed.
-							const float before = minimum - ParticleLength(Previous[j] - Previous[i]);
-							if (before > 0.0f) {
-								const Vector3 carried = normal * (std::min(before, overlap) / (wi + wj));
-								Previous[i] = Previous[i] - carried * wi;
-								Previous[j] = Previous[j] + carried * wj;
-							}
-							// Friction on their relative slide.
-							const Vector3 relative =
-								(Positions[j] - Previous[j]) - (Positions[i] - Previous[i]);
-							const Vector3 slide = relative - normal * relative.Dot(normal);
-							const float length = ParticleLength(slide);
-							if (length > 1e-12f && mu > 0.0f) {
-								const Vector3 hold =
-									slide * (std::min(mu * overlap / length, 1.0f) / (wi + wj));
-								Positions[i] = Positions[i] + hold * wi;
-								Positions[j] = Positions[j] - hold * wj;
-							}
-						}
-					}
+			// Every item of the buckets of its cell and the 26 round it, x
+			// then y then z, in one list: two neighbouring cells can share a
+			// bucket, which is listed once, where it is first met.
+			uint64_t hx[3], hy[3], hz[3];
+			for (int64_t k = 0; k < 3; ++k) {
+				hx[k] = uint64_t(cx + k - 1) * 73856093ull;
+				hy[k] = uint64_t(cy + k - 1) * 19349663ull;
+				hz[k] = uint64_t(cz + k - 1) * 83492791ull;
+			}
+			uint32_t count = 0;
+			for (int k = 0; k < 27; ++k) {
+				const uint32_t b = uint32_t((hx[k / 9] ^ hy[k / 3 % 3] ^ hz[k % 3]) % buckets);
+				const bool fresh = BucketSeen[b] != i + 1;
+				BucketSeen[b] = i + 1;
+				const uint32_t first = BucketStart[b], size = fresh ? BucketStart[b + 1] - first : 0;
+				if (count + std::max(size, 8u) > Gathered.size()) Gathered.resize(count + std::max(size, 8u));
+				std::memcpy(&Gathered[count], &BucketItems[first], std::max(size, 8u) * sizeof(uint32_t));
+				count += size;
+			}
+			for (uint32_t c = 0; c < count; ++c) {
+				const uint32_t j = Gathered[c];
+				if (j <= i) continue;
+				// Most candidates are out of reach: rejected on the squared
+				// distance (with room for rounding) before the costlier tests.
+				const Vector3 d = Positions[j] - Positions[i];
+				if (d.MagnitudeSquared() > reject) continue;
+				if (linked(i, j)) continue;
+				// Pairs built close together are a surface's own neighbours.
+				if (ParticleLength(RestPositions[j] - RestPositions[i]) < minimum) continue;
+				const float wi = Weights[i], wj = Weights[j];
+				if (wi + wj == 0.0f) continue;
+				const float distance = ParticleLength(d);
+				if (distance >= minimum || distance < 1e-9f) continue;
+				const Vector3 normal = d / distance;
+				const float overlap = minimum - distance;
+				const Vector3 correction = normal * (overlap / (wi + wj));
+				Positions[i] = Positions[i] - correction * wi;
+				Positions[j] = Positions[j] + correction * wj;
+				// Overlap they already had when the substep began is
+				// put right without becoming speed.
+				const float before = minimum - ParticleLength(Previous[j] - Previous[i]);
+				if (before > 0.0f) {
+					const Vector3 carried = normal * (std::min(before, overlap) / (wi + wj));
+					Previous[i] = Previous[i] - carried * wi;
+					Previous[j] = Previous[j] + carried * wj;
+				}
+				// Friction on their relative slide.
+				const Vector3 relative = (Positions[j] - Previous[j]) - (Positions[i] - Previous[i]);
+				const Vector3 slide = relative - normal * relative.Dot(normal);
+				const float length = ParticleLength(slide);
+				if (length > 1e-12f && mu > 0.0f) {
+					const Vector3 hold = slide * (std::min(mu * overlap / length, 1.0f) / (wi + wj));
+					Positions[i] = Positions[i] + hold * wi;
+					Positions[j] = Positions[j] - hold * wj;
+				}
+			}
 		}
 	}
+
 
 }

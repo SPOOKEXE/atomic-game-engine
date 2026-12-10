@@ -444,6 +444,10 @@ namespace engine::deform {
 		// Self collision's spatial hash: particle indices sorted by bucket.
 		std::vector<uint32_t> BucketStart;
 		std::vector<uint32_t> BucketItems;
+		// One more than the particle whose search last listed each bucket,
+		// and that search's items.
+		std::vector<uint32_t> BucketSeen;
+		std::vector<uint32_t> Gathered;
 		std::vector<uint32_t> Neighbours;
 		std::vector<uint32_t> NeighbourStart;
 		size_t NeighbourLinks = SIZE_MAX;
