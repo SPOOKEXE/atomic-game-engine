@@ -74,14 +74,16 @@ namespace engine::render {
 		if (DrawInterface && Request.GameInterfaceHook) {
 			const auto lighting = LightingAt(Request.VisibilityCameraFrame.Position, 0, 0);
 			Result.DrawCalls += Request.GameInterfaceHook->RecordWorld(
-				Command,
-				pass,
-				Matrices.ViewProjection,
-				Request.VisibilityCameraFrame,
-				{lighting.Ambient.x, lighting.Ambient.y, lighting.Ambient.z},
-				{lighting.Direction.x, lighting.Direction.y, lighting.Direction.z},
-				colour.Width,
-				colour.Height,
+				WorldInterfaceCapture{
+					Command,
+					pass,
+					Matrices.ViewProjection,
+					Request.VisibilityCameraFrame,
+					{lighting.Ambient.x, lighting.Ambient.y, lighting.Ambient.z},
+					{lighting.Direction.x, lighting.Direction.y, lighting.Direction.z},
+					colour.Width,
+					colour.Height
+				},
 				true,
 				WorldColourTarget::Hdr
 			);

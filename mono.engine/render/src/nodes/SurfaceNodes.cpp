@@ -409,14 +409,18 @@ namespace engine::render {
 			const auto drawInterface = [&](bool onTop) {
 				if (DrawInterface) {
 					Result.DrawCalls += Request.GameInterfaceHook->RecordWorld(
-						Command,
-						pass,
-						entry.Matrices.ViewProjection,
-						entry.Frame,
-						core::Color3{State->Ambient.x, State->Ambient.y, State->Ambient.z},
-						core::Vector3{State->Sun.x, State->Sun.y, State->Sun.z},
-						entry.Width,
-						entry.Height,
+						WorldInterfaceCapture{
+							Command,
+							pass,
+							entry.Matrices.ViewProjection,
+							entry.Frame,
+							core::Color3{State->Ambient.x, State->Ambient.y, State->Ambient.z},
+							core::Vector3{State->Sun.x, State->Sun.y, State->Sun.z},
+							entry.Width,
+							entry.Height,
+							cornerX,
+							cornerY
+						},
 						onTop,
 						WorldColourTarget::Hdr
 					);

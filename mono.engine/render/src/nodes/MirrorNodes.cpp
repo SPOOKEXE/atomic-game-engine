@@ -372,14 +372,16 @@ namespace engine::render {
 				recording.DrawGroundGrid(pass, matrices.ViewProjection, eye.Frame, captureTarget);
 				if (drawInterface) {
 					result.DrawCalls += gameInterfaceHook->RecordWorld(
-						command,
-						pass,
-						matrices.ViewProjection,
-						eye.Frame,
-						core::Color3{State->Ambient.x, State->Ambient.y, State->Ambient.z},
-						core::Vector3{State->Sun.x, State->Sun.y, State->Sun.z},
-						paneWidth[slot],
-						paneHeight[slot],
+						WorldInterfaceCapture{
+							command,
+							pass,
+							matrices.ViewProjection,
+							eye.Frame,
+							core::Color3{State->Ambient.x, State->Ambient.y, State->Ambient.z},
+							core::Vector3{State->Sun.x, State->Sun.y, State->Sun.z},
+							paneWidth[slot],
+							paneHeight[slot]
+						},
 						false,
 						captureTarget
 					);
@@ -390,14 +392,16 @@ namespace engine::render {
 
 				if (drawInterface) {
 					result.DrawCalls += gameInterfaceHook->RecordWorld(
-						command,
-						pass,
-						matrices.ViewProjection,
-						eye.Frame,
-						core::Color3{State->Ambient.x, State->Ambient.y, State->Ambient.z},
-						core::Vector3{State->Sun.x, State->Sun.y, State->Sun.z},
-						paneWidth[slot],
-						paneHeight[slot],
+						WorldInterfaceCapture{
+							command,
+							pass,
+							matrices.ViewProjection,
+							eye.Frame,
+							core::Color3{State->Ambient.x, State->Ambient.y, State->Ambient.z},
+							core::Vector3{State->Sun.x, State->Sun.y, State->Sun.z},
+							paneWidth[slot],
+							paneHeight[slot]
+						},
 						true,
 						captureTarget
 					);
@@ -820,14 +824,16 @@ namespace engine::render {
 
 					if (drawInterface && accepted[index].View->InstanceCount == 0) {
 						result.DrawCalls += gameInterfaceHook->RecordWorld(
-							command,
-							pass,
-							state.ViewProjection,
-							accepted[index].View->Frame,
-							surfaceWorldLighting.Ambient,
-							surfaceWorldLighting.Direction,
-							state.Width,
-							state.Height,
+							WorldInterfaceCapture{
+								command,
+								pass,
+								state.ViewProjection,
+								accepted[index].View->Frame,
+								surfaceWorldLighting.Ambient,
+								surfaceWorldLighting.Direction,
+								state.Width,
+								state.Height
+							},
 							false,
 							captureTarget
 						);
@@ -847,14 +853,16 @@ namespace engine::render {
 
 					if (drawInterface && accepted[index].View->InstanceCount == 0) {
 						result.DrawCalls += gameInterfaceHook->RecordWorld(
-							command,
-							pass,
-							state.ViewProjection,
-							accepted[index].View->Frame,
-							surfaceWorldLighting.Ambient,
-							surfaceWorldLighting.Direction,
-							state.Width,
-							state.Height,
+							WorldInterfaceCapture{
+								command,
+								pass,
+								state.ViewProjection,
+								accepted[index].View->Frame,
+								surfaceWorldLighting.Ambient,
+								surfaceWorldLighting.Direction,
+								state.Width,
+								state.Height
+							},
 							true,
 							captureTarget
 						);

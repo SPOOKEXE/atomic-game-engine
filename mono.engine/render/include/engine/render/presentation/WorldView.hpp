@@ -57,16 +57,7 @@ namespace engine::render {
 		// Records one spatial interface batch into the active pass.
 		uint32_t RecordWorldBatch(const WorldInterfaceCapture &capture, size_t batch) override;
 		uint32_t RecordWorld(
-			void *commandBuffer,
-			void *pass,
-			const glm::mat4 &projection,
-			const core::CFrame &camera,
-			const core::Color3 &ambient,
-			const core::Vector3 &sun,
-			uint32_t width,
-			uint32_t height,
-			bool depth,
-			WorldColourTarget target
+			const WorldInterfaceCapture &capture, bool alwaysOnTop, WorldColourTarget target
 		) override;
 		// Records world-space GUI and reports its completion.
 		OverlayRecordStatus RecordWorldChecked(

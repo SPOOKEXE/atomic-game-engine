@@ -54,7 +54,8 @@ namespace engine::render {
 	// Hdr uses RGBA16F and preserves radiance until the portal's display conversion.
 	enum class WorldColourTarget : uint8_t { Display, Hdr };
 
-	// One prepared spatial batch rendered into caller-owned RGBA16F/D32F scratch
+	// Where and how world-space interface records into an open pass: the main
+	// view, a mirror or surface capture, or one batch's RGBA16F/D32F scratch
 	// attachments. Device handles stay local to the frame-owning renderer.
 	struct WorldInterfaceCapture {
 		// Opaque handle to the active GPU command buffer.
@@ -69,10 +70,16 @@ namespace engine::render {
 		core::Color3 Ambient;
 		// Direction of sunlight used by interface shading.
 		core::Vector3 Sun;
-		// Scratch attachment width in pixels.
+		// Width of the drawn rectangle in pixels.
 		uint32_t Width = 0;
-		// Scratch attachment height in pixels.
+		// Height of the drawn rectangle in pixels.
 		uint32_t Height = 0;
+		// Where the drawn rectangle starts in the attachment: zero for a target
+		// of its own, a cell's corner for a capture in a shared atlas page. The
+		// pass's viewport already maps clip space onto the rectangle; scissors
+		// are set inside it.
+		uint32_t OriginX = 0;
+		uint32_t OriginY = 0;
 	};
 
 	// Whether an overlay can attest to a complete recorded layer.
@@ -191,18 +198,7 @@ namespace engine::render {
 		// The default keeps editor hooks screen-only. A game interface backend
 		// overrides it for `SurfaceGui` and `BillboardGui`, using the same upload
 		// `Prepare` made for the final screen pass.
-		virtual uint32_t RecordWorld(
-			void *,
-			void *,
-			const glm::mat4 &,
-			const core::CFrame &,
-			const core::Color3 &,
-			const core::Vector3 &,
-			uint32_t,
-			uint32_t,
-			bool,
-			WorldColourTarget = WorldColourTarget::Display
-		) {
+		virtual uint32_t RecordWorld(const WorldInterfaceCapture &, bool, WorldColourTarget) {
 			return 0;
 		}
 
@@ -211,18 +207,7 @@ namespace engine::render {
 		virtual OverlayRecordStatus RecordWorldChecked(
 			const WorldInterfaceCapture &capture, bool alwaysOnTop, WorldColourTarget target, uint32_t &draws
 		) {
-			draws = RecordWorld(
-				capture.Command,
-				capture.Pass,
-				capture.ViewProjection,
-				capture.Camera,
-				capture.Ambient,
-				capture.Sun,
-				capture.Width,
-				capture.Height,
-				alwaysOnTop,
-				target
-			);
+			draws = RecordWorld(capture, alwaysOnTop, target);
 			return OverlayRecordStatus::Unknown;
 		}
 

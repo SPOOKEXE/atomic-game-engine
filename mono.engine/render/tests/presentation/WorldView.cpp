@@ -384,18 +384,7 @@ TEST_CASE(
 			LastBatch = batch;
 			return 2;
 		}
-		uint32_t RecordWorld(
-			void *,
-			void *,
-			const glm::mat4 &,
-			const core::CFrame &,
-			const core::Color3 &,
-			const core::Vector3 &,
-			uint32_t,
-			uint32_t,
-			bool,
-			render::WorldColourTarget
-		) override {
+		uint32_t RecordWorld(const render::WorldInterfaceCapture &, bool, render::WorldColourTarget) override {
 			++WorldDraws;
 			return 7;
 		}
@@ -406,9 +395,9 @@ TEST_CASE(
 	Hook spatial, screen;
 	render::WorldViewInterface composed(&spatial, &screen);
 	const auto recordWorld = [](render::WorldViewInterface &hook) {
-		return hook.RecordWorld(
-			nullptr, nullptr, glm::mat4(1), {}, {}, {}, 10, 10, true, render::WorldColourTarget::Display
-		);
+		render::WorldInterfaceCapture capture;
+		capture.Width = capture.Height = 10;
+		return hook.RecordWorld(capture, true, render::WorldColourTarget::Display);
 	};
 	CHECK(composed.AffectsScene());
 	const render::WorldInterfaceCapture capture;

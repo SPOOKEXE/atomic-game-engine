@@ -225,17 +225,9 @@ namespace engine::ui {
 		// Reports the requested layer's submitted command content.
 		render::OverlayLayerContent LayerContent(render::OverlayLayer layer) const override;
 
+		// Records the world-space collectors. See `FrameOverlayHook`.
 		uint32_t RecordWorld(
-			void *commandBuffer,
-			void *renderPass,
-			const glm::mat4 &viewProjection,
-			const core::CFrame &camera,
-			const core::Color3 &ambient,
-			const core::Vector3 &sun,
-			uint32_t width,
-			uint32_t height,
-			bool alwaysOnTop,
-			render::WorldColourTarget target = render::WorldColourTarget::Display
+			const render::WorldInterfaceCapture &capture, bool alwaysOnTop, render::WorldColourTarget target
 		) override;
 
 		// Records the world interface and reports its completion.

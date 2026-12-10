@@ -286,17 +286,9 @@ namespace engine::render {
 		// Records the screen layer and reports whether it completed.
 		OverlayRecordStatus RecordChecked(void *commandBuffer, void *renderPass) override;
 
+		// Records the world-space collectors, scissored to the capture's rectangle.
 		uint32_t RecordWorld(
-			void *commandBuffer,
-			void *renderPass,
-			const glm::mat4 &viewProjection,
-			const core::CFrame &camera,
-			const core::Color3 &ambient,
-			const core::Vector3 &sun,
-			uint32_t width,
-			uint32_t height,
-			bool alwaysOnTop,
-			WorldColourTarget target = WorldColourTarget::Display
+			const WorldInterfaceCapture &capture, bool alwaysOnTop, WorldColourTarget target
 		) override;
 
 		// Records the world layer and reports whether it completed.
@@ -416,14 +408,7 @@ namespace engine::render {
 			const core::Vector2 *targetPixels
 		);
 		uint32_t RecordWorldRange(
-			void *commandBuffer,
-			void *renderPass,
-			const glm::mat4 &viewProjection,
-			const core::CFrame &camera,
-			const core::Color3 &ambient,
-			const core::Vector3 &sun,
-			uint32_t width,
-			uint32_t height,
+			const WorldInterfaceCapture &capture,
 			bool alwaysOnTop,
 			WorldColourTarget target,
 			size_t firstBatch,

@@ -244,22 +244,9 @@ namespace engine::render {
 	}
 
 	uint32_t WorldViewInterface::RecordWorld(
-		void *commandBuffer,
-		void *pass,
-		const glm::mat4 &projection,
-		const core::CFrame &camera,
-		const core::Color3 &ambient,
-		const core::Vector3 &sun,
-		uint32_t width,
-		uint32_t height,
-		bool depth,
-		WorldColourTarget target
+		const WorldInterfaceCapture &capture, bool alwaysOnTop, WorldColourTarget target
 	) {
-		return SpatialReady
-				   ? Spatial->RecordWorld(
-						 commandBuffer, pass, projection, camera, ambient, sun, width, height, depth, target
-					 )
-				   : 0;
+		return SpatialReady ? Spatial->RecordWorld(capture, alwaysOnTop, target) : 0;
 	}
 
 	OverlayRecordStatus WorldViewInterface::RecordWorldChecked(

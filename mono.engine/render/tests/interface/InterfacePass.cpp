@@ -70,20 +70,9 @@ TEST_CASE("checked world recording preserves legacy overrides", "[render][interf
 			ScreenRecorded = true;
 		}
 		uint32_t RecordWorld(
-			void *command,
-			void *pass,
-			const glm::mat4 &projection,
-			const core::CFrame &camera,
-			const core::Color3 &ambient,
-			const core::Vector3 &sun,
-			uint32_t width,
-			uint32_t height,
-			bool top,
-			render::WorldColourTarget target
+			const render::WorldInterfaceCapture &capture, bool top, render::WorldColourTarget target
 		) override {
-			(void)InterfacePass::RecordWorld(
-				command, pass, projection, camera, ambient, sun, width, height, top, target
-			);
+			(void)InterfacePass::RecordWorld(capture, top, target);
 			return 7;
 		}
 	} custom;
@@ -114,16 +103,23 @@ namespace {
 	using namespace engine;
 	using namespace engine::render;
 
-	// Record the actual interface backend into an owned attachment. Only the
-	// center pixel is downloaded; padded pitch still exercises SDL transfer layout.
+	// Record the actual interface backend into an owned attachment. Only one
+	// pixel is downloaded; padded pitch still exercises SDL transfer layout.
+	// A spatial draw with a `corner` goes into the 8 x 8 cell at that corner
+	// of a larger attachment, as a capture in an atlas page does, and
+	// `outside` reads the pixel halfway to the corner instead of the cell's
+	// centre.
 	std::array<float, 4> InterfacePixel(
 		Renderer &renderer,
 		InterfacePass &interface,
 		SDL_GPUTextureFormat format,
 		bool spatial,
-		size_t expectedBatches = 1
+		size_t expectedBatches = 1,
+		uint32_t corner = 0,
+		bool outside = false
 	) {
 		constexpr uint32_t EXTENT = 8, PITCH_BYTES = 256;
+		const uint32_t side = EXTENT + corner;
 		auto *device = static_cast<SDL_GPUDevice *>(renderer.Backend().Device);
 		const auto releaseTexture = [device](SDL_GPUTexture *texture) {
 			gpu::ReleaseTexture(device, texture);
@@ -132,7 +128,7 @@ namespace {
 		textureInfo.type = SDL_GPU_TEXTURETYPE_2D;
 		textureInfo.format = format;
 		textureInfo.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-		textureInfo.width = textureInfo.height = EXTENT;
+		textureInfo.width = textureInfo.height = side;
 		textureInfo.layer_count_or_depth = textureInfo.num_levels = 1;
 		std::unique_ptr<SDL_GPUTexture, decltype(releaseTexture)> colour(
 			gpu::CreateTexture(device, &textureInfo), releaseTexture
@@ -147,7 +143,7 @@ namespace {
 		}
 		SDL_GPUTransferBufferCreateInfo transferInfo{};
 		transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
-		transferInfo.size = EXTENT * PITCH_BYTES;
+		transferInfo.size = side * PITCH_BYTES;
 		const auto releaseTransfer = [device](SDL_GPUTransferBuffer *transfer) {
 			gpu::ReleaseTransferBuffer(device, transfer);
 		};
@@ -178,16 +174,11 @@ namespace {
 		if (spatial) {
 			core::CFrame camera;
 			camera.Position = {0, 0, 1};
+			const SDL_GPUViewport viewport{float(corner), float(corner), float(EXTENT), float(EXTENT), 0, 1};
+			SDL_SetGPUViewport(pass, &viewport);
 			CHECK(
 				interface.RecordWorld(
-					command.get(),
-					pass,
-					glm::mat4(1),
-					camera,
-					{},
-					{},
-					EXTENT,
-					EXTENT,
+					{command.get(), pass, glm::mat4(1), camera, {}, {}, EXTENT, EXTENT, corner, corner},
 					true,
 					WorldColourTarget::Hdr
 				) == 1
@@ -201,13 +192,13 @@ namespace {
 		REQUIRE(copy != nullptr);
 		SDL_GPUTextureRegion source{};
 		source.texture = colour.get();
-		source.w = source.h = EXTENT;
+		source.w = source.h = side;
 		source.d = 1;
 		const uint32_t pixelBytes = spatial ? 8 : 4;
 		SDL_GPUTextureTransferInfo destination{};
 		destination.transfer_buffer = transfer.get();
 		destination.pixels_per_row = PITCH_BYTES / pixelBytes;
-		destination.rows_per_layer = EXTENT;
+		destination.rows_per_layer = side;
 		SDL_DownloadFromGPUTexture(copy, &source, &destination);
 		SDL_EndGPUCopyPass(copy);
 		const auto releaseFence = [device](SDL_GPUFence *fence) { SDL_ReleaseGPUFence(device, fence); };
@@ -222,7 +213,8 @@ namespace {
 			static_cast<const std::byte *>(SDL_MapGPUTransferBuffer(device, transfer.get(), false));
 		REQUIRE(mapped != nullptr);
 		std::array<std::byte, 8> pixel{};
-		std::memcpy(pixel.data(), mapped + EXTENT / 2 * PITCH_BYTES + EXTENT / 2 * pixelBytes, pixelBytes);
+		const uint32_t at = outside ? corner / 2 : corner + EXTENT / 2;
+		std::memcpy(pixel.data(), mapped + at * PITCH_BYTES + at * pixelBytes, pixelBytes);
 		SDL_UnmapGPUTransferBuffer(device, transfer.get());
 		std::array<float, 4> result{};
 		for (size_t channel = 0; channel < result.size(); channel++) {
@@ -334,6 +326,18 @@ TEST_CASE(
 		);
 		CHECK(sampled[2] == 0);
 		CHECK(std::abs(sampled[3] - 1) < .001f);
+		if (sampling.Spatial) {
+			// A canvas three times the clip square, drawn into a cell away from
+			// the attachment's origin, fills the cell and nothing outside it.
+			gui::SpatialCanvas wide = *world.Get<gui::SpatialCanvas>(picture.Collector);
+			wide.Origin = {-3, 3, .5f};
+			wide.AxisX = {6, 0, 0};
+			wide.AxisY = {0, -6, 0};
+			world.Set(picture.Collector, wide);
+			interface.Submit(list, {8, 8}, {8, 8}, world);
+			CHECK(InterfacePixel(fixture.Render, interface, sampling.Target, true, 1, 8)[3] > .999f);
+			CHECK(InterfacePixel(fixture.Render, interface, sampling.Target, true, 1, 8, true)[3] == 0);
+		}
 	}
 
 	{

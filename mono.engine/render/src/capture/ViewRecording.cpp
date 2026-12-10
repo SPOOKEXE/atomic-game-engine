@@ -1177,15 +1177,13 @@ namespace engine::render {
 		size_t liveCount = 0;
 		const uint32_t allocationsBefore = State->SurfaceAllocationsThisFrame();
 		// Weather and ribbons are drawn per capture outside its render pass,
-		// particles (CPU batches and GPU fields) are left out to keep their
-		// draws in a pass of their own, and a world-space interface scissors
-		// from the target's origin, so each of them keeps every capture in a
-		// texture of its own.
+		// and particles (CPU batches and GPU fields) are left out to keep their
+		// draws in a pass of their own, so each of them keeps every capture in
+		// a texture of its own.
 		AtlasCaptures = sharedCaptures && MirrorFormat == Impl::CAPTURE_ATLAS_FORMAT &&
 						Request.RibbonRuns.empty() && Request.Particles.empty() &&
 						(Request.Source == nullptr ||
 						 (!Request.Source->GpuParticles && Request.Source->WeatherParticles.empty())) &&
-						(gameInterfaceHook == nullptr || !gameInterfaceHook->AffectsScene()) &&
 						!CaptureWeatherVisible(Owner.CurrentLighting()) && State->EnsureCaptureClearPipeline();
 		if (!sharedCaptures) {
 			// The one-texture-per-slot path cannot write an atlas cell.

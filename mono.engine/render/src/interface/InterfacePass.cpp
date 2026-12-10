@@ -1821,33 +1821,9 @@ namespace engine::render {
 	}
 
 	uint32_t InterfacePass::RecordWorld(
-		void *commandBuffer,
-		void *renderPass,
-		const glm::mat4 &viewProjection,
-		const core::CFrame &camera,
-		const core::Color3 &ambient,
-		const core::Vector3 &sun,
-		uint32_t width,
-		uint32_t height,
-		bool alwaysOnTop,
-		WorldColourTarget target
+		const WorldInterfaceCapture &capture, bool alwaysOnTop, WorldColourTarget target
 	) {
-		return RecordWorldRange(
-			commandBuffer,
-			renderPass,
-			viewProjection,
-			camera,
-			ambient,
-			sun,
-			width,
-			height,
-			alwaysOnTop,
-			target,
-			0,
-			Mesh.Batches().size(),
-			false,
-			WorldCheck
-		);
+		return RecordWorldRange(capture, alwaysOnTop, target, 0, Mesh.Batches().size(), false, WorldCheck);
 	}
 
 	OverlayRecordStatus InterfacePass::RecordWorldChecked(
@@ -1862,18 +1838,7 @@ namespace engine::render {
 			}
 		} restore{WorldCheck, WorldCheck};
 		WorldCheck = &complete;
-		draws = RecordWorld(
-			capture.Command,
-			capture.Pass,
-			capture.ViewProjection,
-			capture.Camera,
-			capture.Ambient,
-			capture.Sun,
-			capture.Width,
-			capture.Height,
-			alwaysOnTop,
-			target
-		);
+		draws = RecordWorld(capture, alwaysOnTop, target);
 		if (typeid(*this) != typeid(InterfacePass)) return OverlayRecordStatus::Unknown;
 		return complete ? OverlayRecordStatus::Complete : OverlayRecordStatus::Failed;
 	}
@@ -1888,32 +1853,11 @@ namespace engine::render {
 	}
 
 	uint32_t InterfacePass::RecordWorldBatch(const WorldInterfaceCapture &capture, size_t batch) {
-		return RecordWorldRange(
-			capture.Command,
-			capture.Pass,
-			capture.ViewProjection,
-			capture.Camera,
-			capture.Ambient,
-			capture.Sun,
-			capture.Width,
-			capture.Height,
-			false,
-			WorldColourTarget::Hdr,
-			batch,
-			1,
-			true
-		);
+		return RecordWorldRange(capture, false, WorldColourTarget::Hdr, batch, 1, true);
 	}
 
 	uint32_t InterfacePass::RecordWorldRange(
-		void *commandBuffer,
-		void *renderPass,
-		const glm::mat4 &viewProjection,
-		const core::CFrame &camera,
-		const core::Color3 &ambient,
-		const core::Vector3 &sun,
-		uint32_t width,
-		uint32_t height,
+		const WorldInterfaceCapture &capture,
 		bool alwaysOnTop,
 		WorldColourTarget target,
 		size_t firstBatch,
@@ -1922,8 +1866,13 @@ namespace engine::render {
 		bool *complete
 	) {
 		if (complete) *complete = true;
-		auto *command = static_cast<SDL_GPUCommandBuffer *>(commandBuffer);
-		auto *pass = static_cast<SDL_GPURenderPass *>(renderPass);
+		auto *command = static_cast<SDL_GPUCommandBuffer *>(capture.Command);
+		auto *pass = static_cast<SDL_GPURenderPass *>(capture.Pass);
+		const glm::mat4 &viewProjection = capture.ViewProjection;
+		const core::CFrame &camera = capture.Camera;
+		const core::Color3 &ambient = capture.Ambient;
+		const core::Vector3 &sun = capture.Sun;
+		const uint32_t height = capture.Height;
 		void *spatialPipeline = target == WorldColourTarget::Hdr ? HdrSpatialPipeline : SpatialPipeline;
 		void *spatialTopPipeline =
 			target == WorldColourTarget::Hdr ? HdrSpatialTopPipeline : SpatialTopPipeline;
@@ -1942,7 +1891,14 @@ namespace engine::render {
 		index.buffer = static_cast<SDL_GPUBuffer *>(IndexBuffer);
 		SDL_BindGPUIndexBuffer(pass, &index, SDL_GPU_INDEXELEMENTSIZE_32BIT);
 
-		const SDL_Rect whole{0, 0, static_cast<int>(width), static_cast<int>(height)};
+		// The capture's own rectangle: a cell of a shared atlas page must not
+		// spill into its neighbours.
+		const SDL_Rect whole{
+			static_cast<int>(capture.OriginX),
+			static_cast<int>(capture.OriginY),
+			static_cast<int>(capture.Width),
+			static_cast<int>(capture.Height)
+		};
 		SDL_SetGPUScissor(pass, &whole);
 
 		auto *atlas = static_cast<SDL_GPUTexture *>(AtlasTexture);

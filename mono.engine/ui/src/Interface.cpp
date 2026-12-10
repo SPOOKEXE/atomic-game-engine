@@ -544,29 +544,9 @@ namespace engine::ui {
 	}
 
 	uint32_t Interface::RecordWorld(
-		void *commandBuffer,
-		void *renderPass,
-		const glm::mat4 &viewProjection,
-		const core::CFrame &camera,
-		const core::Color3 &ambient,
-		const core::Vector3 &sun,
-		uint32_t width,
-		uint32_t height,
-		bool alwaysOnTop,
-		render::WorldColourTarget target
+		const render::WorldInterfaceCapture &capture, bool alwaysOnTop, render::WorldColourTarget target
 	) {
-		return State->Spatial.RecordWorld(
-			commandBuffer,
-			renderPass,
-			viewProjection,
-			camera,
-			ambient,
-			sun,
-			width,
-			height,
-			alwaysOnTop,
-			target
-		);
+		return State->Spatial.RecordWorld(capture, alwaysOnTop, target);
 	}
 
 	render::OverlayRecordStatus Interface::RecordWorldChecked(
@@ -576,18 +556,7 @@ namespace engine::ui {
 		uint32_t &draws
 	) {
 		if (!State->SpatialReady) {
-			draws = RecordWorld(
-				capture.Command,
-				capture.Pass,
-				capture.ViewProjection,
-				capture.Camera,
-				capture.Ambient,
-				capture.Sun,
-				capture.Width,
-				capture.Height,
-				alwaysOnTop,
-				target
-			);
+			draws = RecordWorld(capture, alwaysOnTop, target);
 			return render::OverlayRecordStatus::Failed;
 		}
 		return State->Spatial.RecordWorldChecked(capture, alwaysOnTop, target, draws);
