@@ -153,6 +153,7 @@ namespace engine::deform {
 			Now = std::move(welded);
 			Normals(Now, NowNormals);
 		}
+		PosedTime = NAN;
 		Refit();
 	}
 
@@ -313,13 +314,42 @@ namespace engine::deform {
 		return BoxDistanceSquared(point, Nodes[0].Low, Nodes[0].High) <= margin * margin;
 	}
 
+	void BodySurface::PoseAt(float t) const {
+		if (t == PosedTime) return;
+		PosedTime = t;
+		Posed.resize(Now.size());
+		PosedReach = 0.0f;
+		for (size_t v = 0; v < Now.size(); ++v) {
+			Posed[v] = Lerp(Was[v], Now[v], t);
+			PosedReach =
+				std::max({PosedReach, std::abs(Posed[v].X), std::abs(Posed[v].Y), std::abs(Posed[v].Z)});
+		}
+		// The tree's boxes around the posed corners, children before parents.
+		PosedLow.resize(Nodes.size());
+		PosedHigh.resize(Nodes.size());
+		for (size_t i = Nodes.size(); i-- > 0;) {
+			const Node &node = Nodes[i];
+			if (node.Count > 0) {
+				PosedLow[i] = PosedHigh[i] = Posed[Triangles[size_t(Order[node.First]) * 3]];
+				for (uint32_t k = node.First; k < node.First + node.Count; ++k)
+					for (int c = 0; c < 3; ++c) {
+						const Vector3 &v = Posed[Triangles[size_t(Order[k]) * 3 + size_t(c)]];
+						PosedLow[i] = Min(PosedLow[i], v);
+						PosedHigh[i] = Max(PosedHigh[i], v);
+					}
+			} else {
+				PosedLow[i] = Min(PosedLow[node.First], PosedLow[node.Right]);
+				PosedHigh[i] = Max(PosedHigh[node.First], PosedHigh[node.Right]);
+			}
+		}
+	}
+
 	void BodySurface::Test(
 		const Vector3 &point, float t, uint32_t triangle, std::optional<Hit> &best, float &bestSquared
 	) const {
 		const size_t base = size_t(triangle) * 3;
 		const uint32_t ia = Triangles[base], ib = Triangles[base + 1], ic = Triangles[base + 2];
-		const Vector3 a = Lerp(Was[ia], Now[ia], t), b = Lerp(Was[ib], Now[ib], t),
-					  c = Lerp(Was[ic], Now[ic], t);
+		const Vector3 &a = Posed[ia], &b = Posed[ib], &c = Posed[ic];
 		Vector3 weights;
 		const int feature = ClosestOnTriangle(point, a, b, c, weights);
 		const Vector3 q = a * weights.X + b * weights.Y + c * weights.Z;
@@ -329,9 +359,8 @@ namespace engine::deform {
 		Vector3 pseudo = face;
 		auto faceOf = [&](uint32_t other) {
 			const size_t o = size_t(other) * 3;
-			const uint32_t oa = Triangles[o], ob = Triangles[o + 1], oc = Triangles[o + 2];
-			const Vector3 pa = Lerp(Was[oa], Now[oa], t), pb = Lerp(Was[ob], Now[ob], t),
-						  pc = Lerp(Was[oc], Now[oc], t);
+			const Vector3 &pa = Posed[Triangles[o]], &pb = Posed[Triangles[o + 1]],
+						  &pc = Posed[Triangles[o + 2]];
 			return Normalised((pb - pa).Cross(pc - pa));
 		};
 		bool boundary = false;
@@ -376,33 +405,68 @@ namespace engine::deform {
 		const size_t n = TriangleCount();
 		if (n == 0) return best;
 		const float time = std::clamp(t, 0.0f, 1.0f);
+		PoseAt(time);
 		auto skipped = [&](uint32_t triangle) {
 			return skipRegion >= 0 && TriangleRegions[triangle] == uint16_t(skipRegion);
 		};
 
 		// Walk from the hint to better neighbours: a tight bound for the tree.
+		// Once there is a best, testing a triangle again changes nothing, so
+		// the walked ones are not tested again in the tree.
+		std::array<uint32_t, 1 + 8 * 3> walked;
+		size_t walkedCount = 0;
 		if (hint < n && !skipped(hint)) {
 			Test(point, time, hint, best, bestSquared);
+			walked[walkedCount++] = hint;
 			for (int step = 0; step < 8 && best; ++step) {
 				const uint32_t at = best->Triangle;
 				for (int e = 0; e < 3; ++e) {
 					const uint32_t next = Across[size_t(at) * 3 + size_t(e)];
-					if (next != UINT32_MAX && !skipped(next)) Test(point, time, next, best, bestSquared);
+					if (next != UINT32_MAX && !skipped(next)) {
+						Test(point, time, next, best, bestSquared);
+						walked[walkedCount++] = next;
+					}
 				}
 				if (best->Triangle == at) break;
 			}
 		}
+		auto tested = [&](uint32_t triangle) {
+			return std::find(walked.begin(), walked.begin() + long(walkedCount), triangle) !=
+				   walked.begin() + long(walkedCount);
+		};
+
+		// Once there is a best, a node whose box as posed now lies further
+		// than it, by more than a test's rounding could take off a distance,
+		// holds nothing nearer. Its box over the whole step is tested first
+		// all the same, so the nodes visited and their order are a part of
+		// what that box alone would visit.
+		const float rounding =
+			1e-5f * (PosedReach + std::max({std::abs(point.X), std::abs(point.Y), std::abs(point.Z)})) +
+			1e-7f;
+		float clearSquared = INFINITY, clearFor = -1.0f;
+		auto clear = [&](uint32_t node) {
+			if (!best) return false;
+			if (bestSquared != clearFor) {
+				const float beyond = std::sqrt(bestSquared) + rounding;
+				clearSquared = beyond * beyond;
+				clearFor = bestSquared;
+			}
+			return BoxDistanceSquared(point, PosedLow[node], PosedHigh[node]) > clearSquared;
+		};
 
 		// Then the tree, nearer child first, pruning boxes past the best.
 		uint32_t stack[64];
 		int top = 0;
 		stack[top++] = 0;
 		while (top > 0) {
-			const Node &node = Nodes[stack[--top]];
+			const uint32_t at = stack[--top];
+			const Node &node = Nodes[at];
 			if (BoxDistanceSquared(point, node.Low, node.High) > bestSquared) continue;
+			if (clear(at)) continue;
 			if (node.Count > 0) {
 				for (uint32_t k = node.First; k < node.First + node.Count; ++k)
-					if (!skipped(Order[k])) Test(point, time, Order[k], best, bestSquared);
+					if (!skipped(Order[k]) && !(best && tested(Order[k])))
+						Test(point, time, Order[k], best, bestSquared);
 				continue;
 			}
 			const float dl = BoxDistanceSquared(point, Nodes[node.First].Low, Nodes[node.First].High);

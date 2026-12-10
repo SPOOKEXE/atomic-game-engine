@@ -17,14 +17,55 @@ namespace engine::deform {
 		using detail::Enter;
 		using detail::FaceClear;
 		using detail::FrameMath;
-		using detail::ParticleLength;
 		using detail::OutsidePrism;
+		using detail::ParticleLength;
 		using detail::ParticleLerp;
 		using detail::PathClear;
 		using detail::SegmentBeyond;
 		using detail::ShapeReach;
 		using detail::SixVolume;
 		using detail::TurnedSegmentBeyond;
+
+		// A box around every particle, for the link and face passes to skip a
+		// shape that no link or face comes near: refitted after a shape moves
+		// particles.
+		struct ParticleBox {
+			Vector3 Low, High;
+			// The furthest any corner is from the origin on an axis.
+			float Reach = 0.0f;
+
+			void Fit(std::span<const Vector3> points) {
+				if (points.empty()) return;
+				Low = High = points[0];
+				for (const Vector3 &p : points) {
+					Low = Vector3(std::min(Low.X, p.X), std::min(Low.Y, p.Y), std::min(Low.Z, p.Z));
+					High = Vector3(std::max(High.X, p.X), std::max(High.Y, p.Y), std::max(High.Z, p.Z));
+				}
+				Reach = std::max(
+					{std::abs(Low.X),
+					 std::abs(Low.Y),
+					 std::abs(Low.Z),
+					 std::abs(High.X),
+					 std::abs(High.Y),
+					 std::abs(High.Z)}
+				);
+			}
+
+			// Whether every particle is further than `clear` from `centre`, by
+			// more than a pass could round off a distance it measures in the
+			// shape's frame. A NaN particle never counts as far.
+			bool Beyond(const Vector3 &centre, float clear) const {
+				const float dx = std::max({Low.X - centre.X, 0.0f, centre.X - High.X});
+				const float dy = std::max({Low.Y - centre.Y, 0.0f, centre.Y - High.Y});
+				const float dz = std::max({Low.Z - centre.Z, 0.0f, centre.Z - High.Z});
+				const float margin =
+					1e-4f * (Reach + std::max({std::abs(centre.X), std::abs(centre.Y), std::abs(centre.Z)}) +
+							 std::abs(clear)) +
+					1e-6f;
+				const float far = clear + margin;
+				return far >= 0.0f && dx * dx + dy * dy + dz * dz > far * far;
+			}
+		};
 
 		// Moves `position` back by its slide `s` under Coulomb friction: all
 		// of it while the slide is under `mu` times the push `d` (static), the
@@ -342,6 +383,16 @@ namespace engine::deform {
 		if (settings.SelfCollision) CollideSelf(settings.Thickness, settings.Friction);
 	}
 
+	uint32_t ParticleSystem::NextLocalPass() {
+		FaceLocal.resize(Positions.size());
+		LocalPasses.resize(Positions.size(), 0);
+		if (++LocalPass == 0) {
+			std::fill(LocalPasses.begin(), LocalPasses.end(), 0);
+			LocalPass = 1;
+		}
+		return LocalPass;
+	}
+
 	void ParticleSystem::ResetMultipliers() {
 		LinkLambdas.assign(Links.size(), 0.0f);
 		TetherLambdas.assign(Tethers.size(), 0.0f);
@@ -623,31 +674,62 @@ namespace engine::deform {
 		// ends move out by their weights, the nearer end more. Out means back to
 		// the side of the core the link was on when the substep began, so a link
 		// pulled across the core is put back, not pushed on through.
+		// A shape further from every particle than it reaches is clear of
+		// every link, which lies within their box.
+		ParticleBox box;
+		box.Fit(Positions);
 		for (size_t ci = 0; ci < colliders.size(); ++ci) {
 			const Collider &collider = colliders[ci];
+			if (collider.Shape == ColliderShape::Plane) continue;
+			const FrameMath end(collider.From ? Between(*collider.From, collider.Frame, to) : collider.Frame);
+			const Vector3 centre = end.Position + ColliderShoves[ci];
 			if (collider.Shape == ColliderShape::Box) {
-				CollideEdgesWithBox(settings, collider, ci, from, to);
+				if (box.Beyond(centre, ParticleLength(collider.Size) + std::abs(settings.Thickness)))
+					continue;
+				if (CollideEdgesWithBox(settings, collider, ci, from, to)) box.Fit(Positions);
 				continue;
 			}
 			const float shoveWeight = ShoveWeight(collider);
-			if (collider.Shape != ColliderShape::Sphere && collider.Shape != ColliderShape::Capsule) continue;
-			const FrameMath end(collider.From ? Between(*collider.From, collider.Frame, to) : collider.Frame);
 			const FrameMath start(
 				collider.From ? Between(*collider.From, collider.Frame, from) : collider.Frame
 			);
 			const float reach = collider.Size.X + settings.Thickness;
 			const Vector3 top(0, collider.Shape == ColliderShape::Capsule ? collider.Size.Y : 0.0f, 0);
 			const Vector3 bottom = top * -1.0f;
+			if (box.Beyond(centre, std::abs(reach) + std::abs(top.Y))) continue;
+			// Each end in the shape's frame, turned once a pass and again when
+			// this pass moves it. A pushed shape moves itself as links act, so
+			// its ends are turned afresh each link; a still shape that is never
+			// pushed is met where it stands, so a far link is known far before
+			// either.
+			const bool cache = shoveWeight == 0.0f;
+			const bool still = !collider.From && cache;
+			const uint32_t pass = NextLocalPass();
+			auto local = [&](uint32_t p, const Vector3 &shove) {
+				if (!cache) return end.PointToObjectSpace(Positions[p] - shove);
+				if (LocalPasses[p] != pass) {
+					FaceLocal[p] = end.PointToObjectSpace(Positions[p] - shove);
+					LocalPasses[p] = pass;
+				}
+				return FaceLocal[p];
+			};
+			bool moved = false;
 			for (const Link &link : Links) {
 				if (link.Torn || link.Kind != LinkKind::Stretch) continue;
 				if ((link.A < Collides.size() && !Collides[link.A]) ||
 					(link.B < Collides.size() && !Collides[link.B]))
 					continue;
 				if (Weights[link.A] + Weights[link.B] == 0.0f) continue;
-				const Vector3 shove = ColliderShoves[ci];
-				const Vector3 a = end.PointToObjectSpace(Positions[link.A] - shove);
-				const Vector3 b = end.PointToObjectSpace(Positions[link.B] - shove);
 				// A link further from the core than the reach is clear of it.
+				if (still && TurnedSegmentBeyond(
+								 Positions[link.A] - end.Position,
+								 Positions[link.B] - end.Position,
+								 reach + std::abs(top.Y)
+							 ))
+					continue;
+				const Vector3 shove = ColliderShoves[ci];
+				const Vector3 a = local(link.A, shove);
+				const Vector3 b = local(link.B, shove);
 				if (SegmentBeyond(a, b, reach + std::abs(top.Y))) continue;
 				float s = 0.0f, u = 0.0f;
 				ClosestSegments(a, b, bottom, top, s, u);
@@ -693,16 +775,19 @@ namespace engine::deform {
 				const Vector3 da = push * (wa * (1.0f - s) * scale), db = push * (wb * s * scale);
 				Positions[link.A] = end.PointToWorldSpace(a + da) + shove;
 				Positions[link.B] = end.PointToWorldSpace(b + db) + shove;
+				LocalPasses[link.A] = LocalPasses[link.B] = 0;
 				Pushes[ci * Positions.size() + link.A] += gap * (1.0f - s) * scale;
 				Pushes[ci * Positions.size() + link.B] += gap * s * scale;
 				ColliderShoves[ci] =
 					ColliderShoves[ci] - end.VectorToWorldSpace(push) * (shoveWeight * scale);
 				Touching[link.A] = Touching[link.B] = 1;
+				moved = true;
 			}
+			if (moved) box.Fit(Positions);
 		}
 	}
 
-	void ParticleSystem::CollideEdgesWithBox(
+	bool ParticleSystem::CollideEdgesWithBox(
 		const Settings &settings, const Collider &collider, size_t index, float from, float to
 	) {
 		// A box smaller than the particle spacing (a brick) slips between two
@@ -744,13 +829,26 @@ namespace engine::deform {
 			return std::max({least(a.X, b.X) - h.X, least(a.Y, b.Y) - h.Y, least(a.Z, b.Z) - h.Z}) -
 				   1e-4f * (far + size) - 1e-6f;
 		};
+		// Each end in the box's frame, turned once a pass and again when this
+		// pass moves it, unless the box is pushed and moves as links act.
+		const float shoveWeight = ShoveWeight(collider);
+		const bool cache = shoveWeight == 0.0f;
+		const uint32_t pass = NextLocalPass();
+		auto local = [&](uint32_t p, const Vector3 &shove) {
+			if (!cache) return end.PointToObjectSpace(Positions[p] - shove);
+			if (LocalPasses[p] != pass) {
+				FaceLocal[p] = end.PointToObjectSpace(Positions[p] - shove);
+				LocalPasses[p] = pass;
+			}
+			return FaceLocal[p];
+		};
+		bool moved = false;
 		for (const Link &link : Links) {
 			if (link.Torn || link.Kind != LinkKind::Stretch) continue;
 			if (Weights[link.A] + Weights[link.B] == 0.0f) continue;
-			const float shoveWeight = ShoveWeight(collider);
 			const Vector3 shove = ColliderShoves[index];
-			const Vector3 a = end.PointToObjectSpace(Positions[link.A] - shove);
-			const Vector3 b = end.PointToObjectSpace(Positions[link.B] - shove);
+			const Vector3 a = local(link.A, shove);
+			const Vector3 b = local(link.B, shove);
 			// The two tests that follow the search are tried on the floor
 			// first: it is cheaper than the search and settles most links.
 			const float floor = floorAlong(a, b);
@@ -783,12 +881,15 @@ namespace engine::deform {
 			const float scale = 1.0f / (wa * (1.0f - s) * (1.0f - s) + wb * s * s + shoveWeight);
 			Positions[link.A] = end.PointToWorldSpace(a + push * (wa * (1.0f - s) * scale)) + shove;
 			Positions[link.B] = end.PointToWorldSpace(b + push * (wb * s * scale)) + shove;
+			LocalPasses[link.A] = LocalPasses[link.B] = 0;
 			Pushes[index * Positions.size() + link.A] += gap * (1.0f - s) * scale;
 			Pushes[index * Positions.size() + link.B] += gap * s * scale;
 			ColliderShoves[index] =
 				ColliderShoves[index] - end.VectorToWorldSpace(push) * (shoveWeight * scale);
 			Touching[link.A] = Touching[link.B] = 1;
+			moved = true;
 		}
+		return moved;
 	}
 
 	void ParticleSystem::CollideFaces(

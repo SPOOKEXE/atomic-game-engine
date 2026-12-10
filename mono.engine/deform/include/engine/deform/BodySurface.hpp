@@ -21,7 +21,9 @@
 // region: where skinning folds a body into itself, a point between the thigh
 // and the belly finds both sides and can be put between them.
 //
-// Deterministic: no hashing into results, no threads.
+// Deterministic: no hashing into results, no threads. A surface is asked
+// from one thread at a time: it keeps the corners posed at the last time it
+// was asked, which every query at that time shares.
 //
 // @tier L9 · shared
 
@@ -129,7 +131,11 @@ namespace engine::deform {
 		void Refit();
 		uint32_t BuildNode(uint32_t first, uint32_t count, const std::vector<Vector3> &centres);
 		void Normals(const std::vector<Vector3> &positions, std::vector<Vector3> &vertexNormals) const;
-		// Tests one triangle at `t`, keeping it in `best` when nearer.
+		// Poses the corners and the tree's boxes at `t`, unless they are posed
+		// there.
+		void PoseAt(float t) const;
+		// Tests one triangle at `t` (posed in `Posed`), keeping it in `best`
+		// when nearer.
 		void Test(
 			const Vector3 &point, float t, uint32_t triangle, std::optional<Hit> &best, float &bestSquared
 		) const;
@@ -152,6 +158,14 @@ namespace engine::deform {
 		size_t Regions = 1;
 		std::vector<Vector3> Was, Now;
 		std::vector<Vector3> WasNormals, NowNormals;
+		// The welded corners `PosedTime` of the way through the step (NaN for
+		// none yet), shared by the queries at that time: with the furthest
+		// any is from the origin on an axis, and each tree node's box
+		// around them.
+		mutable std::vector<Vector3> Posed;
+		mutable float PosedTime = NAN;
+		mutable float PosedReach = 0.0f;
+		mutable std::vector<Vector3> PosedLow, PosedHigh;
 		std::vector<Node> Nodes;
 		std::vector<uint32_t> Order;
 		bool Fresh = true;

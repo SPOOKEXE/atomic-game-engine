@@ -338,7 +338,8 @@ namespace engine::deform {
 		);
 		void
 		CollideEdges(const Settings &settings, std::span<const Collider> colliders, float from, float to);
-		void CollideEdgesWithBox(
+		// Whether it moved any particle.
+		bool CollideEdgesWithBox(
 			const Settings &settings, const Collider &collider, size_t index, float from, float to
 		);
 		void
@@ -386,8 +387,15 @@ namespace engine::deform {
 		// `ColliderShoves` as the substep began: where a pushed shape was then,
 		// so its moves within the substep are swept like any other.
 		std::vector<Vector3> SubstepShoves;
-		// Each particle in a fixed shape's own frame, for the face pass.
+		// Each particle in a shape's own frame. The face pass turns every
+		// particle up front; a link pass turns one when it first needs it,
+		// an entry holding for the pass `LocalPasses` names (`LocalPass`
+		// counts them; 0 is none).
 		std::vector<Vector3> FaceLocal;
+		std::vector<uint32_t> LocalPasses;
+		uint32_t LocalPass = 0;
+		// Starts a pass over `FaceLocal`, returning its number.
+		uint32_t NextLocalPass();
 		// Each particle's previous position in each shape's frame as the
 		// substep began (shape-major), for the face pass: neither moves within
 		// a substep, so a shape's row is turned once, on the substep's first
