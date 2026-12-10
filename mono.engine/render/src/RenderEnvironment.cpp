@@ -468,6 +468,13 @@ namespace engine::render {
 		return false;
 	}
 
+	void Renderer::Impl::ForgetEnvironmentTexture(SDL_GPUTexture *texture) {
+		if (texture == nullptr) return;
+		std::erase_if(Environments, [texture](const EnvironmentTarget &target) {
+			return target.SkyTarget == texture || target.CloudTarget == texture;
+		});
+	}
+
 	void Renderer::Impl::ReleaseEnvironments() {
 		// Graph targets own the images. This cache only owns their dirty signatures.
 		Environments.clear();

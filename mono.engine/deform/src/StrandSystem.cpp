@@ -4,6 +4,7 @@
 #include "Inertia.hpp"
 #include "PartColliders.hpp"
 #include "ParticleView.hpp"
+#include "WorldLease.hpp"
 
 #include <engine/deform/Lattice.hpp>
 #include <engine/deform/ParticleSystem.hpp>
@@ -21,6 +22,7 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 
@@ -91,6 +93,11 @@ namespace engine::deform {
 			if (found != worlds.end()) return &found->second;
 			if (!create) return nullptr;
 			return &worlds[store.Identity()];
+		}
+
+		void ForgetStrandWorld(uint64_t identity) {
+			std::lock_guard guard(StrandWorldsLock());
+			StrandWorlds().erase(identity);
 		}
 
 		uint64_t StrandMix(uint64_t hash, const void *data, size_t size) {
@@ -558,7 +565,10 @@ namespace engine::deform {
 		scheduler.Add(
 			"deform.strands",
 			ecs::Phase::Simulation,
-			[present](ecs::Store &store) { (void)StepStrands(store, store.Time().Delta, present); },
+			[present, lease = std::make_shared<detail::WorldLease>(&ForgetStrandWorld)](ecs::Store &store) {
+				lease->Note(store.Identity());
+				(void)StepStrands(store, store.Time().Delta, present);
+			},
 			ecs::SystemOrder{{}, {}, {}, {"physics.simulation", "script-heartbeat"}}
 		);
 	}
@@ -598,7 +608,6 @@ namespace engine::deform {
 	}
 
 	void ForgetStrands(const ecs::Store &store) {
-		std::lock_guard guard(StrandWorldsLock());
-		StrandWorlds().erase(store.Identity());
+		ForgetStrandWorld(store.Identity());
 	}
 }

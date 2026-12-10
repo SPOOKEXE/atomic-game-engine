@@ -4,6 +4,7 @@
 #include "Inertia.hpp"
 #include "PartColliders.hpp"
 #include "ParticleView.hpp"
+#include "WorldLease.hpp"
 
 #include <engine/deform/ClothSystem.hpp>
 #include <engine/ecs/Scheduler.hpp>
@@ -24,6 +25,7 @@
 #include <cmath>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 
@@ -113,6 +115,11 @@ namespace engine::deform {
 			if (found != worlds.end()) return &found->second;
 			if (!create) return nullptr;
 			return &worlds[store.Identity()];
+		}
+
+		void ForgetClothWorld(uint64_t identity) {
+			std::lock_guard guard(WorldsLock());
+			Worlds().erase(identity);
 		}
 
 		uint64_t Mix(uint64_t hash, const void *data, size_t size) {
@@ -934,7 +941,10 @@ namespace engine::deform {
 		scheduler.Add(
 			"deform.cloth",
 			ecs::Phase::Simulation,
-			[present](ecs::Store &store) { (void)StepCloth(store, store.Time().Delta, present); },
+			[present, lease = std::make_shared<detail::WorldLease>(&ForgetClothWorld)](ecs::Store &store) {
+				lease->Note(store.Identity());
+				(void)StepCloth(store, store.Time().Delta, present);
+			},
 			ecs::SystemOrder{{}, {}, {}, {"physics.simulation", "script-heartbeat"}}
 		);
 	}
@@ -1102,7 +1112,6 @@ namespace engine::deform {
 	}
 
 	void ForgetCloth(const ecs::Store &store) {
-		std::lock_guard guard(WorldsLock());
-		Worlds().erase(store.Identity());
+		ForgetClothWorld(store.Identity());
 	}
 }

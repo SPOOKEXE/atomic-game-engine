@@ -1456,6 +1456,7 @@ namespace engine::render {
 			});
 			std::erase_if(State->GraphResources.Targets, [this, world](const auto &target) {
 				if (target.Scope != graph::NodeScope::World || target.Owner != world) return false;
+				State->ForgetEnvironmentTexture(target.Texture);
 				if (target.Texture != nullptr) gpu::ReleaseTexture(State->Device, target.Texture);
 				return true;
 			});

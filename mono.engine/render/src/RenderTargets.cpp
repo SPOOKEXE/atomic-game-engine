@@ -904,6 +904,7 @@ namespace engine::render {
 		if (retained + 1 >= MAXIMUM_RETAINED_EXTENTS && oldest != currentIndex) {
 			GraphTarget &evicted = GraphResources.Targets[oldest];
 			if (evicted.Texture != nullptr) {
+				ForgetEnvironmentTexture(evicted.Texture);
 				gpu::ReleaseTexture(Device, evicted.Texture);
 			}
 			GraphResources.Targets.erase(GraphResources.Targets.begin() + static_cast<ptrdiff_t>(oldest));
@@ -1000,6 +1001,7 @@ namespace engine::render {
 				// front row is empty now and the second pass fills it.
 				return EnsureGraphTarget(pipeline, resource, owner, viewWidth, viewHeight, authoredExtent);
 			} else if (target.Texture != nullptr) {
+				ForgetEnvironmentTexture(target.Texture);
 				gpu::ReleaseTexture(Device, target.Texture);
 				target.Texture = nullptr;
 			}

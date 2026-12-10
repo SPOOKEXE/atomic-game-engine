@@ -6,6 +6,7 @@
 #include "ParticleView.hpp"
 #include "Proxy.hpp"
 #include "TissueLattice.hpp"
+#include "WorldLease.hpp"
 
 #include <engine/assets/Builtin.hpp>
 #include <engine/deform/BodySurface.hpp>
@@ -32,6 +33,7 @@
 #include <cmath>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <tuple>
@@ -236,12 +238,22 @@ namespace engine::deform {
 			return lock;
 		}
 
-		WorldState *WorldOf(const ecs::Store &store, bool create) {
+		std::map<uint64_t, WorldState> &Worlds() {
 			static std::map<uint64_t, WorldState> worlds;
+			return worlds;
+		}
+
+		WorldState *WorldOf(const ecs::Store &store, bool create) {
 			std::lock_guard guard(Lock());
+			auto &worlds = Worlds();
 			const auto found = worlds.find(store.Identity());
 			if (found != worlds.end()) return &found->second;
 			return create ? &worlds[store.Identity()] : nullptr;
+		}
+
+		void ForgetSoftBodyWorld(uint64_t identity) {
+			std::lock_guard guard(Lock());
+			Worlds().erase(identity);
 		}
 
 		uint64_t Mix(uint64_t hash, const void *data, size_t size) {
@@ -1770,7 +1782,10 @@ namespace engine::deform {
 		scheduler.Add(
 			"deform.softbody",
 			ecs::Phase::Simulation,
-			[present](ecs::Store &store) { (void)StepSoftBodies(store, store.Time().Delta, present); },
+			[present, lease = std::make_shared<detail::WorldLease>(&ForgetSoftBodyWorld)](ecs::Store &store) {
+				lease->Note(store.Identity());
+				(void)StepSoftBodies(store, store.Time().Delta, present);
+			},
 			ecs::SystemOrder{{}, {}, {}, {"physics.simulation", "script-heartbeat"}}
 		);
 	}

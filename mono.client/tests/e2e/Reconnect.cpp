@@ -135,6 +135,11 @@ TEST_CASE("[client] repeated disconnects release the session each time", "[clien
 	options.ConnectAddress = server.Address();
 	options.ServerKey = server.Identity->Public().ToHex();
 	options.ReconnectAttempts = 0;
+	// The local world beside the session runs an empty scene. The default demo
+	// moves hundreds of parts by script, and its physics index and script heap
+	// keep growing to their high-water marks for several cycles, which would be
+	// measured here as heap the session failed to release.
+	options.ScriptPath = (core::Paths::Base().parent_path() / "assets/examples/scripts/Empty.luau").string();
 	REQUIRE(player.Initialise(options));
 
 	const auto joined = [&] { return player.Server() != nullptr && player.Server()->Joined(); };
@@ -167,8 +172,10 @@ TEST_CASE("[client] repeated disconnects release the session each time", "[clien
 			settledHeapBytes = heapBytes;
 		} else if (cycle >= WARM_CYCLES) {
 			CHECK(gpu.LiveBytes == settledGpuBytes);
-			// Log and metric buffers wobble by a few blocks; a leaked world is megabytes.
-			if (core::HeapProfile::IsCompiledIn()) CHECK(heapBytes - settledHeapBytes < 16 * 1024);
+			// Settled heap holds still from cycle to cycle. A module-level map
+			// that keeps an entry per closed world grows by a few hundred bytes
+			// a cycle, which this catches by the second or third.
+			if (core::HeapProfile::IsCompiledIn()) CHECK(heapBytes - settledHeapBytes < 1024);
 		}
 
 		REQUIRE(player.Connect(server.Address()));

@@ -914,6 +914,10 @@ namespace engine::render {
 			const scene::Environment &environment, const void *command, SDL_GPUTexture *texture
 		) const;
 		void ReleaseEnvironments();
+		// Drops the signatures recorded for a graph image about to be released,
+		// so a closed world's sky does not stay listed and a later image at the
+		// same address does not inherit them.
+		void ForgetEnvironmentTexture(SDL_GPUTexture *texture);
 		void CommitEnvironmentWrites(SDL_GPUCommandBuffer *command);
 		void DiscardEnvironmentWrites(SDL_GPUCommandBuffer *command = nullptr);
 
@@ -2765,6 +2769,7 @@ namespace engine::render {
 					}
 				);
 				if (!setAside) continue;
+				ForgetEnvironmentTexture(target.Texture);
 				gpu::ReleaseTexture(Device, target.Texture);
 				targets.erase(targets.begin() + static_cast<ptrdiff_t>(index - 1));
 			}

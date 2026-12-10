@@ -2479,6 +2479,7 @@ namespace engine::render {
 			if (target.Pipeline != pipeline) {
 				continue;
 			}
+			ForgetEnvironmentTexture(target.Texture);
 			if (target.Texture != nullptr && Device != nullptr) {
 				gpu::ReleaseTexture(Device, target.Texture);
 			}
