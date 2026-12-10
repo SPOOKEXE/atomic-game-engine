@@ -77,6 +77,12 @@ namespace engine::render {
 		void Invalidate();
 		// Creates or finds the row for an encountered draw instance.
 		void Observe(const scene::DrawInstance &instance);
+
+		// Whether both row tables are full and the drop count is already a lower
+		// bound, so `Observe` can change nothing more this submission.
+		bool Saturated() const {
+			return Count == Rows.size() && OverflowCount == Overflow.size() && !DroppedExact;
+		}
 		// Marks an instance submitted to an opaque or blended draw.
 		void Submitted(const scene::DrawInstance &instance);
 		// Marks an instance eligible for indirect GPU submission.

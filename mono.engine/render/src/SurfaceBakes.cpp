@@ -218,6 +218,23 @@ namespace engine::render {
 		for (const SurfaceView &surface : view.Surfaces)
 			eyes.push_back(surface.Frame.Position);
 		for (const scene::DrawInstance &instance : view.Instances) {
+			const std::array<const core::Name *, 10> names{
+				&instance.Texture,
+				&instance.NormalMap,
+				&instance.RoughnessMap,
+				&instance.OcclusionMap,
+				&instance.HeightMap,
+				&instance.MetalnessMap,
+				&instance.EmissiveMap,
+				&instance.PackedPbrMap,
+				&instance.MaterialTexture0,
+				&instance.MaterialTexture1,
+			};
+			// Most rows of a busy scene name no texture; they skip the distance work.
+			if (std::none_of(names.begin(), names.end(), [](const core::Name *name) {
+					return name->IsValid();
+				}))
+				continue;
 			const core::Vector3 &half = instance.HalfExtent;
 			const float radius = std::sqrt(half.X * half.X + half.Y * half.Y + half.Z * half.Z);
 			float nearest = 1e30f;
@@ -246,17 +263,7 @@ namespace engine::render {
 					one(name);
 				}
 			};
-			for (const core::Name *name :
-				 {&instance.Texture,
-				  &instance.NormalMap,
-				  &instance.RoughnessMap,
-				  &instance.OcclusionMap,
-				  &instance.HeightMap,
-				  &instance.MetalnessMap,
-				  &instance.EmissiveMap,
-				  &instance.PackedPbrMap,
-				  &instance.MaterialTexture0,
-				  &instance.MaterialTexture1})
+			for (const core::Name *name : names)
 				ask(*name);
 		}
 	}

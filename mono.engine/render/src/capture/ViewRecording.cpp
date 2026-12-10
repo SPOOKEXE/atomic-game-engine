@@ -755,7 +755,10 @@ namespace engine::render {
 			State->VisibilityWorking.Begin(
 				State->FrameCounter, Request.TargetSlot, Request.Source->WorldName
 			);
+			// The tables hold a few thousand entities; past that an observation
+			// finds or drops a row without changing the record.
 			for (const scene::DrawInstance &instance : instances) {
+				if (State->VisibilityWorking.Saturated()) break;
 				State->VisibilityWorking.Observe(instance);
 			}
 		}

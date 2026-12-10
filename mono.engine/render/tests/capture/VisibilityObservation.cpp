@@ -141,13 +141,19 @@ TEST_CASE(
 	}
 	CHECK(variants.Snapshot().Dropped == 2000);
 	CHECK(variants.Snapshot().DroppedExact);
+	CHECK_FALSE(variants.Saturated());
 
 	// Past what the dropped-source set can track, the count saturates and
 	// says it is no longer exact.
 	engine::render::VisibilityObservations saturated;
 	saturated.Begin(1, 0, engine::core::Name("overflow.world"));
-	for (uint64_t entity = 1; entity <= BOUND * 3; entity++)
+	for (uint64_t entity = 1; entity <= BOUND * 2; entity++)
 		saturated.Observe(Instance(entity));
+	// Both tables full while every drop is still counted.
+	CHECK_FALSE(saturated.Saturated());
+	for (uint64_t entity = BOUND * 2 + 1; entity <= BOUND * 3; entity++)
+		saturated.Observe(Instance(entity));
+	CHECK(saturated.Saturated());
 	CHECK(saturated.Snapshot().Dropped == BOUND);
 	CHECK_FALSE(saturated.Snapshot().DroppedExact);
 }
