@@ -120,6 +120,11 @@ namespace engine::script {
 		});
 	}
 
+	bool SignalTable::Connected(SignalKind kind, ecs::Entity subject) const {
+		const auto list = Lists.find(KeyOf(kind, subject));
+		return list != Lists.end() && !list->second.empty();
+	}
+
 	void SignalTable::Fire(
 		SignalKind kind, ecs::Entity subject, const std::function<void(const Connection &)> &body
 	) {

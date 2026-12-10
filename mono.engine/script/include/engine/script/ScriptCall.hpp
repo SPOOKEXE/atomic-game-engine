@@ -251,6 +251,15 @@ namespace engine::script {
 		// An argument as a string. Raises when it is not one.
 		virtual std::string AsString(size_t index) = 0;
 
+		// An argument as an interned name. Raises when it is not a string.
+		//
+		// The same name `core::Name(AsString(index))` gives. An adapter may
+		// remember recent strings so a method called with the same name every
+		// tick skips the copy and the registry lookup.
+		virtual core::Name AsName(size_t index) {
+			return core::Name(AsString(index));
+		}
+
 		// Strict string arguments bounded before the owned copy. VM adapters also
 		// bound any encoding conversion; unsupported adapters refuse explicitly.
 		virtual std::string AsBoundedString(size_t, size_t) {

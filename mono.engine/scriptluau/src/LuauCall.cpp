@@ -35,6 +35,7 @@
 #include <engine/script/ScriptCall.hpp>
 #include <engine/script/Subtree.hpp>
 
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -201,6 +202,43 @@ namespace engine::script {
 				break;
 			}
 			return false;
+		}
+
+		// Names passed to methods as strings, remembered by the address of the
+		// Luau string. Luau interns its strings, so a script calling
+		// `GetAttribute("Phase")` every tick passes the same string each time and
+		// skips the registry lookup. The address is only a hint, since a
+		// collected string's address can come back holding other text, so a hit
+		// also compares the bytes. Thread local because a VM runs on one thread
+		// at a time while worlds may tick on different workers.
+		struct NameMemo {
+			static constexpr size_t SLOTS = 256;
+			static constexpr size_t LONGEST = 47;
+
+			struct Entry {
+				const char *Text = nullptr;
+				uint32_t Length = 0;
+				Name Interned;
+				std::array<char, LONGEST> Bytes{};
+			};
+			std::array<Entry, SLOTS> Entries{};
+		};
+
+		// The interned name of a Luau string's bytes.
+		Name NameOfLuauString(const char *text, size_t length) {
+			if (length > NameMemo::LONGEST) return Name(std::string_view(text, length));
+			thread_local NameMemo memo;
+			const auto address = reinterpret_cast<uintptr_t>(text);
+			NameMemo::Entry &entry = memo.Entries[((address >> 4) ^ (address >> 12)) % NameMemo::SLOTS];
+			if (entry.Text == text && entry.Length == length &&
+				std::memcmp(entry.Bytes.data(), text, length) == 0)
+				return entry.Interned;
+			const Name interned(std::string_view(text, length));
+			entry.Text = text;
+			entry.Length = static_cast<uint32_t>(length);
+			entry.Interned = interned;
+			std::memcpy(entry.Bytes.data(), text, length);
+			return interned;
 		}
 
 		// One call, on the Luau stack.
@@ -401,6 +439,12 @@ namespace engine::script {
 				// embedded zero in a string a script built survives instead of
 				// truncating the value at it.
 				return std::string(text, length);
+			}
+
+			Name AsName(size_t index) override {
+				size_t length = 0;
+				const char *text = luaL_checklstring(State, Slot(index), &length);
+				return NameOfLuauString(text, length);
 			}
 
 			std::string AsBoundedString(size_t index, size_t maximum) override {

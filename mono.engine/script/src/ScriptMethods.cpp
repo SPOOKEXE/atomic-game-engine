@@ -961,7 +961,7 @@ namespace engine::script {
 
 		// `instance:GetAttribute(name)`
 		void GetAttribute(ScriptCall &call) {
-			const Name name(call.AsString(0));
+			const Name name = call.AsName(0);
 
 			AttributeValue value;
 			if (!ecs::GetAttribute(call.World(), ScriptReadSubject(call), name, value)) {
@@ -986,7 +986,7 @@ namespace engine::script {
 		// method of its own.
 		void SetAttribute(ScriptCall &call) {
 			RequireOwnedMutation(call, call.Subject());
-			const Name name(call.AsString(0));
+			const Name name = call.AsName(0);
 
 			// An `Opaque` value is what `ecs::SetAttribute` reads as remove, and
 			// leaving the default in place is how a missing argument says it.
@@ -1044,7 +1044,7 @@ namespace engine::script {
 			// The cost is that an attribute sharing a name with a property fires
 			// both listeners. That is a collision an author can see and avoid, and
 			// the alternative is a parallel signal path for a case nobody has hit.
-			const Name name(call.AsString(0));
+			const Name name = call.AsName(0);
 			// A replicated value reaches the attribute table without a script
 			// write on this VM, so the queue polls its revision as well.
 			call.Changes().WatchAttribute(call.World(), call.Subject(), ScriptReadSubject(call), name);

@@ -1312,12 +1312,17 @@ namespace engine::script {
 
 		std::string firstError;
 		bound.Changes.Drain([&](Entity instance, Name property) {
-			JSValue name = JS_NewString(context, property.Text().data());
-
-			const std::string changed = FireJsSignal(context, SignalKind::Changed, instance, 1, &name);
-			if (firstError.empty()) {
-				firstError = changed;
+			// A signal with no connection is skipped before its argument is built:
+			// most queued changes have no listener of either kind.
+			if (bound.Signals.Connected(SignalKind::Changed, instance)) {
+				JSValue name = JS_NewString(context, property.Text().data());
+				const std::string changed = FireJsSignal(context, SignalKind::Changed, instance, 1, &name);
+				if (firstError.empty()) {
+					firstError = changed;
+				}
+				JS_FreeValue(context, name);
 			}
+			if (!bound.Signals.Connected(SignalKind::PropertyChanged, instance)) return;
 
 			// `GetPropertyChangedSignal` takes no argument and fires only for
 			// its own name, which is Roblox's split and the reason it exists -
@@ -1337,8 +1342,6 @@ namespace engine::script {
 				}
 				JS_FreeValue(context, result);
 			});
-
-			JS_FreeValue(context, name);
 		});
 		return firstError;
 	}

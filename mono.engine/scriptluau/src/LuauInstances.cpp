@@ -887,13 +887,19 @@ namespace engine::script {
 			// which is Roblox's split and the reason the second exists at all -
 			// a handler that only cares about one property should not be called
 			// for every other one and made to filter.
-			lua_pushstring(state, property.Text().data());
-			const std::string changed = FireSignal(state, SignalKind::Changed, instance, 1);
-			if (firstError.empty()) {
-				firstError = changed;
+			//
+			// A signal with no connection is skipped before its argument is built:
+			// most queued changes have no listener of either kind.
+			if (ContextOf(state).Signals.Connected(SignalKind::Changed, instance)) {
+				lua_pushstring(state, property.Text().data());
+				const std::string changed = FireSignal(state, SignalKind::Changed, instance, 1);
+				if (firstError.empty()) {
+					firstError = changed;
+				}
 			}
 
 			LuauContext &live = ContextOf(state);
+			if (!live.Signals.Connected(SignalKind::PropertyChanged, instance)) return;
 			live.Signals.Fire(SignalKind::PropertyChanged, instance, [&](const Connection &connection) {
 				if (connection.Property != property) {
 					return;

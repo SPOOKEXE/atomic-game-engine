@@ -610,6 +610,13 @@ namespace engine::script {
 		// @param body    Called with each live callable.
 		void Fire(SignalKind kind, ecs::Entity subject, const std::function<void(const Connection &)> &body);
 
+		// Reports whether one signal holds any connection, live or awaiting
+		// retirement. A pump skips building a fire's arguments when it holds none.
+		//
+		// @param kind    Which signal.
+		// @param subject The instance, or `NULL_ENTITY` for a world signal.
+		bool Connected(SignalKind kind, ecs::Entity subject) const;
+
 		// Every instance with at least one connection of a kind, in the order
 		// their first connection was made.
 		//
