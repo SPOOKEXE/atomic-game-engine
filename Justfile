@@ -1273,6 +1273,15 @@ ui-lab *args: (build "client")
 demo-check frames="120": (build "client")
     python3 scripts/demos/check-demos.py --build "{{build}}" --frames "{{frames}}"
 
+# Profile every staged demo on the release build: one frame-graph snapshot per
+# interval under `.cache/build/release/demo-profile/`, then the top spans per
+# demo and the spans most demos share. Frame rate is capped at 120.
+[group('integration')]
+[doc("Profile every staged demo with periodic frame-graph snapshots, then rank spans.")]
+demo-profile seconds="10" interval="1" only="":
+    cmake --build --preset release --target client -j 4
+    nice -n 19 python3 scripts/demos/profile-demos.py --build .cache/build/release --seconds "{{seconds}}" --interval "{{interval}}" {{ if only == "" { "" } else { "--only '" + only + "'" } }}
+
 # The editor, driven with no display at all.
 #
 # **What makes the studio checkable by something that is not a person.** It

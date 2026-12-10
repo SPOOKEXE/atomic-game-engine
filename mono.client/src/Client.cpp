@@ -5847,6 +5847,9 @@ namespace client {
 		auto initialGpu = Renderer.MemoryStatistics();
 		double benchmarkSeconds = 0.0;
 		uint64_t benchmarkDrawCalls = 0, benchmarkUploadedBytes = 0, benchmarkSubmittedFrames = 0;
+		// `--profile-snapshot-interval`: the next interval snapshot's number and due time.
+		int intervalSnapshot = 1;
+		double nextIntervalSnapshot = Settings.ProfileSnapshotInterval;
 
 		while (Running) {
 			if (Settings.ParentProcess != 0 && engine::parallel::ParentGone()) {
@@ -5900,6 +5903,20 @@ namespace client {
 			if (Settings.MaximumFrames >= 0 && FramesDrawn >= Settings.MaximumFrames) {
 				ENGINE_INFO("frame budget of {} reached", Settings.MaximumFrames);
 				break;
+			}
+
+			if (Settings.ProfileSnapshotInterval > 0.0 && Clock.Now() >= nextIntervalSnapshot) {
+				std::filesystem::path numbered = Settings.ProfileSnapshot;
+				numbered.replace_filename(
+					Settings.ProfileSnapshot.stem().string() + "-" + std::to_string(intervalSnapshot) +
+					Settings.ProfileSnapshot.extension().string()
+				);
+				if (!FrameGraph::WriteSnapshot(numbered)) {
+					ENGINE_ERROR("could not write {}", numbered.string());
+				}
+				FrameGraph::ResetHistory();
+				intervalSnapshot++;
+				nextIntervalSnapshot += Settings.ProfileSnapshotInterval;
 			}
 
 			if (Settings.ProfileSeconds > 0.0 &&
@@ -6031,7 +6048,11 @@ namespace client {
 				profileArtifactsWritten = false;
 			}
 		}
-		if (!Settings.ProfileSnapshot.empty()) {
+		// An interval run whose last interval snapshot just emptied the window
+		// has nothing left for the final one.
+		const bool intervalWindowEmpty =
+			Settings.ProfileSnapshotInterval > 0.0 && FrameGraph::HistoryFrames() == 0;
+		if (!Settings.ProfileSnapshot.empty() && !intervalWindowEmpty) {
 			if (FrameGraph::WriteSnapshot(Settings.ProfileSnapshot)) {
 				ENGINE_INFO("frame graph written to {}", Settings.ProfileSnapshot.string());
 			} else {

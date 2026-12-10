@@ -727,6 +727,12 @@ namespace engine::core {
 		//         writing does not complete successfully.
 		static bool WriteSnapshot(const std::filesystem::path &path);
 
+		// Empties the retained window and its name table, so the next
+		// WriteSnapshot() covers only frames recorded after this call. The
+		// client's `--profile-snapshot-interval` calls it after each periodic
+		// snapshot so every file describes its own interval.
+		static void ResetHistory();
+
 		// --- triggers --------------------------------------------------------
 		//
 		// **A rule cannot be evaluated by a panel, and that is the whole design

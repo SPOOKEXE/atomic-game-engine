@@ -242,6 +242,12 @@ namespace client {
 		// work and `--graph` is otherwise the only thing that asks for it.
 		std::filesystem::path ProfileSnapshot;
 
+		// Also write a snapshot every this many seconds, to `ProfileSnapshot`
+		// with `-1`, `-2`, ... before its extension, then empty the window so
+		// each file covers only its own interval. Zero writes only the final
+		// snapshot. Needs `ProfileSnapshot`.
+		double ProfileSnapshotInterval = 0.0;
+
 		// Write a heap report here when the run ends. Empty writes none.
 		//
 		// Turning it on turns heap sampling on, for the reason

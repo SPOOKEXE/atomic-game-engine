@@ -157,6 +157,11 @@ int main(int argc, char **argv) {
 	arguments.Flag("benchmark-wait-for-join", "Start benchmark measurement after the connected world joins");
 	arguments.Value("profile-snapshot", "PATH", "Write a frame-graph snapshot when the run ends");
 	arguments.Value(
+		"profile-snapshot-interval",
+		"SECONDS",
+		"Also write a numbered frame-graph snapshot every SECONDS, each covering only its interval"
+	);
+	arguments.Value(
 		"heap-report", "PATH", "Write a heap profile when the run ends, and sample while running"
 	);
 	arguments.Value("heap-growth-limit", "BYTES_PER_SECOND", "Exit 3 if a tag climbs faster than this");
@@ -381,6 +386,12 @@ int main(int argc, char **argv) {
 	}
 	if (auto snapshot = arguments.Get("profile-snapshot")) {
 		options.ProfileSnapshot = std::filesystem::path(*snapshot);
+	}
+	options.ProfileSnapshotInterval = arguments.GetNumber("profile-snapshot-interval", 0.0);
+	if (!std::isfinite(options.ProfileSnapshotInterval) || options.ProfileSnapshotInterval < 0.0 ||
+		(options.ProfileSnapshotInterval > 0.0 && options.ProfileSnapshot.empty())) {
+		std::fprintf(stderr, "--profile-snapshot-interval needs a positive number and --profile-snapshot\n");
+		return 2;
 	}
 	if (auto report = arguments.Get("heap-report")) {
 		options.HeapReport = std::filesystem::path(*report);

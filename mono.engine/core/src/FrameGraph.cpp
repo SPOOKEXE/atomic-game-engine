@@ -1072,6 +1072,10 @@ namespace engine::core {
 		return Get().HistoryCount;
 	}
 
+	void FrameGraph::ResetHistory() {
+		ClearHistory(Get());
+	}
+
 	double FrameGraph::HistorySeconds() {
 		auto &state = Get();
 		if (state.HistoryCount < 2) {
