@@ -479,7 +479,9 @@ namespace engine::render {
 					Result.ParticlesDrawn,
 					Result.Culled,
 					SceneLights,
-					WorldColourTarget::Hdr
+					WorldColourTarget::Hdr,
+					TransparentLayerPhase::None,
+					lighting.Mirror.w
 				);
 			}
 			if (RibbonCount > 0) {

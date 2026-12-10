@@ -1639,7 +1639,8 @@ namespace engine::render {
 		uint32_t &culled,
 		const LightUniforms &lights,
 		WorldColourTarget target,
-		TransparentLayerPhase layer
+		TransparentLayerPhase layer,
+		float captureCorner
 	) {
 		auto *selectedPipeline = target == WorldColourTarget::Hdr ? HdrParticlePipeline : ParticlePipeline;
 		auto *selectedAdditive =
@@ -1654,7 +1655,15 @@ namespace engine::render {
 			ActiveParticleWorld->PreparedGroups.empty()) {
 			return layer == TransparentLayerPhase::None
 					   ? DrawGpuParticleField(
-							 command, pass, viewProjection, eye, triangles, particlesDrawn, lights, target
+							 command,
+							 pass,
+							 viewProjection,
+							 eye,
+							 triangles,
+							 particlesDrawn,
+							 lights,
+							 target,
+							 captureCorner
 						 )
 					   : 0;
 		}
@@ -1848,7 +1857,7 @@ namespace engine::render {
 				static_cast<float>(state.Effect),
 				static_cast<float>(std::fmod(AnimationSeconds, 1000.0))
 			};
-			material.Eye = glm::vec4{eye.Position.X, eye.Position.Y, eye.Position.Z, 0.0f};
+			material.Eye = glm::vec4{eye.Position.X, eye.Position.Y, eye.Position.Z, captureCorner};
 			SDL_PushGPUFragmentUniformData(command, 0, &material, sizeof(material));
 			// Local lights and their shadow atlas sit after the transparent
 			// layer's capture block and samplers when those are bound.
@@ -1889,7 +1898,7 @@ namespace engine::render {
 
 		if (layer == TransparentLayerPhase::None) {
 			draws += DrawGpuParticleField(
-				command, pass, viewProjection, eye, triangles, particlesDrawn, lights, target
+				command, pass, viewProjection, eye, triangles, particlesDrawn, lights, target, captureCorner
 			);
 		}
 		return draws;
@@ -2208,7 +2217,8 @@ namespace engine::render {
 		uint64_t &triangles,
 		uint32_t &particlesDrawn,
 		const LightUniforms &lights,
-		WorldColourTarget target
+		WorldColourTarget target,
+		float captureCorner
 	) {
 		uint32_t draws = 0;
 		bool weather = false;
@@ -2216,7 +2226,7 @@ namespace engine::render {
 			ActiveGpuParticleFieldWorld = &GpuParticleFieldWorlds[index];
 			weather = weather || ActiveGpuParticleFieldWorld->Weather;
 			draws += DrawOneGpuParticleField(
-				command, pass, viewProjection, eye, triangles, particlesDrawn, lights, target
+				command, pass, viewProjection, eye, triangles, particlesDrawn, lights, target, captureCorner
 			);
 		}
 		if (weather && Rain && pass != nullptr)
@@ -2232,7 +2242,8 @@ namespace engine::render {
 		uint64_t &triangles,
 		uint32_t &particlesDrawn,
 		const LightUniforms &lights,
-		WorldColourTarget target
+		WorldColourTarget target,
+		float captureCorner
 	) {
 		if (ActiveGpuParticleFieldWorld == nullptr || ActiveGpuParticleFieldWorld->States == nullptr ||
 			pass == nullptr)
@@ -2292,7 +2303,8 @@ namespace engine::render {
 			 lighting.FogEnd,
 			 static_cast<float>(state.Effect),
 			 static_cast<float>(std::fmod(AnimationSeconds, 1000.0))},
-			vector(eye.Position, 0)
+			// w: a capture atlas cell's corner, for the grade's pixel.
+			vector(eye.Position, captureCorner)
 		};
 		SDL_PushGPUFragmentUniformData(command, 0, &material, sizeof(material));
 		SDL_PushGPUFragmentUniformData(command, 1, &lights, sizeof(lights));

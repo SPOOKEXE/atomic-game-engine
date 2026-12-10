@@ -23,8 +23,9 @@ void main() {
 	float interval = max(material.Fog.y - material.Fog.x, 0.0001);
 	float fog = clamp((distance(inWorldPosition, material.Eye.xyz) - material.Fog.x) / interval, 0.0, 1.0);
 	result.rgb = mix(result.rgb, material.FogColour.rgb, fog);
-	// Fog z is the field's grade and w its clock.
-	result.rgb = ContentGrade(result.rgb, gl_FragCoord.xy, material.Fog.z, material.Fog.w);
+	// Fog z is the field's grade and w its clock; Eye w is a capture atlas
+	// cell's corner, packed for `CapturePixel`.
+	result.rgb = ContentGrade(result.rgb, CapturePixel(gl_FragCoord.xy, material.Eye.w), material.Fog.z, material.Fog.w);
 	if (result.a < 0.00001) discard;
 	result.rgb *= result.a; result.a *= 1.0 - material.Flags.y; outColour = result;
 }

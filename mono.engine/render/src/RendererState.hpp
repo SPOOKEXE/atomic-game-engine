@@ -2070,7 +2070,8 @@ namespace engine::render {
 			uint64_t &triangles,
 			uint32_t &particlesDrawn,
 			const LightUniforms &lights,
-			WorldColourTarget target
+			WorldColourTarget target,
+			float captureCorner
 		);
 		uint32_t DrawGpuParticleField(
 			SDL_GPUCommandBuffer *command,
@@ -2080,7 +2081,8 @@ namespace engine::render {
 			uint64_t &triangles,
 			uint32_t &particlesDrawn,
 			const LightUniforms &lights,
-			WorldColourTarget target
+			WorldColourTarget target,
+			float captureCorner
 		);
 		void ReleaseGpuParticleField();
 		// The splashes rain left where it landed, over the weather's falling
@@ -2426,6 +2428,10 @@ namespace engine::render {
 		//
 		// @param triangles Added to, rather than set - `DrawSlots` takes the
 		//        frame's running total the same way.
+		// @param captureCorner Where a capture drawn into an atlas cell starts
+		//        in its page, packed as `CapturePixel` reads it, so content
+		//        grades land where they would in a texture of the capture's
+		//        own. Zero for every other target.
 		// @return How many draw calls were issued.
 		uint32_t DrawParticles(
 			SDL_GPUCommandBuffer *command,
@@ -2437,7 +2443,8 @@ namespace engine::render {
 			uint32_t &culled,
 			const LightUniforms &lights,
 			WorldColourTarget target = WorldColourTarget::Display,
-			TransparentLayerPhase layer = TransparentLayerPhase::None
+			TransparentLayerPhase layer = TransparentLayerPhase::None,
+			float captureCorner = 0.0f
 		);
 
 		// Chosen once so pipelines and depth textures use one supported format.

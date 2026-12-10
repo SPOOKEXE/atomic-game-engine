@@ -23,6 +23,7 @@ layout(set = 3, binding = 0) uniform Material {
 	vec4 Illumination;
 	vec4 FogColour;
 	vec4 Fog;
+	// xyz: the eye. w: a capture atlas cell's corner, packed for `CapturePixel`.
 	vec4 Eye;
 } material;
 
@@ -54,7 +55,7 @@ void main() {
 	float fogInterval = max(material.Fog.y - material.Fog.x, 0.0001);
 	float fog = clamp((distance(inWorldPosition, material.Eye.xyz) - material.Fog.x) / fogInterval, 0.0, 1.0);
 	result.rgb = mix(result.rgb, material.FogColour.rgb, fog);
-	result.rgb = ContentGrade(result.rgb, gl_FragCoord.xy, material.Fog.z, material.Fog.w);
+	result.rgb = ContentGrade(result.rgb, CapturePixel(gl_FragCoord.xy, material.Eye.w), material.Fog.z, material.Fog.w);
 
 	// **Discarded below a thousandth rather than blended.** A fully transparent
 	// particle still costs a blend and a depth test, and the tail of every fading
