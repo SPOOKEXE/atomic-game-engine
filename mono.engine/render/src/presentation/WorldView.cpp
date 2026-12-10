@@ -573,6 +573,17 @@ namespace engine::render {
 		weatherView.Lighting.Volumes = frame.Volumes;
 		weatherView.Lighting.VolumeCount = frame.VolumeCount;
 		CollectWeatherEffects(store, weatherView, frame.WeatherEffects, frame.Ribbons, frame.Lights);
+		// A world with no surface, billboard or resolved spatial collector has no
+		// spatial command to draw, so it skips the whole-store compile and its
+		// layout. A fresh `Compiled` carries signature zero, which moves the
+		// spatial pass off any list it last drew.
+		if (store.CountMatching<gui::Surface>() == 0 && store.CountMatching<gui::Billboard>() == 0 &&
+			store.CountMatching<gui::SpatialCanvas>() == 0) {
+			if (frame.Compiled.Rebuilds() != 0) frame.Compiled = {};
+			frame.SpatialCommands = {};
+			frame.SpatialCollectors.clear();
+			return;
+		}
 		gui::Screen screen;
 		screen.Width = extent.X;
 		screen.Height = extent.Y;

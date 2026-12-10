@@ -837,6 +837,51 @@ TEST_CASE("frozen camera GUI collection preserves snapshot bytes", "[render][wor
 	CHECK(captured.SpatialCollectors.size() == 1);
 }
 
+TEST_CASE("camera GUI collection skips a world with no spatial collector", "[render][world-view]") {
+	RegisterViewClasses();
+	ecs::Store store("camera-gui-no-spatial");
+	const auto workspace = scene::InstallServices(store);
+	const auto part = PartAt(store, {0, 0, -10});
+	REQUIRE(store.SetParent(part, workspace));
+	const auto billboard = store.CreateInstance(gui::GuiClass("BillboardGui"), "WorldLabel");
+	REQUIRE(store.SetParent(billboard, part));
+	gui::Billboard label;
+	label.Size = {2, 0, 2, 0};
+	store.Set(billboard, label);
+	const auto panel = store.CreateInstance(gui::GuiClass("Frame"), "Panel");
+	REQUIRE(store.SetParent(panel, billboard));
+	gui::Element element;
+	element.Size = {1, 0, 1, 0};
+	store.Set(panel, element);
+	store.Set(panel, gui::Background{});
+
+	render::View eye;
+	render::WorldCameraFrame frame;
+	render::CollectWorldCamera(store, eye, {200, 200}, frame);
+	REQUIRE_FALSE(frame.SpatialCommands.Commands.empty());
+	const uint64_t drawn = frame.Compiled.Signature();
+
+	// The last spatial collector going must clear the commands and move the
+	// signature, or the spatial pass keeps drawing the list it last took.
+	store.DestroyInstance(billboard);
+	render::CollectWorldCamera(store, eye, {200, 200}, frame);
+	CHECK(frame.SpatialCommands.Commands.empty());
+	CHECK(frame.SpatialCollectors.empty());
+	CHECK(frame.Compiled.Signature() != drawn);
+	CHECK(frame.Compiled.Rebuilds() == 0);
+
+	// A screen interface alone is not compiled here; the client compiles it.
+	const auto screen = store.CreateInstance(gui::GuiClass("ScreenGui"), "Hud");
+	REQUIRE(store.SetParent(screen, workspace));
+	const auto hud = store.CreateInstance(gui::GuiClass("Frame"), "Panel");
+	REQUIRE(store.SetParent(hud, screen));
+	store.Set(hud, element);
+	store.Set(hud, gui::Background{});
+	render::CollectWorldCamera(store, eye, {200, 200}, frame);
+	CHECK(frame.SpatialCommands.Commands.empty());
+	CHECK(frame.Compiled.Rebuilds() == 0);
+}
+
 TEST_CASE(
 	"light collection keeps an offscreen light that reaches visible receivers", "[render][world-view]"
 ) {
