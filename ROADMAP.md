@@ -240,6 +240,9 @@ PHYSICS:
 - [_] World / scene management (docs/system-plans/world-streaming.md)
 - [_] Consider `Augmented Vertex Block Descent (AVBD) https://graphics.cs.utah.edu/research/projects/avbd/` as the physics runtime and then attach the other items on top or as part of it.
 - [_] Cloth trampoline: bricks fired at a sheet held on all four sides (ClothBench's `trampoline` station, `polish.md` Test scenes) pass through it and the sheet overstretches (bench: up to 35 of 92 bricks through, largest link stretch 461%). Recreated as the hidden scene test `bricks fired at a trampoline from all sides never pass through it` (`mono.engine/deform/tests/ClothSystem.cpp`, tag `[.trampoline]`): XPBD 32 bricks through and 435% stretch, VBD 30 through and 1958%. Run it optimised with `cmake --build --preset release-tests --target test_deform` then `.cache/build/release-tests/tests/test_deform "[trampoline]"` (about 80 s). Done when no brick passes through untorn, the largest link stretch stays under 5% and the heap rests on the sheet, under both solvers; then unhide the test.
+- [_] Torn cloth faces flip and throw particles: in ClothBench's net group (768 particles, 12 substeps, 4 iterations) faces flipped by tearing (facing at or below 0.5) reach far points through their prism in `ParticleSystem::CollideFaces`, the signed height goes negative, `gap = wanted - height * sign` grows huge and the push throws a corner particle (one seen at about 419k studs). Log face, step and gap when the gap passes a few studs to catch it in one run, then fix.
+- [_] Joint scene replay mismatch: `just replay-check` on a `--record` of the JointChainStress scene does not match on replay, at HEAD before any joint changes too. Looks like replay of `--game` script recordings.
+- [_] ClothBench table edge pass (864-particle group) costs about 5 ms a step: its links sit right at the reach limit, so the per-link reach skip never fires. Search several links at once, bit-identical.
 
 WEATHER (docs/system-plans/weather-system.md):
 - [_] Native tornado field source (analytical vortex publishing wind, pressure and condensation) so TornadoSim combines `CloudCompute`, `Volume`, `GpuParticleField` and `PhysicalParticleField` instead of its scripted `StormField`.
@@ -261,6 +264,7 @@ ENGINE:
 - [_] Plan a consolidation of services and functions to better-named locations (i.e. resolve what mesh-related functions go where - MeshTracker, MeshPart entities/components, PBR, etc)
 - [_] Maybe move all the mathematical helper functions (i.e. standalone computations) under one math library like math.raycast.nearest, math.triangles.closestTo, etc. Also make/use particular data types for those functions as well in a expected format, like defining Triangle/Quad/Mesh, using  and expecting a certain layout with a optional validate function (IsBufferCompatible) etc.
 - [_] Rebuild the task system around "resumable tasks" where if its waiting for data we can simply skip it until that data arrives and do other work that is not dependant on that.
+- [_] Replication send ordering: with attribute deltas flowing (protocol 18), the server's general send-ordering work is about 10 ms of a StressScripts tick with 3 clients, against 0.6 to 0.9 ms of attribute work. Profile `Authority::Steady` and make ordering scale with changed rows.
 
 DATA-GEN:
 - [_] [data-gen](docs/system-plans/data-gen.md)
