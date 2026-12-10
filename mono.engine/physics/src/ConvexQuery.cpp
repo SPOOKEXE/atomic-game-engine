@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <vector>
 
 namespace engine::physics {
@@ -1028,9 +1029,15 @@ namespace engine::physics {
 				};
 
 				ConvexSeparation gap = ClosestPoints(placedFirst, placedSecond);
+				// Two overlapping boxes ask the exact pair here and, at the start
+				// of the walk, again below for its normal. Only whether they touch
+				// and the normal are read, which `BoxBoxAxis` answers exactly as
+				// `ContactBetween` would without clipping a manifold, once.
+				std::optional<AxisChoice> boxContact;
 				if (gap.Overlapping && placedFirst.Shape == scene::ShapeKind::Box &&
-					placedSecond.Shape == scene::ShapeKind::Box &&
-					!ContactBetween(placedFirst, placedSecond).Touching) {
+					placedSecond.Shape == scene::ShapeKind::Box)
+					boxContact = BoxBoxAxis(placedFirst, placedSecond);
+				if (boxContact.has_value() && !boxContact->Touching) {
 					const SeparatedContact exact =
 						SeparatedBetween(placedFirst, placedSecond, std::numeric_limits<float>::max());
 					if (exact.Found) {
@@ -1044,10 +1051,19 @@ namespace engine::physics {
 					if (elapsed == 0) {
 						// The exact pair first: GJK and EPA find no normal for a pair
 						// that only just touches, such as a ball resting on a face.
-						const ContactSolution exact = ContactBetween(placedFirst, placedSecond);
+						bool touching = false;
+						core::Vector3 normal;
+						if (boxContact.has_value()) {
+							touching = boxContact->Touching;
+							normal = boxContact->Normal;
+						} else {
+							const ContactSolution exact = ContactBetween(placedFirst, placedSecond);
+							touching = exact.Touching;
+							normal = exact.Normal;
+						}
 						ConvexPenetration contact;
-						if (exact.Touching) {
-							contact.Normal = exact.Normal;
+						if (touching) {
+							contact.Normal = normal;
 							contact.Overlapping = true;
 						} else {
 							contact = PenetrationBetween(placedFirst, placedSecond);

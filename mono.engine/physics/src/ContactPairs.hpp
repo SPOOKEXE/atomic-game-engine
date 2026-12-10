@@ -157,6 +157,18 @@ namespace engine::physics {
 	// @return The contact, or a solution marked not touching.
 	ContactSolution BoxBox(const ShapeInstance &first, const ShapeInstance &second);
 
+	// The axis `BoxBox` builds its manifold on, without the manifold.
+	//
+	// `BoxBox(first, second)` touches exactly when this does and carries this
+	// normal, so a caller that needs only whether two boxes touch and along
+	// what skips the face clipping. The sweeps in `ConvexQuery.cpp` are those
+	// callers.
+	//
+	// @param first  The first box.
+	// @param second The second box.
+	// @return The least-overlap axis, or a choice marked not touching.
+	AxisChoice BoxBoxAxis(const ShapeInstance &first, const ShapeInstance &second);
+
 	// @copydoc BoxBox
 	ContactSolution BoxSphere(const ShapeInstance &first, const ShapeInstance &second);
 

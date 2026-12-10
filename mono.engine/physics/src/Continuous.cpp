@@ -83,6 +83,14 @@ namespace engine::physics {
 			const float allowed = hit.StartedOverlapping ? CONTINUOUS_TOUCHING_DEPTH : CONTINUOUS_BITE;
 			return allowed / std::max(hit.ClosingSpeed * delta, allowed);
 		}
+
+		// Whether an event stops its bodies at the end of the step, which is
+		// where they already stand: running it writes 1 over 1 and schedules
+		// nothing, so an unbudgeted step leaves it out of the islands and heaps.
+		// A budgeted step keeps it, because popping it is charged.
+		bool KeepsWholeStep(const ContinuousImpactEvent &event) {
+			return std::clamp(event.Fraction + event.BiteFraction, 0.0f, 1.0f) >= 1.0f;
+		}
 	}
 
 	void SweepFastBodies(ecs::Store &store) {
@@ -286,6 +294,7 @@ namespace engine::physics {
 		// with static events first, which is the order the serial walk produced,
 		// so the event heap and every trajectory are unchanged.
 		uint64_t dynamicCandidates = 0;
+		uint64_t wholeStepEvents = 0;
 		{
 			ENGINE_PROFILE_CAT("physics.continuous.gather", core::ProfileCategory::Physics);
 			struct GatherBatch {
@@ -293,6 +302,7 @@ namespace engine::physics {
 				std::vector<ContinuousImpactEvent> Dynamic;
 				uint64_t Fallbacks = 0;
 				uint64_t Candidates = 0;
+				uint64_t WholeStep = 0;
 				bool Exhausted = false;
 			};
 			// Owner-thread scratch. Workers reach it through this reference; naming
@@ -326,6 +336,7 @@ namespace engine::physics {
 				out.Dynamic.clear();
 				out.Fallbacks = 0;
 				out.Candidates = 0;
+				out.WholeStep = 0;
 				out.Exhausted = false;
 				spatial::TraversalBudget budget;
 				budget.Context = &reservoir;
@@ -355,17 +366,19 @@ namespace engine::physics {
 					out.Fallbacks += hit.ConservativeFallback ? 1 : 0;
 					if (!hit.Hit) return true;
 					if (!charge(1)) return false;
-					const float bite = BiteFraction(hit, delta);
-					events.push_back(
-						ContinuousImpactEvent{
-							hit.Fraction,
-							bite,
-							static_cast<uint32_t>(first),
-							static_cast<uint32_t>(second),
-							dynamic,
-							false
-						}
-					);
+					const ContinuousImpactEvent event{
+						hit.Fraction,
+						BiteFraction(hit, delta),
+						static_cast<uint32_t>(first),
+						static_cast<uint32_t>(second),
+						dynamic,
+						false
+					};
+					if (!limited && KeepsWholeStep(event)) {
+						out.WholeStep++;
+						return true;
+					}
+					events.push_back(event);
 					return true;
 				};
 
@@ -489,6 +502,7 @@ namespace engine::physics {
 				events.insert(events.end(), batches[batch].Static.begin(), batches[batch].Static.end());
 				advanceFallbacks += batches[batch].Fallbacks;
 				dynamicCandidates += batches[batch].Candidates;
+				wholeStepEvents += batches[batch].WholeStep;
 			}
 			for (size_t batch = 0; batch < batchCount; batch++) {
 				events.insert(events.end(), batches[batch].Dynamic.begin(), batches[batch].Dynamic.end());
@@ -519,7 +533,7 @@ namespace engine::physics {
 		const auto laterEvent = [&](const ContinuousImpactEvent &first, const ContinuousImpactEvent &second) {
 			return beforeEvent(second, first);
 		};
-		const size_t initialEvents = events.size();
+		const size_t initialEvents = events.size() + wholeStepEvents;
 
 		// --- islands -----------------------------------------------------------
 		//
@@ -740,16 +754,16 @@ namespace engine::physics {
 						island.Fallbacks += hit.ConservativeFallback ? 1 : 0;
 						if (!hit.Hit) continue;
 						if (!charge(1)) return false;
-						heap.push_back(
-							ContinuousImpactEvent{
-								start + hit.Fraction * (1.0f - start),
-								BiteFraction(hit, delta),
-								static_cast<uint32_t>(movingIndexValue),
-								static_cast<uint32_t>(fixedIndex),
-								true,
-								true,
-							}
-						);
+						const ContinuousImpactEvent event{
+							start + hit.Fraction * (1.0f - start),
+							BiteFraction(hit, delta),
+							static_cast<uint32_t>(movingIndexValue),
+							static_cast<uint32_t>(fixedIndex),
+							true,
+							true,
+						};
+						if (!limited && KeepsWholeStep(event)) continue;
+						heap.push_back(event);
 						std::push_heap(heap.begin(), heap.end(), laterEvent);
 					}
 					return true;
