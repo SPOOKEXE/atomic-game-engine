@@ -68,14 +68,9 @@ namespace engine::render {
 			captureUploadedRibbons = true;
 			return true;
 		};
-		// Where each capture's picture went this frame, when it went into an
-		// atlas page: the page and the picture's rectangle there, in UV.
-		static thread_local std::vector<Impl::SurfaceImageView> placed;
-		placed.assign(captures.Entries.size(), Impl::SurfaceImageView{});
+		// Where a capture's picture is: its root slot's texture or atlas cell,
+		// or its level's mirror target.
 		const auto imageOf = [&](uint16_t index) -> Impl::SurfaceImageView {
-			if (placed[index].Texture != nullptr) {
-				return placed[index];
-			}
 			const SurfaceCaptureEntry &entry = captures.Entries[index];
 			if (entry.Depth == 1) {
 				return State->SurfaceImage(bank, bank.Surfaces[entry.Slot]);
@@ -530,7 +525,7 @@ namespace engine::render {
 			finishCapture(entry);
 			return true;
 		};
-		// Opens a pass on an atlas page. A root page keeps its other cells'
+		// Opens a pass on a root atlas page. The page keeps its other cells'
 		// pictures, so each cell about to be drawn is cleared on its own.
 		const auto openPage = [&](SDL_GPUTexture *page, std::span<const SDL_Rect> cleared) {
 			auto *pass = OpenScenePass(
@@ -542,9 +537,9 @@ namespace engine::render {
 				nullptr,
 				WorldColourTarget::Hdr,
 				false,
-				!cleared.empty()
+				true
 			);
-			if (pass == nullptr || cleared.empty()) {
+			if (pass == nullptr) {
 				return pass;
 			}
 			State->BindPipeline(pass, State->CaptureClearPipeline, Impl::PipelineFamily::Other);
@@ -632,133 +627,70 @@ namespace engine::render {
 			finishCapture(entry);
 			return true;
 		};
-		// **Atlas pages, several captures to a pass.** Deeper captures are
-		// packed afresh each frame, one depth at a time from the deepest, each
-		// depth on pages of its own: a capture samples only its children, one
-		// depth below, whose pages are finished by then. Root slots keep their
-		// cells across frames and are drawn last, one pass per root page.
-		static thread_local std::vector<uint16_t> deeper;
-		static thread_local std::vector<std::pair<uint32_t, uint32_t>> sizes;
-		static thread_local std::vector<CaptureRegion> regions;
+		// **Root cells, several captures to a pass.** A capture inside the
+		// page rasterises a little differently from one at a texture's
+		// origin, which deeper levels would compound through their parents,
+		// so they keep mirror targets of their own and only roots take cells.
+		// A deeper capture's mirror target is reused by the next root's
+		// subtree, so a root with deeper captures is drawn right after them,
+		// in `Postorder`; a root with none waits for the page pass its cell
+		// shares with other such roots.
 		static thread_local std::vector<uint16_t> rootOrder;
 		static thread_local std::vector<SDL_Rect> cleared;
-		deeper.clear();
-		bool packed = AtlasCaptures && State->EnsureAtlasDepth(bank);
+		std::array<bool, scene::MAX_SURFACES> parents{};
+		rootOrder.clear();
+		if (AtlasCaptures && !State->EnsureAtlasDepth(bank)) {
+			return false;
+		}
 		for (const uint16_t index : captures.Postorder) {
 			const auto &entry = captures.Entries[index];
-			if (packed && refresh[entry.RootSlot] && entry.Depth > 1) {
-				deeper.push_back(index);
-				packed = entry.Width <= CAPTURE_ATLAS_PAGE && entry.Height <= CAPTURE_ATLAS_PAGE;
+			if (entry.Depth > 1) {
+				parents[entry.RootSlot] = true;
 			}
 		}
-		if (!packed) {
-			for (const uint16_t index : captures.Postorder) {
-				const auto &entry = captures.Entries[index];
-				if (refresh[entry.RootSlot] && !captureAlone(entry)) {
-					return false;
-				}
+		for (const uint16_t index : captures.Postorder) {
+			const auto &entry = captures.Entries[index];
+			if (!refresh[entry.RootSlot]) {
+				continue;
 			}
-		} else {
-			ENGINE_PROFILE_CAT("capture atlas pages", core::ProfileCategory::Render);
-			std::stable_sort(deeper.begin(), deeper.end(), [&](uint16_t left, uint16_t right) {
-				return captures.Entries[left].Depth > captures.Entries[right].Depth;
-			});
-			size_t firstPage = 0;
-			for (size_t begin = 0; begin < deeper.size();) {
-				const uint32_t depth = captures.Entries[deeper[begin]].Depth;
-				size_t end = begin;
-				sizes.clear();
-				while (end < deeper.size() && captures.Entries[deeper[end]].Depth == depth) {
-					const auto &entry = captures.Entries[deeper[end]];
-					sizes.emplace_back(entry.Width, entry.Height);
-					++end;
-				}
-				const auto pages = PackCaptureShelves(sizes, regions);
-				if (!pages) {
-					return false;
-				}
-				for (uint32_t page = 0; page < *pages; ++page) {
-					SDL_GPUTexture *const texture = State->EnsureAtlasPage(bank.FramePages, firstPage + page);
-					if (texture == nullptr) {
-						return false;
-					}
-					auto *pass = openPage(texture, {});
-					if (pass == nullptr) {
-						return false;
-					}
-					for (size_t at = begin; at < end; ++at) {
-						const CaptureRegion &region = regions[at - begin];
-						if (region.Page != page) {
-							continue;
-						}
-						const uint16_t index = deeper[at];
-						const auto &entry = captures.Entries[index];
-						if (!captureInto(entry, pass, region.X, region.Y)) {
-							SDL_EndGPURenderPass(pass);
-							return false;
-						}
-						const auto side = float(CAPTURE_ATLAS_PAGE);
-						placed[index] = {
-							texture,
-							glm::vec4{
-								float(region.X) / side,
-								float(region.Y) / side,
-								float(entry.Width) / side,
-								float(entry.Height) / side
-							},
-						};
-					}
-					SDL_EndGPURenderPass(pass);
-				}
-				firstPage += *pages;
-				begin = end;
-			}
-			// Roots in a cell, by page; the rest alone.
-			rootOrder.clear();
-			for (const uint16_t index : captures.Postorder) {
-				const auto &entry = captures.Entries[index];
-				if (!refresh[entry.RootSlot] || entry.Depth != 1) {
-					continue;
-				}
-				if (!bank.Surfaces[entry.Slot].Atlas) {
-					if (!captureAlone(entry)) {
-						return false;
-					}
-					continue;
-				}
+			if (entry.Depth == 1 && bank.Surfaces[entry.Slot].Atlas && !parents[entry.RootSlot]) {
 				rootOrder.push_back(index);
+				continue;
 			}
-			const auto pageOf = [&](uint16_t index) {
-				return bank.Surfaces[captures.Entries[index].Slot].Atlas->Page;
-			};
-			std::stable_sort(rootOrder.begin(), rootOrder.end(), [&](uint16_t left, uint16_t right) {
-				return pageOf(left) < pageOf(right);
-			});
-			for (size_t begin = 0; begin < rootOrder.size();) {
-				const uint32_t page = pageOf(rootOrder[begin]);
-				size_t end = begin;
-				cleared.clear();
-				while (end < rootOrder.size() && pageOf(rootOrder[end]) == page) {
-					const auto &entry = captures.Entries[rootOrder[end]];
-					const CaptureCells::Cell &cell = *bank.Surfaces[entry.Slot].Atlas;
-					cleared.push_back({int(cell.X), int(cell.Y), int(entry.Width), int(entry.Height)});
-					++end;
-				}
-				auto *pass = openPage(bank.RootPages[page], cleared);
-				if (pass == nullptr) {
+			if (!captureAlone(entry)) {
+				return false;
+			}
+		}
+		const auto pageOf = [&](uint16_t index) {
+			return bank.Surfaces[captures.Entries[index].Slot].Atlas->Page;
+		};
+		std::stable_sort(rootOrder.begin(), rootOrder.end(), [&](uint16_t left, uint16_t right) {
+			return pageOf(left) < pageOf(right);
+		});
+		for (size_t begin = 0; begin < rootOrder.size();) {
+			const uint32_t page = pageOf(rootOrder[begin]);
+			size_t end = begin;
+			cleared.clear();
+			while (end < rootOrder.size() && pageOf(rootOrder[end]) == page) {
+				const auto &entry = captures.Entries[rootOrder[end]];
+				const CaptureCells::Cell &cell = *bank.Surfaces[entry.Slot].Atlas;
+				cleared.push_back({int(cell.X), int(cell.Y), int(entry.Width), int(entry.Height)});
+				++end;
+			}
+			auto *pass = openPage(bank.RootPages[page], cleared);
+			if (pass == nullptr) {
+				return false;
+			}
+			for (size_t at = begin; at < end; ++at) {
+				const auto &entry = captures.Entries[rootOrder[at]];
+				const CaptureCells::Cell &cell = *bank.Surfaces[entry.Slot].Atlas;
+				if (!captureInto(entry, pass, cell.X, cell.Y)) {
+					SDL_EndGPURenderPass(pass);
 					return false;
 				}
-				for (size_t at = begin; at < end; ++at) {
-					const auto &entry = captures.Entries[rootOrder[at]];
-					const CaptureCells::Cell &cell = *bank.Surfaces[entry.Slot].Atlas;
-					if (!captureInto(entry, pass, cell.X, cell.Y)) {
-						SDL_EndGPURenderPass(pass);
-						return false;
-					}
-				}
-				SDL_EndGPURenderPass(pass);
-				begin = end;
 			}
+			SDL_EndGPURenderPass(pass);
+			begin = end;
 		}
 		// Count actual lookup reads: the slot index replaces per-candidate scan comparisons.
 		core::Metrics::Count("render.surface_lookup.probes", static_cast<double>(surfaceLookupProbes));

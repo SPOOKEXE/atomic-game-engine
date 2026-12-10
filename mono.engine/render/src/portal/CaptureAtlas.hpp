@@ -1,6 +1,7 @@
 #pragma once
 
-// Where small mirror captures live inside shared atlas pages, without a device.
+// Where small root mirror captures live inside shared atlas pages, without a
+// device.
 //
 // A frame of a mirror ball renders hundreds of captures a few dozen pixels
 // across. Each one in its own texture costs a render pass and, where a pane
@@ -8,20 +9,15 @@
 // render as viewport regions inside one pass per page, and the panes that
 // sample them bind one texture.
 //
-// Two placements, for two lifetimes:
+// `CaptureCells` places a root capture, which a surface slot keeps across
+// frames until its size changes. Square power-of-two cells, split and joined
+// as buddies, so a freed cell is whole again for the next size asked.
 //
-// - `CaptureCells` places a root capture, which a surface slot keeps across
-//   frames until its size changes. Square power-of-two cells, split and joined
-//   as buddies, so a freed cell is whole again for the next size asked.
-// - `PackCaptureShelves` places one frame's deeper captures, which are written
-//   and sampled within the frame. Shelves over pages reused every frame.
-//
-// A region is sampled through its own rectangle and never past it (the shader
-// clamps to half a texel inside), so regions need no padding between them.
+// A cell is sampled through its own rectangle and never past it (the shader
+// clamps to half a texel inside), so cells need no padding between them.
 
 #include <cstdint>
 #include <optional>
-#include <span>
 #include <vector>
 
 namespace engine::render {
@@ -39,13 +35,6 @@ namespace engine::render {
 	// How many root pages one bank may hold before slots keep their own
 	// textures instead.
 	inline constexpr uint32_t CAPTURE_ATLAS_MAX_ROOT_PAGES = 16;
-
-	// One placed rectangle: page index and top-left texel.
-	struct CaptureRegion {
-		uint32_t Page = 0;
-		uint32_t X = 0;
-		uint32_t Y = 0;
-	};
 
 	// Square buddy cells over any number of `CAPTURE_ATLAS_PAGE` pages.
 	class CaptureCells {
@@ -85,12 +74,4 @@ namespace engine::render {
 		void Set(uint32_t page, uint32_t level, uint32_t index, bool free);
 		std::optional<uint32_t> FindFree(uint32_t page, uint32_t level) const;
 	};
-
-	// Packs `sizes` (width, height) into shelves over pages of
-	// `CAPTURE_ATLAS_PAGE`, starting a new page when one fills. Writes one
-	// region per size to `placed` and returns how many pages were used, or
-	// empty when a size does not fit in a page.
-	std::optional<uint32_t> PackCaptureShelves(
-		std::span<const std::pair<uint32_t, uint32_t>> sizes, std::vector<CaptureRegion> &placed
-	);
 }

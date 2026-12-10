@@ -1,6 +1,5 @@
-// Where mirror captures sit in atlas pages: cells handed out never overlap,
-// freed ones join back into whole pages, and shelves keep every rectangle
-// inside its page.
+// Where root mirror captures sit in atlas pages: cells handed out never
+// overlap, and freed ones join back into whole pages.
 
 #include "portal/CaptureAtlas.hpp"
 
@@ -50,28 +49,4 @@ TEST_CASE("capture cells never overlap and join back into whole pages", "[render
 	}
 	CHECK_FALSE(cells.Allocate(16, 16, pages));
 	CHECK_FALSE(cells.Allocate(CAPTURE_ATLAS_PAGE * 2, 16, 64));
-}
-
-TEST_CASE("capture shelves keep every rectangle inside its page", "[render][capture-atlas]") {
-	std::vector<std::pair<uint32_t, uint32_t>> sizes;
-	for (uint32_t at = 0; at < 900; ++at) sizes.emplace_back(16u << (at % 4), 16u << ((at / 4) % 3));
-	std::vector<CaptureRegion> placed;
-	const auto pages = PackCaptureShelves(sizes, placed);
-	REQUIRE(pages);
-	REQUIRE(placed.size() == sizes.size());
-	for (size_t left = 0; left < sizes.size(); ++left) {
-		const auto &a = placed[left];
-		CHECK(a.Page < *pages);
-		CHECK(a.X + sizes[left].first <= CAPTURE_ATLAS_PAGE);
-		CHECK(a.Y + sizes[left].second <= CAPTURE_ATLAS_PAGE);
-		for (size_t right = left + 1; right < sizes.size(); ++right) {
-			const auto &b = placed[right];
-			const bool apart = a.Page != b.Page || a.X + sizes[left].first <= b.X ||
-							   b.X + sizes[right].first <= a.X || a.Y + sizes[left].second <= b.Y ||
-							   b.Y + sizes[right].second <= a.Y;
-			REQUIRE(apart);
-		}
-	}
-	const std::pair<uint32_t, uint32_t> tooLarge{CAPTURE_ATLAS_PAGE + 1, 16};
-	CHECK_FALSE(PackCaptureShelves(std::span(&tooLarge, 1), placed));
 }

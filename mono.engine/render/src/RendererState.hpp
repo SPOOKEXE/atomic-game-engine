@@ -3311,11 +3311,6 @@ namespace engine::render {
 			CaptureCells RootCells;
 			std::vector<SDL_GPUTexture *> RootPages;
 
-			// One frame's deeper captures, packed again each frame by
-			// `PackCaptureShelves`. Each depth of the capture tree gets pages of
-			// its own, so a level never samples the page it is drawing into.
-			std::vector<SDL_GPUTexture *> FramePages;
-
 			// The depth every atlas page pass clears and draws against.
 			SDL_GPUTexture *AtlasDepth = nullptr;
 

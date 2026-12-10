@@ -165,9 +165,10 @@ layout(set = 3, binding = 0) uniform Lighting {
 // an atlas cell is clamped half a texel inside its rectangle, so filtering
 // never reads the cell beside it: what clamp-to-edge gives a whole texture.
 // The position within the cell is rounded to the nearest 1/256 texel, the
-// sampler's precision, before the cell's corner is added, so the sum is
-// exact in fp32 and the filter weights match those of the picture in a
-// texture of its own.
+// sampler's precision, from the exact product (its rounding error comes from
+// `fma`), before the cell's corner is added, so the sum is exact in fp32 and
+// the filter weights nearly always match those of the picture in a texture
+// of its own.
 vec2 SurfaceMapUv(vec2 uv) {
 	vec4 rect = lighting.SurfaceRect;
 	if (rect == vec4(0.0, 0.0, 1.0, 1.0)) {
@@ -175,8 +176,13 @@ vec2 SurfaceMapUv(vec2 uv) {
 	}
 	vec2 page = vec2(textureSize(surfaceMap, 0));
 	vec2 cell = rect.zw * page;
-	vec2 texels = clamp(uv * cell, vec2(0.5), cell - 0.5);
-	texels = floor(texels * 256.0 + 0.5) / 256.0;
+	precise vec2 product = uv * cell;
+	precise vec2 error = fma(uv, cell, -product);
+	vec2 scaled = product * 256.0;
+	vec2 whole = floor(scaled);
+	precise vec2 over = (scaled - whole - 0.5) + error * 256.0;
+	vec2 texels = (whole + step(vec2(0.0), over)) / 256.0;
+	texels = clamp(texels, vec2(0.5), cell - 0.5);
 	return (rect.xy * page + texels) / page;
 }
 

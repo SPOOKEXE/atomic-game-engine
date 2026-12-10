@@ -279,8 +279,8 @@ namespace engine::render {
 		// How many levels the shared capture tree may descend this frame.
 		uint32_t CaptureLevels = 0;
 
-		// Whether this frame's shared captures draw into atlas pages, several
-		// to a render pass. Off while anything a capture draws needs its own
+		// Whether this frame's shared root captures draw into atlas cells,
+		// several to a render pass. Off while anything a capture draws needs its own
 		// pass or a target origin at zero: weather, ribbons, particles or a
 		// world-space interface. See `RecordNodeSurfaceCapture`.
 		bool AtlasCaptures = false;

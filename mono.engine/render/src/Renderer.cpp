@@ -1250,11 +1250,9 @@ namespace engine::render {
 				gpu::ReleaseTexture(device, spare.Texture[1]);
 				gpu::ReleaseTexture(device, spare.Depth);
 			}
-			for (auto *pages : {&bank.RootPages, &bank.FramePages}) {
-				for (SDL_GPUTexture *page : *pages) {
-					if (page) {
-						gpu::ReleaseTexture(device, page);
-					}
+			for (SDL_GPUTexture *page : bank.RootPages) {
+				if (page) {
+					gpu::ReleaseTexture(device, page);
 				}
 			}
 			if (bank.AtlasDepth) {
