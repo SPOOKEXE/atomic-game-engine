@@ -944,20 +944,31 @@ namespace engine::script {
 			}
 		};
 
+		// A signal nobody connected to fires nothing, so its arguments are
+		// never pushed. Churn reparents thousands of instances a second that no
+		// script listens to, and each push is a cache lookup or a new userdata.
+		// Read per signal rather than once per delivery: a handler may connect
+		// to a later one.
+		const auto listened = [&context](SignalKind kind, Entity subject) {
+			return context.Signals.Count(kind, subject) != 0;
+		};
+
 		for (const ecs::TreeChange &change : changes) {
 			// **The parent's signals first, then the subtree's.** Roblox orders
 			// them the same way, and a handler that reads `Parent` from an
 			// `AncestryChanged` should see the move already finished - which it
 			// does here whatever the order, because the delivery is a whole
 			// tick after the write.
-			if (change.From != ecs::NULL_ENTITY) {
+			if (change.From != ecs::NULL_ENTITY && listened(SignalKind::ChildRemoved, change.From)) {
 				PushInstance(state, change.Instance);
 				note(FireSignal(state, SignalKind::ChildRemoved, change.From, 1));
 			}
 
 			if (change.To != ecs::NULL_ENTITY) {
-				PushInstance(state, change.Instance);
-				note(FireSignal(state, SignalKind::ChildAdded, change.To, 1));
+				if (listened(SignalKind::ChildAdded, change.To)) {
+					PushInstance(state, change.Instance);
+					note(FireSignal(state, SignalKind::ChildAdded, change.To, 1));
+				}
 
 				// **`PlayerAdded` is that same arrival, filtered.** Fired here
 				// rather than anywhere else because a player joining *is* a
@@ -965,7 +976,8 @@ namespace engine::script {
 				// service - so a separate recording would be a second place the
 				// same fact lived, and the two would come apart the first time
 				// something parented a player by hand.
-				if (IsPlayerOfService(*context.World, change.To, change.Instance)) {
+				if (listened(SignalKind::PlayerAdded, change.To) &&
+					IsPlayerOfService(*context.World, change.To, change.Instance)) {
 					PushInstance(state, change.Instance);
 					note(FireSignal(state, SignalKind::PlayerAdded, change.To, 1));
 				}
@@ -980,6 +992,7 @@ namespace engine::script {
 					if (change.From != ecs::NULL_ENTITY && context.World->IsDescendantOf(change.From, above)) {
 						break;
 					}
+					if (!listened(SignalKind::DescendantAdded, above)) continue;
 					PushInstance(state, change.Instance);
 					note(FireSignal(state, SignalKind::DescendantAdded, above, 1));
 				}
@@ -990,6 +1003,7 @@ namespace engine::script {
 			// part in it, and a script watching a part has no way to know its
 			// model moved otherwise.
 			const auto ancestry = [&](Entity subject) {
+				if (!listened(SignalKind::AncestryChanged, subject)) return;
 				PushInstance(state, subject);
 				PushInstance(state, InstanceParentOf(*context.World, subject));
 				note(FireSignal(state, SignalKind::AncestryChanged, subject, 2));
