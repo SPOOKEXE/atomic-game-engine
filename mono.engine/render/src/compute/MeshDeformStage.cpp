@@ -37,7 +37,7 @@ namespace engine::render {
 		namespace md = scene::meshdeform;
 
 		// The uniform block of `deform-common.glsl`.
-		struct alignas(16) Uniforms {
+		struct alignas(16) DeformUniforms {
 			glm::vec4 Position{0.0f};
 			glm::vec4 Rotation{0.0f, 0.0f, 0.0f, 1.0f};
 			glm::vec4 Scale{1.0f};
@@ -49,7 +49,7 @@ namespace engine::render {
 			glm::vec4 C{0.0f};
 			glm::vec4 D{0.0f};
 		};
-		static_assert(sizeof(Uniforms) == 160);
+		static_assert(sizeof(DeformUniforms) == 160);
 
 		constexpr uint32_t NONE = 0xFFFFFFFFu;
 		// `deform-self-grid.glsl`'s cell count.
@@ -225,10 +225,10 @@ namespace engine::render {
 			uint32_t DrawnCount = 0;
 		};
 
-		struct Key {
+		struct DeformKey {
 			uint32_t World = 0;
 			uint64_t Part = 0;
-			bool operator<(const Key &other) const {
+			bool operator<(const DeformKey &other) const {
 				return World != other.World ? World < other.World : Part < other.Part;
 			}
 		};
@@ -270,11 +270,11 @@ namespace engine::render {
 
 	struct MeshDeformStage::State {
 		RendererAccess::Impl &Host;
-		std::map<Key, Entry> Entries;
+		std::map<DeformKey, Entry> Entries;
 		uint64_t Frame = 0;
 		Buffer Draw, Bricks, Empty;
 		uint64_t BrickKey = 0;
-		std::vector<std::pair<Key, uint32_t>> Records;
+		std::vector<std::pair<DeformKey, uint32_t>> Records;
 		std::unordered_map<std::string_view, SDL_GPUComputePipeline *> Pipelines;
 		SDL_GPUTransferBuffer *Upload = nullptr;
 		uint32_t UploadBytes = 0;
@@ -429,7 +429,7 @@ namespace engine::render {
 			SDL_GPUComputePipeline *pipeline,
 			std::initializer_list<SDL_GPUBuffer *> reads,
 			std::initializer_list<SDL_GPUBuffer *> writes,
-			const Uniforms &uniforms,
+			const DeformUniforms &uniforms,
 			uint32_t groups
 		) {
 			if (pipeline == nullptr) return;
@@ -458,7 +458,7 @@ namespace engine::render {
 			SDL_GPUCommandBuffer *command,
 			Entry &entry,
 			const scene::DeformStep &step,
-			const Uniforms &base,
+			const DeformUniforms &base,
 			float dt
 		);
 		ContactGpu *PrepareContact(
@@ -473,12 +473,12 @@ namespace engine::render {
 			Entry &entry,
 			ContactGpu &contact,
 			const scene::DeformStep &step,
-			const Uniforms &base,
+			const DeformUniforms &base,
 			float dt,
 			double seconds
 		);
 		void RunProgram(
-			SDL_GPUCommandBuffer *command, Entry &entry, const scene::DeformStep &step, const Uniforms &base
+			SDL_GPUCommandBuffer *command, Entry &entry, const scene::DeformStep &step, const DeformUniforms &base
 		);
 		void Normals(
 			SDL_GPUCommandBuffer *command,
@@ -486,7 +486,7 @@ namespace engine::render {
 			const Buffer &rest,
 			const Buffer &deformed,
 			const Buffer &frames,
-			const Uniforms &base
+			const DeformUniforms &base
 		);
 		void Poll();
 		void PollTimings();
@@ -643,9 +643,9 @@ namespace engine::render {
 		const Buffer &rest,
 		const Buffer &deformed,
 		const Buffer &frames,
-		const Uniforms &base
+		const DeformUniforms &base
 	) {
-		Uniforms uniforms = base;
+		DeformUniforms uniforms = base;
 		uniforms.Slots = glm::uvec4(0u);
 		Dispatch(
 			command,
@@ -669,7 +669,7 @@ namespace engine::render {
 		SDL_GPUCommandBuffer *command,
 		Entry &entry,
 		const scene::DeformStep &step,
-		const Uniforms &base,
+		const DeformUniforms &base,
 		float dt
 	) {
 		auto found = std::find_if(entry.Tensions.begin(), entry.Tensions.end(), [&](const TensionGpu &t) {
@@ -708,7 +708,7 @@ namespace engine::render {
 			}
 			rest = &tension.Rest;
 		}
-		Uniforms uniforms = base;
+		DeformUniforms uniforms = base;
 		uniforms.Slots = glm::uvec4(1u, 0u, 0u, 0u);
 		Dispatch(
 			command,
@@ -808,7 +808,7 @@ namespace engine::render {
 		Entry &entry,
 		ContactGpu &contact,
 		const scene::DeformStep &step,
-		const Uniforms &base,
+		const DeformUniforms &base,
 		float dt,
 		double seconds
 	) {
@@ -817,7 +817,7 @@ namespace engine::render {
 		const auto contactors = static_cast<uint32_t>(step.Contactors.size());
 		SDL_GPUBuffer *topology = entry.TopologyWords.Handle, *rest = entry.RestRows.Handle;
 		SDL_GPUBuffer *deformed = entry.Deformed[entry.Current].Handle;
-		Uniforms uniforms = base;
+		DeformUniforms uniforms = base;
 		if (contactors > 0) {
 			uniforms.Slots = glm::uvec4(contactors, 0u, 0u, 0u);
 			Dispatch(
@@ -956,7 +956,7 @@ namespace engine::render {
 	}
 
 	void MeshDeformStage::State::RunProgram(
-		SDL_GPUCommandBuffer *command, Entry &entry, const scene::DeformStep &step, const Uniforms &base
+		SDL_GPUCommandBuffer *command, Entry &entry, const scene::DeformStep &step, const DeformUniforms &base
 	) {
 		auto found = std::find_if(entry.Programs.begin(), entry.Programs.end(), [&](const ProgramGpu &p) {
 			return p.Source == step.Source;
@@ -1136,7 +1136,7 @@ namespace engine::render {
 		}
 		if (!whole && channels != program.Owned.end() && channels->second.Handle != nullptr &&
 			channels->second.Bytes >= vertices * 16u) {
-			Uniforms uniforms = base;
+			DeformUniforms uniforms = base;
 			uniforms.Slots = glm::uvec4(uint32_t(only), 0u, 0u, 0u);
 			Dispatch(
 				command,
@@ -1314,7 +1314,7 @@ namespace engine::render {
 					std::binary_search(parts.begin(), parts.end(), instance.Source))
 					drawn.emplace(instance.Source, &instance);
 			for (const scene::MeshDeformRow &row : view.MeshDeformers) {
-				const Key key{world.Id(), row.Part};
+				const DeformKey key{world.Id(), row.Part};
 				if (std::any_of(work.begin(), work.end(), [&](const Work &w) {
 						return w.Part->World == world && w.Part->Part == row.Part;
 					}))
@@ -1454,7 +1454,7 @@ namespace engine::render {
 			entry.Seconds = view.DeformSeconds;
 			entry.Current ^= 1u;
 			const uint32_t triangles = static_cast<uint32_t>(entry.Topology.Triangles.size() / 3);
-			Uniforms base;
+			DeformUniforms base;
 			const glm::quat rotation = UnpackRotation(item.Skin.Rotation);
 			base.Position = glm::vec4(item.Skin.Position, 0.0f);
 			base.Rotation = glm::vec4(rotation.x, rotation.y, rotation.z, rotation.w);
@@ -1512,13 +1512,13 @@ namespace engine::render {
 			state.Normals(command, entry.TopologyWords, entry.RestRows, deformed, entry.Frames, base);
 			const Buffer *drawnTopology = &entry.TopologyWords, *drawnRest = &entry.RestRows,
 						 *drawnDeformed = &deformed, *drawnAttributes = &entry.Attributes;
-			Uniforms drawn = base;
+			DeformUniforms drawn = base;
 			if (item.Row->Wrinkle && entry.Subdivision >= 0) {
 				const scene::WrinkleMesh &settings = *item.Row->Wrinkle;
 				const uint32_t fineCount = static_cast<uint32_t>(entry.Fine.BaseTriangle.size());
 				const uint32_t fineTriangles = static_cast<uint32_t>(entry.Fine.Triangles.size() / 3);
 				// The coarse tension that seeds the folds, measured without filters.
-				Uniforms uniforms = base;
+				DeformUniforms uniforms = base;
 				uniforms.Slots = glm::uvec4(1u, 0u, 0u, 0u);
 				state.Dispatch(
 					command,
@@ -1541,7 +1541,7 @@ namespace engine::render {
 					uniforms,
 					Groups(entry.VertexCount, 64)
 				);
-				Uniforms fine = base;
+				DeformUniforms fine = base;
 				fine.Counts = glm::uvec4(fineCount, fineTriangles, 0u, 0u);
 				const float wavelength =
 					settings.Wavelength > 0.0f
@@ -1675,7 +1675,7 @@ namespace engine::render {
 	}
 
 	uint32_t MeshDeformStage::SkinWord(core::Name world, uint64_t source, const MeshEntry &mesh) const {
-		const auto found = Held->Entries.find(Key{world.Id(), source});
+		const auto found = Held->Entries.find(DeformKey{world.Id(), source});
 		if (found == Held->Entries.end()) return NONE;
 		const Entry &entry = found->second;
 		if (entry.Record == NONE || entry.DrawnFirst != mesh.Whole.VertexOffset ||
