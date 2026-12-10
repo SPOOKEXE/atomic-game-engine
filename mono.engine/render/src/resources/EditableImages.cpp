@@ -1,4 +1,8 @@
+#include "RendererAccess.hpp"
+#include "RendererState.hpp"
+
 #include <engine/assets/Texture.hpp>
+#include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/resources/EditableImages.hpp>
@@ -7,8 +11,38 @@
 #include <algorithm>
 #include <cstring>
 #include <iterator>
+#include <unordered_set>
 
 namespace engine::render {
+
+	namespace {
+		// The resident format matching an editable image's RGB interpretation.
+		engine::assets::TextureFormat EditableTextureFormat(const engine::scene::EditableImage &image) {
+			return image.Space == engine::scene::EditableImageSpace::SRGB
+					   ? engine::assets::TextureFormat::RGBA8
+					   : engine::assets::TextureFormat::RGBA8_LINEAR;
+		}
+
+		// `Renderer::AddTexture` for an editable image, uploading straight from
+		// the world's own pixels rather than a `BuildTextureData` copy of them.
+		bool AddEditableTexture(
+			Renderer &renderer,
+			const core::Name &name,
+			const engine::scene::EditableImage &image,
+			core::Name owner
+		) {
+			auto &State = RendererAccess::State(renderer);
+			if (State == nullptr || State->Device == nullptr) return false;
+			engine::assets::TextureData shape;
+			shape.Width = image.Width;
+			shape.Height = image.Height;
+			shape.Format = EditableTextureFormat(image);
+			if (!State->Textures.AddBorrowed(name, shape, std::as_bytes(std::span(image.Pixels)), owner))
+				return false;
+			++State->ResourceEpoch;
+			return true;
+		}
+	}
 
 	EditableImagePackingSupport EditableImagePackingSupportOf(const engine::scene::EditableImage &image) {
 		constexpr uint8_t imageAttributes =
@@ -28,9 +62,7 @@ namespace engine::render {
 		engine::assets::TextureData built;
 		built.Width = image.Width;
 		built.Height = image.Height;
-		built.Format = image.Space == engine::scene::EditableImageSpace::SRGB
-						   ? engine::assets::TextureFormat::RGBA8
-						   : engine::assets::TextureFormat::RGBA8_LINEAR;
+		built.Format = EditableTextureFormat(image);
 
 		// **A copy, not a conversion** - `scene::EditableImage::Pixels` is
 		// already row-major RGBA8 top row first, `assets::TextureData::
@@ -50,14 +82,18 @@ namespace engine::render {
 			return scope.World == store.Identity() && scope.Owner == owner;
 		});
 		if (foundScope == Scopes.end()) {
-			Scopes.push_back({store.Identity(), owner, {}});
+			Scopes.push_back({store.Identity(), owner, {}, {}});
 			foundScope = std::prev(Scopes.end());
 		}
 		auto &uploadedRevisions = foundScope->Revisions;
+		const auto &state = RendererAccess::State(renderer);
+		const size_t budget = state == nullptr ? 0 : state->Textures.UploadPerFrame();
+		std::unordered_set<uint64_t> waited = std::move(foundScope->Waiting);
+		foundScope->Waiting.clear();
 		size_t uploaded = 0;
+		size_t spent = 0;
 
-		store.Each<const engine::scene::EditableImage>([&](engine::ecs::Entity entity,
-														   const engine::scene::EditableImage &image) {
+		const auto offer = [&](engine::ecs::Entity entity, const engine::scene::EditableImage &image) {
 			const UploadScope::Revision revision{
 				image.Revision, image.Packing.Revision, static_cast<uint8_t>(image.Space)
 			};
@@ -69,10 +105,15 @@ namespace engine::render {
 				uploadedRevisions[entity.Id] = revision;
 				return;
 			}
+			if (budget != 0 && spent != 0 && image.Pixels.size() > budget - std::min(spent, budget)) {
+				foundScope->Waiting.insert(entity.Id);
+				return;
+			}
+			spent += image.Pixels.size();
 
-			const engine::assets::TextureData built = BuildTextureData(image);
+			ENGINE_PROFILE_CAT("editable image upload", core::ProfileCategory::Assets);
 			const engine::core::Name name = engine::scene::EditableImageContentName(store, entity);
-			if (renderer.AddTexture(name, built, owner)) {
+			if (AddEditableTexture(renderer, name, image, owner)) {
 				uploaded++;
 			}
 			// **Stamped whether or not the renderer took it.** A refusal is the
@@ -82,6 +123,18 @@ namespace engine::render {
 			// drawable shows the missing-texture marker, and the next edit to
 			// the image is a new revision and therefore a new attempt.
 			uploadedRevisions[entity.Id] = revision;
+		};
+
+		// Images deferred by the last call go first, so one image edited every
+		// frame cannot hold the rest back for good.
+		if (!waited.empty())
+			store.Each<const engine::scene::EditableImage>([&](engine::ecs::Entity entity,
+															   const engine::scene::EditableImage &image) {
+				if (waited.contains(entity.Id)) offer(entity, image);
+			});
+		store.Each<const engine::scene::EditableImage>([&](engine::ecs::Entity entity,
+														   const engine::scene::EditableImage &image) {
+			if (!waited.contains(entity.Id)) offer(entity, image);
 		});
 
 		return uploaded;

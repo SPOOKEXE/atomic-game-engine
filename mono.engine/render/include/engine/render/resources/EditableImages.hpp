@@ -13,6 +13,7 @@
 
 #include <cstddef>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace engine::assets {
@@ -69,6 +70,12 @@ namespace engine::render {
 		// An image the renderer refuses, for example because the texture table is
 		// full, is not offered again until its pixels, packing or space change.
 		//
+		// While the renderer streams textures, one call uploads at most its
+		// per-frame streaming bytes (always at least one image), so a scene that
+		// creates a hundred 4096-square images fills in over the next frames
+		// instead of stalling one frame for seconds. The images left over go
+		// first on the next call.
+		//
 		// @param store    The world being drawn.
 		// @param renderer The device to upload to.
 		// @param owner The residency namespace for generated content names.
@@ -98,6 +105,8 @@ namespace engine::render {
 				bool operator==(const Revision &) const = default;
 			};
 			std::unordered_map<uint64_t, Revision> Revisions;
+			// Entities whose changed image did not fit the last call's budget.
+			std::unordered_set<uint64_t> Waiting;
 		};
 		std::vector<UploadScope> Scopes;
 	};

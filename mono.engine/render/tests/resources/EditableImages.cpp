@@ -5,11 +5,14 @@
 #include <engine/assets/Texture.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/render/resources/EditableImages.hpp>
+#include <engine/render/resources/TextureStreaming.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+
+#include <vector>
 
 TEST_SUITE_ID("engine.render.editableimages")
 TEST_DEPENDS("engine.scene.editableimage")
@@ -83,6 +86,52 @@ TEST_CASE("editable image uploads follow store and owner lifetimes", "[render][g
 	// A store can also move to a new residency owner without changing its pixels.
 	CHECK(uploader.Refresh(first, fixture.Render, core::Name("editable:rebound")) == 1);
 	CHECK(uploader.Refresh(first, fixture.Render, firstOwner) == 0);
+}
+
+TEST_CASE(
+	"streaming paces editable image uploads and serves the deferred first",
+	"[render][gpu][editable-pacing][.]"
+) {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	render::test::FixtureDevice fixture;
+	fixture.Initialise();
+	// 16x16 RGBA8 is 1 KiB, so a 2 KiB budget takes two images a call.
+	render::SetTextureStreaming(fixture.Render, 64 * 1024 * 1024, 2048);
+	ecs::Store store("editable.paced");
+	EditableImage image;
+	image.Width = image.Height = 16;
+	image.Pixels.assign(16 * 16 * 4, 200);
+	std::vector<ecs::Entity> entities;
+	for (int index = 0; index < 5; ++index) {
+		entities.push_back(store.CreateInstance(scene::EditableImageClass(), "image"));
+		store.Set(entities.back(), image);
+	}
+	const core::Name owner("editable:paced");
+	const auto resident = [&] {
+		size_t count = 0;
+		for (const auto entity : entities)
+			count += fixture.Render.TextureHandle(scene::EditableImageContentName(store, entity), owner) !=
+					 nullptr;
+		return count;
+	};
+	render::EditableImageUploader uploader;
+	CHECK(uploader.Refresh(store, fixture.Render, owner) == 2);
+	CHECK(resident() == 2);
+	// An image edited every call does not hold back the three still waiting.
+	const auto editAndRefresh = [&] {
+		auto *edited = store.GetMutable<scene::EditableImage>(entities.front());
+		REQUIRE(edited != nullptr);
+		edited->Revision++;
+		return uploader.Refresh(store, fixture.Render, owner);
+	};
+	CHECK(editAndRefresh() == 2);
+	CHECK(editAndRefresh() == 2);
+	CHECK(resident() == 5);
+	CHECK(uploader.Refresh(store, fixture.Render, owner) == 0);
+	// An image larger than the whole budget still goes, alone.
+	REQUIRE(scene::ResizeEditableImage(store, entities.back(), 64, 64));
+	CHECK(uploader.Refresh(store, fixture.Render, owner) == 1);
 }
 
 TEST_CASE("an EditableImage converts to TextureData with its bytes unchanged", "[render][editableimages]") {

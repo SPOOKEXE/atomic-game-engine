@@ -160,6 +160,12 @@ namespace engine::render {
 		// for textures added afterwards.
 		void SetStreaming(size_t budget, size_t uploadPerFrame, uint32_t baseSide);
 
+		// The `uploadPerFrame` bytes while streaming is on, or zero for no limit.
+		// `EditableImageUploader` paces whole-image uploads by it as well.
+		size_t UploadPerFrame() const {
+			return StreamBudget > 0 ? StreamUploadPerFrame : 0;
+		}
+
 		// Asks for `level` (0 the full size) of a texture this frame, at
 		// `priority` (higher first). The finest request and highest priority win.
 		void RequestDetail(const core::Name &name, core::Name owner, uint32_t level, float priority);
@@ -202,6 +208,21 @@ namespace engine::render {
 		// @return `false` for an invalid image, a full table or a failed
 		//         upload.
 		bool Add(const core::Name &name, const assets::TextureData &image, core::Name owner = {});
+
+		// Uploads a single-level texture from pixels the caller keeps, as `Add`
+		// does, without first copying them into a `TextureData`. The editable
+		// image path uses it: a 4096-square image is 64 MiB a copy.
+		//
+		// @param shape  Width, height and format, with empty `Pixels` and `Mips`
+		//               and no flipbook. Anything else is refused.
+		// @param pixels The base level, laid out as `TextureData::Pixels`.
+		// @return As `Add`.
+		bool AddBorrowed(
+			const core::Name &name,
+			const assets::TextureData &shape,
+			std::span<const std::byte> pixels,
+			core::Name owner = {}
+		);
 
 		// Uploads the next rows of a new single-level texture, at most `bandBytes` of
 		// them, and publishes it with the last. One upload is in progress at a time:
@@ -529,18 +550,37 @@ namespace engine::render {
 		// builds levels of its own**, because the box filter that would do it
 		// lives in `Engine::bake`, which nothing a shipped game links may link.
 		//
-		// @param image  The pixels. Assumed valid; callers check.
+		// @param image  The shape and the mip levels. Assumed valid; callers check.
+		// @param base   The base level's pixels: `image.Pixels`, or a borrowed span.
 		// @param label  What to name in a log line if it fails.
 		// @param bytes  Set to what the upload cost in device memory.
 		// @return The texture, or null.
 		// `firstLevel` uploads the chain from that level down, as a smaller texture.
 		SDL_GPUTexture *Upload(
-			const assets::TextureData &image, std::string_view label, size_t &bytes, uint32_t firstLevel = 0
+			const assets::TextureData &image,
+			std::span<const std::byte> base,
+			std::string_view label,
+			size_t &bytes,
+			uint32_t firstLevel = 0
+		);
+
+		// The body of `Add` and `AddBorrowed`; `base` is the base level's pixels.
+		bool AddFrom(
+			const core::Name &name,
+			const assets::TextureData &image,
+			std::span<const std::byte> base,
+			core::Name owner
 		);
 
 		// One entry from an upload and the image it came from. See the body.
-		static Entry
-		Describe(SDL_GPUTexture *texture, size_t bytes, const assets::TextureData &image, bool retainSource);
+		// `source` is the base level a retained copy is taken from.
+		static Entry Describe(
+			SDL_GPUTexture *texture,
+			size_t bytes,
+			const assets::TextureData &image,
+			std::span<const std::byte> source,
+			bool retainSource
+		);
 
 		SDL_GPUDevice *Device = nullptr;
 		uint64_t TimingGeneration = 1;
