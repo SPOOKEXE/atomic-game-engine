@@ -402,6 +402,23 @@ namespace engine::deform {
 		// face pass, flagged by `FaceStartReady`.
 		std::vector<Vector3> FaceStart;
 		std::vector<uint8_t> FaceStartReady;
+		// Each face as the face pass last measured it in the world: its
+		// middle, how far its corners lie from that and from the origin, the
+		// `FaceMove` it was measured at, and once judged, how far it moved
+		// over the facing it kept (NaN if thin or turned).
+		struct FaceSeen {
+			Vector3 Centre;
+			float Span = 0.0f;
+			float Far = 0.0f;
+			float Growth = 0.0f;
+			uint32_t Move = 0;
+			bool Judged = false;
+		};
+		std::vector<FaceSeen> FacesSeen;
+		// The face pass's moves of particles, counted, and the last that
+		// moved each particle (0 is none).
+		std::vector<uint32_t> FaceMoved;
+		uint32_t FaceMove = 0;
 		// The part of a move `d` that would press particle `i` into the fixed
 		// shape under it.
 		Vector3 Held(uint32_t i, const Vector3 &d) const {
