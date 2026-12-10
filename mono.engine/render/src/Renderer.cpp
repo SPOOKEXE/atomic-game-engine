@@ -1241,6 +1241,10 @@ namespace engine::render {
 					}
 				}
 			}
+			for (const Impl::SpareMirror &spare : bank.SpareMirrors) {
+				gpu::ReleaseTexture(device, spare.Colour);
+				gpu::ReleaseTexture(device, spare.Depth);
+			}
 		}
 		State->SurfaceBanks.clear();
 		// Its destructor releases the cubes, lens tables and sampler, so it goes

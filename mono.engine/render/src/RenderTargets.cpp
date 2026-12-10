@@ -1398,16 +1398,39 @@ namespace engine::render {
 			return &target;
 		}
 
-		if (target.Colour != nullptr) {
-			gpu::ReleaseTexture(Device, target.Colour);
-			target.Colour = nullptr;
+		if (target.Colour != nullptr && target.Depth != nullptr) {
+			bank.SpareMirrors.push_back(
+				{target.Colour, target.Depth, target.Format, target.Width, target.Height, bank.MirrorFrame}
+			);
+		} else {
+			if (target.Colour != nullptr) {
+				gpu::ReleaseTexture(Device, target.Colour);
+			}
+			if (target.Depth != nullptr) {
+				gpu::ReleaseTexture(Device, target.Depth);
+			}
 		}
-		if (target.Depth != nullptr) {
-			gpu::ReleaseTexture(Device, target.Depth);
-			target.Depth = nullptr;
-		}
+		target.Colour = nullptr;
+		target.Depth = nullptr;
 		target.Width = 0;
 		target.Height = 0;
+
+		// The most recently parked spare first: it is the likeliest to be asked
+		// for again by the next capture of the same slot.
+		for (size_t at = bank.SpareMirrors.size(); at-- > 0;) {
+			const SpareMirror &spare = bank.SpareMirrors[at];
+			if (spare.Width != width || spare.Height != height || spare.Format != format) {
+				continue;
+			}
+			target.Colour = spare.Colour;
+			target.Depth = spare.Depth;
+			target.Format = format;
+			target.Width = width;
+			target.Height = height;
+			bank.SpareMirrors[at] = bank.SpareMirrors.back();
+			bank.SpareMirrors.pop_back();
+			return &target;
+		}
 
 		SDL_GPUTextureCreateInfo colour{};
 		colour.type = SDL_GPU_TEXTURETYPE_2D;
@@ -1469,6 +1492,18 @@ namespace engine::render {
 		target.Width = width;
 		target.Height = height;
 		return &target;
+	}
+
+	void Renderer::Impl::ReleaseStaleMirrors(SurfaceBank &bank) {
+		++bank.MirrorFrame;
+		std::erase_if(bank.SpareMirrors, [&](const SpareMirror &spare) {
+			if (spare.Parked + SPARE_MIRROR_FRAMES >= bank.MirrorFrame) {
+				return false;
+			}
+			gpu::ReleaseTexture(Device, spare.Colour);
+			gpu::ReleaseTexture(Device, spare.Depth);
+			return true;
+		});
 	}
 
 	bool Renderer::Impl::EnsureOverlay(int width, int height) {

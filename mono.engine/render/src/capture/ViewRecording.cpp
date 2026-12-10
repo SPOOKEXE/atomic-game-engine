@@ -1688,6 +1688,7 @@ namespace engine::render {
 				target.Ready = false;
 			}
 		}
+		State->ReleaseStaleMirrors(bank);
 
 		// --- view targets ---------------------------------------------------
 

@@ -3209,6 +3209,25 @@ namespace engine::render {
 			MirrorTarget Targets[scene::MAX_SURFACES];
 		};
 
+		// A mirror target's textures set aside by `EnsureMirror` when its slot
+		// was asked for another size. One frame's capture plan can visit a slot
+		// at one level several times, each sized to that pane's footprint in a
+		// different parent, so the slot's size alternates within the frame; a
+		// spare of the asked size is taken back instead of creating textures.
+		// `Parked` is the bank's `MirrorFrame` when it was last set aside.
+		struct SpareMirror {
+			SDL_GPUTexture *Colour = nullptr;
+			SDL_GPUTexture *Depth = nullptr;
+			SDL_GPUTextureFormat Format = SDL_GPU_TEXTUREFORMAT_INVALID;
+			uint32_t Width = 0;
+			uint32_t Height = 0;
+			uint64_t Parked = 0;
+		};
+
+		// How many of a bank's frames a spare mirror target waits unused before
+		// `ReleaseStaleMirrors` frees it.
+		static constexpr uint64_t SPARE_MIRROR_FRAMES = 120;
+
 		// One portal mouth-side's light-field capture, rendered against a lit void
 		// from a stand-in eye in that receiving half-space.
 		//
@@ -3238,6 +3257,12 @@ namespace engine::render {
 			// **Grown to the depth actually reached**, so a world with no
 			// recursive mirrors costs one empty vector per viewport.
 			std::vector<MirrorLevel> Mirrors;
+
+			// Mirror textures not held by any slot now, any size; see `SpareMirror`.
+			std::vector<SpareMirror> SpareMirrors;
+
+			// Counts the frames this bank was drawn, for aging `SpareMirrors`.
+			uint64_t MirrorFrame = 0;
 
 			// What the last frame drawn into this bank reached, which is what an
 			// automatic depth reads.
@@ -3338,6 +3363,9 @@ namespace engine::render {
 		// sampled by projecting the pane's world position through the matrix
 		// that drew it, so it can be any size and the authored one is used.
 		//
+		// A target of another size is parked in the bank's `SpareMirrors`, and a
+		// spare of the asked size is taken back before any texture is created.
+		//
 		// @return `null` when either texture could not be made, which drops that
 		//         level to a flat pane for the frame rather than the frame.
 		MirrorTarget *EnsureMirror(
@@ -3348,6 +3376,10 @@ namespace engine::render {
 			uint32_t height,
 			SDL_GPUTextureFormat format
 		);
+
+		// Starts a frame of `bank`'s mirror targets: counts the frame and frees
+		// the spare targets no slot has taken for `SPARE_MIRROR_FRAMES` frames.
+		void ReleaseStaleMirrors(SurfaceBank &bank);
 
 		// One opaque white texel, bound wherever a real texture is missing.
 		//
