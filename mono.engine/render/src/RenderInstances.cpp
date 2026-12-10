@@ -137,7 +137,8 @@ namespace engine::render {
 		// pipeline is bound. A run that ended on a variant would hand the next
 		// call somebody else's fragment shader.
 		SDL_GPUGraphicsPipeline *const base = ActivePipeline;
-		SDL_GPUGraphicsPipeline *bound = base;
+		const bool hold = HoldDrawPipelines && DrawPacketCapture == nullptr;
+		SDL_GPUGraphicsPipeline *bound = hold && HeldDrawPipeline != nullptr ? HeldDrawPipeline : base;
 		const WeatherGpuGeneration *cloudGeneration =
 			ActiveInstanceWorld ? WeatherFieldOf(ActiveInstanceWorld->Id, weatherPipeline) : nullptr;
 		const auto *cloudLighting =
@@ -1021,8 +1022,11 @@ namespace engine::render {
 			slot += run;
 		}
 
-		// Put the pass's own pipeline back - see `base` above.
-		if (bound != base && base != nullptr) {
+		// Put the pass's own pipeline back - see `base` above - unless the
+		// caller holds it for the next call.
+		if (hold) {
+			HeldDrawPipeline = bound;
+		} else if (bound != base && base != nullptr) {
 			encoder.Pipeline(base);
 		}
 

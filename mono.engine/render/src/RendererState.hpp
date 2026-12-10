@@ -1427,6 +1427,22 @@ namespace engine::render {
 		PipelineFamily ActiveFamily = PipelineFamily::Other;
 		SDL_GPUGraphicsPipeline *ActivePipeline = nullptr;
 
+		// While `HoldDrawPipelines` is set, `DrawSlots` leaves the last
+		// pipeline it chose bound in `HeldDrawPipeline` rather than binding
+		// `ActivePipeline` again, and starts the next call from it, so a run of
+		// calls that all pick the same variant binds it once. Only for a caller
+		// that issues nothing but `DrawSlots`, uniform pushes and queries in
+		// between; `ReleaseDrawPipelines` puts the pass's own pipeline back.
+		bool HoldDrawPipelines = false;
+		SDL_GPUGraphicsPipeline *HeldDrawPipeline = nullptr;
+		void ReleaseDrawPipelines(SDL_GPURenderPass *pass) {
+			if (HeldDrawPipeline != nullptr && HeldDrawPipeline != ActivePipeline && ActivePipeline != nullptr) {
+				SDL_BindGPUGraphicsPipeline(pass, ActivePipeline);
+			}
+			HoldDrawPipelines = false;
+			HeldDrawPipeline = nullptr;
+		}
+
 		// The submission order, rebuilt each frame and kept so it is not
 		// reallocated per frame. See `scene::OrderForDrawing`.
 		std::vector<uint32_t> DrawOrder;

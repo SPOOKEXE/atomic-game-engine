@@ -1131,8 +1131,13 @@ namespace engine::render {
 				}
 			};
 
+			// The panes all draw through the same few pipelines, so each run of
+			// calls keeps the variant bound rather than binding it and the
+			// pass's own pipeline again per pane.
 			if (surfaceInCamera > 0) {
+				State->HoldDrawPipelines = true;
 				drawMirrors(false);
+				State->ReleaseDrawPipelines(pass);
 			}
 			if (transparentSurfaces > 0) {
 				State->BindPipeline(
@@ -1140,7 +1145,9 @@ namespace engine::render {
 					hdr ? State->HdrTransparentPipeline : State->TransparentPipeline,
 					hdr ? Impl::PipelineFamily::HdrTransparent : Impl::PipelineFamily::Transparent
 				);
+				State->HoldDrawPipelines = true;
 				drawMirrors(true);
+				State->ReleaseDrawPipelines(pass);
 			}
 		}
 
