@@ -86,8 +86,9 @@ namespace engine::physics {
 
 		// Whether an event stops its bodies at the end of the step, which is
 		// where they already stand: running it writes 1 over 1 and schedules
-		// nothing, so an unbudgeted step leaves it out of the islands and heaps.
-		// A budgeted step keeps it, because popping it is charged.
+		// nothing, so it is left out of the islands and heaps. The unit its pop
+		// would have cost is still charged, so the work a tick reports and the
+		// point a budget runs dry are unchanged.
 		bool KeepsWholeStep(const ContinuousImpactEvent &event) {
 			return std::clamp(event.Fraction + event.BiteFraction, 0.0f, 1.0f) >= 1.0f;
 		}
@@ -271,9 +272,9 @@ namespace engine::physics {
 			return;
 		}
 
-		// A budgeted step charges every query and pop, so it walks the indexes
-		// and keeps every event; an unbudgeted one may take the shortcuts that
-		// give the same answer without them.
+		// A budgeted step charges every query, sweep and pop. The shortcuts
+		// below skip work whose answer is known and charge what it would have
+		// cost, so they apply either way.
 		const bool limited = PhysicsWorkActive(scope);
 		spatial::HashGrid &movingIndex = PipelineInternals::ContinuousIndex(*world);
 		if (dynamicSweep) {
@@ -377,7 +378,7 @@ namespace engine::physics {
 						dynamic,
 						false
 					};
-					if (!limited && KeepsWholeStep(event)) {
+					if (KeepsWholeStep(event)) {
 						out.WholeStep++;
 						return true;
 					}
@@ -550,20 +551,27 @@ namespace engine::physics {
 		// in the order one heap over all of them would, because the event order
 		// is total.
 		//
-		// The overlaps found here are also every pair a freeze resweeps: the
-		// moving bodies whose envelopes overlap a body that can be frozen. An
-		// unbudgeted step keeps them as one neighbour list per body, so a freeze
-		// reads its list instead of querying the index again. The list order
-		// differs from the index walk's, which changes nothing: a freeze only
-		// pushes onto a heap whose order is total.
+		// The walk a moving body makes here is also the one a freeze of that
+		// body makes, over the same index and bounds. So its moving hits are
+		// kept, in walk order, with what the walk charges, and a freeze reads
+		// them and charges the walk instead of walking again.
 		static thread_local std::vector<uint32_t> ownerParents;
 		static thread_local std::vector<uint8_t> ownerNamed;
-		static thread_local std::vector<uint32_t> ownerNeighbourStart;
-		static thread_local std::vector<uint32_t> ownerNeighbours;
+		static thread_local std::vector<uint32_t> ownerListStart;
+		static thread_local std::vector<uint32_t> ownerListCount;
+		static thread_local std::vector<uint64_t> ownerWalkCost;
 		std::vector<uint32_t> &parents = ownerParents;
 		std::vector<uint8_t> &named = ownerNamed;
-		std::vector<uint32_t> &neighbourStart = ownerNeighbourStart;
-		std::vector<uint32_t> &neighbours = ownerNeighbours;
+		std::vector<uint32_t> &listStart = ownerListStart;
+		std::vector<uint32_t> &listCount = ownerListCount;
+		std::vector<uint64_t> &walkCost = ownerWalkCost;
+		struct Overlaps {
+			std::vector<std::pair<uint32_t, uint32_t>> Pairs;
+			// Each walked body's moving hits, from `listStart` for `listCount`.
+			std::vector<uint32_t> Moving;
+		};
+		static thread_local std::vector<Overlaps> ownerOverlaps;
+		std::vector<Overlaps> &overlaps = ownerOverlaps;
 		bool listedNeighbours = false;
 		parents.resize(bodyCount);
 		for (size_t body = 0; body < bodyCount; body++)
@@ -593,13 +601,11 @@ namespace engine::physics {
 				named[event.Second] = 1;
 				join(event.First, event.Second);
 			}
-			struct Overlaps {
-				std::vector<std::pair<uint32_t, uint32_t>> Pairs;
-			};
-			static thread_local std::vector<Overlaps> ownerOverlaps;
-			std::vector<Overlaps> &overlaps = ownerOverlaps;
 			const size_t overlapBatches = (bodyCount + CONTINUOUS_GATHER_BATCH - 1) / CONTINUOUS_GATHER_BATCH;
 			if (overlaps.size() < overlapBatches) overlaps.resize(overlapBatches);
+			walkCost.resize(bodyCount);
+			listStart.resize(bodyCount);
+			listCount.resize(bodyCount);
 			const size_t candidateWidth = candidates.size();
 			parallel::Jobs::For(
 				overlapBatches,
@@ -608,56 +614,43 @@ namespace engine::physics {
 					const std::span<uint64_t> found = WorkerFoundScratch(candidateWidth);
 					for (size_t batch = firstBatch; batch < lastBatch; batch++) {
 						std::vector<std::pair<uint32_t, uint32_t>> &pairs = overlaps[batch].Pairs;
+						std::vector<uint32_t> &moving = overlaps[batch].Moving;
 						pairs.clear();
+						moving.clear();
 						const size_t begin = batch * CONTINUOUS_GATHER_BATCH;
 						const size_t end = std::min(begin + CONTINUOUS_GATHER_BATCH, bodyCount);
 						for (size_t body = begin; body < end; body++) {
 							if (!(reaches[body] > 0.0f)) continue;
+							// The bounded walk with a budget that cannot run dry
+							// finds what the plain one does and counts what it
+							// charges. A walk charges the same under any mask.
+							spatial::TraversalBudget counted;
+							counted.Remaining = std::numeric_limits<size_t>::max();
 							const spatial::QueryResult hits = spatial::OverlapBox(
-								movingIndex, proxies[body].Bounds, spatial::LayerMask::All(), found
+								movingIndex, proxies[body].Bounds, spatial::LayerMask::All(), found, counted
 							);
+							walkCost[body] = std::numeric_limits<size_t>::max() - counted.Remaining;
+							listStart[body] = static_cast<uint32_t>(moving.size());
 							for (size_t at = 0; at < hits.Written; at++) {
 								const size_t other = static_cast<size_t>(found[at]);
+								if (other != body && reaches[other] > 0.0f)
+									moving.push_back(static_cast<uint32_t>(other));
 								if (other == body || (other < body && reaches[other] > 0.0f)) continue;
 								if (reaches[other] > 0.0f || named[other] != 0)
 									pairs.emplace_back(
 										static_cast<uint32_t>(body), static_cast<uint32_t>(other)
 									);
 							}
+							listCount[body] = static_cast<uint32_t>(moving.size()) - listStart[body];
 						}
 					}
 				},
 				2
 			);
-			if (limited) {
-				for (size_t batch = 0; batch < overlapBatches; batch++)
-					for (const auto &[first, second] : overlaps[batch].Pairs)
-						join(first, second);
-			} else {
-				// A pair's first body always moves, so it is listed under the
-				// second; the second is listed under the first only if it moves.
-				neighbourStart.assign(bodyCount + 1, 0);
-				for (size_t batch = 0; batch < overlapBatches; batch++) {
-					for (const auto &[first, second] : overlaps[batch].Pairs) {
-						join(first, second);
-						neighbourStart[second + 1]++;
-						if (reaches[second] > 0.0f) neighbourStart[first + 1]++;
-					}
-				}
-				for (size_t body = 0; body < bodyCount; body++)
-					neighbourStart[body + 1] += neighbourStart[body];
-				neighbours.resize(neighbourStart[bodyCount]);
-				static thread_local std::vector<uint32_t> ownerCursor;
-				std::vector<uint32_t> &cursor = ownerCursor;
-				cursor.assign(neighbourStart.begin(), neighbourStart.end() - 1);
-				for (size_t batch = 0; batch < overlapBatches; batch++) {
-					for (const auto &[first, second] : overlaps[batch].Pairs) {
-						neighbours[cursor[second]++] = first;
-						if (reaches[second] > 0.0f) neighbours[cursor[first]++] = second;
-					}
-				}
-				listedNeighbours = true;
-			}
+			for (size_t batch = 0; batch < overlapBatches; batch++)
+				for (const auto &[first, second] : overlaps[batch].Pairs)
+					join(first, second);
+			listedNeighbours = true;
 		}
 
 		// Events grouped by island, keeping their gathered order inside each.
@@ -781,20 +774,25 @@ namespace engine::physics {
 							true,
 							true,
 						};
-						if (!limited && KeepsWholeStep(event)) return true;
+						if (KeepsWholeStep(event)) return charge(1);
 						heap.push_back(event);
 						std::push_heap(heap.begin(), heap.end(), laterEvent);
 						return true;
 					};
 
-					// Only a body that moves or that an event names was listed.
-					if (listedNeighbours && (reaches[fixedIndex] > 0.0f || named[fixedIndex] != 0)) {
-						// The index query below filters by the frozen body's mask
-						// before anything else; the list carries every layer.
+					// A moving body was walked and its hits kept; a still one an
+					// event names was not, so it walks.
+					if (listedNeighbours && reaches[fixedIndex] > 0.0f) {
+						if (!charge(walkCost[fixedIndex])) return false;
+						// The walk below filters by the frozen body's mask before
+						// anything else; the kept hits carry every layer.
 						const spatial::LayerMask mask = records[fixedIndex].Mask;
-						for (uint32_t at = neighbourStart[fixedIndex]; at < neighbourStart[fixedIndex + 1]; at++) {
-							const uint32_t movingIndexValue = neighbours[at];
-							if (proxies[movingIndexValue].Layers.Overlaps(mask)) resweep(movingIndexValue);
+						const uint32_t *list =
+							overlaps[fixedIndex / CONTINUOUS_GATHER_BATCH].Moving.data() + listStart[fixedIndex];
+						for (uint32_t at = 0; at < listCount[fixedIndex]; at++) {
+							const uint32_t movingIndexValue = list[at];
+							if (proxies[movingIndexValue].Layers.Overlaps(mask) && !resweep(movingIndexValue))
+								return false;
 						}
 						return true;
 					}
@@ -856,6 +854,16 @@ namespace engine::physics {
 					if (!scheduleAgainstFrozen(movingIndexValue)) return;
 				}
 			};
+			// The pops of the initial events left out as whole-step ones.
+			bool owedExhausted = false;
+			if (limited && wholeStepEvents != 0) {
+				spatial::TraversalBudget owed;
+				owed.Context = &reservoir;
+				owed.Lease = lease;
+				owedExhausted = wholeStepEvents > std::numeric_limits<size_t>::max() ||
+								!owed.Consume(static_cast<size_t>(wholeStepEvents));
+				reservoir.fetch_add(owed.Remaining, std::memory_order_relaxed);
+			}
 			parallel::Jobs::For(islandCount, 1, [&](size_t begin, size_t end) {
 				const std::span<uint64_t> found = WorkerFoundScratch(candidateWidth);
 				for (size_t index = begin; index < end; index++) {
@@ -871,6 +879,7 @@ namespace engine::physics {
 			ChargePhysicsWork(
 				scope, PhysicsWorkStage::Continuous, leasedInitial - reservoir.load(std::memory_order_relaxed)
 			);
+			if (owedExhausted) FailPhysicsWork(scope, PhysicsWorkStage::Continuous);
 			for (size_t index = 0; index < islandCount; index++) {
 				if (islands[index].Exhausted) FailPhysicsWork(scope, PhysicsWorkStage::Continuous);
 				advanceFallbacks += islands[index].Fallbacks;
