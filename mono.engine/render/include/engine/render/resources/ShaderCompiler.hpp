@@ -219,6 +219,7 @@ namespace engine::render {
 		// `name` appears in diagnostics and nowhere else. Give it something a
 		// person can locate - the instance path of the script, not "shader".
 		// Source and name are consumed during this call and are not retained.
+		// Several threads may compile through one compiler at once.
 		//
 		// @param source GLSL source bytes; null termination is not required.
 		// @param stage  Shader stage used to parse and compile the source.

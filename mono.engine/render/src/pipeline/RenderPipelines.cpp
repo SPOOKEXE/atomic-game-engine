@@ -22,6 +22,7 @@
 #include <engine/core/Profiling.hpp>
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/PipelineDocument.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/render/capture/DataFactoryHookBind.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/render/resources/ShaderLibrary.hpp>
@@ -1959,6 +1960,19 @@ namespace engine::render {
 		SDL_GPUShader *const opaqueVertex = variant.Deformed() ? variant.Vertex[0] : OpaqueVertexShader;
 		SDL_GPUShader *const packedVertex = variant.Deformed() ? variant.Vertex[1] : PackedOpaqueVertexShader;
 
+		// Every pipeline the variant needs is described first and created
+		// together below. The infos point at locals of this function.
+		struct PipelineBuild {
+			SDL_GPUGraphicsPipeline **Slot = nullptr;
+			SDL_GPUGraphicsPipelineCreateInfo Info{};
+			std::string Error;
+		};
+		std::vector<PipelineBuild> builds;
+		builds.reserve(12);
+		const auto build = [&](SDL_GPUGraphicsPipeline *&slot, const SDL_GPUGraphicsPipelineCreateInfo &info) {
+			builds.push_back({&slot, info, {}});
+		};
+
 		SDL_GPUGraphicsPipelineCreateInfo opaque = VariantOpaqueInfo;
 		opaque.vertex_shader = opaqueVertex;
 		opaque.fragment_shader = fragment;
@@ -1969,29 +1983,29 @@ namespace engine::render {
 
 		variant.Fragment = fragment;
 		variant.ArraySlots = MaterialArraySlots(spirv);
-		variant.Opaque = SDL_CreateGPUGraphicsPipeline(Device, &opaque);
-		variant.Transparent = SDL_CreateGPUGraphicsPipeline(Device, &blended);
+		build(variant.Opaque, opaque);
+		build(variant.Transparent, blended);
 		SDL_GPUGraphicsPipelineCreateInfo packedOpaque = opaque;
 		packedOpaque.vertex_shader = packedVertex;
 		packedOpaque.vertex_input_state = SDL_GPUVertexInputState{};
 		SDL_GPUGraphicsPipelineCreateInfo packedBlended = blended;
 		packedBlended.vertex_shader = packedVertex;
 		packedBlended.vertex_input_state = SDL_GPUVertexInputState{};
-		variant.PackedOpaque = SDL_CreateGPUGraphicsPipeline(Device, &packedOpaque);
-		variant.PackedTransparent = SDL_CreateGPUGraphicsPipeline(Device, &packedBlended);
+		build(variant.PackedOpaque, packedOpaque);
+		build(variant.PackedTransparent, packedBlended);
+		SDL_GPUColorTargetDescription hdrOpaque = VariantOpaqueTarget;
+		hdrOpaque.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+		SDL_GPUColorTargetDescription hdrBlended = VariantBlendedTarget;
+		hdrBlended.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
 		if (HdrOpaquePipeline != nullptr && HdrTransparentPipeline != nullptr) {
-			SDL_GPUColorTargetDescription hdrOpaque = VariantOpaqueTarget;
-			hdrOpaque.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-			SDL_GPUColorTargetDescription hdrBlended = VariantBlendedTarget;
-			hdrBlended.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-			opaque.target_info.color_target_descriptions = &hdrOpaque;
-			blended.target_info.color_target_descriptions = &hdrBlended;
-			packedOpaque.target_info.color_target_descriptions = &hdrOpaque;
-			packedBlended.target_info.color_target_descriptions = &hdrBlended;
-			variant.HdrOpaque = SDL_CreateGPUGraphicsPipeline(Device, &opaque);
-			variant.HdrTransparent = SDL_CreateGPUGraphicsPipeline(Device, &blended);
-			variant.PackedHdrOpaque = SDL_CreateGPUGraphicsPipeline(Device, &packedOpaque);
-			variant.PackedHdrTransparent = SDL_CreateGPUGraphicsPipeline(Device, &packedBlended);
+			for (auto *info : {&opaque, &packedOpaque})
+				info->target_info.color_target_descriptions = &hdrOpaque;
+			for (auto *info : {&blended, &packedBlended})
+				info->target_info.color_target_descriptions = &hdrBlended;
+			build(variant.HdrOpaque, opaque);
+			build(variant.HdrTransparent, blended);
+			build(variant.PackedHdrOpaque, packedOpaque);
+			build(variant.PackedHdrTransparent, packedBlended);
 		}
 
 		if (!gbufferWords.empty() && GBufferPipeline != nullptr) {
@@ -2002,21 +2016,44 @@ namespace engine::render {
 				info.fragment_shader = variant.GBufferFragment;
 				info.target_info.color_target_descriptions = VariantGBufferTargets.data();
 				info.target_info.num_color_targets = static_cast<Uint32>(VariantGBufferTargets.size());
-				variant.GBuffer = SDL_CreateGPUGraphicsPipeline(Device, &info);
+				build(variant.GBuffer, info);
 				info.vertex_shader = packedVertex;
 				info.vertex_input_state = SDL_GPUVertexInputState{};
-				variant.PackedGBuffer = SDL_CreateGPUGraphicsPipeline(Device, &info);
+				build(variant.PackedGBuffer, info);
 			}
 		}
 		if (variant.Deformed() && ShadowFragmentShader != nullptr) {
 			SDL_GPUGraphicsPipelineCreateInfo info = VariantShadowInfo;
 			info.vertex_shader = variant.Vertex[2];
 			info.fragment_shader = ShadowFragmentShader;
-			variant.Shadow = SDL_CreateGPUGraphicsPipeline(Device, &info);
+			build(variant.Shadow, info);
 			info.vertex_shader = variant.Vertex[3];
 			info.vertex_input_state = SDL_GPUVertexInputState{};
-			variant.PackedShadow = SDL_CreateGPUGraphicsPipeline(Device, &info);
+			build(variant.PackedShadow, info);
 		}
+
+		// **Created side by side on the job pool.** Each one is a driver
+		// compile, so a cold driver cache costs one pipeline's wait instead of
+		// a dozen in a row. Vulkan pipeline creation is free-threaded and SDL
+		// locks the layout cache it shares; the Metal path keeps one thread.
+		// SDL's error string is per thread, so each failure keeps its own.
+		parallel::Jobs::For(
+			toMsl ? parallel::JobContext::Serial : parallel::JobContext::Threaded,
+			builds.size(),
+			1,
+			[&](size_t first, size_t last) {
+				for (size_t index = first; index < last; ++index) {
+					auto &pending = builds[index];
+					*pending.Slot = SDL_CreateGPUGraphicsPipeline(Device, &pending.Info);
+					if (*pending.Slot == nullptr) pending.Error = SDL_GetError();
+				}
+			},
+			2
+		);
+		std::string pipelineError;
+		for (const auto &pending : builds)
+			if (pipelineError.empty()) pipelineError = pending.Error;
+		if (pipelineError.empty()) pipelineError = SDL_GetError();
 		const bool shadowRefused =
 			variant.Deformed() && (variant.Shadow == nullptr || variant.PackedShadow == nullptr);
 		const bool gbufferRefused = !gbufferWords.empty() && GBufferPipeline != nullptr &&
@@ -2029,7 +2066,7 @@ namespace engine::render {
 			(HdrOpaquePipeline != nullptr &&
 			 (variant.HdrOpaque == nullptr || variant.HdrTransparent == nullptr ||
 			  variant.PackedHdrOpaque == nullptr || variant.PackedHdrTransparent == nullptr))) {
-			ENGINE_ERROR("shader '{}' pipeline: {}", name.Text(), SDL_GetError());
+			ENGINE_ERROR("shader '{}' pipeline: {}", name.Text(), pipelineError);
 			if (variant.Opaque != nullptr) {
 				SDL_ReleaseGPUGraphicsPipeline(Device, variant.Opaque);
 			}

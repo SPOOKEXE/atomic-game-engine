@@ -559,6 +559,12 @@ resources, joins every worker before publication and final ordered composition,
 and cleans up failed work. A working serial fallback remains available. Public
 renderer ownership and lifecycle stay on the owner thread.
 
+Shader preparation uses the job pool the same way, inside one owner call.
+`ShaderLibrary::Refresh` compiles changed scripts side by side and
+`AddShaderVariant` creates a material's pipelines side by side (SPIR-V only,
+Metal stays serial). Workers fill slots the owner reads after the join, and
+nothing reaches a shared table before it.
+
 ## One buffer pair for every mesh, and a name resolves to a range
 
 `MeshTable` packs every registered mesh into a single vertex buffer and a single
