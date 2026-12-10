@@ -9,6 +9,7 @@
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/physics/Clock.hpp>
 #include <engine/physics/Joints.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
@@ -24,6 +25,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <vector>
 
@@ -54,6 +56,16 @@ namespace engine::physics {
 
 		constexpr float UNBOUNDED = std::numeric_limits<float>::infinity();
 
+		// Bodies one parallel task loads.
+		constexpr size_t BODY_LOAD_CHUNK = 256;
+
+		// Joints below which consecutive islands share one sweep task, so a
+		// scene of many tiny islands is not one dispatch claim per island.
+		constexpr size_t ISLAND_TASK_JOINTS = 256;
+
+		// Most islands one sweep task interleaves.
+		constexpr size_t SWEEP_LANES = 4;
+
 		// Joint state carries vectors, so the snapshot writes nothing and a
 		// loaded world recaptures its world anchors on the next step, as
 		// `WeldConstraint` poses do.
@@ -83,8 +95,8 @@ namespace engine::physics {
 		// One scalar row: `J v + Bias + Softness * Impulse = 0`, with the
 		// accumulated impulse held inside `[Lower, Upper]`.
 		struct JointRow {
-			size_t First = 0;
-			size_t Second = 0;
+			uint32_t First = 0;
+			uint32_t Second = 0;
 			Vector3 LinearFirst;
 			Vector3 AngularFirst;
 			Vector3 LinearSecond;
@@ -146,10 +158,10 @@ namespace engine::physics {
 
 		// Everything one joint contributes, as rows appended to `rows`.
 		struct JointBuilder {
-			std::vector<JointBody> &Bodies;
+			const std::vector<JointBody> &Bodies;
 			std::vector<JointRow> &Rows;
-			size_t First;
-			size_t Second;
+			uint32_t First;
+			uint32_t Second;
 			Vector3 AnchorFirst;
 			Vector3 AnchorSecond;
 			float StepSeconds;
@@ -250,7 +262,7 @@ namespace engine::physics {
 			return static_cast<size_t>(found - bodies.begin());
 		}
 
-		JointBody LoadBody(ecs::Store &store, Entity part, const PhysicsWorkBudget *budget) {
+		JointBody LoadBody(const ecs::Store &store, Entity part, const PhysicsWorkBudget *budget) {
 			JointBody body;
 			body.Part = part;
 			const CFrame &frame = store.Get<scene::Transform>(part)->Frame;
@@ -283,29 +295,33 @@ namespace engine::physics {
 			return body;
 		}
 
-		// The solve-ready description of one constraint.
+		// The solve-ready description of one constraint. `Joint` points into
+		// the store, which the pass does not change until it writes velocities.
 		struct ActiveJoint {
 			Entity Owner;
-			scene::Constraint Joint;
+			const scene::Constraint *Joint = nullptr;
 			Entity Part0;
 			Entity Part1;
 			CFrame Frame0;
 			CFrame Frame1;
+			// Body list indices of `Part0` and `Part1`.
+			uint32_t First = 0;
+			uint32_t Second = 0;
 		};
 
 		// Appends the rows of one joint.
 		void BuildRows(
-			std::vector<JointBody> &bodies,
+			const std::vector<JointBody> &bodies,
 			std::vector<JointRow> &rows,
 			const ActiveJoint &active,
 			float stepSeconds
 		) {
-			const scene::Constraint &joint = active.Joint;
+			const scene::Constraint &joint = *active.Joint;
 			JointBuilder builder{
 				bodies,
 				rows,
-				BodyIndex(bodies, active.Part0),
-				BodyIndex(bodies, active.Part1),
+				active.First,
+				active.Second,
 				active.Frame0.Position,
 				active.Frame1.Position,
 				stepSeconds
@@ -424,11 +440,11 @@ namespace engine::physics {
 			}
 		}
 
-		void Impart(std::vector<JointBody> &bodies, const JointRow &row, float delta);
+		void Impart(JointBody *bodies, const JointRow &row, float delta);
 
 		// One sweep of one row: the impulse that meets the row's equation,
 		// clamped to its accumulated bounds.
-		void ApplyRow(std::vector<JointBody> &bodies, JointRow &row) {
+		void ApplyRow(JointBody *bodies, JointRow &row) {
 			JointBody &first = bodies[row.First];
 			JointBody &second = bodies[row.Second];
 			const float velocity = row.LinearFirst.Dot(first.Linear) + row.AngularFirst.Dot(first.Angular) +
@@ -443,7 +459,7 @@ namespace engine::physics {
 		}
 
 		// Adds `delta` of `row`'s impulse to the movable ends' velocities.
-		void Impart(std::vector<JointBody> &bodies, const JointRow &row, float delta) {
+		void Impart(JointBody *bodies, const JointRow &row, float delta) {
 			JointBody &first = bodies[row.First];
 			JointBody &second = bodies[row.Second];
 			if (first.Movable) {
@@ -537,7 +553,7 @@ namespace engine::physics {
 				if (attachment0 == nullptr || (part1 != NULL_ENTITY && attachment1 == nullptr)) {
 					return;
 				}
-				ActiveJoint active{owner, joint, part0, part1, {}, {}};
+				ActiveJoint active{owner, &joint, part0, part1, {}, {}};
 				active.Frame0 = store.Get<scene::Transform>(part0)->Frame * attachment0->Frame;
 				if (part1 != NULL_ENTITY) {
 					active.Frame1 = store.Get<scene::Transform>(part1)->Frame * attachment1->Frame;
@@ -558,9 +574,9 @@ namespace engine::physics {
 				active.Owner,
 				[](const JointAnchor &anchor, Entity wanted) { return anchor.Owner.Id < wanted.Id; }
 			);
-			JointAnchor anchor{active.Owner, active.Joint.Attachment0, active.Frame0};
+			JointAnchor anchor{active.Owner, active.Joint->Attachment0, active.Frame0};
 			if (found != state.Anchors.end() && found->Owner == active.Owner &&
-				found->Attachment0 == active.Joint.Attachment0) {
+				found->Attachment0 == active.Joint->Attachment0) {
 				anchor = *found;
 			}
 			active.Frame1 = anchor.World;
@@ -568,51 +584,173 @@ namespace engine::physics {
 		}
 		state.Anchors.swap(state.AnchorsNext);
 
-		std::vector<JointBody> bodies(1);
+		std::vector<Entity> parts;
+		parts.reserve(joints.size() * 2);
 		for (const ActiveJoint &active : joints) {
-			bodies.push_back(JointBody{active.Part0});
-			if (active.Part1 != NULL_ENTITY) bodies.push_back(JointBody{active.Part1});
+			parts.push_back(active.Part0);
+			if (active.Part1 != NULL_ENTITY) parts.push_back(active.Part1);
 		}
-		std::sort(bodies.begin() + 1, bodies.end(), [](const JointBody &a, const JointBody &b) {
-			return a.Part.Id < b.Part.Id;
-		});
-		bodies.erase(
-			std::unique(
-				bodies.begin() + 1,
-				bodies.end(),
-				[](const JointBody &a, const JointBody &b) { return a.Part == b.Part; }
-			),
-			bodies.end()
-		);
+		std::sort(parts.begin(), parts.end(), [](Entity a, Entity b) { return a.Id < b.Id; });
+		parts.erase(std::unique(parts.begin(), parts.end()), parts.end());
+		std::vector<JointBody> bodies(parts.size() + 1);
+		for (size_t index = 0; index < parts.size(); index++) {
+			bodies[index + 1].Part = parts[index];
+		}
+		// Charged one body at a time, as the budget counts them; the loads
+		// themselves only read the store.
 		const PhysicsWorkBudget *budget = scope.Budget;
 		for (size_t index = 1; index < bodies.size(); index++) {
 			ChargePhysicsWork(scope, PhysicsWorkStage::Welds, 1);
-			bodies[index] = LoadBody(store, bodies[index].Part, budget);
 		}
+		const ecs::Store &reader = store;
+		parallel::Jobs::For(
+			bodies.size(),
+			BODY_LOAD_CHUNK,
+			[&bodies, &reader, budget](size_t begin, size_t end) {
+				for (size_t index = std::max<size_t>(begin, 1); index < end; index++) {
+					bodies[index] = LoadBody(reader, bodies[index].Part, budget);
+				}
+			},
+			BODY_LOAD_CHUNK
+		);
 
 		// A joint whose ends are all at rest stays asleep. One with an awake
 		// end wakes the sleeping ones, which is how a pushed door wakes its
 		// leaf.
-		std::vector<JointRow> rows;
 		std::vector<bool> touched(bodies.size(), false);
-		for (const ActiveJoint &active : joints) {
-			const size_t first = BodyIndex(bodies, active.Part0);
-			const size_t second = BodyIndex(bodies, active.Part1);
-			if (!bodies[first].Movable && !bodies[second].Movable) continue;
-			if (!bodies[first].Awake && !bodies[second].Awake) continue;
-			touched[first] = true;
-			touched[second] = true;
-			BuildRows(bodies, rows, active, stepSeconds);
+		std::vector<const ActiveJoint *> building;
+		building.reserve(joints.size());
+		for (ActiveJoint &active : joints) {
+			active.First = static_cast<uint32_t>(BodyIndex(bodies, active.Part0));
+			active.Second = static_cast<uint32_t>(BodyIndex(bodies, active.Part1));
+			const JointBody &first = bodies[active.First];
+			const JointBody &second = bodies[active.Second];
+			if (!first.Movable && !second.Movable) continue;
+			if (!first.Awake && !second.Awake) continue;
+			touched[active.First] = true;
+			touched[active.Second] = true;
+			building.push_back(&active);
 		}
 
-		for (const JointRow &row : rows) {
-			if (row.Fixed != 0.0f) Impart(bodies, row, row.Fixed);
+		// Joints grouped by island: movable bodies a chain of joints connects.
+		// A row writes only its movable ends and reads an immovable end's fixed
+		// velocity, so islands share nothing they write. Each keeps the joint
+		// order within it, so solving islands apart gives the same bits as one
+		// sweep over every row.
+		std::vector<uint32_t> parent(bodies.size());
+		for (size_t index = 0; index < parent.size(); index++) {
+			parent[index] = static_cast<uint32_t>(index);
+		}
+		const auto root = [&parent](uint32_t index) {
+			while (parent[index] != index) {
+				parent[index] = parent[parent[index]];
+				index = parent[index];
+			}
+			return index;
+		};
+		for (const ActiveJoint *active : building) {
+			if (!bodies[active->First].Movable || !bodies[active->Second].Movable) continue;
+			const uint32_t a = root(active->First);
+			const uint32_t b = root(active->Second);
+			if (a != b) parent[std::max(a, b)] = std::min(a, b);
+		}
+		// Islands are numbered in the order their first joint appears, and
+		// `islandJoints` lists each island's joints in joint order.
+		constexpr uint32_t NO_ISLAND = std::numeric_limits<uint32_t>::max();
+		std::vector<uint32_t> islandOfRoot(bodies.size(), NO_ISLAND);
+		std::vector<uint32_t> jointIsland;
+		jointIsland.reserve(building.size());
+		std::vector<size_t> islandStart;
+		for (const ActiveJoint *active : building) {
+			const uint32_t owner = root(bodies[active->First].Movable ? active->First : active->Second);
+			if (islandOfRoot[owner] == NO_ISLAND) {
+				islandOfRoot[owner] = static_cast<uint32_t>(islandStart.size());
+				islandStart.push_back(0);
+			}
+			jointIsland.push_back(islandOfRoot[owner]);
+			islandStart[islandOfRoot[owner]]++;
+		}
+		const size_t islandCount = islandStart.size();
+		size_t offset = 0;
+		for (size_t &start : islandStart) {
+			const size_t count = start;
+			start = offset;
+			offset += count;
+		}
+		islandStart.push_back(building.size());
+		std::vector<const ActiveJoint *> islandJoints(building.size());
+		{
+			std::vector<size_t> cursor(islandStart.begin(), islandStart.end() - 1);
+			for (size_t index = 0; index < building.size(); index++) {
+				islandJoints[cursor[jointIsland[index]]++] = building[index];
+			}
+		}
+
+		// Consecutive islands share a task, up to `SWEEP_LANES` of them or
+		// until it holds enough joints.
+		std::vector<size_t> taskIsland{0};
+		for (size_t island = 1; island < islandCount; island++) {
+			if (island - taskIsland.back() >= SWEEP_LANES ||
+				islandStart[island] - islandStart[taskIsland.back()] >= ISLAND_TASK_JOINTS) {
+				taskIsland.push_back(island);
+			}
+		}
+		taskIsland.push_back(islandCount);
+		const size_t taskCount = islandCount == 0 ? 0 : taskIsland.size() - 1;
+
+		// Each task builds its islands' rows, takes the islands in turn one
+		// row each so the next island's row runs while this one's waits on the
+		// body it just moved, and sweeps them.
+		std::vector<size_t> taskRows(taskCount, 0);
+		JointBody *solved = bodies.data();
+		parallel::Jobs::For(
+			taskCount,
+			1,
+			[&](size_t begin, size_t end) {
+				std::vector<std::vector<JointRow>> lanes(SWEEP_LANES);
+				std::vector<JointRow> rows;
+				for (size_t task = begin; task < end; task++) {
+					const size_t firstIsland = taskIsland[task];
+					const size_t laneCount = taskIsland[task + 1] - firstIsland;
+					size_t total = 0;
+					for (size_t lane = 0; lane < laneCount; lane++) {
+						lanes[lane].clear();
+						const size_t island = firstIsland + lane;
+						for (size_t index = islandStart[island]; index < islandStart[island + 1]; index++) {
+							BuildRows(bodies, lanes[lane], *islandJoints[index], stepSeconds);
+						}
+						total += lanes[lane].size();
+					}
+					rows.resize(total);
+					size_t out = 0;
+					for (size_t at = 0; out < total; at++) {
+						for (size_t lane = 0; lane < laneCount; lane++) {
+							if (at < lanes[lane].size()) rows[out++] = lanes[lane][at];
+						}
+					}
+					taskRows[task] = total;
+
+					for (const JointRow &row : rows) {
+						if (row.Fixed != 0.0f) Impart(solved, row, row.Fixed);
+					}
+					for (int iteration = 0; iteration < JOINT_ITERATIONS; iteration++) {
+						for (JointRow &row : rows) {
+							ApplyRow(solved, row);
+						}
+					}
+				}
+			},
+			2
+		);
+
+		// Charged after the sweeps, which wrote only this pass's own copies: a
+		// refusal still leaves the store as it was.
+		size_t rowCount = 0;
+		for (const size_t count : taskRows) {
+			rowCount += count;
 		}
 		for (int iteration = 0; iteration < JOINT_ITERATIONS; iteration++) {
-			ChargePhysicsWork(scope, PhysicsWorkStage::Welds, rows.size());
-			for (JointRow &row : rows) {
-				ApplyRow(bodies, row);
-			}
+			ChargePhysicsWork(scope, PhysicsWorkStage::Welds, rowCount);
 		}
 
 		for (size_t index = 1; index < bodies.size(); index++) {
