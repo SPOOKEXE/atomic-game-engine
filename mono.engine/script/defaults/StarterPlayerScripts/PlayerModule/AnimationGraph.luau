@@ -210,6 +210,9 @@ type Compiled = {
 	ValuesY: { number },
 	Magnitudes: { number },
 	Angles: { number },
+	-- A BlendSpace2D's per-point weights for the sample being evaluated,
+	-- reused across calls.
+	Shares: { number },
 	Cases: { any },
 	Fallback: Compiled?,
 	Duration: number,
@@ -359,6 +362,7 @@ local function blank(kind: string): Compiled
 		ValuesY = {},
 		Magnitudes = {},
 		Angles = {},
+		Shares = {},
 		Cases = {},
 		Fallback = nil,
 		Duration = 0,
@@ -779,16 +783,19 @@ function evaluate(runtime: Runtime, node: Compiled, weight: number, fade: number
 		end
 		local magnitude = math.sqrt(x * x + y * y)
 		local angle = math.atan2(y, x)
+		local shares = node.Shares
 		local total = 0
 		for index = 1, #node.Children do
-			total += bandWeight(node, index, magnitude, angle)
+			local share = bandWeight(node, index, magnitude, angle)
+			shares[index] = share
+			total += share
 		end
 		if total <= 0 then
 			fallBack(runtime, node, weight, fade, parameters, deltaTime)
 			return
 		end
 		for index, child in node.Children do
-			local share = bandWeight(node, index, magnitude, angle)
+			local share = shares[index]
 			if share > 0 then
 				evaluate(runtime, child, weight * share / total, fade, parameters, deltaTime)
 			end
