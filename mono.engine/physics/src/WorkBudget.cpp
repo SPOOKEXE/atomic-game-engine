@@ -319,10 +319,24 @@ namespace engine::physics {
 					budget.Active.insert(budget.Active.end(), begin, end);
 				} else {
 					budget.Windowed = true;
-					std::sort(begin, end);
+					// The window is the ids ranked `offset` onwards in id order,
+					// wrapping. `Active` is sorted below, so only which ids those
+					// are matters: two selections find them without sorting the
+					// region.
 					const size_t offset = static_cast<size_t>((budget.WindowTurn * perRegion) % count);
-					for (size_t step = 0; step < perRegion; step++)
-						budget.Active.push_back(begin[static_cast<std::ptrdiff_t>((offset + step) % count)]);
+					const size_t last = offset + static_cast<size_t>(perRegion);
+					const auto at = [begin](size_t rank) { return begin + static_cast<std::ptrdiff_t>(rank); };
+					if (last <= count) {
+						std::nth_element(begin, at(offset), end);
+						std::nth_element(at(offset), at(last), end);
+						budget.Active.insert(budget.Active.end(), at(offset), at(last));
+					} else {
+						const size_t wrapped = last - count;
+						std::nth_element(begin, at(wrapped), end);
+						std::nth_element(at(wrapped), at(offset), end);
+						budget.Active.insert(budget.Active.end(), begin, at(wrapped));
+						budget.Active.insert(budget.Active.end(), at(offset), end);
+					}
 				}
 			}
 			if (!budget.Windowed) {
