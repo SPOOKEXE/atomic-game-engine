@@ -221,6 +221,11 @@ namespace engine::script {
 			}
 		};
 		std::unordered_map<std::string, HostRole, SourceHash, std::equal_to<>> SourceRoles;
+		// Main chunks `Run` loaded, keyed by the chunk name (which carries the
+		// execution side) and the source text, each a registry ref. A scene
+		// that clones one script onto many instances compiles it once, and
+		// every copy runs the same compiled functions.
+		std::unordered_map<std::string, int> LoadedChunks;
 		// The `SourceRoles` entry `ExecutionRole` found last, and the chunk name
 		// pointer it was found for. Every instance method asks for the role, and
 		// in a scene of one script cloned many times the answer repeats.

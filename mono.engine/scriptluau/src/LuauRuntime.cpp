@@ -105,6 +105,58 @@ namespace engine::script {
 			Luau::CodeGen::compile(thread, -1, Luau::CodeGen::CodeGen_OnlyNativeModules);
 		}
 
+		// Compiles and loads `source` for `Run` to clone, and keeps it under
+		// `key`. Returns its registry ref, or `LUA_NOREF` with `error` set.
+		//
+		// **Loaded on a thread of its own, with no `script` global.** Luau
+		// resolves a chunk's global reads at load time into the compiled
+		// functions, so a chunk loaded on a run's thread would carry that
+		// run's `script` into every clone. Here `script` resolves to nothing
+		// at load, and each clone reads it from its own sandbox as it runs.
+		// The cache holds a clone on the main state, so no sandbox outlives
+		// its load. Bounded: past the limit it starts again, which costs a
+		// recompile and nothing else.
+		int LoadSharedChunk(
+			lua_State *state,
+			const std::string &chunkName,
+			std::string_view source,
+			lua_CompileOptions &options,
+			std::string key,
+			std::string &error
+		) {
+			constexpr size_t MAXIMUM_CHUNKS = 256;
+			LuauContext &context = ContextOf(state);
+
+			size_t bytecodeSize = 0;
+			char *bytecode = luau_compile(source.data(), source.size(), &options, &bytecodeSize);
+			if (bytecode == nullptr) {
+				error = "the compiler produced nothing";
+				return LUA_NOREF;
+			}
+			lua_State *loader = lua_newthread(state);
+			luaL_sandboxthread(loader);
+			const int loaded = luau_load(loader, chunkName.c_str(), bytecode, bytecodeSize, 0);
+			std::free(bytecode);
+			if (loaded != 0) {
+				// A compile error arrives as the loaded chunk's value.
+				error = lua_tostring(loader, -1) != nullptr ? lua_tostring(loader, -1) : "could not load the script";
+				lua_pop(state, 1);
+				return LUA_NOREF;
+			}
+
+			if (context.LoadedChunks.size() >= MAXIMUM_CHUNKS) {
+				for (const auto &[text, reference] : context.LoadedChunks)
+					lua_unref(state, reference);
+				context.LoadedChunks.clear();
+			}
+			lua_xpush(loader, state, -1);
+			lua_clonefunction(state, -1);
+			const int reference = lua_ref(state, -1);
+			lua_pop(state, 3);
+			context.LoadedChunks.emplace(std::move(key), reference);
+			return reference;
+		}
+
 		// What the VM is allowed to hold, how far it may run, and everything it
 		// can reach.
 		//
@@ -1037,19 +1089,7 @@ namespace engine::script {
 		// breakpoint is armed, so nothing else in the world pays for it.
 		// `ChunkOptions` applies it.
 
-		size_t bytecodeSize = 0;
-		char *bytecode = luau_compile(source.data(), source.size(), &options, &bytecodeSize);
-		if (bytecode == nullptr) {
-			Error = "the compiler produced nothing";
-			return false;
-		}
-
-		// A sandboxed thread rather than the main one, so a script's globals are
-		// its own: assigning a global in one chunk does not leak into the next.
-		lua_State *thread = lua_newthread(State);
-		luaL_sandboxthread(thread);
 		LuauContext &executionContext = ContextOf(State);
-		executionContext.ThreadSources.insert_or_assign(thread, executionContext.PendingScript);
 		HostRole role = executionContext.Role;
 		if (executionContext.PendingScript != ecs::NULL_ENTITY && !executionContext.FixedRole) {
 			const bool client =
@@ -1057,31 +1097,74 @@ namespace engine::script {
 			role.Server = !client;
 			role.Client = client;
 		}
+
+		// `=` tells Luau to use the name as-is rather than decorating it, so a
+		// traceback reads as the path somebody can open.
+		const std::string chunkName = ExecutionChunkName(executionContext, name, role);
+
+		// **A chunk loaded before under the same name from the same text is
+		// cloned rather than compiled.** The clone shares the compiled
+		// functions and takes this run's sandbox as its environment, so a scene
+		// that copies one script onto thousands of instances compiles it once
+		// and runs one copy of its code. Not while stepping or profiling, which
+		// compile differently, nor with native code or a data package.
+		int sharedChunk = LUA_NOREF;
+		if (!debugging && !executionContext.NativeCode && executionContext.Package == nullptr) {
+			std::string key;
+			key.reserve(chunkName.size() + 1 + source.size());
+			key.append(chunkName).append(1, '\0').append(source);
+			const auto found = executionContext.LoadedChunks.find(key);
+			if (found != executionContext.LoadedChunks.end()) {
+				sharedChunk = found->second;
+			} else {
+				sharedChunk = LoadSharedChunk(State, chunkName, source, options, std::move(key), Error);
+				if (sharedChunk == LUA_NOREF) return false;
+			}
+		}
+
+		char *bytecode = nullptr;
+		size_t bytecodeSize = 0;
+		if (sharedChunk == LUA_NOREF) {
+			bytecode = luau_compile(source.data(), source.size(), &options, &bytecodeSize);
+			if (bytecode == nullptr) {
+				Error = "the compiler produced nothing";
+				return false;
+			}
+		}
+
+		// A sandboxed thread rather than the main one, so a script's globals are
+		// its own: assigning a global in one chunk does not leak into the next.
+		lua_State *thread = lua_newthread(State);
+		luaL_sandboxthread(thread);
+		executionContext.ThreadSources.insert_or_assign(thread, executionContext.PendingScript);
 		OpenDataPackage(thread);
 
 		// **`script` goes on the thread, after the sandbox.** The state's global
 		// table is frozen and shared; the thread's is this chunk's alone, which
 		// is exactly the scoping `script` needs - two scripts in one world each
 		// see themselves and never each other.
-		if (LuauContext &context = ContextOf(State); context.PendingScript != ecs::NULL_ENTITY) {
-			PushInstanceValue(thread, context.PendingScript);
+		if (executionContext.PendingScript != ecs::NULL_ENTITY) {
+			PushInstanceValue(thread, executionContext.PendingScript);
 			lua_setglobal(thread, "script");
 		}
 
-		// `=` tells Luau to use the name as-is rather than decorating it, so a
-		// traceback reads as the path somebody can open.
-		const std::string chunkName = ExecutionChunkName(executionContext, name, role);
-		const int loaded = luau_load(thread, chunkName.c_str(), bytecode, bytecodeSize, 0);
-		std::free(bytecode);
+		if (sharedChunk != LUA_NOREF) {
+			lua_getref(thread, sharedChunk);
+			lua_clonefunction(thread, -1);
+			lua_remove(thread, -2);
+		} else {
+			const int loaded = luau_load(thread, chunkName.c_str(), bytecode, bytecodeSize, 0);
+			std::free(bytecode);
 
-		if (loaded != 0) {
-			// A compile error arrives as the loaded chunk's value.
-			Error =
-				lua_tostring(thread, -1) != nullptr ? lua_tostring(thread, -1) : "could not load the script";
-			lua_pop(State, 1);
-			return false;
+			if (loaded != 0) {
+				// A compile error arrives as the loaded chunk's value.
+				Error = lua_tostring(thread, -1) != nullptr ? lua_tostring(thread, -1)
+															: "could not load the script";
+				lua_pop(State, 1);
+				return false;
+			}
+			CompileNative(executionContext, thread, debugging);
 		}
-		CompileNative(executionContext, thread, debugging);
 
 		// A fresh budget for this chunk, and the counter keeps running. Moving
 		// the mark rather than zeroing the count is what lets `RunWorldScripts`
@@ -1879,6 +1962,13 @@ namespace engine::script {
 		// already captured `host` would not see its replacement.
 		ContextOf(State).Host = host;
 		OpenHost(State);
+
+		// A shared chunk resolved its globals when it was loaded, `host`
+		// among them, so the ones loaded before this are loaded again.
+		LuauContext &context = ContextOf(State);
+		for (const auto &[text, reference] : context.LoadedChunks)
+			lua_unref(State, reference);
+		context.LoadedChunks.clear();
 	}
 
 	bool LuauRuntime::Invoke(HostCallback callback, HostArguments arguments) {

@@ -643,6 +643,34 @@ changedEnvironment()
 	}
 }
 
+TEST_CASE("copies of one script share a chunk and each reads its own script", "[scriptluau]") {
+	using namespace engine;
+	RegisterClasses();
+	Store store("scriptluau_shared_chunk");
+	store.SetResource(script::SourceCache{});
+	store.ResourceMutable<script::SourceCache>()->Set(core::Name("copied.luau"), R"(
+local name = script.Name
+Instance.new('Part', workspace).Name = 'Ran' .. name
+game:GetService('RunService').Heartbeat:Once(function()
+	Instance.new('Part', workspace).Name = 'Beat' .. script.Name
+end)
+)");
+	const auto runtime = MakeLuauRuntime(store);
+	REQUIRE(runtime != nullptr);
+	for (const std::string_view name : {"First", "Second"}) {
+		const auto instance = script::MakeScript(store, "copied.luau", name);
+		REQUIRE(instance != ecs::NULL_ENTITY);
+		const bool ran = runtime->RunInstance(instance);
+		INFO(runtime->LastError());
+		REQUIRE(ran);
+	}
+	REQUIRE(runtime->Heartbeat(1.0f / 60.0f));
+	for (const std::string_view name : {"RanFirst", "RanSecond", "BeatFirst", "BeatSecond"}) {
+		INFO(name);
+		CHECK(store.FindFirstChild(scene::WorkspaceOf(store), std::string(name)) != ecs::NULL_ENTITY);
+	}
+}
+
 namespace {
 	// A skinning loop over a 4096-vertex buffer that writes a digest of its
 	// output bytes to `workspace.Name`. `header` goes first, so `--!native`
