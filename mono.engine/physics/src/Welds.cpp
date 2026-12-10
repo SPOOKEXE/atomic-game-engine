@@ -14,6 +14,8 @@
 #include <engine/scene/WorldMembership.hpp>
 
 #include <algorithm>
+#include <array>
+#include <vector>
 
 namespace engine::physics {
 
@@ -175,10 +177,15 @@ namespace engine::physics {
 		const auto nodeIndex = [&](Entity part) {
 			return static_cast<size_t>(NodeOf(nodes, part) - nodes.data());
 		};
-		for (const RigidEdge &edge : edges) {
+		// Each edge's two node indices, found once.
+		std::vector<std::array<size_t, 2>> edgeNodes(edges.size());
+		for (size_t edge = 0; edge < edges.size(); ++edge) {
+			edgeNodes[edge] = {nodeIndex(edges[edge].Part0), nodeIndex(edges[edge].Part1)};
+		}
+		for (size_t edge = 0; edge < edges.size(); ++edge) {
 			ChargePhysicsWork(scope, PhysicsWorkStage::Welds, 1);
-			const size_t first = findComponent(nodeIndex(edge.Part0));
-			const size_t second = findComponent(nodeIndex(edge.Part1));
+			const size_t first = findComponent(edgeNodes[edge][0]);
+			const size_t second = findComponent(edgeNodes[edge][1]);
 			if (first != second) parents[std::max(first, second)] = std::min(first, second);
 		}
 		for (size_t node = 0; node < nodes.size(); ++node) {
@@ -187,7 +194,7 @@ namespace engine::physics {
 		}
 		for (size_t edge = 0; edge < edges.size(); ++edge) {
 			ChargePhysicsWork(scope, PhysicsWorkStage::Welds, 1);
-			componentEdges[findComponent(nodeIndex(edges[edge].Part0))].push_back(edge);
+			componentEdges[findComponent(edgeNodes[edge][0])].push_back(edge);
 		}
 
 		// Minimum node index orders components as the original sorted-node walk.
@@ -226,8 +233,8 @@ namespace engine::physics {
 				for (size_t link : links) {
 					ChargePhysicsWork(scope, PhysicsWorkStage::Welds, 1);
 					const RigidEdge &edge = edges[link];
-					RigidNode *first = NodeOf(nodes, edge.Part0);
-					RigidNode *second = NodeOf(nodes, edge.Part1);
+					RigidNode *first = &nodes[edgeNodes[link][0]];
+					RigidNode *second = &nodes[edgeNodes[link][1]];
 					if (first->Placed && !second->Placed) {
 						second->Frame = first->Frame * edge.Part0ToPart1;
 						second->Placed = true;
