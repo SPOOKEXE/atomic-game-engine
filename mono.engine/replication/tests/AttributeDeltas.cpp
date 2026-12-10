@@ -5,7 +5,9 @@
 
 #include <engine/core/Bytes.hpp>
 #include <engine/ecs/Attributes.hpp>
+#include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
+#include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/replication/Authority.hpp>
 #include <engine/replication/Protocol.hpp>
@@ -14,6 +16,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <functional>
 #include <memory>
 #include <string>
@@ -371,4 +374,60 @@ TEST_CASE("an attribute row no message can hold arrives in an overlay", "[replic
 	REQUIRE(ecs::SetAttribute(net.Server, other, core::Name("Small"), Number(3)));
 	net.Steps(4);
 	CHECK(Agrees(net, peer, parts));
+}
+
+// Becoming client-local, itself or through an ancestor, is leaving the
+// client's view: the replica forgets the instance and keeps what it last held,
+// attributes as much as components, and the row comes back whole.
+TEST_CASE("an instance that becomes client-local leaves the client like its components", "[replication][attributes]") {
+	Net net;
+	const auto folder =
+		ecs::Classes::Register("ReplicationAttributeLocalFolder", ecs::Classes::RegisterInstanceRoot(), {});
+	const auto instance = [&](const char *name) {
+		const auto made = net.Server.CreateInstance(folder, name);
+		net.Server.Set(made, Marker{1});
+		return made;
+	};
+	const auto local = instance("local");
+	const auto parent = instance("parent");
+	const auto child = instance("child");
+	const auto steady = instance("steady");
+	REQUIRE(net.Server.SetParent(child, parent));
+	const std::vector<ecs::Entity> parts{local, parent, child, steady};
+	for (const auto part : parts) {
+		REQUIRE(ecs::SetAttribute(net.Server, part, core::Name("Kept"), Number(1)));
+		REQUIRE(ecs::SetAttribute(net.Server, part, core::Name("Dropped"), Number(2)));
+	}
+	auto &peer = net.Join();
+	net.Steps(30);
+	REQUIRE(peer.Replica.Joined());
+	REQUIRE(Agrees(net, peer, parts));
+
+	net.Server.Set(local, ecs::ClientLocal{});
+	net.Server.Set(parent, ecs::ClientLocal{});
+	net.Steps(4);
+	std::vector<ecs::Entity> forgotten(peer.Replica.Forgotten().begin(), peer.Replica.Forgotten().end());
+	std::sort(forgotten.begin(), forgotten.end(), [](ecs::Entity a, ecs::Entity b) { return a.Id < b.Id; });
+	CHECK(forgotten == std::vector<ecs::Entity>{local, parent, child});
+	peer.Replica.ClearForgotten();
+
+	// While local, nothing about them crosses; the client keeps its last rows.
+	for (const auto part : parts) {
+		REQUIRE(ecs::SetAttribute(net.Server, part, core::Name("Kept"), Number(10)));
+		REQUIRE(ecs::SetAttribute(net.Server, part, core::Name("Dropped"), ecs::AttributeValue{}));
+	}
+	net.Steps(4);
+	CHECK(Agrees(net, peer, {steady}));
+	ecs::AttributeValue read;
+	for (const auto part : {local, parent, child}) {
+		REQUIRE(ecs::GetAttribute(peer.Store, part, core::Name("Kept"), read));
+		CHECK(read.Double == 1);
+	}
+
+	net.Server.Remove<ecs::ClientLocal>(local);
+	net.Server.Remove<ecs::ClientLocal>(parent);
+	net.Steps(10);
+	CHECK(Agrees(net, peer, parts));
+	for (const auto part : parts)
+		CHECK_FALSE(ecs::GetAttribute(peer.Store, part, core::Name("Dropped"), read));
 }
