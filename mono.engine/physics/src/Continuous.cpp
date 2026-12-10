@@ -271,6 +271,10 @@ namespace engine::physics {
 			return;
 		}
 
+		// A budgeted step charges every query and pop, so it walks the indexes
+		// and keeps every event; an unbudgeted one may take the shortcuts that
+		// give the same answer without them.
+		const bool limited = PhysicsWorkActive(scope);
 		spatial::HashGrid &movingIndex = PipelineInternals::ContinuousIndex(*world);
 		if (dynamicSweep) {
 			RebuildPhysicsGridParallel(scope, movingIndex, proxies, GRID_DISPATCHER);
@@ -312,7 +316,6 @@ namespace engine::physics {
 			const size_t batchCount = (bodyCount + CONTINUOUS_GATHER_BATCH - 1) / CONTINUOUS_GATHER_BATCH;
 			if (batches.size() < batchCount) batches.resize(batchCount);
 
-			const bool limited = PhysicsWorkActive(scope);
 			const PhysicsWorkBudget *status = scope.Budget;
 			std::atomic<size_t> reservoir{
 				limited ? static_cast<size_t>(status->Limits.WorkPerTick - status->Used) : 0
@@ -546,10 +549,22 @@ namespace engine::physics {
 		// Each island then runs its events through its own heap on a worker,
 		// in the order one heap over all of them would, because the event order
 		// is total.
+		//
+		// The overlaps found here are also every pair a freeze resweeps: the
+		// moving bodies whose envelopes overlap a body that can be frozen. An
+		// unbudgeted step keeps them as one neighbour list per body, so a freeze
+		// reads its list instead of querying the index again. The list order
+		// differs from the index walk's, which changes nothing: a freeze only
+		// pushes onto a heap whose order is total.
 		static thread_local std::vector<uint32_t> ownerParents;
 		static thread_local std::vector<uint8_t> ownerNamed;
+		static thread_local std::vector<uint32_t> ownerNeighbourStart;
+		static thread_local std::vector<uint32_t> ownerNeighbours;
 		std::vector<uint32_t> &parents = ownerParents;
 		std::vector<uint8_t> &named = ownerNamed;
+		std::vector<uint32_t> &neighbourStart = ownerNeighbourStart;
+		std::vector<uint32_t> &neighbours = ownerNeighbours;
+		bool listedNeighbours = false;
 		parents.resize(bodyCount);
 		for (size_t body = 0; body < bodyCount; body++)
 			parents[body] = static_cast<uint32_t>(body);
@@ -614,9 +629,35 @@ namespace engine::physics {
 				},
 				2
 			);
-			for (size_t batch = 0; batch < overlapBatches; batch++)
-				for (const auto &[first, second] : overlaps[batch].Pairs)
-					join(first, second);
+			if (limited) {
+				for (size_t batch = 0; batch < overlapBatches; batch++)
+					for (const auto &[first, second] : overlaps[batch].Pairs)
+						join(first, second);
+			} else {
+				// A pair's first body always moves, so it is listed under the
+				// second; the second is listed under the first only if it moves.
+				neighbourStart.assign(bodyCount + 1, 0);
+				for (size_t batch = 0; batch < overlapBatches; batch++) {
+					for (const auto &[first, second] : overlaps[batch].Pairs) {
+						join(first, second);
+						neighbourStart[second + 1]++;
+						if (reaches[second] > 0.0f) neighbourStart[first + 1]++;
+					}
+				}
+				for (size_t body = 0; body < bodyCount; body++)
+					neighbourStart[body + 1] += neighbourStart[body];
+				neighbours.resize(neighbourStart[bodyCount]);
+				static thread_local std::vector<uint32_t> ownerCursor;
+				std::vector<uint32_t> &cursor = ownerCursor;
+				cursor.assign(neighbourStart.begin(), neighbourStart.end() - 1);
+				for (size_t batch = 0; batch < overlapBatches; batch++) {
+					for (const auto &[first, second] : overlaps[batch].Pairs) {
+						neighbours[cursor[second]++] = first;
+						if (reaches[second] > 0.0f) neighbours[cursor[first]++] = second;
+					}
+				}
+				listedNeighbours = true;
+			}
 		}
 
 		// Events grouped by island, keeping their gathered order inside each.
@@ -650,7 +691,6 @@ namespace engine::physics {
 
 		{
 			ENGINE_PROFILE_CAT("physics.continuous.events", core::ProfileCategory::Physics);
-			const bool limited = PhysicsWorkActive(scope);
 			const PhysicsWorkBudget *status = scope.Budget;
 			std::atomic<size_t> reservoir{
 				limited ? static_cast<size_t>(status->Limits.WorkPerTick - status->Used) : 0
@@ -688,59 +728,38 @@ namespace engine::physics {
 				};
 				const auto scheduleAgainstFrozen = [&](size_t fixedIndex) {
 					if (!dynamicSweep || fractions[fixedIndex] >= 1.0f) return true;
-					const spatial::QueryResult hits =
-						limited ? spatial::OverlapBox(
-									  movingIndex,
-									  proxies[fixedIndex].Bounds,
-									  records[fixedIndex].Mask,
-									  found,
-									  budget
-								  )
-								: spatial::OverlapBox(
-									  movingIndex, proxies[fixedIndex].Bounds, records[fixedIndex].Mask, found
-								  );
-					if (hits.BudgetExhausted || budget.Exhausted) {
-						island.Exhausted = true;
-						return false;
-					}
-					for (size_t at = 0; at < hits.Written; at++) {
-						const size_t movingIndexValue = static_cast<size_t>(found[at]);
+					const float start = fractions[fixedIndex];
+					const PlacedCollider &fixed = shapes[fixedIndex];
+					const ShapeInstance fixedAt{
+						Advanced(fixed.Shape.Frame, fixed.LinearVelocity, fixed.AngularVelocity, delta * start),
+						fixed.Shape.Extent,
+						fixed.Shape.Shape,
+						fixed.Shape.Hull,
+						fixed.Shape.Mesh,
+					};
+					// Resweeps one moving body against the frozen one; false once
+					// the reservoir is dry.
+					const auto resweep = [&](size_t movingIndexValue) {
 						// Reach first: only a moving candidate shares this island, so
 						// only its fraction may be read here.
 						if (movingIndexValue == fixedIndex || !(reaches[movingIndexValue] > 0.0f) ||
 							fractions[movingIndexValue] < 1.0f || shapes[movingIndexValue].Trigger ||
 							!PairAdmitted(records[movingIndexValue], records[fixedIndex]) ||
-							world->RigidlyConnected(
-								records[movingIndexValue].Owner, records[fixedIndex].Owner
-							)) {
-							continue;
+							world->RigidlyConnected(records[movingIndexValue].Owner, records[fixedIndex].Owner)) {
+							return true;
 						}
 
-						const float start = fractions[fixedIndex];
 						const PlacedCollider &moving = shapes[movingIndexValue];
-						const PlacedCollider &fixed = shapes[fixedIndex];
 						const ShapeInstance movingAt{
 							Advanced(
-								moving.Shape.Frame,
-								moving.LinearVelocity,
-								moving.AngularVelocity,
-								delta * start
+								moving.Shape.Frame, moving.LinearVelocity, moving.AngularVelocity, delta * start
 							),
 							moving.Shape.Extent,
 							moving.Shape.Shape,
 							moving.Shape.Hull,
 							moving.Shape.Mesh,
 						};
-						const ShapeInstance fixedAt{
-							Advanced(
-								fixed.Shape.Frame, fixed.LinearVelocity, fixed.AngularVelocity, delta * start
-							),
-							fixed.Shape.Extent,
-							fixed.Shape.Shape,
-							fixed.Shape.Hull,
-							fixed.Shape.Mesh,
-						};
-						if (!charge(PhysicsPairWork(movingAt, fixedAt))) return false;
+						if (limited && !charge(PhysicsPairWork(movingAt, fixedAt))) return false;
 						const ConvexSweep hit = SweepConvexMotion(
 							movingAt,
 							moving.LinearVelocity,
@@ -752,7 +771,7 @@ namespace engine::physics {
 						);
 						island.Resweeps++;
 						island.Fallbacks += hit.ConservativeFallback ? 1 : 0;
-						if (!hit.Hit) continue;
+						if (!hit.Hit) return true;
 						if (!charge(1)) return false;
 						const ContinuousImpactEvent event{
 							start + hit.Fraction * (1.0f - start),
@@ -762,9 +781,36 @@ namespace engine::physics {
 							true,
 							true,
 						};
-						if (!limited && KeepsWholeStep(event)) continue;
+						if (!limited && KeepsWholeStep(event)) return true;
 						heap.push_back(event);
 						std::push_heap(heap.begin(), heap.end(), laterEvent);
+						return true;
+					};
+
+					// Only a body that moves or that an event names was listed.
+					if (listedNeighbours && (reaches[fixedIndex] > 0.0f || named[fixedIndex] != 0)) {
+						// The index query below filters by the frozen body's mask
+						// before anything else; the list carries every layer.
+						const spatial::LayerMask mask = records[fixedIndex].Mask;
+						for (uint32_t at = neighbourStart[fixedIndex]; at < neighbourStart[fixedIndex + 1]; at++) {
+							const uint32_t movingIndexValue = neighbours[at];
+							if (proxies[movingIndexValue].Layers.Overlaps(mask)) resweep(movingIndexValue);
+						}
+						return true;
+					}
+					const spatial::QueryResult hits =
+						limited ? spatial::OverlapBox(
+									  movingIndex, proxies[fixedIndex].Bounds, records[fixedIndex].Mask, found, budget
+								  )
+								: spatial::OverlapBox(
+									  movingIndex, proxies[fixedIndex].Bounds, records[fixedIndex].Mask, found
+								  );
+					if (hits.BudgetExhausted || budget.Exhausted) {
+						island.Exhausted = true;
+						return false;
+					}
+					for (size_t at = 0; at < hits.Written; at++) {
+						if (!resweep(static_cast<size_t>(found[at]))) return false;
 					}
 					return true;
 				};
