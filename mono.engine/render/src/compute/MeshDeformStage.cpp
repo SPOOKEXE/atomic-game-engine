@@ -60,6 +60,8 @@ namespace engine::render {
 		constexpr uint32_t DRAW_ROWS = 6;
 		// A part left out of every view this many frames gives its buffers back.
 		constexpr uint64_t IDLE_FRAMES = 120;
+		// Download buffers kept for reuse once their readback was read.
+		constexpr size_t SPARE_DOWNLOADS = 4;
 		// The longest step a spring or filter takes, so a hitch cannot launch one.
 		constexpr float LONGEST_STEP = 0.1f;
 
@@ -237,6 +239,7 @@ namespace engine::render {
 		struct Pending {
 			SDL_GPUFence *Fence = nullptr;
 			SDL_GPUTransferBuffer *Transfer = nullptr;
+			uint32_t TransferBytes = 0;
 			struct Slice {
 				SDL_GPUBuffer *From = nullptr;
 				// For positions, the drawn attributes too, at `AttributesOffset`.
@@ -279,6 +282,11 @@ namespace engine::render {
 		SDL_GPUTransferBuffer *Upload = nullptr;
 		uint32_t UploadBytes = 0;
 		std::vector<Pending> InFlight;
+		// Download buffers whose readback was read, kept for the next one:
+		// creating a buffer of a few megabytes every frame cost more than
+		// reading it back.
+		std::vector<std::pair<SDL_GPUTransferBuffer *, uint32_t>> SpareDownloads;
+		uint64_t DownloadFrame = 0;
 		std::map<std::pair<uint32_t, uint64_t>, Published> Positions;
 		std::map<std::pair<uint32_t, uint64_t>, PublishedContacts> Contacts;
 		MeshDeformStatistics Statistics;
@@ -323,6 +331,41 @@ namespace engine::render {
 			if (buffer.Handle == nullptr)
 				ENGINE_ERROR("mesh deform buffer of {} bytes: {}", bytes, SDL_GetError());
 			return buffer.Handle != nullptr;
+		}
+
+		// A download buffer of at least `bytes`, spare or new; `held` is its size.
+		SDL_GPUTransferBuffer *AcquireDownload(uint32_t bytes, uint32_t &held) {
+			auto best = SpareDownloads.end();
+			for (auto at = SpareDownloads.begin(); at != SpareDownloads.end(); ++at)
+				if (at->second >= bytes && (best == SpareDownloads.end() || at->second < best->second))
+					best = at;
+			DownloadFrame = Frame;
+			if (best != SpareDownloads.end()) {
+				SDL_GPUTransferBuffer *transfer = best->first;
+				held = best->second;
+				SpareDownloads.erase(best);
+				return transfer;
+			}
+			SDL_GPUTransferBufferCreateInfo info{};
+			info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
+			info.size = std::bit_ceil(bytes);
+			SDL_GPUTransferBuffer *transfer = gpu::CreateTransferBuffer(Device(), &info);
+			held = transfer != nullptr ? info.size : 0;
+			return transfer;
+		}
+
+		// Keeps a download buffer the device is done with for reuse, the
+		// smallest one going once more are spare than readbacks fly at once.
+		void ReturnDownload(SDL_GPUTransferBuffer *transfer, uint32_t bytes) {
+			SpareDownloads.emplace_back(transfer, bytes);
+			if (SpareDownloads.size() <= SPARE_DOWNLOADS) return;
+			const auto smallest = std::min_element(
+				SpareDownloads.begin(), SpareDownloads.end(), [](const auto &l, const auto &r) {
+					return l.second < r.second;
+				}
+			);
+			gpu::ReleaseTransferBuffer(Device(), smallest->first);
+			SpareDownloads.erase(smallest);
 		}
 
 		void Release(Buffer &buffer) {
@@ -1231,8 +1274,14 @@ namespace engine::render {
 				SDL_UnmapGPUTransferBuffer(Device(), at->Transfer);
 			}
 			SDL_ReleaseGPUFence(Device(), at->Fence);
-			gpu::ReleaseTransferBuffer(Device(), at->Transfer);
+			ReturnDownload(at->Transfer, at->TransferBytes);
 			at = InFlight.erase(at);
+		}
+		// Nothing read back for a while: the spare buffers go too.
+		if (Frame - DownloadFrame > IDLE_FRAMES && !SpareDownloads.empty()) {
+			for (const auto &[transfer, bytes] : SpareDownloads)
+				gpu::ReleaseTransferBuffer(Device(), transfer);
+			SpareDownloads.clear();
 		}
 	}
 
@@ -1250,8 +1299,11 @@ namespace engine::render {
 		const double lastDevice = state.Statistics.DeviceMilliseconds;
 		state.Statistics = {};
 		state.Statistics.DeviceMilliseconds = lastDevice;
-		state.Poll();
-		state.PollTimings();
+		{
+			ENGINE_PROFILE_CAT("mesh deform poll", core::ProfileCategory::Render);
+			state.Poll();
+			state.PollTimings();
+		}
 		for (auto &[key, entry] : state.Entries)
 			entry.Record = NONE;
 		for (auto at = state.Entries.begin(); at != state.Entries.end();) {
@@ -1635,10 +1687,7 @@ namespace engine::render {
 
 		Pending pending;
 		if (!slices.empty()) {
-			SDL_GPUTransferBufferCreateInfo info{};
-			info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
-			info.size = readbackBytes;
-			pending.Transfer = gpu::CreateTransferBuffer(state.Device(), &info);
+			pending.Transfer = state.AcquireDownload(readbackBytes, pending.TransferBytes);
 			if (pending.Transfer != nullptr) {
 				SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(command);
 				for (const Pending::Slice &slice : slices) {
@@ -1748,6 +1797,9 @@ namespace engine::render {
 			gpu::ReleaseTransferBuffer(state.Device(), pending.Transfer);
 		}
 		state.InFlight.clear();
+		for (const auto &[transfer, bytes] : state.SpareDownloads)
+			gpu::ReleaseTransferBuffer(state.Device(), transfer);
+		state.SpareDownloads.clear();
 		state.Timestamps.Shutdown();
 		state.TimedSlots.clear();
 		for (auto &[key, entry] : state.Entries)
