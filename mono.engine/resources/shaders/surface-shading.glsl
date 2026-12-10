@@ -149,6 +149,10 @@ layout(set = 3, binding = 0) uniform Lighting {
 	// This draw's `SurfaceWetness`: x porosity, y bead, z 1 when its state
 	// image is bound at 13, w the UDIM tiles it spans.
 	vec4 Wetness;
+	// Where a mirror's picture sits in `surfaceMap`, in UV: xy the top-left
+	// corner, zw the size. The whole map unless the picture is one cell of a
+	// capture atlas page.
+	vec4 SurfaceRect;
 } lighting;
 
 #define WEATHER_SHADOW_INLINE_STATE
@@ -156,6 +160,18 @@ layout(set = 3, binding = 0) uniform Lighting {
 #define weatherShadow lighting.CloudShadow
 #include "weather-shadow-lighting.glsl"
 #undef weatherShadow
+
+// Where `uv`, over a mirror's own picture, lies in `surfaceMap`. A picture in
+// an atlas cell is clamped half a texel inside its rectangle, so filtering
+// never reads the cell beside it: what clamp-to-edge gives a whole texture.
+vec2 SurfaceMapUv(vec2 uv) {
+	vec4 rect = lighting.SurfaceRect;
+	if (rect == vec4(0.0, 0.0, 1.0, 1.0)) {
+		return uv;
+	}
+	vec2 texel = 0.5 / vec2(textureSize(surfaceMap, 0));
+	return clamp(rect.xy + uv * rect.zw, rect.xy + texel, rect.xy + rect.zw - texel);
+}
 
 float PackedPbrValue(vec2 uv, float channel) {
 	return texture(packedPbrMap, uv)[int(channel + 0.5)];
@@ -565,7 +581,8 @@ void shadeSurface() {
 			// a white one is unchanged.
 			//
 			// A mirror is not lit by the scene: what it shows is already lit.
-			vec3 image = texture(surfaceMap, MirrorLookup(surfaceUv, effect, seconds)).rgb * inColour.rgb;
+			vec3 image =
+				texture(surfaceMap, SurfaceMapUv(MirrorLookup(surfaceUv, effect, seconds))).rgb * inColour.rgb;
 			if (effect > 0.5) {
 				image = MirrorGrade(image, surfaceUv, effect, seconds);
 			}

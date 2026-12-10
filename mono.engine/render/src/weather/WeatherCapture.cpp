@@ -79,6 +79,12 @@ namespace engine::render {
 		}
 	}
 
+	bool ViewRecording::CaptureWeatherVisible(const scene::WorldLighting &lighting) {
+		const auto &environment = lighting.EnvironmentState;
+		return VisibleWeatherMedium(environment) && scene::ValidWeatherCompute(environment.Weather) &&
+			   !(environment.Weather.Mode == scene::WeatherMode::Procedural && environment.Weather.Coverage == 0);
+	}
+
 	bool ViewRecording::RecordCaptureWeather(
 		const graph::RunContext &context,
 		SDL_GPUTexture *colour,
@@ -92,9 +98,7 @@ namespace engine::render {
 		uint32_t backingHeight
 	) {
 		const auto &environment = lighting.EnvironmentState;
-		if (!VisibleWeatherMedium(environment) || !scene::ValidWeatherCompute(environment.Weather) ||
-			(environment.Weather.Mode == scene::WeatherMode::Procedural && environment.Weather.Coverage == 0))
-			return true;
+		if (!CaptureWeatherVisible(lighting)) return true;
 		if (!colour || !depth || !width || !height) return false;
 		const bool cropped =
 			(backingWidth && backingWidth != width) || (backingHeight && backingHeight != height);

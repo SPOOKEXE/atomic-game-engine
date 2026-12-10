@@ -717,9 +717,9 @@ namespace engine::render {
 		const LightUniforms &passLights,
 		const SDL_FColor *clearColour,
 		WorldColourTarget target,
-		bool storeDepth
+		bool storeDepth,
+		bool loadColour
 	) {
-		Impl *const State = this->State;
 		SDL_GPUCommandBuffer *const command = Command;
 
 		SDL_GPUColorTargetInfo colourInfo{};
@@ -731,7 +731,7 @@ namespace engine::render {
 															  State->FogColour.b,
 															  1.0f,
 														  };
-		colourInfo.load_op = SDL_GPU_LOADOP_CLEAR;
+		colourInfo.load_op = loadColour ? SDL_GPU_LOADOP_LOAD : SDL_GPU_LOADOP_CLEAR;
 		colourInfo.store_op = SDL_GPU_STOREOP_STORE;
 		colourInfo.cycle = cycle;
 
@@ -758,6 +758,16 @@ namespace engine::render {
 			SDL_SetGPUScissor(pass, &scissor);
 		}
 
+		PrimeScenePass(pass, passLights, target);
+		return pass;
+	}
+
+	void ViewRecording::PrimeScenePass(
+		SDL_GPURenderPass *pass, const LightUniforms &passLights, WorldColourTarget target
+	) {
+		Impl *const State = this->State;
+		SDL_GPUCommandBuffer *const command = Command;
+
 		// **The light set, pushed once for the whole pass.** Uniform state
 		// on a command buffer persists until it is replaced, so one push
 		// before the draws serves every one of them - which is the whole
@@ -781,8 +791,6 @@ namespace engine::render {
 
 		const SDL_GPUBufferBinding indexBinding{State->Meshes.Indices(), 0};
 		SDL_BindGPUIndexBuffer(pass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_32BIT);
-
-		return pass;
 	}
 
 	bool ViewRecording::ComposeGroundGrid(

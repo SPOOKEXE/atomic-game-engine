@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <span>
 
 namespace engine::render {
 
@@ -67,13 +68,19 @@ namespace engine::render {
 			captureUploadedRibbons = true;
 			return true;
 		};
-		const auto textureOf = [&](const SurfaceCaptureEntry &entry) -> SDL_GPUTexture * {
-			const uint32_t level = CaptureLevels - entry.Depth;
-			if (entry.Depth == 1) {
-				const auto &surface = bank.Surfaces[entry.Slot];
-				return surface.Texture[surface.Slot];
+		// Where each capture's picture went this frame, when it went into an
+		// atlas page: the page and the picture's rectangle there, in UV.
+		static thread_local std::vector<Impl::SurfaceImageView> placed;
+		placed.assign(captures.Entries.size(), Impl::SurfaceImageView{});
+		const auto imageOf = [&](uint16_t index) -> Impl::SurfaceImageView {
+			if (placed[index].Texture != nullptr) {
+				return placed[index];
 			}
-			return bank.Mirrors[level].Targets[entry.Slot].Colour;
+			const SurfaceCaptureEntry &entry = captures.Entries[index];
+			if (entry.Depth == 1) {
+				return State->SurfaceImage(bank, bank.Surfaces[entry.Slot]);
+			}
+			return {bank.Mirrors[CaptureLevels - entry.Depth].Targets[entry.Slot].Colour};
 		};
 		// Every capture draws the world through its own narrow frustum, so the
 		// world's slot boxes are bounded once here and each capture skips the
@@ -196,44 +203,9 @@ namespace engine::render {
 			}
 			return false;
 		};
-		for (const uint16_t index : captures.Postorder) {
-			const auto &entry = captures.Entries[index];
-			if (!refresh[entry.RootSlot]) {
-				continue;
-			}
-			const uint32_t level = CaptureLevels - entry.Depth;
-			SDL_GPUTexture *colour = nullptr;
-			SDL_GPUTexture *depth = nullptr;
-			Impl::SurfaceSlotState *root = nullptr;
-			Impl::MirrorTarget *mirror = nullptr;
-			const uint32_t filter = Request.Surfaces[entry.Source].TagFilter;
-			if (entry.Depth == 1) {
-				root = &bank.Surfaces[entry.Slot];
-				colour = root->Texture[1u - root->Slot];
-				depth = root->Depth;
-			} else {
-				mirror = State->EnsureMirror(
-					Request.TargetSlot,
-					level,
-					entry.Slot,
-					entry.Width,
-					entry.Height,
-					SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
-				);
-				if (mirror == nullptr) {
-					return false;
-				}
-				colour = mirror->Colour;
-				depth = mirror->Depth;
-			}
-			if (RibbonCount > 0) {
-				if (!effects::FaceRibbonVertices(
-						Request.RibbonVertices, Request.RibbonRuns, entry.Frame.Position, bank.CaptureRibbons
-					) ||
-					!uploadRibbons(bank.CaptureRibbons)) {
-					return false;
-				}
-			}
+		// Everything one capture draws, into an open pass whose viewport is
+		// already its rectangle.
+		const auto drawCapture = [&](const SurfaceCaptureEntry &entry, SDL_GPURenderPass *pass) {
 			if (!OrderCaptureTransparency(
 					State->SceneInstances,
 					State->SceneOrder,
@@ -244,13 +216,7 @@ namespace engine::render {
 				)) {
 				return false;
 			}
-			const SDL_GPUViewport viewport{0, 0, float(entry.Width), float(entry.Height), 0, 1};
-			auto *pass = OpenScenePass(
-				colour, depth, false, &viewport, SceneLights, nullptr, WorldColourTarget::Hdr, true
-			);
-			if (pass == nullptr) {
-				return false;
-			}
+			const uint32_t filter = Request.Surfaces[entry.Source].TagFilter;
 			const FrameUniforms frame{entry.Matrices.ViewProjection, LightViewProjection, glm::mat4{1}};
 			SDL_PushGPUVertexUniformData(Command, 0, &frame, sizeof(frame));
 			const auto lighting = LightingAt(entry.Frame.Position, 0, 1);
@@ -329,7 +295,9 @@ namespace engine::render {
 				paneLighting.Flags.z = 3;
 				if (childIndex != NO_SURFACE_CAPTURE) {
 					const auto &child = captures.Entries[childIndex];
-					texture = textureOf(child);
+					const Impl::SurfaceImageView image = imageOf(childIndex);
+					texture = image.Texture;
+					paneLighting.SurfaceRect = image.Rect;
 					paneLighting.Flags.z = 1;
 					paneLighting.Flags.w = surface->ImageOpacity;
 					paneFrame.SurfaceViewProjection = child.Matrices.ViewProjection;
@@ -522,19 +490,13 @@ namespace engine::render {
 				);
 			}
 			drawInterface(true);
-			SDL_EndGPURenderPass(pass);
-			if (!RecordCaptureWeather(
-					context,
-					colour,
-					depth,
-					entry.Matrices.ViewProjection,
-					entry.Frame,
-					entry.Width,
-					entry.Height,
-					CurrentLighting
-				))
-				return false;
-			if (root) {
+			return true;
+		};
+		// What a finished capture records: a root slot's new picture and the
+		// depth the frame reached.
+		const auto finishCapture = [&](const SurfaceCaptureEntry &entry) {
+			if (entry.Depth == 1) {
+				Impl::SurfaceSlotState *const root = &bank.Surfaces[entry.Slot];
 				root->PreviousViewProjection = root->ViewProjection;
 				root->PreviousSampling = root->Sampling;
 				root->Slot = 1u - root->Slot;
@@ -544,12 +506,254 @@ namespace engine::render {
 				root->Signature = SurfaceSignature;
 				root->Drawn = FrameSeconds;
 			}
+			++Result.SurfacePasses;
+			SurfaceDepth.Resolved = std::max(SurfaceDepth.Resolved, entry.Depth);
+		};
+		// One capture inside an open atlas page pass, at `x`, `y` of the page.
+		const auto captureInto = [&](const SurfaceCaptureEntry &entry,
+									 SDL_GPURenderPass *pass,
+									 uint32_t x,
+									 uint32_t y) {
+			const SDL_GPUViewport viewport{float(x), float(y), float(entry.Width), float(entry.Height), 0, 1};
+			const SDL_Rect scissor{int(x), int(y), int(entry.Width), int(entry.Height)};
+			SDL_SetGPUViewport(pass, &viewport);
+			SDL_SetGPUScissor(pass, &scissor);
+			PrimeScenePass(pass, SceneLights, WorldColourTarget::Hdr);
+			if (!drawCapture(entry, pass)) {
+				return false;
+			}
+			finishCapture(entry);
+			return true;
+		};
+		// Opens a pass on an atlas page. A root page keeps its other cells'
+		// pictures, so each cell about to be drawn is cleared on its own.
+		const auto openPage = [&](SDL_GPUTexture *page, std::span<const SDL_Rect> cleared) {
+			auto *pass = OpenScenePass(
+				page,
+				bank.AtlasDepth,
+				false,
+				nullptr,
+				SceneLights,
+				nullptr,
+				WorldColourTarget::Hdr,
+				false,
+				!cleared.empty()
+			);
+			if (pass == nullptr || cleared.empty()) {
+				return pass;
+			}
+			State->BindPipeline(pass, State->CaptureClearPipeline, Impl::PipelineFamily::Other);
+			const glm::vec4 fog{State->FogColour.r, State->FogColour.g, State->FogColour.b, 1.0f};
+			SDL_PushGPUFragmentUniformData(Command, 0, &fog, sizeof(fog));
+			for (const SDL_Rect &cell : cleared) {
+				const SDL_GPUViewport viewport{float(cell.x), float(cell.y), float(cell.w), float(cell.h), 0, 1};
+				SDL_SetGPUViewport(pass, &viewport);
+				SDL_SetGPUScissor(pass, &cell);
+				SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+			}
+			return pass;
+		};
+		// One capture in a render pass of its own, into its slot's texture or
+		// cell, or its level's mirror target. Children come before their parent
+		// in `Postorder`, which is what lets one mirror target per level and
+		// slot serve every parent in turn.
+		const auto captureAlone = [&](const SurfaceCaptureEntry &entry) {
+			if (entry.Depth == 1 && bank.Surfaces[entry.Slot].Atlas) {
+				const CaptureCells::Cell &cell = *bank.Surfaces[entry.Slot].Atlas;
+				const SDL_Rect cleared{int(cell.X), int(cell.Y), int(entry.Width), int(entry.Height)};
+				auto *pass = openPage(bank.RootPages[cell.Page], std::span(&cleared, 1));
+				if (pass == nullptr) {
+					return false;
+				}
+				const bool drawn = captureInto(entry, pass, cell.X, cell.Y);
+				SDL_EndGPURenderPass(pass);
+				return drawn;
+			}
+			const uint32_t level = CaptureLevels - entry.Depth;
+			SDL_GPUTexture *colour = nullptr;
+			SDL_GPUTexture *depth = nullptr;
+			Impl::MirrorTarget *mirror = nullptr;
+			if (entry.Depth == 1) {
+				Impl::SurfaceSlotState &root = bank.Surfaces[entry.Slot];
+				colour = root.Texture[1u - root.Slot];
+				depth = root.Depth;
+			} else {
+				mirror = State->EnsureMirror(
+					Request.TargetSlot,
+					level,
+					entry.Slot,
+					entry.Width,
+					entry.Height,
+					SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
+				);
+				if (mirror == nullptr) {
+					return false;
+				}
+				colour = mirror->Colour;
+				depth = mirror->Depth;
+			}
+			if (RibbonCount > 0) {
+				if (!effects::FaceRibbonVertices(
+						Request.RibbonVertices, Request.RibbonRuns, entry.Frame.Position, bank.CaptureRibbons
+					) ||
+					!uploadRibbons(bank.CaptureRibbons)) {
+					return false;
+				}
+			}
+			const SDL_GPUViewport viewport{0, 0, float(entry.Width), float(entry.Height), 0, 1};
+			auto *pass = OpenScenePass(
+				colour, depth, false, &viewport, SceneLights, nullptr, WorldColourTarget::Hdr, true
+			);
+			if (pass == nullptr) {
+				return false;
+			}
+			const bool drawn = drawCapture(entry, pass);
+			SDL_EndGPURenderPass(pass);
+			if (!drawn || !RecordCaptureWeather(
+							  context,
+							  colour,
+							  depth,
+							  entry.Matrices.ViewProjection,
+							  entry.Frame,
+							  entry.Width,
+							  entry.Height,
+							  CurrentLighting
+						  ))
+				return false;
 			if (mirror) {
 				mirror->Sampling = entry.Matrices.ViewProjection;
 				mirror->Ready = true;
 			}
-			++Result.SurfacePasses;
-			SurfaceDepth.Resolved = std::max(SurfaceDepth.Resolved, entry.Depth);
+			finishCapture(entry);
+			return true;
+		};
+		// **Atlas pages, several captures to a pass.** Deeper captures are
+		// packed afresh each frame, one depth at a time from the deepest, each
+		// depth on pages of its own: a capture samples only its children, one
+		// depth below, whose pages are finished by then. Root slots keep their
+		// cells across frames and are drawn last, one pass per root page.
+		static thread_local std::vector<uint16_t> deeper;
+		static thread_local std::vector<std::pair<uint32_t, uint32_t>> sizes;
+		static thread_local std::vector<CaptureRegion> regions;
+		static thread_local std::vector<uint16_t> rootOrder;
+		static thread_local std::vector<SDL_Rect> cleared;
+		deeper.clear();
+		bool packed = AtlasCaptures && State->EnsureAtlasDepth(bank);
+		for (const uint16_t index : captures.Postorder) {
+			const auto &entry = captures.Entries[index];
+			if (packed && refresh[entry.RootSlot] && entry.Depth > 1) {
+				deeper.push_back(index);
+				packed = entry.Width <= CAPTURE_ATLAS_PAGE && entry.Height <= CAPTURE_ATLAS_PAGE;
+			}
+		}
+		if (!packed) {
+			for (const uint16_t index : captures.Postorder) {
+				const auto &entry = captures.Entries[index];
+				if (refresh[entry.RootSlot] && !captureAlone(entry)) {
+					return false;
+				}
+			}
+		} else {
+			ENGINE_PROFILE_CAT("capture atlas pages", core::ProfileCategory::Render);
+			std::stable_sort(deeper.begin(), deeper.end(), [&](uint16_t left, uint16_t right) {
+				return captures.Entries[left].Depth > captures.Entries[right].Depth;
+			});
+			size_t firstPage = 0;
+			for (size_t begin = 0; begin < deeper.size();) {
+				const uint32_t depth = captures.Entries[deeper[begin]].Depth;
+				size_t end = begin;
+				sizes.clear();
+				while (end < deeper.size() && captures.Entries[deeper[end]].Depth == depth) {
+					const auto &entry = captures.Entries[deeper[end]];
+					sizes.emplace_back(entry.Width, entry.Height);
+					++end;
+				}
+				const auto pages = PackCaptureShelves(sizes, regions);
+				if (!pages) {
+					return false;
+				}
+				for (uint32_t page = 0; page < *pages; ++page) {
+					SDL_GPUTexture *const texture = State->EnsureAtlasPage(bank.FramePages, firstPage + page);
+					if (texture == nullptr) {
+						return false;
+					}
+					auto *pass = openPage(texture, {});
+					if (pass == nullptr) {
+						return false;
+					}
+					for (size_t at = begin; at < end; ++at) {
+						const CaptureRegion &region = regions[at - begin];
+						if (region.Page != page) {
+							continue;
+						}
+						const uint16_t index = deeper[at];
+						const auto &entry = captures.Entries[index];
+						if (!captureInto(entry, pass, region.X, region.Y)) {
+							SDL_EndGPURenderPass(pass);
+							return false;
+						}
+						const auto side = float(CAPTURE_ATLAS_PAGE);
+						placed[index] = {
+							texture,
+							glm::vec4{
+								float(region.X) / side,
+								float(region.Y) / side,
+								float(entry.Width) / side,
+								float(entry.Height) / side
+							},
+						};
+					}
+					SDL_EndGPURenderPass(pass);
+				}
+				firstPage += *pages;
+				begin = end;
+			}
+			// Roots in a cell, by page; the rest alone.
+			rootOrder.clear();
+			for (const uint16_t index : captures.Postorder) {
+				const auto &entry = captures.Entries[index];
+				if (!refresh[entry.RootSlot] || entry.Depth != 1) {
+					continue;
+				}
+				if (!bank.Surfaces[entry.Slot].Atlas) {
+					if (!captureAlone(entry)) {
+						return false;
+					}
+					continue;
+				}
+				rootOrder.push_back(index);
+			}
+			const auto pageOf = [&](uint16_t index) {
+				return bank.Surfaces[captures.Entries[index].Slot].Atlas->Page;
+			};
+			std::stable_sort(rootOrder.begin(), rootOrder.end(), [&](uint16_t left, uint16_t right) {
+				return pageOf(left) < pageOf(right);
+			});
+			for (size_t begin = 0; begin < rootOrder.size();) {
+				const uint32_t page = pageOf(rootOrder[begin]);
+				size_t end = begin;
+				cleared.clear();
+				while (end < rootOrder.size() && pageOf(rootOrder[end]) == page) {
+					const auto &entry = captures.Entries[rootOrder[end]];
+					const CaptureCells::Cell &cell = *bank.Surfaces[entry.Slot].Atlas;
+					cleared.push_back({int(cell.X), int(cell.Y), int(entry.Width), int(entry.Height)});
+					++end;
+				}
+				auto *pass = openPage(bank.RootPages[page], cleared);
+				if (pass == nullptr) {
+					return false;
+				}
+				for (size_t at = begin; at < end; ++at) {
+					const auto &entry = captures.Entries[rootOrder[at]];
+					const CaptureCells::Cell &cell = *bank.Surfaces[entry.Slot].Atlas;
+					if (!captureInto(entry, pass, cell.X, cell.Y)) {
+						SDL_EndGPURenderPass(pass);
+						return false;
+					}
+				}
+				SDL_EndGPURenderPass(pass);
+				begin = end;
+			}
 		}
 		// Count actual lookup reads: the slot index replaces per-candidate scan comparisons.
 		core::Metrics::Count("render.surface_lookup.probes", static_cast<double>(surfaceLookupProbes));

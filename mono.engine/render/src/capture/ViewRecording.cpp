@@ -1176,6 +1176,18 @@ namespace engine::render {
 		// with many mirrors.
 		size_t liveCount = 0;
 		const uint32_t allocationsBefore = State->SurfaceAllocationsThisFrame();
+		// Weather and ribbons are drawn per capture outside its render pass,
+		// particles are left out to keep their draws in a pass of their own, and
+		// a world-space interface scissors from the target's origin, so each of
+		// them keeps every capture in a texture of its own.
+		AtlasCaptures = sharedCaptures && MirrorFormat == Impl::CAPTURE_ATLAS_FORMAT &&
+						Request.RibbonRuns.empty() && Request.Particles.empty() &&
+						(gameInterfaceHook == nullptr || !gameInterfaceHook->AffectsScene()) &&
+						!CaptureWeatherVisible(Owner.CurrentLighting()) && State->EnsureCaptureClearPipeline();
+		if (!sharedCaptures) {
+			// The one-texture-per-slot path cannot write an atlas cell.
+			State->ReleaseSurfaceAtlas(bank);
+		}
 		{
 			ENGINE_PROFILE_CAT("ensure surfaces", core::ProfileCategory::Render);
 
@@ -1185,8 +1197,12 @@ namespace engine::render {
 					const uint16_t root = bank.CapturePlan.Roots[view.Index];
 					if (root != NO_SURFACE_CAPTURE) {
 						const auto &capture = bank.CapturePlan.Entries[root];
+						// Slot 0 is the graph's `surface` image, which is read
+						// as a whole texture, so it keeps one.
+						const bool atlas = AtlasCaptures && view.Index != 0 &&
+										   std::max(capture.Width, capture.Height) <= CAPTURE_ATLAS_MAX_ROOT;
 						if (State->EnsureSurface(
-								targetSlot, view.Index, capture.Width, capture.Height, MirrorFormat
+								targetSlot, view.Index, capture.Width, capture.Height, MirrorFormat, atlas
 							)) {
 							accepted[liveCount++] = view;
 						}

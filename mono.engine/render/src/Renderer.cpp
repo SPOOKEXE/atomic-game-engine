@@ -1250,8 +1250,22 @@ namespace engine::render {
 				gpu::ReleaseTexture(device, spare.Texture[1]);
 				gpu::ReleaseTexture(device, spare.Depth);
 			}
+			for (auto *pages : {&bank.RootPages, &bank.FramePages}) {
+				for (SDL_GPUTexture *page : *pages) {
+					if (page) {
+						gpu::ReleaseTexture(device, page);
+					}
+				}
+			}
+			if (bank.AtlasDepth) {
+				gpu::ReleaseTexture(device, bank.AtlasDepth);
+			}
 		}
 		State->SurfaceBanks.clear();
+		if (State->CaptureClearPipeline) {
+			SDL_ReleaseGPUGraphicsPipeline(device, State->CaptureClearPipeline);
+			State->CaptureClearPipeline = nullptr;
+		}
 		// Its destructor releases the cubes, lens tables and sampler, so it goes
 		// while the device is still alive.
 		State->WormholeCache.reset();

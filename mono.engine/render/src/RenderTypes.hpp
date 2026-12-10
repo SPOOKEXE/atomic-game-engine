@@ -200,6 +200,10 @@ namespace engine::render {
 		// The draw's `SurfaceWetness`: porosity, bead, whether its state image
 		// is bound, UDIM tiles.
 		glm::vec4 Wetness{-1.0f, 0.5f, 0.0f, 1.0f};
+		// Where a mirror's picture sits in the texture bound as its surface
+		// map, in UV: x, y the top-left corner, z, w the size. The whole
+		// texture unless the picture is a cell of a capture atlas page.
+		glm::vec4 SurfaceRect{0.0f, 0.0f, 1.0f, 1.0f};
 	};
 
 	struct ShadowUniforms {

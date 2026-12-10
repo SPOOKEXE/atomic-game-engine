@@ -279,6 +279,12 @@ namespace engine::render {
 		// How many levels the shared capture tree may descend this frame.
 		uint32_t CaptureLevels = 0;
 
+		// Whether this frame's shared captures draw into atlas pages, several
+		// to a render pass. Off while anything a capture draws needs its own
+		// pass or a target origin at zero: weather, ribbons, particles or a
+		// world-space interface. See `RecordNodeSurfaceCapture`.
+		bool AtlasCaptures = false;
+
 		// The panes, by slot, for the levels below the first.
 		scene::SurfacePane Panes[scene::MAX_SURFACES];
 		bool HavePanes[scene::MAX_SURFACES] = {};
@@ -414,6 +420,9 @@ namespace engine::render {
 			const PbrUniforms *captureUniforms = nullptr,
 			const scene::WorldLighting *captureLighting = nullptr
 		);
+		// Whether `RecordCaptureWeather` would draw anything under `lighting`.
+		static bool CaptureWeatherVisible(const scene::WorldLighting &lighting);
+
 		// Applies the accepted world field to a completed local capture before its
 		// parent samples it. Captures use their own depth and no temporal history.
 		bool RecordCaptureWeather(
@@ -533,6 +542,9 @@ namespace engine::render {
 		// @param clearColour Overrides the fog clear. The seam light captures
 		//                    clear to the world's ambient - the lit void.
 		// @param storeDepth Retains local capture depth for subsequent weather sampling.
+		// @param loadColour  Keeps the colour target's texels instead of
+		//                    clearing it, for an atlas page whose other cells
+		//                    hold pictures still in use.
 		// @return The open pass.
 		SDL_GPURenderPass *OpenScenePass(
 			SDL_GPUTexture *colour,
@@ -542,8 +554,14 @@ namespace engine::render {
 			const LightUniforms &passLights,
 			const SDL_FColor *clearColour = nullptr,
 			WorldColourTarget target = WorldColourTarget::Display,
-			bool storeDepth = false
+			bool storeDepth = false,
+			bool loadColour = false
 		);
+
+		// The state `OpenScenePass` primes a pass with, again: what a capture
+		// sharing an atlas page pass needs before it draws, since the capture
+		// before it left its own pipeline and uniforms bound.
+		void PrimeScenePass(SDL_GPURenderPass *pass, const LightUniforms &passLights, WorldColourTarget target);
 
 		// Draws the requested editor grid over the opaque world, using this capture's camera and clip.
 		void DrawGroundGrid(

@@ -24,6 +24,7 @@
 #include "diagnostics/RenderStageProbe.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "pipeline/PipelineCompiler.hpp"
+#include "portal/CaptureAtlas.hpp"
 #include "portal/PortalCaptureTreeImport.hpp"
 #include "portal/SurfaceCaptureCache.hpp"
 #include "portal/SurfaceCapturePlan.hpp"
@@ -3043,6 +3044,13 @@ namespace engine::render {
 			uint32_t Width = 0;
 			uint32_t Height = 0;
 
+			// The slot's cell in its bank's `RootPages`, when the shared capture
+			// path placed it in the atlas. Such a slot owns no texture
+			// (`Texture` and `Depth` are null): its picture is the cell's
+			// top-left `Width` x `Height` texels, written and then sampled in
+			// place within a frame, so it needs no pair. See `SurfaceImage`.
+			std::optional<CaptureCells::Cell> Atlas;
+
 			// Which of the pair this frame wrote. The other is what a surface
 			// pass samples, and it holds the frame before.
 			uint32_t Slot = 0;
@@ -3281,6 +3289,20 @@ namespace engine::render {
 			// Counts the frames this bank was drawn, for aging the spares.
 			uint64_t SpareFrame = 0;
 
+			// Root captures' shared colour pages and the cells handed out of
+			// them; see `SurfaceSlotState::Atlas`. Pages stay until shutdown,
+			// as slot textures do.
+			CaptureCells RootCells;
+			std::vector<SDL_GPUTexture *> RootPages;
+
+			// One frame's deeper captures, packed again each frame by
+			// `PackCaptureShelves`. Each depth of the capture tree gets pages of
+			// its own, so a level never samples the page it is drawing into.
+			std::vector<SDL_GPUTexture *> FramePages;
+
+			// The depth every atlas page pass clears and draws against.
+			SDL_GPUTexture *AtlasDepth = nullptr;
+
 			// What the last frame drawn into this bank reached, which is what an
 			// automatic depth reads.
 			//
@@ -3365,9 +3387,47 @@ namespace engine::render {
 		// has nothing to draw into this frame: the device refused a first
 		// build, or this frame already spent `MAX_SURFACE_ALLOCATIONS_PER_FRAME`
 		// and the slot waits, keeping whatever pair and picture it had.
+		//
+		// With `atlas`, the slot takes a cell of its bank's root pages instead of
+		// textures of its own (see `SurfaceSlotState::Atlas`); a slot changing
+		// between the two counts as a resize.
 		bool EnsureSurface(
-			size_t viewport, size_t index, uint32_t width, uint32_t height, SDL_GPUTextureFormat format
+			size_t viewport,
+			size_t index,
+			uint32_t width,
+			uint32_t height,
+			SDL_GPUTextureFormat format,
+			bool atlas = false
 		);
+
+		// What a pane samples for `surface`: the texture its picture is in and
+		// the picture's rectangle there, in texture UV (x, y, width, height).
+		struct SurfaceImageView {
+			SDL_GPUTexture *Texture = nullptr;
+			glm::vec4 Rect{0.0f, 0.0f, 1.0f, 1.0f};
+		};
+		SurfaceImageView SurfaceImage(const SurfaceBank &bank, const SurfaceSlotState &surface) const;
+
+		// Gives back every atlas cell `bank`'s slots hold, leaving those slots
+		// empty and not ready. For the capture path that draws slots one
+		// texture each, which cannot write a cell.
+		void ReleaseSurfaceAtlas(SurfaceBank &bank);
+
+		// Page `index` of `pages`, made on first use. Null when the device
+		// refused it.
+		SDL_GPUTexture *EnsureAtlasPage(std::vector<SDL_GPUTexture *> &pages, size_t index);
+
+		// The bank's atlas depth, made on first use.
+		bool EnsureAtlasDepth(SurfaceBank &bank);
+
+		// The colour format of every atlas page: the shared capture path's HDR.
+		static constexpr SDL_GPUTextureFormat CAPTURE_ATLAS_FORMAT = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+
+		// Fills the viewport with one colour and leaves depth alone: how an
+		// atlas page pass clears a cell without clearing the page. Made on
+		// first use, for `CAPTURE_ATLAS_FORMAT` targets.
+		SDL_GPUGraphicsPipeline *CaptureClearPipeline = nullptr;
+		bool EnsureCaptureClearPipeline();
 
 		// Surface slots built or resized during frame `FrameCounter`.
 		uint32_t SurfaceAllocationsThisFrame();

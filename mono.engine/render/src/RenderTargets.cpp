@@ -1261,7 +1261,12 @@ namespace engine::render {
 	}
 
 	bool Renderer::Impl::EnsureSurface(
-		size_t viewport, size_t index, uint32_t width, uint32_t height, SDL_GPUTextureFormat format
+		size_t viewport,
+		size_t index,
+		uint32_t width,
+		uint32_t height,
+		SDL_GPUTextureFormat format,
+		bool atlas
 	) {
 		if (index >= scene::MAX_SURFACES) {
 			return false;
@@ -1270,8 +1275,9 @@ namespace engine::render {
 		SurfaceBank &bank = SurfacesAt(viewport);
 		SurfaceSlotState &state = bank.Surfaces[index];
 
-		if (state.Texture[0] != nullptr && width == state.Width && height == state.Height &&
-			format == state.Format) {
+		atlas = atlas && format == CAPTURE_ATLAS_FORMAT;
+		const bool held = atlas ? state.Atlas.has_value() : state.Texture[0] != nullptr;
+		if (held && width == state.Width && height == state.Height && format == state.Format) {
 			return true;
 		}
 
@@ -1287,6 +1293,10 @@ namespace engine::render {
 		// The slot's textures go to the spares rather than the device, since
 		// another slot is likely to ask for this size soon.
 		const auto parkHeld = [&]() {
+			if (state.Atlas) {
+				bank.RootCells.Free(*state.Atlas);
+				state.Atlas.reset();
+			}
 			if (state.Texture[0] != nullptr && state.Texture[1] != nullptr && state.Depth != nullptr) {
 				bank.SpareSurfaces.push_back(
 					{{state.Texture[0], state.Texture[1]},
@@ -1325,6 +1335,24 @@ namespace engine::render {
 			state.Width = width;
 			state.Height = height;
 		};
+
+		if (atlas) {
+			const auto cell = bank.RootCells.Allocate(width, height, CAPTURE_ATLAS_MAX_ROOT_PAGES);
+			if (cell && EnsureAtlasPage(bank.RootPages, cell->Page) != nullptr) {
+				parkHeld();
+				install(nullptr, nullptr, nullptr);
+				state.Atlas = cell;
+				return true;
+			}
+			// No room or no page: the slot keeps textures of its own instead.
+			if (cell) {
+				bank.RootCells.Free(*cell);
+			}
+			if (state.Texture[0] != nullptr && width == state.Width && height == state.Height &&
+				format == state.Format) {
+				return true;
+			}
+		}
 
 		for (size_t at = bank.SpareSurfaces.size(); at-- > 0;) {
 			const SpareSurface spare = bank.SpareSurfaces[at];
@@ -1403,6 +1431,118 @@ namespace engine::render {
 		parkHeld();
 		install(made[0], made[1], madeDepth);
 		return true;
+	}
+
+	Renderer::Impl::SurfaceImageView
+	Renderer::Impl::SurfaceImage(const SurfaceBank &bank, const SurfaceSlotState &surface) const {
+		if (!surface.Atlas) {
+			return {surface.Texture[surface.Slot]};
+		}
+		const auto page = static_cast<float>(CAPTURE_ATLAS_PAGE);
+		return {
+			bank.RootPages[surface.Atlas->Page],
+			glm::vec4{
+				static_cast<float>(surface.Atlas->X) / page,
+				static_cast<float>(surface.Atlas->Y) / page,
+				static_cast<float>(surface.Width) / page,
+				static_cast<float>(surface.Height) / page,
+			},
+		};
+	}
+
+	void Renderer::Impl::ReleaseSurfaceAtlas(SurfaceBank &bank) {
+		for (SurfaceSlotState &state : bank.Surfaces) {
+			if (!state.Atlas) {
+				continue;
+			}
+			bank.RootCells.Free(*state.Atlas);
+			state.Atlas.reset();
+			state.Ready = false;
+			state.Drawn = -1.0;
+			state.Width = 0;
+			state.Height = 0;
+			state.Format = SDL_GPU_TEXTUREFORMAT_INVALID;
+		}
+	}
+
+	SDL_GPUTexture *Renderer::Impl::EnsureAtlasPage(std::vector<SDL_GPUTexture *> &pages, size_t index) {
+		if (pages.size() <= index) {
+			pages.resize(index + 1, nullptr);
+		}
+		if (pages[index] != nullptr) {
+			return pages[index];
+		}
+		SDL_GPUTextureCreateInfo info{};
+		info.type = SDL_GPU_TEXTURETYPE_2D;
+		info.format = CAPTURE_ATLAS_FORMAT;
+		info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+		info.width = CAPTURE_ATLAS_PAGE;
+		info.height = CAPTURE_ATLAS_PAGE;
+		info.layer_count_or_depth = 1;
+		info.num_levels = 1;
+		info.sample_count = SDL_GPU_SAMPLECOUNT_1;
+		pages[index] = gpu::CreateTexture(Device, &info);
+		if (pages[index] == nullptr) {
+			ENGINE_ERROR("capture atlas page {}: {}", index, SDL_GetError());
+		}
+		return pages[index];
+	}
+
+	bool Renderer::Impl::EnsureAtlasDepth(SurfaceBank &bank) {
+		if (bank.AtlasDepth != nullptr) {
+			return true;
+		}
+		SDL_GPUTextureCreateInfo info{};
+		info.type = SDL_GPU_TEXTURETYPE_2D;
+		info.format = DepthFormat;
+		info.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+		info.width = CAPTURE_ATLAS_PAGE;
+		info.height = CAPTURE_ATLAS_PAGE;
+		info.layer_count_or_depth = 1;
+		info.num_levels = 1;
+		info.sample_count = SDL_GPU_SAMPLECOUNT_1;
+		bank.AtlasDepth = gpu::CreateTexture(Device, &info);
+		if (bank.AtlasDepth == nullptr) {
+			ENGINE_ERROR("capture atlas depth: {}", SDL_GetError());
+		}
+		return bank.AtlasDepth != nullptr;
+	}
+
+	bool Renderer::Impl::EnsureCaptureClearPipeline() {
+		if (CaptureClearPipeline != nullptr) {
+			return true;
+		}
+		SDL_GPUShader *vertex = LoadShader("overlay.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
+		SDL_GPUShader *fragment = LoadShader("capture-clear.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1);
+		if (vertex != nullptr && fragment != nullptr) {
+			SDL_GPUColorTargetDescription target{};
+			target.format = CAPTURE_ATLAS_FORMAT;
+			SDL_GPUGraphicsPipelineCreateInfo info{};
+			info.vertex_shader = vertex;
+			info.fragment_shader = fragment;
+			info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+			info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+			info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+			// The page pass has a depth attachment, which this neither tests
+			// nor writes.
+			info.depth_stencil_state.enable_depth_test = false;
+			info.depth_stencil_state.enable_depth_write = false;
+			info.target_info.color_target_descriptions = &target;
+			info.target_info.num_color_targets = 1;
+			info.target_info.depth_stencil_format = DepthFormat;
+			info.target_info.has_depth_stencil_target = true;
+			CaptureClearPipeline = SDL_CreateGPUGraphicsPipeline(Device, &info);
+			if (CaptureClearPipeline == nullptr) {
+				ENGINE_ERROR("capture clear pipeline: {}", SDL_GetError());
+			}
+		}
+		if (vertex != nullptr) {
+			SDL_ReleaseGPUShader(Device, vertex);
+		}
+		if (fragment != nullptr) {
+			SDL_ReleaseGPUShader(Device, fragment);
+		}
+		return CaptureClearPipeline != nullptr;
 	}
 
 	Renderer::Impl::MirrorTarget *Renderer::Impl::EnsureMirror(

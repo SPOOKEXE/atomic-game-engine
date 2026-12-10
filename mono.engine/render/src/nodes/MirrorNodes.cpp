@@ -1094,8 +1094,13 @@ namespace engine::render {
 						mirroredUniforms.Mirror.z =
 							!hdr && shown.Format == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT ? 1.0f : 0.0f;
 						SDL_PushGPUVertexUniformData(command, 0, &mirrorFrame, sizeof(mirrorFrame));
+						// A slot's cell of a capture atlas page binds the
+						// same texture as its neighbours, so consecutive
+						// panes share one descriptor set.
+						const Impl::SurfaceImageView view = State->SurfaceImage(bank, shown);
+						mirroredUniforms.SurfaceRect = view.Rect;
 						paneLighting = &mirroredUniforms;
-						image = shown.Texture[shown.Slot];
+						image = view.Texture;
 						result.SurfaceInstances += count;
 					}
 
