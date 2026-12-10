@@ -1,9 +1,11 @@
 #include <engine/core/Log.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/scene/DrawInstance.hpp>
 
 #include <algorithm>
 #include <cstring>
 #include <limits>
+#include <vector>
 
 namespace engine::scene {
 
@@ -205,11 +207,42 @@ namespace engine::scene {
 		// same function within one run; `scene/Registration.cpp` deliberately
 		// serialises a `RenderedSignature` as nothing and reads it back as a
 		// default, so there is no file and no wire carrying one.
-		SignatureLanes lanes;
-		for (const DrawInstance &instance : instances) {
-			FoldInstance(lanes, instance);
+		constexpr size_t SIGNATURE_GRAIN = 4096;
+		constexpr size_t SIGNATURE_PARALLEL_MINIMUM = 16'384;
+		if (instances.size() < SIGNATURE_PARALLEL_MINIMUM) {
+			SignatureLanes lanes;
+			for (const DrawInstance &instance : instances) {
+				FoldInstance(lanes, instance);
+			}
+			return CombineLanes(lanes);
 		}
-		return CombineLanes(lanes);
+		// A long list signs fixed ranges across the pool and folds them in
+		// order, so the value depends on the rows alone and not on how many
+		// threads ran. At 100,000 rows the serial fold cost 2 to 3 ms a frame.
+		const size_t ranges = (instances.size() + SIGNATURE_GRAIN - 1) / SIGNATURE_GRAIN;
+		static thread_local std::vector<uint64_t> rangeSignatures;
+		rangeSignatures.resize(ranges);
+		uint64_t *const out = rangeSignatures.data();
+		parallel::Jobs::For(
+			ranges,
+			1,
+			[&](size_t firstRange, size_t endRange) {
+				for (size_t range = firstRange; range < endRange; range++) {
+					SignatureLanes lanes;
+					const size_t end = std::min(instances.size(), (range + 1) * SIGNATURE_GRAIN);
+					for (size_t index = range * SIGNATURE_GRAIN; index < end; index++) {
+						FoldInstance(lanes, instances[index]);
+					}
+					out[range] = CombineLanes(lanes);
+				}
+			},
+			2
+		);
+		uint64_t signature = MixSignature(ranges, instances.size());
+		for (size_t range = 0; range < ranges; range++) {
+			signature = MixSignature(signature, out[range]);
+		}
+		return signature;
 	}
 
 	namespace {

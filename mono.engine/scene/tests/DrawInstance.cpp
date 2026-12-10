@@ -434,6 +434,15 @@ TEST_CASE("a signature holds for an unchanged list and moves with count and orde
 	// An empty list is not zero, which is what an uninitialised slot holds.
 	CHECK(engine::scene::SignatureOf({}) != 0u);
 
+	// A list long enough to be signed across the job pool holds and moves the same way.
+	std::vector<DrawInstance> many(40'000);
+	for (size_t index = 0; index < many.size(); index++)
+		many[index].Frame = CFrame(Vector3(static_cast<float>(index), 0.0f, 0.0f));
+	const uint64_t manyFirst = engine::scene::SignatureOf(many);
+	CHECK(engine::scene::SignatureOf(many) == manyFirst);
+	many[30'000].Tint.R = 0.5f;
+	CHECK(engine::scene::SignatureOf(many) != manyFirst);
+
 	// The renderer folds its own terms on top, so mixing is an ordered fold
 	// rather than a reset.
 	const uint64_t base = engine::scene::SignatureOf({});
