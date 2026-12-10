@@ -113,3 +113,41 @@ TEST_CASE("instances in Workspace carry the inside marker", "[scene][world-membe
 	CHECK(store.CountMatching<scene::InsideWorld>() == 0);
 	CHECK(store.CountMatching<scene::OutsideWorld>() == 0);
 }
+
+TEST_CASE("instances created and destroyed between syncs are marked", "[scene][world-membership]") {
+	scene::RegisterSceneClasses();
+	ecs::Store store("membership.churn");
+	scene::InstallServices(store);
+	const ecs::Entity workspace = scene::WorkspaceOf(store);
+	const ecs::Entity doomed = store.CreateInstance(scene::PartClass(), "Doomed");
+	REQUIRE(store.SetParent(doomed, workspace));
+	scene::SyncWorldMembership(store);
+
+	// The churn a spawner makes: some parented, one left without a parent,
+	// a model filled before it is parented, and an old part destroyed.
+	const ecs::Entity placed = store.CreateInstance(scene::PartClass(), "Placed");
+	REQUIRE(store.SetParent(placed, workspace));
+	const ecs::Entity loose = store.CreateInstance(scene::PartClass(), "Loose");
+	const ecs::Entity model = store.CreateInstance(scene::ModelClass(), "Model");
+	const ecs::Entity inner = store.CreateInstance(scene::PartClass(), "Inner");
+	REQUIRE(store.SetParent(inner, model));
+	REQUIRE(store.SetParent(model, workspace));
+	store.DestroyInstance(doomed);
+
+	scene::SyncWorldMembership(store);
+	for (const ecs::Entity inside : {placed, model, inner}) {
+		CHECK(store.Has<scene::InsideWorld>(inside));
+		CHECK_FALSE(store.Has<scene::OutsideWorld>(inside));
+	}
+	CHECK(store.Has<scene::OutsideWorld>(loose));
+	CHECK(store.Has<scene::Unpresented>(loose));
+	CHECK_FALSE(store.Has<scene::InsideWorld>(loose));
+
+	// A part created inside a model that stays unparented is storage too.
+	const ecs::Entity stored = store.CreateInstance(scene::ModelClass(), "Stored");
+	const ecs::Entity storedPart = store.CreateInstance(scene::PartClass(), "StoredPart");
+	REQUIRE(store.SetParent(storedPart, stored));
+	scene::SyncWorldMembership(store);
+	CHECK(store.Has<scene::OutsideWorld>(stored));
+	CHECK(store.Has<scene::OutsideWorld>(storedPart));
+}

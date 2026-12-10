@@ -361,17 +361,39 @@ namespace engine::scene {
 			return flag.IsValid() ? store.ComponentMembershipVersion(flag) : 0;
 		}
 
-		// Re-decides only subtrees whose root changed parent. False, having
+		// Whether every instance class gained or lost since the last sync came
+		// with a `Hierarchy` gained or lost on the same row, which is what
+		// creating or destroying an instance does. A class taken from or given
+		// to a row that stays an instance breaks the match, and walks.
+		bool ClassesFollowInstances(const Store &store, const WorldMembershipMemo &memo) {
+			const uint64_t classes =
+				store.ComponentMembershipVersion<ecs::InstanceClass>() - memo.ClassMembership;
+			const uint64_t rows = store.ComponentMembershipVersion<Hierarchy>() - memo.HierarchyMembership;
+			return classes == rows;
+		}
+
+		// Re-decides only subtrees whose root changed parent, plus instances
+		// created since the last sync that still have no parent. False, having
 		// changed nothing, when the change records cannot say what moved.
 		bool LocalSync(Store &store, WorldMembershipMemo &memo, Entity workspace) {
 			if (store.ComponentClearedChangeVersion<Hierarchy>() > memo.HierarchyWrites ||
 				FlagMembership(store) != memo.PhysicsFlagMembership ||
 				store.ComponentChangeVersion<ecs::InstanceClass>() != memo.ClassWrites ||
-				store.ComponentMembershipVersion<ecs::InstanceClass>() != memo.ClassMembership ||
-				workspace.Id != memo.Workspace)
+				!ClassesFollowInstances(store, memo) || workspace.Id != memo.Workspace)
 				return false;
 			std::vector<Entity> moved;
 			bool overflow = false;
+			// A new instance with no parent wrote no `Hierarchy` change, and in
+			// a world with a Workspace it carries neither marker yet.
+			if (workspace != NULL_ENTITY) {
+				store.Query<const Hierarchy>().Without<OutsideWorld>().Without<InsideWorld>().Each(
+					[&](Entity entity, const Hierarchy &hierarchy) {
+						if (overflow || hierarchy.Parent != NULL_ENTITY) return;
+						moved.push_back(entity);
+						overflow = moved.size() > LOCAL_SYNC_LIMIT;
+					}
+				);
+			}
 			store.EachChanged<const Hierarchy>([&](Entity entity, const Hierarchy &hierarchy) {
 				if (overflow) return;
 				const auto known = std::lower_bound(
