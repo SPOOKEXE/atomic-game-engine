@@ -85,11 +85,14 @@ namespace engine::script {
 
 	ecs::Entity InstanceForScriptRead(const ecs::Store &store, ecs::Entity instance, bool clientExecution) {
 		if (instance == ecs::NULL_ENTITY) return instance;
-		if ((clientExecution || store.AdoptOnly()) &&
-			(!store.Alive(instance) || gui::IsPlayerGuiSource(store, instance))) {
+		if (!clientExecution && !store.AdoptOnly()) {
+			return store.Alive(instance) && ServerVisible(store, instance) ? instance : ecs::NULL_ENTITY;
+		}
+		// A client reads a server row through its copy.
+		if (!store.Alive(instance) || gui::IsPlayerGuiSource(store, instance)) {
 			return gui::FindPlayerGuiCopy(store, instance);
 		}
-		return InstanceVisibleToScript(store, instance, clientExecution) ? instance : ecs::NULL_ENTITY;
+		return gui::IsUnprojectedPlayerGuiRow(store, instance) ? ecs::NULL_ENTITY : instance;
 	}
 
 	void EachInstanceChild(

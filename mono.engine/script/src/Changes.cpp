@@ -17,7 +17,12 @@ namespace engine::script {
 	bool ChangeQueue::KeySet::Insert(uint64_t key) {
 		if ((Count + 1) * 2 > Slots.size()) Grow();
 		const size_t mask = Slots.size() - 1;
-		for (size_t at = (key * 0x9E3779B97F4A7C15ull) >> 32 & mask;; at = (at + 1) & mask) {
+		// The entity index (the key's high half) picks the neighbourhood and the
+		// low half, a name folded with the generation, is spread over it, so
+		// one name recorded across instances in creation order fills
+		// neighbouring slots.
+		const uint64_t spread = static_cast<uint32_t>(key) * 0x9E3779B1ull;
+		for (size_t at = ((key >> 32) + (spread >> 16)) & mask;; at = (at + 1) & mask) {
 			Slot &slot = Slots[at];
 			if (slot.Stamp != Stamp) {
 				slot = Slot{key, Stamp};

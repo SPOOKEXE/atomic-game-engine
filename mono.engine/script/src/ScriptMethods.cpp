@@ -959,11 +959,20 @@ namespace engine::script {
 		// why `ScriptCall` carries an `AttributeValue` rather than a byte buffer
 		// and a `PropertyType`.
 
+		// Scratch for one attribute call. An `AttributeValue` carries every
+		// field, the two sequences among them, so building one per call cost
+		// more than the read it carried; neither method below re-enters a VM
+		// while it holds this, and each sets or checks `Type` before use.
+		AttributeValue &AttributeScratch() {
+			thread_local AttributeValue scratch;
+			return scratch;
+		}
+
 		// `instance:GetAttribute(name)`
 		void GetAttribute(ScriptCall &call) {
 			const Name name = call.AsName(0);
 
-			AttributeValue value;
+			AttributeValue &value = AttributeScratch();
 			if (!ecs::GetAttribute(call.World(), ScriptReadSubject(call), name, value)) {
 				// **Nil for an attribute nobody set**, which is Roblox's answer
 				// and the only one a script can act on: an error would make
@@ -989,8 +998,9 @@ namespace engine::script {
 			const Name name = call.AsName(0);
 
 			// An `Opaque` value is what `ecs::SetAttribute` reads as remove, and
-			// leaving the default in place is how a missing argument says it.
-			AttributeValue value;
+			// leaving it in place is how a missing argument says it.
+			AttributeValue &value = AttributeScratch();
+			value.Type = ecs::PropertyType::Opaque;
 			if (!call.IsNil(1)) {
 				call.ReadAttribute(1, value);
 				if (value.Type == ecs::PropertyType::Opaque) {
