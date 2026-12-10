@@ -8,6 +8,7 @@
 #include <engine/deform/ClothSystem.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/physics/BodyMotion.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Enums.hpp>
@@ -679,6 +680,79 @@ namespace engine::deform {
 			}
 		}
 
+		// One group's step, readied on the stepping thread. Its solve reads and
+		// writes only the group's own state, so solves of several groups can
+		// run side by side.
+		struct PendingStep {
+			GroupState *State = nullptr;
+			Settings Solve;
+			std::vector<Collider> Colliders;
+			// The part behind each of `Colliders` that Collect found.
+			std::vector<ecs::Entity> Parts;
+			std::vector<SpringDamper> Dampers;
+			bool ShowParticles = false;
+			float Thickness = 0.0f;
+			size_t Torn = 0;
+		};
+
+		void Solve(PendingStep &pending, float dt) {
+			ParticleSystem &system = pending.State->System;
+			ParticleSystem::SubstepHook damp;
+			if (!pending.Dampers.empty())
+				damp = [&](float h, float, float) { DampSprings(system, pending.Dampers, h); };
+			pending.Torn = system.Step(dt, pending.Solve, pending.Colliders, damp);
+		}
+
+		// Gives a solved group's results to the scene: the parts it pushed are
+		// pushed back, and with `present` its lattices are drawn.
+		void Finish(ecs::Store &store, PendingStep &pending, bool present) {
+			GroupState &state = *pending.State;
+			// A tear rebuilds the tethers inside the solver, sewn paths included.
+			if (pending.Torn > 0) UntetherSprings(state);
+			state.Torn += pending.Torn;
+			// What the cloth was pushed by, it pushes back.
+			const std::vector<Collider> &colliders = pending.Colliders;
+			for (size_t c = 0; c < pending.Parts.size() && c < state.System.ColliderImpulses.size(); ++c) {
+				const Collider &collider = colliders[c];
+				if (collider.Mass <= 0.0f || state.System.ColliderImpulses[c].MagnitudeSquared() <= 0.0f)
+					continue;
+				if (!physics::ApplyImpulse(store, pending.Parts[c], state.System.ColliderImpulses[c]))
+					continue;
+				// And moved where the solver left it, so the overlap it resolved
+				// stays resolved, and met there next step.
+				const ecs::Entity part = pending.Parts[c];
+				if (const scene::Transform *placed = store.Get<scene::Transform>(part)) {
+					CFrame moved = placed->Frame;
+					moved.Position = moved.Position + state.System.ColliderShoves[c];
+					(void)scene::BulkMoveTo(store, std::span(&part, 1), std::span(&moved, 1));
+				}
+				if (const auto last = state.LastFrames.find(part.Id); last != state.LastFrames.end())
+					last->second.Position = last->second.Position + state.System.ColliderShoves[c];
+			}
+			if (present) Publish(store, state, pending.ShowParticles, pending.Thickness);
+		}
+
+		// Whether an anchor or a deform collider takes its frame from a cloth
+		// lattice or a point tracked on a mesh, either of which a finished
+		// group may have just redrawn. Groups are then readied only after the
+		// groups before them have finished.
+		bool FollowsDrawnCloth(ecs::Store &store) {
+			auto drawn = [&](ecs::Entity e) {
+				return store.Get<scene::ClothLattice>(e) != nullptr ||
+					   store.Get<scene::TrackedVertex>(e) != nullptr ||
+					   store.Get<scene::TrackedTriangle>(e) != nullptr;
+			};
+			bool follows = false;
+			store.Query<const scene::ClothAnchor>().Each([&](ecs::Entity, const scene::ClothAnchor &anchor) {
+				follows = follows || drawn(anchor.Target);
+			});
+			store.Query<const scene::DeformCollider>().Each([&](ecs::Entity e,
+																const scene::DeformCollider &) {
+				follows = follows || drawn(store.ParentOf(e));
+			});
+			return follows;
+		}
+
 		const LatticeSlot *FindSlot(const WorldState &world, ecs::Entity lattice, const GroupState *&group) {
 			for (const auto &[id, state] : world.Groups) {
 				for (const LatticeSlot &slot : state.Lattices) {
@@ -707,8 +781,27 @@ namespace engine::deform {
 			it = alive ? std::next(it) : world.Groups.erase(it);
 		}
 
-		size_t stepped = 0;
-		std::vector<Collider> colliders;
+		// Groups are readied in turn and solved side by side, then finished in
+		// turn. A group that can push parts is solved and finished before the
+		// next is readied, since the parts it moves are what later groups meet.
+		const bool together = !FollowsDrawnCloth(store);
+		std::vector<PendingStep> pending;
+		pending.reserve(groups.size());
+		size_t finished = 0;
+		auto flush = [&] {
+			const size_t first = finished;
+			parallel::Jobs::For(
+				pending.size() - first,
+				1,
+				[&](size_t begin, size_t end) {
+					for (size_t k = begin; k < end; ++k)
+						Solve(pending[first + k], dt);
+				},
+				2
+			);
+			for (; finished < pending.size(); ++finished)
+				Finish(store, pending[finished], present);
+		};
 		for (const ecs::Entity group : groups) {
 			const scene::ClothGroup settingsRow = *store.Get<scene::ClothGroup>(group);
 			std::vector<ecs::Entity> lattices, seams, anchors;
@@ -773,6 +866,7 @@ namespace engine::deform {
 					tear = tear == 0.0f ? row->TearStretch : std::min(tear, row->TearStretch);
 			settings.TearStretch = tear;
 
+			std::vector<Collider> colliders;
 			std::vector<ecs::Entity> colliderParts;
 			if (settingsRow.CollideWithParts)
 				Collect(
@@ -816,36 +910,21 @@ namespace engine::deform {
 				}
 			}
 			state.Substep = dt / float(settings.Substeps);
-			const std::vector<SpringDamper> dampers = SpringDampers(store, state);
-			ParticleSystem::SubstepHook damp;
-			if (!dampers.empty())
-				damp = [&](float h, float, float) { DampSprings(state.System, dampers, h); };
-			const size_t torn = state.System.Step(dt, settings, colliders, damp);
-			// A tear rebuilds the tethers inside the solver, sewn paths included.
-			if (torn > 0) UntetherSprings(state);
-			state.Torn += torn;
-			// What the cloth was pushed by, it pushes back.
-			for (size_t c = 0; c < colliderParts.size() && c < state.System.ColliderImpulses.size(); ++c) {
-				const Collider &collider = colliders[c];
-				if (collider.Mass <= 0.0f || state.System.ColliderImpulses[c].MagnitudeSquared() <= 0.0f)
-					continue;
-				if (!physics::ApplyImpulse(store, colliderParts[c], state.System.ColliderImpulses[c]))
-					continue;
-				// And moved where the solver left it, so the overlap it resolved
-				// stays resolved, and met there next step.
-				const ecs::Entity part = colliderParts[c];
-				if (const scene::Transform *placed = store.Get<scene::Transform>(part)) {
-					CFrame moved = placed->Frame;
-					moved.Position = moved.Position + state.System.ColliderShoves[c];
-					(void)scene::BulkMoveTo(store, std::span(&part, 1), std::span(&moved, 1));
-				}
-				if (const auto last = state.LastFrames.find(part.Id); last != state.LastFrames.end())
-					last->second.Position = last->second.Position + state.System.ColliderShoves[c];
-			}
-			++stepped;
-			if (present) Publish(store, state, settingsRow.ShowParticles, settingsRow.Thickness);
+			const bool pushes = std::any_of(colliders.begin(), colliders.end(), [](const Collider &c) {
+				return c.Mass > 0.0f;
+			});
+			PendingStep &step = pending.emplace_back();
+			step.State = &state;
+			step.Solve = settings;
+			step.Colliders = std::move(colliders);
+			step.Parts = std::move(colliderParts);
+			step.Dampers = SpringDampers(store, state);
+			step.ShowParticles = settingsRow.ShowParticles;
+			step.Thickness = settingsRow.Thickness;
+			if (pushes || !together) flush();
 		}
-		return stepped;
+		flush();
+		return pending.size();
 	}
 
 	void RegisterClothSystem(ecs::Scheduler &scheduler, bool present) {

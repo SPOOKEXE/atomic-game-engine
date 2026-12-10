@@ -386,6 +386,8 @@ namespace engine::deform {
 		// `ColliderShoves` as the substep began: where a pushed shape was then,
 		// so its moves within the substep are swept like any other.
 		std::vector<Vector3> SubstepShoves;
+		// Each particle in a fixed shape's own frame, for the face pass.
+		std::vector<Vector3> FaceLocal;
 		// The part of a move `d` that would press particle `i` into the fixed
 		// shape under it.
 		Vector3 Held(uint32_t i, const Vector3 &d) const {

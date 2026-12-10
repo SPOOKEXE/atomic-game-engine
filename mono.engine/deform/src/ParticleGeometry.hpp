@@ -1,8 +1,9 @@
 #pragma once
 
-// Geometry the particle solvers share: lengths, the nearest point on a
-// collider's shape in its own frame, when a segment enters one, and the
-// closest points of two segments, and the nearest point of a triangle.
+// Geometry the particle solvers share: lengths, a frame's transforms, when a
+// particle's path is surely clear of a collider's shape, the nearest point on
+// that shape in its own frame, when a segment enters one, the closest points
+// of two segments, and the nearest point of a triangle.
 //
 // @tier L9 · shared
 
@@ -17,6 +18,39 @@ namespace engine::deform::detail {
 		return std::sqrt(v.MagnitudeSquared());
 	}
 
+	// A frame's point and vector transforms with its rotation read once, for
+	// the contact passes that move every particle through one frame. Each
+	// gives the same result as the CFrame method of the same name.
+	struct FrameMath {
+		explicit FrameMath(const CFrame &frame)
+			: Turn(frame.Rotation()), Back(glm::conjugate(Turn)), Position(frame.Position) {}
+
+		Vector3 PointToObjectSpace(const Vector3 &point) const {
+			return Of(Back * Glm(point - Position));
+		}
+		Vector3 PointToWorldSpace(const Vector3 &point) const {
+			return Position + Of(Turn * Glm(point));
+		}
+		Vector3 VectorToObjectSpace(const Vector3 &vector) const {
+			return Of(Back * Glm(vector));
+		}
+		Vector3 VectorToWorldSpace(const Vector3 &vector) const {
+			return Of(Turn * Glm(vector));
+		}
+
+		glm::quat Turn;
+		glm::quat Back;
+		Vector3 Position;
+
+	  private:
+		static glm::vec3 Glm(const Vector3 &v) {
+			return {v.X, v.Y, v.Z};
+		}
+		static Vector3 Of(const glm::vec3 &v) {
+			return {v.x, v.y, v.z};
+		}
+	};
+
 	// Six times the signed volume of the tetrahedron.
 	inline float SixVolume(const Vector3 &a, const Vector3 &b, const Vector3 &c, const Vector3 &d) {
 		return (b - a).Cross(c - a).Dot(d - a);
@@ -24,6 +58,73 @@ namespace engine::deform::detail {
 
 	inline Vector3 ParticleLerp(const Vector3 &a, const Vector3 &b, float t) {
 		return a + (b - a) * t;
+	}
+
+	// Whether the segment from `a` to `b` passes surely clear of a shape that
+	// reaches `reach` from the origin, so a contact pass can skip it without
+	// running its own tests. Only twice the reach away counts, so rounding in
+	// those tests could not have found a touch, and only with both ends
+	// within 256 reaches of the origin: further out the tests lose so much
+	// precision that they can find touches that are not there, and they are
+	// left to decide as they always have.
+	inline bool SegmentBeyond(const Vector3 &a, const Vector3 &b, float reach) {
+		if (!(reach > 0.0f)) return false;
+		const float near = 256.0f * reach;
+		for (const float c : {a.X, a.Y, a.Z, b.X, b.Y, b.Z})
+			if (!(std::abs(c) < near)) return false;
+		const Vector3 d = b - a;
+		const float dd = d.Dot(d);
+		const float t = dd > 0.0f ? std::clamp(-a.Dot(d) / dd, 0.0f, 1.0f) : 0.0f;
+		return (a + d * t).MagnitudeSquared() > 4.0f * reach * reach;
+	}
+
+	// SegmentBeyond for a segment measured from a shape's centre in the
+	// world, for a shape that is still and never pushed, whose frame then
+	// only turns the segment: with room for the turn's rounding, and both
+	// ends within 255 reaches so every turned coordinate is within 256.
+	inline bool TurnedSegmentBeyond(const Vector3 &a, const Vector3 &b, float reach) {
+		if (!(reach > 0.0f)) return false;
+		const float near = 255.0f * reach;
+		if (!(a.MagnitudeSquared() < near * near && b.MagnitudeSquared() < near * near)) return false;
+		const Vector3 d = b - a;
+		const float dd = d.Dot(d);
+		const float t = dd > 0.0f ? std::clamp(-a.Dot(d) / dd, 0.0f, 1.0f) : 0.0f;
+		return (a + d * t).MagnitudeSquared() > 4.1f * reach * reach;
+	}
+
+	// How far from the origin of its own frame a shape grown by `grow` (as
+	// `Enter` grows it, a box by its faces) reaches; a plane reaches
+	// everywhere.
+	inline float ShapeReach(ColliderShape shape, const Vector3 &size, float grow) {
+		const float g = std::max(grow, 0.0f);
+		switch (shape) {
+		case ColliderShape::Sphere:
+			return std::abs(size.X) + g;
+		case ColliderShape::Capsule:
+			return std::abs(size.X) + g + std::abs(size.Y);
+		case ColliderShape::Box:
+			return ParticleLength(Vector3(std::abs(size.X) + g, std::abs(size.Y) + g, std::abs(size.Z) + g));
+		case ColliderShape::Plane:
+			break;
+		}
+		return INFINITY;
+	}
+
+	// Whether a particle's path from `a` to `b` (in a shape's own frame)
+	// surely stays clear of the shape grown by `grow`, so the particle
+	// contact pass can skip it. A box is cleared by a face: both ends past
+	// one face's plane by the growth and a margin, which no rounding in the
+	// box's own tests can cross. Rounder shapes are cleared by SegmentBeyond.
+	inline bool
+	PathClear(ColliderShape shape, const Vector3 &size, float grow, const Vector3 &a, const Vector3 &b) {
+		if (shape != ColliderShape::Box) return SegmentBeyond(a, b, ShapeReach(shape, size, grow));
+		const float g = std::max(grow, 0.0f);
+		auto past = [&](float u, float v, float half) {
+			const float face = std::abs(half) + g;
+			const float margin = 1e-4f * (std::abs(u) + std::abs(v) + face) + 1e-6f;
+			return (u > face + margin && v > face + margin) || (u < -face - margin && v < -face - margin);
+		};
+		return past(a.X, b.X, size.X) || past(a.Y, b.Y, size.Y) || past(a.Z, b.Z, size.Z);
 	}
 
 	// The nearest surface point of a shape at the origin of its own frame,
