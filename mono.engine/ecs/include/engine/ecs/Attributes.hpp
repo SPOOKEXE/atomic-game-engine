@@ -44,10 +44,12 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Entity.hpp>
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <string>
-#include <unordered_map>
 #include <vector>
 
 namespace engine::ecs {
@@ -63,7 +65,7 @@ namespace engine::ecs {
 	//
 	// It is the widest type in this header by far - the two sequences are 656
 	// bytes between them - and that is affordable only because attributes are
-	// stored in a hash map rather than in a column. A `PropertyValue`-shaped
+	// stored in a resource table rather than in a column. A `PropertyValue`-shaped
 	// thing in an archetype would be the mistake this whole file exists to avoid.
 	//
 	// @since v0.10
@@ -100,7 +102,7 @@ namespace engine::ecs {
 		//
 		// **The two sequences are 656 bytes between them and are carried
 		// anyway**, which is the trade this struct's header opens with: an
-		// attribute lives in a hash map rather than in a column, so width costs
+		// attribute lives in a resource table rather than in a column, so width costs
 		// the entities that have one instead of every entity in the world.
 		//
 		// Each is named for its type so a reader never has to look up which
@@ -135,26 +137,147 @@ namespace engine::ecs {
 	// @return `true` when an attribute may hold it.
 	bool AttributeTypeAllowed(PropertyType type);
 
+	// One attribute of one instance, with the revision of its last change.
+	//
+	// **Held compactly, not as an `AttributeValue`.** A value of a small type
+	// (a number, a vector, a `CFrame`, a name) is kept as the bytes of its one
+	// field, so a slot is under a cache line and an instance's slots sit
+	// together. A string or a sequence is kept whole on the heap and reused by
+	// the next write of the same kind, so rewriting one does not allocate.
+	//
+	// **A removed attribute keeps its slot as `Opaque`**, so the revision of the
+	// removal stays readable by a listener that polls it. Every reader of values
+	// skips such a slot.
+	struct AttributeSlot {
+		// The attribute's `core::Name` id in this process.
+		uint32_t Name = 0;
+
+		// The value's type. `Opaque` marks a removal.
+		PropertyType Type = PropertyType::Opaque;
+
+		// The table revision of the last write or removal. Zero for a value that
+		// was copied in without one, as `SelectAttributes` does.
+		uint64_t Revision = 0;
+
+		// The field `Type` selects, for a small type; zeroed past its width.
+		std::array<std::byte, 32> Small{};
+
+		// The whole value, for a type too wide for `Small`; null otherwise.
+		std::unique_ptr<AttributeValue> Wide;
+
+		AttributeSlot() = default;
+		AttributeSlot(const AttributeSlot &other);
+		AttributeSlot &operator=(const AttributeSlot &other);
+		AttributeSlot(AttributeSlot &&) noexcept = default;
+		AttributeSlot &operator=(AttributeSlot &&) noexcept = default;
+		~AttributeSlot();
+
+		// Whether the slot holds a value rather than a removal.
+		bool Live() const {
+			return Type != PropertyType::Opaque;
+		}
+
+		// Copies the value into `out`: its type and the field the type selects.
+		// Other fields of `out` are left as they were.
+		void Read(AttributeValue &out) const;
+	};
+
+	// Every attribute slot of one instance.
+	struct AttributeRow {
+		// The instance's id narrowed to its index; `DropAttributes` erases the
+		// row when the instance is destroyed, so a reused index inherits nothing.
+		uint32_t Entity = 0;
+
+		// How many slots hold a value rather than a removal.
+		uint32_t Live = 0;
+
+		// Unordered and scanned linearly: an instance carries a handful of
+		// attributes, and the name and revision sit at the front of each slot.
+		std::vector<AttributeSlot> Slots;
+
+		// The slot for `name`, live or removed, or null.
+		const AttributeSlot *Find(uint32_t name) const;
+	};
+
 	// Every attribute in one world.
 	//
 	// A resource. See the header for why this is not a component.
 	//
+	// **One flat table, not a map of maps.** Rows sit in one vector, found
+	// through an open-addressed index keyed by the entity's index, and each row
+	// keeps its values and their revisions side by side. A script reading or
+	// writing one attribute is one probe of the index and one scan of a short
+	// row, with no allocation once the slot exists. Rows move when another row
+	// is erased, so nothing outside the table keeps a row or slot pointer
+	// across a write.
+	//
 	// @since v0.10
-	struct AttributeTable {
-		// One entity's attributes, keyed by name.
-		//
-		// **A map per entity that has any, rather than one map keyed by a pair.**
-		// A pair key means every `GetAttributes` is a scan of the whole table; a
-		// map of maps means it is one lookup and then a walk of what is there. The
-		// outer map only ever holds entities somebody has actually set something
-		// on, which is the property that keeps an untouched world's table empty.
-		std::unordered_map<uint32_t, std::unordered_map<uint32_t, AttributeValue>> Entities;
-
-		// Revisions are derived runtime state.  A consumer that depends on one
-		// attribute can therefore avoid polling every value in the table.
+	class AttributeTable {
+	public:
+		// The next revision `TakeRevision` hands out. Runtime only, never saved.
 		uint64_t NextRevision = 1;
-		std::unordered_map<uint32_t, std::unordered_map<uint32_t, uint64_t>>
-			Revisions; // Latest revision for each entity attribute.
+
+		// The row for an instance, or null when it has never had an attribute.
+		const AttributeRow *Find(uint32_t entity) const;
+
+		// The slot for one attribute, live or removed, or null.
+		const AttributeSlot *FindSlot(uint32_t entity, uint32_t name) const;
+
+		// Reads one live attribute into `out`.
+		//
+		// @return `false`, leaving `out` alone, when it is absent or removed.
+		bool Read(uint32_t entity, uint32_t name, AttributeValue &out) const;
+
+		// Every row, in no particular order. A row whose `Live` is zero holds only
+		// the revisions of removals.
+		std::span<const AttributeRow> Rows() const {
+			return rows;
+		}
+
+		// Whether any instance holds a live value.
+		bool HasValues() const {
+			return values != 0;
+		}
+
+		// A fresh revision: never zero, always above every one handed out before.
+		uint64_t TakeRevision();
+
+		// Writes one attribute and the revision it was written at. An `Opaque`
+		// value records a removal: the slot is kept with `revision` and stops
+		// reading as a value. Only the field `value.Type` selects is copied, so a
+		// write moves a few bytes rather than a whole `AttributeValue`.
+		void Write(uint32_t entity, uint32_t name, const AttributeValue &value, uint64_t revision);
+
+		// Sets one attribute's revision and leaves its value alone, creating a
+		// removed slot when there is none.
+		void SetRevision(uint32_t entity, uint32_t name, uint64_t revision);
+
+		// Replaces (or adds) the row for `row.Entity` with `row`.
+		void ReplaceRow(AttributeRow row);
+
+		// Drops one instance's row, values and revisions alike.
+		//
+		// @return `false` when the instance had none.
+		bool EraseRow(uint32_t entity);
+
+		// Drops every row. `NextRevision` is left alone.
+		void Clear();
+
+	private:
+		// One entry of the open-addressed index. `Position` is the row's place
+		// in `rows` plus one, so zero marks an empty entry.
+		struct IndexEntry {
+			uint32_t Entity = 0;
+			uint32_t Position = 0;
+		};
+
+		size_t Probe(uint32_t entity) const;
+		AttributeRow &RowFor(uint32_t entity);
+		void Grow();
+
+		std::vector<AttributeRow> rows;
+		std::vector<IndexEntry> index; // Power-of-two size, at most half full.
+		size_t values = 0;             // Live slots across every row.
 	};
 
 	// Copies attributes for the supplied visible authority instances only.
@@ -174,17 +297,10 @@ namespace engine::ecs {
 	// @param store    The world.
 	// @param instance The instance.
 	// @param name     The attribute's name.
-	// @param out      Filled in on success; left alone otherwise.
+	// @param out      On success, its type and the field the type selects are
+	//                 written; other fields and every failure leave it alone.
 	// @return `false` when the instance has no such attribute.
 	bool GetAttribute(const Store &store, Entity instance, core::Name name, AttributeValue &out);
-
-	// Finds one attribute without copying it. An `AttributeValue` is several
-	// hundred bytes, so a caller that only reads the value (a script's
-	// `GetAttribute`) uses this rather than `GetAttribute`.
-	//
-	// @return The stored value, or null when the instance has no such
-	//         attribute. Valid until the table is next written.
-	const AttributeValue *FindAttribute(const Store &store, Entity instance, core::Name name);
 
 	// Whether any instance carries an attribute called `name`. Walks only the
 	// instances that have attributes, so a caller about to look `name` up on

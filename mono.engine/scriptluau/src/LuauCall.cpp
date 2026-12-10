@@ -68,16 +68,17 @@ namespace engine::script {
 		// where Roblox stores a string - a silent divergence between the two VMs
 		// in the one method whose whole job is to hold what an author gave it.
 		//
+		// Fills `value` in place, so a call reads no whole `AttributeValue` copy.
 		// Leaves `Opaque` for anything with no attribute form, which the caller
 		// turns into a refusal.
-		AttributeValue ReadLuauAttribute(lua_State *state, int index) {
-			AttributeValue value;
+		void ReadLuauAttribute(lua_State *state, int index, AttributeValue &value) {
+			value.Type = ecs::PropertyType::Opaque;
 
 			switch (lua_type(state, index)) {
 			case LUA_TBOOLEAN:
 				value.Type = ecs::PropertyType::Bool;
 				value.Bool = lua_toboolean(state, index) != 0;
-				return value;
+				return;
 			case LUA_TNUMBER:
 				// **A double and not an int, even for a whole number.** Luau has
 				// one number type; guessing at an integer here would make
@@ -86,7 +87,7 @@ namespace engine::script {
 				// incremented an attribute would change its own type halfway.
 				value.Type = ecs::PropertyType::Double;
 				value.Double = lua_tonumber(state, index);
-				return value;
+				return;
 			case LUA_TSTRING: {
 				// **`String` and never `Name`.** An attribute's value is something
 				// a game computes - a title, a state, a message - and `core::Name`
@@ -97,7 +98,7 @@ namespace engine::script {
 				const char *text = lua_tolstring(state, index, &length);
 				value.Type = ecs::PropertyType::String;
 				value.String.assign(text, length);
-				return value;
+				return;
 			}
 			default:
 				break;
@@ -134,8 +135,6 @@ namespace engine::script {
 				value.Type = ecs::PropertyType::ColorSequence;
 				value.ColorSequence = CheckColorSequence(state, index);
 			}
-
-			return value;
 		}
 
 		// Pushes a stored attribute.
@@ -637,7 +636,7 @@ namespace engine::script {
 			}
 
 			void ReadAttribute(size_t index, AttributeValue &out) override {
-				out = ReadLuauAttribute(State, Slot(index));
+				ReadLuauAttribute(State, Slot(index), out);
 			}
 
 			bool ReadValue(size_t index, ScriptValue &out, CodecStatus &why) override {

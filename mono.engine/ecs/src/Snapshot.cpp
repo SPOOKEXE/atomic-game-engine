@@ -201,11 +201,8 @@ namespace engine::ecs {
 				return SparseSet::IsPredicted(index) && state.Directory.Live(index) &&
 					   !incoming.Directory.Live(index);
 			};
-			for (const auto &[index, values] : local.Entities) {
-				if (receiverOwns(index)) merged.Entities.insert_or_assign(index, values);
-			}
-			for (const auto &[index, revisions] : local.Revisions) {
-				if (receiverOwns(index)) merged.Revisions.insert_or_assign(index, revisions);
+			for (const AttributeRow &row : local.Rows()) {
+				if (receiverOwns(row.Entity)) merged.ReplaceRow(row);
 			}
 			merged.NextRevision = std::max(merged.NextRevision, local.NextRevision);
 			// An import renumbers revisions from one, so a changed value could

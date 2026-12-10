@@ -173,7 +173,7 @@ namespace engine::render {
 
 		bool ClearAbsentCaptureLabels(const ecs::Store &store, DrawList &drawList, bool &changed) {
 			const auto *attributes = store.Resource<ecs::AttributeTable>();
-			if (attributes != nullptr && !attributes->Entities.empty()) return false;
+			if (attributes != nullptr && attributes->HasValues()) return false;
 
 			// Clear retained rows once when their authored tables disappear. Fresh
 			// source rows and seam copies then keep their zero label defaults.

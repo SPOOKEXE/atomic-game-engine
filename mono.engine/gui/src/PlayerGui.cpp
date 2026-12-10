@@ -199,7 +199,7 @@ namespace engine::gui {
 				// Reuse the attribute codec, with a fixed key so a fresh server source
 				// compares by value instead of overwriting retained local attributes.
 				ecs::AttributeTable single;
-				single.Entities[0].emplace(name.Id(), value);
+				single.Write(0, name.Id(), value, 0);
 				core::ByteWriter writer;
 				ecs::Components::Describe(ecs::Components::Of<ecs::AttributeTable>())
 					.Write(writer, &single, 1);

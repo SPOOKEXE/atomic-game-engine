@@ -859,7 +859,7 @@ TEST_CASE("empty attribute tables clear and restore cached capture labels", "[re
 			REQUIRE(ecs::SetAttribute(store, body, Name(name), ecs::AttributeValue{}));
 		const auto *attributes = store.Resource<ecs::AttributeTable>();
 		REQUIRE(attributes != nullptr);
-		REQUIRE(attributes->Entities.empty());
+		REQUIRE_FALSE(attributes->HasValues());
 	}
 	render::CollectInstances(store, render::DrawCollectionTime::CurrentTick);
 	checkLabels(false);

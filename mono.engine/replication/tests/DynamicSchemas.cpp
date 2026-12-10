@@ -371,7 +371,7 @@ TEST_CASE(
 	CHECK(received.String == "OrbitCamera");
 	REQUIRE(ecs::GetAttribute(link.Client, visible, core::Name("CFrame"), received));
 	CHECK(received.CFrame.Position == frame.CFrame.Position);
-	CHECK(link.Client.Resource<ecs::AttributeTable>()->Entities.size() == 1);
+	CHECK(link.Client.Resource<ecs::AttributeTable>()->Rows().size() == 1);
 	const auto clientLocal = link.Client.CreatePredicted();
 	value.Double = 71;
 	REQUIRE(ecs::SetAttribute(link.Client, clientLocal, key, value));
@@ -381,7 +381,7 @@ TEST_CASE(
 	link.Steps(8);
 	REQUIRE(ecs::GetAttribute(link.Client, visible, key, received));
 	CHECK(received.Double == 29);
-	CHECK(link.Client.Resource<ecs::AttributeTable>()->Entities.size() == 2);
+	CHECK(link.Client.Resource<ecs::AttributeTable>()->Rows().size() == 2);
 	REQUIRE(ecs::GetAttribute(link.Client, clientLocal, key, received));
 	CHECK(received.Double == 71);
 }

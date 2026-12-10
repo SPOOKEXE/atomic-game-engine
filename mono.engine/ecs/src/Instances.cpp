@@ -320,8 +320,8 @@ namespace engine::ecs {
 		 "instance and its descendants, and client mutation is allowed only on predicted rows.",
 		 true},
 		{"ecs.AttributeTable",
-		 "Per-world singleton holding every instance attribute a game has set, as a map per entity keyed by "
-		 "interned attribute name.",
+		 "Per-world singleton holding every instance attribute a game has set, as one row per entity of "
+		 "slots keyed by interned attribute name, each beside its revision.",
 		 true},
 		{"ecs.Hierarchy",
 		 "Parent, first and last child and both sibling links for one instance, which is how the instance "

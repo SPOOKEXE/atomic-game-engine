@@ -5,6 +5,9 @@
 #include <engine/ecs/Store.hpp>
 
 #include <algorithm>
+#include <cstring>
+#include <memory>
+#include <type_traits>
 #include <vector>
 
 namespace engine::ecs {
@@ -23,62 +26,308 @@ namespace engine::ecs {
 			return store.Resource<AttributeTable>();
 		}
 
-		void BumpRevision(AttributeTable &table, Entity instance, core::Name name) {
-			uint64_t revision = table.NextRevision++;
-			if (revision == 0) {
-				revision = table.NextRevision++;
-			}
-			table.Revisions[instance.Id][name.Id()] = revision;
+		// Places an entity index in the index. Indices are handed out densely
+		// and scripts tend to visit instances in the order they were made, so
+		// neighbouring indices keep neighbouring entries and a walk over them
+		// reads the index in order. The high half is folded in so indices far
+		// apart, such as the predicted range, still spread.
+		size_t HashEntity(uint32_t entity) {
+			return entity ^ (entity >> 16);
 		}
+
+		// Calls `visit` with the field of `value` that `type` selects, when that
+		// field is small enough for `AttributeSlot::Small`.
+		//
+		// @return `false` for a type a slot holds whole. Every enumerator is
+		//         listed, so a new type is a compile warning here rather than a
+		//         value silently held in the wrong form.
+		template <class Value, class Visit> bool VisitSmallField(Value &value, PropertyType type, Visit &&visit) {
+			switch (type) {
+			case PropertyType::Bool:
+				visit(value.Bool);
+				return true;
+			case PropertyType::Int32:
+				visit(value.Int32);
+				return true;
+			case PropertyType::Int64:
+				visit(value.Int64);
+				return true;
+			case PropertyType::Float:
+				visit(value.Float);
+				return true;
+			case PropertyType::Double:
+				visit(value.Double);
+				return true;
+			case PropertyType::Name:
+			case PropertyType::Enum:
+				visit(value.Name);
+				return true;
+			case PropertyType::Vector3:
+				visit(value.Vector3);
+				return true;
+			case PropertyType::CFrame:
+				visit(value.CFrame);
+				return true;
+			case PropertyType::Color3:
+				visit(value.Color3);
+				return true;
+			case PropertyType::Vector2:
+				visit(value.Vector2);
+				return true;
+			case PropertyType::UDim:
+				visit(value.UDim);
+				return true;
+			case PropertyType::UDim2:
+				visit(value.UDim2);
+				return true;
+			case PropertyType::Rect:
+				visit(value.Rect);
+				return true;
+			case PropertyType::NumberRange:
+				visit(value.NumberRange);
+				return true;
+			case PropertyType::String:
+			case PropertyType::NumberSequence:
+			case PropertyType::ColorSequence:
+			case PropertyType::Reference:
+			case PropertyType::Opaque:
+				return false;
+			}
+			return false;
+		}
+
+		// The slot for `name` in `row`, added as a removal when there is none.
+		AttributeSlot &SlotIn(AttributeRow &row, uint32_t name) {
+			for (AttributeSlot &slot : row.Slots) {
+				if (slot.Name == name) return slot;
+			}
+			AttributeSlot &slot = row.Slots.emplace_back();
+			slot.Name = name;
+			return slot;
+		}
+
+		// Stores `value` in `slot`, which must not be a removal. A small field
+		// is copied as bytes; a wide value reuses the slot's heap value when it
+		// has one, so a string rewritten each tick keeps its buffer.
+		void Hold(AttributeSlot &slot, const AttributeValue &value) {
+			const bool small = VisitSmallField(value, value.Type, [&slot](const auto &field) {
+				using Field = std::remove_cvref_t<decltype(field)>;
+				static_assert(std::is_trivially_copyable_v<Field> && sizeof(Field) <= sizeof(slot.Small));
+				slot.Small = {};
+				std::memcpy(slot.Small.data(), &field, sizeof(Field));
+			});
+			if (small) {
+				slot.Wide.reset();
+			} else if (slot.Wide == nullptr) {
+				slot.Wide = std::make_unique<AttributeValue>(value);
+			} else if (value.Type == PropertyType::String) {
+				slot.Wide->Type = PropertyType::String;
+				slot.Wide->String = value.String;
+			} else {
+				*slot.Wide = value;
+			}
+			slot.Type = value.Type;
+		}
+	}
+
+	AttributeSlot::AttributeSlot(const AttributeSlot &other)
+		: Name(other.Name), Type(other.Type), Revision(other.Revision), Small(other.Small),
+		  Wide(other.Wide == nullptr ? nullptr : std::make_unique<AttributeValue>(*other.Wide)) {}
+
+	AttributeSlot &AttributeSlot::operator=(const AttributeSlot &other) {
+		if (this != &other) {
+			*this = AttributeSlot(other);
+		}
+		return *this;
+	}
+
+	AttributeSlot::~AttributeSlot() = default;
+
+	void AttributeSlot::Read(AttributeValue &out) const {
+		if (Wide != nullptr) {
+			// A string assigns into `out`'s own buffer; a sequence copies whole.
+			if (Type == PropertyType::String) {
+				out.String = Wide->String;
+				out.Type = Type;
+			} else {
+				out = *Wide;
+			}
+			return;
+		}
+		VisitSmallField(out, Type, [this](auto &field) {
+			std::memcpy(&field, Small.data(), sizeof(field));
+		});
+		out.Type = Type;
+	}
+
+	const AttributeSlot *AttributeRow::Find(uint32_t name) const {
+		for (const AttributeSlot &slot : Slots) {
+			if (slot.Name == name) return &slot;
+		}
+		return nullptr;
+	}
+
+	size_t AttributeTable::Probe(uint32_t entity) const {
+		// The entry holding `entity`, or the empty entry where it would go.
+		const size_t mask = index.size() - 1;
+		size_t at = HashEntity(entity) & mask;
+		while (index[at].Position != 0 && index[at].Entity != entity) {
+			at = (at + 1) & mask;
+		}
+		return at;
+	}
+
+	const AttributeRow *AttributeTable::Find(uint32_t entity) const {
+		if (rows.empty()) return nullptr;
+		const IndexEntry &entry = index[Probe(entity)];
+		return entry.Position == 0 ? nullptr : &rows[entry.Position - 1];
+	}
+
+	const AttributeSlot *AttributeTable::FindSlot(uint32_t entity, uint32_t name) const {
+		const AttributeRow *row = Find(entity);
+		return row == nullptr ? nullptr : row->Find(name);
+	}
+
+	bool AttributeTable::Read(uint32_t entity, uint32_t name, AttributeValue &out) const {
+		const AttributeSlot *slot = FindSlot(entity, name);
+		if (slot == nullptr || !slot->Live()) return false;
+		slot->Read(out);
+		return true;
+	}
+
+	uint64_t AttributeTable::TakeRevision() {
+		uint64_t revision = NextRevision++;
+		if (revision == 0) {
+			revision = NextRevision++;
+		}
+		return revision;
+	}
+
+	void AttributeTable::Grow() {
+		// Doubles the index and re-seats every row. Kept at most half full so a
+		// probe ends within a few entries.
+		const size_t size = index.empty() ? 16 : index.size() * 2;
+		index.assign(size, IndexEntry{});
+		for (size_t position = 0; position < rows.size(); position++) {
+			index[Probe(rows[position].Entity)] =
+				IndexEntry{rows[position].Entity, static_cast<uint32_t>(position + 1)};
+		}
+	}
+
+	AttributeRow &AttributeTable::RowFor(uint32_t entity) {
+		if ((rows.size() + 1) * 2 > index.size()) {
+			Grow();
+		}
+		IndexEntry &entry = index[Probe(entity)];
+		if (entry.Position != 0) {
+			return rows[entry.Position - 1];
+		}
+		rows.push_back(AttributeRow{entity, 0, {}});
+		entry = IndexEntry{entity, static_cast<uint32_t>(rows.size())};
+		return rows.back();
+	}
+
+	void AttributeTable::Write(uint32_t entity, uint32_t name, const AttributeValue &value, uint64_t revision) {
+		AttributeRow &row = RowFor(entity);
+		AttributeSlot &slot = SlotIn(row, name);
+		const bool wasLive = slot.Live();
+		if (value.Type == PropertyType::Opaque) {
+			slot.Type = PropertyType::Opaque;
+			slot.Wide.reset();
+			if (wasLive) {
+				row.Live--;
+				values--;
+			}
+		} else {
+			Hold(slot, value);
+			if (!wasLive) {
+				row.Live++;
+				values++;
+			}
+		}
+		slot.Revision = revision;
+	}
+
+	void AttributeTable::SetRevision(uint32_t entity, uint32_t name, uint64_t revision) {
+		SlotIn(RowFor(entity), name).Revision = revision;
+	}
+
+	void AttributeTable::ReplaceRow(AttributeRow row) {
+		AttributeRow &held = RowFor(row.Entity);
+		values -= held.Live;
+		held = std::move(row);
+		values += held.Live;
+	}
+
+	bool AttributeTable::EraseRow(uint32_t entity) {
+		if (rows.empty()) return false;
+		const size_t mask = index.size() - 1;
+		size_t hole = Probe(entity);
+		if (index[hole].Position == 0) return false;
+		const size_t position = index[hole].Position - 1;
+
+		// Backward-shift deletion: pull later entries of the same run into the
+		// hole so a probe never stops early at it.
+		for (size_t next = (hole + 1) & mask; index[next].Position != 0; next = (next + 1) & mask) {
+			const size_t home = HashEntity(index[next].Entity) & mask;
+			const bool between = hole <= next ? (hole < home && home <= next) : (hole < home || home <= next);
+			if (between) continue;
+			index[hole] = index[next];
+			hole = next;
+		}
+		index[hole] = IndexEntry{};
+
+		// The last row fills the gap, and its index entry follows it.
+		values -= rows[position].Live;
+		if (position + 1 != rows.size()) {
+			rows[position] = std::move(rows.back());
+			index[Probe(rows[position].Entity)].Position = static_cast<uint32_t>(position + 1);
+		}
+		rows.pop_back();
+		return true;
+	}
+
+	void AttributeTable::Clear() {
+		rows.clear();
+		index.clear();
+		values = 0;
 	}
 
 	AttributeTable SelectAttributes(const Store &store, std::span<const Entity> instances) {
 		AttributeTable selected;
 		const AttributeTable *table = TableOf(store);
-		if (table == nullptr || table->Entities.empty()) return selected;
+		if (table == nullptr || !table->HasValues()) return selected;
 		for (const Entity instance : instances) {
 			// The table first: most instances carry no attributes, and the
 			// locality test below walks an instance's whole ancestry.
-			const auto found = table->Entities.find(instance.Id);
-			if (found == table->Entities.end()) continue;
+			const AttributeRow *row = table->Find(static_cast<uint32_t>(instance.Id));
+			if (row == nullptr || row->Live == 0) continue;
 			if (!store.Alive(instance) || Store::IsPredicted(instance) ||
 				IsClientLocalInstance(store, instance))
 				continue;
-			selected.Entities.try_emplace(instance.Id, found->second);
+			AttributeRow copy = *row;
+			std::erase_if(copy.Slots, [](const AttributeSlot &slot) { return !slot.Live(); });
+			for (AttributeSlot &slot : copy.Slots)
+				slot.Revision = 0;
+			selected.ReplaceRow(std::move(copy));
 		}
 		return selected;
 	}
 
 	bool GetAttribute(const Store &store, Entity instance, core::Name name, AttributeValue &out) {
-		const AttributeValue *found = FindAttribute(store, instance, name);
-		if (found == nullptr) {
-			return false;
-		}
-		out = *found;
-		return true;
-	}
-
-	const AttributeValue *FindAttribute(const Store &store, Entity instance, core::Name name) {
 		const AttributeTable *table = TableOf(store);
 		if (table == nullptr || !name.IsValid()) {
-			return nullptr;
+			return false;
 		}
-
-		const auto entity = table->Entities.find(instance.Id);
-		if (entity == table->Entities.end()) {
-			return nullptr;
-		}
-
-		const auto found = entity->second.find(name.Id());
-		return found == entity->second.end() ? nullptr : &found->second;
+		return table->Read(static_cast<uint32_t>(instance.Id), name.Id(), out);
 	}
 
 	bool AnyAttributeNamed(const Store &store, core::Name name) {
 		const AttributeTable *table = TableOf(store);
 		if (table == nullptr || !name.IsValid()) return false;
-		for (const auto &[entity, attributes] : table->Entities) {
-			(void)entity;
-			if (attributes.contains(name.Id())) return true;
+		for (const AttributeRow &row : table->Rows()) {
+			const AttributeSlot *slot = row.Find(name.Id());
+			if (slot != nullptr && slot->Live()) return true;
 		}
 		return false;
 	}
@@ -88,18 +337,15 @@ namespace engine::ecs {
 		if (table == nullptr || !name.IsValid()) {
 			return 0;
 		}
-		const auto entity = table->Revisions.find(instance.Id);
-		if (entity == table->Revisions.end()) {
-			return 0;
-		}
-		const auto found = entity->second.find(name.Id());
-		return found == entity->second.end() ? 0 : found->second;
+		const AttributeSlot *slot = table->FindSlot(static_cast<uint32_t>(instance.Id), name.Id());
+		return slot == nullptr ? 0 : slot->Revision;
 	}
 
 	bool SetAttribute(Store &store, Entity instance, core::Name name, const AttributeValue &value) {
 		if (!name.IsValid() || !store.Alive(instance)) {
 			return false;
 		}
+		const auto entity = static_cast<uint32_t>(instance.Id);
 
 		// **Removal first, before the table is created.** Clearing an attribute on
 		// a world that has never had one should not leave an empty table behind -
@@ -107,26 +353,11 @@ namespace engine::ecs {
 		// instance rather than only on ones that have been written to.
 		if (value.Type == PropertyType::Opaque) {
 			auto *table = store.ResourceMutable<AttributeTable>();
-			if (table == nullptr) {
+			const AttributeSlot *slot = table == nullptr ? nullptr : table->FindSlot(entity, name.Id());
+			if (slot == nullptr || !slot->Live()) {
 				return true;
 			}
-
-			const auto entity = table->Entities.find(instance.Id);
-			if (entity == table->Entities.end()) {
-				return true;
-			}
-
-			if (entity->second.erase(name.Id()) == 0) {
-				return true;
-			}
-			BumpRevision(*table, instance, name);
-
-			// **The entity's map is dropped when it empties**, so a world that
-			// sets and clears attributes in a loop does not accumulate one empty
-			// map per instance it ever touched.
-			if (entity->second.empty()) {
-				table->Entities.erase(entity);
-			}
+			table->Write(entity, name.Id(), value, table->TakeRevision());
 			return true;
 		}
 
@@ -149,8 +380,7 @@ namespace engine::ecs {
 			return false;
 		}
 
-		table->Entities[instance.Id][name.Id()] = value;
-		BumpRevision(*table, instance, name);
+		table->Write(entity, name.Id(), value, table->TakeRevision());
 		return true;
 	}
 
@@ -162,15 +392,14 @@ namespace engine::ecs {
 			return names;
 		}
 
-		const auto entity = table->Entities.find(instance.Id);
-		if (entity == table->Entities.end()) {
+		const AttributeRow *row = table->Find(static_cast<uint32_t>(instance.Id));
+		if (row == nullptr) {
 			return names;
 		}
 
-		names.reserve(entity->second.size());
-		for (const auto &[id, value] : entity->second) {
-			(void)value;
-			names.push_back(core::Name::FromId(id));
+		names.reserve(row->Live);
+		for (const AttributeSlot &slot : row->Slots) {
+			if (slot.Live()) names.push_back(core::Name::FromId(slot.Name));
 		}
 
 		// By text, not by id: an id is a first-seen counter and its order is
@@ -188,18 +417,23 @@ namespace engine::ecs {
 			return 0;
 		}
 
-		const auto entity = table->Entities.find(instance.Id);
-		if (entity == table->Entities.end()) {
+		const auto entity = static_cast<uint32_t>(instance.Id);
+		const AttributeRow *row = table->Find(entity);
+		if (row == nullptr) {
 			return 0;
 		}
 
-		const size_t dropped = entity->second.size();
-		for (const auto &[name, ignored] : entity->second) {
-			(void)ignored;
-			BumpRevision(*table, instance, core::Name::FromId(name));
+		// Each value becomes a removal with its own revision, as removing them
+		// one at a time would leave them.
+		std::vector<uint32_t> live;
+		live.reserve(row->Live);
+		for (const AttributeSlot &slot : row->Slots) {
+			if (slot.Live()) live.push_back(slot.Name);
 		}
-		table->Entities.erase(entity);
-		return dropped;
+		for (const uint32_t name : live) {
+			table->Write(entity, name, AttributeValue{}, table->TakeRevision());
+		}
+		return live.size();
 	}
 
 	namespace {
@@ -428,28 +662,35 @@ namespace engine::ecs {
 			for (size_t index = 0; index < count; index++) {
 				const AttributeTable &table = tables[index];
 
-				writer.WriteUInt32(static_cast<uint32_t>(table.Entities.size()));
-				// Hash insertion order changes on restore; snapshot and replay bytes must not.
-				std::vector<uint32_t> entities;
-				entities.reserve(table.Entities.size());
-				for (const auto &entry : table.Entities)
-					entities.push_back(entry.first);
-				std::sort(entities.begin(), entities.end());
-				for (const uint32_t entity : entities) {
-					const auto &attributes = table.Entities.at(entity);
-					writer.WriteUInt32(entity);
-					writer.WriteUInt32(static_cast<uint32_t>(attributes.size()));
+				// Rows holding only removals are runtime state and never cross.
+				// Row order changes on restore; snapshot and replay bytes must not.
+				std::vector<const AttributeRow *> rows;
+				rows.reserve(table.Rows().size());
+				for (const AttributeRow &row : table.Rows()) {
+					if (row.Live != 0) rows.push_back(&row);
+				}
+				std::sort(rows.begin(), rows.end(), [](const AttributeRow *left, const AttributeRow *right) {
+					return left->Entity < right->Entity;
+				});
 
-					std::vector<uint32_t> names;
-					names.reserve(attributes.size());
-					for (const auto &entry : attributes)
-						names.push_back(entry.first);
-					std::sort(names.begin(), names.end(), [](uint32_t left, uint32_t right) {
-						return core::Name::FromId(left).Text() < core::Name::FromId(right).Text();
+				writer.WriteUInt32(static_cast<uint32_t>(rows.size()));
+				std::vector<const AttributeSlot *> slots;
+				AttributeValue scratch;
+				for (const AttributeRow *row : rows) {
+					writer.WriteUInt32(row->Entity);
+					writer.WriteUInt32(row->Live);
+
+					slots.clear();
+					for (const AttributeSlot &slot : row->Slots) {
+						if (slot.Live()) slots.push_back(&slot);
+					}
+					std::sort(slots.begin(), slots.end(), [](const AttributeSlot *left, const AttributeSlot *right) {
+						return core::Name::FromId(left->Name).Text() < core::Name::FromId(right->Name).Text();
 					});
-					for (const uint32_t nameId : names) {
-						writer.WriteName(core::Name::FromId(nameId));
-						WriteValue(writer, attributes.at(nameId));
+					for (const AttributeSlot *slot : slots) {
+						writer.WriteName(core::Name::FromId(slot->Name));
+						slot->Read(scratch);
+						WriteValue(writer, scratch);
 					}
 				}
 			}
@@ -459,8 +700,7 @@ namespace engine::ecs {
 			auto *tables = static_cast<AttributeTable *>(destination);
 			for (size_t index = 0; index < count; index++) {
 				AttributeTable &table = tables[index];
-				table.Entities.clear();
-				table.Revisions.clear();
+				table.Clear();
 				table.NextRevision = 1;
 
 				const uint32_t entities = reader.ReadUInt32();
@@ -470,73 +710,75 @@ namespace engine::ecs {
 
 					for (uint32_t attribute = 0; attribute < attributes; attribute++) {
 						const core::Name name = reader.ReadName();
-						AttributeValue value = ReadValue(reader);
+						const AttributeValue value = ReadValue(reader);
 
 						// **Interned on the way in, which is what makes the id a
 						// valid key.** The name crossed as text and
 						// `ReadName` interned it in *this* process, so the id it
 						// has now is this process's - which is the whole point of
 						// writing the text.
-						if (name.IsValid()) {
-							table.Entities[id][name.Id()] = std::move(value);
-							BumpRevision(table, Entity{id}, name);
+						//
+						// An `Opaque` value would read as a removal, so it is
+						// dropped, as a value of no storable type always was.
+						if (name.IsValid() && value.Type != PropertyType::Opaque) {
+							table.Write(id, name.Id(), value, table.TakeRevision());
 						}
 					}
 				}
 			}
 		}
+
+		// Whether two live slots hold the same value, by the bytes each would
+		// write. A small field compares its zero-padded bytes, which are those
+		// bytes; a wide one is written out, which spares `AttributeValue` a
+		// hand-written equality that would drift from the codec.
+		bool SameValue(const AttributeSlot &left, const AttributeSlot &right) {
+			if (left.Type != right.Type) return false;
+			if (left.Wide == nullptr || right.Wide == nullptr) {
+				return left.Wide == nullptr && right.Wide == nullptr && left.Small == right.Small;
+			}
+			core::ByteWriter a;
+			core::ByteWriter b;
+			WriteValue(a, *left.Wide);
+			WriteValue(b, *right.Wide);
+			return std::ranges::equal(a.Bytes(), b.Bytes());
+		}
 	}
 
 	void CarryAttributeRevisions(const AttributeTable &previous, AttributeTable &incoming) {
-		// Same bytes on the wire form means the same value, which spares
-		// `AttributeValue` a hand-written equality that would drift from the
-		// codec the first time a type is added.
-		const auto same = [](const AttributeValue &left, const AttributeValue &right) {
-			if (left.Type != right.Type) return false;
-			core::ByteWriter a;
-			core::ByteWriter b;
-			WriteValue(a, left);
-			WriteValue(b, right);
-			return std::ranges::equal(a.Bytes(), b.Bytes());
+		struct Carried {
+			uint32_t Entity;
+			uint32_t Name;
+			uint64_t Revision;
 		};
-		AttributeTable carried;
-		carried.Entities = std::move(incoming.Entities);
-		// Starts from what `incoming` holds so a revision with no value, as a
-		// caller's merged local rows may carry, survives. Every entry with a
-		// value is rewritten below.
-		carried.Revisions = std::move(incoming.Revisions);
-		carried.NextRevision = std::max(previous.NextRevision, incoming.NextRevision);
-		for (const auto &[id, attributes] : carried.Entities) {
-			const auto before = previous.Entities.find(id);
-			const auto revisions = previous.Revisions.find(id);
-			for (const auto &[name, value] : attributes) {
-				const AttributeValue *old = nullptr;
-				if (before != previous.Entities.end()) {
-					const auto found = before->second.find(name);
-					if (found != before->second.end()) old = &found->second;
-				}
-				uint64_t kept = 0;
-				if (old != nullptr && same(*old, value) && revisions != previous.Revisions.end()) {
-					const auto found = revisions->second.find(name);
-					if (found != revisions->second.end()) kept = found->second;
-				}
-				if (kept != 0)
-					carried.Revisions[id][name] = kept;
-				else
-					BumpRevision(carried, Entity{id}, core::Name::FromId(name));
+		std::vector<Carried> carried;
+		incoming.NextRevision = std::max(previous.NextRevision, incoming.NextRevision);
+
+		// Every value `incoming` holds keeps its old revision when it is
+		// unchanged and takes a new one otherwise. A slot holding only a
+		// removal's revision, as a caller's merged local rows may carry, is
+		// left as it is.
+		for (const AttributeRow &row : incoming.Rows()) {
+			for (const AttributeSlot &slot : row.Slots) {
+				if (!slot.Live()) continue;
+				const AttributeSlot *old = previous.FindSlot(row.Entity, slot.Name);
+				const bool kept = old != nullptr && old->Revision != 0 && old->Live() && SameValue(*old, slot);
+				carried.push_back({row.Entity, slot.Name, kept ? old->Revision : 0});
 			}
 		}
 		// A value the previous table had and the incoming one lacks was
 		// removed, and a removal is a change a listener must hear.
-		for (const auto &[id, attributes] : previous.Entities) {
-			const auto now = carried.Entities.find(id);
-			for (const auto &[name, value] : attributes) {
-				(void)value;
-				if (now == carried.Entities.end() || !now->second.contains(name))
-					BumpRevision(carried, Entity{id}, core::Name::FromId(name));
+		for (const AttributeRow &row : previous.Rows()) {
+			for (const AttributeSlot &slot : row.Slots) {
+				if (!slot.Live()) continue;
+				const AttributeSlot *now = incoming.FindSlot(row.Entity, slot.Name);
+				if (now == nullptr || !now->Live()) carried.push_back({row.Entity, slot.Name, 0});
 			}
 		}
-		incoming = std::move(carried);
+		for (const Carried &entry : carried) {
+			const uint64_t revision = entry.Revision != 0 ? entry.Revision : incoming.TakeRevision();
+			incoming.SetRevision(entry.Entity, entry.Name, revision);
+		}
 	}
 
 	void RegisterAttributeComponents() {

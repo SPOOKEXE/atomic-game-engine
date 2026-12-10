@@ -208,9 +208,11 @@ TEST_CASE("selected attribute exports include only visible authority owners", "[
 	}
 	const std::array owners{visible, localRoot, localChild, predicted, visible, NULL_ENTITY};
 	AttributeTable selected = SelectAttributes(source, owners);
-	REQUIRE(selected.Entities.size() == 1);
-	CHECK(selected.Entities.contains(visible.Id));
-	CHECK(selected.Revisions.empty());
+	REQUIRE(selected.Rows().size() == 1);
+	CHECK(selected.Rows()[0].Entity == static_cast<uint32_t>(visible.Id));
+	CHECK(selected.Rows()[0].Live == values.size());
+	for (const auto &slot : selected.Rows()[0].Slots)
+		CHECK(slot.Revision == 0);
 	AttributeValue changed;
 	changed.Type = PropertyType::String;
 	changed.String = "server edit after capture";
@@ -431,7 +433,7 @@ TEST_CASE("an attribute table is written, replaced, listed in order, removed and
 	CHECK(ClearAttributes(store, instance) == 3);
 	CHECK(AttributeNames(store, instance).empty());
 
-	// The other instance keeps its own, which is what a map per entity buys
+	// The other instance keeps its own, which is what a row per entity buys
 	// and what a single map keyed by a pair would have made easy to get wrong.
 	CHECK(AttributeNames(store, other).size() == 1);
 
@@ -477,39 +479,56 @@ TEST_CASE(
 		AttributeValue value;
 		value.Type = PropertyType::Int32;
 		value.Int32 = keptValue;
-		result.Entities[3][kept.Id()] = value;
+		result.Write(3, kept.Id(), value, 1);
 		value.Int32 = changedValue;
-		result.Entities[3][changed.Id()] = value;
-		if (withDropped) result.Entities[3][dropped.Id()] = value;
-		uint64_t revision = 1;
-		for (const auto &[name, ignored] : result.Entities[3]) {
-			(void)ignored;
-			result.Revisions[3][name] = revision++;
-		}
-		result.NextRevision = revision;
+		result.Write(3, changed.Id(), value, 2);
+		if (withDropped) result.Write(3, dropped.Id(), value, 3);
+		result.NextRevision = 4;
 		return result;
+	};
+	const auto revision = [](const AttributeTable &table, Name name) {
+		const auto *slot = table.FindSlot(3, name.Id());
+		return slot == nullptr ? uint64_t{0} : slot->Revision;
 	};
 
 	AttributeTable previous = table(1, 2, true);
 	AttributeTable incoming = table(1, 5, false);
 	CarryAttributeRevisions(previous, incoming);
 
-	CHECK(incoming.Revisions[3][kept.Id()] == previous.Revisions[3][kept.Id()]);
-	CHECK(incoming.Revisions[3][changed.Id()] >= previous.NextRevision);
-	CHECK(incoming.Revisions[3][dropped.Id()] >= previous.NextRevision);
-	CHECK(incoming.Entities[3].size() == 2);
-	CHECK(incoming.NextRevision > incoming.Revisions[3][changed.Id()]);
+	CHECK(revision(incoming, kept) == revision(previous, kept));
+	CHECK(revision(incoming, changed) >= previous.NextRevision);
+	CHECK(revision(incoming, dropped) >= previous.NextRevision);
+	CHECK(incoming.Find(3)->Live == 2);
+	AttributeValue gone;
+	CHECK_FALSE(incoming.Read(3, dropped.Id(), gone));
+	CHECK(incoming.NextRevision > revision(incoming, changed));
 
 	// Arriving again unchanged moves nothing.
 	AttributeTable again = table(1, 5, false);
 	const AttributeTable settled = incoming;
 	CarryAttributeRevisions(settled, again);
-	CHECK(again.Revisions[3][kept.Id()] == settled.Revisions.at(3).at(kept.Id()));
-	CHECK(again.Revisions[3][changed.Id()] == settled.Revisions.at(3).at(changed.Id()));
+	CHECK(revision(again, kept) == revision(settled, kept));
+	CHECK(revision(again, changed) == revision(settled, changed));
+
+	// A slot that held a sequence before its string compares as the string.
+	AttributeTable retyped;
+	AttributeValue sequence;
+	sequence.Type = PropertyType::NumberSequence;
+	(void)sequence.NumberSequence.Add(engine::core::NumberKeypoint{0.0f, 1.0f, 0.0f});
+	retyped.Write(3, kept.Id(), sequence, 6);
+	AttributeValue text;
+	text.Type = PropertyType::String;
+	text.String = "same";
+	retyped.Write(3, kept.Id(), text, 7);
+	retyped.NextRevision = 8;
+	AttributeTable arriving;
+	arriving.Write(3, kept.Id(), text, 0);
+	CarryAttributeRevisions(retyped, arriving);
+	CHECK(revision(arriving, kept) == 7);
 }
 
 TEST_CASE("a dead instance takes neither a read nor a write, and its index inherits nothing", "[ecs][attributes]") {
-	// **`AttributeTable::Entities` is keyed by 32 bits of a 64-bit handle**, and
+	// **`AttributeTable`'s rows are keyed by 32 bits of a 64-bit handle**, and
 	// this is the case that says why that is safe rather than lucky.
 	//
 	// `Entity::Id` carries an index in its low half and a generation in its
@@ -548,6 +567,44 @@ TEST_CASE("a dead instance takes neither a read nor a write, and its index inher
 	// a 32-bit key cannot tell apart.
 	CHECK_FALSE(GetAttribute(store, second, Name("Carried"), read));
 	CHECK(AttributeNames(store, second).empty());
+}
+
+TEST_CASE("every instance still finds its own attributes while others come and go", "[ecs][attributes]") {
+	// The table finds a row through an open-addressed index and moves the last
+	// row into an erased one's place. Destroying instances in an order unlike
+	// the one they were written in is what makes a probe run past a moved or
+	// shifted entry, so every survivor is read back after each round.
+	RegisterAttributeComponents();
+
+	Store store("attribute-churn");
+	const Name key("Index");
+	std::vector<Entity> alive;
+	for (int round = 0; round < 4; round++) {
+		for (int count = 0; count < 300; count++) {
+			const Entity instance = store.Create();
+			AttributeValue value;
+			value.Type = PropertyType::Int64;
+			value.Int64 = static_cast<int64_t>(instance.Id);
+			REQUIRE(SetAttribute(store, instance, key, value));
+			alive.push_back(instance);
+		}
+		std::vector<Entity> kept;
+		for (size_t index = 0; index < alive.size(); index++) {
+			if ((index * 7 + static_cast<size_t>(round)) % 3 == 0)
+				store.Destroy(alive[index]);
+			else
+				kept.push_back(alive[index]);
+		}
+		alive = std::move(kept);
+
+		size_t found = 0;
+		for (const Entity instance : alive) {
+			AttributeValue back;
+			if (GetAttribute(store, instance, key, back) && back.Int64 == static_cast<int64_t>(instance.Id)) found++;
+		}
+		CHECK(found == alive.size());
+		CHECK(store.Resource<AttributeTable>()->Rows().size() == alive.size());
+	}
 }
 
 TEST_CASE("a truncated attribute table is refused rather than half-read", "[ecs][attributes]") {

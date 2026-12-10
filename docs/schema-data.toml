@@ -23,7 +23,7 @@ service_signals = 13
 ["components"."ecs.AttributeTable"]
 name = "ecs.AttributeTable"
 kind = "Data"
-size = 120
+size = 64
 alignment = 8
 trivial = false
 serialisable = true
