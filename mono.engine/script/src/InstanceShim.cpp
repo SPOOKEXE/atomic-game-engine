@@ -17,9 +17,10 @@ namespace engine::script {
 		// ancestor walk reads can have changed. Membership, parents and
 		// creation move the layout revision; class and projection values move
 		// their mutation versions, and an escaped pointer to either disables the
-		// memo. Direct mapped by entity id: a collision recomputes.
+		// memo. Direct mapped by entity id: a collision recomputes, so it is
+		// sized above a scene of several thousand scripted parts.
 		struct VisibilityMemo {
-			static constexpr size_t SLOTS = 4096;
+			static constexpr size_t SLOTS = 16384;
 
 			uint64_t Identity = 0;
 			uint64_t Layout = 0;

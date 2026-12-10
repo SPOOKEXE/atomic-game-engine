@@ -272,6 +272,7 @@ namespace engine::script {
 		int DebugProfileBegin(lua_State *state) {
 			LuauContext &context = ContextOf(state);
 			const char *label = luaL_checkstring(state, 1);
+			FlushBindingRecords(context);
 			context.ProfileSpans.push_back({
 				.Scope = std::make_unique<core::FrameGraph::CopiedScope>(
 					"plugin.profile", label, core::ProfileCategory::Script, core::ProfileOwner::Studio
@@ -286,6 +287,7 @@ namespace engine::script {
 		int DebugProfileEnd(lua_State *state) {
 			LuauContext &context = ContextOf(state);
 			if (!context.ProfileSpans.empty() && context.ProfileSpans.back().Depth == context.ResumeDepth) {
+				FlushBindingRecords(context);
 				context.ProfileSpans.pop_back();
 			}
 			return 0;

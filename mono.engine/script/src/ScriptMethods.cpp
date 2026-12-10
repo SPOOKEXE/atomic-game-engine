@@ -963,8 +963,8 @@ namespace engine::script {
 		void GetAttribute(ScriptCall &call) {
 			const Name name(call.AsString(0));
 
-			AttributeValue value;
-			if (!ecs::GetAttribute(call.World(), ScriptReadSubject(call), name, value)) {
+			const AttributeValue *value = ecs::FindAttribute(call.World(), ScriptReadSubject(call), name);
+			if (value == nullptr) {
 				// **Nil for an attribute nobody set**, which is Roblox's answer
 				// and the only one a script can act on: an error would make
 				// `if part:GetAttribute("Health") then` a crash rather than a
@@ -975,7 +975,7 @@ namespace engine::script {
 
 			// An `Opaque` value lands as nil through the same door - see
 			// `ScriptCall::ReturnAttribute`.
-			call.ReturnAttribute(value);
+			call.ReturnAttribute(*value);
 		}
 
 		// `instance:SetAttribute(name, value)`

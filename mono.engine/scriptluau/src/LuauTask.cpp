@@ -437,4 +437,41 @@ namespace engine::script {
 	bool ThreadIsScheduled(LuauContext &context, lua_State *thread) {
 		return context.Threads.find(thread) != context.Threads.end();
 	}
+
+	LuauContext::HandlerThread AcquireHandlerThread(lua_State *state, ecs::Entity source) {
+		LuauContext &context = ContextOf(state);
+		LuauContext::HandlerThread handler;
+		if (!context.IdleThreads.empty()) {
+			handler = context.IdleThreads.back();
+			context.IdleThreads.pop_back();
+		} else {
+			handler.Thread = lua_newthread(state);
+			luaL_sandboxthread(handler.Thread);
+			handler.Registry = lua_ref(state, -1);
+			lua_pop(state, 1);
+		}
+		context.ThreadSources.insert_or_assign(handler.Thread, source);
+		return handler;
+	}
+
+	void ReleaseHandlerThread(lua_State *state, LuauContext::HandlerThread handler, int status) {
+		// Enough for handlers that fire signals from inside handlers; past it a
+		// thread is let go rather than kept.
+		constexpr size_t MAXIMUM_IDLE = 16;
+		LuauContext &context = ContextOf(state);
+
+		// A clean finish leaves the thread at its base with only its results
+		// on the stack, which is the state a new thread starts in. A thread a
+		// task queued is still someone's continuation, and a yielded or failed
+		// one is not at its base.
+		const bool reusable = status == LUA_OK && lua_status(handler.Thread) == LUA_OK &&
+							  context.IdleThreads.size() < MAXIMUM_IDLE &&
+							  !ThreadIsScheduled(context, handler.Thread);
+		if (reusable) {
+			lua_settop(handler.Thread, 0);
+			context.IdleThreads.push_back(handler);
+			return;
+		}
+		lua_unref(state, handler.Registry);
+	}
 }

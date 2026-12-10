@@ -415,20 +415,25 @@ namespace engine::script {
 			// difference: `SetGeometry` may wait for its deterministic owner-thread
 			// commit, and a signal handler must be able to wait for the same legal
 			// resume sources as a top-level script or `task.spawn`.
-			if (!PushLuauValue(state, connection.Callback)) {
-				lua_pop(state, 1);
+			//
+			// One registry lookup serves the liveness check and the push. The
+			// thread comes from `AcquireHandlerThread`, which reuses one a
+			// connection already finished on.
+			const auto retained = context.RetainedValues.find(connection.Callback);
+			if (retained == context.RetainedValues.end()) {
 				return;
 			}
-			const ecs::Entity owner = context.RetainedValues.at(connection.Callback).Source;
-			lua_pop(state, 1);
-			lua_State *thread = lua_newthread(state);
-			context.ThreadSources.insert_or_assign(thread, owner);
-			luaL_sandboxthread(thread);
-			PushLuauValue(state, connection.Callback);
-			for (int index = 1; index <= arguments; index++) {
-				lua_pushvalue(state, base + index);
+			const ecs::Entity owner = retained->second.Source;
+			context.InvocationSources.insert_or_assign(state, owner);
+			if (owner != ecs::NULL_ENTITY && !context.World->Alive(owner)) {
+				return;
 			}
-			lua_xmove(state, thread, arguments + 1);
+			const LuauContext::HandlerThread handler = AcquireHandlerThread(state, owner);
+			lua_State *thread = handler.Thread;
+			lua_getref(thread, retained->second.Registry);
+			for (int index = 1; index <= arguments; index++) {
+				lua_xpush(state, thread, base + index);
+			}
 
 			// **Every connection runs even when one raises**, and the first
 			// error is what the host hears about. A handler that threw once
@@ -444,7 +449,7 @@ namespace engine::script {
 				std::string failure = ReportFailedThread(thread, "a connection failed");
 				if (firstError.empty()) firstError = std::move(failure);
 			}
-			lua_pop(state, 1);
+			ReleaseHandlerThread(state, handler, status);
 
 			if (connection.Once) {
 				spent.push_back(connection.Id);

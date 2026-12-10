@@ -45,9 +45,7 @@ namespace engine::script {
 
 		Entity CheckInstance(lua_State *state, int index) {
 			Entity &instance = CheckedInstanceStorage(state, index);
-			lua_getfield(state, LUA_REGISTRYINDEX, "engine.workspace");
-			const bool builtin = &instance == lua_touserdatatagged(state, -1, TAG_INSTANCE);
-			lua_pop(state, 1);
+			const bool builtin = &instance == ContextOf(state).WorkspaceHandle;
 			// Only the builtin service follows replica arrival or a reminted scene.
 			// Ordinary instances retain their exact authored generation.
 			if (builtin) instance = scene::WorkspaceOf(*ContextOf(state).World);
@@ -185,7 +183,7 @@ namespace engine::script {
 		// JavaScript side puts accessors on a prototype: a scene of five hundred
 		// parts would otherwise carry five hundred copies of one closure.
 		void PushMethods(lua_State *state) {
-			lua_getfield(state, LUA_REGISTRYINDEX, "engine.instance.methods");
+			lua_getref(state, ContextOf(state).InstanceMethodsRef);
 		}
 
 		// --- the metatable ---------------------------------------------------
@@ -831,6 +829,9 @@ namespace engine::script {
 		// entry, so a method added to `ScriptMethods.cpp` is offered in the script
 		// editor with nothing else changing.
 		lua_newtable(state);
+		lua_pushvalue(state, -1);
+		ContextOf(state).InstanceMethodsRef = lua_ref(state, -1);
+		lua_pop(state, 1);
 		lua_setfield(state, LUA_REGISTRYINDEX, "engine.instance.methods");
 
 		// One trampoline per row - see `ScriptCall.hpp`.
@@ -1344,6 +1345,7 @@ namespace engine::script {
 		// Kept in the registry as well as in a global, so `game.Workspace`,
 		// the `Parent` getter and the member lookup all hand back *the same*
 		// instance rather than three userdata that merely compare equal.
+		ContextOf(state).WorkspaceHandle = lua_touserdatatagged(state, -1, TAG_INSTANCE);
 		lua_pushvalue(state, -1);
 		lua_setfield(state, LUA_REGISTRYINDEX, "engine.workspace");
 		lua_setglobal(state, "workspace");

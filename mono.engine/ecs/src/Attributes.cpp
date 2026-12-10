@@ -50,23 +50,27 @@ namespace engine::ecs {
 	}
 
 	bool GetAttribute(const Store &store, Entity instance, core::Name name, AttributeValue &out) {
+		const AttributeValue *found = FindAttribute(store, instance, name);
+		if (found == nullptr) {
+			return false;
+		}
+		out = *found;
+		return true;
+	}
+
+	const AttributeValue *FindAttribute(const Store &store, Entity instance, core::Name name) {
 		const AttributeTable *table = TableOf(store);
 		if (table == nullptr || !name.IsValid()) {
-			return false;
+			return nullptr;
 		}
 
 		const auto entity = table->Entities.find(instance.Id);
 		if (entity == table->Entities.end()) {
-			return false;
+			return nullptr;
 		}
 
 		const auto found = entity->second.find(name.Id());
-		if (found == entity->second.end()) {
-			return false;
-		}
-
-		out = found->second;
-		return true;
+		return found == entity->second.end() ? nullptr : &found->second;
 	}
 
 	bool AnyAttributeNamed(const Store &store, core::Name name) {

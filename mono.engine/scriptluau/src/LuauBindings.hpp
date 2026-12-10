@@ -88,10 +88,18 @@ namespace engine::script {
 		struct Binding {
 			lua_CFunction Function = nullptr;
 			std::string Name;
+			// Time spent in this binding since the last `FlushBindingRecords`,
+			// in nanoseconds and in `BindingTicks`, and whether it is listed in
+			// `PendingBindings`.
+			uint64_t PendingNanoseconds = 0;
+			uint64_t PendingTicks = 0;
+			bool Pending = false;
 		};
 
 		// One record per distinct (function, name) this VM installed.
 		std::vector<std::unique_ptr<Binding>> Bindings;
+		// Bindings called since the last `FlushBindingRecords`, in first-call order.
+		std::vector<Binding *> PendingBindings;
 		// Bindings by name, so a method pushed on every `__index` reuses its record.
 		std::unordered_multimap<std::string, Binding *> BindingsByName;
 
@@ -213,6 +221,19 @@ namespace engine::script {
 			}
 		};
 		std::unordered_map<std::string, HostRole, SourceHash, std::equal_to<>> SourceRoles;
+		// The `SourceRoles` entry `ExecutionRole` found last, and the chunk name
+		// pointer it was found for. Every instance method asks for the role, and
+		// in a scene of one script cloned many times the answer repeats.
+		// Checked by text as well as by pointer, since a collected name's
+		// address can come back holding another.
+		const char *LastRoleSource = nullptr;
+		const std::pair<const std::string, HostRole> *LastRole = nullptr;
+
+		// The `workspace` userdata, which `CheckInstance` re-resolves, and the
+		// registry ref of the shared instance method table. Read on every
+		// instance member access, so held here rather than looked up by name.
+		const void *WorkspaceHandle = nullptr;
+		int InstanceMethodsRef = LUA_NOREF;
 
 		// Modules part way through evaluating, innermost last.
 		//
@@ -247,6 +268,15 @@ namespace engine::script {
 		std::unordered_map<CallbackRef, RetainedValue> RetainedValues;
 		CallbackRef NextRetainedValue = 0;
 		std::unordered_map<lua_State *, ecs::Entity> ThreadSources;
+		// A sandboxed thread a signal connection runs on, held alive by its
+		// registry ref. `IdleThreads` are the ones a connection ran to
+		// completion on, for the next connection to run on. See
+		// `AcquireHandlerThread`.
+		struct HandlerThread {
+			lua_State *Thread = nullptr;
+			int Registry = LUA_NOREF;
+		};
+		std::vector<HandlerThread> IdleThreads;
 		// Failures `ReportFailedThread` logged this beat, so the host does not
 		// log the one it is handed a second time.
 		std::unordered_set<std::string> LoggedFailures;
@@ -430,6 +460,22 @@ namespace engine::script {
 	// @return `true` when something will resume it.
 	bool ThreadIsScheduled(LuauContext &context, lua_State *thread);
 
+	// A sandboxed thread for one signal connection to run on, owned by
+	// `source`: an idle one a previous connection finished on, or a new one.
+	// The thread is anchored by its registry ref, not by `state`'s stack.
+	// Every acquire is paired with `ReleaseHandlerThread` once the resume
+	// returns.
+	//
+	// Reused because a heartbeat runs every connection every tick, and a new
+	// thread with its own sandbox table per connection was most of the cost
+	// of dispatch, and of the collector's work after it.
+	LuauContext::HandlerThread AcquireHandlerThread(lua_State *state, ecs::Entity source);
+
+	// Hands a handler thread back after its resume returned `status`. One that
+	// finished cleanly and is not scheduled to resume goes back to the idle
+	// list; one that yielded or failed is let go, and its ref with it.
+	void ReleaseHandlerThread(lua_State *state, LuauContext::HandlerThread handler, int status);
+
 	// The context bound to a state.
 	//
 	// @param state The VM, or one of its threads.
@@ -462,8 +508,19 @@ namespace engine::script {
 	//
 	// The wrapper records only normal returns. Luau errors and coroutine yields
 	// leave through non-local control flow, so a C++ scope would not be closed
-	// safely on those paths.
+	// safely on those paths. For the frame graph it adds the call's time to the
+	// binding's pending total, which `FlushBindingRecords` turns into one span.
 	int InvokeProfiledBinding(lua_State *state);
+
+	// Records one frame graph span per binding called since the last flush,
+	// holding all of that binding's calls, as a child of the span open now.
+	//
+	// A span per call cost more than most bindings it measured: a heartbeat
+	// calling a few bindings from each of thousands of connections spent a
+	// fifth of its time recording them. Each runtime entry flushes before it
+	// returns, and `Heartbeat` after each of its steps, so a binding's time
+	// lands under the step that called it.
+	void FlushBindingRecords(LuauContext &context);
 
 	// Enables a VM step callback for one resume when either the debugger or the
 	// source profiler needs it, then closes the profile interval afterwards.

@@ -178,6 +178,14 @@ namespace engine::ecs {
 	// @return `false` when the instance has no such attribute.
 	bool GetAttribute(const Store &store, Entity instance, core::Name name, AttributeValue &out);
 
+	// Finds one attribute without copying it. An `AttributeValue` is several
+	// hundred bytes, so a caller that only reads the value (a script's
+	// `GetAttribute`) uses this rather than `GetAttribute`.
+	//
+	// @return The stored value, or null when the instance has no such
+	//         attribute. Valid until the table is next written.
+	const AttributeValue *FindAttribute(const Store &store, Entity instance, core::Name name);
+
 	// Whether any instance carries an attribute called `name`. Walks only the
 	// instances that have attributes, so a caller about to look `name` up on
 	// every drawn instance can skip all of them when nothing has it.
