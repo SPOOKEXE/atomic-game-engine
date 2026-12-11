@@ -8,6 +8,7 @@
 #include <engine/testing/Suite.hpp>
 #include <engine/world/Universe.hpp>
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
@@ -519,6 +520,31 @@ TEST_CASE("an idle world ticks at its idle rate", "[world]") {
 
 	// Not zero: crops grow and timers expire whether or not anyone is watching.
 	REQUIRE(universe.StatisticsOf(id).Ticks == 6);
+}
+
+TEST_CASE("the next tick is due when the soonest ticking world owes one", "[world]") {
+	Universe universe;
+	CHECK(universe.SecondsUntilNextTick() == std::numeric_limits<double>::infinity());
+
+	const WorldId fast = universe.Create(Named("world.next.fast", 50.0));
+	WorldSettings slowSettings = Named("world.next.slow", 10.0);
+	slowSettings.IdleTickRate = 2.0;
+	const WorldId slow = universe.Create(slowSettings);
+	CHECK(universe.SecondsUntilNextTick() == Catch::Approx(0.02));
+
+	// Each world keeps its own phase: the fast one ticked at 0.02 and is next
+	// due at 0.04, while the slow one is due at 0.1.
+	universe.Tick(0.03f);
+	CHECK(universe.SecondsUntilNextTick() == Catch::Approx(0.01).margin(1e-6));
+
+	// Only worlds that tick here count: a suspended world never does, and an
+	// idle one counts at its idle rate.
+	universe.SetState(fast, WorldState::Suspended);
+	CHECK(universe.SecondsUntilNextTick() == Catch::Approx(0.07).margin(1e-6));
+	universe.SetState(slow, WorldState::Idle);
+	CHECK(universe.SecondsUntilNextTick() == Catch::Approx(0.47).margin(1e-6));
+	universe.SetState(slow, WorldState::Suspended);
+	CHECK(universe.SecondsUntilNextTick() == std::numeric_limits<double>::infinity());
 }
 
 TEST_CASE("catch-up is capped rather than unbounded", "[world]") {

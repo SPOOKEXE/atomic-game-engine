@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <exception>
+#include <limits>
 
 namespace engine::world {
 
@@ -57,6 +58,18 @@ namespace engine::world {
 		// world that cannot keep up with its own rate.
 		Stats.DroppedTicks = Timestep.Dropped();
 		return owed;
+	}
+
+	double World::SecondsUntilTick() const {
+		if (State_ == WorldState::Suspended || State_ == WorldState::Faulted ||
+			State_ == WorldState::Remote) {
+			return std::numeric_limits<double>::infinity();
+		}
+		// A copy, because `Owed` applies the state's rate before it advances
+		// and a state changed since the last tick has not reached `Timestep`.
+		core::FixedTimestep next = Timestep;
+		next.SetRate(State_ == WorldState::Idle ? Settings_.IdleTickRate : Settings_.TickRate);
+		return next.SecondsUntilTick();
 	}
 
 	void World::PrepareTick(bool firstInBatch) {

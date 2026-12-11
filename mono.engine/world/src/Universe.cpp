@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <limits>
 
 namespace engine::world {
 
@@ -593,6 +594,14 @@ namespace engine::world {
 	WorldStatistics Universe::StatisticsOf(WorldId id) const {
 		const World *world = Reach(id);
 		return world == nullptr ? WorldStatistics{} : world->Statistics();
+	}
+
+	double Universe::SecondsUntilNextTick() const {
+		double soonest = std::numeric_limits<double>::infinity();
+		for (const auto &world : Registry) {
+			if (world != nullptr) soonest = std::min(soonest, world->SecondsUntilTick());
+		}
+		return soonest;
 	}
 
 	void Universe::SetMode(ExecutionMode mode) {

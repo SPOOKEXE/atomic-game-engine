@@ -76,6 +76,14 @@ namespace engine::core {
 		return static_cast<float>(std::clamp(Accumulator / delta, 0.0, 1.0));
 	}
 
+	double FixedTimestep::SecondsUntilTick() const {
+		// Owed by the same test Advance() makes, so the two never disagree
+		// about whether a tick is due now.
+		const double delta = 1.0 / TicksPerSecond;
+		if (std::floor(Accumulator / delta) >= 1.0) return 0.0;
+		return delta - Accumulator;
+	}
+
 	FixedTimestep::State FixedTimestep::Capture() const {
 		return State{TicksPerSecond, Accumulator, Ticks, DroppedTicks};
 	}

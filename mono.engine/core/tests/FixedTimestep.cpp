@@ -140,6 +140,27 @@ TEST_CASE("alpha is where the render sits between ticks and stays in range", "[t
 	}
 }
 
+TEST_CASE("SecondsUntilTick is the frame time left before Advance owes a tick", "[timestep]") {
+	FixedTimestep timestep(50.0);
+	CHECK(timestep.SecondsUntilTick() == Approx(0.02));
+
+	CHECK(timestep.Advance(0.015f) == 0);
+	CHECK(timestep.SecondsUntilTick() == Approx(0.005).margin(1e-6));
+
+	// Feeding the reported wait, past float rounding, makes the tick owed.
+	CHECK(timestep.Advance(static_cast<float>(timestep.SecondsUntilTick() + 1e-6)) == 1);
+	CHECK(timestep.SecondsUntilTick() == Approx(0.02).margin(1e-5));
+
+	// A rate change moves the deadline at once, and an owed tick waits for nothing.
+	timestep.SetRate(200.0);
+	CHECK(timestep.SecondsUntilTick() == Approx(0.005).margin(1e-5));
+	timestep.SetRate(50.0);
+	CHECK(timestep.Advance(0.019f) == 0);
+	timestep.SetRate(100.0);
+	CHECK(timestep.SecondsUntilTick() == 0.0);
+	CHECK(timestep.Advance(0.0f) == 1);
+}
+
 TEST_CASE("changing the rate keeps the accumulated time", "[timestep]") {
 	FixedTimestep timestep(60.0);
 	timestep.Advance(1.0f / 120.0f);

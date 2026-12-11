@@ -488,6 +488,18 @@ namespace engine::world {
 		// @return The statistics, or an empty record for an unknown world.
 		WorldStatistics StatisticsOf(WorldId id) const;
 
+		// Frame seconds until the next `Tick` would run a world: the least
+		// `World::SecondsUntilTick` across the worlds held here, idle ones at
+		// their idle rate. Zero when one is owed now; infinity when none would
+		// tick. A loop that calls `Tick` sleeps until then instead of polling.
+		// It counts the frame time `Tick` accumulates, so the deadline is this
+		// long after the moment the last `frameSeconds` was measured, not
+		// after the tick returned.
+		//
+		// @return Seconds, zero or more.
+		// @since v0.26
+		double SecondsUntilNextTick() const;
+
 		// Moves a world between Active, Idle and Suspended.
 		//
 		// Queued to the barrier when called from inside a tick.
