@@ -523,7 +523,39 @@ namespace engine::render {
 		return bytes;
 	}
 
-	inline SDL_GPUTextureFormat DeviceFormat(graph::ResourceFormat format) {
+	// The one depth format every depth texture and every pipeline depth target
+	// uses, chosen once at startup. Stored in `Impl::DepthFormat`.
+	//
+	// Most precision first. The shadow pass compares depths across a whole
+	// scene, so the extra bits are worth asking for, and D16_UNORM is the
+	// fallback rather than the preference because a sixteen-bit shadow map
+	// stair-steps on a large world. No pass reads or tests stencil, so no
+	// stencil format is asked for: AMD Vulkan drivers expose no
+	// D24_UNORM_S8_UINT, and the depth formats below exist everywhere.
+	//
+	// @param supports Whether the device accepts a format as a sampled depth
+	// target.
+	// @return D32_FLOAT, else D24_UNORM, else D16_UNORM, which SDL guarantees.
+	template <typename Supports> SDL_GPUTextureFormat ChooseDepthFormat(Supports &&supports) {
+		if (supports(SDL_GPU_TEXTUREFORMAT_D32_FLOAT)) {
+			return SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+		}
+		if (supports(SDL_GPU_TEXTUREFORMAT_D24_UNORM)) {
+			return SDL_GPU_TEXTUREFORMAT_D24_UNORM;
+		}
+		return SDL_GPU_TEXTUREFORMAT_D16_UNORM;
+	}
+
+	// The device format the renderer allocates a graph format in.
+	//
+	// `D24S8` is the scene depth a graph declares, so it allocates in
+	// `sceneDepth`, the renderer's `ChooseDepthFormat` result, and matches the
+	// pipelines that draw into it on every device.
+	//
+	// @param format The graph format.
+	// @param sceneDepth The renderer's chosen depth format.
+	// @return The SDL format, or `SDL_GPU_TEXTUREFORMAT_INVALID` for none.
+	inline SDL_GPUTextureFormat DeviceFormat(graph::ResourceFormat format, SDL_GPUTextureFormat sceneDepth) {
 		switch (format) {
 		case graph::ResourceFormat::R8:
 			return SDL_GPU_TEXTUREFORMAT_R8_UNORM;
@@ -552,7 +584,7 @@ namespace engine::render {
 		case graph::ResourceFormat::RG32F:
 			return SDL_GPU_TEXTUREFORMAT_R32G32_FLOAT;
 		case graph::ResourceFormat::D24S8:
-			return SDL_GPU_TEXTUREFORMAT_D24_UNORM_S8_UINT;
+			return sceneDepth;
 		case graph::ResourceFormat::D32F:
 			return SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
 		case graph::ResourceFormat::BC1_SRGB:

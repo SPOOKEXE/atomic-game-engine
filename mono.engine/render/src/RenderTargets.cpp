@@ -958,7 +958,8 @@ namespace engine::render {
 		if (desc->External && desc->Lifetime == graph::ResourceLifetime::External && !presentationImage) {
 			return {};
 		}
-		const SDL_GPUTextureFormat format = presentationImage ? ColourFormat() : DeviceFormat(desc->Format);
+		const SDL_GPUTextureFormat format =
+			presentationImage ? ColourFormat() : DeviceFormat(desc->Format, DepthFormat);
 		if (format == SDL_GPU_TEXTUREFORMAT_INVALID) {
 			ENGINE_WARN("graph resource '{}' uses a format the renderer cannot allocate", desc->Name.Text());
 			return {};

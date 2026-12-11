@@ -86,7 +86,14 @@ namespace engine::render {
 				   format == graph::ResourceFormat::BC5 || format == graph::ResourceFormat::BC7_SRGB;
 		}
 
-		DeviceCaps ProbeCapabilities(SDL_GPUDevice *device, const ShaderBinary &binary, bool hasTimestamps) {
+		// @param sceneDepth The renderer's chosen depth format, which the graph's
+		// `D24S8` allocates in. See `DeviceFormat`.
+		DeviceCaps ProbeCapabilities(
+			SDL_GPUDevice *device,
+			const ShaderBinary &binary,
+			bool hasTimestamps,
+			SDL_GPUTextureFormat sceneDepth
+		) {
 			DeviceCaps caps;
 			if (device == nullptr) {
 				return caps;
@@ -109,7 +116,10 @@ namespace engine::render {
 														  SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ |
 														  SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
 			caps.HasStorageTextures = SDL_GPUTextureSupportsFormat(
-				device, DeviceFormat(graph::ResourceFormat::R32F), SDL_GPU_TEXTURETYPE_2D, storageUsage
+				device,
+				DeviceFormat(graph::ResourceFormat::R32F, sceneDepth),
+				SDL_GPU_TEXTURETYPE_2D,
+				storageUsage
 			);
 
 			for (uint8_t value = static_cast<uint8_t>(graph::ResourceFormat::R8);
@@ -123,7 +133,7 @@ namespace engine::render {
 					usage |= SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
 				}
 				if (SDL_GPUTextureSupportsFormat(
-						device, DeviceFormat(format), SDL_GPU_TEXTURETYPE_2D, usage
+						device, DeviceFormat(format, sceneDepth), SDL_GPU_TEXTURETYPE_2D, usage
 					)) {
 					caps.Formats.push_back(format);
 				}
@@ -831,7 +841,25 @@ namespace engine::render {
 		if (hasTimestamps) {
 			(void)State->SurfaceVisibility.Probe(State->Timestamps);
 		}
-		State->Caps = ProbeCapabilities(State->Device, State->Binary, hasTimestamps);
+		// **Before the capability probe and the pipelines, because both name
+		// the format too.** A pipeline built against one depth format and bound
+		// beside a texture in another is a validation error at bind time, and
+		// the probe answers for the graph's scene depth in this format. See
+		// `Impl::DepthFormat`.
+		//
+		// **Both usages, because one format serves both kinds of depth
+		// texture.** The viewport's buffer is only ever a target, but the
+		// shadow map is sampled as well, and a second format for the shadow map
+		// would be a second thing that has to agree with the shadow pipeline.
+		State->DepthFormat = ChooseDepthFormat([&](SDL_GPUTextureFormat format) {
+			return SDL_GPUTextureSupportsFormat(
+				State->Device,
+				format,
+				SDL_GPU_TEXTURETYPE_2D,
+				SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER
+			);
+		});
+		State->Caps = ProbeCapabilities(State->Device, State->Binary, hasTimestamps, State->DepthFormat);
 		if (State->GpuQueues.Initialise(State->Device)) {
 			const auto *queues = State->GpuQueues.Api();
 			const char *mode = std::getenv("MONO_GPU_QUEUES");
@@ -847,39 +875,6 @@ namespace engine::render {
 				return false;
 			}
 			installed.Live = true;
-		}
-
-		// **Before the pipelines, because they name the format too.** A pipeline
-		// built against one depth format and bound beside a texture in another
-		// is a validation error at bind time. See `Impl::DepthFormat`.
-		{
-			// **Both usages, because one format serves both kinds of depth
-			// texture.** The viewport's buffer is only ever a target, but the
-			// shadow map is sampled as well - and a second format for the shadow
-			// map would be a second thing that has to agree with the shadow
-			// pipeline. Asking for the intersection once is cheaper than keeping
-			// two in step.
-			const auto supports = [&](SDL_GPUTextureFormat format) {
-				return SDL_GPUTextureSupportsFormat(
-					State->Device,
-					format,
-					SDL_GPU_TEXTURETYPE_2D,
-					SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER
-				);
-			};
-
-			// Most precision first. The shadow pass compares depths across a
-			// whole scene, so the extra bits are worth asking for - and
-			// D16_UNORM is the fallback rather than the preference because a
-			// sixteen-bit shadow map stair-steps on a large world.
-			if (supports(SDL_GPU_TEXTUREFORMAT_D32_FLOAT)) {
-				State->DepthFormat = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
-			} else if (supports(SDL_GPU_TEXTUREFORMAT_D24_UNORM)) {
-				State->DepthFormat = SDL_GPU_TEXTUREFORMAT_D24_UNORM;
-			} else {
-				// Guaranteed by SDL, so there is no third case to handle.
-				State->DepthFormat = SDL_GPU_TEXTUREFORMAT_D16_UNORM;
-			}
 		}
 
 		SDL_GPUSamplerCreateInfo sampler{};

@@ -1516,7 +1516,8 @@ namespace engine::render {
 		const auto *desc = Pipeline->Graph.FindResourceDesc(target);
 		uint32_t width = 0, height = 0;
 		desc->Resolve(SceneWidth, SceneHeight, width, height);
-		if (image.Width != width || image.Height != height || image.Format != DeviceFormat(desc->Format))
+		if (image.Width != width || image.Height != height ||
+			image.Format != DeviceFormat(desc->Format, State->DepthFormat))
 			return false;
 
 		const auto fixedOutput = FixedTexture(desc->Name, Request.TargetSlot);

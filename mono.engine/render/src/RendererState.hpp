@@ -2451,7 +2451,8 @@ namespace engine::render {
 			float captureCorner = 0.0f
 		);
 
-		// Chosen once so pipelines and depth textures use one supported format.
+		// Chosen once by `ChooseDepthFormat` so pipelines and depth textures,
+		// including the graph's `D24S8` resources, use one supported format.
 		SDL_GPUTextureFormat DepthFormat = SDL_GPU_TEXTUREFORMAT_D16_UNORM;
 
 		SDL_GPUTexture *DepthTexture = nullptr;
