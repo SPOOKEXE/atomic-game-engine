@@ -1012,10 +1012,41 @@ namespace engine::scene {
 		return FindSpawn(store, ecs::NULL_ENTITY);
 	}
 
-	CFrame FindSpawn(const ecs::Store &store, ecs::Entity player) {
+	namespace {
+		// The top of the highest solid part over the world origin, or the origin
+		// when nothing solid is there.
+		//
+		// Bounds rather than a ray, because `physics` is above this module, and
+		// the same world box the broad phase uses. A trigger is not solid, so a
+		// pickup zone over the origin does not lift anybody onto nothing.
+		CFrame AboveOrigin(const ecs::Store &store, ecs::Entity workspace) {
+			bool found = false;
+			float top = 0.0f;
+			store.EachDescendant(workspace, [&](ecs::Entity candidate) {
+				const Collider *collider = store.Get<Collider>(candidate);
+				const Transform *placement = store.Get<Transform>(candidate);
+				const Bounds *bounds = store.Get<Bounds>(candidate);
+				if (collider == nullptr || collider->Trigger || placement == nullptr || bounds == nullptr) {
+					return;
+				}
+				const core::AABB box = core::OrientedBoxBounds(placement->Frame, bounds->HalfExtent);
+				if (box.Minimum.X > 0.0f || box.Maximum.X < 0.0f || box.Minimum.Z > 0.0f ||
+					box.Maximum.Z < 0.0f) {
+					return;
+				}
+				if (!found || box.Maximum.Y > top) {
+					top = box.Maximum.Y;
+					found = true;
+				}
+			});
+			return CFrame(Vector3{0.0f, top, 0.0f});
+		}
+	}
+
+	ecs::Entity SpawnFor(const ecs::Store &store, ecs::Entity player) {
 		const ecs::Entity workspace = WorkspaceOf(store);
 		if (workspace == ecs::NULL_ENTITY) {
-			return {};
+			return ecs::NULL_ENTITY;
 		}
 
 		const Team *side = store.Get<Team>(TeamOf(store, player));
@@ -1078,31 +1109,46 @@ namespace engine::scene {
 		const ecs::Entity spawn = forced != ecs::NULL_ENTITY ? forced
 								  : own != ecs::NULL_ENTITY	 ? own
 															 : neutral;
+		if (spawn != ecs::NULL_ENTITY) {
+			// Which of the three rules won is what answers "why did I spawn over
+			// there", and it is decided over the whole tree with nothing recorded.
+			ENGINE_DEBUG(
+				"spawn {} chosen by the {} rule",
+				spawn.Id,
+				forced != ecs::NULL_ENTITY ? "forced"
+				: own != ecs::NULL_ENTITY  ? "own-team"
+										   : "neutral"
+			);
+		}
+		return spawn;
+	}
+
+	CFrame FindSpawn(const ecs::Store &store, ecs::Entity player) {
+		const ecs::Entity workspace = WorkspaceOf(store);
+		if (workspace == ecs::NULL_ENTITY) {
+			return {};
+		}
+
+		const ecs::Entity spawn = SpawnFor(store, player);
 		if (spawn == ecs::NULL_ENTITY) {
-			// **An identity `CFrame`, which is the world origin.** A character
-			// standing at (0,0,0) because no pad was found looks exactly like
-			// one that was deliberately spawned there.
+			// **On top of whatever stands over the origin, not inside it.** A
+			// scene with no pad, such as a physics demo, often has geometry
+			// there, and a character put at (0,0,0) starts inside it.
 			// Rate-limited: a world with no pads at all spawns everybody here,
 			// and a respawn wave would otherwise be one line per player.
-			ENGINE_WARN_EVERY(5.0, "no enabled spawn found for a player; spawning at the world origin");
-			return {};
+			ENGINE_WARN_EVERY(
+				5.0, "no enabled spawn found for a player; spawning on the highest part over the world origin"
+			);
+			return AboveOrigin(store, workspace);
 		}
 
 		const Transform *placement = store.Get<Transform>(spawn);
 		if (placement == nullptr) {
-			ENGINE_WARN("the chosen spawn has no Transform; spawning at the world origin");
-			return {};
+			ENGINE_WARN(
+				"the chosen spawn has no Transform; spawning on the highest part over the world origin"
+			);
+			return AboveOrigin(store, workspace);
 		}
-
-		// Which of the three rules won is what answers "why did I spawn over
-		// there", and it is decided over the whole tree with nothing recorded.
-		ENGINE_DEBUG(
-			"spawn {} chosen by the {} rule",
-			spawn.Id,
-			forced != ecs::NULL_ENTITY ? "forced"
-			: own != ecs::NULL_ENTITY  ? "own-team"
-									   : "neutral"
-		);
 
 		// **The top face, so a character stands on the pad rather than in it.**
 		// A spawn with no `Bounds` is a bare point in space and is taken as it

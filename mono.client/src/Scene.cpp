@@ -903,7 +903,7 @@ namespace client {
 		if (store.Has<FallbackCameraMarker>(camera)) {
 			store.SetResource(
 				FallbackCameraState{
-					engine::scene::FindSpawn(store).Position != Vector3::Zero,
+					engine::scene::SpawnFor(store, engine::ecs::NULL_ENTITY) != engine::ecs::NULL_ENTITY,
 				}
 			);
 			scheduler.Add("move-camera", Phase::Simulation, MoveCamera);
@@ -984,7 +984,7 @@ namespace client {
 		store.SetResource(live);
 		store.SetResource(
 			FallbackCameraState{
-				engine::scene::FindSpawn(store).Position != Vector3::Zero,
+				engine::scene::SpawnFor(store, engine::ecs::NULL_ENTITY) != engine::ecs::NULL_ENTITY,
 			}
 		);
 

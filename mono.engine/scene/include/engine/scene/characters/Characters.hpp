@@ -603,8 +603,9 @@ namespace engine::scene {
 
 	// Where a character should be put when nobody has said.
 	//
-	// **The first neutral `SpawnLocation` under `Workspace`, and the origin
-	// otherwise.** This used to say that a spawn was a part *named*
+	// **The first neutral `SpawnLocation` under `Workspace`, and otherwise the
+	// top of the highest solid part over the world origin**, or the origin
+	// itself when nothing solid is there. This used to say that a spawn was a part *named*
 	// `SpawnLocation` and that inventing the class before teams existed would
 	// have been a class with a footnote. Teams exist - `Teams.hpp` - so the
 	// class does too, and the name still resolves: a plain `Part` wearing it is
@@ -643,6 +644,17 @@ namespace engine::scene {
 	// @return Where to stand them.
 	// @since v0.15
 	core::CFrame FindSpawn(const ecs::Store &store, ecs::Entity player);
+
+	// The spawn `FindSpawn` would stand somebody on, by the same rules.
+	//
+	// For a caller asking whether the world has a spawn at all, which a frame
+	// cannot answer: with no pad, `FindSpawn` still returns somewhere to stand.
+	//
+	// @param store  The world.
+	// @param player The `Player` about to be spawned, or a null entity.
+	// @return The chosen `SpawnLocation`, or a null entity when there is none.
+	// @since v0.26
+	ecs::Entity SpawnFor(const ecs::Store &store, ecs::Entity player);
 
 	// Where a limb sits in its root's frame: the bone's current frame in the
 	// root (`Rest * Transform` up the bone chain) times `Offset`, or `Offset`

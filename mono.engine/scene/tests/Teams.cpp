@@ -148,6 +148,39 @@ TEST_CASE("a SpawnLocation class stands a character exactly where the named part
 	CHECK(classed.Position.Z == Approx(named.Position.Z));
 }
 
+TEST_CASE("with no spawn a player stands on the highest solid part over the origin", "[scene][teams]") {
+	World world;
+	Store &store = world.Store_;
+	const auto block = [&](const Vector3 &where, const Vector3 &size) {
+		PartDesc desc;
+		desc.Frame = CFrame(where);
+		desc.Size = size;
+		desc.Simulated = false;
+		const Entity part = MakePart(store, desc);
+		REQUIRE(part != NULL_ENTITY);
+		store.SetParent(part, WorkspaceOf(store));
+		return part;
+	};
+
+	// An empty world has nothing to stand on, so the origin is the answer.
+	CHECK(FindSpawn(store).Position.Y == Approx(0.0f));
+
+	// A floor, a block over the origin, a taller tower beside it and a
+	// trigger above everything: the block's top face is the one to stand on.
+	block(Vector3{0.0f, -1.0f, 0.0f}, Vector3{64.0f, 2.0f, 64.0f});
+	block(Vector3{0.5f, 10.0f, -0.5f}, Vector3{2.0f, 2.0f, 2.0f});
+	block(Vector3{20.0f, 50.0f, 0.0f}, Vector3{4.0f, 100.0f, 4.0f});
+	const Entity zone = block(Vector3{0.0f, 40.0f, 0.0f}, Vector3{8.0f, 2.0f, 8.0f});
+	REQUIRE(store.GetMutable<engine::scene::Collider>(zone) != nullptr);
+	store.GetMutable<engine::scene::Collider>(zone)->Trigger = true;
+
+	const CFrame spawn = FindSpawn(store);
+	CHECK(spawn.Position.X == Approx(0.0f));
+	CHECK(spawn.Position.Y == Approx(11.0f));
+	CHECK(spawn.Position.Z == Approx(0.0f));
+	CHECK(engine::scene::SpawnFor(store, NULL_ENTITY) == NULL_ENTITY);
+}
+
 TEST_CASE("a player on no team spawns on a neutral pad, and a disabled pad takes nobody", "[scene][teams]") {
 	World world;
 	Store &store = world.Store_;
