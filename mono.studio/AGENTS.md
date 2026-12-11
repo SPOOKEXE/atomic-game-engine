@@ -94,8 +94,10 @@ Two rules keep it honest, and both are in `Commands.hpp`:
   restore has already discarded.
 - **`Forget(world)` on `EndRun`**, because a scene *can* be edited while it runs
   - the gizmo and the explorer both work during a play test, deliberately - and
-  those commands are not merely stale but unreversible, since the restore gives
-  every instance a new handle.
+  those commands are not merely stale but unreversible, since the restore puts
+  the scene back as it was before the run: an instance alive at Stop keeps its
+  handle, but one created during the run is gone and one destroyed during it
+  comes back under a new handle.
 
 The History panel is a reader over the two stacks. Walking to a point in it is
 repeated `Undo`/`Redo` rather than a second way to move the log.
