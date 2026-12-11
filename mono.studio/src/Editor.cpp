@@ -116,6 +116,7 @@
 #include <studio/Presentation.hpp>
 #include <studio/RojoSync.hpp>
 #include <studio/TeamCreate.hpp>
+#include <studio/Termination.hpp>
 #include <studio/Widgets.hpp>
 #include <unordered_map>
 #include <unordered_set>
@@ -1707,6 +1708,22 @@ namespace studio {
 		// Once, from the flag the loop set. See `sawInput`.
 		if (sawInput) {
 			LastInputSeconds = engine::core::Clock::Seconds();
+		}
+
+		// **A signal stops the editor without the unsaved-changes prompt.** It
+		// comes from a terminal or a process manager, with nobody at the window
+		// to answer, and a prompt nobody answers is an editor that ignores
+		// `kill`. See `studio/Termination.hpp`. Studio has no autosave, so the
+		// log says when work is discarded.
+		if (const int signal = TakeTerminationSignal(); signal != 0) {
+			if (HasUnsavedChanges())
+				ENGINE_WARN(
+					"{}: closing without saving; unsaved changes are discarded", TerminationSignalName(signal)
+				);
+			else
+				ENGINE_INFO("{}: closing", TerminationSignalName(signal));
+			QuitRequested = false;
+			Running = false;
 		}
 	}
 

@@ -23,6 +23,7 @@
 #include <studio/Config.hpp>
 #include <studio/Editor.hpp>
 #include <studio/RobloxImport.hpp>
+#include <studio/Termination.hpp>
 
 int main(int argc, char **argv) {
 	if (engine::script::ComputeWorkerRequested(argc, argv)) {
@@ -376,6 +377,9 @@ int main(int argc, char **argv) {
 	if (auto assets = arguments.Get("override-assets-directory")) {
 		options.Assets = std::filesystem::path(*assets);
 	}
+
+	// Before `Initialise` calls `SDL_Init`, so SDL keeps its hands off them.
+	studio::InstallTerminationHandlers();
 
 	studio::Editor editor;
 	if (!editor.Initialise(options)) {

@@ -45,6 +45,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <csignal>
 #include <fstream>
 #include <functional>
 #include <imgui.h>
@@ -63,6 +64,7 @@
 #include <studio/PlayLink.hpp>
 #include <studio/Plugins.hpp>
 #include <studio/RenderPipelineGraph.hpp>
+#include <studio/Termination.hpp>
 #include <utility>
 #include <vector>
 
@@ -7143,6 +7145,34 @@ TEST_CASE("quitting asks before discarding work and waits for open dialogs", "[s
 		CHECK(studio::ToolsProbe::PendingDiscard(editor));
 		CHECK(studio::ToolsProbe::IsRunning(editor));
 		studio::ToolsProbe::SetRunning(editor, false);
+	}
+
+	SECTION("a termination signal quits without asking") {
+		Context context;
+		TemporaryConfig config;
+		REQUIRE(SDL_Init(SDL_INIT_EVENTS));
+		// Whatever the test runner had on the two signals comes back after.
+		struct SignalsLifetime {
+			void (*Interrupt)(int) = std::signal(SIGINT, SIG_DFL);
+			void (*Terminate)(int) = std::signal(SIGTERM, SIG_DFL);
+			~SignalsLifetime() {
+				SDL_QuitSubSystem(SDL_INIT_EVENTS);
+				std::signal(SIGINT, Interrupt);
+				std::signal(SIGTERM, Terminate);
+			}
+		} signals;
+		studio::InstallTerminationHandlers();
+		studio::Editor editor;
+		studio::ToolsProbe::PrepareUnsavedGame(editor);
+		studio::ToolsProbe::SetRunning(editor, true);
+		REQUIRE(std::raise(SIGTERM) == 0);
+		studio::ToolsProbe::PumpInput(editor);
+		ImGui::NewFrame();
+		studio::ToolsProbe::DrawDialogs(editor);
+		ImGui::Render();
+		CHECK_FALSE(studio::ToolsProbe::PendingDiscard(editor));
+		CHECK_FALSE(studio::ToolsProbe::IsRunning(editor));
+		CHECK(studio::PendingTerminationSignal() == 0);
 	}
 
 	SECTION("main window close asks before discarding work") {

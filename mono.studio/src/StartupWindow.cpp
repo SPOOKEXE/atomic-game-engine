@@ -6,6 +6,7 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <studio/Termination.hpp>
 
 namespace studio {
 	std::string StartupStatus(size_t completed, size_t total, std::string_view shaderName, size_t columns) {
@@ -109,6 +110,9 @@ namespace studio {
 			},
 			this
 		);
+		// SIGINT and SIGTERM are caught by Studio rather than SDL, so they never
+		// reach the filter above as a quit; they cancel startup the same way.
+		Cancelled |= PendingTerminationSignal() != 0;
 		if (Dirty && !Cancelled && !Draw()) Close();
 		return !Cancelled;
 	}
