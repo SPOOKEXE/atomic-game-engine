@@ -70,6 +70,9 @@ namespace studio {
 				existing.Flag = command.Flag;
 				existing.Checked = std::move(command.Checked);
 			}
+			if (existing.Poll == nullptr) {
+				existing.Poll = std::move(command.Poll);
+			}
 			return;
 		}
 		list.push_back(std::move(command));

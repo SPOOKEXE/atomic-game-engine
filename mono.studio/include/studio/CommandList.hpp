@@ -95,8 +95,9 @@ namespace studio {
 	// Appends a command, or merges it into one already listed.
 	//
 	// Two commands are one when they share an id, an `Action` or a flag. The
-	// first listed wins; it takes the later one's flag or check when it had
-	// none, which is how the Statistics action learns its panel is open.
+	// first listed wins; it takes the later one's flag, check or poll when it
+	// had none, which is how the Statistics action learns its panel is open and
+	// a panel toggle learns that its greyed menu row may not run.
 	//
 	// @param list    The list.
 	// @param command The command.

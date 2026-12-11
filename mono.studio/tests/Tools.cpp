@@ -1716,6 +1716,35 @@ TEST_CASE("the view menu and top bar list every panel and binding once", "[studi
 			INFO(row.Menu << " > " << row.Label);
 			CHECK(listed);
 		}
+
+		// A greyed row refuses in the palette too, with its hint as the reason,
+		// even where it merged into a panel toggle. Scripts is greyed until a
+		// script is open, and the palette listed it as ready.
+		const studio::OperatorTable operators;
+		const auto commandFor = [&](const studio::TopbarItem &row) -> const studio::EditorCommand * {
+			for (const studio::EditorCommand &command : commands) {
+				if (command.Id == studio::CommandId(row.Menu, row.Label) ||
+					(row.Toggle != nullptr && command.Flag == row.Toggle))
+					return &command;
+			}
+			return nullptr;
+		};
+		for (const studio::TopbarItem &row : rows) {
+			if (row.Command || row.Draw) continue;
+			const studio::EditorCommand *command = commandFor(row);
+			REQUIRE(command != nullptr);
+			INFO(row.Menu << " > " << row.Label);
+			CHECK(studio::CommandAvailability(*command, operators).Ready == row.Enabled);
+		}
+		const studio::TopbarItem *scripts = find("Windows", "Scripts");
+		REQUIRE(scripts != nullptr);
+		CHECK_FALSE(scripts->Enabled);
+		const studio::EditorCommand *scriptsCommand = commandFor(*scripts);
+		REQUIRE(scriptsCommand != nullptr);
+		CHECK(scriptsCommand->Id == "panel.scripts");
+		const studio::Availability refused = studio::CommandAvailability(*scriptsCommand, operators);
+		CHECK(refused.Reason == "open a script from the Explorer first");
+		CHECK_FALSE(studio::RunCommand(*scriptsCommand, operators));
 	}
 }
 

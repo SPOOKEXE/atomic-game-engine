@@ -393,28 +393,30 @@ namespace studio {
 		// each one has a keybind row and a palette entry. Operator rows are
 		// already listed through their `Action`, and rows that draw a list or a
 		// submenu are not one command. A row whose flag a panel or view toggle
-		// above already holds merges into it.
+		// above already holds merges into it, and a greyed row refuses there
+		// too, with its hint as the reason, so the menu and the palette agree.
 		for (TopbarItem &row : TopbarItems()) {
 			if (row.Command || row.Draw) {
 				continue;
 			}
+			EditorCommand command;
 			if (row.Toggle != nullptr) {
-				AddCommand(
-					commands,
-					FlagCommand(CommandId(row.Menu, row.Label), row.Menu, row.Label, row.Hint, row.Toggle)
-				);
+				command =
+					FlagCommand(CommandId(row.Menu, row.Label), row.Menu, row.Label, row.Hint, row.Toggle);
 			} else if (row.Run) {
-				EditorCommand call;
-				call.Id = CommandId(row.Menu, row.Label);
-				call.Category = row.Menu;
-				call.Name = row.Label;
-				call.Description = row.Hint;
-				call.Run = std::move(row.Run);
-				if (!row.Enabled) {
-					call.Poll = [] { return Availability{false, "not available right now"}; };
-				}
-				AddCommand(commands, std::move(call));
+				command.Id = CommandId(row.Menu, row.Label);
+				command.Category = row.Menu;
+				command.Name = row.Label;
+				command.Description = row.Hint;
+				command.Run = std::move(row.Run);
+			} else {
+				continue;
 			}
+			if (!row.Enabled) {
+				std::string reason = row.Hint[0] != '\0' ? row.Hint : "not available right now";
+				command.Poll = [reason = std::move(reason)] { return Availability::No(reason); };
+			}
+			AddCommand(commands, std::move(command));
 		}
 
 		return commands;
