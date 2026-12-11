@@ -6206,8 +6206,10 @@ namespace studio {
 		// worlds ticking in parallel, a readout naming the wrong one is worse
 		// than no readout.
 		//
-		// Not saved: it follows the mouse and re-establishes itself on the first
-		// click of a session.
+		// Not saved: it follows a left click in a panel, its tab or its title
+		// bar, and re-establishes itself on the first such click of a session.
+		// A right or middle drag steers the panel under the pointer without
+		// moving it. See `SteeredViewport`.
 		size_t FocusedViewport = 0;
 
 		// Whether the keyboard is actually in that viewport right now.
@@ -6234,6 +6236,18 @@ namespace studio {
 		// would overwrite the claim. Reset in `DrawInterface` before any panel
 		// draws. See `FocusedViewport`.
 		bool ViewportClaimed = false;
+
+		// The panel whose camera a right or middle drag is steering this frame,
+		// or `NO_VIEWPORT`.
+		//
+		// **Steering a camera is not choosing what to edit.** A right-drag to
+		// look or a middle-drag to pan works in whichever panel is under the
+		// pointer, and the Explorer, Properties and Components stay on
+		// `FocusedViewport`, so looking around a second panel does not retarget
+		// them or clear the selection. `DriveCamera` drives this panel while the
+		// drag lasts. Reset in `DrawInterface` before any panel draws and set by
+		// the panel whose surface holds the drag.
+		size_t SteeredViewport = NO_VIEWPORT;
 
 		// The world a viewport is showing.
 		//

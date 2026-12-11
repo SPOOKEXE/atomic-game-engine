@@ -66,6 +66,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <filesystem>
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -445,6 +446,61 @@ namespace studio {
 
 		static void DrawInterface(Editor &editor) {
 			editor.DrawInterface();
+		}
+
+		struct SideBySide {
+			WorldId First;
+			WorldId Second;
+			Entity Part;
+		};
+
+		// The main panel on one world and a second panel split beside it on
+		// another, with no other panel open to overlap them, and a part in the
+		// first world to select.
+		static SideBySide PrepareSideBySide(Editor &editor) {
+			editor.Universe = std::make_unique<engine::world::Universe>();
+			const WorldId first = editor.Universe->Create({.Name = engine::core::Name("first")});
+			const WorldId second = editor.Universe->Create({.Name = engine::core::Name("second")});
+			Entity part;
+			editor.Universe->Enter(first, [&](engine::ecs::Store &store) {
+				part = store.CreateInstance(engine::scene::PartClass(), "Part");
+			});
+			editor.Active = first;
+			editor.ShowExplorer = false;
+			editor.ShowWorlds = false;
+			editor.ShowProperties = false;
+			editor.ShowComponents = false;
+			editor.ShowOutput = false;
+			editor.ShowLiveInstances = false;
+			editor.ResizeViewports(1);
+			editor.Extras[0].World = second;
+			editor.Extras[0].Open = true;
+			editor.Extras[0].SplitBeside = 1;
+			return {first, second, part};
+		}
+
+		static size_t Focused(const Editor &editor) {
+			return editor.FocusedViewport;
+		}
+
+		static WorldId SelectionWorld(const Editor &editor) {
+			return editor.SelectionWorld;
+		}
+
+		static const std::vector<Entity> &Selection(const Editor &editor) {
+			return editor.Selection;
+		}
+
+		static void Select(Editor &editor, WorldId world, Entity instance) {
+			editor.Select(world, instance, false);
+		}
+
+		static float SecondYaw(const Editor &editor) {
+			return editor.Extras[0].Yaw;
+		}
+
+		static const char *Identity(Editor &editor, size_t index) {
+			return editor.ViewportIdentity(index);
 		}
 
 		static void ShowScriptOnNextFrame(Editor &editor, bool show) {
@@ -2337,6 +2393,83 @@ namespace {
 		REQUIRE(ImGui::FindWindowByName("###7-42") == ImGui::GetCurrentContext()->NavWindow);
 		CHECK(studio::ViewportCameraProbe::TextBoxText(editor, box).empty());
 		ImGui::Render();
+		studio::Keybinds::SetScope(previousScope);
+	}
+
+	TEST_CASE(
+		"a camera drag in another viewport does not move the inspectors", "[studio][viewports][input]"
+	) {
+		using Probe = studio::ViewportCameraProbe;
+		GuiContext context;
+		ImGuiIO &io = ImGui::GetIO();
+		io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+		io.ConfigInputTrickleEventQueue = false;
+		io.DisplaySize = ImVec2(1280.0f, 720.0f);
+		engine::scene::RegisterSceneClasses();
+		studio::Editor editor;
+		const auto previousScope = studio::Keybinds::CurrentScope();
+		const Probe::SideBySide worlds = Probe::PrepareSideBySide(editor);
+
+		const auto frame = [&] {
+			ImGui::NewFrame();
+			Probe::DrawInterface(editor);
+			ImGui::Render();
+		};
+		for (int settle = 0; settle < 4; ++settle)
+			frame();
+
+		const auto centre = [&](size_t index) {
+			const ImGuiWindow *window = ImGui::FindWindowByName(Probe::Identity(editor, index));
+			REQUIRE(window != nullptr);
+			return window->InnerRect.GetCenter();
+		};
+		const ImVec2 first = centre(0);
+		const ImVec2 second = centre(1);
+		REQUIRE(std::abs(first.x - second.x) > 100.0f);
+
+		// A left click puts the inspectors on the first panel and a part in it
+		// is selected there.
+		io.AddMousePosEvent(first.x, first.y);
+		frame();
+		io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+		frame();
+		io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+		frame();
+		REQUIRE(Probe::Focused(editor) == 0);
+		Probe::Select(editor, worlds.First, worlds.Part);
+		REQUIRE(Probe::SelectionWorld(editor) == worlds.First);
+
+		// Hover, then a right-drag and a middle-drag over the second panel.
+		const float yaw = Probe::SecondYaw(editor);
+		for (const ImGuiMouseButton button : {ImGuiMouseButton_Right, ImGuiMouseButton_Middle}) {
+			for (int step = 0; step <= 8; ++step) {
+				io.AddMousePosEvent(first.x + (second.x - first.x) * static_cast<float>(step) / 8.0f, first.y);
+				frame();
+			}
+			io.AddMouseButtonEvent(button, true);
+			frame();
+			io.AddMousePosEvent(second.x + 40.0f, second.y + 10.0f);
+			frame();
+			io.AddMouseButtonEvent(button, false);
+			frame();
+			io.AddMousePosEvent(second.x, second.y);
+			frame();
+		}
+
+		// The drag turned the second panel's camera and left the inspectors,
+		// their world and the selection on the first.
+		CHECK(Probe::SecondYaw(editor) != yaw);
+		CHECK(Probe::Focused(editor) == 0);
+		CHECK(Probe::SelectionWorld(editor) == worlds.First);
+		CHECK(Probe::Selection(editor) == std::vector<engine::ecs::Entity>{worlds.Part});
+
+		// A left click is still how the second panel is chosen.
+		io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+		frame();
+		io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+		frame();
+		CHECK(Probe::Focused(editor) == 1);
+		CHECK(Probe::SelectionWorld(editor) == worlds.Second);
 		studio::Keybinds::SetScope(previousScope);
 	}
 }

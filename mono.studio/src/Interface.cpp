@@ -496,6 +496,7 @@ namespace studio {
 		// Reset before any panel draws: the claim is a within-frame fact, not
 		// state that carries. See `ViewportClaimed`.
 		ViewportClaimed = false;
+		SteeredViewport = NO_VIEWPORT;
 
 		// Draw lists and rectangles belong to this frame. The rendered camera
 		// belongs to the retained texture and must survive until its next render.
@@ -776,10 +777,14 @@ namespace studio {
 	void Editor::DriveCamera() {
 		// **Selection owns a viewport's input.** Pointer movement may continue a
 		// drag that started in the selected panel, but hovering another panel must
-		// never redirect keyboard, controller, mouse or wheel input into it.
+		// never redirect keyboard, controller, mouse or wheel input into it. The
+		// one exception is a right or middle drag held on another panel's
+		// surface, which steers that panel until it is let go.
 		constexpr size_t NONE = ~size_t{0};
 		size_t target = NONE;
-		if (FocusedIsViewport) {
+		if (SteeredViewport != NO_VIEWPORT && ViewportOpen(SteeredViewport)) {
+			target = SteeredViewport;
+		} else if (FocusedIsViewport) {
 			ViewportState *focused = ExtraAt(FocusedViewport);
 			if (focused == nullptr || focused->Open) {
 				target = FocusedViewport;
@@ -1435,11 +1440,19 @@ namespace studio {
 			// left click picks, and ctrl-click adds - the modifier the explorer
 			// already uses, because two ways to extend one selection is two things
 			// to learn.
+			//
+			// **`NoFocus` and `NoNavFocus`, so a press does not focus the panel by
+			// itself.** imgui focuses a button's window on any button's press and
+			// `ResolveFocusedViewport` follows that focus, so without them a
+			// right-drag to look around another panel would retarget the
+			// inspectors. The left click focuses in the claim below; right and
+			// middle only steer.
 			ImGui::InvisibleButton(
 				"##surface",
 				size,
 				ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight |
-					ImGuiButtonFlags_MouseButtonMiddle
+					ImGuiButtonFlags_MouseButtonMiddle | ImGuiButtonFlags_NoFocus |
+					ImGuiButtonFlags_NoNavFocus
 			);
 
 			// Recorded rather than acted on: picking enters the store, and a panel
@@ -1479,21 +1492,26 @@ namespace studio {
 			// was handed to whatever sat behind it and the camera did not turn.
 			const bool hovered = second ? extra->Hovered : ViewportHovered;
 
-			// **The image is not a button, so a click over it has to be claimed
-			// explicitly** or the panel behind would get it. Right was always
-			// claimed, because a right-drag is how the camera is aimed. Left is
-			// claimed for one more reason: clicking a picture is how a person says
-			// "this is the viewport I am working in", and imgui does not focus a
-			// window from a click on a non-interactive item - so without this the
-			// toolbar went on describing whichever panel imgui happened to focus
-			// last, which is exactly what it did. See `FocusedViewport`.
-			if (hovered && (ImGui::IsMouseClicked(ImGuiMouseButton_Right) ||
-							ImGui::IsMouseClicked(ImGuiMouseButton_Left))) {
+			// **A right or middle drag steers this panel's camera and changes
+			// nothing else.** The drag is held by the surface, so it keeps steering
+			// when the pointer leaves the panel. See `SteeredViewport`.
+			const bool active = second ? extra->Active : ViewportActive;
+			if (active && (ImGui::IsMouseDown(ImGuiMouseButton_Right) ||
+						   ImGui::IsMouseDown(ImGuiMouseButton_Middle))) {
+				SteeredViewport = index;
+			}
+
+			// **A left click is how a person says "this is the viewport I am
+			// working in"**, so it is the one press that focuses the panel and
+			// moves the toolbar and the inspectors to it. The surface does not
+			// focus its window on a press, so this claim is what does. See
+			// `FocusedViewport`.
+			if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
 				ImGui::SetWindowFocus();
 				EditThroughViewport(index);
 				FocusedIsViewport = true;
 
-				if (CurrentTool != ToolMode::None && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+				if (CurrentTool != ToolMode::None) {
 					const ImVec2 at = ImGui::GetIO().MousePos;
 					SurfaceGesture = ViewportGesture{
 						.Active = true,
