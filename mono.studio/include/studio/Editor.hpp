@@ -4488,6 +4488,10 @@ namespace studio {
 			// Authored script identities in the snapshot, used to restore open tabs.
 			std::vector<engine::game::InstanceDocumentIdentity> SnapshotIdentities;
 
+			// Every instance in the snapshot with the handle it had, so Stop
+			// gives each one still alive its own handle back.
+			std::vector<engine::game::InstanceDocumentIdentity> SnapshotHandles;
+
 			// A script identity follows history rebuilds during the run.
 			struct SnapshotScript {
 				// History identity of the script.

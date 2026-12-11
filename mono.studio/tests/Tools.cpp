@@ -61,6 +61,7 @@
 #include <studio/CommandList.hpp>
 #include <studio/Editor.hpp>
 #include <studio/PlayLink.hpp>
+#include <studio/Plugins.hpp>
 #include <studio/RenderPipelineGraph.hpp>
 #include <utility>
 #include <vector>
@@ -551,6 +552,10 @@ namespace studio {
 
 		static bool BeginServer(Editor &editor) {
 			return editor.BeginRun(editor.Universe->Worlds().front(), RunMode::Server);
+		}
+
+		static WorldId PlayerWorld(const Editor &editor) {
+			return editor.PlayerWorld;
 		}
 
 		static bool SpawnPlayer(Editor &editor, WorldId world) {
@@ -9304,4 +9309,69 @@ TEST_CASE("plugins read and edit rendering profiles as undoable steps", "[studio
 		studio::ToolsProbe::RedoEdit(editor);
 		CHECK(nodes().size() == 2);
 	}
+}
+
+TEST_CASE(
+	"Stop gives a scene back with its own handles, no player and no plugin tree", "[studio][tools][run]"
+) {
+	Context context;
+	TemporaryConfig config;
+	engine::scene::RegisterSceneClasses();
+	studio::Editor editor;
+	studio::ToolsProbe::PrepareUnsavedGame(editor);
+	const auto world = editor.Universe->Worlds().front();
+	const Name name = editor.Universe->NameOf(world);
+	Entity lighting = NULL_ENTITY;
+	Entity lost = NULL_ENTITY;
+	std::vector<Entity> issued;
+	editor.Universe->Enter(world, [&](Store &store) {
+		const Entity workspace = engine::scene::InstallServices(store);
+		lighting = store.FindFirstRoot("Lighting");
+		lost = store.CreateInstance(engine::scene::PartClass(), "Lost");
+		REQUIRE(store.SetParent(lost, workspace));
+		// A plugin's tree, as a running plugin keeps in the world it edits.
+		const Entity service = studio::EnsurePluginGuiService(store);
+		const Entity plugin = store.CreateInstance(engine::ecs::Classes::Find(Name("Plugin")), "Probe");
+		REQUIRE(store.SetParent(plugin, service));
+		issued.push_back(service);
+		issued.push_back(plugin);
+	});
+	REQUIRE(lighting != NULL_ENTITY);
+
+	editor.SetRunMode(world, studio::RunMode::Play);
+	REQUIRE(editor.ModeOf(world) == studio::RunMode::Play);
+	CHECK(studio::ToolsProbe::PlayerWorld(editor) == world);
+	editor.Universe->Enter(world, [&](Store &store) {
+		store.DestroyInstance(lost);
+		for (int index = 0; index < 4; ++index) {
+			const Entity minted = store.CreateInstance(engine::scene::PartClass(), "Minted");
+			REQUIRE(store.SetParent(minted, engine::scene::WorkspaceOf(store)));
+			issued.push_back(minted);
+		}
+	});
+	issued.push_back(lost);
+
+	editor.SetRunMode(world, studio::RunMode::Edit);
+	REQUIRE(editor.ModeOf(world) == studio::RunMode::Edit);
+	// Nobody is playing a stopped scene, so the Worlds panel has no "(player)".
+	CHECK_FALSE(studio::ToolsProbe::PlayerWorld(editor).IsValid());
+
+	const auto restored = editor.Universe->Find(name);
+	REQUIRE(restored.IsValid());
+	editor.Universe->Enter(restored, [&](Store &store) {
+		// A handle held from before Play names the same instance after Stop.
+		CHECK(store.ClassOf(lighting) == engine::ecs::Classes::Find(Name("Lighting")));
+		// The plugin tree was never in the snapshot; reloaded plugins rebuild it.
+		CHECK(store.FindFirstRoot("PluginGuiService") == NULL_ENTITY);
+		CHECK(store.FindFirstChild(engine::scene::WorkspaceOf(store), "Lost") != NULL_ENTITY);
+		CHECK(store.FindFirstChild(engine::scene::WorkspaceOf(store), "Minted") == NULL_ENTITY);
+		// Nothing the run or the plugin held can name anything here.
+		for (const Entity old : issued)
+			CHECK_FALSE(store.Alive(old));
+		for (int index = 0; index < 8; ++index) {
+			const Entity fresh = store.CreateInstance(engine::scene::PartClass(), "Fresh");
+			CHECK(std::find(issued.begin(), issued.end(), fresh) == issued.end());
+		}
+	});
+	editor.EndAllRuns();
 }

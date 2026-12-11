@@ -7054,6 +7054,7 @@ namespace studio {
 			ENGINE_ERROR("snapshot of world for run: {}", error);
 			return false;
 		}
+		std::vector<engine::game::InstanceDocumentIdentity> snapshotHandles = snapshotIdentities;
 		Universe->Enter(world, [&](Store &store) {
 			std::erase_if(snapshotIdentities, [&](const auto &identity) {
 				return !SourceDocumentKindOf(store, identity.Instance).has_value();
@@ -7107,6 +7108,7 @@ namespace studio {
 		run.Paused = false;
 		run.Snapshot = std::move(document);
 		run.SnapshotIdentities = std::move(snapshotIdentities);
+		run.SnapshotHandles = std::move(snapshotHandles);
 		std::unordered_map<Entity, uint32_t> snapshotIds;
 		snapshotIds.reserve(run.SnapshotIdentities.size());
 		for (const auto &identity : run.SnapshotIdentities)
@@ -7488,6 +7490,7 @@ namespace studio {
 		const auto snapshotIdentities = std::move(record->SnapshotIdentities);
 		const auto snapshotScripts = std::move(record->SnapshotScripts);
 		const auto snapshotTabs = std::move(record->SnapshotTabs);
+		const auto snapshotHandles = std::move(record->SnapshotHandles);
 		record->Runtime.reset();
 
 		Runs.erase(
@@ -7502,6 +7505,17 @@ namespace studio {
 			FocusInstances = 0;
 			ShowWorlds = true;
 			FocusWorlds = 4;
+		}
+
+		// **The player leaves with the run that admitted them.** A stopped world
+		// has no clients, so keeping the token there would label it "(player)"
+		// with nobody in it. With nothing left running there is no player at
+		// all; the next `BeginRun` places one again.
+		if (PlayerWorld == world || Runs.empty()) {
+			PlayerWorld = {};
+		}
+		if (Runs.empty()) {
+			Lives.clear();
 		}
 
 		if (document.empty()) {
@@ -7567,6 +7581,20 @@ namespace studio {
 			StopCppPlugins(CppPlugins);
 		}
 
+		// **Every instance alive now gets its own handle back.** A handle held
+		// from before Play, by a tool or an MCP client, then names the same
+		// instance after Stop, and the lineage keeps every other handle the
+		// run's store issued from naming anything the restored store mints.
+		// An instance the run destroyed comes back under a new handle, because
+		// its index may have been reissued and that later handle is the next
+		// one its own index would issue.
+		engine::game::WorldDocumentRestore restore;
+		Universe->Enter(world, [&](Store &store) {
+			restore.Previous = store.Lineage();
+			for (const auto &identity : snapshotHandles)
+				if (store.Alive(identity.Instance)) restore.Keep.push_back(identity);
+		});
+
 		// **Destroyed and rebuilt, because `ReadWorldDocument` creates a scene
 		// rather than restoring into one.** `Universe::Adopt` reuses the hole a
 		// destroy leaves, so the handle survives and a viewport pinned to this
@@ -7587,7 +7615,7 @@ namespace studio {
 		std::string error;
 		std::vector<engine::game::InstanceDocumentIdentity> restoredIdentities;
 		const WorldId restored =
-			engine::game::ReadWorldDocument(*Universe, document, name, error, &restoredIdentities);
+			engine::game::ReadWorldDocument(*Universe, document, name, error, &restoredIdentities, &restore);
 		if (!restored.IsValid()) {
 			if (!Universe->NameOf(world).IsValid()) ForgetWorldViewportCameras(world);
 			// The world is gone and the replacement was refused. Loud, because
@@ -7632,9 +7660,6 @@ namespace studio {
 		if (wasActive) {
 			Active = restored;
 		}
-		if (PlayerWorld == world) {
-			PlayerWorld = restored;
-		}
 		for (ViewportState &viewport : Extras) {
 			if (viewport.World == world) {
 				viewport.World = restored;
@@ -7643,8 +7668,8 @@ namespace studio {
 
 		InstanceCounts.clear();
 
-		// Entity handles do not survive the rebuild as the same rows in the same
-		// generations, so anything holding one is stale.
+		// Instances alive at Stop keep their handles, but a selection may name
+		// one the run made, which the restore does not bring back.
 		if (SelectionWorld == world || !SelectionWorld.IsValid()) {
 			SelectionWorld = Active;
 			ClearSelection();

@@ -1076,7 +1076,8 @@ namespace studio {
 	void UnloadPlugins(std::vector<LoadedPlugin> &plugins);
 
 	// The world's `PluginGuiService`, created when missing. It is not
-	// archivable, so it never reaches a save file or a Play snapshot.
+	// archivable and is transient, so neither it nor any plugin tree under it
+	// reaches a save file or a Play snapshot.
 	//
 	// @since v0.26
 	engine::ecs::Entity EnsurePluginGuiService(engine::ecs::Store &store);

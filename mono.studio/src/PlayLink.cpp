@@ -260,8 +260,9 @@ namespace studio {
 				for (size_t index = 0; index < entities.size(); ++index)
 					accepted[index] = !engine::ecs::IsClientLocalInstance(store, entities[index]);
 			}
-			// Only viewport cameras carry the tag, so find each tagged entity in
-			// the ascending candidates rather than asking every candidate.
+			// Only viewport cameras and the plugin service carry the tag, so find
+			// each tagged entity in the ascending candidates rather than asking
+			// every candidate.
 			for (const engine::ecs::Entity entity : Transient_) {
 				const auto found = std::lower_bound(
 					entities.begin(),

@@ -18,6 +18,7 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/scene/Services.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/RequirePath.hpp>
 #include <engine/script/Runtime.hpp>
@@ -253,14 +254,22 @@ namespace studio {
 
 	Entity EnsurePluginGuiService(Store &store) {
 		engine::script::ScriptClass();
-		const Entity found = store.FindFirstRoot("PluginGuiService");
-		if (found != engine::ecs::NULL_ENTITY) return found;
+		Entity service = store.FindFirstRoot("PluginGuiService");
+		if (service == engine::ecs::NULL_ENTITY) {
+			const engine::ecs::ClassId type =
+				engine::ecs::Classes::Find(engine::core::Name("PluginGuiService"));
+			service = MakeLocalInstance(store, type, "PluginGuiService");
+			if (service == engine::ecs::NULL_ENTITY) return service;
+		}
 
-		const engine::ecs::ClassId service =
-			engine::ecs::Classes::Find(engine::core::Name("PluginGuiService"));
-		const Entity made = MakeLocalInstance(store, service, "PluginGuiService");
-		if (made != engine::ecs::NULL_ENTITY) store.Set(made, engine::ecs::NotArchivable{});
-		return made;
+		// **Transient, because a world document skips that tag and not
+		// `NotArchivable`.** A plugin tree in the Play snapshot would come back
+		// on Stop beside the one the reloaded plugins build, one more copy per
+		// Stop. Tagged when found too, for a world whose file carries a service
+		// saved without the tag.
+		store.Set(service, engine::ecs::NotArchivable{});
+		store.Set(service, engine::scene::TransientComponent{});
+		return service;
 	}
 
 	std::vector<Entity> BuildPluginInstances(LoadedPlugin &plugin, Store &store) {
