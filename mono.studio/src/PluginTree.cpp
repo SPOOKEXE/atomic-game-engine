@@ -245,8 +245,11 @@ namespace studio {
 	}
 
 	void PluginInstanceTree::Reset() {
+		// The whole subtree: `Destroy` would free the root alone and leave the
+		// plugin's scripts, toolbars and actions behind as orphan roots in a
+		// world the plugin no longer runs in.
 		if (World != nullptr && Root != engine::ecs::NULL_ENTITY && World->Alive(Root)) {
-			World->Destroy(Root);
+			World->DestroyInstance(Root);
 		}
 		World = nullptr;
 		Root = engine::ecs::NULL_ENTITY;

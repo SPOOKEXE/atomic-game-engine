@@ -3106,6 +3106,7 @@ TEST_CASE("plugin is a Plugin instance with Roblox's members", "[studio][plugins
 		"widget.Title = 'Shape Panel'\n"
 		"assert(widget.Title == 'Shape Panel' and widget.Enabled)\n"
 		"assert(widget.Parent == game:GetService('PluginGuiService'))\n"
+		"Instance.new('Frame').Parent = widget\n"
 		"local action = plugin:CreatePluginAction('shape.make', 'Make Shape', 'Makes one', '', true)\n"
 		"assert(action.ActionId == 'shape.make')\n"
 		"assert(plugin.CreateToolbar ~= nil and type(plugin.CreateWidget) == 'function')\n"
@@ -3150,9 +3151,17 @@ TEST_CASE("plugin is a Plugin instance with Roblox's members", "[studio][plugins
 	);
 	const Entity widgetGui = plugin.Widgets[0].Gui;
 	const std::filesystem::path settingsPath = studio::PluginSettingsPath(plugin);
+	std::vector<Entity> made;
+	for (const Entity root : {plugin.Tree.Instance(), widgetGui})
+		store.EachDescendant(root, [&](Entity descendant) { made.push_back(descendant); });
+	REQUIRE(made.size() >= 3);
 	studio::UnloadPlugins(plugins);
 	CHECK(plugins.empty());
 	CHECK_FALSE(store.Alive(widgetGui));
+	// The plugin's whole tree goes, not only its roots: a toolbar or a widget's
+	// frame left behind would be an orphan root in the world the plugin left.
+	for (const Entity descendant : made)
+		CHECK_FALSE(store.Alive(descendant));
 	std::ifstream after(settingsPath);
 	CHECK(nlohmann::json::parse(after).at("unloaded") == true);
 }

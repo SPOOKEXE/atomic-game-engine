@@ -150,9 +150,11 @@ namespace studio {
 			: Owner(editor), Plugin(plugin), World(store) {}
 
 		~PluginSurface() override {
+			// With everything the plugin put in the widget, which `Destroy`
+			// would leave behind as orphan roots.
 			for (PluginWidget &widget : Plugin.Widgets) {
 				if (World.Alive(widget.Gui)) {
-					World.Destroy(widget.Gui);
+					World.DestroyInstance(widget.Gui);
 				}
 			}
 		}
