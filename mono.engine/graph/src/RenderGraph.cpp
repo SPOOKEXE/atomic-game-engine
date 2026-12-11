@@ -626,16 +626,15 @@ namespace engine::graph {
 		// after it is the arrangement three blocks cannot express. Caught here
 		// rather than in `Validate` because it is a property of the *enabled*
 		// set: switching a per-view node off can make a graph legal.
+		//
+		// Not logged: the status and offender are the report, and the editor
+		// compiles an edited graph every frame, so a warning here would repeat
+		// every frame for as long as the graph stays that way.
 		if (!candidate.Final.empty()) {
 			const NodeId lastPerView = candidate.PerView.back();
 			for (const NodeId id : candidate.Final) {
 				if (id.Value < lastPerView.Value) {
 					offender = Find(id)->Name;
-					ENGINE_WARN(
-						"'{}' is shared but sits between per-view nodes; the three blocks cannot express "
-						"that",
-						offender.Text()
-					);
 					return GraphStatus::SharedBetweenViews;
 				}
 			}
