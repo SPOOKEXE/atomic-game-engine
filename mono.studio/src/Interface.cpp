@@ -120,6 +120,8 @@ namespace studio {
 			{"Physics Profiler", PluginDock::Bottom},
 			{"Scripting", PluginDock::Bottom},
 			{"Render Pipeline", PluginDock::Bottom},
+			{"Asset Pipeline", PluginDock::Bottom},
+			{"Material Preview", PluginDock::Right},
 			{"Image Composer", PluginDock::Bottom},
 			{"Procedural Generation", PluginDock::Bottom},
 			{"Pipeline Profile", PluginDock::Bottom},

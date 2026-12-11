@@ -149,8 +149,14 @@ namespace studio {
 
 		// --- View: the viewports and what is drawn over them ------------------
 		toggle("View", "General", "Viewport", &ShowViewport);
+		// A new panel splits off beside the focused one, as a Play client does.
+		// With no dock to go to it would open as imgui's tiny default window over
+		// the viewport tab strip. A reopened panel keeps the dock it closed from.
 		run({.Menu = "View", .Label = "New Viewport", .Section = "General", .Run = [this] {
-				 AddViewport();
+				 const size_t from = FocusedViewport;
+				 if (ViewportState *view = ExtraAt(AddViewport()); view != nullptr && view->DockInto == 0) {
+					 view->SplitBeside = from + 1;
+				 }
 			 }});
 
 		toggle("View", "General", "View Hidden Components", &ShowHiddenComponents);
