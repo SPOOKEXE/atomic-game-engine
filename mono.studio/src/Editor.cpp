@@ -3874,8 +3874,19 @@ namespace studio {
 		}
 		{
 			ENGINE_PROFILE_CAT("frame result", engine::core::ProfileCategory::Render);
+			// One panel per world feeds the render pipeline previews. Two panels
+			// showing the same world both render it, and handing the previews to
+			// whichever drew last would flip them between two sizes and two copies
+			// every frame. The held panel keeps it while it still shows the world;
+			// the focused panel may take it over.
 			if (shown.IsValid()) {
-				RenderPipelineRenderedSlots[shown.Index] = viewport;
+				const auto [held, added] = RenderPipelineRenderedSlots.try_emplace(shown.Index, viewport);
+				if (!added && held->second != viewport) {
+					const bool stillShown = ViewportOpen(held->second) && ViewportWorld(held->second) == shown;
+					if (!stillShown || (FocusedViewport == viewport && FocusedViewport != held->second)) {
+						held->second = viewport;
+					}
+				}
 			}
 
 			// **Presented, or simply drawn when there is nowhere to present.**

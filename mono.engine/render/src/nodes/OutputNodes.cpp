@@ -724,23 +724,18 @@ namespace engine::render {
 					previewHeight = PREVIEW_SIDE;
 				}
 			}
-			if (preview.Width != previewWidth || preview.Height != previewHeight) {
-				// The interface draw list was recorded before this graph node and
-				// can still name the visible image. Retire both at the next frame
-				// boundary instead of releasing either under that draw list.
-				for (SDL_GPUTexture *&texture : preview.Textures) {
-					if (texture != nullptr) {
-						State->GraphResources.RetiredTextures.push_back(texture);
-						texture = nullptr;
-					}
-				}
-				preview.Slots.Reset();
-				preview.Width = 0;
-				preview.Height = 0;
-			}
-
+			// A source that changed size remakes only the writable copy. The
+			// interface draw list was recorded before this graph node and still
+			// names the visible one, which keeps showing the last image until this
+			// one is published; the stale writable texture is retired at the next
+			// frame boundary rather than released under any draw list.
 			const uint8_t writeSlot = preview.Slots.Writable();
 			SDL_GPUTexture *&writeTexture = preview.Textures[writeSlot];
+			if (writeTexture != nullptr && !preview.Slots.Fits(writeSlot, previewWidth, previewHeight)) {
+				State->GraphResources.RetiredTextures.push_back(writeTexture);
+				writeTexture = nullptr;
+				preview.Slots.Made(writeSlot, 0, 0);
+			}
 			if (writeTexture == nullptr) {
 				SDL_GPUTextureCreateInfo info{};
 				info.type = SDL_GPU_TEXTURETYPE_2D;
@@ -752,12 +747,12 @@ namespace engine::render {
 				info.num_levels = 1;
 				info.sample_count = SDL_GPU_SAMPLECOUNT_1;
 				writeTexture = gpu::CreateTexture(State->Device, &info);
-				preview.Width = writeTexture != nullptr ? previewWidth : 0;
-				preview.Height = writeTexture != nullptr ? previewHeight : 0;
+				if (writeTexture == nullptr) {
+					continue;
+				}
+				preview.Slots.Made(writeSlot, previewWidth, previewHeight);
 			}
-			const Impl::NamedTexture target{
-				writeTexture, preview.Width, preview.Height, State->ColourFormat()
-			};
+			const Impl::NamedTexture target{writeTexture, previewWidth, previewHeight, State->ColourFormat()};
 			if (drawImage(source, target, SDL_GPU_LOADOP_CLEAR, preview.ReverseSpectrum)) {
 				preview.Slots.Publish(writeSlot);
 				preview.Refresh = false;

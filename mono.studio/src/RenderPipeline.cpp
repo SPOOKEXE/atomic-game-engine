@@ -203,7 +203,9 @@ namespace studio {
 			const bool previewSourceReady = renderedSlot != RenderPipelineRenderedSlots.end() &&
 											installedPipeline != PipelineSelected.end() &&
 											installedPipeline->second == RenderPipelineInstalledName;
-			const size_t previewSlot = previewSourceReady ? renderedSlot->second : 0;
+			// The rendered panel even while the installed name catches up, so a
+			// lookup never jumps to another panel's previews for a frame.
+			const size_t previewSlot = renderedSlot != RenderPipelineRenderedSlots.end() ? renderedSlot->second : 0;
 			if (SaveRenderPipelineGraph(
 					RenderPipelineGraph, RenderPipelineBasis, previewDocument, previewError
 				) &&

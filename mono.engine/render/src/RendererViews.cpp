@@ -472,10 +472,7 @@ namespace engine::render {
 		const ResourcePreviewRoute route{pipeline, resource, slot};
 		for (const RendererAccess::Impl::ResourcePreviewTarget &preview : State->GraphResources.Previews) {
 			if (preview.Route == route) {
-				if (preview.Height == 0) {
-					return 0.0f;
-				}
-				return static_cast<float>(preview.Width) / static_cast<float>(preview.Height);
+				return preview.Slots.VisibleAspect();
 			}
 		}
 		return 0.0f;

@@ -995,8 +995,6 @@ namespace engine::render {
 				ResourcePreviewRoute Route;
 				std::array<SDL_GPUTexture *, 2> Textures{};
 				ResourcePreviewSlots Slots;
-				uint32_t Width = 0;
-				uint32_t Height = 0;
 				bool ReverseSpectrum = false;
 				bool Refresh = true;
 			};
