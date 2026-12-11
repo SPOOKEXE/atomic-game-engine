@@ -1334,8 +1334,7 @@ namespace studio {
 		if (elapsed < 0.5) return;
 		Rates.LoopHz = static_cast<float>(Rates.Loops / elapsed);
 		Rates.PresentHz = static_cast<float>(Rates.Presents / elapsed);
-		Rates.SimulationHz = static_cast<float>(Rates.SimulationTicks / elapsed);
-		Rates.Loops = Rates.Presents = Rates.SimulationTicks = 0;
+		Rates.Loops = Rates.Presents = 0;
 		Rates.WindowStart = now;
 	}
 
@@ -1365,20 +1364,7 @@ namespace studio {
 				{
 					ENGINE_PROFILE_CAT("frame schedule", engine::core::ProfileCategory::Engine);
 
-					// A headless frame is diagnostic work rather than an image shown to a
-					// person. It has no swapchain to pace it and bounded runs must finish
-					// as quickly as the renderer can produce their requested frames. With
-					// vertical sync on, the display owns the deadline instead.
-					const bool decoupled = DecoupledDisplay && !Settings.Headless;
-					// A decoupled loop presents at the display rate, or every
-					// iteration when the single-frame buffer lets the display
-					// take the newest finished frame.
-					const bool latestFrame = decoupled && LatestFrame && Renderer.PresentsLatestFrame();
-					const float displayRate = DisplayRateHz > 0.0f ? DisplayRateHz : DisplayRefreshHz();
-					const float ceiling = latestFrame						  ? 0.0f
-										  : decoupled						  ? displayRate
-										  : Settings.Headless || VerticalSync ? 0.0f
-																			  : PacingCeiling();
+					const float ceiling = ScheduledRate();
 					const uint32_t presentationRate =
 						ceiling > 0.0f ? static_cast<uint32_t>(std::lround(ceiling)) : 0u;
 					if (Presentations.Rate() != presentationRate) {
@@ -1398,8 +1384,9 @@ namespace studio {
 				} else if (!presentationDue && !Settings.Headless && FactoryHost == nullptr) {
 					const auto remaining =
 						Presentations.Remaining(engine::render::PresentationSchedule::Clock::now());
-					const auto milliseconds =
-						std::chrono::duration_cast<std::chrono::milliseconds>(remaining).count();
+					// Rounded up: a deadline under a millisecond away would
+					// otherwise wait for nothing and spin the loop until it came.
+					const auto milliseconds = std::chrono::ceil<std::chrono::milliseconds>(remaining).count();
 					if (milliseconds > 0) {
 						const Sint32 maximumWait = AnyRunning() ? MAXIMUM_RUNNING_EVENT_WAIT_MILLISECONDS
 																: MAXIMUM_IDLE_EVENT_WAIT_MILLISECONDS;
@@ -1926,7 +1913,6 @@ namespace studio {
 
 		Advancing = true;
 		Universe->Tick(frameSeconds);
-		Rates.SimulationTicks += Universe->Statistics().SimulationTicks;
 		// Camera arms that left last frame through a mouth into another world
 		// are cast there now, between ticks, for this frame's camera to read.
 		client::ServeWormholeFarCasts(*Universe);
@@ -2528,6 +2514,24 @@ namespace studio {
 			focused,
 			AnyRunning(),
 			inputIdle
+		);
+	}
+
+	float Editor::ScheduledRate() const {
+		// A headless frame is diagnostic work rather than an image shown to a
+		// person. It has no swapchain to pace it and bounded runs must finish
+		// as quickly as the renderer can produce their requested frames. With
+		// vertical sync on, the display owns the deadline instead.
+		const bool decoupled = DecoupledDisplay && !Settings.Headless;
+		return ScheduledPresentationRate(
+			DisplayPacing{
+				Settings.Headless,
+				VerticalSync,
+				decoupled,
+				decoupled && LatestFrame && Renderer.PresentsLatestFrame(),
+				DisplayRateHz > 0.0f ? DisplayRateHz : DisplayRefreshHz(),
+			},
+			PacingCeiling()
 		);
 	}
 

@@ -106,7 +106,7 @@ namespace studio {
 		//@}
 
 		// Whether all four ceilings are bypassed.
-		bool Uncapped = true;
+		bool Uncapped = false;
 	};
 
 	// Resolves the one ceiling applied to the joined simulation and rendering
@@ -114,6 +114,28 @@ namespace studio {
 	// editor, so input-idle pacing applies only while editing a stopped scene.
 	float
 	PresentationCeiling(const PresentationRates &rates, bool focused, bool worldRunning, bool inputIdle);
+
+	// How Studio's loop presents, apart from the four rates.
+	struct DisplayPacing {
+		// A headless run has no swapchain and presents every update.
+		bool Headless = false;
+		// The display paces frames itself.
+		bool VerticalSync = false;
+		// Decoupled Display: frames go out at `DisplayRate` when an image is free.
+		bool Decoupled = false;
+		// Single-frame buffer: a decoupled loop renders every iteration.
+		bool LatestFrame = false;
+		// Frames a second a decoupled loop presents at.
+		float DisplayRate = 60.0f;
+	};
+
+	// The rate the loop schedules images at, from `PresentationCeiling` and the
+	// display mode. Zero means every update. A decoupled loop presents at the
+	// display rate, lowered by the ceiling, so an idle editor does not keep
+	// drawing at the monitor's rate; the single-frame buffer drops the display
+	// rate and keeps the ceiling. Vertical sync and headless runs leave pacing to
+	// the display and to the caller.
+	float ScheduledPresentationRate(const DisplayPacing &pacing, float ceiling);
 
 	// Which alpha to present a world at.
 	//

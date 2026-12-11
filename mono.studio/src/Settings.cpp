@@ -175,7 +175,7 @@ namespace studio {
 		ImGui::SeparatorText("Frames");
 
 		// Display pacing and configured ceilings are optional. Fresh preferences
-		// bypass both; the per-run --uncapped override locks these controls.
+		// use the ceilings; the per-run --uncapped override locks these controls.
 		// **Asked for from here and applied at the top of the next frame**, which
 		// is the renderer's business and is worth knowing about at the one call
 		// site that clicks it mid-frame. This panel is drawn *after*
@@ -1104,21 +1104,16 @@ namespace studio {
 			ImGui::SetTooltip(
 				"Simulation and input never wait for the display. A frame is drawn at the\n"
 				"monitor's rate only when the swapchain has a free image; otherwise the loop\n"
-				"carries on and polls again. Overrides the presentation rates."
+				"carries on and polls again. The presentation rates still lower it."
 			);
 		}
 
 		if (DecoupledDisplay) {
-			// Render is frames presented, decoupled is loop iterations (input
-			// and simulation run once per loop), sim is world ticks summed
-			// across every running world.
+			// Render is frames presented and decoupled is loop iterations
+			// (input and simulation run once per loop). The focused world's
+			// tick rate is on the status bar.
 			ImGui::PushStyleColor(ImGuiCol_Text, engine::ui::MutedColour());
-			ImGui::Text(
-				"render %.0f fps | decoupled %.0f fps | sim %.0f Hz",
-				Rates.PresentHz,
-				Rates.LoopHz,
-				Rates.SimulationHz
-			);
+			ImGui::Text("render %.0f fps | decoupled %.0f fps", Rates.PresentHz, Rates.LoopHz);
 			ImGui::PopStyleColor();
 		}
 

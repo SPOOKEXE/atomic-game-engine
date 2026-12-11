@@ -146,6 +146,20 @@ namespace studio {
 		return std::min(interface_, renderer);
 	}
 
+	float ScheduledPresentationRate(const DisplayPacing &pacing, float ceiling) {
+		ceiling = std::max(ceiling, 0.0f);
+		if (pacing.Headless) {
+			return 0.0f;
+		}
+		if (pacing.Decoupled) {
+			if (pacing.LatestFrame || pacing.DisplayRate <= 0.0f) {
+				return ceiling;
+			}
+			return ceiling > 0.0f ? std::min(ceiling, pacing.DisplayRate) : pacing.DisplayRate;
+		}
+		return pacing.VerticalSync ? 0.0f : ceiling;
+	}
+
 	float PresentationAlpha(bool advancing, engine::world::WorldState state, float accumulator) {
 		return advancing && engine::world::Ticks(state) ? accumulator : 1.0f;
 	}

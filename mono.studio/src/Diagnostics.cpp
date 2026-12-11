@@ -1706,9 +1706,11 @@ namespace studio {
 
 		ImGui::SameLine();
 		ImGui::PushStyleColor(ImGuiCol_Text, engine::ui::MutedColour());
-		if (VerticalSync) {
+		// The rate the loop actually schedules, which under Decoupled Display is
+		// the display rate rather than the four configured ceilings alone.
+		if (VerticalSync && !(DecoupledDisplay && !Settings.Headless)) {
 			ImGui::TextUnformatted("render cap display (vsync)");
-		} else if (const float cap = PacingCeiling(); cap > 0.0f) {
+		} else if (const float cap = ScheduledRate(); cap > 0.0f) {
 			ImGui::Text("render cap %.0f fps", static_cast<double>(cap));
 		} else {
 			ImGui::TextUnformatted("render cap unlimited");

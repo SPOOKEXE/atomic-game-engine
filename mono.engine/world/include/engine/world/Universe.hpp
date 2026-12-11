@@ -218,8 +218,10 @@ namespace engine::world {
 		// Wall milliseconds the most recent driver tick took, end to end.
 		float LastTickMilliseconds = 0.0f;
 
-		// Simulation ticks run across every world in the most recent driver
-		// tick. The number that says whether the universe is keeping up.
+		// Every world's `WorldStatistics::Ticks` summed: the ticks each world
+		// has run since it was created, read at the most recent driver tick.
+		// A running total rather than a per-tick count, so a rate is the
+		// difference between two readings of one set of worlds.
 		uint64_t SimulationTicks = 0;
 
 		// Bus operations applied at the most recent barrier.

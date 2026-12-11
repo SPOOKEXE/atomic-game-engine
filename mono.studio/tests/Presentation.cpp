@@ -44,10 +44,12 @@ using engine::world::WorldState;
 using studio::AdvanceStudioParticlePreview;
 using studio::AppendReplicaVisualInstances;
 using studio::CollectStudioParticleBatches;
+using studio::DisplayPacing;
 using studio::ParticleEmitterVisibleInStudio;
 using studio::PresentationAlpha;
 using studio::PresentationCeiling;
 using studio::PresentationRates;
+using studio::ScheduledPresentationRate;
 using studio::StatusBarSnapshot;
 using studio::StudioParticleSelection;
 using studio::UpdateSceneTriangleCount;
@@ -380,9 +382,9 @@ TEST_CASE("presentation interpolation follows which worlds are ticked", "[studio
 		CHECK(PresentationCeiling(rates, false, true, false) == 10.0f);
 		CHECK(PresentationCeiling(PresentationRates{}, true, true, true) == 0.0f);
 		const PresentationRates defaults{120.0f, 20.0f, 100.0f, 10.0f};
-		CHECK(defaults.Uncapped);
-		CHECK(PresentationCeiling(defaults, true, true, false) == 0.0f);
-		CHECK(PresentationCeiling(defaults, false, false, true) == 0.0f);
+		CHECK_FALSE(defaults.Uncapped);
+		CHECK(PresentationCeiling(defaults, true, true, false) == 100.0f);
+		CHECK(PresentationCeiling(defaults, false, false, true) == 10.0f);
 
 		const PresentationRates interfaceUnlimited{0.0f, 0.0f, 165.0f, 60.0f, false};
 		CHECK(PresentationCeiling(interfaceUnlimited, true, true, false) == 165.0f);
@@ -391,6 +393,29 @@ TEST_CASE("presentation interpolation follows which worlds are ticked", "[studio
 
 		const PresentationRates uncapped{120.0f, 20.0f, 100.0f, 10.0f, true};
 		CHECK(PresentationCeiling(uncapped, false, false, true) == 0.0f);
+	}
+
+	SECTION("a decoupled display is lowered by the ceiling, never raised") {
+		DisplayPacing decoupled;
+		decoupled.Decoupled = true;
+		decoupled.DisplayRate = 144.0f;
+
+		// An idle editor at a 20 Hz ceiling presents at 20, not at the monitor's rate.
+		CHECK(ScheduledPresentationRate(decoupled, 20.0f) == 20.0f);
+		CHECK(ScheduledPresentationRate(decoupled, 240.0f) == 144.0f);
+		CHECK(ScheduledPresentationRate(decoupled, 0.0f) == 144.0f);
+
+		decoupled.LatestFrame = true;
+		CHECK(ScheduledPresentationRate(decoupled, 20.0f) == 20.0f);
+		CHECK(ScheduledPresentationRate(decoupled, 0.0f) == 0.0f);
+
+		DisplayPacing coupled;
+		CHECK(ScheduledPresentationRate(coupled, 60.0f) == 60.0f);
+		coupled.VerticalSync = true;
+		CHECK(ScheduledPresentationRate(coupled, 60.0f) == 0.0f);
+		DisplayPacing headless;
+		headless.Headless = true;
+		CHECK(ScheduledPresentationRate(headless, 60.0f) == 0.0f);
 	}
 
 	// **The failure, asserted rather than described.** A never-advanced accumulator

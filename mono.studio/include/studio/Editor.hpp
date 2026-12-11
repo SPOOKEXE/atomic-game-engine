@@ -649,8 +649,9 @@ namespace studio {
 		bool Headless = false;
 
 		// Force uncapped presentation for this run, overriding saved ceilings and
-		// disabling pacing controls. False leaves the preferences in charge;
-		// fresh preferences already default to uncapped presentation.
+		// disabling pacing controls. A benchmark's flag: pass it when the number
+		// being read is the maximum presentation throughput. False leaves the
+		// preferences in charge, and fresh preferences are capped.
 		bool Uncapped = false;
 
 		// Write the world the viewport is showing to this file, then carry on.
@@ -5738,8 +5739,9 @@ namespace studio {
 		// the driver: when a frame is due at the monitor's rate it polls the
 		// swapchain (`Renderer::PollForFrame`), presents if an image is free,
 		// and otherwise carries on with input and simulation and polls again,
-		// so ticks are never held behind the display.
-		bool DecoupledDisplay = true;
+		// so ticks are never held behind the display. The four rates below
+		// still lower its frame rate. Off by default.
+		bool DecoupledDisplay = false;
 		// Frames a second a decoupled loop presents; 0 follows the monitor.
 		float DisplayRateHz = 60.0f;
 		// Single-frame buffer: with a mailbox swapchain the loop renders every
@@ -5752,25 +5754,23 @@ namespace studio {
 		// The monitor's refresh rate, or 60 when SDL cannot say.
 		float DisplayRefreshHz() const;
 
-		// Loop, present and simulation tick rates for the Decoupled Display
-		// readout. `Run` counts loops and presents, `Simulate` adds the ticks
-		// `Universe::Tick` ran, and `SampleLoopRates` turns the counts into
-		// per-second rates twice a second.
+		// Loop and present rates for the Decoupled Display readout. `Run`
+		// counts loops and presents, and `SampleLoopRates` turns the counts
+		// into per-second rates twice a second. The simulation rate beside
+		// them is the focused world's, from `StatusBar.Simulation`.
 		struct LoopRates {
 			uint64_t Loops = 0;
 			uint64_t Presents = 0;
-			uint64_t SimulationTicks = 0;
 			double WindowStart = 0.0;
 			float LoopHz = 0.0f;
 			float PresentHz = 0.0f;
-			float SimulationHz = 0.0f;
 		};
 		LoopRates Rates;
 		void SampleLoopRates();
 
-		// Bypass adaptive presentation ceilings by default. Saved preferences can
-		// restore the four configured rates without changing the simulation tick.
-		bool Uncapped = true;
+		// Bypass the four adaptive presentation ceilings, leaving the simulation
+		// tick alone. Off by default, so an idle editor sleeps.
+		bool Uncapped = false;
 
 		// The image deadline, independent of the update loop. A busy swapchain
 		// does not consume its opportunity, and a late image does not cause a
@@ -5823,6 +5823,11 @@ namespace studio {
 		// The ceiling that applies right now, from the four above and the
 		// window's focus. Zero means no scheduled presentation.
 		float PacingCeiling() const;
+
+		// The rate `Run` schedules images at right now: `PacingCeiling` combined
+		// with vertical sync, Decoupled Display and its display rate. Zero means
+		// every update.
+		float ScheduledRate() const;
 
 		// The script editor's find bar: whether it is up, and what is in it.
 		//

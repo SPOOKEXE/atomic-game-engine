@@ -1544,7 +1544,9 @@ namespace studio {
 
 			const WorldId shownWorld = second ? (extra->World.IsValid() ? extra->World : Active) : Active;
 			const engine::core::Name scene = Universe->NameOf(shownWorld);
-			const bool simulating = shownWorld.IsValid() && ModeOf(shownWorld) != RunMode::Edit;
+			// A Play client's replica has no run of its own but ticks with its server's.
+			const bool simulating =
+				shownWorld.IsValid() && (ModeOf(shownWorld) != RunMode::Edit || IsReplicaWorld(shownWorld));
 			if (shownWorld.IsValid())
 				statistics.Simulation.Sample(
 					ImGui::GetTime(), Universe->StatisticsOf(shownWorld).Ticks, shownWorld.Index
@@ -2646,14 +2648,16 @@ namespace studio {
 			current.Culled
 		);
 		// Render rate is Studio's own loop; the simulation rate belongs to the
-		// focused viewport's world and only exists while that world runs.
+		// focused viewport's world, a run or a Play client's replica, and only
+		// exists while that world runs.
 		const WorldId focusedWorld = ViewportWorld(FocusedViewport);
 		if (focusedWorld.IsValid())
 			StatusBar.Simulation.Sample(
 				ImGui::GetTime(), Universe->StatisticsOf(focusedWorld).Ticks, focusedWorld.Index
 			);
 		char simulation[32] = "sim stopped";
-		if (focusedWorld.IsValid() && ModeOf(focusedWorld) != RunMode::Edit) {
+		if (focusedWorld.IsValid() &&
+			(ModeOf(focusedWorld) != RunMode::Edit || IsReplicaWorld(focusedWorld))) {
 			if (StatusBar.Simulation.Valid)
 				std::snprintf(
 					simulation,
@@ -2665,17 +2669,17 @@ namespace studio {
 				std::snprintf(simulation, sizeof(simulation), "sim measuring");
 		}
 		// Decoupled, the loop runs faster than frames are presented, so the
-		// line shows the same three rates as Settings > Decoupled Display:
-		// presented frames, loop iterations and world ticks.
+		// line shows the same two loop rates as Settings > Decoupled Display:
+		// presented frames and loop iterations.
 		if (DecoupledDisplay && !Settings.Headless)
 			ImGui::Text(
-				"%s  |  render %.0f fps | decoupled %.0f fps | sim %.0f Hz  |  %u draw calls, %llu "
+				"%s  |  render %.0f fps | decoupled %.0f fps  |  %s  |  %u draw calls, %llu "
 				"triangles, "
 				"%u culled",
 				state.c_str(),
 				Rates.PresentHz,
 				Rates.LoopHz,
-				Rates.SimulationHz,
+				simulation,
 				StatusBar.DrawCalls,
 				static_cast<unsigned long long>(StatusBar.Triangles),
 				StatusBar.Culled

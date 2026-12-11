@@ -192,9 +192,13 @@ TEST_CASE("the preferences document is found, created and read without throwing"
 		CHECK_FALSE(ReadConfigDocument("preferences.json", document, error));
 		CHECK(error.empty());
 
+		// Fresh defaults are capped and coupled, so an idle editor sleeps at
+		// the idle rate rather than spinning a core and the GPU.
 		Preferences preferences;
 		CHECK_FALSE(preferences.Load());
-		CHECK(preferences.Uncapped);
+		CHECK_FALSE(preferences.Uncapped);
+		CHECK_FALSE(preferences.DecoupledDisplay);
+		CHECK(preferences.InterfaceIdleHz < 361.0f);
 
 		RecentProjects recent;
 		CHECK_FALSE(recent.Load());
@@ -309,7 +313,7 @@ TEST_CASE("preferences round trip and a hand-edited value is clamped", "[studio]
 		written.PivotEditing = true;
 		written.ControlPort = 9001;
 		written.Sides = studio::ScaleSide::BothHalf;
-		written.Uncapped = false;
+		written.Uncapped = true;
 		written.InterfaceActiveHz = 144.0f;
 		written.InterfaceIdleHz = 24.0f;
 		written.RendererFocusedHz = 100.0f;
@@ -347,7 +351,7 @@ TEST_CASE("preferences round trip and a hand-edited value is clamped", "[studio]
 		CHECK(read.SnapDegrees == 45.0f);
 		CHECK(read.PivotEditing);
 		CHECK(read.ControlPort == 9001);
-		CHECK_FALSE(read.Uncapped);
+		CHECK(read.Uncapped);
 		CHECK(read.InterfaceActiveHz == 144.0f);
 		CHECK(read.InterfaceIdleHz == 24.0f);
 		CHECK(read.RendererFocusedHz == 100.0f);
