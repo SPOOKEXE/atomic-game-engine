@@ -29,6 +29,10 @@
 
 namespace engine::angview {
 
+	// Lowest zoom at which node titles still read. A host passes it to Frame()
+	// for a fit it makes on its own, so a long graph opens readable, not whole.
+	inline constexpr float READABLE_ZOOM = 0.7f;
+
 	enum class PointerButton : uint8_t { Left, Middle, Right };
 
 	enum class Key : uint8_t {
@@ -176,11 +180,17 @@ namespace engine::angview {
 		}
 		const Layout &Geometry();
 
-		// Hit test in view space.
+		// Hit test in view space. Nothing is hit on the timeline strip.
 		Hit HitTest(core::Vector2 view);
 
-		// Fits the selection, or every node, in the viewport.
-		void Frame();
+		// The part of the viewport that shows the graph, in view space: all of
+		// it, less the timeline strip along the bottom while a run is shown.
+		Rect GraphArea() const;
+
+		// Fits the selection, or every node, in GraphArea(). A fit that would
+		// zoom below `minimumZoom` stops there and shows the start (top left)
+		// of the bounds instead; an axis that still fits stays centred.
+		void Frame(float minimumZoom = 0.0f);
 
 		// Puts the selected nodes in a new group, as one edit. The group has no
 		// size, so it frames its members wherever they move. Returns its id, or
@@ -210,7 +220,8 @@ namespace engine::angview {
 		// --- Run feedback ---------------------------------------------------------------------
 		// Status, time and bytes per node from the last run of `plan`.
 		void SetRunReport(const ang::Plan &plan, const ang::RunReport &report);
-		// Draws the latest run as a strip along the bottom of the canvas.
+		// Draws the latest run as a strip along the bottom of the canvas. The
+		// strip takes its height from GraphArea(), so it never covers a node.
 		void SetTimeline(const ang::RunTimeline &timeline);
 		void ClearRunFeedback();
 		const NodeStatusView *StatusOf(std::string_view node) const;

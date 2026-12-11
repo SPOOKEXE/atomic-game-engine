@@ -3,6 +3,7 @@
 #include <engine/testing/Suite.hpp>
 
 #include <algorithm>
+#include <string>
 
 TEST_SUITE_ID("engine.angview.view")
 TEST_DEPENDS("engine.angview.layout")
@@ -385,4 +386,58 @@ TEST_CASE("H collapses the selection to headers and keeps its wires", "[angview]
 	CHECK(!scene.Document.FindNode("add")->Collapsed);
 	scene.Undo();
 	CHECK(!scene.Document.FindNode("add")->Collapsed);
+}
+
+TEST_CASE("a readable frame stops at its zoom and starts at the left of a long graph", "[angview][view]") {
+	Scene scene;
+	for (int index = 0; index < 40; index++) {
+		tests::Add(
+			scene.Document,
+			"row" + std::to_string(index),
+			"math.number",
+			{230.0f * static_cast<float>(index), 600.0f}
+		);
+	}
+	View &view = *scene.Canvas;
+	view.GraphChanged();
+	view.Frame();
+	CHECK(view.Zoom() < READABLE_ZOOM);
+	view.Frame(READABLE_ZOOM);
+	CHECK(view.Zoom() == READABLE_ZOOM);
+	// The left end sits at the frame margin; the rows still fit, so they stay centred.
+	const Rect bounds = view.Geometry().Bounds();
+	CHECK(view.ToView(bounds.Min).X == 40.0f);
+	CHECK(view.ToView(bounds.Centre()).Y == 400.0f);
+
+	// A graph that fits above the minimum frames as a plain fit does.
+	Scene small;
+	small.Canvas->Frame(READABLE_ZOOM);
+	const float fitted = small.Canvas->Zoom();
+	small.Canvas->Frame();
+	CHECK(small.Canvas->Zoom() == fitted);
+}
+
+TEST_CASE("a run timeline takes its strip out of the graph area", "[angview][view]") {
+	Scene scene;
+	View &view = *scene.Canvas;
+	CHECK(view.GraphArea().Max.Y == 800.0f);
+	engine::ang::RunTimeline timeline;
+	timeline.Push(
+		{.RunNumber = 1,
+		 .Milliseconds = 1.0,
+		 .Samples = {{.Node = 0, .BeginNanoseconds = 0, .EndNanoseconds = 1000000}}}
+	);
+	view.SetTimeline(timeline);
+	const float strip = view.CurrentTheme().TimelineHeight;
+	CHECK(view.GraphArea().Max.Y == 800.0f - strip);
+	// A node under the strip cannot be picked through it.
+	REQUIRE(scene.Document.Apply(edit::MoveNode{"text", {0.0f, 790.0f}}).Ok);
+	view.GraphChanged();
+	CHECK(view.HitTest({20.0f, 795.0f}).Kind == HitKind::None);
+	// Framing fits the graph above the strip.
+	view.Frame();
+	const Rect bounds = view.Geometry().Bounds();
+	CHECK(view.ToView(bounds.Max).Y <= view.GraphArea().Max.Y);
+	const Rect text = view.Geometry().Find("text")->Bounds;
+	CHECK(view.HitTest(view.ToView(text.Centre())).Node == "text");
 }

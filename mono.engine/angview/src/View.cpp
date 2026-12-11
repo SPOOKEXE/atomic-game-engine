@@ -172,6 +172,10 @@ namespace engine::angview {
 
 	Hit View::HitTest(core::Vector2 view) {
 		EnsureLayout();
+		// The timeline strip covers whatever lies under it.
+		if (view.Y > GraphArea().Max.Y && view.Y <= ViewportSize.Y) {
+			return {};
+		}
 		const core::Vector2 point = ToGraph(view);
 		const float portPick = std::max(Style.PortRadius * 1.6f, 8.0f / ZoomScale);
 		const auto &nodes = Shapes.Nodes();
@@ -768,16 +772,26 @@ namespace engine::angview {
 		return id;
 	}
 
-	void View::Frame() {
+	Rect View::GraphArea() const {
+		const bool strip = !TimelineSamples.empty() && Style.TimelineHeight > 0.0f;
+		return {{}, {ViewportSize.X, std::max(0.0f, ViewportSize.Y - (strip ? Style.TimelineHeight : 0.0f))}};
+	}
+
+	void View::Frame(float minimumZoom) {
 		EnsureLayout();
 		const Rect bounds = Shapes.Bounds(Selected.empty() ? nullptr : &Selected);
+		const core::Vector2 area = GraphArea().Max;
+		const core::Vector2 room{area.X - FRAME_MARGIN * 2.0f, area.Y - FRAME_MARGIN * 2.0f};
 		const float width = std::max(1.0f, bounds.Max.X - bounds.Min.X);
 		const float height = std::max(1.0f, bounds.Max.Y - bounds.Min.Y);
-		const float zoom = std::min(
-			(ViewportSize.X - FRAME_MARGIN * 2.0f) / width, (ViewportSize.Y - FRAME_MARGIN * 2.0f) / height
-		);
-		ZoomScale = std::clamp(std::min(zoom, 1.0f), MINIMUM_ZOOM, MAXIMUM_ZOOM);
-		PanOffset = ViewportSize * 0.5f - bounds.Centre() * ZoomScale;
+		const float zoom = std::max(std::min(std::min(room.X / width, room.Y / height), 1.0f), minimumZoom);
+		ZoomScale = std::clamp(zoom, MINIMUM_ZOOM, MAXIMUM_ZOOM);
+		// Centred on each axis the bounds fit; from their start on one they overflow.
+		const core::Vector2 centred = area * 0.5f - bounds.Centre() * ZoomScale;
+		PanOffset = {
+			width * ZoomScale <= room.X ? centred.X : FRAME_MARGIN - bounds.Min.X * ZoomScale,
+			height * ZoomScale <= room.Y ? centred.Y : FRAME_MARGIN - bounds.Min.Y * ZoomScale,
+		};
 		Dirty();
 	}
 
@@ -1041,7 +1055,8 @@ namespace engine::angview {
 		const float zoom = ZoomScale;
 		const float fontSize = Style.FontSize * Style.FontScale * zoom;
 		list.push_back({.Kind = DrawKind::Rect, .A = {}, .B = ViewportSize, .Fill = Style.Background});
-		list.push_back({.Kind = DrawKind::PushClip, .A = {}, .B = ViewportSize});
+		const Rect area = GraphArea();
+		list.push_back({.Kind = DrawKind::PushClip, .A = area.Min, .B = area.Max});
 
 		if (Style.ShowGrid && Style.GridSpacing > 0.0f) {
 			const float spacing = Style.GridSpacing * zoom;
@@ -1400,18 +1415,24 @@ namespace engine::angview {
 		if (TimelineSamples.empty() || Style.TimelineHeight <= 0.0f) {
 			return;
 		}
-		const float top = ViewportSize.Y - Style.TimelineHeight;
+		const float top = GraphArea().Max.Y;
 		list.push_back(
 			{.Kind = DrawKind::Rect, .A = {0.0f, top}, .B = ViewportSize, .Fill = Style.PaletteBackground}
+		);
+		list.push_back(
+			{.Kind = DrawKind::Line, .A = {0.0f, top}, .B = {ViewportSize.X, top}, .Stroke = Style.NodeBorder}
 		);
 		int64_t end = 1;
 		for (const ang::TimelineSample &sample : TimelineSamples) {
 			end = std::max(end, sample.EndNanoseconds);
 		}
-		const float scale = ViewportSize.X / static_cast<float>(end);
+		// The total sits in its own column left of the bars, so no bar covers it.
+		const float textSize = Style.FontSize * Style.FontScale * 0.85f;
+		const float left = textSize * 5.0f;
+		const float scale = std::max(0.0f, ViewportSize.X - left) / static_cast<float>(end);
 		for (const ang::TimelineSample &sample : TimelineSamples) {
-			const float x0 = static_cast<float>(std::max<int64_t>(0, sample.BeginNanoseconds)) * scale;
-			const float x1 = std::max(x0 + 1.0f, static_cast<float>(sample.EndNanoseconds) * scale);
+			const float x0 = left + static_cast<float>(std::max<int64_t>(0, sample.BeginNanoseconds)) * scale;
+			const float x1 = std::max(x0 + 1.0f, left + static_cast<float>(sample.EndNanoseconds) * scale);
 			const double milliseconds =
 				static_cast<double>(sample.EndNanoseconds - sample.BeginNanoseconds) / 1.0e6;
 			const float slow =
@@ -1425,9 +1446,9 @@ namespace engine::angview {
 		}
 		list.push_back(
 			{.Kind = DrawKind::Text,
-			 .A = {4.0f, top + 2.0f},
+			 .A = {4.0f, top + (Style.TimelineHeight - textSize) * 0.5f},
 			 .Fill = Style.Text,
-			 .TextSize = Style.FontSize * Style.FontScale * 0.85f,
+			 .TextSize = textSize,
 			 .Text = FormatMilliseconds(TimelineMilliseconds)}
 		);
 	}
