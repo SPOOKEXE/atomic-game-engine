@@ -1861,6 +1861,19 @@ namespace studio {
 		// because `SetWindowFocus` does not land until the end of the frame and
 		// the transport should not lag a click by one. From the next frame on,
 		// this agrees with it.
+		//
+		// **A closed panel is not one anybody is working in.** Stop closes a
+		// Play client's panel, which would leave the toolbar naming a panel with
+		// no tab to carry the "(FOCUSED)" tag. The first open panel takes over.
+		if (!ViewportOpen(FocusedViewport)) {
+			for (size_t index = 0; index <= Extras.size(); index++) {
+				if (ViewportOpen(index)) {
+					EditThroughViewport(index);
+					break;
+				}
+			}
+		}
+
 		const ImGuiContext *context = ImGui::GetCurrentContext();
 		if (context == nullptr || context->NavWindow == nullptr) {
 			// Keep the last viewport for reporting, but release its input.

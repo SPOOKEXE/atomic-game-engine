@@ -6031,7 +6031,16 @@ namespace studio {
 			return index == 0 || index > Extras.size() ? "Viewport 1" : Extras[index - 1].Title.c_str();
 		}
 
-		// What a panel's tab reads, which is not its identity.
+		// Whether a panel index is a viewport that is open.
+		//
+		// @param index 0 is the main viewport, 1..`Extras.size()` the others.
+		bool ViewportOpen(size_t index) const {
+			if (index == 0) return ShowViewport;
+			return index <= Extras.size() && Extras[index - 1].Open;
+		}
+
+		// What a panel's tab reads, which is not its identity: the scene it shows,
+		// and "(FOCUSED)" on the panel the inspectors follow when several are open.
 		//
 		// **The scene it is showing.** With four
 		// viewports open the tabs said "Viewport 1", "Viewport 2", "Viewport 3",
@@ -6066,6 +6075,18 @@ namespace studio {
 				// A panel with no world says what it is rather than nothing at
 				// all, which is what an empty tab would read as.
 				shown = identity;
+			}
+
+			// **Which panel the Explorer, Properties and Components follow**, once
+			// there is more than one to choose from. They edit the world of
+			// `FocusedViewport`, which outlives a click into another panel, so
+			// imgui's own tab highlight is not the same fact.
+			if (index == FocusedViewport) {
+				size_t open = 0;
+				for (size_t panel = 0; panel <= Extras.size(); panel++) {
+					if (ViewportOpen(panel)) open++;
+				}
+				if (open > 1) shown += " (FOCUSED)";
 			}
 			return shown + "###" + identity;
 		}
