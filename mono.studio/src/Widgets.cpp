@@ -327,6 +327,12 @@ namespace studio {
 		return confirmed;
 	}
 
+	std::string_view ShownLabel(std::string_view label) {
+		const size_t marker = label.find("###");
+		if (marker == std::string_view::npos) return label;
+		return marker > 0 ? label.substr(0, marker) : label.substr(marker + 3);
+	}
+
 	bool FuzzyMatch(std::string_view query, std::string_view candidate, int &score) {
 		score = 0;
 

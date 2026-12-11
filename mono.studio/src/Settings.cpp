@@ -107,17 +107,6 @@ namespace studio {
 			ImGui::PopID();
 			return changed;
 		}
-
-		// A panel's title as somebody reads it, which is the part before `###`.
-		//
-		// imgui keys a window on the whole label and hides the id half from the
-		// title bar; a settings page that listed the raw string would be the one
-		// place in the editor showing "Preferences###Studio Settings".
-		std::string PanelLabel(const char *title) {
-			const std::string_view whole(title);
-			const size_t marker = whole.find("###");
-			return std::string(marker == std::string_view::npos ? whole : whole.substr(0, marker));
-		}
 	}
 
 	void Editor::DrawGeneralSettings() {
@@ -535,7 +524,7 @@ namespace studio {
 		const char *panel = panels[static_cast<size_t>(ColourPanel)];
 
 		ImGui::SetNextItemWidth(engine::ui::Scaled(220.0f));
-		if (ImGui::BeginCombo("##panel", PanelLabel(panel).c_str())) {
+		if (ImGui::BeginCombo("##panel", std::string(ShownLabel(panel)).c_str())) {
 			for (size_t index = 0; index < panels.size(); index++) {
 				const bool selected = static_cast<int>(index) == ColourPanel;
 
@@ -545,7 +534,7 @@ namespace studio {
 				// twenty-odd entries one at a time.
 				const bool carries = Prefs.PanelColours.count(panels[index]) != 0;
 				const std::string label =
-					PanelLabel(panels[index]) + (carries ? std::string("  ·") : std::string());
+					std::string(ShownLabel(panels[index])) + (carries ? std::string("  ·") : std::string());
 
 				if (ImGui::Selectable(label.c_str(), selected)) {
 					ColourPanel = static_cast<int>(index);

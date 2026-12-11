@@ -71,3 +71,16 @@ TEST_CASE("fuzzy matching ranks exact, prefix and consecutive matches first", "[
 		CHECK(together > apart);
 	}
 }
+
+TEST_CASE("a label###id shows only its readable half outside imgui", "[studio][widgets]") {
+	// The panel profiler span and its CPU Heap tag are named from the panel's
+	// title; the whole string put "CPU FrameGraph###Frame Graph" in the tag list.
+	CHECK(studio::ShownLabel("CPU FrameGraph###Frame Graph") == "CPU FrameGraph");
+	CHECK(studio::ShownLabel("Preferences###Studio Settings") == "Preferences");
+	CHECK(studio::ShownLabel("###Viewport 2") == "Viewport 2");
+	CHECK(studio::ShownLabel("Assets") == "Assets");
+
+	// A view into the literal, so a profiler that keeps the pointer stays valid.
+	const char *title = "CPU Heap###Heap";
+	CHECK(studio::ShownLabel(title).data() == title);
+}

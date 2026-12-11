@@ -2876,10 +2876,9 @@ namespace studio {
 			// that says the list is not the problem.
 			//
 			// The title is a literal owned for the life of the process, so the
-			// stable form is right and nothing is copied per frame.
-			ENGINE_PROFILE_DYNAMIC_STABLE(
-				"panel", std::string_view(panel), engine::core::ProfileCategory::Render
-			);
+			// stable form is right and nothing is copied per frame. The span and
+			// its heap tag read the shown half of a `label###id` title.
+			ENGINE_PROFILE_DYNAMIC_STABLE("panel", ShownLabel(panel), engine::core::ProfileCategory::Render);
 
 			const engine::ui::ScopedColours skin(PanelColoursFor(panel));
 			body();
