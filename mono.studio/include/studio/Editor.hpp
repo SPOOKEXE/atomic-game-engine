@@ -3167,7 +3167,14 @@ namespace studio {
 		// **Not on every edit**, which is `Keybinds::Save`'s own rule: the
 		// preferences page changes a value as somebody drags a slider, and a
 		// file rewritten per frame is a file that records a half-finished drag.
+		//
+		// Does nothing when `LoadConfiguration` never ran. A start that fails
+		// before it, such as a renderer with no supported pipeline tier, still
+		// shuts down, and saving then would write every default over the files.
 		void SaveConfiguration();
+
+		// Set by `LoadConfiguration`; what `SaveConfiguration` checks.
+		bool ConfigurationLoaded = false;
 
 		// Builds the delivery client and the uploader from the current sources.
 		//

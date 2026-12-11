@@ -97,6 +97,22 @@ namespace {
 	};
 }
 
+TEST_CASE("a studio that never loaded its configuration leaves the files alone", "[studio][config]") {
+	// A start that fails before the configuration is read, such as a renderer
+	// with no supported pipeline tier, still shuts down and saves.
+	Scratch scratch;
+	scratch.Write("preferences.json", R"({"frameRates": {"uncapped": false, "interfaceActive": 30.0}})");
+	{
+		studio::Editor failed;
+		studio::ToolsProbe::SaveConfiguration(failed);
+	}
+	json document;
+	std::string error;
+	REQUIRE(ReadConfigDocument("preferences.json", document, error));
+	CHECK(document["frameRates"]["uncapped"] == false);
+	CHECK(document["frameRates"]["interfaceActive"] == 30.0);
+}
+
 TEST_CASE("editing the idle slider replaces a command line override", "[studio][config][input]") {
 	Scratch scratch;
 	studio::Editor editor;
@@ -241,6 +257,7 @@ TEST_CASE("preferences round trip and a hand-edited value is clamped", "[studio]
 	SECTION("world lifecycle settings survive restarting Studio") {
 		Scratch scratch;
 		studio::Editor written;
+		studio::ToolsProbe::LoadConfiguration(written);
 		studio::ToolsProbe::SetLifecycle(written, false, engine::world::IdleSleep::Never, 123.0f);
 		studio::ToolsProbe::SaveConfiguration(written);
 		studio::Editor restored;

@@ -853,6 +853,7 @@ namespace studio {
 		// in place rather than half of them.
 		Prefs.Load();
 		Recent.Load();
+		ConfigurationLoaded = true;
 
 		ShowGrid = Prefs.ShowGrid;
 		ShowParticleEmitters = Prefs.ShowParticleEmitters;
@@ -928,6 +929,8 @@ namespace studio {
 	}
 
 	void Editor::SaveConfiguration() {
+		if (!ConfigurationLoaded) return;
+
 		// **From the live interface rather than from `Prefs`.** The panel
 		// toggles are the editor's own flags and the menu writes them directly;
 		// reading them back here is what makes "it remembered what I left open"
