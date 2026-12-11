@@ -29,6 +29,7 @@
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Schema.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/scene/SceneCount.hpp>
 #include <engine/world/Universe.hpp>
 
 #include <algorithm>
@@ -903,7 +904,8 @@ namespace engine::control {
 
 		Add(Tool{
 			"world_list",
-			"Every scene, with its state, its tick statistics and how many instances it holds. A "
+			"Every scene, with its state, its tick statistics and how many instances it holds, not "
+			"counting what a viewer made for itself (Studio's plugin tree, viewport cameras). A "
 			"world is a scene; the universe is the game.",
 			[] { return json{{"type", "object"}}; },
 			[worlds](const json &, std::string &) {
@@ -911,14 +913,11 @@ namespace engine::control {
 				for (const WorldId id : worlds->Worlds()) {
 					const world::WorldStatistics statistics = worlds->StatisticsOf(id);
 
-					// `CountMatching` rather than a walk: every instance carries
-					// `InstanceClass`, and counting a column is O(archetypes)
-					// where walking the tree is O(instances) - per world, per
-					// call, inside a frame.
+					// The scene's instances, without the viewer's transient
+					// subtrees (Studio's plugin tree, viewport cameras), so this
+					// is the number the Studio Worlds panel shows.
 					size_t instances = 0;
-					worlds->Enter(id, [&](Store &store) {
-						instances = store.CountMatching<ecs::InstanceClass>();
-					});
+					worlds->Enter(id, [&](Store &store) { instances = scene::CountSceneInstances(store); });
 
 					out.push_back(
 						json{

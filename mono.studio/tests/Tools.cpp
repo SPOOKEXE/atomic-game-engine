@@ -558,6 +558,12 @@ namespace studio {
 			return editor.PlayerWorld;
 		}
 
+		// The Worlds panel's count, recounted now rather than from its cache.
+		static size_t FreshInstanceCount(Editor &editor, WorldId world) {
+			editor.InstanceCounts.clear();
+			return editor.InstanceCountOf(world);
+		}
+
 		static bool SpawnPlayer(Editor &editor, WorldId world) {
 			return editor.SpawnPlayer(world);
 		}
@@ -9402,5 +9408,87 @@ TEST_CASE(
 			CHECK(std::find(issued.begin(), issued.end(), fresh) == issued.end());
 		}
 	});
+	editor.EndAllRuns();
+}
+
+TEST_CASE(
+	"a scene's object count leaves out the plugin tree across a scene switch and Play and Stop",
+	"[studio][tools][run][plugins]"
+) {
+	Context context;
+	TemporaryConfig config;
+	engine::scene::RegisterSceneClasses();
+	const std::filesystem::path plugin = config.Root / "plugins" / "count-probe";
+	std::filesystem::create_directories(plugin);
+	std::ofstream(plugin / "plugin.json") << R"({"name":"Count Probe"})";
+	std::ofstream(plugin / "main.luau") << "local widget = plugin.CreateWidget('Count', true)\n"
+										   "Instance.new('Frame').Parent = plugin.GetWidgetGui(widget)\n";
+
+	studio::Editor editor;
+	editor.Universe = std::make_unique<engine::world::Universe>();
+	// Furnished the way Studio furnishes a world, so Play adds no services.
+	const engine::world::WorldId start = studio::ToolsProbe::AddWorld(editor, Name("count-start"));
+	const engine::world::WorldId other = studio::ToolsProbe::AddWorld(editor, Name("count-other"));
+	REQUIRE(start.IsValid());
+	REQUIRE(other.IsValid());
+	for (const engine::world::WorldId world : {start, other}) {
+		editor.Universe->Enter(world, [](Store &store) {
+			const Entity part = store.CreateInstance(engine::scene::PartClass(), "Block");
+			REQUIRE(store.SetParent(part, engine::scene::WorkspaceOf(store)));
+		});
+	}
+	const size_t startCount = studio::ToolsProbe::FreshInstanceCount(editor, start);
+	const size_t otherCount = studio::ToolsProbe::FreshInstanceCount(editor, other);
+
+	// Plugins build their tree in the active world, and every switch of the
+	// active world reloads them there.
+	const auto activate = [&](engine::world::WorldId world) {
+		studio::ToolsProbe::SetActiveWorld(editor, world);
+		editor.LoadPlugins();
+		REQUIRE(editor.ScriptPlugins.size() == 1);
+		INFO(editor.ScriptPlugins.front().Error);
+		REQUIRE(editor.ScriptPlugins.front().Running);
+		REQUIRE(editor.ScriptPlugins.front().Widgets.size() == 1);
+	};
+	const auto pluginInstances = [&](engine::world::WorldId world) {
+		size_t held = 0;
+		editor.Universe->Enter(world, [&](Store &store) {
+			const Entity service = store.FindFirstRoot("PluginGuiService");
+			if (service != NULL_ENTITY) store.EachDescendant(service, [&](Entity) { ++held; });
+		});
+		return held;
+	};
+	const auto counts = [&] {
+		CHECK(studio::ToolsProbe::FreshInstanceCount(editor, start) == startCount);
+		CHECK(studio::ToolsProbe::FreshInstanceCount(editor, other) == otherCount);
+	};
+
+	activate(start);
+	REQUIRE(pluginInstances(start) >= 3);
+	counts();
+
+	activate(other);
+	CHECK(pluginInstances(start) == 0);
+	REQUIRE(pluginInstances(other) >= 3);
+	counts();
+
+	activate(start);
+	counts();
+
+	// Play and Stop of the world the plugins left, then of the one they are in.
+	for (const char *name : {"count-other", "count-start"}) {
+		const engine::world::WorldId world = editor.Universe->Find(Name(name));
+		REQUIRE(world.IsValid());
+		editor.SetRunMode(world, studio::RunMode::Play);
+		REQUIRE(editor.ModeOf(world) == studio::RunMode::Play);
+		editor.SetRunMode(world, studio::RunMode::Edit);
+		REQUIRE(editor.ModeOf(world) == studio::RunMode::Edit);
+	}
+	const engine::world::WorldId stoppedStart = editor.Universe->Find(Name("count-start"));
+	const engine::world::WorldId stoppedOther = editor.Universe->Find(Name("count-other"));
+	REQUIRE(stoppedStart.IsValid());
+	REQUIRE(stoppedOther.IsValid());
+	CHECK(studio::ToolsProbe::FreshInstanceCount(editor, stoppedStart) == startCount);
+	CHECK(studio::ToolsProbe::FreshInstanceCount(editor, stoppedOther) == otherCount);
 	editor.EndAllRuns();
 }

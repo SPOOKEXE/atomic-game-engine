@@ -16,6 +16,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/SceneCount.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/content/Terrain.hpp>
@@ -1466,4 +1467,30 @@ TEST_CASE(
 	CHECK(services_test::VisibilityException(survey.Exceptions, held.front()) == nullptr);
 	CHECK(services_test::VisibilityException(survey.Exceptions, held.back()) != nullptr);
 	CHECK(survey.Collections == 2);
+}
+
+TEST_CASE("a scene's count leaves out every transient subtree once", "[scene][services]") {
+	services_test::Ready();
+	Store store("services.count");
+	const Entity workspace = InstallServices(store);
+	const Entity block = store.CreateInstance(engine::scene::PartClass(), "Block");
+	REQUIRE(store.SetParent(block, workspace));
+	const size_t scene = engine::scene::CountSceneInstances(store);
+	CHECK(scene == store.CountMatching<engine::ecs::InstanceClass>());
+
+	// A viewer's tree, with a tagged instance inside it and a tagged leaf in
+	// the scene: each instance leaves the count once.
+	const Entity viewer = store.CreateInstance(engine::scene::PartClass(), "Viewer");
+	store.Set(viewer, engine::scene::TransientComponent{});
+	const Entity inner = store.CreateInstance(engine::scene::PartClass(), "Inner");
+	REQUIRE(store.SetParent(inner, viewer));
+	store.Set(inner, engine::scene::TransientComponent{});
+	const Entity leaf = store.CreateInstance(engine::scene::PartClass(), "Leaf");
+	REQUIRE(store.SetParent(leaf, inner));
+	const Entity eye = store.CreateInstance(engine::scene::PartClass(), "Eye");
+	REQUIRE(store.SetParent(eye, workspace));
+	store.Set(eye, engine::scene::TransientComponent{});
+
+	CHECK(engine::scene::CountSceneInstances(store) == scene);
+	CHECK(store.CountMatching<engine::ecs::InstanceClass>() == scene + 4);
 }

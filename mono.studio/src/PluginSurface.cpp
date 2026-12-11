@@ -327,6 +327,11 @@ namespace studio {
 					failure = "the dock widget GUI could not be created";
 					return false;
 				}
+				// Roblox's dock widgets live in `PluginGuiService`, beside the
+				// plugins rather than inside one. A widget left at the root
+				// would be saved with the game, copied into the Play snapshot
+				// and counted as part of the scene.
+				World.SetParent(widget.Gui, EnsurePluginGuiService(World));
 				if (engine::gui::Layer *layer = World.GetMutable<engine::gui::Layer>(widget.Gui)) {
 					layer->Enabled = widget.Open;
 				}
@@ -1179,9 +1184,6 @@ namespace studio {
 			PluginWidget &widget = Plugin.Widgets.back();
 			widget.MinimumWidth = static_cast<float>(field("MinWidth").AsNumber(widget.MinimumWidth));
 			widget.MinimumHeight = static_cast<float>(field("MinHeight").AsNumber(widget.MinimumHeight));
-			// Roblox's dock widgets live in `PluginGuiService`, beside the
-			// plugins rather than inside one.
-			World.SetParent(widget.Gui, EnsurePluginGuiService(World));
 			result = HostValue::Of(widget.Gui);
 			return true;
 		}

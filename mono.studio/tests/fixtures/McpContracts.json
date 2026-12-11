@@ -2175,7 +2175,7 @@
         "name": "viewport_behavior_diagnostics"
       },
       "world_list": {
-        "description": "Every scene, with its state, its tick statistics and how many instances it holds. A world is a scene; the universe is the game.",
+        "description": "Every scene, with its state, its tick statistics and how many instances it holds, not counting what a viewer made for itself (Studio's plugin tree, viewport cameras). A world is a scene; the universe is the game.",
         "inputSchema": {
           "type": "object"
         },
