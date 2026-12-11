@@ -3070,7 +3070,8 @@ namespace studio {
 		void ActivatePlugin(LoadedPlugin *plugin, bool exclusiveMouse);
 
 		// The plugin menu: a toggle per installed plugin, persisted like the
-		// manager's, then every plugin action. Drawn inside a menu or popup.
+		// manager's, the manager and reload rows, then every plugin action
+		// under a heading named after its plugin. Drawn inside a menu or popup.
 		// @since v0.26
 		void DrawPluginMenu();
 

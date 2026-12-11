@@ -342,7 +342,9 @@ namespace studio {
 			 }});
 
 		// --- Plugins --------------------------------------------------------
-		run({.Menu = "Plugins", .Label = "Installed", .Draw = [this] { DrawPluginMenu(); }});
+		run({.Menu = "Plugins", .Label = "Installed", .Section = "Installed", .Draw = [this] {
+				 DrawPluginMenu();
+			 }});
 		run({.Menu = "Plugins", .Label = "Plugin Widgets", .Divider = true, .Draw = [this] {
 				 // Greyed when no running plugin has a widget, so the
 				 // submenu never opens onto nothing.
@@ -353,10 +355,12 @@ namespace studio {
 				 if (!ImGui::BeginMenu("Plugin Widgets", anyWidget)) {
 					 return;
 				 }
+				 // Headed by plugin, like the actions in `DrawPluginMenu`.
 				 for (PluginPresentation *plugin : Plugins) {
-					 if (plugin == nullptr || !plugin->Running) {
+					 if (plugin == nullptr || !plugin->Running || plugin->Widgets.empty()) {
 						 continue;
 					 }
+					 ImGui::SeparatorText(plugin->Manifest.Name.c_str());
 					 for (PluginWidget &widget : plugin->Widgets) {
 						 ImGui::PushID(PluginIdentity(*plugin).c_str());
 						 ImGui::PushID(widget.Id.c_str());

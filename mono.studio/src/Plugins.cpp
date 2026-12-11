@@ -3406,17 +3406,25 @@ namespace studio {
 		}
 		if (Plugins.empty()) ImGui::TextDisabled("nothing installed");
 
-		// `plugin:CreatePluginAction` rows, which fire `Triggered`.
+		ImGui::Separator();
+		if (ImGui::MenuItem("Manager...")) ShowPlugins = true;
+		if (ImGui::MenuItem("Reload")) LoadPlugins();
+
+		// `plugin:CreatePluginAction` rows, which fire `Triggered`, under a
+		// heading named after the plugin that made them, as the other menus
+		// head their sections.
 		LoadedPlugin *triggeredPlugin = nullptr;
 		Entity triggered;
-		bool separated = false;
+		std::string headed;
 		for (LoadedPlugin &plugin : ScriptPlugins) {
 			if (!plugin.Running) continue;
 			for (const PluginActionRecord &action : plugin.Actions) {
 				if (!action.Listed) continue;
-				if (!separated) {
-					ImGui::Separator();
-					separated = true;
+				if (const std::string identity = PluginIdentity(plugin); identity != headed) {
+					ImGui::SeparatorText(
+						plugin.Manifest.Name.empty() ? identity.c_str() : plugin.Manifest.Name.c_str()
+					);
+					headed = identity;
 				}
 				const std::string label = (action.Text.empty() ? action.Id : action.Text) +
 										  "###plugin-action." + PluginIdentity(plugin) + "." + action.Id;
@@ -3429,10 +3437,6 @@ namespace studio {
 				}
 			}
 		}
-
-		ImGui::Separator();
-		if (ImGui::MenuItem("Manager...")) ShowPlugins = true;
-		if (ImGui::MenuItem("Reload")) LoadPlugins();
 
 		if (triggeredPlugin != nullptr) FirePluginEvent(*triggeredPlugin, triggered, "Triggered");
 		if (!toggled.empty()) {
