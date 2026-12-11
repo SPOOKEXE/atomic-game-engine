@@ -715,9 +715,50 @@ namespace engine::ecs {
 		return instance;
 	}
 
+	namespace {
+		// Fills a live entity that is in no archetype with a class's prototype
+		// row. The shared half of both ways to create an instance.
+		void FurnishInstance(StoreState &state, ClassId id, Entity entity, std::string_view name) {
+			const ClassInfo &info = Classes::Describe(id);
+			const EntityId key = EntityId::Of(entity);
+
+			// A new instance is parentless until somebody parents it.
+			const RootWriteScope scope(state);
+			MarkRootChanged(state, id);
+
+			// Straight into the class's archetype rather than one component at a
+			// time. Adding them one by one would walk the entity through every
+			// intermediate table on the way, creating each of them.
+			const uint32_t table = TableFor(state, *info.Set);
+			Relocate(state, key.Index, EntityLocation{}, table);
+
+			const EntityLocation location = *state.Directory.Locate(key.Index);
+			Archetype &archetype = state.Tables[location.Archetype];
+
+			// The prototype row, copied column by column. This is what makes a
+			// default a value rather than a constructor, and it is the same
+			// operation Clone performs from a different source.
+			ResolvedClassDefaults &defaults = state.ClassDefaults[id.Index];
+			if (const uint64_t revision = Classes::DefaultsRevision(); defaults.Revision != revision) {
+				Classes::ResolveDefaults(id, defaults.Values);
+				defaults.Revision = revision;
+			}
+			for (const auto &[component, value] : defaults.Values) {
+				archetype.Find(component)->Assign(location.Row, value);
+			}
+
+			const InstanceClass declared{id};
+			archetype.Find(Components::Of<InstanceClass>())->Assign(location.Row, &declared);
+
+			if (!name.empty()) {
+				const InstanceName label{core::Name(name)};
+				archetype.Find(Components::Of<InstanceName>())->Assign(location.Row, &label);
+			}
+		}
+	}
+
 	Entity CreateInstance(StoreState &state, ClassId id, std::string_view name, EntityRange range) {
-		const ClassInfo &info = Classes::Describe(id);
-		if (info.Set == nullptr) {
+		if (Classes::Describe(id).Set == nullptr) {
 			return NULL_ENTITY;
 		}
 
@@ -726,41 +767,32 @@ namespace engine::ecs {
 			return NULL_ENTITY;
 		}
 
+		FurnishInstance(state, id, entity, name);
+		return entity;
+	}
+
+	Entity CreateInstanceAt(StoreState &state, ClassId id, Entity entity, std::string_view name) {
+		if (Classes::Describe(id).Set == nullptr || entity == NULL_ENTITY) {
+			return NULL_ENTITY;
+		}
+
 		const EntityId key = EntityId::Of(entity);
-
-		// A new instance is parentless until somebody parents it.
-		const RootWriteScope scope(state);
-		MarkRootChanged(state, id);
-
-		// Straight into the class's archetype rather than one component at a
-		// time. Adding them one by one would walk the entity through every
-		// intermediate table on the way, creating each of them.
-		const uint32_t table = TableFor(state, *info.Set);
-		Relocate(state, key.Index, EntityLocation{}, table);
-
-		const EntityLocation location = *state.Directory.Locate(key.Index);
-		Archetype &archetype = state.Tables[location.Archetype];
-
-		// The prototype row, copied column by column. This is what makes a
-		// default a value rather than a constructor, and it is the same
-		// operation Clone performs from a different source.
-		ResolvedClassDefaults &defaults = state.ClassDefaults[id.Index];
-		if (const uint64_t revision = Classes::DefaultsRevision(); defaults.Revision != revision) {
-			Classes::ResolveDefaults(id, defaults.Values);
-			defaults.Revision = revision;
+		if (key.Index == SparseSet::NO_INDEX) {
+			return NULL_ENTITY;
 		}
-		for (const auto &[component, value] : defaults.Values) {
-			archetype.Find(component)->Assign(location.Row, value);
+		if (state.Directory.Live(key.Index)) {
+			// Only a reservation of this exact handle is taken over. Anything
+			// with a row, or another generation, is somebody else's entity.
+			const EntityLocation *location = state.Directory.Locate(key.Index);
+			if (!state.Directory.Alive(key.Index, key.Generation) || location == nullptr ||
+				location->Archetype != EntityLocation::NO_ARCHETYPE) {
+				return NULL_ENTITY;
+			}
+		} else {
+			state.Directory.Adopt(key.Index, key.Generation);
 		}
 
-		const InstanceClass declared{id};
-		archetype.Find(Components::Of<InstanceClass>())->Assign(location.Row, &declared);
-
-		if (!name.empty()) {
-			const InstanceName label{core::Name(name)};
-			archetype.Find(Components::Of<InstanceName>())->Assign(location.Row, &label);
-		}
-
+		FurnishInstance(state, id, entity, name);
 		return entity;
 	}
 

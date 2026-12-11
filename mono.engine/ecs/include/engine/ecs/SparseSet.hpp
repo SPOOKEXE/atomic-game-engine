@@ -348,6 +348,36 @@ namespace engine::ecs {
 		// @param generation The generation it should answer at.
 		void Adopt(uint32_t index, uint32_t generation);
 
+		// One past the highest generation this directory has issued or reserved.
+		//
+		// Read over every resident slot and every page epoch, so it covers pages
+		// whose memory went back and whatever an earlier `Succeed` reserved.
+		//
+		// @return A generation no handle from this directory carries.
+		uint32_t NextUnissuedGeneration() const;
+
+		// Pages one region has ever held, resident or released.
+		//
+		// @param range The region to ask about.
+		// @return The length of its epoch record.
+		size_t PagesEverHeld(EntityRange range) const {
+			return RegionFor(range).Epoch.size();
+		}
+
+		// Makes this directory the successor of another one.
+		//
+		// Every free slot and every page epoch, up to the page counts given, is
+		// raised to at least `floor`. A fresh allocation then never hands out a
+		// generation below it, so a handle the earlier directory issued cannot
+		// name an entity minted here. `Adopt` and `Restore` still take the exact
+		// generation they are given, which is how a restore keeps an instance's
+		// own handle.
+		//
+		// @param floor          The other directory's `NextUnissuedGeneration`.
+		// @param authorityPages The other directory's authoritative `PagesEverHeld`.
+		// @param predictedPages The other directory's predicted `PagesEverHeld`.
+		void Succeed(uint32_t floor, size_t authorityPages, size_t predictedPages);
+
 		// Frees every index in both ranges and releases every page.
 		//
 		// Generations advance rather than resetting, and each page's epoch

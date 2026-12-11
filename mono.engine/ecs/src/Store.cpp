@@ -422,6 +422,32 @@ namespace engine::ecs {
 		return true;
 	}
 
+	bool Store::Reserve(Entity entity) {
+		RequireOwningThread("Reserve");
+
+		const EntityId key = EntityId::Of(entity);
+		if (entity == NULL_ENTITY || key.Index == SparseSet::NO_INDEX || State->Directory.Live(key.Index)) {
+			return false;
+		}
+		State->Directory.Adopt(key.Index, key.Generation);
+		return true;
+	}
+
+	StoreLineage Store::Lineage() const {
+		StoreLineage lineage;
+		lineage.NextGeneration = State->Directory.NextUnissuedGeneration();
+		lineage.AuthorityPages =
+			static_cast<uint32_t>(State->Directory.PagesEverHeld(EntityRange::Authoritative));
+		lineage.PredictedPages =
+			static_cast<uint32_t>(State->Directory.PagesEverHeld(EntityRange::Predicted));
+		return lineage;
+	}
+
+	void Store::Succeed(const StoreLineage &previous) {
+		RequireOwningThread("Succeed");
+		State->Directory.Succeed(previous.NextGeneration, previous.AuthorityPages, previous.PredictedPages);
+	}
+
 	void Store::EachEntity(const std::function<void(Entity)> &body) {
 		RequireOwningThread("EachEntity");
 
@@ -824,6 +850,14 @@ namespace engine::ecs {
 		}
 
 		return engine::ecs::CreateInstance(*State, id, name);
+	}
+
+	Entity Store::CreateInstanceAt(ClassId id, Entity entity, std::string_view name) {
+		RequireOwningThread("CreateInstanceAt");
+		if (Classes::Describe(id).RuntimeLocal) {
+			return NULL_ENTITY;
+		}
+		return engine::ecs::CreateInstanceAt(*State, id, entity, name);
 	}
 
 	Entity Store::CreatePredictedInstance(ClassId id, std::string_view name) {

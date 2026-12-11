@@ -1943,3 +1943,54 @@ TEST_CASE(
 		CHECK(calls == 3);
 	}
 }
+
+TEST_CASE(
+	"a store succeeding another keeps restored handles and never reissues old ones",
+	"[ecs][instance][lineage]"
+) {
+	const auto &tree = ClassTree();
+	std::vector<Entity> issued;
+	Entity kept;
+	Entity destroyed;
+	engine::ecs::StoreLineage lineage;
+	{
+		Store earlier("lineage-earlier");
+		kept = earlier.CreateInstance(tree.Model, "kept");
+		for (int index = 0; index < 8; ++index)
+			issued.push_back(earlier.CreateInstance(tree.Part, "part"));
+		destroyed = issued.front();
+		earlier.DestroyInstance(destroyed);
+		// A later generation at the same index, as a run that recycled it would mint.
+		issued.push_back(earlier.CreateInstance(tree.Part, "recycled"));
+		issued.push_back(kept);
+		issued.push_back(destroyed);
+		lineage = earlier.Lineage();
+	}
+
+	Store later("lineage-later");
+	later.Succeed(lineage);
+	REQUIRE(later.Reserve(kept));
+	CHECK_FALSE(later.Reserve(kept));
+	CHECK(later.CreateInstanceAt(tree.Model, kept, "kept") == kept);
+	CHECK(later.ClassOf(kept) == tree.Model);
+	CHECK(later.InstanceNameOf(kept).Text() == "kept");
+	CHECK(later.CreateInstanceAt(tree.Model, kept) == NULL_ENTITY);
+
+	// Everything minted afterwards, including over freed and recycled indices,
+	// carries a handle the earlier store never gave out.
+	for (int index = 0; index < 32; ++index) {
+		const Entity fresh = later.CreateInstance(tree.Part, "fresh");
+		REQUIRE(fresh != NULL_ENTITY);
+		CHECK(std::find(issued.begin(), issued.end(), fresh) == issued.end());
+		later.DestroyInstance(fresh);
+	}
+	later.DestroyInstance(kept);
+	for (int index = 0; index < 4; ++index) {
+		const Entity fresh = later.CreateInstance(tree.Part, "after");
+		CHECK(std::find(issued.begin(), issued.end(), fresh) == issued.end());
+	}
+
+	// The successor's own lineage covers what it inherited, so a chain of
+	// restores never falls back to a generation an older store issued.
+	CHECK(later.Lineage().NextGeneration >= lineage.NextGeneration);
+}

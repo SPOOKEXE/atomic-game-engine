@@ -76,6 +76,20 @@ namespace engine::ecs {
 		Entity Replacement;
 	};
 
+	// What a store's directory has issued, kept after the store is gone.
+	//
+	// A store that replaces another one in the same world, as Stop's restore
+	// does, takes this with `Store::Succeed` so it never mints a handle the
+	// earlier store gave out. Three counts, not a copy of the directory.
+	struct StoreLineage {
+		// One past the highest generation the earlier store issued anywhere.
+		uint32_t NextGeneration = 0;
+		// Authoritative pages the earlier store ever held.
+		uint32_t AuthorityPages = 0;
+		// Predicted pages the earlier store ever held.
+		uint32_t PredictedPages = 0;
+	};
+
 	// What a query matches on, in three parts.
 	//
 	// **Every one of them is answered per archetype, never per row.** Whether a
@@ -379,6 +393,34 @@ namespace engine::ecs {
 		// @param entity The exact handle to bring into being.
 		// @return `false` when that handle is already live here.
 		bool CreateAt(Entity entity);
+
+		// Brings a handle into being with no components, when nothing lives at
+		// its index.
+		//
+		// **For a restore that gives instances back their own handles.** It
+		// reserves every handle first, so an instance read early cannot be
+		// handed the index of one read later, and then fills each with
+		// `CreateInstanceAt`. Unlike `CreateAt` it never retires whatever lives
+		// at the index.
+		//
+		// @param entity The exact handle to reserve.
+		// @return `false` when anything lives at that index.
+		bool Reserve(Entity entity);
+
+		// What this store's directory has issued, for a store that replaces it.
+		//
+		// @return The counts `Succeed` takes.
+		StoreLineage Lineage() const;
+
+		// Makes this store the successor of one that held the same world.
+		//
+		// Every handle minted here from now on carries a generation above any the
+		// earlier store issued, so a handle kept from before can only ever name
+		// the instance it named then, given back with `CreateInstanceAt`, or
+		// nothing. Entities already live here keep their handles.
+		//
+		// @param previous The earlier store's `Lineage`.
+		void Succeed(const StoreLineage &previous);
 
 		// Visits every live entity, in index order.
 		//
@@ -1190,6 +1232,24 @@ namespace engine::ecs {
 		// @return The new instance, NULL_ENTITY for an invalid class, or
 		//         NULL_ENTITY for an authoritative class in an adopt-only store.
 		Entity CreateInstance(ClassId id, std::string_view name = {});
+
+		// Creates an instance of a class at an exact handle.
+		//
+		// The handle's index must be free, or live at exactly this handle with
+		// no components, as `Reserve` leaves it. A restore uses this to give an
+		// instance the handle it had before, so a selection or a tool holding
+		// that handle still names the same instance.
+		//
+		// **Receiving, not minting**, as `CreateAt` is, so `SetAdoptOnly` does
+		// not apply. A class marked RuntimeLocal is refused, because its
+		// instances belong to the predicted range.
+		//
+		// @param id     The class to instantiate.
+		// @param entity The handle it should have.
+		// @param name   The instance's name, which need not be unique.
+		// @return The instance, or NULL_ENTITY when the class is invalid or
+		//         runtime-local, or the index holds anything else.
+		Entity CreateInstanceAt(ClassId id, Entity entity, std::string_view name = {});
 
 		// Creates a locally predicted instance from a class prototype.
 		//

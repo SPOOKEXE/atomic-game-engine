@@ -825,7 +825,8 @@ namespace engine::game {
 			std::unordered_map<uint32_t, Entity> &byId,
 			std::vector<PendingReference> &pending,
 			std::string &error,
-			const std::vector<core::Name> &refusedComponents
+			const std::vector<core::Name> &refusedComponents,
+			const std::unordered_map<uint32_t, Entity> *handles = nullptr
 		) {
 			if (SkipRetiredPortal(element)) return true;
 			const std::string_view className = element.Attribute("class");
@@ -841,9 +842,26 @@ namespace engine::game {
 				return false;
 			}
 
+			uint32_t local = 0;
+			if (element.HasAttribute("id")) {
+				const std::string_view text = element.Attribute("id");
+				if (std::from_chars(text.data(), text.data() + text.size(), local).ec != std::errc{})
+					local = 0;
+			}
+
+			// A restore hands back the handle this instance had when it was
+			// written. One that is taken here, or a class that cannot hold it,
+			// falls back to a new handle rather than refusing the world.
 			const bool localParent = ecs::IsClientLocalInstance(store, parent);
-			const Entity instance = localParent ? store.CreatePredictedInstance(id, element.Attribute("name"))
-												: store.CreateInstance(id, element.Attribute("name"));
+			Entity instance = NULL_ENTITY;
+			if (!localParent && handles != nullptr && local != 0) {
+				if (const auto wanted = handles->find(local); wanted != handles->end())
+					instance = store.CreateInstanceAt(id, wanted->second, element.Attribute("name"));
+			}
+			if (instance == NULL_ENTITY) {
+				instance = localParent ? store.CreatePredictedInstance(id, element.Attribute("name"))
+									   : store.CreateInstance(id, element.Attribute("name"));
+			}
 			if (instance == NULL_ENTITY) {
 				error = "the world refused an instance of '" + std::string(className) + "'";
 				return false;
@@ -854,13 +872,8 @@ namespace engine::game {
 				store.SetParent(instance, parent);
 			}
 
-			if (element.HasAttribute("id")) {
-				const std::string_view text = element.Attribute("id");
-				uint32_t local = 0;
-				if (std::from_chars(text.data(), text.data() + text.size(), local).ec == std::errc{} &&
-					local != 0) {
-					byId.emplace(local, instance);
-				}
+			if (local != 0) {
+				byId.emplace(local, instance);
 			}
 
 			const ecs::ClassInfo &info = Classes::Describe(id);
@@ -878,7 +891,15 @@ namespace engine::game {
 					if (child->Name == "Item") {
 						if (aliases) continue;
 						if (!ReadInstance(
-								document, *child, store, instance, byId, pending, error, refusedComponents
+								document,
+								*child,
+								store,
+								instance,
+								byId,
+								pending,
+								error,
+								refusedComponents,
+								handles
 							)) {
 							return false;
 						}
@@ -1818,7 +1839,8 @@ namespace engine::game {
 		const XmlElement &element,
 		Store &store,
 		std::string &error,
-		std::vector<InstanceDocumentIdentity> *identities
+		std::vector<InstanceDocumentIdentity> *identities,
+		const std::unordered_map<uint32_t, Entity> *handles = nullptr
 	) {
 		if (!UniqueInstanceIds(document, element, error)) return false;
 		RegisterGameClasses();
@@ -1863,7 +1885,7 @@ namespace engine::game {
 			}
 
 			if (!ReadInstance(
-					document, *child, store, NULL_ENTITY, byId, pending, error, refusedComponents
+					document, *child, store, NULL_ENTITY, byId, pending, error, refusedComponents, handles
 				)) {
 				return false;
 			}
@@ -3234,7 +3256,8 @@ namespace engine::game {
 		std::string_view document,
 		core::Name rename,
 		std::string &error,
-		std::vector<InstanceDocumentIdentity> *identities
+		std::vector<InstanceDocumentIdentity> *identities,
+		const WorldDocumentRestore *restore
 	) {
 		if (identities != nullptr) identities->clear();
 		// A standalone world can hold hundreds of thousands of imported instances.
@@ -3273,9 +3296,39 @@ namespace engine::game {
 		std::string worldError;
 		std::vector<InstanceDocumentIdentity> restoredIdentities;
 		universe.Enter(id, [&](Store &store) {
+			if (restore == nullptr) {
+				ReadWorldBodyWithIdentities(
+					parsed, root, store, worldError, identities != nullptr ? &restoredIdentities : nullptr
+				);
+				return;
+			}
+
+			// Before any instance is created, so nothing minted below reuses a
+			// handle the replaced store gave out. Every kept handle is reserved
+			// first, so an instance read early cannot be handed the index of one
+			// read later.
+			store.Succeed(restore->Previous);
+			std::unordered_map<uint32_t, Entity> handles;
+			std::vector<Entity> reserved;
+			handles.reserve(restore->Keep.size());
+			reserved.reserve(restore->Keep.size());
+			for (const InstanceDocumentIdentity &kept : restore->Keep) {
+				if (kept.LocalId == 0 || !store.Reserve(kept.Instance)) continue;
+				handles.emplace(kept.LocalId, kept.Instance);
+				reserved.push_back(kept.Instance);
+			}
 			ReadWorldBodyWithIdentities(
-				parsed, root, store, worldError, identities != nullptr ? &restoredIdentities : nullptr
+				parsed,
+				root,
+				store,
+				worldError,
+				identities != nullptr ? &restoredIdentities : nullptr,
+				&handles
 			);
+			// A reservation no instance took, such as one whose class could not
+			// hold it, is an empty entity nothing names. It goes.
+			for (const Entity entity : reserved)
+				if (store.Alive(entity) && !store.ClassOf(entity).IsValid()) store.Destroy(entity);
 		});
 
 		if (!worldError.empty()) {

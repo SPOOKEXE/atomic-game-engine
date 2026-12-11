@@ -394,6 +394,70 @@ TEST_CASE("instance document identities follow emitted items across a rebuild", 
 	CHECK(after.empty());
 }
 
+TEST_CASE(
+	"a world restored over itself keeps its instances' handles and never reissues others", "[game][roundtrip]"
+) {
+	engine::game::RegisterGameClasses();
+	Universe worlds;
+	WorldSettings settings;
+	settings.Name = Name("Restored");
+	WorldId world = worlds.Create(settings);
+	Entity workspace = NULL_ENTITY;
+	Entity kept = NULL_ENTITY;
+	Entity lost = NULL_ENTITY;
+	worlds.Enter(world, [&](Store &store) {
+		workspace = engine::scene::InstallServices(store);
+		kept = store.CreateInstance(engine::scene::PartClass(), "Kept");
+		lost = store.CreateInstance(engine::scene::PartClass(), "Lost");
+		REQUIRE(store.SetParent(kept, workspace));
+		REQUIRE(store.SetParent(lost, workspace));
+	});
+
+	std::string error;
+	std::vector<engine::game::InstanceDocumentIdentity> written;
+	const std::string document = engine::game::WriteWorldDocument(worlds, world, error, &written);
+	INFO(error);
+	REQUIRE_FALSE(document.empty());
+
+	// What a run does between the snapshot and the restore: it destroys one
+	// written instance, mints others, and one of them recycles that index.
+	engine::game::WorldDocumentRestore restore;
+	std::vector<Entity> issued;
+	worlds.Enter(world, [&](Store &store) {
+		store.DestroyInstance(lost);
+		for (int index = 0; index < 6; ++index)
+			issued.push_back(store.CreateInstance(engine::scene::PartClass(), "Minted"));
+		for (const auto &identity : written) {
+			issued.push_back(identity.Instance);
+			if (store.Alive(identity.Instance)) restore.Keep.push_back(identity);
+		}
+		restore.Previous = store.Lineage();
+	});
+	issued.push_back(lost);
+	worlds.Destroy(world);
+
+	std::vector<engine::game::InstanceDocumentIdentity> restored;
+	world = engine::game::ReadWorldDocument(worlds, document, Name{}, error, &restored, &restore);
+	REQUIRE(world.IsValid());
+	REQUIRE(restored.size() == written.size());
+	worlds.Enter(world, [&](Store &store) {
+		// Every instance still alive at the restore is back at its own handle.
+		CHECK(store.InstanceNameOf(kept).Text() == "Kept");
+		CHECK(store.ParentOf(kept) == workspace);
+		CHECK(store.InstanceNameOf(workspace).Text() == "Workspace");
+		CHECK_FALSE(store.Alive(lost));
+
+		// The one destroyed during the run is back under a handle nobody held.
+		const Entity relost = store.FindFirstChild(workspace, "Lost");
+		REQUIRE(relost != NULL_ENTITY);
+		CHECK(std::find(issued.begin(), issued.end(), relost) == issued.end());
+		for (int index = 0; index < 16; ++index) {
+			const Entity fresh = store.CreateInstance(engine::scene::PartClass(), "Fresh");
+			CHECK(std::find(issued.begin(), issued.end(), fresh) == issued.end());
+		}
+	});
+}
+
 TEST_CASE("single-node documents expose references to surviving children", "[game][roundtrip]") {
 	using namespace engine;
 	game::RegisterGameClasses();
