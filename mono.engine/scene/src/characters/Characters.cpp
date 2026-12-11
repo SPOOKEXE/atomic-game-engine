@@ -1013,12 +1013,15 @@ namespace engine::scene {
 	}
 
 	namespace {
-		// The top of the highest solid part over the world origin, or the origin
-		// when nothing solid is there.
+		// The top of the highest solid part over a character's footprint at the
+		// world origin, or the origin when nothing solid is there.
 		//
 		// Bounds rather than a ray, because `physics` is above this module, and
-		// the same world box the broad phase uses. A trigger is not solid, so a
-		// pickup zone over the origin does not lift anybody onto nothing.
+		// the same world box the broad phase uses. The footprint is the root
+		// capsule's width rather than a point, because a point can fall between
+		// the blocks of a lattice, as it does in the Cube demo, and leave the
+		// body standing inside them. A trigger is not solid, so a pickup zone
+		// over the origin does not lift anybody onto nothing.
 		CFrame AboveOrigin(const ecs::Store &store, ecs::Entity workspace) {
 			bool found = false;
 			float top = 0.0f;
@@ -1030,8 +1033,8 @@ namespace engine::scene {
 					return;
 				}
 				const core::AABB box = core::OrientedBoxBounds(placement->Frame, bounds->HalfExtent);
-				if (box.Minimum.X > 0.0f || box.Maximum.X < 0.0f || box.Minimum.Z > 0.0f ||
-					box.Maximum.Z < 0.0f) {
+				if (box.Minimum.X > R6_CAPSULE_RADIUS || box.Maximum.X < -R6_CAPSULE_RADIUS ||
+					box.Minimum.Z > R6_CAPSULE_RADIUS || box.Maximum.Z < -R6_CAPSULE_RADIUS) {
 					return;
 				}
 				if (!found || box.Maximum.Y > top) {

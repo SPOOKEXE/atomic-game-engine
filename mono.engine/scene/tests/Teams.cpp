@@ -165,10 +165,11 @@ TEST_CASE("with no spawn a player stands on the highest solid part over the orig
 	// An empty world has nothing to stand on, so the origin is the answer.
 	CHECK(FindSpawn(store).Position.Y == Approx(0.0f));
 
-	// A floor, a block over the origin, a taller tower beside it and a
-	// trigger above everything: the block's top face is the one to stand on.
+	// A floor, a block beside the origin but under the body's footprint, as in
+	// a lattice with a gap at the origin, a taller tower clear of the body and
+	// a trigger above everything: the block's top face is the one to stand on.
 	block(Vector3{0.0f, -1.0f, 0.0f}, Vector3{64.0f, 2.0f, 64.0f});
-	block(Vector3{0.5f, 10.0f, -0.5f}, Vector3{2.0f, 2.0f, 2.0f});
+	block(Vector3{0.75f, 10.0f, -0.75f}, Vector3{1.0f, 2.0f, 1.0f});
 	block(Vector3{20.0f, 50.0f, 0.0f}, Vector3{4.0f, 100.0f, 4.0f});
 	const Entity zone = block(Vector3{0.0f, 40.0f, 0.0f}, Vector3{8.0f, 2.0f, 8.0f});
 	REQUIRE(store.GetMutable<engine::scene::Collider>(zone) != nullptr);
