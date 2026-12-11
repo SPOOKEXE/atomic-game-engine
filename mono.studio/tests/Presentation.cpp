@@ -45,6 +45,9 @@ using studio::AdvanceStudioParticlePreview;
 using studio::AppendReplicaVisualInstances;
 using studio::CollectStudioParticleBatches;
 using studio::DisplayPacing;
+using studio::ImageWaitsForTick;
+using studio::LoopDeadlines;
+using studio::LoopWaitMilliseconds;
 using studio::ParticleEmitterVisibleInStudio;
 using studio::PresentationAlpha;
 using studio::PresentationCeiling;
@@ -416,6 +419,49 @@ TEST_CASE("presentation interpolation follows which worlds are ticked", "[studio
 		DisplayPacing headless;
 		headless.Headless = true;
 		CHECK(ScheduledPresentationRate(headless, 60.0f) == 0.0f);
+	}
+
+	SECTION("the loop waits for the sooner of the next image and the next tick") {
+		using namespace std::chrono_literals;
+		const auto wait = [](std::chrono::nanoseconds image,
+							 std::optional<std::chrono::nanoseconds> tick,
+							 std::chrono::nanoseconds cost = 0ns) {
+			return LoopWaitMilliseconds(LoopDeadlines{image, tick, cost}, 8);
+		};
+		// With no world ticking, the image deadline and the cap decide.
+		CHECK(wait(16ms, std::nullopt) == 8);
+		CHECK(wait(5ms, std::nullopt) == 5);
+
+		// A running world sleeps until its tick rather than polling for it.
+		CHECK(wait(7ms, 3ms) == 3);
+		CHECK(wait(2ms, 3ms) == 2);
+
+		// A deadline inside the next millisecond waits that millisecond out,
+		// so the tick runs once owed instead of the loop spinning toward it.
+		CHECK(wait(7ms, 200us) == 1);
+		CHECK(wait(7ms, 3100us) == 4);
+
+		// Owed already, or overdue: no wait at all.
+		CHECK(wait(7ms, 0ns) == 0);
+		CHECK(wait(7ms, -4ms) == 0);
+		CHECK(wait(-1ms, 3ms) == 0);
+	}
+
+	SECTION("an image due just before a tick waits for it") {
+		using namespace std::chrono_literals;
+		// Presenting now would take 3 ms and hold up a tick due in 1.2 ms.
+		const LoopDeadlines held{0ns, 1200us, 3ms};
+		CHECK(ImageWaitsForTick(held));
+		CHECK(LoopWaitMilliseconds(held, 8) == 2);
+
+		// A tick further off than the image takes, a tick owed already, an
+		// image not yet due, and images nobody paces all go ahead.
+		CHECK_FALSE(ImageWaitsForTick(LoopDeadlines{0ns, 5ms, 3ms}));
+		CHECK(LoopWaitMilliseconds(LoopDeadlines{0ns, 5ms, 3ms}, 8) == 0);
+		CHECK_FALSE(ImageWaitsForTick(LoopDeadlines{0ns, 0ns, 3ms}));
+		CHECK_FALSE(ImageWaitsForTick(LoopDeadlines{1ms, 1200us, 3ms}));
+		CHECK_FALSE(ImageWaitsForTick(LoopDeadlines{0ns, 1200us, 0ns}));
+		CHECK_FALSE(ImageWaitsForTick(LoopDeadlines{0ns, std::nullopt, 3ms}));
 	}
 
 	// **The failure, asserted rather than described.** A never-advanced accumulator

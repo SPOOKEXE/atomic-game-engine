@@ -43,6 +43,9 @@
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/world/Enums.hpp>
 
+#include <chrono>
+#include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -136,6 +139,32 @@ namespace studio {
 	// rate and keeps the ceiling. Vertical sync and headless runs leave pacing to
 	// the display and to the caller.
 	float ScheduledPresentationRate(const DisplayPacing &pacing, float ceiling);
+
+	// What Studio's loop has scheduled next, for `LoopWaitMilliseconds`.
+	struct LoopDeadlines {
+		// Until the next image is due: zero or less when one is due now.
+		std::chrono::nanoseconds UntilImage{};
+		// Until the universe next owes a tick: empty while no world ticks.
+		std::optional<std::chrono::nanoseconds> UntilTick;
+		// How long the loop takes to build and present an image. Zero when
+		// images are not paced by a rate and nothing should wait for a tick.
+		std::chrono::nanoseconds ImageCost{};
+	};
+
+	// Whether an image due now waits for a tick due before the image would be
+	// finished. Presenting first would hold the tick up by the rest of the
+	// image, a few milliseconds that land on some ticks and not others;
+	// waiting costs the image less than its own build time and shows the tick.
+	bool ImageWaitsForTick(const LoopDeadlines &deadlines);
+
+	// How many milliseconds Studio's loop waits for input before its next
+	// scheduled work: the next image or the next tick, whichever is sooner,
+	// or the tick when `ImageWaitsForTick`, and never more than `maximum`,
+	// which keeps the control socket and plugins served. Each deadline rounds
+	// up to SDL's whole-millisecond wait, so a tick runs up to a millisecond
+	// late and never early, and the loop does not spin toward a deadline under
+	// a millisecond away. Zero means work is due now.
+	int32_t LoopWaitMilliseconds(const LoopDeadlines &deadlines, int32_t maximum);
 
 	// Which alpha to present a world at.
 	//

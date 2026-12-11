@@ -102,6 +102,7 @@
 #include <client/Replicated.hpp>
 #include <client/Scene.hpp>
 #include <client/Screenshot.hpp>
+#include <cmath>
 #include <cstring>
 #include <exception>
 #include <fstream>
@@ -160,12 +161,12 @@ namespace studio {
 		// thousand lines are the ones anybody reads.
 		constexpr size_t OUTPUT_LIMIT = 1024;
 
-		// A stopped editor has no simulation clock to advance, but its control
-		// socket and plugins still need a turn. Native input wakes immediately;
-		// a running world gets a much shorter periodic wake to retain its tick
-		// cadence while an idle editor can yield for longer.
-		constexpr Sint32 MAXIMUM_RUNNING_EVENT_WAIT_MILLISECONDS = 1;
-		constexpr Sint32 MAXIMUM_IDLE_EVENT_WAIT_MILLISECONDS = 8;
+		// The longest the loop waits between turns. Native input wakes it at
+		// once, and the next image and the next simulation tick set their own
+		// deadlines (`LoopWaitMilliseconds`), but the control socket and
+		// plugins are polled and have neither, so this bounds how long they
+		// wait for a turn.
+		constexpr Sint32 MAXIMUM_EVENT_WAIT_MILLISECONDS = 8;
 
 		// The name a brand-new game and its first world take.
 		constexpr std::string_view DEFAULT_GAME = "Untitled";
@@ -1340,6 +1341,13 @@ namespace studio {
 	}
 
 	int Editor::Run() {
+		using LoopClock = engine::render::PresentationSchedule::Clock;
+		// When the universe next owes a tick, so the loop sleeps until then
+		// rather than polling for it. Empty while no world ticks.
+		std::optional<LoopClock::time_point> tickDue;
+		// How long `Present` takes, as a slowly falling peak, so an image due
+		// just before a tick waits for it (`ImageWaitsForTick`).
+		std::chrono::nanoseconds imageCost{};
 		while (Running) {
 			// **Acquisition comes first, and that is the whole of the input-latency
 			// fix.** `Renderer::Render` blocks the better part of a frame waiting
@@ -1382,25 +1390,32 @@ namespace studio {
 					ENGINE_PROFILE_CAT("display poll wait", engine::core::ProfileCategory::Idle);
 					SDL_Event event;
 					if (SDL_WaitEventTimeout(&event, 1)) waitedEvent = event;
-				} else if (!presentationDue && !Settings.Headless && FactoryHost == nullptr) {
-					const auto remaining =
-						Presentations.Remaining(engine::render::PresentationSchedule::Clock::now());
-					// Rounded up: a deadline under a millisecond away would
-					// otherwise wait for nothing and spin the loop until it came.
-					const auto milliseconds = std::chrono::ceil<std::chrono::milliseconds>(remaining).count();
+				} else if (!Settings.Headless && FactoryHost == nullptr) {
+					const auto deadlines = [&] {
+						const LoopClock::time_point now = LoopClock::now();
+						LoopDeadlines next;
+						next.UntilImage = Presentations.Remaining(now);
+						if (tickDue.has_value()) next.UntilTick = *tickDue - now;
+						// Images paced by the display, or uncapped, never wait for a tick.
+						if (Presentations.Rate() > 0) next.ImageCost = imageCost;
+						return next;
+					};
+					const Sint32 milliseconds =
+						LoopWaitMilliseconds(deadlines(), MAXIMUM_EVENT_WAIT_MILLISECONDS);
 					if (milliseconds > 0) {
-						const Sint32 maximumWait = AnyRunning() ? MAXIMUM_RUNNING_EVENT_WAIT_MILLISECONDS
-																: MAXIMUM_IDLE_EVENT_WAIT_MILLISECONDS;
 						// SDL removes the event it wakes for. Keep it and give it to
 						// PumpEvents first, before it drains events queued after it.
 						ENGINE_PROFILE_CAT("event wait", engine::core::ProfileCategory::Idle);
 						SDL_Event event;
-						if (SDL_WaitEventTimeout(
-								&event, static_cast<Sint32>(std::min<int64_t>(milliseconds, maximumWait))
-							)) {
+						if (SDL_WaitEventTimeout(&event, milliseconds)) {
 							waitedEvent = event;
 						}
 					}
+					// Asked again after the wait, so an image whose deadline the
+					// wait reached goes out this turn rather than the next. Woken
+					// by input before the tick an image waits for, the turn
+					// handles the input and the image stays due.
+					presentationDue = Presentations.Due(LoopClock::now()) && !ImageWaitsForTick(deadlines());
 				}
 
 				bool renderingActive = false;
@@ -1426,9 +1441,11 @@ namespace studio {
 				}
 
 				float delta = 0.0f;
+				LoopClock::time_point deltaMeasured;
 				{
 					ENGINE_PROFILE_CAT("frame clock", engine::core::ProfileCategory::Engine);
 					delta = Clock.Tick();
+					deltaMeasured = LoopClock::now();
 					PresentationDeltaSeconds += delta;
 				}
 
@@ -1480,6 +1497,18 @@ namespace studio {
 				PumpPlugins(delta);
 
 				Simulate(delta);
+				// Counted from when `delta` was read, because the worlds'
+				// accumulators hold frame time up to that moment; counting from
+				// now would make every tick late by this frame's work.
+				tickDue.reset();
+				if (Advancing) {
+					const double seconds = Universe->SecondsUntilNextTick();
+					if (std::isfinite(seconds)) {
+						tickDue = deltaMeasured + std::chrono::duration_cast<std::chrono::nanoseconds>(
+													  std::chrono::duration<double>(seconds)
+												  );
+					}
+				}
 				++Rates.Loops;
 				SampleLoopRates();
 				PumpWeatherAudio();
@@ -1491,7 +1520,11 @@ namespace studio {
 				// without one would make `Render` wait for the display.
 				if (renderingActive ||
 					(presentationDue && !decoupledDisplay && Interface.HasPlatformWindows())) {
+					const LoopClock::time_point presentStarted = LoopClock::now();
 					Present(PresentationDeltaSeconds);
+					imageCost = std::max<std::chrono::nanoseconds>(
+						LoopClock::now() - presentStarted, imageCost - imageCost / 16
+					);
 					++Rates.Presents;
 					PresentationDeltaSeconds = 0.0f;
 					Presentations.Consume(engine::render::PresentationSchedule::Clock::now());
