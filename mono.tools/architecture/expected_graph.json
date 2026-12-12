@@ -1048,6 +1048,13 @@
         "core"
       ]
     },
+    "videocodec": {
+      "tier": "shared",
+      "layer": 8,
+      "links": [
+        "core"
+      ]
+    },
     "imagecodec": {
       "tier": "shared",
       "layer": 8,

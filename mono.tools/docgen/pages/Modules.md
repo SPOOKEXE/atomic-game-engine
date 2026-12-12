@@ -166,6 +166,10 @@ Geometry, authored scenes, assets and simulation systems.
 
   `mono.engine/physics/`
 
+- @subpage docs_module_mono_8engine_2videocodec "videocodec"
+
+  `mono.engine/videocodec/`
+
 - @subpage docs_module_mono_8engine_2weather "weather"
 
   `mono.engine/weather/`
@@ -418,6 +422,22 @@ Guides and invariants for `mono.engine/audiocodec/`.
 
 - @subpage md_mono_8engine_2audiocodec_2AGENTS "Invariants"
 - @subpage md_mono_8engine_2audiocodec_2docs_2index
+
+@htmlonly
+</div>
+@endhtmlonly
+
+
+@page docs_module_mono_8engine_2videocodec videocodec
+
+Guides and invariants for `mono.engine/videocodec/`.
+
+@htmlonly
+<div class="docs-directory">
+@endhtmlonly
+
+- @subpage md_mono_8engine_2videocodec_2AGENTS "Invariants"
+- @subpage md_mono_8engine_2videocodec_2docs_2index
 
 @htmlonly
 </div>

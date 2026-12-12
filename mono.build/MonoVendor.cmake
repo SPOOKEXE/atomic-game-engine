@@ -591,6 +591,18 @@ add_library(vendor_minimp3 INTERFACE)
 add_library(Vendor::minimp3 ALIAS vendor_minimp3)
 target_include_directories(vendor_minimp3 SYSTEM INTERFACE "${MONO_VENDOR}/minimp3")
 
+# --- pl_mpeg ------------------------------------------------------------------
+# MPEG-1 video decoding, for `Engine::videocodec`. One header, no build system,
+# MIT. Every patent on MPEG-1 video and layer II audio has expired.
+#
+# Only its picture decoder is used: `videocodec/AGENTS.md` says what is wrong
+# with the rest for untrusted bytes. `PL_MPEG_IMPLEMENTATION` is defined in one
+# translation unit, `videocodec/src/Decoder.cpp`, which also supplies the
+# allocator.
+add_library(vendor_pl_mpeg INTERFACE)
+add_library(Vendor::pl_mpeg ALIAS vendor_pl_mpeg)
+target_include_directories(vendor_pl_mpeg SYSTEM INTERFACE "${MONO_VENDOR}/pl_mpeg")
+
 # --- Dear ImGui -----------------------------------------------------------
 # Editor and tooling UI, not game UI. `ui` at L12 is a retained-mode tree that a
 # game author builds interfaces with; this is what mono.studio's shell, docking

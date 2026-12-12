@@ -44,6 +44,7 @@ or the short commit where upstream has no tag at that commit.
 | [toml++](https://github.com/marzer/tomlplusplus) | `1e8829b` | MIT | the Rojo sync's `*.toml` row | Studio only |
 | [QuickJS-ng](https://github.com/quickjs-ng/quickjs) | `v0.17.0` | MIT | the JavaScript/TypeScript script VM | yes, where the JavaScript runtime is linked |
 | [minimp3](https://github.com/lieff/minimp3) | `ea99364` | CC0-1.0 | MP3 decoding in `Engine::audiocodec` | client and Studio, through `Engine::audio` |
+| [pl_mpeg](https://github.com/phoboslab/pl_mpeg) | `c871f2b` | MIT | MPEG-1 picture decoding in `Engine::videocodec` | client and Studio |
 | [ngtcp2](https://github.com/ngtcp2/ngtcp2) | `v1.25.0-102-g4822893` | MIT | QUIC transport under `engine::net::quic` | yes, where `net` is linked |
 | [SQLiteCpp](https://github.com/SRombauts/SQLiteCpp) | `3.4.0` | MIT; bundled SQLite is public domain | durable DataStore files; only the bundled SQLite amalgamation is compiled | server and Studio |
 | [FreeType](https://github.com/freetype/freetype) | `VER-2-13-3` | FreeType License | TrueType and OpenType table access for GUI shaping | yes, where `Engine::gui` is linked |

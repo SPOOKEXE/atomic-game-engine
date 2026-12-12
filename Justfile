@@ -1898,6 +1898,19 @@ procedural-fuzz runs="10000" compiler="clang++-21":
         "$fuzz_build/fuzz/$target" --write-seeds "$corpus"
         "$fuzz_build/fuzz/$target" "$corpus" -runs={{runs}} -max_len=1048577 -timeout=10 -rss_limit_mb=1024 -artifact_prefix="$artifacts/"
     done
+# Coverage-guided decoding of hostile video files. Wrapping arithmetic is what
+# the module builds the vendored decoder with, so signed overflow is not a find.
+[group('fuzz')]
+[doc("Fuzz the MPEG-1 container walk and picture decoder with AddressSanitizer and UBSan.")]
+video-fuzz runs="20000" compiler="clang++-21":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    fuzz_build=".cache/build/video-fuzz"
+    cmake --preset cdn -B "$fuzz_build" -DCMAKE_CXX_COMPILER="{{compiler}}" -DCMAKE_C_COMPILER="${CC:-clang-21}" -DMONO_BUILD_TESTS=OFF -DMONO_TRACY=OFF -DMONO_HEAP_PROFILE=OFF -DMONO_FUZZ_VIDEO=ON
+    cmake --build "$fuzz_build" --target fuzz_video -j 4
+    mkdir -p "$fuzz_build/fuzz/corpus" "$fuzz_build/fuzz/artifacts"
+    "$fuzz_build/fuzz/fuzz_video" --write-seeds "$fuzz_build/fuzz/corpus"
+    "$fuzz_build/fuzz/fuzz_video" "$fuzz_build/fuzz/corpus" -runs={{runs}} -max_len=65536 -timeout=10 -rss_limit_mb=1024 -artifact_prefix="$fuzz_build/fuzz/artifacts/"
 
 # Documentation and schemas.
 
