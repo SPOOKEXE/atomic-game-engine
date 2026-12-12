@@ -38,26 +38,8 @@ The remaining 2D interface gaps need capabilities the engine does not have.
 Do not expose a property that can only answer a default.
 Completed interface work is archived as D00130.
 
-- **`VideoFrame`.** Needs a video decoder and `assets::VideoData` beside
-  `TextureData`. `Playing`, `TimePosition`, `Looped`, and `Volume` are facts
-  about a stream that does not exist.
-- **`ImageLabel.IsLoaded` and `ImageButton.IsLoaded`.** Need a shared,
-  per-content state table filled by the client texture cache. `gui` is shared
-  and cannot depend on the client cache.
-- **`TextLabel.OpenTypeFeatures` and `.TextDirection`.** Text is shaped and a
-  `TextShapeRequest` takes a direction, but the compiler always passes
-  `Automatic`. The direction needs a `Label` field with its saved and wire
-  form. Features also need a list on `TextShapeRequest`.
-- **`GuiObject.GuiState`.** Router hover and press state is local to one client
-  and deliberately is not replicated. Exposing it as a component would make
-  several clients write the same instance.
-- **`UIStroke.ZIndex`.** Needs a keyed draw-list ordering, rather than the
-  compiler's current paint sequence, so a stroke can sort independently of its
-  element.
 - **`SurfaceGui.ToolPunchThroughDistance`.** Needs a tool interaction ray that
   can cross the world and click a surface GUI.
-- **Depth-tested `SelectionBox` adornments.** `AlwaysOnTop` is supported by
-  the Studio overlay. The depth-tested case needs a world-space adornment pass.
 
 `InputSink` duplicates `Active`. `BillboardGui` distance limits are deprecated
 by the implemented `DistanceStep`. They are not deferred work.
