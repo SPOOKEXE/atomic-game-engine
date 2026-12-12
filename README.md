@@ -15,7 +15,7 @@
 
 ## Version
 
-Current Version: **v0.26.1**
+Current Version: **v0.26.2**
 
 Project Start Date: **1st August 2026**
 
@@ -63,7 +63,7 @@ Maintained by open-source contributing developers, especially those coming from 
 
 Heavy usage of AI models for fast development iteration. Refer to `AGENTS.md` and `CONTRIBUTING.md` for more information.
 
-Refer to `ROADMAP.md` for what was done and we plan to do. `docs/retired/ROADMAP.md` are older completed items that have been moved.
+Refer to `ROADMAP.md` for what was done and we plan to do. Older completed items are in git: `git show v0.26.1:docs/retired/ROADMAP.md`.
 
 ## Links
 
