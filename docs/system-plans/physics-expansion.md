@@ -30,18 +30,60 @@ paths. Expansion starts by wiring and generalizing them.
 | `physics::PhysicsWorld` | Per-world broadphase, manifolds, solver rows, sleeping, CCD counters, and rigid assemblies | Own transient joint rows, islands, break reports, query snapshots, and diagnostic counters |
 | `IntegrateMotion`, `BroadPhase`, `NarrowPhase`, `Solve`, and `Publish` | Fixed-tick contact pipeline | Fold general constraints and lifecycle events into the same ordered step |
 | `SweepFastBodies` | Conservative fast-body sweep before broadphase sync | Grow into configurable CCD modes with an exact time-of-impact path where needed |
-| `scene::Constraint` | Authored generic six-axis joint | Wire into the sequential impulse solver and preserve its one-component, many-class model |
+| `scene::Constraint` | Authored generic six-axis joint | Solve it with the contacts and preserve its one-component, many-class model |
 | `scene::JointInstance` and `scene::WeldConstraint` | Legacy welds and rigid assembly projection | Migrate their runtime work into the common constraint and assembly preparation path |
 | `physics::Raycast`, overlap queries, and `ShapeCast` | Allocation-free exact queries over current indexes | Add reusable filter objects, complete hit data, query batches, and exact casts |
 | Contact events | Deterministic began, persisted, and ended transitions | Expose bounded trigger and contact event surfaces with stable ordering |
 | `scene::NetworkOwner` | Expresses client simulation ownership | Make authority meaningful only after validation, correction, and revocation exist |
 
-The current generic `Constraint` is registered, saved, visible to scripts, and
-inspectable, but physics does not solve it. Rigid `Weld` and `WeldConstraint`
-instances use a separate assembly projection path. The first migration target
-is therefore known: keep the public classes, route both implementations through
-one prepared constraint and assembly model, then delete the redundant runtime
-path.
+Before this plan, physics solved generic `Constraint` rows in a pass of their own
+after the contacts were published, and projected rigid `Weld` and
+`WeldConstraint` children from their root twice a step. A contact never felt a
+joint, and a contact on a welded child never moved the assembly. The first
+migration target keeps the public classes and solves all three in one place; see
+[Solver decision](#solver-decision).
+
+## Solver decision
+
+Contacts, constraints and welded assemblies are solved together by one augmented
+vertex block descent (AVBD, Giles, Diaz and Yuksel, SIGGRAPH 2025). It replaces
+the sequential impulse solver, its split correction, its mass ratio cap and its
+support pass.
+
+How this version differs from the paper, each for a measured reason:
+
+- The unknown is the velocity at the end of the step and a constraint is measured
+  in metres per second, so a multiplier is an impulse and a penalty is a mass.
+- Penalties follow the load: `mass + impulse / 0.2 m/s`, set from the warm
+  started impulse. The paper's ramp from a fixed start needs many steps before a
+  light box carries a heavy one.
+- A body's sweep keeps the stiffness of a row that is off at the moment. Leaving
+  it out let a light body dive through a contact and be thrown back, and the
+  heavy stack gained energy without bound.
+- A body starts from its velocity before gravity, not from last step's impulses.
+  A light box between two large impulses turned a one percent error into a kick.
+- Overlap that was there before the step is taken up by a settling sweep after
+  the velocities are kept, so it moves bodies and adds no speed.
+
+`rigid-quality` scenes, `bench` preset, 24 threads, 300 tick replay. Both solvers
+ran from one binary. `gained` is mechanical energy that appeared from nothing.
+
+| Scene | Solver | p50 ms | deepest overlap | drift | late mean speed | asleep | gained J |
+|---|---|---|---|---|---|---|---|
+| 256 boxes in 16 high stacks | impulses, 16 | 0.18 | 8.6 mm | 39 mm | 0 | 100% | 3.1 |
+| | AVBD, 15 | 0.01 | 0.8 mm | 0 | 0 | 100% | 4.0 |
+| 1000 kg box on 1 kg stacks | impulses, 16 | 0.82 | 111 mm | 304 mm | 0.055 m/s | 66% | 48,300 |
+| | AVBD, 15 | 0.01 | 2.9 mm | 0 | 0 | 100% | 2,150 |
+| Stacks thrown at a wall | impulses, 16 | 0.90 | 17 mm | | 0.79 m/s | 10% | 0 |
+| | AVBD, 15 | 0.59 | 24 mm | | 0.70 m/s | 60% | 8 |
+| 8,192 boxes, 8 high | impulses, 16 | 0.70 | 3.4 mm | 11 mm | 0 | 100% | |
+| | AVBD, 15 | 0.43 | 0.5 mm | 0 | 0 | 100% | |
+| 20,000 boxes, 8 high | impulses, 16 | 1.10 | 3.4 mm | 11 mm | 0 | 100% | |
+| | AVBD, 15 | 1.07 | 0.5 mm | 0 | 0 | 100% | |
+
+The stacks settle and sleep sooner, which is most of their lower median. The p95
+of the same rows, which is the awake cost, is 0.49 and 0.51 ms for the 16 high
+stacks and 3.98 and 0.69 ms for 8,192 boxes.
 
 ## Physics roots
 
