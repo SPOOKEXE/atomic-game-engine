@@ -59,6 +59,10 @@ namespace engine::game {
 
 		bool FenceValid(const script::PortalTransferFence &fence);
 
+		bool AddressValid(const std::string &address) {
+			return address.empty() || IsNumericAddress(address);
+		}
+
 		bool Valid(const PortalSessionMessage &message) {
 			if (message.Attempt == 0) return false;
 			switch (message.Kind) {
@@ -82,10 +86,11 @@ namespace engine::game {
 			case PortalSessionKind::Transfer:
 			case PortalSessionKind::LeaseRoute:
 				return ClaimValid(message.Claim) && ThroughValid(message.Through) &&
-					   !message.Identity.IsZero() && message.Port != 0;
+					   !message.Identity.IsZero() && message.Port != 0 && AddressValid(message.Address);
 			case PortalSessionKind::Approach:
 				return NameValid(message.World) && NameValid(message.Destination) &&
-					   NameValid(message.Seam) && ThroughValid(message.Through) && !message.Identity.IsZero();
+					   NameValid(message.Seam) && ThroughValid(message.Through) &&
+					   !message.Identity.IsZero() && AddressValid(message.Address);
 			case PortalSessionKind::LeaseRequest:
 				return ClaimValid(message.Claim, true) && ThroughValid(message.Through) &&
 					   !message.Identity.IsZero();
@@ -220,7 +225,10 @@ namespace engine::game {
 			WriteClaim(writer, message.Claim);
 			WriteThrough(writer, message.Through);
 			writer.WriteRaw(message.Identity.Value.data(), message.Identity.Value.size());
-			if (message.Kind != PortalSessionKind::LeaseRequest) writer.WriteUInt16(message.Port);
+			if (message.Kind != PortalSessionKind::LeaseRequest) {
+				writer.WriteUInt16(message.Port);
+				writer.WriteString(message.Address);
+			}
 			break;
 		case PortalSessionKind::Approach:
 			writer.WriteString(message.World);
@@ -229,6 +237,7 @@ namespace engine::game {
 			WriteThrough(writer, message.Through);
 			writer.WriteRaw(message.Identity.Value.data(), message.Identity.Value.size());
 			writer.WriteUInt16(message.Port);
+			writer.WriteString(message.Address);
 			break;
 		case PortalSessionKind::Refused:
 			writer.WriteString(message.Diagnostic);
@@ -284,7 +293,10 @@ namespace engine::game {
 			if (!ReadClaim(reader, message.Claim)) return false;
 			ReadThrough(reader, message.Through);
 			if (!reader.ReadRaw(message.Identity.Value.data(), message.Identity.Value.size())) return false;
-			if (message.Kind != PortalSessionKind::LeaseRequest) message.Port = reader.ReadUInt16();
+			if (message.Kind != PortalSessionKind::LeaseRequest) {
+				message.Port = reader.ReadUInt16();
+				message.Address = reader.ReadString();
+			}
 			break;
 		case PortalSessionKind::Approach:
 			if (!ReadName(reader, message.World) || !ReadName(reader, message.Destination) ||
@@ -293,6 +305,7 @@ namespace engine::game {
 			ReadThrough(reader, message.Through);
 			if (!reader.ReadRaw(message.Identity.Value.data(), message.Identity.Value.size())) return false;
 			message.Port = reader.ReadUInt16();
+			message.Address = reader.ReadString();
 			break;
 		case PortalSessionKind::Refused: {
 			const auto diagnostic = reader.ReadString();

@@ -10,7 +10,10 @@
 #include <engine/script/PortalTransfer.hpp>
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
+#include <optional>
+#include <system_error>
 
 namespace engine::game {
 
@@ -416,11 +419,67 @@ namespace engine::game {
 					   return (digit >= '0' && digit <= '9') || (digit >= 'a' && digit <= 'f');
 				   });
 		}
+
+		// The longest IPv6 text, with every group written and an IPv4 tail.
+		constexpr size_t MAXIMUM_ADDRESS_BYTES = 45;
+
+		bool ValidIPv4(std::string_view text) {
+			size_t octets = 0;
+			while (true) {
+				const size_t dot = text.find('.');
+				const std::string_view octet = text.substr(0, dot);
+				// A leading zero is refused because some parsers read it as octal.
+				if (octet.empty() || octet.size() > 3 || (octet.size() > 1 && octet.front() == '0'))
+					return false;
+				unsigned value = 0;
+				const auto parsed = std::from_chars(octet.data(), octet.data() + octet.size(), value);
+				if (parsed.ec != std::errc{} || parsed.ptr != octet.data() + octet.size() || value > 255)
+					return false;
+				++octets;
+				if (dot == std::string_view::npos) return octets == 4;
+				text.remove_prefix(dot + 1);
+			}
+		}
+
+		// Counts the 16-bit groups in one side of an IPv6 address, or nothing when
+		// it is malformed. Only the last groups of the address may be an IPv4 tail.
+		std::optional<size_t> IPv6Groups(std::string_view text, bool last) {
+			if (text.empty()) return 0;
+			size_t groups = 0;
+			while (true) {
+				const size_t colon = text.find(':');
+				const std::string_view group = text.substr(0, colon);
+				if (last && colon == std::string_view::npos && group.find('.') != std::string_view::npos)
+					return ValidIPv4(group) ? std::optional(groups + 2) : std::nullopt;
+				unsigned value = 0;
+				const auto parsed = std::from_chars(group.data(), group.data() + group.size(), value, 16);
+				if (group.empty() || group.size() > 4 || parsed.ec != std::errc{} ||
+					parsed.ptr != group.data() + group.size())
+					return std::nullopt;
+				++groups;
+				if (colon == std::string_view::npos) return groups;
+				text.remove_prefix(colon + 1);
+			}
+		}
+	}
+
+	// Written out rather than asked of `net`, which this module does not link:
+	// nothing here opens a socket.
+	bool IsNumericAddress(std::string_view text) {
+		if (text.size() > MAXIMUM_ADDRESS_BYTES) return false;
+		if (text.find(':') == std::string_view::npos) return ValidIPv4(text);
+		const size_t gap = text.find("::");
+		if (gap == std::string_view::npos) return IPv6Groups(text, true) == size_t{8};
+		const auto before = IPv6Groups(text.substr(0, gap), false);
+		const auto after = IPv6Groups(text.substr(gap + 2), true);
+		// The gap stands for at least one group.
+		return before && after && *before + *after <= 7;
 	}
 
 	std::vector<std::byte> EncodeTeleportHandoff(const TeleportHandoff &handoff) {
 		const bool route = handoff.Refusal.empty();
 		if (!ValidToken(handoff.Token) || (route && (handoff.Port == 0 || handoff.Identity.IsZero())) ||
+			(!handoff.Address.empty() && !IsNumericAddress(handoff.Address)) ||
 			handoff.Refusal.size() > MAXIMUM_TELEPORT_MESSAGE_BYTES || handoff.Place.empty() ||
 			handoff.Place.size() > MAXIMUM_TELEPORT_PLACE_BYTES)
 			return {};
@@ -429,6 +488,7 @@ namespace engine::game {
 		writer.WriteString(handoff.Place);
 		writer.WriteString(handoff.Token);
 		writer.WriteUInt16(handoff.Port);
+		writer.WriteString(handoff.Address);
 		writer.WriteRaw(handoff.Identity.Value.data(), handoff.Identity.Value.size());
 		writer.WriteString(handoff.Refusal);
 		return FinishedBytes(writer);
@@ -445,6 +505,9 @@ namespace engine::game {
 		if (reader.Failed() || !ValidToken(token)) return false;
 		handoff.Token = token;
 		handoff.Port = reader.ReadUInt16();
+		const std::string_view address = reader.ReadString();
+		if (reader.Failed() || (!address.empty() && !IsNumericAddress(address))) return false;
+		handoff.Address = address;
 		if (!reader.ReadRaw(handoff.Identity.Value.data(), handoff.Identity.Value.size())) return false;
 		const std::string_view refusal = reader.ReadString();
 		if (reader.Failed() || !reader.AtEnd() || refusal.size() > MAXIMUM_TELEPORT_MESSAGE_BYTES)

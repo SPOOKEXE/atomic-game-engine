@@ -1,9 +1,11 @@
+#include <engine/core/Bytes.hpp>
 #include <engine/game/PortalSession.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <limits>
+#include <string>
 
 TEST_SUITE_ID("engine.game.portalsession")
 
@@ -59,6 +61,7 @@ TEST_CASE(
 		message.Through.Scale = 1.5f;
 		message.Identity = Identity();
 		message.Port = 9000;
+		message.Address = "2001:db8::9";
 		message.Diagnostic = "destination was recreated";
 		if (kind == game::PortalSessionKind::Ready || kind == game::PortalSessionKind::Committed ||
 			kind == game::PortalSessionKind::Crossed) {
@@ -90,6 +93,10 @@ TEST_CASE(
 		REQUIRE(game::DecodePortalSession(bytes, decoded));
 		CHECK(decoded.Kind == kind);
 		CHECK(decoded.Attempt == message.Attempt);
+		const bool route = kind == game::PortalSessionKind::Transfer ||
+						   kind == game::PortalSessionKind::LeaseRoute ||
+						   kind == game::PortalSessionKind::Approach;
+		CHECK(decoded.Address == (route ? message.Address : ""));
 		CHECK(game::EncodePortalSession(decoded) == bytes);
 		for (size_t length = 0; length < bytes.size(); length++) {
 			decoded.Attempt = 999;
@@ -119,6 +126,47 @@ TEST_CASE("portal session wire validates names mapping identity and capability",
 	SECTION("unbounded world name") {
 		message.Claim.Destination.assign(257, 'a');
 		CHECK(game::EncodePortalSession(message).empty());
+	}
+	SECTION("a destination address that is not a bare numeric one") {
+		message.World = "near";
+		message.Destination = "far";
+		message.Seam = "near/Portal|far/Portal";
+		for (const auto kind :
+			 {game::PortalSessionKind::Transfer,
+			  game::PortalSessionKind::LeaseRoute,
+			  game::PortalSessionKind::Approach}) {
+			CAPTURE(kind);
+			message.Kind = kind;
+			message.Address = "198.51.100.4";
+			const auto numeric = game::EncodePortalSession(message);
+			REQUIRE_FALSE(numeric.empty());
+			game::PortalSessionMessage decoded;
+			REQUIRE(game::DecodePortalSession(numeric, decoded));
+			CHECK(decoded.Address == message.Address);
+
+			// The address is the last field, so a hostile one replaces the tail.
+			const std::span<const std::byte> head(
+				numeric.data(), numeric.size() - message.Address.size() - sizeof(uint32_t)
+			);
+			const std::string overlong = "1.2.3.4" + std::string(1024, '0');
+			for (const std::string &hostile :
+				 {std::string("play.example"), std::string("1.2.3.4:80"), std::string("[::1]"), overlong}) {
+				CAPTURE(hostile);
+				core::ByteWriter writer;
+				writer.WriteRaw(head.data(), head.size());
+				writer.WriteString(hostile);
+				CHECK_FALSE(game::DecodePortalSession(writer.Bytes(), decoded));
+				message.Address = hostile;
+				CHECK(game::EncodePortalSession(message).empty());
+			}
+			// The same splice with an empty address decodes, so the refusals above
+			// are about the text and not the splice.
+			core::ByteWriter writer;
+			writer.WriteRaw(head.data(), head.size());
+			writer.WriteString("");
+			REQUIRE(game::DecodePortalSession(writer.Bytes(), decoded));
+			CHECK(decoded.Address.empty());
+		}
 	}
 	SECTION("empty capability or unknown destination incarnation") {
 		message.Claim.Capability.fill(std::byte{0});

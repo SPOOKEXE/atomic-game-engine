@@ -69,6 +69,10 @@ namespace engine::game {
 		assets::PublicKey Identity;
 		// Network port carried by the session message.
 		uint16_t Port = 0;
+		// The numeric IP a `Transfer`, `LeaseRoute` or `Approach` destination is
+		// reached at, or empty for the host the source is reached at. The decoder
+		// refuses anything `IsNumericAddress` does.
+		std::string Address;
 		// Stable authored source-mouth identity. It is a route string, never a
 		// process-local entity handle, so a client can retire one prewarm safely.
 		std::string Seam;

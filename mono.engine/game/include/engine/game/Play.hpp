@@ -41,6 +41,7 @@
 #include <cstdint>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace engine::ecs {
@@ -333,12 +334,19 @@ namespace engine::game {
 	bool DecodeTeleportResult(std::span<const std::byte> bytes, TeleportRequestResult &out);
 	//@}
 
+	// Whether `text` is one bare IPv4 or IPv6 address: no name, no port, no
+	// brackets and no scope.
+	//
+	// What a route may carry as its `Address`. The text is hostile and a client
+	// dials what it says, so a name that would need resolving is refused here.
+	bool IsNumericAddress(std::string_view text);
+
 	// Where a teleported player's client goes next.
 	//
 	// **A hard cut, not a portal.** Nothing of the source world is kept; the
-	// client drops its session and dials `Port` on the host it is already
-	// connected to, trusting only `Identity`. The destination rebuilt the player
-	// from the teleport envelope and holds it for whoever presents `Token`.
+	// client drops its session and dials `Port` at `Address`, trusting only
+	// `Identity`. The destination rebuilt the player from the teleport envelope
+	// and holds it for whoever presents `Token`.
 	//
 	// The same record travels twice: destination host to source host over the
 	// world bus, then source host to client.
@@ -347,8 +355,11 @@ namespace engine::game {
 		std::string Place;
 		// Hex of the 32-byte claim token.
 		std::string Token;
-		// The destination server's play port on the source's host.
+		// The destination server's play port.
 		uint16_t Port = 0;
+		// The numeric IP the destination is reached at, or empty for the host
+		// the source is reached at.
+		std::string Address;
 		// The destination server's identity, pinned by the new connection.
 		assets::PublicKey Identity;
 		// Why the destination would not take the player. Set only on the bus
@@ -365,7 +376,8 @@ namespace engine::game {
 
 	// Packs and unpacks the handoff pair. Both decoders refuse an unknown tag,
 	// a token that is not 64 hex characters, a route with a zero port or
-	// identity, an oversized refusal, and trailing bytes.
+	// identity, an address `IsNumericAddress` refuses, an oversized refusal, and
+	// trailing bytes.
 	//@{
 	std::vector<std::byte> EncodeTeleportHandoff(const TeleportHandoff &handoff);
 	bool DecodeTeleportHandoff(std::span<const std::byte> bytes, TeleportHandoff &out);

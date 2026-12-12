@@ -207,6 +207,81 @@ namespace {
 		tooLong.WriteString(std::string(1025, 'x'));
 		CHECK_FALSE(DecodeTeleportResult(tooLong.Bytes(), result));
 	}
+
+	TEST_CASE("a teleport handoff names its host by bare numeric address or not at all", "[game][play]") {
+		engine::game::TeleportHandoff handoff;
+		handoff.Place = "Arena";
+		handoff.Token = std::string(64, 'a');
+		handoff.Port = 7777;
+		handoff.Identity.Value.fill(23);
+
+		// The record as a hostile peer would write it, with nothing checked.
+		const auto wire = [&](std::string_view address) {
+			engine::core::ByteWriter writer;
+			writer.WriteUInt8(static_cast<uint8_t>(PlayMessage::TeleportHandoff));
+			writer.WriteString(handoff.Place);
+			writer.WriteString(handoff.Token);
+			writer.WriteUInt16(handoff.Port);
+			writer.WriteString(address);
+			writer.WriteRaw(handoff.Identity.Value.data(), handoff.Identity.Value.size());
+			writer.WriteString("");
+			return std::vector<std::byte>(writer.Bytes().begin(), writer.Bytes().end());
+		};
+
+		for (const std::string_view address :
+			 {"",
+			  "10.0.0.7",
+			  "255.255.255.255",
+			  "::",
+			  "::1",
+			  "2001:db8::9",
+			  "1:2:3:4:5:6:7:8",
+			  "1:2:3:4:5:6:7::",
+			  "::ffff:192.168.1.20",
+			  "1111:2222:3333:4444:5555:6666:192.168.100.200"}) {
+			CAPTURE(address);
+			handoff.Address = address;
+			CHECK(EncodeTeleportHandoff(handoff) == wire(address));
+			engine::game::TeleportHandoff decoded;
+			REQUIRE(DecodeTeleportHandoff(wire(address), decoded));
+			CHECK(decoded.Address == address);
+			CHECK(decoded.Port == handoff.Port);
+			CHECK(decoded.Identity == handoff.Identity);
+		}
+
+		const std::string overlong = "1.2.3.4" + std::string(1024, '0');
+		for (const std::string_view address :
+			 {std::string_view("localhost"),
+			  std::string_view("play.example"),
+			  std::string_view("10.0.0.7:7777"),
+			  std::string_view("[::1]"),
+			  std::string_view("[::1]:7777"),
+			  std::string_view("fe80::1%eth0"),
+			  std::string_view("10.0.0"),
+			  std::string_view("10.0.0.7.8"),
+			  std::string_view("10.0.0.256"),
+			  std::string_view("10.0.0.07"),
+			  std::string_view("10.0.0.-7"),
+			  std::string_view("10.0.0.7 "),
+			  std::string_view("10.0.0.7\0", 9),
+			  std::string_view("1:2:3:4:5:6:7"),
+			  std::string_view("1:2:3:4:5:6:7:8:9"),
+			  std::string_view("1:2:3:4::5:6:7:8"),
+			  std::string_view("1::2::3"),
+			  std::string_view(":1::2"),
+			  std::string_view(":::"),
+			  std::string_view("12345::"),
+			  std::string_view("1.2.3.4::"),
+			  std::string_view(overlong)}) {
+			CAPTURE(address);
+			handoff.Address = address;
+			CHECK(EncodeTeleportHandoff(handoff).empty());
+			engine::game::TeleportHandoff untouched;
+			untouched.Place = "before";
+			CHECK_FALSE(DecodeTeleportHandoff(wire(address), untouched));
+			CHECK(untouched.Place == "before");
+		}
+	}
 }
 
 namespace {

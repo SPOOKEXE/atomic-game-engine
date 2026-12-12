@@ -118,7 +118,9 @@ namespace engine::replication {
 	// Version 18 sends `ecs.AttributeTable` as one entry per instance holding its
 	// changed attributes (`ecs::WriteAttributeChanges`) instead of the whole table
 	// as a resource value; snapshots still carry the table whole.
-	inline constexpr uint16_t PROTOCOL_VERSION = 18;
+	// Version 19 gives a teleport handoff and a portal route the destination's
+	// address (`game::TeleportHandoff::Address`, `game::PortalSessionMessage::Address`).
+	inline constexpr uint16_t PROTOCOL_VERSION = 19;
 
 	// One piece of one immutable script-defined component description.
 	struct SchemaChunk {
