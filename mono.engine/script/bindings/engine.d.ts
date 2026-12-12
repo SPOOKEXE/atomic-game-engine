@@ -3934,6 +3934,23 @@ declare interface ViewportFrame extends GuiObject {
 	UpdateMode: Enum.ViewportUpdateMode;
 }
 
+declare interface VideoFrame extends GuiObject {
+	readonly IsLoaded: boolean;
+	Looped: boolean;
+	Playing: boolean;
+	readonly Resolution: Vector2;
+	readonly TimeLength: number;
+	TimePosition: number;
+	Video: string;
+	Volume: number;
+	Pause(): void;
+	readonly Loaded: VideoSignal;
+	readonly Played: VideoSignal;
+	readonly Paused: VideoSignal;
+	readonly DidLoop: VideoSignal;
+	readonly Ended: VideoSignal;
+}
+
 declare interface LayerCollector extends GuiBase2d {
 	DisplayOrder: number;
 	Enabled: boolean;
@@ -5218,6 +5235,12 @@ declare interface TweenCompletedSignal {
 declare interface AnimationTrackSignal {
 	Connect(handler: () => void): RBXScriptConnection;
 	Once(handler: () => void): RBXScriptConnection;
+}
+
+// A `VideoFrame`'s signals, matching the Luau half.
+declare interface VideoSignal {
+	Connect(handler: (video: string) => void): RBXScriptConnection;
+	Once(handler: (video: string) => void): RBXScriptConnection;
 }
 
 // A humanoid's state signals, matching the Luau half.

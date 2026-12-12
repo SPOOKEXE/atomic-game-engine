@@ -26,12 +26,17 @@
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
 
 namespace engine::ecs {
 	class Store;
+}
+
+namespace engine::gui {
+	enum class VideoEventKind : uint8_t;
 }
 
 namespace engine::script {
@@ -460,7 +465,34 @@ namespace engine::script {
 		//
 		// @since v0.26
 		CollectionTagRemoved,
+
+		// A `VideoFrame`'s five, each called with the `Video` it is about and
+		// fired at the barrier from `gui::VideoEvents`. Only a machine that plays
+		// videos writes that log, so a server never hears one.
+		//
+		// @since v0.27
+		//@{
+		VideoLoaded,
+		VideoPlayed,
+		VideoPaused,
+		VideoDidLoop,
+		VideoEnded,
+		//@}
 	};
+
+	// The signal a `VideoFrame` member name means, or nothing.
+	//
+	// Asked of a `VideoFrame` before its properties and the signals every
+	// instance answers. These names cannot go among those: `DidLoop` is also a
+	// track's, and `Paused` is another class's property.
+	//
+	// @since v0.27
+	std::optional<SignalKind> VideoSignalNamed(std::string_view name);
+
+	// The signal that reports a player's event.
+	//
+	// @since v0.27
+	SignalKind VideoSignalOf(gui::VideoEventKind kind);
 
 	// Whether a tree change is a player arriving in or leaving the `Players`
 	// service.

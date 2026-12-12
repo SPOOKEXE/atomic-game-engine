@@ -1,6 +1,8 @@
 #include "LuauBindings.hpp"
 
 #include <engine/core/Log.hpp>
+#include <engine/gui/Components.hpp>
+#include <engine/gui/Video.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Characters.hpp>
@@ -315,6 +317,11 @@ namespace engine::script {
 			if (name == "FireServer" && IsRemoteEvent(store, instance)) {
 				lua_pushlightuserdata(state, &UpvalueContext(state));
 				lua_pushcclosure(state, RemoteEventFireServer, "FireServer", 1);
+				return 1;
+			}
+			if (const std::optional<SignalKind> video = VideoSignalNamed(name);
+				video.has_value() && store.Has<gui::VideoSource>(instance)) {
+				PushSignal(state, *video, instance);
 				return 1;
 			}
 			if (const SignalMember *signal = FindSignal(name)) {
@@ -1147,6 +1154,24 @@ namespace engine::script {
 				failed = FireSignal(state, SignalKind::AnimationStopped, event.Track, 0);
 				break;
 			}
+			if (firstError.empty() && !failed.empty()) {
+				firstError = std::move(failed);
+			}
+		}
+		return firstError;
+	}
+
+	std::string PumpVideoEvents(lua_State *state, uint64_t &cursor) {
+		LuauContext &context = ContextOf(state);
+		std::string firstError;
+		for (const gui::VideoEvent &event : gui::TakeVideoEvents(*context.World, cursor)) {
+			// A handler earlier in this loop may have destroyed the element.
+			if (!InstanceAlive(*context.World, event.Instance)) {
+				continue;
+			}
+			const std::string_view video = event.Video.Text();
+			lua_pushlstring(state, video.data(), video.size());
+			std::string failed = FireSignal(state, VideoSignalOf(event.Kind), event.Instance, 1);
 			if (firstError.empty() && !failed.empty()) {
 				firstError = std::move(failed);
 			}

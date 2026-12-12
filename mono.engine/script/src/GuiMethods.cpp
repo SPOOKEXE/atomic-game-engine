@@ -49,10 +49,12 @@
 #include <engine/gui/NodeCanvas.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/gui/Typing.hpp>
+#include <engine/gui/Video.hpp>
 #include <engine/gui/VirtualCollection.hpp>
 #include <engine/scene/characters/Device.hpp>
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/ScriptCall.hpp>
+#include <engine/script/Signals.hpp>
 
 #include <algorithm>
 #include <array>
@@ -755,7 +757,14 @@ namespace engine::script {
 		// nothing. What closing it needs is a topbar: a non-zero `TopInset` that
 		// something paints, and then this pair is the transparency of that paint.
 
-		constexpr std::array<InstanceMethod, 33> GUI_METHODS{{
+		void PauseVideo(ScriptCall &call) {
+			if (!call.World().Has<gui::VideoSource>(call.Subject())) {
+				call.Raise("Pause needs a VideoFrame");
+			}
+			call.World().Set(call.Subject(), gui::VideoPlaying{false});
+		}
+
+		constexpr std::array<InstanceMethod, 34> GUI_METHODS{{
 			{"GetGuiObjectsAtPosition", GetGuiObjectsAtPosition},
 			{"IsTenFootInterface", IsTenFootInterface},
 			{"Connect", ConnectNodePorts},
@@ -792,7 +801,42 @@ namespace engine::script {
 			{"TweenPosition", TweenPosition},
 			{"TweenSize", TweenSize},
 			{"TweenSizeAndPosition", TweenSizeAndPosition},
+
+			{"Pause", PauseVideo},
 		}};
+	}
+
+	bool PlayVideo(ScriptCall &call) {
+		if (!call.World().Has<gui::VideoSource>(call.Subject())) {
+			return false;
+		}
+		call.World().Set(call.Subject(), gui::VideoPlaying{true});
+		return true;
+	}
+
+	std::optional<SignalKind> VideoSignalNamed(std::string_view name) {
+		if (name == "Loaded") return SignalKind::VideoLoaded;
+		if (name == "Played") return SignalKind::VideoPlayed;
+		if (name == "Paused") return SignalKind::VideoPaused;
+		if (name == "DidLoop") return SignalKind::VideoDidLoop;
+		if (name == "Ended") return SignalKind::VideoEnded;
+		return std::nullopt;
+	}
+
+	SignalKind VideoSignalOf(gui::VideoEventKind kind) {
+		switch (kind) {
+		case gui::VideoEventKind::Loaded:
+			return SignalKind::VideoLoaded;
+		case gui::VideoEventKind::Played:
+			return SignalKind::VideoPlayed;
+		case gui::VideoEventKind::Paused:
+			return SignalKind::VideoPaused;
+		case gui::VideoEventKind::DidLoop:
+			return SignalKind::VideoDidLoop;
+		case gui::VideoEventKind::Ended:
+			break;
+		}
+		return SignalKind::VideoEnded;
 	}
 
 	std::span<const InstanceMethod> GuiInstanceMethods() {

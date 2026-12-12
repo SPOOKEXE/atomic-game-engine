@@ -129,6 +129,8 @@ namespace engine::script {
 	}
 
 	void AnimationTrackPlay(ScriptCall &call) {
+		// One method table serves every class, and a `VideoFrame` has a `Play`.
+		if (PlayVideo(call)) return;
 		RequireAnimationTrack(call, "Play");
 		RequireAnimationOwnership(call, call.Subject());
 		const double fade = OptionalAnimationNumber(call, 0, DEFAULT_FADE_SECONDS, "Play");

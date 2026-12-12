@@ -16,6 +16,11 @@ namespace engine::script {
 	// Roblox's defaults of 0.1, 1 and 1.
 	void AnimationTrackPlay(ScriptCall &call);
 
+	// `VideoFrame:Play`, in `GuiMethods.cpp`.
+	//
+	// @return Whether the subject is a `VideoFrame`. Nothing was done otherwise.
+	bool PlayVideo(ScriptCall &call);
+
 	// `track:Stop(fadeTime: number?)`, fading out over 0.1 seconds by default.
 	void AnimationTrackStop(ScriptCall &call);
 

@@ -1184,6 +1184,12 @@ declare extern type AnimationTrackSignal with
 	function Once(self, handler: () -> ()): RBXScriptConnection
 end
 
+-- A `VideoFrame`'s signals, each called with the `Video` it is about.
+declare extern type VideoSignal with
+	function Connect(self, handler: (video: string) -> ()): RBXScriptConnection
+	function Once(self, handler: (video: string) -> ()): RBXScriptConnection
+end
+
 -- `humanoid.StateChanged`, called with the state left and the state entered.
 declare extern type StateChangedSignal with
 	function Connect(self, handler: (old: string, new: string) -> ()): RBXScriptConnection
@@ -3911,6 +3917,12 @@ declare task: {
 				out << "\tfunction RefreshGroups(self): number\n";
 				out << "\tInsertRequested: NodeInsertSignal\n";
 			}
+			if (name == "VideoFrame") {
+				out << "\tfunction Pause(self): ()\n";
+				for (const char *signal : {"Loaded", "Played", "Paused", "DidLoop", "Ended"}) {
+					out << "\t" << signal << ": VideoSignal\n";
+				}
+			}
 			if (name == "GuiButton") {
 				// This is narrower than the shared method table on purpose. The
 				// runtime refuses a non-button receiver, so declaring it on
@@ -6232,6 +6244,12 @@ declare interface AnimationTrackSignal {
 	Once(handler: () => void): RBXScriptConnection;
 }
 
+// A `VideoFrame`'s signals, matching the Luau half.
+declare interface VideoSignal {
+	Connect(handler: (video: string) => void): RBXScriptConnection;
+	Once(handler: (video: string) => void): RBXScriptConnection;
+}
+
 // A humanoid's state signals, matching the Luau half.
 declare interface StateChangedSignal {
 	Connect(handler: (old: string, next: string) => void): RBXScriptConnection;
@@ -7011,6 +7029,12 @@ declare const task: {
 				out << "\tDisconnect(input: NodeCanvasPort): boolean;\n";
 				out << "\tRefreshGroups(): number;\n";
 				out << "\treadonly InsertRequested: NodeInsertSignal;\n";
+			}
+			if (name == "VideoFrame") {
+				out << "\tPause(): void;\n";
+				for (const char *signal : {"Loaded", "Played", "Paused", "DidLoop", "Ended"}) {
+					out << "\treadonly " << signal << ": VideoSignal;\n";
+				}
 			}
 			if (name == "GuiButton") {
 				// This is narrower than the shared method table on purpose. The

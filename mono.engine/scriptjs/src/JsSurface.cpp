@@ -39,6 +39,7 @@
 #include <engine/core/types/Vector2.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/EnumTable.hpp>
+#include <engine/gui/Video.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Characters.hpp>
@@ -1567,6 +1568,26 @@ namespace engine::script {
 		return firstError;
 	}
 
+	std::string PumpJsVideoEvents(JSContext *context, uint64_t &cursor) {
+		JsContext &bound = JsOf(context);
+		std::string firstError;
+		for (const gui::VideoEvent &event : gui::TakeVideoEvents(*bound.World, cursor)) {
+			// The Luau pump's rule: a handler may have destroyed the element.
+			if (!InstanceAlive(*bound.World, event.Instance)) {
+				continue;
+			}
+			const std::string_view video = event.Video.Text();
+			JSValue argument = JS_NewStringLen(context, video.data(), video.size());
+			std::string failed =
+				FireJsSignal(context, VideoSignalOf(event.Kind), event.Instance, 1, &argument);
+			JS_FreeValue(context, argument);
+			if (firstError.empty() && !failed.empty()) {
+				firstError = std::move(failed);
+			}
+		}
+		return firstError;
+	}
+
 	std::string PumpJsCharacterStates(JSContext *context, uint64_t &cursor) {
 		JsContext &bound = JsOf(context);
 		const std::vector<scene::CharacterStateEvent> events =
@@ -1822,6 +1843,17 @@ namespace engine::script {
 		static const JSCFunctionListEntry entries[] = {
 			JS_CGETSET_DEF("OnServerEvent", RemoteEventSignal, nullptr),
 			JS_CFUNC_DEF("FireServer", 1, RemoteEventFireServer),
+		};
+		JS_SetPropertyFunctionList(context, prototype, entries, static_cast<int>(std::size(entries)));
+	}
+
+	void InstallJsVideoFrameMembers(JSContext *context, JSValueConst prototype) {
+		static const JSCFunctionListEntry entries[] = {
+			JS_CGETSET_DEF("Loaded", InstanceTreeSignal<SignalKind::VideoLoaded>, nullptr),
+			JS_CGETSET_DEF("Played", InstanceTreeSignal<SignalKind::VideoPlayed>, nullptr),
+			JS_CGETSET_DEF("Paused", InstanceTreeSignal<SignalKind::VideoPaused>, nullptr),
+			JS_CGETSET_DEF("DidLoop", InstanceTreeSignal<SignalKind::VideoDidLoop>, nullptr),
+			JS_CGETSET_DEF("Ended", InstanceTreeSignal<SignalKind::VideoEnded>, nullptr),
 		};
 		JS_SetPropertyFunctionList(context, prototype, entries, static_cast<int>(std::size(entries)));
 	}

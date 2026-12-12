@@ -4390,6 +4390,14 @@
 			]
 		},
 		{
+			"name": "VideoSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(video: string) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(video: string) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
 			"name": "WeatherSample",
 			"members": [
 				{"kind":"property","name":"ChargeSeparation","type":"number","writable":true},

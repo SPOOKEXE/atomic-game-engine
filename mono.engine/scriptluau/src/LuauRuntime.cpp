@@ -1839,6 +1839,10 @@ namespace engine::script {
 			note(PumpAnimationEvents(State, AnimationEventCursor));
 		}
 		{
+			ENGINE_PROFILE_CAT("script videos", core::ProfileCategory::Script);
+			note(PumpVideoEvents(State, VideoEventCursor));
+		}
+		{
 			// The character step's state changes, beside the animation reports
 			// they usually explain.
 			ENGINE_PROFILE_CAT("script character states", core::ProfileCategory::Script);

@@ -4,6 +4,7 @@
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/gui/PlayerGui.hpp>
+#include <engine/gui/Video.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/Tagging.hpp>
 #include <engine/scene/characters/Characters.hpp>
@@ -55,7 +56,8 @@ namespace engine::script {
 		  DataCapture(limits.DataCapture), DataLifecycle(limits.DataLifecycle),
 		  Compute(limits.Compute ? limits.Compute(IdentityValue, store.Identity()) : nullptr),
 		  PackageOnly(limits.PackageOnly), AffordanceInteractionCursor(FirstAffordanceInteraction(store)),
-		  TextChatCursor(FirstTextChatRecord(store)), TagChangeCursor(scene::FirstTagChange(store)) {}
+		  TextChatCursor(FirstTextChatRecord(store)), VideoEventCursor(gui::FirstVideoEvent(store)),
+		  TagChangeCursor(scene::FirstTagChange(store)) {}
 
 	Runtime::~Runtime() {
 		if (Compute) Compute->Detach();

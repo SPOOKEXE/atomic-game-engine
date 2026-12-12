@@ -1216,6 +1216,10 @@ namespace engine::script {
 	// @return The first error a handler raised, or empty.
 	std::string PumpAnimationEvents(lua_State *state, uint64_t &cursor);
 
+	// Fires `VideoFrame.Loaded`, `Played`, `Paused`, `DidLoop` and `Ended` for
+	// the reports in `gui::VideoEvents` since `cursor`.
+	std::string PumpVideoEvents(lua_State *state, uint64_t &cursor);
+
 	// Fires `Humanoid.StateChanged` and the per-state signals beside it for
 	// the character step's committed changes since `cursor`.
 	std::string PumpCharacterStates(lua_State *state, uint64_t &cursor);
@@ -1233,8 +1237,7 @@ namespace engine::script {
 	// `(x, y)` in canvas pixels, which is Roblox's signature exactly.
 	// `Activated`, `InputBegan` and `InputEnded` are called with **nothing**:
 	// Roblox passes an `InputObject`, and an argument nobody can rely on is worse
-	// than an argument that is not there - the same trade `VideoFrame` and
-	// `AutomaticSize` were decided on.
+	// than an argument that is not there.
 	//
 	// **The datatype exists since v0.16 and this still passes nothing**, which is
 	// a narrower gap than it was and worth stating rather than closing by reflex.

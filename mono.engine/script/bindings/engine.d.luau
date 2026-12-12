@@ -566,6 +566,12 @@ declare extern type AnimationTrackSignal with
 	function Once(self, handler: () -> ()): RBXScriptConnection
 end
 
+-- A `VideoFrame`'s signals, each called with the `Video` it is about.
+declare extern type VideoSignal with
+	function Connect(self, handler: (video: string) -> ()): RBXScriptConnection
+	function Once(self, handler: (video: string) -> ()): RBXScriptConnection
+end
+
 -- `humanoid.StateChanged`, called with the state left and the state entered.
 declare extern type StateChangedSignal with
 	function Connect(self, handler: (old: string, new: string) -> ()): RBXScriptConnection
@@ -4272,6 +4278,24 @@ declare extern type ViewportFrame extends GuiObject with
 	ResolutionScale: number
 	UpdateEveryFrames: number
 	UpdateMode: Enum_ViewportUpdateMode
+end
+
+declare extern type VideoFrame extends GuiObject with
+	read IsLoaded: boolean
+	Looped: boolean
+	Playing: boolean
+	read Resolution: Vector2
+	read TimeLength: number
+	TimePosition: number
+	read Video: string
+	write Video: string?
+	Volume: number
+	function Pause(self): ()
+	Loaded: VideoSignal
+	Played: VideoSignal
+	Paused: VideoSignal
+	DidLoop: VideoSignal
+	Ended: VideoSignal
 end
 
 declare extern type LayerCollector extends GuiBase2d with

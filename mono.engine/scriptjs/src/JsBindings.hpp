@@ -149,6 +149,10 @@ namespace engine::script {
 	// Class-specific members stay off the shared instance vocabulary.
 	void InstallJsRemoteEventMembers(JSContext *context, JSValueConst prototype);
 
+	// Puts a `VideoFrame`'s five signals on its own prototype, ahead of the ones
+	// every instance answers.
+	void InstallJsVideoFrameMembers(JSContext *context, JSValueConst prototype);
+
 	// Adds every neutral instance method to the shared method object.
 	//
 	// **The JavaScript half of `ScriptCall.hpp`.** A method that is written once
@@ -308,6 +312,9 @@ namespace engine::script {
 
 	// The JavaScript half of `PumpAnimationEvents`.
 	std::string PumpJsAnimationEvents(JSContext *context, uint64_t &cursor);
+
+	// The Luau `PumpVideoEvents`' twin.
+	std::string PumpJsVideoEvents(JSContext *context, uint64_t &cursor);
 
 	// The Luau `PumpCharacterStates`' twin.
 	std::string PumpJsCharacterStates(JSContext *context, uint64_t &cursor);
