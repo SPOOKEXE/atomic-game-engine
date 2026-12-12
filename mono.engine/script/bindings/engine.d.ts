@@ -5402,7 +5402,8 @@ declare const Selection: SelectionService;
 // The universe's rendering profiles, read only. A profile is named by the
 // string a world's `RenderingProfile` setting holds.
 declare interface RenderPipelineService {
-	// Every profile name.
+	// Every profile a world can select. A subgraph, which is a profile with an
+	// `input` or `output` line, is not one.
 	GetProfiles(): string[];
 	// Where each moved node sits on the canvas. A node never moved is absent.
 	// Null for an unknown profile.
@@ -5410,7 +5411,8 @@ declare interface RenderPipelineService {
 	// What wiring a `from` output into a `to` input drops, such as
 	// `("RGBA16F", "RGBA8")`, or null when nothing is lost.
 	WhatIsLost(from: string, to: string): string | null;
-	// Every node in document order. Null for an unknown profile.
+	// Every node in the order they run, with composites expanded. Null for an
+	// unknown profile.
 	GetNodes(profile: string): RenderPipelineNode[] | null;
 	// Every registered node kind, sorted by `Kind`.
 	GetNodeKinds(): RenderPipelineNodeKind[];
@@ -5450,6 +5452,8 @@ declare interface RenderPipelineNode {
 	Reads: RenderPipelineBinding[];
 	Writes: RenderPipelineBinding[];
 	Parameters: { [key: string]: string };
+	// The composite it came out of, as `outer/inner` when they nest.
+	Composite?: string;
 }
 
 // One slot of a node kind.

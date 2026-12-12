@@ -7099,6 +7099,7 @@
 		{
 			"name": "RenderPipelineNode",
 			"fields": [
+				{"name":"Composite","type":"string?"},
 				{"name":"Enabled","type":"boolean"},
 				{"name":"Kind","type":"string"},
 				{"name":"Moved","type":"boolean"},
