@@ -38,12 +38,14 @@
 // found in index order; the job system changes when, never what.
 
 #include "Descent.hpp"
+#include "LinkSearch.hpp"
 #include "ParticleGeometry.hpp"
 
 #include <engine/deform/ParticleSystem.hpp>
 #include <engine/parallel/Jobs.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <tuple>
 
@@ -688,74 +690,77 @@ namespace engine::deform {
 				// A box smaller than the particle spacing (a brick) slips between
 				// two particles; the link between them is held off it. Distance to
 				// a convex box is convex along a line, so the link's nearest point
-				// is found by a ternary search; out is the side of the box the link
-				// was on when the substep began.
+				// is searched for, several links at a time; out is the side of the
+				// box the link was on when the substep began.
 				for (uint32_t c = 0; c < colliders.size(); ++c) {
 					const Collider &collider = colliders[c];
 					if (collider.Shape != ColliderShape::Box) continue;
 					const CFrame &begin = state.ShapeStart[c], &end = state.ShapeEnd[c];
 					const Vector3 &half = collider.Size;
-					auto distance = [&](const Vector3 &p) {
-						const Vector3 q(
-							std::abs(p.X) - half.X, std::abs(p.Y) - half.Y, std::abs(p.Z) - half.Z
-						);
-						const Vector3 outside(std::max(q.X, 0.0f), std::max(q.Y, 0.0f), std::max(q.Z, 0.0f));
-						return ParticleLength(outside) + std::min(std::max({q.X, q.Y, q.Z}), 0.0f);
+					const float widest = std::max({half.X, half.Y, half.Z}) + 3.0f * thickness;
+					auto placed = [&](uint32_t particle) {
+						return end.PointToObjectSpace(aim[particle] - state.Shoves[c]);
 					};
-					auto nearest = [&](const Vector3 &a, const Vector3 &b) {
-						float lo = 0.0f, hi = 1.0f;
-						for (int k = 0; k < 24; ++k) {
-							const float m1 = lo + (hi - lo) / 3.0f, m2 = hi - (hi - lo) / 3.0f;
-							if (distance(ParticleLerp(a, b, m1)) <= distance(ParticleLerp(a, b, m2)))
-								hi = m2;
-							else
-								lo = m1;
+					detail::LinkSearch search;
+					std::array<uint32_t, detail::LinkSearch::LANES> lanes{};
+					auto meet = [&]() {
+						search.Run(half);
+						for (size_t lane = 0; lane < search.Count(); ++lane) {
+							const uint32_t l = lanes[lane];
+							const Link &link = Links[l];
+							const float s = search.At[lane];
+							if (search.Distance[lane] >= 3.0f * thickness || s <= 0.0f || s >= 1.0f) continue;
+							const Vector3 point = ParticleLerp(placed(link.A), placed(link.B), s);
+							const Vector3 pa =
+								begin.PointToObjectSpace(state.Start[link.A] - state.StartShoves[c]);
+							const Vector3 pb =
+								begin.PointToObjectSpace(state.Start[link.B] - state.StartShoves[c]);
+							Vector3 surface, normal;
+							float depth = 0.0f;
+							ClosestLocal(
+								collider.Shape,
+								half,
+								ParticleLerp(pa, pb, detail::NearestAlong(half, pa, pb)),
+								surface,
+								normal,
+								depth
+							);
+							if (depth > 0.0f)
+								ClosestLocal(collider.Shape, half, point, surface, normal, depth);
+							Touch touch;
+							touch.Kind = TouchKind::Link;
+							touch.Count = 2;
+							touch.Particles[0] = link.A;
+							touch.Particles[1] = link.B;
+							touch.KeyA = l;
+							touch.KeyB = c;
+							touch.Shape = c;
+							touch.Point = surface;
+							touch.Normal = normal;
+							touch.Blend[0] = 1.0f - s;
+							touch.Blend[1] = s;
+							touch.Offset = thickness;
+							touch.Friction = collider.Friction >= 0.0f ? collider.Friction : mu;
+							state.Touches.push_back(touch);
 						}
-						return (lo + hi) * 0.5f;
+						search.Clear();
 					};
 					for (uint32_t l = 0; l < Links.size(); ++l) {
 						const Link &link = Links[l];
 						if (link.Torn || link.Kind != LinkKind::Stretch) continue;
 						if (Weights[link.A] + Weights[link.B] == 0.0f) continue;
 						if (!collides(link.A) || !collides(link.B)) continue;
-						const Vector3 a = end.PointToObjectSpace(aim[link.A] - state.Shoves[c]);
-						const Vector3 b = end.PointToObjectSpace(aim[link.B] - state.Shoves[c]);
+						const Vector3 a = placed(link.A), b = placed(link.B);
+						if (detail::BoxDistanceFloor(half, widest, a, b) >= 3.0f * thickness) continue;
 						// Where an end touches, the particles' own contact holds it.
-						if (distance(a) <= thickness || distance(b) <= thickness) continue;
-						const float s = nearest(a, b);
-						const Vector3 point = ParticleLerp(a, b, s);
-						if (distance(point) >= 3.0f * thickness || s <= 0.0f || s >= 1.0f) continue;
-						const Vector3 pa =
-							begin.PointToObjectSpace(state.Start[link.A] - state.StartShoves[c]);
-						const Vector3 pb =
-							begin.PointToObjectSpace(state.Start[link.B] - state.StartShoves[c]);
-						Vector3 surface, normal;
-						float depth = 0.0f;
-						ClosestLocal(
-							collider.Shape,
-							half,
-							ParticleLerp(pa, pb, nearest(pa, pb)),
-							surface,
-							normal,
-							depth
-						);
-						if (depth > 0.0f) ClosestLocal(collider.Shape, half, point, surface, normal, depth);
-						Touch touch;
-						touch.Kind = TouchKind::Link;
-						touch.Count = 2;
-						touch.Particles[0] = link.A;
-						touch.Particles[1] = link.B;
-						touch.KeyA = l;
-						touch.KeyB = c;
-						touch.Shape = c;
-						touch.Point = surface;
-						touch.Normal = normal;
-						touch.Blend[0] = 1.0f - s;
-						touch.Blend[1] = s;
-						touch.Offset = thickness;
-						touch.Friction = collider.Friction >= 0.0f ? collider.Friction : mu;
-						state.Touches.push_back(touch);
+						if (detail::BoxDistance(half, a) <= thickness ||
+							detail::BoxDistance(half, b) <= thickness)
+							continue;
+						lanes[search.Count()] = l;
+						search.Add(a, b);
+						if (search.Count() == detail::LinkSearch::LANES) meet();
 					}
+					meet();
 				}
 				// Points of each shape (a sphere's centre, a capsule's core, a
 				// box's corners, edge middles, face middles and centre) are kept

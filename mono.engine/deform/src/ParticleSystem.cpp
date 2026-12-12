@@ -1,11 +1,13 @@
 // See `engine/deform/ParticleSystem.hpp`.
 
 #include "Descent.hpp"
+#include "LinkSearch.hpp"
 #include "ParticleGeometry.hpp"
 
 #include <engine/deform/ParticleSystem.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <queue>
@@ -13,6 +15,8 @@
 namespace engine::deform {
 
 	namespace {
+		using detail::BoxDistance;
+		using detail::BoxDistanceFloor;
 		using detail::ClosestLocal;
 		using detail::ClosestSegments;
 		using detail::ContactShares;
@@ -20,6 +24,9 @@ namespace engine::deform {
 		using detail::FaceCrossing;
 		using detail::FacePoints;
 		using detail::FrameMath;
+		using detail::LevelBeyond;
+		using detail::LinkSearch;
+		using detail::NearestAlong;
 		using detail::NearPoints;
 		using detail::ParticleLength;
 		using detail::ParticleLerp;
@@ -903,42 +910,13 @@ namespace engine::deform {
 		// A box smaller than the particle spacing (a brick) slips between two
 		// particles; the link between them is held off it instead. Distance
 		// to a convex box is convex along a line, so the link's nearest point
-		// is found by a ternary search; out is back to the side of the box the
-		// link was on when the substep began.
+		// is searched for, several links at a time; out is back to the side of
+		// the box the link was on when the substep began.
 		const FrameMath end(collider.From ? Between(*collider.From, collider.Frame, to) : collider.Frame);
 		const FrameMath start(collider.From ? Between(*collider.From, collider.Frame, from) : collider.Frame);
 		const Vector3 &h = collider.Size;
 		const float reach = settings.Thickness;
-		auto distance = [&](const Vector3 &p) {
-			const Vector3 q(std::abs(p.X) - h.X, std::abs(p.Y) - h.Y, std::abs(p.Z) - h.Z);
-			const Vector3 outside(std::max(q.X, 0.0f), std::max(q.Y, 0.0f), std::max(q.Z, 0.0f));
-			return ParticleLength(outside) + std::min(std::max({q.X, q.Y, q.Z}), 0.0f);
-		};
-		auto nearest = [&](const Vector3 &a, const Vector3 &b) {
-			float lo = 0.0f, hi = 1.0f;
-			for (int k = 0; k < 24; ++k) {
-				const float m1 = lo + (hi - lo) / 3.0f, m2 = hi - (hi - lo) / 3.0f;
-				if (distance(ParticleLerp(a, b, m1)) <= distance(ParticleLerp(a, b, m2)))
-					hi = m2;
-				else
-					lo = m1;
-			}
-			return (lo + hi) * 0.5f;
-		};
-		// A floor under `distance` anywhere along a..b, less what rounding
-		// could take off it: on each axis the link comes no nearer the box's
-		// middle than its nearer end, unless it crosses the middle.
 		const float size = std::max({std::abs(h.X), std::abs(h.Y), std::abs(h.Z)}) + std::abs(reach);
-		auto floorAlong = [&](const Vector3 &a, const Vector3 &b) {
-			auto least = [](float u, float v) {
-				return (u < 0.0f) != (v < 0.0f) ? 0.0f : std::min(std::abs(u), std::abs(v));
-			};
-			const float far = std::max(
-				{std::abs(a.X), std::abs(a.Y), std::abs(a.Z), std::abs(b.X), std::abs(b.Y), std::abs(b.Z)}
-			);
-			return std::max({least(a.X, b.X) - h.X, least(a.Y, b.Y) - h.Y, least(a.Z, b.Z) - h.Z}) -
-				   1e-4f * (far + size) - 1e-6f;
-		};
 		// Each end in the box's frame, turned once a pass and again when this
 		// pass moves it or the box (a pushed box moves itself as links act).
 		const float shoveWeight = ShoveWeight(collider);
@@ -951,53 +929,79 @@ namespace engine::deform {
 			return FaceLocal[p];
 		};
 		bool moved = false;
-		for (const Link &link : Links) {
-			if (link.Torn || link.Kind != LinkKind::Stretch) continue;
-			if (Weights[link.A] + Weights[link.B] == 0.0f) continue;
+		// Links that need the search are taken a batch at a time and then acted
+		// on in order. Where one moves anything, the links after it start
+		// afresh from where it left things, in a batch of one that grows again
+		// as nothing moves, so every link is met as if taken one by one.
+		LinkSearch search;
+		std::array<size_t, LinkSearch::LANES> lanes{};
+		size_t most = LinkSearch::LANES;
+		for (size_t next = 0; next < Links.size();) {
 			const Vector3 shove = ColliderShoves[index];
-			const Vector3 a = local(link.A, shove);
-			const Vector3 b = local(link.B, shove);
-			// The two tests that follow the search are tried on the floor
-			// first: it is cheaper than the search and settles most links.
-			const float floor = floorAlong(a, b);
-			if (floor >= reach) continue;
-			// Where an end touches about as deep as the link does anywhere (a
-			// link lying along a face), the particles' own test holds it. A link
-			// bent round an edge dips deeper than its ends and is held off here,
-			// or a fast brick slips between particles caught on its sides.
-			const float da = distance(a), db = distance(b);
-			const bool endTouches = da <= reach || db <= reach;
-			if (endTouches && std::min(da, db) <= floor + reach * 0.25f) continue;
-			const float s = nearest(a, b);
-			const Vector3 point = ParticleLerp(a, b, s);
-			const float inner = distance(point);
-			if (inner >= reach || s <= 0.0f || s >= 1.0f) continue;
-			if (endTouches && std::min(da, db) <= inner + reach * 0.25f) continue;
-			// The side the link was on at the substep's start.
-			const Vector3 pa = start.PointToObjectSpace(Previous[link.A] - SubstepShoves[index]);
-			const Vector3 pb = start.PointToObjectSpace(Previous[link.B] - SubstepShoves[index]);
-			Vector3 surface, normal;
-			float depth = 0.0f;
-			ClosestLocal(collider.Shape, h, ParticleLerp(pa, pb, nearest(pa, pb)), surface, normal, depth);
-			if (depth > 0.0f) ClosestLocal(collider.Shape, h, point, surface, normal, depth);
-			const float gap = reach - (point - surface).Dot(normal);
-			if (gap <= 0.0f) continue;
-			const Vector3 push = normal * gap;
-			const Vector3 out = end.VectorToWorldSpace(normal);
-			const float w[2] = {
-				WeightAgainst(link.A, shoveWeight, out), WeightAgainst(link.B, shoveWeight, out)
-			};
-			const float along[2] = {1.0f - s, s};
-			const ContactShares split = ShareContact(w, along, shoveWeight);
-			Positions[link.A] = end.PointToWorldSpace(a + push * split.Moves[0]) + shove;
-			Positions[link.B] = end.PointToWorldSpace(b + push * split.Moves[1]) + shove;
-			LocalPasses[link.A] = LocalPasses[link.B] = 0;
-			if (shoveWeight > 0.0f) pass = NextLocalPass();
-			Pushes[index * Positions.size() + link.A] += gap * split.Pushes[0];
-			Pushes[index * Positions.size() + link.B] += gap * split.Pushes[1];
-			ColliderShoves[index] = ColliderShoves[index] - end.VectorToWorldSpace(push) * split.Shape;
-			Touching[link.A] = Touching[link.B] = 1;
-			moved = true;
+			search.Clear();
+			for (; next < Links.size() && search.Count() < most; ++next) {
+				const Link &link = Links[next];
+				if (link.Torn || link.Kind != LinkKind::Stretch) continue;
+				if (Weights[link.A] + Weights[link.B] == 0.0f) continue;
+				const Vector3 a = local(link.A, shove);
+				const Vector3 b = local(link.B, shove);
+				// The two tests that follow the search are tried on the floor
+				// first: it is cheaper than the search and settles most links.
+				const float floor = BoxDistanceFloor(h, size, a, b);
+				if (floor >= reach || LevelBeyond(h, reach, a, b)) continue;
+				// Where an end touches about as deep as the link does anywhere
+				// (a link lying along a face), the particles' own test holds it.
+				// A link bent round an edge dips deeper than its ends and is
+				// held off here, or a fast brick slips between particles caught
+				// on its sides.
+				const float nearer = std::min(BoxDistance(h, a), BoxDistance(h, b));
+				if (nearer <= reach && nearer <= floor + reach * 0.25f) continue;
+				lanes[search.Count()] = next;
+				search.Add(a, b);
+			}
+			search.Run(h);
+			most = std::min(most * 2, LinkSearch::LANES);
+			for (size_t lane = 0; lane < search.Count(); ++lane) {
+				const float s = search.At[lane], inner = search.Distance[lane];
+				if (inner >= reach || s <= 0.0f || s >= 1.0f) continue;
+				const Link &link = Links[lanes[lane]];
+				const Vector3 a = local(link.A, shove);
+				const Vector3 b = local(link.B, shove);
+				const float nearer = std::min(BoxDistance(h, a), BoxDistance(h, b));
+				if (nearer <= reach && nearer <= inner + reach * 0.25f) continue;
+				const Vector3 point = ParticleLerp(a, b, s);
+				// The side the link was on at the substep's start.
+				const Vector3 pa = start.PointToObjectSpace(Previous[link.A] - SubstepShoves[index]);
+				const Vector3 pb = start.PointToObjectSpace(Previous[link.B] - SubstepShoves[index]);
+				Vector3 surface, normal;
+				float depth = 0.0f;
+				ClosestLocal(
+					collider.Shape, h, ParticleLerp(pa, pb, NearestAlong(h, pa, pb)), surface, normal, depth
+				);
+				if (depth > 0.0f) ClosestLocal(collider.Shape, h, point, surface, normal, depth);
+				const float gap = reach - (point - surface).Dot(normal);
+				if (gap <= 0.0f) continue;
+				const Vector3 push = normal * gap;
+				const Vector3 out = end.VectorToWorldSpace(normal);
+				const float w[2] = {
+					WeightAgainst(link.A, shoveWeight, out), WeightAgainst(link.B, shoveWeight, out)
+				};
+				const float along[2] = {1.0f - s, s};
+				const ContactShares split = ShareContact(w, along, shoveWeight);
+				Positions[link.A] = end.PointToWorldSpace(a + push * split.Moves[0]) + shove;
+				Positions[link.B] = end.PointToWorldSpace(b + push * split.Moves[1]) + shove;
+				LocalPasses[link.A] = LocalPasses[link.B] = 0;
+				if (shoveWeight > 0.0f) pass = NextLocalPass();
+				Pushes[index * Positions.size() + link.A] += gap * split.Pushes[0];
+				Pushes[index * Positions.size() + link.B] += gap * split.Pushes[1];
+				ColliderShoves[index] = ColliderShoves[index] - end.VectorToWorldSpace(push) * split.Shape;
+				Touching[link.A] = Touching[link.B] = 1;
+				moved = true;
+				// The rest of the batch, and what it passed over, again.
+				next = lanes[lane] + 1;
+				most = 1;
+				break;
+			}
 		}
 		return moved;
 	}

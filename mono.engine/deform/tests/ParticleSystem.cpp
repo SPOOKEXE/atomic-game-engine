@@ -2,6 +2,8 @@
 // push out, volumes hold, tearing happens past its stretch, friction holds on
 // a gentle slope, fast shapes are met, tethers hold, and two runs agree.
 
+#include "../src/LinkSearch.hpp"
+
 #include <engine/deform/ParticleSystem.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -10,6 +12,7 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <cmath>
+#include <random>
 
 TEST_SUITE_ID("engine.deform.particles")
 TEST_TIER("fast")
@@ -509,4 +512,66 @@ TEST_CASE("a brick fired into a trampoline is caught and thrown back", "[deform]
 		if (std::abs(at.X) < span / 2 && std::abs(at.Z) < span / 2) REQUIRE(lowest < at.Y);
 	}
 	CHECK(thrown);
+}
+
+TEST_CASE("links searched together against a box answer as each does alone, to the bit", "[deform]") {
+	// The plain search, one link at a time.
+	auto alone = [](const Vector3 &half, const Vector3 &a, const Vector3 &b) {
+		auto distance = [&](const Vector3 &p) {
+			const Vector3 q(std::abs(p.X) - half.X, std::abs(p.Y) - half.Y, std::abs(p.Z) - half.Z);
+			const Vector3 outside(std::max(q.X, 0.0f), std::max(q.Y, 0.0f), std::max(q.Z, 0.0f));
+			return Length(outside) + std::min(std::max({q.X, q.Y, q.Z}), 0.0f);
+		};
+		auto at = [&](float t) { return a + (b - a) * t; };
+		float low = 0.0f, high = 1.0f;
+		for (int k = 0; k < 24; ++k) {
+			const float near = low + (high - low) / 3.0f, far = high - (high - low) / 3.0f;
+			if (distance(at(near)) <= distance(at(far)))
+				high = far;
+			else
+				low = near;
+		}
+		const float t = (low + high) * 0.5f;
+		return std::pair(t, distance(at(t)));
+	};
+	std::mt19937 random(7);
+	auto between = [&](float low, float high) {
+		return low + (high - low) * float(random() % 100001) / 100000.0f;
+	};
+	constexpr float REACH = 0.05f;
+	size_t wrong = 0, reached = 0, level = 0, skippedWrongly = 0;
+	for (int batch = 0; batch < 4000; ++batch) {
+		// A table, a brick and a thin board, with links through, past, round
+		// the edge of and lying along the top of each, right at the reach.
+		const Vector3 half = batch % 3 == 0	  ? Vector3(4, 2, 2.5f)
+							 : batch % 3 == 1 ? Vector3(0.3f, 0.15f, 0.2f)
+											  : Vector3(1, 0.02f, 0.5f);
+		detail::LinkSearch search;
+		std::vector<std::pair<Vector3, Vector3>> links;
+		for (int lane = 0; lane <= batch % int(detail::LinkSearch::LANES); ++lane) {
+			Vector3 a(
+				between(-1.3f, 1.3f) * half.X, between(-1.5f, 1.5f) * half.Y, between(-1.3f, 1.3f) * half.Z
+			);
+			Vector3 b = a + Vector3(between(-0.4f, 0.4f), between(-0.4f, 0.4f), between(-0.4f, 0.4f));
+			if (random() % 3 == 0) a.Y = b.Y = half.Y + REACH;
+			links.push_back({a, b});
+			search.Add(a, b);
+		}
+		search.Run(half);
+		for (size_t lane = 0; lane < links.size(); ++lane) {
+			const auto &[a, b] = links[lane];
+			const auto [t, distance] = alone(half, a, b);
+			if (search.At[lane] != t || search.Distance[lane] != distance) ++wrong;
+			if (distance < REACH) ++reached;
+			if (detail::LevelBeyond(half, REACH, a, b)) {
+				++level;
+				if (distance < REACH) ++skippedWrongly;
+			}
+		}
+	}
+	CHECK(wrong == 0);
+	CHECK(skippedWrongly == 0);
+	// The links covered both sides of the reach and the level ones at it.
+	CHECK(reached > 1000);
+	CHECK(level > 1000);
 }
