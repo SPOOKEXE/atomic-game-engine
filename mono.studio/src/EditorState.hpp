@@ -5,9 +5,9 @@
 //
 // `Editor` keeps a reference to each by its old name, so call sites read
 // `Renderer.X` and `FreeEyes[i]` as before. Include this from a file that
-// needs one of the nested types (`FreeEye`, `PreviewedTrack`, `AdornmentView`
-// and the others defined below); a file that
-// only calls the renderer includes `engine/render/Renderer.hpp` instead.
+// needs one of the nested types (`FreeEye`, `PreviewedTrack` and the others
+// defined below); a file that only calls the renderer includes
+// `engine/render/Renderer.hpp` instead.
 //
 // @tier L13 · client
 
@@ -113,35 +113,6 @@ namespace studio {
 		engine::game::PropertyValue After;
 	};
 
-	// One viewport's adornments: its own geometry, whose shape reuse needs
-	// the same world every frame, and the panel-space primitives last drawn
-	// from it. Those are replayed while the geometry revision and every
-	// projection input repeat, so a still camera skips reprojection.
-	struct Editor::AdornmentView {
-		struct Line {
-			float FromX = 0.0f, FromY = 0.0f, ToX = 0.0f, ToY = 0.0f;
-			uint32_t Colour = 0;
-			float Width = 0.0f;
-		};
-		struct Face {
-			std::array<float, 8> Points{};
-			uint32_t Colour = 0;
-		};
-		engine::render::AdornmentGeometry Geometry;
-		std::vector<Line> Lines;
-		std::vector<Face> Faces;
-		// Geometry lines counted against the segment cap when this was projected.
-		size_t Attempted = 0;
-		bool Valid = false;
-		uint64_t GeometryRevision = 0;
-		// Every input projection reads, compared bit for bit.
-		std::array<float, 16> Matrix{};
-		std::array<float, 3> Eye{};
-		std::array<float, 5> Image{};
-		std::array<float, 4> Slot{};
-		float StyleAlpha = 0.0f;
-	};
-
 	// Input override edit queued for application to an instance.
 	struct Editor::PendingImageGraphInput {
 		// World containing the target instance.
@@ -176,6 +147,10 @@ namespace studio {
 		// merged in. Rebuilt per viewport; kept for their capacity.
 		engine::gui::HighlightFrame Highlights;
 		engine::gui::HighlightFrame ReplicaHighlights;
+		// One per panel, indexed like `Overlays`; see `Editor::ResolveAdornments`.
+		std::vector<engine::render::AdornmentGeometry> Adornments;
+		// The lines diagnostics add to the viewport being built. Kept for capacity.
+		std::vector<engine::render::AdornmentLine> DiagnosticLines;
 		engine::render::LightPathGeometry LightPathProbes;
 		std::unordered_map<std::string, Editor::PreviewBounds> PreviewMeshBounds;
 		std::unordered_map<uint32_t, engine::scene::FlipbookFacts> ContentTextureFacts;

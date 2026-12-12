@@ -406,7 +406,6 @@ the backend submission call separately from engine submission bookkeeping.
 | `update-cadence-native-promotion-bench [samples] [build_preset] [memory]` | Measure repeated native cadence promotion. Defaults: `1`, `bench`, `0`. |
 | `update-cadence-town-bench [samples] [build_preset] [memory]` | Measure the paired town scripts in Luau and JavaScript. Defaults: `1`, `bench`, `0`. |
 | `update-cadence-town-promotion-bench [samples] [build_preset] [memory]` | Measure repeated town cadence promotion in both VMs. Defaults: `1`, `bench`, `0`. |
-| `viewport-adornments-bench [trials] [warmups] [build_preset] [memory]` | Measure headless viewport adornment drawing. Defaults: `101`, `3`, `bench`, `0`. |
 
 Set `MONO_GPU_BUDGET_PERCENT` to an integer from `1` through `100` to pace a
 supported GPU benchmark; unset keeps the legacy unpaced behavior. Seven exact

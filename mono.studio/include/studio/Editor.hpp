@@ -5711,24 +5711,18 @@ namespace studio {
 		// @since v0.17
 		void DrawColliderOutlines(size_t viewport, const PanelProjection &panel);
 
-		// Draws every `SelectionBox`, `SelectionSphere` and handle adornment in
-		// the viewport's world.
+		// Points a view at the adornments of the world it shows, plus the lines
+		// this viewport's diagnostics add: the locked camera and light influence.
 		//
-		// **The first consumer `render::AdornmentGeometry` has ever had.** It
-		// resolved adornments against their adornees for two versions and
-		// nothing called it, so a `SelectionBox` drew nothing whatever its
-		// properties said - which is why `LineThickness`, `SurfaceColor3` and
-		// `SurfaceTransparency` were deferred behind "a triangle path for
-		// adornments" when what was actually missing was any path at all.
+		// Adornments are resolved per viewport, because rows are reused only
+		// while the same world is built every frame. The preview slot and a
+		// world hosted elsewhere get none.
 		//
-		// An overlay rather than a render pass, for `DrawColliderOutlines`'
-		// reason: the studio already projects world points into a panel and
-		// hands imgui segments, so this is a list of lines and no pipeline, no
-		// shader and no target. `LineThickness` is in studs, so it is converted
-		// per segment against how far away that segment is.
-		//
-		// @since v0.17
-		void DrawAdornments(size_t viewport, const PanelProjection &panel);
+		// @param viewport Which panel.
+		// @param world    The local world the view draws.
+		// @param view     Built up to its camera and target.
+		// @since v0.27
+		void ResolveAdornments(size_t viewport, WorldId world, engine::render::View &view);
 
 		// Where the selection is, as a gizmo needs it.
 		//
@@ -6020,20 +6014,10 @@ namespace studio {
 		// @since v0.19
 		bool ColliderHideTextures = true;
 
-		// One viewport's adornments: its own geometry, whose shape reuse needs
-		// the same world every frame, and the panel-space primitives last drawn
-		// from it. Those are replayed while the geometry revision and every
-		// projection input repeat, so a still camera skips reprojection.
-		// Defined in `src/EditorState.hpp`.
-		struct AdornmentView;
-		// Indexed by viewport like `Overlays`.
-		std::vector<AdornmentView> AdornmentViews;
 		// Light path probe geometry drawn for viewport diagnostics.
 		engine::render::LightPathGeometry &LightPathProbes;
 		// Lights collected for diagnostic overlays.
 		std::vector<engine::render::SceneLight> DiagnosticLights;
-		// Lines showing the editor camera lock location.
-		std::vector<engine::render::AdornmentLine> CameraLockAdornment;
 
 		// Which viewport a panel index refers to, or null for the main one.
 		//

@@ -643,7 +643,7 @@ namespace studio {
 		Extras.resize(extras);
 		Viewers.resize(1 + extras);
 		Overlays.resize(1 + extras);
-		AdornmentViews.resize(1 + extras);
+		State->Adornments.resize(1 + extras);
 		GuiLists.resize(1 + extras);
 		GuiRouterStoreIdentities.resize(1 + extras);
 		GuiRouterRuntimeIdentities.resize(1 + extras);
@@ -3707,6 +3707,7 @@ namespace studio {
 					);
 				});
 			}
+			ResolveAdornments(viewport, layers, view);
 			view.Lights = Lights;
 			view.Lighting = visualLighting;
 			// Depth of field is a lens setting for a game camera. Studio's free
