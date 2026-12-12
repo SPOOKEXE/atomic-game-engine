@@ -71,6 +71,10 @@ fi
 run_cases() {
 	local log=$1 binary=$2
 	shift 2
+	if [ ! -x "$build/tests/$binary" ]; then
+		fail "$binary was not built, so none of its cases ran"
+		return
+	fi
 	if ! "$build/tests/$binary" "$@" --reporter console --reporter "mono::out=$output/$log.tsv" 2>&1 |
 		tee "$output/$log.log"; then
 		fail "$binary $*"
@@ -93,7 +97,8 @@ run_cases gpu-weather test_render "$gpu_cases"
 if [ -d "$build/tests/render-failures" ]; then
 	cp -R "$build/tests/render-failures" "$output/captures/"
 fi
-if ! grep -A 24 'GPU device:' "$output/gpu-weather.log" > "$output/metal-device.txt"; then
+if [ -f "$output/gpu-weather.log" ] &&
+	! grep -A 24 'GPU device:' "$output/gpu-weather.log" > "$output/metal-device.txt"; then
 	fail "no Metal device: MoltenVK opened none, so no GPU case ran on Metal"
 fi
 

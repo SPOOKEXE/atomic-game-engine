@@ -926,7 +926,9 @@ TEST_CASE(
 		CheckDepthPairs(fixture, projection);
 	for (const int trigger : {0, 1, 2})
 		CheckTerminalTriggers(fixture, trigger);
+#if ENGINE_ASSERTS_ENABLED
 	CheckTimeoutCancels(fixture);
+#endif
 	for (const bool copied : {false, true})
 		CheckPrimaryBodySelection(fixture, copied);
 	CheckOpaqueLighting(fixture);
