@@ -37,6 +37,7 @@
 //
 // @tier L3 · shared
 
+#include <engine/core/Hooks.hpp>
 #include <engine/ecs/ChangeChannel.hpp>
 #include <engine/ecs/Column.hpp>
 #include <engine/ecs/Components.hpp>
@@ -163,6 +164,28 @@ namespace engine::ecs {
 		// Ordinary component writes preserve it. Never serialize it as a world name.
 		uint64_t Identity() const {
 			return Incarnation;
+		}
+
+		// Which hook families record in this world. A boundary asks
+		// `Hooks().Has(...)` and does nothing else when the answer is no.
+		//
+		// Host configuration, like the name: no snapshot carries it, no system
+		// may read it to decide what to simulate, and a world starts with every
+		// family off.
+		//
+		// @threadsafe
+		const core::HookSwitch &Hooks() const {
+			return HookFamilies;
+		}
+
+		// Replaces the families one consumer reads from this world. An empty mask
+		// is how that consumer leaves.
+		//
+		// @param consumer Who is asking.
+		// @param families Every family it wants, not only a new one.
+		void AskHooks(core::HookConsumer consumer, core::HookMask families) {
+			RequireOwningThread("AskHooks");
+			HookFamilies.Ask(consumer, families);
 		}
 
 		// --- affinity ------------------------------------------------------
@@ -2874,5 +2897,6 @@ namespace engine::ecs {
 		std::string_view StoreName;
 		uint64_t Incarnation = 0;
 		std::atomic<uintptr_t> Owner;
+		core::HookSwitch HookFamilies;
 	};
 }

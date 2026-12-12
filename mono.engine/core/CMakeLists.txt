@@ -52,6 +52,10 @@ mono_add_library(core
 		# about a program that does not exist.
 		ENGINE_ASSERTS_ENABLED=$<IF:$<BOOL:${MONO_ASSERTS}>,1,0>
 
+		# Public for the same reason: `core::TestHook` is a different type in a
+		# build without test hooks, so every module has to agree which one it is.
+		ENGINE_TEST_HOOKS=$<IF:$<BOOL:${MONO_TEST_HOOKS}>,1,0>
+
 		# glm settings belong here rather than in render, because CFrame is L1
 		# and the two must agree about handedness and clip space. A projection
 		# matrix built under a different GLM_FORCE_ is a depth buffer that is
