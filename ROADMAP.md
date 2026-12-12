@@ -141,6 +141,7 @@ ENGINE:
 - [_] docs/system-plans/procedural-generation.md
 - [_] docs/system-plans/vfx-system.md
 - [_] ability to change the "worlds gravity" for an entity. i.e. roblox gravity controller module but native and rotates character and whatnot. 'gravity controller' of sorts.
+- [_] Imposter Syndrome - more realistic 2-face LODs with realistic simplified rendering using pre-baked atlases (interpolate betwee bakes at approximations) (https://www.youtube.com/watch?v=qBPuZ-1StZc, also in game engine folder on drive).
 
 DEMO:
 - [_] Was thinking of making a "foilage" and "forest" test world based on `[Chlorophyll Engine] 10M Trees - 15km² Test` video.
