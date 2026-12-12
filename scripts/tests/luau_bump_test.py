@@ -42,10 +42,11 @@ class LuauBumpTest(unittest.TestCase):
         self.git(self.root, "submodule", "add", self.luau.as_uri(), LUAU)
         self.git(self.root, "submodule", "update", "--init", "--recursive")
         (self.root / "docs").mkdir()
-        (self.root / NOTICES).write_text(
+        self.notices = (
             "| [Luau](https://x/luau) | `0.1` | MIT `kept` |\n"
             "| [luau-lsp](https://x/luau-lsp) | `1.9.0` | MIT |\n"
         )
+        (self.root / NOTICES).write_text(self.notices)
         self.commit(self.root, "fixture", day=1)
         self.before = self.pins()
 
@@ -102,16 +103,27 @@ class LuauBumpTest(unittest.TestCase):
 
         self.assertIn("already pinned", self.bump().stdout)
         # What a bump cut off after it staged the pins leaves behind.
+        written = (self.root / NOTICES).read_text()
+        (self.root / NOTICES).write_text(self.notices)
         self.git(self.root / LUAU, "checkout", self.before[1])
         self.assertEqual(self.bump().returncode, 0)
         self.assertEqual(self.git(self.root / LUAU, "rev-parse", "HEAD"), self.release[1])
+        self.assertEqual((self.root / NOTICES).read_text(), written)
 
         self.assertEqual(self.bump("main").returncode, 0)
         self.assertEqual(self.pins(), self.unreleased)
         self.assertIn("newer than release 1.10.0", self.bump().stdout)
         self.assertEqual(self.pins(), self.unreleased)
-        self.assertEqual(self.bump("1.10.0").returncode, 0)
+        # Pins that disagree are repaired rather than kept as newer.
+        self.git(self.root, "update-index", "--cacheinfo", f"160000,{self.before[1]},{LUAU}")
+        self.assertEqual(self.bump().returncode, 0)
         self.assertEqual(self.pins(), self.release)
+
+        # The command a bump prints to undo itself.
+        self.assertIn(f"luau-bump.sh {self.before[0]}", moved.stdout)
+        self.assertEqual(self.bump(self.before[0]).returncode, 0)
+        self.assertEqual(self.pins(), self.before)
+        self.assertEqual((self.root / NOTICES).read_text(), self.notices)
 
     def test_refusal_leaves_the_pins_alone(self):
         unknown = self.bump("no-such-ref")
