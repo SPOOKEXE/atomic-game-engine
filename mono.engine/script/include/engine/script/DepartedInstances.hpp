@@ -29,6 +29,8 @@ namespace engine::script {
 		ecs::ClassId Class;
 	};
 
+	// Records of instances that left the tree, held until the delivery that
+	// reports them ends.
 	class DepartedInstances {
 	  public:
 		// Notes an instance that is leaving its parent.

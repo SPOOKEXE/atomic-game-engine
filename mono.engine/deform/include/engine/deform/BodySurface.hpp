@@ -42,6 +42,8 @@ namespace engine::deform {
 
 	using core::Vector3;
 
+	// One mesh posed at the start and end of a step, asked for its nearest
+	// surface point at any time between them.
 	class BodySurface {
 	  public:
 		// The nearest surface point to a query, at the time asked.

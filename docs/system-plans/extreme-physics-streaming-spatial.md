@@ -27,7 +27,7 @@ Running 100k bodies on the GPU means you cannot read back every contact to the C
 
 P03: Fast-Body Collision (CCD) & Batched World Queries
 
-• Speculative Contacts over Swept TOI: Traditional Time-of-Impact (TOI) root-finding breaks GPU SIMD parallelism. Instead, expand every dynamic AABB in the broad-phase by its velocity vector (\(\mathbf{v} \cdot \Delta t\)) and generate speculative contacts. AVBD's penalty solver naturally resolves these prevented penetrations within the substep loop without halting the simulation.
+• Speculative Contacts over Swept TOI: Traditional Time-of-Impact (TOI) root-finding breaks GPU SIMD parallelism. Instead, expand every dynamic AABB in the broad-phase by its velocity vector (`v * dt`) and generate speculative contacts. AVBD's penalty solver naturally resolves these prevented penetrations within the substep loop without halting the simulation.
 • Batched Raycasts / Shape Casts: Expose a compute-shader command buffer where gameplay systems push rays/sweeps into a flat SoA buffer. Dispatch them in a single Async Compute pass against the exact same TLAS/BLAS used by R08.
 
 R08: Real Geometry Ray Queries & Reference Path Tracing
@@ -101,7 +101,7 @@ Traditional triangle rendering chokes on dense foliage due to alpha-test overdra
 	• Mid: Simplified low-poly trunk + cross-cards.
 	• Far (Horizon): Octahedral Impostors: a single camera-facing quad per tree sampling a pre-baked 2D texture atlas of the tree viewed from 64+ angles, complete with normal and depth maps for accurate lighting.
 
-3. Island-Wide Shadows Without Melting the GPU
+3\. Island-Wide Shadows Without Melting the GPU
 
 Rendering 1,000,000 trees into 4 Cascade Shadow Maps every frame will destroy frame times. Split shadows by distance:
 • Virtual Shadow Maps (VSM) / Cached Shadow Clipmaps: Divide shadow space into a massive virtual grid (e.g., 16k × 16k equivalent) split into 128×128 physical tiles.
@@ -126,7 +126,7 @@ By pairing Octahedral/Planar Image Impostors with Parallax-Driven Amortized Baki
 
 Instead of updating distant impostor textures on a fixed timer, trigger updates based on angular parallax error: how much the viewing angle or sun angle has actually changed relative to that tree cluster:
 • Angular Error Metric: For each tree archetype or world-space cluster, store the BakedViewDir and BakedSunDir. Each frame, compute the angular delta:
-\(\Delta \theta =\arccos (\text{dot}(\text{CurrentViewDir},\text{BakedViewDir}))\)
+`deltaTheta = acos(dot(CurrentViewDir, BakedViewDir))`
 • Distance-Scaled Thresholds: Multiply the angular error by screen-space projection size (1 / distance).
 	• Near-Mid (150m – 500m): Re-bake when view shifts by > 3° or sun moves > 1°.
 	• Far (500m – 2km): Re-bake when view shifts by > 10°.
