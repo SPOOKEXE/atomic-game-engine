@@ -76,6 +76,7 @@ ENGINE:
 - [x] `just luau-bump` moves Luau and luau-lsp to one revision and runs `check-pr`; `just luau-bump-status` says when upstream has moved. Pins are at Luau 0.740 and luau-lsp 1.70.1, which closes D00019.
 - [_] Engine hooks (docs/system-plans/engine-hooks.md): one checked registry, family switches with test hooks compiled out of `release`, full render and physics pipeline coverage, benchmarks and tests ported off `src/` headers and `Metrics::Get`.
 - [_] localization support
+- [x] Client-requested teleports with a policy the game writes, for one player and for a party, with Roblox's `TeleportService` members and the server telling each client its destination ([session-and-social](docs/system-plans/session-and-social.md)), which closes D00116.
 - [x] Plan a consolidation of services and functions to better-named locations: one home per mesh, math and material function, with ordered steps ([plan](docs/system-plans/api-consolidation.md))
 - [_] Maybe move all the mathematical helper functions (i.e. standalone computations) under one math library like math.raycast.nearest, math.triangles.closestTo, etc. Also make/use particular data types for those functions as well in a expected format, like defining Triangle/Quad/Mesh, using  and expecting a certain layout with a optional validate function (IsBufferCompatible) etc.
 - [_] Rebuild the task system around "resumable tasks" where if its waiting for data we can simply skip it until that data arrives and do other work that is not dependant on that.

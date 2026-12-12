@@ -73,18 +73,6 @@ Completed team and spawn work is archived as D00131.
 Team-creation permissions also wait for a collaborative-editing permission
 model. There is no engine consumer to attach such a rule to today.
 
-### [_] D00116
-
-Clients cannot request a teleport. `TeleportService` remains server-only,
-because moving a player is an authority decision and not a property write.
-
-The transport shape exists, but the missing part is game policy: a host must
-decide which player may request which destination. Reopen this for a game that
-needs client-initiated travel and supplies that policy. The shared client
-follow behaviour belongs beside `game::ApplyMoveInput`, not in a second host
-implementation.
-Completed replica script and GUI arrival work is archived as D00132.
-
 ### [_] D00106
 
 JavaScript and TypeScript breakpoints require a QuickJS debugger API. The
