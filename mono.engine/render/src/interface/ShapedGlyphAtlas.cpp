@@ -9,18 +9,16 @@
 namespace engine::render {
 
 	namespace {
-		struct Library {
-			FT_Library Value = nullptr;
-			Library() {
-				FT_Init_FreeType(&Value);
-			}
-			~Library() {
-				if (Value != nullptr) FT_Done_FreeType(Value);
-			}
-		};
+		// One library for the process, and never closed. An atlas keeps faces
+		// open, and one held by a static (`GuiPainter`'s glyph caches) closes
+		// them during exit, after a static library here would already be gone.
 		FT_Library FreeType() {
-			static Library library;
-			return library.Value;
+			static const FT_Library library = [] {
+				FT_Library opened = nullptr;
+				FT_Init_FreeType(&opened);
+				return opened;
+			}();
+			return library;
 		}
 	}
 
