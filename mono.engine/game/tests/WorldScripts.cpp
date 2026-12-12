@@ -119,7 +119,9 @@ game.GetService('RunService').Heartbeat.Connect(function(delta) {
 	};
 }
 
-TEST_CASE("script startup preserves, initialises or resets the script clock", "[game][world-scripts][clock]") {
+TEST_CASE(
+	"script startup preserves, initialises or resets the script clock", "[game][world-scripts][clock]"
+) {
 	using namespace world_scripts_test;
 	const script::ScriptClock restored{.Rate = 30.0, .Accumulator = 0.0125, .ObservedTick = 7};
 

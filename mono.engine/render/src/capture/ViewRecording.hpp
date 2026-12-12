@@ -561,7 +561,8 @@ namespace engine::render {
 		// The state `OpenScenePass` primes a pass with, again: what a capture
 		// sharing an atlas page pass needs before it draws, since the capture
 		// before it left its own pipeline and uniforms bound.
-		void PrimeScenePass(SDL_GPURenderPass *pass, const LightUniforms &passLights, WorldColourTarget target);
+		void
+		PrimeScenePass(SDL_GPURenderPass *pass, const LightUniforms &passLights, WorldColourTarget target);
 
 		// Draws the requested editor grid over the opaque world, using this capture's camera and clip.
 		void DrawGroundGrid(

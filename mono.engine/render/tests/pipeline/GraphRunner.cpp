@@ -671,7 +671,9 @@ TEST_CASE(
 			const auto *centre =
 				image.Bytes.data() + (image.Height / 2) * image.RowStrideBytes + (image.Width / 2) * 4;
 			return std::array{
-				std::to_integer<int>(centre[0]), std::to_integer<int>(centre[1]), std::to_integer<int>(centre[2])
+				std::to_integer<int>(centre[0]),
+				std::to_integer<int>(centre[1]),
+				std::to_integer<int>(centre[2])
 			};
 		};
 		const auto expected = pixel(before);

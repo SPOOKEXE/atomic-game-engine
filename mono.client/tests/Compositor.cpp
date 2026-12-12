@@ -239,9 +239,9 @@ TEST_CASE("a draw list past the channel's size grows it in steps rather than bei
 	views.Compose(0.0f);
 	REQUIRE(views.Instances().size() == 4);
 
-	// Growth is in steps, so a world that settles stops growing. A channel reserved at exactly what this frame needed would allocate
-	// again on the next frame that added one instance - which is the
-	// per-frame allocation the reservation exists to avoid.
+	// Growth is in steps, so a world that settles stops growing. A channel reserved at exactly what this
+	// frame needed would allocate again on the next frame that added one instance - which is the per-frame
+	// allocation the reservation exists to avoid.
 	REQUIRE(views.Publish(WorldId{0}, At(0.0f), LENS, ListOf(500, 0.0f), 3, 0.0f));
 	views.Compose(0.0f);
 	REQUIRE(views.Instances().size() == 500);

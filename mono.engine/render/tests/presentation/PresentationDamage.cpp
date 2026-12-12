@@ -28,7 +28,9 @@ namespace {
 }
 
 // Each case commits the settled packet, changes one signature and inspects.
-TEST_CASE("the tracker damages each retained layer from its own signature", "[render][presentation][damage]") {
+TEST_CASE(
+	"the tracker damages each retained layer from its own signature", "[render][presentation][damage]"
+) {
 	PresentationDamageTracker first;
 	const PresentationDamage initial = first.Inspect(Settled());
 	CHECK(initial.Scene);
@@ -54,7 +56,8 @@ TEST_CASE("the tracker damages each retained layer from its own signature", "[re
 	CHECK_FALSE(unchanged.Any());
 
 	// Scene pixels invalidate only the scene image.
-	const PresentationDamage objects = inspect([](PresentationSignatures &changed) { changed.Scene.Objects++; });
+	const PresentationDamage objects =
+		inspect([](PresentationSignatures &changed) { changed.Scene.Objects++; });
 	CHECK(objects.Scene);
 	CHECK(objects.Objects);
 	CHECK_FALSE(objects.Particles);
@@ -127,7 +130,10 @@ TEST_CASE(
 	CHECK(restored.GameInterface);
 }
 
-TEST_CASE("cache accounting cascades each write through the layers composed from it", "[render][presentation][cache]") {
+TEST_CASE(
+	"cache accounting cascades each write through the layers composed from it",
+	"[render][presentation][cache]"
+) {
 	using engine::render::PresentationCacheActivity;
 	const auto record = [](PresentationDamage damage, bool studio, bool surfacePlan = false) {
 		PresentationDamageTracker tracker;
@@ -198,7 +204,9 @@ TEST_CASE("cache accounting cascades each write through the layers composed from
 	);
 }
 
-TEST_CASE("absent layers are reported as not applicable rather than cache hits", "[render][presentation][cache]") {
+TEST_CASE(
+	"absent layers are reported as not applicable rather than cache hits", "[render][presentation][cache]"
+) {
 	const auto check = [](PresentationCacheApplicability applicable,
 						  std::initializer_list<PresentationCacheLayer> absent,
 						  PresentationCacheLayer present) {
@@ -288,7 +296,8 @@ TEST_CASE("an invisible resident particle layer keeps its retained image", "[ren
 }
 
 TEST_CASE(
-	"cache diagnostics retain exact source dirty bits and reset to unobserved", "[render][presentation][cache]"
+	"cache diagnostics retain exact source dirty bits and reset to unobserved",
+	"[render][presentation][cache]"
 ) {
 	engine::render::PresentationCacheProfile profile;
 	CHECK_FALSE(profile.HasObservations());

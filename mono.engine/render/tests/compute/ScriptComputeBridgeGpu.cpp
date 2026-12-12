@@ -82,7 +82,8 @@ void main() { uint i=gl_GlobalInvocationID.x; if (i<inputValues.Data.length() &&
 
 // Every bridge step shares one device. Each step uses its own world, owners and pool.
 TEST_CASE(
-	"renderer compute bridges copy, isolate owners, run script kernels and keep cancellation and result budgets",
+	"renderer compute bridges copy, isolate owners, run script kernels and keep cancellation and result "
+	"budgets",
 	"[render][computegraph][gpu][boundary]"
 ) {
 	engine::scene::EnsureClassTree();
@@ -217,7 +218,9 @@ TEST_CASE(
 			std::ifstream file(path);
 			REQUIRE(file.good());
 			const std::string source((std::istreambuf_iterator<char>(file)), {});
-			engine::ecs::Store store(language == engine::script::Language::Luau ? "compute-luau" : "compute-js");
+			engine::ecs::Store store(
+				language == engine::script::Language::Luau ? "compute-luau" : "compute-js"
+			);
 			engine::script::RuntimeLimits limits;
 			limits.Role = engine::script::HostRole::OfBoth();
 			limits.Compute = fixture.Render.ComputeForWorld(std::string(store.Name()));
@@ -315,7 +318,9 @@ TEST_CASE(
 		REQUIRE(second);
 		std::string detail;
 		uint64_t largeDefinition = 0, oversizedDefinition = 0, smallDefinition = 0;
-		REQUIRE(first->Define("large", CopyProgram(maximumResult), largeDefinition, detail) == cg::Status::Ok);
+		REQUIRE(
+			first->Define("large", CopyProgram(maximumResult), largeDefinition, detail) == cg::Status::Ok
+		);
 		REQUIRE(
 			first->Define("oversized", CopyProgram(maximumResult + 1), oversizedDefinition, detail) ==
 			cg::Status::Ok

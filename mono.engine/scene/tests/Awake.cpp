@@ -87,4 +87,3 @@ TEST_CASE("a world is held awake while any live entity claims it, and says why",
 	CHECK_FALSE(store.Alive(second));
 	CHECK_FALSE(WorldIsHeldAwake(store));
 }
-

@@ -27,8 +27,7 @@ using engine::ecs::Store;
 TEST_CASE("tags travel through a document by name", "[game][tags]") {
 	engine::game::RegisterGameClasses();
 	Store source("tags source");
-	const Entity folder =
-		source.CreateInstance(engine::ecs::Classes::Find(Name("Folder")), "Doors");
+	const Entity folder = source.CreateInstance(engine::ecs::Classes::Find(Name("Folder")), "Doors");
 	const Entity part = source.CreateInstance(engine::scene::PartClass(), "Gate");
 	REQUIRE(source.SetParent(part, folder));
 
@@ -43,7 +42,11 @@ TEST_CASE("tags travel through a document by name", "[game][tags]") {
 	CHECK(document.find("<Tag>alpha</Tag>") < document.find("<Tag>zeta</Tag>"));
 
 	Store target("tags target");
-	REQUIRE(engine::scene::AddTag(target, target.CreateInstance(engine::scene::PartClass(), "Other"), Name("other")));
+	REQUIRE(
+		engine::scene::AddTag(
+			target, target.CreateInstance(engine::scene::PartClass(), "Other"), Name("other")
+		)
+	);
 	std::string error;
 	const Entity copy = engine::game::ReadInstanceDocument(target, document, NULL_ENTITY, error);
 	INFO(error);

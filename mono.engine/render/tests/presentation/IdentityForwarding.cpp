@@ -35,16 +35,19 @@ TEST_CASE("identity forwarding preserves the authored image contract", "[render]
 	const std::array<std::pair<const char *, Change>, 11> changes{{
 		{"history owns a separately published image",
 		 [](graph::ResourceDesc &desc) { desc.Lifetime = graph::ResourceLifetime::History; }},
-		{"external output cannot acquire a transient binding", [](graph::ResourceDesc &desc) { desc.External = true; }},
+		{"external output cannot acquire a transient binding",
+		 [](graph::ResourceDesc &desc) { desc.External = true; }},
 		{"scaling", [](graph::ResourceDesc &desc) { desc.Divisor = 2; }},
 		{"different absolute extent", [](graph::ResourceDesc &desc) { desc.Width = 64; }},
 		{"format conversion", [](graph::ResourceDesc &desc) { desc.Format = graph::ResourceFormat::RGBA8; }},
-		{"access cannot widen", [](graph::ResourceDesc &desc) { desc.Access = graph::ResourceAccess::ReadWrite; }},
+		{"access cannot widen",
+		 [](graph::ResourceDesc &desc) { desc.Access = graph::ResourceAccess::ReadWrite; }},
 		{"multisample storage", [](graph::ResourceDesc &desc) { desc.Samples = 2; }},
 		{"array storage", [](graph::ResourceDesc &desc) { desc.Layers = 2; }},
 		{"mip view", [](graph::ResourceDesc &desc) { desc.FirstMip = 1; }},
 		{"multiple mips", [](graph::ResourceDesc &desc) { desc.MipCount = 2; }},
-		{"owner scope cannot change", [](graph::ResourceDesc &desc) { desc.Owner = core::Name("another-world"); }},
+		{"owner scope cannot change",
+		 [](graph::ResourceDesc &desc) { desc.Owner = core::Name("another-world"); }},
 	}};
 	for (const auto &[label, change] : changes) {
 		CAPTURE(label);

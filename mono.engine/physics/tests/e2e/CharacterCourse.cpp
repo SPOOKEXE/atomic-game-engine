@@ -4,7 +4,8 @@
 // `physics::MoveCharacter`: a constant walk, gravity while airborne, and the
 // previous move's ground as the next move's support. The course is a floor, a
 // ledge one StepHeight tall it climbs and walks back down off, a 30 degree ramp
-// it walks up, a plateau, and a 65 degree face it cannot climb. The walk is then replayed and must give the same bytes.
+// it walks up, a plateau, and a 65 degree face it cannot climb. The walk is then replayed and must give the
+// same bytes.
 
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/Broadphase.hpp>
@@ -77,10 +78,9 @@ namespace {
 			const float gentle = 30.0f * std::numbers::pi_v<float> / 180.0f;
 			PlateauTop = RAMP_RUN * std::tan(gentle);
 			Ramp = Slope(Vector3{RAMP_START, 0.0f, 0.0f}, gentle, RAMP_RUN / std::cos(gentle));
-			Plateau = Box(
-				{PLATEAU_END - PLATEAU_START, PlateauTop, 20.0f},
-				CFrame(Vector3{(PLATEAU_START + PLATEAU_END) * 0.5f, PlateauTop * 0.5f, 0.0f})
-			);
+			Plateau =
+				Box({PLATEAU_END - PLATEAU_START, PlateauTop, 20.0f},
+					CFrame(Vector3{(PLATEAU_START + PLATEAU_END) * 0.5f, PlateauTop * 0.5f, 0.0f}));
 			Steep = Slope(
 				Vector3{PLATEAU_END, PlateauTop, 0.0f}, 65.0f * std::numbers::pi_v<float> / 180.0f, 20.0f
 			);
@@ -104,7 +104,8 @@ namespace {
 			const Vector3 along{std::cos(radians), std::sin(radians), 0.0f};
 			const Vector3 centre = foot + along * (length * 0.5f) - up * 1.0f;
 			return Box(
-				{length, 2.0f, 20.0f}, CFrame(centre) * CFrame::FromAxisAngle(Vector3{0.0f, 0.0f, 1.0f}, radians)
+				{length, 2.0f, 20.0f},
+				CFrame(centre) * CFrame::FromAxisAngle(Vector3{0.0f, 0.0f, 1.0f}, radians)
 			);
 		}
 	};

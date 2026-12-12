@@ -2443,7 +2443,9 @@ namespace {
 		const float yaw = Probe::SecondYaw(editor);
 		for (const ImGuiMouseButton button : {ImGuiMouseButton_Right, ImGuiMouseButton_Middle}) {
 			for (int step = 0; step <= 8; ++step) {
-				io.AddMousePosEvent(first.x + (second.x - first.x) * static_cast<float>(step) / 8.0f, first.y);
+				io.AddMousePosEvent(
+					first.x + (second.x - first.x) * static_cast<float>(step) / 8.0f, first.y
+				);
 				frame();
 			}
 			io.AddMouseButtonEvent(button, true);

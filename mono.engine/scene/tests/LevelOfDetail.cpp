@@ -146,7 +146,10 @@ TEST_CASE("SelectLevel picks the finest level whose triangles clear the target a
 
 	// Area and not distance: two parts at one distance, one covering a hundred
 	// times the other, want different levels from the same ladder.
-	CHECK(SelectLevel(ladder, catalogue, BaseMesh(), 400000.0f) < SelectLevel(ladder, catalogue, BaseMesh(), 4000.0f));
+	CHECK(
+		SelectLevel(ladder, catalogue, BaseMesh(), 400000.0f) <
+		SelectLevel(ladder, catalogue, BaseMesh(), 4000.0f)
+	);
 
 	// A raised target takes a coarser level sooner, which is the dial a game
 	// turns to trade sharpness for frame time; zero means the default target,
@@ -155,11 +158,17 @@ TEST_CASE("SelectLevel picks the finest level whose triangles clear the target a
 	sharp.TargetQuadArea = 1.0f;
 	LevelOfDetail cheap = DecimatedLadder();
 	cheap.TargetQuadArea = 64.0f;
-	CHECK(SelectLevel(cheap, catalogue, BaseMesh(), 20000.0f) > SelectLevel(sharp, catalogue, BaseMesh(), 20000.0f));
+	CHECK(
+		SelectLevel(cheap, catalogue, BaseMesh(), 20000.0f) >
+		SelectLevel(sharp, catalogue, BaseMesh(), 20000.0f)
+	);
 
 	LevelOfDetail explicitly = DecimatedLadder();
 	explicitly.TargetQuadArea = DEFAULT_TARGET_QUAD_AREA;
-	CHECK(SelectLevel(ladder, catalogue, BaseMesh(), 30000.0f) == SelectLevel(explicitly, catalogue, BaseMesh(), 30000.0f));
+	CHECK(
+		SelectLevel(ladder, catalogue, BaseMesh(), 30000.0f) ==
+		SelectLevel(explicitly, catalogue, BaseMesh(), 30000.0f)
+	);
 }
 
 TEST_CASE("SelectLevel stays at level zero rather than guess", "[scene][lod]") {

@@ -57,9 +57,9 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <studio/CommandList.hpp>
 #include <studio/Config.hpp>
 #include <studio/EditStream.hpp>
-#include <studio/CommandList.hpp>
 #include <studio/Editor.hpp>
 #include <studio/PlayLink.hpp>
 #include <studio/Plugins.hpp>

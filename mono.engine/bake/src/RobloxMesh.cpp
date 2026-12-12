@@ -22,15 +22,19 @@ namespace engine::bake {
 
 		// Version 1's text: `[a,b,c]` read from `text` at `at`, advancing it.
 		bool ReadTriple(std::string_view text, size_t &at, float (&out)[3]) {
-			while (at < text.size() && text[at] != '[') ++at;
+			while (at < text.size() && text[at] != '[')
+				++at;
 			if (at >= text.size()) return false;
 			++at;
 			for (int i = 0; i < 3; ++i) {
-				while (at < text.size() && text[at] == ' ') ++at;
-				const auto [end, error] = std::from_chars(text.data() + at, text.data() + text.size(), out[i]);
+				while (at < text.size() && text[at] == ' ')
+					++at;
+				const auto [end, error] =
+					std::from_chars(text.data() + at, text.data() + text.size(), out[i]);
 				if (error != std::errc()) return false;
 				at = static_cast<size_t>(end - text.data());
-				while (at < text.size() && text[at] == ' ') ++at;
+				while (at < text.size() && text[at] == ' ')
+					++at;
 				const char expected = i < 2 ? ',' : ']';
 				if (at >= text.size() || text[at] != expected) return false;
 				++at;
@@ -46,7 +50,8 @@ namespace engine::bake {
 			if (lineEnd == std::string_view::npos) return Fail(failure, "no vertex line");
 			uint64_t faces = 0;
 			const auto [end, error] = std::from_chars(text.data() + at, text.data() + lineEnd, faces);
-			if (error != std::errc() || end == text.data() + at) return Fail(failure, "face count is not a number");
+			if (error != std::errc() || end == text.data() + at)
+				return Fail(failure, "face count is not a number");
 			at = lineEnd + 1;
 			if (faces > (text.size() - at) / (3 * SHORTEST_TEXT_VERTEX))
 				return Fail(failure, "face count exceeds the text");
@@ -55,7 +60,8 @@ namespace engine::bake {
 			const float scale = version == 100 ? 0.5f : 1.0f;
 			for (size_t i = 0; i < vertices; ++i) {
 				float position[3], normal[3], uv[3];
-				if (!ReadTriple(text, at, position) || !ReadTriple(text, at, normal) || !ReadTriple(text, at, uv))
+				if (!ReadTriple(text, at, position) || !ReadTriple(text, at, normal) ||
+					!ReadTriple(text, at, uv))
 					return Fail(failure, "malformed vertex " + std::to_string(i));
 				mesh.Positions.push_back({position[0] * scale, position[1] * scale, position[2] * scale});
 				mesh.Normals.push_back({normal[0], normal[1], normal[2]});
@@ -85,7 +91,7 @@ namespace engine::bake {
 				vertices = cursor.Word();
 				faces = cursor.Word();
 			} else {
-				cursor.Skip(2);  // level of detail type
+				cursor.Skip(2); // level of detail type
 				vertices = cursor.Word();
 				faces = cursor.Word();
 				lods = cursor.Half();
@@ -106,7 +112,7 @@ namespace engine::bake {
 				mesh.Normals.push_back(cursor.Vector());
 				const float u = cursor.Real();
 				mesh.UVs.push_back({u, cursor.Real()});
-				cursor.Skip(4);  // tangent
+				cursor.Skip(4); // tangent
 				if (vertexSize == 40) {
 					const uint8_t r = cursor.Byte(), g = cursor.Byte(), b = cursor.Byte(), a = cursor.Byte();
 					detail::Colour(mesh, r, g, b, a);
@@ -150,8 +156,8 @@ namespace engine::bake {
 		const char major = text[8];
 		const auto digit = [](char c) { return c >= '0' && c <= '9'; };
 		if (!digit(major) || !digit(text[10]) || !digit(text[11])) return Fail(failure, "not a Roblox mesh");
-		const uint32_t version =
-			static_cast<uint32_t>(major - '0') * 100 + static_cast<uint32_t>(text[10] - '0') * 10 + (text[11] - '0');
+		const uint32_t version = static_cast<uint32_t>(major - '0') * 100 +
+								 static_cast<uint32_t>(text[10] - '0') * 10 + (text[11] - '0');
 
 		RobloxMesh mesh;
 		mesh.Version = version;
@@ -161,7 +167,9 @@ namespace engine::bake {
 		} else if (version == 200 || version == 300 || version == 301 || version == 400 || version == 401 ||
 				   version == 500) {
 			if (text[12] != '\n') return Fail(failure, "version line is not terminated");
-			detail::Cursor cursor(std::span(reinterpret_cast<const uint8_t *>(bytes.data()), bytes.size()), VERSION_LINE);
+			detail::Cursor cursor(
+				std::span(reinterpret_cast<const uint8_t *>(bytes.data()), bytes.size()), VERSION_LINE
+			);
 			read = ReadBinary(cursor, version, mesh, failure);
 		} else {
 			return Fail(failure, "unsupported version " + std::string(text.substr(8, 4)));

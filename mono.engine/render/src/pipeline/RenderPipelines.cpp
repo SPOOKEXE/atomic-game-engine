@@ -1969,7 +1969,8 @@ namespace engine::render {
 		};
 		std::vector<PipelineBuild> builds;
 		builds.reserve(12);
-		const auto build = [&](SDL_GPUGraphicsPipeline *&slot, const SDL_GPUGraphicsPipelineCreateInfo &info) {
+		const auto build = [&](SDL_GPUGraphicsPipeline *&slot,
+							   const SDL_GPUGraphicsPipelineCreateInfo &info) {
 			builds.push_back({&slot, info, {}});
 		};
 

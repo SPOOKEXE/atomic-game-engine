@@ -928,7 +928,9 @@ TEST_CASE("a body nobody owns is dead-reckoned toward the authority", "[client][
 	CHECK(replica.World.Get<Transform>(entity)->Frame.Position.X == Approx(WARM_METRES));
 }
 
-TEST_CASE("a body somebody owns, or with no velocity, is frozen rather than guessed at", "[client][replication]") {
+TEST_CASE(
+	"a body somebody owns, or with no velocity, is frozen rather than guessed at", "[client][replication]"
+) {
 	// **Extrapolate what nobody owns.** Under v0.13 ownership an owned body is
 	// simulated by its owner authoritatively, so there is nothing arriving for a
 	// guess to be reconciled against - guessing as well simulates it twice, with
@@ -940,7 +942,9 @@ TEST_CASE("a body somebody owns, or with no velocity, is frozen rather than gues
 
 	// A `Player` handle is all this needs to be: the rule is the presence of the
 	// component, not who it names.
-	replica.World.Set<engine::scene::NetworkOwner>(owned, engine::scene::NetworkOwner{replica.World.Create()});
+	replica.World.Set<engine::scene::NetworkOwner>(
+		owned, engine::scene::NetworkOwner{replica.World.Create()}
+	);
 
 	for (uint64_t tick = 1; tick <= WARM_TICKS; tick++) {
 		// Both rows are written before the tick is recorded once, as one
@@ -987,7 +991,10 @@ TEST_CASE("the wire's horizon stops the guess", "[client][replication]") {
 	// `replication` links no simulation module and may not see the grid it is
 	// derived from, so the number is stated in two places and this is the
 	// check the build cannot make.
-	CHECK(InterpolationSettings{}.ExtrapolateSeconds == static_cast<double>(engine::scene::WIRE_DEAD_RECKON_SECONDS));
+	CHECK(
+		InterpolationSettings{}.ExtrapolateSeconds ==
+		static_cast<double>(engine::scene::WIRE_DEAD_RECKON_SECONDS)
+	);
 }
 
 TEST_CASE("a body is never carried further than its own size", "[client][replication]") {

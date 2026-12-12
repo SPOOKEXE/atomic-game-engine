@@ -12,8 +12,8 @@
 #include <engine/script/DataScriptExecutor.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/ParticleEvents.hpp>
-#include <engine/script/SkinContactEvents.hpp>
 #include <engine/script/RequirePath.hpp>
+#include <engine/script/SkinContactEvents.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/script/TextChatService.hpp>
 #include <engine/scriptjs/Runtime.hpp>
@@ -1055,8 +1055,9 @@ namespace engine::script {
 				JSValue argument = MakeJsInstance(Context, change.Instance);
 				note(FireJsSignal(
 					Context,
-					change.Kind == scene::TagChangeKind::InstanceAdded ? SignalKind::CollectionInstanceAdded
-																	   : SignalKind::CollectionInstanceRemoved,
+					change.Kind == scene::TagChangeKind::InstanceAdded
+						? SignalKind::CollectionInstanceAdded
+						: SignalKind::CollectionInstanceRemoved,
 					ecs::NULL_ENTITY,
 					1,
 					&argument,

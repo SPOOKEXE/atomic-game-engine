@@ -392,9 +392,11 @@ TEST_CASE(
 			CHECK(plane.Status == render::DataCaptureStatus::Ready);
 			hasNativeResolutionPlane =
 				hasNativeResolutionPlane || (plane.Width >= target.Width && plane.Height >= target.Height);
-			if (plane.Channel == render::DataCaptureChannel::FirstSurfaceValidity) firstSurfaceValidity = &plane;
+			if (plane.Channel == render::DataCaptureChannel::FirstSurfaceValidity)
+				firstSurfaceValidity = &plane;
 			if (plane.Channel == render::DataCaptureChannel::PbrEmissive) pbrEmissive = &plane;
-			if (plane.Channel == render::DataCaptureChannel::DirectionalResponse) directionalResponse = &plane;
+			if (plane.Channel == render::DataCaptureChannel::DirectionalResponse)
+				directionalResponse = &plane;
 			if (plane.Channel == render::DataCaptureChannel::ShadowVisibility) shadowVisibility = &plane;
 		}
 		CHECK(hasNativeResolutionPlane);
@@ -531,18 +533,20 @@ TEST_CASE(
 		CHECK_FALSE(bridge.HasPending());
 		REQUIRE(bridge.Poll("data-world", ticket, poll, detail));
 		CHECK(poll.Status == "ready");
-		const auto packed = std::ranges::find_if(poll.Planes, [](const script::DataCaptureBridgePlane &plane) {
-			return plane.Channel == "packed/depth_ao_roughness";
-		});
+		const auto packed =
+			std::ranges::find_if(poll.Planes, [](const script::DataCaptureBridgePlane &plane) {
+				return plane.Channel == "packed/depth_ao_roughness";
+			});
 		REQUIRE(packed != poll.Planes.end());
 		CHECK(packed->Scalar == "float32");
 		CHECK(packed->Packing == "rgba32_float");
 		CHECK(packed->Resampling == "pixel_center_nearest/v1");
 		REQUIRE(packed->Packed);
 		CHECK(packed->Packed->Components[0].SourceChannel == "linear_depth");
-		const auto gpuPacked = std::ranges::find_if(poll.Planes, [](const script::DataCaptureBridgePlane &plane) {
-			return plane.Channel == "packed_gpu";
-		});
+		const auto gpuPacked =
+			std::ranges::find_if(poll.Planes, [](const script::DataCaptureBridgePlane &plane) {
+				return plane.Channel == "packed_gpu";
+			});
 		REQUIRE(gpuPacked != poll.Planes.end());
 		CHECK(gpuPacked->Scalar == "float32");
 		CHECK(gpuPacked->Packing == "rgba32_float");
@@ -552,16 +556,18 @@ TEST_CASE(
 		);
 		std::vector<std::byte> bytes, gpuBytes;
 		REQUIRE(bridge.ReadPlane("data-world", ticket, packed->Resource, 0, packed->ByteSize, bytes, detail));
-		REQUIRE(
-			bridge.ReadPlane("data-world", ticket, gpuPacked->Resource, 0, gpuPacked->ByteSize, gpuBytes, detail)
-		);
+		REQUIRE(bridge.ReadPlane(
+			"data-world", ticket, gpuPacked->Resource, 0, gpuPacked->ByteSize, gpuBytes, detail
+		));
 		CHECK(bytes.size() == packed->ByteSize);
 		CHECK(packed->RowStride == packed->Width * 16);
 		CHECK(gpuPacked->RowStride == gpuPacked->Width * 16);
 		CHECK(gpuBytes == bytes);
 		REQUIRE(bridge.Release("data-world", ticket, detail));
 		CHECK_FALSE(bridge.Poll("data-world", ticket, poll, detail));
-		CHECK_FALSE(bridge.ReadPlane("data-world", ticket, packed->Resource, 0, packed->ByteSize, bytes, detail));
+		CHECK_FALSE(
+			bridge.ReadPlane("data-world", ticket, packed->Resource, 0, packed->ByteSize, bytes, detail)
+		);
 	}
 
 	// Data capture timestamps its later batch camera while profiling is off.
@@ -1187,7 +1193,9 @@ TEST_CASE(
 								   DataCaptureChannel::LocalLightShadowVisibility
 							   }
 		);
-		CHECK(ticket.LightIds == std::vector<std::string>{"light/key", "light/fill", "light/key", "light/fill"});
+		CHECK(
+			ticket.LightIds == std::vector<std::string>{"light/key", "light/fill", "light/key", "light/fill"}
+		);
 		CHECK(ticket.LocalLightMatched == std::vector<uint8_t>{0, 0, 0, 0});
 		CHECK(ticket.ChannelResourceIndices.size() == 4);
 		CHECK(ticket.ResourceTokens.size() == 4);
@@ -1294,7 +1302,8 @@ TEST_CASE(
 		);
 		std::string cancellationSnapshot;
 		REQUIRE(
-			session.Snapshot("data-world", cancellationSnapshot).Status == engine::world::DataFactoryStatus::Ok
+			session.Snapshot("data-world", cancellationSnapshot).Status ==
+			engine::world::DataFactoryStatus::Ok
 		);
 		view.SnapshotId = cancellationSnapshot;
 		uint64_t cancelledTicket = 0;

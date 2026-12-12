@@ -49,12 +49,18 @@ namespace {
 	}
 }
 
-TEST_CASE("a content directory round-trips, empty or at its bound, and refuses a forged count", "[game][content]") {
+TEST_CASE(
+	"a content directory round-trips, empty or at its bound, and refuses a forged count", "[game][content]"
+) {
 	// A content directory round-trips.
 	{
 		ContentDirectory sent;
-		sent.Endpoints.push_back(ContentEndpoint{.Name = "edge-eu", .Kind = "http", .Location = "10.0.0.4:9080"});
-		sent.Endpoints.push_back(ContentEndpoint{.Name = "beside-me", .Kind = "dir", .Location = "/srv/store"});
+		sent.Endpoints.push_back(
+			ContentEndpoint{.Name = "edge-eu", .Kind = "http", .Location = "10.0.0.4:9080"}
+		);
+		sent.Endpoints.push_back(
+			ContentEndpoint{.Name = "beside-me", .Kind = "dir", .Location = "/srv/store"}
+		);
 		sent.Grant = Bytes("a grant this module does not read");
 		sent.PublisherKey = std::string(64, 'a');
 
@@ -91,7 +97,9 @@ TEST_CASE("a content directory round-trips, empty or at its bound, and refuses a
 		ContentDirectory sent;
 		for (size_t index = 0; index < MAXIMUM_CONTENT_ENDPOINTS + 4; ++index) {
 			sent.Endpoints.push_back(
-				ContentEndpoint{.Name = "o" + std::to_string(index), .Kind = "http", .Location = "1.2.3.4:9080"}
+				ContentEndpoint{
+					.Name = "o" + std::to_string(index), .Kind = "http", .Location = "1.2.3.4:9080"
+				}
 			);
 		}
 
@@ -111,7 +119,9 @@ TEST_CASE("a content directory round-trips, empty or at its bound, and refuses a
 	}
 }
 
-TEST_CASE("a route request, a chunk and a refusal round-trip and refuse what breaks their bounds", "[game][content]") {
+TEST_CASE(
+	"a route request, a chunk and a refusal round-trip and refuse what breaks their bounds", "[game][content]"
+) {
 	// A route request round-trips and is bounded.
 	{
 		ContentRouteRequest sent{.Ticket = 7, .Route = "/bundle/abc"};

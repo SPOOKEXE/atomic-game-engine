@@ -576,7 +576,8 @@ namespace engine::replication {
 				crossing.Descriptor = &ecs::Components::Describe(id);
 				if (id != previousId) crossing.Description = ecs::Schemas::Of(id);
 				crossing.Resource = Resources[slot];
-				crossing.Attributes = crossing.Resource && id == ecs::Components::Assigned<ecs::AttributeTable>();
+				crossing.Attributes =
+					crossing.Resource && id == ecs::Components::Assigned<ecs::AttributeTable>();
 				if (crossing.Description != nullptr && crossing.Definition.empty()) {
 					core::ByteWriter definition;
 					if (crossing.Descriptor->Name.Text().size() >
@@ -826,8 +827,8 @@ namespace engine::replication {
 				// Read through the table's journal rather than encoded whole:
 				// what changed is the rows, and what a client is sent is too.
 				const bool present = store.ResourceById(crossing.Id) != nullptr;
-				crossing.ResourceChanged = crossing.ResourceStoreIdentity != store.Identity() ||
-										   crossing.ResourcePresent != present;
+				crossing.ResourceChanged =
+					crossing.ResourceStoreIdentity != store.Identity() || crossing.ResourcePresent != present;
 				crossing.ResourcePresent = present;
 				crossing.ResourceStoreIdentity = store.Identity();
 				crossing.ResourceBytes.clear();
@@ -1596,7 +1597,9 @@ namespace engine::replication {
 			std::sort(crossing.AttributeChanged.begin(), crossing.AttributeChanged.end());
 	}
 
-	void Authority::SettleAttributes(const ecs::Store &store, Client &client, std::span<const ecs::Entity> carried) {
+	void Authority::SettleAttributes(
+		const ecs::Store &store, Client &client, std::span<const ecs::Entity> carried
+	) {
 		client.AttributeAcked.clear();
 		if (client.AttributeEpoch != AttributeEpoch) {
 			// Entries offered against an older table would acknowledge

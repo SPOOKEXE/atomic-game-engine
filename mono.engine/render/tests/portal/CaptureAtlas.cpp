@@ -36,11 +36,13 @@ TEST_CASE("capture cells never overlap and join back into whole pages", "[render
 		held.push_back(*cell);
 	}
 	for (size_t left = 0; left < held.size(); ++left)
-		for (size_t right = left + 1; right < held.size(); ++right) REQUIRE_FALSE(Overlap(held[left], held[right]));
+		for (size_t right = left + 1; right < held.size(); ++right)
+			REQUIRE_FALSE(Overlap(held[left], held[right]));
 
 	const uint32_t pages = cells.Pages();
 	CHECK(pages <= 4);
-	for (const auto &cell : held) cells.Free(cell);
+	for (const auto &cell : held)
+		cells.Free(cell);
 	// Every page is whole again, so each holds one cell of a whole page.
 	for (uint32_t page = 0; page < pages; ++page) {
 		const auto whole = cells.Allocate(CAPTURE_ATLAS_PAGE, CAPTURE_ATLAS_PAGE, pages);

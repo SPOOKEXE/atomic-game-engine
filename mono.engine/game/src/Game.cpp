@@ -360,7 +360,8 @@ namespace engine::game {
 			for (const core::Name name : attributes) {
 				ecs::AttributeValue held;
 				PropertyValue value;
-				if (!ecs::GetAttribute(store, instance, name, held) || !AttributeToValue(held, value)) continue;
+				if (!ecs::GetAttribute(store, instance, name, held) || !AttributeToValue(held, value))
+					continue;
 				writer.Open("Attribute");
 				writer.Attribute("name", name.Text());
 				writer.Attribute("type", TypeTag(value.Type));

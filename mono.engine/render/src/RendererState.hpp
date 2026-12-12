@@ -1438,7 +1438,8 @@ namespace engine::render {
 		bool HoldDrawPipelines = false;
 		SDL_GPUGraphicsPipeline *HeldDrawPipeline = nullptr;
 		void ReleaseDrawPipelines(SDL_GPURenderPass *pass) {
-			if (HeldDrawPipeline != nullptr && HeldDrawPipeline != ActivePipeline && ActivePipeline != nullptr) {
+			if (HeldDrawPipeline != nullptr && HeldDrawPipeline != ActivePipeline &&
+				ActivePipeline != nullptr) {
 				SDL_BindGPUGraphicsPipeline(pass, ActivePipeline);
 			}
 			HoldDrawPipelines = false;

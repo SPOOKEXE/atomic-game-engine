@@ -122,7 +122,8 @@ TEST_CASE("parts dropped on a floor land, rest, sleep and stay put", "[physics][
 		Place(store, Part{.Position = {0.0f, -1.0f, 0.0f}, .Extent = {16.0f, 1.0f, 16.0f}, .Anchored = true});
 	const Entity crate = Place(store, Part{.Position = {-7.5f, 3.0f, 0.0f}});
 	const Entity upright = Place(
-		store, Part{.Position = {-2.5f, 2.0f, 0.0f}, .Extent = {0.5f, 1.0f, 0.0f}, .Shape = ShapeKind::Cylinder}
+		store,
+		Part{.Position = {-2.5f, 2.0f, 0.0f}, .Extent = {0.5f, 1.0f, 0.0f}, .Shape = ShapeKind::Cylinder}
 	);
 	const Entity lying = Place(
 		store,

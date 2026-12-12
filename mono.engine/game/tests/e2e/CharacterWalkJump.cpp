@@ -86,8 +86,9 @@ TEST_CASE("a player's character spawns, walks, jumps and lands", "[game][e2e][ch
 	physics::RegisterCharacterSystems(systems);
 
 	const Entity floor = Box(store, Vector3{0.0f, -1.0f, 0.0f}, Vector3{400.0f, 2.0f, 400.0f});
-	const Entity pad =
-		Box(store, Vector3{0.0f, PAD_TOP - 0.5f, 0.0f}, Vector3{4.0f, 1.0f, 4.0f}, scene::SpawnLocationClass());
+	const Entity pad = Box(
+		store, Vector3{0.0f, PAD_TOP - 0.5f, 0.0f}, Vector3{4.0f, 1.0f, 4.0f}, scene::SpawnLocationClass()
+	);
 	const Entity block =
 		Box(store, Vector3{BLOCK_WEST + 15.0f, BLOCK_TOP * 0.5f, 0.0f}, Vector3{30.0f, BLOCK_TOP, 8.0f});
 

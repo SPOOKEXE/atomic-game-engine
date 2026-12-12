@@ -27,28 +27,42 @@ using engine::bake::RobloxMesh;
 
 namespace {
 	constexpr std::array<uint8_t, 31> OBFUSCATION = {
-		86, 46, 110, 88, 49, 32, 48, 4, 52, 105, 12, 119, 12, 1, 94, 0,
-		26, 96, 55, 105, 29, 82, 43, 7, 79, 36, 89, 101, 83, 4, 122,
+		86, 46, 110, 88,  49, 32, 48, 4, 52, 105, 12, 119, 12, 1, 94,  0,
+		26, 96, 55,	 105, 29, 82, 43, 7, 79, 36,  89, 101, 83, 4, 122,
 	};
 
 	struct Writer {
 		std::vector<uint8_t> Bytes;
-		void Byte(uint8_t v) { Bytes.push_back(v); }
-		void Half(uint16_t v) { Byte(v & 0xFF); Byte(v >> 8); }
-		void Word(uint32_t v) { Half(v & 0xFFFF); Half(v >> 16); }
+		void Byte(uint8_t v) {
+			Bytes.push_back(v);
+		}
+		void Half(uint16_t v) {
+			Byte(v & 0xFF);
+			Byte(v >> 8);
+		}
+		void Word(uint32_t v) {
+			Half(v & 0xFFFF);
+			Half(v >> 16);
+		}
 		void Real(float v) {
 			uint32_t bits = 0;
 			std::memcpy(&bits, &v, sizeof bits);
 			Word(bits);
 		}
-		void Vector(float x, float y, float z) { Real(x); Real(y); Real(z); }
+		void Vector(float x, float y, float z) {
+			Real(x);
+			Real(y);
+			Real(z);
+		}
 		void Header(uint32_t version) {
-			for (char c : std::string("CSGMDL")) Byte(static_cast<uint8_t>(c));
+			for (char c : std::string("CSGMDL"))
+				Byte(static_cast<uint8_t>(c));
 			Word(version);
 		}
 		// XORs bytes [0, end) with the format's cycle.
 		void Obfuscate(size_t end) {
-			for (size_t i = 0; i < end && i < Bytes.size(); ++i) Bytes[i] ^= OBFUSCATION[i % OBFUSCATION.size()];
+			for (size_t i = 0; i < end && i < Bytes.size(); ++i)
+				Bytes[i] ^= OBFUSCATION[i % OBFUSCATION.size()];
 		}
 		std::span<const std::byte> Span() const {
 			return std::as_bytes(std::span(Bytes));
@@ -62,19 +76,26 @@ namespace {
 	Writer Version2(uint32_t version, uint32_t stride = 84) {
 		Writer w;
 		w.Header(version);
-		for (int i = 0; i < 32; ++i) w.Byte('a');  // hash
+		for (int i = 0; i < 32; ++i)
+			w.Byte('a'); // hash
 		w.Word(4);
 		w.Word(stride);
 		for (int v = 0; v < 4; ++v) {
 			w.Vector(SQUARE[v][0], SQUARE[v][1], SQUARE[v][2]);
 			w.Vector(0, 0, 1);
-			w.Byte(255); w.Byte(static_cast<uint8_t>(v * 50)); w.Byte(0); w.Byte(255);
-			w.Word(3);  // face id
-			w.Real(static_cast<float>(v)); w.Real(0.25f);
-			for (int i = 0; i < 44; ++i) w.Byte(0);  // tangent and zeroed spans
+			w.Byte(255);
+			w.Byte(static_cast<uint8_t>(v * 50));
+			w.Byte(0);
+			w.Byte(255);
+			w.Word(3); // face id
+			w.Real(static_cast<float>(v));
+			w.Real(0.25f);
+			for (int i = 0; i < 44; ++i)
+				w.Byte(0); // tangent and zeroed spans
 		}
 		w.Word(6);
-		for (uint32_t index : SQUARE_INDICES) w.Word(index);
+		for (uint32_t index : SQUARE_INDICES)
+			w.Word(index);
 		if (version == 4) {
 			w.Word(2);
 			w.Word(7);
@@ -86,8 +107,10 @@ namespace {
 
 	// Appends one delta in version 5's index coding.
 	void Delta(Writer &w, int32_t d) {
-		if (d >= 0 && d < 64) w.Byte(static_cast<uint8_t>(d));
-		else if (d < 0 && d >= -64) w.Byte(static_cast<uint8_t>(d + 128));
+		if (d >= 0 && d < 64)
+			w.Byte(static_cast<uint8_t>(d));
+		else if (d < 0 && d >= -64)
+			w.Byte(static_cast<uint8_t>(d + 128));
 		else {
 			const uint32_t v = static_cast<uint32_t>(d) & 0x7FFFFFu;
 			w.Byte(static_cast<uint8_t>(0x80 | (v >> 16)));
@@ -102,19 +125,37 @@ namespace {
 		Writer w;
 		w.Header(5);
 		w.Half(vertices);
-		for (uint16_t i = 0; i < vertices; ++i) w.Vector(static_cast<float>(i), 0, 0);
+		for (uint16_t i = 0; i < vertices; ++i)
+			w.Vector(static_cast<float>(i), 0, 0);
 		w.Half(vertices);
 		w.Word(vertices * 6u);
-		for (uint16_t i = 0; i < vertices; ++i) { w.Half(32767); w.Half(65534); w.Half(0); }  // (0, 1, -1)
+		for (uint16_t i = 0; i < vertices; ++i) {
+			w.Half(32767);
+			w.Half(65534);
+			w.Half(0);
+		} // (0, 1, -1)
 		w.Half(vertices);
-		for (uint16_t i = 0; i < vertices; ++i) { w.Byte(10); w.Byte(20); w.Byte(30); w.Byte(255); }
+		for (uint16_t i = 0; i < vertices; ++i) {
+			w.Byte(10);
+			w.Byte(20);
+			w.Byte(30);
+			w.Byte(255);
+		}
 		w.Half(vertices);
-		for (uint16_t i = 0; i < vertices; ++i) w.Byte(2);
+		for (uint16_t i = 0; i < vertices; ++i)
+			w.Byte(2);
 		w.Half(vertices);
-		for (uint16_t i = 0; i < vertices; ++i) { w.Real(0.5f); w.Real(static_cast<float>(i)); }
+		for (uint16_t i = 0; i < vertices; ++i) {
+			w.Real(0.5f);
+			w.Real(static_cast<float>(i));
+		}
 		w.Half(vertices);
 		w.Word(vertices * 6u);
-		for (uint16_t i = 0; i < vertices; ++i) { w.Half(0); w.Half(0); w.Half(0); }
+		for (uint16_t i = 0; i < vertices; ++i) {
+			w.Half(0);
+			w.Half(0);
+			w.Half(0);
+		}
 		Writer deltas;
 		int64_t previous = 0;
 		for (uint32_t index : indices) {
@@ -159,7 +200,9 @@ TEST_CASE("a version 4 union mesh reads past its trailing list", "[bake][roblox]
 	CHECK(mesh.Indices.size() == 6);
 }
 
-TEST_CASE("a version 5 union mesh decodes every delta width and keeps the first level", "[bake][roblox][union]") {
+TEST_CASE(
+	"a version 5 union mesh decodes every delta width and keeps the first level", "[bake][roblox][union]"
+) {
 	// 300 vertices; the jumps from 1 to 290 and back need the three-byte form,
 	// 290 to 250 the one-byte negative form.
 	const std::vector<uint32_t> indices = {0, 1, 290, 250, 251, 2, 3, 4, 5};

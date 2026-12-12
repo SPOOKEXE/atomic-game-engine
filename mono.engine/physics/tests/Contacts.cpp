@@ -22,7 +22,9 @@ using engine::physics::ContactPoint;
 // them wrong afterwards is a rewrite of both rather than an edit to one; they
 // stay because the two now have a producer that has to keep them true.
 
-TEST_CASE("a manifold holds several points, starts empty and stays trivially copyable", "[physics][contacts]") {
+TEST_CASE(
+	"a manifold holds several points, starts empty and stays trivially copyable", "[physics][contacts]"
+) {
 	// A single-point manifold cannot hold a resting box still. One point is one
 	// constraint, so a box on a floor pivots about it and rocks, and the
 	// rocking never damps because every tick is a fresh single constraint.

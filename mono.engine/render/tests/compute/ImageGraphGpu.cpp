@@ -195,9 +195,9 @@ TEST_CASE(
 		// Transforms preserve literal rows, canvas and transparent boundaries.
 		const core::Name owner("gpu-imagegraph-owner"), source("source.png");
 		REQUIRE(fixture.Render.AddTexture(source, Asymmetric(), owner));
-		const std::array bindings{
-			render::ImageGraphSourceBinding{"source.png", source, owner, imagegraph::SourceInterpretation::Data}
-		};
+		const std::array bindings{render::ImageGraphSourceBinding{
+			"source.png", source, owner, imagegraph::SourceInterpretation::Data
+		}};
 		struct Step {
 			const char *Name;
 			imagegraph::Operation Operation;
@@ -232,9 +232,9 @@ TEST_CASE(
 		// Premultiplied bilinear resampling removes transparent hidden colour without fringe.
 		const core::Name owner("gpu-imagegraph-alpha-bilinear"), source("source.png");
 		REQUIRE(fixture.Render.AddTexture(source, Pixels(2, 1, {{255, 0, 0, 0}, BLUE}), owner));
-		const std::array bindings{
-			render::ImageGraphSourceBinding{"source.png", source, owner, imagegraph::SourceInterpretation::Data}
-		};
+		const std::array bindings{render::ImageGraphSourceBinding{
+			"source.png", source, owner, imagegraph::SourceInterpretation::Data
+		}};
 		Publishes(
 			fixture.Render,
 			owner,
@@ -252,7 +252,9 @@ TEST_CASE(
 		REQUIRE(fixture.Render.AddTexture(source, Pixels(2, 1, {{255, 0, 0, 128}, {255, 0, 0, 0}}), owner));
 		REQUIRE(fixture.Render.AddTexture(front, Pixels(2, 1, {{0, 0, 255, 128}, {0, 255, 0, 0}}), owner));
 		const std::array bindings{
-			render::ImageGraphSourceBinding{"source.png", source, owner, imagegraph::SourceInterpretation::Data},
+			render::ImageGraphSourceBinding{
+				"source.png", source, owner, imagegraph::SourceInterpretation::Data
+			},
 			render::ImageGraphSourceBinding{"front.png", front, owner, imagegraph::SourceInterpretation::Data}
 		};
 		const imagegraph::Document document{
@@ -328,16 +330,22 @@ TEST_CASE(
 				graph("typed-graph"), source("grey.png"), colourOutput("colour.png"), dataOutput("data.png");
 			auto pixels = grey;
 			pixels.Format = step.Format;
-			if (!step.Bytes.empty())
-				pixels.Pixels = step.Bytes;
+			if (!step.Bytes.empty()) pixels.Pixels = step.Bytes;
 			REQUIRE(fixture.Render.AddTexture(source, pixels, owner));
 			const std::array bindings{
-				render::ImageGraphSourceBinding{step.Path, source, owner, imagegraph::SourceInterpretation::Colour},
-				render::ImageGraphSourceBinding{step.Path, source, owner, imagegraph::SourceInterpretation::Data}
+				render::ImageGraphSourceBinding{
+					step.Path, source, owner, imagegraph::SourceInterpretation::Colour
+				},
+				render::ImageGraphSourceBinding{
+					step.Path, source, owner, imagegraph::SourceInterpretation::Data
+				}
 			};
 			imagegraph::Document document{
 				.Nodes =
-					{{"colour", imagegraph::Source{step.Path, imagegraph::SourceInterpretation::Colour}, {}, {}},
+					{{"colour",
+					  imagegraph::Source{step.Path, imagegraph::SourceInterpretation::Colour},
+					  {},
+					  {}},
 					 {"data", imagegraph::Source{step.Path, imagegraph::SourceInterpretation::Data}, {}, {}}},
 				.Outputs =
 					{{"colour", "colour", imagegraph::OutputSpace::SRGB},
@@ -348,8 +356,9 @@ TEST_CASE(
 			imagegraph::Diagnostic diagnostic;
 			REQUIRE(render::SetImageGraph(fixture.Render, owner, graph, document, bindings, diagnostic));
 			REQUIRE(
-				render::EvaluateImageGraph(fixture.Render, owner, graph, "colour", colourOutput, diagnostic) ==
-				render::ImageGraphEvaluation::Updated
+				render::EvaluateImageGraph(
+					fixture.Render, owner, graph, "colour", colourOutput, diagnostic
+				) == render::ImageGraphEvaluation::Updated
 			);
 			REQUIRE(
 				render::EvaluateImageGraph(fixture.Render, owner, graph, "data", dataOutput, diagnostic) ==
@@ -374,12 +383,12 @@ TEST_CASE(
 	{
 		// Affine admission refuses finite doubles outside shader precision without changing
 		// the accepted output.
-		const core::Name owner("gpu-imagegraph-affine-admission"), graph("affine-graph"), source("source.png"),
-			output("affine.png");
+		const core::Name owner("gpu-imagegraph-affine-admission"), graph("affine-graph"),
+			source("source.png"), output("affine.png");
 		REQUIRE(fixture.Render.AddTexture(source, Asymmetric(), owner));
-		const std::array bindings{
-			render::ImageGraphSourceBinding{"source.png", source, owner, imagegraph::SourceInterpretation::Data}
-		};
+		const std::array bindings{render::ImageGraphSourceBinding{
+			"source.png", source, owner, imagegraph::SourceInterpretation::Data
+		}};
 		const auto accepted = Unary(imagegraph::Transform{2, 2});
 		imagegraph::Diagnostic diagnostic;
 		REQUIRE(render::SetImageGraph(fixture.Render, owner, graph, accepted, bindings, diagnostic));
@@ -390,7 +399,8 @@ TEST_CASE(
 		Same(fixture.Render, output, owner, Asymmetric());
 		const auto *handle = fixture.Render.TextureHandle(output, owner);
 		const std::array<std::pair<const char *, void (*)(imagegraph::Transform &)>, 2> refusals{
-			{{"large finite translation", [](imagegraph::Transform &transform) { transform.TranslateX = 1e300; }},
+			{{"large finite translation",
+			  [](imagegraph::Transform &transform) { transform.TranslateX = 1e300; }},
 			 {"tiny finite scale has an unrepresentable inverse",
 			  [](imagegraph::Transform &transform) { transform.ScaleX = 1e-300; }}}
 		};
@@ -414,10 +424,10 @@ TEST_CASE(
 			REQUIRE(render::SetImageGraph(fixture.Render, owner, graph, accepted, bindings, diagnostic));
 			const auto restored =
 				render::EvaluateImageGraph(fixture.Render, owner, graph, "main", output, diagnostic);
-			REQUIRE((
-				restored == render::ImageGraphEvaluation::Reused ||
-				restored == render::ImageGraphEvaluation::Updated
-			));
+			REQUIRE(
+				(restored == render::ImageGraphEvaluation::Reused ||
+				 restored == render::ImageGraphEvaluation::Updated)
+			);
 			CHECK(fixture.Render.TextureHandle(output, owner) == handle);
 			Same(fixture.Render, output, owner, Asymmetric());
 		}
@@ -466,9 +476,9 @@ TEST_CASE(
 		const core::Name owner("gpu-imagegraph-cache"), graph("cache-graph"), source("source.png"),
 			left("left.png"), right("right.png");
 		REQUIRE(fixture.Render.AddTexture(source, Asymmetric(), owner));
-		const std::array bindings{
-			render::ImageGraphSourceBinding{"source.png", source, owner, imagegraph::SourceInterpretation::Data}
-		};
+		const std::array bindings{render::ImageGraphSourceBinding{
+			"source.png", source, owner, imagegraph::SourceInterpretation::Data
+		}};
 		imagegraph::Document document{
 			.Nodes =
 				{{"source", imagegraph::Source{"source.png", imagegraph::SourceInterpretation::Data}, {}, {}},
@@ -531,14 +541,14 @@ TEST_CASE(
 
 	{
 		// Sources are owner exact and refusals preserve accepted outputs.
-		const core::Name owner("gpu-imagegraph-owner-a"), other("gpu-imagegraph-owner-b"), graph("owner-graph"),
-			source("source.png"), output("published.png");
+		const core::Name owner("gpu-imagegraph-owner-a"), other("gpu-imagegraph-owner-b"),
+			graph("owner-graph"), source("source.png"), output("published.png");
 		REQUIRE(fixture.Render.AddTexture(source, Asymmetric(), owner));
 		REQUIRE(fixture.Render.AddTexture(source, Pixels(2, 2, {WHITE, WHITE, WHITE, WHITE}), other));
 		REQUIRE(fixture.Render.AddTexture(source, Pixels(2, 2, {BLUE, BLUE, BLUE, BLUE})));
-		const std::array bindings{
-			render::ImageGraphSourceBinding{"source.png", source, owner, imagegraph::SourceInterpretation::Data}
-		};
+		const std::array bindings{render::ImageGraphSourceBinding{
+			"source.png", source, owner, imagegraph::SourceInterpretation::Data
+		}};
 		const auto document = Unary(imagegraph::Flip{true, false});
 		imagegraph::Diagnostic diagnostic;
 		REQUIRE(render::SetImageGraph(fixture.Render, owner, graph, document, bindings, diagnostic));
@@ -594,7 +604,8 @@ TEST_CASE(
 			render::TextureBandStatus::Partial
 		);
 		REQUIRE(
-			render::AddTextureBand(fixture.Render, name, image, 128, owner) == render::TextureBandStatus::Added
+			render::AddTextureBand(fixture.Render, name, image, 128, owner) ==
+			render::TextureBandStatus::Added
 		);
 		Same(fixture.Render, name, owner, image);
 		CHECK(
@@ -612,12 +623,17 @@ TEST_CASE(
 		imagegraph::Diagnostic diagnostic;
 		INFO(diagnostic.Message);
 		// Producer: the source flipped. Consumer: the producer's output flipped back.
-		const std::array sourceBinding{
-			render::ImageGraphSourceBinding{"source.png", source, owner, imagegraph::SourceInterpretation::Data}
-		};
+		const std::array sourceBinding{render::ImageGraphSourceBinding{
+			"source.png", source, owner, imagegraph::SourceInterpretation::Data
+		}};
 		REQUIRE(
 			render::SetImageGraph(
-				fixture.Render, owner, producer, Unary(imagegraph::Flip{true, false}), sourceBinding, diagnostic
+				fixture.Render,
+				owner,
+				producer,
+				Unary(imagegraph::Flip{true, false}),
+				sourceBinding,
+				diagnostic
 			)
 		);
 		auto chained = Unary(imagegraph::Flip{true, false});
@@ -648,7 +664,12 @@ TEST_CASE(
 		// A new producer publication re-runs the consumer.
 		REQUIRE(
 			render::SetImageGraph(
-				fixture.Render, owner, producer, Unary(imagegraph::Flip{false, true}), sourceBinding, diagnostic
+				fixture.Render,
+				owner,
+				producer,
+				Unary(imagegraph::Flip{false, true}),
+				sourceBinding,
+				diagnostic
 			)
 		);
 		REQUIRE(
@@ -887,7 +908,8 @@ TEST_CASE(
 			 LATTICE},
 			{"voronoi driven by a vector input",
 			 Procedural(
-				 {gradient, {"cells", Voronoi{32, 32, 4, 1, VoronoiFeature::F1, 3}, {"gradient"}, {}}}, "cells"
+				 {gradient, {"cells", Voronoi{32, 32, 4, 1, VoronoiFeature::F1, 3}, {"gradient"}, {}}},
+				 "cells"
 			 ),
 			 LATTICE},
 			{"voronoi edges",
@@ -895,7 +917,10 @@ TEST_CASE(
 			 LATTICE},
 			{"distorted rings",
 			 Procedural(
-				 {{"wave", Wave{32, 32, WaveType::Rings, WaveProfile::Triangle, 3, 0, 0, 0.3, 2, 2, 5}, {}, {}}},
+				 {{"wave",
+				   Wave{32, 32, WaveType::Rings, WaveProfile::Triangle, 3, 0, 0, 0.3, 2, 2, 5},
+				   {},
+				   {}}},
 				 "wave"
 			 ),
 			 LATTICE},
@@ -1043,7 +1068,9 @@ TEST_CASE(
 				 {"pores", Voronoi{64, 64, 10, 1, VoronoiFeature::F1, 4}, {"uv"}, {}},
 				 {"tint",
 				  Ramp{
-					  Channel::Red, RampInterpolation::Linear, {{0, {90, 40, 40, 255}}, {1, {255, 255, 255, 255}}}
+					  Channel::Red,
+					  RampInterpolation::Linear,
+					  {{0, {90, 40, 40, 255}}, {1, {255, 255, 255, 255}}}
 				  },
 				  {"pores"},
 				  {}},
@@ -1058,8 +1085,12 @@ TEST_CASE(
 		REQUIRE(Compile(document, plan, diagnostic));
 		Image first, second;
 		INFO(diagnostic.Message);
-		REQUIRE(EvaluateWith(document, plan, {}, {{}, render::EditableMeshResolver(store)}, first, diagnostic));
-		REQUIRE(EvaluateWith(document, plan, {}, {{}, render::EditableMeshResolver(store)}, second, diagnostic));
+		REQUIRE(
+			EvaluateWith(document, plan, {}, {{}, render::EditableMeshResolver(store)}, first, diagnostic)
+		);
+		REQUIRE(
+			EvaluateWith(document, plan, {}, {{}, render::EditableMeshResolver(store)}, second, diagnostic)
+		);
 		CHECK(first.Pixels == second.Pixels);
 
 		const core::Name owner("gpu-imagegraph-anatomy"), graph("anatomy"), output("albedo.png");
@@ -1089,7 +1120,8 @@ TEST_CASE(
 		const auto settle = [&] {
 			auto result = render::ImageGraphEvaluation::Pending;
 			for (size_t frame = 0; frame < 4; ++frame)
-				result = render::EvaluateImageGraph(fixture.Render, owner, graph, "albedo", output, diagnostic);
+				result =
+					render::EvaluateImageGraph(fixture.Render, owner, graph, "albedo", output, diagnostic);
 			return result;
 		};
 		const auto gpu = cook();
@@ -1306,9 +1338,12 @@ TEST_CASE(
 		// Graphs publish 4096 and 8192 tiles.
 		const core::Name owner("gpu-imagegraph-tiers");
 		for (const uint32_t size : {4096u, 8192u}) {
-			const core::Name graph("tier" + std::to_string(size)), output("tier" + std::to_string(size) + ".png");
+			const core::Name graph("tier" + std::to_string(size)),
+				output("tier" + std::to_string(size) + ".png");
 			imagegraph::Diagnostic diagnostic;
-			REQUIRE(render::SetImageGraph(fixture.Render, owner, graph, DetailGraph(size, 24), {}, diagnostic));
+			REQUIRE(
+				render::SetImageGraph(fixture.Render, owner, graph, DetailGraph(size, 24), {}, diagnostic)
+			);
 			size_t calls = 0;
 			const auto result = Settle(fixture.Render, owner, graph, "normal", output, diagnostic, calls);
 			INFO(size << " after " << calls << " calls: " << diagnostic.Message);

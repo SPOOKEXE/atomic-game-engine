@@ -1847,7 +1847,7 @@ namespace engine::script {
 				);
 			}
 			geometry.Colours.assign(count, core::Color3(1, 1, 1));
-			geometry.Alphas.assign(count, 0.0f);  // transparency: opaque
+			geometry.Alphas.assign(count, 0.0f); // transparency: opaque
 			if (joints.size() == count * 4 && weights.size() == count * 4) {
 				geometry.Joints.resize(count);
 				geometry.Weights.resize(count);

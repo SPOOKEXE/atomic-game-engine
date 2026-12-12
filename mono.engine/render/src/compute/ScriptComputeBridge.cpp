@@ -430,7 +430,8 @@ namespace engine::render {
 		std::lock_guard lock(Held->Mutex);
 		const State::Graph *found = nullptr;
 		for (const auto &graph : Held->Graphs)
-			if (graph->Owner.World == world && graph->Name == name && (!found || graph->Revision > found->Revision))
+			if (graph->Owner.World == world && graph->Name == name &&
+				(!found || graph->Revision > found->Revision))
 				found = graph.get();
 		if (!found) return false;
 		out = found->Program;

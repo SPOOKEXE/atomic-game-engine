@@ -34,15 +34,16 @@ namespace engine::render {
 	// open. Faces are dropped when a package with another signature arrives, and
 	// one is reopened when its bytes moved. Null when the face is missing or its
 	// bytes or size do not load.
-	FT_FaceRec_ *ShapedGlyphAtlas::Face(const gui::FontPackage &package, core::Name name, uint16_t pixelSize) {
+	FT_FaceRec_ *
+	ShapedGlyphAtlas::Face(const gui::FontPackage &package, core::Name name, uint16_t pixelSize) {
 		if (FacePackage != package.Signature()) {
 			Faces.clear();
 			FacePackage = package.Signature();
 		}
 		const auto definition = std::find_if(
-			package.Faces().begin(),
-			package.Faces().end(),
-			[name](const gui::FontPackageFace &candidate) { return candidate.Name == name; }
+			package.Faces().begin(), package.Faces().end(), [name](const gui::FontPackageFace &candidate) {
+				return candidate.Name == name;
+			}
 		);
 		if (definition == package.Faces().end() || FreeType() == nullptr) return nullptr;
 		auto open = std::find_if(Faces.begin(), Faces.end(), [name](const OpenFace &face) {

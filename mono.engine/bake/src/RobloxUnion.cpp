@@ -14,12 +14,12 @@ namespace engine::bake {
 		// The obfuscation cycle versions 2 and 4 XOR over the whole blob, and
 		// version 5 over its first ten bytes.
 		constexpr std::array<uint8_t, 31> OBFUSCATION = {
-			86, 46, 110, 88, 49, 32, 48, 4, 52, 105, 12, 119, 12, 1, 94, 0,
-			26, 96, 55, 105, 29, 82, 43, 7, 79, 36, 89, 101, 83, 4, 122,
+			86, 46, 110, 88,  49, 32, 48, 4, 52, 105, 12, 119, 12, 1, 94,  0,
+			26, 96, 55,	 105, 29, 82, 43, 7, 79, 36,  89, 101, 83, 4, 122,
 		};
-		constexpr size_t HEADER = 10;            // `CSGMDL` and a uint32 version
-		constexpr size_t HASH = 32;              // versions 2 and 4
-		constexpr uint32_t VERTEX_STRIDE = 84;   // versions 2 and 4
+		constexpr size_t HEADER = 10;		   // `CSGMDL` and a uint32 version
+		constexpr size_t HASH = 32;			   // versions 2 and 4
+		constexpr uint32_t VERTEX_STRIDE = 84; // versions 2 and 4
 
 		bool Fail(std::string &failure, std::string_view why) {
 			failure = "union mesh: " + std::string(why);
@@ -41,19 +41,21 @@ namespace engine::bake {
 				mesh.Normals.push_back(cursor.Vector());
 				const uint8_t r = cursor.Byte(), g = cursor.Byte(), b = cursor.Byte(), a = cursor.Byte();
 				detail::Colour(mesh, r, g, b, a);
-				cursor.Skip(4);  // face id
+				cursor.Skip(4); // face id
 				const float u = cursor.Real();
 				mesh.UVs.push_back({u, cursor.Real()});
-				cursor.Skip(VERTEX_STRIDE - 40);  // tangent and the two zeroed spans
+				cursor.Skip(VERTEX_STRIDE - 40); // tangent and the two zeroed spans
 			}
 			const uint32_t indices = cursor.Word();
-			if (cursor.Broken || !cursor.Has(indices, 4)) return Fail(failure, "index count exceeds the data");
+			if (cursor.Broken || !cursor.Has(indices, 4))
+				return Fail(failure, "index count exceeds the data");
 			mesh.Indices.reserve(indices);
 			for (uint32_t i = 0; i < indices; ++i)
 				mesh.Indices.push_back(cursor.Word());
 			if (version == 4) {
 				const uint32_t extra = cursor.Word();
-				if (cursor.Broken || !cursor.Has(extra, 4)) return Fail(failure, "trailing list exceeds the data");
+				if (cursor.Broken || !cursor.Has(extra, 4))
+					return Fail(failure, "trailing list exceeds the data");
 				cursor.Skip(static_cast<size_t>(extra) * 4);
 			}
 			return true;
@@ -68,7 +70,8 @@ namespace engine::bake {
 				mesh.Positions.push_back(cursor.Vector());
 
 			const auto expect = [&](uint16_t count, std::string_view what) {
-				if (cursor.Broken || count != vertices) return Fail(failure, std::string(what) + " count differs from the position count");
+				if (cursor.Broken || count != vertices)
+					return Fail(failure, std::string(what) + " count differs from the position count");
 				return true;
 			};
 			const uint16_t normals = cursor.Half();
@@ -80,7 +83,8 @@ namespace engine::bake {
 				mesh.Normals.push_back(cursor.Quantised());
 
 			const uint16_t colours = cursor.Half();
-			if (!expect(colours, "colour") || !cursor.Has(colours, 4)) return Fail(failure, "colours do not fit");
+			if (!expect(colours, "colour") || !cursor.Has(colours, 4))
+				return Fail(failure, "colours do not fit");
 			for (uint16_t i = 0; i < vertices; ++i) {
 				const uint8_t r = cursor.Byte(), g = cursor.Byte(), b = cursor.Byte(), a = cursor.Byte();
 				detail::Colour(mesh, r, g, b, a);
@@ -100,7 +104,8 @@ namespace engine::bake {
 
 			const uint16_t tangents = cursor.Half();
 			const uint32_t tangentBytes = cursor.Word();
-			if (!expect(tangents, "tangent") || tangentBytes != uint32_t{tangents} * 6) return Fail(failure, "tangents do not fit");
+			if (!expect(tangents, "tangent") || tangentBytes != uint32_t{tangents} * 6)
+				return Fail(failure, "tangents do not fit");
 			cursor.Skip(tangentBytes);
 
 			// Every index takes at least one byte, which bounds the count.
@@ -120,27 +125,31 @@ namespace engine::bake {
 					if (first >= 128) {
 						const uint8_t middle = deltas.Byte();
 						const uint8_t last = deltas.Byte();
-						offset = (static_cast<uint32_t>(first - 128) << 16) | (static_cast<uint32_t>(middle) << 8) | last;
+						offset = (static_cast<uint32_t>(first - 128) << 16) |
+								 (static_cast<uint32_t>(middle) << 8) | last;
 						used += 3;
 					} else {
 						if (first >= 64) offset = static_cast<uint32_t>(static_cast<int32_t>(first) - 128);
 						used += 1;
 					}
-					running += offset;  // wraps, as the format intends
+					running += offset; // wraps, as the format intends
 					all.push_back(running & 0x7FFFFFu);
 				}
-				if (deltas.Broken || used != indexBytes) return Fail(failure, "index deltas do not fill their data");
+				if (deltas.Broken || used != indexBytes)
+					return Fail(failure, "index deltas do not fill their data");
 			}
 			cursor.Skip(indexBytes);
 
 			// Markers split the indices into levels of detail; the first range
 			// is the full mesh.
 			const uint8_t markers = cursor.Byte();
-			if (markers < 2 || !cursor.Has(markers, 4)) return Fail(failure, "missing level-of-detail markers");
+			if (markers < 2 || !cursor.Has(markers, 4))
+				return Fail(failure, "missing level-of-detail markers");
 			std::vector<uint32_t> bounds(markers);
 			for (auto &bound : bounds)
 				bound = cursor.Word();
-			if (bounds[0] > bounds[1] || bounds[1] > all.size()) return Fail(failure, "level-of-detail markers out of range");
+			if (bounds[0] > bounds[1] || bounds[1] > all.size())
+				return Fail(failure, "level-of-detail markers out of range");
 			mesh.Indices.assign(all.begin() + bounds[0], all.begin() + bounds[1]);
 			return true;
 		}
@@ -152,7 +161,8 @@ namespace engine::bake {
 		for (size_t i = 0; i < HEADER; ++i)
 			header[i] = static_cast<uint8_t>(meshData[i]) ^ OBFUSCATION[i % OBFUSCATION.size()];
 		if (std::memcmp(header.data(), "CSGMDL", 6) != 0) return Fail(failure, "not a CSGMDL mesh");
-		const uint32_t version = header[6] | (header[7] << 8) | (header[8] << 16) | (static_cast<uint32_t>(header[9]) << 24);
+		const uint32_t version =
+			header[6] | (header[7] << 8) | (header[8] << 16) | (static_cast<uint32_t>(header[9]) << 24);
 
 		// Versions 2 and 4 are obfuscated all through; 5 only in its header.
 		std::vector<uint8_t> bytes(meshData.size());
@@ -166,9 +176,12 @@ namespace engine::bake {
 		mesh.Version = version;
 		detail::Cursor cursor(bytes, HEADER);
 		bool read = false;
-		if (version == 2 || version == 4) read = ReadVersion2(cursor, version, mesh, failure);
-		else if (version == 5) read = ReadVersion5(cursor, mesh, failure);
-		else return Fail(failure, "unsupported CSGMDL version " + std::to_string(version));
+		if (version == 2 || version == 4)
+			read = ReadVersion2(cursor, version, mesh, failure);
+		else if (version == 5)
+			read = ReadVersion5(cursor, mesh, failure);
+		else
+			return Fail(failure, "unsupported CSGMDL version " + std::to_string(version));
 		if (!read) return false;
 		if (cursor.Broken) return Fail(failure, "truncated");
 		if (!cursor.AtEnd()) return Fail(failure, "unread bytes after the mesh");

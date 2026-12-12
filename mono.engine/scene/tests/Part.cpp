@@ -78,7 +78,6 @@ TEST_CASE("the part class inherits the whole set", "[scene][part]") {
 	CHECK(Classes::Describe(folder).Creatable);
 }
 
-
 namespace {
 	// Reads a property into a value of the type it says it is.
 	template <class T> T Read(const Store &store, Entity instance, const char *property) {
@@ -375,7 +374,9 @@ TEST_CASE("Transparency keeps what a script wrote and LocalTransparency has its 
 	CHECK_FALSE(SetLocalTransparency(store, folder, 0.6f));
 }
 
-TEST_CASE("a SurfaceCamera clamps its opacity, refuses a misspelt face and survives a resize", "[scene][part]") {
+TEST_CASE(
+	"a SurfaceCamera clamps its opacity, refuses a misspelt face and survives a resize", "[scene][part]"
+) {
 	Store store("surface_camera_test");
 	const Entity camera = MakeInstance(store, "SurfaceCamera", "Reflection");
 
@@ -653,7 +654,9 @@ TEST_CASE("BulkMoveTo and BulkPivotTo leave the world a per-part write would lea
 	{
 		const std::array<Entity, 3> instances{folder, first, second};
 		const std::array<CFrame, 3> frames{
-			CFrame(Vector3(9.0f, 0.0f, 0.0f)), CFrame(Vector3(1.0f, 0.0f, 0.0f)), CFrame(Vector3(2.0f, 0.0f, 0.0f))
+			CFrame(Vector3(9.0f, 0.0f, 0.0f)),
+			CFrame(Vector3(1.0f, 0.0f, 0.0f)),
+			CFrame(Vector3(2.0f, 0.0f, 0.0f))
 		};
 		CHECK(engine::scene::BulkMoveTo(store, instances, frames) == 2);
 	}
@@ -677,7 +680,9 @@ TEST_CASE("BulkMoveTo and BulkPivotTo leave the world a per-part write would lea
 	REQUIRE(Write(store, first, "PivotOffset", CFrame(Vector3(-2.0f, 0.0f, 0.0f))));
 	{
 		const std::array<Entity, 2> instances{first, second};
-		const std::array<CFrame, 2> targets{CFrame(Vector3(10.0f, 0.0f, 0.0f)), CFrame(Vector3(10.0f, 0.0f, 0.0f))};
+		const std::array<CFrame, 2> targets{
+			CFrame(Vector3(10.0f, 0.0f, 0.0f)), CFrame(Vector3(10.0f, 0.0f, 0.0f))
+		};
 		CHECK(engine::scene::BulkPivotTo(store, instances, targets) == 2);
 	}
 	CHECK(engine::scene::PivotOf(store, first).Position.X == Catch::Approx(10.0f));

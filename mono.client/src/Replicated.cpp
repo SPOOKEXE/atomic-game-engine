@@ -621,83 +621,83 @@ namespace client {
 			};
 			store.Query<const Transform, const Bounds, const Visual>()
 				.Without<engine::scene::OutsideWorld>()
-				.Each([drawList, buffer, &store, reckonSeconds, &presented, &optional, &columnsFor](
-						  Entity entity,
-						  const Transform &transform,
-						  const Bounds &bounds,
-						  const Visual &visual
-					  ) {
-					if (!visual.Visible) {
-						return;
-					}
-					columnsFor(entity);
-
-					const auto *limb =
-						optional.Limb ? store.Get<engine::scene::CharacterLimb>(entity) : nullptr;
-					std::optional<CFrame> interpolated;
-					if (limb != nullptr) {
-						interpolated = buffer->Sample(limb->Root);
-						if (interpolated.has_value()) {
-							interpolated = *interpolated * engine::scene::CharacterLimbFrame(store, *limb);
+				.Each(
+					[drawList, buffer, &store, reckonSeconds, &presented, &optional, &columnsFor](
+						Entity entity, const Transform &transform, const Bounds &bounds, const Visual &visual
+					) {
+						if (!visual.Visible) {
+							return;
 						}
-					} else {
-						interpolated = buffer->Sample(entity);
-					}
-					const std::optional<CFrame> predicted = PredictedFrame(store, entity, presented);
-					if (predicted.has_value()) {
-						interpolated = predicted;
-					}
+						columnsFor(entity);
 
-					// **Only a pose the buffer produced is guessed forward.**
-					// Falling back to the live row already means this client has
-					// no history for the entity - a row that arrived this frame,
-					// or the predicted range - and neither is something to
-					// extrapolate.
-					if (reckonSeconds > 0.0 && !predicted.has_value() && interpolated.has_value()) {
-						interpolated = DeadReckon(store, entity, *interpolated, bounds, reckonSeconds);
+						const auto *limb =
+							optional.Limb ? store.Get<engine::scene::CharacterLimb>(entity) : nullptr;
+						std::optional<CFrame> interpolated;
+						if (limb != nullptr) {
+							interpolated = buffer->Sample(limb->Root);
+							if (interpolated.has_value()) {
+								interpolated =
+									*interpolated * engine::scene::CharacterLimbFrame(store, *limb);
+							}
+						} else {
+							interpolated = buffer->Sample(entity);
+						}
+						const std::optional<CFrame> predicted = PredictedFrame(store, entity, presented);
+						if (predicted.has_value()) {
+							interpolated = predicted;
+						}
+
+						// **Only a pose the buffer produced is guessed forward.**
+						// Falling back to the live row already means this client has
+						// no history for the entity - a row that arrived this frame,
+						// or the predicted range - and neither is something to
+						// extrapolate.
+						if (reckonSeconds > 0.0 && !predicted.has_value() && interpolated.has_value()) {
+							interpolated = DeadReckon(store, entity, *interpolated, bounds, reckonSeconds);
+						}
+
+						const SurfaceAppearance *appearance =
+							optional.Appearance ? store.Get<SurfaceAppearance>(entity) : nullptr;
+						const Tags *tags = optional.Tagged ? store.Get<Tags>(entity) : nullptr;
+
+						// **Local, and never over the wire.** A replica's own copy
+						// of `scene::LocalTransparency` is this machine's alone -
+						// nothing arrived to fill the row, and nothing sends what a
+						// script or a camera pass writes into it later. `Get`
+						// rather than a required column, for the reason `appearance`
+						// and `tags` already are here: an optional join is exactly
+						// what a plain `Each` can express and a batched parallel
+						// walk cannot.
+						const LocalTransparency *local =
+							optional.Local ? store.Get<LocalTransparency>(entity) : nullptr;
+
+						// Every replicated visual field, through the builder both
+						// collectors share. Fully transparent rows stop here, before
+						// residency, sorting, shadows or portal cloning can charge for
+						// geometry that contributes no pixel.
+						const engine::scene::DrawInstance instance = engine::scene::MakeDrawInstance(
+							interpolated.value_or(transform.Frame),
+							bounds,
+							visual,
+							appearance,
+							tags,
+							entity.Id,
+							local,
+							// Which rig this row belongs to, so a portal cuts a
+							// replicated character in one piece. Optional like
+							// the two above it, and for the same reason: most
+							// rows are not a limb of anything.
+							limb,
+							optional.LodAuto ? store.Get<engine::scene::LODAuto>(entity) : nullptr,
+							optional.LodCustom ? store.Get<engine::scene::LODCustom>(entity) : nullptr,
+							optional.LodSettings ? store.Get<engine::scene::LODSettings>(entity) : nullptr,
+							optional.Effects ? store.Get<engine::scene::RenderEffects>(entity) : nullptr
+						);
+						if (!(instance.Transparency >= 1.0f)) {
+							drawList->Instances.push_back(instance);
+						}
 					}
-
-					const SurfaceAppearance *appearance =
-						optional.Appearance ? store.Get<SurfaceAppearance>(entity) : nullptr;
-					const Tags *tags = optional.Tagged ? store.Get<Tags>(entity) : nullptr;
-
-					// **Local, and never over the wire.** A replica's own copy
-					// of `scene::LocalTransparency` is this machine's alone -
-					// nothing arrived to fill the row, and nothing sends what a
-					// script or a camera pass writes into it later. `Get`
-					// rather than a required column, for the reason `appearance`
-					// and `tags` already are here: an optional join is exactly
-					// what a plain `Each` can express and a batched parallel
-					// walk cannot.
-					const LocalTransparency *local =
-						optional.Local ? store.Get<LocalTransparency>(entity) : nullptr;
-
-					// Every replicated visual field, through the builder both
-					// collectors share. Fully transparent rows stop here, before
-					// residency, sorting, shadows or portal cloning can charge for
-					// geometry that contributes no pixel.
-					const engine::scene::DrawInstance instance = engine::scene::MakeDrawInstance(
-						interpolated.value_or(transform.Frame),
-						bounds,
-						visual,
-						appearance,
-						tags,
-						entity.Id,
-						local,
-						// Which rig this row belongs to, so a portal cuts a
-						// replicated character in one piece. Optional like
-						// the two above it, and for the same reason: most
-						// rows are not a limb of anything.
-						limb,
-						optional.LodAuto ? store.Get<engine::scene::LODAuto>(entity) : nullptr,
-						optional.LodCustom ? store.Get<engine::scene::LODCustom>(entity) : nullptr,
-						optional.LodSettings ? store.Get<engine::scene::LODSettings>(entity) : nullptr,
-						optional.Effects ? store.Get<engine::scene::RenderEffects>(entity) : nullptr
-					);
-					if (!(instance.Transparency >= 1.0f)) {
-						drawList->Instances.push_back(instance);
-					}
-				});
+				);
 
 			engine::render::CollectSkinPalettes(store, *drawList);
 			const bool continuedBody = engine::scene::ContinueCameraBodyPose(

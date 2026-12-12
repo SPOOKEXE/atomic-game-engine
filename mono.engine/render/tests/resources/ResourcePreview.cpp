@@ -45,7 +45,9 @@ TEST_CASE("a retained preview is never rewritten while the interface reads it", 
 	CHECK(slots.Writable() == 0);
 }
 
-TEST_CASE("a resized preview keeps showing the last image until the new one is published", "[render][preview]") {
+TEST_CASE(
+	"a resized preview keeps showing the last image until the new one is published", "[render][preview]"
+) {
 	ResourcePreviewSlots slots;
 	slots.Made(slots.Writable(), 256, 128);
 	slots.Publish(slots.Writable());

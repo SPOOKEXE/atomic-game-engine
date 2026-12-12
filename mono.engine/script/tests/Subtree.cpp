@@ -83,7 +83,9 @@ TEST_CASE("EachDescendant walks depth first and visits nothing under a leaf", "[
 	}
 }
 
-TEST_CASE("ForgetSubtree drops a grandchild's connections and leaves a sibling subtree alone", "[script][subtree]") {
+TEST_CASE(
+	"ForgetSubtree drops a grandchild's connections and leaves a sibling subtree alone", "[script][subtree]"
+) {
 	// ForgetSubtree drops a grandchild's connections, not only a child's.
 	{
 		// **The regression this file exists for.** `Store::DestroyInstance` takes
@@ -147,4 +149,3 @@ TEST_CASE("ForgetSubtree drops a grandchild's connections and leaves a sibling s
 		CHECK(released == std::vector<CallbackRef>{2});
 	}
 }
-

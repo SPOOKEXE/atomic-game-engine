@@ -143,7 +143,10 @@ namespace {
 	}
 }
 
-TEST_CASE("a mesh bakes into both a hull and a triangle soup, and a nameless or empty one into nothing", "[game][collision]") {
+TEST_CASE(
+	"a mesh bakes into both a hull and a triangle soup, and a nameless or empty one into nothing",
+	"[game][collision]"
+) {
 	// A mesh bakes into both a hull and a triangle soup.
 	{
 		// **Both, because which one a part wants is authoring.**
@@ -430,7 +433,9 @@ TEST_CASE("a world gets the built-ins before any content and can still be snapsh
 
 		const CollisionShapes *held = CollisionShapesOf(store);
 		REQUIRE(held != nullptr);
-		CHECK(held->FindHull(Name(engine::assets::BuiltinName(engine::assets::BuiltinMesh::Cube))) != nullptr);
+		CHECK(
+			held->FindHull(Name(engine::assets::BuiltinName(engine::assets::BuiltinMesh::Cube))) != nullptr
+		);
 	}
 
 	// A world holding baked shapes can still be snapshotted.
@@ -468,4 +473,3 @@ TEST_CASE("a world gets the built-ins before any content and can still be snapsh
 		CHECK(CollisionShapesOf(restored)->HullCount() == engine::assets::BUILTIN_MESH_COUNT);
 	}
 }
-

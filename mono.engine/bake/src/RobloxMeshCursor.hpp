@@ -34,8 +34,10 @@ namespace engine::bake::detail {
 			return !Broken && Offset == Bytes.size();
 		}
 		void Skip(size_t count) {
-			if (Remaining() < count) Broken = true;
-			else Offset += count;
+			if (Remaining() < count)
+				Broken = true;
+			else
+				Offset += count;
 		}
 		uint8_t Byte() {
 			if (Remaining() < 1) {
@@ -65,7 +67,9 @@ namespace engine::bake::detail {
 		}
 		// Three `uint16`s, each mapping 0..65534 onto -1..1.
 		core::Vector3 Quantised() {
-			const auto unit = [](uint16_t value) { return (static_cast<float>(value) - 32767.0f) / 32767.0f; };
+			const auto unit = [](uint16_t value) {
+				return (static_cast<float>(value) - 32767.0f) / 32767.0f;
+			};
 			const float x = unit(Half());
 			const float y = unit(Half());
 			return {x, y, unit(Half())};

@@ -35,8 +35,8 @@
 #include <engine/script/DataCaptureBridge.hpp>
 #include <engine/script/DataLifecycleBridge.hpp>
 #include <engine/script/Debris.hpp>
-#include <engine/script/DepartedInstances.hpp>
 #include <engine/script/Debugger.hpp>
+#include <engine/script/DepartedInstances.hpp>
 #include <engine/script/EditableMeshJobs.hpp>
 #include <engine/script/Host.hpp>
 #include <engine/script/InputEdges.hpp>

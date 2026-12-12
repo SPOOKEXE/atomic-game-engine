@@ -69,7 +69,9 @@ namespace {
 	}
 }
 
-TEST_CASE("a script builds, edits and clears a mesh with ids that keep their meaning", "[scene][editablemesh]") {
+TEST_CASE(
+	"a script builds, edits and clears a mesh with ids that keep their meaning", "[scene][editablemesh]"
+) {
 	Store store("editablemesh.authoring");
 	const Entity mesh = MakeEditableMesh(store);
 
@@ -138,7 +140,9 @@ TEST_CASE("a script builds, edits and clears a mesh with ids that keep their mea
 	CHECK(held->Revision == revision + 1);
 }
 
-TEST_CASE("bulk geometry is validated and committed as one revision, or refused whole", "[scene][editablemesh]") {
+TEST_CASE(
+	"bulk geometry is validated and committed as one revision, or refused whole", "[scene][editablemesh]"
+) {
 	Store store("editablemesh.bulk");
 	const Entity mesh = MakeEditableMesh(store);
 
@@ -422,7 +426,9 @@ TEST_CASE("a contact-only mesh collider is baked once a moving body comes near",
 	CHECK(engine::scene::CollisionShapesOf(store)->FindMesh(name) != nullptr);
 }
 
-TEST_CASE("a baked mesh is rebaked only when its revision moves or its shape went missing", "[scene][editablemesh]") {
+TEST_CASE(
+	"a baked mesh is rebaked only when its revision moves or its shape went missing", "[scene][editablemesh]"
+) {
 	engine::scene::RegisterSceneComponents();
 
 	Store store("editablemesh.collision.steady");
@@ -470,7 +476,9 @@ TEST_CASE("a baked mesh is rebaked only when its revision moves or its shape wen
 	CHECK(engine::scene::RefreshEditableMeshCollision(store) == 1);
 }
 
-TEST_CASE("changed mesh collision is baked as one deterministic batch into a sorted ledger", "[scene][editablemesh]") {
+TEST_CASE(
+	"changed mesh collision is baked as one deterministic batch into a sorted ledger", "[scene][editablemesh]"
+) {
 	engine::scene::RegisterSceneComponents();
 
 	Store store("editablemesh.collision.batch");
@@ -596,7 +604,9 @@ namespace {
 	}
 }
 
-TEST_CASE("saved geometry loads the raw form and refuses a corrupt or oversized packed one", "[scene][editablemesh]") {
+TEST_CASE(
+	"saved geometry loads the raw form and refuses a corrupt or oversized packed one", "[scene][editablemesh]"
+) {
 	Store store("editablemesh.saved-forms");
 	const Entity mesh = MakeEditableMesh(store);
 	REQUIRE(ReplaceEditableMesh(store, mesh, BatchTriangle(2.0f)) == EditableMeshCommit::Applied);

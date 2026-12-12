@@ -133,7 +133,9 @@ TEST_CASE("keyboard and mouse drive an emulated device's own inputs", "[studio][
 		// the pointer moves away.
 		fingers = studio::StepTouchDrag(drag, true, true, glm::vec2{100.0f, 100.0f});
 		REQUIRE(fingers.size() == 2);
-		CHECK(glm::distance(fingers[0].Position, fingers[1].Position) == Catch::Approx(studio::PINCH_START_SPAN));
+		CHECK(
+			glm::distance(fingers[0].Position, fingers[1].Position) == Catch::Approx(studio::PINCH_START_SPAN)
+		);
 		fingers = studio::StepTouchDrag(drag, true, false, glm::vec2{120.0f, 100.0f});
 		REQUIRE(fingers.size() == 2);
 		CHECK(fingers[0].Id == 1);

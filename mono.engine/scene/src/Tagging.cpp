@@ -52,7 +52,9 @@ namespace engine::scene {
 		if (Changes.size() >= CHANGE_CAPACITY) {
 			// Half at a time, so a busy world does not shift the whole log on
 			// every edit. A reader that fell this far behind misses the oldest.
-			Changes.erase(Changes.begin(), Changes.begin() + static_cast<std::ptrdiff_t>(CHANGE_CAPACITY / 2));
+			Changes.erase(
+				Changes.begin(), Changes.begin() + static_cast<std::ptrdiff_t>(CHANGE_CAPACITY / 2)
+			);
 		}
 		Changes.push_back(TagChange{NextChange++, kind, instance, tag});
 	}

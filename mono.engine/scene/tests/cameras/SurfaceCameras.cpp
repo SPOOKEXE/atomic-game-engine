@@ -29,7 +29,10 @@ TEST_CASE("a face normal is Roblox's, including which way front points", "[scene
 	CHECK(NormalOf(NormalId::Bottom) == Vector3{0.0f, -1.0f, 0.0f});
 }
 
-TEST_CASE("aiming mirrors the camera through the face it is parented to, and slots the pane", "[scene][surfacecameras]") {
+TEST_CASE(
+	"aiming mirrors the camera through the face it is parented to, and slots the pane",
+	"[scene][surfacecameras]"
+) {
 	{
 		Mirror mirror;
 		// Requiring `Surface` to be set by hand as well as parenting the camera
@@ -72,7 +75,9 @@ TEST_CASE("aiming mirrors the camera through the face it is parented to, and slo
 		// follows the part's own axis. The eye is in front of the turned face
 		// at x = -20; the face is at x = -0.2, so the reflection lands at
 		// -20 + 2 * 19.8, and nothing moves along Z.
-		Mirror mirror(NormalId::Front, CFrame(Vector3::Zero, CFrame::Angles(0.0f, 1.5707963f, 0.0f).Rotation()));
+		Mirror mirror(
+			NormalId::Front, CFrame(Vector3::Zero, CFrame::Angles(0.0f, 1.5707963f, 0.0f).Rotation())
+		);
 		mirror.World.GetMutable<Transform>(mirror.Eye)->Frame = CFrame(Vector3{-20.0f, 0.0f, 0.0f});
 		REQUIRE(AimSurfaceCameras(mirror.World) == 1);
 		CHECK_THAT(mirror.Placed().X, Catch::Matchers::WithinAbs(19.6f, TOLERANCE));
@@ -610,7 +615,9 @@ TEST_CASE(
 	CHECK_THAT(square->Left + square->Right, Catch::Matchers::WithinAbs(0.0f, TOLERANCE));
 }
 
-TEST_CASE("a pane edge-on to the viewer draws nothing, and one just clear stays finite", "[scene][surfacecameras]") {
+TEST_CASE(
+	"a pane edge-on to the viewer draws nothing, and one just clear stays finite", "[scene][surfacecameras]"
+) {
 	{
 		// A viewer in the glass sees a pane that subtends no pixels, and `tan`
 		// answers the half-turn reflection with infinity, so there is no
@@ -635,7 +642,9 @@ TEST_CASE("a pane edge-on to the viewer draws nothing, and one just clear stays 
 	}
 }
 
-TEST_CASE("a pane holds its slot while aimed and releases it when its camera goes", "[scene][surfacecameras]") {
+TEST_CASE(
+	"a pane holds its slot while aimed and releases it when its camera goes", "[scene][surfacecameras]"
+) {
 	{
 		// A pane still aimed at survives every frame. A sweep that cleared on
 		// "this pane holds a slot" alone would blank every working mirror.
@@ -681,7 +690,10 @@ TEST_CASE("a pane holds its slot while aimed and releases it when its camera goe
 	}
 }
 
-TEST_CASE("the face marker lies on the face the camera projects off, and only when it has one", "[scene][surfacecameras]") {
+TEST_CASE(
+	"the face marker lies on the face the camera projects off, and only when it has one",
+	"[scene][surfacecameras]"
+) {
 	Mirror mirror;
 
 	std::vector<engine::scene::DrawInstance> list;

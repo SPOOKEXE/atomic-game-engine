@@ -85,7 +85,8 @@ namespace engine::deform {
 	// A lattice tissue region's nodes, each where it rests in the region's
 	// frame (its bone's, or the part's), in the order SetTissueRestOffsets
 	// takes them. Nullopt when `tissue` is not on lattices or has no such region.
-	std::optional<std::vector<Vector3>> TissueLatticeNodes(const ecs::Store &store, ecs::Entity tissue, size_t region);
+	std::optional<std::vector<Vector3>>
+	TissueLatticeNodes(const ecs::Store &store, ecs::Entity tissue, size_t region);
 
 	// Sets a lattice tissue region's rest offsets for gravity along
 	// `direction` (in the region's frame): one per node, added to where each
@@ -93,7 +94,11 @@ namespace engine::deform {
 	// directions a region; a direction already set is replaced. Kept when the
 	// tissue rebuilds. False when the counts do not match.
 	bool SetTissueRestOffsets(
-		ecs::Store &store, ecs::Entity tissue, size_t region, const Vector3 &direction, std::vector<Vector3> offsets
+		ecs::Store &store,
+		ecs::Entity tissue,
+		size_t region,
+		const Vector3 &direction,
+		std::vector<Vector3> offsets
 	);
 
 	// How many surface edges have torn.

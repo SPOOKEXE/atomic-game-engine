@@ -37,7 +37,9 @@ namespace {
 	}
 }
 
-TEST_CASE("the javascript adapter opens a runtime on its own and builds into the world it was handed", "[scriptjs]") {
+TEST_CASE(
+	"the javascript adapter opens a runtime on its own and builds into the world it was handed", "[scriptjs]"
+) {
 	// The javascript adapter opens a runtime on its own.
 	{
 		RegisterClasses();

@@ -52,17 +52,22 @@ namespace {
 		uint64_t Tick = 0;
 
 		explicit Net(const replication::AuthoritySettings &settings = {}) : Authority(settings) {
-			static const auto marker = ecs::Components::Register<Marker>("replication_attribute_delta.Marker");
+			static const auto marker =
+				ecs::Components::Register<Marker>("replication_attribute_delta.Marker");
 			(void)marker;
 			ecs::RegisterAttributeComponents();
 			Authority.Replicate(core::Name("replication_attribute_delta.Marker"));
-			Authority.Replicate(core::Name("ecs.AttributeTable"), replication::ChangeDetection::Observed, true);
-			Authority.SetInterest([this](replication::ClientId client, ecs::Entity entity, const ecs::Store &) {
-				if (!Sees) return true;
-				for (const auto &peer : Peers)
-					if (peer->Id == client) return Sees(*peer, entity);
-				return true;
-			});
+			Authority.Replicate(
+				core::Name("ecs.AttributeTable"), replication::ChangeDetection::Observed, true
+			);
+			Authority.SetInterest(
+				[this](replication::ClientId client, ecs::Entity entity, const ecs::Store &) {
+					if (!Sees) return true;
+					for (const auto &peer : Peers)
+						if (peer->Id == client) return Sees(*peer, entity);
+					return true;
+				}
+			);
 		}
 
 		Peer &Join() {
@@ -86,12 +91,15 @@ namespace {
 			Authority.Publish(Server, ++Tick);
 			for (const auto &peer : Peers) {
 				for (const auto &message : Authority.Outgoing(peer->Id)) {
-					const auto kind = replication::PeekMessageKind(message).value_or(replication::MessageKind::User);
+					const auto kind =
+						replication::PeekMessageKind(message).value_or(replication::MessageKind::User);
 					const Fate chosen = fate ? fate(*peer, kind) : Fate::Deliver;
 					if (chosen == Fate::Hold) peer->Held.push_back(message);
 					if (chosen != Fate::Deliver) continue;
 					const auto status = peer->Replica.Receive(peer->Store, message);
-					REQUIRE((status == replication::ApplyStatus::Ok || status == replication::ApplyStatus::Stale));
+					REQUIRE(
+						(status == replication::ApplyStatus::Ok || status == replication::ApplyStatus::Stale)
+					);
 				}
 				const auto acknowledgement = peer->Replica.Acknowledge();
 				if (!acknowledgement.empty() && !(ackLost && ackLost(*peer)))
@@ -109,7 +117,9 @@ namespace {
 		void Release(Peer &peer) {
 			for (auto at = peer.Held.rbegin(); at != peer.Held.rend(); ++at) {
 				const auto status = peer.Replica.Receive(peer.Store, *at);
-				REQUIRE((status == replication::ApplyStatus::Ok || status == replication::ApplyStatus::Stale));
+				REQUIRE(
+					(status == replication::ApplyStatus::Ok || status == replication::ApplyStatus::Stale)
+				);
 			}
 			peer.Held.clear();
 		}
@@ -134,7 +144,8 @@ namespace {
 	std::vector<std::byte> Encoded(const ecs::Store &store, const std::vector<ecs::Entity> &entities) {
 		const auto selected = ecs::SelectAttributes(store, entities);
 		core::ByteWriter writer;
-		ecs::Components::Describe(ecs::Components::Assigned<ecs::AttributeTable>()).Write(writer, &selected, 1);
+		ecs::Components::Describe(ecs::Components::Assigned<ecs::AttributeTable>())
+			.Write(writer, &selected, 1);
 		return writer.TakeBytes();
 	}
 
@@ -202,7 +213,9 @@ TEST_CASE("attribute changes cross per instance and cost what changed", "[replic
 	CHECK(Count(net, peer).Entries == 0);
 }
 
-TEST_CASE("attribute entries converge under loss, lost acknowledgements and reordering", "[replication][attributes]") {
+TEST_CASE(
+	"attribute entries converge under loss, lost acknowledgements and reordering", "[replication][attributes]"
+) {
 	Net net;
 	std::vector<ecs::Entity> parts;
 	for (int index = 0; index < 40; ++index) {
@@ -218,16 +231,22 @@ TEST_CASE("attribute entries converge under loss, lost acknowledgements and reor
 	// and acknowledgements are lost.
 	for (int round = 0; round < 60; ++round) {
 		for (size_t index = 0; index < parts.size(); index += 3)
-			REQUIRE(ecs::SetAttribute(net.Server, parts[index], core::Name("Phase"), Number(round * 100.0 + index)));
+			REQUIRE(
+				ecs::SetAttribute(
+					net.Server, parts[index], core::Name("Phase"), Number(round * 100.0 + index)
+				)
+			);
 		const auto &flip = parts[static_cast<size_t>(round) % parts.size()];
 		if (round % 2 == 0)
 			REQUIRE(ecs::SetAttribute(net.Server, flip, core::Name("Phase"), Text("now text")));
-		REQUIRE(ecs::SetAttribute(
-			net.Server,
-			parts[static_cast<size_t>(round * 7) % parts.size()],
-			core::Name("Extra"),
-			round % 3 == 0 ? ecs::AttributeValue{} : Number(round)
-		));
+		REQUIRE(
+			ecs::SetAttribute(
+				net.Server,
+				parts[static_cast<size_t>(round * 7) % parts.size()],
+				core::Name("Extra"),
+				round % 3 == 0 ? ecs::AttributeValue{} : Number(round)
+			)
+		);
 		net.Step(
 			[round](const Peer &, replication::MessageKind kind) {
 				if (kind != replication::MessageKind::Delta) return Fate::Deliver;
@@ -253,7 +272,11 @@ TEST_CASE("a client joining later gets the table whole and changes after", "[rep
 	}
 	auto &first = net.Join();
 	for (int round = 0; round < 40; ++round) {
-		REQUIRE(ecs::SetAttribute(net.Server, parts[static_cast<size_t>(round)], core::Name("Phase"), Number(-round)));
+		REQUIRE(
+			ecs::SetAttribute(
+				net.Server, parts[static_cast<size_t>(round)], core::Name("Phase"), Number(-round)
+			)
+		);
 		net.Step();
 	}
 	REQUIRE(first.Replica.Joined());
@@ -261,8 +284,13 @@ TEST_CASE("a client joining later gets the table whole and changes after", "[rep
 	// The second client joins while values keep changing under it.
 	auto &second = net.Join();
 	for (int round = 0; round < 40; ++round) {
-		REQUIRE(ecs::SetAttribute(net.Server, parts[static_cast<size_t>(round)], core::Name("Phase"), Number(round * 3)));
-		if (round == 10) REQUIRE(ecs::SetAttribute(net.Server, parts[0], core::Name("Phase"), ecs::AttributeValue{}));
+		REQUIRE(
+			ecs::SetAttribute(
+				net.Server, parts[static_cast<size_t>(round)], core::Name("Phase"), Number(round * 3)
+			)
+		);
+		if (round == 10)
+			REQUIRE(ecs::SetAttribute(net.Server, parts[0], core::Name("Phase"), ecs::AttributeValue{}));
 		net.Step();
 	}
 	net.Steps(20);
@@ -303,7 +331,9 @@ TEST_CASE("an instance re-entering a client's view gets its row whole", "[replic
 	CHECK_FALSE(ecs::GetAttribute(peer.Store, hidden, core::Name("Dropped"), read));
 }
 
-TEST_CASE("attribute removals, type changes and an emptied table reach the client", "[replication][attributes]") {
+TEST_CASE(
+	"attribute removals, type changes and an emptied table reach the client", "[replication][attributes]"
+) {
 	Net net;
 	const auto part = net.Make();
 	const std::vector<ecs::Entity> parts{part};
@@ -326,7 +356,9 @@ TEST_CASE("attribute removals, type changes and an emptied table reach the clien
 
 	// A replaced table voids every revision the client was measured against.
 	ecs::AttributeTable replacement;
-	replacement.Write(static_cast<uint32_t>(part.Id), core::Name("Other").Id(), Number(9), replacement.TakeRevision());
+	replacement.Write(
+		static_cast<uint32_t>(part.Id), core::Name("Other").Id(), Number(9), replacement.TakeRevision()
+	);
 	net.Server.SetResource(replacement);
 	net.Steps(3);
 	CHECK(Agrees(net, peer, parts));
@@ -379,7 +411,9 @@ TEST_CASE("an attribute row no message can hold arrives in an overlay", "[replic
 // Becoming client-local, itself or through an ancestor, is leaving the
 // client's view: the replica forgets the instance and keeps what it last held,
 // attributes as much as components, and the row comes back whole.
-TEST_CASE("an instance that becomes client-local leaves the client like its components", "[replication][attributes]") {
+TEST_CASE(
+	"an instance that becomes client-local leaves the client like its components", "[replication][attributes]"
+) {
 	Net net;
 	const auto folder =
 		ecs::Classes::Register("ReplicationAttributeLocalFolder", ecs::Classes::RegisterInstanceRoot(), {});

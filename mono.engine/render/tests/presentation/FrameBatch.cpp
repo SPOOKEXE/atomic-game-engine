@@ -72,7 +72,8 @@ TEST_CASE("FrameBatch submits, refuses, settles failures and recovers on one dev
 		CHECK_FALSE(fixture.Render.Visibility().Valid);
 
 		const render::FrameBatchResult recovered =
-			render::FrameBatch(fixture.Render).Run(std::span(views).last(1), overlay, nullptr, false, nullptr);
+			render::FrameBatch(fixture.Render)
+				.Run(std::span(views).last(1), overlay, nullptr, false, nullptr);
 		CHECK(recovered.Outcome == render::FrameBatchOutcome::Submitted);
 		CHECK(recovered.Frame.Submitted);
 	}
@@ -101,7 +102,8 @@ TEST_CASE("FrameBatch submits, refuses, settles failures and recovers on one dev
 			render::FrameBatch(fixture.Render).Run(views, overlay, nullptr, false, nullptr);
 		CHECK(skipped.Outcome == render::FrameBatchOutcome::SkippedBeforeAcquisition);
 		CHECK_FALSE(skipped.Frame.Submitted);
-		const render::FrameBatchTestSnapshot skippedState = render::FrameBatch::SnapshotForTests(fixture.Render);
+		const render::FrameBatchTestSnapshot skippedState =
+			render::FrameBatch::SnapshotForTests(fixture.Render);
 		CHECK_FALSE(skippedState.Active);
 		CHECK_FALSE(skippedState.CommandOwned);
 		CHECK_FALSE(skippedState.VisibilityValid);
@@ -132,7 +134,8 @@ TEST_CASE("FrameBatch submits, refuses, settles failures and recovers on one dev
 			render::FrameBatch(fixture.Render).Run(views, overlay, nullptr, false, nullptr);
 		CHECK(failed.Outcome == render::FrameBatchOutcome::SubmittedAfterViewFailure);
 		CHECK(failed.Frame.Submitted);
-		const render::FrameBatchTestSnapshot failedState = render::FrameBatch::SnapshotForTests(fixture.Render);
+		const render::FrameBatchTestSnapshot failedState =
+			render::FrameBatch::SnapshotForTests(fixture.Render);
 		CHECK_FALSE(failedState.Active);
 		CHECK_FALSE(failedState.CommandOwned);
 		CHECK_FALSE(failedState.VisibilityValid);
@@ -141,7 +144,8 @@ TEST_CASE("FrameBatch submits, refuses, settles failures and recovers on one dev
 
 		render::test_support::SetFrameBatchFailureBeforeGroupForTests(std::nullopt);
 		const render::FrameBatchResult recovered =
-			render::FrameBatch(fixture.Render).Run(std::span(views).first(1), overlay, nullptr, false, nullptr);
+			render::FrameBatch(fixture.Render)
+				.Run(std::span(views).first(1), overlay, nullptr, false, nullptr);
 		CHECK(recovered.Outcome == render::FrameBatchOutcome::Submitted);
 		CHECK(recovered.Frame.Submitted);
 		const render::FrameBatchTestSnapshot recoveredState =
@@ -165,9 +169,11 @@ TEST_CASE("FrameBatch submits, refuses, settles failures and recovers on one dev
 		views[0].Lighting.Ambient = {0.9f, 0.8f, 0.7f};
 
 		const render::FrameBatchResult initial =
-			render::FrameBatch(fixture.Render).Run(std::span(views).first(1), overlay, nullptr, false, nullptr);
+			render::FrameBatch(fixture.Render)
+				.Run(std::span(views).first(1), overlay, nullptr, false, nullptr);
 		REQUIRE(initial.Outcome == render::FrameBatchOutcome::Submitted);
-		const render::FrameBatchTestSnapshot beforeFailure = render::FrameBatch::SnapshotForTests(fixture.Render);
+		const render::FrameBatchTestSnapshot beforeFailure =
+			render::FrameBatch::SnapshotForTests(fixture.Render);
 		CHECK(beforeFailure.ReadyHistoryTargets > 0);
 
 		const auto pipeline = fixture.Render.ResolvePipelineIdentity({});
@@ -197,7 +203,8 @@ TEST_CASE("FrameBatch submits, refuses, settles failures and recovers on one dev
 		CHECK(failed.Outcome == render::FrameBatchOutcome::SubmittedAfterViewFailure);
 		CHECK(failed.Frame.Submitted);
 		CHECK_FALSE(fixture.Render.Visibility().Valid);
-		const render::FrameBatchTestSnapshot failedState = render::FrameBatch::SnapshotForTests(fixture.Render);
+		const render::FrameBatchTestSnapshot failedState =
+			render::FrameBatch::SnapshotForTests(fixture.Render);
 		CHECK_FALSE(failedState.Active);
 		CHECK_FALSE(failedState.CommandOwned);
 		CHECK_FALSE(failedState.VisibilityValid);
@@ -213,7 +220,8 @@ TEST_CASE("FrameBatch submits, refuses, settles failures and recovers on one dev
 
 		render::test_support::SetFrameBatchFailureBeforeGroupForTests(std::nullopt);
 		const render::FrameBatchResult recovered =
-			render::FrameBatch(fixture.Render).Run(std::span(views).first(1), overlay, nullptr, false, nullptr);
+			render::FrameBatch(fixture.Render)
+				.Run(std::span(views).first(1), overlay, nullptr, false, nullptr);
 		CHECK(recovered.Outcome == render::FrameBatchOutcome::Submitted);
 		CHECK(recovered.Frame.Submitted);
 		CHECK(
@@ -244,7 +252,8 @@ TEST_CASE("FrameBatch submits, refuses, settles failures and recovers on one dev
 		const render::FrameBatchResult initial =
 			render::FrameBatch(fixture.Render).Run(views, overlay, nullptr, false, nullptr);
 		REQUIRE(initial.Outcome == render::FrameBatchOutcome::Submitted);
-		const render::FrameBatchTestSnapshot beforeFailure = render::FrameBatch::SnapshotForTests(fixture.Render);
+		const render::FrameBatchTestSnapshot beforeFailure =
+			render::FrameBatch::SnapshotForTests(fixture.Render);
 		CHECK(beforeFailure.ReadyHistoryTargets > 0);
 
 		const auto pipeline = fixture.Render.ResolvePipelineIdentity({});
@@ -273,7 +282,8 @@ TEST_CASE("FrameBatch submits, refuses, settles failures and recovers on one dev
 			render::FrameBatch(fixture.Render).Run(views, overlay, nullptr, false, nullptr);
 		CHECK(failed.Outcome == render::FrameBatchOutcome::Aborted);
 		CHECK_FALSE(failed.Frame.Submitted);
-		const render::FrameBatchTestSnapshot failedState = render::FrameBatch::SnapshotForTests(fixture.Render);
+		const render::FrameBatchTestSnapshot failedState =
+			render::FrameBatch::SnapshotForTests(fixture.Render);
 		CHECK_FALSE(failedState.Active);
 		CHECK_FALSE(failedState.CommandOwned);
 		CHECK_FALSE(failedState.VisibilityValid);

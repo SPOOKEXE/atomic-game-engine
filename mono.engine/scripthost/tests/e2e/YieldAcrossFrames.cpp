@@ -101,7 +101,8 @@ namespace {
 				part.Name = 'Arrived';
 			});
 		)",
-		"note('tick' + tick()); if (!(time() > 0 && elapsedTime() === time())) throw new Error('time did not advance');",
+		"note('tick' + tick()); if (!(time() > 0 && elapsedTime() === time())) throw new Error('time did not "
+		"advance');",
 	};
 }
 

@@ -563,9 +563,7 @@ TEST_CASE("a flood of records cannot drop the scopes after it", "[framegraph]") 
 			FrameGraph::RecordNamed("binding", name, ProfileCategory::Script, 0.001f);
 		}
 	}
-	{
-		FrameGraph::Scope cloth("deform.cloth", ProfileCategory::Simulation);
-	}
+	{ FrameGraph::Scope cloth("deform.cloth", ProfileCategory::Simulation); }
 	FrameGraph::EndFrame();
 
 	const auto &spans = FrameGraph::Spans();

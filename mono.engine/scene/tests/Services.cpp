@@ -226,7 +226,10 @@ TEST_CASE("world cameras stay local to their authority", "[scene][services][came
 	CHECK(accepted[2] == 0);
 }
 
-TEST_CASE("reinstalling services keeps a cleared current camera and replaces a destroyed one", "[scene][services][camera]") {
+TEST_CASE(
+	"reinstalling services keeps a cleared current camera and replaces a destroyed one",
+	"[scene][services][camera]"
+) {
 	services_test::Ready();
 	Store store("services.camera.reinstall");
 	const Entity workspace = InstallServices(store);
@@ -1223,7 +1226,10 @@ TEST_CASE("only ReplicatedFirst is replicated first", "[scene][services]") {
 	CHECK(engine::scene::InReplicatedFirst(store, deep));
 }
 
-TEST_CASE("an author may not destroy or reparent a fixture, and may remove anything else", "[scene][services][fixture]") {
+TEST_CASE(
+	"an author may not destroy or reparent a fixture, and may remove anything else",
+	"[scene][services][fixture]"
+) {
 	// A world with no `Workspace` turns every `game:GetService` into a runtime
 	// error a long way from the delete that caused it, so the authored doors
 	// refuse a fixture. The guard is narrow: a part is not a fixture.

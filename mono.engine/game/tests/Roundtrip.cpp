@@ -816,7 +816,10 @@ TEST_CASE("a universe of worlds survives a save and a load", "[game][roundtrip]"
 	std::filesystem::remove(path);
 }
 
-TEST_CASE("workspace surface budgets survive a game save and a snapshot, and refuse negative reads", "[game][roundtrip][surfacebudget]") {
+TEST_CASE(
+	"workspace surface budgets survive a game save and a snapshot, and refuse negative reads",
+	"[game][roundtrip][surfacebudget]"
+) {
 	// Workspace surface budgets survive a game save and load.
 	{
 		RegisterEverything();
@@ -1032,7 +1035,9 @@ TEST_CASE("recursive universe discovery is ordered and does not walk links", "[g
 	std::filesystem::remove_all(outside);
 }
 
-TEST_CASE("a universe manifest cannot point a world or a DataStore outside its directory", "[game][roundtrip]") {
+TEST_CASE(
+	"a universe manifest cannot point a world or a DataStore outside its directory", "[game][roundtrip]"
+) {
 	// A universe world reference cannot escape its directory.
 	{
 		RegisterEverything();
@@ -1045,7 +1050,7 @@ TEST_CASE("a universe manifest cannot point a world or a DataStore outside its d
 <UniverseManifest format="1" name="Unsafe" recursive="false">
 	<WorldFile path="../outside.aworld" />
 </UniverseManifest>
-)"	;
+)";
 		}
 
 		Universe loaded;
@@ -1071,7 +1076,7 @@ TEST_CASE("a universe manifest cannot point a world or a DataStore outside its d
 <UniverseManifest format="1" name="Unsafe" recursive="false">
 	<DataStore backend="binary" path="../outside" />
 </UniverseManifest>
-)"	;
+)";
 		}
 
 		Universe loaded;
@@ -1487,7 +1492,10 @@ TEST_CASE("legacy viewer camera modes do not prevent loading", "[game][roundtrip
 	});
 }
 
-TEST_CASE("legacy Workspace terrain properties import onto Workspace.Terrain unless one is authored", "[game][roundtrip][terrain]") {
+TEST_CASE(
+	"legacy Workspace terrain properties import onto Workspace.Terrain unless one is authored",
+	"[game][roundtrip][terrain]"
+) {
 	// Legacy Workspace terrain properties import onto Workspace.Terrain.
 	{
 		RegisterEverything();
@@ -2262,7 +2270,9 @@ TEST_CASE("world document identities follow authored instances across a copy", "
 	CHECK(after.empty());
 }
 
-TEST_CASE("a world copies and renames in memory, keeping a renamed world's handle and place", "[game][roundtrip]") {
+TEST_CASE(
+	"a world copies and renames in memory, keeping a renamed world's handle and place", "[game][roundtrip]"
+) {
 	// A world copies and renames without touching a disk.
 	{
 		// **What the studio's Duplicate and Rename are made of.** Both are a write

@@ -416,7 +416,8 @@ TEST_CASE("clients sharing a publish receive only the attributes they see", "[re
 	const auto step = [&] {
 		link.Authority.Publish(link.Server, ++link.Tick);
 		for (const auto &[peer, store, replica] :
-			 {std::tuple{link.Peer, &link.Client, &link.Replica}, std::tuple{other, &otherStore, &otherReplica}}) {
+			 {std::tuple{link.Peer, &link.Client, &link.Replica},
+			  std::tuple{other, &otherStore, &otherReplica}}) {
 			for (const auto &message : link.Authority.Outgoing(peer))
 				REQUIRE(replica->Receive(*store, message) == replication::ApplyStatus::Ok);
 			const auto acknowledgement = replica->Acknowledge();
@@ -749,7 +750,9 @@ TEST_CASE("resource freshness survives reordered snapshot and delta channels", "
 	CHECK(received.String == value.String);
 }
 
-TEST_CASE("an oversized row applies while its parent's hierarchy row is still owed", "[replication][schema]") {
+TEST_CASE(
+	"an oversized row applies while its parent's hierarchy row is still owed", "[replication][schema]"
+) {
 	// The child's row needs a blob, and the delta carrying its parent's links
 	// is lost; no delta goes out while the blob is owed, so the blob has to
 	// carry that parent itself.
@@ -768,7 +771,9 @@ TEST_CASE("an oversized row applies while its parent's hierarchy row is still ow
 		},
 		16384
 	);
-	link.Authority.Replicate(core::Name("replication_dynamic.BulkValue"), replication::ChangeDetection::Observed);
+	link.Authority.Replicate(
+		core::Name("replication_dynamic.BulkValue"), replication::ChangeDetection::Observed
+	);
 	const auto folder =
 		ecs::Classes::Register("ReplicationOversizeParentFolder", ecs::Classes::RegisterInstanceRoot(), {});
 	for (const auto &component : replication::DefaultReplicatedComponents())

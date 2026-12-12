@@ -52,8 +52,8 @@
 
 #include "PluginImageGraph.hpp"
 #include "PluginSurfaceInternal.hpp"
-#include "ScriptEdits.hpp"
 #include "RenderPipelineDocumentAdapter.hpp"
+#include "ScriptEdits.hpp"
 #include "SourceEditor.hpp"
 
 #include <engine/core/Log.hpp>
@@ -1368,7 +1368,8 @@ namespace studio {
 				// recorded for the next waypoint to merge.
 				Owner.ScriptEdits.Flush(World, *log);
 				log->SetWaypoint(std::string(At(arguments, 0).AsText()));
-				if (CapturesEdits()) Owner.ScriptEdits.BeginWaypoints(*Owner.Universe, World, Plugin.World, *log);
+				if (CapturesEdits())
+					Owner.ScriptEdits.BeginWaypoints(*Owner.Universe, World, Plugin.World, *log);
 				return true;
 			}
 

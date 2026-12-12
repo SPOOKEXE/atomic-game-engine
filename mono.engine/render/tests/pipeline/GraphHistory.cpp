@@ -31,7 +31,10 @@ namespace {
 	}
 }
 
-TEST_CASE("graph history signatures are stable and change with camera, content and dimensions", "[render][graph-history]") {
+TEST_CASE(
+	"graph history signatures are stable and change with camera, content and dimensions",
+	"[render][graph-history]"
+) {
 	const CameraMatrices matrices = Matrices();
 	const uint64_t baseline = GraphHistorySignature(31, matrices, 640, 480);
 	CHECK(GraphHistorySignature(31, matrices, 640, 480) == baseline);
@@ -45,7 +48,8 @@ TEST_CASE("graph history signatures are stable and change with camera, content a
 }
 
 TEST_CASE(
-	"graph history reads follow radiance damage, direct producers and command ownership", "[render][graph-history]"
+	"graph history reads follow radiance damage, direct producers and command ownership",
+	"[render][graph-history]"
 ) {
 	// Radiance damage resets history reads; interface damage does not.
 	CHECK(GraphHistoryReadable(PresentationDamage{}));

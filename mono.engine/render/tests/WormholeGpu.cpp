@@ -618,7 +618,6 @@ TEST_CASE("a mouth's cube shows the sky and transparent parts beyond it", "[rend
 	CHECK(tinted.r / std::max(tinted.b, 1e-4f) > 1.15f * through.r / std::max(through.b, 1e-4f));
 }
 
-
 TEST_CASE(
 	"an object near the far mouth is seen through the lens where the reference march puts it",
 	"[render][gpu][wormhole][.]"

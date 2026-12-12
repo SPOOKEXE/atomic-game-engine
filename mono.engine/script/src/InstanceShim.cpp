@@ -147,7 +147,8 @@ namespace engine::script {
 					return std::hash<std::string_view>{}(text);
 				}
 			};
-			using Names = std::unordered_map<std::string, const ecs::PropertyDescriptor *, TextHash, std::equal_to<>>;
+			using Names =
+				std::unordered_map<std::string, const ecs::PropertyDescriptor *, TextHash, std::equal_to<>>;
 
 			uint64_t Revision = 0;
 			size_t Size = 0;

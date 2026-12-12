@@ -148,7 +148,8 @@ TEST_CASE(
 			const Defects found = DefectsOf(pixels);
 			worst.Garbage = std::max(worst.Garbage, found.Garbage);
 			worst.Black = std::max(worst.Black, found.Black);
-			if (frame % 30 == 0) bent = std::max(bent, MeanChange(pixels, flight.Render(eye, nullptr, false)));
+			if (frame % 30 == 0)
+				bent = std::max(bent, MeanChange(pixels, flight.Render(eye, nullptr, false)));
 			if (!previous.empty()) changes.push_back(MeanChange(pixels, previous));
 			previous = std::move(pixels);
 		}

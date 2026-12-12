@@ -804,7 +804,9 @@ TEST_CASE("an invisible part in the Workspace is not published", "[client][prese
 	});
 }
 
-TEST_CASE("a universe with a draw list saves and what a restore puts back is drawable", "[client][presentation]") {
+TEST_CASE(
+	"a universe with a draw list saves and what a restore puts back is drawable", "[client][presentation]"
+) {
 	// The studio's Stop, in a test: snapshot, change the world, restore, and
 	// ask whether the renderer would see anything. The instances coming back is
 	// half the answer and the half a tree view can show; the draw list being

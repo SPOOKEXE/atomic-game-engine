@@ -100,8 +100,8 @@ TEST_CASE("a name inside the root resolves and only a regular file exists", "[cd
 	REQUIRE(mesh.has_value());
 	CHECK(*mesh == fs::canonical(tree.Root / "meshes" / "rock.mesh"));
 
-	// A name that does not exist yet still resolves. May-it-be-served and is-it-there are different questions. Answering the
-	// first with the second would make an upload racy against its own manifest.
+	// A name that does not exist yet still resolves. May-it-be-served and is-it-there are different
+	// questions. Answering the first with the second would make an upload racy against its own manifest.
 	CHECK(root.Resolve("meshes/not-cooked-yet.mesh").has_value());
 	CHECK_FALSE(root.Exists("meshes/not-cooked-yet.mesh"));
 
@@ -223,7 +223,9 @@ namespace {
 	}
 }
 
-TEST_CASE("a mount and a served or refused resolve report to the frame graph", "[cdn][contentroot][framegraph]") {
+TEST_CASE(
+	"a mount and a served or refused resolve report to the frame graph", "[cdn][contentroot][framegraph]"
+) {
 	Tree tree;
 
 	const Collected mounting = Collect([&tree] { (void)cdn::ContentRoot::Mount(tree.Root); });

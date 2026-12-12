@@ -76,7 +76,8 @@ namespace studio {
 
 	ScriptEditCapture::~ScriptEditCapture() = default;
 
-	void ScriptEditCapture::Arm(engine::world::Universe &universe, Store &store, engine::world::WorldId world) {
+	void
+	ScriptEditCapture::Arm(engine::world::Universe &universe, Store &store, engine::world::WorldId world) {
 		if (Store_ == &store && World_ == world) return;
 		if (Armed()) Release(&universe);
 		Store_ = &store;
@@ -234,7 +235,8 @@ namespace studio {
 		row.Values.resize(properties.Captured.size());
 		for (size_t index = 0; index < properties.Captured.size(); ++index) {
 			const PropertyDescriptor &property = descriptors[properties.Captured[index]];
-			if (!engine::game::ReadProperty(store, instance, property, row.Values[index])) row.Values[index] = {};
+			if (!engine::game::ReadProperty(store, instance, property, row.Values[index]))
+				row.Values[index] = {};
 		}
 
 		for (const Name name : engine::ecs::AttributeNames(store, instance)) {
@@ -286,7 +288,8 @@ namespace studio {
 		const size_t count = engine::ecs::Components::Count();
 		for (size_t index = 0; index < count; ++index)
 			print.Components += store.ComponentMutationVersion(ComponentId(static_cast<uint32_t>(index)));
-		if (const auto *table = store.Resource<engine::ecs::AttributeTable>()) print.Attributes = table->NextRevision;
+		if (const auto *table = store.Resource<engine::ecs::AttributeTable>())
+			print.Attributes = table->NextRevision;
 		print.History = log.HistoryRevision();
 		// A resource property reads a world resource, which moves no version,
 		// so the few rows holding one are read here.
@@ -300,15 +303,15 @@ namespace studio {
 				if (property.Kind != PropertyKind::Resource) continue;
 				PropertyValue value;
 				if (!engine::game::ReadProperty(store, instance, property, value)) continue;
-				print.Resources = print.Resources * 31 + std::hash<std::string>{}(engine::game::FormatValue(value));
+				print.Resources =
+					print.Resources * 31 + std::hash<std::string>{}(engine::game::FormatValue(value));
 			}
 		}
 		return print;
 	}
 
-	void ScriptEditCapture::Record(
-		Store &store, CommandLog &log, const std::unordered_set<Entity> *valuesOf
-	) {
+	void
+	ScriptEditCapture::Record(Store &store, CommandLog &log, const std::unordered_set<Entity> *valuesOf) {
 		std::vector<Entity> order;
 		std::unordered_set<Entity> visited;
 		EachAuthored(store, [&](Entity instance) {
@@ -323,7 +326,8 @@ namespace studio {
 		for (const Entity instance : order) {
 			if (Rows.contains(instance)) continue;
 			created.insert(instance);
-			if (!created.contains(store.ParentOf(instance))) log.RecordCreate(store, World_, instance, Description());
+			if (!created.contains(store.ParentOf(instance)))
+				log.RecordCreate(store, World_, instance, Description());
 		}
 
 		for (const Entity instance : order) {
@@ -362,7 +366,8 @@ namespace studio {
 		Last = Take(store, log);
 	}
 
-	void ScriptEditCapture::RecordValues(CommandLog &log, Entity instance, const Row &before, const Row &after) {
+	void
+	ScriptEditCapture::RecordValues(CommandLog &log, Entity instance, const Row &before, const Row &after) {
 		const ClassProperties &properties = PropertiesOf(after.Class);
 		const auto &descriptors = engine::ecs::Classes::Describe(after.Class).Properties;
 		for (size_t index = 0; index < properties.Captured.size() && index < before.Values.size(); ++index) {
@@ -371,14 +376,14 @@ namespace studio {
 			// An unreadable side has nothing a write could put back.
 			if (was.Type == PropertyType::Opaque || now.Type == PropertyType::Opaque) continue;
 			if (engine::game::ValuesEqual(was, now)) continue;
-			log.RecordProperty(World_, instance, descriptors[properties.Captured[index]].Name, was, now, Description());
+			log.RecordProperty(
+				World_, instance, descriptors[properties.Captured[index]].Name, was, now, Description()
+			);
 		}
 
 		// Both lists are sorted by name, so one walk pairs them. A side
 		// without the name reads as `Opaque`, the absent attribute.
-		const auto byName = [](Name left, Name right) {
-			return left.Text() < right.Text();
-		};
+		const auto byName = [](Name left, Name right) { return left.Text() < right.Text(); };
 		const PropertyValue absent;
 		auto was = before.Attributes.begin();
 		auto now = after.Attributes.begin();
@@ -402,10 +407,12 @@ namespace studio {
 		auto held = before.Components.begin();
 		auto holds = after.Components.begin();
 		while (held != before.Components.end() || holds != after.Components.end()) {
-			const bool onlyBefore = holds == after.Components.end() ||
-									(held != before.Components.end() && held->first.Index < holds->first.Index);
-			const bool onlyAfter = held == before.Components.end() ||
-								   (holds != after.Components.end() && holds->first.Index < held->first.Index);
+			const bool onlyBefore =
+				holds == after.Components.end() ||
+				(held != before.Components.end() && held->first.Index < holds->first.Index);
+			const bool onlyAfter =
+				held == before.Components.end() ||
+				(holds != after.Components.end() && holds->first.Index < held->first.Index);
 			const ComponentId component = onlyBefore ? held->first : holds->first;
 			const Name name = engine::ecs::Components::Describe(component).Name;
 			if (onlyBefore) {
@@ -450,8 +457,8 @@ namespace studio {
 
 	ScriptEditWindow::ScriptEditWindow(Editor &editor) : Owner(editor) {
 		ScriptEditCapture &capture = Owner.ScriptEdits;
-		if (!capture.EnterWindow() || !capture.Armed() || Owner.Universe == nullptr || Owner.Commands == nullptr ||
-			Owner.Universe->TickInFlight())
+		if (!capture.EnterWindow() || !capture.Armed() || Owner.Universe == nullptr ||
+			Owner.Commands == nullptr || Owner.Universe->TickInFlight())
 			return;
 		CommandLog &log = *Owner.Commands;
 		(void)Owner.Universe->Enter(capture.World(), [&](Store &store) { capture.WindowOpened(store, log); });
@@ -459,14 +466,16 @@ namespace studio {
 
 	ScriptEditWindow::~ScriptEditWindow() {
 		ScriptEditCapture &capture = Owner.ScriptEdits;
-		if (!capture.LeaveWindow() || !capture.Armed() || Owner.Universe == nullptr || Owner.Commands == nullptr ||
-			Owner.Universe->TickInFlight())
+		if (!capture.LeaveWindow() || !capture.Armed() || Owner.Universe == nullptr ||
+			Owner.Commands == nullptr || Owner.Universe->TickInFlight())
 			return;
 		CommandLog &log = *Owner.Commands;
 		// Recording allocates, and a destructor must not throw. The window's
 		// writes stay in the scene and the next comparison records them.
 		try {
-			(void)Owner.Universe->Enter(capture.World(), [&](Store &store) { capture.WindowClosed(store, log); });
+			(void)Owner.Universe->Enter(capture.World(), [&](Store &store) {
+				capture.WindowClosed(store, log);
+			});
 		} catch (const std::exception &error) {
 			ENGINE_ERROR("could not record a plugin's edits: {}", error.what());
 		}

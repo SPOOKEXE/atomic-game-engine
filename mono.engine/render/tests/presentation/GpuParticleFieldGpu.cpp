@@ -199,7 +199,8 @@ TEST_CASE(
 		red.GpuParticles->Field.Styles[0].Colour = {1.0f, 0.0f, 0.0f};
 		red.GpuParticles->Field.Styles[0].Alpha = 0.8f;
 		red.GpuParticles->Field.Styles[0].Size = 3.0f;
-		const render::FrameResult redFrame = fixture.Render.Render(std::span(&red, 1), overlay, nullptr, false);
+		const render::FrameResult redFrame =
+			fixture.Render.Render(std::span(&red, 1), overlay, nullptr, false);
 		CHECK(redFrame.ParticlesDrawn > 0);
 		const CapturedImage redImage = CaptureResource(
 			fixture.Render,
@@ -292,7 +293,8 @@ TEST_CASE(
 		for (size_t index = 0; index < assembled.ContentPrograms.size(); ++index) {
 			const auto compiled = compiler.Compile(
 				assembled.ContentPrograms[index],
-				render::IsContentCompute(index) ? render::ShaderStage::Compute : render::ShaderStage::Fragment,
+				render::IsContentCompute(index) ? render::ShaderStage::Compute
+												: render::ShaderStage::Fragment,
 				"field.blue"
 			);
 			INFO(compiled.Error);

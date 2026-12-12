@@ -326,7 +326,9 @@ namespace engine::physics {
 					// region.
 					const size_t offset = static_cast<size_t>((budget.WindowTurn * perRegion) % count);
 					const size_t last = offset + static_cast<size_t>(perRegion);
-					const auto at = [begin](size_t rank) { return begin + static_cast<std::ptrdiff_t>(rank); };
+					const auto at = [begin](size_t rank) {
+						return begin + static_cast<std::ptrdiff_t>(rank);
+					};
 					if (last <= count) {
 						std::nth_element(begin, at(offset), end);
 						std::nth_element(at(offset), at(last), end);

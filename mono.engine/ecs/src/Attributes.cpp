@@ -48,7 +48,8 @@ namespace engine::ecs {
 		// @return `false` for a type a slot holds whole. Every enumerator is
 		//         listed, so a new type is a compile warning here rather than a
 		//         value silently held in the wrong form.
-		template <class Value, class Visit> bool VisitSmallField(Value &value, PropertyType type, Visit &&visit) {
+		template <class Value, class Visit>
+		bool VisitSmallField(Value &value, PropertyType type, Visit &&visit) {
 			switch (type) {
 			case PropertyType::Bool:
 				visit(value.Bool);
@@ -161,9 +162,7 @@ namespace engine::ecs {
 			}
 			return;
 		}
-		VisitSmallField(out, Type, [this](auto &field) {
-			std::memcpy(&field, Small.data(), sizeof(field));
-		});
+		VisitSmallField(out, Type, [this](auto &field) { std::memcpy(&field, Small.data(), sizeof(field)); });
 		out.Type = Type;
 	}
 
@@ -175,7 +174,8 @@ namespace engine::ecs {
 
 	AttributeTable::AttributeTable(AttributeTable &&other) noexcept
 		: NextRevision(other.NextRevision), rows(std::move(other.rows)), index(std::move(other.index)),
-		  values(other.values), journal(std::move(other.journal)), stamp(other.stamp), journalId(NewJournalId()) {
+		  values(other.values), journal(std::move(other.journal)), stamp(other.stamp),
+		  journalId(NewJournalId()) {
 		other.Clear();
 	}
 
@@ -275,7 +275,8 @@ namespace engine::ecs {
 		return rows.back();
 	}
 
-	void AttributeTable::Write(uint32_t entity, uint32_t name, const AttributeValue &value, uint64_t revision) {
+	void
+	AttributeTable::Write(uint32_t entity, uint32_t name, const AttributeValue &value, uint64_t revision) {
 		AttributeRow &row = RowFor(entity);
 		AttributeSlot &slot = SlotIn(row, name);
 		const bool wasLive = slot.Live();
@@ -334,9 +335,11 @@ namespace engine::ecs {
 	}
 
 	void AttributeTable::ChangedSince(uint64_t cursor, std::vector<uint32_t> &out) const {
-		auto at = std::upper_bound(journal.begin(), journal.end(), cursor, [](uint64_t value, const Change &change) {
-			return value < change.Stamp;
-		});
+		auto at = std::upper_bound(
+			journal.begin(), journal.end(), cursor, [](uint64_t value, const Change &change) {
+				return value < change.Stamp;
+			}
+		);
 		for (; at != journal.end(); ++at) {
 			// Only a row's newest entry names it, so each row is listed once.
 			const AttributeRow *held = Find(at->Entity);
@@ -773,9 +776,14 @@ namespace engine::ecs {
 					for (const AttributeSlot &slot : row->Slots) {
 						if (slot.Live()) slots.push_back(&slot);
 					}
-					std::sort(slots.begin(), slots.end(), [](const AttributeSlot *left, const AttributeSlot *right) {
-						return core::Name::FromId(left->Name).Text() < core::Name::FromId(right->Name).Text();
-					});
+					std::sort(
+						slots.begin(),
+						slots.end(),
+						[](const AttributeSlot *left, const AttributeSlot *right) {
+							return core::Name::FromId(left->Name).Text() <
+								   core::Name::FromId(right->Name).Text();
+						}
+					);
 					for (const AttributeSlot *slot : slots) {
 						writer.WriteName(core::Name::FromId(slot->Name));
 						slot->Read(scratch);
@@ -851,7 +859,8 @@ namespace engine::ecs {
 			for (const AttributeSlot &slot : row.Slots) {
 				if (!slot.Live()) continue;
 				const AttributeSlot *old = previous.FindSlot(row.Entity, slot.Name);
-				const bool kept = old != nullptr && old->Revision != 0 && old->Live() && SameValue(*old, slot);
+				const bool kept =
+					old != nullptr && old->Revision != 0 && old->Live() && SameValue(*old, slot);
 				carried.push_back({row.Entity, slot.Name, kept ? old->Revision : 0});
 			}
 		}

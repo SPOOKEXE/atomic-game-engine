@@ -288,7 +288,9 @@ TEST_CASE("batched parallel slices cover a packed output exactly once across arc
 	Store store("test");
 
 	size_t calls = 0;
-	REQUIRE(store.EachBatchParallel<const Marker>([&calls](size_t, size_t, const Marker *) { calls++; }) == 0);
+	REQUIRE(store.EachBatchParallel<const Marker>([&calls](size_t, size_t, const Marker *) {
+		calls++;
+	}) == 0);
 	REQUIRE(calls == 0);
 
 	// Two tables, so `first` has to carry across the boundary rather than
@@ -314,14 +316,13 @@ TEST_CASE("batched parallel slices cover a packed output exactly once across arc
 		slot.store(0, std::memory_order_relaxed);
 	}
 	std::vector<float> output(WITH_MARKER + WITHOUT, -1.0f);
-	const size_t visited = store.EachBatchParallel<const Velocity>(
-		[&](size_t first, size_t rows, const Velocity *velocities) {
+	const size_t visited =
+		store.EachBatchParallel<const Velocity>([&](size_t first, size_t rows, const Velocity *velocities) {
 			for (size_t row = 0; row < rows; row++) {
 				writes[first + row].fetch_add(1, std::memory_order_relaxed);
 				output[first + row] = velocities[row].X;
 			}
-		}
-	);
+		});
 
 	REQUIRE(visited == WITH_MARKER + WITHOUT);
 	for (size_t index = 0; index < writes.size(); index++) {
@@ -388,4 +389,3 @@ TEST_CASE("batched parallel entities share the component row order", "[parallel]
 		REQUIRE(values[index] == static_cast<float>(index));
 	}
 }
-

@@ -558,7 +558,9 @@ namespace engine::render {
 			const glm::vec4 fog{State->FogColour.r, State->FogColour.g, State->FogColour.b, 1.0f};
 			SDL_PushGPUFragmentUniformData(Command, 0, &fog, sizeof(fog));
 			for (const SDL_Rect &cell : cleared) {
-				const SDL_GPUViewport viewport{float(cell.x), float(cell.y), float(cell.w), float(cell.h), 0, 1};
+				const SDL_GPUViewport viewport{
+					float(cell.x), float(cell.y), float(cell.w), float(cell.h), 0, 1
+				};
 				SDL_SetGPUViewport(pass, &viewport);
 				SDL_SetGPUScissor(pass, &cell);
 				SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
@@ -684,8 +686,9 @@ namespace engine::render {
 		});
 		constexpr size_t RIBBON_BATCH_VERTICES = size_t(1) << 18;
 		const size_t ribbonVertices = RibbonCount > 0 ? Request.RibbonVertices.size() : 0;
-		const size_t batchLimit = ribbonVertices > 0 ? std::max<size_t>(1, RIBBON_BATCH_VERTICES / ribbonVertices)
-													 : rootOrder.size();
+		const size_t batchLimit = ribbonVertices > 0
+									  ? std::max<size_t>(1, RIBBON_BATCH_VERTICES / ribbonVertices)
+									  : rootOrder.size();
 		static thread_local std::vector<effects::RibbonVertex> batchRibbons;
 		for (size_t begin = 0; begin < rootOrder.size();) {
 			const uint32_t page = pageOf(rootOrder[begin]);
@@ -698,11 +701,16 @@ namespace engine::render {
 				cleared.push_back({int(cell.X), int(cell.Y), int(entry.Width), int(entry.Height)});
 				if (ribbonVertices > 0) {
 					if (!effects::FaceRibbonVertices(
-							Request.RibbonVertices, Request.RibbonRuns, entry.Frame.Position, bank.CaptureRibbons
+							Request.RibbonVertices,
+							Request.RibbonRuns,
+							entry.Frame.Position,
+							bank.CaptureRibbons
 						)) {
 						return false;
 					}
-					batchRibbons.insert(batchRibbons.end(), bank.CaptureRibbons.begin(), bank.CaptureRibbons.end());
+					batchRibbons.insert(
+						batchRibbons.end(), bank.CaptureRibbons.begin(), bank.CaptureRibbons.end()
+					);
 				}
 				++end;
 			}

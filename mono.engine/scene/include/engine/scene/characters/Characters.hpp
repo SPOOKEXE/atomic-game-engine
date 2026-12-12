@@ -605,11 +605,10 @@ namespace engine::scene {
 	//
 	// **The first neutral `SpawnLocation` under `Workspace`, and otherwise the
 	// top of the highest solid part under a character's footprint at the world
-	// origin**, or the origin itself when nothing solid is there. This used to say that a spawn was a part *named*
-	// `SpawnLocation` and that inventing the class before teams existed would
-	// have been a class with a footnote. Teams exist - `Teams.hpp` - so the
-	// class does too, and the name still resolves: a plain `Part` wearing it is
-	// read as an enabled, neutral spawn, which is what keeps every scene in
+	// origin**, or the origin itself when nothing solid is there. This used to say that a spawn was a part
+	// *named* `SpawnLocation` and that inventing the class before teams existed would have been a class with
+	// a footnote. Teams exist - `Teams.hpp` - so the class does too, and the name still resolves: a plain
+	// `Part` wearing it is read as an enabled, neutral spawn, which is what keeps every scene in
 	// `mono.engine/examples` spawning people with nothing edited.
 	//
 	// The frame returned is *feet* height - the top face of the spawn part, so

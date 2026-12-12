@@ -104,15 +104,27 @@ TEST_CASE("MakeDrawInstance carries every authored map and lets a local fade win
 	visual.Transparency = 0.2f;
 	LocalTransparency local;
 	local.Value = 0.0f;
-	CHECK(MakeDrawInstance(transform.Frame, Bounds{}, visual, nullptr, nullptr, 41, &local, nullptr).Transparency == 0.2f);
+	CHECK(
+		MakeDrawInstance(transform.Frame, Bounds{}, visual, nullptr, nullptr, 41, &local, nullptr)
+			.Transparency == 0.2f
+	);
 	local.Value = 0.9f;
-	CHECK(MakeDrawInstance(transform.Frame, Bounds{}, visual, nullptr, nullptr, 41, &local, nullptr).Transparency == 0.9f);
-	CHECK(MakeDrawInstance(transform.Frame, Bounds{}, visual, nullptr, nullptr, 41, nullptr, nullptr).Transparency == 0.2f);
+	CHECK(
+		MakeDrawInstance(transform.Frame, Bounds{}, visual, nullptr, nullptr, 41, &local, nullptr)
+			.Transparency == 0.9f
+	);
+	CHECK(
+		MakeDrawInstance(transform.Frame, Bounds{}, visual, nullptr, nullptr, 41, nullptr, nullptr)
+			.Transparency == 0.2f
+	);
 }
 
 // --- ordering for the transparent pass --------------------------------------
 
-TEST_CASE("OrderForDrawing keeps opaque world order and sorts the blended tail from the eye", "[scene][drawinstance]") {
+TEST_CASE(
+	"OrderForDrawing keeps opaque world order and sorts the blended tail from the eye",
+	"[scene][drawinstance]"
+) {
 	std::vector<uint32_t> order;
 
 	// An opaque list comes out exactly as it went in, which is what makes a
@@ -312,7 +324,9 @@ TEST_CASE("the scene plan divides a view into the runs its passes draw", "[scene
 // A texture per mirror means a draw per mirror, so each surface index has to be
 // one contiguous run. A run that overlapped another would bind one surface's
 // texture and draw another's panes: a mirror showing the wrong room.
-TEST_CASE("mirrors are grouped by the surface they show, casters first in each run", "[scene][drawinstance]") {
+TEST_CASE(
+	"mirrors are grouped by the surface they show, casters first in each run", "[scene][drawinstance]"
+) {
 	std::vector<DrawInstance> instances(7);
 	for (DrawInstance &instance : instances) {
 		instance.CastShadow = true;
@@ -534,7 +548,11 @@ TEST_CASE("KeepLoaded draws only what has arrived, and an unnamed mesh always", 
 	const std::array<uint32_t, 4> marked{0, 2, 3, 99};
 	std::vector<uint32_t> retained{42};
 	engine::scene::KeepLoaded(
-		instances, [&loaded](const DrawInstance &row) { return row.Mesh == loaded; }, drawable, marked, &retained
+		instances,
+		[&loaded](const DrawInstance &row) { return row.Mesh == loaded; },
+		drawable,
+		marked,
+		&retained
 	);
 
 	// Which two survived, not only how many.

@@ -30,7 +30,7 @@ namespace engine::script {
 	};
 
 	class DepartedInstances {
-	public:
+	  public:
 		// Notes an instance that is leaving its parent.
 		void Record(ecs::Entity instance, DepartedInstance departed) {
 			Pending[instance.Id] = departed;
@@ -38,7 +38,8 @@ namespace engine::script {
 
 		// Starts a delivery: everything recorded so far stays readable until `Finish`.
 		void Begin() {
-			for (const auto &[id, departed] : Pending) Delivering[id] = departed;
+			for (const auto &[id, departed] : Pending)
+				Delivering[id] = departed;
 			Pending.clear();
 		}
 
@@ -49,13 +50,14 @@ namespace engine::script {
 
 		// The record, or null when the instance was not recorded.
 		const DepartedInstance *Find(ecs::Entity instance) const {
-			if (const auto pending = Pending.find(instance.Id); pending != Pending.end()) return &pending->second;
+			if (const auto pending = Pending.find(instance.Id); pending != Pending.end())
+				return &pending->second;
 			if (const auto delivering = Delivering.find(instance.Id); delivering != Delivering.end())
 				return &delivering->second;
 			return nullptr;
 		}
 
-	private:
+	  private:
 		std::unordered_map<uint64_t, DepartedInstance> Pending;
 		std::unordered_map<uint64_t, DepartedInstance> Delivering;
 	};

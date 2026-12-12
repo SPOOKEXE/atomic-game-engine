@@ -185,8 +185,9 @@ namespace studio {
 			cacheable = !Find.Property.empty() && canonical != root.Properties.end();
 			// A property read from the instance's class alone (`ClassName`)
 			// changes only with the class, which the fingerprint folds in.
-			const engine::ecs::ComponentSet *classOnly =
-				&engine::ecs::ComponentSet::Intern({engine::ecs::Components::Of<engine::ecs::InstanceClass>()});
+			const engine::ecs::ComponentSet *classOnly = &engine::ecs::ComponentSet::Intern(
+				{engine::ecs::Components::Of<engine::ecs::InstanceClass>()}
+			);
 			for (size_t index = 0; cacheable && index < Classes::Count(); ++index) {
 				const engine::ecs::ClassId klass{static_cast<uint32_t>(index)};
 				if (!Find.Class.empty() && (!wanted.IsValid() || !Classes::IsA(klass, wanted))) continue;

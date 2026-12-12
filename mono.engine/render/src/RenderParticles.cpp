@@ -1655,19 +1655,18 @@ namespace engine::render {
 		}
 		if (selectedPipeline == nullptr || ActiveParticleWorld == nullptr ||
 			ActiveParticleWorld->PreparedGroups.empty()) {
-			return layer == TransparentLayerPhase::None
-					   ? DrawGpuParticleField(
-							 command,
-							 pass,
-							 viewProjection,
-							 eye,
-							 triangles,
-							 particlesDrawn,
-							 lights,
-							 target,
-							 captureCorner
-						 )
-					   : 0;
+			return layer == TransparentLayerPhase::None ? DrawGpuParticleField(
+															  command,
+															  pass,
+															  viewProjection,
+															  eye,
+															  triangles,
+															  particlesDrawn,
+															  lights,
+															  target,
+															  captureCorner
+														  )
+														: 0;
 		}
 		ENGINE_PROFILE_CAT("draw particles", core::ProfileCategory::Render);
 		const auto &ParticleGroups = ActiveParticleWorld->PreparedGroups;

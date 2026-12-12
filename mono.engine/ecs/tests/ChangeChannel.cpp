@@ -715,4 +715,3 @@ TEST_CASE("MarkAllChanged reports every row holding one observed component", "[e
 	store.MarkAllChanged<Quiet>();
 	REQUIRE_FALSE(store.Changed<Quiet>(other));
 }
-

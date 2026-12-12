@@ -31,7 +31,9 @@ namespace {
 	}
 }
 
-TEST_CASE("a fire walks connections in the order they were made, honouring changes made during it", "[signals]") {
+TEST_CASE(
+	"a fire walks connections in the order they were made, honouring changes made during it", "[signals]"
+) {
 	// Connections fire in the order they were made.
 	{
 		// Insertion order and nothing else. A hash walk would make the sequence a
@@ -42,7 +44,9 @@ TEST_CASE("a fire walks connections in the order they were made, honouring chang
 			table.Connect(SignalKind::Heartbeat, NULL_ENTITY, reference);
 		}
 
-		CHECK(FiredOn(table, SignalKind::Heartbeat, NULL_ENTITY) == std::vector<CallbackRef>{10, 11, 12, 13, 14});
+		CHECK(
+			FiredOn(table, SignalKind::Heartbeat, NULL_ENTITY) == std::vector<CallbackRef>{10, 11, 12, 13, 14}
+		);
 	}
 
 	// A connection made during a fire does not fire in that pass.
@@ -162,7 +166,9 @@ TEST_CASE("a connection handle is never reused and reports whether it is connect
 	}
 }
 
-TEST_CASE("signals are per subject, walked in first-connection order, and dropped or cleared whole", "[signals]") {
+TEST_CASE(
+	"signals are per subject, walked in first-connection order, and dropped or cleared whole", "[signals]"
+) {
 	// Signals are per subject.
 	{
 		SignalTable table;
@@ -248,7 +254,10 @@ TEST_CASE("signals are per subject, walked in first-connection order, and droppe
 
 // --- the task queue ---------------------------------------------------------
 
-TEST_CASE("delayed tasks resume on their due tick, overdue ones at once, ties in scheduling order", "[signals][task]") {
+TEST_CASE(
+	"delayed tasks resume on their due tick, overdue ones at once, ties in scheduling order",
+	"[signals][task]"
+) {
 	// Waits resume on the tick they are due and not before.
 	{
 		TaskQueue queue;

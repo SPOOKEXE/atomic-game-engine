@@ -88,9 +88,8 @@ TEST_CASE("empty attribute resource writes retain predicted local state", "[repl
 	// The authority's attribute was removed by this write, so it takes one new
 	// revision a listener can hear; the predicted one is unchanged and keeps 71.
 	CHECK(written->NextRevision == (present ? (attributes ? 100 : 99) : 1));
-	const auto live = std::ranges::count_if(written->Rows(), [](const ecs::AttributeRow &row) {
-		return row.Live != 0;
-	});
+	const auto live =
+		std::ranges::count_if(written->Rows(), [](const ecs::AttributeRow &row) { return row.Live != 0; });
 	const auto revisionOf = [&](uint32_t entity) {
 		const auto *slot = written->FindSlot(entity, key.Id());
 		return slot == nullptr ? uint64_t{0} : slot->Revision;

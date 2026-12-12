@@ -1893,7 +1893,9 @@ namespace studio {
 		// The plugins that armed the script edit capture are going. What they
 		// wrote since its last comparison is recorded, then it stops watching.
 		if (ScriptEdits.Armed() && Universe != nullptr && Commands != nullptr && !Universe->TickInFlight()) {
-			(void)Universe->Enter(ScriptEdits.World(), [this](Store &store) { ScriptEdits.Flush(store, *Commands); });
+			(void)Universe->Enter(ScriptEdits.World(), [this](Store &store) {
+				ScriptEdits.Flush(store, *Commands);
+			});
 		}
 		ScriptEdits.Release(Universe.get());
 		// Every plugin holds a `Store &`. Stopping them before the discovery

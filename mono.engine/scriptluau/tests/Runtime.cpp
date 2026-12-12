@@ -91,7 +91,9 @@ namespace {
 	}
 }
 
-TEST_CASE("the luau adapter opens a runtime on its own and builds into the world it was handed", "[scriptluau]") {
+TEST_CASE(
+	"the luau adapter opens a runtime on its own and builds into the world it was handed", "[scriptluau]"
+) {
 	// The luau adapter opens a runtime on its own.
 	{
 		RegisterClasses();

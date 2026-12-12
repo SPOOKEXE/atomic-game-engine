@@ -66,4 +66,3 @@ TEST_CASE("the script clock drains updates at the world rate, above it and below
 		CHECK(*delta == Catch::Approx(1.0f / 60.0f));
 	}
 }
-

@@ -192,7 +192,9 @@ TEST_CASE("Arrived portal eye uses bound geometry or a completed foreign image")
 	CHECK(client::PortalArrivedEyeBlocked(true, false, 0));
 }
 
-TEST_CASE("Portal readiness holds image-only for each missing piece of evidence", "[client][portalreadiness]") {
+TEST_CASE(
+	"Portal readiness holds image-only for each missing piece of evidence", "[client][portalreadiness]"
+) {
 	SECTION("a stale same-tick sealed baseline hash") {
 		client::PortalReadinessController readiness(
 			{.EnterDistance = 4, .ExitDistance = 6, .CapacityBytes = 1024}
@@ -285,7 +287,9 @@ TEST_CASE("Portal readiness holds image-only for each missing piece of evidence"
 	}
 }
 
-TEST_CASE("Portal readiness keeps live geometry through the exit hysteresis band", "[client][portalreadiness]") {
+TEST_CASE(
+	"Portal readiness keeps live geometry through the exit hysteresis band", "[client][portalreadiness]"
+) {
 	client::PortalReadinessController readiness(
 		{.EnterDistance = 4, .ExitDistance = 6, .CapacityBytes = 1024}
 	);
@@ -362,10 +366,13 @@ TEST_CASE("Portal image producer stays on an admitted local route through handof
 	CHECK(client::PortalCaptureDestination(rendered, approach, successor) == rendered);
 }
 
-TEST_CASE("Portal readiness budgets both eyes and uploads against its capacity", "[client][portalreadiness]") {
+TEST_CASE(
+	"Portal readiness budgets both eyes and uploads against its capacity", "[client][portalreadiness]"
+) {
 	SECTION("both 1080p eyes and content uploads are accounted for") {
 		constexpr uint64_t MEBIBYTE = 1024u * 1024u;
-		const auto reservation = client::PortalReadinessReservation::ForRgba16fEyes(1920, 1080, 64 * MEBIBYTE);
+		const auto reservation =
+			client::PortalReadinessReservation::ForRgba16fEyes(1920, 1080, 64 * MEBIBYTE);
 		REQUIRE(reservation);
 		CHECK(reservation->DestinationEyeBytes == 1920ull * 1080ull * 8ull);
 		CHECK(reservation->ReturnEyeBytes == 1920ull * 1080ull * 8ull);
@@ -381,7 +388,8 @@ TEST_CASE("Portal readiness budgets both eyes and uploads against its capacity",
 
 	SECTION("the default budget admits a 4K eye pair and bounded uploads") {
 		constexpr uint64_t MEBIBYTE = 1024u * 1024u;
-		const auto reservation = client::PortalReadinessReservation::ForRgba16fEyes(3840, 2160, 256 * MEBIBYTE);
+		const auto reservation =
+			client::PortalReadinessReservation::ForRgba16fEyes(3840, 2160, 256 * MEBIBYTE);
 		REQUIRE(reservation);
 		REQUIRE(reservation->TotalBytes());
 		CHECK(*reservation->TotalBytes() < 512 * MEBIBYTE);
@@ -395,7 +403,8 @@ TEST_CASE("Portal readiness budgets both eyes and uploads against its capacity",
 
 	SECTION("a 4K crossing stays image-only when its configured budget is exhausted") {
 		constexpr uint64_t MEBIBYTE = 1024u * 1024u;
-		const auto reservation = client::PortalReadinessReservation::ForRgba16fEyes(3840, 2160, 256 * MEBIBYTE);
+		const auto reservation =
+			client::PortalReadinessReservation::ForRgba16fEyes(3840, 2160, 256 * MEBIBYTE);
 		REQUIRE(reservation);
 
 		client::PortalReadinessController readiness(

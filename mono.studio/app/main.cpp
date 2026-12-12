@@ -82,7 +82,9 @@ int main(int argc, char **argv) {
 		"PATH",
 		"With --rbxl-to-aworld of a Rojo project: a place imported first, code synced on top"
 	);
-	arguments.Value("output-world", "PATH", "Write --rbxl-to-aworld here (default: the source path with .aworld)");
+	arguments.Value(
+		"output-world", "PATH", "Write --rbxl-to-aworld here (default: the source path with .aworld)"
+	);
 	arguments.Value("config-root", "DIR", "Keep this run's Studio configuration in DIR");
 	arguments.Value("width", "PX", "Window width (default 1600)");
 	arguments.Value("height", "PX", "Window height (default 900)");
@@ -192,7 +194,8 @@ int main(int argc, char **argv) {
 	if (robloxSource) {
 		const auto output = arguments.Get("output-world");
 		const std::filesystem::path robloxDestination =
-			output ? std::filesystem::path(*output) : std::filesystem::path(*robloxSource).replace_extension(".aworld");
+			output ? std::filesystem::path(*output)
+				   : std::filesystem::path(*robloxSource).replace_extension(".aworld");
 		studio::RobloxAssetMappings assetMappings;
 		studio::RobloxClassMappings classMappings;
 		std::string error;

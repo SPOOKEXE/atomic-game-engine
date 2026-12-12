@@ -173,10 +173,12 @@ TEST_CASE("collected highlights list every covered instance once, sorted", "[gui
 	CHECK(indexOf(outside) == -1);
 	for (size_t index = 1; index < frame.Sources.size(); ++index)
 		CHECK(frame.Sources[index - 1].Source < frame.Sources[index].Source);
-	for (const HighlightSource &source : frame.Sources) CHECK(source.World == worldName);
+	for (const HighlightSource &source : frame.Sources)
+		CHECK(source.World == worldName);
 
 	// Past the limit, the later highlights are left out rather than shuffled in.
-	for (size_t index = 0; index < MAX_HIGHLIGHTS + 4; ++index) (void)world.Highlighted(outside);
+	for (size_t index = 0; index < MAX_HIGHLIGHTS + 4; ++index)
+		(void)world.Highlighted(outside);
 	CollectHighlights(world.Data, worldName, frame);
 	CHECK(frame.Styles.size() == MAX_HIGHLIGHTS);
 

@@ -83,4 +83,3 @@ TEST_CASE("faces have Roblox's names, ordinals and opposite unit normals", "[sce
 	CHECK(NormalOf(NormalId::Top) == -NormalOf(NormalId::Bottom));
 	CHECK(NormalOf(NormalId::Back) == -NormalOf(NormalId::Front));
 }
-

@@ -11,6 +11,8 @@
 //
 // @tier L13 · client
 
+#include "ScriptEdits.hpp"
+
 #include <engine/core/GpuTraffic.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/gui/Compile.hpp>
@@ -37,8 +39,6 @@
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/content/TextureCatalogue.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
-
-#include "ScriptEdits.hpp"
 
 #include <studio/Editor.hpp>
 #include <unordered_map>

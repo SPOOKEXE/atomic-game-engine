@@ -127,7 +127,9 @@ TEST_CASE("an unreadable map is nothing rather than a failure", "[script][source
 	CHECK_FALSE(LoadSourceMap(directory / "junk.js.map").has_value());
 }
 
-TEST_CASE("stack frames are rewritten to the source line only where a map covers them", "[script][sourcemap]") {
+TEST_CASE(
+	"stack frames are rewritten to the source line only where a map covers them", "[script][sourcemap]"
+) {
 	// Stack frames are rewritten only where a map exists.
 	{
 		const std::filesystem::path directory = Scratch("frames");

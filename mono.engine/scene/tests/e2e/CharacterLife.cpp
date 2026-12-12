@@ -50,7 +50,9 @@ namespace {
 	}
 }
 
-TEST_CASE("a player joins, spawns on the pad, dies, respawns refilled, and leaves", "[scene][e2e][characters]") {
+TEST_CASE(
+	"a player joins, spawns on the pad, dies, respawns refilled, and leaves", "[scene][e2e][characters]"
+) {
 	engine::scene::RegisterSceneClasses();
 	Store store("e2e.character-life");
 	const Entity workspace = engine::scene::InstallServices(store);
@@ -58,7 +60,8 @@ TEST_CASE("a player joins, spawns on the pad, dies, respawns refilled, and leave
 	store.SetResource(engine::scene::InputState{});
 	store.SetResource(engine::scene::ActiveCamera{store.CreateInstance(engine::scene::CameraClass(), "Eye")});
 
-	auto *settings = store.GetMutable<engine::scene::PlayersServiceComponent>(engine::scene::PlayersOf(store));
+	auto *settings =
+		store.GetMutable<engine::scene::PlayersServiceComponent>(engine::scene::PlayersOf(store));
 	REQUIRE(settings != nullptr);
 	settings->RespawnTime = 0.5f;
 

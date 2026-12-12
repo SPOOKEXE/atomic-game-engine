@@ -222,7 +222,7 @@ namespace engine::ecs {
 	//
 	// @since v0.10
 	class AttributeTable {
-	public:
+	  public:
 		AttributeTable();
 		AttributeTable(const AttributeTable &other);
 		AttributeTable(AttributeTable &&other) noexcept;
@@ -303,7 +303,7 @@ namespace engine::ecs {
 		// are left out. Costs the changes since `cursor`, not the table.
 		void ChangedSince(uint64_t cursor, std::vector<uint32_t> &out) const;
 
-	private:
+	  private:
 		// One entry of the open-addressed index. `Position` is the row's place
 		// in `rows` plus one, so zero marks an empty entry.
 		struct IndexEntry {
@@ -324,7 +324,7 @@ namespace engine::ecs {
 
 		std::vector<AttributeRow> rows;
 		std::vector<IndexEntry> index; // Power-of-two size, at most half full.
-		size_t values = 0;             // Live slots across every row.
+		size_t values = 0;			   // Live slots across every row.
 
 		// Ascending by stamp. An entry whose row now holds a newer stamp is
 		// superseded and is dropped when the journal outgrows the rows.

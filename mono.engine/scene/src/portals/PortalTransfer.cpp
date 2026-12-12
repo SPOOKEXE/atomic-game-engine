@@ -176,10 +176,10 @@ namespace engine::scene {
 					   static_cast<uint8_t>(value.Kind) <= static_cast<uint8_t>(DriverKind::Replay);
 			else if constexpr (std::is_same_v<T, Humanoid>)
 				return Finite(value.MoveDirection) && Finite(value.WalkSpeed) && Finite(value.JumpSpeed) &&
-					   Finite(value.HipHeight) && Finite(value.GroundSnapDistance) && Finite(value.StepHeight) &&
-					   Finite(value.MaxSlopeAngle) && Finite(value.GroundNormal) &&
-					   Finite(value.ExternalVelocity) && Finite(value.Health) && Finite(value.MaxHealth) &&
-					   value.HipHeight >= 0;
+					   Finite(value.HipHeight) && Finite(value.GroundSnapDistance) &&
+					   Finite(value.StepHeight) && Finite(value.MaxSlopeAngle) &&
+					   Finite(value.GroundNormal) && Finite(value.ExternalVelocity) && Finite(value.Health) &&
+					   Finite(value.MaxHealth) && value.HipHeight >= 0;
 			else if constexpr (std::is_same_v<T, PhysicsProperties>)
 				return Finite(value.Density) && Finite(value.Friction) && Finite(value.Elasticity);
 			else if constexpr (std::is_same_v<T, Visual>)
@@ -212,9 +212,9 @@ namespace engine::scene {
 			else if constexpr (std::is_same_v<T, AnimationTrack>)
 				return Finite(value.TimePosition) && Finite(value.Speed) && Finite(value.Weight) &&
 					   Finite(value.WeightTarget) && Finite(value.FadeTime) && value.FadeTime >= 0 &&
-					   Finite(value.FadeRemaining) && value.FadeRemaining >= 0 &&
-					   value.Weight >= 0 && value.Weight <= 1 && value.WeightTarget >= 0 &&
-					   value.WeightTarget <= 1 && value.Priority <= AnimationPriority::Override;
+					   Finite(value.FadeRemaining) && value.FadeRemaining >= 0 && value.Weight >= 0 &&
+					   value.Weight <= 1 && value.WeightTarget >= 0 && value.WeightTarget <= 1 &&
+					   value.Priority <= AnimationPriority::Override;
 			else if constexpr (std::is_same_v<T, AnimationTrackLayer>)
 				return value.Mask.size() <= AnimationTrackLayer::MAXIMUM_MASK_BONES;
 			else if constexpr (std::is_same_v<T, AnimationBuffer>)

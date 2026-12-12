@@ -370,7 +370,9 @@ TEST_CASE("every attribute type survives being read straight back", "[ecs][attri
 	}
 }
 
-TEST_CASE("an attribute table is written, replaced, listed in order, removed and cleared", "[ecs][attributes]") {
+TEST_CASE(
+	"an attribute table is written, replaced, listed in order, removed and cleared", "[ecs][attributes]"
+) {
 	RegisterAttributeComponents();
 
 	Store store("store");
@@ -527,7 +529,9 @@ TEST_CASE(
 	CHECK(revision(arriving, kept) == 7);
 }
 
-TEST_CASE("a dead instance takes neither a read nor a write, and its index inherits nothing", "[ecs][attributes]") {
+TEST_CASE(
+	"a dead instance takes neither a read nor a write, and its index inherits nothing", "[ecs][attributes]"
+) {
 	// **`AttributeTable`'s rows are keyed by 32 bits of a 64-bit handle**, and
 	// this is the case that says why that is safe rather than lucky.
 	//
@@ -600,7 +604,8 @@ TEST_CASE("every instance still finds its own attributes while others come and g
 		size_t found = 0;
 		for (const Entity instance : alive) {
 			AttributeValue back;
-			if (GetAttribute(store, instance, key, back) && back.Int64 == static_cast<int64_t>(instance.Id)) found++;
+			if (GetAttribute(store, instance, key, back) && back.Int64 == static_cast<int64_t>(instance.Id))
+				found++;
 		}
 		CHECK(found == alive.size());
 		CHECK(store.Resource<AttributeTable>()->Rows().size() == alive.size());
@@ -635,7 +640,6 @@ TEST_CASE("a truncated attribute table is refused rather than half-read", "[ecs]
 		CHECK(target.TableCount() == 0);
 	}
 }
-
 
 TEST_CASE("the attribute journal lists each changed row once and only what changed", "[ecs][attributes]") {
 	AttributeTable table;

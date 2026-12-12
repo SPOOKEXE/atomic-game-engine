@@ -1745,7 +1745,9 @@ namespace engine::script {
 			return MakeColor3(
 				context,
 				core::Color3::FromHSV(
-					static_cast<float>(channels[0]), static_cast<float>(channels[1]), static_cast<float>(channels[2])
+					static_cast<float>(channels[0]),
+					static_cast<float>(channels[1]),
+					static_cast<float>(channels[2])
 				)
 			);
 		}
@@ -1799,7 +1801,8 @@ namespace engine::script {
 			const core::Color3 *left = AsColor3(context, self);
 			const core::Color3 *goal = argc > 0 ? AsColor3(context, argv[0]) : nullptr;
 			double alpha = 0.0;
-			if (left == nullptr || goal == nullptr || argc < 2 || JS_ToFloat64(context, &alpha, argv[1]) < 0) {
+			if (left == nullptr || goal == nullptr || argc < 2 ||
+				JS_ToFloat64(context, &alpha, argv[1]) < 0) {
 				return JS_ThrowTypeError(context, "Lerp needs a Color3 and an alpha");
 			}
 			return MakeColor3(context, left->Lerp(*goal, static_cast<float>(alpha)));

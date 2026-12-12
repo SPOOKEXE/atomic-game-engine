@@ -166,7 +166,8 @@ TEST_CASE(
 		CHECK(graph.Statistics().AcceptedJobs == 0);
 		if (!graph.EnableGpuTimings(true))
 			SKIP(
-				"requires Vulkan graphics timestamps and private cleanup capability; use MONO_GPU_QUEUES=serial"
+				"requires Vulkan graphics timestamps and private cleanup capability; use "
+				"MONO_GPU_QUEUES=serial"
 			);
 
 		REQUIRE(graph.Submit(request, ticket, diagnostic) == cg::Status::Ok);
@@ -338,7 +339,8 @@ TEST_CASE(
 				input[index] = index % 3 == 0 ? 0 : index + 1;
 			std::vector<uint32_t> expected;
 			REQUIRE(
-				cg::CompactDoubleU32(input, MAXIMUM_INPUT, MAXIMUM_INPUT, expected, diagnostic) == cg::Status::Ok
+				cg::CompactDoubleU32(input, MAXIMUM_INPUT, MAXIMUM_INPUT, expected, diagnostic) ==
+				cg::Status::Ok
 			);
 			uint64_t ticket = 0;
 			REQUIRE(graph.Submit(Request(input), ticket, diagnostic) == cg::Status::Ok);
@@ -512,7 +514,9 @@ TEST_CASE(
 		CHECK(graph.Install(wrong, diagnostic) == cg::Status::ReflectionMismatch);
 		CHECK_FALSE(graph.LastError().empty());
 		uint64_t ticket = 0;
-		REQUIRE(graph.Submit(Request(std::vector<uint32_t>{3, 0, 7}, 257), ticket, diagnostic) == cg::Status::Ok);
+		REQUIRE(
+			graph.Submit(Request(std::vector<uint32_t>{3, 0, 7}, 257), ticket, diagnostic) == cg::Status::Ok
+		);
 		CHECK(Values(Finish(graph, ticket)) == std::vector<uint32_t>{6, 14});
 	}
 

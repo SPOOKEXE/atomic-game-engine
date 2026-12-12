@@ -23,7 +23,8 @@ using engine::render::ParticleWorkgroups;
 using engine::render::ParticleWorkItem;
 
 TEST_CASE(
-	"particle work rows are two shader words and small emitters share full compute groups", "[render][particles]"
+	"particle work rows are two shader words and small emitters share full compute groups",
+	"[render][particles]"
 ) {
 	const ParticleWorkItem item{71, 4098};
 	const auto *words = reinterpret_cast<const uint32_t *>(&item);

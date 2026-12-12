@@ -1478,7 +1478,8 @@ namespace engine::scene {
 
 		// Runs `find` unless this thread already answered the same question
 		// while the tree stood still.
-		template <class Find> Entity Remembered(const Store &store, Entity parent, ClassId klass, Find &&find) {
+		template <class Find>
+		Entity Remembered(const Store &store, Entity parent, ClassId klass, Find &&find) {
 			const std::optional<TreeStamp> stamp = StampOf(store, parent, klass);
 			if (!stamp) return find();
 			ServiceLookup &slot = SlotFor(*stamp, parent, klass);

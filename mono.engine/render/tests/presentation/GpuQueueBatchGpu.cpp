@@ -265,7 +265,9 @@ TEST_CASE(
 			}
 			const auto ordinaryProperties =
 				SDL_GetGPUDeviceProperties(static_cast<SDL_GPUDevice *>(ordinary.Render.Backend().Device));
-			CHECK(SDL_GetPointerProperty(ordinaryProperties, GpuQueueBatch::DEVICE_PROPERTY, nullptr) == nullptr);
+			CHECK(
+				SDL_GetPointerProperty(ordinaryProperties, GpuQueueBatch::DEVICE_PROPERTY, nullptr) == nullptr
+			);
 			auto ordinaryInstances = AddResidentRuns(ordinary.Render);
 			const render::SceneTarget ordinaryTarget{WIDTH, HEIGHT};
 			auto ordinaryViews = MakeViews(ordinaryInstances, ordinaryTarget);
@@ -283,7 +285,8 @@ TEST_CASE(
 				ordinary.Render.Render(ordinaryViews, ordinaryOverlay, nullptr, false);
 			REQUIRE(ordinaryMoving.Submitted);
 			for (size_t index = 0; index < ordinaryViews.size(); ++index) {
-				const CapturedImage ordinaryCapture = CaptureComposed(ordinary.Render, ordinaryViews[index].Slot);
+				const CapturedImage ordinaryCapture =
+					CaptureComposed(ordinary.Render, ordinaryViews[index].Slot);
 				CHECK(firstCapture[index].Bytes == ordinaryCapture.Bytes);
 			}
 		}
@@ -550,8 +553,9 @@ TEST_CASE(
 			reinterpret_cast<PFN_vkCreateSemaphore>(api->GetDeviceProcAddr(api->Device, "vkCreateSemaphore"));
 		REQUIRE(createSemaphore != nullptr);
 		DeferredSemaphoreCleanup native{.Device = api->Device};
-		native.Destroy =
-			reinterpret_cast<PFN_vkDestroySemaphore>(api->GetDeviceProcAddr(api->Device, "vkDestroySemaphore"));
+		native.Destroy = reinterpret_cast<PFN_vkDestroySemaphore>(
+			api->GetDeviceProcAddr(api->Device, "vkDestroySemaphore")
+		);
 		REQUIRE(native.Destroy != nullptr);
 		VkSemaphoreCreateInfo createInfo{};
 		createInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;

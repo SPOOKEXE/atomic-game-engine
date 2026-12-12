@@ -55,7 +55,9 @@ namespace ownership_test {
 	}
 }
 
-TEST_CASE("a moving body is the server's until handed to a player, and handing back clears it", "[scene][ownership]") {
+TEST_CASE(
+	"a moving body is the server's until handed to a player, and handing back clears it", "[scene][ownership]"
+) {
 	ownership_test::Ready();
 
 	Store store("ownership.assign");
@@ -86,7 +88,9 @@ TEST_CASE("a moving body is the server's until handed to a player, and handing b
 	CHECK_FALSE(store.Has<NetworkOwner>(part));
 }
 
-TEST_CASE("an anchored part cannot be handed over, and anchoring takes an owned one back", "[scene][ownership]") {
+TEST_CASE(
+	"an anchored part cannot be handed over, and anchoring takes an owned one back", "[scene][ownership]"
+) {
 	// Ownership is about who simulates a body, so a part the world will not
 	// move has nothing to hand over.
 	ownership_test::Ready();
@@ -114,7 +118,9 @@ TEST_CASE("an anchored part cannot be handed over, and anchoring takes an owned 
 	CHECK(NetworkOwnerOf(store, part) == NULL_ENTITY);
 }
 
-TEST_CASE("a body comes back to the server when its owner leaves, before anything simulates", "[scene][ownership]") {
+TEST_CASE(
+	"a body comes back to the server when its owner leaves, before anything simulates", "[scene][ownership]"
+) {
 	ownership_test::Ready();
 
 	engine::ecs::Scheduler scheduler;
@@ -141,4 +147,3 @@ TEST_CASE("a body comes back to the server when its owner leaves, before anythin
 	CHECK_FALSE(store.Has<NetworkOwner>(part));
 	CHECK(NetworkOwnerOf(store, part) == NULL_ENTITY);
 }
-

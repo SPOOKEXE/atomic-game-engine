@@ -1496,8 +1496,8 @@ namespace studio {
 			// nothing else.** The drag is held by the surface, so it keeps steering
 			// when the pointer leaves the panel. See `SteeredViewport`.
 			const bool active = second ? extra->Active : ViewportActive;
-			if (active && (ImGui::IsMouseDown(ImGuiMouseButton_Right) ||
-						   ImGui::IsMouseDown(ImGuiMouseButton_Middle))) {
+			if (active &&
+				(ImGui::IsMouseDown(ImGuiMouseButton_Right) || ImGui::IsMouseDown(ImGuiMouseButton_Middle))) {
 				SteeredViewport = index;
 			}
 

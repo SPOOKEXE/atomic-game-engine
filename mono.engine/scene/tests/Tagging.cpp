@@ -274,4 +274,3 @@ TEST_CASE("a surface camera's filter is authored as names and stored as bits", "
 	CHECK_FALSE(store.SetProperty(camera, Name("TagFilter"), &two, sizeof(Name)));
 	CHECK(store.Get<SurfaceCamera>(camera)->TagFilter == 0);
 }
-

@@ -104,7 +104,8 @@ namespace engine::render {
 				 name,
 				 &out.Forward}
 			);
-			if (assembled.Surface) tasks.push_back({assembled.GBuffer, ShaderStage::Fragment, name, &out.GBuffer});
+			if (assembled.Surface)
+				tasks.push_back({assembled.GBuffer, ShaderStage::Fragment, name, &out.GBuffer});
 			// A content hook is compiled into every program it reaches.
 			for (size_t index = 1; assembled.Content && index < assembled.ContentPrograms.size(); ++index)
 				tasks.push_back(

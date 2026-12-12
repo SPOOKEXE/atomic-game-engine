@@ -330,7 +330,9 @@ TEST_CASE("the profilers keep reported work and its ancestors", "[studio][diagno
 				.Category = ProfileCategory::ECS,
 				.Reported = true
 			},
-			FrameSpan{.Name = "unrelated ecs", .Parent = FrameGraph::NO_PARENT, .Category = ProfileCategory::ECS},
+			FrameSpan{
+				.Name = "unrelated ecs", .Parent = FrameGraph::NO_PARENT, .Category = ProfileCategory::ECS
+			},
 		};
 		std::vector<bool> selected;
 		studio::PhysicsProfilerSpanMask(spans, selected);
@@ -350,7 +352,9 @@ TEST_CASE("the profilers keep reported work and its ancestors", "[studio][diagno
 		engine::ecs::Store store("studio.physics-profiler.slide");
 		engine::ecs::Scheduler systems;
 		std::string error;
-		REQUIRE(engine::examples::LoadScene(store, systems, engine::examples::ExamplePath("Slide.luau"), error));
+		REQUIRE(
+			engine::examples::LoadScene(store, systems, engine::examples::ExamplePath("Slide.luau"), error)
+		);
 		engine::physics::PreparePhysicsWorld(store);
 		engine::physics::RegisterPhysicsSystems(systems);
 		engine::scene::PrepareGravity(store);
@@ -410,8 +414,8 @@ TEST_CASE("the profilers keep reported work and its ancestors", "[studio][diagno
 		{ ENGINE_PROFILE("studio binding"); }
 		FrameGraph::EndFrame();
 
-		const bool owned =
-			FrameGraph::Spans().size() == 1 && FrameGraph::Spans()[0].Owner == engine::core::ProfileOwner::Studio;
+		const bool owned = FrameGraph::Spans().size() == 1 &&
+						   FrameGraph::Spans()[0].Owner == engine::core::ProfileOwner::Studio;
 		FrameGraph::SetEnabled(false);
 		CHECK(owned);
 	}
@@ -457,10 +461,12 @@ TEST_CASE("the profilers keep reported work and its ancestors", "[studio][diagno
 			DescribeDiagnosticSpan("content.demand", engine::core::ProfileCategory::Assets, false)
 				.find("references changed") != std::string_view::npos
 		);
-		CHECK_FALSE(DescribeDiagnosticSpan("runtime.system", engine::core::ProfileCategory::ECS, false).empty());
+		CHECK_FALSE(
+			DescribeDiagnosticSpan("runtime.system", engine::core::ProfileCategory::ECS, false).empty()
+		);
 		CHECK(
-			DescribeDiagnosticSpan("worker", engine::core::ProfileCategory::ECS, true).find("another worker") !=
-			std::string_view::npos
+			DescribeDiagnosticSpan("worker", engine::core::ProfileCategory::ECS, true)
+				.find("another worker") != std::string_view::npos
 		);
 		CHECK(
 			DescribeDiagnosticSpan("unaccounted", engine::core::ProfileCategory::Engine, false)
@@ -837,15 +843,23 @@ TEST_CASE("reported worker trees fit inside measured wall time", "[studio][diagn
 
 	SECTION("averaged late worker reports fit around earlier parent siblings") {
 		const std::array first{
-			FrameSpan{.Name = "application", .Depth = 0, .Parent = FrameGraph::NO_PARENT, .Milliseconds = 10.0f},
+			FrameSpan{
+				.Name = "application", .Depth = 0, .Parent = FrameGraph::NO_PARENT, .Milliseconds = 10.0f
+			},
 			FrameSpan{.Name = "simulation", .Depth = 1, .Parent = 0, .Milliseconds = 4.0f},
 			FrameSpan{.Name = "dispatch", .Depth = 2, .Parent = 1, .Milliseconds = 1.0f},
 			FrameSpan{
-				.Name = "presentation", .Depth = 1, .Parent = 0, .StartMilliseconds = 4.0f, .Milliseconds = 6.0f
+				.Name = "presentation",
+				.Depth = 1,
+				.Parent = 0,
+				.StartMilliseconds = 4.0f,
+				.Milliseconds = 6.0f
 			},
 		};
 		const std::array second{
-			FrameSpan{.Name = "application", .Depth = 0, .Parent = FrameGraph::NO_PARENT, .Milliseconds = 10.0f},
+			FrameSpan{
+				.Name = "application", .Depth = 0, .Parent = FrameGraph::NO_PARENT, .Milliseconds = 10.0f
+			},
 			FrameSpan{.Name = "simulation", .Depth = 1, .Parent = 0, .Milliseconds = 4.0f},
 			FrameSpan{.Name = "dispatch", .Depth = 2, .Parent = 1, .Milliseconds = 1.0f},
 			FrameSpan{
@@ -865,7 +879,11 @@ TEST_CASE("reported worker trees fit inside measured wall time", "[studio][diagn
 				.Reported = true,
 			},
 			FrameSpan{
-				.Name = "presentation", .Depth = 1, .Parent = 0, .StartMilliseconds = 4.0f, .Milliseconds = 6.0f
+				.Name = "presentation",
+				.Depth = 1,
+				.Parent = 0,
+				.StartMilliseconds = 4.0f,
+				.Milliseconds = 6.0f
 			},
 		};
 
@@ -950,7 +968,9 @@ TEST_CASE("the timeline lays CPU, GPU and overlapping rows out in their lanes", 
 		ImDrawList fineClip(ImGui::GetDrawListSharedData());
 		fineClip._ResetForNewFrame();
 		fineClip.PushClipRect(windowClipMinimum, windowClipMaximum, false);
-		const ImVec4 fineClipRect(labelClipMinimum.x, labelClipMinimum.y, labelClipMaximum.x, labelClipMaximum.y);
+		const ImVec4 fineClipRect(
+			labelClipMinimum.x, labelClipMinimum.y, labelClipMaximum.x, labelClipMaximum.y
+		);
 		fineClip.AddText(
 			nullptr, 0.0f, textPosition, colour, label, label + sizeof(label) - 1, 0.0f, &fineClipRect
 		);
@@ -1049,9 +1069,13 @@ TEST_CASE("the timeline lays CPU, GPU and overlapping rows out in their lanes", 
 				.Name = "application", .Depth = 0, .Parent = FrameGraph::NO_PARENT, .Milliseconds = 5.0f
 			},
 			DiagnosticSpan{.Name = "simulation", .Depth = 1, .Parent = 0, .Milliseconds = 5.0f},
-			DiagnosticSpan{.Name = "workers", .Depth = 2, .Parent = 1, .Milliseconds = 8.0f, .Reported = true},
+			DiagnosticSpan{
+				.Name = "workers", .Depth = 2, .Parent = 1, .Milliseconds = 8.0f, .Reported = true
+			},
 			DiagnosticSpan{.Name = "measured wait", .Depth = 2, .Parent = 1, .Milliseconds = 5.0f},
-			DiagnosticSpan{.Name = "left world", .Depth = 3, .Parent = 2, .Milliseconds = 4.0f, .Reported = true},
+			DiagnosticSpan{
+				.Name = "left world", .Depth = 3, .Parent = 2, .Milliseconds = 4.0f, .Reported = true
+			},
 			DiagnosticSpan{
 				.Name = "right world", .Depth = 3, .Parent = 2, .Milliseconds = 4.0f, .Reported = true
 			},
@@ -1109,7 +1133,9 @@ TEST_CASE("unaccounted spans fill measured gaps without inventing time", "[studi
 
 	SECTION("unaccounted spans merge overlapping child coverage") {
 		std::vector spans{
-			DiagnosticSpan{.Name = "Application", .Depth = 0, .StartMilliseconds = 2.0f, .Milliseconds = 8.0f},
+			DiagnosticSpan{
+				.Name = "Application", .Depth = 0, .StartMilliseconds = 2.0f, .Milliseconds = 8.0f
+			},
 			DiagnosticSpan{
 				.Name = "first",
 				.Depth = 1,

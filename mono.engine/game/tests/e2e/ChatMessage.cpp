@@ -90,8 +90,10 @@ TEST_CASE("a chat message travels from one client to every player", "[game][e2e]
 	Client bobClient("chat-bob");
 
 	// Alice types with stray whitespace; her client shows it as sending at once.
-	CHECK(script::QueueTextChat(aliceClient.World, script::TEXT_CHAT_GENERAL, "  hello\tthere ") ==
-		  script::TextChatStatus::Sending);
+	CHECK(
+		script::QueueTextChat(aliceClient.World, script::TEXT_CHAT_GENERAL, "  hello\tthere ") ==
+		script::TextChatStatus::Sending
+	);
 	const auto sending = aliceClient.Read();
 	REQUIRE(sending.size() == 1);
 	CHECK(sending[0].Status == script::TextChatStatus::Sending);
@@ -125,8 +127,10 @@ TEST_CASE("a chat message travels from one client to every player", "[game][e2e]
 
 	// Bob tries the System channel, which players may not send on. The
 	// refusal goes back to him alone and is not logged anywhere.
-	CHECK(script::QueueTextChat(bobClient.World, script::TEXT_CHAT_SYSTEM, "spoof") ==
-		  script::TextChatStatus::Sending);
+	CHECK(
+		script::QueueTextChat(bobClient.World, script::TEXT_CHAT_SYSTEM, "spoof") ==
+		script::TextChatStatus::Sending
+	);
 	(void)bobClient.Read();
 	CHECK(Upload(bobClient, server, bob) == std::vector{script::TextChatStatus::NotMember});
 	CHECK(Download(server, alice, aliceClient) == 0);
@@ -138,8 +142,10 @@ TEST_CASE("a chat message travels from one client to every player", "[game][e2e]
 	CHECK(script::TextChatLogOf(server).size() == 1);
 
 	// A server announcement reaches both clients as the System sender.
-	REQUIRE(script::PostSystemMessage(server, script::TEXT_CHAT_SYSTEM, "server restarting") ==
-			script::TextChatStatus::Success);
+	REQUIRE(
+		script::PostSystemMessage(server, script::TEXT_CHAT_SYSTEM, "server restarting") ==
+		script::TextChatStatus::Success
+	);
 	CHECK(Download(server, alice, aliceClient) == 1);
 	CHECK(Download(server, bob, bobClient) == 1);
 	for (Client *client : {&aliceClient, &bobClient}) {

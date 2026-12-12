@@ -149,8 +149,8 @@ namespace presentation_bench {
 				  << " allocated_bytes_per_collect=" << allocatedBytes / frames
 				  << " allocated_blocks_per_collect=" << allocatedBlocks / frames
 				  << " live_bytes_delta=" << liveBytes << " live_blocks_delta=" << liveBlocks
-				  << " labels_ns_mean=" << labelMilliseconds * 1.0e6 / frames
-				  << " dropped_spans=" << dropped << '\n';
+				  << " labels_ns_mean=" << labelMilliseconds * 1.0e6 / frames << " dropped_spans=" << dropped
+				  << '\n';
 	}
 
 	StaticParts &RebuiltWorld() {

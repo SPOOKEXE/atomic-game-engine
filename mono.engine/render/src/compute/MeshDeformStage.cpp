@@ -521,7 +521,10 @@ namespace engine::render {
 			double seconds
 		);
 		void RunProgram(
-			SDL_GPUCommandBuffer *command, Entry &entry, const scene::DeformStep &step, const DeformUniforms &base
+			SDL_GPUCommandBuffer *command,
+			Entry &entry,
+			const scene::DeformStep &step,
+			const DeformUniforms &base
 		);
 		void Normals(
 			SDL_GPUCommandBuffer *command,

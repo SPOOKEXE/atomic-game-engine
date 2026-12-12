@@ -720,16 +720,18 @@ TEST_CASE(
 				if (edit == Edit::SourceCache) {
 					if (!store.Resource<engine::script::SourceCache>())
 						store.SetResource(engine::script::SourceCache{});
-					store.ResourceMutable<engine::script::SourceCache>()->Set(Name("callback.luau"), "edited");
+					store.ResourceMutable<engine::script::SourceCache>()->Set(
+						Name("callback.luau"), "edited"
+					);
 				} else if (edit == Edit::AddChild) {
 					added = store.CreateInstance(folder, "added");
 					REQUIRE(store.SetParent(added, targetRoot));
 				} else if (edit == Edit::RenameRoot) {
 					REQUIRE(store.SetInstanceName(targetRoot, "target edited"));
 				} else if (edit == Edit::ExternalReference) {
-					REQUIRE(
-						store.SetProperty(subject, Name("CameraSubject"), &externalTarget, sizeof(externalTarget))
-					);
+					REQUIRE(store.SetProperty(
+						subject, Name("CameraSubject"), &externalTarget, sizeof(externalTarget)
+					));
 				} else if (edit == Edit::Component) {
 					store.Set(targetRoot, CleanupCallbackMarker{42});
 				}
@@ -803,7 +805,9 @@ TEST_CASE(
 			store.ClearDescendantRemoving();
 			CHECK_FALSE(store.Alive(root));
 		});
-		universe.Enter(target, [&](const Store &store) { CHECK(store.FindFirstRoot("root") != NULL_ENTITY); });
+		universe.Enter(target, [&](const Store &store) {
+			CHECK(store.FindFirstRoot("root") != NULL_ENTITY);
+		});
 	}
 
 	SECTION("Explorer rechecks the moved subtree after removal callbacks") {
@@ -846,7 +850,8 @@ TEST_CASE(
 				case Callback::AddTransient:
 					added = store.CreateInstance(folder, "added");
 					REQUIRE(store.SetParent(added, root));
-					if (callback == Callback::AddTransient) store.Set(added, engine::scene::TransientComponent{});
+					if (callback == Callback::AddTransient)
+						store.Set(added, engine::scene::TransientComponent{});
 					break;
 				case Callback::Reparent:
 					REQUIRE(store.SetParent(root, other));
@@ -863,7 +868,9 @@ TEST_CASE(
 			});
 		});
 		if (callback == Callback::Throw)
-			CHECK_THROWS_AS(studio::ToolsProbe::MoveToWorld(editor, source, root, target), std::runtime_error);
+			CHECK_THROWS_AS(
+				studio::ToolsProbe::MoveToWorld(editor, source, root, target), std::runtime_error
+			);
 		else if (callback == Callback::Unrelated)
 			CHECK(studio::ToolsProbe::MoveToWorld(editor, source, root, target));
 		else
@@ -1015,7 +1022,8 @@ TEST_CASE(
 }
 
 TEST_CASE(
-	"Explorer shift selection anchors only on a live row in the shown world", "[studio][explorer][input][gallery]"
+	"Explorer shift selection anchors only on a live row in the shown world",
+	"[studio][explorer][input][gallery]"
 ) {
 	SECTION("Explorer shift selection cannot reuse another world's anchor") {
 		studio::Editor editor;
@@ -1027,7 +1035,9 @@ TEST_CASE(
 		Entity secondAnchor;
 		Entity secondTarget;
 		const auto folder = engine::ecs::Classes::Find(Name("Folder"));
-		universe.Enter(firstWorld, [&](Store &store) { firstAnchor = store.CreateInstance(folder, "anchor"); });
+		universe.Enter(firstWorld, [&](Store &store) {
+			firstAnchor = store.CreateInstance(folder, "anchor");
+		});
 		universe.Enter(secondWorld, [&](Store &store) {
 			secondAnchor = store.CreateInstance(folder, "anchor");
 			secondTarget = store.CreateInstance(folder, "target");
@@ -1362,7 +1372,9 @@ TEST_CASE(
 		Entity target;
 		universe.Enter(targetWorld, [&](Store &store) {
 			target = store.CreateInstance(engine::ecs::Classes::Find(Name("Part")), "target");
-			store.Set(target, engine::scene::Transform{engine::core::CFrame(engine::core::Vector3{120, 80, 50})});
+			store.Set(
+				target, engine::scene::Transform{engine::core::CFrame(engine::core::Vector3{120, 80, 50})}
+			);
 		});
 		REQUIRE(target != NULL_ENTITY);
 
@@ -1657,7 +1669,9 @@ TEST_CASE(
 		ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, false);
 		studio::ToolsProbe::DrawWorldRows(editor, worlds, second);
 		studio::ToolsProbe::ApplyPending(editor);
-		universe.Enter(firstWorld, [&](Store &store) { CHECK(store.InstanceNameOf(first) == Name("first")); });
+		universe.Enter(firstWorld, [&](Store &store) {
+			CHECK(store.InstanceNameOf(first) == Name("first"));
+		});
 		universe.Enter(secondWorld, [&](Store &store) {
 			CHECK(std::string(store.InstanceNameOf(second).Text()) == "-edited");
 		});
@@ -2145,7 +2159,9 @@ TEST_CASE(
 		SECTION("outer listener throws") {
 			throwFirst = true;
 		}
-		studio::ToolsProbe::WatchNestedReplica(editor, replica, target, child, names, insideEntry, throwFirst);
+		studio::ToolsProbe::WatchNestedReplica(
+			editor, replica, target, child, names, insideEntry, throwFirst
+		);
 		studio::ToolsProbe::QueueReparent(editor, world, destination, {authored});
 		if (throwFirst)
 			CHECK_THROWS_AS(studio::ToolsProbe::ApplyPending(editor), std::runtime_error);

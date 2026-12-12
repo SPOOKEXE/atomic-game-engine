@@ -278,7 +278,8 @@ namespace engine::scene {
 		// The largest decoded geometry: the 9-byte header, every per-vertex
 		// array (30 floats, four u16 joints counted as two), channel 3 and a
 		// weld per vertex, the indices and the two section tags.
-		constexpr size_t MAXIMUM_GEOMETRY_BYTES = 9 + size_t(MAXIMUM_EDITABLE_MESH_VERTICES) * (30 * 4 + 16 + 4) +
+		constexpr size_t MAXIMUM_GEOMETRY_BYTES = 9 +
+												  size_t(MAXIMUM_EDITABLE_MESH_VERTICES) * (30 * 4 + 16 + 4) +
 												  size_t(MAXIMUM_EDITABLE_MESH_INDICES) * 4 + 2;
 		std::string EncodeGeometry(const EditableMesh &mesh) {
 			const size_t vertices = mesh.Positions.size();
@@ -366,7 +367,9 @@ namespace engine::scene {
 
 		bool DecodeGeometry(std::string_view text, EditableMeshGeometry &out, std::vector<uint32_t> &welds) {
 			std::vector<std::byte> bytes;
-			if (!detail::DecodeSavedBlob(text, GEOMETRY_PREFIX, PACKED_GEOMETRY_PREFIX, MAXIMUM_GEOMETRY_BYTES, bytes))
+			if (!detail::DecodeSavedBlob(
+					text, GEOMETRY_PREFIX, PACKED_GEOMETRY_PREFIX, MAXIMUM_GEOMETRY_BYTES, bytes
+				))
 				return false;
 			core::ByteReader reader(bytes);
 			const uint32_t vertices = reader.ReadUInt32();

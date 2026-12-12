@@ -141,7 +141,8 @@ namespace engine::scene {
 				writer.WriteUInt8(static_cast<uint8_t>(held->Space));
 				for (const uint8_t byte : held->Pixels)
 					writer.WriteUInt8(byte);
-				*static_cast<std::string *>(out) = detail::EncodeSavedBlob(PACKED_PIXELS_PREFIX, writer.Bytes());
+				*static_cast<std::string *>(out) =
+					detail::EncodeSavedBlob(PACKED_PIXELS_PREFIX, writer.Bytes());
 				return true;
 			};
 			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {

@@ -1180,7 +1180,8 @@ namespace engine::render {
 		// after its render pass (`RecordCaptureWeather`), so while it shows,
 		// every capture keeps a texture of its own.
 		AtlasCaptures = sharedCaptures && MirrorFormat == Impl::CAPTURE_ATLAS_FORMAT &&
-						!CaptureWeatherVisible(Owner.CurrentLighting()) && State->EnsureCaptureClearPipeline();
+						!CaptureWeatherVisible(Owner.CurrentLighting()) &&
+						State->EnsureCaptureClearPipeline();
 		if (!sharedCaptures) {
 			// The one-texture-per-slot path cannot write an atlas cell.
 			State->ReleaseSurfaceAtlas(bank);

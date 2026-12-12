@@ -948,7 +948,8 @@ namespace engine::control {
 			"world_tree",
 			"The instance tree of one scene, as an author sees it in the explorer. Depth-limited and "
 			"count-limited; ask for more when you know where you are going. Ids hold until the scene "
-			"is rebuilt (world_run edit, which restores the snapshot, or a reload); `store` changes then, so pass it back to "
+			"is rebuilt (world_run edit, which restores the snapshot, or a reload); `store` changes then, so "
+			"pass it back to "
 			"have a stale id refused.",
 			[] {
 				json schema = WorldSchema();
@@ -1164,7 +1165,8 @@ namespace engine::control {
 				"instance_set",
 				"Writes one property of one instance. Vector3 and Color3 take an object of named "
 				"components, case-sensitive ({\"X\":1,\"Y\":2,\"Z\":3}, {\"R\":1,\"G\":0,\"B\":0}); a "
-				"missing component is zero and an unknown one is refused; an enum takes its member name as a string; a reference takes an instance "
+				"missing component is zero and an unknown one is refused; an enum takes its member name as a "
+				"string; a reference takes an instance "
 				"id from the same scene, or null to clear it.",
 				[] {
 					json schema = WorldSchema();

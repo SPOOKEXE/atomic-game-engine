@@ -143,7 +143,8 @@ TEST_CASE(
 	const glm::quat quarterBack = UnpackRotation(PackRotation(quarter));
 	CHECK(
 		glm::length(
-			glm::vec3(quarterBack.x, quarterBack.y, quarterBack.z) - glm::vec3(quarter.x, quarter.y, quarter.z)
+			glm::vec3(quarterBack.x, quarterBack.y, quarterBack.z) -
+			glm::vec3(quarter.x, quarter.y, quarter.z)
 		) < 1e-4f
 	);
 
@@ -231,7 +232,8 @@ TEST_CASE("a packed part draws within a tenth of a millimetre per metre", "[rend
 }
 
 TEST_CASE(
-	"a part is stretched into its own box, with flat, mirrored and tiny axes kept", "[render][instancepacking]"
+	"a part is stretched into its own box, with flat, mirrored and tiny axes kept",
+	"[render][instancepacking]"
 ) {
 	// `MeshPart.Size` semantics: the mesh's own box maps exactly onto the part's,
 	// so a mesh authored twenty units tall and one at unit scale fill the same part.
@@ -313,9 +315,11 @@ TEST_CASE(
 				  Vector3{0, -0.0f, 1},
 				  Vector3{infinity, 1, 2},
 				  Vector3{nan, 1, 2}}) {
-				DrawInstance instance = PartAt(RotationAt(step * .37f, step * .11f, step * .53f), position, 1);
+				DrawInstance instance =
+					PartAt(RotationAt(step * .37f, step * .11f, step * .53f), position, 1);
 				instance.HalfExtent = half;
-				for (const Vector3 meshCentre : {Vector3{0, 0, 0}, Vector3{-0.0f, 0, -0.0f}, Vector3{6, -2, 3}}) {
+				for (const Vector3 meshCentre :
+					 {Vector3{0, 0, 0}, Vector3{-0.0f, 0, -0.0f}, Vector3{6, -2, 3}}) {
 					MeshEntry mesh = UnitMesh();
 					mesh.Centre = meshCentre;
 					const GpuInstance packed = ToGpu(instance, mesh);

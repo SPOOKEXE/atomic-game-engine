@@ -12,7 +12,8 @@ TEST_DEPENDS("engine.graph.pipelinecatalogue")
 namespace engine::render::tests {
 
 	TEST_CASE(
-		"capability checks name each mandatory feature and accept missing timestamps", "[render][capabilities]"
+		"capability checks name each mandatory feature and accept missing timestamps",
+		"[render][capabilities]"
 	) {
 		DeviceCaps caps;
 		graph::NodeRequirements needs;

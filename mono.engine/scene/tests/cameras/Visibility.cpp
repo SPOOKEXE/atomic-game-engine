@@ -438,7 +438,10 @@ TEST_CASE("the signature never crosses a snapshot alive", "[scene][visibility]")
 
 // --- the frame a row is interpolated from -------------------------------------
 
-TEST_CASE("a row is interpolated from where it is when it first draws, and keeps its history after", "[scene][visibility]") {
+TEST_CASE(
+	"a row is interpolated from where it is when it first draws, and keeps its history after",
+	"[scene][visibility]"
+) {
 	visibility_test::Ready();
 
 	Store store("visibility_test.arrival");
@@ -475,4 +478,3 @@ TEST_CASE("a row is interpolated from where it is when it first draws, and keeps
 	CHECK(SyncRendered(store) == 1);
 	CHECK(store.Get<engine::scene::PreviousTransform>(part)->Frame.Position.Y == 100.0f);
 }
-

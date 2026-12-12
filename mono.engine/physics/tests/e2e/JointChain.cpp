@@ -82,7 +82,10 @@ namespace {
 			const float half = SPACING * 0.5f;
 			for (size_t index = 0; index < LINKS; ++index) {
 				Links[index] = Part({SPACING * float(index + 1), 0.0f, 0.0f}, false);
-				Ends[index] = {Attach(above, AlongZ({half, 0.0f, 0.0f})), Attach(Links[index], AlongZ({-half, 0.0f, 0.0f}))};
+				Ends[index] = {
+					Attach(above, AlongZ({half, 0.0f, 0.0f})),
+					Attach(Links[index], AlongZ({-half, 0.0f, 0.0f}))
+				};
 				Joints[index] = Join(Ends[index][0], Ends[index][1]);
 				above = Links[index];
 			}
@@ -127,7 +130,8 @@ namespace {
 		// Where an attachment is in the world.
 		core::Vector3 WorldOf(ecs::Entity attachment) const {
 			const ecs::Entity part = Store.ParentOf(attachment);
-			return (Store.Get<scene::Transform>(part)->Frame * Store.Get<scene::Attachment>(attachment)->Frame)
+			return (Store.Get<scene::Transform>(part)->Frame *
+					Store.Get<scene::Attachment>(attachment)->Frame)
 				.Position;
 		}
 

@@ -54,7 +54,9 @@ TEST_CASE("a document parses into elements, attributes, entities and text", "[ga
 	// The five predefined entities and numeric references are read.
 	{
 		XmlDocument document;
-		REQUIRE(ParseXml(R"(<T a="&lt;&amp;&gt;&quot;&apos;">&#233;&#x4E2D;</T>)", document) == XmlStatus::Ok);
+		REQUIRE(
+			ParseXml(R"(<T a="&lt;&amp;&gt;&quot;&apos;">&#233;&#x4E2D;</T>)", document) == XmlStatus::Ok
+		);
 
 		CHECK(document.Root()->Attribute("a") == "<&>\"'");
 
@@ -309,4 +311,3 @@ TEST_CASE("the writer escapes, balances and bounds what the parser reads back", 
 		CHECK_THROWS_AS(XmlWriter(8, 7), engine::game::XmlOutputLimit);
 	}
 }
-

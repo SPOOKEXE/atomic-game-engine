@@ -451,7 +451,9 @@ TEST_CASE("a missing axis reads as zero rather than as what was there", "[contro
 	CHECK(read["Z"].get<double>() == Approx(0.0));
 }
 
-TEST_CASE("a field name the type does not have is refused rather than read as zero", "[control][marshalling]") {
+TEST_CASE(
+	"a field name the type does not have is refused rather than read as zero", "[control][marshalling]"
+) {
 	// A missing field is zero, so an unchecked `{"x":1}` would answer ok and
 	// write the origin.
 	Fixture fixture;

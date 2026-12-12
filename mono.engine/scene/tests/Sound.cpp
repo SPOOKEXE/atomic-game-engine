@@ -120,4 +120,3 @@ TEST_CASE("a sound starts silent and clamps volume and pan rather than refusing"
 	CHECK(Read<float>(store, sound, "RollOffMinDistance") == Approx(5.0f));
 	CHECK(Read<float>(store, sound, "RollOffMaxDistance") == Approx(90.0f));
 }
-

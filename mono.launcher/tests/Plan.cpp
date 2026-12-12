@@ -165,8 +165,8 @@ TEST_CASE("options group by their prefix and every option is in a group", "[laun
 	// And that group is last, because it is the one with no theme.
 	CHECK(groups.back().Title == "Everything else");
 
-	// The all-options grouping holds every option, pinned included. The tab is called "All options", so it shows all of them. Both tabs edit
-	// the same `FieldState`, so a row appearing on each is still one row.
+	// The all-options grouping holds every option, pinned included. The tab is called "All options", so it
+	// shows all of them. Both tabs edit the same `FieldState`, so a row appearing on each is still one row.
 	std::set<std::string> grouped;
 	for (const OptionGroup &group : groups) {
 		grouped.insert(group.Options.begin(), group.Options.end());
@@ -302,9 +302,9 @@ TEST_CASE("a browse button is offered off the declared value name, row and group
 	// A bare flag has no value to browse for, whatever its value name says.
 	CHECK(BrowseShapeOf(*description.Option("browse")) == BrowseShape::None);
 
-	// A group knows whether any of it browses. This is what sizes the actions column for a whole group, so it has to be
-	// the same question the row asks - one `PATH` in the group widens all of
-	// them, and a group with none keeps the narrow column.
+	// A group knows whether any of it browses. This is what sizes the actions column for a whole group, so it
+	// has to be the same question the row asks - one `PATH` in the group widens all of them, and a group with
+	// none keeps the narrow column.
 	CHECK(AnyBrowses(description, {"connect", "game"}));
 	CHECK(AnyBrowses(description, {"content-cache"}));
 	CHECK_FALSE(AnyBrowses(description, {"connect", "width", "browse"}));

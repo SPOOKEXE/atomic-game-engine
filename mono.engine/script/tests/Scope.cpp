@@ -13,7 +13,10 @@ using engine::script::ScopeItem;
 using engine::script::ScopeItemKind;
 using engine::script::ScopeTable;
 
-TEST_CASE("a scope hands back its resources in order, after a removal too, and a destroyed handle goes stale", "[scope]") {
+TEST_CASE(
+	"a scope hands back its resources in order, after a removal too, and a destroyed handle goes stale",
+	"[scope]"
+) {
 	// A scope cleans newest resources first.
 	{
 		ScopeTable scopes;
@@ -96,4 +99,3 @@ TEST_CASE("retiring a callback or thread reference forgets only that VM referenc
 		CHECK(scopes.Items(scope)[0].Kind == ScopeItemKind::Entity);
 	}
 }
-

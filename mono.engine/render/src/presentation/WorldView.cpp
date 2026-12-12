@@ -6,8 +6,8 @@
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/graph/Cull.hpp>
-#include <engine/parallel/Jobs.hpp>
 #include <engine/gui/Components.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/render/interface/InterfacePass.hpp>
 #include <engine/render/interface/SpatialCanvas.hpp>
 #include <engine/render/presentation/WorldView.hpp>
@@ -437,7 +437,8 @@ namespace engine::render {
 
 		// Copies a draw list into a frame's rows. Sized once, so a steady list
 		// neither reallocates nor value-initialises rows about to be overwritten.
-		void CopyDrawRows(std::span<const scene::DrawInstance> source, std::vector<scene::DrawInstance> &rows) {
+		void
+		CopyDrawRows(std::span<const scene::DrawInstance> source, std::vector<scene::DrawInstance> &rows) {
 			rows.resize(source.size());
 			scene::DrawInstance *const out = rows.data();
 			parallel::Jobs::For(source.size(), DRAW_ROW_COPY_GRAIN, [&](size_t begin, size_t end) {

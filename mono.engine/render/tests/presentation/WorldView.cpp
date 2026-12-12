@@ -384,7 +384,8 @@ TEST_CASE(
 			LastBatch = batch;
 			return 2;
 		}
-		uint32_t RecordWorld(const render::WorldInterfaceCapture &, bool, render::WorldColourTarget) override {
+		uint32_t
+		RecordWorld(const render::WorldInterfaceCapture &, bool, render::WorldColourTarget) override {
 			++WorldDraws;
 			return 7;
 		}

@@ -130,9 +130,11 @@ namespace engine::script {
 			// instance of the Workspace class: the one that can be the service.
 			static const core::Name WORKSPACE("Workspace");
 			const Store *world = ContextOf(state).World;
-			if (entity != ecs::NULL_ENTITY && world != nullptr && world->IsA(entity, ecs::Classes::Find(WORKSPACE))) {
+			if (entity != ecs::NULL_ENTITY && world != nullptr &&
+				world->IsA(entity, ecs::Classes::Find(WORKSPACE))) {
 				lua_getfield(state, LUA_REGISTRYINDEX, "engine.workspace");
-				if (lua_touserdatatagged(state, -1, TAG_INSTANCE) != nullptr && entity == scene::WorkspaceOf(*world)) {
+				if (lua_touserdatatagged(state, -1, TAG_INSTANCE) != nullptr &&
+					entity == scene::WorkspaceOf(*world)) {
 					return;
 				}
 				lua_pop(state, 1);
@@ -996,7 +998,8 @@ namespace engine::script {
 				// ancestor the old parent shares, which already had it.
 				for (Entity above = change.To; above != ecs::NULL_ENTITY;
 					 above = InstanceParentOf(*context.World, above)) {
-					if (change.From != ecs::NULL_ENTITY && context.World->IsDescendantOf(change.From, above)) {
+					if (change.From != ecs::NULL_ENTITY &&
+						context.World->IsDescendantOf(change.From, above)) {
 						break;
 					}
 					if (!listened(SignalKind::DescendantAdded, above)) continue;

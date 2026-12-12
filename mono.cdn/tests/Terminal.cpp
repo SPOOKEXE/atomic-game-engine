@@ -123,9 +123,9 @@ TEST_CASE("typed bytes and escape sequences decode in order, whole or not at all
 	CHECK(DecodeKey("\x1b[A").Consumed == 3);
 	CHECK(DecodeKey("\x1b[6~").Consumed == 4);
 
-	// A half-arrived escape sequence is waited for, not eaten. Three bytes do not always arrive in one read. Consuming the prefix would
-	// turn one arrow key into a stray bracket in the input, and the caller
-	// keeps the remainder for exactly this reason.
+	// A half-arrived escape sequence is waited for, not eaten. Three bytes do not always arrive in one read.
+	// Consuming the prefix would turn one arrow key into a stray bracket in the input, and the caller keeps
+	// the remainder for exactly this reason.
 	CHECK(DecodeKey("\x1b").Consumed == 0);
 	CHECK(DecodeKey("\x1b[").Consumed == 0);
 	CHECK(DecodeKey("\x1b[6").Consumed == 0);

@@ -15,12 +15,12 @@
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/ParticleEvents.hpp>
-#include <engine/script/SkinContactEvents.hpp>
 #include <engine/script/RemoteEvent.hpp>
 #include <engine/script/RequirePath.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/ServiceCatalogue.hpp>
 #include <engine/script/ServiceSurface.hpp>
+#include <engine/script/SkinContactEvents.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/script/TextChatService.hpp>
 #include <engine/scriptluau/Runtime.hpp>
@@ -139,7 +139,8 @@ namespace engine::script {
 			std::free(bytecode);
 			if (loaded != 0) {
 				// A compile error arrives as the loaded chunk's value.
-				error = lua_tostring(loader, -1) != nullptr ? lua_tostring(loader, -1) : "could not load the script";
+				error = lua_tostring(loader, -1) != nullptr ? lua_tostring(loader, -1)
+															: "could not load the script";
 				lua_pop(state, 1);
 				return LUA_NOREF;
 			}
@@ -832,7 +833,9 @@ namespace engine::script {
 		// the span that called the entry.
 		struct BindingRecordFlush {
 			LuauContext &Context;
-			~BindingRecordFlush() { FlushBindingRecords(Context); }
+			~BindingRecordFlush() {
+				FlushBindingRecords(Context);
+			}
 		};
 	}
 
@@ -841,7 +844,9 @@ namespace engine::script {
 			const uint64_t nanoseconds =
 				binding->PendingNanoseconds + BindingTicksToNanoseconds(binding->PendingTicks);
 			const float milliseconds = static_cast<float>(nanoseconds) / 1'000'000.0f;
-			core::FrameGraph::RecordNamed("luau binding", binding->Name, core::ProfileCategory::Script, milliseconds);
+			core::FrameGraph::RecordNamed(
+				"luau binding", binding->Name, core::ProfileCategory::Script, milliseconds
+			);
 			binding->PendingNanoseconds = 0;
 			binding->PendingTicks = 0;
 			binding->Pending = false;
@@ -1853,8 +1858,9 @@ namespace engine::script {
 					PushInstanceValue(State, change.Instance);
 					note(FireSignal(
 						State,
-						change.Kind == scene::TagChangeKind::InstanceAdded ? SignalKind::CollectionInstanceAdded
-																		   : SignalKind::CollectionInstanceRemoved,
+						change.Kind == scene::TagChangeKind::InstanceAdded
+							? SignalKind::CollectionInstanceAdded
+							: SignalKind::CollectionInstanceRemoved,
 						ecs::NULL_ENTITY,
 						1,
 						change.Tag

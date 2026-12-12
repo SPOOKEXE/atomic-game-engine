@@ -1758,7 +1758,9 @@ namespace engine::render {
 			// fitted into a panel); the panel's would clip away all but its
 			// top-left corner.
 			const core::Vector2 retainedPixels{static_cast<float>(width), static_cast<float>(height)};
-			RecordScreenRange(commandBuffer, pass, range.First, range.Count, nullptr, nullptr, &retainedPixels);
+			RecordScreenRange(
+				commandBuffer, pass, range.First, range.Count, nullptr, nullptr, &retainedPixels
+			);
 			SDL_EndGPURenderPass(pass);
 			PendingTargetWrites.push_back(key);
 		}

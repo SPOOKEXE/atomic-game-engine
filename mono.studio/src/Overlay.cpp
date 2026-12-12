@@ -2844,7 +2844,9 @@ namespace studio {
 				// to whatever is behind it.
 				bool overlay = false;
 				if (gui != NULL_ENTITY)
-					Universe->Enter(shown, [&](const Store &store) { overlay = InPluginGuiService(store, gui); });
+					Universe->Enter(shown, [&](const Store &store) {
+						overlay = InPluginGuiService(store, gui);
+					});
 				if (gui != NULL_ENTITY && !overlay) {
 					Select(shown, gui, add);
 					SelectionAnchor = gui;

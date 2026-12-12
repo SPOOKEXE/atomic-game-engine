@@ -107,7 +107,9 @@ namespace {
 				(void)engine::gui::InstallGuiServices(store);
 				engine::physics::PreparePhysicsWorld(store);
 				for (const char *name : {"A", "B", "C"})
-					REQUIRE(store.SetParent(store.CreateInstance(engine::scene::PartClass(), name), workspace));
+					REQUIRE(
+						store.SetParent(store.CreateInstance(engine::scene::PartClass(), name), workspace)
+					);
 			});
 			Editor.LoadPlugins();
 			REQUIRE(Editor.ScriptPlugins.size() == 1);
@@ -425,7 +427,9 @@ TEST_CASE("a Collection Tags edit is one step of Studio's undo history", "[studi
 	CHECK_FALSE(tagged("C"));
 }
 
-TEST_CASE("a plugin's recording is one undo step, and a cancelled one is put back", "[studio][plugins][undo]") {
+TEST_CASE(
+	"a plugin's recording is one undo step, and a cancelled one is put back", "[studio][plugins][undo]"
+) {
 	Session session;
 	LoadedPlugin &plugin = *session.Plugin;
 	const size_t before = session.Editor.Commands->Depth();

@@ -605,18 +605,18 @@ namespace studio {
 
 	Editor::Editor()
 		: State(std::make_unique<EditorState>()), ScriptEdits(State->ScriptEdits),
-		  PreviewMeshBounds(State->PreviewMeshBounds),
-		  ContentTextureFacts(State->ContentTextureFacts), ContentShapes(State->ContentShapes),
-		  ImageGraphContent(State->ImageGraphContent), AppliedImageGraphs(State->AppliedImageGraphs),
-		  Renderer(State->Renderer), Shaders(State->Shaders), ShaderInspector(State->ShaderInspector),
-		  InspectedShader(State->InspectedShader), EditableMeshes(State->EditableMeshes),
-		  EditableImages(State->EditableImages), ImageGraphMeshes(State->ImageGraphMeshes),
-		  GameInterface(State->GameInterface), ViewportImages(State->ViewportImages),
-		  UniverseFileSettings(State->UniverseFileSettings), Surfaces(State->Surfaces),
-		  DrawnInstances(State->DrawnInstances), ParticleFrames(State->ParticleFrames),
-		  AnimationPreviews(State->AnimationPreviews), FrozenVisibleInstances(State->FrozenVisibleInstances),
-		  FreeEyes(State->FreeEyes), LightPathProbes(State->LightPathProbes),
-		  PreparedWorld(State->PreparedWorld), PendingUniverseOpenInfo(State->PendingUniverseOpenInfo),
+		  PreviewMeshBounds(State->PreviewMeshBounds), ContentTextureFacts(State->ContentTextureFacts),
+		  ContentShapes(State->ContentShapes), ImageGraphContent(State->ImageGraphContent),
+		  AppliedImageGraphs(State->AppliedImageGraphs), Renderer(State->Renderer), Shaders(State->Shaders),
+		  ShaderInspector(State->ShaderInspector), InspectedShader(State->InspectedShader),
+		  EditableMeshes(State->EditableMeshes), EditableImages(State->EditableImages),
+		  ImageGraphMeshes(State->ImageGraphMeshes), GameInterface(State->GameInterface),
+		  ViewportImages(State->ViewportImages), UniverseFileSettings(State->UniverseFileSettings),
+		  Surfaces(State->Surfaces), DrawnInstances(State->DrawnInstances),
+		  ParticleFrames(State->ParticleFrames), AnimationPreviews(State->AnimationPreviews),
+		  FrozenVisibleInstances(State->FrozenVisibleInstances), FreeEyes(State->FreeEyes),
+		  LightPathProbes(State->LightPathProbes), PreparedWorld(State->PreparedWorld),
+		  PendingUniverseOpenInfo(State->PendingUniverseOpenInfo),
 		  MaterialPreviewCompiler(State->MaterialPreviewCompiler) {
 		PlayedInput = std::make_unique<PlayedInputAdapter>();
 		ResizeViewports(DEFAULT_EXTRA_VIEWPORTS);
@@ -3936,7 +3936,8 @@ namespace studio {
 			if (shown.IsValid()) {
 				const auto [held, added] = RenderPipelineRenderedSlots.try_emplace(shown.Index, viewport);
 				if (!added && held->second != viewport) {
-					const bool stillShown = ViewportOpen(held->second) && ViewportWorld(held->second) == shown;
+					const bool stillShown =
+						ViewportOpen(held->second) && ViewportWorld(held->second) == shown;
 					if (!stillShown || (FocusedViewport == viewport && FocusedViewport != held->second)) {
 						held->second = viewport;
 					}

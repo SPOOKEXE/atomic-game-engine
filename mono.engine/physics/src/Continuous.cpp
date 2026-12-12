@@ -724,7 +724,9 @@ namespace engine::physics {
 					const float start = fractions[fixedIndex];
 					const PlacedCollider &fixed = shapes[fixedIndex];
 					const ShapeInstance fixedAt{
-						Advanced(fixed.Shape.Frame, fixed.LinearVelocity, fixed.AngularVelocity, delta * start),
+						Advanced(
+							fixed.Shape.Frame, fixed.LinearVelocity, fixed.AngularVelocity, delta * start
+						),
 						fixed.Shape.Extent,
 						fixed.Shape.Shape,
 						fixed.Shape.Hull,
@@ -738,14 +740,19 @@ namespace engine::physics {
 						if (movingIndexValue == fixedIndex || !(reaches[movingIndexValue] > 0.0f) ||
 							fractions[movingIndexValue] < 1.0f || shapes[movingIndexValue].Trigger ||
 							!PairAdmitted(records[movingIndexValue], records[fixedIndex]) ||
-							world->RigidlyConnected(records[movingIndexValue].Owner, records[fixedIndex].Owner)) {
+							world->RigidlyConnected(
+								records[movingIndexValue].Owner, records[fixedIndex].Owner
+							)) {
 							return true;
 						}
 
 						const PlacedCollider &moving = shapes[movingIndexValue];
 						const ShapeInstance movingAt{
 							Advanced(
-								moving.Shape.Frame, moving.LinearVelocity, moving.AngularVelocity, delta * start
+								moving.Shape.Frame,
+								moving.LinearVelocity,
+								moving.AngularVelocity,
+								delta * start
 							),
 							moving.Shape.Extent,
 							moving.Shape.Shape,
@@ -787,8 +794,8 @@ namespace engine::physics {
 						// The walk below filters by the frozen body's mask before
 						// anything else; the kept hits carry every layer.
 						const spatial::LayerMask mask = records[fixedIndex].Mask;
-						const uint32_t *list =
-							overlaps[fixedIndex / CONTINUOUS_GATHER_BATCH].Moving.data() + listStart[fixedIndex];
+						const uint32_t *list = overlaps[fixedIndex / CONTINUOUS_GATHER_BATCH].Moving.data() +
+											   listStart[fixedIndex];
 						for (uint32_t at = 0; at < listCount[fixedIndex]; at++) {
 							const uint32_t movingIndexValue = list[at];
 							if (proxies[movingIndexValue].Layers.Overlaps(mask) && !resweep(movingIndexValue))
@@ -798,7 +805,11 @@ namespace engine::physics {
 					}
 					const spatial::QueryResult hits =
 						limited ? spatial::OverlapBox(
-									  movingIndex, proxies[fixedIndex].Bounds, records[fixedIndex].Mask, found, budget
+									  movingIndex,
+									  proxies[fixedIndex].Bounds,
+									  records[fixedIndex].Mask,
+									  found,
+									  budget
 								  )
 								: spatial::OverlapBox(
 									  movingIndex, proxies[fixedIndex].Bounds, records[fixedIndex].Mask, found

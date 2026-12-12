@@ -263,8 +263,7 @@ TEST_CASE("a producer and a consumer never tear a frame", "[world]") {
 	while (!done.load(std::memory_order_acquire))
 		take();
 	producer.join();
-	while (take()) {
-	}
+	while (take()) {}
 
 	REQUIRE(taken > 0);
 	REQUIRE(torn == 0);
@@ -337,8 +336,7 @@ TEST_CASE("serials never go backwards under contention", "[world]") {
 	while (!done.load(std::memory_order_acquire))
 		take();
 	producer.join();
-	while (take()) {
-	}
+	while (take()) {}
 
 	REQUIRE(seen > 0);
 	REQUIRE(backwards == 0);

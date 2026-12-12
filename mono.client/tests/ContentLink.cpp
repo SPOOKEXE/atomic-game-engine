@@ -259,16 +259,18 @@ TEST_CASE("this client's own sources come first and a read-only link comes last"
 		CHECK(source.Kind != SourceKind::Relay);
 	}
 
-	// A relay is never written to. The routes a relay carries are the three an origin *serves*, and `net/http`
-	// is `GET` and `HEAD` only - so there is no upload to relay, and a client
-	// that tried would be asking a game server to publish on its behalf.
+	// A relay is never written to. The routes a relay carries are the three an origin *serves*, and
+	// `net/http` is `GET` and `HEAD` only - so there is no upload to relay, and a client that tried would be
+	// asking a game server to publish on its behalf.
 	const std::vector<Source> relayOnly = MergeContentSources({}, {}, "server");
 	REQUIRE(relayOnly.size() == 1);
 	CHECK(relayOnly.front().Readable());
 	CHECK_FALSE(relayOnly.front().Writable());
 }
 
-TEST_CASE("a pinned publisher key wins, else the server's replaces the development default", "[client][content]") {
+TEST_CASE(
+	"a pinned publisher key wins, else the server's replaces the development default", "[client][content]"
+) {
 	const std::vector<std::string> configured{"dir:/home/me/store"};
 	const ContentTrust trust = ChooseContentTrust(configured, "aa", false, "bb");
 	CHECK(trust.PublisherKey == "aa");
@@ -279,8 +281,8 @@ TEST_CASE("a pinned publisher key wins, else the server's replaces the developme
 	CHECK(unpinned.PublisherKey == "bb");
 	CHECK(unpinned.Configured.size() == 1);
 
-	// The development defaults give way to a server-named publisher. The local store and its well-known key fill in for a client that named
-	// nothing. Kept, they verified a relayed manifest against the development
+	// The development defaults give way to a server-named publisher. The local store and its well-known key
+	// fill in for a client that named nothing. Kept, they verified a relayed manifest against the development
 	// key and refused every server's content.
 	const std::vector<std::string> development{"dir:/home/me/Documents/atomic-game-engine/cdn/processed"};
 

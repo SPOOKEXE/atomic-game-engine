@@ -3687,7 +3687,8 @@ declare task: {
 				out << "\tfunction GetVolumeRatio(self): number?\n";
 				// SoftTissue on lattices: region counts from 0.
 				out << "\tfunction GetLatticeNodes(self, region: number): { Vector3 }\n";
-				out << "\tfunction SetRestOffsets(self, region: number, direction: Vector3, offsets: { Vector3 }): "
+				out << "\tfunction SetRestOffsets(self, region: number, direction: Vector3, offsets: { "
+					   "Vector3 }): "
 					   "boolean\n";
 				// The post-skin stage: a part's drawn vertices after its deformers,
 				// and a SkinContact's contacts, as last read back.

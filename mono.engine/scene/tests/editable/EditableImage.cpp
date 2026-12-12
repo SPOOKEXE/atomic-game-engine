@@ -451,7 +451,9 @@ TEST_CASE("replica image edits require predicted local ownership", "[scene][edit
 	CHECK(store.Get<scene::EditableImage>(authority)->Revision == 0);
 }
 
-TEST_CASE("saved pixels load the raw form and refuse a corrupt or oversized packed one", "[scene][editableimage]") {
+TEST_CASE(
+	"saved pixels load the raw form and refuse a corrupt or oversized packed one", "[scene][editableimage]"
+) {
 	Store store("editableimage.saved-forms");
 	const Entity image = MakeEditableImage(store);
 	REQUIRE(ResizeEditableImage(store, image, 2, 1));

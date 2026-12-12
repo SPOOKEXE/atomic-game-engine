@@ -203,7 +203,8 @@ TEST_CASE("saved change records round trip beside the game and refuse bad input"
 	}
 
 	SECTION("recording a saved change publishes a parseable timestamped sidecar") {
-		const std::filesystem::path root = std::filesystem::temp_directory_path() / "atomic-studio-saved-change";
+		const std::filesystem::path root =
+			std::filesystem::temp_directory_path() / "atomic-studio-saved-change";
 		std::filesystem::remove_all(root);
 
 		studio::Editor editor;

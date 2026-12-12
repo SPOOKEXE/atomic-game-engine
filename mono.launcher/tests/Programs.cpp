@@ -34,8 +34,8 @@ TEST_CASE("a program's path is its own directory and name, present only as a fil
 	// `#ifdef` here, which is what that function's own comment asked for.
 	CHECK(client.filename() == engine::core::Paths::Program("client"));
 
-	// A path is returned even when nothing is there, so that the failure can say *where* it looked. A launcher reporting "no
-	// client" without a path is one nobody can debug from a screenshot.
+	// A path is returned even when nothing is there, so that the failure can say *where* it looked. A
+	// launcher reporting "no client" without a path is one nobody can debug from a screenshot.
 	const std::filesystem::path missing = ProgramPath("/nowhere-at-all", "client");
 	CHECK_FALSE(missing.empty());
 	CHECK_FALSE(ProgramPresent(missing));

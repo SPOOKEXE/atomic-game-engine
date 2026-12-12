@@ -82,7 +82,8 @@ namespace engine::render {
 	bool ViewRecording::CaptureWeatherVisible(const scene::WorldLighting &lighting) {
 		const auto &environment = lighting.EnvironmentState;
 		return VisibleWeatherMedium(environment) && scene::ValidWeatherCompute(environment.Weather) &&
-			   !(environment.Weather.Mode == scene::WeatherMode::Procedural && environment.Weather.Coverage == 0);
+			   !(environment.Weather.Mode == scene::WeatherMode::Procedural &&
+				 environment.Weather.Coverage == 0);
 	}
 
 	bool ViewRecording::RecordCaptureWeather(

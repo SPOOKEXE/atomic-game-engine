@@ -25,9 +25,17 @@ using engine::bake::RobloxMesh;
 namespace {
 	struct Writer {
 		std::string Bytes;
-		void Byte(uint8_t v) { Bytes.push_back(static_cast<char>(v)); }
-		void Half(uint16_t v) { Byte(v & 0xFF); Byte(v >> 8); }
-		void Word(uint32_t v) { Half(v & 0xFFFF); Half(v >> 16); }
+		void Byte(uint8_t v) {
+			Bytes.push_back(static_cast<char>(v));
+		}
+		void Half(uint16_t v) {
+			Byte(v & 0xFF);
+			Byte(v >> 8);
+		}
+		void Word(uint32_t v) {
+			Half(v & 0xFFFF);
+			Half(v >> 16);
+		}
 		void Real(float v) {
 			uint32_t bits = 0;
 			std::memcpy(&bits, &v, sizeof bits);
@@ -43,22 +51,37 @@ namespace {
 	void Vertices(Writer &w, uint32_t vertexSize) {
 		const float corners[4][2] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
 		for (const auto &c : corners) {
-			w.Real(c[0]); w.Real(c[1]); w.Real(0);
-			w.Real(0); w.Real(0); w.Real(1);
-			w.Real(c[0]); w.Real(c[1]);
-			w.Word(0);  // tangent
-			if (vertexSize == 40) { w.Byte(10); w.Byte(20); w.Byte(30); w.Byte(255); }
+			w.Real(c[0]);
+			w.Real(c[1]);
+			w.Real(0);
+			w.Real(0);
+			w.Real(0);
+			w.Real(1);
+			w.Real(c[0]);
+			w.Real(c[1]);
+			w.Word(0); // tangent
+			if (vertexSize == 40) {
+				w.Byte(10);
+				w.Byte(20);
+				w.Byte(30);
+				w.Byte(255);
+			}
 		}
 	}
 	void Faces(Writer &w, uint32_t count) {
 		const uint32_t indices[9] = {0, 1, 2, 0, 2, 3, 1, 2, 3};
-		for (uint32_t i = 0; i < count * 3; ++i) w.Word(indices[i]);
+		for (uint32_t i = 0; i < count * 3; ++i)
+			w.Word(indices[i]);
 	}
 
 	Writer Version2(uint8_t vertexSize) {
 		Writer w;
 		w.Bytes = "version 2.00\n";
-		w.Half(12); w.Byte(vertexSize); w.Byte(12); w.Word(4); w.Word(2);
+		w.Half(12);
+		w.Byte(vertexSize);
+		w.Byte(12);
+		w.Word(4);
+		w.Word(2);
 		Vertices(w, vertexSize);
 		Faces(w, 2);
 		return w;
@@ -68,10 +91,18 @@ namespace {
 	Writer Version3() {
 		Writer w;
 		w.Bytes = "version 3.00\n";
-		w.Half(16); w.Byte(40); w.Byte(12); w.Half(4); w.Half(3); w.Word(4); w.Word(3);
+		w.Half(16);
+		w.Byte(40);
+		w.Byte(12);
+		w.Half(4);
+		w.Half(3);
+		w.Word(4);
+		w.Word(3);
 		Vertices(w, 40);
 		Faces(w, 3);
-		w.Word(0); w.Word(2); w.Word(3);
+		w.Word(0);
+		w.Word(2);
+		w.Word(3);
 		return w;
 	}
 
@@ -80,11 +111,22 @@ namespace {
 	Writer Version4() {
 		Writer w;
 		w.Bytes = "version 4.00\n";
-		w.Half(24); w.Half(0); w.Word(4); w.Word(2); w.Half(0); w.Half(1); w.Word(0); w.Half(0); w.Byte(0); w.Byte(0);
+		w.Half(24);
+		w.Half(0);
+		w.Word(4);
+		w.Word(2);
+		w.Half(0);
+		w.Half(1);
+		w.Word(0);
+		w.Half(0);
+		w.Byte(0);
+		w.Byte(0);
 		Vertices(w, 40);
-		for (int i = 0; i < 4 * 8; ++i) w.Byte(0);
+		for (int i = 0; i < 4 * 8; ++i)
+			w.Byte(0);
 		Faces(w, 2);
-		for (int i = 0; i < 60; ++i) w.Byte(0);  // a bone record
+		for (int i = 0; i < 60; ++i)
+			w.Byte(0); // a bone record
 		return w;
 	}
 }
@@ -101,7 +143,7 @@ TEST_CASE("a version 1 text mesh comes back halved for 1.00 with V flipped", "[b
 	CHECK(mesh.UVs[0].Y == Approx(0.75f));
 	CHECK(mesh.Indices == std::vector<uint32_t>{0, 1, 2});
 
-	w.Bytes[11] = '1';  // 1.01 is drawn at the size it states
+	w.Bytes[11] = '1'; // 1.01 is drawn at the size it states
 	REQUIRE(ReadRobloxMesh(w.Span(), mesh, failure));
 	CHECK(mesh.Positions[0].X == Approx(2.0f));
 }
@@ -155,7 +197,7 @@ TEST_CASE("a malformed or truncated mesh is refused", "[bake][roblox][mesh]") {
 	CHECK_FALSE(ReadRobloxMesh(future.Span(), mesh, failure));
 	CHECK(failure.find("7.00") != std::string::npos);
 	Writer outOfRange = Version2(40);
-	outOfRange.Bytes[outOfRange.Bytes.size() - 4] = 9;  // last index names vertex 9 of 4
+	outOfRange.Bytes[outOfRange.Bytes.size() - 4] = 9; // last index names vertex 9 of 4
 	CHECK_FALSE(ReadRobloxMesh(outOfRange.Span(), mesh, failure));
 	Writer text;
 	text.Bytes = "version 1.01\n1000000\n[0,0,0]";

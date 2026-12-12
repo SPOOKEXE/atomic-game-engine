@@ -254,4 +254,3 @@ TEST_CASE("component defaults are what Instance.new hands back", "[scene][compon
 	CHECK(Bounds{}.HalfExtent == Vector3{0.5f, 0.5f, 0.5f});
 	CHECK(WorldBounds{}.HalfExtent == 64.0f);
 }
-

@@ -293,8 +293,9 @@ TEST_CASE(
 		REQUIRE(live.Status == engine::world::DataFactoryStatus::Ok);
 		CHECK(live.Clock.Tick == created.Clock.Tick + 1);
 
-		const auto paused =
-			host.Session()->Pause("episode", engine::world::DataFactoryPauseScope::AllSystems, live.Clock.Tick);
+		const auto paused = host.Session()->Pause(
+			"episode", engine::world::DataFactoryPauseScope::AllSystems, live.Clock.Tick
+		);
 		REQUIRE(paused.Status == engine::world::DataFactoryStatus::Ok);
 		CHECK_FALSE(host.Tick(1.0F / 60.0F));
 		CHECK(host.Session()->Inspect("episode").Clock.Tick == live.Clock.Tick);

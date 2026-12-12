@@ -1140,7 +1140,8 @@ namespace studio {
 		const PropertyValue &after,
 		std::string description
 	) {
-		if (instance == NULL_ENTITY || !attribute.IsValid() || engine::game::ValuesEqual(before, after)) return;
+		if (instance == NULL_ENTITY || !attribute.IsValid() || engine::game::ValuesEqual(before, after))
+			return;
 		Command command;
 		command.Kind = CommandKind::Attribute;
 		command.World = world;
