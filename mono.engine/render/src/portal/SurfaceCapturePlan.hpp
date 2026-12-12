@@ -12,9 +12,6 @@
 
 namespace engine::render {
 
-	// Indices identify copied inputs inside one view only. No world identity or
-	// GPU handle enters the camera plan. Children execute before their parent.
-	enum class SurfaceCaptureKind : uint8_t { Mirror };
 	enum class SurfaceCaptureStatus : uint8_t { Ok, Invalid, BudgetExceeded };
 	inline constexpr uint16_t NO_SURFACE_CAPTURE = UINT16_MAX;
 	inline constexpr size_t MAX_SURFACE_CAPTURES = scene::MAX_SURFACES;
@@ -22,6 +19,11 @@ namespace engine::render {
 	// The smallest side a mirror capture is shrunk to for its screen footprint.
 	inline constexpr uint32_t MIN_MIRROR_CAPTURE_EXTENT = 16;
 
+	// The most captures one path through the plan can hold.
+	inline constexpr uint32_t MAX_CAPTURE_DEPTH = 32;
+
+	// One mirror seen from one camera. Indices identify copied inputs inside one
+	// view only: no world identity or GPU handle enters the camera plan.
 	struct SurfaceCaptureEntry {
 		core::CFrame Frame;
 		scene::CameraMatrices Matrices;
@@ -33,10 +35,10 @@ namespace engine::render {
 		int16_t Slot = -1;
 		int16_t Arrival = -1;
 		int16_t RootSlot = -1;
-		SurfaceCaptureKind Kind = SurfaceCaptureKind::Mirror;
-		uint8_t Padding{};
 	};
 
+	// Every capture one view owes, in the order they were found. `Postorder`
+	// lists children before their parent, which is the order they record in.
 	struct SurfaceCapturePlan {
 		std::vector<SurfaceCaptureEntry> Entries;
 		std::vector<uint16_t> Postorder;
@@ -53,7 +55,10 @@ namespace engine::render {
 		uint32_t Height = 0;
 		uint32_t Depth = 0;
 		// Mirror captures along one path; the total path remains bounded by Depth.
-		uint32_t MirrorDepth = 32;
+		uint32_t MirrorDepth = MAX_CAPTURE_DEPTH;
+		// The most root mirrors captured. Past it the ones spanning the most
+		// pixels keep their captures, lower slots first on a tie.
+		uint32_t RootLimit = UINT32_MAX;
 		// The larger side of the texture each root slot holds now, indexed by
 		// slot; zero or a missing entry means none. A root mirror keeps a held
 		// size while it still covers more than a quarter of it on screen.
@@ -130,8 +135,11 @@ namespace engine::render {
 		const CaptureSlotBounds &bounds, const graph::Frustum &frustum, std::vector<uint8_t> &mask
 	);
 
-	// Failure clears the partial plan before any target can be allocated. The
-	// entry ceiling also bounds work for tiny images with many visible panes.
+	// Walks the mirrors visible from the view and, inside each capture, the ones
+	// visible from its reflected camera, depth first in slot order. The path is
+	// a fixed MAX_CAPTURE_DEPTH stack and MAX_SURFACE_CAPTURES bounds the total,
+	// which also bounds work for tiny images with many visible panes. Failure
+	// clears the partial plan before any target can be allocated.
 	SurfaceCaptureStatus PlanSurfaceCaptures(const SurfaceCaptureRequest &request, SurfaceCapturePlan &plan);
 
 	// The inputs PlanSurfaceCaptures reads, as a stable per-view cache key.

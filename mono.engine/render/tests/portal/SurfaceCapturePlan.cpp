@@ -1,5 +1,6 @@
 #include "portal/SurfaceCapturePlan.hpp"
 
+#include "RenderTypes.hpp"
 #include "portal/SurfaceCaptureCache.hpp"
 
 #include <engine/scene/cameras/SurfaceCameras.hpp>
@@ -140,6 +141,9 @@ TEST_CASE("surface capture cache reuses only an unchanged retained scene", "[ren
 	const uint64_t movedSignature = SurfaceCaptureSignature(scene.Request);
 	scene.Request.MirrorDepth = 1;
 	CHECK(SurfaceCaptureSignature(scene.Request) != movedSignature);
+	const uint64_t depthSignature = SurfaceCaptureSignature(scene.Request);
+	scene.Request.RootLimit = 1;
+	CHECK(SurfaceCaptureSignature(scene.Request) != depthSignature);
 
 	const uint64_t changedSignature = SurfaceCaptureSignature(scene.Request);
 	cache.Commit(changedSignature, 0, true);
@@ -222,6 +226,69 @@ TEST_CASE(
 	REQUIRE(PlanSurfaceCaptures(scene.Request, plan) == SurfaceCaptureStatus::Ok);
 	CHECK(plan.Entries.data() == allocation);
 }
+
+TEST_CASE("facing mirrors nest to the full path bound and no further", "[render][surface-capture-plan]") {
+	MirrorCaptures scene;
+	// Two wide mirrors facing each other, with the eye between them, show each
+	// other at every level.
+	for (auto &mirror : scene.Mirrors) {
+		mirror.PaneFirst = {40, 0, 0};
+		mirror.PaneSecond = {0, 40, 0};
+	}
+	scene.Request.Depth = MAX_CAPTURE_DEPTH;
+	SurfaceCapturePlan plan;
+	REQUIRE(PlanSurfaceCaptures(scene.Request, plan) == SurfaceCaptureStatus::Ok);
+	REQUIRE(plan.Entries.size() == MAX_CAPTURE_DEPTH);
+	for (uint32_t index = 0; index < MAX_CAPTURE_DEPTH; ++index) {
+		INFO("level " << index);
+		const auto &entry = plan.Entries[index];
+		CHECK(entry.Depth == index + 1);
+		CHECK(entry.Slot == int16_t(index % 2));
+		CHECK(entry.RootSlot == 0);
+		CHECK(plan.Postorder[index] == MAX_CAPTURE_DEPTH - 1 - index);
+		if (index + 1 < MAX_CAPTURE_DEPTH) {
+			CHECK(entry.Children[(index + 1) % 2] == index + 1);
+		}
+	}
+
+	scene.Request.Depth = MAX_CAPTURE_DEPTH + 1;
+	CHECK(PlanSurfaceCaptures(scene.Request, plan) == SurfaceCaptureStatus::Invalid);
+	CHECK(plan.Entries.empty());
+}
+
+TEST_CASE("a root limit keeps the mirrors that cover most of the view", "[render][surface-capture-plan]") {
+	MirrorCaptures scene;
+	std::vector<SurfaceView> mirrors(4, scene.Mirrors[0]);
+	const std::array<float, 4> distances{20, 5, 10, 5};
+	for (size_t index = 0; index < mirrors.size(); ++index) {
+		mirrors[index].Index = int16_t(index);
+		mirrors[index].PaneCentre.Z = -distances[index];
+	}
+	// Behind every one of those and facing them, so each picture shows it.
+	mirrors.push_back(scene.Mirrors[1]);
+	mirrors.back().Index = 4;
+	scene.Request.Mirrors = mirrors;
+	scene.Request.Width = 1024;
+	scene.Request.Height = 512;
+	SurfaceCapturePlan plan;
+	const auto roots = [&](uint32_t limit) {
+		scene.Request.RootLimit = limit;
+		REQUIRE(PlanSurfaceCaptures(scene.Request, plan) == SurfaceCaptureStatus::Ok);
+		std::vector<int16_t> slots;
+		for (size_t slot = 0; slot < plan.Roots.size(); ++slot) {
+			if (plan.Roots[slot] != NO_SURFACE_CAPTURE) slots.push_back(int16_t(slot));
+		}
+		return slots;
+	};
+	CHECK(roots(4) == std::vector<int16_t>{0, 1, 2, 3});
+	CHECK(roots(3) == std::vector<int16_t>{1, 2, 3});
+	// The two nearest tie, and the lower slot wins.
+	CHECK(roots(1) == std::vector<int16_t>{1});
+	// The limit counts the view's own mirrors, not the ones inside a picture.
+	CHECK(plan.Entries[plan.Roots[1]].Children[4] != NO_SURFACE_CAPTURE);
+	CHECK(roots(0).empty());
+}
+
 TEST_CASE(
 	"surface planning refuses exhausted budgets before leaving partial captures",
 	"[render][surface-capture-plan]"
@@ -506,4 +573,18 @@ TEST_CASE(
 	REQUIRE(child != NO_SURFACE_CAPTURE);
 	CHECK(plan.Entries[child].Depth == 2);
 	CHECK(plan.Entries[child].Slot == 1);
+}
+
+TEST_CASE("a surface's rate cap drops frames rather than queueing them", "[render][surface-capture-plan]") {
+	using engine::render::DueToDraw;
+	// Never drawn draws now, whatever the cap says: a pane walked up to must
+	// not show its own tint for an interval before the picture arrives.
+	CHECK(DueToDraw(-1.0, 120.0f, 0.0));
+	CHECK_FALSE(DueToDraw(1.0, 120.0f, 1.0 + 1.0 / 240.0));
+	CHECK(DueToDraw(1.0, 120.0f, 1.0 + 1.0 / 60.0));
+	// Zero asks for every frame, a negative rate must not black a surface out,
+	// and a clock that has not advanced must not freeze every capped one.
+	CHECK(DueToDraw(1.0, 0.0f, 1.0));
+	CHECK(DueToDraw(1.0, -30.0f, 1.0));
+	CHECK(DueToDraw(1.0, 120.0f, 1.0));
 }
