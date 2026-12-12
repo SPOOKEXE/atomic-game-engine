@@ -1898,6 +1898,21 @@ procedural-fuzz runs="10000" compiler="clang++-21":
         "$fuzz_build/fuzz/$target" --write-seeds "$corpus"
         "$fuzz_build/fuzz/$target" "$corpus" -runs={{runs}} -max_len=1048577 -timeout=10 -rss_limit_mb=1024 -artifact_prefix="$artifacts/"
     done
+
+# Coverage-guided decoding of hostile streaming cell bundles. The target also
+# seals each input behind a matching header, so a mutation reaches the fields.
+[group('fuzz')]
+[doc("Fuzz the streaming cell bundle parser with AddressSanitizer and UBSan.")]
+cell-fuzz runs="20000" compiler="clang++-21":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    fuzz_build=".cache/build/cell-fuzz"
+    cmake --preset cdn -B "$fuzz_build" -DCMAKE_CXX_COMPILER="{{compiler}}" -DCMAKE_C_COMPILER="${CC:-clang-21}" -DMONO_BUILD_TESTS=OFF -DMONO_TRACY=OFF -DMONO_HEAP_PROFILE=OFF -DMONO_FUZZ_CELL_BUNDLE=ON
+    cmake --build "$fuzz_build" --target fuzz_cell_bundle -j 4
+    mkdir -p "$fuzz_build/fuzz/corpus" "$fuzz_build/fuzz/artifacts"
+    "$fuzz_build/fuzz/fuzz_cell_bundle" --write-seeds "$fuzz_build/fuzz/corpus"
+    "$fuzz_build/fuzz/fuzz_cell_bundle" "$fuzz_build/fuzz/corpus" -runs={{runs}} -max_len=65536 -timeout=10 -rss_limit_mb=1024 -artifact_prefix="$fuzz_build/fuzz/artifacts/"
+
 # Coverage-guided decoding of hostile video files. Wrapping arithmetic is what
 # the module builds the vendored decoder with, so signed overflow is not a find.
 [group('fuzz')]
