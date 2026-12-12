@@ -1,6 +1,6 @@
 #pragma once
 
-// The four socket calls `SocketChannel` makes, with the platform taken out of
+// The socket calls `SocketChannel` makes, with the platform taken out of
 // them.
 //
 // A private header, so it is unreachable from outside `parallel`. It names no
@@ -12,7 +12,8 @@
 // parts that are subtle and the parts that would silently diverge if there were
 // one copy per platform. What actually differs between a Berkeley socket and a
 // Winsock one is the type of the handle, the spelling of "would block", and
-// which function closes it. Those four are here; nothing else needs to be.
+// which functions close and configure it. Those are here; nothing else needs to
+// be.
 
 #include <cstddef>
 #include <cstdint>
@@ -59,9 +60,20 @@ namespace engine::parallel::platform {
 	// @param handle The socket, which must be one this process owns.
 	void SocketClose(int64_t handle);
 
-	// Puts a socket into the non-blocking mode the channel relies on.
+	// Puts a socket into the mode the channel relies on: non-blocking, and
+	// failing rather than raising `SIGPIPE` where that is a socket option
+	// instead of a per-call flag.
 	//
 	// @param handle The socket.
 	// @return `false` when the operating system refused.
 	bool SocketMakeNonBlocking(int64_t handle);
+
+	// Keeps a socket out of every process this one spawns.
+	//
+	// While a child holds a copy the kernel counts the socket as still having
+	// a peer, so neither side would ever see the other go away, which is the
+	// one thing a channel is relied on to notice.
+	//
+	// @param handle The socket.
+	void SocketKeepFromChildren(int64_t handle);
 }

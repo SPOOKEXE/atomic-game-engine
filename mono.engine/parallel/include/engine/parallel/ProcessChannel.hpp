@@ -139,6 +139,30 @@ namespace engine::parallel {
 	// @since v0.2
 	std::unique_ptr<Channel> AdoptInheritedChannel(const ChannelSettings &settings = {});
 
+	// Makes a channel out of a stream socket somebody else connected.
+	//
+	// For a peer on another machine: the caller listens or dials, and this puts
+	// the same framing and refusal-instead-of-blocking over the result. Nothing
+	// about the peer is checked here. A caller that does not already trust it
+	// starts with `Channel::LimitInbound`.
+	//
+	// @param handle   The connected socket. Owned by this call whatever it
+	//                 returns, so a caller never closes it afterwards.
+	// @param settings How to size both directions.
+	// @return The channel, or null when the handle could not be configured.
+	// @since v0.27
+	std::unique_ptr<Channel> AdoptSocketChannel(int64_t handle, const ChannelSettings &settings = {});
+
+	// Keeps a socket out of every process this one starts.
+	//
+	// A spawned child otherwise holds a copy, and while it does the peer never
+	// sees this end close and a listening port stays taken. `AdoptSocketChannel`
+	// does this itself; a listener has to ask.
+	//
+	// @param handle The socket, which the caller still owns.
+	// @since v0.27
+	void KeepFromChildren(int64_t handle);
+
 	// Whether this process was started with an inherited channel.
 	//
 	// Cheaper than adopting one and throwing it away, and it is what a program

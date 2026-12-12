@@ -15,7 +15,6 @@
 
 #include <cerrno>
 #include <cstring>
-#include <fcntl.h>
 #include <memory>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -40,19 +39,8 @@ namespace engine::parallel {
 		//
 		// The end the child is meant to have is placed by `dup2` at spawn
 		// time, and `dup2` clears close-on-exec on what it creates.
-		::fcntl(handles[0], F_SETFD, FD_CLOEXEC);
-		::fcntl(handles[1], F_SETFD, FD_CLOEXEC);
-
-#if defined(SO_NOSIGPIPE)
-		// macOS and iOS have no MSG_NOSIGNAL, so the same promise - that a
-		// write to a dead peer fails rather than killing this process - is a
-		// socket option there instead of a per-call flag. Set on both ends,
-		// because the option travels with the socket and the child's end has
-		// nowhere else to acquire it.
-		const int on = 1;
-		::setsockopt(handles[0], SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on));
-		::setsockopt(handles[1], SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on));
-#endif
+		platform::SocketKeepFromChildren(handles[0]);
+		platform::SocketKeepFromChildren(handles[1]);
 
 		// Only this end. The remote one is made non-blocking by whoever adopts
 		// it, because `O_NONBLOCK` is a property of the open file description

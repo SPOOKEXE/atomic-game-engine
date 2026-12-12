@@ -67,6 +67,8 @@ namespace engine::parallel {
 	// @return A view valid for the lifetime of the process.
 	const char *Describe(ChannelStatus status);
 
+	struct ChannelSettings;
+
 	// One end of a framed byte queue.
 	//
 	// Abstract so that the local and cross-process implementations are
@@ -139,6 +141,23 @@ namespace engine::parallel {
 		//
 		// @threadsafe
 		virtual void Close() = 0;
+
+		// Changes what this endpoint will hold from its peer.
+		//
+		// For an endpoint whose peer has not proved who it is yet. A socket
+		// would otherwise buffer a full `Capacity` for any stranger that
+		// connects, so an admission starts small and widens once the peer is
+		// known. A waiting frame is judged by the limits in force when it is
+		// received, so widening between two frames loses nothing.
+		//
+		// Does nothing on an in-process channel, whose other end is this same
+		// program and shares one set of limits with it.
+		//
+		// @param settings The largest frame to accept, and the most to buffer.
+		// @threadsafe
+		virtual void LimitInbound(const ChannelSettings &settings) {
+			(void)settings;
+		}
 	};
 
 	// How a channel is sized.

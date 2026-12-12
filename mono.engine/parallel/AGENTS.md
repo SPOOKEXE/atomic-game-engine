@@ -17,7 +17,7 @@ twenty-six modules link it.
 **This file claimed until v0.19 that `process/` and `ipc/` were directories that
 did not exist yet.** Both have existed since v0.2, as files rather than
 directories, and so has `jobs/`. The only directory under `src/` is `platform/`,
-which carries one implementation per operating system of the four socket calls,
+which carries one implementation per operating system of the socket calls,
 the process spawn, the output capture and the affinity queries. Adding a
 subfolder is a real change; do not write one into this table before it is there.
 
@@ -313,7 +313,19 @@ including the read-only ones** - a frame too big for one write otherwise sits in
 `Outbound` until something pushes it, and the caller that would push it is the
 one waiting for the answer.
 
-## The platform layer is four socket calls, a spawn, a capture and affinity
+## A socket from another machine is a stranger until something above says not
+
+`AdoptSocketChannel` puts the same framing over a socket somebody else
+connected, and it checks nothing about the peer. `Channel::LimitInbound` is how
+its caller bounds one that has not proved itself: an announced length past the
+limit ends the peer, and the buffer stops at `Capacity`. `orchestration` owns
+the proof. Do not put an address, a key or a retry here.
+
+Every socket this module adopts or makes is kept out of spawned children. One
+that leaked would hold the connection open after this process closed it, and
+neither end would see the other go.
+
+## The platform layer is the socket calls, a spawn, a capture and affinity
 
 `src/platform/Socket.hpp` names no operating system and neither does any public
 header. The framing, the buffering and the backpressure are in `SocketChannel`,
