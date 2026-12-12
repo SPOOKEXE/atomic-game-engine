@@ -224,6 +224,23 @@ namespace engine::render {
 			core::Name owner = {}
 		);
 
+		// Puts new pixels into a texture that changes many times a second, such as
+		// a playing video.
+		//
+		// The device texture and its handle stay when the size and format do, so
+		// nothing is created or released for each picture. Anything else, the
+		// first picture included, goes through `AddBorrowed`.
+		//
+		// @param shape  As `AddBorrowed`.
+		// @param pixels As `AddBorrowed`.
+		// @return As `Add`. A refusal keeps the previous picture.
+		bool Refill(
+			const core::Name &name,
+			const assets::TextureData &shape,
+			std::span<const std::byte> pixels,
+			core::Name owner = {}
+		);
+
 		// Uploads the next rows of a new single-level texture, at most `bandBytes` of
 		// them, and publishes it with the last. One upload is in progress at a time:
 		// naming another texture abandons it. Keeps no source copy.
@@ -428,7 +445,8 @@ namespace engine::render {
 		// Empty for a fixed-rate sheet or missing name. The span remains valid
 		// until this texture is replaced or dropped.
 		std::span<const float> TimingOf(const core::Name &name, core::Name owner = {}) const;
-		// Changes when registered animation timing data changes.
+		// Changes when any texture is added, replaced or dropped, and with it any
+		// registered animation timing. Never zero.
 		uint64_t TimingRevision() const {
 			return TimingGeneration;
 		}

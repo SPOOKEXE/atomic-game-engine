@@ -401,6 +401,59 @@ namespace engine::render {
 		return AddFrom(name, shape, pixels, owner);
 	}
 
+	bool TextureTable::Refill(
+		const core::Name &name,
+		const assets::TextureData &shape,
+		std::span<const std::byte> pixels,
+		core::Name owner
+	) {
+		const auto found = Textures.find(TextureKey(name, owner));
+		const auto format = detail::TextureFormatForUpload(shape.Format);
+		const size_t bytes =
+			format ? size_t(shape.Width) * shape.Height * format->UploadBytesPerPixel : size_t{0};
+		if (Device == nullptr || found == Textures.end() || !format ||
+			found->second.Width != shape.Width || found->second.Height != shape.Height ||
+			found->second.Format != shape.Format || found->second.Bytes != bytes ||
+			found->second.Stream != nullptr || !found->second.SourcePixels.empty() || !shape.Mips.empty() ||
+			uint64_t(shape.Width) * shape.Height * assets::BytesPerPixel(shape.Format) != pixels.size()) {
+			return AddBorrowed(name, shape, pixels, owner);
+		}
+
+		ENGINE_PROFILE_CAT("texture refill", core::ProfileCategory::Assets);
+		SDL_GPUTransferBufferCreateInfo transferInfo{};
+		transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+		transferInfo.size = static_cast<uint32_t>(bytes);
+		SDL_GPUTransferBuffer *transfer = gpu::CreateTransferBuffer(Device, &transferInfo);
+		if (transfer == nullptr) return false;
+		auto *mapped = static_cast<std::byte *>(SDL_MapGPUTransferBuffer(Device, transfer, false));
+		const bool staged =
+			mapped != nullptr && detail::CopyPixelsForUpload(shape.Format, pixels, std::span(mapped, bytes));
+		if (mapped != nullptr) SDL_UnmapGPUTransferBuffer(Device, transfer);
+		if (!staged) {
+			gpu::ReleaseTransferBuffer(Device, transfer);
+			return false;
+		}
+
+		SDL_GPUCommandBuffer *command = SDL_AcquireGPUCommandBuffer(Device);
+		SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(command);
+		SDL_GPUTextureTransferInfo source{};
+		source.transfer_buffer = transfer;
+		source.pixels_per_row = shape.Width;
+		source.rows_per_layer = shape.Height;
+		SDL_GPUTextureRegion region{};
+		region.texture = found->second.Texture;
+		region.w = shape.Width;
+		region.h = shape.Height;
+		region.d = 1;
+		// Cycled, because a frame in flight may still sample the last picture.
+		gpu::UploadTexture(copy, &source, &region, true, bytes, "texture refill");
+		SDL_EndGPUCopyPass(copy);
+		SDL_SubmitGPUCommandBuffer(command);
+		gpu::ReleaseTransferBuffer(Device, transfer);
+		found->second.Revision = ++ContentGeneration;
+		return true;
+	}
+
 	bool TextureTable::AddFrom(
 		const core::Name &name,
 		const assets::TextureData &image,

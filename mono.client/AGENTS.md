@@ -476,6 +476,19 @@ checkable with no keyboard attached. It needs `--click NAME` to have focused a
 box first, and it cannot check the first step at all - the log line the toggle
 writes is what says that call was made.
 
+## A video is a seam too, and its clock is the element's
+
+`Videos.hpp` is the only thing that knows both a `gui::VideoSource` row and a
+decoder. One `VideoStage` per world, for `SoundStage`'s reason.
+
+- **Nothing decodes on the render thread.** `VideoWorker` does, and a picture
+  that is late is dropped. The clock never waits for one.
+- **The audio clock corrects the picture, never the other way.** A device whose
+  clock stands still is ignored, so a video without speakers still runs.
+- **Only an element the layout drew is played.** A hidden one releases its
+  decoder and texture, and its place in the video stays in `VideoPlayback`.
+- A data factory decodes inline, so the same run makes the same pictures.
+
 ## Sound is a seam, and it holds the state neither side can
 
 `scene::Sound` is rows in a world and `engine::audio` is nodes in a graph.

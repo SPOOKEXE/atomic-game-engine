@@ -28,6 +28,7 @@
 #include <engine/render/Renderer.hpp>
 #include <engine/render/capture/DataFactoryHookBind.hpp>
 #include <engine/render/pipeline/GraphRunner.hpp>
+#include <engine/gui/Video.hpp>
 #include <engine/render/portal/PortalExchange.hpp>
 #include <engine/render/resources/BakeShader.hpp>
 #include <engine/render/resources/MeshTable.hpp>
@@ -98,7 +99,8 @@ namespace engine::render {
 		// Generated images belong to their world; Studio keeps imported assets shared.
 		const auto text = name.Text();
 		if (world.IsValid() &&
-			(text.starts_with("imagegraph-instance://") || text.starts_with("editable-image://")))
+			(text.starts_with("imagegraph-instance://") || text.starts_with("editable-image://") ||
+			 text.starts_with(gui::VIDEO_TEXTURE_PREFIX)))
 			return world;
 		return name == checker ? core::Name{} : owner;
 	}
@@ -230,6 +232,18 @@ namespace engine::render {
 			return false;
 		}
 		if (!State->Textures.Add(name, image, owner)) return false;
+		++State->ResourceEpoch;
+		return true;
+	}
+
+	bool Renderer::RefillTexture(
+		const core::Name &name,
+		const assets::TextureData &shape,
+		std::span<const std::byte> pixels,
+		core::Name owner
+	) {
+		if (State == nullptr || State->Device == nullptr) return false;
+		if (!State->Textures.Refill(name, shape, pixels, owner)) return false;
 		++State->ResourceEpoch;
 		return true;
 	}

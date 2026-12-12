@@ -72,6 +72,7 @@
 #include <client/Scene.hpp>
 #include <client/SettingsMenu.hpp>
 #include <client/Sounds.hpp>
+#include <client/Videos.hpp>
 #include <client/WeatherSounds.hpp>
 #include <cstdint>
 #include <discord/Link.hpp>
@@ -382,6 +383,24 @@ namespace client {
 		// path exercised on a machine with no output rather than only on one
 		// with speakers.
 		void PumpSounds();
+
+		// Moves the videos of every drawn world on by some time.
+		//
+		// After the tick and before `PumpSounds`, so a script's `Play` is seen
+		// this frame and a factory run hears it in this tick's audio. Works
+		// without a device, and then the videos are silent.
+		//
+		// @param seconds Time since the last call. Not called while the world is
+		//        paused.
+		// @since v0.27
+		void AdvanceVideos(double seconds);
+
+		// Hands a world's new pictures to the renderer.
+		//
+		// @param owner The world's residency namespace.
+		// @return Whether any texture changed.
+		// @since v0.27
+		bool UploadVideos(engine::world::WorldId world, engine::core::Name owner);
 
 		// Tells Discord what is being played, and keeps that connection alive.
 		//
@@ -1123,6 +1142,7 @@ namespace client {
 		size_t ContentMaterials = 0;
 		size_t ContentAnimations = 0;
 		size_t ContentSounds = 0;
+		size_t ContentVideos = 0;
 
 		// The decoded audio this client has, by the name the manifest published
 		// it under. **Converted to the device's format once, here** - the graph
@@ -1139,6 +1159,12 @@ namespace client {
 		std::unordered_map<uint32_t, SoundStage> Stages;
 		// Thunder bindings remain listener-local and independent of authored sounds.
 		std::unordered_map<uint32_t, WeatherSoundStage> WeatherStages;
+
+		VideoLibrary Videos;
+
+		// One per world, for the reason `Stages` gives. After the library, whose
+		// worker they hold.
+		std::unordered_map<uint32_t, VideoStage> VideoStages;
 
 		// The busiest frame's counters, for the run's closing line. See where
 		// they are folded for why the *last* frame's would be zero.

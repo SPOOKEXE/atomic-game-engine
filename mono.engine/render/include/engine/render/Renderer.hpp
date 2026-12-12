@@ -276,6 +276,21 @@ namespace engine::render {
 		//         upload.
 		bool AddTexture(const core::Name &name, const assets::TextureData &image, core::Name owner = {});
 
+		// Replaces the pixels of a texture that changes many times a second,
+		// keeping its handle while the size and format hold. See
+		// `TextureTable::Refill`.
+		//
+		// @param shape  Width, height and format, with empty `Pixels`.
+		// @param pixels The picture, laid out as `TextureData::Pixels`.
+		// @return As `AddTexture`.
+		// @since v0.27
+		bool RefillTexture(
+			const core::Name &name,
+			const assets::TextureData &shape,
+			std::span<const std::byte> pixels,
+			core::Name owner = {}
+		);
+
 		// Says that content is on its way under this name, and that it is not.
 		//
 		// **The fact the renderer cannot learn for itself.** It knows what it

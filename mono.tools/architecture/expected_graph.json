@@ -210,6 +210,7 @@
         "scriptluau",
         "spatial",
         "ui",
+        "videocodec",
         "weather",
         "world",
         "wormhole"
@@ -912,6 +913,7 @@
         "server",
         "spatial",
         "ui",
+        "videocodec",
         "weather",
         "world",
         "wormhole"
@@ -1006,6 +1008,7 @@
         "server",
         "spatial",
         "ui",
+        "videocodec",
         "weather",
         "world",
         "wormhole"
@@ -1149,6 +1152,7 @@
         "scriptluau",
         "spatial",
         "ui",
+        "videocodec",
         "weather",
         "world",
         "wormhole"
@@ -1280,6 +1284,7 @@
         "server",
         "spatial",
         "ui",
+        "videocodec",
         "weather",
         "world",
         "wormhole"
@@ -1332,6 +1337,7 @@
         "server",
         "spatial",
         "ui",
+        "videocodec",
         "weather",
         "world",
         "wormhole"

@@ -1438,6 +1438,8 @@ namespace client {
 			return false;
 		}
 
+		if (Settings.DataFactory) Videos.DecodeInline();
+		Videos.IndexPackaged();
 		if (!BeginAudio()) {
 			return false;
 		}
@@ -1602,6 +1604,7 @@ namespace client {
 				DataAudio->Clear(clock.InstanceId);
 				Stages.clear();
 				WeatherStages.clear();
+				VideoStages.clear();
 				Sound = std::unique_ptr<engine::audio::Device>(engine::audio::OpenNullDevice({}));
 				if (Sound == nullptr) return;
 				DataAudio->ResetTickClock(clock, Sound->Format().SampleRate);
@@ -3742,6 +3745,7 @@ namespace client {
 		// A normal data-factory tick is a completed world boundary before queued
 		// lifecycle work. Capture it now so a following pause or manual Step cannot
 		// relabel its audio with a later scene state.
+		if (!factoryPaused) AdvanceVideos(delta);
 		if (Settings.DataFactory) PumpSounds();
 		if (DataLifecycle) {
 			for (;;) {
@@ -3750,6 +3754,8 @@ namespace client {
 				// A paused Step owns one completed world tick. Capture it before the
 				// next queued request can mutate the same scene, so every waveform
 				// record retains that exact tick's source state and clock.
+				if (lifecycle.CompletedTick && Rendered.IsValid())
+					AdvanceVideos(1.0 / std::max(1.0, Universe_->SettingsOf(Rendered).TickRate));
 				if (lifecycle.CompletedTick || lifecycle.Restored) PumpSounds();
 				if (lifecycle.PendingRenderOnly) break;
 			}
@@ -4738,7 +4744,8 @@ namespace client {
 					Settings.EnableEditableImages ? EditableImages.Refresh(store, Renderer, owner) : 0;
 				editableImagesChanged = images > 0 || editableImagesChanged;
 				engine::render::PublishMeshDeformReadbacks(Renderer, store, owner);
-				VisualResourcesChanged = meshes > 0 || images > 0 || VisualResourcesChanged;
+				const bool videos = UploadVideos(world, owner);
+				VisualResourcesChanged = meshes > 0 || images > 0 || videos || VisualResourcesChanged;
 				engine::render::SyncSurfaceWetness(Renderer, store, owner);
 			});
 		};

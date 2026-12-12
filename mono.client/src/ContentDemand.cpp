@@ -85,6 +85,7 @@ namespace client {
 		ObserveRevision<engine::scene::SurfaceAppearance>(store, revision);
 		ObserveRevision<engine::gui::Picture>(store, revision);
 		ObserveRevision<engine::gui::Scrolling>(store, revision);
+		ObserveRevision<engine::gui::VideoSource>(store, revision);
 		ObserveRevision<engine::scene::LODAuto>(store, revision);
 		ObserveRevision<engine::scene::LODCustom>(store, revision);
 		ObserveRevision<engine::scene::ImageGraph>(store, revision);
@@ -209,6 +210,11 @@ namespace client {
 				Want(out, seen, scrolling.TopImage);
 				Want(out, seen, scrolling.MidImage);
 				Want(out, seen, scrolling.BottomImage);
+			}
+		);
+		store.Each<const engine::gui::VideoSource>(
+			[&out, &seen](engine::ecs::Entity, const engine::gui::VideoSource &source) {
+				Want(out, seen, source.Video);
 			}
 		);
 		store.Each<const engine::scene::LODAuto>([&out, &seen](

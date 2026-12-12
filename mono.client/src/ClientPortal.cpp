@@ -177,7 +177,8 @@ namespace client {
 			const bool shaders = render::PrepareWorldShaders(
 				store, owner, Shaders, Renderer, &packet.Interface, Settings.EnablePostProcessing
 			);
-			VisualResourcesChanged = images > 0 || meshes > 0 || shaders || VisualResourcesChanged;
+			const bool videos = UploadVideos(world, owner);
+			VisualResourcesChanged = images > 0 || meshes > 0 || shaders || videos || VisualResourcesChanged;
 			render::SyncSurfaceWetness(Renderer, store, owner);
 			render::CollectWorldView(store, Universe_->NameOf(world), packet.Frame);
 			render::View nativeEye;
@@ -816,6 +817,8 @@ namespace client {
 		VisualResourcesChanged = true;
 		if (auto sound = Stages.find(world.Index); sound != Stages.end() && Sound)
 			sound->second.Clear(Sound->Mixer());
+		if (auto video = VideoStages.find(world.Index); video != VideoStages.end())
+			(void)video->second.Clear(Sound ? &Sound->Mixer() : nullptr);
 		std::erase_if(Runtimes, [world](const auto &runtime) { return runtime.first == world; });
 		ForgetWorldPipeline(world);
 		// Camera histories are keyed by world name, and each hop names a new world.

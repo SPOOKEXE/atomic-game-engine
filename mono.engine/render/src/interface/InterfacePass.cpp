@@ -6,6 +6,7 @@
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/gui/Video.hpp>
 #include <engine/render/interface/InterfacePass.hpp>
 #include <engine/render/presentation/WorldView.hpp>
 #include <engine/render/resources/ShaderLibrary.hpp>
@@ -1349,7 +1350,9 @@ namespace engine::render {
 				if (found != ResolvedImages.end() && found->Value.Texture != nullptr) {
 					texture = static_cast<SDL_GPUTexture *>(found->Value.Texture);
 					sampledSRGB = found->Value.SampledSRGB;
-				} else {
+				} else if (batch.Image.Text().starts_with(gui::VIDEO_TEXTURE_PREFIX)) {
+					// A video with no picture yet shows the element's background.
+					continue;
 				}
 				// **An unresolved name falls back to the atlas**, which draws
 				// the image's bounds as a flat tinted rectangle. Visible on
@@ -2047,6 +2050,8 @@ namespace engine::render {
 				);
 				if (found != ResolvedImages.end() && found->Value.Texture != nullptr) {
 					texture = static_cast<SDL_GPUTexture *>(found->Value.Texture);
+				} else if (batch.Image.Text().starts_with(gui::VIDEO_TEXTURE_PREFIX)) {
+					continue;
 				}
 			}
 

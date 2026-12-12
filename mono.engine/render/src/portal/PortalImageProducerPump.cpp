@@ -1,6 +1,8 @@
 // PortalImageProducer::Pump, which serves capture requests each frame.
 #include "portal/PortalImageProducerState.hpp"
 
+#include <engine/gui/Video.hpp>
+
 namespace engine::render {
 	PortalProducerProgress
 	PortalImageProducer::Pump(float frameSeconds, float alpha, Time now, bool destinationPresented) {
@@ -253,7 +255,8 @@ namespace engine::render {
 			frame.Interface.SetImageSource([&state, source = &frame](const core::Name &name) {
 				const auto text = name.Text();
 				const core::Name owner =
-					text.starts_with("imagegraph-instance://") || text.starts_with("editable-image://")
+					text.starts_with("imagegraph-instance://") || text.starts_with("editable-image://") ||
+							text.starts_with(gui::VIDEO_TEXTURE_PREFIX)
 						? state.OwnerName
 						: state.ContentOwner;
 				InterfaceImage image;
