@@ -2088,32 +2088,25 @@ namespace server {
 			// bound `AGENTS.md` calls "a bound rather than a hope" would stop
 			// being one.
 			//
-			// **A world entry per candidate, which is `PositionOf`'s cost and
-			// is paid the same way.** The alternative is a set rebuilt per
-			// publish, which is a second record of a containment the tree
-			// already states.
+			// **The walk up the tree runs only when the container holds
+			// something.** `PublishFirst` is the service and whether it has a
+			// child, read once per publish; an empty container covers nothing
+			// but itself, and this hook runs per candidate per client.
+			//
 			// Named out here rather than inside the scorer because both hooks
 			// below have to agree about it: one grants the rank and the other has
 			// to recognise it in order to leave it alone.
 			constexpr float REPLICATED_FIRST = 2.0f;
-			const engine::ecs::ClassId replicatedFirstClass =
-				engine::ecs::Classes::Find(engine::core::Name("ReplicatedFirst"));
-
-			Replication->Authority().SetPriority([this, score, replicatedFirstClass](
-													 engine::replication::ClientId client,
-													 engine::ecs::Entity entity
-												 ) {
-				// The publish's own store, for `PositionOf`'s reason: this runs
-				// once per candidate per client. A registered class id is stable for
-				// the process, so the common path avoids a registry lock. Keep the
-				// name lookup if services are registered after listener setup.
-				const bool first =
-					Publishing != nullptr &&
-					(replicatedFirstClass.IsValid()
-						 ? engine::scene::InReplicatedFirst(*Publishing, entity, replicatedFirstClass)
-						 : engine::scene::InReplicatedFirst(*Publishing, entity));
-				return first ? REPLICATED_FIRST : score(client, entity);
-			});
+			Replication->Authority().SetPriority(
+				[this, score](engine::replication::ClientId client, engine::ecs::Entity entity) {
+					const bool first =
+						Publishing != nullptr && PublishFirst.Service != engine::ecs::NULL_ENTITY &&
+						(entity == PublishFirst.Service ||
+						 (PublishFirst.Holds &&
+						  engine::scene::InReplicatedFirst(*Publishing, entity, PublishFirst.Class)));
+					return first ? REPLICATED_FIRST : score(client, entity);
+				}
+			);
 
 			// **The occlusion raycast, asked only about the rows in
 			// contention.** `SetPriorityRefinement` is consulted for what a
@@ -3866,6 +3859,10 @@ namespace server {
 				}
 
 				SurveyVisibility(store);
+				PublishFirst.Class = engine::ecs::Classes::Find(engine::core::Name("ReplicatedFirst"));
+				PublishFirst.Service = engine::scene::ServiceOf(store, PublishFirst.Class);
+				PublishFirst.Holds = PublishFirst.Service != engine::ecs::NULL_ENTITY &&
+									 store.HasChildren(PublishFirst.Service);
 				Publishing = &store;
 				Replication->Publish(store, store.Time().Tick, nowSeconds);
 				Publishing = nullptr;

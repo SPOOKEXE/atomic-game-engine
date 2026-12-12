@@ -1465,6 +1465,16 @@ namespace server {
 		// `.cache/stress/RESULTS.md` carries the numbers either side.
 		engine::ecs::Store *Publishing = nullptr;
 
+		// The `ReplicatedFirst` service of the world being published, and whether
+		// it holds anything. Read beside `Publishing` and valid for the same span,
+		// so the scorer walks a candidate's ancestors only when one can match.
+		struct FirstSent {
+			engine::ecs::ClassId Class;
+			engine::ecs::Entity Service = engine::ecs::NULL_ENTITY;
+			bool Holds = false;
+		};
+		FirstSent PublishFirst;
+
 		// Present only in host mode. A driver holds one of these per host; a
 		// host holds exactly one, to whoever started it.
 		std::unique_ptr<engine::world::HostLink> Link;

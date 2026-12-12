@@ -20,8 +20,20 @@ Make replication scale with moving parts and clients.
 - **Authority dirty set and shared row work.** The survey builds the pose
   slot's changed rows once a tick as a dense ascending `(entity, code)` array,
   with suppressed rows left out, and authorities over the same store copy it.
-  Each client filters it by what it holds and adds it to its unconfirmed set
-  in one merge (`OutstandingSet::EmplaceSorted`).
+  Every other component's changed rows are one ascending list built the same
+  way, once a tick (`GatherRows`). Each client filters them by what it holds
+  and adds them to its unconfirmed set in one merge
+  (`OutstandingSet::EmplaceSorted`), so a publish costs the rows that moved or
+  are unconfirmed, not the world.
+- **The order is drawn, not sorted.** Each candidate has one integer rank.
+  `Prioritise` takes the next best chunk of candidates until the byte budget
+  is full and leaves the rest unsorted. The host's refinement (an occlusion
+  raycast) runs only for a row that reached the front. Equal ranks fall back
+  to entity, then component, so the order does not depend on lanes.
+- **Any send of a value confirms it.** An unconfirmed row remembers which of
+  the last 64 publications carried its present value, and an acknowledgement
+  of any of them retires it. A row no longer resends for ever because each
+  acknowledgement names an older send than the newest one.
 - **Priority and budget.** Pose rows are ordinary candidates, so the host
   score (`mono.server`'s eye-distance falloff), waiting time and the
   starvation deadline order them and `Pack` stops at the byte budget. The
@@ -128,6 +140,34 @@ received almost no deltas. After, the 27 KB is the link budget spent on poses
 and attribute entries. Client attribute hashes match the server's within 40
 ticks of the writes stopping and stay equal on every later compared tick.
 
+Changed-row ordering, `just changed-rows-bench` (bench preset, 10,000
+entities, 3 clients, acknowledgements a few ticks late), `Authority::Publish`:
+
+| Rows changed a tick | Before | After | Bytes before | Bytes after |
+|---|---|---|---|---|
+| 0 | 36 us | 23 us | 0 | 0 |
+| 10 | 391 us | 37 us | 51,683 | 5,124 |
+| 100 | 525 us | 137 us | 65,874 | 49,482 |
+| 1,000 | 1,114 us | 431 us | 78,203 | 78,212 |
+| 5,000 | 6,287 us | 1,902 us | 87,582 | 87,582 |
+| 10,000 | 9,530 us | 2,794 us | 88,557 | 88,557 |
+
+With every row changed, heap allocation a publish fell from 2,333 KB to 433 KB.
+
+A local release server running `StressScripts` at 30 ticks a second with three
+`loadtest` clients, p50 and p95 summed over the clients:
+
+| Phase | Before | After |
+|---|---|---|
+| `Authority::Steady`, mean a tick | 6.4 ms | 3.5 to 3.9 ms |
+| score | 1.35 / 2.25 ms | 0.38 to 0.56 / 0.61 to 0.65 ms |
+| detect | 0.87 / 1.55 ms | 0.39 to 0.53 / 0.67 to 0.75 ms |
+| sort | 0.69 / 1.05 ms | 0.30 to 0.37 / 0.50 to 0.56 ms |
+| record | 0.66 / 0.96 ms | 0.06 / 0.20 ms |
+| attributes | 0.66 / 0.97 ms | 0.27 / 0.38 ms |
+| refine | 0.44 / 4.56 ms | 0.11 to 0.28 / 6.0 to 6.3 ms |
+| pack | 0.24 / 0.43 ms | 0.10 / 0.19 ms |
+
 ## Experiments
 
 Each records profile, hypothesis, candidate, measurement, parity and decision.
@@ -194,9 +234,39 @@ Each records profile, hypothesis, candidate, measurement, parity and decision.
    Rejected; the grid is kept. The grid and plain-rebuild rows of the physics
    bench could not be rebuilt while this was written: another change in the
    shared tree (`physics/src/Joints.cpp`) did not compile.
+8. **Shared changed rows, drawn order, lazy refinement.** Profile: 10,000
+   changed rows and 3 clients spent 2,095 us in sort, 1,926 in record, 1,882
+   in detect, 1,279 in attributes, 703 in refine, 505 in score and 417 in
+   pack. Hypothesis: the budget carries a few hundred rows, so sorting,
+   refining and recording every candidate is wasted. Candidate: as built.
+   Measured: sort 666 us, record 82, detect 660, attributes 148, refine 52,
+   score 501, pack 71. Parity: five scripted worlds (joins, loss, churn, tight
+   budgets) give the same bytes every tick as the previous build, with 0 and 3
+   workers, when rows inside a message are compared in one order;
+   `replication/tests/ChangedRows.cpp` pins the cost to the changed rows. Kept.
+9. **Confirmation by any send.** Profile: 10 changed rows with late
+   acknowledgements sent 51,683 bytes, because only an acknowledgement of the
+   newest send retired a row and every tick made a newer one. Candidate: the
+   64-publication mask. Measured: 5,124 bytes; over 500 lossy ticks 6.9 MB
+   became 2.1 MB. Parity: every replica converges to the same values in both
+   builds. Kept.
+10. **Reused encode buffers.** Profile: 5,231 heap blocks a publish with every
+    row changed. Candidate: spare entry arrays, one reserved message, and the
+    `Final` byte patched in place (`MarkFinal`) instead of a second encode.
+    Measured: 844 blocks, and 666 to 431 us at 1,000 changed rows. Parity: the
+    same bytes. Kept.
+11. **Server score without the ancestor walk.** Profile: with the phases above
+    reduced, score was the largest steady phase, 1.65 to 1.91 ms p50. The hook
+    walked every candidate's ancestors, per client, looking for
+    `ReplicatedFirst`. Candidate: read once per publish whether that service
+    holds anything, and walk only then. Measured, alternating runs: 0.38 to
+    0.56 ms p50. Parity: the same rank for the same tree. Kept.
 
 ## Open
 
+- Refinement's p95 in `StressScripts` is the server's occlusion raycasts,
+  6.0 to 6.3 ms over three clients. Their number is bounded by the byte
+  budget, so what is left is the cost of one `physics::Raycast`.
 - Adding or removing an anchored collider still rebuilds the static grid, so
   `StressChurn` pillars keep `physics.index-static` at about 2.3 ms.
 - All-moving scenes pay `physics.patch-static`, the per-row record rewrite.
