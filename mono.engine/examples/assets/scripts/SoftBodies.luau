@@ -643,12 +643,12 @@ for i, offset in LEG_OFFSETS do
 	leg.CFrame = tailRig.CFrame * offset
 	leg.Color = Color3.fromRGB(150, 120, 90)
 	leg.Parent = tailCreature
-	local capsule = Instance.new("DeformCollider")
-	capsule.Shape = Enum.DeformColliderShape.Capsule
-	capsule.Radius = LEG_RADIUS
-	capsule.Length = LEG_LENGTH
-	capsule.Group = "TailLegs"
-	capsule.Parent = leg
+	local collider = Instance.new("DeformCollider")
+	collider.Shape = Enum.DeformColliderShape.Capsule
+	collider.Radius = LEG_RADIUS
+	collider.Length = LEG_LENGTH
+	collider.Group = "TailLegs"
+	collider.Parent = leg
 	table.insert(tailLegs, leg)
 end
 -- The deepest any tail joint's centre, and its tube, went into a leg since

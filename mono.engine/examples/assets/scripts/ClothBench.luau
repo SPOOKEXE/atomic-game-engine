@@ -147,14 +147,14 @@ local function Corner(lattice: ClothLattice, column: number, row: number, target
 	anchor.Region = Enum.ClothAnchorRegion.Point
 	anchor.Column = column
 	anchor.Row = row
-	anchor.Target = target
+	if target ~= nil then anchor.Target = target end
 	anchor.Parent = lattice
 end
 
-local function Edge(lattice: ClothLattice, edge: Enum.ClothEdge, target: Instance)
+local function Edge(lattice: ClothLattice, edge: Enum.ClothEdge, target: Instance?)
 	local anchor = Instance.new("ClothAnchor")
 	anchor.Edge = edge
-	anchor.Target = target
+	if target ~= nil then anchor.Target = target end
 	anchor.Parent = lattice
 end
 
@@ -387,7 +387,8 @@ Block("BackFloor", Vector3.new(0, -0.5, 40), Vector3.new(96, 1, 36), GREY)
 -- the bricks it meets.
 local TRAMPOLINE = Vector3.new(-30, 0, 40)
 local TRAMPOLINE_SIZE = 10
-for k, corner in { Vector3.new(-1, 0, -1), Vector3.new(1, 0, -1), Vector3.new(-1, 0, 1), Vector3.new(1, 0, 1) } do
+local TRAMPOLINE_CORNERS: { Vector3 } = { Vector3.new(-1, 0, -1), Vector3.new(1, 0, -1), Vector3.new(-1, 0, 1), Vector3.new(1, 0, 1) }
+for k, corner in TRAMPOLINE_CORNERS do
 	Block(`TrampolineLeg{k}`, TRAMPOLINE + corner * (TRAMPOLINE_SIZE / 2 + 0.2) + Vector3.new(0, 2.5, 0), Vector3.new(0.4, 5, 0.4), IRON)
 end
 local trampolineGroup = Group("Trampoline")
@@ -485,21 +486,25 @@ local tablePhase = ""
 local LAYERS = Vector3.new(12, 0, 40)
 local layerBall = Ball("LayerBall", LAYERS + Vector3.new(0, 2.5, 0), 4, Color3.fromRGB(200, 150, 120))
 local layerCloths: { MeshCloth } = {}
-for k, spec in { { "Shirt", 6, Color3.fromRGB(240, 240, 240), 0 }, { "Coat", 6.6, Color3.fromRGB(60, 80, 140), 1 } } do
+local LAYER_SPECS: { { Name: string, Size: number, Color: Color3, Layer: number } } = {
+	{ Name = "Shirt", Size = 6, Color = Color3.fromRGB(240, 240, 240), Layer = 0 },
+	{ Name = "Coat", Size = 6.6, Color = Color3.fromRGB(60, 80, 140), Layer = 1 },
+}
+for k, spec in LAYER_SPECS do
 	local plane = Instance.new("MeshPart")
-	plane.Name = `Layer{spec[1]}`
+	plane.Name = `Layer{spec.Name}`
 	plane.MeshId = "engine.Plane"
 	plane.Anchored = true
 	plane.CanCollide = false
-	plane.Size = Vector3.new(spec[2], 0.1, spec[2])
+	plane.Size = Vector3.new(spec.Size, 0.1, spec.Size)
 	plane.CFrame = CFrame.new(LAYERS + Vector3.new(0, 5.2 + k * 0.6, 0))
-	plane.Color = spec[3]
+	plane.Color = spec.Color
 	plane.Parent = workspace
 	local cloth = Instance.new("MeshCloth")
-	cloth.Name = `{spec[1]}Cloth`
+	cloth.Name = `{spec.Name}Cloth`
 	cloth.Resolution = 4
 	cloth.Body = layerBall
-	cloth.Layer = spec[4]
+	cloth.Layer = spec.Layer
 	cloth.Friction = 0.7
 	cloth.Thickness = 0.06
 	cloth.Substeps = 10
@@ -1346,8 +1351,8 @@ local function Measure(now: number)
 	end
 	print(`spinner: {string.format("%.2f", SpinRate(now))} turns a second, largest strip stretch {string.format("%.1f", spinWorst * 100)}%, mean tip reach {string.format("%.2f", spinReach)} (rest {SPIN_RADIUS + STRIP_LENGTH})`)
 	local on = {}
-	for k, sheet in sheets do
-		on[k] = if Top(sheet:GetParticles()) > 7.5 then "on" else "off"
+	for k, hung in sheets do
+		on[k] = if Top(hung:GetParticles()) > 7.5 then "on" else "off"
 	end
 	print(`lengths: 3 {on[1]}, 6 {on[2]}, 10 {on[3]} the bar`)
 	print(`glide: deepest inside the ball {string.format("%.3f", Deepest(glide:GetParticles(), GLIDE_BALL, 2))}`)
@@ -1539,7 +1544,7 @@ if FOCUS and VIEWS[VIEW] then
 			place = if lattice then (lattice :: any).CFrame.Position else nil
 		elseif item:IsA("MeshCloth") or item:IsA("MeshSoftBody") or item:IsA("SoftTissue") or item:IsA("ClothStrand") then
 			local parent = item.Parent
-			place = if parent and parent:IsA("BasePart") then parent.Position else nil
+			place = if parent ~= nil and parent:IsA("BasePart") then (parent :: BasePart).Position else nil
 		end
 		if place and (place - target).Magnitude > 15 then
 			(item :: any).Enabled = false

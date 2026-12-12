@@ -853,7 +853,6 @@ local extremeRest: { Vector3 }? = nil
 local extremeAreas: { number }? = nil
 local extremeVolume = 0
 local extremeBall: MeshPart? = nil
-local extremeSleeve: SkinnedMeshPart? = nil
 local extremeFore: Bone? = nil
 if VIEW == "extreme" then
 	local part, shape = Head("ExtremeHead", EXTREME, 192, 160)
@@ -861,8 +860,8 @@ if VIEW == "extreme" then
 	local rest = Posed(part, shape)
 	extremeRest, extremeAreas, extremeVolume = rest, Areas(rest, shape.Indices), Volume(rest, shape.Indices)
 	extremeBall = Ball("ExtremePresser", EXTREME + Vector3.new(4, 0, 0), 1.4, Color3.fromRGB(240, 200, 120))
-	local sleevePart, _, fore = Sleeve("ExtremeSleeve", EXTREME + Vector3.new(-6, 0, 0), 96, 150, 2, true)
-	extremeSleeve, extremeFore = sleevePart :: any, fore
+	local _, _, fore = Sleeve("ExtremeSleeve", EXTREME + Vector3.new(-6, 0, 0), 96, 150, 2, true)
+	extremeFore = fore
 end
 
 -- Heartbeat ------------------------------------------------------------------

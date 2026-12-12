@@ -68,7 +68,8 @@ block("Plaza", Vector3.new(PLAZA_HALF * 2 + 20, 1, PLAZA_HALF * 2 + 20), Vector3
 -- A joining player stands at the south edge, so the crowd spans every tier.
 block("SpawnLocation", Vector3.new(6, 0.2, 6), Vector3.new(0, 0.1, -60), Color3.fromRGB(200, 190, 120))
 block("Fountain", Vector3.new(10, 2, 10), Vector3.new(0, 1, 0), Color3.fromRGB(110, 130, 150))
-for index, corner in { Vector3.new(1, 0, 1), Vector3.new(-1, 0, 1), Vector3.new(1, 0, -1), Vector3.new(-1, 0, -1) } do
+local PLANTER_CORNERS: { Vector3 } = { Vector3.new(1, 0, 1), Vector3.new(-1, 0, 1), Vector3.new(1, 0, -1), Vector3.new(-1, 0, -1) }
+for index, corner in PLANTER_CORNERS do
 	block(`Planter {index}`, Vector3.new(6, 1.5, 6), corner * 45 + Vector3.new(0, 0.75, 0), Color3.fromRGB(90, 120, 70))
 end
 

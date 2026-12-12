@@ -29,7 +29,11 @@ marker.Name = "PublishedCamera"
 marker.Value = camera
 
 local VIEW = script:GetAttribute("View")
-local board = workspace:WaitForChild("RainYard")
+local arrived = workspace:WaitForChild("RainYard", 10)
+if arrived == nil then
+	return
+end
+local board: Instance = arrived
 -- Close-up views run their station: "ball" and "puddle" the yard, "shoe"
 -- the sprinkler.
 local CLOSE_UPS: { [string]: string } = { ball = "yard", puddle = "yard", shoe = "sprinkler" }
@@ -38,8 +42,6 @@ local function Shown(station: string): boolean
 	return STATION == station or STATION == "overview"
 end
 
-local YARD = Vector3.new(0, 0, 0)
-local SPRINKLER = Vector3.new(40, 0, 0)
 local WIPE = Vector3.new(70, 0, 0)
 local MIRROR = Vector3.new(100, 0, 0)
 
