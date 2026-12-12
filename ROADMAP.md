@@ -75,7 +75,7 @@ RENDER (docs/render-hooks.toml, planned cleanup):
 ENGINE:
 - [_] Engine hooks (docs/system-plans/engine-hooks.md): one checked registry, family switches with test hooks compiled out of `release`, full render and physics pipeline coverage, benchmarks and tests ported off `src/` headers and `Metrics::Get`.
 - [_] localization support
-- [_] Plan a consolidation of services and functions to better-named locations (i.e. resolve what mesh-related functions go where - MeshTracker, MeshPart entities/components, PBR, etc)
+- [x] Plan a consolidation of services and functions to better-named locations: one home per mesh, math and material function, with ordered steps ([plan](docs/system-plans/api-consolidation.md))
 - [_] Maybe move all the mathematical helper functions (i.e. standalone computations) under one math library like math.raycast.nearest, math.triangles.closestTo, etc. Also make/use particular data types for those functions as well in a expected format, like defining Triangle/Quad/Mesh, using  and expecting a certain layout with a optional validate function (IsBufferCompatible) etc.
 - [_] Rebuild the task system around "resumable tasks" where if its waiting for data we can simply skip it until that data arrives and do other work that is not dependant on that.
 - [_] Replication send ordering: with attribute deltas flowing (protocol 18), the server's general send-ordering work is about 10 ms of a StressScripts tick with 3 clients, against 0.6 to 0.9 ms of attribute work. Profile `Authority::Steady` and make ordering scale with changed rows.
