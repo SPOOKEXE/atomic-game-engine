@@ -1,4 +1,49 @@
-# Extreme physics streaming spatial
+# Extreme physics, spatial casts and raycasts
+
+## Build plan
+
+The notes under [Source notes](#source-notes) are ideas, not a design. This
+section is what gets built, and where a note was changed to fit this engine.
+
+### Two tiers, one rule
+
+| Tier | Where it runs | What it may decide |
+|---|---|---|
+| Gameplay bodies | CPU, `physics::PhysicsWorld`, fixed tick | Everything: scripts, replication, replays |
+| Device bodies | GPU, `GpuBodyField` | Nothing in a tick: debris, rubble, loose props |
+
+A GPU result arrives frames late and differs between vendors, so a fixed tick
+never reads one. That keeps replays byte-identical. Device bodies collide with
+the gameplay world; gameplay bodies do not feel device bodies.
+
+### Slices
+
+| Slice | What it is | Done when |
+|---|---|---|
+| X1 device bodies | `GpuBodyField`: spheres, boxes, capsules and hulls on the GPU. Cell hash with a counting sort in Morton order, indirect narrow phase and solve, sleeping, drawn from the simulated buffer with no readback | 100,000 colliding and 1,000,000 mostly asleep bodies run in `release` with the GPU time stated, and a pile rests without sinking or exploding |
+| X2 packed state | 16 to 32 bytes of hot state a body: position quantised to the field's bounds, smallest-three rotation, half-float velocities, flags | The packed and full-float runs rest within a stated tolerance, and bytes a body are reported |
+| X3 world proxies | Gameplay colliders near the field uploaded as primitives, hulls and mesh triangles through the R08 trees, changed rows only | Debris rests on terrain, meshes and moving platforms |
+| X4 device contact events | Layer and event mask, enter, stay, exit and impulse threshold, atomic append to a bounded ring, delayed readback with a visible overflow count | A burst reports the same events as a CPU check of the same poses |
+| X5 batched casts | Flat request buffers for rays and swept spheres against R08 trees and the device body cells, one dispatch, delayed results | GPU and CPU hits agree; rays a second stated for both |
+| X6 a million parts | Gameplay world with a million parts, nearly all still: static and sleeping bodies cost nothing a tick, queries stay logarithmic, only awake rows are visited | `release` tick, query and memory figures for 10,000 awake of 1,000,000 |
+| X7 compound collision | Convex decomposition of a dynamic mesh at bake, and an enclosing hull used as the early reject | A concave dynamic prop rests and interlocks correctly |
+| X8 hydration rings | Full simulation near an interest source, static and query-only further out, nothing beyond. Driven by the interest sources of [world streaming](world-streaming.md) | Bodies cross rings without popping, sinking or losing contact events |
+| X9 camera-relative space | Transforms leave the CPU relative to the eye, so far-out worlds do not shake | A scene 1,000 km from the origin renders and simulates like one at the origin |
+
+### Changed from the notes
+
+- **Continuous collision on the CPU keeps exact sweeps.** Speculative contacts
+  alone are used for device bodies, where a ghost contact is only cosmetic.
+- **One acceleration structure is shared by R08, X3 and X5.** Physics keeps its
+  own CPU indexes: a fixed tick cannot wait for a device.
+- **Hardware ray tracing sits behind a capability.** SDL GPU has to expose it
+  first. Compute traversal is the path that always exists.
+- **Foliage impostors, scattered vegetation and virtual shadow maps** are the
+  v0.28 R5 and v0.29 renderer residency items. They are rendering programs with
+  their own roadmap rows, and the notes stay here as their source.
+
+## Source notes
+
 To handle 100,000 3D collisions in real time:
 - combine a GPU-accelerated spatial hash grid with simplified bounding volumes (like spheres or AABBs) and Data-Oriented Design (SoA) to eliminate the O(n²) bottleneck.
 - Broad-Phase Culling (The Spatial Partition - divide world into grid, sweep and prune, bounding volume hierarchy) -> Narrow-Phase Simplification (no-square-roots for sphere-to-sphere, axis-aligned bound boxes, avoid mesh colliders since expensive) -> Hardware & Memory Optimization (compute shaders, structure of arrays, bitonic/counting sort, multi-core / multi-shader processing in one call).
@@ -155,5 +200,3 @@ markdown
       - Persistent GPU Texture Atlas for G-Buffer Impostors (Albedo, Normal+BakedShadow, Depth).
       - Parallax-error priority queue: schedules 2–4 offscreen impostor re-bakes per frame based on camera translation/sun delta.
       - Hierarchical Chunk Impostors for horizon tiles (bakes terrain + foliage + canopy shadows into single cards).
-Use code with caution.
-Would you like the HLSL/GLSL shader logic for parallax-triggered impostor baking and conservative depth blending, or should we look at how R08 path tracing handles these impostor proxy cards?
