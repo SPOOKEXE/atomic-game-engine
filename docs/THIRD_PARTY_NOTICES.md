@@ -37,8 +37,8 @@ or the short commit where upstream has no tag at that commit.
 | [Zstandard](https://github.com/facebook/zstd) | `v1.5.7` | **BSD-3-Clause** (dual-licensed; we do not take GPLv2) | content-delivery compression | yes |
 | [miniz](https://github.com/richgel999/miniz) | `3.1.2` | MIT | ZIP project-package reading and deterministic writing | client, server and Studio through `Engine::game` |
 | [doxygen-awesome-css](https://github.com/jothepro/doxygen-awesome-css) | `v2.5.0` | MIT | the API reference stylesheet | no, `just docs` only |
-| [Luau](https://github.com/luau-lang/luau) | `0.739` | MIT (and MIT for the Lua 5.1 it forks) | Luau VM and compiler; analysis behind `mono.tools/scriptcheck` | yes, where the Luau runtime is linked |
-| [luau-lsp](https://github.com/JohnnyMorganz/luau-lsp) | `1.70.0` | MIT | the editor's Luau language server; built from a patched copy | no, `just luau-lsp` builds it separately |
+| [Luau](https://github.com/luau-lang/luau) | `0.740` | MIT (and MIT for the Lua 5.1 it forks) | Luau VM and compiler; analysis behind `mono.tools/scriptcheck` | yes, where the Luau runtime is linked |
+| [luau-lsp](https://github.com/JohnnyMorganz/luau-lsp) | `1.70.1` | MIT | the editor's Luau language server; built from a patched copy | no, `just luau-lsp` builds it separately |
 | [nlohmann/json](https://github.com/nlohmann/json) | `v3.12.0` | MIT | MCP control messages, glTF import, launcher, cdn, discord and tool JSON | client, server, Studio, cdn, launcher |
 | [roblox-files](https://github.com/SPOOKEXE/roblox-files) | `v0.1.0-6-g07acfe0` | MIT | Roblox place and model containers for offline import (`Engine::bake`) | no, Studio and content tooling only |
 | [toml++](https://github.com/marzer/tomlplusplus) | `1e8829b` | MIT | the Rojo sync's `*.toml` row | Studio only |
@@ -89,6 +89,7 @@ opens with why it exists and when it stops applying.
 | `tracy/rpmalloc-no-transparent-huge-pages.patch` | Tracy | `MADV_NOHUGEPAGE` on rpmalloc's queue regions, so an idle process does not keep about 8 MiB resident under `transparent_hugepage=always` | same |
 | `imgui/before-input-callback.patch` | Dear ImGui | Adds an opt-in callback before text input is processed, reporting caret and selection, so Studio's script editor can own undo history | `mono.build/PreparePatchedImgui.cmake` into `.cache/vendor/imgui/objects/<key>`, client tier. `just patched-imgui-check` (`scripts/tests/patched_imgui_test.py`) tests the cache publication |
 | `luau-lsp/dotted-enum-types.patch` | luau-lsp | Registers dotted type prefixes so `local face: Enum.NormalId` resolves in the editor, matching `mono.tools/scriptcheck` | `just luau-lsp` via `scripts/vendor-tree.sh luau-lsp` |
+| `luau-lsp/definitions-string-require.patch` | luau-lsp | Keeps string `require` typed when the definitions file declares `require`, matching `mono.tools/scriptcheck` | same |
 | `luau-lsp/call-hierarchy-function-name-copy.patch` | luau-lsp | Copies a named `FunctionName` instead of moving a temporary, so GCC 13 builds with upstream `-Wall -Werror` | same |
 | `luau-lsp/codegen-null-logger-guards.patch` | luau-lsp (its bundled Luau) | Guards Luau CodeGen lowering output on a non-null logger, silencing GCC 13 `-Wnonnull` without disabling warnings | same |
 

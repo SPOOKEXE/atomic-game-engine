@@ -107,16 +107,6 @@ submission time as GPU cost.
 Reopen this with Metal and Direct3D 12 test machines, or an SDL GPU timestamp
 API that removes the backend bridges.
 
-### [_] D00019
-
-The engine's Luau revision must stay aligned with the revision consumed by
-`luau-lsp`, so runtime behaviour and editor diagnostics agree. `just luau-lsp`
-checks both pins and refuses drift.
-
-Reopen this when upstream `luau-lsp` moves its Luau revision. Bump both
-submodules together, run `just luau-lsp`, then run the normal validation suite.
-The completed v0.15 synchronisation is archived as D00137.
-
 ### [PARTIAL] D00017
 
 World lifetime is implemented in `world::DecideLifecycle` and shared by Studio
