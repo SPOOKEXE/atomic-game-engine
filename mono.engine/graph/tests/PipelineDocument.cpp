@@ -141,7 +141,8 @@ TEST_CASE("the default document builds the engine frame and survives text", "[gr
 		 Name("transparent"),
 		 Name("shader-lenses"),
 		 Name("bloom"),
-		 Name("tonemap")}
+		 Name("tonemap"),
+		 Name("adornments")}
 	));
 	CHECK(HasKindsInOrder(
 		graph, compiled.Final, {Name("present"), Name("interface"), Name("overlay"), Name("output-image")}
@@ -160,7 +161,7 @@ TEST_CASE("the default document builds the engine frame and survives text", "[gr
 	for (const NodeId id : compiled.Final)
 		CHECK(graph.Find(id)->Scope == NodeScope::Frame);
 	CHECK(graph.Find(compiled.PerView.front())->Name == Name("camera"));
-	CHECK(graph.Find(compiled.PerView.back())->Name == Name("tonemap"));
+	CHECK(graph.Find(compiled.PerView.back())->Name == Name("adornments"));
 	CHECK(graph.Find(compiled.Final.back())->Name == Name("output-image"));
 
 	bool emissive = false;
@@ -1050,7 +1051,8 @@ TEST_CASE(
 		Name("dof"),
 		Name("god-rays"),
 		Name("bloom"),
-		Name("tonemap")
+		Name("tonemap"),
+		Name("adornments")
 	};
 	REQUIRE(spatial.size() >= expectedTail.size());
 	CHECK(std::vector<Name>(spatial.end() - expectedTail.size(), spatial.end()) == expectedTail);

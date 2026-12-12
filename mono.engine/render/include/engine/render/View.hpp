@@ -39,6 +39,8 @@ namespace engine::scene {
 }
 
 namespace engine::render {
+	class AdornmentGeometry;
+
 	// One emitter's worth of particles, and the state they share.
 	//
 	// **A batch rather than a per-particle description, and that is the whole of
@@ -518,6 +520,11 @@ namespace engine::render {
 		// names the view's own world. Empty draws none.
 		std::span<const gui::HighlightStyle> Highlights;
 		std::span<const gui::HighlightSource> HighlightSources;
+
+		// The adornments drawn over this view by the `adornments` node, already
+		// built, or null for none. Read during the `Render` call; its revision
+		// decides whether they upload again.
+		const AdornmentGeometry *Adornments = nullptr;
 	};
 
 }

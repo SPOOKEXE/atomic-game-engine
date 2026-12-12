@@ -19,14 +19,9 @@
 // defaults to fully invisible and no face is emitted at all until it moves.
 // That is Roblox's default and its reason.
 //
-// **What this had for two versions was no consumer.** `Build` and `Lines` were
-// called by nothing, and no pass in the engine drew a world-space line - so a
-// `SelectionBox` drew nothing whatever its properties said, and the three
-// properties `docs/DEFERRED.md` D00129 held back were held back behind a
-// missing renderer rather than a missing triangle path. The studio draws them
-// now, through the overlay `Editor::DrawColliderOutlines` already uses: project
-// the world points into the panel and hand imgui the segments. No pipeline, no
-// shader, no target.
+// **Drawn by the `adornments` render node**, which takes the geometry a `View`
+// names, depth tests what is not `AlwaysOnTop` against the scene and draws the
+// rest over it. See `nodes/AdornmentNodes.cpp`.
 //
 // **Headless.** Resolving an adornment is a transform and twelve corners, so it
 // is testable without a device - the same reason `InterfaceMesh` is a type
@@ -44,6 +39,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <span>
 #include <vector>
@@ -76,8 +72,8 @@ namespace engine::render {
 		//
 		// **Studs rather than pixels**, which is `SelectionBox.LineThickness`'s
 		// unit and the one that behaves: a box outlined in pixels keeps the same
-		// weight as it recedes and ends up a solid blob at a distance. A drawer
-		// converts, because only a drawer knows how far away the camera is.
+		// weight as it recedes and ends up a solid blob at a distance. The
+		// renderer keeps it at least one pixel wide so it never vanishes.
 		//
 		// @since v0.17
 		float Thickness = 0.05f;
@@ -98,6 +94,8 @@ namespace engine::render {
 		ecs::Entity Source;
 		// Distance from the ray origin to the hit.
 		float Distance = 0.0f;
+		// Whether the line hit draws over the world.
+		bool AlwaysOnTop = true;
 	};
 
 	// The host-provided state of a pointer over a world view.
@@ -165,7 +163,9 @@ namespace engine::render {
 		// identical either way; a still selection simply costs a comparison.
 		//
 		// @param store The world.
-		void Build(ecs::Store &store);
+		// @param extra Host lines to draw after the world's, such as an
+		//              editor's diagnostics.
+		void Build(ecs::Store &store, std::span<const AdornmentLine> extra = {});
 
 		// The lines, valid until the next `Build`.
 		const std::vector<AdornmentLine> &Lines() const {
@@ -183,8 +183,14 @@ namespace engine::render {
 			return Fills;
 		}
 
-		// Advances whenever a Build produces lines or faces that differ from
+		// Whether the last Build produced nothing to draw.
+		bool Empty() const {
+			return Segments.empty() && Fills.empty();
+		}
+
+		// Changes whenever a Build produces lines or faces that differ from
 		// the previous Build's, so a drawer can keep work derived from them.
+		// Unique in the process: two geometries never share a non-zero revision.
 		uint64_t Revision() const {
 			return OutputRevision;
 		}
@@ -193,8 +199,12 @@ namespace engine::render {
 		//
 		// @param ray The world-space ray to test.
 		// @param radius The hit radius around each line.
+		// @param surface Distance to the nearest solid surface. A line that is
+		//                not `AlwaysOnTop` is not hit past it.
 		// @return The nearest hit, or no value when the ray misses.
-		std::optional<AdornmentHit> Pick(const core::Ray &ray, float radius) const;
+		std::optional<AdornmentHit> Pick(
+			const core::Ray &ray, float radius, float surface = std::numeric_limits<float>::infinity()
+		) const;
 
 	  private:
 		void AddBox(
@@ -265,6 +275,10 @@ namespace engine::render {
 	class AdornmentPointerRouter {
 	  public:
 		// Converts pointer state into script-facing adornment events.
+		//
+		// A press on a line that is not `AlwaysOnTop` is refused when the
+		// collider of an opaque part in `store` stands in front of it, so a
+		// handle a wall hides cannot be grabbed through the wall.
 		//
 		// @param store The world containing adornments.
 		// @param pointer The current host-provided pointer state.

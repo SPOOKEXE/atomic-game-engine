@@ -542,6 +542,7 @@ namespace engine::graph {
 				{"sharpen", "colour", A::Unused, R::Unit},
 				{"grade", "colour", A::Unused, R::Unit},
 				{"present", "image", A::Unused, R::Unit},
+				{"adornments", "colour", A::Unused, R::Unit},
 				{"overlay", "image", A::Unused, R::Unit},
 				// Signed values.
 				{"gbuffer", "mesh-uv", A::Unused, R::Signed},
@@ -674,6 +675,7 @@ namespace engine::graph {
 				 "dof",
 				 "god-rays",
 				 "tonemap",
+				 "adornments",
 				 "eye-image",
 				 "mirror-overlay",
 				 "transparent",
@@ -1735,6 +1737,17 @@ namespace engine::graph {
 			 "once.",
 			 false,
 			 "tonemap.frag"},
+
+			{"adornments",
+			 "Adornments",
+			 C::Composite,
+			 S::View,
+			 {{"colour", K::Colour, LDR, true, "The finished display image."},
+			  {"depth", K::Depth, D24, false, "The scene depth. Unwired, nothing hides an adornment."}},
+			 {{"colour", K::Colour, LDR, true, "The same image, drawn on in place."}},
+			 "Draws selection boxes and handle adornments over the display image, hidden behind the "
+			 "scene unless they are always on top. Wire the output to the resource it reads, after "
+			 "tone mapping and any antialiasing."},
 
 			{"mirror-overlay",
 			 "Mirror Overlay",

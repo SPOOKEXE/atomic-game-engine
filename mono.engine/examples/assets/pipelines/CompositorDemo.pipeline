@@ -71,6 +71,7 @@ reads "display" "colour"
 reads "linear-depth"
 writes "tonemapped" "result"
 enable "tonemap" no
+enable "adornments" no
 node "output" "composite" frame
 set "graph" "engine.output"
 reads "tonemapped" "colour"
@@ -120,6 +121,10 @@ set "sigma" "1.25"
 set "angle" "90"
 node "compositor-tonemap" "tonemap" view
 reads "blurred" "colour"
+writes "compositor-display" "colour"
+node "compositor-adornments" "adornments" view
+reads "compositor-display" "colour"
+reads "depth" "depth"
 writes "compositor-display" "colour"
 node "compositor-present" "present" frame
 reads "compositor-display" "image"

@@ -16,6 +16,7 @@
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/render/Renderer.hpp>
+#include <engine/render/interface/AdornmentGeometry.hpp>
 #include <engine/render/presentation/Animation.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/scene/Attachments.hpp>
@@ -850,7 +851,8 @@ namespace engine::render {
 		const size_t lensCount = std::min<size_t>(lighting.ShaderLensCount, std::size(lighting.ShaderLenses));
 		const size_t wormholeCount = std::min<size_t>(lighting.WormholeCount, std::size(lighting.Wormholes));
 		uint64_t &objects = signatures.Objects;
-		const bool objectLayer = !view.Instances.empty() || view.Grid.Enabled ||
+		const bool adorned = view.Adornments != nullptr && !view.Adornments->Empty();
+		const bool objectLayer = !view.Instances.empty() || view.Grid.Enabled || adorned ||
 								 state.PostProcess.IsValid() || lensCount != 0 || wormholeCount != 0;
 		if (objectLayer) {
 			objects = InstanceRowsSignature(view);
@@ -882,6 +884,7 @@ namespace engine::render {
 				objects = FoldPresentation(objects, source.Source);
 				objects = FoldPresentation(objects, source.Highlight);
 			}
+			objects = FoldPresentation(objects, adorned ? view.Adornments->Revision() : 0);
 			objects = FoldPresentation(objects, state.Animation);
 			objects = FoldPresentation(objects, state.Resources);
 			objects = FoldPresentation(objects, state.PostProcess.Id());

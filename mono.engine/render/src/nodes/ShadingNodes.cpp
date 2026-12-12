@@ -97,6 +97,8 @@ namespace engine::render {
 		frameNodes.Set(core::Name("god-rays"), &ViewRecording::RecordNodeGodRays);
 
 		frameNodes.Set(core::Name("tonemap"), &ViewRecording::RecordNodeTonemap);
+
+		frameNodes.Set(core::Name("adornments"), &ViewRecording::RecordNodeAdornments);
 	}
 
 	bool ViewRecording::RefuseWeather() {

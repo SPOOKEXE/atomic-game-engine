@@ -478,13 +478,27 @@ storage only this pass reads. The rules a change must keep:
 - **Riders are left out of every cube.** The main pass draws a rider once, at
   its apparent place (`PlaceWormholeRiders`), so no view shows it twice.
 
+## The `adornments` node draws onto the finished display image, in place
+
+- **After the tone map and any antialiasing.** An adornment's colour is a
+  display colour: earlier it would be tone mapped, or ghost through a temporal
+  pass.
+- **In place, so nothing to draw costs nothing.** A view with no adornments
+  records no pass, copy or upload.
+- **The scene depth is sampled, not attached.** The display image may be a
+  different size from the depth, and an attachment cannot be.
+- **Rows upload only when `AdornmentGeometry::Revision` moves.** Lines become
+  quads in `adornment.vert`, so a moving camera uploads nothing.
+- **A pipeline without the node shows no adornments**, as one without
+  `transparent` shows no highlights. Put it on the image `present` reads.
+
 ## Geometry a test can check lives where a test can reach it
 
 `AdornmentGeometry.hpp` is the module's public example: it is a public
-header precisely so `tests/AdornmentGeometry.cpp` can check every triangle it
-emits with no device. `src/Primitives.hpp` is the private one, checked by
-`tests/Primitives.cpp` - a module's own tests may reach its `src/`, so a header
-does not have to be published to be tested.
+header precisely so `tests/interface/AdornmentGeometry.cpp` can check every
+line and face it emits with no device. `src/Primitives.hpp` is the private one,
+checked by `tests/Primitives.cpp` - a module's own tests may reach its `src/`,
+so a header does not have to be published to be tested.
 
 **What that file is, and what it is not.** Until v0.19 this section pointed at a
 `Primitives.hpp` and a `tests/Primitives.cpp` that did not exist, and

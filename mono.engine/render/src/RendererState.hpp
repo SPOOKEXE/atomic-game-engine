@@ -93,6 +93,7 @@ namespace engine::render {
 	struct RainWorld;
 	struct ReflectionResources;
 	struct HighlightResources;
+	struct AdornmentResources;
 	// Which half of the two-pass transparent-layer capture a draw records.
 	enum class TransparentLayerPhase : uint8_t { None, Nearest, Colour };
 
@@ -1648,6 +1649,9 @@ namespace engine::render {
 		// by `Highlights`; null until the first highlight draws.
 		std::array<SDL_GPUGraphicsPipeline *, 2> HighlightMaskPipelines{};
 		std::array<SDL_GPUGraphicsPipeline *, 2> PackedHighlightMaskPipelines{};
+		// The `adornments` node's pipelines and per-view rows, owned by
+		// `nodes/AdornmentNodes.cpp`.
+		std::shared_ptr<AdornmentResources> Adornments;
 		// The world feature layer and occlusion quality from the last
 		// `SetLighting`, kept so `CurrentLighting` hands every pass what the
 		// world authored rather than defaults.

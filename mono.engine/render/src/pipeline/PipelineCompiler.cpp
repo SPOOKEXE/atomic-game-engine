@@ -564,7 +564,8 @@ namespace engine::render {
 				std::string_view("bloom"),
 				std::string_view("dof"),
 				std::string_view("god-rays"),
-				std::string_view("tonemap")
+				std::string_view("tonemap"),
+				std::string_view("adornments")
 			};
 			static constexpr std::array geometryKinds{
 				std::string_view("tessellate"),

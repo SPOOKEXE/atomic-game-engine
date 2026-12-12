@@ -13,6 +13,8 @@
 #include <engine/gui/Components.hpp>
 #include <engine/gui/Layout.hpp>
 #include <engine/gui/Registration.hpp>
+#include <engine/physics/Broadphase.hpp>
+#include <engine/physics/Pipeline.hpp>
 #include <engine/render/interface/AdornmentGeometry.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
@@ -22,10 +24,12 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
 #include <string>
 
 TEST_SUITE_ID("engine.render.adornmentgeometry")
 TEST_DEPENDS("engine.gui.adornments")
+TEST_DEPENDS("engine.physics.query.raycast")
 
 using Catch::Approx;
 using engine::core::CFrame;
@@ -321,6 +325,69 @@ TEST_CASE(
 	expect(engine::gui::EventKind::MouseButton2Began);
 	pointer.SecondaryDown = false;
 	expect(engine::gui::EventKind::MouseButton2Ended);
+}
+
+TEST_CASE("a press does not grab a depth-tested adornment through a wall", "[render][adornment][input]") {
+	World world("adornment_geometry.pick_wall");
+	const Entity box = world.Adorn("SelectionBox", world.Part({0.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f}));
+	world.Data.Set(box, engine::gui::AdornmentInteraction{.Enabled = true});
+	// The ray meets the box's edge at z = 1, and the wall at z = 3 when it stands in the way.
+	const Entity wall = world.Part({50.0f, 0.0f, 3.5f}, {4.0f, 4.0f, 0.5f});
+	engine::scene::Collider collider;
+	collider.Extent = {4.0f, 4.0f, 0.5f};
+	world.Data.Set(wall, collider);
+	engine::physics::PreparePhysicsWorld(world.Data);
+
+	const auto presses = [&](bool alwaysOnTop, bool walled, float wallTransparency) {
+		auto state = *world.Data.Get<engine::gui::Adornment>(box);
+		state.AlwaysOnTop = alwaysOnTop;
+		world.Data.Set(box, state);
+		world.Data.Set(wall, engine::scene::Transform{CFrame(Vector3{walled ? 0.0f : 50.0f, 0.0f, 3.5f})});
+		auto visual = *world.Data.Get<engine::scene::Visual>(wall);
+		visual.Transparency = wallTransparency;
+		world.Data.Set(wall, visual);
+		engine::physics::SyncBroadphase(world.Data);
+		engine::physics::BroadPhase(world.Data);
+
+		AdornmentPointerRouter router;
+		AdornmentPointer pointer;
+		pointer.Ray = {Vector3{1.01f, 1.01f, 8.0f}, Vector3{0.0f, 0.0f, -1.0f}};
+		pointer.PrimaryDown = true;
+		return router.Update(world.Data, pointer, 0.05f).size() == 1;
+	};
+	CHECK(presses(false, false, 0.0f));
+	CHECK_FALSE(presses(false, true, 0.0f));
+	CHECK(presses(true, true, 0.0f));
+	// A see-through wall writes no scene depth, so the box shows behind it.
+	CHECK(presses(false, true, 0.5f));
+}
+
+TEST_CASE("host lines follow a world's adornments and count as a change", "[render][adornmentgeometry]") {
+	World world("adornment_geometry.extra");
+	AdornmentGeometry geometry;
+	geometry.Build(world.Data);
+	CHECK(geometry.Empty());
+	CHECK(geometry.Revision() == 0);
+
+	std::array<AdornmentLine, 1> lines;
+	lines[0].To = {0.0f, 2.0f, 0.0f};
+	geometry.Build(world.Data, lines);
+	CHECK_FALSE(geometry.Empty());
+	const uint64_t first = geometry.Revision();
+	geometry.Build(world.Data, lines);
+	CHECK(geometry.Revision() == first);
+
+	world.Adorn("SelectionBox", world.Part({0.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f}));
+	geometry.Build(world.Data, lines);
+	REQUIRE(geometry.Lines().size() == 13);
+	CHECK(geometry.Lines().back().To == lines[0].To);
+	CHECK(geometry.Revision() != first);
+
+	// A renderer keys a buffer by revision alone, so equal output from another
+	// geometry must not share one.
+	AdornmentGeometry other;
+	other.Build(world.Data, lines);
+	CHECK(other.Revision() != geometry.Revision());
 }
 
 namespace {

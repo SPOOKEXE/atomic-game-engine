@@ -254,6 +254,10 @@ node "tonemap" "tonemap" view no
 reads "god-rays" "colour"
 reads "bloom" "bloom"
 writes "tonemapped" "colour"
+node "adornments" "adornments" view no
+reads "tonemapped" "colour"
+reads "depth" "depth"
+writes "tonemapped" "colour"
 node "present" "present" frame no
 reads "tonemapped" "image"
 writes "scene-image" "image"
@@ -554,6 +558,10 @@ writes "bloom" "bloom"
 node "tonemap" "tonemap" view no
 reads "god-rays" "colour"
 reads "bloom" "bloom"
+writes "tonemapped" "colour"
+node "adornments" "adornments" view no
+reads "tonemapped" "colour"
+reads "depth" "depth"
 writes "tonemapped" "colour"
 node "present" "present" frame no
 reads "tonemapped" "image"

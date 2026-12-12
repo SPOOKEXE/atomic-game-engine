@@ -366,6 +366,8 @@ namespace engine::render {
 								output = first;
 							else if (kind == core::Name("god-rays") && !Activity.GodRays)
 								output = first;
+							else if (kind == core::Name("adornments"))
+								output = first;
 							else if (kind == core::Name("tonemap") && State->BloomIntensity == 0.0f &&
 									 State->PostProcessPipelines.find(
 										 State->ShaderOwnerOf(*Request.Source, {}).Id()

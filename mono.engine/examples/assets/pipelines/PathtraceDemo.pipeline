@@ -60,6 +60,10 @@ writes "combined-radiance" "colour"
 node "display-transform" "tonemap" view
 reads "combined-radiance" "colour"
 writes "display" "colour"
+node "adornments" view
+reads "display" "colour"
+reads "tessellated-depth" "depth"
+writes "display" "colour"
 node "present" frame
 reads "display" "image"
 writes "scene-image" "image"

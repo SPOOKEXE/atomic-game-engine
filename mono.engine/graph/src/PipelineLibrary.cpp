@@ -257,11 +257,15 @@ node "output-image" frame
 reads "composed-image" "image"
 )"},
 
+			// Adornments draw in place on the display image, so no tone or temporal pass
+			// sees them.
 			{"engine.post", R"(renderpipeline 4
 resource "colour" colour RGBA16F
 resource "linear-depth" colour R32F
+resource "depth" depth D24S8
 input "colour"
 input "linear-depth"
+input "depth" optional
 output "result"
 node "shader-lenses" view
 reads "colour" "colour"
@@ -283,6 +287,10 @@ resource "result" colour RGBA8_SRGB
 node "tonemap" view
 reads "god-rays" "colour"
 reads "bloom" "bloom"
+writes "result" "colour"
+node "adornments" view
+reads "result" "colour"
+reads "depth" "depth"
 writes "result" "colour"
 )"},
 
@@ -569,6 +577,7 @@ writes "wormholed" "result"
 set "graph" "engine.post"
 reads "wormholed" "colour"
 reads "linear-depth"
+reads "depth"
 writes "tonemapped" "result"
 node "output" "composite" frame
 set "graph" "engine.output"
@@ -957,6 +966,10 @@ reads "ordered-entities" "entities"
 reads "view-instances" "instances"
 writes "forward-colour" "colour"
 writes "depth" "depth"
+node "adornments" view
+reads "forward-colour" "colour"
+reads "depth" "depth"
+writes "forward-colour" "colour"
 node "output" "composite" frame
 set "graph" "engine.output"
 reads "forward-colour" "colour"

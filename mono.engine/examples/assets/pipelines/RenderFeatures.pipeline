@@ -70,6 +70,7 @@ set "graph" "engine.post"
 reads "display" "colour"
 reads "linear-depth"
 writes "tonemapped" "result"
+enable "adornments" no
 node "output" "composite" frame
 set "graph" "engine.output"
 reads "tonemapped" "colour"
@@ -93,6 +94,10 @@ set "attachment" "visual"
 node "demo-fxaa" "fxaa" view
 reads "demo-post" "source"
 writes "demo-antialiased" "target"
+node "demo-adornments" "adornments" view
+reads "demo-antialiased" "colour"
+reads "depth" "depth"
+writes "demo-antialiased" "colour"
 node "demo-present" "present" frame
 reads "demo-antialiased" "image"
 writes "demo-scene" "image"

@@ -182,7 +182,7 @@ TEST_CASE("the default PBR frame's kinds and material ports are registered", "[g
 		  "cull-frustum",	"order-draw", "mesh-residency",	 "delta-upload",   "select-lod",
 		  "mirror-capture", "gbuffer",	  "depth-linearise", "ssao",		   "deferred-lighting",
 		  "shader-lenses",	"bloom",	  "tonemap",		 "mirror-overlay", "transparent",
-		  "present",		"overlay",	  "interface",		 "output-image"}) {
+		  "adornments",		"present",	  "overlay",		 "interface",	   "output-image"}) {
 		INFO("kind: " << name);
 		CHECK(NodeCatalogue::Find(Name(name)) != nullptr);
 	}
@@ -287,6 +287,7 @@ TEST_CASE("a kind's slot count matches what the default frame binds", "[graph][c
 	ports("deferred-lighting", 8, 1);
 	ports("bloom", 1, 1);
 	ports("tonemap", 2, 1);
+	ports("adornments", 2, 1);
 	ports("mirror-overlay", 5, 1);
 	ports("transparent", 4, 1);
 	ports("present", 1, 1);

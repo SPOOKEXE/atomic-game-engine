@@ -2,17 +2,23 @@
 #include <engine/gui/Adornments.hpp>
 #include <engine/gui/Components.hpp>
 #include <engine/gui/Registration.hpp>
+#include <engine/physics/Query.hpp>
 #include <engine/render/interface/AdornmentGeometry.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/Part.hpp>
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 
 namespace engine::render {
 
 	namespace {
+		// The last revision any geometry was given.
+		std::atomic<uint64_t> LastRevision{0};
+
 		using core::CFrame;
 		using core::Vector3;
 		using ecs::Entity;
@@ -102,6 +108,14 @@ namespace engine::render {
 			const scene::PreviousTransform *previous = store.Get<scene::PreviousTransform>(adornee);
 			if (previous == nullptr || SameFrame(previous->Frame, transform.Frame)) return transform.Frame;
 			return previous->Frame.NLerp(transform.Frame, alpha);
+		}
+
+		// Whether a collider writes the scene depth an adornment is tested
+		// against: only a fully opaque part does.
+		bool WritesSceneDepth(const Store &store, Entity collider) {
+			const scene::Visual *visual = store.Get<scene::Visual>(collider);
+			return visual != nullptr && visual->Transparency <= 0.0f &&
+				   scene::LocalTransparencyOf(store, collider) <= 0.0f;
 		}
 	}
 
@@ -319,7 +333,7 @@ namespace engine::render {
 		Record(call);
 	}
 
-	void AdornmentGeometry::Build(Store &store) {
+	void AdornmentGeometry::Build(Store &store, std::span<const AdornmentLine> extra) {
 		// Last Build's output becomes the reuse source; the new one fills the old buffers.
 		std::swap(Segments, PreviousSegments);
 		std::swap(Fills, PreviousFills);
@@ -459,14 +473,17 @@ namespace engine::render {
 			AddBox(frame, bounds->HalfExtent * SWELL, style, fills ? &fill : nullptr);
 		});
 
+		Segments.insert(Segments.end(), extra.begin(), extra.end());
+
 		const bool same = Segments.size() == PreviousSegments.size() &&
 						  Fills.size() == PreviousFills.size() &&
 						  std::ranges::equal(Segments, PreviousSegments, SameStyle) &&
 						  std::ranges::equal(Fills, PreviousFills, SameFace);
-		if (!same) OutputRevision++;
+		if (!same) OutputRevision = LastRevision.fetch_add(1, std::memory_order_relaxed) + 1;
 	}
 
-	std::optional<AdornmentHit> AdornmentGeometry::Pick(const core::Ray &ray, float radius) const {
+	std::optional<AdornmentHit>
+	AdornmentGeometry::Pick(const core::Ray &ray, float radius, float surface) const {
 		if (!(radius >= 0.0f)) {
 			return std::nullopt;
 		}
@@ -502,7 +519,11 @@ namespace engine::render {
 			if (separation.Dot(separation) > limit || (found && rayDistance >= found->Distance)) {
 				continue;
 			}
-			found = AdornmentHit{line.Source, rayDistance};
+			// The hit radius of slack keeps a line lying on the surface pickable.
+			if (!line.AlwaysOnTop && rayDistance > surface + radius) {
+				continue;
+			}
+			found = AdornmentHit{line.Source, rayDistance, line.AlwaysOnTop};
 		}
 		return found;
 	}
@@ -511,8 +532,18 @@ namespace engine::render {
 	AdornmentPointerRouter::Update(Store &store, const AdornmentPointer &pointer, float radius) {
 		Events.clear();
 		Geometry.Build(store);
-		const std::optional<AdornmentHit> hit =
-			pointer.Inside ? Geometry.Pick(pointer.Ray, radius) : std::nullopt;
+		// Only a press reads the hit, so only a press pays for the ray cast.
+		const bool pressed =
+			(pointer.PrimaryDown && !WasPrimaryDown) || (pointer.SecondaryDown && !WasSecondaryDown);
+		std::optional<AdornmentHit> hit;
+		if (pressed && pointer.Inside) {
+			hit = Geometry.Pick(pointer.Ray, radius);
+			if (hit && !hit->AlwaysOnTop) {
+				const std::optional<physics::ColliderHit> wall =
+					physics::Raycast(store, pointer.Ray, hit->Distance, {.Accept = WritesSceneDepth});
+				if (wall) hit = Geometry.Pick(pointer.Ray, radius, wall->Distance);
+			}
+		}
 		const auto emit = [&](gui::EventKind kind, Entity instance) {
 			if (instance != ecs::NULL_ENTITY) {
 				Events.push_back(

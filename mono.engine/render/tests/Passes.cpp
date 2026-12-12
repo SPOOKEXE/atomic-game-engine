@@ -612,6 +612,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"god-rays",
 		"bloom",
 		"tonemap",
+		"adornments",
 		"present",
 		"interface",
 		"overlay",
@@ -671,6 +672,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"god-rays",
 		"bloom",
 		"tonemap",
+		"adornments",
 	};
 	const std::vector<std::string> expectedFinal{"present", "interface", "overlay", "output-image"};
 	CHECK(NodeNames(installed->Graph, installed->Compiled.Shared) == expectedShared);
@@ -715,6 +717,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"god-rays",
 		"bloom",
 		"tonemap",
+		"adornments",
 		"present",
 		"interface",
 		"overlay",
@@ -730,7 +733,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		CHECK(pass.Name == Name(expectedPasses[index]));
 		CHECK(pass.Name == node->Name);
 		CHECK(pass.Kind == node->Kind);
-		CHECK(pass.Where == (index < 11 ? Band::Shared : (index < 36 ? Band::PerView : Band::Final)));
+		CHECK(pass.Where == (index < 11 ? Band::Shared : (index < 37 ? Band::PerView : Band::Final)));
 		CHECK(pass.Elapsed == 0.0);
 		CHECK(pass.Wall == 0.0);
 	}
@@ -769,7 +772,8 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 	// At 640x480 the sky/weather bypass pins two 2,457,600-byte RGBA16F images.
 	// One extra physical target permits inactive forwarding with only the final
 	// composition copy. These are plan bounds; inactive outputs allocate no target.
-	CHECK(profile.PeakBytes == 46'746'624);
+	// The adornments pass keeps the 1,228,800-byte depth live past the tone map.
+	CHECK(profile.PeakBytes == 47'975'424);
 	CHECK(profile.TotalBytes == 71'322'624);
 	CHECK(profile.AllocatedBytes == 42'393'600);
 	CHECK(profile.AliasedResources == 3);
@@ -860,6 +864,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"serial:god-rays@graphics",
 		"serial:bloom@graphics",
 		"serial:tonemap@graphics",
+		"serial:adornments@graphics",
 		"serial:present@graphics:interface@graphics",
 		"serial:overlay@graphics",
 		"serial:output-image@transfer",
@@ -875,9 +880,9 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"compute:7-7:select-lod",
 		"graphics:8-12:surface-capture:gbuffer:depth-linearise:ssao:deferred-lighting:sky",
 		"compute:13-14:weather-integrate:weather-reconstruct",
-		"graphics:15-25:fog:mirror-overlay:transparent:wormholes:shader-lenses:dof:god-rays:bloom:tonemap:"
-		"present:interface:overlay",
-		"transfer:26-26:output-image",
+		"graphics:15-26:fog:mirror-overlay:transparent:wormholes:shader-lenses:dof:god-rays:bloom:tonemap:"
+		"adornments:present:interface:overlay",
+		"transfer:27-27:output-image",
 	};
 	const std::vector<PlannedCommandBuffer> replannedBuffers = PlanCommandBuffers(package.Schedule);
 	REQUIRE_FALSE(package.Buffers.empty());

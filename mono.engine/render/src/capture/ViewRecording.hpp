@@ -870,6 +870,8 @@ namespace engine::render {
 		bool RecordNodeDof(const graph::RunContext &context);
 		bool RecordNodeGodRays(const graph::RunContext &context);
 		bool RecordNodeTonemap(const graph::RunContext &context);
+		// `adornments`; see `nodes/AdornmentNodes.cpp`.
+		bool RecordNodeAdornments(const graph::RunContext &context);
 		bool RecordNodeShadow(const graph::RunContext &context);
 		bool RecordNodeSurfaceCapture(const graph::RunContext &context);
 		bool RecordNodeCpuStage(const graph::RunContext &context);
