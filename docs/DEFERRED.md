@@ -128,10 +128,12 @@ Completed lifetime work is archived as D00135.
 
 ### [_] D00001
 
-The remaining macOS work requires a Mac: compile the generated MSL with
-`metal`, run a client, verify SDL's Metal bindings and depth behaviour, and run
-a runtime `ShaderScript` end to end. Linux validates the translation structure
-and resource bindings but cannot make those platform claims.
+The remaining macOS work requires a Mac. The renderer opens SDL's Vulkan backend
+through MoltenVK there, so a client consumes SPIR-V and SDL's Metal backend is
+not used. `just weather-metal` and the weather metal workflow compile the
+generated MSL with Apple's compiler and run the GPU weather cases on the Metal
+device. Nobody has yet read a result from either, run a client, checked depth
+behaviour, or run a runtime `ShaderScript` end to end.
 
 Reopen this when somebody configures a client preset on Darwin.
 Completed runtime, ECS, and shader-translation work is archived as D00136.

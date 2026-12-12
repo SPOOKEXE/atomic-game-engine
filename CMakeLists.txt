@@ -633,35 +633,13 @@ if(MONO_BUILD_CLIENT)
 			DOC "GLSL to SPIR-V compiler, from shaderc")
 	endif()
 
-	# **A macOS client was stopped here and at v0.15 is warned instead.** The
-	# refusal was right while this build produced SPIR-V and nothing else: SDL's
-	# Metal backend takes MSL or a metallib and never SPIR-V, so a client
-	# configured, compiled, linked, staged, started and died inside
-	# `SDL_CreateGPUDevice`, having been knowable before the first object.
-	#
-	# What changed is that the translation runs. `mono.tools/shadercross` writes
-	# an `.msl` beside every `.spv` the build compiles, `Engine::msl` does the
-	# same for a `ShaderScript` inside the running client, `just shader-check`
-	# reads every emitted module back against the SPIR-V it came from, and the
-	# format handed to SDL is asked of the device rather than written down.
-	#
-	# **A warning that can fire is worth more than a refusal that cannot.**
-	# `docs/DEFERRED.md` D00001's reopen trigger is somebody configuring a client
-	# on Darwin, and a `FATAL_ERROR` there yields no information - the first
-	# person to try is now the only source of the answers that are left, so this
-	# asks them for the right ones instead of turning them away.
+	# A warning rather than a refusal: whoever configures a client on Darwin is
+	# the only source of the answers docs/DEFERRED.md D00001 still needs.
 	if(APPLE)
 		message(WARNING
-			"No client has ever been built or run on macOS. This configures, and "
-			"beyond that nothing is known.\n"
-			"  Every shader is translated to MSL during the build and checked by "
-			"`just shader-check` - but no Metal compiler and no Metal device has "
-			"seen one, because neither exists on the machines this was written on.\n"
-			"  If it fails, the three guesses in the order they were made: the "
-			"argument-buffer default against what SDL's Metal backend binds; the "
-			"depth range, which is the classic difference and is silent; and a "
-			"ShaderScript, which goes through the runtime translator nothing on "
-			"Linux can exercise end to end.\n"
+			"macOS builds link, but nobody has reported a client running there.\n"
+			"  The renderer uses Vulkan through MoltenVK. `just weather-metal` checks "
+			"the generated MSL and the GPU weather cases on this machine.\n"
 			"  docs/DEFERRED.md D00001 is the entry. Say what happened, either way.")
 	endif()
 endif()
