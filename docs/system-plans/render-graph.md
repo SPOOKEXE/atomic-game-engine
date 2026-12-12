@@ -123,14 +123,14 @@ reader, the aliasing pass and the byte counts see one answer.
 | `snorm8` `snorm16` | signed normalised |
 | `uint8` `uint16` `uint32` | unsigned integer |
 | `int8` `int16` `int32` | signed integer |
-| `float8` | no device has it. Refused with a message that names `float11` |
-| `float11` | RG11B10F, which has no alpha |
+| `float8` `float11` | RG11B10F, the smallest float a device can draw into. It has no alpha. `float8` is accepted and means the same format |
 | `float16` `float32` | half and full float |
 | `depth16` `depth24` `depth32` | depth |
 
 A setting that changes what a shader reads is refused when the document is
-checked, never at draw time: integer words on a float output, `float11` on an
-output whose alpha is used, a colour word on a depth output. The renderer builds
+checked, never at draw time: integer words on a float output (the message
+names the `unorm` and `snorm` word to use), `float11` on an output whose alpha is
+used, a colour word on a depth output. The renderer builds
 the pipelines for a format on first use and asks the device before it accepts
 the document.
 
