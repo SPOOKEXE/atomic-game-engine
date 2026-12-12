@@ -2237,7 +2237,10 @@ namespace engine::script {
 		// coloured by the view's theme; stale children are removed. A node
 		// carries its def as its `NodeType`, a header with its title, a label
 		// per port, and its last run as its state and status line.
-		void Push(ViewObject &view, ecs::Store &store) {
+		//
+		// `timings` is off where nobody looks at this world: a duration is this
+		// machine's, and in a server's world it would be replicated and recorded.
+		void Push(ViewObject &view, ecs::Store &store, bool timings) {
 			const angview::Theme &theme = view.Interaction->CurrentTheme();
 			const angview::Layout &layout = view.Interaction->Geometry();
 			const ang::Graph &document = view.Source->Document;
@@ -2344,7 +2347,7 @@ namespace engine::script {
 					gui::NodeCanvasNodeStyle badged = *store.Get<gui::NodeCanvasNodeStyle>(entity);
 					if (status->Status == ang::NodeStatus::Cached) {
 						badged.Badge = "cached";
-					} else if (theme.ShowTimings && status->Status != ang::NodeStatus::Idle) {
+					} else if (timings && theme.ShowTimings && status->Status != ang::NodeStatus::Idle) {
 						char timing[32];
 						std::snprintf(timing, sizeof(timing), "%.2f ms", status->Milliseconds);
 						badged.Badge = timing;
@@ -2558,7 +2561,7 @@ namespace engine::script {
 				Pull(*view, store);
 			}
 			view->Interaction->GraphChanged();
-			Push(*view, store);
+			Push(*view, store, call.Role().Client || call.Role().Studio);
 			// The canvas actually drawn on, which the library listens to for
 			// insert requests: a client's copy rather than the template it named.
 			call.ReturnInstance(canvas);

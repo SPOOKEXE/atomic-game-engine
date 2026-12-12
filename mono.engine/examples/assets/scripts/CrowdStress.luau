@@ -351,13 +351,13 @@ local function refresh(log: boolean)
 	workspace:SetAttribute("CrowdReduced", stats.Reduced)
 	workspace:SetAttribute("CrowdCoarse", stats.Coarse)
 	workspace:SetAttribute("CrowdDormant", stats.Dormant)
-	local text = `characters {#walkers} ({skinned} skinned)  full {stats.Full}  reduced {stats.Reduced}  coarse {stats.Coarse}  dormant {stats.Dormant}  stepped {stats.Stepped}  step {string.format(
-		"%.0f",
-		stats.StepMicroseconds
-	)} us`
-	label.Text = text
+	local counts = `characters {#walkers} ({skinned} skinned)  full {stats.Full}  reduced {stats.Reduced}  coarse {stats.Coarse}  dormant {stats.Dormant}  stepped {stats.Stepped}`
+	local timed = `{counts}  step {string.format("%.0f", stats.StepMicroseconds)} us`
+	-- A server's label is world state, which a replay has to reproduce, so this
+	-- machine's timing stays out of it.
+	label.Text = if localPlayer then timed else counts
 	if log then
-		print(`crowd: {text}`)
+		print(`crowd: {timed}`)
 	end
 end
 
