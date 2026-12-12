@@ -3,11 +3,14 @@
 // The source world teleports its player to a place another host holds. The
 // destination rebuilds the player, answers over the world bus, and the source
 // hands the client a token. A fresh connection to the destination claims the
-// player with it, once.
+// player with it, once, and is teleported back.
+
+#include "fixtures/RouteAddresses.hpp"
 
 #include <engine/assets/Signature.hpp>
 #include <engine/core/Clock.hpp>
 #include <engine/core/Paths.hpp>
+#include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/game/Play.hpp>
@@ -40,9 +43,20 @@ namespace {
 		if (!std::filesystem::exists(program)) SKIP("the server program was not built");
 
 		const std::string sceneSource = R"(
-if game.JobId ~= "server.world" then return end
 local Players = game:GetService("Players")
 local TeleportService = game:GetService("TeleportService")
+local MessagingService = game:GetService("MessagingService")
+if game.JobId ~= "server.world" then
+		MessagingService:SubscribeAsync("send-back", function()
+			for _, player in Players:GetPlayers() do
+				TeleportService:Teleport("server.world", player)
+			end
+		end)
+		return
+end
+workspace.ChildAdded:Connect(function(child)
+		if child.Name == "SendBack" then MessagingService:PublishAsync("send-back", true) end
+end)
 local function mark(name, text)
 		local value = Instance.new("StringValue")
 		value.Name = name
@@ -196,10 +210,14 @@ TEST_CASE(
 	WithTeleportingSource(
 		false,
 		[&](auto &host, auto &source, auto &pump, auto &connect, auto &admitted, auto &admit, auto &marks) {
+			server::RouteAddresses::Set(host, "198.51.100.4", "203.0.113.7");
 			for (int tick = 0; tick < 3000 && source.Handoffs.empty(); ++tick)
 				pump();
 			REQUIRE(source.Handoffs.size() == 1);
 			const auto handoff = source.Handoffs.front();
+			// The destination stamped no address, so this source spells out the
+			// driver's machine for its client.
+			CHECK(handoff.Address == "203.0.113.7");
 			CHECK(handoff.Place == "walk.destination");
 			CHECK(handoff.Port != 0);
 			CHECK(handoff.Port != host.ListeningOn().Port);
@@ -243,6 +261,20 @@ TEST_CASE(
 			CHECK(marks("Removed") == 1);
 			CHECK(marks("Added") == 1);
 			REQUIRE(host.Enter([&](ecs::Store &store) { CHECK(scene::PlayerCount(store) == 0); }));
+
+			// The way back: this server is the destination, so it stamps its own
+			// address, and a source with no addresses of its own forwards it whole.
+			REQUIRE(host.Enter([&](ecs::Store &store) {
+				const ecs::Entity signal =
+					store.CreateInstance(ecs::Classes::Find(core::Name("StringValue")), "SendBack");
+				REQUIRE(store.SetParent(signal, store.FindFirstRoot("Workspace")));
+			}));
+			for (int tick = 0; tick < 3000 && arrived.Handoffs.empty(); ++tick)
+				pump();
+			REQUIRE(arrived.Handoffs.size() == 1);
+			CHECK(arrived.Handoffs.front().Place == "server.world");
+			CHECK(arrived.Handoffs.front().Port == host.ListeningOn().Port);
+			CHECK(arrived.Handoffs.front().Address == "198.51.100.4");
 		}
 	);
 }

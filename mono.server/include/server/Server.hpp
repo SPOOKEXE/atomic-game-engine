@@ -1381,6 +1381,26 @@ namespace server {
 			double Deadline = 0;
 		};
 		std::unordered_map<std::string, TeleportReservation> TeleportReservations;
+
+		// This process's own address as clients should dial it. Empty on the
+		// driver's machine. Stamped on every route this process answers with.
+		std::string PublicAddress;
+
+		// The driver machine's address as seen from here. Empty on the driver's
+		// machine.
+		std::string DriverAddress;
+
+		// Fills both for the route suites, which join no driver.
+		friend struct RouteAddresses;
+
+		// The address to forward to a client for a route stamped with `address`.
+		//
+		// An empty stamp means "on the driver's machine". A client reads empty as
+		// "the host I am connected to", so a source elsewhere spells it out.
+		const std::string &ForwardedAddress(const std::string &address) const {
+			return address.empty() ? DriverAddress : address;
+		}
+
 		uint64_t NextPortalAttempt = 1;
 		engine::world::PresentationAddress PortalSessionEndpoint;
 		engine::parallel::Process ImageProcess;

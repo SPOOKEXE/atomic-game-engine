@@ -3344,6 +3344,7 @@ namespace server {
 				auto transfer = *departure.Route;
 				transfer.Kind = game::PortalSessionKind::Transfer;
 				transfer.Through = departure.Request.Through;
+				transfer.Address = ForwardedAddress(transfer.Address);
 				departure.Notified =
 					Replication->SendTo(client, game::EncodePortalSession(transfer), nowSeconds);
 				if (departure.Notified)
@@ -3428,6 +3429,7 @@ namespace server {
 				answer.Token = arrival.Token;
 				if (arrival.Refusal.empty()) {
 					answer.Port = Socket->Local().Port;
+					answer.Address = PublicAddress;
 					answer.Identity = Identity->Public();
 				} else {
 					answer.Refusal = arrival.Refusal;
@@ -3497,6 +3499,7 @@ namespace server {
 			}
 			game::TeleportHandoff forward = answer;
 			forward.Place = waiting->second.Place;
+			forward.Address = ForwardedAddress(answer.Address);
 			if (Replication->SendTo(
 					waiting->second.Client, game::EncodeTeleportHandoff(forward), nowSeconds
 				)) {
@@ -3636,8 +3639,10 @@ namespace server {
 						request.Destination != approach.Request.Destination ||
 						request.Seam != approach.Request.Seam || request.Port == 0)
 						continue;
+					auto forward = request;
+					forward.Address = ForwardedAddress(request.Address);
 					(void)Replication->SendTo(
-						approach.Client, game::EncodePortalSession(request), nowSeconds
+						approach.Client, game::EncodePortalSession(forward), nowSeconds
 					);
 					break;
 				}
@@ -3647,6 +3652,7 @@ namespace server {
 				game::PortalSessionMessage response = request;
 				response.Port = ListeningOn().Port;
 				if (!Identity || response.Port == 0) continue;
+				response.Address = PublicAddress;
 				response.Identity = Identity->Public();
 				(void)Worlds().SendPresentation(
 					PrimaryWorld,
@@ -3689,6 +3695,7 @@ namespace server {
 											: game::PortalSessionKind::LeaseRoute;
 						response.Identity = Identity->Public();
 						response.Port = ListeningOn().Port;
+						response.Address = PublicAddress;
 					}
 				}
 			}

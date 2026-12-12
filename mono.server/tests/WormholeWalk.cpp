@@ -1,6 +1,8 @@
 // A player walks through a square cross-world doorway on a floor level with
 // its opening, from one product server to another, and walks back.
 
+#include "fixtures/RouteAddresses.hpp"
+
 #include <engine/core/Clock.hpp>
 #include <engine/core/Paths.hpp>
 #include <engine/ecs/Store.hpp>
@@ -21,6 +23,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include <algorithm>
 #include <server/Server.hpp>
 #include <thread>
 
@@ -96,6 +99,9 @@ mouth.Parent = workspace
 	options.Unpaced = true;
 	server::Server host;
 	REQUIRE(host.Initialise(options));
+	// As if this server were on another machine than the driver and the far one
+	// on the driver's. Routes carry these; the test still dials loopback.
+	server::RouteAddresses::Set(host, "198.51.100.4", "203.0.113.7");
 	std::array<std::byte, assets::SigningKey::SEED_BYTES> seed{};
 	seed.fill(std::byte{31});
 	const auto identity = assets::SigningKey::FromSeed(seed);
@@ -207,7 +213,16 @@ mouth.Parent = workspace
 	});
 	CHECK(offer.Claim.Destination == "walk.destination");
 	CHECK(offer.Port != 0);
+	CHECK(offer.Address == "203.0.113.7");
 	CHECK_FALSE(offer.Identity.IsZero());
+	// The advisory route warmed on the way names the same endpoint, or the
+	// client could not promote it.
+	const auto approach = std::find_if(source.Replies.begin(), source.Replies.end(), [](const auto &reply) {
+		return reply.Kind == game::PortalSessionKind::Approach;
+	});
+	REQUIRE(approach != source.Replies.end());
+	CHECK(approach->Port == offer.Port);
+	CHECK(approach->Address == offer.Address);
 	game::PortalSessionMessage proceed;
 	proceed.Kind = game::PortalSessionKind::Proceed;
 	proceed.Attempt = offer.Attempt;
@@ -279,6 +294,14 @@ mouth.Parent = workspace
 	REQUIRE(returnOffer.Kind == game::PortalSessionKind::Transfer);
 	CHECK(returnOffer.Claim.Destination == "server.world");
 	CHECK(returnOffer.Port == host.ListeningOn().Port);
+	// Stamped here as the destination, and forwarded whole by the far server.
+	CHECK(returnOffer.Address == "198.51.100.4");
+	const auto returnApproach =
+		std::find_if(destination.Replies.begin(), destination.Replies.end(), [](const auto &reply) {
+			return reply.Kind == game::PortalSessionKind::Approach;
+		});
+	REQUIRE(returnApproach != destination.Replies.end());
+	CHECK(returnApproach->Address == returnOffer.Address);
 	proceed.Attempt = returnOffer.Attempt;
 	proceed.Claim = returnOffer.Claim;
 	auto &returned = connect(returnOffer.Port, returnOffer.Identity);
