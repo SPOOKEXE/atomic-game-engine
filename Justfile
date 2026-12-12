@@ -420,8 +420,8 @@ render-check filter="[render][gpu]" backend="vulkan": (build "test_render")
 # Every check except the [slow] cases. Run before a pull request; pre-push runs it.
 [group('check')]
 [doc("Run the pull-request gate: static checks and `test-pr`. The pre-push hook runs it.")]
-check-pr: format-check em-dash-check build-profile-check clean-build-check linker-check compiler-cache-check header-batching-check patched-imgui-check shader-cache-check client-only-configuration-check build test-pr test-architecture source-check docs-pages-check render-hooks-check shader-check check-one-node-graph bindings-check components-check typecheck typecheck-editor determinism replay-check client-smoke orphan-check
-    @echo "check-pr ok - format, em dashes, build profile, build cleanup, compiler cache, header batching, shader cache, client-only configuration, build, tests without [slow], architecture, source rules, shaders, bindings, typecheck, editor, determinism, replay, orphans"
+check-pr: format-check em-dash-check build-profile-check clean-build-check linker-check compiler-cache-check header-batching-check patched-imgui-check luau-bump-check shader-cache-check client-only-configuration-check build test-pr test-architecture source-check docs-pages-check render-hooks-check shader-check check-one-node-graph bindings-check components-check typecheck typecheck-editor determinism replay-check client-smoke orphan-check
+    @echo "check-pr ok - format, em dashes, build profile, build cleanup, compiler cache, header batching, Luau bump, shader cache, client-only configuration, build, tests without [slow], architecture, source rules, shaders, bindings, typecheck, editor, determinism, replay, orphans"
 
 # Every check there is: `check-pr`, then the [slow] cases it leaves out.
 # Run before a release or at the end of a milestone; it costs tens of minutes.
@@ -1210,8 +1210,8 @@ luau-lsp:
         echo "  mono.vendor/luau          $ours" >&2
         echo "  mono.vendor/luau-lsp/luau $theirs" >&2
         echo "" >&2
-        echo "Pin them to one commit. .gitmodules says which and why; the ceiling" >&2
-        echo "is whatever luau-lsp compiles against. docs/DEFERRED.md D00019." >&2
+        echo "Pin them to one commit with 'just luau-bump'. luau-lsp decides which:" >&2
+        echo "the engine takes the revision it compiles against." >&2
         exit 1
     fi
 
@@ -1234,6 +1234,32 @@ luau-lsp:
     echo ""
     echo "luau-lsp built: $(pwd)/.cache/build/luau-lsp/luau-lsp"
     echo "Point your editor at it - see RUNNING.md, 'Autocomplete while you write one'."
+
+# Whether luau-lsp has moved its Luau since the pins were set. Changes nothing.
+[group('setup')]
+[doc("Compare the Luau pins with a luau-lsp release.")]
+luau-bump-status ref="latest":
+    @scripts/luau-bump.sh --check {{quote(ref)}}
+
+# Move the engine's Luau and luau-lsp's to one revision, then validate it.
+#
+# The language server and the two type-checks run before the rest of `check-pr`,
+# because a patch that no longer applies or an API that moved fails there first.
+# The pins stay staged when a check fails, so fix the cause and run the same
+# command again: the bump is then a no-op and only the checks repeat. Nothing is
+# committed. `scripts/luau-bump.sh` has the rules for choosing a revision.
+[group('setup')]
+[doc("Bump Luau and luau-lsp together, then run `check-pr`.")]
+luau-bump ref="latest": (_luau-pin ref) && typecheck-editor typecheck check-pr
+
+_luau-pin ref:
+    @scripts/luau-bump.sh {{quote(ref)}}
+
+# Check the bump against local repositories, with no network.
+[group('build-check')]
+[doc("Check that a Luau bump moves both pins or neither.")]
+luau-bump-check:
+    python3 scripts/tests/luau_bump_test.py
 
 # Every arrangement of a client and a server in one process.
 #

@@ -127,6 +127,8 @@ Then run `just preset=windows-cross configure` and
 |---|---|
 | `setup` | Initialize submodules, shader dependencies, and hooks. |
 | `install-hooks` | Install the repository hooks: `pre-commit` (em dashes, unity names, generated bindings and components, for the staged paths) and `pre-push` (`check-pr`). |
+| `luau-bump [ref]` | Pin Luau and luau-lsp to one revision, then run `check-pr`. Takes a luau-lsp tag, branch or commit. Default: its newest release. |
+| `luau-bump-status [ref]` | Say whether the Luau pins can move, without changing them. Default: the newest luau-lsp release. |
 | `ccache [size]` | Show compiler-cache status, or set its size. |
 | `configure` | Configure the selected preset. |
 | `build [target]` | Build the selected preset, optionally one target. |
@@ -140,6 +142,7 @@ Then run `just preset=windows-cross configure` and
 | `cachemiss [args...]` | Name the hashed input behind repeated ccache misses. |
 | `clean-build-check` | Check clean-build preview and removal rules. |
 | `client-only-configuration-check` | Configure the client-only product and verify its publishing-tool dependencies. |
+| `luau-bump-check` | Check that a Luau bump moves both pins or neither. |
 | `patched-imgui-check` | Check patched ImGui cache publication, versioning and failure handling. |
 | `client` | Build the client. |
 | `server` | Build the server. |
