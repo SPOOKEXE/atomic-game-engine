@@ -39,6 +39,7 @@
 #include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/characters/RootMotion.hpp>
 #include <engine/scene/characters/Skinning.hpp>
+#include <engine/scene/characters/ToolActivation.hpp>
 #include <engine/scene/characters/Tools.hpp>
 #include <engine/scene/content/ContentEffect.hpp>
 #include <engine/scene/content/MaterialGraphs.hpp>
@@ -77,6 +78,7 @@
 #include <engine/scene/portals/Wormhole.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -209,6 +211,42 @@ namespace engine::scene {
 				affordances[index].Enabled = reader.ReadBool();
 				affordances[index].Reserved[0] = 0;
 				affordances[index].Reserved[1] = 0;
+			}
+		}
+
+		// What a written `Tool` starts with. A saved row carries no version, and
+		// the unmarked form is the bare grip, whose first word is the X of a
+		// position. This word is a NaN, so no grip begins with it.
+		constexpr uint32_t TOOL_ROW_MARK = 0xFFFFFFFFu;
+
+		void WriteTools(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *tools = static_cast<const Tool *>(source);
+			for (size_t index = 0; index < count; ++index) {
+				writer.WriteUInt32(TOOL_ROW_MARK);
+				writer.WriteRaw(&tools[index].Grip, sizeof(core::CFrame));
+				writer.WriteBool(tools[index].Enabled);
+				writer.WriteBool(tools[index].ManualActivationOnly);
+			}
+		}
+
+		void ReadTools(core::ByteReader &reader, void *destination, size_t count) {
+			auto *tools = static_cast<Tool *>(destination);
+			for (size_t index = 0; index < count; ++index) {
+				Tool tool;
+				const uint32_t first = reader.ReadUInt32();
+				const bool marked = first == TOOL_ROW_MARK;
+				tool.Grip.Position.X = marked ? reader.ReadFloat() : std::bit_cast<float>(first);
+				tool.Grip.Position.Y = reader.ReadFloat();
+				tool.Grip.Position.Z = reader.ReadFloat();
+				tool.Grip.QuaternionX = reader.ReadFloat();
+				tool.Grip.QuaternionY = reader.ReadFloat();
+				tool.Grip.QuaternionZ = reader.ReadFloat();
+				tool.Grip.QuaternionW = reader.ReadFloat();
+				if (marked) {
+					tool.Enabled = reader.ReadBool();
+					tool.ManualActivationOnly = reader.ReadBool();
+				}
+				tools[index] = tool;
 			}
 		}
 
@@ -2600,8 +2638,12 @@ namespace engine::scene {
 		 "each loaded texture.",
 		 true},
 		{"scene.Tool",
-		 "On a `Tool` instance: where its handle sits relative to the grip point. `EquipTool` and the "
-		 "grip pose read it, and it decides where a held handle is drawn."},
+		 "On a `Tool` instance: where its handle sits relative to the grip point, whether it can be "
+		 "used, and whether a click uses it. The grip pose and `ActivateTool` read it."},
+		{"scene.ToolActivationState",
+		 "Resource: the world's accepted tool uses, which each script runtime reads past its own cursor, "
+		 "the uses a replica still has to send, and the rate each client spends. Never saved.",
+		 true},
 		{"scene.Accessory",
 		 "On an accessory: the matching handle and character attachment references. The hierarchy "
 		 "determines equip state; the pose pass carries its handle as one CharacterLimb."},
@@ -3251,8 +3293,7 @@ namespace engine::scene {
 		// sorted list of ids, and inserting one anywhere but the end reorders how
 		// every row in the engine is visited.
 		//
-		// The generated form - one `CFrame` and no name, which is the argument
-		// `scene.Pivot` already makes.
+		// A written pair, so a row saved as a bare grip still reads.
 		//
 		// **It crosses, and what it decides is where a handle is drawn.** A
 		// stowed tool reaches only its owner because it is under a `Player` and
@@ -3260,7 +3301,9 @@ namespace engine::scene {
 		// `Workspace` and reaches everybody, and the `Grip` is what every one of
 		// those clients poses the handle by. Nothing about that needed a rule of
 		// its own - see `scene/Tools.hpp`.
-		ecs::Components::Register<Tool>("scene.Tool");
+		ecs::Components::Register<Tool>(
+			"scene.Tool", WriteTools, ReadTools, static_cast<uint32_t>(sizeof(uint32_t) + sizeof(Tool) - 2)
+		);
 		ecs::Components::Register<Accessory>("scene.Accessory");
 
 		// Appended because component ids are registration order. This is authored
@@ -3624,6 +3667,8 @@ namespace engine::scene {
 		RegisterMeshDeformerComponents();
 		// Every ClothLattice's live settings, read each step.
 		RegisterClothTuningComponents();
+		// Appended for the same reason: the uses of held tools.
+		RegisterToolActivationComponents();
 	}
 
 	void RegisterSceneClasses() {

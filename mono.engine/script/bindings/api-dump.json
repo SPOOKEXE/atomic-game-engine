@@ -413,7 +413,9 @@
 			"superclass": "Model",
 			"tags": [],
 			"members": [
-				{"kind":"property","name":"Grip","type":"CFrame","writable":true,"valueType":"CFrame","storage":"field"}
+				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"Grip","type":"CFrame","writable":true,"valueType":"CFrame","storage":"field"},
+				{"kind":"property","name":"ManualActivationOnly","type":"boolean","writable":true,"valueType":"bool","storage":"field"}
 			]
 		},
 		{

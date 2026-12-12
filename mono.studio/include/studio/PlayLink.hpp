@@ -57,6 +57,7 @@
 #include <engine/replication/Replica.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/CameraContinuation.hpp>
+#include <engine/scene/characters/ToolActivation.hpp>
 #include <engine/script/ComputeBridgeFwd.hpp>
 #include <engine/script/PortalTransfer.hpp>
 #include <engine/script/TextChatService.hpp>
@@ -379,6 +380,10 @@ namespace studio {
 		// accepted into the replica. Copies, never handles.
 		std::vector<engine::script::TextChatSendRequest> ChatSends_;
 		std::vector<engine::script::TextChatMessage> ChatInbox_;
+
+		// The replica's queued uses of the held tool, offered to the authority
+		// as `Player_`.
+		std::vector<engine::scene::ToolActivationRequest> ToolUses_;
 
 		// The player this client was given, in the authority's world.
 		engine::ecs::Entity Player_;

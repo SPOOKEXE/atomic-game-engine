@@ -46,6 +46,7 @@
 #include <engine/ecs/Entity.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <string_view>
 
 namespace engine::ecs {
@@ -55,15 +56,12 @@ namespace engine::ecs {
 namespace engine::scene {
 	struct CharacterLimb;
 
-	// What a `Tool` instance is: where its handle sits in the hand.
+	// What a `Tool` instance is: where its handle sits in the hand, and whether
+	// a click uses it. Using one is `ToolActivation.hpp`.
 	//
-	// **One field, because one field has a reader.** That is the bar
-	// `docs/DEFERRED.md` D00119 set for a class existing at all, and Roblox's
-	// `Tool` has six more that would fail it here - `CanBeDropped` needs a drop
-	// input nothing sends, `Enabled` and the `Activated` pair need an activation
-	// channel that does not exist, and `ToolTip` and `TextureId` need an
-	// inventory interface. A property nothing acts on is what this class was
-	// held back for; adding six would be the same mistake inside the fix.
+	// **Every field has a reader**, which is the bar `docs/DEFERRED.md` D00119
+	// set. `CanBeDropped` needs a drop input nothing sends, and `ToolTip` and
+	// `TextureId` need an inventory interface, so none of them is here.
 	//
 	// @since v0.15
 	struct Tool {
@@ -74,6 +72,14 @@ namespace engine::scene {
 		// centre in the hand and an author only says how it differs from that.
 		// Roblox's `Tool.Grip` is the same idea expressed as a `Motor6D`'s `C1`.
 		core::CFrame Grip;
+		// Whether the tool can be used. Off stops `Activated` and `Deactivated`
+		// from a click and from a script alike, which is how a tool cools down.
+		bool Enabled = true;
+		// Whether only `Tool:Activate()` uses the tool. A click then does nothing
+		// to it, and goes to whatever the pointer is over.
+		bool ManualActivationOnly = false;
+		// Zero. Takes the padding, so two equal tools have equal bytes.
+		uint8_t Reserved[2] = {};
 	};
 
 	// What a tool's handle is called.

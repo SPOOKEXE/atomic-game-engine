@@ -483,18 +483,20 @@
 				{"name": "AutoLodTargetQuadArea", "type": "float", "kind": "structural", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.LODAuto"], "writes": ["scene.LODAuto"]},
 				{"name": "CFrame", "type": "CFrame", "kind": "computed", "bytes": 28, "writable": true, "nullable": false, "reads": ["scene.Transform"], "writes": ["scene.Transform"]},
 				{"name": "ClassName", "type": "Name", "kind": "computed", "bytes": 4, "writable": false, "nullable": false, "reads": ["ecs.InstanceClass"], "writes": []},
+				{"name": "Enabled", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.Tool"], "writes": ["scene.Tool"]},
 				{"name": "Grip", "type": "CFrame", "kind": "field", "bytes": 28, "writable": true, "nullable": false, "reads": ["scene.Tool"], "writes": ["scene.Tool"]},
 				{"name": "LODHideDistance", "type": "float", "kind": "structural", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.LODHider"], "writes": ["scene.LODHider"]},
 				{"name": "Lod1Distance", "type": "float", "kind": "structural", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.LODSettings"], "writes": ["scene.LODSettings"]},
 				{"name": "Lod2Distance", "type": "float", "kind": "structural", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.LODSettings"], "writes": ["scene.LODSettings"]},
 				{"name": "Lod3Distance", "type": "float", "kind": "structural", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.LODSettings"], "writes": ["scene.LODSettings"]},
+				{"name": "ManualActivationOnly", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.Tool"], "writes": ["scene.Tool"]},
 				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
 				{"name": "Orientation", "type": "Vector3", "kind": "computed", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.Transform"], "writes": ["scene.Transform"]},
 				{"name": "Parent", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["ecs.Hierarchy"], "writes": ["ecs.Hierarchy"]},
 				{"name": "PivotOffset", "type": "CFrame", "kind": "field", "bytes": 28, "writable": true, "nullable": false, "reads": ["scene.Pivot"], "writes": ["scene.Pivot"]},
 				{"name": "Position", "type": "Vector3", "kind": "computed", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.Transform"], "writes": ["scene.Transform"]},
 				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
-				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]}
+				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
 			]
 		},
 		{

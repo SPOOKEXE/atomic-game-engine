@@ -32,6 +32,7 @@
 #include <engine/game/Project.hpp>
 #include <engine/game/RootMotion.hpp>
 #include <engine/game/TextChat.hpp>
+#include <engine/game/ToolActivation.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/net/Endpoint.hpp>
@@ -53,6 +54,7 @@
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/characters/ToolActivation.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/script/Clock.hpp>
@@ -2273,6 +2275,17 @@ namespace server {
 						engine::script::ReachTextChat(store).Fanout = true;
 						(void)engine::script::SubmitTextChat(store, sender, chat.Channel, chat.Text);
 					});
+					return;
+				}
+				engine::scene::ToolActivationRequest use;
+				if (engine::game::DecodeToolActivation(payload, use)) {
+					const auto assigned = Players.find(client.Index);
+					if (assigned == Players.end() || assigned->second.Generation != client.Generation) return;
+					Worlds().Enter(
+						PrimaryWorld, [sender = assigned->second.Instance, &use](engine::ecs::Store &store) {
+							(void)engine::scene::AcceptToolActivation(store, sender, use);
+						}
+					);
 					return;
 				}
 				engine::game::TeleportClaim claim;

@@ -36,6 +36,7 @@
 #include <engine/game/PortalSession.hpp>
 #include <engine/game/Project.hpp>
 #include <engine/game/TextChat.hpp>
+#include <engine/game/ToolActivation.hpp>
 #include <engine/gui/Compile.hpp>
 #include <engine/gui/Components.hpp>
 #include <engine/gui/Layout.hpp>
@@ -64,6 +65,7 @@
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/scene/characters/LocalIntent.hpp>
+#include <engine/scene/characters/ToolActivation.hpp>
 #include <engine/scene/content/Materials.hpp>
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/deform/MeshDeformers.hpp>
@@ -2849,6 +2851,24 @@ namespace client {
 		});
 	}
 
+	void Client::SubmitToolActivations(double nowSeconds) {
+		if (Settings.PresentationSession != 0) return;
+		if (Connection == nullptr || !ReportedJoin) return;
+
+		Universe_->Enter(Replicated, [this, nowSeconds](engine::ecs::Store &store) {
+			const std::vector<engine::scene::ToolActivationRequest> uses =
+				engine::scene::TakeToolActivationOutbox(store);
+			for (size_t index = 0; index < uses.size(); index++) {
+				if (Connection->SendUser(engine::game::EncodeToolActivation(uses[index]), nowSeconds))
+					continue;
+				// No room on the link: the rest wait, in order, for the next frame.
+				auto &outbox = store.ResourceMutable<engine::scene::ToolActivationState>()->Outbox;
+				outbox.insert(outbox.begin(), uses.begin() + static_cast<std::ptrdiff_t>(index), uses.end());
+				return;
+			}
+		});
+	}
+
 	void Client::PumpEvents() {
 		ENGINE_PROFILE("pump events");
 
@@ -3951,6 +3971,7 @@ namespace client {
 				SubmitMove(engine::core::Clock::Seconds());
 				SubmitTeleportRequests(engine::core::Clock::Seconds());
 				SubmitTextChat(engine::core::Clock::Seconds());
+				SubmitToolActivations(engine::core::Clock::Seconds());
 			}
 		}
 

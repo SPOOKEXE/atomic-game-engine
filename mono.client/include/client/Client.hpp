@@ -226,6 +226,8 @@ namespace client {
 		void SubmitTeleportRequests(double nowSeconds);
 		// Sends the replica's queued `ChatChannel:SendAsync` sends to the server.
 		void SubmitTextChat(double nowSeconds);
+		// Sends the replica's queued uses of its player's held tool to the server.
+		void SubmitToolActivations(double nowSeconds);
 		// Exit code for a run whose heap kept climbing, and for one that was
 		// asked to check and could not.
 		//

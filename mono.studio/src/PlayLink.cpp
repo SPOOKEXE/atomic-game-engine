@@ -635,6 +635,8 @@ namespace studio {
 					universe.Enter(link->Replica_, [&wanted, &arrived, &hasInput, link](Store &store) {
 						for (auto &send : engine::script::TakeTextChatOutbox(store))
 							link->ChatSends_.push_back(std::move(send));
+						for (const auto &use : engine::scene::TakeToolActivationOutbox(store))
+							link->ToolUses_.push_back(use);
 						const uint64_t tick = store.Time().Tick;
 						if (tick == link->MoveReadTick_) return;
 						link->MoveReadTick_ = tick;
@@ -711,6 +713,9 @@ namespace studio {
 								store, link->Player_, send.Channel, send.Text
 							);
 						link->ChatSends_.clear();
+						for (const auto &use : link->ToolUses_)
+							(void)engine::scene::AcceptToolActivation(store, link->Player_, use);
+						link->ToolUses_.clear();
 						engine::script::DeliverTextChat(
 							store, link->Player_, [link](const engine::script::TextChatMessage &message) {
 								link->ChatInbox_.push_back(message);
@@ -921,6 +926,7 @@ namespace studio {
 		RemoteEvents_.clear();
 		RemoteEventBytes_ = 0;
 		ChatSends_.clear();
+		ToolUses_.clear();
 		ChatInbox_.clear();
 	}
 }

@@ -2547,7 +2547,9 @@ declare extern type WorldModel extends WorldRoot with
 end
 
 declare extern type Tool extends Model with
+	Enabled: boolean
 	Grip: CFrame
+	ManualActivationOnly: boolean
 end
 
 declare extern type Accessory extends Model with

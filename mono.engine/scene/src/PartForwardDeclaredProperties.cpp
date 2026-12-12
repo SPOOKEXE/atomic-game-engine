@@ -840,6 +840,8 @@ namespace engine::scene::part_detail {
 			TagProperty(surfaceLightClass, property, "Lighting");
 		}
 		TagProperty(toolClass, "Grip", "Transform");
+		for (const std::string_view property : {"Enabled", "ManualActivationOnly"})
+			TagProperty(toolClass, property, "Behavior");
 		for (const std::string_view property : {"RigId", "JointCount"})
 			TagProperty(skinnedMeshPart, property, "Animation");
 		for (const std::string_view property : {"Color"}) {

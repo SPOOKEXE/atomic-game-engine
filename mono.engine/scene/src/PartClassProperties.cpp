@@ -852,6 +852,8 @@ namespace engine::scene::part_detail {
 
 	constexpr ecs::PropertyDoc TOOL_PROPERTY_DOCS[] = {
 		{"Grip", "Where the handle sits relative to the hand's grip point."},
+		{"Enabled", "Whether the tool can be used, by a click or by a script."},
+		{"ManualActivationOnly", "Whether only Tool:Activate() uses the tool, so a click never does."},
 	};
 
 	// Declares the properties of every class `RegisterTree` registered.
@@ -1458,13 +1460,15 @@ namespace engine::scene::part_detail {
 		// mid-air, which is the exploit this flag exists to gate.
 		ecs::Classes::Computed(humanoidClass, GroundedProperty());
 
-		// The tool's one. **`Grip` and not `GripPos`/`GripForward`/the rest
+		// The tool's hold. **`Grip` and not `GripPos`/`GripForward`/the rest
 		// of Roblox's six**, because those are the same `CFrame` taken apart
 		// into a position and three basis vectors - six properties writing
 		// one field, five of which are a rotation somebody has to keep
 		// orthogonal by hand. A `CFrame` is a declared property type here and
 		// `Attachment.CFrame` already crosses as one.
 		ecs::Classes::Property<&Tool::Grip>(toolClass, "Grip");
+		ecs::Classes::Property<&Tool::Enabled>(toolClass, "Enabled");
+		ecs::Classes::Property<&Tool::ManualActivationOnly>(toolClass, "ManualActivationOnly");
 
 		ecs::Classes::Document(pvInstance, PV_INSTANCE_PROPERTY_DOCS);
 		ecs::Classes::Document(gpuParticleFieldClass, GPU_PARTICLE_FIELD_PROPERTY_DOCS);

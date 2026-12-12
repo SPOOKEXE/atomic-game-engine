@@ -2311,7 +2311,9 @@ declare interface WorldModel extends WorldRoot {
 }
 
 declare interface Tool extends Model {
+	Enabled: boolean;
 	Grip: CFrame;
+	ManualActivationOnly: boolean;
 }
 
 declare interface Accessory extends Model {

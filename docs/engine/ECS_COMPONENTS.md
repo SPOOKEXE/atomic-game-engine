@@ -374,7 +374,8 @@ state until v0.19.
 | `scene.TerrainChunk` | 16 | 8 | yes | . | . | . | yes | Which chunk a generated `TerrainChunk` part is and which recipe built it. Local derived state: never saved or replicated, and a stale row is rebuilt. |
 | `scene.TextContent` | 32 | 8 | yes | . | . | . | . | The text a `StringValue` or `LocalizationTable` holds, verbatim and not interned. Written through the `Value` property and by Rojo `.txt`/`.csv` sync. |
 | `scene.TextureCatalogue` | 64 | 8 | yes | . | . | . | yes | Resource: the flipbook facts - grid, frame count and rate - the content pump learned about each loaded texture. |
-| `scene.Tool` | 28 | 4 | yes | yes | . | . | . | On a `Tool` instance: where its handle sits relative to the grip point. `EquipTool` and the grip pose read it, and it decides where a held handle is drawn. |
+| `scene.Tool` | 32 | 4 | yes | . | . | . | . | On a `Tool` instance: where its handle sits relative to the grip point, whether it can be used, and whether a click uses it. The grip pose and `ActivateTool` read it. |
+| `scene.ToolActivationState` | 176 | 8 | . | . | . | . | yes | Resource: the world's accepted tool uses, which each script runtime reads past its own cursor, the uses a replica still has to send, and the rate each client spends. Never saved. |
 | `scene.TouchState` | 3088 | 8 | yes | yes | . | . | yes | Resource: this host's touch screen as a ring of finger and gesture events (start, move, end, tap, pinch) with a write count each script runtime reads up to, plus whether touch is present. It is a machine's own input, never another's. |
 | `scene.TrackedTriangle` | 20 | 4 | yes | yes | . | . | . | A surface point on its parent MeshTracker's mesh: a triangle, barycentric weights and an offset along the normal, the same spot in every pose. Computed when read. |
 | `scene.TrackedVertex` | 4 | 4 | yes | yes | . | . | . | One vertex index of its parent MeshTracker's mesh. Its world position, normal, UV, colour and PBR values are computed when read. |
@@ -470,4 +471,4 @@ state until v0.19.
 
 ---
 
-381 components registered by the engine, 0 without a description.
+382 components registered by the engine, 0 without a description.
