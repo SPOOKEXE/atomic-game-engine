@@ -48,7 +48,7 @@ namespace engine::deform::detail {
 			uint64_t hash = 1469598103934665603ull;
 			auto mix = [&](uint64_t value) { hash = (hash ^ value) * 1099511628211ull; };
 			mix(system.Count());
-			mix(system.Links.size());
+			mix(system.Faces.size());
 			for (const auto &face : system.Faces)
 				mix(uint64_t(face[0]) << 42 ^ uint64_t(face[1]) << 21 ^ face[2]);
 			return hash;
@@ -148,19 +148,13 @@ namespace engine::deform::detail {
 		};
 	}
 
-	void PrepareSurface(const ParticleSystem &system, Descent &state) {
+	void PrepareSurface(const ParticleSystem &system, std::span<const uint8_t> whole, Descent &state) {
 		const uint64_t signature = SurfaceSignatureOf(system);
 		const auto &faces = system.Faces;
-		if (signature != state.SurfaceSignature || state.FaceLinks.size() != faces.size()) {
+		if (signature != state.SurfaceSignature) {
 			state.SurfaceSignature = signature;
 			const size_t n = system.Count();
-			std::map<std::pair<uint32_t, uint32_t>, uint32_t> linkOf;
-			for (uint32_t l = 0; l < system.Links.size(); ++l) {
-				const Link &link = system.Links[l];
-				linkOf.emplace(std::pair(std::min(link.A, link.B), std::max(link.A, link.B)), l);
-			}
 			std::map<std::pair<uint32_t, uint32_t>, uint32_t> edgeOf;
-			state.FaceLinks.assign(faces.size(), {UINT32_MAX, UINT32_MAX, UINT32_MAX});
 			state.Edges.clear();
 			state.EdgeFaces.clear();
 			std::vector<std::pair<uint32_t, uint32_t>> particleFaces, particleEdges;
@@ -172,8 +166,6 @@ namespace engine::deform::detail {
 				for (int k = 0; k < 3; ++k) {
 					const uint32_t a = face[size_t(k)], b = face[size_t((k + 1) % 3)];
 					const auto key = std::pair(std::min(a, b), std::max(a, b));
-					if (const auto found = linkOf.find(key); found != linkOf.end())
-						state.FaceLinks[f][size_t(k)] = found->second;
 					const auto [edge, added] = edgeOf.emplace(key, uint32_t(state.Edges.size()));
 					if (added) {
 						state.Edges.push_back({key.first, key.second});
@@ -195,13 +187,11 @@ namespace engine::deform::detail {
 		// face beside it holds.
 		state.FaceAlive.assign(faces.size(), 0);
 		for (size_t f = 0; f < faces.size(); ++f) {
-			bool whole = true;
-			for (const uint32_t l : state.FaceLinks[f])
-				whole = whole && (l == UINT32_MAX || !system.Links[l].Torn);
 			const auto &face = faces[f];
-			whole = whole && face[0] != face[1] && face[1] != face[2] && face[0] != face[2] &&
-					face[0] < system.Count() && face[1] < system.Count() && face[2] < system.Count();
-			state.FaceAlive[f] = whole ? 1 : 0;
+			const bool proper = face[0] != face[1] && face[1] != face[2] && face[0] != face[2] &&
+								face[0] < system.Count() && face[1] < system.Count() &&
+								face[2] < system.Count();
+			state.FaceAlive[f] = proper && (whole.empty() || whole[f]) ? 1 : 0;
 		}
 		state.EdgeAlive.assign(state.Edges.size(), 0);
 		for (size_t e = 0; e < state.Edges.size(); ++e) {

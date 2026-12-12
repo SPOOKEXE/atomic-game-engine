@@ -95,7 +95,8 @@ namespace engine::deform::detail {
 
 	bool Jumped(const ecs::Store &store, ecs::Entity part, const CFrame &from, const CFrame &to, float dt) {
 		const scene::RigidBody *body = store.Get<scene::RigidBody>(part);
-		if (body == nullptr || body->Kind != scene::BodyKind::Dynamic) return false;
+		if (body == nullptr || body->Kind != scene::BodyKind::Dynamic || !store.Has<scene::Simulated>(part))
+			return false;
 		const float carried = std::sqrt(physics::LinearVelocity(store, part).MagnitudeSquared()) * dt;
 		const Vector3 moved = to.Position - from.Position;
 		return std::sqrt(moved.MagnitudeSquared()) > std::max(0.5f, carried * 3.0f);

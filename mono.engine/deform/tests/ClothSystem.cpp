@@ -574,7 +574,8 @@ namespace {
 			// The cloth is 9 by 6, held by its right edge: none of it further
 			// from the handle than its diagonal and a quarter.
 			const core::Vector3 handle = Store.Get<scene::Transform>(Puller)->Frame.Position;
-			for (const core::Vector3 &p : deform::ParticlesOf(Store, Cloth)->Positions)
+			const auto particles = deform::ParticlesOf(Store, Cloth);
+			for (const core::Vector3 &p : particles->Positions)
 				if (std::sqrt((p - handle).MagnitudeSquared()) > 12.0f || !std::isfinite(p.X + p.Y + p.Z))
 					return false;
 			return true;
@@ -621,6 +622,77 @@ TEST_CASE(
 		CHECK(std::abs(world.Cup(k).X - Tablecloth::PLACES[k].X) < 1.5f);
 		CHECK(world.Cup(k).Y > 4.3f);
 	}
+}
+
+TEST_CASE("a ball shot through a net tears it without throwing its particles", "[deform]") {
+	// ClothBench's net: held along both sides by the posts and by the bar over
+	// it, met with its faces and links. Its held corners lie on the posts'
+	// faces, so contact there falls on faces with one free corner far from it,
+	// and the faces a tear frees swing over points a long way off.
+	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
+	const float speed = GENERATE(15.0f, 80.0f);
+	INFO((solver == scene::ClothSolver::VBD ? "VBD" : "XPBD") << " at " << speed);
+	ecs::Store store{"net"};
+	scene::EnsureClassTree();
+	auto part = [&](const core::Vector3 &at, const core::Vector3 &half, bool collide) {
+		const ecs::Entity entity = store.CreateInstance(scene::PartClass());
+		store.GetMutable<scene::Transform>(entity)->Frame = core::CFrame(at);
+		store.GetMutable<scene::Bounds>(entity)->HalfExtent = half;
+		store.GetMutable<scene::Collider>(entity)->Extent = half;
+		store.GetMutable<scene::Collider>(entity)->Trigger = !collide;
+		// Anchored, so the ball is swept however far it is moved in a tick.
+		store.Remove<scene::Simulated>(entity);
+		return entity;
+	};
+	const ecs::Entity group = store.CreateInstance(scene::ClothGroupClass());
+	auto *settings = store.GetMutable<scene::ClothGroup>(group);
+	settings->CollisionMode = scene::ClothCollisionMode::Edge;
+	settings->Substeps = 12;
+	settings->Iterations = 4;
+	settings->Thickness = 0.05f;
+	settings->Solver = solver;
+	const ecs::Entity net = store.CreateInstance(scene::ClothLatticeClass());
+	store.SetParent(net, group);
+	auto *lattice = store.GetMutable<scene::ClothLattice>(net);
+	lattice->Columns = 32;
+	lattice->Rows = 24;
+	lattice->Width = 8;
+	lattice->Height = 6;
+	lattice->TearStretch = 1.35f;
+	lattice->Elasticity = 0.15f;
+	lattice->Rigidity = 0.02f;
+	const std::array holders{
+		std::pair(scene::ClothEdge::Left, part({-4.25f, -0.25f, 0}, {0.25f, 3.75f, 0.25f}, true)),
+		std::pair(scene::ClothEdge::Right, part({4.25f, -0.25f, 0}, {0.25f, 3.75f, 0.25f}, true)),
+		std::pair(scene::ClothEdge::Top, part({0, 3.25f, 0}, {4.5f, 0.15f, 0.15f}, false)),
+	};
+	for (const auto &[edge, holder] : holders) {
+		const ecs::Entity anchor = store.CreateInstance(scene::ClothAnchorClass());
+		store.SetParent(anchor, net);
+		store.GetMutable<scene::ClothAnchor>(anchor)->Edge = edge;
+		store.GetMutable<scene::ClothAnchor>(anchor)->Target = holder;
+	}
+	const ecs::Entity ball = part({0, 0, 4}, {0.8f, 0.8f, 0.8f}, true);
+	store.GetMutable<scene::Collider>(ball)->Shape = scene::ShapeKind::Sphere;
+
+	// Hanging alone, the net holds together.
+	for (int i = 0; i < 10; ++i)
+		deform::StepCloth(store, 1.0f / 60.0f, false);
+	CHECK(deform::TornLinks(store, net) == 0);
+	// The ball ends 6 studs past the net. Whatever it tears off goes at most
+	// as far as the ball carries it, with the net's own size round that.
+	float farthest = 0.0f;
+	for (float z = 4.0f; z > -6.0f; z -= speed / 60.0f) {
+		store.GetMutable<scene::Transform>(ball)->Frame = core::CFrame(core::Vector3(0, 0, z));
+		deform::StepCloth(store, 1.0f / 60.0f, false);
+		const auto particles = deform::ParticlesOf(store, net);
+		for (const core::Vector3 &p : particles->Positions)
+			farthest = std::max(farthest, std::sqrt(p.MagnitudeSquared()));
+	}
+	CHECK(farthest < 10.0f);
+	const size_t torn = deform::TornLinks(store, net);
+	CHECK(torn > 0);
+	CHECK(torn < 200);
 }
 
 // Hidden (`[.trampoline]`): it fails today, and is the reproduction for the

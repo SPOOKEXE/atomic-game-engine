@@ -317,7 +317,8 @@ TEST_CASE("a MeshSoftBody under a plain part draws a split copy of the cube and 
 	store.GetMutable<scene::Collider>(press)->Extent = Vector3(0.4f, 0.4f, 0.4f);
 	run(30);
 	float lowestTop = 100.0f;
-	for (const Vector3 &p : *deform::DeformedVertices(store, soft))
+	const auto settled = deform::DeformedVertices(store, soft);
+	for (const Vector3 &p : *settled)
 		if (std::abs(p.X) < 0.2f && std::abs(p.Z) < 0.2f && p.Y > 5.0f) lowestTop = std::min(lowestTop, p.Y);
 	// The top face's middle is pushed below where it was (6).
 	CHECK(lowestTop < 5.95f);
@@ -442,7 +443,8 @@ TEST_CASE("a MeshCloth with no pins falls, and on a primitive draws a split copy
 		deform::StepSoftBodies(store, 1.0f / 60.0f, true);
 	CHECK(store.Get<scene::EditableMesh>(cloth)->Indices.size() == 12 * 4 * 3);
 	float highest = -100.0f;
-	for (const Vector3 &p : *deform::DeformedVertices(store, cloth))
+	const auto settled = deform::DeformedVertices(store, cloth);
+	for (const Vector3 &p : *settled)
 		highest = std::max(highest, p.Y);
 	CHECK(highest < 5.5f);
 }

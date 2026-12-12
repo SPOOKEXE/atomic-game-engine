@@ -15,7 +15,9 @@ namespace engine::deform {
 	namespace {
 		using detail::ClosestLocal;
 		using detail::ClosestSegments;
+		using detail::ContactShares;
 		using detail::Enter;
+		using detail::FaceCrossing;
 		using detail::FacePoints;
 		using detail::FrameMath;
 		using detail::NearPoints;
@@ -25,6 +27,7 @@ namespace engine::deform {
 		using detail::PrismTest;
 		using detail::SegmentBeyond;
 		using detail::ShapeReach;
+		using detail::ShareContact;
 		using detail::SixVolume;
 		using detail::TurnedSegmentBeyond;
 
@@ -260,6 +263,7 @@ namespace engine::deform {
 		ColliderImpulses.assign(colliders.size(), Vector3());
 		ColliderShoves.assign(colliders.size(), Vector3());
 		Grounds.assign(Positions.size(), Vector3());
+		MarkWholeFaces();
 
 		// A shape that jumped further than the sweep limit is where it landed
 		// for the whole step.
@@ -430,6 +434,24 @@ namespace engine::deform {
 			LocalPass = 1;
 		}
 		return LocalPass;
+	}
+
+	void ParticleSystem::MarkWholeFaces() {
+		FaceWhole.clear();
+		std::vector<uint64_t> torn;
+		auto key = [](uint32_t a, uint32_t b) { return uint64_t(std::min(a, b)) << 32 | std::max(a, b); };
+		for (const Link &link : Links)
+			if (link.Torn) torn.push_back(key(link.A, link.B));
+		if (torn.empty()) return;
+		std::sort(torn.begin(), torn.end());
+		FaceWhole.resize(Faces.size());
+		for (size_t f = 0; f < Faces.size(); ++f) {
+			const auto &face = Faces[f];
+			auto held = [&](uint32_t a, uint32_t b) {
+				return !std::binary_search(torn.begin(), torn.end(), key(a, b));
+			};
+			FaceWhole[f] = held(face[0], face[1]) && held(face[1], face[2]) && held(face[2], face[0]) ? 1 : 0;
+		}
 	}
 
 	void ParticleSystem::ResetMultipliers() {
@@ -806,18 +828,18 @@ namespace engine::deform {
 				if (gap <= 0.0f) continue;
 				const Vector3 push = normal * gap;
 				const Vector3 out = end.VectorToWorldSpace(normal);
-				const float wa = WeightAgainst(link.A, shoveWeight, out),
-							wb = WeightAgainst(link.B, shoveWeight, out);
-				const float scale = 1.0f / (wa * (1.0f - s) * (1.0f - s) + wb * s * s + shoveWeight);
-				const Vector3 da = push * (wa * (1.0f - s) * scale), db = push * (wb * s * scale);
-				Positions[link.A] = end.PointToWorldSpace(a + da) + shove;
-				Positions[link.B] = end.PointToWorldSpace(b + db) + shove;
+				const float w[2] = {
+					WeightAgainst(link.A, shoveWeight, out), WeightAgainst(link.B, shoveWeight, out)
+				};
+				const float along[2] = {1.0f - s, s};
+				const ContactShares split = ShareContact(w, along, shoveWeight);
+				Positions[link.A] = end.PointToWorldSpace(a + push * split.Moves[0]) + shove;
+				Positions[link.B] = end.PointToWorldSpace(b + push * split.Moves[1]) + shove;
 				LocalPasses[link.A] = LocalPasses[link.B] = 0;
 				if (shoveWeight > 0.0f) pass = NextLocalPass();
-				Pushes[ci * Positions.size() + link.A] += gap * (1.0f - s) * scale;
-				Pushes[ci * Positions.size() + link.B] += gap * s * scale;
-				ColliderShoves[ci] =
-					ColliderShoves[ci] - end.VectorToWorldSpace(push) * (shoveWeight * scale);
+				Pushes[ci * Positions.size() + link.A] += gap * split.Pushes[0];
+				Pushes[ci * Positions.size() + link.B] += gap * split.Pushes[1];
+				ColliderShoves[ci] = ColliderShoves[ci] - end.VectorToWorldSpace(push) * split.Shape;
 				Touching[link.A] = Touching[link.B] = 1;
 				moved = true;
 			}
@@ -912,17 +934,18 @@ namespace engine::deform {
 			if (gap <= 0.0f) continue;
 			const Vector3 push = normal * gap;
 			const Vector3 out = end.VectorToWorldSpace(normal);
-			const float wa = WeightAgainst(link.A, shoveWeight, out),
-						wb = WeightAgainst(link.B, shoveWeight, out);
-			const float scale = 1.0f / (wa * (1.0f - s) * (1.0f - s) + wb * s * s + shoveWeight);
-			Positions[link.A] = end.PointToWorldSpace(a + push * (wa * (1.0f - s) * scale)) + shove;
-			Positions[link.B] = end.PointToWorldSpace(b + push * (wb * s * scale)) + shove;
+			const float w[2] = {
+				WeightAgainst(link.A, shoveWeight, out), WeightAgainst(link.B, shoveWeight, out)
+			};
+			const float along[2] = {1.0f - s, s};
+			const ContactShares split = ShareContact(w, along, shoveWeight);
+			Positions[link.A] = end.PointToWorldSpace(a + push * split.Moves[0]) + shove;
+			Positions[link.B] = end.PointToWorldSpace(b + push * split.Moves[1]) + shove;
 			LocalPasses[link.A] = LocalPasses[link.B] = 0;
 			if (shoveWeight > 0.0f) pass = NextLocalPass();
-			Pushes[index * Positions.size() + link.A] += gap * (1.0f - s) * scale;
-			Pushes[index * Positions.size() + link.B] += gap * s * scale;
-			ColliderShoves[index] =
-				ColliderShoves[index] - end.VectorToWorldSpace(push) * (shoveWeight * scale);
+			Pushes[index * Positions.size() + link.A] += gap * split.Pushes[0];
+			Pushes[index * Positions.size() + link.B] += gap * split.Pushes[1];
+			ColliderShoves[index] = ColliderShoves[index] - end.VectorToWorldSpace(push) * split.Shape;
 			Touching[link.A] = Touching[link.B] = 1;
 			moved = true;
 		}
@@ -981,22 +1004,14 @@ namespace engine::deform {
 			box.Fit(Positions);
 			measured = true;
 		};
-		// How far a face's corners moved this substep over how much of its
-		// facing it kept, measured in the world with room enough to be no
-		// less than in any shape's frame; NaN for a thin or turned face,
-		// which only its own frame can judge.
+		// How far past a face a point may have crossed it this substep,
+		// measured in the world; NaN for a thin face, which only its own frame
+		// can judge.
 		auto growth = [&](size_t f) {
 			const uint32_t i = Faces[f][0], j = Faces[f][1], k = Faces[f][2];
 			const Vector3 v0 = Positions[j] - Positions[i], v1 = Positions[k] - Positions[i];
-			const Vector3 w0 = Previous[j] - Previous[i], w1 = Previous[k] - Previous[i];
-			const Vector3 normal = v0.Cross(v1), was = w0.Cross(w1);
-			const float area = normal.MagnitudeSquared(), wasArea = was.MagnitudeSquared();
-			if (!(area >= 4e-4f * v0.MagnitudeSquared() * v1.MagnitudeSquared()) ||
-				!(wasArea >= 4e-4f * w0.MagnitudeSquared() * w1.MagnitudeSquared()))
-				return NAN;
-			const float dot = normal.Dot(was);
-			const float facing = std::sqrt(dot * dot / (area * wasArea));
-			if (!(dot > 0.0f && facing > 0.55f)) return NAN;
+			const float area = v0.Cross(v1).MagnitudeSquared();
+			if (!(area >= 4e-4f * v0.MagnitudeSquared() * v1.MagnitudeSquared())) return NAN;
 			float most = 0.0f, far = 0.0f;
 			for (const uint32_t c : {i, j, k}) {
 				most = std::max(most, (Positions[c] - Previous[c]).MagnitudeSquared());
@@ -1005,7 +1020,7 @@ namespace engine::deform {
 				);
 			}
 			FacesSeen[f].Far = std::max(FacesSeen[f].Far, far);
-			return std::sqrt(most) / (facing - 0.02f);
+			return FaceCrossing(std::sqrt(most));
 		};
 		for (size_t ci = 0; ci < colliders.size(); ++ci) {
 			const Collider &collider = colliders[ci];
@@ -1089,6 +1104,7 @@ namespace engine::deform {
 			}
 			for (size_t f = 0; f < Faces.size(); ++f) {
 				const auto &face = Faces[f];
+				if (!FaceWhole.empty() && !FaceWhole[f]) continue;
 				const uint32_t i = face[0], j = face[1], k = face[2];
 				if (Weights[i] + Weights[j] + Weights[k] == 0.0f) continue;
 				if (i < Collides.size() && (!Collides[i] || !Collides[j] || !Collides[k])) continue;
@@ -1149,8 +1165,7 @@ namespace engine::deform {
 				// Most faces near the shape are clear of all of it, or have
 				// none of its points over them (unless the world has said
 				// which are near).
-				if (!judged)
-					near &= FacePoints(p, q, normal, area, was, extent, points, grid, widest + reach);
+				if (!judged) near &= FacePoints(p, q, area, extent, points, grid, widest + reach);
 				if (near == 0) continue;
 				// The face's own share of each point's place in it.
 				const Vector3 v0 = p[1] - p[0], v1 = p[2] - p[0];
@@ -1159,6 +1174,10 @@ namespace engine::deform {
 				if (std::abs(spread) < 1e-18f) continue;
 				const PrismTest prism(p[0], v0, v1, d00, d01, d11, spread, extent);
 				if (prism.Misses()) continue;
+				float moved = 0.0f;
+				for (int c = 0; c < 3; ++c)
+					moved = std::max(moved, (p[c] - q[c]).MagnitudeSquared());
+				const float crossing = FaceCrossing(std::sqrt(moved));
 				near &= prism.Inside(points, grid);
 				if (near == 0) continue;
 				for (size_t pi = 0; pi < points.size(); ++pi) {
@@ -1168,12 +1187,13 @@ namespace engine::deform {
 					const float height = (point - p[0]).Dot(normal);
 					const float wanted = radius + reach;
 					// The side the point was on, by the face as it was. A point
-					// now on the other side, however far, crossed the face in
-					// this substep and goes back.
+					// now on the other side, as far as the face's motion could
+					// have taken it, crossed the face in this substep and goes
+					// back.
 					float side = (point - q[0]).Dot(was);
 					if (std::abs(side) < 1e-12f) side = height;
 					const float sign = side >= 0.0f ? 1.0f : -1.0f;
-					if (height * sign >= wanted) continue;
+					if (height * sign >= wanted || height * sign < -crossing) continue;
 					// Inside the face's prism only: its edges and corners are the
 					// links' and particles' own tests.
 					const Vector3 v2 = point - p[0];
@@ -1191,26 +1211,24 @@ namespace engine::deform {
 						WeightAgainst(j, shoveWeight, out),
 						WeightAgainst(k, shoveWeight, out)
 					};
-					float denom = shoveWeight;
-					for (int c = 0; c < 3; ++c)
-						denom += w[c] * b[c] * b[c];
-					if (denom < 1e-12f) continue;
+					const ContactShares split = ShareContact(w, b, shoveWeight);
+					if (split.Moves[0] + split.Moves[1] + split.Moves[2] + split.Shape <= 0.0f) continue;
 					const uint32_t ids[3] = {i, j, k};
 					++FaceMove;
 					shifted = true;
 					for (int c = 0; c < 3; ++c) {
-						const Vector3 moved = p[c] - normal * (sign * gap * w[c] * b[c] / denom);
-						Positions[ids[c]] = end.PointToWorldSpace(moved) + shove;
+						const Vector3 placed = p[c] - normal * (sign * gap * split.Moves[c]);
+						Positions[ids[c]] = end.PointToWorldSpace(placed) + shove;
 						if (measured) FaceMoved[ids[c]] = FaceMove;
 						if (cache) {
 							FaceLocal[ids[c]] = end.PointToObjectSpace(Positions[ids[c]] - shove);
 							LocalPasses[ids[c]] = localPass;
 						}
-						Pushes[ci * Positions.size() + ids[c]] += gap * b[c] / denom;
+						Pushes[ci * Positions.size() + ids[c]] += gap * split.Pushes[c];
 						Touching[ids[c]] = 1;
 					}
-					ColliderShoves[ci] = ColliderShoves[ci] +
-										 end.VectorToWorldSpace(normal) * (sign * gap * shoveWeight / denom);
+					ColliderShoves[ci] =
+						ColliderShoves[ci] + end.VectorToWorldSpace(normal) * (sign * gap * split.Shape);
 					if (!cache) localPass = NextLocalPass();
 					break;
 				}

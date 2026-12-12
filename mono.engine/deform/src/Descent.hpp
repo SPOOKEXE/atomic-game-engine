@@ -153,12 +153,10 @@ namespace engine::deform::detail {
 		// One colour's results before they are committed.
 		std::vector<Vector3> Next;
 
-		// The surface for self contact, rebuilt when `Faces` or `Links` change:
-		// each face's links along its edges (UINT32_MAX where none), its
+		// The surface for self contact, rebuilt when `Faces` change: its
 		// unique edges with the faces beside them, and each particle's faces
 		// and edges.
 		uint64_t SurfaceSignature = 0;
-		std::vector<std::array<uint32_t, 3>> FaceLinks;
 		std::vector<std::array<uint32_t, 2>> Edges;
 		std::vector<std::array<uint32_t, 2>> EdgeFaces;
 		std::vector<uint32_t> FaceStart;
@@ -192,7 +190,8 @@ namespace engine::deform::detail {
 		float friction
 	);
 
-	// Rebuilds the surface lists when the faces or links changed, and marks
-	// which faces and edges still hold.
-	void PrepareSurface(const ParticleSystem &system, Descent &state);
+	// Rebuilds the surface lists when the faces changed, and marks which
+	// faces and edges still hold: those of the faces `whole` marks (empty for
+	// all of them).
+	void PrepareSurface(const ParticleSystem &system, std::span<const uint8_t> whole, Descent &state);
 }

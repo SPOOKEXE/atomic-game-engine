@@ -283,24 +283,80 @@ namespace engine::deform::detail {
 		return near;
 	}
 
+	// How a contact on a link or face shares a gap among up to three particles
+	// and the shape, all in units of the gap: how far each particle and the
+	// shape go, and each particle's push (its move over its weight).
+	struct ContactShares {
+		float Moves[3] = {};
+		float Pushes[3] = {};
+		float Shape = 0.0f;
+	};
+
+	// The most a particle whose share of the contact point is `share` goes to
+	// close a gap, in gaps: half as far again as the corners of a free face
+	// ever need (three times their share, and 1.37), less as it has less say
+	// in where that point is.
+	inline float FurthestMove(float share) {
+		return std::min(1.5f, 4.5f * share);
+	}
+
+	// Splits a gap by inverse masses: particle k weighs `weights[k]` and has
+	// the share `shares[k]` of the point kept off the shape, which weighs
+	// `shape`. A particle that would go further than FurthestMove goes that
+	// far, and the others make up the rest: where a link or face is held at
+	// its other corners, a free one far from the contact has almost no lever
+	// there, and would be thrown to move the held ones' part. Nothing to make
+	// up the rest leaves it to later passes.
+	inline ContactShares
+	ShareContact(std::span<const float> weights, std::span<const float> shares, float shape) {
+		ContactShares out;
+		bool full[3] = {};
+		float scale = 0.0f;
+		for (size_t pass = 0; pass <= weights.size(); ++pass) {
+			float left = 1.0f, inverse = shape;
+			for (size_t k = 0; k < weights.size(); ++k)
+				if (full[k])
+					left -= FurthestMove(shares[k]) * shares[k];
+				else
+					inverse += weights[k] * shares[k] * shares[k];
+			scale = inverse > 1e-12f ? std::max(left, 0.0f) / inverse : 0.0f;
+			bool settled = true;
+			for (size_t k = 0; k < weights.size(); ++k)
+				if (!full[k] && weights[k] * shares[k] * scale > FurthestMove(shares[k])) {
+					full[k] = true;
+					settled = false;
+				}
+			if (settled) break;
+		}
+		for (size_t k = 0; k < weights.size(); ++k) {
+			out.Moves[k] = full[k] ? FurthestMove(shares[k]) : weights[k] * shares[k] * scale;
+			out.Pushes[k] = full[k] ? FurthestMove(shares[k]) / weights[k] : shares[k] * scale;
+		}
+		out.Shape = shape * scale;
+		return out;
+	}
+
+	// How far past a face a shape's point may be and still have crossed it
+	// (or the face beside it, whose corners moved about as far) this substep,
+	// when no corner moved further than `moved`. Further past, the point only
+	// lies over a face that swung round or was flung, and is no contact.
+	inline float FaceCrossing(float moved) {
+		return 2.0f * moved;
+	}
+
 	// The shape's `points` (at most 32, one bit each by index) the face pass
 	// might act on over the face `p` (as it is now, `q` as the substep began,
 	// both in a shape's frame), each lying within `extent` of the shape's
 	// centre on each axis and kept up to `wanted` off the face. A point it
 	// acts on lies over the face and either within `wanted` of its plane or
-	// on the other side of it from where it was by the face as it began.
-	// While the face keeps its facing (its normal `normal`, `was` as it
-	// began, within 60 degrees), that other side is within how far a corner
-	// moved over the facing of the face, so such a point is within that or
-	// `wanted` of the face's box. Only points in that box, grown by a margin
-	// for the pass's rounding, are kept (`grid` as for NearPoints). Thin
-	// triangles, whose normals round badly, keep every point.
+	// no further past it than FaceCrossing, so within the larger of the two
+	// of the face's box. Only points in that box, grown by a margin for the
+	// pass's rounding, are kept (`grid` as for NearPoints). Thin triangles,
+	// whose normals round badly, keep every point.
 	inline uint32_t FacePoints(
 		const Vector3 (&p)[3],
 		const Vector3 (&q)[3],
-		const Vector3 &normal,
 		float area,
-		const Vector3 &was,
 		const Vector3 &extent,
 		std::span<const std::pair<Vector3, float>> points,
 		const Vector3 *grid,
@@ -309,10 +365,6 @@ namespace engine::deform::detail {
 		const uint32_t every = points.size() >= 32 ? ~0u : (1u << points.size()) - 1u;
 		const Vector3 v0 = p[1] - p[0], v1 = p[2] - p[0];
 		if (!(area >= 0.01f * ParticleLength(v0) * ParticleLength(v1))) return every;
-		const float wasLength = ParticleLength(was);
-		if (!(wasLength >= 0.01f * ParticleLength(q[1] - q[0]) * ParticleLength(q[2] - q[0]))) return every;
-		const float facing = normal.Dot(was) / wasLength;
-		if (!(facing > 0.5f)) return every;
 		float moved = 0.0f;
 		float scale =
 			std::max({std::abs(extent.X), std::abs(extent.Y), std::abs(extent.Z), std::abs(wanted)});
@@ -321,7 +373,7 @@ namespace engine::deform::detail {
 			for (const float v : {p[c].X, p[c].Y, p[c].Z, q[c].X, q[c].Y, q[c].Z})
 				scale = std::max(scale, std::abs(v));
 		}
-		const float grown = std::max(wanted, moved / facing) * 1.01f + 1e-3f * scale + 1e-6f;
+		const float grown = std::max(wanted, FaceCrossing(moved)) * 1.01f + 1e-3f * scale + 1e-6f;
 		return NearPoints(p, grown, extent, points, grid);
 	}
 

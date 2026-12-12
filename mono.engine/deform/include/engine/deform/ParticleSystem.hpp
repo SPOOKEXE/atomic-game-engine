@@ -249,8 +249,8 @@ namespace engine::deform {
 		std::vector<Link> Links;
 		// The cloth's triangles, for `EdgeCollision`'s face test (a shape
 		// smaller than a cell, a brick, is kept off the faces as well as the
-		// links and particles) and VBD's self contact (a triangle whose
-		// edge's link has torn is left out). Empty for none.
+		// links and particles) and VBD's self contact. A triangle with a torn
+		// link along an edge is a hole, met by neither. Empty for none.
 		std::vector<std::array<uint32_t, 3>> Faces;
 		// Long-range limits, built by `Tether`: each pulls only when longer
 		// than its rest.
@@ -361,6 +361,11 @@ namespace engine::deform {
 			const PlaneSource &planes
 		);
 		void Retether();
+		// Fills `FaceWhole`.
+		void MarkWholeFaces();
+		// Per face, whether no link along its edges has torn; empty when no
+		// link has.
+		std::vector<uint8_t> FaceWhole;
 		// Inverse masses with pinned particles zeroed, for one substep.
 		std::vector<float> Weights;
 		// Each constraint's multiplier, accumulated over one substep's iterations.
@@ -404,8 +409,8 @@ namespace engine::deform {
 		std::vector<uint8_t> FaceStartReady;
 		// Each face as the face pass last measured it in the world: its
 		// middle, how far its corners lie from that and from the origin, the
-		// `FaceMove` it was measured at, and once judged, how far it moved
-		// over the facing it kept (NaN if thin or turned).
+		// `FaceMove` it was measured at, and once judged, how far past it a
+		// point may have crossed it this substep (NaN if it is thin).
 		struct FaceSeen {
 			Vector3 Centre;
 			float Span = 0.0f;

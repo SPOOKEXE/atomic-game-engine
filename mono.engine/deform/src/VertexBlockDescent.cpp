@@ -377,7 +377,7 @@ namespace engine::deform {
 		const float mu = std::max(0.0f, settings.Friction);
 		PrepareGraph(*this, state);
 		const bool selfContact = settings.SelfCollision && !Faces.empty() && thickness > 0.0f;
-		if (selfContact) detail::PrepareSurface(*this, state);
+		if (selfContact) detail::PrepareSurface(*this, FaceWhole, state);
 
 		auto targetAt = [](const Anchor &anchor, float t) {
 			return anchor.From ? ParticleLerp(*anchor.From, anchor.Target, t) : anchor.Target;
@@ -489,14 +489,22 @@ namespace engine::deform {
 			return shoveWeightOf(touch) > 0.0f ? std::min(pressure, touch.Pressed) : pressure;
 		};
 		// A touch's inverse mass along its normal: its particles' by their
-		// shares (none into a fixed shape under them) and its shape's.
+		// shares (none into a fixed shape under them) and its shape's. For a
+		// link or face it is no less than lets each particle go its
+		// FurthestMove: a free corner far from a contact its held ones carry
+		// would otherwise be thrown by the penalty this sets.
 		auto inverseOf = [&](const Touch &touch, const TouchNow &now) {
+			const bool spread = touch.Kind == TouchKind::Link || touch.Kind == TouchKind::Face;
 			const float shove = shoveWeightOf(touch);
-			float inverse = shove;
-			for (int k = 0; k < touch.Count; ++k)
-				inverse +=
-					now.Shares[k] * now.Shares[k] * WeightAgainst(touch.Particles[k], shove, now.Normal);
-			return inverse;
+			float inverse = shove, least = 0.0f;
+			for (int k = 0; k < touch.Count; ++k) {
+				const float share = now.Shares[k];
+				const float weight = WeightAgainst(touch.Particles[k], shove, now.Normal);
+				inverse += share * share * weight;
+				if (spread && share > 0.0f)
+					least = std::max(least, weight * share / detail::FurthestMove(share));
+			}
+			return std::max(inverse, least);
 		};
 
 		// Warm start: what links, tethers and contacts learned last substep,
@@ -755,7 +763,8 @@ namespace engine::deform {
 				// began, by the thickness plus their own radius, so a shape
 				// smaller than a cell meets the cloth there instead of passing
 				// through the hole between links. A point found on the other side,
-				// however far, crossed the face this substep and goes back.
+				// as far as the face's motion could have taken it, crossed the
+				// face this substep and goes back.
 				if (!Faces.empty())
 					for (uint32_t c = 0; c < colliders.size(); ++c) {
 						const Collider &collider = colliders[c];
@@ -784,6 +793,7 @@ namespace engine::deform {
 						const float margin = 2.0f * thickness;
 						for (uint32_t f = 0; f < Faces.size(); ++f) {
 							const auto &face = Faces[f];
+							if (!FaceWhole.empty() && !FaceWhole[f]) continue;
 							if (face[0] >= n || face[1] >= n || face[2] >= n) continue;
 							if (!collides(face[0]) || !collides(face[1]) || !collides(face[2])) continue;
 							if (Weights[face[0]] + Weights[face[1]] + Weights[face[2]] == 0.0f) continue;
@@ -806,6 +816,13 @@ namespace engine::deform {
 							if (area < 1e-12f) continue;
 							normal = normal / area;
 							const Vector3 was = (q[1] - q[0]).Cross(q[2] - q[0]);
+							const float crossing = detail::FaceCrossing(
+								std::max(
+									{ParticleLength(p[0] - q[0]),
+									 ParticleLength(p[1] - q[1]),
+									 ParticleLength(p[2] - q[2])}
+								)
+							);
 							for (uint32_t k = 0; k < points.size(); ++k) {
 								const auto &[point, radius] = points[k];
 								// Inside the face's prism only: its edges and corners are
@@ -824,7 +841,7 @@ namespace engine::deform {
 								float side = (point - q[0]).Dot(was);
 								if (std::abs(side) < 1e-12f) side = height;
 								const float sign = side >= 0.0f ? 1.0f : -1.0f;
-								if (height * sign >= wanted + margin) continue;
+								if (height * sign >= wanted + margin || height * sign < -crossing) continue;
 								Touch touch;
 								touch.Kind = TouchKind::Face;
 								touch.Count = 3;
