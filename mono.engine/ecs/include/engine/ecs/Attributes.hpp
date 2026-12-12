@@ -258,11 +258,11 @@ namespace engine::ecs {
 		// A fresh revision: never zero, always above every one handed out before.
 		uint64_t TakeRevision();
 
-		// Writes one attribute and the revision it was written at. An `Opaque`
+		// Sets one attribute and the revision it was set at. An `Opaque`
 		// value records a removal: the slot is kept with `revision` and stops
 		// reading as a value. Only the field `value.Type` selects is copied, so a
 		// write moves a few bytes rather than a whole `AttributeValue`.
-		void Write(uint32_t entity, uint32_t name, const AttributeValue &value, uint64_t revision);
+		void SetValue(uint32_t entity, uint32_t name, const AttributeValue &value, uint64_t revision);
 
 		// Sets one attribute's revision and leaves its value alone, creating a
 		// removed slot when there is none.

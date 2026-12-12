@@ -72,8 +72,8 @@ TEST_CASE("empty attribute resource writes retain predicted local state", "[repl
 		value.Double = 43;
 	}
 	if (revisions || attributes) {
-		preceding.Write(predictedKey, key.Id(), value, 71);
-		preceding.Write(authorityKey, key.Id(), value, 72);
+		preceding.SetValue(predictedKey, key.Id(), value, 71);
+		preceding.SetValue(authorityKey, key.Id(), value, 72);
 	}
 	if (present) store.SetResource(preceding);
 	core::ByteWriter bytes;

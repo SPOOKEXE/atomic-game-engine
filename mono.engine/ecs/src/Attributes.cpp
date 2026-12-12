@@ -276,7 +276,7 @@ namespace engine::ecs {
 	}
 
 	void
-	AttributeTable::Write(uint32_t entity, uint32_t name, const AttributeValue &value, uint64_t revision) {
+	AttributeTable::SetValue(uint32_t entity, uint32_t name, const AttributeValue &value, uint64_t revision) {
 		AttributeRow &row = RowFor(entity);
 		AttributeSlot &slot = SlotIn(row, name);
 		const bool wasLive = slot.Live();
@@ -449,7 +449,7 @@ namespace engine::ecs {
 			if (slot == nullptr || !slot->Live()) {
 				return true;
 			}
-			table->Write(entity, name.Id(), value, table->TakeRevision());
+			table->SetValue(entity, name.Id(), value, table->TakeRevision());
 			return true;
 		}
 
@@ -472,7 +472,7 @@ namespace engine::ecs {
 			return false;
 		}
 
-		table->Write(entity, name.Id(), value, table->TakeRevision());
+		table->SetValue(entity, name.Id(), value, table->TakeRevision());
 		return true;
 	}
 
@@ -523,7 +523,7 @@ namespace engine::ecs {
 			if (slot.Live()) live.push_back(slot.Name);
 		}
 		for (const uint32_t name : live) {
-			table->Write(entity, name, AttributeValue{}, table->TakeRevision());
+			table->SetValue(entity, name, AttributeValue{}, table->TakeRevision());
 		}
 		return live.size();
 	}
@@ -818,7 +818,7 @@ namespace engine::ecs {
 						// An `Opaque` value would read as a removal, so it is
 						// dropped, as a value of no storable type always was.
 						if (name.IsValid() && value.Type != PropertyType::Opaque) {
-							table.Write(id, name.Id(), value, table.TakeRevision());
+							table.SetValue(id, name.Id(), value, table.TakeRevision());
 						}
 					}
 				}
@@ -941,7 +941,7 @@ namespace engine::ecs {
 			const AttributeSlot *held = table->FindSlot(entity, name.Id());
 			const bool live = held != nullptr && held->Live();
 			if (value.Type == PropertyType::Opaque) {
-				if (live) table->Write(entity, name.Id(), value, table->TakeRevision());
+				if (live) table->SetValue(entity, name.Id(), value, table->TakeRevision());
 				continue;
 			}
 			if (!AttributeTypeAllowed(value.Type)) continue;
@@ -950,7 +950,7 @@ namespace engine::ecs {
 				Hold(incoming, value);
 				if (SameValue(*held, incoming)) continue;
 			}
-			table->Write(entity, name.Id(), value, table->TakeRevision());
+			table->SetValue(entity, name.Id(), value, table->TakeRevision());
 		}
 
 		if (whole && table != nullptr) {
@@ -964,7 +964,7 @@ namespace engine::ecs {
 						stale.push_back(slot.Name);
 				}
 				for (const uint32_t name : stale)
-					table->Write(entity, name, AttributeValue{}, table->TakeRevision());
+					table->SetValue(entity, name, AttributeValue{}, table->TakeRevision());
 			}
 		}
 		return true;

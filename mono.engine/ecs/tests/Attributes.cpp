@@ -481,10 +481,10 @@ TEST_CASE(
 		AttributeValue value;
 		value.Type = PropertyType::Int32;
 		value.Int32 = keptValue;
-		result.Write(3, kept.Id(), value, 1);
+		result.SetValue(3, kept.Id(), value, 1);
 		value.Int32 = changedValue;
-		result.Write(3, changed.Id(), value, 2);
-		if (withDropped) result.Write(3, dropped.Id(), value, 3);
+		result.SetValue(3, changed.Id(), value, 2);
+		if (withDropped) result.SetValue(3, dropped.Id(), value, 3);
 		result.NextRevision = 4;
 		return result;
 	};
@@ -517,14 +517,14 @@ TEST_CASE(
 	AttributeValue sequence;
 	sequence.Type = PropertyType::NumberSequence;
 	(void)sequence.NumberSequence.Add(engine::core::NumberKeypoint{0.0f, 1.0f, 0.0f});
-	retyped.Write(3, kept.Id(), sequence, 6);
+	retyped.SetValue(3, kept.Id(), sequence, 6);
 	AttributeValue text;
 	text.Type = PropertyType::String;
 	text.String = "same";
-	retyped.Write(3, kept.Id(), text, 7);
+	retyped.SetValue(3, kept.Id(), text, 7);
 	retyped.NextRevision = 8;
 	AttributeTable arriving;
-	arriving.Write(3, kept.Id(), text, 0);
+	arriving.SetValue(3, kept.Id(), text, 0);
 	CarryAttributeRevisions(retyped, arriving);
 	CHECK(revision(arriving, kept) == 7);
 }
@@ -649,7 +649,7 @@ TEST_CASE("the attribute journal lists each changed row once and only what chang
 	const uint32_t speed = Name("Speed").Id();
 
 	for (uint32_t entity = 1; entity <= 100; entity++)
-		table.Write(entity, health, value, table.TakeRevision());
+		table.SetValue(entity, health, value, table.TakeRevision());
 	const uint64_t cursor = table.JournalCursor();
 	std::vector<uint32_t> changed;
 	table.ChangedSince(cursor, changed);
@@ -658,31 +658,31 @@ TEST_CASE("the attribute journal lists each changed row once and only what chang
 	// Rewritten many times, removed, and written on another name: still once,
 	// in the order of each row's newest change.
 	for (int round = 0; round < 50; round++) {
-		table.Write(7, health, value, table.TakeRevision());
-		table.Write(3, speed, value, table.TakeRevision());
+		table.SetValue(7, health, value, table.TakeRevision());
+		table.SetValue(3, speed, value, table.TakeRevision());
 	}
-	table.Write(9, health, AttributeValue{}, table.TakeRevision());
-	table.Write(50, health, value, table.TakeRevision());
+	table.SetValue(9, health, AttributeValue{}, table.TakeRevision());
+	table.SetValue(50, health, value, table.TakeRevision());
 	REQUIRE(table.EraseRow(50));
 	table.ChangedSince(cursor, changed);
 	CHECK(changed == std::vector<uint32_t>{7, 3, 9});
 
 	// Every row once, however many writes it has seen.
 	for (int round = 0; round < 10'000; round++)
-		table.Write(static_cast<uint32_t>(round % 100 + 1), health, value, table.TakeRevision());
+		table.SetValue(static_cast<uint32_t>(round % 100 + 1), health, value, table.TakeRevision());
 	changed.clear();
 	table.ChangedSince(0, changed);
 	CHECK(changed.size() == 100);
 
 	// A row written again straight after a reader caught up is listed again.
 	const uint64_t caught = table.JournalCursor();
-	table.Write(7, health, value, table.TakeRevision());
-	table.Write(7, speed, value, table.TakeRevision());
+	table.SetValue(7, health, value, table.TakeRevision());
+	table.SetValue(7, speed, value, table.TakeRevision());
 	changed.clear();
 	table.ChangedSince(caught, changed);
 	CHECK(changed == std::vector<uint32_t>{7});
 	const uint64_t again = table.JournalCursor();
-	table.Write(7, health, value, table.TakeRevision());
+	table.SetValue(7, health, value, table.TakeRevision());
 	changed.clear();
 	table.ChangedSince(again, changed);
 	CHECK(changed == std::vector<uint32_t>{7});
@@ -704,7 +704,7 @@ TEST_CASE("attribute changes are written since a revision and read back onto a r
 	AttributeTable client;
 	const uint32_t entity = 4;
 	const auto write = [&](std::string_view name, const AttributeValue &value) {
-		server.Write(entity, Name(name).Id(), value, server.TakeRevision());
+		server.SetValue(entity, Name(name).Id(), value, server.TakeRevision());
 	};
 	const auto send = [&](uint64_t after) {
 		ByteWriter writer;
@@ -726,7 +726,7 @@ TEST_CASE("attribute changes are written since a revision and read back onto a r
 	write("A", number);
 	write("B", number);
 	// A value the server never held: the whole row takes it away.
-	client.Write(entity, Name("Stale").Id(), number, client.TakeRevision());
+	client.SetValue(entity, Name("Stale").Id(), number, client.TakeRevision());
 	const uint64_t whole = send(0);
 	CHECK(holds("A", 1));
 	CHECK(holds("B", 1));

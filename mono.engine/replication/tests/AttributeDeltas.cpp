@@ -356,7 +356,7 @@ TEST_CASE(
 
 	// A replaced table voids every revision the client was measured against.
 	ecs::AttributeTable replacement;
-	replacement.Write(
+	replacement.SetValue(
 		static_cast<uint32_t>(part.Id), core::Name("Other").Id(), Number(9), replacement.TakeRevision()
 	);
 	net.Server.SetResource(replacement);
