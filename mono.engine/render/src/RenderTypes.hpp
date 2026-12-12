@@ -595,8 +595,61 @@ namespace engine::render {
 			return SDL_GPU_TEXTUREFORMAT_BC5_RG_UNORM;
 		case graph::ResourceFormat::BC7_SRGB:
 			return SDL_GPU_TEXTUREFORMAT_BC7_RGBA_UNORM_SRGB;
-		default:
-			return SDL_GPU_TEXTUREFORMAT_INVALID;
+		case graph::ResourceFormat::R16:
+			return SDL_GPU_TEXTUREFORMAT_R16_UNORM;
+		case graph::ResourceFormat::RG16:
+			return SDL_GPU_TEXTUREFORMAT_R16G16_UNORM;
+		case graph::ResourceFormat::RGBA16:
+			return SDL_GPU_TEXTUREFORMAT_R16G16B16A16_UNORM;
+		case graph::ResourceFormat::R8_SNORM:
+			return SDL_GPU_TEXTUREFORMAT_R8_SNORM;
+		case graph::ResourceFormat::RG8_SNORM:
+			return SDL_GPU_TEXTUREFORMAT_R8G8_SNORM;
+		case graph::ResourceFormat::RGBA8_SNORM:
+			return SDL_GPU_TEXTUREFORMAT_R8G8B8A8_SNORM;
+		case graph::ResourceFormat::R16_SNORM:
+			return SDL_GPU_TEXTUREFORMAT_R16_SNORM;
+		case graph::ResourceFormat::RG16_SNORM:
+			return SDL_GPU_TEXTUREFORMAT_R16G16_SNORM;
+		case graph::ResourceFormat::RGBA16_SNORM:
+			return SDL_GPU_TEXTUREFORMAT_R16G16B16A16_SNORM;
+		case graph::ResourceFormat::R8U:
+			return SDL_GPU_TEXTUREFORMAT_R8_UINT;
+		case graph::ResourceFormat::RG8U:
+			return SDL_GPU_TEXTUREFORMAT_R8G8_UINT;
+		case graph::ResourceFormat::RGBA8U:
+			return SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UINT;
+		case graph::ResourceFormat::R16U:
+			return SDL_GPU_TEXTUREFORMAT_R16_UINT;
+		case graph::ResourceFormat::RG16U:
+			return SDL_GPU_TEXTUREFORMAT_R16G16_UINT;
+		case graph::ResourceFormat::RGBA16U:
+			return SDL_GPU_TEXTUREFORMAT_R16G16B16A16_UINT;
+		case graph::ResourceFormat::RG32U:
+			return SDL_GPU_TEXTUREFORMAT_R32G32_UINT;
+		case graph::ResourceFormat::RGBA32U:
+			return SDL_GPU_TEXTUREFORMAT_R32G32B32A32_UINT;
+		case graph::ResourceFormat::R8I:
+			return SDL_GPU_TEXTUREFORMAT_R8_INT;
+		case graph::ResourceFormat::RG8I:
+			return SDL_GPU_TEXTUREFORMAT_R8G8_INT;
+		case graph::ResourceFormat::RGBA8I:
+			return SDL_GPU_TEXTUREFORMAT_R8G8B8A8_INT;
+		case graph::ResourceFormat::R16I:
+			return SDL_GPU_TEXTUREFORMAT_R16_INT;
+		case graph::ResourceFormat::RG16I:
+			return SDL_GPU_TEXTUREFORMAT_R16G16_INT;
+		case graph::ResourceFormat::RGBA16I:
+			return SDL_GPU_TEXTUREFORMAT_R16G16B16A16_INT;
+		case graph::ResourceFormat::R32I:
+			return SDL_GPU_TEXTUREFORMAT_R32_INT;
+		case graph::ResourceFormat::RG32I:
+			return SDL_GPU_TEXTUREFORMAT_R32G32_INT;
+		case graph::ResourceFormat::RGBA32I:
+			return SDL_GPU_TEXTUREFORMAT_R32G32B32A32_INT;
+		case graph::ResourceFormat::D16:
+			return SDL_GPU_TEXTUREFORMAT_D16_UNORM;
 		}
+		return SDL_GPU_TEXTUREFORMAT_INVALID;
 	}
 }

@@ -77,15 +77,6 @@
 
 namespace engine::render {
 	namespace {
-		bool IsDepthFormat(graph::ResourceFormat format) {
-			return format == graph::ResourceFormat::D24S8 || format == graph::ResourceFormat::D32F;
-		}
-
-		bool IsCompressedFormat(graph::ResourceFormat format) {
-			return format == graph::ResourceFormat::BC1_SRGB || format == graph::ResourceFormat::BC3 ||
-				   format == graph::ResourceFormat::BC5 || format == graph::ResourceFormat::BC7_SRGB;
-		}
-
 		// @param sceneDepth The renderer's chosen depth format, which the graph's
 		// `D24S8` allocates in. See `DeviceFormat`.
 		DeviceCaps ProbeCapabilities(
@@ -123,13 +114,13 @@ namespace engine::render {
 			);
 
 			for (uint8_t value = static_cast<uint8_t>(graph::ResourceFormat::R8);
-				 value <= static_cast<uint8_t>(graph::ResourceFormat::BC7_SRGB);
+				 value <= static_cast<uint8_t>(graph::LAST_RESOURCE_FORMAT);
 				 value++) {
 				const auto format = static_cast<graph::ResourceFormat>(value);
 				SDL_GPUTextureUsageFlags usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
-				if (IsDepthFormat(format)) {
+				if (graph::IsDepth(format)) {
 					usage |= SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
-				} else if (!IsCompressedFormat(format)) {
+				} else if (!graph::IsBlockCompressed(format)) {
 					usage |= SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
 				}
 				if (SDL_GPUTextureSupportsFormat(

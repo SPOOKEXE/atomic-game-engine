@@ -242,13 +242,8 @@ namespace engine::render {
 							return false;
 						}
 						const auto sampleable = [](graph::ResourceFormat format) {
-							return format != graph::ResourceFormat::R32U &&
-								   format != graph::ResourceFormat::D24S8 &&
-								   format != graph::ResourceFormat::D32F &&
-								   format != graph::ResourceFormat::BC1_SRGB &&
-								   format != graph::ResourceFormat::BC3 &&
-								   format != graph::ResourceFormat::BC5 &&
-								   format != graph::ResourceFormat::BC7_SRGB;
+							return graph::NumericClassOf(format) == graph::NumericClass::Float &&
+								   !graph::IsBlockCompressed(format);
 						};
 						for (size_t index = 0; index < ports.size(); ++index) {
 							if (node->ReadPorts[index] != core::Name(ports[index]) ||

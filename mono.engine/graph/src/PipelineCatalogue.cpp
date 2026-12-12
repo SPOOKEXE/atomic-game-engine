@@ -225,8 +225,7 @@ namespace engine::graph {
 		// **A block-compressed destination is always lossy**, and there is no
 		// such thing as a block-compressed render target - so this is really a
 		// statement that nothing should be declaring one as an output.
-		if (to == ResourceFormat::BC1_SRGB || to == ResourceFormat::BC3 || to == ResourceFormat::BC5 ||
-			to == ResourceFormat::BC7_SRGB) {
+		if (IsBlockCompressed(to)) {
 			return true;
 		}
 
@@ -501,6 +500,121 @@ namespace engine::graph {
 			}
 		}
 
+		// What each output's pixels hold, where its format alone does not say.
+		//
+		// The default reads the port's own format: floats run past one, the rest
+		// stay inside zero to one, a full-width fourth channel is used and the two
+		// bits of `RGB10A2` are a flag. A row here corrects that from the shader
+		// that writes the output and the passes that read it.
+		void AddOutputValues(NodeKindSpec &spec) {
+			struct Row {
+				const char *Kind;
+				const char *Port;
+				AlphaUse Alpha;
+				ValueRange Range;
+			};
+			using A = AlphaUse;
+			using R = ValueRange;
+			static constexpr Row ROWS[] = {
+				// The opaque scene in HDR. Every pass carries the alpha along and none
+				// reads it: the blended passes use their own source alpha.
+				{"deferred-lighting", "colour", A::Unused, R::Positive},
+				{"sky", "colour", A::Unused, R::Positive},
+				{"fog", "colour", A::Unused, R::Positive},
+				{"particles", "colour", A::Unused, R::Positive},
+				{"mirror-overlay", "colour", A::Unused, R::Positive},
+				{"transparent", "colour", A::Unused, R::Positive},
+				{"wormholes", "colour", A::Unused, R::Positive},
+				{"shader-lenses", "colour", A::Unused, R::Positive},
+				{"shader-lenses", "scratch", A::Unused, R::Positive},
+				{"dof", "colour", A::Unused, R::Positive},
+				{"god-rays", "colour", A::Unused, R::Positive},
+				{"motion-blur", "colour", A::Unused, R::Positive},
+				{"bloom", "bloom", A::Unused, R::Positive},
+				// The same scene after the tone map.
+				{"tonemap", "colour", A::Unused, R::Unit},
+				{"forward", "colour", A::Unused, R::Unit},
+				{"last-frame", "image", A::Unused, R::Unit},
+				{"taa", "colour", A::Unused, R::Unit},
+				{"taa", "history", A::Unused, R::Unit},
+				{"fxaa", "colour", A::Unused, R::Unit},
+				{"smaa-resolve", "colour", A::Unused, R::Unit},
+				{"sharpen", "colour", A::Unused, R::Unit},
+				{"grade", "colour", A::Unused, R::Unit},
+				{"present", "image", A::Unused, R::Unit},
+				{"overlay", "image", A::Unused, R::Unit},
+				// Signed values.
+				{"gbuffer", "mesh-uv", A::Unused, R::Signed},
+				{"velocity", "velocity", A::Unused, R::Signed},
+				{"camera-motion", "velocity", A::Unused, R::Signed},
+				{"mix", "colour", A::Full, R::Signed},
+				// The author writes the shader or the constant, so nothing is ruled out.
+				{"raster", "colour", A::Unused, R::Unit},
+				{"dispatch", "result", A::Unused, R::Unit},
+				{"clear", "target", A::Unused, R::Unit},
+			};
+			for (PortSpec &output : spec.Outputs) {
+				Precision own{};
+				const bool unorm =
+					PrecisionOf(output.Format, own) &&
+					(own == Precision::UNorm8 || own == Precision::UNorm10 || own == Precision::UNorm16);
+				output.Range = unorm ? ValueRange::Unit : ValueRange::Positive;
+				output.Alpha = own == Precision::UNorm10 ? AlphaUse::Flag
+							   : HasAlpha(output.Format) ? AlphaUse::Full
+														 : AlphaUse::Unused;
+				for (const Row &row : ROWS)
+					if (spec.Kind == core::Name(row.Kind) && output.Name == core::Name(row.Port)) {
+						output.Alpha = row.Alpha;
+						output.Range = row.Range;
+					}
+				// Every built-in storage image has its format spelled in the shader,
+				// the weather history images hold copies of two of them, a packed plane
+				// is read back as four float32 values, and `blit` has its own `format`.
+				output.FixedFormat =
+					(output.Kind == ResourceKind::Storage && spec.Kind != core::Name("dispatch")) ||
+					Named(spec.Kind, {"weather-history", "pack-channels", "blit"});
+			}
+		}
+
+		// Replaces the generated precision settings with ones that match the outputs.
+		void AddPrecisionParameters(NodeKindSpec &spec) {
+			std::erase_if(spec.Params, [](const ParameterSpec &parameter) {
+				const std::string_view name = parameter.Name.Text();
+				return name == PRECISION_SETTING || name.starts_with(PRECISION_PORT_SETTING);
+			});
+			const auto select = [](std::string name, std::string label, const std::vector<Precision> &legal) {
+				ParameterSpec parameter;
+				parameter.Name = core::Name(name);
+				parameter.Label = std::move(label);
+				parameter.Widget = ParameterWidget::Select;
+				parameter.Default = PRECISION_AUTO;
+				parameter.Options.emplace_back(PRECISION_AUTO);
+				for (const Precision word : legal)
+					parameter.Options.emplace_back(Describe(word));
+				return parameter;
+			};
+			std::vector<ParameterSpec> perPort;
+			std::vector<Precision> any;
+			for (const PortSpec &output : spec.Outputs) {
+				const std::vector<Precision> legal = LegalPrecisions(output);
+				// One legal word is the format the port already has.
+				if (legal.size() < 2) continue;
+				for (const Precision word : legal)
+					if (std::find(any.begin(), any.end(), word) == any.end()) any.push_back(word);
+				const std::string port(output.Name.Text());
+				perPort.push_back(
+					select(std::string(PRECISION_PORT_SETTING) + port, "Precision of " + port, legal)
+				);
+			}
+			if (any.empty()) return;
+			std::sort(any.begin(), any.end());
+			spec.Params.push_back(select(std::string(PRECISION_SETTING), "Precision", any));
+			// One output is already all of them.
+			if (perPort.size() < 2) return;
+			for (ParameterSpec &parameter : perPort)
+				spec.Params.push_back(std::move(parameter));
+		}
+
 		void AddExecutionMetadata(NodeKindSpec &spec) {
 			spec.Queue = QueueFor(spec);
 			spec.TransferOnlyFallback = Named(spec.Kind, {"mesh-residency", "delta-upload"});
@@ -655,6 +769,7 @@ namespace engine::graph {
 				}
 			}
 			spec.Needs.TimestampsUseful = spec.Queue != ExecutionQueue::Cpu;
+			AddOutputValues(spec);
 			AddParameters(spec);
 		}
 	}
@@ -663,6 +778,7 @@ namespace engine::graph {
 		if (!spec.Kind.IsValid()) return false;
 		try {
 			if (!BuildDeclaration(spec)) return false;
+			AddPrecisionParameters(spec);
 			Table &table = Kinds();
 			const std::lock_guard<std::mutex> held(table.Guard);
 			const auto found = table.Index.find(spec.Kind.Id());
@@ -722,15 +838,8 @@ namespace engine::graph {
 		return NodeCatalogue::Register(std::move(spec));
 	}
 
-	void RegisterRenderNodeKinds() {
-		Table &registry = Kinds();
-		uint64_t startRevision;
-		{
-			const std::lock_guard<std::mutex> held(registry.Guard);
-			if (registry.BuiltinsCanonical) return;
-			startRevision = registry.Revision;
-		}
-
+	// Every built-in kind, before anything replaces one in the catalogue.
+	static std::vector<NodeKindSpec> MakeBuiltinKinds() {
 		using K = ResourceKind;
 		using F = ResourceFormat;
 		using C = NodeCategory;
@@ -1833,7 +1942,7 @@ namespace engine::graph {
 			 C::Interface,
 			 S::Frame,
 			 {},
-			 {{"image", K::Colour, LDR, true, "The in-game widget tree on transparency."}},
+			 {{"image", K::Colour, F::RGBA8_SRGB, true, "The in-game widget tree on transparency."}},
 			 "Renders the in-game widget tree to a transparent image for a compositor. "
 			 "Studio chrome is a host overlay outside the universe graph.",
 			 true},
@@ -2050,7 +2159,8 @@ namespace engine::graph {
 			 "Writes a frame to a file. What --capture does today, as a node."},
 		};
 
-		uint64_t installed = 0;
+		std::vector<NodeKindSpec> made;
+		made.reserve(table.size());
 		for (const Kind &row : table) {
 			NodeKindSpec spec;
 			spec.Kind = core::Name(row.Name);
@@ -2067,27 +2177,55 @@ namespace engine::graph {
 
 			const auto fill = [](const std::vector<Port> &from, std::vector<PortSpec> &into) {
 				for (const Port &port : from) {
-					PortSpec made;
-					made.Name = core::Name(port.Name);
-					made.Kind = port.Kind;
-					made.Format = port.Format;
-					made.Required = port.Required;
-					made.Summary = port.Summary;
-					made.InternalUse = port.InternalUse;
-					into.push_back(std::move(made));
+					PortSpec filled;
+					filled.Name = core::Name(port.Name);
+					filled.Kind = port.Kind;
+					filled.Format = port.Format;
+					filled.Required = port.Required;
+					filled.Summary = port.Summary;
+					filled.InternalUse = port.InternalUse;
+					into.push_back(std::move(filled));
 				}
 			};
 			fill(row.Inputs, spec.Inputs);
 			fill(row.Outputs, spec.Outputs);
 			AddExecutionMetadata(spec);
-
-			if (NodeCatalogue::Register(std::move(spec))) ++installed;
+			AddPrecisionParameters(spec);
+			BuildDeclaration(spec);
+			made.push_back(std::move(spec));
 		}
+		return made;
+	}
+
+	static const std::vector<NodeKindSpec> &BuiltinKinds() {
+		static const std::vector<NodeKindSpec> kinds = MakeBuiltinKinds();
+		return kinds;
+	}
+
+	const NodeKindSpec *FindNodeKind(core::Name kind) {
+		if (const NodeKindSpec *registered = NodeCatalogue::Find(kind)) return registered;
+		for (const NodeKindSpec &builtin : BuiltinKinds())
+			if (builtin.Kind == kind) return &builtin;
+		return nullptr;
+	}
+
+	void RegisterRenderNodeKinds() {
+		Table &registry = Kinds();
+		uint64_t startRevision;
+		{
+			const std::lock_guard<std::mutex> held(registry.Guard);
+			if (registry.BuiltinsCanonical) return;
+			startRevision = registry.Revision;
+		}
+
+		uint64_t installed = 0;
+		for (const NodeKindSpec &builtin : BuiltinKinds())
+			if (NodeCatalogue::Register(builtin)) ++installed;
 		{
 			const std::lock_guard<std::mutex> held(registry.Guard);
 			// Only this invocation may have changed the registry during the
 			// rebuild, or a concurrent replacement could have won after its row.
-			if (!registry.RevisionExhausted && installed == table.size() &&
+			if (!registry.RevisionExhausted && installed == BuiltinKinds().size() &&
 				registry.Revision - startRevision == installed) {
 				registry.BuiltinsCanonical = true;
 			}

@@ -392,7 +392,7 @@ TEST_CASE(
 
 	const NodeKindSpec *transform = NodeCatalogue::Find(Name("transform-crop"));
 	REQUIRE(transform != nullptr);
-	CHECK(transform->Params.size() == 10);
+	CHECK(transform->Params.size() == 11);
 	const NodeKindSpec *blur = NodeCatalogue::Find(Name("blur"));
 	REQUIRE(blur != nullptr);
 	CHECK(blur->Inputs.size() == 1);
