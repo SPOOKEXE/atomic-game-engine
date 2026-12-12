@@ -777,8 +777,13 @@ end)
 	if (observeContent) {
 		CHECK(lateContentAuthored);
 		CHECK(sourceManifestWaited);
-		// Delayed admission does not request the source bundle.
-		CHECK(sourceContent.BundleRequests == (delayedDestination ? 0 : 1));
+		// Without a mouth back, the client drops the source one display frame after
+		// the adoption frame. The late wall can still arrive and ask for its bundle
+		// inside those two frames, so a delayed admission asks at most once.
+		if (delayedDestination)
+			CHECK(sourceContent.BundleRequests <= 1);
+		else
+			CHECK(sourceContent.BundleRequests == 1);
 		if (renderContent) {
 			CHECK(destinationContentRequestedBeforeAdoption);
 			CHECK(destinationContent.BundleRequests == (lateLocalDemand ? 2 : 1));
@@ -795,12 +800,14 @@ end)
 			}
 			const auto &finalFrame = observations.Latest->Metadata;
 
-			CHECK(
-				finalFrame.at(meshContent ? "delivered_meshes" : "delivered_textures") ==
-				(refuseSourceContent || delayedDestination ? 1
-				 : lateLocalDemand						   ? 3
-														   : 2)
-			);
+			// Counts every delivery so far, dropped worlds included.
+			const auto delivered =
+				finalFrame.at(meshContent ? "delivered_meshes" : "delivered_textures").get<size_t>();
+			if (delayedDestination) {
+				CHECK(delivered >= 1);
+				CHECK(delivered <= 1 + sourceContent.BundleRequests);
+			} else
+				CHECK(delivered == (refuseSourceContent ? 1 : lateLocalDemand ? 3 : 2));
 			CHECK(finalFrame.at("pending_content") == 0);
 			if (retireSource) {
 				CHECK(sourceClosed);
