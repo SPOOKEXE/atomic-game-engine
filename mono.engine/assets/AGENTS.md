@@ -402,7 +402,7 @@ would still be right.
 ## There is one extension table, and it answers three questions
 
 `ContentForm.cpp` holds it. A name's extension decides the **form** (the format
-- `Png`, `Gif`, `Svg`, `Mp4`), the **kind** (`AssetKind`, the routing label
+- `Png`, `Gif`, `Svg`, `Mpg`), the **kind** (`AssetKind`, the routing label
 several forms share) and whether it is a **source** a baker still has to
 convert.
 

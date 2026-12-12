@@ -87,6 +87,8 @@ namespace engine::assets {
 			{ContentForm::TypeScript, "ts", AssetKind::Script, false},
 			{ContentForm::JavaScript, "js", AssetKind::Script, false},
 
+			{ContentForm::Mpg, "mpg", AssetKind::Video, false},
+			{ContentForm::Mpg, "mpeg", AssetKind::Video, false},
 			{ContentForm::Mp4, "mp4", AssetKind::Video, false},
 
 			{ContentForm::AGame, "agame", AssetKind::Data, false},

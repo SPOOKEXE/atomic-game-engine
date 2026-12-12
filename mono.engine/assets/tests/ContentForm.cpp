@@ -82,6 +82,8 @@ namespace {
 		{"ts", ContentForm::TypeScript, AssetKind::Script, false},
 		{"js", ContentForm::JavaScript, AssetKind::Script, false},
 
+		{"mpg", ContentForm::Mpg, AssetKind::Video, false},
+		{"mpeg", ContentForm::Mpg, AssetKind::Video, false},
 		{"mp4", ContentForm::Mp4, AssetKind::Video, false},
 
 		{"agame", ContentForm::AGame, AssetKind::Data, false},
