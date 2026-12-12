@@ -2981,6 +2981,8 @@ namespace engine::script {
 			rows.insert(rows.end(), gui.begin(), gui.end());
 			const std::span<const InstanceMethod> chat = ChatInstanceMethods();
 			rows.insert(rows.end(), chat.begin(), chat.end());
+			const std::span<const InstanceMethod> teleport = TeleportInstanceMethods();
+			rows.insert(rows.end(), teleport.begin(), teleport.end());
 			return rows;
 		}();
 		return ALL;

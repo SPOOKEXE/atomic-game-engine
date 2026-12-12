@@ -489,6 +489,13 @@ namespace engine::replication {
 		Stats_.Dropped++;
 	}
 
+	void Listener::Disconnect(ClientId client, double nowSeconds) {
+		const auto found = std::ranges::find(Peers, client, &Peer::Client);
+		if (found == Peers.end()) return;
+		found->Wire->Disconnect(nowSeconds);
+		Drop(static_cast<size_t>(found - Peers.begin()));
+	}
+
 	void Listener::OnAdmitted(std::function<void(ClientId)> handler) {
 		Admitted_ = std::move(handler);
 	}

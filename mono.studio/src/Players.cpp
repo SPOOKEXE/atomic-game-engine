@@ -22,6 +22,7 @@
 
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/game/TeleportFollow.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/scene/Components.hpp>
@@ -29,6 +30,7 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
+#include <engine/script/PlayerGui.hpp>
 #include <engine/world/Universe.hpp>
 
 #include <algorithm>
@@ -672,6 +674,11 @@ namespace studio {
 				}
 
 				if (!portalTransfer) {
+					// The arrival was rebuilt without its client, so its own copy
+					// of the interface is made now, as a join makes one.
+					Universe->Enter(destination, [landed](Store &store) {
+						(void)engine::script::ResetPlayerGui(store, landed);
+					});
 					moved = std::make_unique<PlayLink>();
 					if (!moved->Start(*Universe, destination, Settings.TickRate, error, name, landed)) {
 						moved.reset();
@@ -684,6 +691,15 @@ namespace studio {
 					continue;
 				}
 				const WorldId replica = moved->ReplicaWorld();
+				// The client's own half goes with it. A portal shows no loading gui.
+				engine::game::TeleportLuggage luggage;
+				Universe->Enter(oldReplica, [&luggage](Store &store) {
+					luggage = engine::game::PackTeleportLuggage(store);
+				});
+				if (portalTransfer) luggage.Gui.clear();
+				Universe->Enter(replica, [&luggage](Store &store) {
+					engine::game::UnpackTeleportLuggage(store, luggage);
+				});
 				// Retarget before stopping the old link, which closes any views still
 				// showing its replica.
 				for (ViewportState &view : Extras) {

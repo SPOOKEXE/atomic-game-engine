@@ -1887,6 +1887,7 @@ namespace engine::script {
 			JS_CGETSET_DEF(
 				"CharacterRosterChanged", InstanceTreeSignal<SignalKind::CharacterRosterChanged>, nullptr
 			),
+			JS_CGETSET_DEF("OnTeleport", InstanceTreeSignal<SignalKind::PlayerTeleport>, nullptr),
 			JS_CGETSET_DEF("OnParticleCollision", InstanceTreeSignal<SignalKind::ParticleCollision>, nullptr),
 			JS_CGETSET_DEF("Interacted", InstanceTreeSignal<SignalKind::AffordanceInteracted>, nullptr),
 			JS_CGETSET_DEF("Touched", InstanceTreeSignal<SignalKind::SkinContactTouched>, nullptr),

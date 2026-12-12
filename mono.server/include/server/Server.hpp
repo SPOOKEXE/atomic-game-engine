@@ -372,7 +372,13 @@ namespace server {
 		// multi-world placement fills this list before the driver starts.
 		std::vector<std::string> RemoteWorlds;
 
-		// How many `Shared` worlds may sit in one host.
+		// How many reserved servers may run at once. Each is a host process
+		// started by the first teleport to it, which ends once it has stood
+		// empty for `ReservedServerIdleSeconds`. Zero starts none, and
+		// `TeleportService:ReserveServerAsync` then refuses.
+		uint32_t ReservedServers = 0;
+		double ReservedServerIdleSeconds = 60.0;
+
 		uint32_t WorldsPerHost = 8;
 
 		// The program a host runs. Empty means this executable.
@@ -847,6 +853,10 @@ namespace server {
 		// @return The endpoint, or an invalid one when not listening.
 		engine::net::Endpoint ListeningOn() const;
 
+		// How many reserved servers are running or starting. Always zero on a
+		// host, which starts none.
+		size_t RunningReservedServers() const;
+
 	  private:
 		// The VM that owns one world's script callbacks, or null when it has no scripts.
 		engine::script::Runtime *RuntimeOf(engine::world::WorldId world);
@@ -921,6 +931,8 @@ namespace server {
 		//
 		// @return `false` when a host could not be started.
 		bool StartHosts();
+		// The settings a hosted world is planned with.
+		engine::world::WorldSettings HostedWorldSettings(engine::core::Name name) const;
 
 		// Exchanges one barrier's worth of frames with the driver.
 		//
@@ -997,11 +1009,10 @@ namespace server {
 		void PumpPortalApproaches(double nowSeconds);
 
 		// Moves teleported players between servers. Sends a leaving player's
-		// client to the destination once it answers and fires
-		// `TeleportService.Teleported`. A refusal or no answer clears the
-		// in-flight mark and fires `TeleportService.TeleportInitFailed`. Also
-		// answers arrivals from other servers, refusing what this world cannot
-		// take, and drops arrivals nobody claimed in time.
+		// client to the destination once it answers, fails the teleport when it
+		// refuses or stays silent, and tells each client every step of its own.
+		// Also answers arrivals from other servers, refusing what this world
+		// cannot take, and drops arrivals nobody claimed in time.
 		void PumpTeleportHandoffs(double nowSeconds);
 
 		// Hands a reserved arrival to the client that presented its token, or
@@ -1371,19 +1382,45 @@ namespace server {
 		// One route per client bounds route discovery and destination prewarm work.
 		std::unordered_map<uint32_t, PortalApproach> PortalApproaches;
 
-		// A client whose player left for another server, keyed by claim token.
+		// A player on the way to another server, keyed by claim token.
 		struct TeleportDepartureWait {
-			engine::replication::ClientId Client;
 			engine::ecs::Entity Player;
 			std::string Place;
+			// Where its client should go, until the client has been told.
+			std::optional<engine::game::TeleportHandoff> Answer;
+			// The client that was told.
+			std::optional<engine::replication::ClientId> Client = std::nullopt;
+			// When to say the destination is slow. Zero once said.
+			double WaitingAt = 0;
+			// When to give up on the destination, then on the client.
 			double Deadline = 0;
 		};
 		std::unordered_map<std::string, TeleportDepartureWait> TeleportDepartures;
+		// What this world still has to tell the sources of its arrivals: where
+		// to send a client, and later that the client came.
+		struct TeleportAnswer {
+			engine::core::Name To;
+			std::vector<std::byte> Payload;
+			double Deadline = 0;
+		};
+		std::deque<TeleportAnswer> TeleportAnswers;
+		// The names of every world in the hosted project, which are the places a
+		// reserved server can be started of.
+		std::vector<std::string> ProjectPlaces;
+		// Asks the driver to end this host once its reserved world has stood
+		// empty long enough.
+		void RetireWhenEmpty(double nowSeconds);
+		// When the reserved world was first seen empty, or when the driver was
+		// last asked to end it. Nothing while it holds somebody.
+		std::optional<double> EmptySince;
+		// How far into the world's teleport log the clients have been told.
+		uint64_t TeleportNoticeCursor = 1;
 
 		// A player who arrived from another server, keyed by claim token.
 		struct TeleportReservation {
 			engine::ecs::Entity Player;
 			std::string Client;
+			engine::core::Name From;
 			double Deadline = 0;
 		};
 		std::unordered_map<std::string, TeleportReservation> TeleportReservations;

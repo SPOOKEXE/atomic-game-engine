@@ -1718,12 +1718,11 @@ TEST_CASE("a player's character follows it in, across worlds and out", "[studio]
 		// **A client walking onto a teleport pad used to end that client**, and the
 		// three facts that make it happen are all ordinary on their own.
 		//
-		// `TeleportService:Teleport` destroys the player in the world they left
-		// before the destination has admitted them - it has to, because only the
-		// source world can, and a player left behind would be in two places at
-		// once. The arrival is a payload sitting in the destination's inbox. And a
-		// world that is not part of the run is suspended, so it never ticks, so it
-		// never drains that inbox.
+		// The source world destroys the player once the router has delivered the
+		// teleport, whether or not the destination has admitted them yet. The
+		// arrival is a payload sitting in the destination's inbox. And a world that
+		// is not part of the run is suspended, so it never ticks, so it never
+		// drains that inbox.
 		//
 		// The player therefore exists nowhere: destroyed in the source, unbuilt in
 		// the destination. `Editor::FollowTeleports` searches every world for

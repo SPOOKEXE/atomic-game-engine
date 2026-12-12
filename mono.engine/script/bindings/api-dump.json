@@ -1847,6 +1847,18 @@
 			"members": []
 		},
 		{
+			"name": "TeleportOptions",
+			"superclass": "Instance",
+			"tags": [],
+			"members": [
+				{"kind":"method","name":"GetTeleportData","parameters":[],"returns":"any"},
+				{"kind":"property","name":"ReservedServerAccessCode","type":"string","writable":true,"valueType":"String","storage":"field"},
+				{"kind":"property","name":"ServerInstanceId","type":"string","writable":true,"valueType":"String","storage":"field"},
+				{"kind":"method","name":"SetTeleportData","parameters":[{"name":"data","type":"any"}],"returns":"()"},
+				{"kind":"property","name":"ShouldReserveServer","type":"boolean","writable":true,"valueType":"bool","storage":"field"}
+			]
+		},
+		{
 			"name": "PluginGuiService",
 			"superclass": "Instance",
 			"tags": ["NotCreatable","PluginSecurity"],
@@ -3170,8 +3182,10 @@
 				{"kind":"property","name":"DevTouchMovementMode","type":"Enum.DevTouchMovementMode","writable":true,"valueType":"Enum.DevTouchMovementMode","storage":"computed"},
 				{"kind":"property","name":"DisplayName","type":"string","writable":true,"valueType":"Name","storage":"field"},
 				{"kind":"method","name":"GetCharacters","parameters":[],"returns":"{Model}"},
+				{"kind":"method","name":"GetJoinData","parameters":[],"returns":"{ Members: {number}?, SourceJobId: string?, SourcePlaceId: string?, TeleportData: any }"},
 				{"kind":"property","name":"LocalSimulatedNetworkLatency","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"method","name":"Move","parameters":[{"name":"direction","type":"Vector3"},{"name":"relativeToCamera","type":"boolean?"}],"returns":"()"},
+				{"kind":"event","name":"OnTeleport","type":"PlayerTeleportSignal","parameters":[{"name":"state","type":"Enum.TeleportState"},{"name":"place","type":"string"},{"name":"spawnName","type":"string"}]},
 				{"kind":"property","name":"PlayerGui","type":"Instance","writable":false,"valueType":"Instance","storage":"computed"},
 				{"kind":"property","name":"PlayerScripts","type":"Instance","writable":false,"valueType":"Instance","storage":"computed"},
 				{"kind":"method","name":"RemoveCharacter","parameters":[{"name":"character","type":"Model"}],"returns":"boolean"},
@@ -3845,6 +3859,14 @@
 			"tags": ["Service"]
 		},
 		{
+			"name": "PlayerTeleportSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(state: Enum.TeleportState, place: string, spawnName: string) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(state: Enum.TeleportState, place: string, spawnName: string) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
 			"name": "PointerSignal",
 			"tags": ["Signal"],
 			"members": [
@@ -4168,11 +4190,19 @@
 			]
 		},
 		{
+			"name": "TeleportArrivedSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(loadingGui: Instance?, data: any) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(loadingGui: Instance?, data: any) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
 			"name": "TeleportInitFailedSignal",
 			"tags": ["Signal"],
 			"members": [
-				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(player: Instance, place: string, message: string) -> ()"}],"returns":"RBXScriptConnection"},
-				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(player: Instance, place: string, message: string) -> ()"}],"returns":"RBXScriptConnection"}
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(player: Instance, result: Enum.TeleportResult, message: string, place: string, options: TeleportOptions?) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(player: Instance, result: Enum.TeleportResult, message: string, place: string, options: TeleportOptions?) -> ()"}],"returns":"RBXScriptConnection"}
 			]
 		},
 		{
@@ -4186,23 +4216,25 @@
 		{
 			"name": "TeleportService",
 			"members": [
+				{"kind":"method","name":"GetArrivingTeleportGui","parameters":[],"returns":"Instance?"},
 				{"kind":"method","name":"GetLocalPlayerTeleportData","parameters":[],"returns":"any"},
-				{"kind":"method","name":"GetTeleportData","parameters":[{"name":"player","type":"Instance"}],"returns":"any"},
-				{"kind":"method","name":"Teleport","parameters":[{"name":"placeName","type":"string"},{"name":"player","type":"Instance"},{"name":"data","type":"any?"}],"returns":"()"},
-				{"kind":"event","name":"TeleportInitFailed","type":"TeleportInitFailedSignal","parameters":[{"name":"player","type":"Instance"},{"name":"place","type":"string"},{"name":"message","type":"string"}]},
-				{"kind":"property","name":"TeleportRequested","type":"((request: { Data: any, Place: string, Player: Instance }) -> { Decision: Enum.TeleportRequestDecision, Message: string? })?","writable":true},
+				{"kind":"method","name":"GetTeleportSetting","parameters":[{"name":"name","type":"string"}],"returns":"any"},
+				{"kind":"event","name":"LocalPlayerArrivedFromTeleport","type":"TeleportArrivedSignal","parameters":[{"name":"loadingGui","type":"Instance?"},{"name":"data","type":"any"}]},
+				{"kind":"method","name":"ReserveServer","parameters":[{"name":"place","type":"string"}],"returns":"(string, string)"},
+				{"kind":"method","name":"ReserveServerAsync","parameters":[{"name":"place","type":"string"}],"returns":"(string, string)"},
+				{"kind":"method","name":"SetTeleportGui","parameters":[{"name":"gui","type":"Instance?"}],"returns":"()"},
+				{"kind":"method","name":"SetTeleportSetting","parameters":[{"name":"name","type":"string"},{"name":"value","type":"any"}],"returns":"()"},
+				{"kind":"method","name":"Teleport","parameters":[{"name":"place","type":"string"},{"name":"player","type":"Instance?"},{"name":"data","type":"any?"},{"name":"loadingGui","type":"Instance?"}],"returns":"()"},
+				{"kind":"method","name":"TeleportAsync","parameters":[{"name":"place","type":"string"},{"name":"players","type":"{Instance}"},{"name":"options","type":"TeleportOptions?"}],"returns":"{ PrivateServerId: string, ReservedServerAccessCode: string }"},
+				{"kind":"event","name":"TeleportInitFailed","type":"TeleportInitFailedSignal","parameters":[{"name":"player","type":"Instance"},{"name":"result","type":"Enum.TeleportResult"},{"name":"message","type":"string"},{"name":"place","type":"string"},{"name":"options","type":"TeleportOptions?"}]},
+				{"kind":"method","name":"TeleportPartyAsync","parameters":[{"name":"place","type":"string"},{"name":"players","type":"{Instance}"},{"name":"data","type":"any?"},{"name":"loadingGui","type":"Instance?"}],"returns":"string"},
+				{"kind":"property","name":"TeleportRequested","type":"((request: { Data: any, Place: string, Player: Instance, ServerInstanceId: string, SpawnName: string }) -> { Decision: Enum.TeleportRequestDecision, Message: string? })?","writable":true},
 				{"kind":"event","name":"TeleportResult","type":"TeleportResultSignal","parameters":[{"name":"id","type":"number"},{"name":"decision","type":"Enum.TeleportRequestDecision"},{"name":"message","type":"string"}]},
-				{"kind":"event","name":"Teleported","type":"TeleportedSignal","parameters":[{"name":"player","type":"Instance"},{"name":"place","type":"string"}]}
+				{"kind":"method","name":"TeleportToPlaceInstance","parameters":[{"name":"place","type":"string"},{"name":"instanceId","type":"string"},{"name":"player","type":"Instance?"},{"name":"spawnName","type":"string?"},{"name":"data","type":"any?"},{"name":"loadingGui","type":"Instance?"}],"returns":"()"},
+				{"kind":"method","name":"TeleportToPrivateServer","parameters":[{"name":"place","type":"string"},{"name":"accessCode","type":"string"},{"name":"players","type":"{Instance}"},{"name":"spawnName","type":"string?"},{"name":"data","type":"any?"},{"name":"loadingGui","type":"Instance?"}],"returns":"()"},
+				{"kind":"method","name":"TeleportToSpawnByName","parameters":[{"name":"place","type":"string"},{"name":"spawnName","type":"string"},{"name":"player","type":"Instance?"},{"name":"data","type":"any?"},{"name":"loadingGui","type":"Instance?"}],"returns":"()"}
 			],
 			"tags": ["Service"]
-		},
-		{
-			"name": "TeleportedSignal",
-			"tags": ["Signal"],
-			"members": [
-				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(player: Instance, place: string) -> ()"}],"returns":"RBXScriptConnection"},
-				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(player: Instance, place: string) -> ()"}],"returns":"RBXScriptConnection"}
-			]
 		},
 		{
 			"name": "TouchPinchSignal",
@@ -5363,6 +5395,29 @@
 			]
 		},
 		{
+			"name": "TeleportResult",
+			"items": [
+				{"name":"Success","value":0},
+				{"name":"Failure","value":1},
+				{"name":"GameNotFound","value":2},
+				{"name":"GameEnded","value":3},
+				{"name":"GameFull","value":4},
+				{"name":"Unauthorized","value":5},
+				{"name":"Flooded","value":6},
+				{"name":"IsTeleporting","value":7}
+			]
+		},
+		{
+			"name": "TeleportState",
+			"items": [
+				{"name":"RequestedFromServer","value":0},
+				{"name":"Started","value":1},
+				{"name":"WaitingForServer","value":2},
+				{"name":"Failed","value":3},
+				{"name":"InProgress","value":4}
+			]
+		},
+		{
 			"name": "TensionSource",
 			"items": [
 				{"name":"Rest","value":0},
@@ -6023,7 +6078,7 @@
 			"name": "Instance",
 			"kind": "library",
 			"functions": [
-				{"name":"new","parameters":[{"name":"className","type":"(\"Accessory\" | \"Animation\" | \"AnimationBuffer\" | \"AnimationTrack\" | \"Animator\" | \"ArcHandles\" | \"Atmosphere\" | \"AtmosphereComponent\" | \"AtmosphereProcedural\" | \"Attachment\" | \"BallSocketConstraint\" | \"Beam\" | \"BillboardGui\" | \"BindableEvent\" | \"BloomEffect\" | \"Bone\" | \"BoolValue\" | \"BoxHandleAdornment\" | \"BreakGroup\" | \"CFrameValue\" | \"Camera\" | \"CanvasGroup\" | \"ChatChannel\" | \"ChatMember\" | \"ClothAnchor\" | \"ClothGroup\" | \"ClothLattice\" | \"ClothPin\" | \"ClothSeam\" | \"ClothStrand\" | \"CloudCompute\" | \"CloudShadows\" | \"Color3Value\" | \"ConeHandleAdornment\" | \"Configuration\" | \"CylinderHandleAdornment\" | \"CylindricalConstraint\" | \"Decal\" | \"DeformCollider\" | \"DepthOfFieldEffect\" | \"DockWidgetPluginGui\" | \"EditableImage\" | \"EditableMesh\" | \"FaceInstance\" | \"FogEffect\" | \"Folder\" | \"Frame\" | \"GodRaysEffect\" | \"GpuParticleField\" | \"GravitationalLens\" | \"Handles\" | \"Highlight\" | \"HingeConstraint\" | \"Humanoid\" | \"IKCustomBoneController\" | \"IKHierarchyBoneController\" | \"ImageButton\" | \"ImageGraph\" | \"ImageLabel\" | \"IntValue\" | \"LensShader\" | \"Light\" | \"LightEmitter\" | \"LineHandleAdornment\" | \"LocalScript\" | \"LocalizationTable\" | \"Material\" | \"MaterialGraph\" | \"MaterialLayer\" | \"MeshCloth\" | \"MeshDeformer\" | \"MeshPart\" | \"MeshSoftBody\" | \"MeshTracker\" | \"Model\" | \"ModuleScript\" | \"NodeCanvas\" | \"NodeCanvasGroup\" | \"NodeCanvasLink\" | \"NodeCanvasNode\" | \"NodeCanvasPort\" | \"NodeCanvasWaypoint\" | \"NodeCanvasWidget\" | \"NumberValue\" | \"ObjectValue\" | \"Part\" | \"ParticleEmitter\" | \"PhysicalParticleField\" | \"Player\" | \"PointLight\" | \"PrismaticConstraint\" | \"RemoteEvent\" | \"RenderPass\" | \"RigKeypoint\" | \"RopeConstraint\" | \"ScreenGui\" | \"Script\" | \"ScrollingFrame\" | \"SelectionBox\" | \"SelectionSphere\" | \"ShaderLens\" | \"ShaderModule\" | \"ShaderScript\" | \"SkinContact\" | \"SkinnedMeshPart\" | \"SkyboxCompute\" | \"SkyboxTextures\" | \"SoftBody\" | \"SoftBodyLayer\" | \"SoftTissue\" | \"SoftTissueRegion\" | \"Sound\" | \"SoundGroup\" | \"SpawnLocation\" | \"SphereHandleAdornment\" | \"SpotLight\" | \"SpringBoneController\" | \"SpringConstraint\" | \"StarsEffect\" | \"StringValue\" | \"SurfaceCamera\" | \"SurfaceGui\" | \"SurfaceLight\" | \"SurfaceWetness\" | \"Team\" | \"Tension\" | \"TextBox\" | \"TextButton\" | \"TextLabel\" | \"Texture\" | \"Tool\" | \"TrackedTriangle\" | \"TrackedVertex\" | \"Trail\" | \"UIAnimation\" | \"UIAspectRatioConstraint\" | \"UIBinding\" | \"UICorner\" | \"UIDragDetector\" | \"UIFlexItem\" | \"UIGradient\" | \"UIGridLayout\" | \"UIListLayout\" | \"UIMask\" | \"UIModalScope\" | \"UIPadding\" | \"UIPageLayout\" | \"UIScale\" | \"UISizeConstraint\" | \"UIStroke\" | \"UIStyle\" | \"UITableLayout\" | \"UITextSizeConstraint\" | \"UITheme\" | \"UIVirtualCollection\" | \"Vector3Value\" | \"VectorField2D\" | \"VectorField3D\" | \"VideoFrame\" | \"ViewportFrame\" | \"Volume\" | \"WeatherCompute\" | \"Weld\" | \"WeldConstraint\" | \"WorldModel\" | \"Wormhole\" | \"WrinkleMesh\") & T"},{"name":"parent","type":"Instance?"}],"returns":"index<CreatableInstances, T>"}
+				{"name":"new","parameters":[{"name":"className","type":"(\"Accessory\" | \"Animation\" | \"AnimationBuffer\" | \"AnimationTrack\" | \"Animator\" | \"ArcHandles\" | \"Atmosphere\" | \"AtmosphereComponent\" | \"AtmosphereProcedural\" | \"Attachment\" | \"BallSocketConstraint\" | \"Beam\" | \"BillboardGui\" | \"BindableEvent\" | \"BloomEffect\" | \"Bone\" | \"BoolValue\" | \"BoxHandleAdornment\" | \"BreakGroup\" | \"CFrameValue\" | \"Camera\" | \"CanvasGroup\" | \"ChatChannel\" | \"ChatMember\" | \"ClothAnchor\" | \"ClothGroup\" | \"ClothLattice\" | \"ClothPin\" | \"ClothSeam\" | \"ClothStrand\" | \"CloudCompute\" | \"CloudShadows\" | \"Color3Value\" | \"ConeHandleAdornment\" | \"Configuration\" | \"CylinderHandleAdornment\" | \"CylindricalConstraint\" | \"Decal\" | \"DeformCollider\" | \"DepthOfFieldEffect\" | \"DockWidgetPluginGui\" | \"EditableImage\" | \"EditableMesh\" | \"FaceInstance\" | \"FogEffect\" | \"Folder\" | \"Frame\" | \"GodRaysEffect\" | \"GpuParticleField\" | \"GravitationalLens\" | \"Handles\" | \"Highlight\" | \"HingeConstraint\" | \"Humanoid\" | \"IKCustomBoneController\" | \"IKHierarchyBoneController\" | \"ImageButton\" | \"ImageGraph\" | \"ImageLabel\" | \"IntValue\" | \"LensShader\" | \"Light\" | \"LightEmitter\" | \"LineHandleAdornment\" | \"LocalScript\" | \"LocalizationTable\" | \"Material\" | \"MaterialGraph\" | \"MaterialLayer\" | \"MeshCloth\" | \"MeshDeformer\" | \"MeshPart\" | \"MeshSoftBody\" | \"MeshTracker\" | \"Model\" | \"ModuleScript\" | \"NodeCanvas\" | \"NodeCanvasGroup\" | \"NodeCanvasLink\" | \"NodeCanvasNode\" | \"NodeCanvasPort\" | \"NodeCanvasWaypoint\" | \"NodeCanvasWidget\" | \"NumberValue\" | \"ObjectValue\" | \"Part\" | \"ParticleEmitter\" | \"PhysicalParticleField\" | \"Player\" | \"PointLight\" | \"PrismaticConstraint\" | \"RemoteEvent\" | \"RenderPass\" | \"RigKeypoint\" | \"RopeConstraint\" | \"ScreenGui\" | \"Script\" | \"ScrollingFrame\" | \"SelectionBox\" | \"SelectionSphere\" | \"ShaderLens\" | \"ShaderModule\" | \"ShaderScript\" | \"SkinContact\" | \"SkinnedMeshPart\" | \"SkyboxCompute\" | \"SkyboxTextures\" | \"SoftBody\" | \"SoftBodyLayer\" | \"SoftTissue\" | \"SoftTissueRegion\" | \"Sound\" | \"SoundGroup\" | \"SpawnLocation\" | \"SphereHandleAdornment\" | \"SpotLight\" | \"SpringBoneController\" | \"SpringConstraint\" | \"StarsEffect\" | \"StringValue\" | \"SurfaceCamera\" | \"SurfaceGui\" | \"SurfaceLight\" | \"SurfaceWetness\" | \"Team\" | \"TeleportOptions\" | \"Tension\" | \"TextBox\" | \"TextButton\" | \"TextLabel\" | \"Texture\" | \"Tool\" | \"TrackedTriangle\" | \"TrackedVertex\" | \"Trail\" | \"UIAnimation\" | \"UIAspectRatioConstraint\" | \"UIBinding\" | \"UICorner\" | \"UIDragDetector\" | \"UIFlexItem\" | \"UIGradient\" | \"UIGridLayout\" | \"UIListLayout\" | \"UIMask\" | \"UIModalScope\" | \"UIPadding\" | \"UIPageLayout\" | \"UIScale\" | \"UISizeConstraint\" | \"UIStroke\" | \"UIStyle\" | \"UITableLayout\" | \"UITextSizeConstraint\" | \"UITheme\" | \"UIVirtualCollection\" | \"Vector3Value\" | \"VectorField2D\" | \"VectorField3D\" | \"VideoFrame\" | \"ViewportFrame\" | \"Volume\" | \"WeatherCompute\" | \"Weld\" | \"WeldConstraint\" | \"WorldModel\" | \"Wormhole\" | \"WrinkleMesh\") & T"},{"name":"parent","type":"Instance?"}],"returns":"index<CreatableInstances, T>"}
 			],
 			"values": []
 		},
@@ -6619,6 +6674,7 @@
 				{"name":"SurfaceLight","type":"SurfaceLight"},
 				{"name":"SurfaceWetness","type":"SurfaceWetness"},
 				{"name":"Team","type":"Team"},
+				{"name":"TeleportOptions","type":"TeleportOptions"},
 				{"name":"Tension","type":"Tension"},
 				{"name":"TextBox","type":"TextBox"},
 				{"name":"TextButton","type":"TextButton"},
@@ -6668,6 +6724,8 @@
 			"fields": [
 				{"name":"GetService","type":"<T>(self: DataModel, service: (\"AffordanceService\" | \"ChangeHistoryService\" | \"CharacterService\" | \"ChatService\" | \"CollectionService\" | \"ComputeService\" | \"ContentService\" | \"ContextActionService\" | \"CrossWorldService\" | \"DataSceneService\" | \"DataStoreService\" | \"Debris\" | \"GeometryService\" | \"GltfService\" | \"HttpService\" | \"KinematicsService\" | \"Lighting\" | \"MemoryStoreService\" | \"MessagingService\" | \"NodeGraphService\" | \"PhysicsService\" | \"Players\" | \"ProceduralService\" | \"RenderPipelineService\" | \"ReplicatedFirst\" | \"ReplicatedStorage\" | \"RunService\" | \"Selection\" | \"ServerScriptService\" | \"ServerStorage\" | \"SettingsService\" | \"SoundService\" | \"StarterCharacterScripts\" | \"StarterGui\" | \"StarterPack\" | \"StarterPlayer\" | \"StarterPlayerScripts\" | \"Teams\" | \"TeleportService\" | \"TweenService\" | \"UpdateCadenceService\" | \"UserInputService\" | \"VRService\" | \"Workspace\") & T) -> index<Services, T>"},
 				{"name":"JobId","type":"string"},
+				{"name":"PlaceId","type":"string"},
+				{"name":"PrivateServerId","type":"string"},
 				{"name":"Workspace","type":"Workspace"}
 			]
 		},

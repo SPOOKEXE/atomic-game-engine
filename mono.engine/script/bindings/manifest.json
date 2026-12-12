@@ -2904,6 +2904,22 @@
 			]
 		},
 		{
+			"name": "TeleportOptions",
+			"parent": "Instance",
+			"constructible": true,
+			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "script.TeleportOptions"],
+			"properties": [
+				{"name": "ClassName", "type": "Name", "kind": "computed", "bytes": 4, "writable": false, "nullable": false, "reads": ["ecs.InstanceClass"], "writes": []},
+				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
+				{"name": "Parent", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["ecs.Hierarchy"], "writes": ["ecs.Hierarchy"]},
+				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
+				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
+				{"name": "ReservedServerAccessCode", "type": "String", "kind": "field", "bytes": 32, "writable": true, "nullable": false, "reads": ["script.TeleportOptions"], "writes": ["script.TeleportOptions"]},
+				{"name": "ServerInstanceId", "type": "String", "kind": "field", "bytes": 32, "writable": true, "nullable": false, "reads": ["script.TeleportOptions"], "writes": ["script.TeleportOptions"]},
+				{"name": "ShouldReserveServer", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["script.TeleportOptions"], "writes": ["script.TeleportOptions"]}
+			]
+		},
+		{
 			"name": "PluginGuiService",
 			"parent": "Instance",
 			"constructible": false,
@@ -5645,6 +5661,8 @@
 		{"name": "SurfaceEffect", "members": ["None", "NightVision", "Thermal", "Cctv", "Swirl"]},
 		{"name": "SurfaceSizingMode", "members": ["FixedSize", "PixelsPerStud"]},
 		{"name": "TeleportRequestDecision", "members": ["NotProcessed", "Denied", "Processed"]},
+		{"name": "TeleportResult", "members": ["Success", "Failure", "GameNotFound", "GameEnded", "GameFull", "Unauthorized", "Flooded", "IsTeleporting"]},
+		{"name": "TeleportState", "members": ["RequestedFromServer", "Started", "WaitingForServer", "Failed", "InProgress"]},
 		{"name": "TensionSource", "members": ["Rest", "Attribute"]},
 		{"name": "TextDirection", "members": ["Auto", "LeftToRight", "RightToLeft"]},
 		{"name": "TextTruncate", "members": ["None", "AtEnd"]},

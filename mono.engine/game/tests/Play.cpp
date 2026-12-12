@@ -147,12 +147,16 @@ namespace {
 		request.Id = 42;
 		request.Place = "Arena";
 		request.Data = {std::byte{0x01}, std::byte{0x02}};
+		request.Spawn = "North Gate";
+		request.Instance = "Arena@00112233445566778899aabbccddeeff";
 
 		TeleportRequest decodedRequest;
 		REQUIRE(DecodeTeleportRequest(EncodeTeleportRequest(request), decodedRequest));
 		CHECK(decodedRequest.Id == request.Id);
 		CHECK(decodedRequest.Place == request.Place);
 		CHECK(decodedRequest.Data == request.Data);
+		CHECK(decodedRequest.Spawn == request.Spawn);
+		CHECK(decodedRequest.Instance == request.Instance);
 
 		TeleportRequestResult result;
 		result.Id = request.Id;
@@ -164,6 +168,28 @@ namespace {
 		CHECK(decodedResult.Id == result.Id);
 		CHECK(decodedResult.Decision == TeleportRequestDecision::Denied);
 		CHECK(decodedResult.Message == result.Message);
+
+		engine::script::TeleportNotice notice;
+		notice.State = engine::script::TeleportState::Failed;
+		notice.Outcome = engine::script::TeleportOutcome::GameFull;
+		notice.Place = "Arena";
+		notice.Spawn = "North Gate";
+		notice.Message = "'Arena' is full";
+		const auto bytes = engine::game::EncodeTeleportNotice(notice);
+		engine::script::TeleportNotice decodedNotice;
+		REQUIRE(engine::game::DecodeTeleportNotice(bytes, decodedNotice));
+		CHECK(decodedNotice.State == notice.State);
+		CHECK(decodedNotice.Outcome == notice.Outcome);
+		CHECK(decodedNotice.Place == notice.Place);
+		CHECK(decodedNotice.Spawn == notice.Spawn);
+		CHECK(decodedNotice.Message == notice.Message);
+		for (size_t length = 0; length < bytes.size(); length++)
+			CHECK_FALSE(engine::game::DecodeTeleportNotice(std::span(bytes).first(length), decodedNotice));
+		for (const size_t field : {size_t{1}, size_t{2}}) {
+			auto unknown = bytes;
+			unknown[field] = std::byte{200};
+			CHECK_FALSE(engine::game::DecodeTeleportNotice(unknown, decodedNotice));
+		}
 	}
 
 	TEST_CASE("teleport decoders refuse foreign and incomplete messages", "[game][play]") {
@@ -182,6 +208,10 @@ namespace {
 		CHECK(EncodeTeleportRequest(request).empty());
 
 		request.Data.clear();
+		request.Spawn.resize(257, 'x');
+		CHECK(EncodeTeleportRequest(request).empty());
+
+		request.Spawn.clear();
 		request.Id = 0;
 		CHECK(EncodeTeleportRequest(request).empty());
 
@@ -225,6 +255,7 @@ namespace {
 			writer.WriteString(address);
 			writer.WriteRaw(handoff.Identity.Value.data(), handoff.Identity.Value.size());
 			writer.WriteString("");
+			writer.WriteUInt8(0);
 			return std::vector<std::byte>(writer.Bytes().begin(), writer.Bytes().end());
 		};
 

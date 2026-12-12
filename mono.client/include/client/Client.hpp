@@ -20,6 +20,7 @@
 #include <engine/game/Content.hpp>
 #include <engine/game/Play.hpp>
 #include <engine/game/PortalSession.hpp>
+#include <engine/game/TeleportFollow.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/gui/Compile.hpp>
 #include <engine/gui/Highlights.hpp>
@@ -1267,28 +1268,27 @@ namespace client {
 		// for no automatic dialling, this included.
 		void GoHome(double nowSeconds);
 
+		// After a session was lost or could not be dialled: the same server again
+		// while attempts are left, then home.
+		void PlanRedial(double nowSeconds);
+
 		// A handoff the server sent during a poll, acted on after it: the
 		// connection that delivered it cannot be torn down inside its own poll.
 		std::optional<engine::game::TeleportHandoff> PendingHandoff;
-		// The token to claim with once the destination admits this client.
-		std::string TeleportToken;
+		// Which server to dial for a teleport, and the way back from one.
+		engine::game::TeleportFollow Teleport;
+		// Set from a teleport's dial until a server gives this client a player.
+		// A server that refuses one then is left, not watched.
+		bool PlayerOwed = false;
+		// Set by that refusal, and acted on after the poll that delivered it.
+		bool AdmissionRefused = false;
+		// The loading gui and settings between two servers' worlds.
+		engine::game::TeleportLuggage Luggage;
 
-		// Leaves this server for the one a handoff names, with a hard cut.
-		void FollowTeleportHandoff(const engine::game::TeleportHandoff &handoff);
-
-		// Where to go back to while a teleport's claim is unanswered. Cleared
-		// when the destination hands over the player.
-		struct TeleportReturn {
-			std::string Address;
-			std::string ServerKey;
-			double Deadline = 0.0;
-		};
-		std::optional<TeleportReturn> TeleportBack;
-		// Set when the destination refused the claim during a poll.
-		bool TeleportReturnPending = false;
-
-		// Rejoins the server a failed teleport left, as a fresh join.
-		void ReturnFromFailedTeleport(const char *why);
+		// Starts following a handoff and dials what the follow asks for.
+		//
+		// @return Whether it dialled, which replaced the connection.
+		bool PumpTeleportFollow(double nowSeconds);
 
 		// Whether the key exchange's outcome has been reported.
 		//

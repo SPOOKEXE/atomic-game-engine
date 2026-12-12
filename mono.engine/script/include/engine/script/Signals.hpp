@@ -325,16 +325,10 @@ namespace engine::script {
 		// @since v0.26
 		ParticleCollision,
 
-		// `TeleportService.Teleported` - a player was handed to the server
-		// holding the destination. Called with the player and the place. The
-		// player stays until its client disconnects, when `PlayerRemoving` fires.
-		//
-		// @since v0.26
-		Teleported,
-
-		// `TeleportService.TeleportInitFailed` - a teleport to another server
-		// did not happen: the destination refused or never answered. Called
-		// with the player, the place and why. The player is still here.
+		// `TeleportService.TeleportInitFailed` - a teleport did not happen: the
+		// destination does not exist, refused or never answered. Called with the
+		// player, the `TeleportResult`, why, the place and the `TeleportOptions`
+		// the call was given. The player is still here.
 		//
 		// @since v0.26
 		TeleportInitFailed,
@@ -465,6 +459,22 @@ namespace engine::script {
 		//
 		// @since v0.26
 		CollectionTagRemoved,
+
+
+		// `player.OnTeleport` - one step of that player's teleport, as the state,
+		// the place and the spawn name. Fired on the server and on that player's
+		// own client.
+		//
+		// @since v0.27
+		PlayerTeleport,
+
+		// `TeleportService.LocalPlayerArrivedFromTeleport` - this client's player
+		// got here by teleport. Called once with the arriving gui and the data,
+		// at the first barrier that has both a handler and the arrived player, so
+		// a script that connects late still hears it.
+		//
+		// @since v0.27
+		LocalPlayerArrivedFromTeleport,
 
 		// A `VideoFrame`'s five, each called with the `Video` it is about and
 		// fired at the barrier from `gui::VideoEvents`. Only a machine that plays

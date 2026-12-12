@@ -924,20 +924,10 @@ TEST_CASE("TeleportService moves a player between two worlds", "[script]") {
 			TeleportService:Teleport('test.arena', player, { Score = 7 })
 		)"));
 
-		// **Gone from here on the call, not at the barrier.** The two worlds
-		// cannot reach each other, so only this one can stop the player being
-		// in both - and the router already holds a copy of the bytes.
-		CHECK_FALSE(store.Alive(traveller));
-
-		// **And their body with them, which is the half a screenshot notices.**
-		// A `Player` is a row in a service and a character is a model in the
-		// workspace; destroying the first and leaving the second is a body
-		// standing in a world nobody is in, walking nowhere, for ever. It is
-		// also what makes a round trip look like it duplicates people: one in
-		// the world you left and one in the world you arrived in.
-		CHECK(
-			store.FindFirstChild(engine::scene::WorkspaceOf(store), "Wanderer") == engine::ecs::NULL_ENTITY
-		);
+		// **Still here until the destination has them**, so a misspelt place or
+		// a full one costs a notice rather than a player who exists nowhere.
+		CHECK(store.Alive(traveller));
+		CHECK(engine::script::IsTeleporting(store, traveller));
 	});
 
 	// The barrier that carries it across.
@@ -973,6 +963,26 @@ TEST_CASE("TeleportService moves a player between two worlds", "[script]") {
 		const Entity character = engine::scene::CharacterOf(store, arrived);
 		REQUIRE(character != engine::ecs::NULL_ENTITY);
 		CHECK(store.Get<engine::scene::Character>(character) != nullptr);
+	});
+
+	// The barrier that carries the arena's answer back.
+	universe.Tick(1.0f / 60.0f);
+	universe.Enter(lobby, [&](Store &store) {
+		// The first pass hears that the arena has them and the second lets go.
+		engine::script::SettleTeleports(store);
+		CHECK(store.Alive(traveller));
+		engine::script::SettleTeleports(store);
+		CHECK_FALSE(store.Alive(traveller));
+
+		// **And their body with them, which is the half a screenshot notices.**
+		// A `Player` is a row in a service and a character is a model in the
+		// workspace; destroying the first and leaving the second is a body
+		// standing in a world nobody is in, walking nowhere, for ever. It is
+		// also what makes a round trip look like it duplicates people: one in
+		// the world you left and one in the world you arrived in.
+		CHECK(
+			store.FindFirstChild(engine::scene::WorkspaceOf(store), "Wanderer") == engine::ecs::NULL_ENTITY
+		);
 	});
 
 	// And the data came with them. Read through the same call a game would use,
@@ -1063,8 +1073,10 @@ TEST_CASE("a world with no scripts still takes somebody in", "[script][teleport]
 		engine::script::RegisterTeleportAdmission(systems);
 	});
 
-	universe.Enter(from, [&](Store &store) {
-		const Entity traveller = engine::scene::AddPlayer(store, "Wanderer");
+	Entity traveller;
+	universe.Enter(from, [&](Store &store, engine::ecs::Scheduler &systems) {
+		engine::script::RegisterTeleportAdmission(systems);
+		traveller = engine::scene::AddPlayer(store, "Wanderer");
 		REQUIRE(traveller != engine::ecs::NULL_ENTITY);
 		REQUIRE(engine::scene::LoadCharacter(store, traveller) != engine::ecs::NULL_ENTITY);
 
@@ -1072,16 +1084,16 @@ TEST_CASE("a world with no scripts still takes somebody in", "[script][teleport]
 			local player = game:GetService('Players'):FindFirstChild('Wanderer')
 			TeleportService:Teleport('test.quiet', player, { Score = 7 })
 		)"));
-
-		CHECK_FALSE(store.Alive(traveller));
 	});
 
 	// One tick carries it across the barrier and the next runs the destination's
 	// systems over what arrived. **Two, because the delivery lands in the inbox
 	// at the barrier and `PreSimulation` has already run by then** - which is
-	// the same one-tick gap `studio::PlayLink::Missing` exists to wait out.
-	universe.Tick(1.0f / 60.0f);
-	universe.Tick(1.0f / 60.0f);
+	// the same one-tick gap `studio::PlayLink::Missing` exists to wait out. The
+	// other two bring the answer back and take the player out of here.
+	for (int tick = 0; tick < 4; tick++)
+		universe.Tick(1.0f / 60.0f);
+	universe.Enter(from, [&](Store &store) { CHECK_FALSE(store.Alive(traveller)); });
 
 	universe.Enter(to, [&](Store &store) {
 		const Entity arrived = store.FindFirstChild(engine::scene::PlayersOf(store), "Wanderer");

@@ -32,14 +32,15 @@ namespace engine::game {
 		// The same, then the sender's followed crossing: a serial and a rotation.
 		constexpr size_t MOVE_TRANSIT_BYTES = MOVE_BYTES + sizeof(uint64_t) + 4 * sizeof(float);
 
-		constexpr size_t MAXIMUM_TELEPORT_PLACE_BYTES = 256;
 		constexpr size_t MAXIMUM_TELEPORT_DATA_BYTES = 64u * 1024u;
 		constexpr size_t MAXIMUM_TELEPORT_MESSAGE_BYTES = 1024;
 
 		bool ValidTeleportRequest(const TeleportRequest &request) {
 			return request.Id != 0 && !request.Place.empty() &&
-				   request.Place.size() <= MAXIMUM_TELEPORT_PLACE_BYTES &&
-				   request.Data.size() <= MAXIMUM_TELEPORT_DATA_BYTES;
+				   request.Place.size() <= script::MAXIMUM_TELEPORT_NAME_BYTES &&
+				   request.Data.size() <= MAXIMUM_TELEPORT_DATA_BYTES &&
+				   request.Spawn.size() <= script::MAXIMUM_TELEPORT_NAME_BYTES &&
+				   request.Instance.size() <= script::MAXIMUM_TELEPORT_NAME_BYTES;
 		}
 
 		bool ValidTeleportResult(const TeleportRequestResult &result) {
@@ -348,6 +349,8 @@ namespace engine::game {
 		const uint32_t dataBytes = static_cast<uint32_t>(request.Data.size());
 		writer.WriteUInt32(dataBytes);
 		writer.WriteRaw(request.Data.data(), request.Data.size());
+		writer.WriteString(request.Spawn);
+		writer.WriteString(request.Instance);
 		return FinishedBytes(writer);
 	}
 
@@ -362,7 +365,7 @@ namespace engine::game {
 		const std::string_view place = reader.ReadString();
 		const uint32_t dataBytes = reader.ReadUInt32();
 		if (reader.Failed() || request.Id == 0 || place.empty() ||
-			place.size() > MAXIMUM_TELEPORT_PLACE_BYTES || dataBytes > MAXIMUM_TELEPORT_DATA_BYTES) {
+			place.size() > script::MAXIMUM_TELEPORT_NAME_BYTES || dataBytes > MAXIMUM_TELEPORT_DATA_BYTES) {
 			return false;
 		}
 
@@ -371,9 +374,16 @@ namespace engine::game {
 		if (dataBytes != 0 && !reader.ReadRaw(request.Data.data(), dataBytes)) {
 			return false;
 		}
-		if (!reader.AtEnd()) {
+		const std::string_view spawn = reader.ReadString();
+		if (reader.Failed() || spawn.size() > script::MAXIMUM_TELEPORT_NAME_BYTES) {
 			return false;
 		}
+		request.Spawn = spawn;
+		const std::string_view instance = reader.ReadString();
+		if (reader.Failed() || instance.size() > script::MAXIMUM_TELEPORT_NAME_BYTES || !reader.AtEnd()) {
+			return false;
+		}
+		request.Instance = instance;
 
 		out = std::move(request);
 		return true;
@@ -414,6 +424,10 @@ namespace engine::game {
 	}
 
 	namespace {
+		bool KnownOutcome(uint8_t outcome) {
+			return outcome < script::TELEPORT_OUTCOME_COUNT;
+		}
+
 		bool ValidToken(std::string_view token) {
 			return token.size() == 64 && std::all_of(token.begin(), token.end(), [](char digit) {
 					   return (digit >= '0' && digit <= '9') || (digit >= 'a' && digit <= 'f');
@@ -480,8 +494,10 @@ namespace engine::game {
 		const bool route = handoff.Refusal.empty();
 		if (!ValidToken(handoff.Token) || (route && (handoff.Port == 0 || handoff.Identity.IsZero())) ||
 			(!handoff.Address.empty() && !IsNumericAddress(handoff.Address)) ||
-			handoff.Refusal.size() > MAXIMUM_TELEPORT_MESSAGE_BYTES || handoff.Place.empty() ||
-			handoff.Place.size() > MAXIMUM_TELEPORT_PLACE_BYTES)
+			handoff.Refusal.size() > MAXIMUM_TELEPORT_MESSAGE_BYTES ||
+			route != (handoff.Outcome == script::TeleportOutcome::Success) ||
+			!KnownOutcome(static_cast<uint8_t>(handoff.Outcome)) || handoff.Place.empty() ||
+			handoff.Place.size() > script::MAXIMUM_TELEPORT_NAME_BYTES)
 			return {};
 		core::ByteWriter writer;
 		writer.WriteUInt8(static_cast<uint8_t>(PlayMessage::TeleportHandoff));
@@ -491,6 +507,7 @@ namespace engine::game {
 		writer.WriteString(handoff.Address);
 		writer.WriteRaw(handoff.Identity.Value.data(), handoff.Identity.Value.size());
 		writer.WriteString(handoff.Refusal);
+		writer.WriteUInt8(static_cast<uint8_t>(handoff.Outcome));
 		return FinishedBytes(writer);
 	}
 
@@ -499,7 +516,8 @@ namespace engine::game {
 		if (reader.ReadUInt8() != static_cast<uint8_t>(PlayMessage::TeleportHandoff)) return false;
 		TeleportHandoff handoff;
 		const std::string_view place = reader.ReadString();
-		if (reader.Failed() || place.empty() || place.size() > MAXIMUM_TELEPORT_PLACE_BYTES) return false;
+		if (reader.Failed() || place.empty() || place.size() > script::MAXIMUM_TELEPORT_NAME_BYTES)
+			return false;
 		handoff.Place = place;
 		const std::string_view token = reader.ReadString();
 		if (reader.Failed() || !ValidToken(token)) return false;
@@ -510,9 +528,12 @@ namespace engine::game {
 		handoff.Address = address;
 		if (!reader.ReadRaw(handoff.Identity.Value.data(), handoff.Identity.Value.size())) return false;
 		const std::string_view refusal = reader.ReadString();
-		if (reader.Failed() || !reader.AtEnd() || refusal.size() > MAXIMUM_TELEPORT_MESSAGE_BYTES)
-			return false;
+		if (reader.Failed() || refusal.size() > MAXIMUM_TELEPORT_MESSAGE_BYTES) return false;
 		handoff.Refusal = refusal;
+		const uint8_t outcome = reader.ReadUInt8();
+		if (reader.Failed() || !reader.AtEnd() || !KnownOutcome(outcome)) return false;
+		handoff.Outcome = static_cast<script::TeleportOutcome>(outcome);
+		if (handoff.Refusal.empty() != (handoff.Outcome == script::TeleportOutcome::Success)) return false;
 		if (handoff.Refusal.empty() && (handoff.Port == 0 || handoff.Identity.IsZero())) return false;
 		out = std::move(handoff);
 		return true;
@@ -532,6 +553,48 @@ namespace engine::game {
 		const std::string_view token = reader.ReadString();
 		if (reader.Failed() || !reader.AtEnd() || !ValidToken(token)) return false;
 		out.Token = token;
+		return true;
+	}
+
+	std::vector<std::byte> EncodeTeleportNotice(const script::TeleportNotice &notice) {
+		const auto state = static_cast<uint8_t>(notice.State);
+		const auto outcome = static_cast<uint8_t>(notice.Outcome);
+		if (state >= script::TELEPORT_STATE_COUNT || !KnownOutcome(outcome) || notice.Place.empty() ||
+			notice.Place.size() > script::MAXIMUM_TELEPORT_NAME_BYTES ||
+			notice.Spawn.size() > script::MAXIMUM_TELEPORT_NAME_BYTES ||
+			notice.Message.size() > MAXIMUM_TELEPORT_MESSAGE_BYTES)
+			return {};
+		core::ByteWriter writer;
+		writer.WriteUInt8(static_cast<uint8_t>(PlayMessage::TeleportNotice));
+		writer.WriteUInt8(state);
+		writer.WriteUInt8(outcome);
+		writer.WriteString(notice.Place);
+		writer.WriteString(notice.Spawn);
+		writer.WriteString(notice.Message);
+		return FinishedBytes(writer);
+	}
+
+	bool DecodeTeleportNotice(std::span<const std::byte> bytes, script::TeleportNotice &out) {
+		core::ByteReader reader(bytes);
+		if (reader.ReadUInt8() != static_cast<uint8_t>(PlayMessage::TeleportNotice)) return false;
+		const uint8_t state = reader.ReadUInt8();
+		const uint8_t outcome = reader.ReadUInt8();
+		if (reader.Failed() || state >= script::TELEPORT_STATE_COUNT || !KnownOutcome(outcome)) return false;
+		script::TeleportNotice notice;
+		notice.State = static_cast<script::TeleportState>(state);
+		notice.Outcome = static_cast<script::TeleportOutcome>(outcome);
+		const std::string_view place = reader.ReadString();
+		if (reader.Failed() || place.empty() || place.size() > script::MAXIMUM_TELEPORT_NAME_BYTES)
+			return false;
+		notice.Place = place;
+		const std::string_view spawn = reader.ReadString();
+		if (reader.Failed() || spawn.size() > script::MAXIMUM_TELEPORT_NAME_BYTES) return false;
+		notice.Spawn = spawn;
+		const std::string_view message = reader.ReadString();
+		if (reader.Failed() || !reader.AtEnd() || message.size() > MAXIMUM_TELEPORT_MESSAGE_BYTES)
+			return false;
+		notice.Message = message;
+		out = std::move(notice);
 		return true;
 	}
 }

@@ -433,7 +433,9 @@ TEST_CASE("every interface and script component is classified", "[client][replic
 		// published artifacts stay with that world, while scene regions are derived
 		// geometry and the queue owner is a process-local handle. Baked references
 		// drive only local-world delivery; the client content pump refuses replicas.
-		// Teleport handoffs hold other clients' keys and live connections' tokens.
+		// Teleport handoffs hold other clients' keys and live connections' tokens,
+		// and a `TeleportOptions` holds an access code. The rest of the teleport
+		// state is each world's own.
 		// A source root is a folder on this machine; Studio hands each Play
 		// client its own rather than sending the authority's.
 		// Chat state is per connection: a message crosses as a user-lane copy
@@ -446,17 +448,20 @@ TEST_CASE("every interface and script component is classified", "[client][replic
 			name == "gui.BindingDependency" || name == "gui.VirtualFocusState" ||
 			name == "gui.VirtualAnchorState" || name == "gui.PresentationState" ||
 			name == "gui.ResolvedStyle" || name == "gui.VideoPlayback" || name == "gui.VideoEvents" ||
-			name == "script.SourceCache" || name == "script.ScriptClock" ||
-			name == "script.DataCaptureDriver" || name == "script.EventNarratives" ||
-			name == "script.TeleportRequestHandler" || name == "script.TeleportRequestOutbox" ||
-			name == "script.TeleportHandoffs" || name == "script.PortalTransfers" ||
-			name == "script.PortalContactRequests" || name == "script.PortalPlayerInput" ||
-			name == "script.PortalObservationLog" || name == "script.NpcPerception" ||
-			name == "script.NpcBehaviour" || name == "script.NpcCadencePending" ||
-			name == "script.ProceduralAuthority" || name == "script.ProceduralPublished" ||
-			name == "script.ProceduralSceneRegion" || name == "script.ProceduralQueueOwner" ||
-			name == "script.BakedProceduralReference" || name == "script.SourceRoot" ||
-			name == "script.TextChatState" || name == "script.CharacterControllerHost";
+			name == "gui.PointerInteraction" || name == "gui.LoadedImages" || name == "script.SourceCache" ||
+			name == "script.ScriptClock" || name == "script.DataCaptureDriver" ||
+			name == "script.EventNarratives" || name == "script.TeleportRequestHandler" ||
+			name == "script.TeleportRequestOutbox" || name == "script.TeleportHandoffs" ||
+			name == "script.TeleportFlights" || name == "script.TeleportNoticeLog" ||
+			name == "script.TeleportBaggage" || name == "script.TeleportOptions" ||
+			name == "script.PortalTransfers" || name == "script.PortalContactRequests" ||
+			name == "script.PortalPlayerInput" || name == "script.PortalObservationLog" ||
+			name == "script.NpcPerception" || name == "script.NpcBehaviour" ||
+			name == "script.NpcCadencePending" || name == "script.ProceduralAuthority" ||
+			name == "script.ProceduralPublished" || name == "script.ProceduralSceneRegion" ||
+			name == "script.ProceduralQueueOwner" || name == "script.BakedProceduralReference" ||
+			name == "script.SourceRoot" || name == "script.TextChatState" ||
+			name == "script.CharacterControllerHost";
 
 		CHECK((excluded == (Row(name) == nullptr)));
 	}

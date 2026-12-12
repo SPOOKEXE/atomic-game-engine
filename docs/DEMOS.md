@@ -24,6 +24,7 @@ is an authored world in `mono.engine/examples/assets/worlds/`.
 | `SoftBodies`, `SkinBench`, `RainYard` | Soft bodies and spring bones; skin deformation; water on surfaces. |
 | `WormholeLab`, `WormholeDoors`, `WormholeBalls`, `WormholeBreath`, `WormholeFlythrough`, `WormholeLight` | Wormholes in one world: the lens, flat doorways, physics through every mouth shape, a throat that changes size, a long throat, light through a doorway. |
 | `WormholeHub`, `WormholeWorlds`, `WormholeLightWorlds`, `CrossWorldSeam`, `ImmersivePortals` | Wormholes between worlds, on one client or on several servers. |
+| `Teleport` | `TeleportService` between servers: alone, as a party, to a private server, and asked for by a client. Run `scripts/demos/run-teleport.sh`. |
 | `NonEuclidean`, `Hallway`, `Tunnels`, `Portals-1-world` | Spaces that are larger or smaller inside than outside. |
 | `Mirrors-1-world`, `Mirrors-4-worlds`, `StressMirrors` | Planar mirrors, views between worlds, a mirror ball. |
 | `Interface`, `UiLab`, `NodeGraph` | A game HUD, the interface test scene, node graphs drawn from a script. |

@@ -35,7 +35,9 @@ while not player do
 	task.wait()
 	player = Players.LocalPlayer
 end
-local playerGui = player:WaitForChild('PlayerGui')
+-- A replica may hold the player before its gui has arrived.
+local playerGui = player:WaitForChild('PlayerGui', 60)
+if not playerGui then return end
 -- A window from a runtime this world replaced goes first.
 local stale = playerGui:FindFirstChild('Chat')
 if stale then stale:Destroy() end

@@ -323,6 +323,10 @@ namespace studio {
 		constexpr std::string_view IMMERSIVE_ONE = "immersive-portals-demo-1";
 		constexpr std::string_view IMMERSIVE_TWO = "immersive-portals-demo-2";
 
+		// `Teleport.luau` reads these names to know which of its places it is.
+		constexpr std::string_view TELEPORT_LOBBY = "TeleportLobby";
+		constexpr std::string_view TELEPORT_ARENA = "TeleportArena";
+
 		// Four worlds joined pairwise by six wormhole doorways, three in each.
 		// `WormholeHub.luau` reads these names to pick its place and its peers.
 		constexpr std::string_view HUB_MEADOW = "hub.meadow";
@@ -344,8 +348,8 @@ namespace studio {
 	// The keys are what land in `studio.json` and they never change. A row may
 	// be renamed for the interface freely; renaming its key silently unticks it
 	// for everybody who had it on.
-	const std::array<Editor::DefaultWorldEntry, 19> &DefaultWorldCatalogue() {
-		static const std::array<Editor::DefaultWorldEntry, 19> catalogue{{
+	const std::array<Editor::DefaultWorldEntry, 21> &DefaultWorldCatalogue() {
+		static const std::array<Editor::DefaultWorldEntry, 21> catalogue{{
 			{"rings",
 			 "Rings",
 			 "Rings.luau",
@@ -431,6 +435,21 @@ namespace studio {
 			 "Arena.luau",
 			 "ArenaPad.luau",
 			 "A torchlit arena at dusk, and the other half of the teleport pair.",
+			 false},
+			{"teleport-lobby",
+			 std::string_view(TELEPORT_LOBBY),
+			 "Teleport.luau",
+			 "",
+			 "Teleport lobby: pads that send one player or a whole party, and a "
+			 "button a client asks with. Tick both teleport rows and play with "
+			 "several clients.",
+			 false},
+			{"teleport-arena",
+			 std::string_view(TELEPORT_ARENA),
+			 "Teleport.luau",
+			 "",
+			 "Teleport arena, where the lobby's pads lead. Lists who arrived, with "
+			 "whom and from where.",
 			 false},
 			{"immersive-one",
 			 std::string_view(IMMERSIVE_ONE),

@@ -116,6 +116,12 @@ int main(int argc, char **argv) {
 	arguments.Flag("host-tick-exchange", "Use driver-controlled tick phases for a supervised host");
 	arguments.Value("world", "NAME", "A world this host was granted (repeatable, host mode only)");
 	arguments.Value("remote-world", "NAME", "Place this world in a supervised host process (repeatable)");
+	arguments.Value(
+		"reserved-servers", "N", "How many TeleportService reserved servers may run at once (default 0)"
+	);
+	arguments.Value(
+		"reserved-server-idle", "SECONDS", "How long a reserved server stays up empty (default 60)"
+	);
 	arguments.Value("worlds-per-host", "N", "Shared worlds per host process (default 8)");
 	arguments.Value("host-program", "PATH", "The program a host runs (default: this one)");
 	arguments.Value(
@@ -386,6 +392,11 @@ int main(int argc, char **argv) {
 	}
 	options.WorldsPerHost =
 		static_cast<uint32_t>(arguments.GetInteger("worlds-per-host", options.WorldsPerHost));
+	options.ReservedServers = static_cast<uint32_t>(
+		std::max<int64_t>(0, arguments.GetInteger("reserved-servers", options.ReservedServers))
+	);
+	options.ReservedServerIdleSeconds =
+		arguments.GetNumber("reserved-server-idle", options.ReservedServerIdleSeconds);
 	if (auto program = arguments.Get("host-program")) {
 		options.HostProgram = std::filesystem::path(*program);
 	}

@@ -38,7 +38,6 @@ namespace {
 	// `destinationFull` makes the destination admit nobody.
 	template <class Then> void WithTeleportingSource(bool destinationFull, Then then) {
 		using namespace engine;
-		using namespace engine;
 		const auto program = core::Paths::Base().parent_path() / "server" / core::Paths::Program("server");
 		if (!std::filesystem::exists(program)) SKIP("the server program was not built");
 
@@ -65,14 +64,14 @@ local function mark(name, text)
 end
 Players.PlayerAdded:Connect(function(player)
 		mark("Added", player.Name)
+		player.OnTeleport:Connect(function(state, place)
+			if state == Enum.TeleportState.InProgress then mark("Teleported", place) end
+		end)
 		task.wait(0.25)
 		TeleportService:Teleport("walk.destination", player, { Gold = 7 })
 end)
-TeleportService.Teleported:Connect(function(player, place)
-		mark("Teleported", place)
-end)
-TeleportService.TeleportInitFailed:Connect(function(player, place, message)
-		mark("Failed", message)
+TeleportService.TeleportInitFailed:Connect(function(player, result, message, place)
+		mark("Failed", `{result.Name} {place}: {message}`)
 end)
 Players.PlayerRemoving:Connect(function(player)
 		mark("Removed", player.Name)
@@ -253,9 +252,9 @@ TEST_CASE(
 			const auto refused = admit(replay, game::EncodeTeleportClaim({handoff.Token}));
 			CHECK(refused.Kind == game::PortalSessionKind::Refused);
 
-			// The client leaves the source the way a real one does, and only then is
-			// the player removed there. Nothing fires a second PlayerAdded.
-			source.Link->Disconnect(core::Clock::Seconds());
+			// This client kept its first connection. The source hears that it was
+			// claimed elsewhere and lets go of it, so nobody is in two places.
+			// Nothing fires a second PlayerAdded.
 			for (int tick = 0; tick < 600 && marks("Removed") == 0; ++tick)
 				pump();
 			CHECK(marks("Removed") == 1);
@@ -294,7 +293,10 @@ TEST_CASE("a teleport the destination refuses keeps the player and says why", "[
 				CHECK(scene::PlayerCount(store) == 1);
 				const ecs::Entity failed = store.FindFirstChild(store.FindFirstRoot("Workspace"), "Failed");
 				REQUIRE(failed != ecs::NULL_ENTITY);
-				CHECK(store.Get<scene::TextContent>(failed)->Value == "the destination is full");
+				CHECK(
+					store.Get<scene::TextContent>(failed)->Value ==
+					"GameFull walk.destination: the destination is full"
+				);
 			}));
 		}
 	);

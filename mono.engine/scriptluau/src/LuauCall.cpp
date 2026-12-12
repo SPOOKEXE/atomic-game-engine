@@ -843,6 +843,11 @@ namespace engine::script {
 				Pushed++;
 			}
 
+			void ReturnTuple(std::span<const std::string_view> values) override {
+				for (const std::string_view value : values)
+					ReturnString(value);
+			}
+
 			void ReturnBytes(std::span<const std::byte> value) override {
 				void *destination = lua_newbuffer(State, value.size());
 				if (!value.empty()) {

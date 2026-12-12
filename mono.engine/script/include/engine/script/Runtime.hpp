@@ -46,6 +46,7 @@
 #include <engine/script/Language.hpp>
 #include <engine/script/RemoteEvent.hpp>
 #include <engine/script/SourceCache.hpp>
+#include <engine/script/Teleport.hpp>
 #include <engine/script/TeleportRequest.hpp>
 #include <engine/script/Vocabulary.hpp>
 
@@ -719,20 +720,6 @@ namespace engine::script {
 		// client calls this only after matching the id to a request it sent.
 		void DeliverTeleportResult(TeleportResult result);
 
-		// Queues `TeleportService.Teleported` for the next script barrier. The
-		// host calls this once the destination server accepted the player.
-		//
-		// @param player The player handed over, still in this world.
-		// @param place  The destination place name.
-		void DeliverTeleported(ecs::Entity player, std::string place);
-
-		// Queues `TeleportService.TeleportInitFailed` for the next script barrier.
-		//
-		// @param player  The player that stayed.
-		// @param place   The destination place name.
-		// @param message Why the teleport did not happen.
-		void DeliverTeleportInitFailed(ecs::Entity player, std::string place, std::string message);
-
 		// How many gui events are waiting for the next beat.
 		//
 		// For a test and for a panel. A number that only grows is a host
@@ -910,8 +897,7 @@ namespace engine::script {
 		// Reports whether queued work allows this runtime to be discarded.
 		bool CanDiscardForWorldSwap() const {
 			return WorldSwapDiscardable && PendingGuiEvents.empty() && PendingSettingsMenuActions.empty() &&
-				   PendingTeleportResults.empty() && PendingTeleported.empty() &&
-				   PendingTeleportFailures.empty();
+				   PendingTeleportResults.empty();
 		}
 
 		// The world this runtime builds into.
@@ -1245,18 +1231,25 @@ namespace engine::script {
 		// Authority answers waiting for the next script barrier, in network order.
 		// The client admits only ids in its bounded outbox before adding one here.
 		std::vector<TeleportResult> PendingTeleportResults;
-		// Handed-over players waiting for `TeleportService.Teleported`, in order.
-		std::vector<std::pair<ecs::Entity, std::string>> PendingTeleported;
-		// A failed teleport waiting for `TeleportService.TeleportInitFailed`.
-		struct TeleportFailure {
-			// The player that stayed.
-			ecs::Entity Player;
-			// Destination place name.
-			std::string Place;
-			// Why it failed.
-			std::string Message;
-		};
-		std::vector<TeleportFailure> PendingTeleportFailures;
+		// The next `TeleportNoticeLog` sequence this runtime has not delivered.
+		// Starts at the log's end when the runtime is made.
+		uint64_t TeleportNoticeCursor = 1;
+		// Whether a script has been given any notice.
+		bool TeleportNoticesHeard = false;
+		// The notices to deliver this beat. On a client the first ones wait for a
+		// handler, because a client that a failed teleport brought back is told
+		// why before its scripts have started.
+		//
+		// @param connected Whether any teleport signal has a live handler.
+		std::vector<TeleportNotice> TakeTeleportSteps(bool connected);
+		// Whether `LocalPlayerArrivedFromTeleport` has fired.
+		bool TeleportArrivalTaken = false;
+		// The local player's join record, once, for
+		// `LocalPlayerArrivedFromTeleport`. Nothing until a handler is connected
+		// and the player and its record have both replicated.
+		//
+		// @param connected Whether the signal has a live handler.
+		std::optional<TeleportJoin> TakeTeleportArrival(bool connected);
 		// The next `scene::ParticleCollisionLog` sequence this runtime has not
 		// delivered. Zero until the first pump, which starts at the log's end
 		// so a runtime never replays collisions from before it existed.

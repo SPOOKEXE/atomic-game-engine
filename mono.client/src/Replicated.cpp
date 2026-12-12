@@ -15,7 +15,6 @@
 #include <engine/game/RootMotion.hpp>
 #include <engine/game/WeatherGround.hpp>
 #include <engine/gui/PlayerGui.hpp>
-#include <engine/gui/Registration.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/physics/Broadphase.hpp>
 #include <engine/physics/Integrate.hpp>
@@ -774,8 +773,10 @@ namespace client {
 		// exactly why the editor never showed it.
 		engine::scene::RegisterSceneClasses();
 
-		(void)engine::gui::RegisterGuiClasses();
-		(void)engine::script::ScriptClass();
+		// The interface, the scripts and what an instance document names: a
+		// teleport writes the leaving gui as one and the next replica reads it,
+		// long after the component table has sealed.
+		engine::game::RegisterGameClasses();
 
 		// Register client resources before their component ids are minted.
 		RegisterClientComponents();

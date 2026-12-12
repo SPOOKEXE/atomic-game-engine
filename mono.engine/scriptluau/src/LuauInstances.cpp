@@ -253,6 +253,7 @@ namespace engine::script {
 			{"OnMouse2Down", SignalKind::GuiMouseButton2Down},
 			{"OnMouse2Up", SignalKind::GuiMouseButton2Up},
 			{"OnParticleCollision", SignalKind::ParticleCollision},
+			{"OnTeleport", SignalKind::PlayerTeleport},
 			{"PlayerAdded", SignalKind::PlayerAdded},
 			{"PlayerRemoving", SignalKind::PlayerRemoving},
 			{"Running", SignalKind::HumanoidRunning},

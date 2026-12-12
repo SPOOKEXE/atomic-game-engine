@@ -12,6 +12,7 @@
 #include <engine/script/Instances.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/SourceCache.hpp>
+#include <engine/script/Teleport.hpp>
 #include <engine/world/Postbox.hpp>
 
 #include <algorithm>
@@ -274,6 +275,7 @@ namespace engine::script {
 			ecs::Classes::Register("RemoteEvent", instance, {});
 			ecs::Classes::Register("BindableEvent", instance, {});
 
+			RegisterTeleportClasses();
 			// --- Studio plugins ----------------------------------------------
 			//
 			// Roblox's plugin object model. Studio's plugin host builds these

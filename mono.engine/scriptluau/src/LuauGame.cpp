@@ -22,6 +22,7 @@
 #include "LuauBindings.hpp"
 
 #include <engine/core/Log.hpp>
+#include <engine/script/Teleport.hpp>
 
 #include <lualib.h>
 #include <string>
@@ -140,7 +141,10 @@ namespace engine::script {
 			// store, one set of scripts. So the mapping is the same one `game`
 			// and `workspace` already use rather than a new idea:
 			//
-			//     game.JobId -> `ecs::Store::Name()`
+			//     game.JobId -> the server world's name
+			//
+			// A client answers with the server world it mirrors, so both sides of
+			// one server agree.
 			//
 			// **This is what lets one script build four different worlds**, and
 			// `Mirrors-4-worlds.luau` is why it exists: `--worlds N` runs the
@@ -155,8 +159,19 @@ namespace engine::script {
 			if (field == "JobId") {
 				const auto &context =
 					*static_cast<LuauContext *>(lua_tolightuserdata(state, lua_upvalueindex(2)));
-				const std::string_view name = context.World->Name();
+				const std::string_view name = ServerInstanceOf(*context.World);
 				lua_pushlstring(state, name.data(), name.size());
+				return 1;
+			}
+
+			// The two halves of that name: the place a game teleports to, and
+			// the id of a reserved server, empty on a public one.
+			if (field == "PlaceId" || field == "PrivateServerId") {
+				const auto &context =
+					*static_cast<LuauContext *>(lua_tolightuserdata(state, lua_upvalueindex(2)));
+				const InstanceNameParts parts = SplitInstanceName(ServerInstanceOf(*context.World));
+				const std::string_view part = field == "PlaceId" ? parts.Place : parts.PrivateServer;
+				lua_pushlstring(state, part.empty() ? "" : part.data(), part.size());
 				return 1;
 			}
 

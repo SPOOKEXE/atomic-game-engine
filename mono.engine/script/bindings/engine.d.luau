@@ -952,6 +952,12 @@ end
 declare extern type Enum_TeleportRequestDecision extends EnumItem with
 end
 
+declare extern type Enum_TeleportResult extends EnumItem with
+end
+
+declare extern type Enum_TeleportState extends EnumItem with
+end
+
 declare extern type Enum_TensionSource extends EnumItem with
 end
 
@@ -1650,6 +1656,23 @@ declare Enum: {
 		NotProcessed: Enum_TeleportRequestDecision,
 		Denied: Enum_TeleportRequestDecision,
 		Processed: Enum_TeleportRequestDecision,
+	},
+	TeleportResult: {
+		Success: Enum_TeleportResult,
+		Failure: Enum_TeleportResult,
+		GameNotFound: Enum_TeleportResult,
+		GameEnded: Enum_TeleportResult,
+		GameFull: Enum_TeleportResult,
+		Unauthorized: Enum_TeleportResult,
+		Flooded: Enum_TeleportResult,
+		IsTeleporting: Enum_TeleportResult,
+	},
+	TeleportState: {
+		RequestedFromServer: Enum_TeleportState,
+		Started: Enum_TeleportState,
+		WaitingForServer: Enum_TeleportState,
+		Failed: Enum_TeleportState,
+		InProgress: Enum_TeleportState,
 	},
 	TensionSource: {
 		Rest: Enum_TensionSource,
@@ -3691,6 +3714,14 @@ declare extern type RemoteEvent extends Instance with
 end
 
 declare extern type BindableEvent extends Instance with
+declare extern type TeleportOptions extends Instance with
+	ReservedServerAccessCode: string
+	ServerInstanceId: string
+	ShouldReserveServer: boolean
+	function SetTeleportData(self, data: any): ()
+	function GetTeleportData(self): any
+end
+
 end
 
 declare extern type PluginGuiService extends Instance with
@@ -4732,6 +4763,9 @@ declare extern type Player extends Instance with
 	function Move(self, direction: Vector3, relativeToCamera: boolean?): ()
 	-- The local player's facing request, sent with its moves. Zero faces the walk.
 	function SetFacingDirection(self, direction: Vector3): ()
+	OnTeleport: PlayerTeleportSignal
+	-- How the player got here. Empty for one who connected directly; `Members` are the `UserId`s here of everyone who arrived together.
+	function GetJoinData(self): { SourcePlaceId: string?, SourceJobId: string?, Members: { number }?, TeleportData: any }
 end
 
 declare extern type Team extends Instance with
@@ -4783,13 +4817,14 @@ declare extern type TeleportService with
 	-- A correlated authority result, delivered at the next client script beat.
 	TeleportResult: TeleportResultSignal
 
-	-- A player was handed to the server holding the destination. The player
-	-- stays until its client disconnects, when `PlayerRemoving` fires.
-	Teleported: TeleportedSignal
-
-	-- A teleport to another server did not happen: the destination refused or
-	-- never answered. The player is still here.
+	-- A teleport did not happen: the destination does not exist, refused or
+	-- never answered. The player is still here. `options` is the call's
+	-- `TeleportOptions`, for a retry.
 	TeleportInitFailed: TeleportInitFailedSignal
+
+	-- This client's player got here by teleport. Fires once, and also for a
+	-- handler connected after the arrival.
+	LocalPlayerArrivedFromTeleport: TeleportArrivedSignal
 
 	-- The authority request a client made. The server chooses whether it was
 	-- handled, and only `Processed` makes the player leave this world.
@@ -4797,25 +4832,63 @@ declare extern type TeleportService with
 		Player: Instance,
 		Place: string,
 		Data: any,
+		SpawnName: string,
+		ServerInstanceId: string,
 	}) -> {
 		Decision: Enum_TeleportRequestDecision,
 		Message: string?,
 	})?
 
-	-- Sends a player to another world, with an optional payload. Nothing
-	-- crosses but a name and the data, and the destination rebuilds them. In
-	-- this process the player is removed by the call; a place on another
-	-- server keeps the player here until its client has moved and left.
-	function Teleport(self, placeName: string, player: Instance, data: any?): ()
+	-- Moves one player to another place. Nothing crosses but a name and the
+	-- data, and the destination rebuilds them. The player stays here until the
+	-- destination has it, so a failed teleport costs nothing.
+	--
+	-- On a client the player defaults to `LocalPlayer`, and the call asks the
+	-- server's `TeleportRequested` rather than moving anybody.
+	function Teleport(self, place: string, player: Instance?, data: any?, loadingGui: Instance?): ()
 
-	-- What arrived with this client's player, or nil. Nil on a server, where
-	-- there is no local player to have arrived.
+	-- Moves 1 to 50 players to one server, all together or not at all. Server
+	-- only, like every call below that takes a list.
+	function TeleportAsync(self, place: string, players: { Instance }, options: TeleportOptions?): {
+		PrivateServerId: string,
+		ReservedServerAccessCode: string,
+	}
+
+	-- Moves a party to one server and returns that server's `game.JobId`.
+	function TeleportPartyAsync(self, place: string, players: { Instance }, data: any?, loadingGui: Instance?): string
+
+	-- Moves one player to the server whose `game.JobId` is `instanceId`.
+	function TeleportToPlaceInstance(
+		self, place: string, instanceId: string, player: Instance?, spawnName: string?, data: any?, loadingGui: Instance?
+	): ()
+
+	-- Moves a group to the reserved server `accessCode` admits to.
+	function TeleportToPrivateServer(
+		self, place: string, accessCode: string, players: { Instance }, spawnName: string?, data: any?, loadingGui: Instance?
+	): ()
+
+	-- Moves one player to the `SpawnLocation` of that name in another place.
+	function TeleportToSpawnByName(
+		self, place: string, spawnName: string, player: Instance?, data: any?, loadingGui: Instance?
+	): ()
+
+	-- A new private server's access code and its `game.PrivateServerId`. The
+	-- server starts when the first group is sent to it.
+	function ReserveServerAsync(self, place: string): (string, string)
+	function ReserveServer(self, place: string): (string, string)
+
+	-- The data this client's player arrived with, or nil. Nil on a server:
+	-- `Player:GetJoinData()` is its call.
 	function GetLocalPlayerTeleportData(self): any
 
-	-- What arrived with this player, or nil for one that walked in the front
-	-- door. The server's half of the call above: the authority decides where an
-	-- arriving character stands and needs to see what the sender wrote.
-	function GetTeleportData(self, player: Instance): any
+	-- The client's gui for the trip: what to show while leaving, and what came
+	-- along on arrival.
+	function SetTeleportGui(self, gui: Instance?): ()
+	function GetArrivingTeleportGui(self): Instance?
+
+	-- Values this client keeps across every teleport until it quits.
+	function SetTeleportSetting(self, name: string, value: any): ()
+	function GetTeleportSetting(self, name: string): any
 end
 
 declare extern type TeleportResultSignal with
@@ -4827,14 +4900,24 @@ declare extern type TeleportResultSignal with
 	): RBXScriptConnection
 end
 
-declare extern type TeleportedSignal with
-	function Connect(self, handler: (player: Instance, place: string) -> ()): RBXScriptConnection
-	function Once(self, handler: (player: Instance, place: string) -> ()): RBXScriptConnection
+declare extern type TeleportInitFailedSignal with
+	function Connect(self, handler: (
+		player: Instance, result: Enum_TeleportResult, message: string, place: string, options: TeleportOptions?
+	) -> ()): RBXScriptConnection
+	function Once(self, handler: (
+		player: Instance, result: Enum_TeleportResult, message: string, place: string, options: TeleportOptions?
+	) -> ()): RBXScriptConnection
 end
 
-declare extern type TeleportInitFailedSignal with
-	function Connect(self, handler: (player: Instance, place: string, message: string) -> ()): RBXScriptConnection
-	function Once(self, handler: (player: Instance, place: string, message: string) -> ()): RBXScriptConnection
+declare extern type TeleportArrivedSignal with
+	function Connect(self, handler: (loadingGui: Instance?, data: any) -> ()): RBXScriptConnection
+	function Once(self, handler: (loadingGui: Instance?, data: any) -> ()): RBXScriptConnection
+end
+
+-- `Player.OnTeleport`, on the server and on that player's own client.
+declare extern type PlayerTeleportSignal with
+	function Connect(self, handler: (state: Enum_TeleportState, place: string, spawnName: string) -> ()): RBXScriptConnection
+	function Once(self, handler: (state: Enum_TeleportState, place: string, spawnName: string) -> ()): RBXScriptConnection
 end
 
 -- One channel's arrivals. `OpenChannel` hands one back per channel, so two
@@ -6265,6 +6348,7 @@ type CreatableInstances = {
 	ModuleScript: ModuleScript,
 	RemoteEvent: RemoteEvent,
 	BindableEvent: BindableEvent,
+	TeleportOptions: TeleportOptions,
 	ParticleEmitter: ParticleEmitter,
 	Beam: Beam,
 	Trail: Trail,
@@ -6332,6 +6416,8 @@ type CreatableInstances = {
 type DataModel = {
 	Workspace: Workspace,
 	JobId: string,
+	PlaceId: string,
+	PrivateServerId: string,
 	GetService: <T>(self: DataModel, service: keyof<Services> & T) -> index<Services, T>,
 }
 

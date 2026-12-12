@@ -681,6 +681,8 @@ declare namespace Enum {
 	interface SurfaceEffect extends EnumItem { readonly __enum: "SurfaceEffect"; }
 	interface SurfaceSizingMode extends EnumItem { readonly __enum: "SurfaceSizingMode"; }
 	interface TeleportRequestDecision extends EnumItem { readonly __enum: "TeleportRequestDecision"; }
+	interface TeleportResult extends EnumItem { readonly __enum: "TeleportResult"; }
+	interface TeleportState extends EnumItem { readonly __enum: "TeleportState"; }
 	interface TensionSource extends EnumItem { readonly __enum: "TensionSource"; }
 	interface TextDirection extends EnumItem { readonly __enum: "TextDirection"; }
 	interface TextTruncate extends EnumItem { readonly __enum: "TextTruncate"; }
@@ -1334,6 +1336,23 @@ declare namespace Enum {
 		readonly NotProcessed: TeleportRequestDecision;
 		readonly Denied: TeleportRequestDecision;
 		readonly Processed: TeleportRequestDecision;
+	};
+	const TeleportResult: {
+		readonly Success: TeleportResult;
+		readonly Failure: TeleportResult;
+		readonly GameNotFound: TeleportResult;
+		readonly GameEnded: TeleportResult;
+		readonly GameFull: TeleportResult;
+		readonly Unauthorized: TeleportResult;
+		readonly Flooded: TeleportResult;
+		readonly IsTeleporting: TeleportResult;
+	};
+	const TeleportState: {
+		readonly RequestedFromServer: TeleportState;
+		readonly Started: TeleportState;
+		readonly WaitingForServer: TeleportState;
+		readonly Failed: TeleportState;
+		readonly InProgress: TeleportState;
 	};
 	const TensionSource: {
 		readonly Rest: TensionSource;
@@ -3376,6 +3395,14 @@ declare interface RemoteEvent extends Instance {
 }
 
 declare interface BindableEvent extends Instance {
+declare interface TeleportOptions extends Instance {
+	ReservedServerAccessCode: string;
+	ServerInstanceId: string;
+	ShouldReserveServer: boolean;
+	SetTeleportData(data: unknown): void;
+	GetTeleportData(): unknown;
+}
+
 }
 
 declare interface PluginGuiService extends Instance {
@@ -4343,6 +4370,8 @@ declare interface Player extends Instance {
 	SetActiveCharacter(character?: Model | null): boolean;
 	Move(direction: Vector3, relativeToCamera?: boolean): void;
 	SetFacingDirection(direction: Vector3): void;
+	readonly OnTeleport: PlayerTeleportSignal;
+	GetJoinData(): { SourcePlaceId?: string; SourceJobId?: string; Members?: number[]; TeleportData?: unknown };
 }
 
 declare interface Team extends Instance {
@@ -4410,11 +4439,11 @@ declare interface TeleportService {
 	/** A correlated authority result, delivered at the next client script beat. */
 	readonly TeleportResult: TeleportResultSignal;
 
-	/** A player was handed to the server holding the destination; it stays until its client leaves. */
-	readonly Teleported: TeleportedSignal;
-
-	/** A teleport to another server did not happen; the player is still here. */
+	/** A teleport did not happen; the player is still here. `options` is the call's, for a retry. */
 	readonly TeleportInitFailed: TeleportInitFailedSignal;
+
+	/** This client's player got here by teleport. Fires once, for a late handler too. */
+	readonly LocalPlayerArrivedFromTeleport: TeleportArrivedSignal;
 
 	// The ProcessReceipt-style authority hook. Only `Processed` permits the
 	// server to move the assigned player; `Message` travels back to the client.
@@ -4422,16 +4451,55 @@ declare interface TeleportService {
 		Player: Instance;
 		Place: string;
 		Data: unknown;
+		SpawnName: string;
+		ServerInstanceId: string;
 	}) => {
 		Decision: Enum.TeleportRequestDecision;
 		Message?: string;
 	}) | null;
 
-	Teleport(placeName: string, player: Instance, data?: unknown): void;
+	/** Moves one player. On a client the player defaults to `LocalPlayer` and the server decides. */
+	Teleport(place: string, player?: Instance | null, data?: unknown, loadingGui?: Instance | null): void;
+
+	/** Moves 1 to 50 players to one server, together or not at all. Server only. */
+	TeleportAsync(place: string, players: Instance[], options?: TeleportOptions | null): {
+		PrivateServerId: string;
+		ReservedServerAccessCode: string;
+	};
+
+	/** Moves a party to one server and returns that server's `game.JobId`. */
+	TeleportPartyAsync(place: string, players: Instance[], data?: unknown, loadingGui?: Instance | null): string;
+
+	/** Moves one player to the server whose `game.JobId` is `instanceId`. */
+	TeleportToPlaceInstance(
+		place: string, instanceId: string, player?: Instance | null, spawnName?: string | null,
+		data?: unknown, loadingGui?: Instance | null
+	): void;
+
+	/** Moves a group to the reserved server `accessCode` admits to. */
+	TeleportToPrivateServer(
+		place: string, accessCode: string, players: Instance[], spawnName?: string | null,
+		data?: unknown, loadingGui?: Instance | null
+	): void;
+
+	/** Moves one player to the `SpawnLocation` of that name in another place. */
+	TeleportToSpawnByName(
+		place: string, spawnName: string, player?: Instance | null, data?: unknown, loadingGui?: Instance | null
+	): void;
+
+	/** `[accessCode, privateServerId]` of a new private server, which starts on first use. */
+	ReserveServerAsync(place: string): [string, string];
+	ReserveServer(place: string): [string, string];
+
+	/** The data this client's player arrived with, or null. */
 	GetLocalPlayerTeleportData(): unknown;
 
-	/** What arrived with this player, or nil for one that walked in the front door. */
-	GetTeleportData(player: Instance): unknown;
+	SetTeleportGui(gui: Instance | null): void;
+	GetArrivingTeleportGui(): Instance | null;
+
+	/** Values this client keeps across every teleport until it quits. */
+	SetTeleportSetting(name: string, value: unknown): void;
+	GetTeleportSetting(name: string): unknown;
 }
 
 declare interface TeleportResultSignal {
@@ -4439,14 +4507,20 @@ declare interface TeleportResultSignal {
 	Once(handler: (id: number, decision: Enum.TeleportRequestDecision, message: string) => void): RBXScriptConnection;
 }
 
-declare interface TeleportedSignal {
-	Connect(handler: (player: Instance, place: string) => void): RBXScriptConnection;
-	Once(handler: (player: Instance, place: string) => void): RBXScriptConnection;
+declare interface TeleportInitFailedSignal {
+	Connect(handler: (player: Instance, result: Enum.TeleportResult, message: string, place: string, options: TeleportOptions | null) => void): RBXScriptConnection;
+	Once(handler: (player: Instance, result: Enum.TeleportResult, message: string, place: string, options: TeleportOptions | null) => void): RBXScriptConnection;
 }
 
-declare interface TeleportInitFailedSignal {
-	Connect(handler: (player: Instance, place: string, message: string) => void): RBXScriptConnection;
-	Once(handler: (player: Instance, place: string, message: string) => void): RBXScriptConnection;
+declare interface TeleportArrivedSignal {
+	Connect(handler: (loadingGui: Instance | null, data: unknown) => void): RBXScriptConnection;
+	Once(handler: (loadingGui: Instance | null, data: unknown) => void): RBXScriptConnection;
+}
+
+/** `Player.OnTeleport`, on the server and on that player's own client. */
+declare interface PlayerTeleportSignal {
+	Connect(handler: (state: Enum.TeleportState, place: string, spawnName: string) => void): RBXScriptConnection;
+	Once(handler: (state: Enum.TeleportState, place: string, spawnName: string) => void): RBXScriptConnection;
 }
 
 declare interface MemoryStoreService {
@@ -5577,6 +5651,8 @@ declare const task: {
 
 declare const game: {
 	readonly JobId: string;
+	readonly PlaceId: string;
+	readonly PrivateServerId: string;
 	GetService: {
 		(service: "Workspace"): Workspace;
 		(service: "Lighting"): Lighting;
@@ -5730,6 +5806,7 @@ declare const Instance: {
 		(className: "ModuleScript", parent?: Instance): ModuleScript;
 		(className: "RemoteEvent", parent?: Instance): RemoteEvent;
 		(className: "BindableEvent", parent?: Instance): BindableEvent;
+		(className: "TeleportOptions", parent?: Instance): TeleportOptions;
 		(className: "ParticleEmitter", parent?: Instance): ParticleEmitter;
 		(className: "Beam", parent?: Instance): Beam;
 		(className: "Trail", parent?: Instance): Trail;

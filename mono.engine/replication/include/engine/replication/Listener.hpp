@@ -291,6 +291,14 @@ namespace engine::replication {
 		// Drops what a game has applied.
 		void ClearInputs();
 
+		// Ends one client's session, telling it and the `OnDropped` handler.
+		//
+		// Not to be called from a handler: the peer is gone on return.
+		//
+		// @param client     The client. One already gone is ignored.
+		// @param nowSeconds The current time.
+		void Disconnect(ClientId client, double nowSeconds);
+
 		// Applies the state every client sent for the entities it owns.
 		//
 		// **A host calls this once per tick, before its simulation runs.** What

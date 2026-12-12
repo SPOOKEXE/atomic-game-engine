@@ -6,6 +6,7 @@
 #include <engine/core/Log.hpp>
 #include <engine/core/Paths.hpp>
 #include <engine/scene/AuthoredAffordance.hpp>
+#include <engine/scene/Services.hpp>
 #include <engine/scene/Tagging.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
 #include <engine/script/AffordanceService.hpp>
@@ -921,28 +922,53 @@ namespace engine::script {
 					JS_FreeValue(Context, argument);
 				}
 			}
-			std::vector<std::pair<ecs::Entity, std::string>> teleported;
-			teleported.swap(PendingTeleported);
-			for (const auto &[player, place] : teleported) {
-				JSValue arguments[2];
-				arguments[0] = MakeJsInstance(Context, player);
-				arguments[1] = JS_NewStringLen(Context, place.data(), place.size());
-				note(FireJsSignal(Context, SignalKind::Teleported, ecs::NULL_ENTITY, 2, arguments));
-				for (JSValue &argument : arguments) {
+			const auto fire = [&](SignalKind kind, ecs::Entity subject, std::span<JSValue> arguments) {
+				note(
+					FireJsSignal(Context, kind, subject, static_cast<int>(arguments.size()), arguments.data())
+				);
+				for (JSValue &argument : arguments)
 					JS_FreeValue(Context, argument);
-				}
+			};
+			const auto text = [&](const std::string &value) {
+				return JS_NewStringLen(Context, value.data(), value.size());
+			};
+			const auto *viewer = Store.Resource<scene::LocalPlayer>();
+			const SignalTable &signals = JsOf(Context).Signals;
+			const bool listening =
+				signals.Count(SignalKind::TeleportInitFailed, ecs::NULL_ENTITY) != 0 ||
+				(viewer != nullptr && signals.Count(SignalKind::PlayerTeleport, viewer->Instance) != 0);
+			for (const TeleportNotice &notice : TakeTeleportSteps(listening)) {
+				JSValue step[] = {
+					MakeJsEnumItem(
+						Context, core::Name("TeleportState"), core::Name(TeleportStateName(notice.State))
+					),
+					text(notice.Place),
+					text(notice.Spawn),
+				};
+				fire(SignalKind::PlayerTeleport, notice.Player, step);
+				if (notice.State != TeleportState::Failed) continue;
+				JSValue failure[] = {
+					MakeJsInstance(Context, notice.Player),
+					MakeJsEnumItem(
+						Context, core::Name("TeleportResult"), core::Name(TeleportOutcomeName(notice.Outcome))
+					),
+					text(notice.Message),
+					text(notice.Place),
+					MakeJsInstance(Context, Store.Alive(notice.Options) ? notice.Options : ecs::NULL_ENTITY),
+				};
+				fire(SignalKind::TeleportInitFailed, ecs::NULL_ENTITY, failure);
 			}
-			std::vector<TeleportFailure> failures;
-			failures.swap(PendingTeleportFailures);
-			for (const auto &failure : failures) {
-				JSValue arguments[3];
-				arguments[0] = MakeJsInstance(Context, failure.Player);
-				arguments[1] = JS_NewStringLen(Context, failure.Place.data(), failure.Place.size());
-				arguments[2] = JS_NewStringLen(Context, failure.Message.data(), failure.Message.size());
-				note(FireJsSignal(Context, SignalKind::TeleportInitFailed, ecs::NULL_ENTITY, 3, arguments));
-				for (JSValue &argument : arguments) {
-					JS_FreeValue(Context, argument);
-				}
+			const bool awaited =
+				JsOf(Context).Signals.Count(SignalKind::LocalPlayerArrivedFromTeleport, ecs::NULL_ENTITY) !=
+				0;
+			if (const auto join = TakeTeleportArrival(awaited); join.has_value()) {
+				const auto *baggage = Store.Resource<TeleportBaggage>();
+				const ecs::Entity gui = baggage == nullptr ? ecs::NULL_ENTITY : baggage->ArrivedGui;
+				JSValue arrival[] = {
+					MakeJsInstance(Context, Store.Alive(gui) ? gui : ecs::NULL_ENTITY),
+					FromScriptValue(Context, join->Data),
+				};
+				fire(SignalKind::LocalPlayerArrivedFromTeleport, ecs::NULL_ENTITY, arrival);
 			}
 		}
 

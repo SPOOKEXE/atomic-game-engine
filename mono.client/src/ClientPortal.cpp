@@ -733,14 +733,16 @@ namespace client {
 		// the next dial gets the person's own back.
 		if (Home) Settings.ServerKey = Home->ServerKey;
 		Home.reset();
+		Teleport.Cancel();
+		PlayerOwed = false;
 		ReleaseSession();
+		Luggage = {};
 	}
 
 	void Client::ReleaseSession() {
 		using namespace engine;
 		ReconnectAt = 0.0;
 		PendingHandoff.reset();
-		TeleportToken.clear();
 		if (Connection == nullptr && !Replicated.IsValid() && !PortalNext && !PortalApproach &&
 			!PortalPrevious)
 			return;
@@ -779,6 +781,14 @@ namespace client {
 
 		const world::WorldId replica = Replicated;
 		Replicated = {};
+		// A replica that never joined has no luggage, and what the client carried
+		// into it is still packed.
+		if (replica.IsValid() && ReportedJoin)
+			Universe_->Enter(replica, [this](ecs::Store &store) {
+				Luggage = game::PackTeleportLuggage(store);
+			});
+		// Only a teleport has an arrival to show the gui at.
+		if (!Teleport.Active()) Luggage.Gui.clear();
 		if (Rendered == replica) Rendered = Simulated.empty() ? world::WorldId{} : Simulated.front();
 		std::erase_if(PendingReplicaLanguages, [replica](const auto &pending) {
 			return pending.World == replica;
@@ -789,6 +799,7 @@ namespace client {
 		ReportedJoin = false;
 		ReportedAdmission = false;
 		FreshAdmissionSent = false;
+		AdmissionRefused = false;
 		InitialPortalViewsReady = false;
 		NetworkSampled = false;
 		CapturedReadyDestinations.clear();
@@ -821,6 +832,15 @@ namespace client {
 		Settings.ServerKey = Home->ServerKey;
 		ReconnectsLeft = Settings.ReconnectAttempts;
 		ReconnectAt = nowSeconds;
+	}
+
+	void Client::PlanRedial(double nowSeconds) {
+		if (ReconnectsLeft <= 0) {
+			GoHome(nowSeconds);
+			return;
+		}
+		ReconnectsLeft--;
+		ReconnectAt = nowSeconds + 1.0;
 	}
 
 	void Client::DropPortalReplica(engine::world::WorldId world) {
@@ -1378,6 +1398,13 @@ namespace client {
 		// A redial must expect this server's key, not the one it was reached from.
 		Settings.ServerKey = next.Offer.Identity.ToHex();
 		Replicated = next.World;
+		// Teleport settings last as long as the client, and this is a new store.
+		game::TeleportLuggage settings;
+		Universe_->Enter(previous, [&](ecs::Store &store) { settings = game::PackTeleportLuggage(store); });
+		settings.Gui.clear();
+		Universe_->Enter(Replicated, [&](ecs::Store &store) {
+			game::UnpackTeleportLuggage(store, settings);
+		});
 		ReportedJoin = true;
 		ReportedAdmission = true;
 		FreshAdmissionSent = true;

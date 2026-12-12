@@ -385,6 +385,14 @@ namespace studio {
 		// as `Player_`.
 		std::vector<engine::scene::ToolActivationRequest> ToolUses_;
 
+		// The replica's teleport requests, and the answers and progress reports
+		// coming back, framed by `game/TeleportFollow.hpp` as a socket would
+		// carry them.
+		std::vector<std::vector<std::byte>> TeleportRequests_;
+		std::vector<std::vector<std::byte>> TeleportInbox_;
+		// How far into the authority's teleport log this client has been told.
+		uint64_t TeleportCursor_ = 1;
+
 		// The player this client was given, in the authority's world.
 		engine::ecs::Entity Player_;
 

@@ -11,6 +11,7 @@
 #include <engine/script/Datatypes.hpp>
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/SourceCache.hpp>
+#include <engine/script/Teleport.hpp>
 #include <engine/world/Postbox.hpp>
 
 #include <algorithm>
@@ -1347,6 +1348,22 @@ namespace engine::script {
 			return array;
 		}
 
+		JSValue TextOf(JSContext *context, std::string_view text) {
+			return JS_NewStringLen(context, text.empty() ? "" : text.data(), text.size());
+		}
+
+		JSValue GameJobId(JSContext *context, JSValueConst) {
+			return TextOf(context, ServerInstanceOf(*JsOf(context).World));
+		}
+
+		JSValue GamePlaceId(JSContext *context, JSValueConst) {
+			return TextOf(context, SplitInstanceName(ServerInstanceOf(*JsOf(context).World)).Place);
+		}
+
+		JSValue GamePrivateServerId(JSContext *context, JSValueConst) {
+			return TextOf(context, SplitInstanceName(ServerInstanceOf(*JsOf(context).World)).PrivateServer);
+		}
+
 		JSValue GetService(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
 			if (argc < 1) {
 				return JS_ThrowTypeError(context, "GetService needs a name");
@@ -2491,16 +2508,15 @@ namespace engine::script {
 				context, table, "GetService", JS_NewCFunction(context, GetService, "GetService", 1)
 			);
 
-			// Which world this script is standing on - see the Luau side for
-			// why a world's name is what `JobId` answers with. A plain string
-			// property rather than a getter, because the name is fixed for the
-			// life of the world and a getter would imply otherwise.
-			{
-				const std::string_view name = JsOf(context).World->Name();
-				JS_SetPropertyStr(
-					context, table, "JobId", JS_NewStringLen(context, name.data(), name.size())
-				);
-			}
+			// Which server this script is standing on - see the Luau side for why
+			// a world's name is what `JobId` answers with. Getters, because a
+			// client learns the name of the world it mirrors when it is admitted.
+			static const JSCFunctionListEntry identity[] = {
+				JS_CGETSET_DEF("JobId", GameJobId, nullptr),
+				JS_CGETSET_DEF("PlaceId", GamePlaceId, nullptr),
+				JS_CGETSET_DEF("PrivateServerId", GamePrivateServerId, nullptr),
+			};
+			JS_SetPropertyFunctionList(context, table, identity, 3);
 
 			JS_SetPropertyStr(context, global, "game", table);
 		}

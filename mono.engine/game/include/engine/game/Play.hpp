@@ -36,6 +36,7 @@
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/script/PortalTransfer.hpp>
+#include <engine/script/Teleport.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -121,6 +122,9 @@ namespace engine::game {
 		// Client to host: my character used or stopped using the tool it holds.
 		// `game/ToolActivation.hpp`.
 		ToolActivation = 15,
+
+		// Host to client: one step of your player's teleport.
+		TeleportNotice = 16,
 	};
 
 	// Handles belong to this connection's replicated world, never to the previous
@@ -170,6 +174,10 @@ namespace engine::game {
 		std::string Place;
 		// Opaque client payload copied unchanged to the destination place.
 		std::vector<std::byte> Data;
+		// The `SpawnLocation` to arrive on, or empty.
+		std::string Spawn;
+		// The server instance to join, or empty for the place's public one.
+		std::string Instance;
 	};
 
 	// The server's answer to one teleport request.
@@ -370,6 +378,8 @@ namespace engine::game {
 		// answer, where `Port` and `Identity` are then empty; a client is never
 		// sent one.
 		std::string Refusal;
+		// `Refusal` as an outcome a script can branch on. `Success` without one.
+		script::TeleportOutcome Outcome = script::TeleportOutcome::Success;
 	};
 
 	// The claim a client presents to the destination after it is admitted.
@@ -387,5 +397,14 @@ namespace engine::game {
 	bool DecodeTeleportHandoff(std::span<const std::byte> bytes, TeleportHandoff &out);
 	std::vector<std::byte> EncodeTeleportClaim(const TeleportClaim &claim);
 	bool DecodeTeleportClaim(std::span<const std::byte> bytes, TeleportClaim &out);
+	//@}
+
+	// Packs and unpacks one step of a client's teleport. The message is about
+	// the receiving client's own player, so it names none, and the decoder
+	// leaves `Player`, `Options` and `Sequence` at their defaults. It refuses an
+	// unknown tag, state or outcome, an oversized field and trailing bytes.
+	//@{
+	std::vector<std::byte> EncodeTeleportNotice(const script::TeleportNotice &notice);
+	bool DecodeTeleportNotice(std::span<const std::byte> bytes, script::TeleportNotice &out);
 	//@}
 }

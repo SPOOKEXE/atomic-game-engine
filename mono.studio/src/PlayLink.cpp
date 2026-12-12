@@ -4,6 +4,7 @@
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/Play.hpp>
+#include <engine/game/TeleportFollow.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/physics/WorkBudget.hpp>
 #include <engine/replication/Defaults.hpp>
@@ -294,6 +295,7 @@ namespace studio {
 		// studio pass follows.
 		universe.Enter(authority, [this, label, adopt](Store &store) {
 			engine::scene::ClientVisibilityCache::Observe(store);
+			TeleportCursor_ = engine::script::NextTeleportNotice(store);
 			// **An adopted player is already in the world with a body.** A
 			// teleport rebuilt them there from the arriving payload; admitting a
 			// second would put the same person in twice, which is the one thing
@@ -637,6 +639,10 @@ namespace studio {
 							link->ChatSends_.push_back(std::move(send));
 						for (const auto &use : engine::scene::TakeToolActivationOutbox(store))
 							link->ToolUses_.push_back(use);
+						engine::game::SubmitTeleportRequests(store, [link](std::span<const std::byte> bytes) {
+							link->TeleportRequests_.emplace_back(bytes.begin(), bytes.end());
+							return true;
+						});
 						const uint64_t tick = store.Time().Tick;
 						if (tick == link->MoveReadTick_) return;
 						link->MoveReadTick_ = tick;
@@ -716,6 +722,18 @@ namespace studio {
 						for (const auto &use : link->ToolUses_)
 							(void)engine::scene::AcceptToolActivation(store, link->Player_, use);
 						link->ToolUses_.clear();
+						for (const auto &request : link->TeleportRequests_)
+							if (auto reply = engine::game::AnswerTeleportRequest(
+									runtimeOf ? runtimeOf(link->Authority_) : nullptr,
+									store,
+									link->Player_,
+									request
+								))
+								link->TeleportInbox_.push_back(std::move(*reply));
+						link->TeleportRequests_.clear();
+						for (auto &[player, notice] :
+							 engine::game::TeleportNoticeMessages(store, link->TeleportCursor_))
+							if (player == link->Player_) link->TeleportInbox_.push_back(std::move(notice));
 						engine::script::DeliverTextChat(
 							store, link->Player_, [link](const engine::script::TextChatMessage &message) {
 								link->ChatInbox_.push_back(message);
@@ -788,6 +806,10 @@ namespace studio {
 					for (auto &message : link.ChatInbox_)
 						engine::script::AcceptTextChatMessage(store, std::move(message));
 					link.ChatInbox_.clear();
+					const auto replicaRuntime = link.ReplicaRuntime_.lock();
+					for (const auto &message : link.TeleportInbox_)
+						(void)engine::game::AcceptTeleportMessage(replicaRuntime.get(), store, message);
+					link.TeleportInbox_.clear();
 					// Out of view on the authority, so out of this world too.
 					client::ForgetReplicatedRows(store, link.Client.Forgotten());
 					link.Client.ClearForgotten();
@@ -928,5 +950,7 @@ namespace studio {
 		ChatSends_.clear();
 		ToolUses_.clear();
 		ChatInbox_.clear();
+		TeleportRequests_.clear();
+		TeleportInbox_.clear();
 	}
 }

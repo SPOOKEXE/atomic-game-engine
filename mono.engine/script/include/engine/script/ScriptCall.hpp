@@ -644,6 +644,10 @@ namespace engine::script {
 		// truncate at the first one.
 		virtual void ReturnString(std::string_view value) = 0;
 
+		// Several strings returned side by side: Luau's multiple returns, and one
+		// array to destructure in JavaScript, which has no such thing.
+		virtual void ReturnTuple(std::span<const std::string_view> values) = 0;
+
 		// A fresh VM-owned byte buffer, copied from neutral storage.
 		virtual void ReturnBytes(std::span<const std::byte> value) = 0;
 
@@ -928,4 +932,8 @@ namespace engine::script {
 	// @return The gui-facing rows.
 	// @since v0.18
 	std::span<const InstanceMethod> GuiInstanceMethods();
+
+	// The rows `TeleportService.cpp` contributes: `Player:GetJoinData` and the
+	// `TeleportOptions` pair.
+	std::span<const InstanceMethod> TeleportInstanceMethods();
 }

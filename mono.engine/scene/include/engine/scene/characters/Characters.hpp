@@ -39,6 +39,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -643,6 +644,12 @@ namespace engine::scene {
 	// @return Where to stand them.
 	// @since v0.15
 	core::CFrame FindSpawn(const ecs::Store &store, ecs::Entity player);
+
+	// Where a player stands on the first enabled spawn called `name`, whichever
+	// side owns it, or nothing when there is none. For
+	// `TeleportService:TeleportToSpawnByName`; the caller falls back to
+	// `FindSpawn`.
+	std::optional<core::CFrame> FindSpawnNamed(const ecs::Store &store, std::string_view name);
 
 	// The spawn `FindSpawn` would stand somebody on, by the same rules.
 	//

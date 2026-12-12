@@ -27,6 +27,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -1044,6 +1045,18 @@ namespace engine::scene {
 			});
 			return CFrame(Vector3{0.0f, top, 0.0f});
 		}
+
+		// **The top face, so a character stands on the pad rather than in it.**
+		// A spawn with no `Bounds` is a bare point in space and is taken as it
+		// is, which is what an `Attachment` used as a spawn would be. Nothing for
+		// a pad with no placement.
+		std::optional<CFrame> TopOfSpawn(const ecs::Store &store, ecs::Entity spawn) {
+			const Transform *placement = store.Get<Transform>(spawn);
+			if (placement == nullptr) return std::nullopt;
+			const Bounds *bounds = store.Get<Bounds>(spawn);
+			const float lift = bounds == nullptr ? 0.0f : bounds->HalfExtent.Y;
+			return placement->Frame * CFrame(Vector3{0.0f, lift, 0.0f});
+		}
 	}
 
 	ecs::Entity SpawnFor(const ecs::Store &store, ecs::Entity player) {
@@ -1145,20 +1158,28 @@ namespace engine::scene {
 			return AboveOrigin(store, workspace);
 		}
 
-		const Transform *placement = store.Get<Transform>(spawn);
-		if (placement == nullptr) {
+		const std::optional<CFrame> top = TopOfSpawn(store, spawn);
+		if (!top.has_value()) {
 			ENGINE_WARN(
 				"the chosen spawn has no Transform; spawning on the highest part over the world origin"
 			);
 			return AboveOrigin(store, workspace);
 		}
+		return *top;
+	}
 
-		// **The top face, so a character stands on the pad rather than in it.**
-		// A spawn with no `Bounds` is a bare point in space and is taken as it
-		// is, which is what an `Attachment` used as a spawn would be.
-		const Bounds *bounds = store.Get<Bounds>(spawn);
-		const float lift = bounds == nullptr ? 0.0f : bounds->HalfExtent.Y;
-		return placement->Frame * CFrame(Vector3{0.0f, lift, 0.0f});
+	std::optional<CFrame> FindSpawnNamed(const ecs::Store &store, std::string_view name) {
+		const ecs::Entity workspace = WorkspaceOf(store);
+		if (name.empty() || workspace == ecs::NULL_ENTITY) return std::nullopt;
+		std::optional<CFrame> found;
+		store.EachDescendant(workspace, [&](ecs::Entity candidate) {
+			if (found.has_value() || !IsSpawn(store, candidate) ||
+				store.InstanceNameOf(candidate).Text() != name)
+				return;
+			const SpawnLocation *pad = store.Get<SpawnLocation>(candidate);
+			if (pad == nullptr || pad->Enabled) found = TopOfSpawn(store, candidate);
+		});
+		return found;
 	}
 
 	namespace {

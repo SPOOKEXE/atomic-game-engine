@@ -1680,20 +1680,43 @@ namespace engine::script {
 				lua_pushlstring(State, result.Message.data(), result.Message.size());
 				note(FireSignal(State, SignalKind::TeleportResult, ecs::NULL_ENTITY, 3));
 			}
-			std::vector<std::pair<ecs::Entity, std::string>> teleported;
-			teleported.swap(PendingTeleported);
-			for (const auto &[player, place] : teleported) {
-				PushInstanceValue(State, player);
-				lua_pushlstring(State, place.data(), place.size());
-				note(FireSignal(State, SignalKind::Teleported, ecs::NULL_ENTITY, 2));
+			// An instance that may be missing reaches a handler as nil.
+			const auto pushLive = [&](ecs::Entity instance) {
+				if (Store.Alive(instance)) {
+					PushInstanceValue(State, instance);
+				} else {
+					lua_pushnil(State);
+				}
+			};
+			const auto *viewer = Store.Resource<scene::LocalPlayer>();
+			const SignalTable &signals = ContextOf(State).Signals;
+			const bool listening =
+				signals.Count(SignalKind::TeleportInitFailed, ecs::NULL_ENTITY) != 0 ||
+				(viewer != nullptr && signals.Count(SignalKind::PlayerTeleport, viewer->Instance) != 0);
+			for (const TeleportNotice &notice : TakeTeleportSteps(listening)) {
+				PushEnumItem(State, core::Name("TeleportState"), core::Name(TeleportStateName(notice.State)));
+				lua_pushlstring(State, notice.Place.data(), notice.Place.size());
+				lua_pushlstring(State, notice.Spawn.data(), notice.Spawn.size());
+				note(FireSignal(State, SignalKind::PlayerTeleport, notice.Player, 3));
+				if (notice.State != TeleportState::Failed) continue;
+				PushInstanceValue(State, notice.Player);
+				PushEnumItem(
+					State, core::Name("TeleportResult"), core::Name(TeleportOutcomeName(notice.Outcome))
+				);
+				lua_pushlstring(State, notice.Message.data(), notice.Message.size());
+				lua_pushlstring(State, notice.Place.data(), notice.Place.size());
+				pushLive(notice.Options);
+				note(FireSignal(State, SignalKind::TeleportInitFailed, ecs::NULL_ENTITY, 5));
 			}
-			std::vector<TeleportFailure> failures;
-			failures.swap(PendingTeleportFailures);
-			for (const auto &failure : failures) {
-				PushInstanceValue(State, failure.Player);
-				lua_pushlstring(State, failure.Place.data(), failure.Place.size());
-				lua_pushlstring(State, failure.Message.data(), failure.Message.size());
-				note(FireSignal(State, SignalKind::TeleportInitFailed, ecs::NULL_ENTITY, 3));
+			const bool awaited = ContextOf(State).Signals.Count(
+									 SignalKind::LocalPlayerArrivedFromTeleport, ecs::NULL_ENTITY
+								 ) != 0;
+			if (const auto join = TakeTeleportArrival(awaited); join.has_value()) {
+				const auto *baggage = Store.Resource<TeleportBaggage>();
+				const ecs::Entity gui = baggage == nullptr ? ecs::NULL_ENTITY : baggage->ArrivedGui;
+				pushLive(gui);
+				PushScriptValue(State, join->Data);
+				note(FireSignal(State, SignalKind::LocalPlayerArrivedFromTeleport, ecs::NULL_ENTITY, 2));
 			}
 		}
 

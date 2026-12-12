@@ -33,6 +33,7 @@ namespace {
 			return "TeleportService.TeleportRequested = function(request) "
 				   "assert(request.Place == 'lobby') "
 				   "assert(request.Data.answer == 7) "
+				   "assert(request.SpawnName == 'Gate' and request.ServerInstanceId == 'lobby') "
 				   "return { Decision = Enum.TeleportRequestDecision." +
 				   std::string(decision) + ", Message = '" + std::string(message) + "' } end";
 		}
@@ -61,7 +62,9 @@ TEST_CASE("TeleportRequested returns its typed authority decision in both VMs", 
 			answer.Number = 7;
 			data.Entries.emplace_back("answer", answer);
 
-			const engine::script::TeleportRequest request{engine::ecs::Entity{9}, "lobby", data};
+			const engine::script::TeleportRequest request{
+				engine::ecs::Entity{9}, "lobby", data, "Gate", "lobby"
+			};
 			const engine::script::TeleportRequestResult result =
 				engine::script::DispatchTeleportRequest(*runtime, store, request);
 			CHECK(result.Decision == engine::script::TeleportRequestDecision::Processed);
@@ -78,7 +81,7 @@ TEST_CASE("TeleportRequested fails closed on an invalid decision", "[scripting][
 		runtime->Run("TeleportService.TeleportRequested = function() return { Decision = 'Unknown' } end")
 	);
 
-	const engine::script::TeleportRequest request{engine::ecs::Entity{9}, "lobby", {}};
+	const engine::script::TeleportRequest request{engine::ecs::Entity{9}, "lobby", {}, {}, {}};
 	const engine::script::TeleportRequestResult result =
 		engine::script::DispatchTeleportRequest(*runtime, store, request);
 	CHECK(result.Decision == engine::script::TeleportRequestDecision::NotProcessed);
@@ -137,7 +140,9 @@ TEST_CASE("teleport callbacks and unsent requests do not survive a snapshot", "[
 	engine::script::ScriptValue data{engine::script::ValueTag::String};
 	data.Text = "queued";
 	std::string failure;
-	REQUIRE(engine::script::QueueTeleportRequest(source, "lobby", data, failure));
+	engine::script::TeleportTarget target;
+	target.Place = "lobby";
+	REQUIRE(engine::script::QueueTeleportRequest(source, target, data, failure));
 	REQUIRE(engine::script::PendingTeleportRequests(source).size() == 1);
 
 	engine::core::ByteWriter writer;
@@ -169,10 +174,10 @@ TEST_CASE("a replica Teleport call queues only its local player's request", "[sc
 			const auto runtime = engine::script::MakeRuntime(store, language, limits);
 			REQUIRE(runtime != nullptr);
 			const std::string source = language == engine::script::Language::Luau
-										   ? "TeleportService:Teleport('lobby', "
-											 "game:GetService('Players').LocalPlayer, { answer = 7 })"
-										   : "TeleportService.Teleport('lobby', "
-											 "game.GetService('Players').LocalPlayer, { answer: 7 });";
+										   ? "TeleportService:TeleportToSpawnByName('lobby', 'Gate', nil, "
+											 "{ answer = 7 })"
+										   : "TeleportService.TeleportToSpawnByName('lobby', 'Gate', null, "
+											 "{ answer: 7 });";
 			INFO(source);
 			REQUIRE(runtime->Run(source.c_str()));
 
@@ -181,6 +186,7 @@ TEST_CASE("a replica Teleport call queues only its local player's request", "[sc
 			REQUIRE(pending.size() == 1);
 			CHECK(pending.front().Id == 1);
 			CHECK(pending.front().Place == "lobby");
+			CHECK(pending.front().Spawn == "Gate");
 			engine::script::ScriptValue data;
 			REQUIRE(engine::script::Decode(pending.front().Data, data) == engine::script::CodecStatus::Ok);
 			REQUIRE(data.Tag == engine::script::ValueTag::Map);

@@ -55,7 +55,8 @@ namespace engine::script {
 		  ScriptOriginValue(limits.Origin), ScriptCapabilitiesValue(limits.EffectiveCapabilities()),
 		  DataCapture(limits.DataCapture), DataLifecycle(limits.DataLifecycle),
 		  Compute(limits.Compute ? limits.Compute(IdentityValue, store.Identity()) : nullptr),
-		  PackageOnly(limits.PackageOnly), AffordanceInteractionCursor(FirstAffordanceInteraction(store)),
+		  PackageOnly(limits.PackageOnly), TeleportNoticeCursor(NextTeleportNotice(store)),
+		  AffordanceInteractionCursor(FirstAffordanceInteraction(store)),
 		  TextChatCursor(FirstTextChatRecord(store)), VideoEventCursor(gui::FirstVideoEvent(store)),
 		  TagChangeCursor(scene::FirstTagChange(store)) {}
 
@@ -354,14 +355,20 @@ namespace engine::script {
 		}
 	}
 
-	void Runtime::DeliverTeleported(ecs::Entity player, std::string place) {
-		MarkWorldSwapUsed();
-		PendingTeleported.emplace_back(player, std::move(place));
+	std::vector<TeleportNotice> Runtime::TakeTeleportSteps(bool connected) {
+		if (HostRoleValue.Client && !TeleportNoticesHeard && !connected) return {};
+		std::vector<TeleportNotice> steps = TakeTeleportNotices(Store, TeleportNoticeCursor);
+		TeleportNoticesHeard = TeleportNoticesHeard || !steps.empty();
+		return steps;
 	}
 
-	void Runtime::DeliverTeleportInitFailed(ecs::Entity player, std::string place, std::string message) {
-		MarkWorldSwapUsed();
-		PendingTeleportFailures.push_back({player, std::move(place), std::move(message)});
+	std::optional<TeleportJoin> Runtime::TakeTeleportArrival(bool connected) {
+		if (TeleportArrivalTaken || !connected) return std::nullopt;
+		const auto *local = Store.Resource<scene::LocalPlayer>();
+		if (local == nullptr || !Store.Alive(local->Instance)) return std::nullopt;
+		std::optional<TeleportJoin> join = ReadTeleportJoin(Store, local->Instance);
+		TeleportArrivalTaken = join.has_value();
+		return join;
 	}
 
 	bool Runtime::RunFile(const std::string &path) {

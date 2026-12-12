@@ -210,9 +210,20 @@ namespace engine::game {
 		struct Numbering {
 			std::unordered_map<uint64_t, uint32_t> Ids;
 			uint32_t Next = 1;
+			// Write viewer-local instances too, for a document that never leaves
+			// the viewer.
+			bool KeepLocal = false;
+			// Subtrees a partitioned document leaves out.
+			const std::unordered_set<uint64_t> *Omitted = nullptr;
+
+			bool Skips(const Store &store, Entity instance) const {
+				if (Omitted != nullptr && Omitted->contains(instance.Id)) return true;
+				return KeepLocal ? store.Has<scene::TransientComponent>(instance)
+								 : IsTransient(store, instance);
+			}
 
 			void Walk(const Store &store, Entity instance) {
-				if (IsTransient(store, instance)) {
+				if (Skips(store, instance)) {
 					return;
 				}
 
@@ -394,7 +405,7 @@ namespace engine::game {
 			std::vector<InstanceDocumentExternalReference> *externalReferences = nullptr
 		) {
 			// Viewer-local instances and their subtrees do not belong in a game file.
-			if (IsTransient(store, instance)) {
+			if (numbering.Skips(store, instance)) {
 				return;
 			}
 
@@ -534,7 +545,11 @@ namespace engine::game {
 						"' refused the EditableMesh of instance " + std::to_string(reference.Target);
 				return false;
 			}
-			if (store.RestoreReference(reference.Instance, reference.Property, target)) {
+			if (store.AdoptOnly() && ecs::IsClientLocalInstance(store, reference.Instance)
+					? store.SetPropertyAuthored(
+						  reference.Instance, reference.Property, &target, sizeof(target)
+					  )
+					: store.RestoreReference(reference.Instance, reference.Property, target)) {
 				return true;
 			}
 			const auto &owner = Classes::Describe(store.ClassOf(reference.Instance));
@@ -853,7 +868,7 @@ namespace engine::game {
 			// A restore hands back the handle this instance had when it was
 			// written. One that is taken here, or a class that cannot hold it,
 			// falls back to a new handle rather than refusing the world.
-			const bool localParent = ecs::IsClientLocalInstance(store, parent);
+			const bool localParent = viewerLocal || ecs::IsClientLocalInstance(store, parent);
 			Entity instance = NULL_ENTITY;
 			if (!localParent && handles != nullptr && local != 0) {
 				if (const auto wanted = handles->find(local); wanted != handles->end())
@@ -1026,7 +1041,12 @@ namespace engine::game {
 						continue;
 					}
 
-					if (!WriteProperty(store, instance, *descriptor, value)) {
+					// A viewer-local instance is this process's own, so a replica
+					// that refuses runtime writes still takes it.
+					const bool written = localParent
+											 ? WriteAuthoredProperty(store, instance, *descriptor, value)
+											 : WriteProperty(store, instance, *descriptor, value);
+					if (!written) {
 						error = "'" + std::string(info.Name.Text()) + "." + std::string(property.Text()) +
 								"' refused the value '" + child->Text + "'";
 						return false;
@@ -1306,14 +1326,22 @@ namespace engine::game {
 		// Collects the saved script components carried anywhere in `instance`'s
 		// subtree (or on `instance` alone) into `out`, once each.
 		void CollectSavedComponents(
-			const Store &store, Entity instance, bool includeChildren, std::vector<ecs::ComponentId> &out
+			const Store &store,
+			Entity instance,
+			bool includeChildren,
+			std::vector<ecs::ComponentId> &out,
+			bool keepLocal = false,
+			const std::unordered_set<uint64_t> *omitted = nullptr
 		) {
-			if (IsTransient(store, instance) || !store.ClassOf(instance).IsValid()) return;
+			if (omitted != nullptr && omitted->contains(instance.Id)) return;
+			if ((!keepLocal && IsTransient(store, instance)) || !store.ClassOf(instance).IsValid()) return;
 			for (const ecs::ComponentId component : SavedComponentsOf(store, instance)) {
 				if (std::find(out.begin(), out.end(), component) == out.end()) out.push_back(component);
 			}
 			if (!includeChildren) return;
-			store.EachChild(instance, [&](Entity child) { CollectSavedComponents(store, child, true, out); });
+			store.EachChild(instance, [&](Entity child) {
+				CollectSavedComponents(store, child, true, out, keepLocal, omitted);
+			});
 		}
 
 		// Writes each component's definition and tags once, ahead of the
@@ -2856,8 +2884,9 @@ namespace engine::game {
 		return result;
 	}
 
-	std::string
-	WriteInstanceDocument(Store &store, Entity instance, std::vector<InstanceDocumentIdentity> *identities) {
+	std::string WriteInstanceDocument(
+		Store &store, Entity instance, std::vector<InstanceDocumentIdentity> *identities, bool keepLocal
+	) {
 		RegisterGameClasses();
 		if (identities != nullptr) identities->clear();
 
@@ -2877,10 +2906,11 @@ namespace engine::game {
 		CollectSourcePaths(store, instance, paths);
 		WriteSourcesFor(writer, store, paths);
 		std::vector<ecs::ComponentId> saved;
-		CollectSavedComponents(store, instance, true, saved);
+		CollectSavedComponents(store, instance, true, saved, keepLocal);
 		WriteComponentDefinitions(writer, std::move(saved));
 
 		Numbering numbering;
+		numbering.KeepLocal = keepLocal;
 		numbering.Walk(store, instance);
 
 		Defaults defaults;

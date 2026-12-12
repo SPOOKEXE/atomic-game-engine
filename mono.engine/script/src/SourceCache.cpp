@@ -342,12 +342,27 @@ namespace engine::script {
 		 "the server processes a requested teleport. Transient, because a restored world must not revive a "
 		 "host callback.",
 		 true},
+		{"script.TeleportBaggage",
+		 "Per-client singleton of what a leaving client keeps: the chosen and arrived teleport guis and the "
+		 "SetTeleportSetting values. The host copies it into the world the client arrives in.",
+		 true},
+		{"script.TeleportFlights",
+		 "Per-world singleton list of players whose teleport is posted and not settled, with the router "
+		 "ticket each waits on. Transient, because a flight belongs to a live router.",
+		 true},
 		{"script.TeleportHandoffs",
 		 "Per-world singleton a listening server sets to hand teleported players between server processes: "
-		 "the places other servers hold, each player's client key, departures awaiting an answer, players "
-		 "with a teleport in flight, arrivals awaiting a claim, and answers collected from the handoff "
-		 "channel. Transient, because a handoff belongs to live connections.",
+		 "the places other servers hold, whether it can reserve one, each player's client key, departures "
+		 "awaiting an answer, arrivals awaiting a claim, and answers collected from the handoff channel. "
+		 "Transient, because a handoff belongs to live connections.",
 		 true},
+		{"script.TeleportNoticeLog",
+		 "Per-world singleton ring of recent teleport steps. Script runtimes and the host each read it past "
+		 "their own cursor. Transient, because a restored world must not replay them.",
+		 true},
+		{"script.TeleportOptions",
+		 "The state of a TeleportOptions instance: which server to join, whether to reserve one, and the "
+		 "encoded teleport data. Never replicated, because an access code admits whoever holds it."},
 		{"script.TeleportRequestOutbox",
 		 "Per-world singleton FIFO of local teleport requests waiting for the client to send, with the next "
 		 "monotonic request id. Transient, because an old request must not send after a world is restored.",
@@ -407,6 +422,7 @@ namespace engine::script {
 		ecs::Components::Register<SourceRoot>("script.SourceRoot");
 		RegisterTextChatComponents();
 		RegisterCharacterControllerComponents();
+		RegisterTeleportComponents();
 	}
 
 	void MirrorSourcePrograms(ecs::Store &store, SourceMirror &mirror) {

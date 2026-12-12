@@ -914,6 +914,10 @@ namespace engine::script {
 				Set(JS_NewStringLen(Context, value.data(), value.size()));
 			}
 
+			void ReturnTuple(std::span<const std::string_view> values) override {
+				ReturnStrings(values);
+			}
+
 			void ReturnBytes(std::span<const std::byte> value) override {
 				const auto *data = reinterpret_cast<const uint8_t *>(value.data());
 				Set(JS_NewArrayBufferCopy(Context, value.empty() ? nullptr : data, value.size()));

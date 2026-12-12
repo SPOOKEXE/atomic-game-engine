@@ -12,6 +12,7 @@
 #   PORT=9100 scripts/demos/run-local-server.sh    # a different port
 #   SCENE=Slide.luau scripts/demos/run-local-server.sh
 #   PRESET=release scripts/demos/run-local-server.sh
+#   SERVER_ARGS="--reserved-servers 2" scripts/demos/run-local-server.sh
 #
 # **This is not `mono.unified_tests`**, and the difference is the whole
 # reason to run it. That harness cuts `net` out of the middle to prove the
@@ -33,6 +34,7 @@ build="$root/.cache/build/$preset"
 clients=${1:-2}
 port=${PORT:-9099}
 scene=${SCENE:-Playground.luau}
+read -r -a server_args <<< "${SERVER_ARGS:-}"
 
 if [ "$preset" = "server" ]; then
 	echo "the 'server' preset builds no client - there would be nobody to connect." >&2
@@ -75,7 +77,7 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 echo "server: hosting $scene on 127.0.0.1:$port"
-"$server" --game "$staged" --listen "$port" &
+"$server" --game "$staged" --listen "$port" ${server_args[@]+"${server_args[@]}"} &
 children+=($!)
 
 # **A moment before the first client, and it is not a race this can lose

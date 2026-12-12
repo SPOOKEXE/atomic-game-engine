@@ -35,6 +35,7 @@
 #include <engine/game/Play.hpp>
 #include <engine/game/PortalSession.hpp>
 #include <engine/game/Project.hpp>
+#include <engine/game/TeleportFollow.hpp>
 #include <engine/game/TextChat.hpp>
 #include <engine/game/ToolActivation.hpp>
 #include <engine/gui/Compile.hpp>
@@ -2289,32 +2290,29 @@ namespace client {
 		return true;
 	}
 
-	void Client::FollowTeleportHandoff(const engine::game::TeleportHandoff &handoff) {
-		const engine::net::Endpoint destination =
-			RouteEndpoint(ConnectedServer, handoff.Address, handoff.Port);
-		ENGINE_INFO("client: teleporting to '{}' at {}", handoff.Place, destination.Text());
-		// Twenty seconds covers the destination's handshake and its answer, and
-		// stays inside the thirty it holds the player for.
-		TeleportBack = TeleportReturn{
-			Settings.ConnectAddress, Settings.ServerKey, engine::core::Clock::Seconds() + 20.0
-		};
-		TeleportReturnPending = false;
-		Settings.ServerKey = handoff.Identity.ToHex();
-		if (!Dial(destination.Text())) {
-			ReturnFromFailedTeleport("the destination could not be dialled");
-			return;
+	bool Client::PumpTeleportFollow(double nowSeconds) {
+		if (PendingHandoff) {
+			const engine::game::TeleportHandoff handoff = std::move(*PendingHandoff);
+			PendingHandoff.reset();
+			const engine::net::Endpoint destination =
+				RouteEndpoint(ConnectedServer, handoff.Address, handoff.Port);
+			ENGINE_INFO("client: teleporting to '{}' at {}", handoff.Place, destination.Text());
+			Teleport.Offer(
+				handoff,
+				{destination.Text(), handoff.Identity.ToHex()},
+				{Settings.ConnectAddress, Settings.ServerKey},
+				nowSeconds
+			);
 		}
-		TeleportToken = handoff.Token;
-	}
-
-	void Client::ReturnFromFailedTeleport(const char *why) {
-		if (!TeleportBack) return;
-		const TeleportReturn back = *TeleportBack;
-		TeleportBack.reset();
-		TeleportReturnPending = false;
-		ENGINE_WARN("client: teleport failed ({}); rejoining {}", why, back.Address);
-		Settings.ServerKey = back.ServerKey;
-		if (!Dial(back.Address)) ENGINE_ERROR("client: could not rejoin {}", back.Address);
+		const std::optional<engine::game::PlayRoute> route = Teleport.Next(nowSeconds);
+		if (!route) return false;
+		Settings.ServerKey = route->ServerKey;
+		PlayerOwed = true;
+		if (Dial(route->Address)) return true;
+		Teleport.Fail("the server could not be dialled");
+		// The way back failed too, so this is now an ordinary lost session.
+		if (!Teleport.Active()) PlanRedial(nowSeconds);
+		return true;
 	}
 
 	size_t Client::WorldCount() const {
@@ -2334,19 +2332,24 @@ namespace client {
 		if (engine::game::DecodePortalSession(message, admission) &&
 			(Settings.PresentationSession != 0 || ReceivePortalSession(admission)))
 			return;
-		if (TeleportBack && engine::game::DecodePortalSession(message, admission) &&
+		if (PlayerOwed && engine::game::DecodePortalSession(message, admission) &&
 			admission.Kind == engine::game::PortalSessionKind::Refused && admission.Attempt == 1) {
-			ENGINE_WARN("client: the destination refused the teleport claim: {}", admission.Diagnostic);
-			TeleportReturnPending = true;
+			Teleport.Fail("the claim was refused: " + admission.Diagnostic);
+			// Its place in the server it came from was taken meanwhile. Released
+			// from the poll, because this runs inside the connection's own.
+			if (!Teleport.Active()) AdmissionRefused = true;
 			return;
 		}
 		const bool fresh = FreshAdmissionSent && engine::game::DecodePortalSession(message, admission) &&
 						   admission.Kind == engine::game::PortalSessionKind::Ready && admission.Attempt == 1;
 		engine::game::JoinNotice notice;
 		if (fresh) notice.Player = admission.Player;
-		if (fresh) TeleportBack.reset();
+		if (fresh) {
+			Teleport.Admitted();
+			PlayerOwed = false;
+		}
 		if (fresh || engine::game::DecodeJoinNotice(message, notice)) {
-			Universe_->Enter(Replicated, [notice, fresh, &admission](engine::ecs::Store &store) {
+			Universe_->Enter(Replicated, [this, notice, fresh, &admission](engine::ecs::Store &store) {
 				store.SetResource(engine::scene::LocalPlayer{notice.Player});
 				if (fresh) {
 					if (const auto *replica = store.Resource<engine::world::Replica>()) {
@@ -2375,42 +2378,11 @@ namespace client {
 			return;
 		}
 
-		engine::game::TeleportRequestResult teleport;
-		if (engine::game::DecodeTeleportResult(message, teleport)) {
-			bool accepted = false;
-			Universe_->Enter(Replicated, [&accepted, &teleport](engine::ecs::Store &store) {
-				accepted = engine::script::AcceptTeleportResult(store, teleport.Id);
-			});
-			if (!accepted) {
-				return;
-			}
-
-			engine::script::TeleportRequestDecision decision =
-				engine::script::TeleportRequestDecision::NotProcessed;
-			switch (teleport.Decision) {
-			case engine::game::TeleportRequestDecision::NotProcessed:
-				break;
-			case engine::game::TeleportRequestDecision::Denied:
-				decision = engine::script::TeleportRequestDecision::Denied;
-				break;
-			case engine::game::TeleportRequestDecision::Processed:
-				decision = engine::script::TeleportRequestDecision::Processed;
-				break;
-			}
-			if (engine::script::Runtime *runtime = RuntimeOf(Replicated); runtime != nullptr) {
-				runtime->DeliverTeleportResult({teleport.Id, decision, teleport.Message});
-			}
-
-			ENGINE_INFO(
-				"teleport request {}: {}{}",
-				teleport.Id,
-				teleport.Decision == engine::game::TeleportRequestDecision::Processed ? "processed"
-				: teleport.Decision == engine::game::TeleportRequestDecision::Denied  ? "denied"
-																					  : "not processed",
-				teleport.Message.empty() ? "" : std::string(" (" + teleport.Message + ")")
-			);
-			return;
-		}
+		bool teleport = false;
+		Universe_->Enter(Replicated, [&](engine::ecs::Store &store) {
+			teleport = engine::game::AcceptTeleportMessage(RuntimeOf(Replicated), store, message);
+		});
+		if (teleport) return;
 
 		// **Where content is, said once at admission.** It cannot be
 		// replicated for `LocalPlayer`'s reason and one more: the grant in it
@@ -2646,25 +2618,13 @@ namespace client {
 			Discovery->Pump(nowSeconds);
 		}
 
-		if (TeleportBack && (TeleportReturnPending || nowSeconds >= TeleportBack->Deadline)) {
-			ReturnFromFailedTeleport(
-				TeleportReturnPending ? "the claim was refused" : "the claim was not answered"
-			);
-			return;
-		}
+		if (PumpTeleportFollow(nowSeconds)) return;
 		if (Connection == nullptr) {
 			if (ReconnectAt != 0.0 && nowSeconds >= ReconnectAt) {
 				ReconnectAt = 0.0;
 				const std::string address = Settings.ConnectAddress;
 				ENGINE_INFO("client: redialling {} ({} attempt(s) left)", address, ReconnectsLeft);
-				if (!Dial(address)) {
-					if (ReconnectsLeft > 0) {
-						ReconnectsLeft--;
-						ReconnectAt = nowSeconds + 1.0;
-					} else {
-						GoHome(nowSeconds);
-					}
-				}
+				if (!Dial(address)) PlanRedial(nowSeconds);
 			}
 			return;
 		}
@@ -2713,17 +2673,7 @@ namespace client {
 		if (Settings.PresentationSession == 0 && !FreshAdmissionSent && Connection->Admitted()) {
 			// A teleported client claims the player the destination holds for it;
 			// the reply is the same `Ready` a fresh admission gets.
-			if (!TeleportToken.empty()) {
-				FreshAdmissionSent =
-					Connection->SendUser(engine::game::EncodeTeleportClaim({TeleportToken}), nowSeconds);
-				if (FreshAdmissionSent) TeleportToken.clear();
-			} else {
-				engine::game::PortalSessionMessage fresh;
-				fresh.Kind = engine::game::PortalSessionKind::Fresh;
-				fresh.Attempt = 1;
-				FreshAdmissionSent =
-					Connection->SendUser(engine::game::EncodePortalSession(fresh), nowSeconds);
-			}
+			FreshAdmissionSent = Connection->SendUser(Teleport.Admission(), nowSeconds);
 		}
 
 		// The exchange, before the world. A client that sat there with an empty
@@ -2754,29 +2704,33 @@ namespace client {
 			ReconnectsLeft = Settings.ReconnectAttempts;
 
 			size_t entities = 0;
-			Universe_->Enter(Replicated, [&entities](engine::ecs::Store &store) {
+			Universe_->Enter(Replicated, [this, &entities](engine::ecs::Store &store) {
 				store.EachEntity([&entities](engine::ecs::Entity) { entities++; });
+				engine::game::UnpackTeleportLuggage(store, Luggage);
 			});
+			// Shown once: a later redial of this server is not an arrival.
+			Luggage.Gui.clear();
 
 			Views.Track(Replicated, engine::core::Name("client.replica"), entities * 2);
 
 			ENGINE_INFO("joined: {} entities at tick {}", entities, Connection->Applied());
 		}
 
+		if (ReportedJoin)
+			Universe_->Enter(Replicated, [this](engine::ecs::Store &store) {
+				// Back where a failed teleport started, once its player has
+				// replicated and there is somebody to tell.
+				const auto *local = store.Resource<engine::scene::LocalPlayer>();
+				if (local == nullptr || !store.Alive(local->Instance)) return;
+				if (auto failure = Teleport.TakeFailure()) {
+					failure->Player = local->Instance;
+					engine::script::LogTeleportNotice(store, std::move(*failure));
+				}
+			});
+
 		Connection->Advance(nowSeconds);
 		PumpPortalSuccessor(nowSeconds, presentationReady);
 		PumpPortalApproach(nowSeconds);
-
-		if (PendingHandoff) {
-			const auto handoff = std::move(*PendingHandoff);
-			PendingHandoff.reset();
-			FollowTeleportHandoff(handoff);
-			return;
-		}
-		if (TeleportReturnPending) {
-			ReturnFromFailedTeleport("the claim was refused");
-			return;
-		}
 
 		// **A lost session is released here, not left frozen.** A presentation
 		// host is the exception: `PumpPresentationHost` ends that process on loss.
@@ -2786,23 +2740,27 @@ namespace client {
 		if (PresentationLink == nullptr && Connection != nullptr) {
 			const bool refused = Connection->Rejected();
 			const bool lost = Connection->Admitted() && !Connection->Live();
-			if (refused || lost) {
+			if (AdmissionRefused) {
+				// Watching a world with no player in it is not being back. Home may
+				// have room; a full home is tried again.
+				ENGINE_WARN("client: {} has no room to come back to", Settings.ConnectAddress);
+				ReleaseSession();
+				GoHome(nowSeconds);
+				if (ReconnectAt == 0.0) PlanRedial(nowSeconds);
+			} else if (refused || lost) {
 				ENGINE_WARN(
 					"client: session with {} {}",
 					Settings.ConnectAddress,
 					refused ? "was refused" : "was lost"
 				);
-				if (TeleportBack) {
-					ReturnFromFailedTeleport("the destination could not be reached");
-					return;
-				}
+				// A running teleport has its own way back.
+				Teleport.Fail("the connection was lost");
+				if (Teleport.Active()) return;
 				ReleaseSession();
-				if (lost && ReconnectsLeft > 0) {
-					ReconnectsLeft--;
-					ReconnectAt = nowSeconds + 1.0;
-				} else {
+				if (lost)
+					PlanRedial(nowSeconds);
+				else
 					GoHome(nowSeconds);
-				}
 			}
 		}
 	}
@@ -2814,21 +2772,9 @@ namespace client {
 		}
 
 		Universe_->Enter(Replicated, [this, nowSeconds](engine::ecs::Store &store) {
-			while (true) {
-				const std::span<const engine::script::PendingTeleportRequest> pending =
-					engine::script::PendingTeleportRequests(store);
-				if (pending.empty()) {
-					return;
-				}
-
-				const engine::script::PendingTeleportRequest &request = pending.front();
-				const std::vector<std::byte> message =
-					engine::game::EncodeTeleportRequest({request.Id, request.Place, request.Data});
-				if (!Connection->SendUser(message, nowSeconds)) {
-					return;
-				}
-				engine::script::MarkTeleportRequestSent(store);
-			}
+			engine::game::SubmitTeleportRequests(store, [&](std::span<const std::byte> message) {
+				return Connection->SendUser(message, nowSeconds);
+			});
 		});
 	}
 

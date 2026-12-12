@@ -319,10 +319,16 @@ namespace engine::game {
 	// @param store    The world it lives in.
 	// @param instance The root of the subtree.
 	// @param identities Optional output for the instances actually written; cleared on failure.
+	// @param keepLocal Also write viewer-local instances. For a subtree that stays
+	//                  with the same viewer, such as a teleport's loading gui;
+	//                  a game file never holds them.
 	// @return The document, or empty when the entity is dead or is not an
 	//         instance.
 	std::string WriteInstanceDocument(
-		ecs::Store &store, ecs::Entity instance, std::vector<InstanceDocumentIdentity> *identities = nullptr
+		ecs::Store &store,
+		ecs::Entity instance,
+		std::vector<InstanceDocumentIdentity> *identities = nullptr,
+		bool keepLocal = false
 	);
 
 	// Validates the structure and serialized property values without creating instances.
