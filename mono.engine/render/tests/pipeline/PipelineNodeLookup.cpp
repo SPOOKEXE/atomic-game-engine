@@ -34,8 +34,7 @@ namespace {
 }
 
 TEST_CASE(
-	"enabled node index preserves scan order and aliases across a move and a rebuild",
-	"[render][pipeline-node-lookup]"
+	"enabled node index preserves scan order across a move and a rebuild", "[render][pipeline-node-lookup]"
 ) {
 	RenderGraph graph;
 	const NodeId disabledTransparent = graph.AddNode(
@@ -54,14 +53,13 @@ TEST_CASE(
 	CHECK(index.Enabled(graph, core::Name("transparent")) == graph.Find(firstEnabled));
 	CHECK(index.First(graph, core::Name("transparent")) == graph.Find(disabledTransparent));
 	CHECK(index.Enabled(graph, core::Name("surface-capture")) == graph.Find(surfaceCapture));
-	CHECK(index.Enabled(graph, core::Name("mirror-capture")) == graph.Find(surfaceCapture));
 	CHECK(index.Enabled(graph, core::Name("shadow")) == nullptr);
 	CHECK(index.Enabled(graph, core::Name("missing")) == nullptr);
 
 	// The index holds node ids, so it stays valid after its graph moves.
 	RenderGraph movedGraph = std::move(graph);
 	CHECK(index.Enabled(movedGraph, core::Name("transparent")) == movedGraph.Find(firstEnabled));
-	CHECK(index.Enabled(movedGraph, core::Name("mirror-capture")) == movedGraph.Find(surfaceCapture));
+	CHECK(index.Enabled(movedGraph, core::Name("surface-capture")) == movedGraph.Find(surfaceCapture));
 	CHECK(
 		index.First(movedGraph, core::Name("transparent")) ==
 		FindFirstNodeByScan(movedGraph, core::Name("transparent"))
@@ -87,7 +85,6 @@ TEST_CASE("enabled node index matches default PBR graph lookups", "[render][pipe
 	REQUIRE(Build(DefaultPbrDocument(), graph, offender) == PipelineDocumentStatus::Ok);
 	const std::array kinds{
 		core::Name("surface-capture"),
-		core::Name("mirror-capture"),
 		core::Name("overlay"),
 		core::Name("transparent"),
 		core::Name("transparent-layer"),

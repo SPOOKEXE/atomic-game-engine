@@ -251,9 +251,6 @@ namespace engine::render {
 			if (node->Kind == core::Name("surface-capture")) {
 				return output == 0 ? ResourceRole::Surface : ResourceRole::Unknown;
 			}
-			if (node->Kind == core::Name("mirror-capture")) {
-				return ResourceRole::Surface;
-			}
 			if (node->Kind == core::Name("gbuffer")) {
 				constexpr std::array roles{
 					ResourceRole::Albedo,
@@ -1482,12 +1479,6 @@ namespace engine::render {
 		std::vector<scene::DrawInstance> DrawableNear;
 		std::vector<uint32_t> DrawableNearHidden;
 
-		// The same, for the rows belonging to *other* worlds - see `Render`'s
-		// `foreign` argument. A separate buffer rather than a tail on `Drawable`
-		// because every pass but the surface pass must not see these, and a
-		// shared buffer is one `.size()` away from them all seeing them.
-		std::vector<scene::DrawInstance> DrawableForeign;
-
 		std::vector<uint32_t> SceneOrder;
 
 		// Inverse of `SceneOrder`, from an own-world source row to its packed
@@ -1554,33 +1545,16 @@ namespace engine::render {
 		// drift, and a recorded run could not replay.
 		double AnimationSeconds = 0.0;
 
-		// How many levels of mirror-in-mirror to resolve, or zero to measure it.
-		//
-		// **Zero by default, which is `scene::AUTOMATIC_SURFACE_BOUNCES`.** This
-		// was welded at two for two versions and every scene resolved exactly
-		// two levels whatever it was built from - a room with one mirror paying
-		// for a level that could never show anything, and a corridor of facing
-		// panes cut off one level into the effect. No constant is right for
-		// both, and since the levels became a recursion the cost of guessing
-		// high multiplies rather than adds: `panes × (panes - 1) ^ (levels - 1)`
-		// where the old iteration went as `panes × levels`.
-		//
-		// So the ordinary case is that nobody states one and each viewport's
-		// bank measures what the frame it just drew actually reached - see
-		// `SurfaceBank::Bounces` and `scene::NextSurfaceBounces`. A world that
-		// does state one (`workspace.SurfaceBounces`) or a run that does
-		// (`--surface-bounces`) overrides the measurement outright, because an
-		// author who has typed a number is not asking for a negotiation.
+		// How many levels of mirror-in-mirror to capture, or zero for the
+		// renderer's own depth. See `Renderer::SetSurfaceBounces`.
 		uint32_t SurfaceBounces = 0;
 
-		// How many surface panes a viewport may draw in one frame.
+		// How many mirrors a view captures from its own eye.
 		//
 		// **Held rather than taken per frame, for `SurfaceBounces`' reason**: it
 		// is a property of the world being drawn rather than of this frame, and
 		// a host writes it from `scene::SurfaceLimitOf` before each world's
-		// render. See `Renderer::SetSurfaceLimit` for why the budget is spent on
-		// the panes covering the most screen rather than on the first ones in
-		// the list.
+		// render. See `Renderer::SetSurfaceLimit` for which mirrors keep it.
 		uint32_t SurfaceLimit = static_cast<uint32_t>(scene::DEFAULT_SURFACE_LIMIT);
 
 		// The world's directional light, as the shader wants it.
@@ -3073,27 +3047,21 @@ namespace engine::render {
 
 		// --- the surface target ----------------------------------------------
 		//
-		// Surface targets use colour and depth, with ping-pong textures to prevent
-		// render-target self-sampling. The surface flag is per draw.
+		// One pane's root picture: the capture taken from the eye reflected in
+		// that pane, which the world passes and other captures sample.
 		struct SurfaceSlotState {
-			SDL_GPUTexture *Texture[2] = {nullptr, nullptr};
+			SDL_GPUTexture *Texture = nullptr;
 			SDL_GPUTexture *Depth = nullptr;
-			SDL_GPUTextureFormat Format = SDL_GPU_TEXTUREFORMAT_INVALID;
 			uint32_t Width = 0;
 			uint32_t Height = 0;
 
-			// The slot's cell in its bank's `RootPages`, when the shared capture
-			// path placed it in the atlas. Such a slot owns no texture
-			// (`Texture` and `Depth` are null): its picture is the cell's
-			// top-left `Width` x `Height` texels, written and then sampled in
-			// place within a frame, so it needs no pair. See `SurfaceImage`.
+			// The slot's cell in its bank's `RootPages`, when its capture shares
+			// an atlas page. Such a slot owns no texture (`Texture` and `Depth`
+			// are null): its picture is the cell's top-left `Width` x `Height`
+			// texels. See `SurfaceImage`.
 			std::optional<CaptureCells::Cell> Atlas;
 
-			// Which of the pair this frame wrote. The other is what a surface
-			// pass samples, and it holds the frame before.
-			uint32_t Slot = 0;
-
-			// Whether either texture holds a frame yet.
+			// Whether the slot holds a picture yet.
 			//
 			// The first frame has nothing to show, so a mirror draws as its own
 			// tint rather than sampling whatever the driver handed back.
@@ -3110,27 +3078,9 @@ namespace engine::render {
 			// reset the interval of every other mirror in the room.
 			double Drawn = -1.0;
 
-			// World to this surface camera's clip space, for the frame just
-			// written. What the surface pass renders with.
+			// World to the clip space of the camera that took the picture, which
+			// is what a pane projects its own world position through to read it.
 			glm::mat4 ViewProjection{1.0f};
-
-			// The same, with the pane's own map folded in. **What a pane
-			// projects with, which is not the matrix the texture was rendered
-			// with.** A mirror's map is the identity and the two are equal; a
-			// portal's takes the pane to where its camera was fitted, and
-			// without it every fragment projects outside the image. See
-			// `scene::SurfaceLens::Mapping`.
-			glm::mat4 Sampling{1.0f};
-
-			// The pair again, for the frame before - which is the one another
-			// surface pass samples, and it must be projected with the matrix
-			// that *rendered* it. Projecting last frame's texture with this
-			// frame's camera is a reflection that slides as the viewer moves,
-			// and it reads as a mis-aimed camera rather than as a stale matrix.
-			//@{
-			glm::mat4 PreviousViewProjection{1.0f};
-			glm::mat4 PreviousSampling{1.0f};
-			//@}
 
 			// How solid this surface's image is, from the view that wrote it.
 			float ImageOpacity = 1.0f;
@@ -3205,98 +3155,36 @@ namespace engine::render {
 		void RecordPortalImports(SDL_GPUCommandBuffer *command, const View &view, size_t viewSlot);
 		void FinishPortalImports(SDL_GPUCommandBuffer *command, bool submitted);
 
-		// One level of one *mirror's* recursion: the pane's picture as seen from
-		// the camera the level above stands at.
+		// Where one capture draws: a colour and a depth texture of one size.
 		//
-		// Fitted to its pane, so its target is the pane's authored size and the
-		// pane reads it by projecting its own world position through `Sampling`.
+		// A pane seen in another capture has one per level (`MirrorLevel`),
+		// written once and then read by the captures of the level above it, all
+		// inside one frame: the order of `SurfaceCapturePlan::Postorder` is the
+		// only ordering, and nothing is kept across frames.
 		//
-		// **`Sampling` is the whole point of the type.** It is the matrix that
-		// *rendered* this texture, and the level above binds it to project the
-		// pane with. Before the recursion existed the pass had only the matrix
-		// fitted to the eye available to it - so a pane inside another pane's
-		// picture was projected from a viewpoint nobody was looking from, the
-		// coordinate left 0..1, and `opaque.frag` fell back to the flat lit pane.
-		// That flat slab in a mirror's reflection is the defect this exists to
-		// remove.
-		//
-		// **No ping-pong pair and no signature**: a
-		// level is written by the recursion and read exactly once, by the level
-		// above it, after that write has finished. Depth-first order *is* the
-		// ordering, so there is nothing to alternate between and nothing worth
-		// keeping across a frame - the contents are only meaningful for the
-		// camera that produced them, which is this frame's.
-		struct MirrorTarget {
+		// `EnsureSurface` and `EnsureMirror` set a target aside as a spare when
+		// its slot is asked for another size, and take one back of the asked size
+		// instead of creating textures: one frame's plan can visit a slot at one
+		// level several times, each sized to that pane's footprint in a different
+		// parent, and the facets of a turning mirror ball trade the same few
+		// sizes every frame. `Parked` is the bank's `SpareFrame` when it was last
+		// set aside.
+		struct CaptureTarget {
 			SDL_GPUTexture *Colour = nullptr;
 			SDL_GPUTexture *Depth = nullptr;
-			SDL_GPUTextureFormat Format = SDL_GPU_TEXTUREFORMAT_INVALID;
 			uint32_t Width = 0;
 			uint32_t Height = 0;
-
-			// World to this level's camera clip space. What the pane above
-			// projects its own world position through.
-			//
-			// A mirror's map is the identity - a reflection fixes every point of
-			// the plane it reflects through - so this is the camera's
-			// `ViewProjection` and nothing else. `scene::SurfaceLens::Mapping`
-			// carries the general case for the pane path.
-			glm::mat4 Sampling{1.0f};
-
-			// Whether this frame's recursion reached this slot at this level.
-			//
-			// **Cleared at the top of every frame rather than trusted.** A pane
-			// that went off screen, or edge-on, or whose texture could not be
-			// made, leaves a target holding last frame's picture taken from a
-			// camera that no longer exists - and sampling it would slide a
-			// reflection across a pane nothing in the scene is moving, which is
-			// the hardest possible version of this bug to attribute.
-			bool Ready = false;
+			uint64_t Parked = 0;
 		};
 
 		struct MirrorLevel {
-			MirrorTarget Targets[scene::MAX_SURFACES];
-		};
-
-		// A mirror target's textures set aside by `EnsureMirror` when its slot
-		// was asked for another size. One frame's capture plan can visit a slot
-		// at one level several times, each sized to that pane's footprint in a
-		// different parent, so the slot's size alternates within the frame; a
-		// spare of the asked size is taken back instead of creating textures.
-		// `Parked` is the bank's `SpareFrame` when it was last set aside.
-		struct SpareMirror {
-			SDL_GPUTexture *Colour = nullptr;
-			SDL_GPUTexture *Depth = nullptr;
-			SDL_GPUTextureFormat Format = SDL_GPU_TEXTUREFORMAT_INVALID;
-			uint32_t Width = 0;
-			uint32_t Height = 0;
-			uint64_t Parked = 0;
-		};
-
-		// A surface slot's colour pair and depth set aside by `EnsureSurface`
-		// on a resize, for whichever slot next asks for that size: the facets
-		// of a turning mirror ball trade the same few footprint sizes every
-		// frame. `Parked` as for `SpareMirror`.
-		struct SpareSurface {
-			SDL_GPUTexture *Texture[2] = {nullptr, nullptr};
-			SDL_GPUTexture *Depth = nullptr;
-			SDL_GPUTextureFormat Format = SDL_GPU_TEXTUREFORMAT_INVALID;
-			uint32_t Width = 0;
-			uint32_t Height = 0;
-			uint64_t Parked = 0;
+			CaptureTarget Targets[scene::MAX_SURFACES];
 		};
 
 		// How many of a bank's frames a spare target waits unused before
 		// `ReleaseStaleSpares` frees it.
 		static constexpr uint64_t SPARE_TARGET_FRAMES = 120;
 
-		// One portal mouth-side's light-field capture, rendered against a lit void
-		// from a stand-in eye in that receiving half-space.
-		//
-		// **The seam's geometry travels with the texture**, because the capture
-		// and the projection are two passes reading one record - a projector fed
-		// a rectangle the capture was not taken at throws another room's light
-		// onto this one's floor, at an angle nothing authored.
-		//
 		// Every surface a viewport owns.
 		//
 		// **Indexed by surface number, and never released short of shutdown.**
@@ -3319,10 +3207,8 @@ namespace engine::render {
 			// recursive mirrors costs one empty vector per viewport.
 			std::vector<MirrorLevel> Mirrors;
 
-			// Textures not held by any slot now, any size; see `SpareMirror`
-			// and `SpareSurface`.
-			std::vector<SpareMirror> SpareMirrors;
-			std::vector<SpareSurface> SpareSurfaces;
+			// Targets no slot holds now, of any size; see `CaptureTarget`.
+			std::vector<CaptureTarget> SpareTargets;
 
 			// Counts the frames this bank was drawn, for aging the spares.
 			uint64_t SpareFrame = 0;
@@ -3335,17 +3221,6 @@ namespace engine::render {
 
 			// The depth every atlas page pass clears and draws against.
 			SDL_GPUTexture *AtlasDepth = nullptr;
-
-			// What the last frame drawn into this bank reached, which is what an
-			// automatic depth reads.
-			//
-			// **Per viewport and not per renderer, for the reason the textures
-			// are.** The studio's four panels look at one world from four
-			// places, and how deep a corridor telescopes is a fact about where
-			// somebody is standing - one shared number would let the panel with
-			// the deepest view pay for every other panel's frame, and would
-			// oscillate as the panels took turns.
-			scene::SurfaceBounceProbe Bounces;
 		};
 
 		// **One bank per viewport, and that is what makes a mirror a mirror when
@@ -3368,7 +3243,7 @@ namespace engine::render {
 		// **Grown on demand rather than sized to a maximum.** A client has one
 		// viewport and a scene with no mirrors has no banks at all; the studio's
 		// four allocate as their panels first draw a surface, and each costs a
-		// texture pair per live surface index and nothing per unused one.
+		// texture per live surface index and nothing per unused one.
 		std::vector<SurfaceBank> SurfaceBanks;
 
 		SurfaceBank &SurfacesAt(size_t viewport) {
@@ -3416,22 +3291,21 @@ namespace engine::render {
 		// of a pane wrapping to the far side of the picture.
 		bool EnsureSurfaceSampler();
 
-		// Sizes one surface slot's colour pair and depth. False when the slot
+		// Sizes one surface slot's colour and depth. False when the slot
 		// has nothing to draw into this frame: the device refused a first
 		// build, or this frame already spent `MAX_SURFACE_ALLOCATIONS_PER_FRAME`
-		// and the slot waits, keeping whatever pair and picture it had.
+		// and the slot waits, keeping whatever picture it had.
 		//
 		// With `atlas`, the slot takes a cell of its bank's root pages instead of
 		// textures of its own (see `SurfaceSlotState::Atlas`); a slot changing
 		// between the two counts as a resize.
-		bool EnsureSurface(
-			size_t viewport,
-			size_t index,
-			uint32_t width,
-			uint32_t height,
-			SDL_GPUTextureFormat format,
-			bool atlas = false
-		);
+		bool
+		EnsureSurface(size_t viewport, size_t index, uint32_t width, uint32_t height, bool atlas = false);
+
+		// A target of exactly this size for a capture of `bank`'s: a spare when
+		// one fits, newly made otherwise. Both textures are null when the device
+		// refused either.
+		CaptureTarget TakeCaptureTarget(SurfaceBank &bank, uint32_t width, uint32_t height);
 
 		// What a pane samples for `surface`: the texture its picture is in and
 		// the picture's rectangle there, in texture UV (x, y, width, height).
@@ -3441,11 +3315,6 @@ namespace engine::render {
 		};
 		SurfaceImageView SurfaceImage(const SurfaceBank &bank, const SurfaceSlotState &surface) const;
 
-		// Gives back every atlas cell `bank`'s slots hold, leaving those slots
-		// empty and not ready. For the capture path that draws slots one
-		// texture each, which cannot write a cell.
-		void ReleaseSurfaceAtlas(SurfaceBank &bank);
-
 		// Page `index` of `pages`, made on first use. Null when the device
 		// refused it.
 		SDL_GPUTexture *EnsureAtlasPage(std::vector<SDL_GPUTexture *> &pages, size_t index);
@@ -3453,12 +3322,13 @@ namespace engine::render {
 		// The bank's atlas depth, made on first use.
 		bool EnsureAtlasDepth(SurfaceBank &bank);
 
-		// The colour format of every atlas page: the shared capture path's HDR.
-		static constexpr SDL_GPUTextureFormat CAPTURE_ATLAS_FORMAT = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+		// The colour format of every surface capture, whatever the window's is:
+		// captures hold scene radiance, which the view's own tonemap maps.
+		static constexpr SDL_GPUTextureFormat CAPTURE_FORMAT = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
 
 		// Fills the viewport with one colour and leaves depth alone: how an
 		// atlas page pass clears a cell without clearing the page. Made on
-		// first use, for `CAPTURE_ATLAS_FORMAT` targets.
+		// first use, for `CAPTURE_FORMAT` targets.
 		SDL_GPUGraphicsPipeline *CaptureClearPipeline = nullptr;
 		bool EnsureCaptureClearPipeline();
 
@@ -3467,25 +3337,12 @@ namespace engine::render {
 		uint64_t SurfaceAllocationFrame = 0;
 		uint32_t SurfaceAllocations = 0;
 
-		// One mirror level's colour and depth, at the pane's own size.
+		// The target a capture below the root draws into, for pane `index` at
+		// mirror level `level`, resized to what the capture plan asked.
 		//
-		// **The pane's size and not the viewport's**: a mirror's picture is
-		// sampled by projecting the pane's world position through the matrix
-		// that drew it, so it can be any size and the authored one is used.
-		//
-		// A target of another size is parked in the bank's `SpareMirrors`, and a
-		// spare of the asked size is taken back before any texture is created.
-		//
-		// @return `null` when either texture could not be made, which drops that
-		//         level to a flat pane for the frame rather than the frame.
-		MirrorTarget *EnsureMirror(
-			size_t viewport,
-			uint32_t level,
-			size_t index,
-			uint32_t width,
-			uint32_t height,
-			SDL_GPUTextureFormat format
-		);
+		// @return `null` when the device refused either texture.
+		CaptureTarget *
+		EnsureMirror(size_t viewport, uint32_t level, size_t index, uint32_t width, uint32_t height);
 
 		// Starts a frame of `bank`'s spare targets: counts the frame and frees
 		// the spares no slot has taken for `SPARE_TARGET_FRAMES` frames.

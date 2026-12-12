@@ -157,23 +157,14 @@ namespace engine::render {
 		const std::string *attachment = node->Parameter(core::Name("attachment"));
 		const bool attachmentNode = attachment != nullptr && *attachment == "visual";
 		const uint32_t supported = SupportedRenderFeatures(State->Caps);
-		const bool demanded = !attachmentNode ||
-							  AttachmentDemanded(
-								  recording.Instances,
-								  node->Name,
-								  scene::RenderEffectStage::PostProcess,
-								  recording.CurrentLighting,
-								  recording.DrawCamera,
-								  supported
-							  ) ||
-							  AttachmentDemanded(
-								  recording.Foreign,
-								  node->Name,
-								  scene::RenderEffectStage::PostProcess,
-								  recording.CurrentLighting,
-								  recording.DrawCamera,
-								  supported
-							  );
+		const bool demanded = !attachmentNode || AttachmentDemanded(
+													 recording.Instances,
+													 node->Name,
+													 scene::RenderEffectStage::PostProcess,
+													 recording.CurrentLighting,
+													 recording.DrawCamera,
+													 supported
+												 );
 		if (!demanded) {
 			if (context.Reads.size() != 1 || context.Writes.size() != 1) {
 				ENGINE_WARN(
@@ -304,23 +295,14 @@ namespace engine::render {
 		const std::string *attachment = node->Parameter(core::Name("attachment"));
 		const bool attachmentNode = attachment != nullptr && *attachment == "visual";
 		const uint32_t supported = SupportedRenderFeatures(State->Caps);
-		const bool demanded = !attachmentNode ||
-							  AttachmentDemanded(
-								  recording.Instances,
-								  node->Name,
-								  scene::RenderEffectStage::Compute,
-								  recording.CurrentLighting,
-								  recording.DrawCamera,
-								  supported
-							  ) ||
-							  AttachmentDemanded(
-								  recording.Foreign,
-								  node->Name,
-								  scene::RenderEffectStage::Compute,
-								  recording.CurrentLighting,
-								  recording.DrawCamera,
-								  supported
-							  );
+		const bool demanded = !attachmentNode || AttachmentDemanded(
+													 recording.Instances,
+													 node->Name,
+													 scene::RenderEffectStage::Compute,
+													 recording.CurrentLighting,
+													 recording.DrawCamera,
+													 supported
+												 );
 		if (!demanded) {
 			if (context.Reads.size() != 1 || context.Writes.size() != 1) {
 				ENGINE_WARN(

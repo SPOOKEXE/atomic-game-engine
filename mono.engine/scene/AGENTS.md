@@ -864,32 +864,21 @@ Everything else keeps `DestroyInstance`/`SetParent`, because `PlayLink`
 destroying a player, `Debris` draining its queue and `RojoSync` rebuilding a
 subtree are the engine moving its own furniture and must not be refused.
 
-## The world owns the surface depth, and the frame measures what the world leaves out
+## The world owns the surface depth and the surface count
 
-`workspace.SurfaceBounces` is how deep a scene resolves surface-in-surface. It is a computed property
-over a `scene::SurfaceBounces` resource - `workspace.CurrentCamera`'s arrangement - so the resource is
-the only storage and there is nothing for a second copy to drift from.
+`workspace.SurfaceBounces` is how deep a scene resolves surface-in-surface, and `workspace.MaxSurfaces`
+how many mirrors it captures from the eye. Each is a computed property over a resource of its own
+(`scene::SurfaceBounces`, `scene::SurfaceLimit`), which is `workspace.CurrentCamera`'s arrangement, so
+the resource is the only storage and there is nothing for a second copy to drift from.
 
-**Zero means measure it, and that is the default.** Each viewport keeps what the frame it just drew
-reached: the deepest level that actually rendered a pane, and whether that level still had one in view
-it was not allowed to descend into. `NextSurfaceBounces` answers `resolved + (blocked ? 1 : 0)`,
-clamped to `render::MAX_SURFACE_DEPTH`. A corridor of facing panes deepens itself one level a frame to
-the ceiling; a room with one mirror costs one level; nobody types a number.
+**Zero bounces means the world has no opinion, and that is the default**: the renderer uses its own
+capture depth. **The ceiling is the renderer's and the number is the world's**: a world may state more
+than `render::MAX_SURFACE_DEPTH` and is drawn at what there is. `--surface-bounces N` is an override for
+one run, not a setting. Past `MaxSurfaces`, the mirrors covering the most of the screen keep their
+captures.
 
-Three things hold it up, and two of them are only obvious once broken:
-
-- **The depth is part of a surface's signature.** A surface whose signature has not moved is not
-  redrawn - so without this the measurement says "one deeper", nothing refreshes, the deeper level is
-  never drawn, and the next frame measures the same shallow answer. The facing-pane corridor in
-  `Mirrors-1-world.luau` sat at one level for ever. Found by running it.
-- **The probe is written back only where the pass actually ran.** Writing on a skipped frame says
-  "nothing resolved" and throws away what the drawing frames worked out.
-- **"Would one more level render" and not "is a pane visible".** An edge-on pane is visible and draws
-  nothing, so the looser question oscillates.
-
-**The ceiling is the caller's and the count is the world's.** `--surface-bounces N` is an override for
-one run, not a setting; a view with no pane rectangle of its own - a cross-world pane iterates rather
-than descends - keeps `DEFAULT_SURFACE_BOUNCES` because there is nothing there to measure.
+A surface camera parented to no part has no face to reflect through, so it takes no slot and draws
+nothing.
 
 ## `SurfaceCameras` stays in this module, and the measurement is why
 

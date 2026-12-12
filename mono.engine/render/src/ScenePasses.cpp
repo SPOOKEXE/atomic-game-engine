@@ -33,21 +33,6 @@
 
 namespace engine::render {
 
-	bool ViewRecording::AdmitSurfaceCapture(uint32_t width, uint32_t height, uint32_t depth) {
-		if (Request.Source == nullptr || !Request.Source->SurfaceBudget) {
-			return true;
-		}
-		const auto &budget = *Request.Source->SurfaceBudget;
-		const uint64_t pixels = uint64_t(width) * height;
-		if (depth > budget.Depth || SurfacePixelsUsed > budget.Pixels ||
-			pixels > budget.Pixels - SurfacePixelsUsed) {
-			Result.SurfaceBudgetExceeded = true;
-			return false;
-		}
-		SurfacePixelsUsed += pixels;
-		return true;
-	}
-
 	const graph::Node *ViewRecording::GraphNode(core::Name kind) const {
 		const Impl::InstalledPipeline *const selectedPipeline = Pipeline;
 		return selectedPipeline->NodeLookup.Enabled(selectedPipeline->Graph, kind);
@@ -910,57 +895,6 @@ namespace engine::render {
 		}
 	}
 
-	void ViewRecording::DrawBlendedInto(
-		SDL_GPURenderPass *pass,
-		const FrameUniforms &frame,
-		const LightingUniforms &plainLighting,
-		uint32_t filter,
-		bool panesFollow,
-		WorldColourTarget target
-	) {
-		Impl *const State = this->State;
-		FrameResult &result = Result;
-		SDL_GPUCommandBuffer *const command = Command;
-		const scene::ScenePlan &plan = Plan;
-		const size_t sceneOpaque = SceneOpaque;
-		const uint32_t sceneTransparent = SceneTransparent;
-
-		const uint32_t blendedPlain = sceneTransparent - plan.TransparentSurfaces;
-		if (blendedPlain > 0 || (panesFollow && plan.TransparentSurfaces > 0)) {
-			State->BindPipeline(
-				pass,
-				target == WorldColourTarget::Hdr ? State->HdrTransparentPipeline : State->TransparentPipeline,
-				target == WorldColourTarget::Hdr ? Impl::PipelineFamily::HdrTransparent
-												 : Impl::PipelineFamily::Transparent
-			);
-		}
-
-		if (blendedPlain == 0) {
-			return;
-		}
-
-		SDL_PushGPUVertexUniformData(command, 0, &frame, sizeof(FrameUniforms));
-
-		const ShadowBinding shadow = ShadowBindings();
-		result.DrawCalls += State->DrawSlots(
-			command,
-			pass,
-			static_cast<uint32_t>(sceneOpaque),
-			blendedPlain,
-			&plainLighting,
-			shadow.Texture,
-			shadow.Sampler,
-			nullptr,
-			State->SurfaceSampler,
-			filter,
-			result.Triangles,
-			nullptr,
-			Impl::SlotSelection::All,
-			Impl::VisibilityPass::Secondary,
-			Pipeline->Name
-		);
-	}
-
 	void ViewRecording::Fullscreen(
 		core::Name name,
 		SDL_GPUGraphicsPipeline *pipeline,
@@ -1090,10 +1024,10 @@ namespace engine::render {
 		if (role == Impl::ResourceRole::Surface && slot < State->SurfaceBanks.size()) {
 			const Impl::SurfaceSlotState &surface = State->SurfaceBanks[slot].Surfaces[0];
 			return Impl::NamedTexture{
-				surface.Ready ? surface.Texture[surface.Slot] : nullptr,
+				surface.Ready ? surface.Texture : nullptr,
 				surface.Width,
 				surface.Height,
-				surface.Format,
+				Impl::CAPTURE_FORMAT,
 			};
 		}
 		if (slot >= State->PbrSlots.size()) {

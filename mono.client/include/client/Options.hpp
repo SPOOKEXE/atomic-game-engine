@@ -114,11 +114,10 @@ namespace client {
 		// Levels of surface-seen-in-surface to resolve, or 0 to let the world
 		// and the renderer decide.
 		//
-		// **An override and not a setting, which is what changed at v0.15.** The
-		// depth is the world's - `workspace.SurfaceBounces` - and where a world
-		// says nothing the renderer measures the frame it just drew and follows
-		// it. Both are better answers than a session-wide constant, because how
-		// deep a chain of mirrors goes is a fact about the scene.
+		// **An override and not a setting.** The depth is the world's -
+		// `workspace.SurfaceBounces` - and where a world says nothing the
+		// renderer uses its own, because how deep a chain of mirrors goes is a
+		// fact about the scene.
 		//
 		// What this is still for is measuring: pinning the number is how two
 		// depths are compared on one scene, and the run that did that is what

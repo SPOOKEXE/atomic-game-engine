@@ -14,7 +14,7 @@ namespace engine::render::detail {
 		// Includes disabled declarations, as used when resolving authored extents.
 		const graph::Node *First(const graph::RenderGraph &graph, core::Name kind) const;
 
-		// Returns the first enabled declaration, with capture-kind fallbacks.
+		// Returns the first enabled declaration.
 		const graph::Node *Enabled(const graph::RenderGraph &graph, core::Name kind) const;
 
 	  private:

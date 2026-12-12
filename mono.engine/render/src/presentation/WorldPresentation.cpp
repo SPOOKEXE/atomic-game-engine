@@ -1039,7 +1039,7 @@ namespace engine::render {
 					return image != 0;
 				}
 			);
-		const bool portalLayer = eyeLayer || !view.Surfaces.empty() || !view.Foreign.empty();
+		const bool portalLayer = eyeLayer || !view.Surfaces.empty();
 		if (portalLayer) {
 			portals = FoldPresentation(portals, contentOwners);
 			if (eyeLayer) {
@@ -1055,8 +1055,6 @@ namespace engine::render {
 			portals = FoldPresentation(portals, projection);
 			portals = FoldPresentation(portals, state.SurfaceBounces);
 			portals = FoldPresentation(portals, state.SurfaceLimit);
-			portals = FoldPresentation(portals, scene::SignatureOf(view.Foreign));
-			portals = FoldPresentationSpan(portals, view.ForeignJointFrames);
 
 			portals = FoldPresentation(portals, view.Surfaces.size());
 			for (const SurfaceView &surface : view.Surfaces) {
@@ -1069,25 +1067,12 @@ namespace engine::render {
 				portals = FoldPresentationObject(portals, surface.PaneNear);
 				portals = FoldPresentationObject(portals, surface.PaneFar);
 				portals = FoldPresentationObject(portals, surface.Projection);
-				portals = FoldPresentationObject(portals, surface.Mapping);
 				portals = FoldPresentationObject(portals, surface.Width);
 				portals = FoldPresentationObject(portals, surface.Height);
 				portals = FoldPresentationObject(portals, surface.ImageOpacity);
 				portals = FoldPresentationObject(portals, surface.Effect);
 				portals = FoldPresentationObject(portals, surface.TagFilter);
 				portals = FoldPresentationObject(portals, surface.FPS);
-				portals = FoldPresentationObject(portals, surface.InstanceFirst);
-				portals = FoldPresentationObject(portals, surface.InstanceCount);
-				portals = FoldPresentation(portals, surface.OverrideLighting ? 1u : 0u);
-				// A surface reads its own lighting only when it overrides the view's.
-				// Folded by field, since the whole WorldLighting is several kilobytes
-				// and a mirror ball carries a thousand surfaces.
-				if (surface.OverrideLighting) {
-					portals = FoldWorldLighting(portals, surface.Lighting);
-					portals = FoldPresentation(portals, surface.Lights.size());
-					for (const SceneLight &light : surface.Lights)
-						portals = FoldSceneLight(portals, light);
-				}
 			}
 		}
 		return signatures;
@@ -1932,7 +1917,7 @@ namespace engine::render {
 		// **The panes, measured once for the whole walk.** A mirror's camera is a
 		// function of its pane and whoever is looking at it, so the renderer needs
 		// the rectangle in order to place that camera for a viewer deeper than the
-		// eye - see `render::SurfaceView::PaneNormal`. Measuring a face is
+		// eye - see `render::SurfaceView::PaneCentre`. Measuring a face is
 		// `GatherSurfacePanes`' business and not this file's: `ReachOf` and the
 		// face's two axes were re-derived in three places once, and a marker drawn
 		// on a face the camera was not projecting off is a debugging aid that lies.
@@ -1962,7 +1947,7 @@ namespace engine::render {
 			[&store, &views, viewer, slots](
 				ecs::Entity entity,
 				const scene::SurfaceCamera &target,
-				const scene::Camera &lens,
+				const scene::Camera &,
 				const scene::Transform &placement
 			) {
 				// A surface camera in storage renders nothing; see
@@ -1980,80 +1965,52 @@ namespace engine::render {
 					return;
 				}
 
+				// **A camera with no pane draws nothing**: parented to the world
+				// rather than to a part, it has no face to reflect through.
+				//
+				// Matched by entity and not by slot. Two cameras naming one index
+				// is a scene mistake the renderer resolves by keeping the first,
+				// and matching on the number here would hand the survivor the
+				// loser's rectangle.
+				const uint32_t at = FirstForCamera(paneOf, entity.Id);
+				if (at == UINT32_MAX) {
+					return;
+				}
+				const scene::SurfacePane &pane = panes[at];
+
+				// Where its camera is: placed for the viewer when there is one,
+				// and where `AimSurfaceCameras` left it otherwise. A pane the
+				// viewer sees edge-on, or from behind when it is one-sided, has no
+				// camera, and neither has one never aimed.
+				scene::SurfaceLens lens;
+				core::CFrame frame = placement.Frame;
+				if (viewer != nullptr) {
+					const auto reflected = scene::ReflectCamera(pane, viewer->VisibilityCameraFrame(), {});
+					if (!reflected.Renders) {
+						return;
+					}
+					lens = reflected.Lens;
+					frame = reflected.Frame;
+				} else if (const auto *fitted = store.template Get<scene::SurfaceLens>(entity);
+						   fitted != nullptr) {
+					lens = *fitted;
+				} else {
+					return;
+				}
+
 				SurfaceView &view = views.emplace_back();
 				view.Index = index;
-				view.Frame = placement.Frame;
+				view.Frame = frame;
 				view.Width = target.Width;
 				view.Height = target.Height;
-
-				// **The rectangle, when this camera is a mirror on a part.** Left
-				// zero otherwise, which is what tells the pass it may not descend
-				// into this pane: a camera parented to the world has no face to
-				// reflect through, and one showing a second world has no local
-				// geometry behind the glass. Both keep the one eye-derived image
-				// they have always had, which is the arrangement that works today.
-				//
-				// **Matched by entity and not by slot.** Two cameras naming one
-				// index is a scene mistake the renderer resolves by keeping the
-				// first, and matching on the number here would hand the survivor
-				// the loser's rectangle - a camera reflecting through a pane it is
-				// not on, which reads as a mirror showing the wrong room.
-				if (const uint32_t at = FirstForCamera(paneOf, entity.Id); at != UINT32_MAX) {
-					const scene::SurfacePane &pane = panes[at];
-					view.PaneCentre = pane.Centre;
-					view.PaneNormal = pane.Normal;
-					view.PaneFirst = pane.First;
-					view.PaneSecond = pane.Second;
-					view.PaneNear = pane.NearPlane;
-					view.PaneFar = pane.FarPlane;
-					view.DoubleSided = pane.DoubleSided;
-					if (viewer != nullptr) {
-						const auto reflected =
-							scene::ReflectCamera(pane, viewer->VisibilityCameraFrame(), {});
-						if (!reflected.Renders) {
-							views.pop_back();
-							return;
-						}
-						view.Frame = reflected.Frame;
-						view.Projection = scene::SurfaceProjection(reflected.Lens, reflected.Frame);
-						view.Mapping = scene::SurfaceMapping(reflected.Lens);
-					}
-				}
-
-				// **The fitted frustum when there is one, and the plain camera
-				// when there is not.** `AimSurfaceCameras` writes a
-				// `SurfaceLens` for every camera it places - which is every one
-				// parented to a part - and that lens is off-axis and possibly
-				// obliquely clipped, neither of which a field of view can say.
-				//
-				// A surface camera parented to the *world* is placed by whoever
-				// authored it and gets no lens, so it keeps the ordinary
-				// perspective build from its `Camera`. `SurfaceCameras.hpp`
-				// promises that arrangement still works, and this is where the
-				// promise is kept.
-				if (viewer != nullptr && view.PaneNormal.Dot(view.PaneNormal) > 0) {
-					// The explicit viewer already resolved this mirror above.
-				} else if (const scene::SurfaceLens *fitted = store.template Get<scene::SurfaceLens>(entity);
-						   fitted != nullptr) {
-					view.Projection = scene::SurfaceProjection(*fitted, placement.Frame);
-
-					// **And what took the pane to where that frustum was
-					// fitted**, which for a portal is not nothing. The image is
-					// read back by projecting the pane's own world position, so
-					// a camera fitted three hundred units away needs the pane
-					// carried there too - see `scene::SurfaceLens::Mapping`. A
-					// mirror's is the identity and this line is free.
-					//
-					// **Composed by `SurfaceMapping` rather than here**, because
-					// the lens holds a rotation, a centre and a scale and the
-					// order those go in is the sort of thing that is wrong once
-					// and then wrong everywhere.
-					view.Mapping = scene::SurfaceMapping(*fitted);
-				} else {
-					const float aspect = static_cast<float>(target.Width) /
-										 static_cast<float>(std::max<uint16_t>(target.Height, 1));
-					view.Projection = scene::ResolveCamera(placement.Frame, lens, aspect).Projection;
-				}
+				view.PaneCentre = pane.Centre;
+				view.PaneNormal = pane.Normal;
+				view.PaneFirst = pane.First;
+				view.PaneSecond = pane.Second;
+				view.PaneNear = pane.NearPlane;
+				view.PaneFar = pane.FarPlane;
+				view.DoubleSided = pane.DoubleSided;
+				view.Projection = scene::SurfaceProjection(lens, frame);
 
 				// **Opacity here, transparency in the component**, and the flip
 				// happens once. `scene::SurfaceCamera::ImageTransparency` is

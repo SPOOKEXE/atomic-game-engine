@@ -17,7 +17,6 @@
 #include "capture/ViewRecording.hpp"
 
 #include "DisplayColour.hpp"
-#include "SurfaceScale.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "portal/WormholeLens.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
@@ -55,9 +54,9 @@ namespace engine::render {
 			});
 		}
 
-		// Drops each skin range `available` joint frames cannot hold, moves a kept
-		// one by `jointBase`, and says whether any row draws authored LOD or a skin.
-		uint8_t ValidateSceneRows(std::span<scene::DrawInstance> rows, size_t available, uint32_t jointBase) {
+		// Drops each skin range `available` joint frames cannot hold, and says
+		// whether any row draws authored LOD or a skin.
+		uint8_t ValidateSceneRows(std::span<scene::DrawInstance> rows, size_t available) {
 			uint8_t flags = 0;
 			for (scene::DrawInstance &instance : rows) {
 				const uint64_t end = static_cast<uint64_t>(instance.SkinFirst) + instance.SkinCount;
@@ -65,7 +64,6 @@ namespace engine::render {
 					instance.SkinFirst = 0;
 					instance.SkinCount = 0;
 				} else {
-					instance.SkinFirst += jointBase;
 					flags |= ViewRecording::SCENE_ROWS_SKINNED;
 				}
 				if (instance.LodStrategyMode != scene::LodStrategy::None && instance.LodLevels >= 2)
@@ -128,9 +126,7 @@ namespace engine::render {
 		Request = request;
 		if (request.Source != nullptr && request.Source->SpatialSnapshotSequence != 0)
 			Result.SpatialSnapshot = SpatialSnapshotStatus::Unavailable;
-		SurfacePixelsUsed = 0;
 		Instances = request.Instances;
-		Foreign = request.Foreign;
 		if (request.Source->Projection) {
 			const glm::mat4 &projection = *request.Source->Projection;
 			bool finite = true;
@@ -202,7 +198,6 @@ namespace engine::render {
 
 		auto &selectedPipeline = Pipeline;
 		auto &instances = Instances;
-		auto &foreign = Foreign;
 		auto &command = Command;
 		auto &swapchain = Swapchain;
 		auto &width = Width;
@@ -218,7 +213,6 @@ namespace engine::render {
 		auto &lightViewProjection = LightViewProjection;
 		auto &sceneBounds = SceneBounds;
 		auto &plan = Plan;
-		auto &ownCount = OwnCount;
 		auto &sceneCount = SceneCount;
 		auto &sceneOpaque = SceneOpaque;
 		auto &sceneTransparent = SceneTransparent;
@@ -247,16 +241,6 @@ namespace engine::render {
 		auto &sceneEye = SceneEye;
 		auto &frameSeconds = FrameSeconds;
 		auto &captureLevels = CaptureLevels;
-		auto &panes = Panes;
-		auto &havePanes = HavePanes;
-		auto &anyPane = AnyPane;
-		auto &paneWidth = PaneWidth;
-		auto &paneHeight = PaneHeight;
-		auto &surfaceBounces = SurfaceBounces;
-		auto &mirrorLevels = MirrorLevels;
-		auto &mirrorHistory = MirrorHistory;
-		auto &surfaceVisible = SurfaceVisible;
-		auto &surfaceCoverage = SurfaceCoverage;
 		auto &currentLighting = CurrentLighting;
 		auto &lightUniforms = SceneLights;
 		auto &lighting = Lighting;
@@ -515,28 +499,6 @@ namespace engine::render {
 				State->DrawableHidden.swap(State->DrawableNearHidden);
 				instances = State->DrawableNear;
 			}
-
-			// **The other worlds pay the same toll.** A destination whose meshes
-			// have not arrived here would otherwise come up as the field of
-			// cubes described above - seen through a portal, which is the one
-			// place a viewer cannot walk over and check.
-			if (NeedsMeshResidencyFilter(foreign)) {
-				scene::KeepLoaded(
-					foreign,
-					[State, &source](const scene::DrawInstance &row) {
-						return State->Meshes.Has(
-							row.Mesh,
-							State->ViewMeshOwner(
-								row.Mesh,
-								source.ContentOwnerOf(row.SourceWorld),
-								row.SourceWorld.IsValid() ? row.SourceWorld : source.WorldName
-							)
-						);
-					},
-					State->DrawableForeign
-				);
-				foreign = State->DrawableForeign;
-			}
 		}
 
 		// --- uploads --------------------------------------------------------
@@ -553,16 +515,12 @@ namespace engine::render {
 		// to `cameraFrame`, so inspection can move without changing what the world
 		// submits, the selected LOD, or the portal captures.
 
-		// **Every surface camera's view, resolved before any pass runs.** Each
-		// is used twice: to render into its own texture now, and - one frame
-		// later, as `PreviousViewProjection` - to project that texture back onto
-		// whatever samples it, including another mirror.
-		//
-		// The accepted views are gathered here rather than filtered at each use,
-		// so the two passes that draw mirrors iterate the same list and cannot
-		// disagree about which indices are live. A duplicate index is the one
-		// case worth refusing outright: two views writing one texture would race
-		// for the pair and neither would be the frame the screen then samples.
+		// **Every surface camera's view, resolved before any pass runs.** The
+		// accepted views are gathered here rather than filtered at each use, so
+		// the passes that draw mirrors iterate the same list and cannot disagree
+		// about which indices are live. A duplicate index is the one case worth
+		// refusing outright: two views writing one texture would race for it and
+		// neither would be the frame the screen then samples.
 		acceptedCount = 0;
 
 		// **This viewport's surfaces, and not the renderer's.** A reflection is
@@ -578,7 +536,9 @@ namespace engine::render {
 							? std::min(Request.Source->SurfaceBudget->Depth, MAX_PORTAL_DEPTH)
 							: DEFAULT_CAPTURE_DEPTH;
 
-		const bool sharedCaptures = graphEnabled(core::Name("surface-capture"));
+		// A pipeline with no capture node draws no mirror pictures, so its panes
+		// show as plain glass and no surface is accepted.
+		const bool captureSurfaces = graphEnabled(core::Name("surface-capture"));
 		for (const SurfaceView &view : surfaces) {
 			if (view.Index < 0 || static_cast<size_t>(view.Index) >= scene::MAX_SURFACES) {
 				ENGINE_WARN(
@@ -606,53 +566,10 @@ namespace engine::render {
 			entry.Index = index;
 			entry.View = &view;
 			entry.ViewProjection = scene::ResolveSurfaceCamera(view.Frame, view.Projection).ViewProjection;
-			entry.Sampling = entry.ViewProjection * view.Mapping;
 			entry.ImageOpacity = std::clamp(view.ImageOpacity, 0.0f, 1.0f);
 			entry.Effect = view.Effect;
 
 			accepted[acceptedCount++] = entry;
-		}
-
-		// **The panes, by slot, for the levels below the first.** A surface
-		// camera arrives here already placed - from the eye - and that is the one
-		// viewpoint a recursion cannot use: a pane appearing inside another pane's
-		// picture is looked at from *that* pane's camera. `scene::ReflectCamera`
-		// will place it for any viewer, and what it needs is the rectangle, which
-		// is what `SurfaceView::PaneNormal` carries.
-		//
-		// **Zero normal means "do not descend", and it is the ordinary case for
-		// two kinds of view.** A camera parented to the world has no face to
-		// reflect through, and a cross-world pane's picture is another simulation
-		// rather than this one's geometry. Both keep the single eye-derived image
-		// they have always had.
-		anyPane = false;
-
-		// The authored texture size of each pane, which is what the levels below
-		// the first are rendered at. See the allocation in the recursion for why
-		// they do not take the top level's screen-coverage scaling.
-
-		for (size_t index = 0; index < acceptedCount; index++) {
-			const SurfaceView &view = *accepted[index].View;
-			if (view.PaneNormal.Magnitude() <= 0.0f || view.InstanceCount > 0) {
-				continue;
-			}
-
-			scene::SurfacePane &pane = panes[accepted[index].Index];
-			pane.Centre = view.PaneCentre;
-			pane.Normal = view.PaneNormal;
-			pane.First = view.PaneFirst;
-			pane.Second = view.PaneSecond;
-			pane.Surface = static_cast<int16_t>(accepted[index].Index);
-			pane.TagFilter = view.TagFilter;
-			pane.NearPlane = view.PaneNear;
-			pane.FarPlane = view.PaneFar;
-			pane.DoubleSided = view.DoubleSided;
-
-			paneWidth[accepted[index].Index] = view.Width;
-			paneHeight[accepted[index].Index] = view.Height;
-
-			havePanes[accepted[index].Index] = true;
-			anyPane = true;
 		}
 
 		const float cameraAspect = static_cast<float>(sceneWidth) / static_cast<float>(sceneHeight);
@@ -673,13 +590,18 @@ namespace engine::render {
 			State->DataCaptureSources.resize(targetSlot + 1);
 		}
 		State->DataCaptureSources[targetSlot] = State->ActiveDataCaptureSource;
-		if (sharedCaptures) {
+		uint32_t mirrorDepth = 0;
+		if (captureSurfaces) {
 			const auto budget = source.SurfaceBudget.value_or(
 				View::SurfaceCaptureBudget{
 					std::max(captureLevels, std::max(1u, State->SurfaceBounces)), UINT64_MAX
 				}
 			);
 			captureLevels = budget.Depth;
+			// An explicit capture budget owns the whole path. Otherwise the
+			// authored mirror count must not inherit the default capture depth.
+			mirrorDepth = source.SurfaceBudget || State->SurfaceBounces == 0 ? MAX_CAPTURE_DEPTH
+																			 : State->SurfaceBounces;
 			const uint64_t capturePixels = budget.Pixels;
 			// What each root slot holds now, so a mirror's screen-sized capture
 			// keeps its size inside the hysteresis band instead of reallocating.
@@ -695,10 +617,8 @@ namespace engine::render {
 				.Width = sceneWidth,
 				.Height = sceneHeight,
 				.Depth = budget.Depth,
-				// An explicit capture budget owns the whole path. Otherwise the
-				// authored mirror count must not inherit the default capture depth.
-				.MirrorDepth =
-					source.SurfaceBudget || State->SurfaceBounces == 0 ? 32 : State->SurfaceBounces,
+				.MirrorDepth = mirrorDepth,
+				.RootLimit = State->SurfaceLimit,
 				.Held = heldExtents
 			};
 			const uint64_t captureSignature = SurfaceCaptureSignature(keyedCaptureRequest);
@@ -714,23 +634,9 @@ namespace engine::render {
 					return ViewStart::Abandoned;
 				}
 				result.SurfaceBudgetExceeded = captureStatus == SurfaceCaptureStatus::BudgetExceeded;
-				if (result.SurfaceBudgetExceeded) {
-					bank.CapturePlan.Entries.clear();
-					bank.CapturePlan.Postorder.clear();
-					bank.CapturePlan.Roots.fill(NO_SURFACE_CAPTURE);
-				}
-				bank.CaptureCache.Commit(
-					captureSignature,
-					result.SurfaceBudgetExceeded ? 0 : bank.CapturePlan.Pixels,
-					result.SurfaceBudgetExceeded
-				);
+				bank.CaptureCache.Commit(captureSignature, result.SurfaceBudgetExceeded);
 			} else {
 				result.SurfaceBudgetExceeded = bank.CaptureCache.BudgetExceeded;
-			}
-			if (!result.SurfaceBudgetExceeded) {
-				SurfacePixelsUsed = bank.CaptureCache.Pixels;
-			} else {
-				SurfacePixelsUsed = 0;
 			}
 		}
 
@@ -1001,169 +907,6 @@ namespace engine::render {
 		// Ordered from the surface camera when there is one, because the surface
 		// pass is the only consumer that needs an order at all - a depth-only
 		// pass does not care.
-		// **Allocated for every accepted view before anything is ordered**, so
-		// a view whose texture cannot be made drops out of the frame here rather
-		// than half way through the pass loop.
-		// **Whether anything can see each pane, which is the other half of the
-		// refresh decision and the half this pass did not have.** The signature
-		// answers "did the image change"; nothing answered "is the image
-		// looked at", so a room of mirrors redrew every one of them on every
-		// frame anything moved - including the ones behind the viewer and the
-		// ones a wall stands in front of. That cost is per pane and the scenes
-		// this exists for are the ones with several.
-		//
-		// **Two sweeps and deliberately not a fixed point.** A pane visible only
-		// *inside another mirror* is a real case - two facing panes, or a portal
-		// seen through a portal - so main-camera visibility alone would freeze
-		// it. The union with the other surfaces' own frusta covers it in one
-		// pass: a pane seen inside a surface that is itself on screen refreshes
-		// now, and one buried two bounces deep refreshes a frame later. That is
-		// the same one-frame budget the whole surface pass already runs on, and
-		// iterating to closure here would spend the saving this exists for.
-		// **How deep the mirrors go this frame, decided once and read twice.**
-		// The cull below marks that many levels visible and the pass below draws
-		// that many; a level drawn and not marked is a level culled, which is the
-		// defect the two expressions were allowed to drift into once already. One
-		// name is what stops it happening again.
-		//
-		// **A stated number wins outright and the measurement is the default.** A
-		// world's `workspace.SurfaceBounces` and `--surface-bounces` both arrive
-		// through `SetSurfaceBounces`, so by here the choice is only whether one
-		// was made. Nothing is stated: `SurfaceBank::Bounces` is what the frame
-		// before this one reached, and `scene::NextSurfaceBounces` turns it into
-		// what to draw now.
-		//
-		// **And a frame with no pane rectangle keeps the old constant**, because
-		// the iterating path is not the thing being measured - a cross-world pane
-		// shows a second simulation and a camera parented to the world has no
-		// face, so neither can be descended into and neither reports a depth.
-		const graph::Node *mirrorCapture = graphNode(core::Name("mirror-capture"));
-		const graph::Node *captureFormatNode =
-			mirrorCapture ? mirrorCapture : graphNode(core::Name("surface-capture"));
-		MirrorFormat = State->ColourFormat();
-		if (captureFormatNode != nullptr) {
-			for (const auto resource : captureFormatNode->Writes) {
-				const auto *desc = selectedPipeline->Graph.FindResourceDesc(resource);
-				if (desc != nullptr && desc->Format == graph::ResourceFormat::RGBA16F) {
-					MirrorFormat = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-					break;
-				}
-			}
-		}
-		const uint32_t mirrorDepthLimit = std::clamp(
-			mirrorCapture != nullptr ? mirrorCapture->Integer(core::Name("max-recursion"), MAX_SURFACE_DEPTH)
-									 : MAX_SURFACE_DEPTH,
-			1u,
-			MAX_SURFACE_DEPTH
-		);
-		mirrorHistory = mirrorCapture == nullptr ||
-						mirrorCapture->Parameter(core::Name("feedback")) == nullptr ||
-						*mirrorCapture->Parameter(core::Name("feedback")) != "flat";
-		surfaceBounces = State->SurfaceBounces > 0
-							 ? std::min(State->SurfaceBounces, mirrorDepthLimit)
-							 : (anyPane ? scene::NextSurfaceBounces(bank.Bounces, mirrorDepthLimit)
-										: std::min(scene::DEFAULT_SURFACE_BOUNCES, mirrorDepthLimit));
-
-		if (Request.Source != nullptr && Request.Source->SurfaceBudget) {
-			surfaceBounces = std::min(surfaceBounces, std::max(1u, Request.Source->SurfaceBudget->Depth));
-		}
-
-		// What this frame reaches, which the next one reads back out of the bank.
-		//
-		// **Rebuilt every frame rather than accumulated.** A viewer who turns
-		// away from a corridor has to come back down as fast as they went up, and
-		// a running maximum would hold the deepest thing anybody ever saw for the
-		// rest of the session.
-
-		if (acceptedCount > 0) {
-			graph::SurfaceEye eyes[scene::MAX_SURFACES];
-			for (size_t index = 0; index < acceptedCount; index++) {
-				eyes[index].ViewProjection = accepted[index].ViewProjection;
-				eyes[index].Index = static_cast<int16_t>(accepted[index].Index);
-			}
-
-			// **In `graph` rather than here, and that is the seam rather than
-			// tidiness.** The decision is boxes against frusta over a draw list,
-			// which is what that module is, and a rule this pass held privately
-			// would be a rule no suite could reach - `Renderer::Render` needs a
-			// device and the answer does not.
-			// **`surfaceBounces` and not a constant.** The pass below resolves
-			// that many levels of surface-seen-in-surface, so a level this marks
-			// invisible is a level that is *culled* rather than one frame late.
-			// The two numbers were allowed to disagree when `D00112` made the
-			// pass recursive, and the result was a mirror's deeper reflections
-			// vanishing as the viewer turned - the moment a pane left the
-			// frustum, everything it had been revealing dropped past the single
-			// level this used to follow.
-			//
-			// **One name rather than the same expression written twice**, which
-			// is what that drift cost and is why the depth is decided above
-			// this block instead of inside it.
-			const uint32_t cullRounds = acceptedCount > 1 ? std::max(surfaceBounces, 1u) : 1u;
-
-			(void)graph::VisibleSurfaces(
-				instances,
-				matrices.ViewProjection,
-				std::span<const graph::SurfaceEye>(eyes, acceptedCount),
-				std::span<bool>(surfaceVisible, scene::MAX_SURFACES),
-				std::span<float>(surfaceCoverage, scene::MAX_SURFACES),
-				cullRounds
-			);
-		}
-
-		// **The world's pane budget, spent on the panes covering the most
-		// screen.** A pane is a whole render of the world into a texture, so the
-		// count is what a hall of mirrors costs after the depth - see
-		// `Renderer::SetSurfaceLimit`, and `scene::SurfaceLimit` for why the
-		// number belongs to the world rather than to the session.
-		//
-		// **Ranked and then compacted *in place*, so the survivors keep their
-		// original order.** Sorting `accepted` outright would be simpler and
-		// would also move whichever view lands at slot zero, which is the one
-		// the blended tail is sorted for a few lines below - so a mirror
-		// becoming slightly more visible would silently re-sort every
-		// transparent thing in the frame.
-		//
-		// **A view that loses its budget is not cleared.** It keeps whatever
-		// texture it last drew, exactly as one skipped for its refresh rate
-		// does, so a mirror the player has turned away from goes stale rather
-		// than blank - which is the failure nobody notices, and the point of
-		// ranking by coverage in the first place.
-		if (!sharedCaptures && acceptedCount > State->SurfaceLimit) {
-			size_t ranked[scene::MAX_SURFACES];
-			for (size_t index = 0; index < acceptedCount; index++) {
-				ranked[index] = index;
-			}
-
-			// Largest coverage first, and the slot number breaks a tie - so two
-			// panes a frustum measured identically are dropped in a stated
-			// order rather than in whichever order the sort happened to leave
-			// them, which is what would make a frame differ from itself.
-			std::stable_sort(
-				ranked, ranked + acceptedCount, [&accepted, &surfaceCoverage](size_t left, size_t right) {
-					const float first = surfaceCoverage[accepted[left].Index];
-					const float second = surfaceCoverage[accepted[right].Index];
-					if (first != second) {
-						return first > second;
-					}
-					return accepted[left].Index < accepted[right].Index;
-				}
-			);
-
-			bool afford[scene::MAX_SURFACES] = {};
-			for (size_t rank = 0; rank < State->SurfaceLimit; rank++) {
-				afford[ranked[rank]] = true;
-			}
-
-			size_t kept = 0;
-			for (size_t index = 0; index < acceptedCount; index++) {
-				if (afford[index]) {
-					accepted[kept++] = accepted[index];
-				}
-			}
-			acceptedCount = kept;
-		}
-
 		// **Where surface textures are created and released**, which is device
 		// work in the middle of a frame and had nothing naming it. It reads as
 		// zero until a pane changes how much of the screen it covers, and as a
@@ -1179,71 +922,21 @@ namespace engine::render {
 		// Capture weather runs compute passes over a whole capture texture
 		// after its render pass (`RecordCaptureWeather`), so while it shows,
 		// every capture keeps a texture of its own.
-		AtlasCaptures = sharedCaptures && MirrorFormat == Impl::CAPTURE_ATLAS_FORMAT &&
-						!CaptureWeatherVisible(Owner.CurrentLighting()) &&
+		AtlasCaptures = captureSurfaces && !CaptureWeatherVisible(Owner.CurrentLighting()) &&
 						State->EnsureCaptureClearPipeline();
-		if (!sharedCaptures) {
-			// The one-texture-per-slot path cannot write an atlas cell.
-			State->ReleaseSurfaceAtlas(bank);
-		}
 		{
 			ENGINE_PROFILE_CAT("ensure surfaces", core::ProfileCategory::Render);
 
-			for (size_t index = 0; index < acceptedCount; index++) {
+			for (size_t index = 0; captureSurfaces && index < acceptedCount; index++) {
 				const AcceptedView &view = accepted[index];
-				if (sharedCaptures) {
-					const uint16_t root = bank.CapturePlan.Roots[view.Index];
-					if (root != NO_SURFACE_CAPTURE) {
-						const auto &capture = bank.CapturePlan.Entries[root];
-						// Slot 0 is the graph's `surface` image, which is read
-						// as a whole texture, so it keeps one.
-						const bool atlas = AtlasCaptures && view.Index != 0 &&
-										   std::max(capture.Width, capture.Height) <= CAPTURE_ATLAS_MAX_ROOT;
-						if (State->EnsureSurface(
-								targetSlot, view.Index, capture.Width, capture.Height, MirrorFormat, atlas
-							)) {
-							accepted[liveCount++] = view;
-						}
-					}
-					continue;
-				}
-
-				// **Sized to what the pane covers, not to what was authored.** The
-				// authored size is a floor and the screen is a ceiling; between them
-				// the target doubles as the pane grows on screen, which is what stops
-				// a portal going coarse when you walk into it. See `SurfaceScale`.
-				const uint32_t authored = std::max<uint32_t>(view.View->Width, view.View->Height);
-				const Impl::SurfaceSlotState &sized = bank.Surfaces[view.Index];
-				const uint32_t held = std::max<uint32_t>(sized.Width, sized.Height);
-				const uint32_t current = authored > 0 && held >= authored ? held / authored : 1u;
-
-				const uint32_t scale = SurfaceScale(
-					authored,
-					surfaceCoverage[view.Index],
-					std::max<uint32_t>(sceneWidth, sceneHeight),
-					current
-				);
-
-				if (Request.Source != nullptr && Request.Source->SurfaceBudget) {
-					if (!surfaceVisible[view.Index]) {
-						continue;
-					}
-					// A failed resize may retain the old pair. Reserve its extent too,
-					// so keeping it cannot silently exceed the capture budget.
-					const uint32_t budgetWidth = std::max(view.View->Width * scale, sized.Width);
-					const uint32_t budgetHeight = std::max(view.View->Height * scale, sized.Height);
-					if (!AdmitSurfaceCapture(budgetWidth, budgetHeight, 1)) {
-						continue;
-					}
-				}
-
-				if (State->EnsureSurface(
-						targetSlot,
-						view.Index,
-						view.View->Width * scale,
-						view.View->Height * scale,
-						MirrorFormat
-					)) {
+				const uint16_t root = bank.CapturePlan.Roots[view.Index];
+				if (root == NO_SURFACE_CAPTURE) continue;
+				const auto &capture = bank.CapturePlan.Entries[root];
+				// Slot 0 is the graph's `surface` image, which is read as a whole
+				// texture, so it keeps one.
+				const bool atlas = AtlasCaptures && view.Index != 0 &&
+								   std::max(capture.Width, capture.Height) <= CAPTURE_ATLAS_MAX_ROOT;
+				if (State->EnsureSurface(targetSlot, view.Index, capture.Width, capture.Height, atlas)) {
 					accepted[liveCount++] = view;
 				}
 			}
@@ -1299,35 +992,16 @@ namespace engine::render {
 			surfaceSignature = scene::MixSignature(surfaceSignature, ContentSignature);
 
 			// **And how deep the mirrors are being drawn, which is an input to
-			// every one of them.** A surface pass draws the *other* panes, so a
-			// level added or taken away changes what is inside each picture as
-			// surely as moving something does - and without this the automatic
-			// depth could not climb at all in a still scene. It measures one
-			// deeper, nothing else in the frame moves, no surface refreshes, the
-			// deeper level is never drawn, and the next frame measures the same
-			// shallow answer again. Found exactly that way, on a corridor of
-			// two facing panes in a scene where nothing moved.
-			surfaceSignature = scene::MixSignature(surfaceSignature, surfaceBounces);
-
-			// **And the other worlds, whose whole purpose is to be moving.** A
-			// destination that changed while this world sat still is the case a
-			// live portal exists for, and it is invisible to the line above.
-			surfaceSignature = scene::MixSignature(surfaceSignature, scene::SignatureOf(foreign));
+			// every one of them.** A capture draws the *other* panes, so a level
+			// added or taken away changes what is inside each picture as surely as
+			// moving something does.
+			surfaceSignature = scene::MixSignature(surfaceSignature, captureLevels);
+			surfaceSignature = scene::MixSignature(surfaceSignature, mirrorDepth);
 
 			for (size_t index = 0; index < acceptedCount; index++) {
 				surfaceSignature = scene::MixSignature(surfaceSignature, accepted[index].Index);
 				surfaceSignature = MixMatrix(surfaceSignature, accepted[index].ViewProjection);
 				surfaceSignature = MixFloat(surfaceSignature, accepted[index].ImageOpacity);
-
-				// **The foreign range, because moving it is a change nothing
-				// else here would notice.** `SignatureOf(instances)` already
-				// covers the *contents* of the appended tail - the far world
-				// moving redraws the pane, which is the whole point of a live
-				// destination - but a host that reordered two foreign ranges
-				// without changing either world would leave the signature
-				// identical while each surface now names the other's instances.
-				surfaceSignature = scene::MixSignature(surfaceSignature, accepted[index].View->InstanceFirst);
-				surfaceSignature = scene::MixSignature(surfaceSignature, accepted[index].View->InstanceCount);
 			}
 
 			for (size_t index = 0; index < acceptedCount; index++) {
@@ -1341,23 +1015,17 @@ namespace engine::render {
 				state.ImageOpacity = accepted[index].ImageOpacity;
 				state.Effect = accepted[index].Effect;
 
-				// **Three independent reasons to skip, and they are not
+				// **Independent reasons to skip, and they are not
 				// interchangeable.** The signature says the image has not
-				// changed; visibility says nothing is looking at it; the rate
-				// says it drew recently enough. A surface has to clear all
-				// three, and each of them alone leaves the slot holding the
-				// frame it has along with the matrices that drew it.
+				// changed; the rate says it drew recently enough; occlusion says
+				// nothing is looking at it. A surface has to clear all of them,
+				// and each alone leaves the slot holding the frame it has along
+				// with the matrix that drew it.
 				//
-				// **Visibility overrides the never-rendered case.** A slot that
-				// has never drawn has nothing to compare a signature against,
-				// but it also has nothing looking at it - and `Ready` staying
-				// false is exactly right for that: the pane draws as its own
-				// tint until the frame something can see it.
-				//
-				// **The rate does not**, and that asymmetry is deliberate: a
-				// surface must draw *once* as soon as something can see it, or
-				// a pane walked up to shows its own tint for up to an interval
-				// before the picture appears.
+				// **The rate never delays a first picture**: a surface must draw
+				// once as soon as something can see it, or a pane walked up to
+				// shows its own tint for up to an interval before the picture
+				// appears.
 				// These live draw streams have no complete retained-input epoch here.
 				// A present stream must refresh even while geometry and camera are still.
 				const bool liveStream =
@@ -1365,7 +1033,7 @@ namespace engine::render {
 				const bool changed = !state.Ready || state.Signature != surfaceSignature || liveStream;
 				const bool due = DueToDraw(state.Drawn, accepted[index].View->FPS, frameSeconds);
 
-				// **And a fourth: the pane covered no pixels when last measured.**
+				// **And the pane covered no pixels when last measured.**
 				// A root capture is sampled by its own pane in this view and by
 				// nothing else, so a pane the GPU saw hidden behind other
 				// geometry may keep its old picture. `SkipOccludedCapture` holds
@@ -1373,7 +1041,7 @@ namespace engine::render {
 				const SurfaceView &shown = *accepted[index].View;
 				const SurfaceSighting *sighting =
 					State->SurfaceVisibility.Sighting(uint32_t(targetSlot), int16_t(accepted[index].Index));
-				const bool occluded = sharedCaptures && state.Ready && sighting != nullptr &&
+				const bool occluded = state.Ready && sighting != nullptr &&
 									  SkipOccludedCapture(
 										  *sighting,
 										  State->FrameCounter,
@@ -1383,18 +1051,12 @@ namespace engine::render {
 										  shown.PaneNormal
 									  );
 
-				accepted[index].Refresh =
-					(sharedCaptures || surfaceVisible[accepted[index].Index]) && changed && due && !occluded;
+				accepted[index].Refresh = changed && due && !occluded;
 
 				refreshCount += accepted[index].Refresh ? 1u : 0u;
 			}
 		}
 
-		// **This world's rows, then the other worlds' - one buffer, two halves
-		// that never mix.** The head is what every pass in this frame partitions
-		// and submits; the tail exists only so a surface can name a range of it.
-		// Joining them before the plan is what drew two rooms on top of each
-		// other until v0.14, and is why `foreign` is its own argument.
 		{
 			// One pass copies this world's rows, drops a skin range its palette
 			// cannot hold, and notes whether any row draws authored LOD or a
@@ -1422,7 +1084,7 @@ namespace engine::render {
 							State->SceneInstances.begin() + static_cast<ptrdiff_t>(begin)
 						);
 						State->SceneRangeFlags[range] = ValidateSceneRows(
-							std::span(State->SceneInstances).subspan(begin, end - begin), joints, 0
+							std::span(State->SceneInstances).subspan(begin, end - begin), joints
 						);
 					}
 				},
@@ -1442,22 +1104,6 @@ namespace engine::render {
 				State->WormholeRiderSpheres
 			);
 		}
-		ownCount = static_cast<uint32_t>(State->SceneInstances.size());
-		{
-			ENGINE_PROFILE_CAT("append/validate scene skins", core::ProfileCategory::Render);
-			State->SceneInstances.insert(State->SceneInstances.end(), foreign.begin(), foreign.end());
-			const uint32_t foreignJointBase = static_cast<uint32_t>(State->SceneJointFrames.size());
-			State->SceneJointFrames.insert(
-				State->SceneJointFrames.end(),
-				Request.ForeignJointFrames.begin(),
-				Request.ForeignJointFrames.end()
-			);
-			SceneRowFlags |= ValidateSceneRows(
-				std::span(State->SceneInstances).subspan(ownCount),
-				Request.ForeignJointFrames.size(),
-				foreignJointBase
-			);
-		}
 
 		// **Every range the three scene passes submit, from one call.** The
 		// ordering, the mirror partition and the caster partition are arithmetic
@@ -1465,20 +1111,11 @@ namespace engine::render {
 		// headless suite can get at them. A renderer is the one module a test
 		// cannot exercise, so the counts it hands to a draw call are the last
 		// place they should be computed. See `scene::ScenePlan` for the runs.
-		//
-		// **Given the head alone.** A plan over the tail as well would sort
-		// another world's parts into this one's opaque run, its mirror partition
-		// and its shadow casters - and the ordering it returns is a permutation,
-		// so it would also move the very rows a surface has already named.
 		{
 			ENGINE_PROFILE_CAT("order scene", core::ProfileCategory::Render);
 			const auto started =
 				profileCpuNodes ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
-			plan = scene::OrderScene(
-				std::span<const scene::DrawInstance>(State->SceneInstances).first(ownCount),
-				sceneEye,
-				State->SceneOrder
-			);
+			plan = scene::OrderScene(State->SceneInstances, sceneEye, State->SceneOrder);
 			if (profileCpuNodes) {
 				if (const graph::Node *worldNode = graphNode(core::Name("world")); worldNode != nullptr) {
 					cpuNodeWall[worldNode->Name.Id()] +=
@@ -1699,57 +1336,6 @@ namespace engine::render {
 		drawHostOverlay =
 			swapchain != nullptr && hostOverlayHook != nullptr && hostOverlayHook->Prepare(command);
 
-		// --- the mirror recursion --------------------------------------------
-		//
-		// **What a pane shows a viewer that is not the eye.**
-		//
-		// `scene::AimSurfaceCameras` places every surface camera by reflecting the
-		// world's *active* camera through its pane. That answer is right for the
-		// screen and wrong everywhere else: a pane appearing inside another pane's
-		// picture is being looked at from that pane's camera, several studs and a
-		// reflection away from the eye. Projecting it with the eye's matrix put
-		// the coordinate outside the texture's 0..1 rectangle, and `opaque.frag`
-		// falls back to the plain lit pane there - which is the flat slab a mirror
-		// seen in a mirror used to be, and which reads as culling rather than as a
-		// projection fault.
-		//
-		// **Running the pass again cannot fix it, and that is worth being precise
-		// about.** Iterating refreshes textures; it never moves a camera. Each
-		// bounce redrew the same eye-derived viewpoints with fresher contents, so
-		// the chain got newer and stayed wrong.
-		//
-		// So the levels below the first are a recursion:
-		// each level's camera is `scene::ReflectCamera` applied to the camera of
-		// the level above, and reflections therefore compose by construction. The
-		// two passes now differ in what a level's camera *is* and in nothing else,
-		// which is why they share `openScenePass`, `drawWorldInto` and
-		// `drawBlendedInto` and keep their own entry points.
-		//
-		// **Depth first, and every level's targets survive until the level above
-		// has drawn all of its panes** - `Impl::MirrorLevel` is indexed by level
-		// and slot for that reason.
-		//
-		// **One fewer than the bounce count, because the surface pass is the top
-		// level.** `SetSurfaceBounces(2)` has always meant "two levels of
-		// mirror-in-mirror", and it still does: the pane's own texture is one and
-		// the recursion supplies the rest. Zero here is one bounce - no
-		// recursion, every inner pane drawn flat - which is exactly what one
-		// bounce drew before and is the honest floor rather than a special case.
-		//
-		// **The subtraction cannot underflow because every path to
-		// `surfaceBounces` floors at one**, which is why that is stated at each
-		// of them rather than defended again here.
-		mirrorLevels = surfaceBounces - 1u;
-
-		// **Cleared for the whole bank before anything descends.** A target holds
-		// last frame's picture from a camera that no longer exists, and a level
-		// that is not reached this frame must read as absent rather than as stale
-		// - see `Impl::MirrorTarget::Ready`.
-		for (Impl::MirrorLevel &level : bank.Mirrors) {
-			for (Impl::MirrorTarget &target : level.Targets) {
-				target.Ready = false;
-			}
-		}
 		State->ReleaseStaleSpares(bank);
 
 		// --- view targets ---------------------------------------------------

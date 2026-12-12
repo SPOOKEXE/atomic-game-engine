@@ -5,7 +5,6 @@
 #include "RenderTypes.hpp"
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
-#include "SurfaceScale.hpp"
 #include "capture/ViewRecording.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "portal/PortalRendererTerminalObserver.hpp"

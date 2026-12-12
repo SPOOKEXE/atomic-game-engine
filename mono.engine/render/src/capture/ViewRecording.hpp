@@ -73,8 +73,6 @@ namespace engine::render {
 		std::span<const effects::RibbonVertex> RibbonVertices;
 		std::span<const effects::RibbonRun> RibbonRuns;
 		std::span<const SceneLight> Lights;
-		std::span<const scene::DrawInstance> Foreign;
-		std::span<const core::CFrame> ForeignJointFrames;
 		bool Present = false;
 		core::Name Pipeline;
 		uint64_t World = 0;
@@ -93,11 +91,6 @@ namespace engine::render {
 		// does not re-render, must not take this frame's matrix. See the refresh
 		// decision in `ViewRecording::Begin`.
 		glm::mat4 ViewProjection{1.0f};
-
-		// The same with the pane's map folded in, which is what the pane reads
-		// the image back through. `SurfaceView::Mapping` says why they are two
-		// matrices rather than one.
-		glm::mat4 Sampling{1.0f};
 
 		float ImageOpacity = 1.0f;
 
@@ -217,16 +210,13 @@ namespace engine::render {
 		core::AABB SceneBounds;
 		core::AABB DirectionalShadowBounds;
 
-		// The draw list after `scene::KeepLoaded`, and the other worlds' rows
-		// behind it.
+		// The draw list after `scene::KeepLoaded`.
 		std::span<const scene::DrawInstance> Instances;
-		std::span<const scene::DrawInstance> Foreign;
 
 		// Every range the three scene passes submit. See `scene::ScenePlan`.
 		scene::ScenePlan Plan;
-		uint32_t OwnCount = 0;
 		uint32_t SceneCount = 0;
-		// Whether any scene row, own or foreign, draws a skin or authored LOD.
+		// Whether any scene row draws a skin or authored LOD.
 		static constexpr uint8_t SCENE_ROWS_SKINNED = 1;
 		static constexpr uint8_t SCENE_ROWS_AUTHORED_LOD = 2;
 		uint8_t SceneRowFlags = 0;
@@ -279,27 +269,9 @@ namespace engine::render {
 		// How many levels the shared capture tree may descend this frame.
 		uint32_t CaptureLevels = 0;
 
-		// Whether this frame's shared root captures draw into atlas cells,
-		// several to a render pass. Off while anything a capture draws needs its own
-		// pass or a target origin at zero: weather, ribbons, particles or a
-		// world-space interface. See `RecordNodeSurfaceCapture`.
+		// Whether root captures draw into atlas cells, several to a render pass.
+		// Off while weather shows, which runs over a whole capture texture.
 		bool AtlasCaptures = false;
-
-		// The panes, by slot, for the levels below the first.
-		scene::SurfacePane Panes[scene::MAX_SURFACES];
-		bool HavePanes[scene::MAX_SURFACES] = {};
-		bool AnyPane = false;
-		uint32_t PaneWidth[scene::MAX_SURFACES] = {};
-		uint32_t PaneHeight[scene::MAX_SURFACES] = {};
-
-		// How deep the mirrors go this frame, and what the descent found.
-		uint32_t SurfaceBounces = 1;
-		uint32_t MirrorLevels = 0;
-		SDL_GPUTextureFormat MirrorFormat = SDL_GPU_TEXTUREFORMAT_INVALID;
-		bool MirrorHistory = true;
-		bool SurfaceVisible[scene::MAX_SURFACES] = {};
-		float SurfaceCoverage[scene::MAX_SURFACES] = {};
-		scene::SurfaceBounceProbe SurfaceDepth;
 
 		// The world's lighting, and the blocks the passes push from it.
 		scene::WorldLighting CurrentLighting;
@@ -477,10 +449,6 @@ namespace engine::render {
 		//
 		// @return `false` when a map or copy pass failed, which
 		//         fails the frame rather than drawing from a stale buffer.
-		// Debits one actual recursive render before targets are allocated or drawn.
-		bool AdmitSurfaceCapture(uint32_t width, uint32_t height, uint32_t depth);
-		uint64_t SurfacePixelsUsed = 0;
-
 		bool RecordUploads(bool allowInstancePrefixes);
 
 		// Makes packed world rows, scene order, and skin data readable by the
@@ -584,24 +552,6 @@ namespace engine::render {
 		// @param plainLighting Its per-draw lighting.
 		// @param filter        The tag filter this view draws through.
 		void DrawWorldInto(SDL_GPURenderPass *pass, const LightingUniforms &plainLighting, uint32_t filter);
-
-		// The blended tail, minus the panes in it.
-		//
-		// @param pass          The open pass.
-		// @param frame         The vertex block for the plain draws.
-		// @param plainLighting Their lighting.
-		// @param filter        The tag filter.
-		// @param panesFollow   Whether the caller submits blended panes straight
-		//                      after, which is what decides whether the
-		//                      transparent pipeline still has to be bound.
-		void DrawBlendedInto(
-			SDL_GPURenderPass *pass,
-			const FrameUniforms &frame,
-			const LightingUniforms &plainLighting,
-			uint32_t filter,
-			bool panesFollow,
-			WorldColourTarget target = WorldColourTarget::Display
-		);
 
 		// One fullscreen triangle into a colour target, named as a graph node.
 		//
@@ -779,8 +729,7 @@ namespace engine::render {
 		void EnsureLocalShadowAtlas();
 		bool LocalShadowAtlasRecorded = false;
 
-		// `mirror-capture` and `mirror-overlay`: what a pane shows, and the
-		// panes composited back over the frame.
+		// `mirror-overlay`: the panes composited back over the frame.
 		static void RegisterMirrorNodes(ContextNodeTable<ViewRecording> &nodes);
 
 		// `surface-capture`: the shared mirror capture tree.
@@ -832,7 +781,6 @@ namespace engine::render {
 			uint32_t height,
 			core::Name node
 		);
-		bool RecordNodeMirrorCapture(const graph::RunContext &context);
 		bool RecordNodeMirrorOverlay(const graph::RunContext &context);
 		bool RecordNodeSpatialOverlay(const graph::RunContext &context);
 		bool RecordNodeEyeImage(const graph::RunContext &context);

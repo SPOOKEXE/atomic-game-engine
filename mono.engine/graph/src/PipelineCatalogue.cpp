@@ -341,12 +341,6 @@ namespace engine::graph {
 			if (spec.Kind == core::Name("filter-tag")) {
 				spec.Params.push_back(TextParam("mask", "Tag mask", "0"));
 			}
-			if (spec.Kind == core::Name("mirror-capture")) {
-				spec.Params.push_back(
-					SelectParam("feedback", "Feedback", "last-frame", {"last-frame", "flat"})
-				);
-				spec.Params.push_back(NumberParam("max-recursion", "Max recursion", "3", 1.0, 32.0));
-			}
 			if (spec.Kind == core::Name("tessellate")) {
 				spec.Params.push_back(NumberParam("target-pixels", "Target edge pixels", "12", 1.0, 128.0));
 				spec.Params.push_back(NumberParam("max-subdivisions", "Max subdivisions", "4", 1.0, 8.0));
@@ -635,7 +629,6 @@ namespace engine::graph {
 				 "delta-upload",
 				 "select-lod",
 				 "last-frame",
-				 "mirror-capture",
 				 "surface-capture",
 				 "forward",
 				 "gbuffer",
@@ -744,7 +737,6 @@ namespace engine::graph {
 			spec.Needs.IndirectDraws = Named(
 				spec.Kind,
 				{"shadow",
-				 "mirror-capture",
 				 "surface-capture",
 				 "select-lod",
 				 "gbuffer",
@@ -929,19 +921,6 @@ namespace engine::graph {
 			 {{"image", K::Colour, LDR, true, "The previous completed image for this viewport."}},
 			 "Exposes the viewport's previous completed image without creating a same-frame cycle.",
 			 true},
-
-			{"mirror-capture",
-			 "Mirror Capture",
-			 C::Draw,
-			 S::View,
-			 {{"last-frame", K::Texture, LDR, true, "The previous completed viewport image."},
-			  {"world-state", K::Entities, F::R8, true, "The complete world state mirrors may reveal."},
-			  {"shadow", K::Texture, D32, false, "Shadows, if any."},
-			  {"entities", K::Entities, F::R8, false, "What each mirror draws."},
-			  {"instances", K::Buffer, F::R8, false, "The uploaded instance attributes."}},
-			 {{"surface", K::Colour, RGBA8, true, "One image per surface index."}},
-			 "Renders each mirror's own view. Deeper panes resolve at most three levels and use the "
-			 "previous frame when that bound is reached."},
 
 			{"surface-capture",
 			 "Surface Capture",

@@ -1059,6 +1059,31 @@ namespace engine::graph {
 				"line 1: expected `" + std::string(header) + "`, or an older version of it"
 			);
 		}
+
+		// Records parsed edits in order, renaming the one node kind saved
+		// documents may still carry under an old name: `mirror-capture` is
+		// `surface-capture`, which has no previous-frame input and no settings.
+		class SavedEdits {
+		  public:
+			void RecordInto(PipelineDocument &document, Edit edit) {
+				if (edit.Kind == EditKind::AddNode) {
+					InMirrorCapture = edit.NodeKind == core::Name("mirror-capture");
+					ReadCount = 0;
+					if (InMirrorCapture) edit.NodeKind = core::Name("surface-capture");
+				} else if (InMirrorCapture && edit.Kind == EditKind::Set) {
+					return;
+				} else if (InMirrorCapture && edit.Kind == EditKind::Reads) {
+					// An unnamed read is positional, and the previous frame was the first slot.
+					const bool first = ReadCount++ == 0;
+					if (edit.Key == core::Name("last-frame") || (first && !edit.Key.IsValid())) return;
+				}
+				document.Record(std::move(edit));
+			}
+
+		  private:
+			size_t ReadCount = 0;
+			bool InMirrorCapture = false;
+		};
 	}
 
 	std::string Write(const PipelineDocument &document) {
@@ -1074,6 +1099,7 @@ namespace engine::graph {
 		const std::string_view all = text;
 		const int header = TakeHeader(text, HEADERS);
 		if (header < 0) return NoHeader(HEADERS[0], error);
+		SavedEdits saved;
 		while (!text.empty()) {
 			const std::string_view whole = NextLine(text);
 			if (whole.empty()) continue;
@@ -1081,7 +1107,7 @@ namespace engine::graph {
 			std::string expected;
 			if (!ParseEdit(whole, NEWEST_VERSION - header, edit, expected))
 				return Malformed(all, whole, expected, error);
-			document.Record(std::move(edit));
+			saved.RecordInto(document, std::move(edit));
 		}
 		return PipelineDocumentStatus::Ok;
 	}
@@ -1110,11 +1136,13 @@ namespace engine::graph {
 		if (header < 0) return NoHeader(SET_HEADERS[0], error);
 		core::Name open;
 		PipelineDocument document;
+		SavedEdits saved;
 		const auto flush = [&] {
 			if (open.IsValid()) {
 				set.Set(open, std::move(document));
 			}
 			document.Clear();
+			saved = {};
 		};
 		std::string_view refused;
 		std::string expected;
@@ -1127,7 +1155,7 @@ namespace engine::graph {
 			[&](std::string_view line) {
 				Edit edit;
 				if (!ParseEdit(line, NEWEST_VERSION - header, edit, expected)) return false;
-				document.Record(std::move(edit));
+				saved.RecordInto(document, std::move(edit));
 				return true;
 			},
 			refused

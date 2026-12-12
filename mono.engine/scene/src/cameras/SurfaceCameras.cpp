@@ -591,9 +591,8 @@ namespace engine::scene {
 		bool FaceOf(Store &store, Entity camera, NormalId face, Face &out) {
 			const Entity parent = store.ParentOf(camera);
 			if (parent == NULL_ENTITY) {
-				// Parented to the world rather than to a part. Left exactly
-				// where it was put, which is the script-authored arrangement
-				// and still a legal way to build a mirror.
+				// Parented to the world rather than to a part, so it is left
+				// where it was put.
 				return false;
 			}
 
@@ -768,9 +767,8 @@ namespace engine::scene {
 			[&](Entity entity, const SurfaceCamera &target, const Camera &lens, const Transform &) {
 				Face face;
 				if (!FaceOf(store, entity, target.Face, face)) {
-					// Parented to the world rather than to a part, which is the
-					// script-authored arrangement: there is no face to reflect
-					// through and the camera keeps whatever it was given.
+					// Parented to the world rather than to a part, so there is no
+					// face to reflect through.
 					return;
 				}
 
@@ -809,16 +807,6 @@ namespace engine::scene {
 	int32_t SurfaceBouncesOf(const Store &store) {
 		const SurfaceBounces *authored = store.Resource<SurfaceBounces>();
 		return authored == nullptr ? AUTOMATIC_SURFACE_BOUNCES : authored->Levels;
-	}
-
-	uint32_t NextSurfaceBounces(const SurfaceBounceProbe &measured, uint32_t ceiling) {
-		// **Floored at one rather than at zero**, because a frame that drew no
-		// surface at all has measured nothing about mirrors - the ordinary case
-		// in a scene with none - and the next frame has to be allowed to draw
-		// the first level to find out.
-		const uint32_t top = std::max(ceiling, 1u);
-		const uint32_t wanted = measured.Resolved + (measured.Deeper ? 1u : 0u);
-		return std::clamp(wanted, 1u, top);
 	}
 
 	size_t GatherSurfaceSlots(Store &store, std::vector<SurfaceSlot> &slots) {

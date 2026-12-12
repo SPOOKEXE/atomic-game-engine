@@ -503,22 +503,16 @@ namespace engine::render {
 			drawInterface(true);
 			return true;
 		};
-		// What a finished capture records: a root slot's new picture and the
-		// depth the frame reached.
+		// What a finished capture records: its root slot's new picture.
 		const auto finishCapture = [&](const SurfaceCaptureEntry &entry) {
 			if (entry.Depth == 1) {
 				Impl::SurfaceSlotState *const root = &bank.Surfaces[entry.Slot];
-				root->PreviousViewProjection = root->ViewProjection;
-				root->PreviousSampling = root->Sampling;
-				root->Slot = 1u - root->Slot;
 				root->ViewProjection = entry.Matrices.ViewProjection;
-				root->Sampling = root->ViewProjection;
 				root->Ready = true;
 				root->Signature = SurfaceSignature;
 				root->Drawn = FrameSeconds;
 			}
 			++Result.SurfacePasses;
-			SurfaceDepth.Resolved = std::max(SurfaceDepth.Resolved, entry.Depth);
 		};
 		// One capture inside an open atlas page pass, at `x`, `y` of the page.
 		const auto captureInto = [&](const SurfaceCaptureEntry &entry,
@@ -594,20 +588,13 @@ namespace engine::render {
 			const uint32_t level = CaptureLevels - entry.Depth;
 			SDL_GPUTexture *colour = nullptr;
 			SDL_GPUTexture *depth = nullptr;
-			Impl::MirrorTarget *mirror = nullptr;
 			if (entry.Depth == 1) {
-				Impl::SurfaceSlotState &root = bank.Surfaces[entry.Slot];
-				colour = root.Texture[1u - root.Slot];
+				const Impl::SurfaceSlotState &root = bank.Surfaces[entry.Slot];
+				colour = root.Texture;
 				depth = root.Depth;
 			} else {
-				mirror = State->EnsureMirror(
-					Request.TargetSlot,
-					level,
-					entry.Slot,
-					entry.Width,
-					entry.Height,
-					SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
-				);
+				const Impl::CaptureTarget *const mirror =
+					State->EnsureMirror(Request.TargetSlot, level, entry.Slot, entry.Width, entry.Height);
 				if (mirror == nullptr) {
 					return false;
 				}
@@ -634,10 +621,6 @@ namespace engine::render {
 							  CurrentLighting
 						  ))
 				return false;
-			if (mirror) {
-				mirror->Sampling = entry.Matrices.ViewProjection;
-				mirror->Ready = true;
-			}
 			finishCapture(entry);
 			return true;
 		};

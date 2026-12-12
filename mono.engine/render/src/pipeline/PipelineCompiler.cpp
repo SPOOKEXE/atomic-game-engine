@@ -260,8 +260,7 @@ namespace engine::render {
 					}
 					const bool consumesInstanceUploads =
 						node->Kind == core::Name("select-lod") ||
-						node->Kind == core::Name("surface-capture") ||
-						node->Kind == core::Name("mirror-capture") || node->Kind == core::Name("gbuffer") ||
+						node->Kind == core::Name("surface-capture") || node->Kind == core::Name("gbuffer") ||
 						node->Kind == core::Name("depth-peel") || node->Kind == core::Name("forward") ||
 						node->Kind == core::Name("mirror-overlay") ||
 						node->Kind == core::Name("transparent") ||
@@ -513,9 +512,7 @@ namespace engine::render {
 				std::string_view("rain-exposure"),
 				std::string_view("surface-wetness")
 			};
-			static constexpr std::array mirrorKinds{
-				std::string_view("mirror-capture"), std::string_view("mirror-overlay")
-			};
+			static constexpr std::array mirrorKinds{std::string_view("mirror-overlay")};
 			static constexpr std::array surfaceKinds{std::string_view("surface-capture")};
 			static constexpr std::array authoredKinds{
 				std::string_view("raster"),

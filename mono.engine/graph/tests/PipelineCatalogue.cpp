@@ -178,11 +178,11 @@ TEST_CASE(
 TEST_CASE("the default PBR frame's kinds and material ports are registered", "[graph][catalogue]") {
 	Kinds();
 	for (const char *name :
-		 {"world",			"shadow",	  "camera",			 "last-frame",	   "entities",
-		  "cull-frustum",	"order-draw", "mesh-residency",	 "delta-upload",   "select-lod",
-		  "mirror-capture", "gbuffer",	  "depth-linearise", "ssao",		   "deferred-lighting",
-		  "shader-lenses",	"bloom",	  "tonemap",		 "mirror-overlay", "transparent",
-		  "adornments",		"present",	  "overlay",		 "interface",	   "output-image"}) {
+		 {"world",			 "shadow",	   "camera",		  "last-frame",		"entities",
+		  "cull-frustum",	 "order-draw", "mesh-residency",  "delta-upload",	"select-lod",
+		  "surface-capture", "gbuffer",	   "depth-linearise", "ssao",			"deferred-lighting",
+		  "shader-lenses",	 "bloom",	   "tonemap",		  "mirror-overlay", "transparent",
+		  "adornments",		 "present",	   "overlay",		  "interface",		"output-image"}) {
 		INFO("kind: " << name);
 		CHECK(NodeCatalogue::Find(Name(name)) != nullptr);
 	}
@@ -277,7 +277,6 @@ TEST_CASE("a kind's slot count matches what the default frame binds", "[graph][c
 	ports("mesh-residency", 0, 1);
 	ports("delta-upload", 2, 1);
 	ports("select-lod", 2, 1);
-	ports("mirror-capture", 5, 1);
 	ports("surface-capture", 4, 1);
 	ports("gbuffer", 3, 8);
 	ports("depth-peel", 3, 3);

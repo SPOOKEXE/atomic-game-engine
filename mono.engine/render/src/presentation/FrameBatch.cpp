@@ -578,7 +578,6 @@ namespace engine::render {
 					view.RibbonVertices,
 					view.RibbonRuns,
 					view.Lights,
-					view.Foreign,
 					Render.State->BatchFinal && present,
 					view.Pipeline,
 					view.World

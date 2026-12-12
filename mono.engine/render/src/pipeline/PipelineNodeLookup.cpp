@@ -18,9 +18,6 @@ namespace engine::render::detail {
 				return node;
 			}
 		}
-		if (kind == core::Name("mirror-capture")) {
-			return FindEnabledNodeByScan(graph, core::Name("surface-capture"));
-		}
 		return nullptr;
 	}
 
@@ -49,12 +46,6 @@ namespace engine::render::detail {
 
 	const graph::Node *EnabledNodeIndex::Enabled(const graph::RenderGraph &graph, core::Name kind) const {
 		const auto found = FirstEnabledByKind.find(kind);
-		if (found != FirstEnabledByKind.end()) {
-			return graph.Find(found->second);
-		}
-		if (kind == core::Name("mirror-capture")) {
-			return Enabled(graph, core::Name("surface-capture"));
-		}
-		return nullptr;
+		return found == FirstEnabledByKind.end() ? nullptr : graph.Find(found->second);
 	}
 }

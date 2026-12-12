@@ -137,9 +137,7 @@ TEST_CASE("the default PBR pipeline becomes a typed Blender-style node graph", "
 	CHECK(studio::RenderPipelinePreviewPort("render.pass.shadow") == "shadow");
 	REQUIRE(shadow->Outputs.size() == 1);
 	CHECK(shadow->Outputs.front().Type == "render.image");
-	for (const char *kind : {"mirror-capture", "mirror-overlay"}) {
-		CHECK_FALSE(studio::RenderPipelinePreviewPort(std::string("render.pass.") + kind).empty());
-	}
+	CHECK_FALSE(studio::RenderPipelinePreviewPort("render.pass.mirror-overlay").empty());
 }
 
 TEST_CASE(
@@ -656,63 +654,6 @@ TEST_CASE(
 		CHECK(NumberOf(*transform, "translate-x") == -0.125);
 		CHECK(NumberOf(*transform, "rotation") == -30.5);
 		CHECK(NumberOf(*blur, "radius") == 32.0);
-	}
-
-	SECTION("an authored mirror capture keeps its feedback policy through a canvas round trip") {
-		PipelineDocument basis = FlatDocument(DefaultPbrDocument());
-		basis.Record(
-			{.Kind = EditKind::Enable, .Name = engine::core::Name("surface-capture"), .Enabled = false}
-		);
-		basis.Record(
-			{.Kind = EditKind::AddNode,
-			 .Name = engine::core::Name("mirror-capture.policy"),
-			 .NodeKind = engine::core::Name("mirror-capture"),
-			 .Scope = NodeScope::View}
-		);
-		for (const auto &[resource, port] : std::array<std::pair<const char *, const char *>, 5>{{
-				 {"last-frame", "last-frame"},
-				 {"world-entities", "world-state"},
-				 {"shadow", "shadow"},
-				 {"ordered-entities", "entities"},
-				 {"view-instances", "instances"},
-			 }}) {
-			basis.Record(
-				{.Kind = EditKind::Reads,
-				 .Target = engine::core::Name(resource),
-				 .Key = engine::core::Name(port)}
-			);
-		}
-		basis.Record(
-			{.Kind = EditKind::Writes,
-			 .Target = engine::core::Name("mirror-views"),
-			 .Key = engine::core::Name("surface")}
-		);
-
-		ang::Graph canvas;
-		std::string error;
-		REQUIRE(studio::LoadRenderPipelineGraph(basis, canvas, error));
-		const ang::NodeInstance *mirror = ByDef(canvas, "render.pass.mirror-capture");
-		REQUIRE(mirror != nullptr);
-		Set(canvas, mirror->Id, "feedback", ang::Value("last-frame"));
-		Set(canvas, mirror->Id, "max-recursion", ang::Value(2.0));
-
-		PipelineDocument saved;
-		REQUIRE(studio::SaveRenderPipelineGraph(canvas, basis, saved, error));
-		RenderGraph graph;
-		engine::core::Name offender;
-		REQUIRE(Build(saved, graph, offender) == PipelineDocumentStatus::Ok);
-		const Node *captured = nullptr;
-		for (uint32_t value = 1; value <= graph.Count(); value++) {
-			const Node *candidate = graph.Find(NodeId{value});
-			if (candidate != nullptr && candidate->Kind == engine::core::Name("mirror-capture")) {
-				captured = candidate;
-				break;
-			}
-		}
-		REQUIRE(captured != nullptr);
-		REQUIRE(captured->Parameter(engine::core::Name("feedback")) != nullptr);
-		CHECK(*captured->Parameter(engine::core::Name("feedback")) == "last-frame");
-		CHECK(captured->Integer(engine::core::Name("max-recursion"), 0) == 2);
 	}
 
 	SECTION("preview controls belong to image nodes and round trip with the profile") {

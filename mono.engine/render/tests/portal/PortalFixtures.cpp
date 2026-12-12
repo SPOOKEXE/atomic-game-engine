@@ -86,49 +86,9 @@ namespace {
 		return instance;
 	}
 
-	graph::PipelineDocument InstallPortalFixture(
-		render::Renderer &renderer,
-		bool hdr = false,
-		bool separateCaptures = false,
-		bool flatMirrorFeedback = false
-	) {
-		const auto basis =
+	graph::PipelineDocument InstallPortalFixture(render::Renderer &renderer, bool hdr = false) {
+		graph::PipelineDocument document =
 			graph::FlatDocument(hdr ? graph::DefaultWorldHdrDocument() : graph::DefaultPbrDocument());
-		graph::PipelineDocument document;
-		bool replacingCapture = false;
-		for (const auto &edit : basis.Edits()) {
-			if (edit.Kind == graph::EditKind::AddNode) {
-				replacingCapture = separateCaptures && edit.NodeKind == core::Name("surface-capture");
-				if (replacingCapture) {
-					document.Record(
-						{.Kind = graph::EditKind::AddNode,
-						 .Name = core::Name("mirror-capture"),
-						 .NodeKind = core::Name("mirror-capture"),
-						 .Scope = graph::NodeScope::View}
-					);
-					for (const auto &input :
-						 {std::pair{"shadow", "shadow"},
-						  std::pair{"ordered-entities", "entities"},
-						  std::pair{"lod-instances", "instances"},
-						  std::pair{"world-entities", "world-state"}})
-						document.Record(
-							{.Kind = graph::EditKind::Reads,
-							 .Target = core::Name(input.first),
-							 .Key = core::Name(input.second)}
-						);
-					if (flatMirrorFeedback)
-						document.Record(
-							{.Kind = graph::EditKind::Set, .Key = core::Name("feedback"), .Value = "flat"}
-						);
-					document.Record(
-						{.Kind = graph::EditKind::Writes,
-						 .Target = core::Name("mirror-views"),
-						 .Key = core::Name("surface")}
-					);
-				}
-			}
-			if (!replacingCapture) document.Record(edit);
-		}
 		const core::Name captureKind("portal-fixture-capture-boundary");
 		graph::NodeKindSpec capture;
 		capture.Kind = captureKind;
@@ -1041,12 +1001,11 @@ static void CheckInterfaceOwner(FixtureDevice &fixture, bool hdr, int placement)
 }
 
 // Weather clouds reflect inside a horizontal mirror without leaking outside.
-static void CheckWeatherMirror(FixtureDevice &fixture, bool separateCaptures) {
-	INFO("separate captures=" << separateCaptures);
+static void CheckWeatherMirror(FixtureDevice &fixture) {
 	REQUIRE(
 		fixture.Render.Backend().ColourFormat == static_cast<uint32_t>(SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM)
 	);
-	InstallPortalFixture(fixture.Render, false, separateCaptures);
+	InstallPortalFixture(fixture.Render);
 	fixture.Render.SetSurfaceBounces(1);
 	const render::SceneTarget target{WIDTH, HEIGHT};
 	constexpr float MIRROR_HALF_SIZE = 3;
@@ -1257,8 +1216,7 @@ static void CheckWeatherMirror(FixtureDevice &fixture, bool separateCaptures) {
 			}
 		}
 	std::ostringstream diagnostic;
-	diagnostic << "weather mirror diagnostics separate_captures=" << separateCaptures
-			   << " counter_scope=whole_render";
+	diagnostic << "weather mirror diagnostics counter_scope=whole_render";
 	for (size_t captureIndex = 0; captureIndex < captureMetrics.size(); ++captureIndex) {
 		const auto &metrics = captureMetrics[captureIndex];
 		diagnostic << "\n capture=" << captureLabels[captureIndex]
@@ -1295,7 +1253,7 @@ static void CheckWeatherMirror(FixtureDevice &fixture, bool separateCaptures) {
 	tolerance.Absolute = 2.0 / 255;
 	CheckImage(
 		fixture.Render,
-		separateCaptures ? "weather-mirror-separate-restored" : "weather-mirror-mixed-restored",
+		"weather-mirror-restored",
 		"tonemapped",
 		"fixed weather tick123; horizontal mirror; cloud slab24..40m; weather disabled after capture",
 		disabled.View(),
@@ -1305,9 +1263,8 @@ static void CheckWeatherMirror(FixtureDevice &fixture, bool separateCaptures) {
 }
 
 // Device particles reach mirror captures.
-static void CheckParticlesInMirror(FixtureDevice &fixture, bool separateCaptures) {
-	INFO("separate captures=" << separateCaptures);
-	InstallPortalFixture(fixture.Render, true, separateCaptures);
+static void CheckParticlesInMirror(FixtureDevice &fixture) {
+	InstallPortalFixture(fixture.Render, true);
 	const render::SceneTarget target{WIDTH, HEIGHT};
 	// Mirrors multiply the captured image by their pane tint.
 	auto pane = Plane(1, {0, 1, 0}, HALF_WIDTH, HALF_HEIGHT, core::Color3{1, 1, 1});
@@ -1380,15 +1337,13 @@ static void CheckParticlesInMirror(FixtureDevice &fixture, bool separateCaptures
 			if (red > green + 10 && red > before + 10) ++redPixels;
 		}
 	}
-	INFO("separate=" << separateCaptures << " particle pixels=" << redPixels);
+	INFO("particle pixels=" << redPixels);
 	CHECK(redPixels > 30);
 }
 
 // Editor ground grid reaches mirror captures.
-static void CheckGridInMirror(FixtureDevice &fixture, bool separateCaptures) {
-	INFO("separate captures=" << separateCaptures);
-	// Exact roundtrips cover current-frame recursion, without prior-frame feedback at the cutoff.
-	InstallPortalFixture(fixture.Render, true, separateCaptures, true);
+static void CheckGridInMirror(FixtureDevice &fixture) {
+	InstallPortalFixture(fixture.Render, true);
 	const render::SceneTarget target{WIDTH, HEIGHT};
 	auto pane = Plane(1, {0, 1, 0}, HALF_WIDTH, HALF_HEIGHT, core::Color3{1, 1, 1});
 	pane.Surface = 0;
@@ -1489,7 +1444,7 @@ static void CheckGridInMirror(FixtureDevice &fixture, bool separateCaptures) {
 			if (red > before + 10) ++gridPixels;
 		}
 	}
-	INFO("separate=" << separateCaptures << " grid pixels=" << gridPixels);
+	INFO("grid pixels=" << gridPixels);
 	CHECK(gridPixels > 30);
 	view.Grid.Enabled = false;
 	const auto restored = capture();
@@ -1691,11 +1646,9 @@ TEST_CASE(
 			CheckInterfaceOwner(fixture, hdr, placement);
 	for (const auto projection : {"perspective", "orthographic", "oblique"})
 		CheckLensInwardCurvature(fixture, projection);
-	for (const bool separateCaptures : {false, true}) {
-		CheckWeatherMirror(fixture, separateCaptures);
-		CheckParticlesInMirror(fixture, separateCaptures);
-		CheckGridInMirror(fixture, separateCaptures);
-	}
+	CheckWeatherMirror(fixture);
+	CheckParticlesInMirror(fixture);
+	CheckGridInMirror(fixture);
 	for (const bool lightFunction : {false, true})
 		CheckAuthoredSurfacesInMirror(fixture, lightFunction);
 	CheckLensOwners(fixture);

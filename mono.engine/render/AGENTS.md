@@ -380,40 +380,41 @@ put one, which is the point of the layout above.
   shades. It is `SAMPLER | DEPTH_STENCIL_TARGET`, and both usages are required:
   a depth attachment that is only a target cannot be read, and a shadow map that
   cannot be read is a pass that costs a draw and changes nothing.
-- **The surface textures** are written by the surface pass and read by the
-  opaque one, both in the same frame and in that order - so a mirror shows
-  *this* frame, not the one before it. `SurfaceSlotState::Ready` is what stops
-  the first frame sampling whatever the driver handed back.
-- **There is a pair per surface index, and the pair is not a recursion trick.**
-  Binding a render target as its own sampler is undefined behaviour; writing one
-  and binding the other is what makes the surface pass legal. `Surfaces` is
-  `MAX_SURFACES` slots, each a `Texture[2]`, a depth buffer and the matrices
-  that drew them; a slot is allocated the first time an index renders and kept
-  until shutdown.
-- **It does give a mirror inside a mirror, and since v0.15 that inner picture is
-  a recursion rather than a stale texture.** The exclusion used to be every
-  surface, so no mirror was ever drawn into a mirror's texture; it is per view
-  now - `if (index == self) continue;`, so a pass excludes only the index it is
-  rendering *for*.
+- **The surface textures** are written by `surface-capture` and read by the
+  passes that draw panes, both in the same frame and in that order - so a
+  mirror shows *this* frame, not the one before it. `SurfaceSlotState::Ready`
+  is what stops the first frame sampling whatever the driver handed back.
+- **One bounded plan decides every mirror capture.** `PlanSurfaceCaptures`
+  (`portal/SurfaceCapturePlan.hpp`) walks the panes depth first on a fixed path
+  stack and writes the captures children first, inside an entry count, a depth, a
+  root count and a pixel budget. `surface-capture` records that list and decides
+  nothing. A second way for a mirror to reach another mirror is a field of the
+  request or of the plan, never a recorder that recurses: the images a
+  recursion needs are not known until it has run, so it cannot be budgeted.
+- **A root picture has one texture or atlas cell per surface index, and a
+  deeper one has a target per level and index.** Nothing is a pair, because a
+  capture never samples its own target: the panes inside it read captures the
+  plan placed earlier, and a pane past the depth shows its tint. A slot is
+  allocated the first time an index renders and kept until shutdown; a resize
+  trades targets through `SurfaceBank::SpareTargets`.
+- **A capture excludes only the pane it is taken through**, so a mirror is
+  drawn in every other mirror's picture.
 - **A pane inside another pane's picture must be drawn from a camera derived
   from that pane's camera, and never from the eye. This is the invariant.**
   `scene::AimSurfaceCameras` places every surface camera by reflecting the
   world's *active* camera, which is the right answer for the screen and the wrong
   one everywhere below it: the coordinate leaves the texture's 0..1 rectangle and
   `opaque.frag` falls back to the plain lit pane, which looks like the pane being
-  culled and is a projection fault. `fillMirror` descends depth-first, deriving
-  each level with `scene::ReflectCamera` - the same function the aim pass calls,
-  so a chain cannot drift from the screen by a sign - into `MirrorLevel`, a pool
-  indexed by level *and* slot.
-- **Do not "fix" a depth problem here by running the pass again.** Iterating
-  refreshes textures and never moves a camera; that is exactly what was tried
-  before v0.15, and `--surface-bounces 5` against 2 came out byte-for-byte
-  identical. A number that buys nothing is the shape of this mistake.
-- **A view with no pane rectangle keeps the iterating path, and that is not a
-  leftover.** A surface camera parented to the world has no face to reflect
-  through, and a cross-world pane's picture is a second simulation - nothing can
-  reflect a camera through a pane it was never told about. `SurfaceView::
-  PaneNormal` being zero is how the pass is told.
+  culled and is a projection fault. The plan derives each level with
+  `scene::ReflectCamera` - the same function the aim pass calls, so a chain
+  cannot drift from the screen by a sign.
+- **Do not "fix" a depth problem here by running the pass again.** Running it
+  again refreshes textures and never moves a camera.
+- **A `SurfaceView` is a pane.** `CollectSurfaceViews` skips a surface camera
+  parented to the world, which has no face to reflect through. Another world
+  seen through a mouth is not a `SurfaceView` either: it arrives as images
+  (`PortalImageRuntime`, `PortalCaptureTree`) its own world produced, which the
+  recording uploads and never recurses into.
 - **`Flags.z` is per draw and never per pass.** It means "this draw samples a
   surface texture instead of its own tint". Setting it for the *whole* surface
   pass is what made the floor sample the previous reflection and show the clear

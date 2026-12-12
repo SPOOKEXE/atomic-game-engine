@@ -21,7 +21,6 @@ namespace {
 
 	const std::array kinds{
 		core::Name("surface-capture"),
-		core::Name("mirror-capture"),
 		core::Name("overlay"),
 		core::Name("transparent"),
 		core::Name("transparent-layer"),

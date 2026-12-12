@@ -723,12 +723,9 @@ namespace studio {
 		// How many levels of surface-seen-in-surface to resolve, or 0 to let the
 		// world and the renderer decide.
 		//
-		// **An override and not a setting, which is what changed at v0.15.** A
-		// knob its own comment called public stayed welded at two for two
-		// versions, and then had exactly one caller: this. It has the right two
-		// now - the world says how deep its own mirrors go through
-		// `workspace.SurfaceBounces`, and where it says nothing the renderer
-		// measures the frame it just drew.
+		// **An override and not a setting.** The world says how deep its own
+		// mirrors go through `workspace.SurfaceBounces`, and where it says
+		// nothing the renderer uses its own depth.
 		//
 		// **Each level multiplies the passes rather than adding one**, since the
 		// levels became a recursion: `panes × (panes - 1) ^ (levels - 1)`. So

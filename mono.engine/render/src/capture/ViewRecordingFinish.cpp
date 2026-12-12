@@ -2,7 +2,6 @@
 // which runs the compiled graph and submits the view.
 
 #include "DisplayColour.hpp"
-#include "SurfaceScale.hpp"
 #include "capture/ViewRecording.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "presentation/GpuCommandIdentity.hpp"

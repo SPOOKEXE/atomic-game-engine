@@ -386,7 +386,8 @@ namespace engine::render {
 
 	// Copies surface views in entity order. An explicit viewer derives mirror
 	// frames through scene::ReflectCamera without changing the active camera.
-	// A surface camera marked scene::OutsideWorld is skipped.
+	// A surface camera marked scene::OutsideWorld, or parented to no part, is
+	// skipped.
 	size_t CollectSurfaceViews(
 		ecs::Store &store,
 		std::vector<SurfaceView> &views,

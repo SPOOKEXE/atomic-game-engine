@@ -458,14 +458,9 @@ namespace engine::render {
 		std::span<const SceneLight> Lights;
 		//@}
 
-		// Borrowed cross-world geometry and wormhole faces.
-		//@{
-		std::span<const scene::DrawInstance> Foreign;
-		std::span<const core::CFrame> ForeignJointFrames;
-		// Faces of cross-world wormhole cubes; a stand-in's cube is filled from
-		// these instead of being captured from this world.
+		// Borrowed faces of cross-world wormhole cubes; a stand-in's cube is
+		// filled from these instead of being captured from this world.
 		std::span<const WormholeImportedFace> WormholeFaces;
-		//@}
 
 		// Surfaces to bake before this view draws; each runs once per revision.
 		std::span<const SurfaceBake> Bakes;

@@ -14,17 +14,15 @@ namespace engine::render {
 	struct SurfaceCaptureCache {
 		bool Ready = false;
 		bool BudgetExceeded = false;
-		uint64_t Pixels = 0;
 		uint64_t Signature = 0;
 
 		bool NeedsRefresh(uint64_t signature) const {
 			return !Ready || Signature != signature;
 		}
 
-		void Commit(uint64_t signature, uint64_t pixels, bool budgetExceeded) {
+		void Commit(uint64_t signature, bool budgetExceeded) {
 			Ready = true;
 			Signature = signature;
-			Pixels = pixels;
 			BudgetExceeded = budgetExceeded;
 		}
 	};

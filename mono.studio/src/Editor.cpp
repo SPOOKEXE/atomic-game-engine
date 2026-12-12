@@ -830,7 +830,7 @@ namespace studio {
 
 		// **Said once here and applied per panel, where the world is entered.**
 		// The depth belongs to the world being shown - `workspace.SurfaceBounces`
-		// - or to the renderer's own measurement of the last frame, so a value
+		// - or is the renderer's own when it states none, so a value
 		// pushed once at startup would be taken back by the first panel that
 		// draws. The log is what this line is for: a run pinning the number has
 		// overridden the scene, and that is worth saying out loud.
@@ -3275,9 +3275,8 @@ namespace studio {
 				}
 
 				// **How deep this world's mirrors go, pushed with the world that
-				// says it.** The number is `workspace.SurfaceBounces` or the
-				// renderer's own measurement of the last frame, and either way it
-				// is a fact about the scene rather than about the editor - so it
+				// says it.** The number is `workspace.SurfaceBounces`, a fact
+				// about the scene rather than about the editor - so it
 				// arrives per panel, beside the surface cameras it governs, and
 				// not once at startup where the first world drawn would take it
 				// back.

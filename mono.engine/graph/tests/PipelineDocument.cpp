@@ -337,6 +337,58 @@ TEST_CASE("older documents and sets upgrade resources to the current contract", 
 	CHECK(Write(set) == "renderpipelines 4\npipeline \"main\"\nresource \"colour\" colour RGBA8\n");
 }
 
+TEST_CASE("a saved mirror-capture node loads as a surface-capture node", "[graph][document]") {
+	// The port row and settings `mirror-capture` was saved with, once with named
+	// reads and once with the positional reads of the oldest files.
+	const auto body = [](bool named) {
+		const auto port = [named](const char *name) {
+			return named ? " \"" + std::string(name) + "\"" : std::string();
+		};
+		return "resource \"last\" colour RGBA8 0 0 1 yes\n"
+			   "resource \"world\" entities R8 0 0 1 yes\n"
+			   "resource \"shadow\" depth D32F 0 0 1 yes\n"
+			   "resource \"mirrors\" colour RGBA8 0 0 1 yes\n"
+			   "node \"mirrors\" \"mirror-capture\" view no\n"
+			   "set \"feedback\" \"flat\"\n"
+			   "reads \"last\"" +
+			   port("last-frame") + "\nreads \"world\"" + port("world-state") + "\nreads \"shadow\"" +
+			   port("shadow") + "\nset \"max-recursion\" \"2\"\nwrites \"mirrors\"" + port("surface") +
+			   "\nnode \"other\" \"tonemap\" view no\nset \"feedback\" \"kept\"\nreads \"last\"\n";
+	};
+	const auto check = [](const PipelineDocument &document, bool named) {
+		RenderGraph graph;
+		Name offender;
+		REQUIRE(ReplayDocument(document, graph, offender) == PipelineDocumentStatus::Ok);
+		const auto *mirrors = graph.Find(engine::graph::NodeId{1});
+		REQUIRE(mirrors != nullptr);
+		CHECK(mirrors->Kind == Name("surface-capture"));
+		CHECK(mirrors->Parameters.empty());
+		REQUIRE(mirrors->Reads.size() == 2);
+		CHECK(graph.FindResourceDesc(mirrors->Reads[0])->Name == Name("world"));
+		CHECK(graph.FindResourceDesc(mirrors->Reads[1])->Name == Name("shadow"));
+		if (named) CHECK(mirrors->ReadPorts == std::vector<Name>{Name("world-state"), Name("shadow")});
+		CHECK(mirrors->Writes.size() == 1);
+		// Only that node is rewritten.
+		const auto *other = graph.Find(engine::graph::NodeId{2});
+		REQUIRE(other != nullptr);
+		CHECK(other->Parameters.size() == 1);
+		CHECK(other->Reads.size() == 1);
+	};
+	for (const bool named : {true, false}) {
+		Name offender;
+		PipelineDocument document;
+		REQUIRE(Read("renderpipeline 2\n" + body(named), document, offender) == PipelineDocumentStatus::Ok);
+		check(document, named);
+		PipelineSet set;
+		REQUIRE(
+			Read("renderpipelines 2\npipeline \"Saved\"\n" + body(named), set, offender) ==
+			PipelineDocumentStatus::Ok
+		);
+		REQUIRE(set.Find(Name("Saved")) != nullptr);
+		check(*set.Find(Name("Saved")), named);
+	}
+}
+
 TEST_CASE("resource and canvas contracts survive text and runtime build", "[graph][document]") {
 	PipelineDocument document;
 	Edit resource = Resource("history");
@@ -1065,7 +1117,6 @@ TEST_CASE(
 		}
 	}
 	CHECK(std::count(spatial.begin(), spatial.end(), Name("surface-capture")) == 1);
-	CHECK(std::count(spatial.begin(), spatial.end(), Name("mirror-capture")) == 0);
 	for (const auto id : compiled.PerView) {
 		const auto *node = graph.Find(id);
 		if (node->Kind != Name("shader-lenses")) continue;

@@ -742,6 +742,7 @@ TEST_CASE(
 			surface.Height = 64;
 		}
 	}
+	renderer.SetSurfaceLimit(static_cast<uint32_t>(surfaces.size()));
 	render::SceneTarget target{256, 256};
 	render::View view;
 	view.Pipeline = pipelineName;

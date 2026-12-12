@@ -5,7 +5,6 @@
 #include "RenderTypes.hpp"
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
-#include "SurfaceScale.hpp"
 #include "capture/ViewRecording.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
@@ -371,7 +370,7 @@ namespace engine::render {
 		}
 		if (role == Impl::ResourceRole::Surface && slot < State->SurfaceBanks.size()) {
 			const Impl::SurfaceSlotState &surface = State->SurfaceBanks[slot].Surfaces[0];
-			return surface.Ready ? surface.Texture[surface.Slot] : nullptr;
+			return surface.Ready ? surface.Texture : nullptr;
 		}
 		if (slot >= State->PbrSlots.size()) {
 			return nullptr;
@@ -723,7 +722,6 @@ namespace engine::render {
 		std::span<const effects::RibbonVertex> ribbonVertices,
 		std::span<const effects::RibbonRun> ribbonRuns,
 		std::span<const SceneLight> lights,
-		std::span<const scene::DrawInstance> foreign,
 		bool present,
 		core::Name pipeline,
 		uint64_t world
@@ -763,10 +761,8 @@ namespace engine::render {
 			}
 		} releaseViewBinding{State->GpuQueues, &recording.Command};
 
-		// **Named rather than positional**, because nineteen arguments in a row
-		// is nineteen chances to hand `foreign` to the parameter that wanted
-		// `instances` - two spans of the same type, and the compiler would have
-		// nothing to say about it.
+		// Named rather than positional, so two neighbouring arguments of one type
+		// cannot trade places unnoticed.
 		PresentationDamage damage = source.Damage;
 		damage.Scene = damage.Scene || (damage.GameInterface && gameInterfaceHook != nullptr &&
 										gameInterfaceHook->AffectsScene());
@@ -787,8 +783,6 @@ namespace engine::render {
 			.RibbonVertices = ribbonVertices,
 			.RibbonRuns = ribbonRuns,
 			.Lights = lights,
-			.Foreign = foreign,
-			.ForeignJointFrames = source.ForeignJointFrames,
 			.Present = present,
 			.Pipeline = pipeline,
 			.World = world,

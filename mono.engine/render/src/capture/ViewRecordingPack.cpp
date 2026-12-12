@@ -2,7 +2,6 @@
 // layout rows and only changed ranges are staged for upload.
 
 #include "DisplayColour.hpp"
-#include "SurfaceScale.hpp"
 #include "capture/ViewRecording.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
 #include "weather/RainGpu.hpp"
@@ -72,7 +71,6 @@ namespace engine::render {
 		const uint32_t uploadCount = UploadCount;
 		const uint32_t sceneCount = SceneCount;
 		const uint32_t cameraBase = sceneCount;
-		const uint32_t ownCount = OwnCount;
 		const uint32_t plainOpaque = PlainOpaque;
 		const bool occlusionCulling = OcclusionCulling;
 		bool &haveInstances = HaveInstances;
@@ -129,11 +127,11 @@ namespace engine::render {
 			State->SlotInstanceKey.resize(sceneCount);
 			State->SlotInstanceCurrent.resize(sceneCount);
 			State->SlotLod.assign(uploadCount, NO_LOD_DRAW);
-			State->SceneSlotOfSource.resize(ownCount);
+			State->SceneSlotOfSource.resize(sceneCount);
 			State->LodFrame.Clear();
 			State->Lod.Ready = false;
 		}
-		bool haveOwnSources = target.InstanceSourcesReady && target.InstanceSources.size() == ownCount;
+		bool haveOwnSources = target.InstanceSourcesReady && target.InstanceSources.size() == sceneCount;
 		// Targets drawing one world share its resident rows, so a frame of another
 		// target can release a slot this one retained, or this target can now draw
 		// a different world. Retained slots are reused only while still held.
@@ -151,7 +149,7 @@ namespace engine::render {
 		const bool rebuildOwnSources = Request.Damage.Objects || !haveOwnSources;
 		bool sourceOrderRetained = false;
 		if (!haveOwnSources) {
-			target.InstanceSources.resize(ownCount);
+			target.InstanceSources.resize(sceneCount);
 			target.InstanceSourcesReady = false;
 		}
 
@@ -414,13 +412,6 @@ namespace engine::render {
 				State->PackedMetadataTarget = Request.TargetSlot;
 			}
 			{
-				ENGINE_PROFILE_CAT("resident.foreign", core::ProfileCategory::Render);
-				for (uint32_t index = ownCount; index < sceneCount; index++) {
-					probe(index, State->SceneInstances[index], index);
-					finishResident(index, State->SceneInstances[index], *State->SlotMesh[index]);
-				}
-			}
-			{
 				ENGINE_PROFILE_CAT("resident.camera", core::ProfileCategory::Render);
 				const auto mapCameraRows = [&](size_t begin, size_t end) {
 					for (size_t index = begin; index < end; index++) {
@@ -473,9 +464,8 @@ namespace engine::render {
 			} else {
 				State->SlotWetness.assign(uploadCount, 0);
 				for (uint32_t slot = 0; slot < uploadCount; ++slot) {
-					const uint32_t row = slot < ownCount	 ? State->SceneOrder[slot]
-										 : slot < sceneCount ? slot
-															 : State->DrawOrder[slot - cameraBase];
+					const uint32_t row =
+						slot < sceneCount ? State->SceneOrder[slot] : State->DrawOrder[slot - cameraBase];
 					const uint64_t part = State->SceneInstances[row].Source;
 					if (rain->Find(State->WetnessOwnerOf(slot), part) != nullptr)
 						State->SlotWetness[slot] = part;
@@ -486,13 +476,8 @@ namespace engine::render {
 		if ((SceneRowFlags & SCENE_ROWS_AUTHORED_LOD) != 0) {
 			ENGINE_PROFILE_CAT("build authored lod", core::ProfileCategory::Render);
 			const auto instanceAt = [&](uint32_t slot) -> const scene::DrawInstance & {
-				if (slot < ownCount) {
-					return State->SceneInstances[State->SceneOrder[slot]];
-				}
-				if (slot < sceneCount) {
-					return State->SceneInstances[slot];
-				}
-				return State->SceneInstances[State->DrawOrder[slot - cameraBase]];
+				return State->SceneInstances
+					[slot < sceneCount ? State->SceneOrder[slot] : State->DrawOrder[slot - cameraBase]];
 			};
 			for (uint32_t slot = 0; slot < uploadCount; ++slot) {
 				const scene::DrawInstance &instance = instanceAt(slot);
@@ -719,11 +704,8 @@ namespace engine::render {
 								 (State->MeshDeform && State->MeshDeform->HasDeformed());
 			uint64_t skinOffsetSignature = scene::MixSignature(2, target.SkinOffsets.size());
 			if (anySkin) {
-				for (uint32_t drawSlot = 0; drawSlot < ownCount; drawSlot++) {
+				for (uint32_t drawSlot = 0; drawSlot < sceneCount; drawSlot++) {
 					assignSkin(drawSlot, State->SceneInstances[State->SceneOrder[drawSlot]]);
-				}
-				for (uint32_t drawSlot = ownCount; drawSlot < sceneCount; drawSlot++) {
-					assignSkin(drawSlot, State->SceneInstances[drawSlot]);
 				}
 				skinOffsetSignature = scene::MixSignature(1, target.SkinOffsets.size());
 				for (const uint32_t offset : target.SkinOffsets) {

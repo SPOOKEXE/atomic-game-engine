@@ -548,8 +548,8 @@ namespace client {
 		}
 
 		// **Said once here and applied every frame, beside the sun.** The depth
-		// is the world's now - `workspace.SurfaceBounces`, or the renderer's own
-		// measurement when nothing says - so a value pushed once at startup would
+		// is the world's - `workspace.SurfaceBounces`, or the renderer's own
+		// when nothing says - so a value pushed once at startup would
 		// be overwritten by the first world drawn. What this line is for is the
 		// log: a run that pins the number has done something the scene did not
 		// ask for, and that is worth one line rather than a silent override.

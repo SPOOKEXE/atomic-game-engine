@@ -125,9 +125,8 @@ TEST_CASE("surface capture cache reuses only an unchanged retained scene", "[ren
 	const uint64_t signature = SurfaceCaptureSignature(scene.Request);
 	CHECK(cache.NeedsRefresh(signature));
 
-	cache.Commit(signature, 512, false);
+	cache.Commit(signature, false);
 	CHECK_FALSE(cache.NeedsRefresh(signature));
-	CHECK(cache.Pixels == 512);
 	CHECK_FALSE(cache.BudgetExceeded);
 
 	scene.Request.Frame.Position.X = 1.0f;
@@ -146,7 +145,7 @@ TEST_CASE("surface capture cache reuses only an unchanged retained scene", "[ren
 	CHECK(SurfaceCaptureSignature(scene.Request) != depthSignature);
 
 	const uint64_t changedSignature = SurfaceCaptureSignature(scene.Request);
-	cache.Commit(changedSignature, 0, true);
+	cache.Commit(changedSignature, true);
 	CHECK_FALSE(cache.NeedsRefresh(changedSignature));
 	CHECK(cache.BudgetExceeded);
 }

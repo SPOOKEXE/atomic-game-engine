@@ -1218,15 +1218,14 @@ namespace engine::scene {
 		// is the arrangement `AimSurfaceCameras` exists for: the camera is placed
 		// by the engine, mirrored through that face's plane, rather than by a
 		// script computing the reflection itself. A camera parented to the world
-		// keeps whatever `CFrame` it was given, because there is no face to
-		// project off.
+		// has no face to project off, so it draws nothing.
 		//
 		// **When it is parented, the lens is the engine's too** - `NearPlaneZ`
 		// is put at the glass and `FieldOfView` is fitted to the pane, because a
 		// frustum that does not cover the pane draws a hard-edged rectangle of
 		// reflection on a bare wall. A script setting either on a parented camera
 		// is overwritten on the next frame, exactly as one setting its `CFrame`
-		// is. Parent it to the world to own all three.
+		// is.
 		//
 		// Stored as the enum's underlying type so the component stays trivially
 		// copyable and the row stays the size it was.

@@ -2,7 +2,6 @@
 #include "RenderTypes.hpp"
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
-#include "SurfaceScale.hpp"
 #include "capture/ViewRecording.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
@@ -1207,10 +1206,8 @@ namespace engine::render {
 		for (Impl::SurfaceBank &bank : State->SurfaceBanks) {
 			ReleaseWeatherCapture(device, bank.WeatherCapture);
 			for (Impl::SurfaceSlotState &surface : bank.Surfaces) {
-				for (SDL_GPUTexture *texture : surface.Texture) {
-					if (texture) {
-						gpu::ReleaseTexture(device, texture);
-					}
+				if (surface.Texture) {
+					gpu::ReleaseTexture(device, surface.Texture);
 				}
 				if (surface.Depth) {
 					gpu::ReleaseTexture(device, surface.Depth);
@@ -1218,7 +1215,7 @@ namespace engine::render {
 			}
 
 			for (Impl::MirrorLevel &level : bank.Mirrors) {
-				for (Impl::MirrorTarget &target : level.Targets) {
+				for (Impl::CaptureTarget &target : level.Targets) {
 					if (target.Colour) {
 						gpu::ReleaseTexture(device, target.Colour);
 					}
@@ -1227,13 +1224,8 @@ namespace engine::render {
 					}
 				}
 			}
-			for (const Impl::SpareMirror &spare : bank.SpareMirrors) {
+			for (const Impl::CaptureTarget &spare : bank.SpareTargets) {
 				gpu::ReleaseTexture(device, spare.Colour);
-				gpu::ReleaseTexture(device, spare.Depth);
-			}
-			for (const Impl::SpareSurface &spare : bank.SpareSurfaces) {
-				gpu::ReleaseTexture(device, spare.Texture[0]);
-				gpu::ReleaseTexture(device, spare.Texture[1]);
 				gpu::ReleaseTexture(device, spare.Depth);
 			}
 			for (SDL_GPUTexture *page : bank.RootPages) {
