@@ -132,16 +132,10 @@ TEST_CASE("no component carries unnamed padding", "[scene][components]") {
 									 sizeof(bool) + 3 * sizeof(uint8_t)
 	);
 
-	// **Fourteen floats and a `CFrame`, and not one byte more.** A fitted
-	// frustum is four extents, two distances and a plane, and the map the pane
-	// was taken through rides with it. That map is a similarity
-	// rather than a rigid motion, so it is a `CFrame`, the centre its scale is
-	// taken about, and the scale: four floats past the ten the frustum needs.
-	// All of them are four-byte aligned and so is a `CFrame`, so nothing here
-	// opens a hole. A member of another width added here would, and a hole in a
-	// component is uninitialised bytes in a snapshot.
-	CHECK(sizeof(SurfaceLens) == 14 * sizeof(float) + sizeof(engine::core::CFrame));
-	CHECK(offsetof(SurfaceLens, MappingScale) + sizeof(float) == sizeof(SurfaceLens));
+	// **Ten floats, and not one byte more.** A fitted frustum is four extents,
+	// two distances and a plane. A member of another width would open a hole,
+	// and a hole in a component is uninitialised bytes in a snapshot.
+	CHECK(sizeof(SurfaceLens) == 10 * sizeof(float));
 
 	// A face is one byte, so a component can hold one without the row noticing.
 	CHECK(sizeof(NormalId) == sizeof(uint8_t));

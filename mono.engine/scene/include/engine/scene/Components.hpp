@@ -1302,32 +1302,6 @@ namespace engine::scene {
 		// The plane's distance along `ClipNormal` from the origin, so that a
 		// point `p` is kept when `ClipNormal · p - ClipDistance >= 0`.
 		float ClipDistance = 0.0f;
-
-		// What moved the pane into the space this camera was fitted to.
-		//
-		// A pane reads its image by projecting its own world position through
-		// `ViewProjection * Mapping`. Identity for a mirror: a reflection fixes
-		// every point of the plane it reflects through, so on the pane's face the
-		// two agree. The rigid half only; the scale is in the two fields below.
-		core::CFrame Mapping;
-
-		// The point `MappingScale` is taken about, which is the source pane's
-		// centre in world space.
-		//
-		// **Carried rather than derived from the pane**, because the pane a
-		// consumer has is a box and the centre this needs is the centre of one
-		// *face* of it - which is `ReachOf` and a face id away, and is exactly
-		// the sort of second derivation that ends up disagreeing by a
-		// half-extent.
-		//
-		// @since v0.15
-		core::Vector3 MappingOrigin;
-
-		// Uniform scale of the map. One for a mirror and for anything a host
-		// fills in by hand.
-		//
-		// @since v0.15
-		float MappingScale = 1.0f;
 	};
 
 	// A point on a part, carried with it.

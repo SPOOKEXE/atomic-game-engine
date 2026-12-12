@@ -17,7 +17,6 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
-#include <engine/scene/portals/PortalTransform.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -279,18 +278,6 @@ namespace engine::scene {
 			Vector3 Second;
 			//@}
 
-			// What moved the pane here from where it stands.
-			//
-			// **Carried out of this struct rather than recomputed**, because the
-			// pane has to be mapped by *exactly* this transform again when it
-			// samples the image - `SurfaceLens::Mapping` says why, and a second
-			// derivation of the same matrix is a second chance to disagree with
-			// the placement about a sign.
-			//
-			// Identity for a mirror. See the component's comment for why that is
-			// the reflection's equal on the only points that are shaded with it.
-			PortalTransform Map;
-
 			// The viewer's own frustum corners, as directions, put through the
 			// same map as everything else here.
 			//
@@ -530,15 +517,6 @@ namespace engine::scene {
 			aimed.Lens.ClipNormal = placement.Forward;
 			aimed.Lens.ClipDistance = placement.Forward.Dot(placement.Centre);
 
-			// The map the pane is read back through, identity for a mirror.
-			//
-			// Three fields because the map is a similarity and a `CFrame` is not.
-			// `client::CollectSurfaceViews` composes them into the matrix the
-			// shader wants.
-			aimed.Lens.Mapping = placement.Map.Frame;
-			aimed.Lens.MappingOrigin = placement.Map.Origin;
-			aimed.Lens.MappingScale = placement.Map.Scale;
-
 			aimed.Renders = true;
 			return aimed;
 		}
@@ -726,9 +704,7 @@ namespace engine::scene {
 		// **The mapped rectangle is the pane itself**, because a reflection fixes
 		// every point of the plane it reflects through. That is why this looks
 		// like it is not mapping anything: it is, and the map happens to be the
-		// identity on exactly the four corners that matter - which is also why
-		// `Placement::Map` is left identity here and `SurfaceLens::Mapping` comes
-		// out identity with it.
+		// identity on exactly the four corners that matter.
 		Placement placement;
 		placement.Eye = at - unit * (2.0f * distance);
 		placement.Centre = pane.Centre;

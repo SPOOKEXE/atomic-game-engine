@@ -2538,8 +2538,8 @@ namespace engine::scene {
 		 "post-grade, projection face and surface slot; unlike a plain Camera, it is not a viewer-local "
 		 "runtime class."},
 		{"scene.SurfaceLens",
-		 "The off-axis frustum, oblique clip plane and pane mapping `AimSurfaceCameras` fits to a mirror "
-		 "every frame. Derived from where the local eye stands, never authored.",
+		 "The off-axis frustum and oblique clip plane `AimSurfaceCameras` fits to a mirror every frame. "
+		 "Derived from where the local eye stands, never authored.",
 		 true},
 		{"scene.SurfaceLimit",
 		 "Resource: how many surface panes may be drawn at once, from zero upward. Set through the "
