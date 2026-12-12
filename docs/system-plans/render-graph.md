@@ -5,7 +5,7 @@ graph that a user can open, change or replace. Every image says how precise it
 is, and no pass hides inside another pass.
 
 Covers the v0.27 RENDER items and the two `[[planned]]` entries in
-[`docs/render-hooks.toml`](../render-hooks.toml).
+[`docs/hooks.toml`](../hooks.toml).
 
 ## 1. Recording split
 

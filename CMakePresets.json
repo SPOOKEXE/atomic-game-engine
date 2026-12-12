@@ -51,6 +51,7 @@
         "MONO_TRACY": "ON",
         "MONO_OPTIMISE": "ON",
         "MONO_HEAP_PROFILE": "OFF",
+        "MONO_TEST_HOOKS": "OFF",
         "MONO_LOG_LEVEL": "debug",
         "MONO_ASSERTS": "OFF",
         "MONO_DEBUG_INFO": "line-tables",
@@ -62,7 +63,8 @@
       "inherits": "release",
       "displayName": "release tests with release optimisation",
       "cacheVariables": {
-        "MONO_BUILD_TESTS": "ON"
+        "MONO_BUILD_TESTS": "ON",
+        "MONO_TEST_HOOKS": "ON"
       }
     },
     {
@@ -119,7 +121,8 @@
         "MONO_BUILD_TESTS": "OFF",
         "MONO_BUILD_CDN": "OFF",
         "MONO_THIN_VENDOR_ARCHIVES": "ON",
-        "MONO_HEAP_PROFILE": "ON"
+        "MONO_HEAP_PROFILE": "ON",
+        "MONO_TEST_HOOKS": "ON"
       }
     },
     {

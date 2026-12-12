@@ -89,6 +89,14 @@ if [ -n "$missing" ]; then
 	exit 1
 fi
 
+# A test hook forces a fault or overrides an output, so no archive may hold one.
+python_command=$(command -v python3 || command -v python)
+for program in $programs; do
+	binary="$build/$program/$program"
+	[ -f "$binary" ] || binary="$binary.exe"
+	"$python_command" "$root/scripts/hooks-doc.py" --absent-from "$binary"
+done
+
 # The demo tree, including `scripts/` and `worlds/`, into each program that can
 # run one.
 #

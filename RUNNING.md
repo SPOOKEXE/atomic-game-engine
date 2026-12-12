@@ -247,8 +247,9 @@ Examples: `just run --stats`, `just host --ticks 300`,
 | `docs-pages` | Generate module pages. |
 | `docs-pages-check` | Check generated module pages. |
 | `schema-dump` | Write `docs/schema.toml` and `docs/schema-data.toml`. |
-| `render-hooks` | Write `docs/engine/RENDER_HOOKS.md` from `docs/render-hooks.toml`. |
-| `render-hooks-check` | Check the render hook page and registry. |
+| `hooks` | Write `docs/engine/HOOKS.md` from `docs/hooks.toml`. |
+| `hooks-check` | Check the hook registry, its page and the presets that ship without test hooks. |
+| `hooks-release-check [preset]` | Fail when a built `release` program contains a test hook name. |
 | `smellscan [args...]` | Scan C++ for string-comparison chains and unnamed integer dispatch. |
 | `linecount [args...]` | Run the source line-count tool. |
 | `dead-code [args...]` | Report functions no program can reach (`--list`, `--tests`, `--filter TEXT`, `--skip-destructors`). |

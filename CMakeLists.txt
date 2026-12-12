@@ -131,6 +131,13 @@ endif()
 # anywhere to carry on to and both are on cold paths.
 option(MONO_ASSERTS "Check ENGINE_ASSERT conditions" ON)
 
+# `core::TestHook` and the test hook family - core/TestHook.hpp.
+#
+# On by default and off in `release` and every archive built from it, because a
+# shipped program must not contain a switch that forces a fault. `bench` and
+# `release-tests` turn it back on over `release`: they are what arms the hooks.
+option(MONO_TEST_HOOKS "Compile the test hook family" ON)
+
 # Off by default, and the `release` preset is the one place it goes back on.
 #
 # First-party code is built at -O0 so that a profile measures what the engine
