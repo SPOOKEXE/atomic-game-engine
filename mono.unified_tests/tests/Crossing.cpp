@@ -362,6 +362,13 @@ TEST_CASE("a wire stages oversized resources and retries congestion refusals", "
 	stopped.Type = engine::ecs::PropertyType::Vector3;
 	stopped.Vector3 = {};
 	REQUIRE(engine::ecs::SetAttribute(crossing.ServerWorld(), cube, velocity, stopped));
+	// An instance's attribute changes cross together, so one value no datagram
+	// can hold sends the whole attribute table through the chunked overlay path.
+	const engine::core::Name notes("Notes");
+	engine::ecs::AttributeValue oversized;
+	oversized.Type = engine::ecs::PropertyType::String;
+	oversized.String = std::string(4096, 'n');
+	REQUIRE(engine::ecs::SetAttribute(crossing.ServerWorld(), cube, notes, oversized));
 	for (int step = 0; step < 60; step++) {
 		crossing.Step();
 	}
@@ -369,12 +376,12 @@ TEST_CASE("a wire stages oversized resources and retries congestion refusals", "
 	REQUIRE(engine::ecs::GetAttribute(crossing.ClientWorld(), cube, velocity, received));
 	CHECK(received.Type == engine::ecs::PropertyType::Vector3);
 	CHECK(received.Vector3 == stopped.Vector3);
+	REQUIRE(engine::ecs::GetAttribute(crossing.ClientWorld(), cube, notes, received));
+	CHECK(received.String == oversized.String);
 
 	const Reports reports = crossing.Gather();
 	CHECK(reports.LargestMessage > 0);
 	CHECK(reports.LargestMessage <= engine::net::Packet::MAXIMUM_MESSAGE_BYTES);
-	// Velocity attributes form a large resource. It must take the authority's
-	// chunked overlay path while every emitted datagram remains within the limit.
 	CHECK(reports.Authority.Oversized > 0);
 	REQUIRE(reports.ServerLink.has_value());
 	// The path may temporarily withhold allowance. Refusals from that limit
