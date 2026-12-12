@@ -427,6 +427,7 @@ TEST_CASE("every interface and script component is classified", "[client][replic
 		// Text composition, binding results, virtual focus and anchors, presentation
 		// samples, and resolved styles are derived from one viewer's input, source
 		// revisions, timeline, or display. Their authored inputs cross separately.
+		// Where a viewer is in a video, and what its player reported, are that viewer's.
 		// NPC decisions and perception are authority-side combat state; pending
 		// admissions are bound to one runtime and tick. Procedural authority and
 		// published artifacts stay with that world, while scene regions are derived
@@ -444,7 +445,8 @@ TEST_CASE("every interface and script component is classified", "[client][replic
 			name == "gui.TextCompositionState" || name == "gui.BindingOutput" ||
 			name == "gui.BindingDependency" || name == "gui.VirtualFocusState" ||
 			name == "gui.VirtualAnchorState" || name == "gui.PresentationState" ||
-			name == "gui.ResolvedStyle" || name == "script.SourceCache" || name == "script.ScriptClock" ||
+			name == "gui.ResolvedStyle" || name == "gui.VideoPlayback" || name == "gui.VideoEvents" ||
+			name == "script.SourceCache" || name == "script.ScriptClock" ||
 			name == "script.DataCaptureDriver" || name == "script.EventNarratives" ||
 			name == "script.TeleportRequestHandler" || name == "script.TeleportRequestOutbox" ||
 			name == "script.TeleportHandoffs" || name == "script.PortalTransfers" ||

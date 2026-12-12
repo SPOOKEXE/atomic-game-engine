@@ -565,6 +565,7 @@ TEST_CASE("an interface crosses and the machine looking at it does not", "[repli
 	CHECK_FALSE(LocalToTheClient("gui.VideoSource"));
 	CHECK_FALSE(LocalToTheClient("gui.VideoPlaying"));
 	CHECK(LocalToTheClient("gui.VideoPlayback"));
+	CHECK(LocalToTheClient("gui.VideoEvents"));
 	CHECK(LocalToTheClient("gui.SettingsMenuExtensions"));
 
 	// Everything else about an interface is authored, and authored state is what
