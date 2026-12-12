@@ -13,6 +13,7 @@
 #include <engine/parallel/Jobs.hpp>
 #include <engine/physics/Clock.hpp>
 #include <engine/physics/Contacts.hpp>
+#include <engine/physics/Integrate.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Solver.hpp>
 #include <engine/scene/Components.hpp>
@@ -158,8 +159,8 @@ namespace engine::physics {
 							if (body == nullptr || !body->Movable) {
 								return;
 							}
-							transform.Frame.Position =
-								transform.Frame.Position + body->CorrectionLinear * delta;
+							transform.Frame =
+								Advanced(transform.Frame, body->CorrectionLinear, body->CorrectionAngular, delta);
 						},
 						PUBLISH_TRANSFORM_GRAIN
 					);

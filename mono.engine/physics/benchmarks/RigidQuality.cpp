@@ -62,9 +62,10 @@ namespace {
 				  << " speed_max=" << q.SpeedMax << " angular_max=" << q.AngularMax
 				  << " kinetic_energy=" << q.KineticEnergy << " late_energy=" << q.LateKineticEnergy
 				  << " late_speed=" << q.LateSpeedMean << " late_sleeping=" << q.LateSleepingFraction
-				  << " sleeping=" << q.Sleeping << " sleeping_overlapped=" << q.SleepingOverlapped
-				  << " nonfinite=" << q.Nonfinite << " ground_escapes=" << q.GroundEscapes
-				  << " wall_crossings=" << q.WallCrossings << " replay_ticks=" << q.Ticks << '\n';
+				  << " energy_gained=" << q.EnergyGained << " sleeping=" << q.Sleeping
+				  << " sleeping_overlapped=" << q.SleepingOverlapped << " nonfinite=" << q.Nonfinite
+				  << " ground_escapes=" << q.GroundEscapes << " wall_crossings=" << q.WallCrossings
+				  << " replay_ticks=" << q.Ticks << '\n';
 	}
 }
 

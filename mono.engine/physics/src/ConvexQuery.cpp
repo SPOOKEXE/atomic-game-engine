@@ -987,6 +987,9 @@ namespace engine::physics {
 			return answer;
 		}
 
+		// How far back a pair that only just touches is moved to find its normal.
+		constexpr float TOUCH_PROBE = 0.001f;
+
 		ConvexSweep SweepConvexMotionOnly(
 			const ShapeInstance &first,
 			const core::Vector3 &firstLinear,
@@ -1067,6 +1070,20 @@ namespace engine::physics {
 							contact.Overlapping = true;
 						} else {
 							contact = PenetrationBetween(placedFirst, placedSecond);
+						}
+						// Two curved surfaces meeting at exactly one point give both of
+						// those nothing. A millimetre back along the motion they are
+						// apart, and which way is the normal. A pair that is parting
+						// overlaps there instead and stays unknown.
+						if (!contact.Overlapping || !(contact.Normal.MagnitudeSquared() > CONVEX_EPSILON)) {
+							ShapeInstance earlier = placedFirst;
+							earlier.Frame.Position =
+								earlier.Frame.Position - relativeLinear.Unit() * TOUCH_PROBE;
+							const ConvexSeparation before = ClosestPoints(earlier, placedSecond);
+							if (!before.Overlapping && before.Distance > CONVEX_EPSILON) {
+								contact.Normal = (before.OnSecond - before.OnFirst).Unit();
+								contact.Overlapping = true;
+							}
 						}
 						const float normalTurn =
 							firstAngular.Cross(contact.Normal).Magnitude() * firstRadius +

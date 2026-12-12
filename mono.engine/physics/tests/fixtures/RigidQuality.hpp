@@ -190,6 +190,10 @@ namespace engine::physics::testing {
 		double LateKineticEnergy = 0.0;
 		double LateSpeedMean = 0.0;
 		double LateSleepingFraction = 0.0;
+		// Mechanical energy that appeared between two ticks, summed over the
+		// replay, joules. Gravity is the only force in these scenes, so energy
+		// can be lost to friction and impact and never gained.
+		double EnergyGained = 0.0;
 	};
 
 	inline constexpr size_t RIGID_LATE_TICKS = 60;
@@ -218,14 +222,29 @@ namespace engine::physics::testing {
 		}
 	}
 
+	// Kinetic energy plus height energy of every body.
+	inline double RigidMechanicalEnergy(const ecs::Store &store, const std::vector<RigidBodyRecord> &bodies) {
+		double energy = 0.0, speed = 0.0;
+		size_t sleeping = 0;
+		RigidEnergy(store, bodies, energy, speed, sleeping);
+		for (const RigidBodyRecord &body : bodies)
+			energy += double(body.Mass) * RIGID_GRAVITY *
+					  double(store.Get<scene::Transform>(body.Owner)->Frame.Position.Y);
+		return energy;
+	}
+
 	// Runs `ticks` steps, then measures the final state. Destructive: the final
 	// overlap check gives every sleeper a `Motion` so its contacts are found.
 	inline RigidQuality InspectRigidScene(RigidScene &scene, RigidLayout layout, size_t ticks) {
 		ecs::Store &store = *scene.Store;
 		RigidQuality q;
 		const size_t lateBegin = ticks > RIGID_LATE_TICKS ? ticks - RIGID_LATE_TICKS : 0;
+		double before = RigidMechanicalEnergy(store, scene.Bodies);
 		for (size_t tick = 0; tick < ticks; ++tick) {
 			TickRigidScene(store);
+			const double after = RigidMechanicalEnergy(store, scene.Bodies);
+			q.EnergyGained += std::max(0.0, after - before);
+			before = after;
 			if (tick >= lateBegin) {
 				double energy = 0.0, speed = 0.0;
 				size_t sleeping = 0;

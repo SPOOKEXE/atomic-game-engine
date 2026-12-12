@@ -146,7 +146,7 @@ TEST_CASE("a physics world saves its cell size and none of its scratch", "[physi
 	PhysicsWorld busy(2.0f);
 	PipelineInternals::Pairs(busy).resize(4096);
 	PipelineInternals::Manifolds(busy).resize(4096);
-	PipelineInternals::Rows(busy).resize(4096);
+	PipelineInternals::Bodies(busy).resize(4096);
 	PipelineInternals::ImpulseCache(busy).resize(4096);
 
 	PhysicsWorld quiet(2.0f);

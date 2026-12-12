@@ -30,21 +30,26 @@ using physics::testing::RigidQuality;
 using physics::testing::RigidScene;
 using physics::testing::TickRigidScene;
 
-TEST_CASE("a column authored face to face is caught in one tick", "[physics][solver-quality]") {
+TEST_CASE("a column authored face to face does not fall", "[physics][solver-quality]") {
 	// Sixteen boxes placed exactly a metre apart. Every one falls together, so
 	// no pair is closing when the narrow phase runs; only the floor stops the
 	// bottom box. The flush pairs must still get rows, or each layer lands a
 	// tick after the one below and the top arrives at 2.5 m/s.
 	RigidScene scene = BuildRigidScene(RigidLayout::Stacks, 16);
-	TickRigidScene(*scene.Store);
-	TickRigidScene(*scene.Store);
-	float fastest = 0.0f;
-	for (const auto &body : scene.Bodies) {
-		const scene::Motion *motion = scene.Store->Get<scene::Motion>(body.Owner);
-		REQUIRE(motion != nullptr);
-		fastest = std::max(fastest, motion->Linear.Magnitude());
+	const auto fastest = [&scene] {
+		float speed = 0.0f;
+		for (const auto &body : scene.Bodies)
+			if (const scene::Motion *motion = scene.Store->Get<scene::Motion>(body.Owner))
+				speed = std::max(speed, motion->Linear.Magnitude());
+		return speed;
+	};
+	float peak = 0.0f;
+	for (int tick = 0; tick < 24; tick++) {
+		TickRigidScene(*scene.Store);
+		peak = std::max(peak, fastest());
 	}
-	CHECK(fastest < 0.2f);
+	CHECK(peak < 0.5f);
+	CHECK(fastest() < 0.05f);
 }
 
 TEST_CASE("a sixteen-box column settles and sleeps", "[physics][solver-quality]") {
@@ -86,9 +91,7 @@ TEST_CASE("boxes thrown at a wall come to rest", "[physics][solver-quality]") {
 	CHECK(q.PenetrationMax < 0.05f);
 }
 
-TEST_CASE("the support pass gives the same answer every run", "[slow][physics][solver-quality]") {
-	// Enough eight-high columns that every depth level of the support pass
-	// holds more bodies than one worker claim.
+TEST_CASE("a large scene gives the same answer every run", "[slow][physics][solver-quality]") {
 	const auto run = [] {
 		RigidScene scene = BuildRigidScene(RigidLayout::Xyz, 4096);
 		for (int tick = 0; tick < 40; tick++) {

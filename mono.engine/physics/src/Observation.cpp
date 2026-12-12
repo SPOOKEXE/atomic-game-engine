@@ -183,7 +183,7 @@ namespace engine::physics {
 		const CompletedSolverObservationContext context{
 			.Identity = IdentityOf(store, PhysicsObservationBoundary::CompletedSolver),
 			.SolverBodies = world->Bodies().size(),
-			.SolverRows = world->RowCount(),
+			.SolverRows = world->Counters().ContactRows,
 		};
 		PhysicsObservationRecord record =
 			RecordOf(context.Identity, PhysicsObservationBoundary::CompletedSolver);

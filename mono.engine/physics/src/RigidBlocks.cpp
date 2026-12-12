@@ -1,0 +1,704 @@
+#include "RigidBlocks.hpp"
+
+#include <engine/core/Profiling.hpp>
+#include <engine/parallel/Jobs.hpp>
+#include <engine/physics/Solver.hpp>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <thread>
+
+#if defined(__x86_64__) || defined(_M_X64)
+#include <immintrin.h>
+#endif
+
+namespace engine::physics {
+
+	namespace blocks {
+		using core::Vector3;
+
+		constexpr size_t LANES = ContactBlock::LANES;
+		static_assert(JointBlock::LANES == LANES);
+
+		// Keeps a square root away from zero without moving a real length.
+		constexpr float TINY_SQUARED = 1e-20f;
+
+		// The normal equations of one body.
+		struct System {
+			// Linear block: xx, yy, zz, xy, xz, yz.
+			float Ll[6];
+			// Angular rows by linear columns, row major.
+			float Al[9];
+			// Angular block, in the linear block's order.
+			float Aa[6];
+			float Linear[3];
+			float Angular[3];
+		};
+
+		float Sum(const float (&v)[LANES]) {
+			return (v[0] + v[1]) + (v[2] + v[3]);
+		}
+
+		// Each lane's impulse at the present velocities.
+		struct Response {
+			float Normal[LANES];
+			float First[LANES];
+			float Second[LANES];
+		};
+
+		void Respond(const ContactBlock &c, const BlockVelocity &a, const BlockVelocity &b, Response &out) {
+			const float dx = b.Linear.X - a.Linear.X;
+			const float dy = b.Linear.Y - a.Linear.Y;
+			const float dz = b.Linear.Z - a.Linear.Z;
+			const float nx = c.Normal.X, ny = c.Normal.Y, nz = c.Normal.Z;
+			const float sx = c.Tangent[0].X, sy = c.Tangent[0].Y, sz = c.Tangent[0].Z;
+			const float tx = c.Tangent[1].X, ty = c.Tangent[1].Y, tz = c.Tangent[1].Z;
+			const float statics = c.StaticFriction, dynamics = c.DynamicFriction;
+			const float driftS = c.TangentBias[0], driftT = c.TangentBias[1];
+			for (size_t i = 0; i < LANES; i++) {
+				const float vx = dx + (b.Angular.Y * c.LeverB[2][i] - b.Angular.Z * c.LeverB[1][i]) -
+								 (a.Angular.Y * c.LeverA[2][i] - a.Angular.Z * c.LeverA[1][i]);
+				const float vy = dy + (b.Angular.Z * c.LeverB[0][i] - b.Angular.X * c.LeverB[2][i]) -
+								 (a.Angular.Z * c.LeverA[0][i] - a.Angular.X * c.LeverA[2][i]);
+				const float vz = dz + (b.Angular.X * c.LeverB[1][i] - b.Angular.Y * c.LeverB[0][i]) -
+								 (a.Angular.X * c.LeverA[1][i] - a.Angular.Y * c.LeverA[0][i]);
+				const float k = c.Penalty[i];
+				const float normal = c.NormalImpulse[i] - k * (nx * vx + ny * vy + nz * vz + c.NormalBias[i]);
+				const float pushed = normal > 0.0f ? normal : 0.0f;
+				const float first = c.TangentImpulse[0][i] - k * (sx * vx + sy * vy + sz * vz + driftS);
+				const float second = c.TangentImpulse[1][i] - k * (tx * vx + ty * vy + tz * vz + driftT);
+				const float squared = first * first + second * second;
+				const float hold = statics * pushed;
+				// Past the static cone the pair slides and friction is the
+				// dynamic force opposing it.
+				const float length = std::sqrt(squared + TINY_SQUARED);
+				const float scale = squared > hold * hold ? dynamics * pushed / length : 1.0f;
+				out.Normal[i] = pushed;
+				out.First[i] = first * scale;
+				out.Second[i] = second * scale;
+			}
+		}
+
+		// The angular impulse on B that resists the pair rolling or spinning,
+		// given the total normal impulse.
+		Vector3 Roll(const ContactBlock &c, const BlockVelocity &a, const BlockVelocity &b, float pressed) {
+			const Vector3 wanted = c.RollingImpulse - (b.Angular - a.Angular) * c.RollingPenalty;
+			const float most = c.Rolling * pressed;
+			const float length = std::sqrt(wanted.MagnitudeSquared() + TINY_SQUARED);
+			return length > most ? wanted * (most / length) : wanted;
+		}
+
+		// Adds one contact's pull on a body, and its stiffness. The stiffness is
+		// the same in all three directions and stays when a point is open or
+		// sliding: leaving it out lets a light body dive through a point that
+		// closes again within the same iteration.
+		void Accumulate(const ContactBlock &c, bool second, const Response &r, System &s) {
+			const float (&lever)[3][LANES] = second ? c.LeverB : c.LeverA;
+			const float sign = second ? 1.0f : -1.0f;
+			const float nx = c.Normal.X, ny = c.Normal.Y, nz = c.Normal.Z;
+			const float sx = c.Tangent[0].X, sy = c.Tangent[0].Y, sz = c.Tangent[0].Z;
+			const float tx = c.Tangent[1].X, ty = c.Tangent[1].Y, tz = c.Tangent[1].Z;
+			float push[6][LANES];
+			float arm[3][LANES];
+			float aa[6][LANES];
+			for (size_t i = 0; i < LANES; i++) {
+				const float rx = lever[0][i], ry = lever[1][i], rz = lever[2][i];
+				const float fx = nx * r.Normal[i] + sx * r.First[i] + tx * r.Second[i];
+				const float fy = ny * r.Normal[i] + sy * r.First[i] + ty * r.Second[i];
+				const float fz = nz * r.Normal[i] + sz * r.First[i] + tz * r.Second[i];
+				push[0][i] = fx;
+				push[1][i] = fy;
+				push[2][i] = fz;
+				push[3][i] = ry * fz - rz * fy;
+				push[4][i] = rz * fx - rx * fz;
+				push[5][i] = rx * fy - ry * fx;
+				const float k = c.Penalty[i];
+				const float kx = k * rx, ky = k * ry, kz = k * rz;
+				arm[0][i] = kx;
+				arm[1][i] = ky;
+				arm[2][i] = kz;
+				aa[0][i] = ky * ry + kz * rz;
+				aa[1][i] = kx * rx + kz * rz;
+				aa[2][i] = kx * rx + ky * ry;
+				aa[3][i] = -kx * ry;
+				aa[4][i] = -kx * rz;
+				aa[5][i] = -ky * rz;
+			}
+			for (size_t axis = 0; axis < 3; axis++) {
+				s.Linear[axis] += sign * Sum(push[axis]);
+				s.Angular[axis] += sign * Sum(push[3 + axis]);
+			}
+			const float stiffness = Sum(c.Penalty);
+			s.Ll[0] += stiffness;
+			s.Ll[1] += stiffness;
+			s.Ll[2] += stiffness;
+			const float ax = Sum(arm[0]), ay = Sum(arm[1]), az = Sum(arm[2]);
+			s.Al[1] -= az;
+			s.Al[2] += ay;
+			s.Al[3] += az;
+			s.Al[5] -= ax;
+			s.Al[6] -= ay;
+			s.Al[7] += ax;
+			for (size_t at = 0; at < 6; at++)
+				s.Aa[at] += Sum(aa[at]);
+		}
+
+		void AccumulateRoll(
+			const ContactBlock &c,
+			bool second,
+			const Response &r,
+			const BlockVelocity &a,
+			const BlockVelocity &b,
+			System &s
+		) {
+			const Vector3 turn = Roll(c, a, b, Sum(r.Normal)) * (second ? 1.0f : -1.0f);
+			s.Angular[0] += turn.X;
+			s.Angular[1] += turn.Y;
+			s.Angular[2] += turn.Z;
+			s.Aa[0] += c.RollingPenalty;
+			s.Aa[1] += c.RollingPenalty;
+			s.Aa[2] += c.RollingPenalty;
+		}
+
+		// How far each lane is from its target at the given velocities.
+		void
+		Measure(const JointBlock &j, const BlockVelocity &a, const BlockVelocity &b, float (&out)[LANES]) {
+			const float dx = b.Linear.X - a.Linear.X;
+			const float dy = b.Linear.Y - a.Linear.Y;
+			const float dz = b.Linear.Z - a.Linear.Z;
+			for (size_t i = 0; i < LANES; i++)
+				out[i] = j.Linear[0][i] * dx + j.Linear[1][i] * dy + j.Linear[2][i] * dz +
+						 j.AngularB[0][i] * b.Angular.X + j.AngularB[1][i] * b.Angular.Y +
+						 j.AngularB[2][i] * b.Angular.Z - j.AngularA[0][i] * a.Angular.X -
+						 j.AngularA[1][i] * a.Angular.Y - j.AngularA[2][i] * a.Angular.Z + j.Bias[i];
+		}
+
+		// Each lane's impulse and how stiff it is at the present velocities. A
+		// row held at a two sided cap gives the stiffness that would put it
+		// there, so a motor at its limit does not hold its body still.
+		void Respond(
+			const JointBlock &j,
+			const BlockVelocity &a,
+			const BlockVelocity &b,
+			float (&impulse)[LANES],
+			float (&stiffness)[LANES]
+		) {
+			float speed[LANES];
+			Measure(j, a, b, speed);
+			for (size_t i = 0; i < LANES; i++) {
+				const float wanted = j.Impulse[i] - j.Penalty[i] * speed[i];
+				const float low = j.Lower[i], high = j.Upper[i];
+				const float held = wanted < low ? low : (wanted > high ? high : wanted);
+				impulse[i] = held;
+				const bool capped = low < 0.0f && high > 0.0f && held != wanted;
+				stiffness[i] = capped ? j.Penalty[i] * (held / wanted) : j.Penalty[i];
+			}
+		}
+
+		void Accumulate(
+			const JointBlock &j,
+			bool second,
+			const float (&impulse)[LANES],
+			const float (&stiffness)[LANES],
+			System &s
+		) {
+			const float (&w)[3][LANES] = second ? j.AngularB : j.AngularA;
+			const float sign = second ? 1.0f : -1.0f;
+			float push[6][LANES];
+			float ll[6][LANES];
+			float al[9][LANES];
+			float aa[6][LANES];
+			for (size_t i = 0; i < LANES; i++) {
+				const float x = j.Linear[0][i], y = j.Linear[1][i], z = j.Linear[2][i];
+				const float u = w[0][i], v = w[1][i], t = w[2][i];
+				const float p = impulse[i], k = stiffness[i];
+				push[0][i] = p * x;
+				push[1][i] = p * y;
+				push[2][i] = p * z;
+				push[3][i] = p * u;
+				push[4][i] = p * v;
+				push[5][i] = p * t;
+				const float kx = k * x, ky = k * y, kz = k * z;
+				ll[0][i] = kx * x;
+				ll[1][i] = ky * y;
+				ll[2][i] = kz * z;
+				ll[3][i] = kx * y;
+				ll[4][i] = kx * z;
+				ll[5][i] = ky * z;
+				al[0][i] = u * kx;
+				al[1][i] = u * ky;
+				al[2][i] = u * kz;
+				al[3][i] = v * kx;
+				al[4][i] = v * ky;
+				al[5][i] = v * kz;
+				al[6][i] = t * kx;
+				al[7][i] = t * ky;
+				al[8][i] = t * kz;
+				const float ku = k * u, kv = k * v, kt = k * t;
+				aa[0][i] = ku * u;
+				aa[1][i] = kv * v;
+				aa[2][i] = kt * t;
+				aa[3][i] = ku * v;
+				aa[4][i] = ku * t;
+				aa[5][i] = kv * t;
+			}
+			for (size_t axis = 0; axis < 3; axis++) {
+				s.Linear[axis] += sign * Sum(push[axis]);
+				s.Angular[axis] += sign * Sum(push[3 + axis]);
+			}
+			for (size_t at = 0; at < 6; at++) {
+				s.Ll[at] += Sum(ll[at]);
+				s.Aa[at] += Sum(aa[at]);
+			}
+			for (size_t at = 0; at < 9; at++)
+				s.Al[at] += Sum(al[at]);
+		}
+
+		// Inverts a symmetric positive three by three: xx, yy, zz, xy, xz, yz.
+		//
+		// Worked on the matrix over its largest diagonal entry: the determinant
+		// is a cube, which a heavy load would take past what a float can hold.
+		void Invert(const float (&given)[6], float (&out)[6]) {
+			const float largest = std::max(given[0], std::max(given[1], given[2]));
+			const float scale = largest > 0.0f ? 1.0f / largest : 0.0f;
+			float m[6];
+			for (size_t at = 0; at < 6; at++)
+				m[at] = given[at] * scale;
+			const float a = m[1] * m[2] - m[5] * m[5];
+			const float b = m[4] * m[5] - m[3] * m[2];
+			const float c = m[3] * m[5] - m[4] * m[1];
+			const float determinant = m[0] * a + m[3] * b + m[4] * c;
+			const float inverse = determinant > 0.0f ? scale / determinant : 0.0f;
+			out[0] = a * inverse;
+			out[1] = (m[0] * m[2] - m[4] * m[4]) * inverse;
+			out[2] = (m[0] * m[1] - m[3] * m[3]) * inverse;
+			out[3] = b * inverse;
+			out[4] = c * inverse;
+			out[5] = (m[3] * m[4] - m[0] * m[5]) * inverse;
+		}
+
+		void SolveBody(RigidBlocks &p, uint32_t body) {
+			const BlockInertia &own = p.Inertias[body];
+			BlockVelocity &v = p.Velocities[body];
+			const Vector3 lag = own.TargetLinear - v.Linear;
+			const Vector3 spin = own.TargetAngular - v.Angular;
+			const float (&in)[6] = own.Inertia;
+			System s{
+				{own.Mass, own.Mass, own.Mass, 0.0f, 0.0f, 0.0f},
+				{},
+				{in[0], in[1], in[2], in[3], in[4], in[5]},
+				{own.Mass * lag.X, own.Mass * lag.Y, own.Mass * lag.Z},
+				{in[0] * spin.X + in[3] * spin.Y + in[4] * spin.Z,
+				 in[3] * spin.X + in[1] * spin.Y + in[5] * spin.Z,
+				 in[4] * spin.X + in[5] * spin.Y + in[2] * spin.Z},
+			};
+			for (uint32_t at = p.TouchStart[body]; at < p.TouchStart[body + 1]; at++) {
+				const BlockTouch touch = p.Touching[at];
+				const bool second = (touch.Code & BlockTouch::SECOND) != 0;
+				if ((touch.Code & BlockTouch::JOINT) != 0) {
+					const JointBlock &joint = p.Joints[touch.Index()];
+					float impulse[LANES], stiffness[LANES];
+					Respond(joint, p.Velocities[joint.A], p.Velocities[joint.B], impulse, stiffness);
+					Accumulate(joint, second, impulse, stiffness, s);
+					continue;
+				}
+				const ContactBlock &contact = p.Contacts[touch.Index()];
+				const BlockVelocity &a = p.Velocities[contact.A], &b = p.Velocities[contact.B];
+				Response response;
+				Respond(contact, a, b, response);
+				Accumulate(contact, second, response, s);
+				if (contact.Rolling > 0.0f) AccumulateRoll(contact, second, response, a, b, s);
+			}
+
+			// Eliminate the linear half, then solve the angular complement.
+			float li[6];
+			Invert(s.Ll, li);
+			const float (&f)[3] = s.Linear;
+			const float ix = li[0] * f[0] + li[3] * f[1] + li[4] * f[2];
+			const float iy = li[3] * f[0] + li[1] * f[1] + li[5] * f[2];
+			const float iz = li[4] * f[0] + li[5] * f[1] + li[2] * f[2];
+			if (!own.Turns) {
+				v.Linear = v.Linear + Vector3{ix, iy, iz};
+				return;
+			}
+			float w[9];
+			for (size_t row = 0; row < 3; row++) {
+				const float x = s.Al[row * 3], y = s.Al[row * 3 + 1], z = s.Al[row * 3 + 2];
+				w[row * 3] = x * li[0] + y * li[3] + z * li[4];
+				w[row * 3 + 1] = x * li[3] + y * li[1] + z * li[5];
+				w[row * 3 + 2] = x * li[4] + y * li[5] + z * li[2];
+			}
+			const auto dot = [&](size_t row, size_t column) {
+				return w[row * 3] * s.Al[column * 3] + w[row * 3 + 1] * s.Al[column * 3 + 1] +
+					   w[row * 3 + 2] * s.Al[column * 3 + 2];
+			};
+			const float complement[6] = {
+				s.Aa[0] - dot(0, 0),
+				s.Aa[1] - dot(1, 1),
+				s.Aa[2] - dot(2, 2),
+				s.Aa[3] - dot(0, 1),
+				s.Aa[4] - dot(0, 2),
+				s.Aa[5] - dot(1, 2),
+			};
+			float ci[6];
+			Invert(complement, ci);
+			const float gx = s.Angular[0] - (s.Al[0] * ix + s.Al[1] * iy + s.Al[2] * iz);
+			const float gy = s.Angular[1] - (s.Al[3] * ix + s.Al[4] * iy + s.Al[5] * iz);
+			const float gz = s.Angular[2] - (s.Al[6] * ix + s.Al[7] * iy + s.Al[8] * iz);
+			const float ox = ci[0] * gx + ci[3] * gy + ci[4] * gz;
+			const float oy = ci[3] * gx + ci[1] * gy + ci[5] * gz;
+			const float oz = ci[4] * gx + ci[5] * gy + ci[2] * gz;
+			v.Angular = v.Angular + Vector3{ox, oy, oz};
+			v.Linear = v.Linear + Vector3{
+									  ix - (w[0] * ox + w[3] * oy + w[6] * oz),
+									  iy - (w[1] * ox + w[4] * oy + w[7] * oz),
+									  iz - (w[2] * ox + w[5] * oy + w[8] * oz),
+								  };
+		}
+
+		// A row as stiff as the mass it moves, and stiffer the more it carries:
+		// a light box under a heavy one needs the heavy one's stiffness, and a
+		// row that carries nothing should not pay for it.
+		float PenaltyFor(float mass, float impulse, float speed) {
+			return mass + std::abs(impulse) / speed;
+		}
+
+		// The impulse a row may carry into the next iteration and the next step.
+		float Bounded(float impulse, float mass, float speed) {
+			const float most = mass * speed * SOLVER_LOAD_LIMIT;
+			return std::clamp(impulse, -most, most);
+		}
+
+		void PrepareContact(ContactBlock &c) {
+			c.LoadSpeed = SOLVER_LOAD_SPEED;
+			for (size_t i = 0; i < c.Points; i++)
+				c.LoadSpeed = std::max(c.LoadSpeed, -c.Lead[i] * SOLVER_BLOW_SHARE);
+		}
+
+		void PrepareJoint(RigidBlocks &p, uint32_t index) {
+			JointBlock &j = p.Joints[index];
+			j.LoadSpeed = SOLVER_LOAD_SPEED;
+			float speed[LANES];
+			Measure(j, p.Velocities[j.A], p.Velocities[j.B], speed);
+			for (size_t i = 0; i < j.Rows; i++)
+				if (j.Hard[i] != 0.0f)
+					j.LoadSpeed = std::max(j.LoadSpeed, std::abs(speed[i]) * SOLVER_BLOW_SHARE);
+		}
+
+		void Strike(RigidBlocks &p, uint32_t body) {
+			float struck = SOLVER_LOAD_SPEED;
+			for (uint32_t at = p.TouchStart[body]; at < p.TouchStart[body + 1]; at++) {
+				const BlockTouch touch = p.Touching[at];
+				const bool joint = (touch.Code & BlockTouch::JOINT) != 0;
+				struck = std::max(
+					struck, joint ? p.Joints[touch.Index()].LoadSpeed : p.Contacts[touch.Index()].LoadSpeed
+				);
+			}
+			p.Struck[body] = struck;
+		}
+
+		// Half of a blow reaches the next constraint along.
+		template <class Block> void Spread(const RigidBlocks &p, Block &block) {
+			const uint32_t movable = static_cast<uint32_t>(p.Struck.size());
+			const float a = block.A < movable ? p.Struck[block.A] : 0.0f;
+			const float b = block.B < movable ? p.Struck[block.B] : 0.0f;
+			block.LoadSpeed = std::max(block.LoadSpeed, 0.5f * std::max(a, b));
+		}
+
+		void StiffenContact(ContactBlock &c) {
+			for (size_t i = 0; i < c.Points; i++)
+				c.Penalty[i] = PenaltyFor(c.Mass, c.NormalImpulse[i], c.LoadSpeed);
+		}
+
+		void StiffenJoint(JointBlock &j) {
+			for (size_t i = 0; i < LANES; i++)
+				if (j.Hard[i] != 0.0f) j.Penalty[i] = PenaltyFor(j.Mass[i], j.Impulse[i], j.LoadSpeed);
+		}
+
+		void UpdateContact(RigidBlocks &p, uint32_t index) {
+			ContactBlock &c = p.Contacts[index];
+			Response r;
+			Respond(c, p.Velocities[c.A], p.Velocities[c.B], r);
+			for (size_t i = 0; i < c.Points; i++) {
+				c.NormalImpulse[i] = Bounded(r.Normal[i], c.Mass, c.LoadSpeed);
+				c.TangentImpulse[0][i] = r.First[i];
+				c.TangentImpulse[1][i] = r.Second[i];
+				c.Penalty[i] = std::max(c.Penalty[i], PenaltyFor(c.Mass, c.NormalImpulse[i], c.LoadSpeed));
+			}
+			if (c.Rolling > 0.0f)
+				c.RollingImpulse = Roll(c, p.Velocities[c.A], p.Velocities[c.B], Sum(r.Normal));
+		}
+
+		void RecoverContact(ContactBlock &c) {
+			for (size_t i = 0; i < LANES; i++)
+				c.NormalBias[i] -= c.Recover[i];
+		}
+
+		void UpdateJoint(RigidBlocks &p, uint32_t index) {
+			JointBlock &j = p.Joints[index];
+			float impulse[LANES], stiffness[LANES];
+			Respond(j, p.Velocities[j.A], p.Velocities[j.B], impulse, stiffness);
+			for (size_t i = 0; i < LANES; i++) {
+				if (j.Hard[i] == 0.0f) continue;
+				j.Impulse[i] = Bounded(impulse[i], j.Mass[i], j.LoadSpeed);
+				j.Penalty[i] = std::max(j.Penalty[i], PenaltyFor(j.Mass[i], j.Impulse[i], j.LoadSpeed));
+			}
+		}
+
+		void RecoverJoint(JointBlock &j) {
+			for (size_t i = 0; i < LANES; i++)
+				j.Bias[i] += j.Recover[i];
+		}
+
+		// What one step of the descent does to one range.
+		enum class Work : uint8_t {
+			Prepare,
+			PrepareJoints,
+			Strike,
+			Spread,
+			SpreadJoints,
+			Stiffen,
+			StiffenJoints,
+			Bodies,
+			Update,
+			UpdateJoints,
+			Keep,
+			Recover,
+			RecoverJoints,
+		};
+
+		void Run(RigidBlocks &p, Work kind, uint32_t begin, uint32_t end) {
+			switch (kind) {
+			case Work::Prepare:
+				for (uint32_t at = begin; at < end; at++)
+					PrepareContact(p.Contacts[at]);
+				break;
+			case Work::PrepareJoints:
+				for (uint32_t at = begin; at < end; at++)
+					PrepareJoint(p, at);
+				break;
+			case Work::Strike:
+				for (uint32_t at = begin; at < end; at++)
+					Strike(p, at);
+				break;
+			case Work::Spread:
+				for (uint32_t at = begin; at < end; at++)
+					Spread(p, p.Contacts[at]);
+				break;
+			case Work::SpreadJoints:
+				for (uint32_t at = begin; at < end; at++)
+					Spread(p, p.Joints[at]);
+				break;
+			case Work::Stiffen:
+				for (uint32_t at = begin; at < end; at++)
+					StiffenContact(p.Contacts[at]);
+				break;
+			case Work::StiffenJoints:
+				for (uint32_t at = begin; at < end; at++)
+					StiffenJoint(p.Joints[at]);
+				break;
+			case Work::Bodies:
+				for (uint32_t at = begin; at < end; at++)
+					SolveBody(p, at);
+				break;
+			case Work::Update:
+				for (uint32_t at = begin; at < end; at++)
+					UpdateContact(p, at);
+				break;
+			case Work::UpdateJoints:
+				for (uint32_t at = begin; at < end; at++)
+					UpdateJoint(p, at);
+				break;
+			case Work::Keep:
+				for (uint32_t at = begin; at < end; at++)
+					p.Kept[at] = p.Velocities[at];
+				break;
+			case Work::Recover:
+				for (uint32_t at = begin; at < end; at++)
+					RecoverContact(p.Contacts[at]);
+				break;
+			case Work::RecoverJoints:
+				for (uint32_t at = begin; at < end; at++)
+					RecoverJoint(p.Joints[at]);
+				break;
+			}
+		}
+
+		struct Step {
+			Work Kind;
+			uint32_t First;
+			uint32_t Count;
+		};
+
+		// The whole solve of one island as an ordered list of ranges. No range
+		// reads what it writes through another of its own entries, so the parts
+		// of one may run in any order.
+		void Plan(const RigidBlocks &p, const BlockIsland &island, std::vector<Step> &plan) {
+			plan.clear();
+			const auto add = [&](Work kind, uint32_t first, uint32_t count) {
+				if (count != 0) plan.push_back({kind, first, count});
+			};
+			const auto sweep = [&] {
+				for (uint32_t wave = 0; wave < island.WaveCount; wave++) {
+					const BlockWave &w = p.Waves[island.FirstWave + wave];
+					add(Work::Bodies, w.First, w.Count);
+				}
+			};
+			add(Work::Prepare, island.FirstContact, island.ContactCount);
+			add(Work::PrepareJoints, island.FirstJoint, island.JointCount);
+			for (size_t pass = 0; pass < SOLVER_BLOW_REACH; pass++) {
+				add(Work::Strike, island.FirstBody, island.BodyCount);
+				add(Work::Spread, island.FirstContact, island.ContactCount);
+				add(Work::SpreadJoints, island.FirstJoint, island.JointCount);
+			}
+			add(Work::Stiffen, island.FirstContact, island.ContactCount);
+			add(Work::StiffenJoints, island.FirstJoint, island.JointCount);
+			for (size_t iteration = 0; iteration < SOLVER_ITERATIONS; iteration++) {
+				sweep();
+				add(Work::Update, island.FirstContact, island.ContactCount);
+				add(Work::UpdateJoints, island.FirstJoint, island.JointCount);
+			}
+			add(Work::Keep, island.FirstBody, island.BodyCount);
+			add(Work::Recover, island.FirstContact, island.ContactCount);
+			add(Work::RecoverJoints, island.FirstJoint, island.JointCount);
+			for (size_t at = 0; at < SOLVER_SETTLING_SWEEPS; at++)
+				sweep();
+		}
+
+		using Clock = std::chrono::steady_clock;
+
+		uint64_t Since(Clock::time_point start) {
+			return static_cast<uint64_t>(
+				std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count()
+			);
+		}
+
+		// One claim counter per wave, alone on its cache line.
+		struct alignas(64) Cursor {
+			std::atomic<uint32_t> Claimed{0};
+			std::atomic<uint32_t> Done{0};
+		};
+
+		void SolveIsland(RigidBlocks &p, const BlockIsland &island) {
+			static thread_local std::vector<Step> plan;
+			Plan(p, island, plan);
+			for (const Step &step : plan)
+				Run(p, step.Kind, step.First, step.First + step.Count);
+		}
+
+		// One island across workers: each participant walks the same plan, claims
+		// blocks of the current step and moves on when every claimed block of it
+		// is finished. A wave never holds two bodies sharing a constraint, so
+		// claim order changes no result.
+		void SolveWide(RigidBlocks &p, const BlockIsland &island, std::atomic<uint64_t> &worked) {
+			static thread_local std::vector<Step> ownedPlan;
+			std::vector<Step> &plan = ownedPlan;
+			Plan(p, island, plan);
+			const size_t steps = plan.size();
+			static thread_local std::vector<Cursor> owned;
+			if (owned.size() < steps) owned = std::vector<Cursor>(steps);
+			for (size_t step = 0; step < steps; step++) {
+				owned[step].Claimed.store(0, std::memory_order_relaxed);
+				owned[step].Done.store(0, std::memory_order_relaxed);
+			}
+			Cursor *cursors = owned.data();
+			const Step *list = plan.data();
+			const auto participate = [&, cursors, list](size_t, size_t) {
+				const Clock::time_point start = Clock::now();
+				uint64_t waited = 0;
+				for (size_t step = 0; step < steps; step++) {
+					const auto [kind, first, count] = list[step];
+					const uint32_t claim = static_cast<uint32_t>(
+						kind == Work::Bodies || kind == Work::Strike ? SOLVER_BODY_CLAIM
+																	 : SOLVER_CONSTRAINT_CLAIM
+					);
+					const uint32_t claims = (count + claim - 1) / claim;
+					Cursor &cursor = cursors[step];
+					for (;;) {
+						const uint32_t claimed = cursor.Claimed.fetch_add(1, std::memory_order_relaxed);
+						if (claimed >= claims) break;
+						const uint32_t begin = first + claimed * claim;
+						Run(p, kind, begin, std::min(begin + claim, first + count));
+						cursor.Done.fetch_add(1, std::memory_order_release);
+					}
+					if (cursor.Done.load(std::memory_order_acquire) >= claims) continue;
+					const Clock::time_point idle = Clock::now();
+					for (uint32_t spin = 0; cursor.Done.load(std::memory_order_acquire) < claims; spin++) {
+						if (spin < 256) {
+#if defined(__x86_64__) || defined(_M_X64)
+							_mm_pause();
+#endif
+						} else {
+							std::this_thread::yield();
+						}
+					}
+					waited += Since(idle);
+				}
+				worked.fetch_add(Since(start) - waited, std::memory_order_relaxed);
+			};
+			parallel::Jobs::For(static_cast<size_t>(parallel::Jobs::WorkerCount()) + 1, 1, participate, 2);
+		}
+	}
+
+	void JointImpulses(
+		const JointBlock &joint,
+		const BlockVelocity &a,
+		const BlockVelocity &b,
+		float (&out)[JointBlock::LANES]
+	) {
+		float stiffness[JointBlock::LANES];
+		blocks::Respond(joint, a, b, out, stiffness);
+	}
+
+	void SolveBlocks(RigidBlocks &p) {
+		const blocks::Clock::time_point start = blocks::Clock::now();
+		std::atomic<uint64_t> worked{0};
+		p.Times = {};
+		p.Struck.resize(p.Inertias.size());
+		// Wide islands one after another, then the small ones as whole tasks.
+		struct Task {
+			uint32_t First;
+			uint32_t Last;
+			uint32_t Constraints;
+		};
+		static thread_local std::vector<Task> ownerTasks;
+		std::vector<Task> &tasks = ownerTasks;
+		tasks.clear();
+		Task open{0, 0, 0};
+		const auto close = [&](uint32_t last) {
+			open.Last = last;
+			if (open.First < open.Last) tasks.push_back(open);
+			open = {last, last, 0};
+		};
+		for (uint32_t at = 0; at < p.Islands.size(); at++) {
+			const BlockIsland &island = p.Islands[at];
+			if (island.Constraints() >= SOLVER_WIDE_ISLAND) {
+				close(at);
+				open.First = at + 1;
+				blocks::SolveWide(p, island, worked);
+				continue;
+			}
+			open.Constraints += island.Constraints();
+			if (open.Constraints >= SOLVER_ISLAND_TASK) close(at + 1);
+		}
+		close(static_cast<uint32_t>(p.Islands.size()));
+		if (tasks.size() == 1) p.Times.SerialConstraints = tasks.front().Constraints;
+		parallel::Jobs::For(
+			tasks.size(),
+			1,
+			[&](size_t begin, size_t end) {
+				const blocks::Clock::time_point began = blocks::Clock::now();
+				for (size_t task = begin; task < end; task++) {
+					for (uint32_t at = tasks[task].First; at < tasks[task].Last; at++)
+						blocks::SolveIsland(p, p.Islands[at]);
+				}
+				worked.fetch_add(blocks::Since(began), std::memory_order_relaxed);
+			},
+			2
+		);
+		p.Times.Work = static_cast<double>(worked.load(std::memory_order_relaxed)) * 1e-9;
+		p.Times.Span = static_cast<double>(blocks::Since(start)) * 1e-9;
+	}
+}

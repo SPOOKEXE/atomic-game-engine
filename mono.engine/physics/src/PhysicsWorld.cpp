@@ -1,3 +1,5 @@
+#include "RigidSolverState.hpp"
+
 #include <engine/ecs/Entity.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/spatial/HashGrid.hpp>
@@ -58,6 +60,17 @@ namespace engine::physics {
 		  // sync; a configured one keeps what the author named.
 		  MeasureCells(!(cellSize > 0.0f)) {}
 
+	RigidSolverStorage::RigidSolverStorage() : State(std::make_unique<RigidSolverState>()) {}
+	RigidSolverStorage::RigidSolverStorage(const RigidSolverStorage &other)
+		: State(std::make_unique<RigidSolverState>(*other.State)) {}
+	RigidSolverStorage::RigidSolverStorage(RigidSolverStorage &&other) noexcept = default;
+	RigidSolverStorage &RigidSolverStorage::operator=(const RigidSolverStorage &other) {
+		if (this != &other) State = std::make_unique<RigidSolverState>(*other.State);
+		return *this;
+	}
+	RigidSolverStorage &RigidSolverStorage::operator=(RigidSolverStorage &&other) noexcept = default;
+	RigidSolverStorage::~RigidSolverStorage() = default;
+
 	PhysicsMemoryStats PhysicsWorld::MemoryStats() const {
 		PhysicsMemoryStats stats{};
 
@@ -104,33 +117,10 @@ namespace engine::physics {
 		Add(stats.Solver, VectorBytes(BodyList));
 		Add(stats.Solver, UnorderedMapBytes(BodyIndexByOwner));
 		Add(stats.Solver, VectorBytes(SolverBodyLoaded));
-		Add(stats.Solver, VectorBytes(SolverLayerStart));
-		Add(stats.Solver, VectorBytes(SolverLayerNeighbours));
-		Add(stats.Solver, VectorBytes(SolverLayerQueue));
-		Add(stats.Solver, VectorBytes(RowList, SolverRowCount));
 		Add(stats.Solver, VectorBytes(BodyOwners));
 		Add(stats.Solver, VectorBytes(BodyOwnerSortScratch));
 		Add(stats.Solver, VectorBytes(ManifoldBodies));
-		const spatial::ChunkMapStats chunks = SolverChunks.Stats();
-		Add(stats.Solver, {chunks.LiveBytes, chunks.RetainedBytes});
-		Add(stats.Solver, VectorBytes(SolverPoints));
-		Add(stats.Solver, VectorBytes(GroupOfManifold));
-		Add(stats.Solver, VectorBytes(GroupRowStart));
-		Add(stats.Solver, VectorBytes(GroupRowCursor));
-		Add(stats.Solver, VectorBytes(SolverRememberConfirmed));
-		Add(stats.Solver, VectorBytes(RowStartOfManifold));
-		Add(stats.Solver, VectorBytes(ImpulseStartOfManifold));
-		Add(stats.Solver, VectorBytes(SolverGroups));
-		Add(stats.Solver, VectorBytes(SolverColors));
-		Add(stats.Solver, VectorBytes(SolverTopology));
-		Add(stats.Solver, VectorBytes(SolverTopologyScratch));
-		Add(stats.Solver, VectorBytes(SolverColorOfManifold));
-		Add(stats.Solver, VectorBytes(SolverColorClaims));
-		Add(stats.Solver, VectorBytes(SolverComponentParents));
-		Add(stats.Solver, VectorBytes(SolverIslandOfManifold));
-		Add(stats.Solver, VectorBytes(SolverIslandOfBody));
-		Add(stats.Solver, VectorBytes(SolverIslandRows));
-		Add(stats.Solver, VectorBytes(SolverIslandRowOrderScratch));
+		(*Solver).EachArray([&](const auto &array) { Add(stats.Solver, VectorBytes(array)); });
 
 		Add(stats.Persistent, VectorBytes(EventList));
 		Add(stats.Persistent, VectorBytes(PersistentManifolds));

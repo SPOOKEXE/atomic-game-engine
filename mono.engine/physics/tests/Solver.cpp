@@ -1,5 +1,4 @@
 #include <engine/core/HeapProfile.hpp>
-#include <engine/core/Metrics.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Vector3.hpp>
@@ -23,7 +22,9 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <utility>
@@ -47,7 +48,6 @@ TEST_DEPENDS("engine.ecs.archetype")
 using Catch::Approx;
 using engine::core::CFrame;
 using engine::core::HeapProfile;
-using engine::core::Metrics;
 using engine::core::Name;
 using engine::core::Vector3;
 using engine::ecs::Entity;
@@ -184,9 +184,42 @@ TEST_CASE("a contact removes the closing velocity", "[physics][solver]") {
 	StepWorld(store, TICK, false);
 
 	const float closing = (VelocityOf(store, right) - VelocityOf(store, left)).X;
-	CHECK(closing >= 0.0f);
-	CHECK(VelocityOf(store, left).X <= 0.0f);
-	CHECK(VelocityOf(store, right).X >= 0.0f);
+	CHECK(closing == Approx(0.0f).margin(0.003f));
+	CHECK(VelocityOf(store, left).X == Approx(0.0f).margin(0.003f));
+	CHECK(VelocityOf(store, right).X == Approx(0.0f).margin(0.003f));
+}
+
+TEST_CASE("a blow changes momentum hands whole, however fast", "[physics][solver]") {
+	// A ball strikes the first of two that touch, and none of them bounces, so
+	// the three leave together with the striker's momentum shared by mass.
+	const float speed = GENERATE(1.0f, 10.0f, 80.0f);
+	const float mass = GENERATE(1.0f, 8.0f);
+	CAPTURE(speed, mass);
+	Store store("solver.blow");
+	PreparePhysicsWorld(store, 1.0f);
+	const auto ball = [&store](float x, float velocity, float weight) {
+		return Place(
+			store,
+			Description{
+				.Position = Vector3{x, 0.0f, 0.0f},
+				.Extent = Vector3{0.5f, 0.0f, 0.0f},
+				.Shape = ShapeKind::Sphere,
+				.Velocity = Vector3{velocity, 0.0f, 0.0f},
+				.Mass = weight,
+			}
+		);
+	};
+	const std::array balls{ball(-1.5f, speed, mass), ball(0.0f, 0.0f, 1.0f), ball(1.0f, 0.0f, 1.0f)};
+	for (int tick = 0; tick < 60; tick++)
+		StepWorld(store, TICK, false);
+	const float shared = speed * mass / (mass + 2.0f);
+	for (const Entity body : balls)
+		CHECK(VelocityOf(store, body).X == Approx(shared).epsilon(0.02f));
+	CHECK(
+		VelocityOf(store, balls[0]).X * mass + VelocityOf(store, balls[1]).X +
+			VelocityOf(store, balls[2]).X ==
+		Approx(speed * mass).epsilon(0.005f)
+	);
 }
 
 TEST_CASE("an unchanged solver body index reuses its allocations", "[physics][solver][memory]") {
@@ -329,7 +362,7 @@ TEST_CASE("the solver body index follows changing full entity owners", "[physics
 	}
 }
 
-TEST_CASE("a speculative contact limits closing speed without reporting a touch", "[physics][solver]") {
+TEST_CASE("a body about to touch keeps its speed and is stopped at the surface", "[physics][solver]") {
 	Store store("solver.speculative");
 	PreparePhysicsWorld(store, 1.0f);
 
@@ -354,19 +387,19 @@ TEST_CASE("a speculative contact limits closing speed without reporting a touch"
 	REQUIRE(PipelineInternals::SpeculativeManifolds(world).size() == 1);
 	CHECK(world.Manifolds().empty());
 	CHECK(world.Events().empty());
-	const auto confirmed = Metrics::GetGauge("physics.solve.speculative.confirmed");
-	REQUIRE(confirmed.has_value());
-	CHECK(confirmed->Value == Approx(1.0));
-	CHECK(VelocityOf(store, mover).X < 0.2f);
-	CHECK(VelocityOf(store, mover).X >= 0.0f);
+	// Nothing touched yet: no impulse is reported and no speed taken off.
+	for (const auto &impulse : world.Impulses())
+		CHECK(impulse.Normal == 0.0f);
+	CHECK(VelocityOf(store, mover).X == Approx(12.0f));
 
-	// The permitted speed closes exactly the remaining gap on the next step.
-	// Only that real touch becomes public and begins an event.
+	// The next step would carry it four times the wall's thickness. It ends at
+	// the near face, and only that real touch becomes public.
 	StepWorld(store, TICK, false);
 	CHECK_FALSE(world.Manifolds().empty());
 	REQUIRE(world.Events().size() == 1);
 	CHECK(world.Events()[0].Phase == ContactPhase::Began);
 	CHECK(store.Get<Transform>(mover)->Frame.Position.X <= -0.449f);
+	CHECK(std::abs(VelocityOf(store, mover).X) < 0.2f);
 	CHECK_FALSE(store.Has<Motion>(wall));
 }
 
@@ -406,7 +439,7 @@ TEST_CASE("speculative contacts do not brake separating or trigger pairs", "[phy
 	CHECK(trigger.second == Approx(12.0f));
 }
 
-TEST_CASE("a speculative contact constrains two dynamic bodies", "[physics][solver]") {
+TEST_CASE("a pair about to touch is not braked and does not pass into one another", "[physics][solver]") {
 	Store store("solver.speculative.dynamic-pair");
 	PreparePhysicsWorld(store, 1.0f);
 
@@ -430,8 +463,47 @@ TEST_CASE("a speculative contact constrains two dynamic bodies", "[physics][solv
 	REQUIRE(PipelineInternals::SpeculativeManifolds(world).size() == 1);
 	CHECK(world.Manifolds().empty());
 	CHECK(world.Events().empty());
-	const float closing = (VelocityOf(store, right) - VelocityOf(store, left)).X;
-	CHECK(closing > -1.8f);
+	CHECK((VelocityOf(store, right) - VelocityOf(store, left)).X == Approx(-2.0f));
+
+	StepWorld(store, TICK, false);
+	CHECK(std::abs((VelocityOf(store, right) - VelocityOf(store, left)).X) < 0.2f);
+	const float apart =
+		store.Get<Transform>(right)->Frame.Position.X - store.Get<Transform>(left)->Frame.Position.X;
+	CHECK(apart > 0.999f);
+}
+
+TEST_CASE("a body crushed between two fixed ones stays finite and gets free", "[physics][solver]") {
+	// No velocity keeps a plate out of both slabs, so its rows can never be
+	// satisfied. A minute of that must leave no load that flings it when one
+	// slab goes away.
+	Store store("solver.crushed");
+	PreparePhysicsWorld(store, 1.0f);
+	const auto slab = [&store](float x) {
+		return Place(
+			store,
+			Description{
+				.Position = Vector3{x, 0.0f, 0.0f}, .Extent = Vector3{0.5f, 2.0f, 2.0f}, .Anchored = true
+			}
+		);
+	};
+	slab(-0.55f);
+	const Entity right = slab(0.55f);
+	const Entity plate = Place(store, Description{.Extent = Vector3{0.1f, 0.9f, 1.8f}});
+	// Turned a little every step, as a scripted part would be, so it never rests.
+	for (int tick = 0; tick < 3600; tick++) {
+		Transform &turned = *store.GetMutable<Transform>(right);
+		turned.Frame = turned.Frame * CFrame::Angles(0.0f, 0.0f, 0.002f);
+		StepWorld(store, TICK, false);
+		REQUIRE(std::isfinite(store.Get<Transform>(plate)->Frame.Position.X));
+		REQUIRE(std::isfinite(VelocityOf(store, plate).Magnitude()));
+	}
+	store.Destroy(right);
+	float fastest = 0.0f;
+	for (int tick = 0; tick < 30; tick++) {
+		StepWorld(store, TICK, false);
+		fastest = std::max(fastest, VelocityOf(store, plate).Magnitude());
+	}
+	CHECK(fastest < 1.0f);
 }
 
 TEST_CASE("dynamic speculative discovery does not depend on creation order", "[physics][solver]") {
@@ -475,7 +547,7 @@ TEST_CASE("the speculative skin uses true diagonal distance", "[physics][solver]
 	CHECK(VelocityOf(store, mover).X == Approx(-0.01f));
 }
 
-TEST_CASE("restitution keeps speed captured before speculative braking", "[physics][solver]") {
+TEST_CASE("a ball caught just above the surface still bounces at its full speed", "[physics][solver]") {
 	Store store("solver.speculative.restitution");
 	PreparePhysicsWorld(store, 1.0f);
 	SurfaceTable table;
@@ -503,7 +575,7 @@ TEST_CASE("restitution keeps speed captured before speculative braking", "[physi
 
 	StepWorld(store, TICK, false);
 	REQUIRE(PipelineInternals::SpeculativeManifolds(*store.ResourceMutable<PhysicsWorld>()).size() == 1);
-	CHECK(VelocityOf(store, ball).Y > -0.2f);
+	CHECK(VelocityOf(store, ball).Y == Approx(-4.0f));
 	StepWorld(store, TICK, false);
 	CHECK(VelocityOf(store, ball).Y > 3.5f);
 }
@@ -785,7 +857,7 @@ TEST_CASE("a tower stands up because of the warm start", "[physics][solver]") {
 	// sweeps than there are.
 	//
 	// The comparison is against the same scene with the cache emptied each
-	// tick, so deleting the warm start makes the two sides equal and the
+	// tick, so deleting the warm start makes the two sides equally wrong and the
 	// assertion below false. A fixed number to compare against would have gone
 	// stale the first time the iteration count moved.
 	const auto tower = [](const char *name, bool warmStart) {
@@ -805,10 +877,10 @@ TEST_CASE("a tower stands up because of the warm start", "[physics][solver]") {
 			);
 		}
 
-		// The impulse the floor carries, which approaches the tower's weight
-		// only when the sweeps start from last tick's answer. The support pass
-		// keeps a cold tower standing too, so standing alone no longer tells
-		// the two apart; the load does. Read at tick 20, before the tower can
+		// The impulse the floor carries, which is the tower's weight only when
+		// the sweeps start from last tick's answer. A cold tower stands too, so
+		// standing alone does not tell the two apart; the load does. Read at
+		// tick 20, before the tower can
 		// sleep and take its contacts out of the solve.
 		const auto floorLoad = [&boxes](const PhysicsWorld &world) {
 			float floor = 0.0f;
@@ -848,8 +920,8 @@ TEST_CASE("a tower stands up because of the warm start", "[physics][solver]") {
 
 	const float weight = 6.0f * GRAVITY * TICK;
 	CHECK(warm.first < 0.05f);
-	CHECK(warm.second < weight * 1.05f);
-	CHECK(warm.second > cold.second * 1.1f);
+	CHECK(warm.second == Approx(weight).epsilon(0.01f));
+	CHECK(std::abs(cold.second - weight) > 5.0f * std::abs(warm.second - weight));
 }
 
 // --- sleeping ----------------------------------------------------------------

@@ -12,33 +12,26 @@
 // the constant already says, and the one that got left switched would be the
 // one that shipped.
 //
-// Every row reports per call to `Solve`. The contact counts the per-contact
-// figure divides by are 3520 for 200 stacks of four, 18040 for 800 of four and
-// 10688 for 200 of twelve - four points per box-on-box face contact, and
-// `tests/Solver.cpp` is where that is pinned rather than assumed.
+// Every row reports per call to `Solve`.
 //
-// What it measured, in the `bench` preset, on a 24-thread machine, at the
-// sixteen iterations that shipped. Minimum sample, spread beside it:
+// What it measured, in the `bench` preset, on a 24-thread machine that was busy
+// with other builds, at fifteen iterations. Minimum sample:
 //
-// | Row | Cost | Per contact |
-// |---|---|---|
-// | 200 stacks of 4 | 1785 us ± 226 | 0.51 us |
-// | 800 stacks of 4 | 10058 us ± 916 | 0.56 us |
-// | 200 stacks of 12 | 5852 us ± 507 | 0.55 us |
-// | 200 stacks of 4, cache emptied | 1619 us ± 114 | 0.46 us |
-// | `Publish`, 200 stacks of 4 | 26 us ± 262 | |
+// | Row | Cost |
+// |---|---|
+// | 200 stacks of 4 | 75 us |
+// | 800 stacks of 4 | 443 us |
+// | 200 stacks of 12 | 378 us |
+// | 500 stacks of 20 | 1826 us |
+// | 200 stacks of 4, cache emptied | 116 us |
+// | 1024 bodies in one touching chain | 988 us |
+// | `Publish`, 200 stacks of 4 | 23 us |
 //
-// **Flat across scene size and across stack height**, which is what makes it a
-// per-contact figure worth quoting: a scene's solver budget is a
-// multiplication. The larger scenes sit a tenth above the smallest because the
-// row array outgrows the cache the sixteen sweeps walk it from, not because a
-// contact costs more. `Publish` is two orders of magnitude cheaper because it is
-// one pass over the bodies and a merge over the pairs, with no iteration at
-// all.
+// Independent stacks go to workers as whole islands, so their cost falls with
+// the machine's cores. One connected island is solved wave by wave and pays a
+// handover for each, which is what the chain row shows.
 //
-// The warm start does not show up in the cost - the cache row is inside the
-// spread of the row above it - which is the point: a binary search over a
-// sorted array is free next to sixteen sweeps. What it buys is in `Solver.hpp`.
+// The warm start does not show up in the cost. What it buys is in `Solver.hpp`.
 
 #include <engine/core/Random.hpp>
 #include <engine/core/types/CFrame.hpp>
@@ -207,10 +200,8 @@ namespace solver_bench {
 
 	void ConsumeTopology(const Store &store) {
 		const PhysicsWorld &world = *store.Resource<PhysicsWorld>();
-		Consume(world.RowCount());
-		Consume(world.SolverGroupCount());
-		Consume(world.UsesIslandSchedule());
-		Consume(world.ConstraintIslandCount());
+		Consume(world.Counters().ContactRows);
+		Consume(world.Counters().Islands);
 	}
 
 	// How many contacts one row of the table is divided by.
@@ -342,16 +333,10 @@ BENCH("Solve · 200 stacks of 12", 100) {
 // the walk. An optimisation that trades bytes for instructions wins the rows
 // above and can lose this one, so both have to be read together.
 //
-// **This row needs a quiet machine and the ones above do not.** It walks about
-// ten megabytes sixteen times, so it is competing for L3 with whatever else is
-// running: measured against a loaded machine it wandered between 25 and 39 ms
-// for one unchanged binary, where the small rows held to a few per cent. Take
-// its figure only from a run with nothing else on the box, and compare
-// alternatives by running them alternately rather than one after the other.
-//
-// Around 25 ms per call for roughly 40000 contact points, which is 0.6 us each
-// - a fifth above the small rows, and that gap is the cache rather than the
-// arithmetic.
+// **This row needs a quiet machine and the ones above do not.** It competes for
+// L3 with whatever else is running. Take its figure only from a run with nothing
+// else on the box, and compare alternatives by running them alternately rather
+// than one after the other.
 
 BENCH("Solve · 500 stacks of 20", 10) {
 	Store &store = StackedWorld(500, 20);

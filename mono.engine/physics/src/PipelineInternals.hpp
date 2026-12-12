@@ -169,6 +169,10 @@ namespace engine::physics {
 			return world.ContinuousFractions;
 		}
 
+		static std::vector<ecs::Entity> &ContinuousStopped(PhysicsWorld &world) {
+			return world.ContinuousStopped;
+		}
+
 		static std::vector<float> &ContinuousThresholds(PhysicsWorld &world) {
 			return world.ContinuousThresholds;
 		}
@@ -254,29 +258,13 @@ namespace engine::physics {
 			return world.SolverBodyLoaded;
 		}
 
-		// The contact graph and queue `Solve` layers bodies with.
-		//@{
-		static std::vector<uint32_t> &LayerStart(PhysicsWorld &world) {
-			return world.SolverLayerStart;
-		}
-		static std::vector<uint32_t> &LayerNeighbours(PhysicsWorld &world) {
-			return world.SolverLayerNeighbours;
-		}
-		static std::vector<uint32_t> &LayerQueue(PhysicsWorld &world) {
-			return world.SolverLayerQueue;
-		}
-		//@}
-
-		// The per-point constraint rows, refilled by `Solve`.
-		//
-		// **`size()` is the high-water mark**; `RowCount` below is the length.
-		static std::vector<ContactRow> &Rows(PhysicsWorld &world) {
-			return world.RowList;
+		// The solver's private arrays, defined in `RigidSolverState.hpp`.
+		static RigidSolverState &Solver(PhysicsWorld &world) {
+			return *world.Solver;
 		}
 
-		// How many of those rows this tick actually filled.
-		static size_t &RowCount(PhysicsWorld &world) {
-			return world.SolverRowCount;
+		static SolverCounters &Counters(PhysicsWorld &world) {
+			return world.SolveCounters;
 		}
 
 		// The gather's sort buffer, and the body indices it resolves.
@@ -422,144 +410,6 @@ namespace engine::physics {
 		static float CellSize(const PhysicsWorld &world) {
 			return world.DynamicIndex.CellSize();
 		}
-
-		// The partition the parallel solve batches by, and the points it is
-		// built from.
-		//@{
-		static spatial::ChunkMap &SolverChunks(PhysicsWorld &world) {
-			return world.SolverChunks;
-		}
-
-		static std::vector<spatial::Proxy> &SolverPoints(PhysicsWorld &world) {
-			return world.SolverPoints;
-		}
-
-		// The chunk edge the last solve used, or zero when it did not partition.
-		static float &SolverChunkEdge(PhysicsWorld &world) {
-			return world.SolverChunkEdge;
-		}
-		//@}
-
-		// The counting pass's answer per manifold, and the offsets it turns
-		// into.
-		//@{
-		static std::vector<uint32_t> &GroupOfManifold(PhysicsWorld &world) {
-			return world.GroupOfManifold;
-		}
-
-		static std::vector<uint32_t> &GroupRowStart(PhysicsWorld &world) {
-			return world.GroupRowStart;
-		}
-
-		// Where the filling pass is up to in each group. A second array rather
-		// than the starts advanced in place, for `HashGrid::Rebuild`'s reason:
-		// the starts are what the sweeps read.
-		static std::vector<uint32_t> &GroupRowCursor(PhysicsWorld &world) {
-			return world.GroupRowCursor;
-		}
-
-		static std::vector<uint32_t> &SolverRememberConfirmed(PhysicsWorld &world) {
-			return world.SolverRememberConfirmed;
-		}
-
-		// Where each manifold's rows begin. What the dispatched set-up pass
-		// writes against instead of a shared cursor.
-		static std::vector<uint32_t> &RowStartOfManifold(PhysicsWorld &world) {
-			return world.RowStartOfManifold;
-		}
-
-		// Where each manifold's impulses begin. Pair order, unlike the rows.
-		static std::vector<uint32_t> &ImpulseStartOfManifold(PhysicsWorld &world) {
-			return world.ImpulseStartOfManifold;
-		}
-		//@}
-
-		// The groups a sweep dispatches over, and the rows left over.
-		//@{
-		static std::vector<SolverGroup> &SolverGroups(PhysicsWorld &world) {
-			return world.SolverGroups;
-		}
-
-		static std::vector<SolverColor> &SolverColors(PhysicsWorld &world) {
-			return world.SolverColors;
-		}
-
-		static const std::vector<SolverColor> &SolverColors(const PhysicsWorld &world) {
-			return world.SolverColors;
-		}
-
-		static std::vector<SolverTopologyEntry> &SolverTopology(PhysicsWorld &world) {
-			return world.SolverTopology;
-		}
-
-		static std::vector<SolverTopologyEntry> &SolverTopologyScratch(PhysicsWorld &world) {
-			return world.SolverTopologyScratch;
-		}
-
-		static std::vector<uint32_t> &SolverColorOfManifold(PhysicsWorld &world) {
-			return world.SolverColorOfManifold;
-		}
-
-		static const std::vector<uint32_t> &SolverColorOfManifold(const PhysicsWorld &world) {
-			return world.SolverColorOfManifold;
-		}
-
-		static std::vector<uint64_t> &SolverColorClaims(PhysicsWorld &world) {
-			return world.SolverColorClaims;
-		}
-
-		static std::vector<uint32_t> &SolverComponentParents(PhysicsWorld &world) {
-			return world.SolverComponentParents;
-		}
-
-		static std::vector<uint32_t> &SolverIslandOfManifold(PhysicsWorld &world) {
-			return world.SolverIslandOfManifold;
-		}
-
-		static const std::vector<uint32_t> &SolverIslandOfManifold(const PhysicsWorld &world) {
-			return world.SolverIslandOfManifold;
-		}
-
-		static std::vector<uint32_t> &SolverIslandOfBody(PhysicsWorld &world) {
-			return world.SolverIslandOfBody;
-		}
-
-		static std::vector<uint32_t> &SolverIslandRows(PhysicsWorld &world) {
-			return world.SolverIslandRows;
-		}
-
-		static std::vector<uint32_t> &SolverIslandRowOrderScratch(PhysicsWorld &world) {
-			return world.SolverIslandRowOrderScratch;
-		}
-
-		static bool &SolverIslandTopologyKnown(PhysicsWorld &world) {
-			return world.SolverIslandTopologyKnown;
-		}
-
-		static bool &SolverUsesIslands(PhysicsWorld &world) {
-			return world.SolverUsesIslands;
-		}
-
-		static size_t &SolverIslandCount(PhysicsWorld &world) {
-			return world.SolverIslandCount;
-		}
-
-		static bool &SolverColorTopologyAccepted(PhysicsWorld &world) {
-			return world.SolverColorTopologyAccepted;
-		}
-
-		static bool &SolverColorTopologyKnown(PhysicsWorld &world) {
-			return world.SolverColorTopologyKnown;
-		}
-
-		static bool &SolverUsesColoring(PhysicsWorld &world) {
-			return world.SolverUsesColoring;
-		}
-
-		static SolverGroup &BorderRows(PhysicsWorld &world) {
-			return world.BorderRows;
-		}
-		//@}
 	};
 
 	// Static colliders found by `query`, across the static grid and the

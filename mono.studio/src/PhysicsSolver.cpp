@@ -101,24 +101,22 @@ namespace studio {
 					ImGui::TextDisabled("physics is not prepared for this world");
 					return;
 				}
-				const size_t groups = physics->SolverGroupCount();
-				const char *route = physics->UsesIslandSchedule()	? "independent islands"
-									: physics->UsesColourSchedule() ? "contact colour waves"
-									: groups > 0					? "spatial chunks"
-																	: "serial";
-				ImGui::Text("%s", route);
+				const engine::physics::SolverCounters &solve = physics->Counters();
+				ImGui::Text("%zu contact rows, %zu joint rows", solve.ContactRows, solve.JointRows);
 				ImGui::SameLine();
 				ImGui::TextDisabled(
-					"%zu rows, %zu groups, %zu islands, %zu colour waves",
-					physics->RowCount(),
-					groups,
-					physics->ConstraintIslandCount(),
-					physics->SolverColourCount()
+					"%zu islands, largest %zu bodies in %zu waves, %zu bodies asleep",
+					solve.Islands,
+					solve.LargestIslandBodies,
+					solve.Waves,
+					physics->SleepingBodies()
 				);
 				ImGui::TextDisabled(
-					"chunk %.2f m, %zu border rows, %llu continuous sweeps (cumulative)",
-					static_cast<double>(physics->SolverChunkSize()),
-					physics->BorderRowCount(),
+					"%.3f ms of solving joined in %.3f ms, %zu constraints on the calling thread, %llu "
+					"continuous sweeps (cumulative)",
+					solve.WorkerSeconds * 1000.0,
+					solve.JoinSeconds * 1000.0,
+					solve.SerialConstraints,
 					static_cast<unsigned long long>(physics->SweptBodies())
 				);
 			});

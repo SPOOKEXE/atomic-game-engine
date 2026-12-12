@@ -107,6 +107,7 @@ namespace engine::physics {
 			return;
 		}
 
+		PipelineInternals::ContinuousStopped(*world).clear();
 		const float delta = PhysicsStepSeconds(store);
 		if (!(delta > 0.0f)) {
 			return;
@@ -904,6 +905,10 @@ namespace engine::physics {
 		uint64_t swept = 0;
 		for (size_t body = 0; body < bodyCount; body++)
 			swept += fractions[body] < 1.0f ? 1 : 0;
+		// Each stopped row writes its owner into its packed slot; the slots are
+		// compacted and sorted after the walk.
+		std::vector<ecs::Entity> &stopped = PipelineInternals::ContinuousStopped(*world);
+		stopped.assign(swept > 0 ? bodyCount : 0, ecs::NULL_ENTITY);
 		Scoped(
 			store.Query<scene::Transform, const scene::Motion, const scene::Collider>()
 				.With<scene::Simulated>()
@@ -913,13 +918,14 @@ namespace engine::physics {
 			.EachBatchEntitiesParallel(
 				[&](size_t first,
 					size_t rows,
-					const ecs::Entity *,
+					const ecs::Entity *entities,
 					scene::Transform *transforms,
 					const scene::Motion *,
 					const scene::Collider *) {
 					for (size_t row = 0; row < rows; row++) {
 						const uint32_t body = slots[first + row];
 						if (body == PARKED || fractions[body] >= 1.0f) continue;
+						stopped[body] = entities[row];
 						transforms[row].Frame = Advanced(
 							shapes[body].Shape.Frame,
 							shapes[body].LinearVelocity,
@@ -930,6 +936,9 @@ namespace engine::physics {
 				},
 				CONTINUOUS_ROW_GRAIN
 			);
+
+		stopped.erase(std::remove(stopped.begin(), stopped.end(), ecs::NULL_ENTITY), stopped.end());
+		std::sort(stopped.begin(), stopped.end(), [](ecs::Entity a, ecs::Entity b) { return a.Id < b.Id; });
 
 		PipelineInternals::SweptBodyCount(*world) += swept;
 		core::Metrics::Count("physics.continuous.advance-fallback", static_cast<double>(advanceFallbacks));

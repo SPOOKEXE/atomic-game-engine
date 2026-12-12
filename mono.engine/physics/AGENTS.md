@@ -75,9 +75,8 @@ every existing test:
   writes only its own; a body that behaved differently depending on which
   worker got it would make the answer depend on the schedule.
 
-**The pair sort is load-bearing and is not a tidiness measure.** Sequential
-impulse is order-dependent, so a solver visiting contacts in grid-walk order
-gives a different trajectory for the same scene built two ways. `just
+**The pair sort is load-bearing and is not a tidiness measure.** The solver
+adds contacts up in pair order, so contacts arriving in grid-walk order give a different trajectory for the same scene built two ways. `just
 determinism` and `just replay-check` are the checks; they fail a long way from
 here, which is why the sort is a documented property of `PhysicsWorld::Pairs`
 rather than an implementation detail of `BroadPhase`.
@@ -376,71 +375,36 @@ that are in fact a fraction of a millimetre apart. **Widening the set is a
 change with a case attached**, and narrowing it needs an argument about which
 resting configuration stops working.
 
-## The solver is serial inside a group, and the groups are the colouring
+## One block descent solves every constraint, and its order is canonical
 
-Sequential impulse works by letting each contact see the velocities the previous
-ones left behind - that is the method, not an implementation detail. Two threads
-visiting one contact list in whatever order they reached it give a different
-answer every run, and the run that differs is the one somebody recorded.
-`v02v03v04.md` §3.5 and decision 8 both say serial in as many words.
+`Solve` gathers the bodies, orders them (`SolveOrder.hpp`) and runs an augmented
+vertex block descent over them (`RigidBlocks.hpp`). A body's solve reads its
+neighbours' velocities as they stand, so the order bodies are visited in is part
+of the answer. Two threads visiting one island in whatever order they reached it
+give a different result every run, and the run that differs is the one somebody
+recorded.
 
-This was mutation-tested rather than assumed: replacing the sweep loop with two
-threads over halves of the row list turns "two runs of one scene agree byte for
-byte" red. **The same mutation written with `parallel::Jobs::For` does not**,
-because a test binary has no worker pool running and `For` degrades to inline -
-so a reviewer must not read a green suite as evidence that a bare `Jobs::For` in
-there is safe.
+What a reviewer should hold a change to:
 
-Until v0.17 this file said that if contact solving ever had to be parallel, the
-change would be graph colouring into independent batches with a fixed batch
-order, and that it needed its own measurement. **That is what v0.17 did**, and
-the rest of this section is what a reviewer should hold the result to.
-
-**The colours are read off a spatial partition rather than searched for.**
-`spatial::ChunkMap` bins every solver body into one chunk by the centre of its
-bounds. A contact whose two *movable* bodies land in one chunk goes in that
-chunk's `SolverGroup`; one whose two movable bodies land in two goes in the
-border run. No two groups therefore name a body the solver may write, which is
-the whole of the correctness argument - and `tests/SolverGroups.cpp` asserts it
-directly rather than leaving it implied by a suite that happens to pass.
-
-**Movable, not all bodies, and that distinction is what makes the scheme work at
-all.** Every contact in a scene with a floor names that floor, so a rule about
-all bodies would put every contact in one group. An immovable body's inverse
-mass and inverse inertia are zero, so every impulse applied to it was already
-adding zero - `ApplyImpulse` now skips the write outright, which changes no
-number and turns two workers sharing a floor into two readers. Refuse a change
-that removes that branch: it looks like a redundant test and it is the only
-thing keeping the sweeps race-free.
-
-Four more properties a reviewer should hold to:
-
-- **The path is chosen by row count, never by worker count.**
-  `PARALLEL_SOLVE_ROWS` is a property of the scene. Choosing it from
-  `Jobs::WorkerCount()` would make a trajectory a function of the machine, so a
-  recording taken with a pool and replayed without one would diverge and nothing
-  would say so. `SOLVE_GROUP_TARGET` is a constant for the same reason.
-- **Below the threshold nothing changed.** One group, filled in manifold order,
-  no border rows - which is bit-for-bit the pre-v0.17 solve and is why every
-  other suite in this module still passes unaltered.
-- **`SOLVE_SWEEPS_PER_BATCH` is a quality decision with a table beside it.** A
-  handover costs about as much as a sweep, so the sweeps are done several per
-  dispatch; the groups are independent, so a worker has nothing to hear between
-  them. What it costs is how fast news crosses a chunk face, and the constant's
-  comment carries the drift and sink measurements that chose four.
-- **The groups are ordered longest-first and that is scheduling, not ordering.**
-  `Jobs::For` hands out ranges in index order, so the largest group has to start
-  first or it is the whole critical path. Reordering groups changes no
-  arithmetic *because* they are disjoint; reordering rows inside one would.
-- **The colour sweeps are one dispatch, and its participant count is free.**
-  A connected island takes the graph-colouring path, up to
-  `SOLVER_COLOR_MAX_WAVES` colours; a dense pile settles near thirty. Every
-  wave of every sweep runs inside one `Jobs::For`, where participants claim
-  blocks of the current wave from a counter and wait for that wave's claimed
-  blocks before the next. Within a wave each movable body is in at most one
-  manifold, so which participant ran which block changes no number, and the
-  count may follow `Jobs::WorkerCount()` without making the trajectory a
-  function of the machine.
+- **The order comes from the scene alone.** Islands are numbered by their lowest
+  body, colours are handed out greedily in body order, and bodies are sorted by
+  island, then colour, then entity. Nothing there may read
+  `Jobs::WorkerCount()`, a clock or an unordered container.
+- **No two bodies of one wave share a constraint.** A wave's bodies are claimed
+  by whichever worker gets there first, so this is the whole of the correctness
+  argument. `tests/SolverIslands.cpp` asserts it directly, because a test binary
+  may have too few workers for a race to show.
+- **An immovable body joins nothing.** A floor every contact names would put the
+  whole scene in one island. It is read and never written, which is also what
+  lets two workers share one.
+- **Which route an island takes changes no number.** `SOLVER_WIDE_ISLAND`
+  decides between one worker and many walking the same list of steps.
+- **The unknown is the velocity at the end of the step, and the pose follows
+  it.** `Publish` moves a body by what the solve changed, so a pair that would
+  have passed into each other ends the step touching. A body the continuous
+  sweep stopped keeps the pose of its impact.
+- **A load has a ceiling.** A body squeezed between two fixed things has no
+  answer, and its rows push harder every step without `SOLVER_LOAD_LIMIT`.
 
 ## `Store::Get` does not scale, and the narrow phase is what proved it
 
@@ -789,24 +753,16 @@ What is still absent:
   row into acceleration in `PreSimulation`. Adding a gravity term here is a
   change to the design note first.
 - **Speculative contacts.** Pairs separated by up to `SPECULATIVE_DISTANCE`
-  (two millimetres, `NarrowPhase.hpp`) get a single-point solver *row* with a
-  bias that stops them at the surface, and nothing else: no friction, no
-  restitution, no warm start, no contact event. Confirmation is counted where
-  the impulse cache is written (`SolverRememberConfirmed`, one total per
-  dispatched cache-emission range), not in a second pass over the rows. Refuse
+  (two millimetres, `NarrowPhase.hpp`) get a solver *row* that stops them at
+  the surface if something else in the step pushes them together, and nothing
+  else: no friction, no restitution, no warm start, no contact event. Refuse
   a change that lets a speculative row carry friction or report a touch: a
   private row that pushes sideways is a contact wearing a hat. Flush box pairs
   (face to face, zero gap) also get a speculative row, so a stack placed flush
   is held from its first tick instead of landing one layer per tick.
-- **Support pass, mass ratio cap and waking.** After the velocity sweeps, one
-  pass from the ground up holds each body still on the contacts under it,
-  skipping bodies at rest and supports moving faster than 1 m/s; each depth
-  level writes only its own bodies, so the pass is deterministic. A body
-  resting on one more than 4 times lighter is treated as 4 times heavier in that
-  contact (lower bodies feel less weight and friction than real). The wake test
-  reads the speed left after cached impulses, not raw gravity, so one tick of
-  gravity on a resting body does not wake its sleeping support.
-  `tests/SolverQuality.cpp` and `just physics-rigid-quality` guard all three.
+- **Waking.** The wake test reads the speed left after cached impulses, not raw
+  gravity, so one tick of gravity on a resting body does not wake its sleeping
+  support. `tests/SolverQuality.cpp` and `just physics-rigid-quality` guard it.
 - **Joints inside the contact solver.** Its row is a contact: a normal, two
   friction directions and a correction. Motors, welds and constraint classes
   are solved by their own passes in `src/Joints.cpp` (`SolveRigidJoints`,
