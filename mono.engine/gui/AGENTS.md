@@ -381,6 +381,18 @@ re-cloned every *other* time passes a two-spawn check - and the second player in
 `engine.gui.services` is what catches a reset reaching the template rather than
 the copy.
 
+## A `VideoFrame` draws a name, and somebody else plays the video
+
+`Compile` emits one image command naming `VideoTextureName(element)`, which never
+changes while the element lives. A new picture is a texture update and must not
+touch the element's rows in a way that rebuilds the list. This module decodes
+nothing and starts nothing: the client and Studio own the players, write
+`VideoPlayback` and report through `VideoEvents`, and a server does neither.
+
+`VideoSource` and `VideoPlaying` are two components so that a server changing the
+volume does not undo a viewer's pause. `VideoPlayback` is one viewer's clock and
+never crosses.
+
 ## An interface replicates, and four components deliberately do not
 
 A server authors a `ScreenGui` and a client is shown it: that is what `shared`

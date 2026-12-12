@@ -30,9 +30,9 @@
 --     right says the fault is in a pass rather than in content.
 --   * **Audio** - nothing to look at, so the marker above it moves while the
 --     sound is playing. A still marker is a sound that did not load.
---   * **Video** - a placeholder that says so. `AssetKind::Video` is a routing
---     label today: `mp4` maps to it and nothing decodes it, so a bay pretending
---     otherwise would be the one lie in the scene.
+--   * **Video** - a packaged MPEG-1 clip looping on a `SurfaceGui` with its
+--     sound. Failure is a black pane: the clip did not load, or this host does
+--     not play videos.
 --
 -- ## Run it
 --
@@ -251,10 +251,10 @@ sound.Name = "Showpiece"
 sound.Volume = 0.4
 sound.Parent = audioMarker
 
--- **Bay 6 - the honest one.** `AssetKind::Video` exists as a routing label and
--- `mp4` maps to it; there is no decoder, no player and no runtime path. A bay
--- showing a stand-in picture would be the only thing in this scene claiming
--- something works when it does not, so it shows its own absence instead.
+-- **Bay 6 - a video, with sound.** The clip is packaged with the engine, so this
+-- bay plays before anything is published. Each viewer decodes it for itself: the
+-- server carries the `VideoFrame` and never opens the file. The sound has no
+-- position, unlike bay 5's.
 local videoPane = Instance.new("Part")
 videoPane.Name = "VideoPane"
 videoPane.Anchored = true
@@ -269,14 +269,15 @@ videoSurface.Adornee = videoPane
 videoSurface.Face = Enum.NormalId.Back
 videoSurface.Parent = videoPane
 
-local videoText = Instance.new("TextLabel")
-videoText.Name = "Absent"
-videoText.Size = UDim2.new(1, 0, 1, 0)
-videoText.BackgroundTransparency = 1
-videoText.Text = "no decoder"
-videoText.TextColor3 = Color3.new(0.75, 0.55, 0.30)
-videoText.TextScaled = true
-videoText.Parent = videoSurface
+local video = Instance.new("VideoFrame")
+video.Name = "Showpiece"
+video.Size = UDim2.new(1, 0, 1, 0)
+video.BackgroundColor3 = Color3.new(0, 0, 0)
+video.Video = "video/test-card.mpg"
+video.Looped = true
+video.Volume = 0.2
+video.Parent = videoSurface
+video:Play()
 
 -- --- the camera ---------------------------------------------------------------
 

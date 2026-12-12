@@ -687,8 +687,10 @@ portal transfer (`mono.engine/script/src/PortalTransfer.cpp`) and
 portal session (`mono.engine/game/include/engine/game/PortalSession.hpp`).
 A hosted control plane still needs account identity, party membership, lobby
 and match allocation, reconnect orchestration, and broader travel policies.
-Region placement and host recovery need a real multi-host deployment to validate.
-They cannot be proved with only several worlds in one executable.
+Worlds are placed on hosts across several machines and come back on another one
+when a host dies (`mono.engine/world/include/engine/world/Placement.hpp`).
+Placement by region is open: every host in one fleet must be a few milliseconds
+from its driver.
 
 First useful slice: a party enters a reserved match, reconnects after a dropped
 connection, and returns together. Name what happens when a destination fails.
@@ -784,18 +786,17 @@ a later quality option with its own listening and device tests.
 ### U03. Streaming media, adaptive music, and voice transport
 
 P2/P3. Extension and planned in the audio/session plans. Complete streaming
-music/voice and video playback workflows were not found.
+music and voice workflows were not found. `VideoFrame` plays a whole MPEG-1
+file with synchronised sound, and does not stream one.
 
 Treat these as separate slices: buffered music decoding with seek/loop
 behaviour; music state driven by gameplay; capture/encode/jitter buffering for
-voice; and decoded video frames with audio synchronisation. Voice also needs
-per-user permission, mute, and routing policy. A video widget alone cannot
-provide a decoder and streaming clock.
+voice; and video that plays while its file is still arriving. Voice also needs
+per-user permission, mute, and routing policy.
 
 First useful slice: music loops while content arrives slowly without starving
 the mixer. For voice, prove two remote clients under jitter and reconnect.
-For video, prove seek/pause and bounded decoded residency. Existing deferred
-`VideoFrame` work should keep its single owner in [DEFERRED.md](../DEFERRED.md).
+For video, prove a seek past the part that has arrived and bounded residency.
 
 ### U04. Camera rigs, sequences, and cinematic authoring
 

@@ -10,8 +10,7 @@
 // `Path2D` and `GuidRegistryService` are deliberately absent and
 // `gui/Services.hpp` gives the reason at length: there is no `DrawKind` a path
 // could compile to and nothing for a GUID registry to keep, so both would be
-// classes that do nothing forever with no error - the failure that kept
-// `VideoFrame` out.
+// classes that do nothing forever with no error.
 
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>

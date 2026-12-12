@@ -11,7 +11,7 @@
 //
 // The plan named `GuiService`, `Path2D` and `GuidRegistryService`. Only the
 // first is here, and the other two are refused for the reason the version's own
-// rule gives - the one that kept `VideoFrame` out of the class tree:
+// rule gives:
 //
 // > Fifty registered classes with no layout, no rendering and no input would
 // > put `TextLabel` in the insert palette, let somebody parent one under a
