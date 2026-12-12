@@ -2312,6 +2312,18 @@ namespace engine::script {
 		store.SetResource(state);
 		return true;
 	}
+	void AbandonPortalTransfers(ecs::Store &store) {
+		if (auto *state = State(store)) {
+			for (auto &record : state->Out) {
+				if (record.Receipt.Stage == PortalTransferStage::Committing)
+					RetireSource(store, record);
+				else
+					Restore(store, record, "the world was brought back on another host");
+			}
+			store.RemoveResource<TransferState>();
+		}
+		store.SetResource(scene::BodyIdentityAuthority{});
+	}
 	uint64_t PortalTransferIncarnation(const ecs::Store &store) {
 		const auto *state = State(store);
 		return state == nullptr ? 0 : state->Incarnation;
