@@ -105,6 +105,34 @@ TEST_CASE("a frame survives a round trip through the encoding", "[world]") {
 	REQUIRE(read.Deliveries[0].World == Name("lobby"));
 }
 
+TEST_CASE("a checkpoint piece crosses whole and is refused in any other size", "[world][placement]") {
+	HostFrame sent;
+	sent.Signal = HostSignal::Checkpoint;
+	sent.Piece = {Name("arena"), 90, 5000, 1000, std::vector<std::byte>(64, std::byte{7})};
+	ByteWriter writer;
+	WriteHostFrame(writer, sent);
+
+	ByteReader reader(writer.Bytes());
+	HostFrame read;
+	REQUIRE(ReadHostFrame(reader, read));
+	CHECK(read.Signal == HostSignal::Checkpoint);
+	CHECK(read.Piece.World == sent.Piece.World);
+	CHECK(read.Piece.Tick == 90);
+	CHECK(read.Piece.Total == 5000);
+	CHECK(read.Piece.Offset == 1000);
+	CHECK(read.Piece.Bytes == sent.Piece.Bytes);
+
+	ByteReader cut(writer.Bytes().first(writer.Bytes().size() - 1));
+	CHECK_FALSE(ReadHostFrame(cut, read));
+
+	// More than one frame may carry, whatever the sender claims.
+	sent.Piece.Bytes.resize(engine::world::CHECKPOINT_PIECE_BYTES + 1);
+	ByteWriter oversized;
+	WriteHostFrame(oversized, sent);
+	ByteReader large(oversized.Bytes());
+	CHECK_FALSE(ReadHostFrame(large, read));
+}
+
 TEST_CASE("a frame that is not one is refused rather than half-read", "[world]") {
 	std::vector<std::byte> rubbish(96);
 	for (size_t index = 0; index < rubbish.size(); index++) {

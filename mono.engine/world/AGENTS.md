@@ -151,6 +151,50 @@ world in the list - the same ground `SetRenderingProfile` stands on. Refuse a
 `Reconfigure` that grows into a structural change without moving to the queue
 `Create` and `Destroy` use.
 
+## A world is placed once, and placed again only when its host dies
+
+`DecidePlacement` (`Placement.hpp`) picks the host and `Driver::PlaceWorlds`
+applies the answer. Lifetime and placement are separate questions: a suspended
+world keeps its host. Rules to hold to:
+
+- **The decision is pure.** It sees `PlacementHost` rows and returns a name. A
+  clock, a socket or a process in there cannot be tested and will differ between
+  callers. Ties end on the host's name, so two drivers with the same facts agree.
+- **Only a world without a host is placed.** Nothing moves a running world to
+  even out load, because the move is a rollback to its checkpoint for everybody
+  in it.
+- **A host that dies is a fact about the link, not a guess.** The supervisor
+  reports the loss, the driver marks the world's placement open, and the same
+  call that placed it the first time places it again.
+- **Losses are counted against the world.** `LossLimit` hosts lost in a row
+  without `SETTLED_SECONDS` on any of them holds the world down, because the
+  next host would go the same way. A world that has just lost a host prefers an
+  empty one for the same reason. A host lost before it was told to run the world
+  counts for nothing: the neighbour it was building may be what killed it.
+- **A checkpoint gets one try.** It counts once a host was told to restore it. A
+  world that then loses its host before it settles is built from the game, not
+  from the copy that may be what is wrong.
+- **The driver never waits for a host inside a tick.** Traffic for a world that
+  is between hosts is dropped and counted in `DeliveriesDropped`. The bus is
+  at-most-once and the checkpoint never held those messages, so keeping them
+  would replay a sender's past into a world that has gone back in time.
+
+## A checkpoint is opaque, whole and bounded
+
+`Universe::SaveWorld` writes one world and `Universe::LoadWorld` reads it. The
+link carries it in pieces of `CHECKPOINT_PIECE_BYTES`, one a tick, so the tick
+traffic behind it is not held up. `CheckpointAssembly` hands over a complete copy
+or nothing: the copy a driver holds is replaced only when the next one is whole.
+
+A restored world starts with empty mailboxes. What it had posted when it was
+copied has been applied since, and the buses live on the driver and did not go
+back in time.
+
+What is not in it: script state (scripts start again from their first line),
+physics caches, and anything on the host's own disk. A resource that must not
+come back on another host is ended when the world is restored, as
+`script::AbandonPortalTransfers` does for transfers the old host had open.
+
 ## Two kinds of failure, and they are not the same
 
 | | Caught | Blast radius |

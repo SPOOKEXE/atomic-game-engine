@@ -927,3 +927,45 @@ TEST_CASE("an on-demand host leaves only when nobody is on the way to it", "[wor
 	CHECK(rig.Launched.size() == launches + 1);
 	CHECK(driver.OnDemandHosts() == 1);
 }
+
+TEST_CASE("an on-demand world leaves no checkpoint and no empty host behind", "[world]") {
+	DemandRig rig(false);
+	Driver &driver = *rig.Machine;
+	const auto checkpoint = [&] {
+		REQUIRE(rig.Newest->SendCheckpoint({Name("Arena@1"), 9, 4, 0, std::vector<std::byte>(4)}));
+		rig.Tick();
+		REQUIRE(driver.Hosts().CheckpointTick(Name("Arena@1")) == 9);
+	};
+	rig.Teleport("Arena@1", "player:1");
+	rig.Tick();
+	SendReady(*rig.Newest);
+	rig.Tick();
+	checkpoint();
+
+	// Crashes, comes back, and cannot build the world from the copy.
+	rig.Newest->Close();
+	rig.Tick();
+	SendReady(*rig.Newest);
+	rig.Tick();
+	std::vector<HostFrame> frames;
+	rig.Newest->Receive(frames);
+	REQUIRE(frames.back().Signal == HostSignal::Grant);
+	REQUIRE(rig.Newest->AnswerGrant(Name("Arena@1"), false));
+	rig.Tick();
+	CHECK(driver.OnDemandHosts() == 0);
+	CHECK_FALSE(rig.Holds("Arena@1"));
+	CHECK(driver.Hosts().CheckpointTick(Name("Arena@1")) == 0);
+
+	// One that ends well takes its copy with it too.
+	const std::unique_ptr<HostLink> ending = std::move(rig.Newest);
+	rig.Teleport("Arena@1", "player:2");
+	rig.Tick();
+	SendReady(*rig.Newest);
+	rig.Tick();
+	checkpoint();
+	(void)Arrivals(*rig.Newest);
+	REQUIRE(rig.Newest->Retire());
+	rig.Tick();
+	CHECK(driver.OnDemandHosts() == 0);
+	CHECK(driver.Hosts().CheckpointTick(Name("Arena@1")) == 0);
+}

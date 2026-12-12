@@ -171,9 +171,13 @@ namespace engine::world {
 		arguments.emplace_back("--process-index");
 		arguments.emplace_back(std::to_string(entry.ProcessIndex));
 
-		for (const core::Name world : entry.Plan.Worlds) {
-			arguments.emplace_back("--world");
-			arguments.emplace_back(std::string(world.Text()));
+		if (entry.AwaitsGrants) {
+			arguments.emplace_back("--await-grants");
+		} else {
+			for (const core::Name world : entry.Plan.Worlds) {
+				arguments.emplace_back("--world");
+				arguments.emplace_back(std::string(world.Text()));
+			}
 		}
 
 		if (entry.PhysicalCore != UINT32_MAX) {
@@ -358,6 +362,21 @@ namespace engine::world {
 					entry.RetireArrivals = frame.Tick;
 					break;
 
+				case HostSignal::Checkpoint:
+					KeepCheckpoint(entry, std::move(frame.Piece));
+					Heartbeat(entry.Plan.Name, now);
+					break;
+
+				case HostSignal::Granted:
+				case HostSignal::GrantRefused:
+					AnswerGrant(entry, frame, now);
+					Heartbeat(entry.Plan.Name, now);
+					break;
+
+				case HostSignal::Grant:
+					ENGINE_WARN("host '{}' sent a grant, which only a driver gives.", entry.Plan.Name.Text());
+					break;
+
 				case HostSignal::Stop:
 					// A host asking its driver to stop is not part of the
 					// protocol. Counted as handled and ignored, rather than
@@ -537,6 +556,11 @@ namespace engine::world {
 		std::erase(ReplacedPresentationHosts, host);
 		std::erase_if(Inbound, [host](const HostTraffic &traffic) { return traffic.Host == host; });
 		std::erase_if(Downed, [entry](core::Name world) { return HoldsWorld(entry->Plan, world.Text()); });
+
+		// The next teleport to the name starts a new session, not this one again.
+		for (const core::Name world : entry->Plan.Worlds) {
+			Saved.erase(world);
+		}
 		return true;
 	}
 
@@ -621,7 +645,12 @@ namespace engine::world {
 				dead = true;
 			}
 
-			if (!dead && entry.EverBeat && Settings_.HeartbeatSeconds > 0.0) {
+			// A host answers nothing while it builds a world, so it has the grant
+			// deadline instead of the heartbeat one.
+			const bool building = !entry.Grants.empty() && entry.Grants.front().Sent;
+			if (building) {
+				dead = dead || now > entry.Grants.front().Deadline;
+			} else if (!dead && entry.EverBeat && Settings_.HeartbeatSeconds > 0.0) {
 				const double silent = now - entry.LastHeartbeat;
 				if (silent > Settings_.HeartbeatSeconds) {
 					// Overdue rather than confirmed dead. A host that has
@@ -636,15 +665,18 @@ namespace engine::world {
 				continue;
 			}
 
+			if (entry.Joined) {
+				ENGINE_WARN("joined host '{}' is gone.", entry.Plan.Name.Text());
+				GiveUp(entry);
+				continue;
+			}
 			if (entry.Restarts >= Settings_.RestartLimit) {
-				if (entry.State != HostState::Failed) {
-					ENGINE_WARN(
-						"host '{}' has been restarted {} times and is being held down.",
-						entry.Plan.Name.Text(),
-						entry.Restarts
-					);
-				}
-				entry.State = HostState::Failed;
+				ENGINE_WARN(
+					"host '{}' has been restarted {} times and is being held down.",
+					entry.Plan.Name.Text(),
+					entry.Restarts
+				);
+				GiveUp(entry);
 				continue;
 			}
 
@@ -666,6 +698,7 @@ namespace engine::world {
 				entry.Child.Wait();
 			}
 
+			QueueRestart(entry);
 			if (Launch(entry)) {
 				entry.State = HostState::Running;
 				entry.LastHeartbeat = now;
@@ -769,6 +802,11 @@ namespace engine::world {
 		status.ArrivalsUnread = entry.RetireArrivals && entry.Link != nullptr &&
 								*entry.RetireArrivals != entry.Link->ArrivalsSent();
 		status.Worlds = entry.Plan.Worlds;
+		status.Held = static_cast<uint32_t>(entry.Plan.Worlds.size() - entry.Grants.size());
+		status.Building = !entry.Grants.empty() && entry.Grants.front().Sent;
+		status.Joined = entry.Joined;
+		status.Capacity = entry.Capacity;
+		status.Address = entry.Address;
 		status.ProcessId = entry.Child.Id();
 		status.PhysicalCore = entry.PhysicalCore;
 		status.ProcessIndex = entry.ProcessIndex;

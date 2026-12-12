@@ -611,6 +611,14 @@ TEST_CASE("host retirement purges queued images and retains the session tombston
 	directory.Endpoints.front().Session++;
 	REQUIRE(bus.ApplyDirectory(host, directory) == Status::Ok);
 	CHECK(bus.Lookup("far", "image") == directory.Endpoints.front());
+
+	// A session is a random number, so the next process under the name may draw
+	// a lower one. Only a host that is still there must count up.
+	directory.Session = directory.Endpoints.front().Session = 1;
+	CHECK(bus.ApplyDirectory(host, directory) == Status::StaleEndpoint);
+	bus.RetireHost(host);
+	REQUIRE(bus.ApplyDirectory(host, directory) == Status::Ok);
+	CHECK(bus.Lookup("far", "image") == directory.Endpoints.front());
 }
 
 TEST_CASE("driver forwards producer routes and withdraws them from consumer hosts", "[world][presentation]") {

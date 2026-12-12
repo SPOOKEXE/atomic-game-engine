@@ -30,9 +30,13 @@ namespace engine::world {
 				if (host.Linked) Supervisor_.CloseLink(host.Name);
 				continue;
 			}
+			// Nothing to tick, or building a world and answering nothing until it
+			// has. The rest of the universe goes on without it.
+			if (host.Held == 0 || host.Building) continue;
+
 			// Started late, restarting or on its way out, so it is not waited for.
 			// It joins at the first frame that finds it ready.
-			if (host.OnDemand &&
+			if ((host.OnDemand || host.Joined || host.Restarts > 0) &&
 				(!host.Linked || !host.Ready || host.RetireRequested || host.State != HostState::Running)) {
 				continue;
 			}

@@ -28,6 +28,11 @@ namespace engine::world {
 	}
 
 	size_t Driver::Start(const std::vector<WorldSettings> &remote) {
+		if (Settings_.Placement.OnJoin) {
+			RegisterUnplaced(remote);
+			return 0;
+		}
+
 		const std::vector<HostPlan> plans = Settings_.Hosts.SharedHosts > 0
 												? PlanHostsAcross(remote, Settings_.Hosts.SharedHosts)
 												: PlanHosts(remote, Settings_.Hosts.WorldsPerHost);
@@ -56,7 +61,17 @@ namespace engine::world {
 			}
 		}
 
-		return Supervisor_.Start(plans);
+		const size_t started = Supervisor_.Start(plans);
+		for (const HostPlan &plan : plans) {
+			const uint32_t index = Supervisor_.StatusOf(plan.Name).ProcessIndex;
+			for (const core::Name world : plan.Worlds) {
+				PlacedWorld &placed = Placed.emplace_back();
+				placed.Name = world;
+				placed.Host = plan.Name;
+				placed.ProcessIndex = index;
+			}
+		}
+		return started;
 	}
 
 	void Driver::Tick(float frameSeconds, double now) {
@@ -114,6 +129,9 @@ namespace engine::world {
 		Stats.Restarted = Supervisor_.Poll(now);
 		SettleDemandHosts(now);
 
+		// --- 6. find a host for every world that has none ---
+		PlaceWorlds(now);
+
 		// --- what the hosts said their tick cost ---
 		//
 		// **A driver cannot time another address space**, so it plots the
@@ -148,7 +166,7 @@ namespace engine::world {
 			} else {
 				// A host that died between the barrier and this line. The
 				// deliveries go nowhere, and it is worth counting rather
-				// than swallowing: a restored host restores from a snapshot
+				// than swallowing: the world comes back from a checkpoint
 				// and these were never in one.
 				Stats.DeliveriesDropped += Batch.size();
 			}
@@ -158,6 +176,12 @@ namespace engine::world {
 		for (const RemoteDelivery &delivery : outbound) {
 			if (DemandHost *demand = FindDemand(delivery.Host); demand != nullptr) {
 				demand->Waiting.push_back(HostDelivery{delivery.World, delivery.Message});
+				continue;
+			}
+			if (!Supervisor_.Holds(delivery.Host, delivery.World)) {
+				// Between hosts. One that is already building it reads this when it
+				// is done, and one that has not been told yet would discard it.
+				Stats.DeliveriesDropped++;
 				continue;
 			}
 			if (delivery.Host != current) {
@@ -251,7 +275,8 @@ namespace engine::world {
 	void Driver::SettleDemandHosts(double now) {
 		std::erase_if(Demand, [this, now](const DemandHost &demand) {
 			const HostStatus status = Supervisor_.StatusOf(demand.Host);
-			if (status.State != HostState::Failed) {
+			// One that holds nothing could not build its world.
+			if (status.State != HostState::Failed && !status.Worlds.empty()) {
 				// A barrier that did not complete may not have applied the world's
 				// last traffic, so the request waits for one that did.
 				if (!demand.Retiring || Stats.TickExchangeFailed) {

@@ -2,22 +2,9 @@
 
 // When a world should stop ticking, and when it should start again.
 //
-// **This is a policy, and it existed in exactly one program.** `mono.studio`
-// worked it out - a world idle for long enough suspends, a suspended world with
-// something in its inbox resumes, and three exceptions that were each arrived at
-// by being wrong first. `mono.server` has none of it: `--game FILE.agame` loads
-// every world in the file and ticks all of them forever, and there is no
-// `SetState` anywhere under `mono.server/src`.
-//
-// `docs/DEFERRED.md` D00017 is the entry, and its useful half is not that an
-// orchestration module is missing. It is that **the risk here is a second copy**.
-// This repository's most expensive recurring bug is one policy written twice -
-// `CapturePreviousTransforms` was five lines in `examples` that the studio needed
-// too, `ReadSource` exists so a source cache cannot be consulted from one entry
-// point and not another, and there is deliberately one bus router so a world's
-// behaviour does not change by being hosted elsewhere. A server that grew its own
-// idle policy would make a world that closes in the editor and not on the server,
-// with nothing reporting the difference.
+// A world idle for long enough suspends, and a suspended world with something
+// in its inbox resumes. `mono.studio` and `mono.server` both ask here, so a
+// world cannot close in the editor and stay open on the server.
 //
 // ## What is here and what is not
 //
@@ -29,8 +16,7 @@
 // the tests, and the three refusals.
 //
 // **Not placement.** Which host a world runs on, and what happens when that host
-// dies, is the other half of D00017 and genuinely has no caller - building it now
-// would be the guess that entry warns about. This is lifetime only.
+// dies, is `Placement.hpp`. This is lifetime only.
 //
 // @tier L4 · server
 

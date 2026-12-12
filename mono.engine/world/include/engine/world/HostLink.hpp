@@ -18,6 +18,11 @@
 //                ◀──────── Heartbeat ───────    still alive, tick N
 //                ◀──────── Traffic ─────────    what its worlds posted
 //                ◀──────── Retire ──────────    worlds finished, do not restart me
+//       Grant    ───────── hold this world ──▶   built, or restored from pieces
+//                ◀──────── Granted ─────────    it runs here now, on this port
+//                ◀──────── GrantRefused ────    it could not be built here
+//                ◀──────── Checkpoint ──────    a copy to bring it back from
+//       Checkpoint ─────── the same copy ────▶   ahead of the Grant it is for
 //
 // **Names, never ids.** A `WorldId` is an index into one process's registry and
 // means something else in the other. Everything addressed here is a
@@ -34,6 +39,7 @@
 #include <engine/core/Name.hpp>
 #include <engine/parallel/Channel.hpp>
 #include <engine/world/Bus.hpp>
+#include <engine/world/Checkpoint.hpp>
 #include <engine/world/PresentationBus.hpp>
 #include <engine/world/TickExchangeHost.hpp>
 
@@ -131,6 +137,26 @@ namespace engine::world {
 		// teleport that crosses the request wins: the driver drops the request
 		// without a word, and the host asks again once it is empty again.
 		Retire,
+
+		// A piece of one world's saved state, in either direction.
+		//
+		// From a host it is a copy for the driver to keep. From the driver it is
+		// the copy the next `Grant` is to be restored from.
+		Checkpoint,
+
+		// Driver to host: hold `World` from now on.
+		//
+		// `Tick` is the tick of the checkpoint that came ahead of this frame, or
+		// zero when there was none and the host builds the world from the game.
+		Grant,
+
+		// Host to driver: `World` runs here. `Port` is where clients reach it and
+		// `Tick` the tick it resumed at.
+		Granted,
+
+		// Host to driver: `World` could not be built here. The host keeps the
+		// worlds it has.
+		GrantRefused,
 	};
 
 	// Returns a stable, human-readable name for a signal.
@@ -178,7 +204,8 @@ namespace engine::world {
 		// The host that sent it, or is meant to receive it.
 		core::Name Host;
 
-		// The world a `Faulted` frame is about. Unset otherwise.
+		// The world a `Faulted`, `Grant`, `Granted` or `GrantRefused` frame is
+		// about. Unset otherwise.
 		core::Name World;
 
 		// The sender's tick count, for `Heartbeat` and `Ready`. For `Retire`, how
@@ -220,6 +247,8 @@ namespace engine::world {
 		TickExchangeCommand ExchangeCommand;
 		// Host phase result carried by TickExchangeResult.
 		TickExchangeResult ExchangeResult;
+		// What a `Checkpoint` frame carries.
+		CheckpointPiece Piece;
 	};
 
 	// Writes a frame.
@@ -286,6 +315,22 @@ namespace engine::world {
 		//
 		// @return `false` when it could not be sent.
 		bool Retire();
+
+		// Sends one piece of a world's saved state.
+		//
+		// @param piece The piece, as `CutCheckpoint` cut it.
+		// @return `false` when it could not be sent. The same piece may be tried
+		//         again later.
+		bool SendCheckpoint(CheckpointPiece piece);
+
+		// Answers a `Grant`.
+		//
+		// @param world The world that was granted.
+		// @param held  Whether it runs here now.
+		// @param tick  The tick it resumed at.
+		// @param port  Where clients reach it, or zero.
+		// @return `false` when it could not be sent.
+		bool AnswerGrant(core::Name world, bool held, uint64_t tick = 0, uint16_t port = 0);
 
 		// Sends whatever a set of worlds posted.
 		//
