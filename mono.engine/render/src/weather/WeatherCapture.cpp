@@ -103,12 +103,12 @@ namespace engine::render {
 		if (!colour || !depth || !width || !height) return false;
 		const bool cropped =
 			(backingWidth && backingWidth != width) || (backingHeight && backingHeight != height);
-		auto &scratch = Bank->WeatherCapture;
-		const auto found = State->WeatherFieldOf(Request.World, Pipeline->Name);
-		const bool resident =
-			found != nullptr && WeatherProductsReady(found, Command) && &lighting == &CurrentLighting;
+		auto &scratch = Prepared.Bank->WeatherCapture;
+		const auto found = State->WeatherFieldOf(Input.World, Prepared.Pipeline->Name);
+		const bool resident = found != nullptr && WeatherProductsReady(found, Live.Command) &&
+							  &lighting == &Prepared.CurrentLighting;
 		std::optional<WeatherGpuInputs> canonical;
-		const WeatherGpuInputs *inputs = resident ? found->InputsFor(Command) : nullptr;
+		const WeatherGpuInputs *inputs = resident ? found->InputsFor(Live.Command) : nullptr;
 		if (!inputs && environment.Weather.Mode == scene::WeatherMode::Procedural) {
 			const auto compiled = weather::Compile(environment.Weather);
 			const auto grid = WeatherGridOf(environment.Weather);
@@ -133,7 +133,7 @@ namespace engine::render {
 		if (cropped) {
 			// Legacy portal targets may be larger than their rendered viewport. The
 			// ray shader must see this capture's active depth rectangle, not the padding.
-			auto *copy = SDL_BeginGPUCopyPass(Command);
+			auto *copy = SDL_BeginGPUCopyPass(Live.Command);
 			if (!copy) return false;
 			const SDL_GPUTextureLocation from{depth, 0, 0, 0, 0, 0};
 			const SDL_GPUTextureLocation to{scratch.HardwareDepth, 0, 0, 0, 0, 0};
@@ -150,7 +150,7 @@ namespace engine::render {
 				// Zero page count selects canonical reconstruction. Initialize every bound
 				// placeholder anyway so speculative device reads never see unwritten bytes.
 				const std::array<glm::ivec4, 2> empty{};
-				if (!RecordWeatherPages(State->Device, Command, scratch.Bindings, empty)) return false;
+				if (!RecordWeatherPages(State->Device, Live.Command, scratch.Bindings, empty)) return false;
 				core::Metrics::Count("render.weather.capture_canonical_fallbacks", 1);
 			}
 			const auto &controls = environment.Weather;
@@ -193,7 +193,7 @@ namespace engine::render {
 			// The same cached sun transmittance the main view lights clouds with.
 			SDL_GPUTexture *sunShadow = nullptr;
 			if (resident && controls.ShadowsEnabled && found->Shadows.Texture != nullptr)
-				if (const auto *sunLighting = found->Shadows.LightingFor(Command)) {
+				if (const auto *sunLighting = found->Shadows.LightingFor(Live.Command)) {
 					rays.SunShadow = *sunLighting;
 					sunShadow = found->Shadows.Texture;
 				}
@@ -204,7 +204,7 @@ namespace engine::render {
 			if (!EnsureWeatherBake(State->Device, bake)) return false;
 			PlanWeatherBake(rays);
 			if (!State->WeatherBakeCompute || !RecordWeatherBake(
-												  Command,
+												  Live.Command,
 												  State->WeatherBakeCompute,
 												  cells,
 												  summaries,
@@ -217,10 +217,11 @@ namespace engine::render {
 				rays.BakeVoxels = {};
 			else
 				++Result.ComputeDispatches;
-			Result.ComputeDispatches +=
-				RecordWeatherDetails(Command, State->WeatherDetailCompute, bake, State->WeatherSampler, rays);
+			Result.ComputeDispatches += RecordWeatherDetails(
+				Live.Command, State->WeatherDetailCompute, bake, State->WeatherSampler, rays
+			);
 			if (!RecordWeatherRays(
-					Command,
+					Live.Command,
 					State->WeatherRaysCompute,
 					cells,
 					summaries,
@@ -247,7 +248,7 @@ namespace engine::render {
 			reconstruction.CloudDisplacement.w = static_cast<float>(environment.CloudEffect);
 			WeatherTemporalHistory noHistory;
 			if (!RecordWeatherReconstruction(
-					Command,
+					Live.Command,
 					State->WeatherTemporalCompute,
 					State->WeatherReconstructFor(environment.CloudShader),
 					colour,
@@ -264,7 +265,7 @@ namespace engine::render {
 				return false;
 			Result.ComputeDispatches += 3;
 		} else {
-			PbrUniforms capture = Uniforms;
+			PbrUniforms capture = Prepared.Uniforms;
 			capture.InverseViewProjection = glm::inverse(viewProjection);
 			capture.Eye = {camera.Position.X, camera.Position.Y, camera.Position.Z, 0};
 			capture.Target = {
@@ -289,14 +290,14 @@ namespace engine::render {
 				))
 				return false;
 		}
-		auto *copy = SDL_BeginGPUCopyPass(Command);
+		auto *copy = SDL_BeginGPUCopyPass(Live.Command);
 		if (!copy) return false;
 		const SDL_GPUTextureLocation source{scratch.Composite, 0, 0, 0, 0, 0};
 		const SDL_GPUTextureLocation destination{colour, 0, 0, 0, 0, 0};
 		SDL_CopyGPUTextureToTexture(copy, &source, &destination, width, height, 1, false);
 		SDL_EndGPUCopyPass(copy);
 		core::Metrics::Count("render.weather.capture_views", 1);
-		StageHistoryWrites(context, Command);
+		StageHistoryWrites(context, Live.Command);
 		return true;
 	}
 }

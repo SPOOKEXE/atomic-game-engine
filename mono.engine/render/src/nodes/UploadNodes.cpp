@@ -1,7 +1,7 @@
 // The transfer stage, and the CPU stages that resolve before it.
 //
 // **Every one of these is a node the graph reaches, and none of them opens a
-// render pass.** The CPU stages have already run - `ViewRecording::Begin`
+// render pass.** The CPU stages have already run - `ViewPreparation::Begin`
 // culls, filters and orders before any handler is called - so what they do
 // here is close their timing span and hand back the wall time the entity
 // stage measured for them. See `ViewRecording::FinishCpuNode`.
@@ -45,35 +45,31 @@ namespace engine::render {
 	}
 
 	bool ViewRecording::RecordNodeDeltaUpload(const graph::RunContext &context) {
-		ViewRecording &recording = *this;
-		const auto enterNamedPass = [&recording](
-										core::Name name, SDL_GPUCommandBuffer *recordedCommand = nullptr
-									) { recording.EnterNamedPass(name, recordedCommand); };
-		const auto recordUploads = [&recording, &context] {
-			const auto *scheduled = recording.ScheduledFor(context.Node);
-			return recording.RecordUploads(
-				scheduled != nullptr && scheduled->Queue == graph::ExecutionQueue::Graphics
-			);
+		const auto recordUploads = [this, &context] {
+			const auto *scheduled = ScheduledFor(context.Node);
+			return RecordUploads(scheduled != nullptr && scheduled->Queue == graph::ExecutionQueue::Graphics);
 		};
 
-		enterNamedPass(context.Name);
+		EnterNamedPass(context.Name);
 		return recordUploads();
 	}
 
 	bool ViewRecording::RecordNodeSelectLod(const graph::RunContext &context) {
 		EnterNamedPass(context.Name);
 		const scene::CameraMatrices visibility =
-			Request.Source->Projection
-				? scene::ResolveSurfaceCamera(Request.VisibilityCameraFrame, *Request.Source->Projection)
+			Input.Source->Projection
+				? scene::ResolveSurfaceCamera(Input.VisibilityCameraFrame, *Input.Source->Projection)
 				: scene::ResolveCamera(
-					  Request.VisibilityCameraFrame, Request.Camera, float(SceneWidth) / float(SceneHeight)
+					  Input.VisibilityCameraFrame,
+					  Input.Camera,
+					  float(Prepared.SceneWidth) / float(Prepared.SceneHeight)
 				  );
 		return State->DispatchLodSelection(
-			Command,
+			Live.Command,
 			visibility.ViewProjection,
-			Request.VisibilityCameraFrame.Position,
-			SceneWidth,
-			SceneHeight
+			Input.VisibilityCameraFrame.Position,
+			Prepared.SceneWidth,
+			Prepared.SceneHeight
 		);
 	}
 }

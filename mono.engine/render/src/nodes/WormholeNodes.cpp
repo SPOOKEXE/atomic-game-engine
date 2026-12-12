@@ -604,8 +604,7 @@ namespace engine::render {
 	}
 
 	bool ViewRecording::RecordNodeWormholes(const graph::RunContext &context) {
-		Impl *const State = this->State;
-		const auto *node = Pipeline->Graph.Find(context.Node);
+		const auto *node = Prepared.Pipeline->Graph.Find(context.Node);
 		if (!node || (context.Reads.size() != 2 && context.Reads.size() != 3) || context.Writes.size() != 1)
 			return false;
 		const auto port = [&](core::Name name) {
@@ -620,10 +619,13 @@ namespace engine::render {
 		const auto sourceId = detail::IdentityPort(*node, false);
 		const auto targetId = detail::IdentityPort(*node, true);
 
-		const size_t pairCount = std::min(CurrentLighting.WormholeCount, CurrentLighting.Wormholes.size());
-		const std::span<const scene::WormholeState> pairs(CurrentLighting.Wormholes.data(), pairCount);
+		const size_t pairCount =
+			std::min(Prepared.CurrentLighting.WormholeCount, Prepared.CurrentLighting.Wormholes.size());
+		const std::span<const scene::WormholeState> pairs(
+			Prepared.CurrentLighting.Wormholes.data(), pairCount
+		);
 		if (pairCount == 0 || State->WormholePipeline == nullptr) {
-			Activity.Wormholes = false;
+			Live.Activity.Wormholes = false;
 			return PublishIdentity(context, sourceId, targetId);
 		}
 		const auto output = GraphTexture(context.Writes.front(), context, true);
@@ -649,18 +651,19 @@ namespace engine::render {
 		WormholeResources &resources = *State->WormholeCache;
 		if (!resources.Nearest || !State->EnsureSurfaceSampler()) return false;
 		const uint64_t frame = State->FrameCounter;
-		const size_t viewport = Request.TargetSlot;
 
 		std::array<uint32_t, scene::MAX_SCENE_WORMHOLES> held{};
 		for (size_t index = 0; index < pairCount; ++index) {
-			if (const WormholeCube *cube = resources.Find(viewport, pairs[index].EntityA))
+			if (const WormholeCube *cube = resources.Find(Input.TargetSlot, pairs[index].EntityA))
 				held[index] = cube->Face;
 		}
-		const core::Vector3 eye{LensPassData.Eye.x, LensPassData.Eye.y, LensPassData.Eye.z};
+		const core::Vector3 eye{
+			Prepared.LensPassData.Eye.x, Prepared.LensPassData.Eye.y, Prepared.LensPassData.Eye.z
+		};
 		std::array<WormholePairPlan, MAX_LIVE_WORMHOLE_PAIRS> plans{};
 		const size_t live = PlanWormholes(
 			{.Pairs = pairs,
-			 .ViewProjection = Matrices.ViewProjection,
+			 .ViewProjection = Prepared.Matrices.ViewProjection,
 			 .Eye = eye,
 			 .Width = output.Width,
 			 .Height = output.Height,
@@ -668,7 +671,7 @@ namespace engine::render {
 			plans
 		);
 		resources.Evict(frame);
-		Activity.Wormholes = live != 0;
+		Live.Activity.Wormholes = live != 0;
 		if (live == 0) return PublishIdentity(context, sourceId, targetId);
 		// Pairs with no mouth on screen whose light may still fall where a drawn
 		// mouth's cube looks, in the free plan slots at the smallest face. They
@@ -698,28 +701,30 @@ namespace engine::render {
 			if (pair.Shape != scene::WormholeShape::Sphere) continue;
 			const wormhole::WormholeShape shape = LibraryShape(pair);
 			WormholeTable *table = TableFor(resources, shape, EffectiveLensRadius(pair, shape), frame);
-			if (table && !table->Texture && !UploadTable(resources, *table, Command)) table = nullptr;
+			if (table && !table->Texture && !UploadTable(resources, *table, Live.Command)) table = nullptr;
 			tables[index] = table && table->Texture ? table : nullptr;
 		}
 
 		// Far cubes arrive as imported images; their uploads are copy passes too.
-		const View *source = Request.Source;
 		const bool remote =
 			std::any_of(plans.begin(), plans.begin() + planned, [&](const WormholePairPlan &plan) {
 				return pairs[plan.Pair].RemoteSide != scene::WORMHOLE_LOCAL_PAIR;
 			});
-		if (remote && source != nullptr) State->RecordPortalImports(Command, *source, viewport);
+		if (remote && Input.Source != nullptr)
+			State->RecordPortalImports(Live.Command, *Input.Source, Input.TargetSlot);
 
 		// Cubes: one scene pass per stale cube, a viewport per face.
 		static thread_local CaptureSlotBounds worldBounds;
 		static thread_local std::vector<uint8_t> worldMask;
-		const bool cullWorld = worldBounds.Build(State->SceneInstances, State->SceneOrder, SceneReflected);
+		const bool cullWorld =
+			worldBounds.Build(State->SceneInstances, State->SceneOrder, Prepared.SceneReflected);
 		// Riders are drawn once, by the main pass: never into a mouth's cube,
 		// where a body parked at the mouth centre would fill the whole capture.
 		static thread_local std::vector<uint8_t> riderFree;
 		riderFree.clear();
-		const size_t riderCount =
-			std::min(CurrentLighting.WormholeRiderCount, CurrentLighting.WormholeRiders.size());
+		const size_t riderCount = std::min(
+			Prepared.CurrentLighting.WormholeRiderCount, Prepared.CurrentLighting.WormholeRiders.size()
+		);
 		if (riderCount != 0) {
 			// Each rider's own row's rig, zero when it has no row (a character's
 			// invisible root): its limbs name the root itself (`InRiderBody`).
@@ -727,15 +732,18 @@ namespace engine::render {
 			for (const scene::DrawInstance &instance : State->SceneInstances)
 				for (size_t index = 0; index < riderCount; ++index)
 					if (instance.Source != 0 &&
-						instance.Source == CurrentLighting.WormholeRiders[index].Entity)
+						instance.Source == Prepared.CurrentLighting.WormholeRiders[index].Entity)
 						rigs[index] = instance.Rig;
-			riderFree.assign(SceneReflected, 1);
-			for (uint32_t slot = 0; slot < SceneReflected && slot < State->SceneOrder.size(); ++slot) {
+			riderFree.assign(Prepared.SceneReflected, 1);
+			for (uint32_t slot = 0; slot < Prepared.SceneReflected && slot < State->SceneOrder.size();
+				 ++slot) {
 				const uint32_t row = State->SceneOrder[slot];
 				if (row >= State->SceneInstances.size()) continue;
 				const scene::DrawInstance &instance = State->SceneInstances[row];
 				for (size_t index = 0; index < riderCount; ++index)
-					if (InRiderBody(instance, CurrentLighting.WormholeRiders[index].Entity, rigs[index]))
+					if (InRiderBody(
+							instance, Prepared.CurrentLighting.WormholeRiders[index].Entity, rigs[index]
+						))
 						riderFree[slot] = 0;
 			}
 		}
@@ -743,10 +751,12 @@ namespace engine::render {
 		// of its cube and drawn through its partner instead.
 		static thread_local std::array<std::array<std::vector<uint8_t>, 2>, MAX_LIVE_WORMHOLE_PAIRS> doorway;
 		std::array<std::array<bool, 2>, MAX_LIVE_WORMHOLE_PAIRS> hasDoorway{};
-		const DoorwaySlots doorwaySlots{SceneReflected, uint32_t(SceneOpaque), SceneTransparent};
+		const DoorwaySlots doorwaySlots{
+			Prepared.SceneReflected, uint32_t(Prepared.SceneOpaque), Prepared.SceneTransparent
+		};
 		for (size_t index = 0; index < live; ++index)
 			for (size_t mouth = 0; mouth < 2; ++mouth) {
-				doorway[index][mouth].assign(SceneOpaque + SceneTransparent, 0);
+				doorway[index][mouth].assign(Prepared.SceneOpaque + Prepared.SceneTransparent, 0);
 				hasDoorway[index][mouth] =
 					pairs[plans[index].Pair].RemoteSide == scene::WORMHOLE_LOCAL_PAIR &&
 					MarkDoorwayBodies(
@@ -760,7 +770,7 @@ namespace engine::render {
 			}
 		static thread_local std::vector<uint8_t> cubeFree;
 		static thread_local std::vector<CaptureBlendSlot> blendOrder;
-		const float farPlane = std::max(DrawCamera.FarPlane, 1.0f);
+		const float farPlane = std::max(Prepared.DrawCamera.FarPlane, 1.0f);
 		uint64_t capturedTexels = 0;
 		std::array<std::array<WormholeCube *, 2>, MAX_LIVE_WORMHOLE_PAIRS> cubes{};
 		std::array<WormholeCube *, MAX_LIVE_WORMHOLE_PAIRS * 2> captured{};
@@ -775,10 +785,10 @@ namespace engine::render {
 			for (size_t mouth = 0; mouth < 2; ++mouth) {
 				const uint64_t entity = mouth == 0 ? pair.EntityA : pair.EntityB;
 				const core::CFrame &mouthFrame = mouth == 0 ? pair.FrameA : pair.FrameB;
-				WormholeCube *cube = resources.Find(viewport, entity);
+				WormholeCube *cube = resources.Find(Input.TargetSlot, entity);
 				if (!cube) {
 					WormholeCube fresh;
-					fresh.Viewport = viewport;
+					fresh.Viewport = Input.TargetSlot;
 					fresh.Entity = entity;
 					resources.Cubes.push_back(fresh);
 					cube = &resources.Cubes.back();
@@ -788,19 +798,20 @@ namespace engine::render {
 				if (pair.RemoteSide == mouth) {
 					// The far world's faces, copied in as they land, with their
 					// distances where the far renderer sent them.
-					if (!cube->Captured) ClearCube(Command, *cube);
+					if (!cube->Captured) ClearCube(Live.Command, *cube);
 					size_t landed = 0;
 					uint32_t distances = 0;
 					const std::span<const WormholeImportedFace> faces =
-						source != nullptr ? source->WormholeFaces : std::span<const WormholeImportedFace>{};
+						Input.Source != nullptr ? Input.Source->WormholeFaces
+												: std::span<const WormholeImportedFace>{};
 					for (const WormholeImportedFace &face : faces) {
 						if (face.Mouth != entity || face.Image == 0 || face.Face >= CUBE_FACES) continue;
 						for (const auto &image : State->ImportedPortals) {
 							const auto &owner = image.Binding;
 							if (image.Handle != face.Image || owner.Portal != face.Key ||
-								owner.ViewSlot != viewport || owner.World != source->World ||
+								owner.ViewSlot != Input.TargetSlot || owner.World != Input.Source->World ||
 								image.Texture == nullptr ||
-								(!image.Ready && image.Recorded != GpuCommandIdentity(Command)))
+								(!image.Ready && image.Recorded != GpuCommandIdentity(Live.Command)))
 								continue;
 							SDL_GPUBlitInfo blit{};
 							blit.source.texture = image.Texture;
@@ -812,7 +823,7 @@ namespace engine::render {
 							blit.destination.h = cube->Face;
 							blit.load_op = SDL_GPU_LOADOP_LOAD;
 							blit.filter = SDL_GPU_FILTER_LINEAR;
-							SDL_BlitGPUTexture(Command, &blit);
+							SDL_BlitGPUTexture(Live.Command, &blit);
 							++landed;
 							if (image.DepthTexture != nullptr && EnsureDistance(resources, *cube)) {
 								blit.source.texture = image.DepthTexture;
@@ -820,7 +831,7 @@ namespace engine::render {
 								// Distances are not filtered: a blend of a near
 								// and a far texel is a point nowhere.
 								blit.filter = SDL_GPU_FILTER_NEAREST;
-								SDL_BlitGPUTexture(Command, &blit);
+								SDL_BlitGPUTexture(Live.Command, &blit);
 								distances |= 1u << face.Face;
 							}
 							break;
@@ -829,7 +840,7 @@ namespace engine::render {
 					cube->Frame = mouthFrame;
 					cube->Captured = cube->Captured || landed == CUBE_FACES;
 					cube->HasDepth = false;
-					if (landed != 0) SDL_GenerateMipmapsForGPUTexture(Command, cube->Colour);
+					if (landed != 0) SDL_GenerateMipmapsForGPUTexture(Live.Command, cube->Colour);
 					if (cube->Captured && distances != 0) {
 						capturedFaces[capturedCount] = distances;
 						captured[capturedCount++] = cube;
@@ -845,7 +856,7 @@ namespace engine::render {
 				cubeFree = riderFree;
 				const bool doorwayRows = index < live && hasDoorway[index][mouth];
 				if (doorwayRows) {
-					if (cubeFree.empty()) cubeFree.assign(SceneReflected, 1);
+					if (cubeFree.empty()) cubeFree.assign(Prepared.SceneReflected, 1);
 					for (size_t slot = 0; slot < cubeFree.size(); ++slot)
 						if (doorway[index][mouth][slot] != 0) cubeFree[slot] = 0;
 				}
@@ -853,8 +864,8 @@ namespace engine::render {
 				if (!OrderCaptureTransparency(
 						State->SceneInstances,
 						State->SceneOrder,
-						uint32_t(SceneOpaque),
-						SceneTransparent,
+						uint32_t(Prepared.SceneOpaque),
+						Prepared.SceneTransparent,
 						mouthFrame.Position,
 						blendOrder
 					))
@@ -872,7 +883,7 @@ namespace engine::render {
 					cube->Depth,
 					false,
 					&whole,
-					SceneLights,
+					Prepared.SceneLights,
 					&clear,
 					WorldColourTarget::Hdr,
 					true
@@ -889,8 +900,8 @@ namespace engine::render {
 					const SDL_Rect scissor{int(face * cube->Face), 0, int(cube->Face), int(cube->Face)};
 					SDL_SetGPUViewport(pass, &viewportRect);
 					SDL_SetGPUScissor(pass, &scissor);
-					const FrameUniforms faceFrame{viewProjection, LightViewProjection, glm::mat4{1}};
-					SDL_PushGPUVertexUniformData(Command, 0, &faceFrame, sizeof(faceFrame));
+					const FrameUniforms faceFrame{viewProjection, Prepared.LightViewProjection, glm::mat4{1}};
+					SDL_PushGPUVertexUniformData(Live.Command, 0, &faceFrame, sizeof(faceFrame));
 					if (cullWorld) {
 						CullCaptureSlots(
 							worldBounds, graph::Frustum::FromViewProjection(viewProjection), worldMask
@@ -912,9 +923,9 @@ namespace engine::render {
 						while (order + count < blendOrder.size() &&
 							   blendOrder[order + count].Slot == blendOrder[order].Slot + count)
 							++count;
-						SDL_PushGPUVertexUniformData(Command, 0, &faceFrame, sizeof(faceFrame));
+						SDL_PushGPUVertexUniformData(Live.Command, 0, &faceFrame, sizeof(faceFrame));
 						Result.DrawCalls += State->DrawSlots(
-							Command,
+							Live.Command,
 							pass,
 							blendOrder[order].Slot,
 							count,
@@ -928,7 +939,7 @@ namespace engine::render {
 							nullptr,
 							Impl::SlotSelection::All,
 							Impl::VisibilityPass::Secondary,
-							Pipeline->Name
+							Prepared.Pipeline->Name
 						);
 						order += count;
 					}
@@ -937,14 +948,16 @@ namespace engine::render {
 				}
 				SDL_EndGPURenderPass(pass);
 				State->ActivePipeline = nullptr;
-				SDL_GenerateMipmapsForGPUTexture(Command, cube->Colour);
+				SDL_GenerateMipmapsForGPUTexture(Live.Command, cube->Colour);
 				cube->Captured = true;
 				cube->HasDepth = true;
 				capturedFaces[capturedCount] = (1u << CUBE_FACES) - 1;
 				captured[capturedCount++] = cube;
 				capturedTexels += uint64_t(cube->Face) * cube->Face * CUBE_FACES;
 			}
-			cubes[index] = {resources.Find(viewport, pair.EntityA), resources.Find(viewport, pair.EntityB)};
+			cubes[index] = {
+				resources.Find(Input.TargetSlot, pair.EntityA), resources.Find(Input.TargetSlot, pair.EntityB)
+			};
 		}
 		core::Metrics::Count("render.wormhole.cube_texels", capturedTexels);
 
@@ -969,7 +982,7 @@ namespace engine::render {
 			EnterNamedPass(CUBE_PASS);
 			for (size_t index = 0; index < capturedCount; ++index)
 				if (!LightCube(
-						Command,
+						Live.Command,
 						State->WormholeAmbientPipeline,
 						resources,
 						State->SurfaceSampler,
@@ -1018,13 +1031,22 @@ namespace engine::render {
 			const SDL_GPUViewport whole{0, 0, float(output.Width), float(output.Height), 0, 1};
 			const SDL_FColor clear{0.0f, 0.0f, 0.0f, 0.0f};
 			SDL_GPURenderPass *pass = OpenScenePass(
-				layer.Colour, layer.Depth, true, &whole, SceneLights, &clear, WorldColourTarget::Hdr, false
+				layer.Colour,
+				layer.Depth,
+				true,
+				&whole,
+				Prepared.SceneLights,
+				&clear,
+				WorldColourTarget::Hdr,
+				false
 			);
 			if (!pass) return false;
 			const FrameUniforms through{
-				Matrices.ViewProjection * ThroughDoorway(pair, partner), LightViewProjection, glm::mat4{1}
+				Prepared.Matrices.ViewProjection * ThroughDoorway(pair, partner),
+				Prepared.LightViewProjection,
+				glm::mat4{1}
 			};
-			SDL_PushGPUVertexUniformData(Command, 0, &through, sizeof(through));
+			SDL_PushGPUVertexUniformData(Live.Command, 0, &through, sizeof(through));
 			const std::vector<uint8_t> &marked = doorway[planIndex][partner];
 			const LightingUniforms lighting = LightingAt({beyond.x, beyond.y, beyond.z}, 0, 1);
 			State->SecondarySlotMask = marked;
@@ -1033,8 +1055,8 @@ namespace engine::render {
 			if (!OrderCaptureTransparency(
 					State->SceneInstances,
 					State->SceneOrder,
-					uint32_t(SceneOpaque),
-					SceneTransparent,
+					uint32_t(Prepared.SceneOpaque),
+					Prepared.SceneTransparent,
 					{beyond.x, beyond.y, beyond.z},
 					blendOrder
 				))
@@ -1067,9 +1089,9 @@ namespace engine::render {
 					while (order + count < blendOrder.size() &&
 						   blendOrder[order + count].Slot == blendOrder[order].Slot + count)
 						++count;
-					SDL_PushGPUVertexUniformData(Command, 0, &through, sizeof(through));
+					SDL_PushGPUVertexUniformData(Live.Command, 0, &through, sizeof(through));
 					Result.DrawCalls += State->DrawSlots(
-						Command,
+						Live.Command,
 						pass,
 						blendOrder[order].Slot,
 						count,
@@ -1083,7 +1105,7 @@ namespace engine::render {
 						nullptr,
 						Impl::SlotSelection::All,
 						Impl::VisibilityPass::Secondary,
-						Pipeline->Name
+						Prepared.Pipeline->Name
 					);
 					order += count;
 				}
@@ -1095,9 +1117,9 @@ namespace engine::render {
 
 		const bool exitOutput = WormholeExitOutputForTests.load(std::memory_order_relaxed);
 		WormholeUniforms uniforms;
-		uniforms.InverseViewProjection = LensPassData.InverseViewProjection;
-		uniforms.Eye = LensPassData.Eye;
-		uniforms.CameraDepth = LensPassData.CameraDepth;
+		uniforms.InverseViewProjection = Prepared.LensPassData.InverseViewProjection;
+		uniforms.Eye = Prepared.LensPassData.Eye;
+		uniforms.CameraDepth = Prepared.LensPassData.CameraDepth;
 		const bool stepOutput = WormholeStepOutputForTests.load(std::memory_order_relaxed);
 		uniforms.Mode = glm::vec4(0.0f, 0.0f, 0.0f, exitOutput ? 1.0f : (stepOutput ? 2.0f : 0.0f));
 		uniforms.Texel = glm::vec4(1.0f / float(output.Width), 1.0f / float(output.Height), 0.0f, 0.0f);
@@ -1108,7 +1130,7 @@ namespace engine::render {
 		uniforms.RiderCount = glm::vec4(float(sphereCount), 0.0f, 0.0f, 0.0f);
 		// The eye's own throat, when it is a rider: that pair draws once, full
 		// screen, marching from the eye's surface point.
-		const scene::WormholeEyeState &eyeState = CurrentLighting.WormholeEye;
+		const scene::WormholeEyeState &eyeState = Prepared.CurrentLighting.WormholeEye;
 		const bool eyeRiding = eyeState.Inside && eyeState.Pair < pairCount;
 
 		EnterNamedPass(context.Name);
@@ -1117,7 +1139,7 @@ namespace engine::render {
 		colour.load_op = SDL_GPU_LOADOP_DONT_CARE;
 		colour.store_op = SDL_GPU_STOREOP_STORE;
 		colour.cycle = true;
-		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Command, &colour, 1, nullptr);
+		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Live.Command, &colour, 1, nullptr);
 		if (!pass) return false;
 		SDL_BindGPUGraphicsPipeline(pass, State->WormholePipeline);
 		const SDL_GPUViewport viewportRect{0, 0, float(output.Width), float(output.Height), 0, 1};
@@ -1145,7 +1167,7 @@ namespace engine::render {
 			WORMHOLE_AMBIENT_GAIN, WORMHOLE_AMBIENT_REACH, 0.0f, parallax ? WORMHOLE_PARALLAX_REACH : 0.0f
 		);
 		SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), uint32_t(bindings.size()));
-		SDL_PushGPUFragmentUniformData(Command, 0, &uniforms, sizeof(uniforms));
+		SDL_PushGPUFragmentUniformData(Live.Command, 0, &uniforms, sizeof(uniforms));
 		SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
 		// A marched draw: the exit pass over `lens` (the lens sphere's pixels)
 		// at half resolution, then the full-resolution draw over it reading
@@ -1160,7 +1182,7 @@ namespace engine::render {
 				exitTarget.texture = exits;
 				exitTarget.load_op = SDL_GPU_LOADOP_DONT_CARE;
 				exitTarget.store_op = SDL_GPU_STOREOP_STORE;
-				pass = SDL_BeginGPURenderPass(Command, &exitTarget, 1, nullptr);
+				pass = SDL_BeginGPURenderPass(Live.Command, &exitTarget, 1, nullptr);
 				if (!pass) return false;
 				SDL_BindGPUGraphicsPipeline(pass, State->WormholePipeline);
 				const SDL_GPUViewport half{
@@ -1177,14 +1199,14 @@ namespace engine::render {
 				const float written = uniforms.Mode.w;
 				uniforms.Mode.w = 3.0f;
 				SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), uint32_t(bindings.size()));
-				SDL_PushGPUFragmentUniformData(Command, 0, &uniforms, sizeof(uniforms));
+				SDL_PushGPUFragmentUniformData(Live.Command, 0, &uniforms, sizeof(uniforms));
 				SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
 				uniforms.Mode.w = written;
 				SDL_EndGPURenderPass(pass);
 
 				colour.load_op = SDL_GPU_LOADOP_LOAD;
 				colour.cycle = false;
-				pass = SDL_BeginGPURenderPass(Command, &colour, 1, nullptr);
+				pass = SDL_BeginGPURenderPass(Live.Command, &colour, 1, nullptr);
 				if (!pass) return false;
 				SDL_BindGPUGraphicsPipeline(pass, State->WormholePipeline);
 				SDL_SetGPUViewport(pass, &viewportRect);
@@ -1193,7 +1215,7 @@ namespace engine::render {
 			}
 			SDL_SetGPUScissor(pass, &lens);
 			SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), uint32_t(bindings.size()));
-			SDL_PushGPUFragmentUniformData(Command, 0, &uniforms, sizeof(uniforms));
+			SDL_PushGPUFragmentUniformData(Live.Command, 0, &uniforms, sizeof(uniforms));
 			SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
 			return true;
 		};
@@ -1279,7 +1301,7 @@ namespace engine::render {
 				const MouthFootprint reach = FootprintOf(
 					mouthFrame,
 					float(lens) * WORMHOLE_AMBIENT_REACH,
-					Matrices.ViewProjection,
+					Prepared.Matrices.ViewProjection,
 					eye,
 					output.Width,
 					output.Height
@@ -1294,7 +1316,7 @@ namespace engine::render {
 				SDL_BindGPUFragmentSamplers(
 					pass, 0, ambientBindings.data(), uint32_t(ambientBindings.size())
 				);
-				SDL_PushGPUFragmentUniformData(Command, 0, &uniforms, sizeof(uniforms));
+				SDL_PushGPUFragmentUniformData(Live.Command, 0, &uniforms, sizeof(uniforms));
 				SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
 				SDL_BindGPUGraphicsPipeline(pass, State->WormholePipeline);
 			}
@@ -1303,7 +1325,7 @@ namespace engine::render {
 			if (table) {
 				SDL_SetGPUScissor(pass, &lensScissor);
 				SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), uint32_t(bindings.size()));
-				SDL_PushGPUFragmentUniformData(Command, 0, &uniforms, sizeof(uniforms));
+				SDL_PushGPUFragmentUniformData(Live.Command, 0, &uniforms, sizeof(uniforms));
 				SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
 			} else if (!drawMarched(lensScissor)) {
 				return false;
@@ -1365,7 +1387,7 @@ namespace engine::render {
 
 		core::Metrics::Count("render.wormhole.mouths", drawCount);
 		core::Metrics::Count("render.wormhole.lens_pixels", lensPixels);
-		StageHistoryWrites(context, Command);
+		StageHistoryWrites(context, Live.Command);
 		return true;
 	}
 }

@@ -289,7 +289,3 @@ body = "Close the connection, cancel pending readback tokens, drop completed bun
 [[rule]]
 title = "Saving is outside"
 body = "The binder returns owned records. The external data factory saves payloads, verifies hashes and commits the manifest last."
-
-[[planned]]
-title = "Split ViewRecording by lifetime"
-body = "ViewInput (caller data), PreparedView (camera, scene plan, targets, capture decisions) and RecordingState (command identity, pass state, history, outcome). Delete each old field as it moves. One authoritative owner per persistent resource."

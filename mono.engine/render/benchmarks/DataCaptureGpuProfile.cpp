@@ -417,7 +417,7 @@ namespace {
 			allocatedBytes += heapAfter.TotalBytes - heapBefore.TotalBytes;
 			uploadedBytes += result.UploadedBytes;
 			for (const auto &span : core::FrameGraph::Spans()) {
-				if (span.Name != "ViewRecording::Begin") continue;
+				if (span.Name != "ViewPreparation::Begin") continue;
 				beginMilliseconds += span.Milliseconds;
 				beginSelfMilliseconds += span.SelfMilliseconds;
 			}

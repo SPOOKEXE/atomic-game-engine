@@ -14,13 +14,13 @@ namespace engine::render {
 
 	bool ViewRecording::RecordNodeWeatherShadowMap(const graph::RunContext &context) {
 		if (context.Reads.size() != 2 || context.Writes.size() != 1) return false;
-		const auto &environment = CurrentLighting.EnvironmentState;
+		const auto &environment = Prepared.CurrentLighting.EnvironmentState;
 		const auto &controls = environment.Weather;
 		const float effectiveDensity =
 			environment.CloudLayer.Density * std::clamp(environment.CloudLayer.Cover, 0.0f, 1.0f);
-		auto found = State->WeatherFieldOf(Request.World, Pipeline->Name);
+		auto found = State->WeatherFieldOf(Input.World, Prepared.Pipeline->Name);
 		if (found == nullptr) return true;
-		const auto *inputs = found->InputsFor(Command);
+		const auto *inputs = found->InputsFor(Live.Command);
 		if (!State->Caps.HasCompute || !environment.HasWeatherCompute || !controls.Enabled ||
 			!controls.ShadowsEnabled || !(effectiveDensity > 0) || !inputs ||
 			inputs->Uniforms.Phase.z == UINT32_MAX || (!inputs->Stateful && found->FieldWords == 0)) {
@@ -30,15 +30,15 @@ namespace engine::render {
 		std::array<WeatherResidencyView, weather::MAXIMUM_RESIDENCY_VIEWS> views{};
 		size_t viewCount = 0;
 		for (const auto &view : State->WeatherViews)
-			if (view.World == Request.World && viewCount < views.size()) views[viewCount++] = view.Demand;
+			if (view.World == Input.World && viewCount < views.size()) views[viewCount++] = view.Demand;
 		const auto current =
 			std::find_if(views.begin(), views.begin() + viewCount, [this](const WeatherResidencyView &view) {
-				return view.View.CameraPositionMetres == Request.CameraFrame.Position;
+				return view.View.CameraPositionMetres == Input.CameraFrame.Position;
 			});
 		if (current == views.begin() + viewCount && viewCount < views.size()) {
 			WeatherResidencyView view;
-			view.View.Key = Request.TargetSlot;
-			view.View.CameraPositionMetres = Request.CameraFrame.Position;
+			view.View.Key = Input.TargetSlot;
+			view.View.CameraPositionMetres = Input.CameraFrame.Position;
 			views[viewCount++] = view;
 		}
 		const WeatherShadowPlan plan = BuildWeatherShadowPlan(
@@ -54,7 +54,7 @@ namespace engine::render {
 			found->Shadows = {};
 			return true;
 		}
-		const auto *description = Pipeline->Graph.FindResourceDesc(context.Writes.front());
+		const auto *description = Prepared.Pipeline->Graph.FindResourceDesc(context.Writes.front());
 		if (!description || description->Kind != graph::ResourceKind::Storage ||
 			description->Format != graph::ResourceFormat::RGBA16F) {
 			found->Shadows = {};
@@ -62,25 +62,27 @@ namespace engine::render {
 			return true;
 		}
 		const auto retainCompatible = [&] {
-			const auto retained =
-				State->FindGraphTarget(*Pipeline, description->Name, graph::NodeScope::World, Request.World);
+			const auto retained = State->FindGraphTarget(
+				*Prepared.Pipeline, description->Name, graph::NodeScope::World, Input.World
+			);
 			if (retained.IsValid() && retained.Texture == found->Shadows.Texture &&
 				retained.Width == plan.Resolution && retained.Height == plan.Resolution * plan.Cascades &&
-				found->Shadows.Contents.Matches(plan.Signature, Command)) {
-				StageHistoryWrites(context, Command);
+				found->Shadows.Contents.Matches(plan.Signature, Live.Command)) {
+				StageHistoryWrites(context, Live.Command);
 				return true;
 			}
 			found->Shadows = {};
 			return true;
 		};
-		const auto retained =
-			State->FindGraphTarget(*Pipeline, description->Name, graph::NodeScope::World, Request.World);
+		const auto retained = State->FindGraphTarget(
+			*Prepared.Pipeline, description->Name, graph::NodeScope::World, Input.World
+		);
 		if (retained.IsValid() && found->Shadows.Texture == retained.Texture &&
 			retained.Width == plan.Resolution && retained.Height == plan.Resolution * plan.Cascades &&
-			found->Shadows.Contents.Matches(plan.Signature, Command)) {
+			found->Shadows.Contents.Matches(plan.Signature, Live.Command)) {
 			core::Metrics::Count("render.weather.shadow_cache_hits", 1);
 			found->Shadows.Deferred = false;
-			StageHistoryWrites(context, Command);
+			StageHistoryWrites(context, Live.Command);
 			return true;
 		}
 		// A frame that made the map stale (a weather tick, the sun moving) is
@@ -99,7 +101,7 @@ namespace engine::render {
 			found->Shadows.Deferred = true;
 			found->Shadows.DeferredFrame = State->FrameCounter;
 			core::Metrics::Count("render.weather.shadow_staggered", 1);
-			StageHistoryWrites(context, Command);
+			StageHistoryWrites(context, Live.Command);
 			return true;
 		}
 		found->Shadows.Deferred = false;
@@ -115,11 +117,11 @@ namespace engine::render {
 			core::Metrics::Count("render.weather.shadow_pipeline_refusals", 1);
 			return retainCompatible();
 		}
-		State->GraphResources.WorldNames[Request.World] = Request.Source->WorldName;
+		State->GraphResources.WorldNames[Input.World] = Input.Source->WorldName;
 		const auto target = State->EnsureGraphTarget(
-			*Pipeline,
+			*Prepared.Pipeline,
 			context.Writes.front(),
-			Request.World,
+			Input.World,
 			plan.Resolution,
 			plan.Resolution * plan.Cascades,
 			true
@@ -130,7 +132,7 @@ namespace engine::render {
 		}
 		EnterNamedPass(context.Name);
 		if (!RecordWeatherShadows(
-				Command,
+				Live.Command,
 				State->WeatherShadowCompute,
 				cells,
 				pages,
@@ -146,10 +148,10 @@ namespace engine::render {
 			core::Metrics::Count("render.weather.shadow_record_refusals", 1);
 			return true;
 		}
-		found->Shadows.Stage(plan, target.Texture, Command);
+		found->Shadows.Stage(plan, target.Texture, Live.Command);
 		core::Metrics::Count("render.weather.shadow_rebuilds", 1);
 		++Result.ComputeDispatches;
-		StageHistoryWrites(context, Command);
+		StageHistoryWrites(context, Live.Command);
 		return true;
 	}
 }

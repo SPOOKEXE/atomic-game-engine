@@ -1219,7 +1219,7 @@ namespace engine::render {
 		// against the device objects `Impl` holds - so the type has to be
 		// nameable from `src/nodes/`. Naming it through one class keeps the
 		// definition private to `src/RendererState.hpp` and adds no type a
-		// consumer of this header can do anything with. `src/ViewRecording.hpp`
+		// consumer of this header can do anything with. `src/capture/ViewRecording.hpp`
 		// carries the split's argument; `docs/retired/ARCH_REVIEW.md` C2 is the finding.
 		friend class ViewRecording;
 		friend class DataFactoryHookBind;

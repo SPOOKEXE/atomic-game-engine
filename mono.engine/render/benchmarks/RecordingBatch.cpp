@@ -409,7 +409,7 @@ void main() {
 			size_t SpanCount = 0;
 		};
 		std::array spans{
-			SpanTotal{"ViewRecording::Begin", "cpu_view_begin"},
+			SpanTotal{"ViewPreparation::Begin", "cpu_view_begin"},
 			SpanTotal{"draw slots", "cpu_draw_slots"},
 			SpanTotal{"execute graph", "cpu_execute_graph"},
 			SpanTotal{"FrameBatch::plan pipelines", "cpu_pipeline_plan"},

@@ -1,107 +1,44 @@
 #pragma once
 
-// Everything one view's recording holds while the render graph walks it.
+// One view's recording: the operations its node families share, and the three
+// records they work on.
 //
-// **This is what the node handlers used to close over.** Until v0.19
-// `Renderer::RenderView` was 5,485 lines: it worked the frame out, then
-// registered two dozen node handlers as lambdas that captured its locals by
-// reference, so every pass in the engine had to be written inside that one
-// function and inside that one translation unit. The state is named here
-// instead, the handlers live in `src/nodes/` one file per node family, and the
-// `SDL_BeginGPURenderPass` calls that were inline in `RenderView` are inside a
-// family's runner where the graph can see them. `docs/retired/ARCH_REVIEW.md` C2 is the
-// finding; `D00016` is the entry.
+// `Input` is what the caller asked for and `Prepared` what was worked out
+// before the first pass. Both are const here, so a node cannot change what the
+// nodes after it were promised; what a node does write is in `Live`.
 //
-// **Named for what it is rather than `Context`.** It is the recording of one
-// view: what was asked for, what the frame worked out about it, and the device
-// objects the passes write into. A handler may read all of it and there is
-// nothing else it is allowed to see.
+// The handlers live in `src/nodes/`, one file per node family, and each opens
+// its own render passes where the graph can see them. See
+// `docs/retired/ARCH_REVIEW.md` C2 and `D00016`.
 //
 // Private, and it has to be: it names `SDL_GPURenderPass` and
 // `Renderer::Impl`, and `render/AGENTS.md` keeps both out of `include/`.
 
 #include "RenderTypes.hpp"
 #include "RendererState.hpp"
+#include "capture/PreparedView.hpp"
+#include "capture/RecordingState.hpp"
+#include "capture/ViewInput.hpp"
 #include "pipeline/ContextNodeTable.hpp"
 
 #include <engine/core/Name.hpp>
 #include <engine/core/types/CFrame.hpp>
-#include <engine/graph/EntityFlow.hpp>
-#include <engine/graph/Frustum.hpp>
 #include <engine/graph/RenderGraph.hpp>
 #include <engine/graph/Schedule.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/pipeline/GraphRunner.hpp>
-#include <engine/scene/DrawInstance.hpp>
-#include <engine/scene/cameras/SurfaceCameras.hpp>
-#include <engine/scene/content/SurfaceTable.hpp>
 
 #include <SDL3/SDL_gpu.h>
 #include <glm/mat4x4.hpp>
 
 #include <array>
-#include <chrono>
 #include <cstdint>
-#include <filesystem>
 #include <span>
-#include <unordered_map>
 #include <vector>
 
 namespace engine::render {
 	struct WeatherShadowLightingUniforms;
 	struct AtlasQuadrant;
-
-	// One prepared view, exactly as `Renderer::Render` handed it over.
-	//
-	// **A struct rather than nineteen parameters carried twice.** `RenderView`
-	// took nineteen arguments and every one of them had to be threaded into the
-	// recording as well; naming them once is what stops the two lists drifting.
-	struct ViewRequest {
-		core::CFrame CameraFrame;
-		core::CFrame VisibilityCameraFrame;
-		scene::Camera Camera;
-		std::span<const scene::DrawInstance> Instances;
-		std::span<const core::CFrame> JointFrames;
-		OverlayImage *Overlay = nullptr;
-		std::span<const SurfaceView> Surfaces;
-		FrameOverlayHook *GameInterfaceHook = nullptr;
-		FrameOverlayHook *HostOverlayHook = nullptr;
-		const SceneTarget *Target = nullptr;
-		size_t TargetSlot = 0;
-		const View *Source = nullptr;
-		std::span<const ParticleBatch> Particles;
-		std::span<const effects::RibbonVertex> RibbonVertices;
-		std::span<const effects::RibbonRun> RibbonRuns;
-		std::span<const SceneLight> Lights;
-		bool Present = false;
-		core::Name Pipeline;
-		uint64_t World = 0;
-		PresentationDamage Damage;
-	};
-
-	// A surface camera this frame accepted, with what it resolved to.
-	struct AcceptedView {
-		size_t Index = 0;
-		const SurfaceView *View = nullptr;
-
-		// **Held here rather than written straight to the slot**, because
-		// whether it may be written is not known yet. A slot's `ViewProjection`
-		// has to keep describing the camera that rendered the texture the slot
-		// holds - so a surface that turns out to be unchanged, and therefore
-		// does not re-render, must not take this frame's matrix. See the refresh
-		// decision in `ViewRecording::Begin`.
-		glm::mat4 ViewProjection{1.0f};
-
-		float ImageOpacity = 1.0f;
-
-		// What the pane puts the image through. Carried for the same reason the
-		// opacity is: it is composited with, not rendered with.
-		scene::SurfaceEffect Effect = scene::SurfaceEffect::None;
-
-		// Whether this surface renders this frame. False when its signature
-		// matches the one its texture was drawn with.
-		bool Refresh = true;
-	};
 
 	// The shadow map and the sampler that reads it, or the stand-ins bound where
 	// the real ones do not exist. The pipelines declare both slots and a draw
@@ -112,17 +49,6 @@ namespace engine::render {
 		SDL_GPUSampler *Sampler;
 	};
 
-	// Whether a view got as far as recording.
-	enum class ViewStart : uint8_t {
-		// The frame is set up and the graph may run.
-		Recording,
-
-		// Nothing to draw into, nothing allocatable, or a graph that is not
-		// installed. The command buffer has already been dealt with and the
-		// caller returns the result it holds.
-		Abandoned,
-	};
-
 	class ViewRecording {
 	  public:
 		// **The renderer's device state, nameable here because `Renderer` makes
@@ -131,26 +57,21 @@ namespace engine::render {
 		// definition in `src/RendererState.hpp` rather than in `include/`.
 		using Impl = Renderer::Impl;
 
-		// Binds a recording to the renderer it belongs to.
+		// Binds a recording to the renderer it belongs to and the view it draws.
 		//
-		// @param owner  The renderer, for `CurrentLighting`.
-		// @param state  Its device objects. Borrowed for the call.
-		// @param result What the view reports back. Written throughout.
-		ViewRecording(Renderer &owner, Impl &state, FrameResult &result)
-			: Owner(owner), State(&state), Result(result) {}
-
-		// Works the frame out: the target, the draw list, the plan, the surface
-		// and portal budgets, the uploads and the device targets every pass
-		// writes into.
-		//
-		// **Everything here used to be the first sixteen hundred lines of
-		// `RenderView`.** It is separated from the passes because it is the half
-		// that decides and they are the half that records.
-		//
-		// @param request What to draw.
-		// @return Whether the graph may run. `Abandoned` has already ended the
-		//         command buffer.
-		ViewStart Begin(const ViewRequest &request);
+		// @param owner    The renderer, for `CurrentLighting`.
+		// @param state    Its device objects. Borrowed for the call.
+		// @param result   What the view reports back. Written throughout.
+		// @param input    What was asked for. Borrowed.
+		// @param prepared What `ViewPreparation` fills in before `Finish`. Borrowed.
+		ViewRecording(
+			Renderer &owner,
+			Impl &state,
+			FrameResult &result,
+			const ViewInput &input,
+			const PreparedView &prepared
+		)
+			: Owner(owner), State(&state), Result(result), Input(input), Prepared(prepared) {}
 
 		// Runs the compiled graph over the immutable handlers, then serves the
 		// capture, the host chrome and the submit.
@@ -161,212 +82,28 @@ namespace engine::render {
 		// Borrows this view for graph execution without rebuilding handler closures.
 		NodeDispatch Dispatch();
 
-		// --- what the passes read ------------------------------------------
-
 		Renderer &Owner;
 		Impl *State = nullptr;
 		FrameResult &Result;
-		ViewRequest Request;
 
-		// The installed graph this view is drawing.
-		const Impl::InstalledPipeline *Pipeline = nullptr;
-		PassActivity Activity;
-		glm::vec4 GodRayClip{};
-		std::span<Impl::NamedTexture> ForwardedTextures;
+		// What was asked for, what was worked out, and what the passes have done.
+		const ViewInput &Input;
+		const PreparedView &Prepared;
+		RecordingState Live;
+
+		// --- what the passes call ------------------------------------------
+
 		bool IdentityWriterInactive(core::Name kind) const;
 		bool
 		ForwardImage(const graph::RunContext &context, graph::ResourceId source, graph::ResourceId target);
 		bool
 		PublishIdentity(const graph::RunContext &context, graph::ResourceId source, graph::ResourceId target);
 
-		// The buffer every pass records into, and the image it presents to.
-		SDL_GPUCommandBuffer *Command = nullptr;
-		SDL_GPUTexture *Swapchain = nullptr;
-		uint32_t Width = 0;
-		uint32_t Height = 0;
-
-		// Where the world goes. `SceneWidth`/`SceneHeight` is the rectangle the
-		// world fills; `TargetWidth`/`TargetHeight` is the attachment holding
-		// it, which is block-rounded and usually bigger. See `SCENE_TARGET_BLOCK`.
-		bool Offscreen = false;
-		uint32_t SceneWidth = 0;
-		uint32_t SceneHeight = 0;
-		uint32_t TargetWidth = 0;
-		uint32_t TargetHeight = 0;
-
-		// The camera every projection in this frame is built from.
-		// arch-waiver ecs-copy: the camera this recording was built from, held so
-		// every pass in the frame projects with the same copy.
-		scene::Camera DrawCamera;
-		scene::CameraMatrices Matrices;
-		scene::CameraMatrices BehaviourMatrices;
-		// The directional shadow fit. In a large world it is the near cascade,
-		// focused on the eye; see `graph::DirectionalShadowDomain`.
-		glm::mat4 LightViewProjection{1.0f};
-		// The whole-world far cascade, drawn into the beam atlas and read beyond
-		// the near map's edge. Only meaningful while `SunCascade` is set.
-		glm::mat4 FarLightViewProjection{1.0f};
-		bool SunCascade = false;
-		core::AABB SceneBounds;
-		core::AABB DirectionalShadowBounds;
-
-		// The draw list after `scene::KeepLoaded`.
-		std::span<const scene::DrawInstance> Instances;
-
-		// Every range the three scene passes submit. See `scene::ScenePlan`.
-		scene::ScenePlan Plan;
-		uint32_t SceneCount = 0;
-		// Whether any scene row draws a skin or authored LOD.
-		static constexpr uint8_t SCENE_ROWS_SKINNED = 1;
-		static constexpr uint8_t SCENE_ROWS_AUTHORED_LOD = 2;
-		uint8_t SceneRowFlags = 0;
-		size_t SceneOpaque = 0;
-		uint32_t SceneTransparent = 0;
-		uint32_t SceneReflected = 0;
-		uint32_t ReflectedCasters = 0;
-		uint32_t SurfaceCasters = 0;
-
-		// The camera range's own partition: plain opaque, then the mirrors, then
-		// the blended tail with its own mirrors last.
-		size_t OpaqueCount = 0;
-		uint32_t PlainOpaque = 0;
-		uint32_t SurfaceInCamera = 0;
-		uint32_t TransparentCount = 0;
-		uint32_t PlainTransparent = 0;
-		uint32_t TransparentSurfaces = 0;
-		uint32_t InstanceCount = 0;
-		uint32_t UploadCount = 0;
-		scene::SurfaceRun CameraRuns[scene::MAX_SURFACES];
-
-		bool HaveInstances = false;
-		// Successful empty G-buffer clears prove every normal has zero alpha.
-		bool EmptyGBufferNormals = false;
-		SDL_GPUTexture *EmptyHardwareDepth = nullptr;
-		SDL_GPUTexture *FarLinearDepth = nullptr;
-		SDL_GPUTexture *OpaqueSkyTexture = nullptr;
-		SDL_GPUTexture *BlackSkyLit = nullptr;
-		SDL_GPUTexture *ClearedInterfaceTexture = nullptr;
+		// Forgets what background `texture` was known to hold, as a pass writes it.
 		void InvalidateBackgroundTexture(SDL_GPUTexture *texture, core::Name writerKind = {});
-		bool HaveOverlay = false;
-		bool UploadOverlay = false;
-		bool HaveShadow = false;
-		bool OcclusionCulling = false;
 
-		// This viewport's surfaces, and not the renderer's. See
-		// `Impl::SurfaceBanks`.
-		Impl::SurfaceBank *Bank = nullptr;
-
-		AcceptedView Accepted[scene::MAX_SURFACES];
-		size_t AcceptedCount = 0;
-		bool Claimed[scene::MAX_SURFACES] = {};
-		bool WantSurface = false;
-		uint64_t SurfaceSignature = 0;
-		uint64_t ContentSignature = 0;
-		size_t RefreshCount = 0;
-		core::Vector3 SceneEye;
-		double FrameSeconds = 0.0;
-
-		// How many levels the shared capture tree may descend this frame.
-		uint32_t CaptureLevels = 0;
-
-		// Whether root captures draw into atlas cells, several to a render pass.
-		// Off while weather shows, which runs over a whole capture texture.
-		bool AtlasCaptures = false;
-
-		// The world's lighting, and the blocks the passes push from it.
-		scene::WorldLighting CurrentLighting;
-		LightUniforms SceneLights;
-		std::array<core::Name, MAX_SCENE_LIGHTS> SceneLightIds{};
-		std::array<bool, MAX_SCENE_LIGHTS> SceneLightShadows{};
-		std::array<float, MAX_SCENE_LIGHTS> SceneLightShadowNear{};
-		std::array<core::Name, 4> LocalLightCaptureIds{};
-		std::array<bool, 4> LocalLightCaptureMatched{};
-		std::array<bool, 4> LocalLightShadowCaptureAvailable{};
-		LightingUniforms Lighting;
-		FrameUniforms Frame;
-		PbrUniforms Uniforms;
-		// These describe products recorded for this view, not canonical world state.
-		bool WeatherFallbackApplied = false;
-		bool WeatherIntegrationRecorded = false;
-
-		// Lenses arrive ordered by priority. A run only combines consecutive
-		// entries with one shader, because combining the same shader across an
-		// intervening program would change the authored composition order. There
-		// can be at most one run per selected lens, so this has the exact bound of
-		// the scene snapshot and never silently drops a program.
-		inline static constexpr size_t MAX_LENS_SHADER_RUNS = scene::MAX_SCENE_SHADER_LENSES;
-		struct LensGroup {
-			core::Name Shader;
-			size_t First = 0;
-			size_t Count = 0;
-		};
-		std::array<LensPassUniforms::LensUniform, scene::MAX_SCENE_SHADER_LENSES> LensEntries{};
-		LensPassUniforms LensPassData;
-		std::array<LensGroup, MAX_LENS_SHADER_RUNS> LensGroups{};
-		size_t LensGroupCount = 0;
-
-		// The material head's targets and how big each of its images is.
-		Impl::PbrDimensions PbrDimensions;
-		Impl::PbrSlot *Pbr = nullptr;
-
-		// What the world, the window and the depth are drawn onto. Mutated as
-		// the graph proceeds: the first pass to reach a target clears it and
-		// everything after loads.
-		SDL_GPUColorTargetInfo ColourTarget{};
-		SDL_GPUColorTargetInfo WindowTarget{};
-		SDL_GPUDepthStencilTargetInfo DepthTarget{};
-		SDL_GPUTexture *ViewTarget = nullptr;
-		SDL_GPUViewport SceneViewport{};
-		SDL_Rect SceneScissor{};
-		SDL_GPUSampler *Sampler = nullptr;
-
-		// The sampler sets the shading nodes bind, built once because their
-		// contents are this frame's textures.
-		std::array<SDL_GPUTextureSamplerBinding, 1> DepthBindings{};
-		std::array<SDL_GPUTextureSamplerBinding, 7> LightingBindings{};
-
-		// The interface hooks, once each has agreed to draw. `Prepare` opens a
-		// copy pass, so it has to have run before any render pass is open.
-		bool DrawInterface = false;
-		OverlayRecordStatus SnapshotPreparationStatus = OverlayRecordStatus::Unknown;
-		OverlayRecordStatus SnapshotLayerStatus = OverlayRecordStatus::Unknown;
-		bool DrawHostOverlay = false;
-		SpatialDepthFrameKey SpatialDepth;
-		SpatialDepthFrameInfo SpatialDepthProjection;
-		bool SpatialDepthRecorded = false;
-		OverlayRecordStatus SpatialWorldStatus = OverlayRecordStatus::Unknown;
-		OverlayRecordStatus SnapshotScreenStatus = OverlayRecordStatus::Unknown;
-		bool SnapshotNodePerformed = false;
-		bool SnapshotNodeComposited = false;
-		bool SnapshotOutputValid = false;
-		SDL_GPUTexture *SnapshotNodeOutput = nullptr;
 		bool ReserveSpatialDepth();
 		bool RecordSpatialDepth(SDL_GPUTexture *source);
-
-		// The particles and ribbons packed for this frame.
-		uint32_t ParticleCount = 0;
-		uint32_t RibbonCount = 0;
-
-		// What the `capture` node claimed, served after the graph has run.
-		Impl::NamedTexture AuthoredCapture;
-		std::filesystem::path AuthoredCapturePath;
-		core::Name AuthoredCaptureNode;
-		bool AuthoredCaptureOnce = false;
-
-		// The per-node timing record. `TimingSlot` moves when a dispatch takes
-		// its own command buffer, which is why it is not const.
-		uint32_t TimingSlot = 0;
-		core::Name TimedName;
-		uint32_t OpenedMark = 0;
-		SDL_GPUCommandBuffer *TimedCommand = nullptr;
-		std::chrono::steady_clock::time_point OpenedWall;
-		bool MainGpuWorkRecorded = false;
-		bool DedicatedComputeSubmitted = false;
-		bool NodeProfileActive = false;
-		size_t DroppedNodeMarks = 0;
-		std::unordered_map<uint32_t, double> CpuNodeWall;
-
-		// --- what the passes call ------------------------------------------
 
 		// The first enabled node of a kind in the selected graph.
 		//
@@ -727,7 +464,6 @@ namespace engine::render {
 		// needs it, after `delta-upload` has landed this frame's instances. A
 		// failure leaves the atlas disabled rather than failing the node.
 		void EnsureLocalShadowAtlas();
-		bool LocalShadowAtlasRecorded = false;
 
 		// `mirror-overlay`: the panes composited back over the frame.
 		static void RegisterMirrorNodes(ContextNodeTable<ViewRecording> &nodes);
@@ -754,6 +490,8 @@ namespace engine::render {
 		static void RegisterOutputNodes(ContextNodeTable<ViewRecording> &nodes);
 
 	  private:
+		friend class ViewPreparation;
+
 		// Custom callables retain the per-view copy semantics of the mutable table.
 		// The normal built-in path leaves this vector empty and unallocated.
 		std::vector<std::pair<core::Name, NodeHandler>> CustomHandlers;
@@ -829,19 +567,9 @@ namespace engine::render {
 		bool RecordNodeWeatherShadowMap(const graph::RunContext &context);
 		bool RefuseWeather();
 		std::optional<WeatherGpuInputs> WeatherInputs();
-		// Converts the frame's draw list into device rows and stages them.
-		//
-		// **A phase of `Begin` rather than a node**, because nothing in it
-		// touches the device queue: it fills the mapped transfer buffer and
-		// builds the occlusion plan, and `RecordUploads` records their copies.
-		void PackInstances();
-
 		// Ends a view that cannot draw: the batch owner drops its downloads, and
 		// a lone view submits what it has so the buffer is not leaked.
 		void EndIncompleteView();
-
-		// Whether the frame's uploads have already been recorded.
-		bool UploadsRecorded = false;
 	};
 
 	// Copies the current recording into the render hook's owned observation

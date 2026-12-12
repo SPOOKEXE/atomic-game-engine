@@ -2,7 +2,7 @@
 // layout rows and only changed ranges are staged for upload.
 
 #include "DisplayColour.hpp"
-#include "capture/ViewRecording.hpp"
+#include "capture/ViewPreparation.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
 #include "weather/RainGpu.hpp"
 
@@ -61,33 +61,33 @@ namespace engine::render {
 	// updates stable host slots, then only changed packed rows are staged for the
 	// resident device pool. Visibility and order are a separate uint stream.
 	//
-	// **A private phase of `Begin` rather than a node**, because nothing here
+	// **A phase of `Begin` rather than a node**, because nothing here
 	// touches the device queue: the copy pass it stages for is submitted by
 	// `RecordUploads`, which is what the `delta-upload` node calls.
-	void ViewRecording::PackInstances() {
+	void ViewPreparation::PackInstances() {
 		ENGINE_PROFILE_CAT("pack instances", core::ProfileCategory::Render);
 		Impl *const State = this->State;
-		const core::CFrame &behaviourFrame = Request.VisibilityCameraFrame;
-		const uint32_t uploadCount = UploadCount;
-		const uint32_t sceneCount = SceneCount;
+		const core::CFrame &behaviourFrame = Input.VisibilityCameraFrame;
+		const uint32_t uploadCount = Prepared.UploadCount;
+		const uint32_t sceneCount = Prepared.SceneCount;
 		const uint32_t cameraBase = sceneCount;
-		const uint32_t plainOpaque = PlainOpaque;
-		const bool occlusionCulling = OcclusionCulling;
-		bool &haveInstances = HaveInstances;
-		Impl::SceneSlot &target = State->SlotAt(Request.TargetSlot);
+		const uint32_t plainOpaque = Prepared.PlainOpaque;
+		const bool occlusionCulling = Prepared.OcclusionCulling;
+		bool &haveInstances = Prepared.HaveInstances;
+		Impl::SceneSlot &target = State->SlotAt(Input.TargetSlot);
 		// Resident rows belong to the store they came from. A Play client view
 		// shares its authority's content identity, but its rows are keyed by its
 		// own world, and sharing one residency made each view release the
 		// other's rows and upload them again.
-		const bool ownStore = Request.Source->ParticleWorldName.IsValid();
+		const bool ownStore = Input.Source->ParticleWorldName.IsValid();
 		Impl::InstanceWorld &residentWorld = State->InstanceWorldFor(
-			ownStore ? Request.Source->ParticleWorld : Request.Source->World,
-			ownStore ? Request.Source->ParticleWorldName : Request.Source->WorldName
+			ownStore ? Input.Source->ParticleWorld : Input.Source->World,
+			ownStore ? Input.Source->ParticleWorldName : Input.Source->WorldName
 		);
 		State->ActiveInstanceWorld = &residentWorld;
 		State->ActiveRain = nullptr;
 		if (State->Rain)
-			if (const auto rain = State->Rain->Worlds.find(Request.World); rain != State->Rain->Worlds.end())
+			if (const auto rain = State->Rain->Worlds.find(Input.World); rain != State->Rain->Worlds.end())
 				State->ActiveRain = &rain->second;
 		InstanceResidency &residency = residentWorld.Instances;
 		{
@@ -146,56 +146,55 @@ namespace engine::render {
 			}
 			if (haveOwnSources) target.InstanceSourcesGeneration = residency.Generation();
 		}
-		const bool rebuildOwnSources = Request.Damage.Objects || !haveOwnSources;
+		const bool rebuildOwnSources = Prepared.Damage.Objects || !haveOwnSources;
 		bool sourceOrderRetained = false;
 		if (!haveOwnSources) {
 			target.InstanceSources.resize(sceneCount);
 			target.InstanceSourcesReady = false;
 		}
 
-		const core::Name viewWorld = Request.Source->WorldName;
-		const auto writeMetadata = [&](uint32_t drawSlot,
-									   const scene::DrawInstance &instance,
-									   const MeshEntry *mesh) {
-			State->SlotMesh[drawSlot] = mesh;
-			State->SlotTexture[drawSlot] = instance.Texture;
-			State->SlotContentOwner[drawSlot] = Request.Source->ContentOwnerOf(instance.SourceWorld);
-			State->SlotShaderOwner[drawSlot] = State->ShaderOwnerOf(*Request.Source, instance.SourceWorld);
-			State->SlotImageGraphWorld[drawSlot] =
-				instance.SourceWorld.IsValid() ? instance.SourceWorld : viewWorld;
-			State->SlotImageGraphFallbackWorld[drawSlot] = viewWorld;
-			State->SlotNormalMap[drawSlot] = instance.NormalMap;
-			State->SlotRoughnessMap[drawSlot] = instance.RoughnessMap;
-			State->SlotOcclusionMap[drawSlot] = instance.OcclusionMap;
-			State->SlotHeightMap[drawSlot] = instance.HeightMap;
-			State->SlotMetalnessMap[drawSlot] = instance.MetalnessMap;
-			State->SlotEmissiveMap[drawSlot] = instance.EmissiveMap;
-			State->SlotPackedPbrMap[drawSlot] = instance.PackedPbrMap;
-			State->SlotSpecularFactor[drawSlot] = instance.SpecularFactor;
-			State->SlotTransmissionFactor[drawSlot] = instance.TransmissionFactor;
-			State->SlotIndexOfRefraction[drawSlot] = instance.IndexOfRefraction;
-			State->SlotThickness[drawSlot] = instance.Thickness;
-			State->SlotMaterialTexture0[drawSlot] = instance.MaterialTexture0;
-			State->SlotMaterialTexture1[drawSlot] = instance.MaterialTexture1;
-			auto &materialValues = State->SlotMaterialValues[drawSlot];
-			std::copy(
-				std::begin(instance.MaterialParameters),
-				std::end(instance.MaterialParameters),
-				std::begin(materialValues.Values)
-			);
-			materialValues.Mask = instance.MaterialParameterMask;
-			State->SlotPackedPbrChannels[drawSlot] = glm::vec4{
-				static_cast<float>(instance.RoughnessChannel),
-				static_cast<float>(instance.OcclusionChannel),
-				static_cast<float>(instance.HeightChannel),
-				static_cast<float>(instance.MetalnessChannel),
+		const core::Name viewWorld = Input.Source->WorldName;
+		const auto writeMetadata =
+			[&](uint32_t drawSlot, const scene::DrawInstance &instance, const MeshEntry *mesh) {
+				State->SlotMesh[drawSlot] = mesh;
+				State->SlotTexture[drawSlot] = instance.Texture;
+				State->SlotContentOwner[drawSlot] = Input.Source->ContentOwnerOf(instance.SourceWorld);
+				State->SlotShaderOwner[drawSlot] = State->ShaderOwnerOf(*Input.Source, instance.SourceWorld);
+				State->SlotImageGraphWorld[drawSlot] =
+					instance.SourceWorld.IsValid() ? instance.SourceWorld : viewWorld;
+				State->SlotImageGraphFallbackWorld[drawSlot] = viewWorld;
+				State->SlotNormalMap[drawSlot] = instance.NormalMap;
+				State->SlotRoughnessMap[drawSlot] = instance.RoughnessMap;
+				State->SlotOcclusionMap[drawSlot] = instance.OcclusionMap;
+				State->SlotHeightMap[drawSlot] = instance.HeightMap;
+				State->SlotMetalnessMap[drawSlot] = instance.MetalnessMap;
+				State->SlotEmissiveMap[drawSlot] = instance.EmissiveMap;
+				State->SlotPackedPbrMap[drawSlot] = instance.PackedPbrMap;
+				State->SlotSpecularFactor[drawSlot] = instance.SpecularFactor;
+				State->SlotTransmissionFactor[drawSlot] = instance.TransmissionFactor;
+				State->SlotIndexOfRefraction[drawSlot] = instance.IndexOfRefraction;
+				State->SlotThickness[drawSlot] = instance.Thickness;
+				State->SlotMaterialTexture0[drawSlot] = instance.MaterialTexture0;
+				State->SlotMaterialTexture1[drawSlot] = instance.MaterialTexture1;
+				auto &materialValues = State->SlotMaterialValues[drawSlot];
+				std::copy(
+					std::begin(instance.MaterialParameters),
+					std::end(instance.MaterialParameters),
+					std::begin(materialValues.Values)
+				);
+				materialValues.Mask = instance.MaterialParameterMask;
+				State->SlotPackedPbrChannels[drawSlot] = glm::vec4{
+					static_cast<float>(instance.RoughnessChannel),
+					static_cast<float>(instance.OcclusionChannel),
+					static_cast<float>(instance.HeightChannel),
+					static_cast<float>(instance.MetalnessChannel),
+				};
+				State->SlotResample[drawSlot] = instance.Resample;
+				State->SlotShadowDetail[drawSlot] = instance.Alpha != scene::AlphaMode::Opaque;
+				State->SlotTwoSided[drawSlot] = instance.Surface >= 0;
+				State->SlotShader[drawSlot] = instance.Shader;
+				State->SlotTags[drawSlot] = instance.TagMask;
 			};
-			State->SlotResample[drawSlot] = instance.Resample;
-			State->SlotShadowDetail[drawSlot] = instance.Alpha != scene::AlphaMode::Opaque;
-			State->SlotTwoSided[drawSlot] = instance.Surface >= 0;
-			State->SlotShader[drawSlot] = instance.Shader;
-			State->SlotTags[drawSlot] = instance.TagMask;
-		};
 		const auto probe = [&](uint32_t drawSlot,
 							   const scene::DrawInstance &instance,
 							   uint32_t fallback,
@@ -204,7 +203,7 @@ namespace engine::render {
 				instance.Mesh,
 				State->ViewMeshOwner(
 					instance.Mesh,
-					Request.Source->ContentOwnerOf(instance.SourceWorld),
+					Input.Source->ContentOwnerOf(instance.SourceWorld),
 					instance.SourceWorld.IsValid() ? instance.SourceWorld : viewWorld
 				)
 			);
@@ -262,7 +261,7 @@ namespace engine::render {
 				}
 				if (!rebuildOwnSources) {
 					const bool metadataRetained =
-						State->PackedMetadataTarget == Request.TargetSlot && sourceOrderRetained;
+						State->PackedMetadataTarget == Input.TargetSlot && sourceOrderRetained;
 					if (!metadataRetained) {
 						ENGINE_PROFILE_CAT("resident.scene.reuse copy", core::ProfileCategory::Render);
 						for (uint32_t index = 0; index < State->SceneOrder.size(); index++) {
@@ -409,7 +408,7 @@ namespace engine::render {
 					ENGINE_PROFILE_CAT("resident.scene.order store", core::ProfileCategory::Render);
 					target.InstanceSourceOrder.assign(State->SceneOrder.begin(), State->SceneOrder.end());
 				}
-				State->PackedMetadataTarget = Request.TargetSlot;
+				State->PackedMetadataTarget = Input.TargetSlot;
 			}
 			{
 				ENGINE_PROFILE_CAT("resident.camera", core::ProfileCategory::Render);
@@ -473,7 +472,7 @@ namespace engine::render {
 			}
 		}
 
-		if ((SceneRowFlags & SCENE_ROWS_AUTHORED_LOD) != 0) {
+		if ((Prepared.SceneRowFlags & Prepared.SCENE_ROWS_AUTHORED_LOD) != 0) {
 			ENGINE_PROFILE_CAT("build authored lod", core::ProfileCategory::Render);
 			const auto instanceAt = [&](uint32_t slot) -> const scene::DrawInstance & {
 				return State->SceneInstances
@@ -700,7 +699,7 @@ namespace engine::render {
 			};
 			// With no skinned row and no deformed part every offset stays empty,
 			// which its own signature seed says without walking the slots.
-			const bool anySkin = (SceneRowFlags & SCENE_ROWS_SKINNED) != 0 ||
+			const bool anySkin = (Prepared.SceneRowFlags & Prepared.SCENE_ROWS_SKINNED) != 0 ||
 								 (State->MeshDeform && State->MeshDeform->HasDeformed());
 			uint64_t skinOffsetSignature = scene::MixSignature(2, target.SkinOffsets.size());
 			if (anySkin) {

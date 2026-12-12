@@ -163,11 +163,11 @@ namespace engine::render {
 	};
 
 	bool ViewRecording::RecordNodeAdornments(const graph::RunContext &context) {
-		const AdornmentGeometry *const geometry = Request.Source->Adornments;
+		const AdornmentGeometry *const geometry = Input.Source->Adornments;
 		if (context.Reads.empty() || context.Writes.empty()) return false;
 		const Impl::NamedTexture target = GraphTexture(context.Writes.front(), context, true);
 		// The display image passes through, drawn on or not.
-		SnapshotNodeOutput = target.Texture;
+		Live.SnapshotNodeOutput = target.Texture;
 		if (geometry == nullptr || geometry->Empty()) return true;
 		if (!target.IsValid()) return false;
 
@@ -177,13 +177,13 @@ namespace engine::render {
 		}
 		AdornmentResources &resources = *State->Adornments;
 		SDL_GPUGraphicsPipeline *const pipeline = resources.PipelineFor(*State, target.Format);
-		SDL_GPUSampler *const sampler = State->OverlaySampler != nullptr ? State->OverlaySampler : Sampler;
+		SDL_GPUSampler *const sampler = State->OverlaySampler != nullptr ? State->OverlaySampler : Live.Sampler;
 		if (pipeline == nullptr || sampler == nullptr) return true;
-		if (resources.Slots.size() <= Request.TargetSlot) resources.Slots.resize(Request.TargetSlot + 1);
-		AdornmentResources::Slot &slot = resources.Slots[Request.TargetSlot];
+		if (resources.Slots.size() <= Input.TargetSlot) resources.Slots.resize(Input.TargetSlot + 1);
+		AdornmentResources::Slot &slot = resources.Slots[Input.TargetSlot];
 
 		EnterNamedPass(context.Name);
-		const std::optional<uint32_t> uploaded = resources.Upload(Command, slot, *geometry);
+		const std::optional<uint32_t> uploaded = resources.Upload(Live.Command, slot, *geometry);
 		if (!uploaded) {
 			ENGINE_ERROR("adornments: upload failed: {}", SDL_GetError());
 			return false;
@@ -196,10 +196,10 @@ namespace engine::render {
 			context.Reads.size() > 1 ? GraphTexture(context.Reads[1], context, false) : Impl::NamedTexture{};
 		const float width = static_cast<float>(target.Width);
 		const float height = static_cast<float>(target.Height);
-		const core::Vector3 eye = Request.CameraFrame.Position;
+		const core::Vector3 eye = Input.CameraFrame.Position;
 		const AdornmentFrame frame{
-			Matrices.ViewProjection,
-			glm::vec4{eye.X, eye.Y, eye.Z, 2.0f / (height * std::abs(Matrices.Projection[1][1]))},
+			Prepared.Matrices.ViewProjection,
+			glm::vec4{eye.X, eye.Y, eye.Z, 2.0f / (height * std::abs(Prepared.Matrices.Projection[1][1]))},
 		};
 		AdornmentPass pass{glm::vec4{0.0f}};
 		if (depth.IsValid())
@@ -211,7 +211,7 @@ namespace engine::render {
 		colour.texture = target.Texture;
 		colour.load_op = SDL_GPU_LOADOP_LOAD;
 		colour.store_op = SDL_GPU_STOREOP_STORE;
-		SDL_GPURenderPass *const opened = SDL_BeginGPURenderPass(Command, &colour, 1, nullptr);
+		SDL_GPURenderPass *const opened = SDL_BeginGPURenderPass(Live.Command, &colour, 1, nullptr);
 		if (opened == nullptr) return false;
 		const SDL_GPUViewport viewport{0.0f, 0.0f, width, height, 0.0f, 1.0f};
 		const SDL_Rect scissor{0, 0, static_cast<int>(target.Width), static_cast<int>(target.Height)};
@@ -223,8 +223,8 @@ namespace engine::render {
 			depth.IsValid() ? depth.Texture : State->FallbackTexture, sampler
 		};
 		SDL_BindGPUFragmentSamplers(opened, 0, &binding, 1);
-		SDL_PushGPUVertexUniformData(Command, 0, &frame, sizeof(frame));
-		SDL_PushGPUFragmentUniformData(Command, 0, &pass, sizeof(pass));
+		SDL_PushGPUVertexUniformData(Live.Command, 0, &frame, sizeof(frame));
+		SDL_PushGPUFragmentUniformData(Live.Command, 0, &pass, sizeof(pass));
 		SDL_DrawGPUPrimitives(opened, 6, slot.Count, 0, 0);
 		SDL_EndGPURenderPass(opened);
 		Result.DrawCalls++;

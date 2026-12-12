@@ -181,7 +181,7 @@ namespace engine::render {
 	bool ViewRecording::RecordScreenSpaceReflections(core::Name name) {
 		const scene::ScreenSpaceReflectionsQuality quality = State->ScreenSpaceReflections;
 		if (quality == scene::ScreenSpaceReflectionsQuality::Off || !State->Caps.HasCompute ||
-			Pbr == nullptr || Pbr->LinearDepth == nullptr || Pbr->Lit == nullptr)
+			Prepared.Pbr == nullptr || Prepared.Pbr->LinearDepth == nullptr || Prepared.Pbr->Lit == nullptr)
 			return true;
 		ENGINE_PROFILE_CAT("screen-space reflections", core::ProfileCategory::Render);
 		if (!State->Reflections) {
@@ -190,8 +190,10 @@ namespace engine::render {
 		}
 		ReflectionResources &reflections = *State->Reflections;
 		if (!reflections.EnsurePipelines(*State)) return true;
-		const uint32_t width = PbrDimensions.LinearWidth, height = PbrDimensions.LinearHeight;
-		const uint32_t litWidth = PbrDimensions.LitWidth, litHeight = PbrDimensions.LitHeight;
+		const uint32_t width = Prepared.PbrDimensions.LinearWidth,
+					   height = Prepared.PbrDimensions.LinearHeight;
+		const uint32_t litWidth = Prepared.PbrDimensions.LitWidth,
+					   litHeight = Prepared.PbrDimensions.LitHeight;
 		if (width == 0 || height == 0 || litWidth == 0 || litHeight == 0) return true;
 		const uint32_t divisor = quality == scene::ScreenSpaceReflectionsQuality::Half ? 2u : 1u;
 		const uint32_t traceWidth = std::max(litWidth / divisor, 1u),
@@ -211,11 +213,11 @@ namespace engine::render {
 			const SDL_GPUStorageTextureReadWriteBinding destination{
 				reflections.Levels[level], 0, 0, true, 0, 0, 0
 			};
-			SDL_GPUComputePass *pass = SDL_BeginGPUComputePass(Command, &destination, 1, nullptr, 0);
+			SDL_GPUComputePass *pass = SDL_BeginGPUComputePass(Live.Command, &destination, 1, nullptr, 0);
 			if (pass == nullptr) return false;
 			SDL_BindGPUComputePipeline(pass, level == 0 ? reflections.Seed : reflections.Reduce);
 			const SDL_GPUTextureSamplerBinding source{
-				level == 0 ? Pbr->LinearDepth : reflections.Levels[level - 1], nearest
+				level == 0 ? Prepared.Pbr->LinearDepth : reflections.Levels[level - 1], nearest
 			};
 			SDL_BindGPUComputeSamplers(pass, 0, &source, 1);
 			const int32_t sizes[8] = {
@@ -228,14 +230,14 @@ namespace engine::render {
 				0,
 				0,
 			};
-			SDL_PushGPUComputeUniformData(Command, 0, sizes, sizeof(sizes));
+			SDL_PushGPUComputeUniformData(Live.Command, 0, sizes, sizeof(sizes));
 			SDL_DispatchGPUCompute(pass, (destinationWidth + 7) / 8, (destinationHeight + 7) / 8, 1);
 			SDL_EndGPUComputePass(pass);
 			sourceWidth = destinationWidth;
 			sourceHeight = destinationHeight;
 		}
 		{
-			SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(Command);
+			SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(Live.Command);
 			uint32_t levelWidth = width, levelHeight = height;
 			for (uint32_t level = 0; level < reflections.LevelCount; ++level) {
 				const SDL_GPUTextureLocation from{reflections.Levels[level], 0, 0, 0, 0, 0};
@@ -249,26 +251,35 @@ namespace engine::render {
 
 		// The trace.
 		const Impl::NamedTexture environment = State->FindGraphTarget(
-			*Pipeline, core::Name("environment-clouds"), graph::NodeScope::World, Request.World
+			*Prepared.Pipeline, core::Name("environment-clouds"), graph::NodeScope::World, Input.World
 		);
 		const RainWorld *rain = State->ActiveRain;
 		const bool rainMap = rain != nullptr && rain->Valid && rain->Depth != nullptr;
 		TraceUniforms trace;
-		trace.ViewProjection = Matrices.ViewProjection;
-		trace.InverseViewProjection = Uniforms.InverseViewProjection;
-		trace.CameraDepth = Uniforms.CameraDepth;
-		trace.Eye = glm::vec4{Uniforms.Eye.x, Uniforms.Eye.y, Uniforms.Eye.z, Uniforms.Planes.y};
+		trace.ViewProjection = Prepared.Matrices.ViewProjection;
+		trace.InverseViewProjection = Prepared.Uniforms.InverseViewProjection;
+		trace.CameraDepth = Prepared.Uniforms.CameraDepth;
+		trace.Eye = glm::vec4{
+			Prepared.Uniforms.Eye.x,
+			Prepared.Uniforms.Eye.y,
+			Prepared.Uniforms.Eye.z,
+			Prepared.Uniforms.Planes.y
+		};
 		trace.Target = glm::vec4{
 			float(traceWidth), float(traceHeight), 1.0f / float(traceWidth), 1.0f / float(traceHeight)
 		};
-		trace.Geometry =
-			glm::vec4{Uniforms.Target.z, Uniforms.Target.w, float(reflections.LevelCount), REFLECTION_STEPS};
+		trace.Geometry = glm::vec4{
+			Prepared.Uniforms.Target.z,
+			Prepared.Uniforms.Target.w,
+			float(reflections.LevelCount),
+			REFLECTION_STEPS
+		};
 		trace.Pyramid = glm::vec4{float(width), float(height), 0.0f, 0.0f};
 		trace.Options = glm::vec4{
 			REFLECTION_ROUGHNESS_CUTOFF,
 			REFLECTION_THICKNESS,
 			environment.IsValid() ? 1.0f : 0.0f,
-			Uniforms.Planes.x
+			Prepared.Uniforms.Planes.x
 		};
 		if (rainMap) {
 			trace.RainMap = rain->Rows;
@@ -277,22 +288,22 @@ namespace engine::render {
 		}
 		{
 			const SDL_GPUStorageTextureReadWriteBinding output{reflections.Reflection, 0, 0, true, 0, 0, 0};
-			SDL_GPUComputePass *pass = SDL_BeginGPUComputePass(Command, &output, 1, nullptr, 0);
+			SDL_GPUComputePass *pass = SDL_BeginGPUComputePass(Live.Command, &output, 1, nullptr, 0);
 			if (pass == nullptr) return false;
 			SDL_BindGPUComputePipeline(pass, reflections.Trace);
 			SDL_GPUSampler *const linear = State->Textures.Sampler();
 			const std::array<SDL_GPUTextureSamplerBinding, 6> samplers{
-				SDL_GPUTextureSamplerBinding{Pbr->Lit, linear},
+				SDL_GPUTextureSamplerBinding{Prepared.Pbr->Lit, linear},
 				SDL_GPUTextureSamplerBinding{reflections.Pyramid, nearest},
-				SDL_GPUTextureSamplerBinding{Pbr->Normal, nearest},
-				SDL_GPUTextureSamplerBinding{Pbr->Material, nearest},
+				SDL_GPUTextureSamplerBinding{Prepared.Pbr->Normal, nearest},
+				SDL_GPUTextureSamplerBinding{Prepared.Pbr->Material, nearest},
 				SDL_GPUTextureSamplerBinding{
 					environment.IsValid() ? environment.Texture : State->FallbackTexture, linear
 				},
 				SDL_GPUTextureSamplerBinding{rainMap ? rain->Depth : State->FallbackTexture, linear},
 			};
 			SDL_BindGPUComputeSamplers(pass, 0, samplers.data(), static_cast<uint32_t>(samplers.size()));
-			SDL_PushGPUComputeUniformData(Command, 0, &trace, sizeof(trace));
+			SDL_PushGPUComputeUniformData(Live.Command, 0, &trace, sizeof(trace));
 			SDL_DispatchGPUCompute(pass, (traceWidth + 7) / 8, (traceHeight + 7) / 8, 1);
 			SDL_EndGPUComputePass(pass);
 			Result.ComputeDispatches += reflections.LevelCount + 1;
@@ -300,27 +311,27 @@ namespace engine::render {
 
 		// Over the lit image.
 		CompositeUniforms composite;
-		composite.InverseViewProjection = Uniforms.InverseViewProjection;
-		composite.CameraDepth = Uniforms.CameraDepth;
+		composite.InverseViewProjection = Prepared.Uniforms.InverseViewProjection;
+		composite.CameraDepth = Prepared.Uniforms.CameraDepth;
 		composite.Eye = trace.Eye;
 		composite.Geometry = trace.Geometry;
 		SDL_GPUColorTargetInfo target{};
-		target.texture = Pbr->Lit;
+		target.texture = Prepared.Pbr->Lit;
 		target.load_op = SDL_GPU_LOADOP_LOAD;
 		target.store_op = SDL_GPU_STOREOP_STORE;
-		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Command, &target, 1, nullptr);
+		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Live.Command, &target, 1, nullptr);
 		if (pass == nullptr) return false;
 		SDL_BindGPUGraphicsPipeline(pass, reflections.Composite);
 		SDL_GPUSampler *const linear = State->Textures.Sampler();
 		const std::array<SDL_GPUTextureSamplerBinding, 5> samplers{
 			SDL_GPUTextureSamplerBinding{reflections.Reflection, linear},
-			SDL_GPUTextureSamplerBinding{Pbr->Normal, nearest},
-			SDL_GPUTextureSamplerBinding{Pbr->Material, nearest},
-			SDL_GPUTextureSamplerBinding{Pbr->Albedo, nearest},
-			SDL_GPUTextureSamplerBinding{Pbr->LinearDepth, nearest},
+			SDL_GPUTextureSamplerBinding{Prepared.Pbr->Normal, nearest},
+			SDL_GPUTextureSamplerBinding{Prepared.Pbr->Material, nearest},
+			SDL_GPUTextureSamplerBinding{Prepared.Pbr->Albedo, nearest},
+			SDL_GPUTextureSamplerBinding{Prepared.Pbr->LinearDepth, nearest},
 		};
 		SDL_BindGPUFragmentSamplers(pass, 0, samplers.data(), static_cast<uint32_t>(samplers.size()));
-		SDL_PushGPUFragmentUniformData(Command, 0, &composite, sizeof(composite));
+		SDL_PushGPUFragmentUniformData(Live.Command, 0, &composite, sizeof(composite));
 		const SDL_GPUViewport viewport{0, 0, float(litWidth), float(litHeight), 0, 1};
 		SDL_SetGPUViewport(pass, &viewport);
 		SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);

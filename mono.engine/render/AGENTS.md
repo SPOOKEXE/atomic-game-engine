@@ -327,22 +327,27 @@ frame graph.
 |---|---|
 | `src/RendererState.hpp` | `Renderer::Impl` - every device object the module owns |
 | `src/RenderTypes.hpp` | the GPU layouts and the frame-wide constants |
-| `src/ViewRecording.hpp` | what one view's recording holds, and the operations every family shares |
-| `src/ViewRecording.cpp` | `Begin`, which works the frame out, and `Finish`, which runs the graph and submits |
+| `src/capture/ViewInput.hpp` | what the caller asked one view for |
+| `src/capture/PreparedView.hpp` | what is worked out before the first pass; const to every node |
+| `src/capture/RecordingState.hpp` | what the passes write: the command, the open timing span, target load state, outcomes |
+| `src/capture/ViewRecording.hpp` | the class holding the three as `Input`, `Prepared` and `Live`, and the operations every family shares |
+| `src/capture/ViewPreparation.hpp`, `ViewRecording.cpp`, `ViewRecordingPack.cpp` | the phases that fill a `PreparedView`, and its only writer |
+| `src/capture/ViewRecordingFinish.cpp` | `Finish`, which runs the graph and submits |
 | `src/ScenePasses.cpp` | `OpenScenePass`, `DrawWorldInto`, `Fullscreen`, `DrawImage` and the rest of the shared recording |
 | `src/nodes/*.cpp` | one file per node family, each registering its own runners |
 
-**`ViewRecording` is what the handlers used to close over, and naming it is the
-whole trick.** A handler needed `openScenePass`, so it had to be written in the
-same function as it; the state is a type now, the shared operations are its
-members, and a family is a file. `Renderer` makes it a friend so that
-`Renderer::Impl` stays private to `src/` - nothing about the split reaches
-`include/`.
+**`ViewRecording` is the state a handler would otherwise close over.** The
+shared operations are its members and a family is a file. `Renderer` makes it a
+friend so that `Renderer::Impl` stays private to `src/` - nothing about the
+split reaches `include/`.
 
-**Its members are not published from locals, they *are* the locals.** `Begin`
-binds a reference per name and writes through it, and each handler binds the
-same names back the other way. A value the passes read a thousand lines from
-where it was decided therefore has one home rather than two that can drift.
+**A value has one owner, picked by who may write it.** `ViewInput` is the
+caller's and nothing writes it. `PreparedView` is written by `ViewPreparation`
+alone: a node reads `Prepared.X` through a const reference, so one node cannot
+change what the nodes after it were promised. A value a node does write, or one
+that moves as the graph runs, goes in `RecordingState`. A new field goes in the
+first of the three that its writers allow, and is named through its owner at
+each use rather than through a local alias or a forwarding accessor.
 
 **It is also why this module is no longer slow to build.** One 13,680-line
 translation unit cannot be split across cores, so the whole module waited on one

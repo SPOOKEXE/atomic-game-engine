@@ -63,8 +63,8 @@ namespace engine::render {
 		const bool programs = State->WeatherClockCompute && State->WeatherFieldCompute &&
 							  State->WeatherSummaryCompute && State->WeatherRaysCompute &&
 							  State->WeatherTemporalCompute && State->WeatherReconstructCompute;
-		const auto &environment = CurrentLighting.EnvironmentState;
-		return WeatherVolumeGraphAvailable(Pipeline->Graph, State->Caps.HasCompute, programs) &&
+		const auto &environment = Prepared.CurrentLighting.EnvironmentState;
+		return WeatherVolumeGraphAvailable(Prepared.Pipeline->Graph, State->Caps.HasCompute, programs) &&
 			   scene::ValidWeatherCompute(environment.Weather) &&
 			   (environment.Weather.Mode != scene::WeatherMode::Stateful || State->WeatherEvolutionCompute);
 	}
@@ -154,15 +154,15 @@ namespace engine::render {
 		if (!State->WeatherFallbackPipeline || !source.IsValid() || !depth.IsValid() || !target.IsValid() ||
 			source.Texture == target.Texture)
 			return false;
-		const auto &lighting = captureLighting ? *captureLighting : CurrentLighting;
+		const auto &lighting = captureLighting ? *captureLighting : Prepared.CurrentLighting;
 		const auto &textures = lighting.EnvironmentState.Textures;
 		const std::array names{
 			textures.Front, textures.Back, textures.Left, textures.Right, textures.Up, textures.Down
 		};
 		std::array<SDL_GPUTextureSamplerBinding, 9> bindings{};
-		bindings[0] = {source.Texture, Sampler};
-		bindings[1] = {depth.Texture, Sampler};
-		bindings[2] = {environment.IsValid() ? environment.Texture : State->Textures.Missing(), Sampler};
+		bindings[0] = {source.Texture, Live.Sampler};
+		bindings[1] = {depth.Texture, Live.Sampler};
+		bindings[2] = {environment.IsValid() ? environment.Texture : State->Textures.Missing(), Live.Sampler};
 		uint32_t faceMask = 0;
 		for (size_t index = 0; index < names.size(); ++index) {
 			const auto owner = State->TextureContentOwnerWithFallback(
@@ -173,7 +173,7 @@ namespace engine::render {
 			);
 			auto *texture = State->Textures.Find(names[index], owner);
 			if (texture && names[index].IsValid()) faceMask |= 1u << index;
-			bindings[index + 3] = {texture ? texture : State->Textures.Missing(), Sampler};
+			bindings[index + 3] = {texture ? texture : State->Textures.Missing(), Live.Sampler};
 		}
 		auto fallback =
 			WeatherFallbackOf(lighting, environment.IsValid(), drawSky, drawClouds, linearDepth, faceMask);
@@ -185,7 +185,7 @@ namespace engine::render {
 		colour.load_op = SDL_GPU_LOADOP_DONT_CARE;
 		colour.store_op = SDL_GPU_STOREOP_STORE;
 		colour.cycle = true;
-		auto *pass = SDL_BeginGPURenderPass(Command, &colour, 1, nullptr);
+		auto *pass = SDL_BeginGPURenderPass(Live.Command, &colour, 1, nullptr);
 		if (!pass) return false;
 		// A cloud with a `Content` hook draws its fallback through that shader.
 		const auto *content =
@@ -196,9 +196,9 @@ namespace engine::render {
 																	  : State->WeatherFallbackPipeline
 		);
 		SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), static_cast<uint32_t>(bindings.size()));
-		const auto &passUniforms = captureUniforms ? *captureUniforms : Uniforms;
-		SDL_PushGPUFragmentUniformData(Command, 0, &passUniforms, sizeof(passUniforms));
-		SDL_PushGPUFragmentUniformData(Command, 1, &fallback, sizeof(fallback));
+		const auto &passUniforms = captureUniforms ? *captureUniforms : Prepared.Uniforms;
+		SDL_PushGPUFragmentUniformData(Live.Command, 0, &passUniforms, sizeof(passUniforms));
+		SDL_PushGPUFragmentUniformData(Live.Command, 1, &fallback, sizeof(fallback));
 		const SDL_GPUViewport viewport{0, 0, float(target.Width), float(target.Height), 0, 1};
 		const SDL_Rect scissor{0, 0, int(target.Width), int(target.Height)};
 		SDL_SetGPUViewport(pass, &viewport);
@@ -207,7 +207,7 @@ namespace engine::render {
 		SDL_EndGPURenderPass(pass);
 		++Result.DrawCalls;
 		core::Metrics::Count("render.weather.fragment_fallbacks", 1);
-		StageHistoryWrites(context, Command);
+		StageHistoryWrites(context, Live.Command);
 		return true;
 	}
 }

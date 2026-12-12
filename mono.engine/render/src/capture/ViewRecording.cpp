@@ -1,22 +1,13 @@
-// What one view works out before any pass records. `ViewRecordingPack.cpp`
-// packs its instances and `ViewRecordingFinish.cpp` holds what it does once
-// every pass has recorded.
+// What one view works out before any pass records: where the world goes, what
+// survives culling, which mirrors are worth drawing, and how big every image
+// is. `ViewRecordingPack.cpp` packs its instances and `ViewRecordingFinish.cpp`
+// holds what happens once every pass has recorded.
 //
-// **`Begin` is the first sixteen hundred lines of what `Renderer::RenderView`
-// used to be**, and it is separated from the node families because it is the
-// half that decides where the world goes, what survives culling, which mirrors
-// and holes are worth drawing, and how big every image is - while they are the
-// half that records. `Finish` is the other end: the compiled graph runs, the
-// capture is served, the host chrome goes on, and the buffers are submitted.
-//
-// The declarations in `Begin` write straight into the recording's own members
-// rather than into locals that are copied out afterwards. A second copy is a
-// second thing to forget, and the passes read these values a thousand lines
-// away from where they were decided.
-
-#include "capture/ViewRecording.hpp"
+// Each phase writes straight into `PreparedView`, so there is no second copy of
+// a value to forget to publish.
 
 #include "DisplayColour.hpp"
+#include "capture/ViewPreparation.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "portal/WormholeLens.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
@@ -64,17 +55,25 @@ namespace engine::render {
 					instance.SkinFirst = 0;
 					instance.SkinCount = 0;
 				} else {
-					flags |= ViewRecording::SCENE_ROWS_SKINNED;
+					flags |= PreparedView::SCENE_ROWS_SKINNED;
 				}
 				if (instance.LodStrategyMode != scene::LodStrategy::None && instance.LodLevels >= 2)
-					flags |= ViewRecording::SCENE_ROWS_AUTHORED_LOD;
+					flags |= PreparedView::SCENE_ROWS_AUTHORED_LOD;
 			}
 			return flags;
+		}
+
+		// Whether a row belongs to the body the eye sits in, which its own view
+		// neither draws nor lets cast.
+		bool IsEyeBody(const View &source, const scene::DrawInstance &row) {
+			const bool ownWorld = !row.SourceWorld.IsValid() || row.SourceWorld == source.WorldName;
+			return source.EyeRig != 0 && ownWorld && row.Variant == 0 &&
+				   (row.Rig == source.EyeRig || row.Source == source.EyeRig);
 		}
 	}
 
 	bool ViewRecording::UploadCloudDensity() {
-		const auto &cloud = Request.Source->CloudDensity;
+		const auto &cloud = Input.Source->CloudDensity;
 		scene::CloudDensityGpuNode empty{};
 		empty.ChildrenLow.fill(UINT32_MAX);
 		empty.ChildrenHigh.fill(UINT32_MAX);
@@ -109,7 +108,7 @@ namespace engine::render {
 		if (!mapped) return false;
 		std::memcpy(mapped, nodes.data(), bytes);
 		SDL_UnmapGPUTransferBuffer(State->Device, State->CloudDensityTransfer);
-		SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(Command);
+		SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(Live.Command);
 		if (!copy) return false;
 		const SDL_GPUTransferBufferLocation source{State->CloudDensityTransfer, 0};
 		const SDL_GPUBufferRegion destination{State->CloudDensityBuffer, 0, static_cast<uint32_t>(bytes)};
@@ -120,15 +119,15 @@ namespace engine::render {
 		return true;
 	}
 
-	ViewStart ViewRecording::Begin(const ViewRequest &request) {
-		ENGINE_PROFILE_CAT("ViewRecording::Begin", core::ProfileCategory::Render);
+	ViewStart ViewPreparation::Begin() {
+		ENGINE_PROFILE_CAT("ViewPreparation::Begin", core::ProfileCategory::Render);
 
-		Request = request;
-		if (request.Source != nullptr && request.Source->SpatialSnapshotSequence != 0)
+		if (Input.Source->SpatialSnapshotSequence != 0)
 			Result.SpatialSnapshot = SpatialSnapshotStatus::Unavailable;
-		Instances = request.Instances;
-		if (request.Source->Projection) {
-			const glm::mat4 &projection = *request.Source->Projection;
+		Prepared.Damage = Input.Damage;
+		Prepared.Instances = Input.Instances;
+		if (Input.Source->Projection) {
+			const glm::mat4 &projection = *Input.Source->Projection;
 			bool finite = true;
 			for (int column = 0; column < 4; column++) {
 				for (int row = 0; row < 4; row++) {
@@ -137,196 +136,122 @@ namespace engine::render {
 			}
 			const float determinant = glm::determinant(projection);
 			if (!finite || !std::isfinite(determinant) || determinant == 0.0f) {
-				ENGINE_WARN("view {} has an invalid fitted projection", request.TargetSlot);
+				ENGINE_WARN("view {} has an invalid fitted projection", Input.TargetSlot);
 				return ViewStart::Abandoned;
 			}
 		}
 
-		// **The names the body below works in, bound to what the recording
-		// keeps.** Each one *is* the member rather than a copy of it, which is
-		// what makes a value the passes read impossible to forget to publish:
-		// there is nothing to publish. See `src/nodes/` for the other half of
-		// the same arrangement.
-		Impl *const State = this->State;
-		FrameResult &result = Result;
-		const core::CFrame &cameraFrame = Request.CameraFrame;
-		const core::CFrame &behaviourFrame = Request.VisibilityCameraFrame;
-		const scene::Camera &camera = Request.Camera;
-		OverlayImage &overlay = *Request.Overlay;
-		const std::span<const SurfaceView> surfaces = Request.Surfaces;
-		FrameOverlayHook *const gameInterfaceHook = Request.GameInterfaceHook;
-		FrameOverlayHook *const hostOverlayHook = Request.HostOverlayHook;
-		const SceneTarget *const sceneTarget = Request.Target;
-		const size_t targetSlot = Request.TargetSlot;
-		const View &source = *Request.Source;
+		SignContent();
+		if (!OpenTarget()) return ViewStart::Abandoned;
+		SelectRows();
+		if (!AcceptSurfaces()) return ViewStart::Abandoned;
+		const core::AABB worldBounds = RunEntityNodes();
+		FitSunShadow(worldBounds);
+		PartitionCameraRows();
+		ScheduleSurfaces();
+		OrderWorldRows();
+		ChooseOverlayAndOcclusion();
+		PackInstances();
+		PackLights();
+		OpenTimings();
+		PrepareEffects();
+		PrepareShadowsAndInterface();
+		if (!OpenPassTargets()) return ViewStart::Abandoned;
+		FillUniforms();
+		GroupLenses();
+		BindSamplers();
+		return ViewStart::Recording;
+	}
+
+	void ViewPreparation::SignContent() {
+		const View &source = *Input.Source;
 		State->ActiveContentOwner = source.ContentOwner;
 		State->ActiveShaderOwner = State->ShaderOwnerOf(source, {});
 		State->ActiveImageGraphWorld = source.WorldName;
 		State->ActiveLocalImageGraphWorld =
 			source.ImageGraphWorldName.IsValid() ? source.ImageGraphWorldName : source.WorldName;
-		ContentSignature = scene::MixSignature(State->ResourceEpoch, source.ContentOwner.Id());
-		ContentSignature =
-			scene::MixSignature(ContentSignature, source.LensContentOwner.value_or(source.ContentOwner).Id());
-		ContentSignature = scene::MixSignature(ContentSignature, source.LensPrograms);
-		ContentSignature = scene::MixSignature(ContentSignature, source.LensTimeSeconds.has_value());
+		uint64_t signature = scene::MixSignature(State->ResourceEpoch, source.ContentOwner.Id());
+		signature =
+			scene::MixSignature(signature, source.LensContentOwner.value_or(source.ContentOwner).Id());
+		signature = scene::MixSignature(signature, source.LensPrograms);
+		signature = scene::MixSignature(signature, source.LensTimeSeconds.has_value());
 		if (source.LensTimeSeconds)
-			ContentSignature =
-				scene::MixSignature(ContentSignature, std::bit_cast<uint32_t>(*source.LensTimeSeconds));
-		ContentSignature = scene::MixSignature(ContentSignature, source.World);
-		ContentSignature = scene::MixSignature(ContentSignature, source.WorldName.Id());
-		ContentSignature = scene::MixSignature(ContentSignature, source.ImageGraphWorldName.Id());
+			signature = scene::MixSignature(signature, std::bit_cast<uint32_t>(*source.LensTimeSeconds));
+		signature = scene::MixSignature(signature, source.World);
+		signature = scene::MixSignature(signature, source.WorldName.Id());
+		signature = scene::MixSignature(signature, source.ImageGraphWorldName.Id());
 		// Replacing a graph releases its targets even when world inputs stay unchanged.
-		if (const auto *installed = State->PipelineFor(Request.Pipeline))
-			ContentSignature = scene::MixSignature(ContentSignature, installed->Revision);
+		if (const auto *installed = State->PipelineFor(Input.Pipeline))
+			signature = scene::MixSignature(signature, installed->Revision);
 		for (const WorldContentOwner &binding : source.ForeignContentOwners) {
-			ContentSignature = scene::MixSignature(ContentSignature, binding.World.Id());
-			ContentSignature = scene::MixSignature(ContentSignature, binding.Owner.Id());
+			signature = scene::MixSignature(signature, binding.World.Id());
+			signature = scene::MixSignature(signature, binding.Owner.Id());
 		}
-		if (State->SlotAt(targetSlot).ContentSignature != ContentSignature) {
-			Request.Damage.Scene = true;
-			Request.Damage.Objects = true;
-			Request.Damage.Environment = true;
-			Request.Damage.Particles = true;
-			Request.Damage.Portals = true;
-			State->SlotAt(targetSlot).InstanceSourcesReady = false;
+		Prepared.ContentSignature = signature;
+		if (State->SlotAt(Input.TargetSlot).ContentSignature != Prepared.ContentSignature) {
+			Prepared.Damage.Scene = true;
+			Prepared.Damage.Objects = true;
+			Prepared.Damage.Environment = true;
+			Prepared.Damage.Particles = true;
+			Prepared.Damage.Portals = true;
+			State->SlotAt(Input.TargetSlot).InstanceSourcesReady = false;
 		}
+	}
 
-		const std::span<const effects::RibbonVertex> ribbonVertices = Request.RibbonVertices;
-		const std::span<const SceneLight> lights = Request.Lights;
-		const bool present = Request.Present;
-		const core::Name pipeline = Request.Pipeline;
-
-		auto &selectedPipeline = Pipeline;
-		auto &instances = Instances;
-		auto &command = Command;
-		auto &swapchain = Swapchain;
-		auto &width = Width;
-		auto &height = Height;
-		auto &offscreen = Offscreen;
-		auto &sceneWidth = SceneWidth;
-		auto &sceneHeight = SceneHeight;
-		auto &targetWidth = TargetWidth;
-		auto &targetHeight = TargetHeight;
-		auto &drawCamera = DrawCamera;
-		auto &matrices = Matrices;
-		auto &behaviourMatrices = BehaviourMatrices;
-		auto &lightViewProjection = LightViewProjection;
-		auto &sceneBounds = SceneBounds;
-		auto &plan = Plan;
-		auto &sceneCount = SceneCount;
-		auto &sceneOpaque = SceneOpaque;
-		auto &sceneTransparent = SceneTransparent;
-		auto &sceneReflected = SceneReflected;
-		auto &reflectedCasters = ReflectedCasters;
-		auto &surfaceCasters = SurfaceCasters;
-		auto &opaqueCount = OpaqueCount;
-		auto &plainOpaque = PlainOpaque;
-		auto &surfaceInCamera = SurfaceInCamera;
-		auto &transparentCount = TransparentCount;
-		auto &plainTransparent = PlainTransparent;
-		auto &transparentSurfaces = TransparentSurfaces;
-		auto &instanceCount = InstanceCount;
-		auto &uploadCount = UploadCount;
-		auto &cameraRuns = CameraRuns;
-		auto &haveInstances = HaveInstances;
-		auto &haveOverlay = HaveOverlay;
-		auto &haveShadow = HaveShadow;
-		auto &occlusionCulling = OcclusionCulling;
-		auto &accepted = Accepted;
-		auto &acceptedCount = AcceptedCount;
-		auto &claimed = Claimed;
-		auto &wantSurface = WantSurface;
-		auto &surfaceSignature = SurfaceSignature;
-		auto &refreshCount = RefreshCount;
-		auto &sceneEye = SceneEye;
-		auto &frameSeconds = FrameSeconds;
-		auto &captureLevels = CaptureLevels;
-		auto &currentLighting = CurrentLighting;
-		auto &lightUniforms = SceneLights;
-		auto &lighting = Lighting;
-		auto &frameUniforms = Frame;
-		auto &uniforms = Uniforms;
-		auto &pbrDimensions = PbrDimensions;
-		auto &viewTarget = ViewTarget;
-		auto &colourTarget = ColourTarget;
-		auto &windowTarget = WindowTarget;
-		auto &depthTarget = DepthTarget;
-		auto &sceneViewport = SceneViewport;
-		auto &sceneScissor = SceneScissor;
-		auto &sampler = Sampler;
-		auto &depthBindings = DepthBindings;
-		auto &lightingBindings = LightingBindings;
-		auto &particleCount = ParticleCount;
-		auto &ribbonCount = RibbonCount;
-		auto &uploadOverlay = UploadOverlay;
-		auto &drawInterface = DrawInterface;
-		auto &drawHostOverlay = DrawHostOverlay;
-		auto &timingSlot = TimingSlot;
-		auto &openedMark = OpenedMark;
-		auto &timedCommand = TimedCommand;
-		auto &openedWall = OpenedWall;
-		auto &mainGpuWorkRecorded = MainGpuWorkRecorded;
-		auto &dedicatedComputeSubmitted = DedicatedComputeSubmitted;
-		auto &cpuNodeWall = CpuNodeWall;
-
-		const auto graphNode = [this](core::Name kind) { return GraphNode(kind); };
-		const auto graphEnabled = [this](core::Name kind) { return GraphEnabled(kind); };
-		const auto endIncompleteView = [this] { EndIncompleteView(); };
-		const auto closePass = [this] { ClosePass(); };
-
+	bool ViewPreparation::OpenTarget() {
+		const View &source = *Input.Source;
 		// **Which target this frame draws into, read by `EnsureScene`.** Passed
 		// through a member rather than an argument because `EnsureScene` is
 		// called from two places and threading a slot through both would put
 		// the same value in two signatures that must agree.
-		State->ActiveSlot = targetSlot;
+		State->ActiveSlot = Input.TargetSlot;
 
 		if (!State->Device) {
-			return ViewStart::Abandoned;
+			return false;
 		}
 
-		State->ActiveGraph = pipeline;
-		selectedPipeline = State->PipelineFor(pipeline);
-		if (selectedPipeline == nullptr) {
-			ENGINE_ERROR("render graph '{}' is not installed", pipeline.Text());
+		State->ActiveGraph = Input.Pipeline;
+		Prepared.Pipeline = State->PipelineFor(Input.Pipeline);
+		if (Prepared.Pipeline == nullptr) {
+			ENGINE_ERROR("render graph '{}' is not installed", Input.Pipeline.Text());
 			State->BatchFailed = State->BatchActive;
-			return ViewStart::Abandoned;
+			return false;
 		}
 
 		// The combined color must use the same screen layer as the captured GUI.
 		// An idle view keeps its previously published snapshot without repainting.
-		if (source.SpatialSnapshotSequence != 0 && Request.Damage.SceneImage()) {
-			Request.Damage.GameInterface = true;
+		if (source.SpatialSnapshotSequence != 0 && Prepared.Damage.SceneImage()) {
+			Prepared.Damage.GameInterface = true;
 			// A new snapshot must pair its color with the scene depth from the same
 			// render. Reuse is safe only while both remain unchanged.
-			if (source.SnapshotLayersKnown && source.CaptureSpatialDepth) Request.Damage.Scene = true;
+			if (source.SnapshotLayersKnown && source.CaptureSpatialDepth) Prepared.Damage.Scene = true;
 		}
 
-		drawCamera = camera;
-		const scene::Camera &behaviourCamera = camera;
+		Prepared.DrawCamera = Input.Camera;
 
 		// **Claimed here only if the caller did not claim it first.** `WaitForFrame`
 		// is what a latency-sensitive loop calls before it reads its input; a
 		// caller that does not is no worse off than before, because this is the
 		// same acquisition at the same point in the frame. See `Impl::BeginFrame`.
 		if (State->BatchActive) {
-			command = State->BatchSubmit.Command;
-			State->GpuQueues.BindView(&Command);
+			Live.Command = State->BatchSubmit.Command;
+			State->GpuQueues.BindView(&Live.Command);
 			if (State->BatchFinal) {
-				swapchain = State->BatchSwapchain;
-				width = State->BatchWidth;
-				height = State->BatchHeight;
+				Live.Swapchain = State->BatchSwapchain;
+				Prepared.Width = State->BatchWidth;
+				Prepared.Height = State->BatchHeight;
 			}
-		} else if (present) {
+		} else if (Input.Present) {
 			ENGINE_PROFILE_CAT("begin frame", core::ProfileCategory::Render);
 			if (!State->BeginFrame()) {
-				return ViewStart::Abandoned;
+				return false;
 			}
-			State->TakeFrame(command, swapchain, width, height);
+			State->TakeFrame(Live.Command, Live.Swapchain, Prepared.Width, Prepared.Height);
 		} else {
-			command = SDL_AcquireGPUCommandBuffer(State->Device);
-			if (command == nullptr) {
+			Live.Command = SDL_AcquireGPUCommandBuffer(State->Device);
+			if (Live.Command == nullptr) {
 				ENGINE_ERROR("SDL_AcquireGPUCommandBuffer (texture-only): {}", SDL_GetError());
-				return ViewStart::Abandoned;
+				return false;
 			}
 		}
 		if (State->BatchFirst || !State->BatchActive) {
@@ -337,23 +262,23 @@ namespace engine::render {
 
 		// **Headless has no swapchain, so its size comes from the target** -
 		// nothing else has an opinion about it.
-		if (swapchain == nullptr) {
-			if (sceneTarget == nullptr || !sceneTarget->IsValid()) {
+		if (Live.Swapchain == nullptr) {
+			if (Input.Target == nullptr || !Input.Target->IsValid()) {
 				// A headless renderer with nowhere to draw is a caller mistake
 				// rather than a state to tolerate: every pass would run and its
 				// result would be discarded.
-				endIncompleteView();
-				return ViewStart::Abandoned;
+				Recording.EndIncompleteView();
+				return false;
 			}
 
-			width = sceneTarget->Width;
-			height = sceneTarget->Height;
+			Prepared.Width = Input.Target->Width;
+			Prepared.Height = Input.Target->Height;
 		}
 
 		// --- where the world goes -------------------------------------------
 		//
-		// Resolved once, here, and everything downstream reads `sceneWidth` and
-		// `sceneHeight` rather than the swapchain's. That is the whole reason
+		// Resolved once, here, and everything downstream reads `SceneWidth` and
+		// `SceneHeight` rather than the swapchain's. That is the whole reason
 		// this is a few lines in one place instead of a conditional at each use:
 		// the cull frustum, the projection and the depth buffer all have to
 		// agree about how big the image is, and they are decided hundreds of
@@ -365,23 +290,23 @@ namespace engine::render {
 		// frame at all sees a frozen editor.
 		{
 			ENGINE_PROFILE_CAT("ensure scene target", core::ProfileCategory::Render);
-			offscreen = sceneTarget != nullptr && sceneTarget->IsValid() &&
-						State->EnsureScene(sceneTarget->Width, sceneTarget->Height);
+			Prepared.Offscreen = Input.Target != nullptr && Input.Target->IsValid() &&
+								 State->EnsureScene(Input.Target->Width, Input.Target->Height);
 		}
 		// The acquired swapchain belongs to P, so W must never take that fallback.
-		if (State->BatchPresentationCommand && !offscreen) {
-			endIncompleteView();
-			return ViewStart::Abandoned;
+		if (State->BatchPresentationCommand && !Prepared.Offscreen) {
+			Recording.EndIncompleteView();
+			return false;
 		}
 
-		if (State->Headless() && !offscreen) {
+		if (State->Headless() && !Prepared.Offscreen) {
 			// The target could not be allocated. Headless has no window to fall
 			// back to, so the frame ends here rather than drawing into nothing.
-			endIncompleteView();
-			return ViewStart::Abandoned;
+			Recording.EndIncompleteView();
+			return false;
 		}
 
-		if (!offscreen && State->SlotAt(targetSlot).Texture != nullptr) {
+		if (!Prepared.Offscreen && State->SlotAt(Input.TargetSlot).Texture != nullptr) {
 			// Nothing asked for a texture this frame, so last frame's is
 			// released rather than kept against a caller who might come back. A
 			// viewport panel that was closed should not go on costing its
@@ -389,16 +314,16 @@ namespace engine::render {
 			State->EnsureScene(0, 0);
 		}
 
-		sceneWidth = offscreen ? sceneTarget->Width : width;
-		sceneHeight = offscreen ? sceneTarget->Height : height;
+		Prepared.SceneWidth = Prepared.Offscreen ? Input.Target->Width : Prepared.Width;
+		Prepared.SceneHeight = Prepared.Offscreen ? Input.Target->Height : Prepared.Height;
 
 		// **What the pass is drawing *onto*, which is not what it draws.** An
 		// offscreen target is allocated in blocks, so the attachment is at least
 		// as big as the world's rectangle and usually bigger; the world fills
 		// the corner and the viewport below is what confines it there. See
 		// `SCENE_TARGET_BLOCK`.
-		targetWidth = offscreen ? State->SlotAt(targetSlot).Width : width;
-		targetHeight = offscreen ? State->SlotAt(targetSlot).Height : height;
+		Prepared.TargetWidth = Prepared.Offscreen ? State->SlotAt(Input.TargetSlot).Width : Prepared.Width;
+		Prepared.TargetHeight = Prepared.Offscreen ? State->SlotAt(Input.TargetSlot).Height : Prepared.Height;
 
 		{
 			// Nothing at all on a steady window, and a texture allocation on the
@@ -418,20 +343,26 @@ namespace engine::render {
 			ENGINE_PROFILE_CAT("ensure depth", core::ProfileCategory::Render);
 
 			bool depthReady = false;
-			if (offscreen) {
-				Impl::SceneSlot &slot = State->SlotAt(targetSlot);
+			if (Prepared.Offscreen) {
+				Impl::SceneSlot &slot = State->SlotAt(Input.TargetSlot);
 				depthReady = State->EnsureDepthIn(
-					slot.Depth, slot.DepthWidth, slot.DepthHeight, targetWidth, targetHeight
+					slot.Depth, slot.DepthWidth, slot.DepthHeight, Prepared.TargetWidth, Prepared.TargetHeight
 				);
 			} else {
-				depthReady = State->EnsureDepth(targetWidth, targetHeight);
+				depthReady = State->EnsureDepth(Prepared.TargetWidth, Prepared.TargetHeight);
 			}
 
 			if (!depthReady) {
-				endIncompleteView();
-				return ViewStart::Abandoned;
+				Recording.EndIncompleteView();
+				return false;
 			}
 		}
+		return true;
+	}
+
+	void ViewPreparation::SelectRows() {
+		const core::CFrame &behaviourFrame = Input.VisibilityCameraFrame;
+		const View &source = *Input.Source;
 
 		// --- what is ready to be drawn ---------------------------------------
 		//
@@ -463,10 +394,10 @@ namespace engine::render {
 			ENGINE_PROFILE_CAT("classify/filter mesh rows", core::ProfileCategory::Render);
 
 			State->DrawableHidden.clear();
-			if (NeedsMeshResidencyFilter(instances)) {
+			if (NeedsMeshResidencyFilter(Prepared.Instances)) {
 				scene::KeepLoaded(
-					instances,
-					[State, &source](const scene::DrawInstance &row) {
+					Prepared.Instances,
+					[this, &source](const scene::DrawInstance &row) {
 						return State->Meshes.Has(
 							row.Mesh,
 							State->ViewMeshOwner(
@@ -480,40 +411,31 @@ namespace engine::render {
 					source.EyeHiddenRows,
 					source.EyeHiddenRows.empty() ? nullptr : &State->DrawableHidden
 				);
-				instances = State->Drawable;
+				Prepared.Instances = State->Drawable;
 			} else {
 				// No row was removed, so source indices remain the drawable indices.
 				State->DrawableHidden.assign(source.EyeHiddenRows.begin(), source.EyeHiddenRows.end());
 			}
 
 			// Hide distances are per view: each view measures from its own eye.
-			if (scene::AnyLodHider(instances)) {
+			if (scene::AnyLodHider(Prepared.Instances)) {
 				ENGINE_PROFILE_CAT("hide by distance", core::ProfileCategory::Render);
 				scene::HideByDistance(
-					instances,
+					Prepared.Instances,
 					behaviourFrame.Position,
 					State->DrawableNear,
 					State->DrawableHidden,
 					&State->DrawableNearHidden
 				);
 				State->DrawableHidden.swap(State->DrawableNearHidden);
-				instances = State->DrawableNear;
+				Prepared.Instances = State->DrawableNear;
 			}
 		}
+	}
 
-		// --- uploads --------------------------------------------------------
-
-		const auto totalCount = static_cast<uint32_t>(instances.size());
-		haveInstances = false;
-		haveOverlay = false;
-
-		// **Culled, then ordered, then uploaded** - and the sequence is the
-		// point. Culling first means the sort runs over what survives rather
-		// than over the world, and the upload carries only what is drawn.
-		//
-		// Culling follows the behavior camera. The screen matrices remain attached
-		// to `cameraFrame`, so inspection can move without changing what the world
-		// submits, the selected LOD, or the portal captures.
+	bool ViewPreparation::AcceptSurfaces() {
+		const core::CFrame &behaviourFrame = Input.VisibilityCameraFrame;
+		const View &source = *Input.Source;
 
 		// **Every surface camera's view, resolved before any pass runs.** The
 		// accepted views are gathered here rather than filtered at each use, so
@@ -521,25 +443,25 @@ namespace engine::render {
 		// about which indices are live. A duplicate index is the one case worth
 		// refusing outright: two views writing one texture would race for it and
 		// neither would be the frame the screen then samples.
-		acceptedCount = 0;
+		Prepared.AcceptedCount = 0;
 
 		// **This viewport's surfaces, and not the renderer's.** A reflection is
 		// of the viewer, so a world drawn from two panels wants two images per
 		// pane. Resolved once here and read everywhere below, so no pass can
 		// reach the wrong bank. See `Impl::SurfaceBanks`.
-		Bank = &State->SurfacesAt(targetSlot);
-		Impl::SurfaceBank &bank = *Bank;
+		Prepared.Bank = &State->SurfacesAt(Input.TargetSlot);
+		Impl::SurfaceBank &bank = *Prepared.Bank;
 
 		// The default recursion depth of the shared capture tree; an explicit
 		// view budget replaces it.
-		captureLevels = Request.Source != nullptr && Request.Source->SurfaceBudget
-							? std::min(Request.Source->SurfaceBudget->Depth, MAX_PORTAL_DEPTH)
-							: DEFAULT_CAPTURE_DEPTH;
+		Prepared.CaptureLevels = Input.Source != nullptr && Input.Source->SurfaceBudget
+									 ? std::min(Input.Source->SurfaceBudget->Depth, MAX_PORTAL_DEPTH)
+									 : DEFAULT_CAPTURE_DEPTH;
 
 		// A pipeline with no capture node draws no mirror pictures, so its panes
 		// show as plain glass and no surface is accepted.
-		const bool captureSurfaces = graphEnabled(core::Name("surface-capture"));
-		for (const SurfaceView &view : surfaces) {
+		CaptureSurfaces = Recording.GraphEnabled(core::Name("surface-capture"));
+		for (const SurfaceView &view : Input.Surfaces) {
 			if (view.Index < 0 || static_cast<size_t>(view.Index) >= scene::MAX_SURFACES) {
 				ENGINE_WARN(
 					"surface camera index {} is outside 0..{}, so it renders nothing",
@@ -550,12 +472,12 @@ namespace engine::render {
 			}
 
 			const auto index = static_cast<size_t>(view.Index);
-			if (claimed[index]) {
+			if (Prepared.Claimed[index]) {
 				ENGINE_WARN("two surface cameras claim index {}; the second is ignored", view.Index);
 				continue;
 			}
 
-			claimed[index] = true;
+			Prepared.Claimed[index] = true;
 
 			// **No aspect ratio, and its absence is load-bearing.** A surface
 			// frustum is fitted to the pane's four corners, so the texture's
@@ -569,38 +491,38 @@ namespace engine::render {
 			entry.ImageOpacity = std::clamp(view.ImageOpacity, 0.0f, 1.0f);
 			entry.Effect = view.Effect;
 
-			accepted[acceptedCount++] = entry;
+			Prepared.Accepted[Prepared.AcceptedCount++] = entry;
 		}
 
-		const float cameraAspect = static_cast<float>(sceneWidth) / static_cast<float>(sceneHeight);
-		matrices = source.Projection ? scene::ResolveSurfaceCamera(cameraFrame, *source.Projection)
-									 : scene::ResolveCamera(cameraFrame, drawCamera, cameraAspect);
-		behaviourMatrices = behaviourFrame.FuzzyEq(cameraFrame, 0.0f) ? matrices
-							: source.Projection
-								? scene::ResolveSurfaceCamera(behaviourFrame, *source.Projection)
-								: scene::ResolveCamera(behaviourFrame, behaviourCamera, cameraAspect);
+		const float cameraAspect = CameraAspect();
+		Prepared.Matrices = source.Projection
+								? scene::ResolveSurfaceCamera(Input.CameraFrame, *source.Projection)
+								: scene::ResolveCamera(Input.CameraFrame, Prepared.DrawCamera, cameraAspect);
+		Prepared.BehaviourMatrices = behaviourFrame.FuzzyEq(Input.CameraFrame, 0.0f) ? Prepared.Matrices
+									 : source.Projection
+										 ? scene::ResolveSurfaceCamera(behaviourFrame, *source.Projection)
+										 : scene::ResolveCamera(behaviourFrame, Input.Camera, cameraAspect);
 		State->ActiveDataCaptureSource.ProjectionAvailable = true;
-		State->ActiveDataCaptureSource.Width = sceneWidth;
-		State->ActiveDataCaptureSource.Height = sceneHeight;
+		State->ActiveDataCaptureSource.Width = Prepared.SceneWidth;
+		State->ActiveDataCaptureSource.Height = Prepared.SceneHeight;
 		for (size_t column = 0; column < 4; ++column)
 			for (size_t row = 0; row < 4; ++row)
 				State->ActiveDataCaptureSource.Projection[column * 4 + row] =
-					matrices.Projection[column][row];
-		if (State->DataCaptureSources.size() <= targetSlot) {
-			State->DataCaptureSources.resize(targetSlot + 1);
+					Prepared.Matrices.Projection[column][row];
+		if (State->DataCaptureSources.size() <= Input.TargetSlot) {
+			State->DataCaptureSources.resize(Input.TargetSlot + 1);
 		}
-		State->DataCaptureSources[targetSlot] = State->ActiveDataCaptureSource;
-		uint32_t mirrorDepth = 0;
-		if (captureSurfaces) {
+		State->DataCaptureSources[Input.TargetSlot] = State->ActiveDataCaptureSource;
+		if (CaptureSurfaces) {
 			const auto budget = source.SurfaceBudget.value_or(
 				View::SurfaceCaptureBudget{
-					std::max(captureLevels, std::max(1u, State->SurfaceBounces)), UINT64_MAX
+					std::max(Prepared.CaptureLevels, std::max(1u, State->SurfaceBounces)), UINT64_MAX
 				}
 			);
-			captureLevels = budget.Depth;
+			Prepared.CaptureLevels = budget.Depth;
 			// An explicit capture budget owns the whole path. Otherwise the
 			// authored mirror count must not inherit the default capture depth.
-			mirrorDepth = source.SurfaceBudget || State->SurfaceBounces == 0 ? MAX_CAPTURE_DEPTH
+			MirrorDepth = source.SurfaceBudget || State->SurfaceBounces == 0 ? MAX_CAPTURE_DEPTH
 																			 : State->SurfaceBounces;
 			const uint64_t capturePixels = budget.Pixels;
 			// What each root slot holds now, so a mirror's screen-sized capture
@@ -610,37 +532,43 @@ namespace engine::render {
 				heldExtents[slot] = std::max(bank.Surfaces[slot].Width, bank.Surfaces[slot].Height);
 			}
 			const SurfaceCaptureRequest keyedCaptureRequest{
-				.Mirrors = surfaces,
+				.Mirrors = Input.Surfaces,
 				.Frame = behaviourFrame,
-				.Projection = BehaviourMatrices.Projection,
+				.Projection = Prepared.BehaviourMatrices.Projection,
 				.PixelBudget = capturePixels,
-				.Width = sceneWidth,
-				.Height = sceneHeight,
+				.Width = Prepared.SceneWidth,
+				.Height = Prepared.SceneHeight,
 				.Depth = budget.Depth,
-				.MirrorDepth = mirrorDepth,
+				.MirrorDepth = MirrorDepth,
 				.RootLimit = State->SurfaceLimit,
 				.Held = heldExtents
 			};
 			const uint64_t captureSignature = SurfaceCaptureSignature(keyedCaptureRequest);
 			if (bank.CaptureCache.NeedsRefresh(captureSignature)) {
-				result.SurfaceCapturePlanWrite = true;
+				Result.SurfaceCapturePlanWrite = true;
 				SurfaceCaptureStatus captureStatus;
 				{
 					ENGINE_PROFILE_CAT("plan surface captures", core::ProfileCategory::Render);
 					captureStatus = PlanSurfaceCaptures(keyedCaptureRequest, bank.CapturePlan);
 				}
 				if (captureStatus == SurfaceCaptureStatus::Invalid) {
-					EndIncompleteView();
-					return ViewStart::Abandoned;
+					Recording.EndIncompleteView();
+					return false;
 				}
-				result.SurfaceBudgetExceeded = captureStatus == SurfaceCaptureStatus::BudgetExceeded;
-				bank.CaptureCache.Commit(captureSignature, result.SurfaceBudgetExceeded);
+				Result.SurfaceBudgetExceeded = captureStatus == SurfaceCaptureStatus::BudgetExceeded;
+				bank.CaptureCache.Commit(captureSignature, Result.SurfaceBudgetExceeded);
 			} else {
-				result.SurfaceBudgetExceeded = bank.CaptureCache.BudgetExceeded;
+				Result.SurfaceBudgetExceeded = bank.CaptureCache.BudgetExceeded;
 			}
 		}
+		return true;
+	}
 
-		bool sceneBoundsReady = false;
+	core::AABB ViewPreparation::RunEntityNodes() {
+		const core::CFrame &behaviourFrame = Input.VisibilityCameraFrame;
+		const View &source = *Input.Source;
+		core::AABB worldBounds;
+		bool worldBoundsReady = false;
 
 		graph::EntityFlow &entityFlow = State->GraphEntities;
 		graph::Viewpoints &viewpoints = State->GraphViewpoints;
@@ -648,44 +576,38 @@ namespace engine::render {
 		viewpoints.Clear();
 		graph::Viewpoint fallbackViewpoint;
 		fallbackViewpoint.Frame = behaviourFrame;
-		fallbackViewpoint.Lens = behaviourCamera;
-		fallbackViewpoint.Projection = behaviourMatrices.ViewProjection;
+		fallbackViewpoint.Lens = Input.Camera;
+		fallbackViewpoint.Projection = Prepared.BehaviourMatrices.ViewProjection;
 		fallbackViewpoint.Fitted = true;
 
-		size_t visibleCount = instances.size();
-		opaqueCount = 0;
+		Prepared.OpaqueCount = 0;
 		core::Name orderedEntities;
 		const bool profileCpuNodes = State->ProfileTier != ProfilingTier::Off;
 		{
 			ENGINE_PROFILE_CAT("observe scene visibility", core::ProfileCategory::Render);
-			State->VisibilityWorking.Begin(
-				State->FrameCounter, Request.TargetSlot, Request.Source->WorldName
-			);
+			State->VisibilityWorking.Begin(State->FrameCounter, Input.TargetSlot, Input.Source->WorldName);
 			// The tables hold a few thousand entities; past that an observation
 			// finds or drops a row without changing the record.
-			for (const scene::DrawInstance &instance : instances) {
+			for (const scene::DrawInstance &instance : Prepared.Instances) {
 				if (State->VisibilityWorking.Saturated()) break;
 				State->VisibilityWorking.Observe(instance);
 			}
 		}
 
-		// **The whole CPU half of the pipeline, and it had no span.** Frustum
-		// culling, distance culling, tag filtering and the draw-order sort all
-		// run here, before a single GPU call, and every one of them walks the
-		// draw list. `cpuNodeWall` beside it has been measuring them for the
-		// pipeline panel the whole time; the frame graph could not see them at
-		// all, so they read as a blank at the top of `Renderer::RenderView`.
+		// **The whole CPU half of the pipeline.** Frustum culling, distance
+		// culling, tag filtering and the draw-order sort all run here, before a
+		// single GPU call, and every one of them walks the draw list.
 		{
 			ENGINE_PROFILE_CAT("entity nodes", core::ProfileCategory::Render);
-			for (const graph::NodeId id : selectedPipeline->EntityNodes) {
-				const graph::Node *node = selectedPipeline->Graph.Find(id);
+			for (const graph::NodeId id : Prepared.Pipeline->EntityNodes) {
+				const graph::Node *node = Prepared.Pipeline->Graph.Find(id);
 				if (node == nullptr) {
 					continue;
 				}
 				std::span<const uint32_t> frustumInput;
 				if (node->Kind == core::Name("cull-frustum")) {
 					for (const graph::ResourceId resource : node->Reads) {
-						const graph::ResourceDesc *desc = selectedPipeline->Graph.FindResourceDesc(resource);
+						const graph::ResourceDesc *desc = Prepared.Pipeline->Graph.FindResourceDesc(resource);
 						if (desc != nullptr && desc->Kind == graph::ResourceKind::Entities) {
 							frustumInput = entityFlow.Get(desc->Name);
 							break;
@@ -695,11 +617,11 @@ namespace engine::render {
 				const auto started = profileCpuNodes ? std::chrono::steady_clock::now()
 													 : std::chrono::steady_clock::time_point{};
 				const graph::EntityNodeRun run = graph::RunEntityNode(
-					selectedPipeline->Graph,
+					Prepared.Pipeline->Graph,
 					*node,
-					instances,
+					Prepared.Instances,
 					fallbackViewpoint,
-					cameraAspect,
+					CameraAspect(),
 					entityFlow,
 					viewpoints
 				);
@@ -714,77 +636,77 @@ namespace engine::render {
 							survivor++;
 							continue;
 						}
-						if (candidate < instances.size()) {
-							State->VisibilityWorking.FrustumCulled(instances[candidate]);
+						if (candidate < Prepared.Instances.size()) {
+							State->VisibilityWorking.FrustumCulled(Prepared.Instances[candidate]);
 						}
 					}
 				}
 				if (run.BoundedAll) {
-					sceneBounds = run.Bounds;
-					sceneBoundsReady = true;
+					worldBounds = run.Bounds;
+					worldBoundsReady = true;
 				}
-				visibleCount = run.Output.IsValid() ? run.Count : visibleCount;
 				if (run.Ordered) {
-					opaqueCount = run.Opaque;
+					Prepared.OpaqueCount = run.Opaque;
 					orderedEntities = run.Output;
 				}
 				if (profileCpuNodes) {
-					cpuNodeWall[node->Name.Id()] +=
+					Live.CpuNodeWall[node->Name.Id()] +=
 						std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - started)
 							.count();
 				}
 			}
 		}
-		if (!sceneBoundsReady) {
-			sceneBounds = graph::BoundsOfAll(instances);
+		if (!worldBoundsReady) {
+			worldBounds = graph::BoundsOfAll(Prepared.Instances);
 		}
 
 		const std::span<const uint32_t> ordered = entityFlow.Get(orderedEntities);
 		{
 			// The caller or Drawable retains the source; copy only its camera order.
 			ENGINE_PROFILE_CAT("copy draw lists", core::ProfileCategory::Render);
-			State->VisibleInstances = instances;
+			State->VisibleInstances = Prepared.Instances;
 			State->DrawOrder.assign(ordered.begin(), ordered.end());
 		}
-		const auto isEyeBody = [&source](const scene::DrawInstance &row) {
-			const bool ownWorld = !row.SourceWorld.IsValid() || row.SourceWorld == source.WorldName;
-			return source.EyeRig != 0 && ownWorld && row.Variant == 0 &&
-				   (row.Rig == source.EyeRig || row.Source == source.EyeRig);
-		};
 		if (source.EyeRig != 0 || !source.EyeHiddenRows.empty()) {
 			ENGINE_PROFILE_CAT("eye body selection", core::ProfileCategory::Render);
 			size_t kept = 0, opaqueKept = 0;
 			for (size_t index = 0; index < State->DrawOrder.size(); ++index) {
 				const uint32_t rowIndex = State->DrawOrder[index];
-				if (rowIndex >= instances.size()) continue;
-				const auto &row = instances[rowIndex];
+				if (rowIndex >= Prepared.Instances.size()) continue;
+				const auto &row = Prepared.Instances[rowIndex];
 				if (std::binary_search(State->DrawableHidden.begin(), State->DrawableHidden.end(), rowIndex))
 					continue;
-				if (isEyeBody(row)) continue;
+				if (IsEyeBody(source, row)) continue;
 				State->DrawOrder[kept++] = rowIndex;
-				opaqueKept += index < opaqueCount;
+				opaqueKept += index < Prepared.OpaqueCount;
 			}
 			State->DrawOrder.resize(kept);
-			opaqueCount = opaqueKept;
+			Prepared.OpaqueCount = opaqueKept;
 		}
-		visibleCount = State->DrawOrder.size();
+		Prepared.InstanceCount = static_cast<uint32_t>(State->DrawOrder.size());
+		return worldBounds;
+	}
 
-		DirectionalShadowBounds = sceneBounds;
+	void ViewPreparation::FitSunShadow(const core::AABB &worldBounds) {
+		const View &source = *Input.Source;
+
+		Prepared.DirectionalShadowBounds = worldBounds;
 		if (source.EyeRig != 0 || !source.EyeHiddenRows.empty()) {
 			// The first-person body does not draw or cast in its own view. Keeping
 			// it in the fitted domain still moves the shadow raster with the eye,
 			// which is visible as fast crawling in an otherwise static world.
 			bool haveCaster = false;
-			for (size_t index = 0; index < instances.size(); ++index) {
+			for (size_t index = 0; index < Prepared.Instances.size(); ++index) {
 				if (std::binary_search(
 						State->DrawableHidden.begin(),
 						State->DrawableHidden.end(),
 						static_cast<uint32_t>(index)
 					) ||
-					isEyeBody(instances[index]))
+					IsEyeBody(source, Prepared.Instances[index]))
 					continue;
-				const core::AABB bounds = graph::BoundsOf(instances[index]);
-				DirectionalShadowBounds = haveCaster ? DirectionalShadowBounds.Union(bounds) : bounds;
+				const core::AABB bounds = graph::BoundsOf(Prepared.Instances[index]);
+				Prepared.DirectionalShadowBounds =
+					haveCaster ? Prepared.DirectionalShadowBounds.Union(bounds) : bounds;
 				haveCaster = true;
 			}
 		}
@@ -792,27 +714,31 @@ namespace engine::render {
 		// caster outside the camera's frustum still shadows into it, so the
 		// light has to see everything - and fitting to the culled set is the
 		// classic version of this bug: shadows that vanish as their casters
-		// leave the screen. That is why `sceneBounds` is the union over
-		// `instances` and not over `State->Visible`.
+		// leave the screen. That is why `worldBounds` is the union over
+		// every row and not over those in the draw order.
 		//
 		// The graph cull only changes what the view draws. Shadows still fit the
 		// whole world so an off-screen caster cannot disappear from the map.
 		const core::Vector3 sun{State->Sun.x, State->Sun.y, State->Sun.z};
-		lightViewProjection = graph::FitDirectionalLight(DirectionalShadowBounds, sun, SHADOW_RESOLUTION);
-		FarLightViewProjection = lightViewProjection;
-		SunCascade = false;
+		Prepared.LightViewProjection =
+			graph::FitDirectionalLight(Prepared.DirectionalShadowBounds, sun, SHADOW_RESOLUTION);
+		Prepared.FarLightViewProjection = Prepared.LightViewProjection;
+		Prepared.SunCascade = false;
 		static_assert(SUN_CASCADE_TILES * SUN_CASCADE_RESOLUTION == SHADOW_RESOLUTION);
 
 		// Focuses the fit on the eye in a large world: a near cascade around the
 		// eye, with the whole-world fit as the far one.
 		const core::AABB focus =
-			graph::DirectionalShadowDomain(DirectionalShadowBounds, cameraFrame.Position);
-		if (focus.Minimum != DirectionalShadowBounds.Minimum ||
-			focus.Maximum != DirectionalShadowBounds.Maximum) {
-			lightViewProjection = graph::FitDirectionalLight(focus, sun, SHADOW_RESOLUTION);
-			SunCascade = true;
+			graph::DirectionalShadowDomain(Prepared.DirectionalShadowBounds, Input.CameraFrame.Position);
+		if (focus.Minimum != Prepared.DirectionalShadowBounds.Minimum ||
+			focus.Maximum != Prepared.DirectionalShadowBounds.Maximum) {
+			Prepared.LightViewProjection = graph::FitDirectionalLight(focus, sun, SHADOW_RESOLUTION);
+			Prepared.SunCascade = true;
 		}
-		transparentCount = static_cast<uint32_t>(visibleCount - opaqueCount);
+	}
+
+	void ViewPreparation::PartitionCameraRows() {
+		Prepared.TransparentCount = Prepared.InstanceCount - static_cast<uint32_t>(Prepared.OpaqueCount);
 		// **Surface instances moved to the back of the opaque head**, so the
 		// camera range is three contiguous runs - plain opaque, then mirrors,
 		// then transparent - and each is one draw with one `first_instance`.
@@ -822,8 +748,8 @@ namespace engine::render {
 		//
 		// Stable, for the reason the ordering itself is: an opaque scene with no
 		// mirrors must come out of this exactly as it went in.
-		surfaceInCamera = 0;
-		if (opaqueCount > 0) {
+		Prepared.SurfaceInCamera = 0;
+		if (Prepared.OpaqueCount > 0) {
 			ENGINE_PROFILE_CAT("partition surfaces", core::ProfileCategory::Render);
 
 			// **`scene::PartitionSurfaces`, not a fourth copy of it.** The
@@ -832,11 +758,11 @@ namespace engine::render {
 			// had two hand-rolled copies of it, which is what that sentence
 			// exists to prevent. They are one function now, and it is the tested
 			// one.
-			surfaceInCamera = static_cast<uint32_t>(scene::PartitionSurfaces(
-				State->VisibleInstances, std::span<uint32_t>(State->DrawOrder.data(), opaqueCount)
+			Prepared.SurfaceInCamera = static_cast<uint32_t>(scene::PartitionSurfaces(
+				State->VisibleInstances, std::span<uint32_t>(State->DrawOrder.data(), Prepared.OpaqueCount)
 			));
 		}
-		plainOpaque = static_cast<uint32_t>(opaqueCount) - surfaceInCamera;
+		Prepared.PlainOpaque = static_cast<uint32_t>(Prepared.OpaqueCount) - Prepared.SurfaceInCamera;
 
 		// **Grouped by index within that run, because each index owns a
 		// texture.** The screen pass binds a sampler and pushes a projection per
@@ -847,14 +773,14 @@ namespace engine::render {
 		// `scene::GroupSurfaces`, not a second copy of it: the scene range is
 		// grouped by `OrderScene` using the same function, and two groupings
 		// that disagreed would put a pane's reflection on another pane's pass.
-		if (surfaceInCamera > 0) {
+		if (Prepared.SurfaceInCamera > 0) {
 			ENGINE_PROFILE_CAT("group surfaces", core::ProfileCategory::Render);
 			scene::GroupSurfaces(
 				State->VisibleInstances,
-				std::span<uint32_t>(State->DrawOrder.data() + plainOpaque, surfaceInCamera),
-				plainOpaque,
+				std::span<uint32_t>(State->DrawOrder.data() + Prepared.PlainOpaque, Prepared.SurfaceInCamera),
+				Prepared.PlainOpaque,
 				true,
-				cameraRuns
+				Prepared.CameraRuns
 			);
 		}
 
@@ -869,44 +795,37 @@ namespace engine::render {
 		// as well as the opaque. Stable, so the back-to-front sort survives
 		// inside each run - see `scene::ScenePlan::TransparentSurfaces` for what
 		// is given up across the two.
-		transparentSurfaces = 0;
-		if (transparentCount > 0) {
+		Prepared.TransparentSurfaces = 0;
+		if (Prepared.TransparentCount > 0) {
 			ENGINE_PROFILE_CAT("partition blended surfaces", core::ProfileCategory::Render);
 
-			transparentSurfaces = static_cast<uint32_t>(scene::PartitionSurfaces(
+			Prepared.TransparentSurfaces = static_cast<uint32_t>(scene::PartitionSurfaces(
 				State->VisibleInstances,
-				std::span<uint32_t>(State->DrawOrder.data() + opaqueCount, transparentCount)
+				std::span<uint32_t>(State->DrawOrder.data() + Prepared.OpaqueCount, Prepared.TransparentCount)
 			));
 		}
-		plainTransparent = transparentCount - transparentSurfaces;
+		Prepared.PlainTransparent = Prepared.TransparentCount - Prepared.TransparentSurfaces;
 
-		if (transparentSurfaces > 0) {
+		if (Prepared.TransparentSurfaces > 0) {
 			ENGINE_PROFILE_CAT("group blended surfaces", core::ProfileCategory::Render);
 			scene::GroupSurfaces(
 				State->VisibleInstances,
 				std::span<uint32_t>(
-					State->DrawOrder.data() + opaqueCount + plainTransparent, transparentSurfaces
+					State->DrawOrder.data() + Prepared.OpaqueCount + Prepared.PlainTransparent,
+					Prepared.TransparentSurfaces
 				),
-				static_cast<uint32_t>(opaqueCount) + plainTransparent,
+				static_cast<uint32_t>(Prepared.OpaqueCount) + Prepared.PlainTransparent,
 				false,
-				cameraRuns
+				Prepared.CameraRuns
 			);
 		}
+	}
 
-		// The flip from transparency to opacity happened where each view was
-		// accepted, once per surface, rather than in a shader nobody can put a
-		// breakpoint in. `Impl::SurfaceSlotState::ImageOpacity` holds it.
+	void ViewPreparation::ScheduleSurfaces() {
+		const core::CFrame &behaviourFrame = Input.VisibilityCameraFrame;
+		const View &source = *Input.Source;
+		Impl::SurfaceBank &bank = *Prepared.Bank;
 
-		// **A second range holding everything, for the two passes that are not
-		// the camera's.** A caster outside the camera's frustum still shadows
-		// into it, and a mirror shows what is behind the viewer - so culling to
-		// the eye would give shadows that vanish as their casters leave the
-		// screen and a mirror that reflects only what is already on screen.
-		// Both are the classic version of this mistake.
-		//
-		// Ordered from the surface camera when there is one, because the surface
-		// pass is the only consumer that needs an order at all - a depth-only
-		// pass does not care.
 		// **Where surface textures are created and released**, which is device
 		// work in the middle of a frame and had nothing naming it. It reads as
 		// zero until a pane changes how much of the screen it covers, and as a
@@ -922,27 +841,30 @@ namespace engine::render {
 		// Capture weather runs compute passes over a whole capture texture
 		// after its render pass (`RecordCaptureWeather`), so while it shows,
 		// every capture keeps a texture of its own.
-		AtlasCaptures = captureSurfaces && !CaptureWeatherVisible(Owner.CurrentLighting()) &&
-						State->EnsureCaptureClearPipeline();
+		Prepared.AtlasCaptures = CaptureSurfaces &&
+								 !ViewRecording::CaptureWeatherVisible(Owner.CurrentLighting()) &&
+								 State->EnsureCaptureClearPipeline();
 		{
 			ENGINE_PROFILE_CAT("ensure surfaces", core::ProfileCategory::Render);
 
-			for (size_t index = 0; captureSurfaces && index < acceptedCount; index++) {
-				const AcceptedView &view = accepted[index];
+			for (size_t index = 0; CaptureSurfaces && index < Prepared.AcceptedCount; index++) {
+				const AcceptedView &view = Prepared.Accepted[index];
 				const uint16_t root = bank.CapturePlan.Roots[view.Index];
 				if (root == NO_SURFACE_CAPTURE) continue;
 				const auto &capture = bank.CapturePlan.Entries[root];
 				// Slot 0 is the graph's `surface` image, which is read as a whole
 				// texture, so it keeps one.
-				const bool atlas = AtlasCaptures && view.Index != 0 &&
+				const bool atlas = Prepared.AtlasCaptures && view.Index != 0 &&
 								   std::max(capture.Width, capture.Height) <= CAPTURE_ATLAS_MAX_ROOT;
-				if (State->EnsureSurface(targetSlot, view.Index, capture.Width, capture.Height, atlas)) {
-					accepted[liveCount++] = view;
+				if (State->EnsureSurface(
+						Input.TargetSlot, view.Index, capture.Width, capture.Height, atlas
+					)) {
+					Prepared.Accepted[liveCount++] = view;
 				}
 			}
 		}
-		acceptedCount = liveCount;
-		result.SurfaceAllocations += State->SurfaceAllocationsThisFrame() - allocationsBefore;
+		Prepared.AcceptedCount = liveCount;
+		Result.SurfaceAllocations += State->SurfaceAllocationsThisFrame() - allocationsBefore;
 
 		// **Ordered from the first surface camera when there is one.** The
 		// blended sort is per view and there is only one scene range, so several
@@ -951,8 +873,8 @@ namespace engine::render {
 		// geometry inside a reflection of a reflection is therefore sorted for
 		// the wrong eye, which is a compositing error confined to the second
 		// bounce and cheaper than an ordering pass per surface.
-		wantSurface = acceptedCount > 0;
-		sceneEye = wantSurface ? accepted[0].View->Frame.Position : behaviourFrame.Position;
+		const bool wantSurface = Prepared.AcceptedCount > 0;
+		Prepared.SceneEye = wantSurface ? Prepared.Accepted[0].View->Frame.Position : behaviourFrame.Position;
 
 		// **One signature shared by every surface, and that is not a shortcut.**
 		// Each camera's matrix is in it because a surface pass draws the *other*
@@ -971,10 +893,9 @@ namespace engine::render {
 		// **`SetAnimationTime`'s, because the renderer already has exactly one
 		// idea of what time it is** and a second clock read here would let a
 		// surface's interval drift against the flipbooks in it.
-		frameSeconds = State->AnimationSeconds;
+		Prepared.FrameSeconds = State->AnimationSeconds;
 
-		surfaceSignature = 0;
-		refreshCount = 0;
+		Prepared.SurfaceSignature = 0;
 		if (wantSurface) {
 			ENGINE_PROFILE_CAT("surface signature", core::ProfileCategory::Render);
 
@@ -988,32 +909,37 @@ namespace engine::render {
 			surfaceSource.EyeRig = 0;
 			surfaceSource.EyePlayer.reset();
 			surfaceSource.EyeHiddenRows = {};
-			surfaceSignature = ScenePresentationSignature(surfaceSource, mirrorInputs);
-			surfaceSignature = scene::MixSignature(surfaceSignature, ContentSignature);
+			Prepared.SurfaceSignature = ScenePresentationSignature(surfaceSource, mirrorInputs);
+			Prepared.SurfaceSignature =
+				scene::MixSignature(Prepared.SurfaceSignature, Prepared.ContentSignature);
 
 			// **And how deep the mirrors are being drawn, which is an input to
 			// every one of them.** A capture draws the *other* panes, so a level
 			// added or taken away changes what is inside each picture as surely as
 			// moving something does.
-			surfaceSignature = scene::MixSignature(surfaceSignature, captureLevels);
-			surfaceSignature = scene::MixSignature(surfaceSignature, mirrorDepth);
+			Prepared.SurfaceSignature =
+				scene::MixSignature(Prepared.SurfaceSignature, Prepared.CaptureLevels);
+			Prepared.SurfaceSignature = scene::MixSignature(Prepared.SurfaceSignature, MirrorDepth);
 
-			for (size_t index = 0; index < acceptedCount; index++) {
-				surfaceSignature = scene::MixSignature(surfaceSignature, accepted[index].Index);
-				surfaceSignature = MixMatrix(surfaceSignature, accepted[index].ViewProjection);
-				surfaceSignature = MixFloat(surfaceSignature, accepted[index].ImageOpacity);
+			for (size_t index = 0; index < Prepared.AcceptedCount; index++) {
+				Prepared.SurfaceSignature =
+					scene::MixSignature(Prepared.SurfaceSignature, Prepared.Accepted[index].Index);
+				Prepared.SurfaceSignature =
+					MixMatrix(Prepared.SurfaceSignature, Prepared.Accepted[index].ViewProjection);
+				Prepared.SurfaceSignature =
+					MixFloat(Prepared.SurfaceSignature, Prepared.Accepted[index].ImageOpacity);
 			}
 
-			for (size_t index = 0; index < acceptedCount; index++) {
-				Impl::SurfaceSlotState &state = bank.Surfaces[accepted[index].Index];
+			for (size_t index = 0; index < Prepared.AcceptedCount; index++) {
+				Impl::SurfaceSlotState &state = bank.Surfaces[Prepared.Accepted[index].Index];
 
 				// **Written whether or not the surface renders.** The opacity is
 				// what the *screen* pass composites the pane with and it changes
 				// no texel of the texture, so a mirror faded by a script fades
 				// this frame rather than on whichever later frame something else
 				// happens to move.
-				state.ImageOpacity = accepted[index].ImageOpacity;
-				state.Effect = accepted[index].Effect;
+				state.ImageOpacity = Prepared.Accepted[index].ImageOpacity;
+				state.Effect = Prepared.Accepted[index].Effect;
 
 				// **Independent reasons to skip, and they are not
 				// interchangeable.** The signature says the image has not
@@ -1028,35 +954,48 @@ namespace engine::render {
 				// appears.
 				// These live draw streams have no complete retained-input epoch here.
 				// A present stream must refresh even while geometry and camera are still.
-				const bool liveStream =
-					gameInterfaceHook != nullptr || !Request.Particles.empty() || !Request.RibbonRuns.empty();
-				const bool changed = !state.Ready || state.Signature != surfaceSignature || liveStream;
-				const bool due = DueToDraw(state.Drawn, accepted[index].View->FPS, frameSeconds);
+				const bool liveStream = Input.GameInterfaceHook != nullptr || !Input.Particles.empty() ||
+										!Input.RibbonRuns.empty();
+				const bool changed =
+					!state.Ready || state.Signature != Prepared.SurfaceSignature || liveStream;
+				const bool due =
+					DueToDraw(state.Drawn, Prepared.Accepted[index].View->FPS, Prepared.FrameSeconds);
 
 				// **And the pane covered no pixels when last measured.**
 				// A root capture is sampled by its own pane in this view and by
 				// nothing else, so a pane the GPU saw hidden behind other
 				// geometry may keep its old picture. `SkipOccludedCapture` holds
 				// the wake-up rules that keep a pane from appearing late.
-				const SurfaceView &shown = *accepted[index].View;
-				const SurfaceSighting *sighting =
-					State->SurfaceVisibility.Sighting(uint32_t(targetSlot), int16_t(accepted[index].Index));
+				const SurfaceView &shown = *Prepared.Accepted[index].View;
+				const SurfaceSighting *sighting = State->SurfaceVisibility.Sighting(
+					uint32_t(Input.TargetSlot), int16_t(Prepared.Accepted[index].Index)
+				);
 				const bool occluded = state.Ready && sighting != nullptr &&
 									  SkipOccludedCapture(
 										  *sighting,
 										  State->FrameCounter,
-										  frameSeconds - state.Drawn,
+										  Prepared.FrameSeconds - state.Drawn,
 										  behaviourFrame,
 										  shown.PaneCentre,
 										  shown.PaneNormal
 									  );
 
-				accepted[index].Refresh = changed && due && !occluded;
-
-				refreshCount += accepted[index].Refresh ? 1u : 0u;
+				Prepared.Accepted[index].Refresh = changed && due && !occluded;
 			}
 		}
+	}
 
+	void ViewPreparation::OrderWorldRows() {
+		// **A second range holding everything, for the two passes that are not
+		// the camera's.** A caster outside the camera's frustum still shadows
+		// into it, and a mirror shows what is behind the viewer - so culling to
+		// the eye would give shadows that vanish as their casters leave the
+		// screen and a mirror that reflects only what is already on screen.
+		// Both are the classic version of this mistake.
+		//
+		// Ordered from the surface camera when there is one, because the surface
+		// pass is the only consumer that needs an order at all - a depth-only
+		// pass does not care.
 		{
 			// One pass copies this world's rows, drops a skin range its palette
 			// cannot hold, and notes whether any row draws authored LOD or a
@@ -1066,11 +1005,11 @@ namespace engine::render {
 			ENGINE_PROFILE_CAT("copy scene instances", core::ProfileCategory::Render);
 			constexpr size_t COPY_GRAIN = 4096;
 			constexpr size_t COPY_PARALLEL_MINIMUM = 16'384;
-			const size_t rows = instances.size();
+			const size_t rows = Prepared.Instances.size();
 			const size_t ranges = (rows + COPY_GRAIN - 1) / COPY_GRAIN;
 			State->SceneInstances.resize(rows);
 			State->SceneRangeFlags.assign(ranges, 0);
-			const size_t joints = Request.JointFrames.size();
+			const size_t joints = Input.JointFrames.size();
 			parallel::Jobs::For(
 				ranges,
 				1,
@@ -1079,8 +1018,8 @@ namespace engine::render {
 						const size_t begin = range * COPY_GRAIN;
 						const size_t end = std::min(rows, begin + COPY_GRAIN);
 						std::copy(
-							instances.begin() + static_cast<ptrdiff_t>(begin),
-							instances.begin() + static_cast<ptrdiff_t>(end),
+							Prepared.Instances.begin() + static_cast<ptrdiff_t>(begin),
+							Prepared.Instances.begin() + static_cast<ptrdiff_t>(end),
 							State->SceneInstances.begin() + static_cast<ptrdiff_t>(begin)
 						);
 						State->SceneRangeFlags[range] = ValidateSceneRows(
@@ -1090,11 +1029,11 @@ namespace engine::render {
 				},
 				rows < COPY_PARALLEL_MINIMUM ? std::numeric_limits<size_t>::max() : 2
 			);
-			SceneRowFlags = 0;
+			Prepared.SceneRowFlags = 0;
 			for (const uint8_t flags : State->SceneRangeFlags) {
-				SceneRowFlags |= flags;
+				Prepared.SceneRowFlags |= flags;
 			}
-			State->SceneJointFrames.assign(Request.JointFrames.begin(), Request.JointFrames.end());
+			State->SceneJointFrames.assign(Input.JointFrames.begin(), Input.JointFrames.end());
 			// Throat riders are drawn once, at their apparent place in the lens.
 			State->WormholeRiderSphereCount = PlaceWormholeRiders(
 				State->SceneInstances,
@@ -1111,27 +1050,31 @@ namespace engine::render {
 		// headless suite can get at them. A renderer is the one module a test
 		// cannot exercise, so the counts it hands to a draw call are the last
 		// place they should be computed. See `scene::ScenePlan` for the runs.
+		const bool profileCpuNodes = State->ProfileTier != ProfilingTier::Off;
 		{
 			ENGINE_PROFILE_CAT("order scene", core::ProfileCategory::Render);
 			const auto started =
 				profileCpuNodes ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
-			plan = scene::OrderScene(State->SceneInstances, sceneEye, State->SceneOrder);
+			Prepared.Plan = scene::OrderScene(State->SceneInstances, Prepared.SceneEye, State->SceneOrder);
 			if (profileCpuNodes) {
-				if (const graph::Node *worldNode = graphNode(core::Name("world")); worldNode != nullptr) {
-					cpuNodeWall[worldNode->Name.Id()] +=
+				if (const graph::Node *worldNode = Recording.GraphNode(core::Name("world"));
+					worldNode != nullptr) {
+					Live.CpuNodeWall[worldNode->Name.Id()] +=
 						std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - started)
 							.count();
 				}
 			}
 		}
 
-		sceneCount = static_cast<uint32_t>(State->SceneInstances.size());
-		sceneOpaque = static_cast<size_t>(plan.Opaque);
-		sceneTransparent = plan.Transparent;
-		sceneReflected = plan.Reflected;
-		reflectedCasters = plan.ReflectedCasters;
-		surfaceCasters = plan.SurfaceCasters;
+		Prepared.SceneCount = static_cast<uint32_t>(State->SceneInstances.size());
+		Prepared.SceneOpaque = static_cast<size_t>(Prepared.Plan.Opaque);
+		Prepared.SceneTransparent = Prepared.Plan.Transparent;
+		Prepared.SceneReflected = Prepared.Plan.Reflected;
+		Prepared.ReflectedCasters = Prepared.Plan.ReflectedCasters;
+		Prepared.SurfaceCasters = Prepared.Plan.SurfaceCasters;
+	}
 
+	void ViewPreparation::ChooseOverlayAndOcclusion() {
 		{
 			// Allocation, on the frame an overlay first appears or changes size.
 			// Zero on every other frame, which is what makes a reading here
@@ -1150,61 +1093,56 @@ namespace engine::render {
 			// Safe to skip only because the screen pass no longer borrows this
 			// texture when the shadow map is missing; see `FallbackTexture`.
 			ENGINE_PROFILE_CAT("ensure overlay", core::ProfileCategory::Render);
-			haveOverlay = graphEnabled(core::Name("overlay")) && !State->Headless() && overlay.HasContent() &&
-						  !overlay.IsEmpty() && State->EnsureOverlay(overlay.GetWidth(), overlay.GetHeight());
+			Prepared.HaveOverlay =
+				Recording.GraphEnabled(core::Name("overlay")) && !State->Headless() &&
+				Input.Overlay->HasContent() && !Input.Overlay->IsEmpty() &&
+				State->EnsureOverlay(Input.Overlay->GetWidth(), Input.Overlay->GetHeight());
 		}
 
-		instanceCount = static_cast<uint32_t>(visibleCount);
-		result.Culled = totalCount - instanceCount;
+		Result.Culled = static_cast<uint32_t>(Prepared.Instances.size()) - Prepared.InstanceCount;
 
 		// **One buffer, two ranges.** The scene range first so its offset is
 		// zero and the camera range starts where it ends - which is what makes
 		// each pass one `first_instance` rather than a second buffer and a
 		// second bind.
-		uploadCount = sceneCount + instanceCount;
+		Prepared.UploadCount = Prepared.SceneCount + Prepared.InstanceCount;
 
 		// Whether this view's pipeline authored `culling = "occlusion"` on its
 		// entity filter, and the backend can serve it this frame. The CPU
 		// frustum cull already ran - occlusion composes behind it rather than
 		// replacing it.
-		occlusionCulling = false;
+		Prepared.OcclusionCulling = false;
 		if (const Impl::InstalledPipeline *active = State->PipelineFor(State->ActiveGraph);
 			active != nullptr && State->Occlusion.Seed != nullptr && State->Occlusion.Reduce != nullptr &&
 			State->Occlusion.Cull != nullptr && State->Occlusion.Args != nullptr) {
-			for (uint32_t value = 1; value <= active->Graph.Count() && !occlusionCulling; value++) {
+			for (uint32_t value = 1; value <= active->Graph.Count() && !Prepared.OcclusionCulling; value++) {
 				const graph::Node *node = active->Graph.Find(graph::NodeId{value});
 				if (node == nullptr || !node->Enabled || node->Kind != core::Name("cull-frustum")) {
 					continue;
 				}
 				const std::string *culling = node->Parameter(core::Name("culling"));
-				occlusionCulling = culling != nullptr && *culling == "occlusion";
+				Prepared.OcclusionCulling = culling != nullptr && *culling == "occlusion";
 			}
 		}
+	}
 
-		PackInstances();
-
-		// The particles, packed and grouped before any render pass opens.
-		//
-		// **Here rather than inside the draw**, because what follows is a copy
-		// pass and a copy pass cannot be started while a render pass is open -
-		// the same constraint `FrameOverlayHook`'s `Prepare`/`Record` split
-		// exists for, stated in that header in the same words.
-		// The local lights, packed once for the frame.
-		//
+	void ViewPreparation::PackLights() {
 		// **Every pass gets the same set**, including a mirror's: a lamp lights
 		// what a reflection shows exactly as it lights the world, and giving the
 		// surface pass a different set would make a mirror disagree with the room
 		// it is in.
-		lightUniforms = ToGpu(lights);
-		SceneLightIds.fill({});
-		SceneLightShadows.fill(false);
-		SceneLightShadowNear.fill(0.05f);
-		for (size_t index = 0; index < std::min(lights.size(), MAX_SCENE_LIGHTS); ++index) {
-			SceneLightIds[index] = lights[index].DataFactoryId;
-			SceneLightShadows[index] = lights[index].Shadows;
-			SceneLightShadowNear[index] = lights[index].ShadowNear;
+		Prepared.SceneLights = ToGpu(Input.Lights);
+		Prepared.SceneLightIds.fill({});
+		Prepared.SceneLightShadows.fill(false);
+		Prepared.SceneLightShadowNear.fill(0.05f);
+		for (size_t index = 0; index < std::min(Input.Lights.size(), MAX_SCENE_LIGHTS); ++index) {
+			Prepared.SceneLightIds[index] = Input.Lights[index].DataFactoryId;
+			Prepared.SceneLightShadows[index] = Input.Lights[index].Shadows;
+			Prepared.SceneLightShadowNear[index] = Input.Lights[index].ShadowNear;
 		}
+	}
 
+	void ViewPreparation::OpenTimings() {
 		// Begin the device timeline before particle preparation because its copy,
 		// scatter and simulation now belong to this frame command buffer. The old
 		// standalone particle submission sat outside the frame's timestamp pool
@@ -1220,55 +1158,68 @@ namespace engine::render {
 							   ((State->ProfileTier == ProfilingTier::Full && State->ProfileSampleRate > 0 &&
 								 State->FrameCounter % State->ProfileSampleRate == 0) ||
 								State->BatchCaptureTimingRequested);
-		timingSlot = !sampleGpu ? VulkanTimestamps::NO_SLOT
-					 : State->BatchActive
-						 ? (State->BatchFirst ? State->Timestamps.Begin(command) : State->BatchTimingSlot)
-						 : State->Timestamps.Begin(command);
+		Live.TimingSlot = !sampleGpu		   ? VulkanTimestamps::NO_SLOT
+						  : State->BatchActive ? (State->BatchFirst ? State->Timestamps.Begin(Live.Command)
+																	: State->BatchTimingSlot)
+											   : State->Timestamps.Begin(Live.Command);
 		if (State->BatchActive && State->BatchFirst) {
-			State->BatchTimingSlot = timingSlot;
+			State->BatchTimingSlot = Live.TimingSlot;
 		}
-		if ((State->BatchFirst || !State->BatchActive) && timingSlot < VulkanTimestamps::SLOTS) {
-			State->PendingMarks[timingSlot].clear();
-			State->PendingCaptureTimings[timingSlot].clear();
+		if ((State->BatchFirst || !State->BatchActive) && Live.TimingSlot < VulkanTimestamps::SLOTS) {
+			State->PendingMarks[Live.TimingSlot].clear();
+			State->PendingCaptureTimings[Live.TimingSlot].clear();
 			State->FrameOpenedMark =
-				State->FrameMarkWanted() ? State->Timestamps.Mark(command) : VulkanTimestamps::MARKS;
+				State->FrameMarkWanted() ? State->Timestamps.Mark(Live.Command) : VulkanTimestamps::MARKS;
 		}
-		openedMark = VulkanTimestamps::MARKS;
-		timedCommand = command;
-		openedWall = std::chrono::steady_clock::now();
-		mainGpuWorkRecorded = State->BatchActive && !State->BatchFirst;
-		dedicatedComputeSubmitted = false;
+		Live.OpenedMark = VulkanTimestamps::MARKS;
+		Live.TimedCommand = Live.Command;
+		Live.OpenedWall = std::chrono::steady_clock::now();
+		Live.MainGpuWorkRecorded = State->BatchActive && !State->BatchFirst;
+		Live.DedicatedComputeSubmitted = false;
+	}
 
-		particleCount = 0;
-		ribbonCount = 0;
+	void ViewPreparation::PrepareEffects() {
+		const View &source = *Input.Source;
+
+		// The particles, packed and grouped before any render pass opens.
+		//
+		// **Here rather than inside the draw**, because what follows is a copy
+		// pass and a copy pass cannot be started while a render pass is open -
+		// the same constraint `FrameOverlayHook`'s `Prepare`/`Record` split
+		// exists for, stated in that header in the same words.
+		Prepared.ParticleCount = 0;
+		Prepared.RibbonCount = 0;
 		{
 			ENGINE_PROFILE_CAT("prepare particles", core::ProfileCategory::Render);
-			const bool effectsVisible =
-				graphEnabled(core::Name("transparent")) || graphEnabled(core::Name("transparent-layer"));
+			const bool effectsVisible = Recording.GraphEnabled(core::Name("transparent")) ||
+										Recording.GraphEnabled(core::Name("transparent-layer"));
 			const Impl::ParticlePreparation prepared =
-				effectsVisible ? State->PrepareParticles(source, command, timingSlot)
+				effectsVisible ? State->PrepareParticles(source, Live.Command, Live.TimingSlot)
 							   : Impl::ParticlePreparation{};
 			const Impl::GpuParticleFieldPreparation fieldPrepared =
-				effectsVisible ? State->PrepareGpuParticleFields(source, command, timingSlot)
+				effectsVisible ? State->PrepareGpuParticleFields(source, Live.Command, Live.TimingSlot)
 							   : Impl::GpuParticleFieldPreparation{};
-			particleCount = prepared.Count + fieldPrepared.Count;
-			result.ComputeDispatches += prepared.Dispatches + fieldPrepared.Dispatches;
-			result.Particles = particleCount;
+			Prepared.ParticleCount = prepared.Count + fieldPrepared.Count;
+			Result.ComputeDispatches += prepared.Dispatches + fieldPrepared.Dispatches;
+			Result.Particles = Prepared.ParticleCount;
 
-			ribbonCount = effectsVisible ? State->PrepareRibbons(ribbonVertices) : 0;
-			result.RibbonVertices = ribbonCount;
+			Prepared.RibbonCount = effectsVisible ? State->PrepareRibbons(Input.RibbonVertices) : 0;
+			Result.RibbonVertices = Prepared.RibbonCount;
 		}
+	}
 
+	void ViewPreparation::PrepareShadowsAndInterface() {
 		// Fog and particles read small depth maps of every shadow-casting local
 		// light. They wait for this frame's instance uploads, so the first node
 		// that reads them records them (`EnsureLocalShadowAtlas`).
 		State->LocalShadows = LocalShadowUniforms{};
-		LocalShadowAtlasRecorded = false;
+		Live.LocalShadowAtlasRecorded = false;
 
 		// Only when something is actually waiting to go across. A panel redrawn
 		// ten times a second and presented a thousand times has nothing to
 		// upload on nine hundred and ninety of those frames.
-		uploadOverlay = haveOverlay && (State->OverlayUninitialised || overlay.UploadRegion().Width > 0);
+		Prepared.UploadOverlay =
+			Prepared.HaveOverlay && (State->OverlayUninitialised || Input.Overlay->UploadRegion().Width > 0);
 
 		// --- shadow pass ----------------------------------------------------
 		//
@@ -1279,13 +1230,12 @@ namespace engine::render {
 		// rather than clearing a depth target nothing writes to - and the
 		// colour pass then samples a shadow map that was never rendered, which
 		// is what `FrameResult::Ran` exists to make visible.
-		haveShadow = graphEnabled(core::Name("shadow")) && haveInstances && sceneCount > 0 &&
-					 (reflectedCasters > 0 || surfaceCasters > 0) && State->EnsureShadow();
+		Prepared.HaveShadow = Recording.GraphEnabled(core::Name("shadow")) && Prepared.HaveInstances &&
+							  Prepared.SceneCount > 0 &&
+							  (Prepared.ReflectedCasters > 0 || Prepared.SurfaceCasters > 0) &&
+							  State->EnsureShadow();
 
-		// Builds the per-draw block from world lighting and the camera used by
-		// this pass. Fog is eye-relative, so a reflected or portal sub-view must
-		// not reuse the screen eye even though every other authored term is shared.
-		currentLighting = Owner.CurrentLighting();
+		Prepared.CurrentLighting = Owner.CurrentLighting();
 
 		State->Beams = BeamUniforms{};
 
@@ -1294,85 +1244,88 @@ namespace engine::render {
 		// once a mirror, surface or portal render pass is open. Headless frames
 		// still draw into capture targets; a hook that has no backend declines in
 		// `Prepare` itself.
-		const bool prepareInterface =
-			(Request.Damage.GameInterface || Request.Damage.Scene) &&
-			(graphEnabled(core::Name("interface")) || graphEnabled(core::Name("transparent-layer")) ||
-			 graphEnabled(core::Name("spatial-overlay"))) &&
-			gameInterfaceHook != nullptr;
+		const bool prepareInterface = (Prepared.Damage.GameInterface || Prepared.Damage.Scene) &&
+									  (Recording.GraphEnabled(core::Name("interface")) ||
+									   Recording.GraphEnabled(core::Name("transparent-layer")) ||
+									   Recording.GraphEnabled(core::Name("spatial-overlay"))) &&
+									  Input.GameInterfaceHook != nullptr;
 		if (prepareInterface) {
-			drawInterface = gameInterfaceHook->Prepare(command);
-			SnapshotPreparationStatus = gameInterfaceHook->PreparationStatus();
-			if (!drawInterface && Request.Source->SpatialSnapshotSequence != 0 &&
-				SnapshotPreparationStatus == OverlayRecordStatus::Complete &&
-				gameInterfaceHook->PreparedEmpty())
-				drawInterface = true;
+			Prepared.DrawInterface = Input.GameInterfaceHook->Prepare(Live.Command);
+			Prepared.SnapshotPreparationStatus = Input.GameInterfaceHook->PreparationStatus();
+			if (!Prepared.DrawInterface && Input.Source->SpatialSnapshotSequence != 0 &&
+				Prepared.SnapshotPreparationStatus == OverlayRecordStatus::Complete &&
+				Input.GameInterfaceHook->PreparedEmpty())
+				Prepared.DrawInterface = true;
 		}
-		if (Request.Source->SpatialSnapshotSequence != 0 && Request.Source->SnapshotLayersKnown) {
-			SnapshotLayerStatus = OverlayRecordStatus::Complete;
+		if (Input.Source->SpatialSnapshotSequence != 0 && Input.Source->SnapshotLayersKnown) {
+			Prepared.SnapshotLayerStatus = OverlayRecordStatus::Complete;
 			const auto requireLayer = [&](OverlayLayer layer) {
-				const auto availability = gameInterfaceHook ? gameInterfaceHook->LayerAvailability(layer)
-															: OverlayRecordStatus::Failed;
+				const auto availability = Input.GameInterfaceHook
+											  ? Input.GameInterfaceHook->LayerAvailability(layer)
+											  : OverlayRecordStatus::Failed;
 				if (availability == OverlayRecordStatus::Failed ||
 					(availability == OverlayRecordStatus::Unknown &&
-					 SnapshotLayerStatus == OverlayRecordStatus::Complete))
-					SnapshotLayerStatus = availability;
+					 Prepared.SnapshotLayerStatus == OverlayRecordStatus::Complete))
+					Prepared.SnapshotLayerStatus = availability;
 			};
-			if (Request.Source->SnapshotScreenCommands) requireLayer(OverlayLayer::Screen);
-			if (Request.Source->SnapshotSpatialCommands) requireLayer(OverlayLayer::Spatial);
+			if (Input.Source->SnapshotScreenCommands) requireLayer(OverlayLayer::Screen);
+			if (Input.Source->SnapshotSpatialCommands) requireLayer(OverlayLayer::Spatial);
 			const auto matchContent = [&](OverlayLayer layer, bool expected) {
-				const auto content =
-					gameInterfaceHook ? gameInterfaceHook->LayerContent(layer) : OverlayLayerContent::Empty;
+				const auto content = Input.GameInterfaceHook ? Input.GameInterfaceHook->LayerContent(layer)
+															 : OverlayLayerContent::Empty;
 				if (content == OverlayLayerContent::Invalid ||
 					(content == OverlayLayerContent::Present && !expected) ||
 					(content == OverlayLayerContent::Empty && expected))
-					SnapshotLayerStatus = OverlayRecordStatus::Failed;
+					Prepared.SnapshotLayerStatus = OverlayRecordStatus::Failed;
 				else if (content == OverlayLayerContent::Unknown &&
-						 SnapshotLayerStatus == OverlayRecordStatus::Complete)
-					SnapshotLayerStatus = OverlayRecordStatus::Unknown;
+						 Prepared.SnapshotLayerStatus == OverlayRecordStatus::Complete)
+					Prepared.SnapshotLayerStatus = OverlayRecordStatus::Unknown;
 			};
-			matchContent(OverlayLayer::Screen, Request.Source->SnapshotScreenCommands);
-			matchContent(OverlayLayer::Spatial, Request.Source->SnapshotSpatialCommands);
+			matchContent(OverlayLayer::Screen, Input.Source->SnapshotScreenCommands);
+			matchContent(OverlayLayer::Spatial, Input.Source->SnapshotSpatialCommands);
 		}
-		drawHostOverlay =
-			swapchain != nullptr && hostOverlayHook != nullptr && hostOverlayHook->Prepare(command);
+		Prepared.DrawHostOverlay = Live.Swapchain != nullptr && Input.HostOverlayHook != nullptr &&
+								   Input.HostOverlayHook->Prepare(Live.Command);
+	}
 
-		State->ReleaseStaleSpares(bank);
-
-		// --- view targets ---------------------------------------------------
+	bool ViewPreparation::OpenPassTargets() {
+		State->ReleaseStaleSpares(*Prepared.Bank);
 
 		// **The world's target, which is the offscreen texture or the window.**
 		// Graph passes continue through this target. Host chrome is recorded only
 		// after `output-image`, so it cannot leak into graph previews or captures.
-		colourTarget.texture = offscreen ? State->SlotAt(targetSlot).Texture : swapchain;
-		colourTarget.clear_color = SDL_FColor{
+		Live.ColourTarget.texture =
+			Prepared.Offscreen ? State->SlotAt(Input.TargetSlot).Texture : Live.Swapchain;
+		Live.ColourTarget.clear_color = SDL_FColor{
 			State->FogColour.r,
 			State->FogColour.g,
 			State->FogColour.b,
 			1.0f,
 		};
-		colourTarget.load_op = SDL_GPU_LOADOP_CLEAR;
-		colourTarget.store_op = SDL_GPU_STOREOP_STORE;
+		Live.ColourTarget.load_op = SDL_GPU_LOADOP_CLEAR;
+		Live.ColourTarget.store_op = SDL_GPU_STOREOP_STORE;
 
 		// What the overlay and the interface draw onto. When the world went
 		// offscreen the window has never been touched this frame, so the first
 		// pass to reach it clears - otherwise it is whatever the driver handed
 		// back, which is last frame's image or uninitialised memory.
-		windowTarget.texture = swapchain;
-		windowTarget.clear_color = colourTarget.clear_color;
-		windowTarget.load_op = offscreen ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD;
-		windowTarget.store_op = SDL_GPU_STOREOP_STORE;
+		Live.WindowTarget.texture = Live.Swapchain;
+		Live.WindowTarget.clear_color = Live.ColourTarget.clear_color;
+		Live.WindowTarget.load_op = Prepared.Offscreen ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD;
+		Live.WindowTarget.store_op = SDL_GPU_STOREOP_STORE;
 
 		// The one `EnsureDepth` above filled: this slot's when the world is going
 		// into a texture, the shared window one when it is going to the
 		// swapchain. See `SceneSlot::Depth`.
-		depthTarget.texture = offscreen ? State->SlotAt(targetSlot).Depth : State->DepthTexture;
-		depthTarget.clear_depth = 1.0f;
-		depthTarget.load_op = SDL_GPU_LOADOP_CLEAR;
+		Live.DepthTarget.texture =
+			Prepared.Offscreen ? State->SlotAt(Input.TargetSlot).Depth : State->DepthTexture;
+		Live.DepthTarget.clear_depth = 1.0f;
+		Live.DepthTarget.load_op = SDL_GPU_LOADOP_CLEAR;
 		// Graph consumers sample the completed opaque depth after the gbuffer pass.
-		depthTarget.store_op = SDL_GPU_STOREOP_STORE;
-		depthTarget.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
-		depthTarget.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
-		depthTarget.cycle = true;
+		Live.DepthTarget.store_op = SDL_GPU_STOREOP_STORE;
+		Live.DepthTarget.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
+		Live.DepthTarget.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+		Live.DepthTarget.cycle = true;
 
 		// --- default PBR graph ---------------------------------------------
 		//
@@ -1385,9 +1338,9 @@ namespace engine::render {
 										  uint32_t &outHeight,
 										  core::Name port = {}) {
 			ENGINE_PROFILE_CAT("resolve pipeline output extent", core::ProfileCategory::Render);
-			outWidth = sceneWidth;
-			outHeight = sceneHeight;
-			const graph::Node *node = selectedPipeline->NodeLookup.First(selectedPipeline->Graph, kind);
+			outWidth = Prepared.SceneWidth;
+			outHeight = Prepared.SceneHeight;
+			const graph::Node *node = Prepared.Pipeline->NodeLookup.First(Prepared.Pipeline->Graph, kind);
 			if (node == nullptr) return;
 			if (port.IsValid()) {
 				const auto found = std::find(node->WritePorts.begin(), node->WritePorts.end(), port);
@@ -1396,127 +1349,131 @@ namespace engine::render {
 			}
 			if (output >= node->Writes.size()) return;
 			const graph::ResourceDesc *resource =
-				selectedPipeline->Graph.FindResourceDesc(node->Writes[output]);
+				Prepared.Pipeline->Graph.FindResourceDesc(node->Writes[output]);
 			if (resource != nullptr) {
-				resource->Resolve(sceneWidth, sceneHeight, outWidth, outHeight);
+				resource->Resolve(Prepared.SceneWidth, Prepared.SceneHeight, outWidth, outHeight);
 			}
 		};
-		pbrDimensions.TargetWidth = targetWidth;
-		pbrDimensions.TargetHeight = targetHeight;
-		pbrDimensions.ViewWidth = sceneWidth;
-		pbrDimensions.ViewHeight = sceneHeight;
-		pbrDimensions.LinearWidth = sceneWidth;
-		pbrDimensions.LinearHeight = sceneHeight;
-		pbrDimensions.OcclusionWidth = sceneWidth;
-		pbrDimensions.OcclusionHeight = sceneHeight;
-		pbrDimensions.LitWidth = sceneWidth;
-		pbrDimensions.LitHeight = sceneHeight;
-		pbrDimensions.FirstSurfaceValidity = graphEnabled(core::Name("depth-validity"));
-		pbrDimensions.SecondSurface = graphEnabled(core::Name("depth-peel"));
-		pbrDimensions.CameraMotion = graphEnabled(core::Name("camera-motion"));
-		pbrDimensions.HalfOcclusion =
-			currentLighting.HalfResolutionAmbientOcclusion && graphEnabled(core::Name("ssao"));
-		outputDimensions(
-			core::Name("depth-linearise"), 0, pbrDimensions.LinearWidth, pbrDimensions.LinearHeight
-		);
-		outputDimensions(core::Name("ssao"), 0, pbrDimensions.OcclusionWidth, pbrDimensions.OcclusionHeight);
+		Impl::PbrDimensions &sizes = Prepared.PbrDimensions;
+		sizes.TargetWidth = Prepared.TargetWidth;
+		sizes.TargetHeight = Prepared.TargetHeight;
+		sizes.ViewWidth = Prepared.SceneWidth;
+		sizes.ViewHeight = Prepared.SceneHeight;
+		sizes.LinearWidth = Prepared.SceneWidth;
+		sizes.LinearHeight = Prepared.SceneHeight;
+		sizes.OcclusionWidth = Prepared.SceneWidth;
+		sizes.OcclusionHeight = Prepared.SceneHeight;
+		sizes.LitWidth = Prepared.SceneWidth;
+		sizes.LitHeight = Prepared.SceneHeight;
+		sizes.FirstSurfaceValidity = Recording.GraphEnabled(core::Name("depth-validity"));
+		sizes.SecondSurface = Recording.GraphEnabled(core::Name("depth-peel"));
+		sizes.CameraMotion = Recording.GraphEnabled(core::Name("camera-motion"));
+		sizes.HalfOcclusion = Prepared.CurrentLighting.HalfResolutionAmbientOcclusion &&
+							  Recording.GraphEnabled(core::Name("ssao"));
+		outputDimensions(core::Name("depth-linearise"), 0, sizes.LinearWidth, sizes.LinearHeight);
+		outputDimensions(core::Name("ssao"), 0, sizes.OcclusionWidth, sizes.OcclusionHeight);
 		// Optional lighting outputs do not choose the primary colour extent.
 		outputDimensions(
-			core::Name("deferred-lighting"),
-			0,
-			pbrDimensions.LitWidth,
-			pbrDimensions.LitHeight,
-			core::Name("colour")
+			core::Name("deferred-lighting"), 0, sizes.LitWidth, sizes.LitHeight, core::Name("colour")
 		);
-		const bool needsPbrTargets =
-			graphEnabled(core::Name("gbuffer")) || graphEnabled(core::Name("depth-peel")) ||
-			graphEnabled(core::Name("depth-linearise")) || graphEnabled(core::Name("depth-validity")) ||
-			graphEnabled(core::Name("ssao")) || graphEnabled(core::Name("deferred-lighting")) ||
-			graphEnabled(core::Name("camera-motion")) || graphEnabled(core::Name("fog")) ||
-			graphEnabled(core::Name("tonemap")) || graphEnabled(core::Name("transparent"));
+		const bool needsPbrTargets = Recording.GraphEnabled(core::Name("gbuffer")) ||
+									 Recording.GraphEnabled(core::Name("depth-peel")) ||
+									 Recording.GraphEnabled(core::Name("depth-linearise")) ||
+									 Recording.GraphEnabled(core::Name("depth-validity")) ||
+									 Recording.GraphEnabled(core::Name("ssao")) ||
+									 Recording.GraphEnabled(core::Name("deferred-lighting")) ||
+									 Recording.GraphEnabled(core::Name("camera-motion")) ||
+									 Recording.GraphEnabled(core::Name("fog")) ||
+									 Recording.GraphEnabled(core::Name("tonemap")) ||
+									 Recording.GraphEnabled(core::Name("transparent"));
 		bool graphTargetsReady = true;
 		if (needsPbrTargets) {
 			ENGINE_PROFILE_CAT("ensure pbr targets", core::ProfileCategory::Render);
-			graphTargetsReady = State->EnsurePbr(targetSlot, pbrDimensions);
+			graphTargetsReady = State->EnsurePbr(Input.TargetSlot, Prepared.PbrDimensions);
 		}
 		if (!graphTargetsReady) {
-			closePass();
-			State->Timestamps.Abandon(timingSlot);
-			if (timingSlot < VulkanTimestamps::SLOTS) {
-				State->PendingMarks[timingSlot].clear();
-				State->AbandonCaptureTimings(timingSlot);
+			Recording.ClosePass();
+			State->Timestamps.Abandon(Live.TimingSlot);
+			if (Live.TimingSlot < VulkanTimestamps::SLOTS) {
+				State->PendingMarks[Live.TimingSlot].clear();
+				State->AbandonCaptureTimings(Live.TimingSlot);
 			}
-			endIncompleteView();
-			return ViewStart::Abandoned;
+			Recording.EndIncompleteView();
+			return false;
 		}
-		Pbr = &State->PbrAt(targetSlot);
-		Impl::PbrSlot &pbr = *Pbr;
-		viewTarget = colourTarget.texture;
+		Prepared.Pbr = &State->PbrAt(Input.TargetSlot);
+		Prepared.ViewTarget = Live.ColourTarget.texture;
+		return true;
+	}
 
-		// Named here because the transparent node reads it and that lambda has
-		// a `source` of its own - a texture, not this view.
-		frameUniforms = FrameUniforms{
-			matrices.ViewProjection,
-			lightViewProjection,
+	void ViewPreparation::FillUniforms() {
+		const core::CFrame &behaviourFrame = Input.VisibilityCameraFrame;
+		const View &source = *Input.Source;
+
+		Prepared.Frame = FrameUniforms{
+			Prepared.Matrices.ViewProjection,
+			Prepared.LightViewProjection,
 			glm::mat4{1.0f},
 		};
-		lighting = LightingAt(behaviourFrame.Position, 0.0f, 0.0f);
+		Prepared.Lighting = Recording.LightingAt(behaviourFrame.Position, 0.0f, 0.0f);
 
-		uniforms.InverseViewProjection = glm::inverse(matrices.ViewProjection);
-		uniforms.LightViewProjection = lightViewProjection;
-		uniforms.Planes = glm::vec4{
-			drawCamera.NearPlane,
-			drawCamera.FarPlane,
-			drawCamera.NearPlane > 0.0f ? 1.0f / drawCamera.NearPlane : 0.0f,
-			drawCamera.FarPlane > 0.0f ? 1.0f / drawCamera.FarPlane : 0.0f,
+		Prepared.Uniforms.InverseViewProjection = glm::inverse(Prepared.Matrices.ViewProjection);
+		Prepared.Uniforms.LightViewProjection = Prepared.LightViewProjection;
+		Prepared.Uniforms.Planes = glm::vec4{
+			Prepared.DrawCamera.NearPlane,
+			Prepared.DrawCamera.FarPlane,
+			Prepared.DrawCamera.NearPlane > 0.0f ? 1.0f / Prepared.DrawCamera.NearPlane : 0.0f,
+			Prepared.DrawCamera.FarPlane > 0.0f ? 1.0f / Prepared.DrawCamera.FarPlane : 0.0f,
 		};
-		uniforms.Target = glm::vec4{
-			static_cast<float>(sceneWidth),
-			static_cast<float>(sceneHeight),
-			static_cast<float>(sceneWidth) / static_cast<float>(targetWidth),
-			static_cast<float>(sceneHeight) / static_cast<float>(targetHeight),
+		Prepared.Uniforms.Target = glm::vec4{
+			static_cast<float>(Prepared.SceneWidth),
+			static_cast<float>(Prepared.SceneHeight),
+			static_cast<float>(Prepared.SceneWidth) / static_cast<float>(Prepared.TargetWidth),
+			static_cast<float>(Prepared.SceneHeight) / static_cast<float>(Prepared.TargetHeight),
 		};
-		uniforms.Direction = glm::vec4{State->Sun, 0.0f};
-		uniforms.Ambient = State->Ambient;
-		uniforms.OutdoorAmbient = State->OutdoorAmbient;
-		uniforms.Direct = State->Direct;
-		uniforms.Eye =
+		Prepared.Uniforms.Direction = glm::vec4{State->Sun, 0.0f};
+		Prepared.Uniforms.Ambient = State->Ambient;
+		Prepared.Uniforms.OutdoorAmbient = State->OutdoorAmbient;
+		Prepared.Uniforms.Direct = State->Direct;
+		Prepared.Uniforms.Eye =
 			glm::vec4{behaviourFrame.Position.X, behaviourFrame.Position.Y, behaviourFrame.Position.Z, 1.0f};
 		const core::Vector3 forward = behaviourFrame.LookVector();
-		uniforms.CameraDepth =
+		Prepared.Uniforms.CameraDepth =
 			glm::vec4{forward.X, forward.Y, forward.Z, -forward.Dot(behaviourFrame.Position)};
-		uniforms.FogColour = glm::vec4{
+		Prepared.Uniforms.FogColour = glm::vec4{
 			WorkingFromDisplay(State->FogColour.r),
 			WorkingFromDisplay(State->FogColour.g),
 			WorkingFromDisplay(State->FogColour.b),
 			1.0f,
 		};
-		uniforms.Fog = glm::vec4{State->FogStart, State->FogEnd, 0.0f, 0.0f};
-		uniforms.Shadow = glm::vec4{
-			haveShadow ? 1.0f : 0.0f,
+		Prepared.Uniforms.Fog = glm::vec4{State->FogStart, State->FogEnd, 0.0f, 0.0f};
+		Prepared.Uniforms.Shadow = glm::vec4{
+			Prepared.HaveShadow ? 1.0f : 0.0f,
 			1.0f / static_cast<float>(SHADOW_RESOLUTION),
 			0.0f,
 			0.0f,
 		};
-		uniforms.VolumeCount = glm::vec4{static_cast<float>(currentLighting.VolumeCount), 0.0f, 0.0f, 0.0f};
+		Prepared.Uniforms.VolumeCount =
+			glm::vec4{static_cast<float>(Prepared.CurrentLighting.VolumeCount), 0.0f, 0.0f, 0.0f};
 		if (const auto &cloud = source.CloudDensity; cloud && cloud->IsValid()) {
-			uniforms.CloudMinimumNodeCount = glm::vec4{
+			Prepared.Uniforms.CloudMinimumNodeCount = glm::vec4{
 				cloud->Config.RootMinimum.X,
 				cloud->Config.RootMinimum.Y,
 				cloud->Config.RootMinimum.Z,
 				static_cast<float>(cloud->Nodes.size())
 			};
-			uniforms.CloudSizeDepth = glm::vec4{
+			Prepared.Uniforms.CloudSizeDepth = glm::vec4{
 				cloud->Config.RootSize.X,
 				cloud->Config.RootSize.Y,
 				cloud->Config.RootSize.Z,
 				static_cast<float>(cloud->Config.MaximumDepth)
 			};
-			uniforms.CloudCentreEnabled = glm::vec4{cloud->Centre.X, cloud->Centre.Y, cloud->Centre.Z, 1.0f};
+			Prepared.Uniforms.CloudCentreEnabled =
+				glm::vec4{cloud->Centre.X, cloud->Centre.Y, cloud->Centre.Z, 1.0f};
 		}
-		for (size_t index = 0; index < currentLighting.VolumeCount; index++) {
-			const scene::VolumeState &volume = currentLighting.Volumes[index];
-			PbrUniforms::VolumeUniform &out = uniforms.Volumes[index];
+		for (size_t index = 0; index < Prepared.CurrentLighting.VolumeCount; index++) {
+			const scene::VolumeState &volume = Prepared.CurrentLighting.Volumes[index];
+			PbrUniforms::VolumeUniform &out = Prepared.Uniforms.Volumes[index];
 			const core::Vector3 x = volume.Frame.RightVector();
 			const core::Vector3 y = volume.Frame.UpVector();
 			const core::Vector3 z = volume.Frame.ZVector();
@@ -1548,34 +1505,38 @@ namespace engine::render {
 				volume.HalfExtent.Y,
 			};
 		}
+	}
 
-		LensGroupCount = 0;
+	void ViewPreparation::GroupLenses() {
+		Prepared.LensGroupCount = 0;
 		size_t lensCount = 0;
-		LensPassData = {};
-		LensPassData.ViewProjection = matrices.ViewProjection;
-		LensPassData.InverseViewProjection = uniforms.InverseViewProjection;
-		LensPassData.Target = uniforms.Target;
-		LensPassData.Eye = uniforms.Eye;
-		LensPassData.CameraDepth = uniforms.CameraDepth;
-		LensPassData.TimeCount.x = Request.Source->LensTimeSeconds.value_or(static_cast<float>(frameSeconds));
-		const graph::Frustum lensFrustum = graph::Frustum::FromViewProjection(matrices.ViewProjection);
-		for (size_t index = 0; index < currentLighting.ShaderLensCount; index++) {
-			const scene::ShaderLensState &lens = currentLighting.ShaderLenses[index];
+		Prepared.LensPassData = {};
+		Prepared.LensPassData.ViewProjection = Prepared.Matrices.ViewProjection;
+		Prepared.LensPassData.InverseViewProjection = Prepared.Uniforms.InverseViewProjection;
+		Prepared.LensPassData.Target = Prepared.Uniforms.Target;
+		Prepared.LensPassData.Eye = Prepared.Uniforms.Eye;
+		Prepared.LensPassData.CameraDepth = Prepared.Uniforms.CameraDepth;
+		Prepared.LensPassData.TimeCount.x =
+			Input.Source->LensTimeSeconds.value_or(static_cast<float>(Prepared.FrameSeconds));
+		const graph::Frustum lensFrustum =
+			graph::Frustum::FromViewProjection(Prepared.Matrices.ViewProjection);
+		for (size_t index = 0; index < Prepared.CurrentLighting.ShaderLensCount; index++) {
+			const scene::ShaderLensState &lens = Prepared.CurrentLighting.ShaderLenses[index];
 			if (!lensFrustum.Intersects(lens.Frame.Position, lens.Radius)) {
 				continue;
 			}
 
-			const bool startsRun =
-				LensGroupCount == 0 || LensGroups[LensGroupCount - 1].Shader != lens.Shader;
-			LensGroup *group = nullptr;
+			const bool startsRun = Prepared.LensGroupCount == 0 ||
+								   Prepared.LensGroups[Prepared.LensGroupCount - 1].Shader != lens.Shader;
+			PreparedView::LensGroup *group = nullptr;
 			if (startsRun) {
-				group = &LensGroups[LensGroupCount++];
-				*group = LensGroup{.Shader = lens.Shader, .First = lensCount};
+				group = &Prepared.LensGroups[Prepared.LensGroupCount++];
+				*group = PreparedView::LensGroup{.Shader = lens.Shader, .First = lensCount};
 			} else {
-				group = &LensGroups[LensGroupCount - 1];
+				group = &Prepared.LensGroups[Prepared.LensGroupCount - 1];
 			}
 
-			LensPassUniforms::LensUniform &out = LensEntries[lensCount++];
+			LensPassUniforms::LensUniform &out = Prepared.LensEntries[lensCount++];
 			group->Count++;
 			const core::Vector3 x = lens.Frame.RightVector();
 			const core::Vector3 y = lens.Frame.UpVector();
@@ -1588,32 +1549,35 @@ namespace engine::render {
 			out.SpinPriority =
 				glm::vec4{lens.Spin, static_cast<float>(lens.Priority), PackLensColour(lens.Colour), 0.0f};
 		}
-		sceneViewport = SDL_GPUViewport{
+	}
+
+	void ViewPreparation::BindSamplers() {
+		Prepared.SceneViewport = SDL_GPUViewport{
 			0.0f,
 			0.0f,
-			static_cast<float>(sceneWidth),
-			static_cast<float>(sceneHeight),
+			static_cast<float>(Prepared.SceneWidth),
+			static_cast<float>(Prepared.SceneHeight),
 			0.0f,
 			1.0f,
 		};
-		sceneScissor = SDL_Rect{0, 0, static_cast<int>(sceneWidth), static_cast<int>(sceneHeight)};
+		Prepared.SceneScissor =
+			SDL_Rect{0, 0, static_cast<int>(Prepared.SceneWidth), static_cast<int>(Prepared.SceneHeight)};
 
-		sampler = State->SurfaceSampler;
-		depthBindings = {SDL_GPUTextureSamplerBinding{depthTarget.texture, sampler}};
+		Live.Sampler = State->SurfaceSampler;
+		Prepared.DepthBindings = {SDL_GPUTextureSamplerBinding{Live.DepthTarget.texture, Live.Sampler}};
 
-		lightingBindings = {
-			SDL_GPUTextureSamplerBinding{pbr.Albedo, sampler},
-			SDL_GPUTextureSamplerBinding{pbr.Normal, sampler},
-			SDL_GPUTextureSamplerBinding{pbr.Material, sampler},
-			SDL_GPUTextureSamplerBinding{pbr.Emissive, sampler},
-			SDL_GPUTextureSamplerBinding{pbr.LinearDepth, sampler},
-			SDL_GPUTextureSamplerBinding{pbr.Occlusion, sampler},
+		const Impl::PbrSlot &pbr = *Prepared.Pbr;
+		Prepared.LightingBindings = {
+			SDL_GPUTextureSamplerBinding{pbr.Albedo, Live.Sampler},
+			SDL_GPUTextureSamplerBinding{pbr.Normal, Live.Sampler},
+			SDL_GPUTextureSamplerBinding{pbr.Material, Live.Sampler},
+			SDL_GPUTextureSamplerBinding{pbr.Emissive, Live.Sampler},
+			SDL_GPUTextureSamplerBinding{pbr.LinearDepth, Live.Sampler},
+			SDL_GPUTextureSamplerBinding{pbr.Occlusion, Live.Sampler},
 			SDL_GPUTextureSamplerBinding{
 				State->ShadowTexture != nullptr ? State->ShadowTexture : State->FallbackTexture,
-				State->ShadowSampler != nullptr ? State->ShadowSampler : sampler,
+				State->ShadowSampler != nullptr ? State->ShadowSampler : Live.Sampler,
 			},
 		};
-
-		return ViewStart::Recording;
 	}
 }

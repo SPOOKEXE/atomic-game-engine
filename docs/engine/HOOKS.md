@@ -155,7 +155,3 @@ Fault injection and output overrides. `MONO_TEST_HOOKS` is off in every shipped 
 
 | Hook | Boundary |
 |---|---|
-
-## Planned cleanup
-
-- Split ViewRecording by lifetime. ViewInput (caller data), PreparedView (camera, scene plan, targets, capture decisions) and RecordingState (command identity, pass state, history, outcome). Delete each old field as it moves. One authoritative owner per persistent resource.

@@ -695,12 +695,12 @@ TEST_CASE("immutable renderer dispatch borrows each current recording", "[render
 	ViewRecording::Impl::InstalledPipeline pipeline;
 	FrameResult firstResult;
 	FrameResult secondResult;
-	auto first = std::make_unique<ViewRecording>(owner, *state, firstResult);
-	auto second = std::make_unique<ViewRecording>(owner, *state, secondResult);
-	first->Pipeline = &pipeline;
-	second->Pipeline = &pipeline;
-	first->Request.Damage.Scene = true;
-	second->Request.Damage.Scene = true;
+	const ViewInput input;
+	const auto prepared = std::make_unique<PreparedView>();
+	prepared->Pipeline = &pipeline;
+	prepared->Damage.Scene = true;
+	auto first = std::make_unique<ViewRecording>(owner, *state, firstResult, input, *prepared);
+	auto second = std::make_unique<ViewRecording>(owner, *state, secondResult, input, *prepared);
 	RunContext context;
 	context.Kind = Name("world");
 	context.Name = Name("first-world");
@@ -720,7 +720,7 @@ TEST_CASE("immutable renderer dispatch borrows each current recording", "[render
 	CHECK(secondResult.Ran(Name("second-world")));
 	CHECK_FALSE(firstResult.Ran(Name("second-world")));
 
-	second->Request.Damage.Scene = false;
+	prepared->Damage.Scene = false;
 	context.Name = Name("idle-world");
 	REQUIRE(runner.Run(context));
 	CHECK_FALSE(secondResult.Ran(context.Name));
@@ -744,8 +744,10 @@ TEST_CASE("renderer dispatch copies custom handlers for each recording", "[rende
 	render::Renderer owner;
 	auto state = std::make_unique<render::ViewRecording::Impl>();
 	render::FrameResult result;
-	render::ViewRecording recording(owner, *state, result);
-	recording.Request.Damage.Scene = true;
+	const render::ViewInput input;
+	const auto prepared = std::make_unique<render::PreparedView>();
+	prepared->Damage.Scene = true;
+	render::ViewRecording recording(owner, *state, result, input, *prepared);
 	size_t firstCalls = 0;
 	size_t replacementCalls = 0;
 	REQUIRE(owner.InstallNodeHandler(spec.Kind, [&](const RunContext &) {
@@ -765,8 +767,7 @@ TEST_CASE("renderer dispatch copies custom handlers for each recording", "[rende
 	CHECK(firstCalls == 2);
 	CHECK(replacementCalls == 0);
 	render::FrameResult nextResult;
-	render::ViewRecording nextRecording(owner, *state, nextResult);
-	nextRecording.Request.Damage.Scene = true;
+	render::ViewRecording nextRecording(owner, *state, nextResult, input, *prepared);
 	GraphRunner nextRunner(nextRecording.Dispatch(), render::ProfilingTier::Off);
 	CHECK_FALSE(nextRunner.Run(context));
 	CHECK(firstCalls == 2);

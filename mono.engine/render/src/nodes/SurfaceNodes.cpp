@@ -21,11 +21,11 @@ namespace engine::render {
 	bool ViewRecording::RecordNodeSurfaceCapture(const graph::RunContext &context) {
 		ENGINE_PROFILE("capture surfaces");
 		EnterNamedPass(context.Name);
-		auto &bank = *Bank;
+		auto &bank = *Prepared.Bank;
 		if (Result.SurfaceBudgetExceeded) {
 			return true;
 		}
-		State->RecordPortalImports(Command, *Request.Source, Request.TargetSlot);
+		State->RecordPortalImports(Live.Command, *Input.Source, Input.TargetSlot);
 		if (!State->EnsureSurfaceSampler()) {
 			return false;
 		}
@@ -34,7 +34,7 @@ namespace engine::render {
 		std::array<const SurfaceView *, scene::MAX_SURFACES> surfaceOf{};
 		{
 			ENGINE_PROFILE_CAT("index capture surfaces", core::ProfileCategory::Render);
-			for (const auto &surface : Request.Surfaces) {
+			for (const auto &surface : Input.Surfaces) {
 				if (surface.Index >= 0 && size_t(surface.Index) < surfaceOf.size() &&
 					surfaceOf[surface.Index] == nullptr) {
 					surfaceOf[surface.Index] = &surface;
@@ -42,8 +42,8 @@ namespace engine::render {
 			}
 		}
 		std::array<bool, scene::MAX_SURFACES> refresh{};
-		for (size_t index = 0; index < AcceptedCount; ++index) {
-			refresh[Accepted[index].Index] = Accepted[index].Refresh;
+		for (size_t index = 0; index < Prepared.AcceptedCount; ++index) {
+			refresh[Prepared.Accepted[index].Index] = Prepared.Accepted[index].Refresh;
 		}
 		bool captureUploadedRibbons = false;
 		const auto uploadRibbons = [&](std::span<const effects::RibbonVertex> vertices) {
@@ -54,7 +54,7 @@ namespace engine::render {
 			if (count != vertices.size()) {
 				return false;
 			}
-			auto *copy = SDL_BeginGPUCopyPass(Command);
+			auto *copy = SDL_BeginGPUCopyPass(Live.Command);
 			if (copy == nullptr) {
 				return false;
 			}
@@ -75,14 +75,15 @@ namespace engine::render {
 			if (entry.Depth == 1) {
 				return State->SurfaceImage(bank, bank.Surfaces[entry.Slot]);
 			}
-			return {bank.Mirrors[CaptureLevels - entry.Depth].Targets[entry.Slot].Colour};
+			return {bank.Mirrors[Prepared.CaptureLevels - entry.Depth].Targets[entry.Slot].Colour};
 		};
 		// Every capture draws the world through its own narrow frustum, so the
 		// world's slot boxes are bounded once here and each capture skips the
 		// slots it cannot see.
 		static thread_local CaptureSlotBounds worldBounds;
 		static thread_local std::vector<uint8_t> worldMask;
-		const bool cullWorld = worldBounds.Build(State->SceneInstances, State->SceneOrder, SceneReflected);
+		const bool cullWorld =
+			worldBounds.Build(State->SceneInstances, State->SceneOrder, Prepared.SceneReflected);
 		// The panes likewise: each one's rectangle bounded once, so a capture
 		// tests blocks of panes instead of every pane in the world. A slot with
 		// instances but no pane description this frame (a one-sided mirror
@@ -139,12 +140,12 @@ namespace engine::render {
 			return {first, uint32_t(paneHull.size()) - first};
 		};
 		for (size_t slot = 0; slot < scene::MAX_SURFACES; ++slot) {
-			if (Plan.Runs[slot].OpaqueCount == 0) {
+			if (Prepared.Plan.Runs[slot].OpaqueCount == 0) {
 				continue;
 			}
 			const SurfaceView *surface = surfaceOf[slot];
 			if (surface == nullptr) {
-				const auto &run = Plan.Runs[slot];
+				const auto &run = Prepared.Plan.Runs[slot];
 				core::AABB box;
 				bool bounded = true;
 				for (uint32_t at = run.OpaqueFirst; at < run.OpaqueFirst + run.OpaqueCount; ++at) {
@@ -178,7 +179,7 @@ namespace engine::render {
 			paneBounds.Add(core::AABB(centre - reach, centre + reach));
 			paneSlots.push_back(uint16_t(slot));
 			panePlain.push_back(0u);
-			paneHullRange.push_back(hullOf(Plan.Runs[slot]));
+			paneHullRange.push_back(hullOf(Prepared.Plan.Runs[slot]));
 		}
 		// Whether every hull vertex of the pane at `at` lies outside one plane.
 		const auto hullOutside = [&](size_t at, const graph::Frustum &frustum) {
@@ -210,16 +211,18 @@ namespace engine::render {
 			if (!OrderCaptureTransparency(
 					State->SceneInstances,
 					State->SceneOrder,
-					uint32_t(SceneOpaque),
-					SceneTransparent,
+					uint32_t(Prepared.SceneOpaque),
+					Prepared.SceneTransparent,
 					entry.Frame.Position,
 					bank.CaptureBlendOrder
 				)) {
 				return false;
 			}
-			const uint32_t filter = Request.Surfaces[entry.Source].TagFilter;
-			const FrameUniforms frame{entry.Matrices.ViewProjection, LightViewProjection, glm::mat4{1}};
-			SDL_PushGPUVertexUniformData(Command, 0, &frame, sizeof(frame));
+			const uint32_t filter = Input.Surfaces[entry.Source].TagFilter;
+			const FrameUniforms frame{
+				entry.Matrices.ViewProjection, Prepared.LightViewProjection, glm::mat4{1}
+			};
+			SDL_PushGPUVertexUniformData(Live.Command, 0, &frame, sizeof(frame));
 			auto lighting = LightingAt(entry.Frame.Position, 0, 1);
 			lighting.Mirror.w = float(cornerX + cornerY * 4096);
 			const graph::Frustum frustum = graph::Frustum::FromViewProjection(entry.Matrices.ViewProjection);
@@ -254,9 +257,9 @@ namespace engine::render {
 				++surfaceLookupProbes;
 				const SurfaceView *surface = surfaceOf[slot];
 				if (surface == nullptr) {
-					SDL_PushGPUVertexUniformData(Command, 0, &frame, sizeof(frame));
+					SDL_PushGPUVertexUniformData(Live.Command, 0, &frame, sizeof(frame));
 					Result.DrawCalls += State->DrawSlots(
-						Command,
+						Live.Command,
 						pass,
 						firstSlot,
 						count,
@@ -270,7 +273,7 @@ namespace engine::render {
 						nullptr,
 						Impl::SlotSelection::All,
 						Impl::VisibilityPass::Secondary,
-						Pipeline->Name
+						Prepared.Pipeline->Name
 					);
 					return;
 				}
@@ -306,9 +309,9 @@ namespace engine::render {
 				}
 				paneLighting.Mirror.x = float(surface->Effect);
 				paneLighting.Mirror.z = 0;
-				SDL_PushGPUVertexUniformData(Command, 0, &paneFrame, sizeof(paneFrame));
+				SDL_PushGPUVertexUniformData(Live.Command, 0, &paneFrame, sizeof(paneFrame));
 				Result.DrawCalls += State->DrawSlots(
-					Command,
+					Live.Command,
 					pass,
 					firstSlot,
 					count,
@@ -322,7 +325,7 @@ namespace engine::render {
 					nullptr,
 					Impl::SlotSelection::All,
 					Impl::VisibilityPass::Secondary,
-					Pipeline->Name
+					Prepared.Pipeline->Name
 				);
 			};
 			{
@@ -336,7 +339,7 @@ namespace engine::render {
 					for (size_t at = begin; at < end; ++at) {
 						if (frustum.Intersects(paneBounds.Slots[at]) && !hullOutside(at, frustum)) {
 							const uint16_t slot = paneSlots[at];
-							const auto &run = Plan.Runs[slot];
+							const auto &run = Prepared.Plan.Runs[slot];
 							if (panePlain[at] != 0u) {
 								if (int16_t(slot) != entry.Arrival) {
 									terminalPanes.push_back({run.OpaqueFirst, run.OpaqueCount, 0.0f, true});
@@ -377,11 +380,11 @@ namespace engine::render {
 						paneLighting.Mirror.x = terminalPanes[begin].Effect;
 						paneLighting.Mirror.z = 0;
 					}
-					SDL_PushGPUVertexUniformData(Command, 0, &frame, sizeof(frame));
+					SDL_PushGPUVertexUniformData(Live.Command, 0, &frame, sizeof(frame));
 					State->SecondarySlotMask = paneMask;
 					const uint32_t first = terminalPanes[begin].First;
 					Result.DrawCalls += State->DrawSlots(
-						Command,
+						Live.Command,
 						pass,
 						first,
 						last - first,
@@ -395,7 +398,7 @@ namespace engine::render {
 						nullptr,
 						Impl::SlotSelection::All,
 						Impl::VisibilityPass::Secondary,
-						Pipeline->Name
+						Prepared.Pipeline->Name
 					);
 					State->SecondarySlotMask = {};
 					for (size_t at = begin; at < end; ++at) {
@@ -409,10 +412,10 @@ namespace engine::render {
 			// Each recursive capture owns its reflected eye and oblique pane clip.
 			DrawGroundGrid(pass, entry.Matrices.ViewProjection, entry.Frame, WorldColourTarget::Hdr);
 			const auto drawInterface = [&](bool onTop) {
-				if (DrawInterface) {
-					Result.DrawCalls += Request.GameInterfaceHook->RecordWorld(
+				if (Prepared.DrawInterface) {
+					Result.DrawCalls += Input.GameInterfaceHook->RecordWorld(
 						WorldInterfaceCapture{
-							Command,
+							Live.Command,
 							pass,
 							entry.Matrices.ViewProjection,
 							entry.Frame,
@@ -450,9 +453,9 @@ namespace engine::render {
 				if (surface >= 0 && size_t(surface) < scene::MAX_SURFACES) {
 					drawPane(surface, draw.Slot, count, false);
 				} else {
-					SDL_PushGPUVertexUniformData(Command, 0, &frame, sizeof(frame));
+					SDL_PushGPUVertexUniformData(Live.Command, 0, &frame, sizeof(frame));
 					Result.DrawCalls += State->DrawSlots(
-						Command,
+						Live.Command,
 						pass,
 						draw.Slot,
 						count,
@@ -466,33 +469,33 @@ namespace engine::render {
 						nullptr,
 						Impl::SlotSelection::All,
 						Impl::VisibilityPass::Secondary,
-						Pipeline->Name
+						Prepared.Pipeline->Name
 					);
 				}
 				order += count;
 			}
-			if (ParticleCount > 0) {
+			if (Prepared.ParticleCount > 0) {
 				Result.DrawCalls += State->DrawParticles(
-					Command,
+					Live.Command,
 					pass,
 					entry.Matrices.ViewProjection,
 					entry.Frame,
 					Result.Triangles,
 					Result.ParticlesDrawn,
 					Result.Culled,
-					SceneLights,
+					Prepared.SceneLights,
 					WorldColourTarget::Hdr,
 					TransparentLayerPhase::None,
 					lighting.Mirror.w
 				);
 			}
-			if (RibbonCount > 0) {
+			if (Prepared.RibbonCount > 0) {
 				Result.DrawCalls += State->DrawRibbons(
-					Command,
+					Live.Command,
 					pass,
 					entry.Matrices.ViewProjection,
 					entry.Frame,
-					Request.RibbonRuns,
+					Input.RibbonRuns,
 					Result.Triangles,
 					WorldColourTarget::Hdr,
 					TransparentLayerPhase::None,
@@ -509,8 +512,8 @@ namespace engine::render {
 				Impl::SurfaceSlotState *const root = &bank.Surfaces[entry.Slot];
 				root->ViewProjection = entry.Matrices.ViewProjection;
 				root->Ready = true;
-				root->Signature = SurfaceSignature;
-				root->Drawn = FrameSeconds;
+				root->Signature = Prepared.SurfaceSignature;
+				root->Drawn = Prepared.FrameSeconds;
 			}
 			++Result.SurfacePasses;
 		};
@@ -524,7 +527,7 @@ namespace engine::render {
 			const SDL_Rect scissor{int(x), int(y), int(entry.Width), int(entry.Height)};
 			SDL_SetGPUViewport(pass, &viewport);
 			SDL_SetGPUScissor(pass, &scissor);
-			PrimeScenePass(pass, SceneLights, WorldColourTarget::Hdr);
+			PrimeScenePass(pass, Prepared.SceneLights, WorldColourTarget::Hdr);
 			if (!drawCapture(entry, pass, x, y, ribbonFirst)) {
 				return false;
 			}
@@ -539,7 +542,7 @@ namespace engine::render {
 				bank.AtlasDepth,
 				false,
 				nullptr,
-				SceneLights,
+				Prepared.SceneLights,
 				nullptr,
 				WorldColourTarget::Hdr,
 				false,
@@ -550,7 +553,7 @@ namespace engine::render {
 			}
 			State->BindPipeline(pass, State->CaptureClearPipeline, Impl::PipelineFamily::Other);
 			const glm::vec4 fog{State->FogColour.r, State->FogColour.g, State->FogColour.b, 1.0f};
-			SDL_PushGPUFragmentUniformData(Command, 0, &fog, sizeof(fog));
+			SDL_PushGPUFragmentUniformData(Live.Command, 0, &fog, sizeof(fog));
 			for (const SDL_Rect &cell : cleared) {
 				const SDL_GPUViewport viewport{
 					float(cell.x), float(cell.y), float(cell.w), float(cell.h), 0, 1
@@ -566,9 +569,9 @@ namespace engine::render {
 		// in `Postorder`, which is what lets one mirror target per level and
 		// slot serve every parent in turn.
 		const auto captureAlone = [&](const SurfaceCaptureEntry &entry) {
-			if (RibbonCount > 0) {
+			if (Prepared.RibbonCount > 0) {
 				if (!effects::FaceRibbonVertices(
-						Request.RibbonVertices, Request.RibbonRuns, entry.Frame.Position, bank.CaptureRibbons
+						Input.RibbonVertices, Input.RibbonRuns, entry.Frame.Position, bank.CaptureRibbons
 					) ||
 					!uploadRibbons(bank.CaptureRibbons)) {
 					return false;
@@ -585,7 +588,7 @@ namespace engine::render {
 				SDL_EndGPURenderPass(pass);
 				return drawn;
 			}
-			const uint32_t level = CaptureLevels - entry.Depth;
+			const uint32_t level = Prepared.CaptureLevels - entry.Depth;
 			SDL_GPUTexture *colour = nullptr;
 			SDL_GPUTexture *depth = nullptr;
 			if (entry.Depth == 1) {
@@ -594,7 +597,7 @@ namespace engine::render {
 				depth = root.Depth;
 			} else {
 				const Impl::CaptureTarget *const mirror =
-					State->EnsureMirror(Request.TargetSlot, level, entry.Slot, entry.Width, entry.Height);
+					State->EnsureMirror(Input.TargetSlot, level, entry.Slot, entry.Width, entry.Height);
 				if (mirror == nullptr) {
 					return false;
 				}
@@ -603,7 +606,7 @@ namespace engine::render {
 			}
 			const SDL_GPUViewport viewport{0, 0, float(entry.Width), float(entry.Height), 0, 1};
 			auto *pass = OpenScenePass(
-				colour, depth, false, &viewport, SceneLights, nullptr, WorldColourTarget::Hdr, true
+				colour, depth, false, &viewport, Prepared.SceneLights, nullptr, WorldColourTarget::Hdr, true
 			);
 			if (pass == nullptr) {
 				return false;
@@ -618,7 +621,7 @@ namespace engine::render {
 							  entry.Frame,
 							  entry.Width,
 							  entry.Height,
-							  CurrentLighting
+							  Prepared.CurrentLighting
 						  ))
 				return false;
 			finishCapture(entry);
@@ -639,7 +642,7 @@ namespace engine::render {
 		static thread_local std::vector<SDL_Rect> cleared;
 		std::array<bool, scene::MAX_SURFACES> parents{};
 		rootOrder.clear();
-		if (AtlasCaptures && !State->EnsureAtlasDepth(bank)) {
+		if (Prepared.AtlasCaptures && !State->EnsureAtlasDepth(bank)) {
 			return false;
 		}
 		for (const uint16_t index : captures.Postorder) {
@@ -668,7 +671,7 @@ namespace engine::render {
 			return pageOf(left) < pageOf(right);
 		});
 		constexpr size_t RIBBON_BATCH_VERTICES = size_t(1) << 18;
-		const size_t ribbonVertices = RibbonCount > 0 ? Request.RibbonVertices.size() : 0;
+		const size_t ribbonVertices = Prepared.RibbonCount > 0 ? Input.RibbonVertices.size() : 0;
 		const size_t batchLimit = ribbonVertices > 0
 									  ? std::max<size_t>(1, RIBBON_BATCH_VERTICES / ribbonVertices)
 									  : rootOrder.size();
@@ -684,10 +687,7 @@ namespace engine::render {
 				cleared.push_back({int(cell.X), int(cell.Y), int(entry.Width), int(entry.Height)});
 				if (ribbonVertices > 0) {
 					if (!effects::FaceRibbonVertices(
-							Request.RibbonVertices,
-							Request.RibbonRuns,
-							entry.Frame.Position,
-							bank.CaptureRibbons
+							Input.RibbonVertices, Input.RibbonRuns, entry.Frame.Position, bank.CaptureRibbons
 						)) {
 						return false;
 					}
@@ -719,7 +719,7 @@ namespace engine::render {
 		// Count actual lookup reads: the slot index replaces per-candidate scan comparisons.
 		core::Metrics::Count("render.surface_lookup.probes", static_cast<double>(surfaceLookupProbes));
 		// The initial source upload remains valid when no capture replaced the shared buffer.
-		if (captureUploadedRibbons && !uploadRibbons(Request.RibbonVertices)) {
+		if (captureUploadedRibbons && !uploadRibbons(Input.RibbonVertices)) {
 			return false;
 		}
 		return true;

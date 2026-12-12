@@ -5,7 +5,7 @@
 #include "RenderTypes.hpp"
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
-#include "capture/ViewRecording.hpp"
+#include "capture/ViewPreparation.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "portal/PortalRendererTerminalObserver.hpp"
@@ -736,37 +736,12 @@ namespace engine::render {
 
 		FrameResult result;
 
-		// **What this function used to be, in four steps.** Until v0.19 the
-		// whole of it was here - 5,485 lines, two fifths of the module, holding
-		// two dozen node handlers as lambdas over its own locals and opening
-		// eighteen render passes inline. A pass opened inline is invisible to
-		// the graph, and one translation unit that size cannot be split across
-		// cores, so `docs/retired/ARCH_REVIEW.md` C2 argued the two were one change.
-		// This is that change: `ViewRecording` holds what the handlers closed
-		// over, and each node family registers its own runners from its own
-		// file. `D00016`.
-		//
-		// **The recording is declared before the table and outlives it**, which
-		// the handlers depend on: each of them captures the recording and is
-		// called while the graph runs.
-		// On the heap: its per-surface tables run to hundreds of kilobytes,
-		// which would crowd a 1 MB main-thread stack.
-		const auto ownedRecording = std::make_unique<ViewRecording>(*this, *State, result);
-		ViewRecording &recording = *ownedRecording;
-		struct ReleaseViewBinding {
-			GpuQueueBatch &Queues;
-			SDL_GPUCommandBuffer **Command;
-			~ReleaseViewBinding() {
-				Queues.UnbindView(Command);
-			}
-		} releaseViewBinding{State->GpuQueues, &recording.Command};
-
 		// Named rather than positional, so two neighbouring arguments of one type
 		// cannot trade places unnoticed.
 		PresentationDamage damage = source.Damage;
 		damage.Scene = damage.Scene || (damage.GameInterface && gameInterfaceHook != nullptr &&
 										gameInterfaceHook->AffectsScene());
-		const ViewRequest request{
+		const ViewInput input{
 			.CameraFrame = cameraFrame,
 			.VisibilityCameraFrame = source.VisibilityCameraFrame(),
 			.Camera = camera,
@@ -788,17 +763,37 @@ namespace engine::render {
 			.World = world,
 			.Damage = damage,
 		};
-		if (recording.Begin(request) != ViewStart::Recording) {
+		// One view's prepared values and the recording that reads them. On the
+		// heap: the per-surface tables run to hundreds of kilobytes, which would
+		// crowd a 1 MB main-thread stack.
+		struct RecordedView {
+			PreparedView Prepared;
+			ViewRecording Recording;
+
+			RecordedView(Renderer &owner, Impl &state, FrameResult &result, const ViewInput &input)
+				: Recording(owner, state, result, input, Prepared) {}
+		};
+		const auto view = std::make_unique<RecordedView>(*this, *State, result, input);
+		ViewRecording &recording = view->Recording;
+		struct ReleaseViewBinding {
+			GpuQueueBatch &Queues;
+			SDL_GPUCommandBuffer **Command;
+			~ReleaseViewBinding() {
+				Queues.UnbindView(Command);
+			}
+		} releaseViewBinding{State->GpuQueues, &recording.Live.Command};
+
+		if (ViewPreparation(recording, view->Prepared).Begin() != ViewStart::Recording) {
 			return result;
 		}
 		const ViewMutationIdentity captureIdentity{
 			.WorldName = std::string(source.WorldName.Text()),
 			.SnapshotId = source.SnapshotId,
 			.Pipeline = pipeline,
-			.PipelineRevision = recording.Pipeline->Revision,
+			.PipelineRevision = recording.Prepared.Pipeline->Revision,
 			.ViewSlot = targetSlot,
 		};
-		if (Hooks().ApplyLocalLightCapture(captureIdentity, recording)) recording.Request.Damage.Scene = true;
+		if (Hooks().ApplyLocalLightCapture(captureIdentity, recording)) view->Prepared.Damage.Scene = true;
 
 		recording.Finish();
 		Hooks().CompleteLocalLightCapture(captureIdentity, recording);

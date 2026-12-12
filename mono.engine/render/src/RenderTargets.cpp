@@ -1,7 +1,7 @@
 // Every texture this module allocates, and when it lets one go.
 //
 // **The sizes are decided elsewhere and the allocation is decided here.**
-// `ViewRecording::Begin` works out how big each image has to be; these
+// `ViewPreparation::Begin` works out how big each image has to be; these
 // functions turn that into device memory, keep it while it is the right size,
 // and retire it at a frame boundary rather than under a draw list that may
 // still name it. `render/AGENTS.md` carries what each pass may assume of them -

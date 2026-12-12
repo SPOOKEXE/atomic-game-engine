@@ -190,10 +190,10 @@ namespace engine::render {
 	};
 
 	bool ViewRecording::RecordHighlights(const Impl::NamedTexture &target, SDL_GPUTexture *depth) {
-		const View &view = *Request.Source;
+		const View &view = *Input.Source;
 		const size_t styleCount = std::min(view.Highlights.size(), gui::MAX_HIGHLIGHTS);
-		const uint32_t cameraCount = static_cast<uint32_t>(OpaqueCount) + TransparentCount;
-		if (styleCount == 0 || view.HighlightSources.empty() || !HaveInstances || cameraCount == 0 ||
+		const uint32_t cameraCount = static_cast<uint32_t>(Prepared.OpaqueCount) + Prepared.TransparentCount;
+		if (styleCount == 0 || view.HighlightSources.empty() || !Prepared.HaveInstances || cameraCount == 0 ||
 			!target.IsValid() || depth == nullptr)
 			return true;
 		ENGINE_PROFILE_CAT("highlights", core::ProfileCategory::Render);
@@ -229,7 +229,7 @@ namespace engine::render {
 		std::vector<uint8_t> &styleOfSlot = resources.Selected;
 		styleOfSlot.assign(State->SlotMesh.size(), 0);
 		for (uint32_t index = 0; index < cameraCount; ++index) {
-			const uint32_t slot = SceneCount + index;
+			const uint32_t slot = Prepared.SceneCount + index;
 			if (slot >= styleOfSlot.size() || index >= State->DrawOrder.size()) break;
 			const uint32_t row = State->DrawOrder[index];
 			if (row >= State->SceneInstances.size()) continue;
@@ -255,15 +255,24 @@ namespace engine::render {
 		sceneDepth.store_op = SDL_GPU_STOREOP_STORE;
 		sceneDepth.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
 		sceneDepth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
-		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Command, &mask, 1, &sceneDepth);
+		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Live.Command, &mask, 1, &sceneDepth);
 		if (pass == nullptr) return false;
 		const SDL_GPUViewport viewport{
-			0.0f, 0.0f, static_cast<float>(SceneWidth), static_cast<float>(SceneHeight), 0.0f, 1.0f
+			0.0f,
+			0.0f,
+			static_cast<float>(Prepared.SceneWidth),
+			static_cast<float>(Prepared.SceneHeight),
+			0.0f,
+			1.0f
 		};
-		const SDL_Rect scissor{0, 0, static_cast<int>(SceneWidth), static_cast<int>(SceneHeight)};
+		const SDL_Rect scissor{
+			0, 0, static_cast<int>(Prepared.SceneWidth), static_cast<int>(Prepared.SceneHeight)
+		};
 		SDL_SetGPUViewport(pass, &viewport);
 		SDL_SetGPUScissor(pass, &scissor);
-		SDL_PushGPUVertexUniformData(Command, 0, &Matrices.ViewProjection, sizeof(Matrices.ViewProjection));
+		SDL_PushGPUVertexUniformData(
+			Live.Command, 0, &Prepared.Matrices.ViewProjection, sizeof(Prepared.Matrices.ViewProjection)
+		);
 		std::vector<uint8_t> selected(styleOfSlot.size(), 0);
 		const auto drawStyles = [&](gui::HighlightDepthMode mode) {
 			State->BindPipeline(
@@ -277,12 +286,12 @@ namespace engine::render {
 				for (size_t slot = 0; slot < selected.size(); ++slot)
 					selected[slot] = styleOfSlot[slot] == style + 1 ? 1 : 0;
 				const MaskUniforms uniforms{{static_cast<float>(style + 1) / 255.0f, 0.0f, 0.0f, 0.0f}};
-				SDL_PushGPUFragmentUniformData(Command, 1, &uniforms, sizeof(uniforms));
+				SDL_PushGPUFragmentUniformData(Live.Command, 1, &uniforms, sizeof(uniforms));
 				State->SecondarySlotMask = selected;
 				Result.DrawCalls += State->DrawSlots(
-					Command,
+					Live.Command,
 					pass,
-					SceneCount,
+					Prepared.SceneCount,
 					cameraCount,
 					nullptr,
 					nullptr,
@@ -294,7 +303,7 @@ namespace engine::render {
 					nullptr,
 					Impl::SlotSelection::All,
 					Impl::VisibilityPass::Secondary,
-					Pipeline->Name
+					Prepared.Pipeline->Name
 				);
 				State->SecondarySlotMask = {};
 			}
@@ -311,22 +320,25 @@ namespace engine::render {
 			uniforms.Outline[style] = StyleColour(row.OutlineColor, row.OutlineOpacity, linear);
 		}
 		uniforms.Params = {
-			OutlineRadius(SceneHeight), static_cast<float>(SceneWidth), static_cast<float>(SceneHeight), 0.0f
+			OutlineRadius(Prepared.SceneHeight),
+			static_cast<float>(Prepared.SceneWidth),
+			static_cast<float>(Prepared.SceneHeight),
+			0.0f
 		};
 		SDL_GPUColorTargetInfo colour{};
 		colour.texture = target.Texture;
 		colour.load_op = SDL_GPU_LOADOP_LOAD;
 		colour.store_op = SDL_GPU_STOREOP_STORE;
-		pass = SDL_BeginGPURenderPass(Command, &colour, 1, nullptr);
+		pass = SDL_BeginGPURenderPass(Live.Command, &colour, 1, nullptr);
 		if (pass == nullptr) return false;
 		SDL_SetGPUViewport(pass, &viewport);
 		SDL_SetGPUScissor(pass, &scissor);
 		SDL_BindGPUGraphicsPipeline(pass, composite);
 		const SDL_GPUTextureSamplerBinding binding{
-			resources.Mask, State->OverlaySampler != nullptr ? State->OverlaySampler : Sampler
+			resources.Mask, State->OverlaySampler != nullptr ? State->OverlaySampler : Live.Sampler
 		};
 		SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
-		SDL_PushGPUFragmentUniformData(Command, 0, &uniforms, sizeof(uniforms));
+		SDL_PushGPUFragmentUniformData(Live.Command, 0, &uniforms, sizeof(uniforms));
 		SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
 		SDL_EndGPURenderPass(pass);
 		Result.DrawCalls += 1;

@@ -254,8 +254,9 @@ def render(root, data):
         if "limits" in family:
             lines += ["", "### Limits", "", "| Constant | Value | Meaning |", "|---|---|---|"]
             lines += [f"| `{n}` | `{v}` | {c} |" for n, v, c in limits(root, family["limits"])]
-    lines += ["", "## Planned cleanup", ""]
-    lines += [f"- {item['title']}. {para(item['body'])}" for item in data.get("planned", [])]
+    if planned := data.get("planned"):
+        lines += ["", "## Planned cleanup", ""]
+        lines += [f"- {item['title']}. {para(item['body'])}" for item in planned]
     return "\n".join(lines) + "\n"
 
 

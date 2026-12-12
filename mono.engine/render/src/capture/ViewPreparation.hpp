@@ -1,0 +1,111 @@
+#pragma once
+
+// Works one view out before its first pass: the target, the draw list, the
+// plan, the surface and portal budgets, the uploads and the device targets.
+//
+// This is the one writer of a `PreparedView`. The node families see the result
+// through `ViewRecording::Prepared` and cannot reach this class's reference, so
+// a header under `src/nodes/` has no reason to include this one.
+
+#include "capture/ViewRecording.hpp"
+
+#include <engine/core/types/AABB.hpp>
+
+#include <cstdint>
+
+namespace engine::render {
+	// Whether a view got as far as recording.
+	enum class ViewStart : uint8_t {
+		// The frame is set up and the graph may run.
+		Recording,
+
+		// Nothing to draw into, nothing allocatable, or a graph that is not
+		// installed. The command buffer has already been dealt with and the
+		// caller returns the result it holds.
+		Abandoned,
+	};
+
+	class ViewPreparation {
+	  public:
+		using Impl = ViewRecording::Impl;
+
+		// @param recording The view to prepare.
+		// @param prepared  The storage `recording.Prepared` refers to.
+		ViewPreparation(ViewRecording &recording, PreparedView &prepared)
+			: Recording(recording), Owner(recording.Owner), State(recording.State), Result(recording.Result),
+			  Input(recording.Input), Prepared(prepared), Live(recording.Live) {}
+
+		// Runs every phase below, in order.
+		//
+		// @return Whether the graph may run. `Abandoned` has already ended the
+		//         command buffer.
+		ViewStart Begin();
+
+	  private:
+		// Signs everything the pixels depend on that the caller's damage cannot
+		// see, and damages the whole view when it moved.
+		void SignContent();
+
+		// Takes the graph, the command buffer, and the colour and depth targets.
+		// False has already ended the view.
+		bool OpenTarget();
+
+		// Drops the rows whose mesh is not resident and those hidden by distance.
+		void SelectRows();
+
+		// Accepts the surface cameras, resolves the view's matrices and plans the
+		// shared capture tree. False has already ended the view.
+		bool AcceptSurfaces();
+
+		// Runs the graph's entity nodes: culling, then the camera's draw order.
+		// Culling follows the behaviour camera, so inspection can move the screen
+		// camera without changing what the world submits.
+		//
+		// @return The bounds of every row, whatever survived.
+		core::AABB RunEntityNodes();
+		void FitSunShadow(const core::AABB &worldBounds);
+
+		// Splits the camera's order into its plain, mirror and blended runs.
+		void PartitionCameraRows();
+
+		// Gives the accepted surfaces their textures and picks which redraw.
+		void ScheduleSurfaces();
+
+		// Copies and orders the rows the shadow and capture passes draw.
+		void OrderWorldRows();
+		void ChooseOverlayAndOcclusion();
+
+		// Converts the frame's draw list into device rows and stages them. It
+		// fills the mapped transfer buffer and builds the occlusion plan;
+		// `ViewRecording::RecordUploads` records the copies.
+		void PackInstances();
+		void PackLights();
+		void OpenTimings();
+		void PrepareEffects();
+		void PrepareShadowsAndInterface();
+
+		// Points the colour, window and depth targets at this view's textures and
+		// sizes the material head's. False has already ended the view.
+		bool OpenPassTargets();
+		void FillUniforms();
+		void GroupLenses();
+		void BindSamplers();
+
+		float CameraAspect() const {
+			return static_cast<float>(Prepared.SceneWidth) / static_cast<float>(Prepared.SceneHeight);
+		}
+
+		ViewRecording &Recording;
+		Renderer &Owner;
+		Impl *State;
+		FrameResult &Result;
+		const ViewInput &Input;
+		PreparedView &Prepared;
+		RecordingState &Live;
+
+		// Whether the graph records mirror pictures, and how many mirrors one path
+		// may cross; `AcceptSurfaces` decides both.
+		bool CaptureSurfaces = false;
+		uint32_t MirrorDepth = 0;
+	};
+}
