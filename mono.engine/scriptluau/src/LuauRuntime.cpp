@@ -12,6 +12,7 @@
 #include <engine/scene/environment/PhysicalParticleField.hpp>
 #include <engine/script/AffordanceService.hpp>
 #include <engine/script/DataScriptExecutor.hpp>
+#include <engine/script/DateTime.hpp>
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/ParticleEvents.hpp>
@@ -890,6 +891,14 @@ namespace engine::script {
 		}
 
 		OpenSafeLibraries(State);
+
+		// Luau seeds `math.random` from an address and the machine's clock, so a
+		// script that drew from it would not replay.
+		lua_getglobal(State, LUA_MATHLIBNAME);
+		lua_getfield(State, -1, "randomseed");
+		lua_pushinteger(State, static_cast<int>(RandomSeedOf(Store)));
+		lua_call(State, 1, 0);
+		lua_pop(State, 1);
 
 		lua_pushcfunction(State, Print, "print");
 		lua_setglobal(State, "print");

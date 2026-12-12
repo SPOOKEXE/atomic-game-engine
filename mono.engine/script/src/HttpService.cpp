@@ -901,13 +901,6 @@ namespace engine::script {
 		// the same reason `os.time` reads an anchored clock rather than the
 		// machine's.
 		//
-		// **`just determinism` and `just replay-check` would not have caught
-		// it.** Both drive `mono.server` with `--entities` and `--ticks` and no
-		// `--game`, so neither run has a script runtime in it at all. The rule is
-		// the reason here, not the recipe - which is exactly the third category
-		// `AGENTS.md` rule 6 warns about, so it is written down rather than left
-		// to be rediscovered.
-		//
 		// So: `core::Random`, which is a specified hash of an index and a salt
 		// and is already what `Random.new()` draws from for the same reason. The
 		// index is this runtime's draw counter and the salt comes from the

@@ -42,6 +42,13 @@ namespace engine::script {
 	// Seconds east of UTC that local time is, for this world's scripts.
 	int32_t UtcOffsetNow(const ecs::Store &store, const TaskClock &clock);
 
+	// What a VM's unseeded generator starts from: `math.random` in Luau and
+	// `Math.random` in JavaScript.
+	//
+	// The world's name and the real second it was made, so two servers differ
+	// and a replay, whose snapshot carries both, draws the same numbers.
+	uint32_t RandomSeedOf(const ecs::Store &store);
+
 	namespace datetime {
 		// A date split into fields. `Weekday` is 0 for Sunday, `YearDay` is 1
 		// for January 1st.

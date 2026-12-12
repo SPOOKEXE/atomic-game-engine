@@ -15,6 +15,7 @@
 #include <engine/physics/Pipeline.hpp>
 #include <engine/scene/Attachments.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/Interpolation.hpp>
 #include <engine/scene/Ownership.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/characters/Animation.hpp>
@@ -190,6 +191,10 @@ namespace server {
 		scheduler.Add("resolve-attachments", Phase::PostSimulation, [](Store &store) {
 			(void)engine::scene::ResolveAttachments(store);
 		});
+
+		// Where each body started the tick. Wormhole travel reads it for a
+		// mouth's motion and for the segment a body crossed.
+		scheduler.Add("capture-previous", Phase::PreSimulation, engine::scene::CapturePreviousTransforms);
 	}
 
 	// What each component is for, shown on hover in Studio. Hidden rows are

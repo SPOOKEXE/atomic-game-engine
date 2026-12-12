@@ -574,6 +574,11 @@ namespace engine::script {
 			return static_cast<int64_t>(std::llround(UnixNow(*bound.World, bound.Clock) * 1000.0));
 		}
 
+		JSValue MathRandom(JSContext *context, JSValueConst, int, JSValueConst *) {
+			JsContext &bound = JsOf(context);
+			return JS_NewFloat64(context, core::Random::Float(bound.RandomDraws++, RandomSeedOf(*bound.World)));
+		}
+
 		int64_t LocalOffsetMillis(JSContext *context) {
 			const JsContext &bound = JsOf(context);
 			return static_cast<int64_t>(UtcOffsetNow(*bound.World, bound.Clock)) * 1000;
@@ -891,6 +896,11 @@ namespace engine::script {
 			JS_SetPropertyFunctionList(context, library, os, static_cast<int>(std::size(os)));
 			JS_PreventExtensions(context, library);
 			JS_SetPropertyStr(context, global, "os", library);
+
+			// The built-in draws from the machine's clock, so it does not replay.
+			JSValue math = JS_GetPropertyStr(context, global, "Math");
+			JS_SetPropertyStr(context, math, "random", JS_NewCFunction(context, MathRandom, "random", 0));
+			JS_FreeValue(context, math);
 		}
 
 		// --- typeOf and warn -------------------------------------------------

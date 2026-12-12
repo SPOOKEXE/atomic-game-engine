@@ -175,6 +175,9 @@ namespace engine::script {
 		// two runtimes over two worlds must not share one stream.
 		uint64_t NextGuid = 0;
 
+		// How many numbers `Math.random` has drawn.
+		uint32_t RandomDraws = 0;
+
 		// Every neutral service method installed in this VM, flattened.
 		//
 		// **What a magic number indexes**, because `JS_NewCFunctionMagic` takes

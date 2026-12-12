@@ -475,7 +475,7 @@ Profile and soak outputs are retained under `.cache/`, including
 | `studio-resize` | Check Studio window resizing. |
 | `unified-soak [seconds] [limit] [warmup] [entities]` | Detect unified-arrangement heap growth. Defaults: `25`, `8192`, `8`, `64`. |
 | `determinism [entities] [ticks]` | Check deterministic server simulation. Defaults: `512`, `200`. |
-| `replay-check [entities] [ticks]` | Check server replay behavior. Defaults: `256`, `120`. |
+| `replay-check [entities] [ticks]` | Replay a recording of the default scene, then one of a `--game` script with joints. Both must match byte for byte. Defaults: `256`, `120`. |
 | `stress [label] [clients] [seconds] [port]` | Run a server load test. Defaults: `baseline`, `200`, `45`, `45100`. |
 | `stress-motion [label] [clients] [seconds] [port] [window]` | Run motion load testing. Defaults: `motion-baseline`, `1`, `20`, `45200`, `30`. |
 | `stress-random-motion [label] [clients] [seconds] [port] [window] [seed] [every]` | Run fixed-seed random-motion load testing. Defaults: `random-motion`, `200`, `45`, `45300`, `30`, `1`, `30`. |

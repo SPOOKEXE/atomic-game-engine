@@ -1194,55 +1194,26 @@ namespace server {
 			}
 
 			// Restore state, then install the systems for this executable.
-			bool restoredScripts = true;
-			const bool restored = Replayer_->Restore(
-				Worlds(), [this, &restoredScripts](engine::world::Universe &into, engine::world::WorldId id) {
-					const double scriptTickRate = into.SettingsOf(id).ScriptTickRate;
+			const bool restored =
+				Replayer_->Restore(Worlds(), [this](engine::world::Universe &into, engine::world::WorldId id) {
 					const double physicsTickRate = into.SettingsOf(id).PhysicsTickRate;
-					const auto status = into.Enter(
-						id,
-						[this, id, scriptTickRate, physicsTickRate, &restoredScripts](
-							engine::ecs::Store &store, engine::ecs::Scheduler &systems
-						) {
-							engine::scene::RegisterSceneClasses();
-							RegisterServerDiagnostics(systems);
-							PrepareSimulation(store, systems, physicsTickRate);
-							// Script top-level code is user work, so its writes stay observable.
-							engine::script::RuntimeLimits limits;
-							limits.Role = engine::script::HostRole::OfServer();
-							std::string error;
-							auto runtime = engine::game::StartWorldScripts(
-								store,
-								systems,
-								limits,
-								error,
-								nullptr,
-								scriptTickRate,
-								engine::game::ScriptClockStart::Preserve
-							);
-							if (runtime)
-								Runtimes.emplace_back(id, std::move(runtime));
-							else
-								restoredScripts = false;
-							if (!error.empty()) {
-								ENGINE_ERROR("replay world '{}': {}", store.Name(), error);
-								restoredScripts = false;
-							}
-						}
-					);
-					if (status != engine::world::WorldStatus::Ok) restoredScripts = false;
-				}
-			);
+					into.Enter(id, [&](engine::ecs::Store &store, engine::ecs::Scheduler &systems) {
+						engine::scene::RegisterSceneClasses();
+						RegisterServerDiagnostics(systems);
+						PrepareSimulation(store, systems, physicsTickRate);
+						InstallCollisionShapes(store);
+					});
+				});
 
-			if (!restored || !restoredScripts) {
+			if (!restored) {
 				ENGINE_ERROR("the recording's snapshot could not be restored");
 				return false;
 			}
 
 			PrimaryWorld = Worlds().Find(engine::core::Name(PRIMARY));
 
-			// Preserve replay recording so byte-for-byte replay checks remain valid.
-			if (!BeginRecording()) {
+			// The same order as a live start: snapshot, then scripts.
+			if (!BeginRecording() || !StartScripts()) {
 				return false;
 			}
 
@@ -1281,12 +1252,8 @@ namespace server {
 
 				bool built = false;
 				const auto status = Worlds().Enter(
-					id, [this, id, &built](engine::ecs::Store &store, engine::ecs::Scheduler &systems) {
-						built = BuildWorld(id, store, systems);
-						if (!built) return;
-						if (Settings.Chatter) {
-							store.SetResource(Chatter{engine::core::Name(CHATTER_TOPIC)});
-						}
+					id, [this, &built](engine::ecs::Store &store, engine::ecs::Scheduler &systems) {
+						built = BuildWorld(store, systems);
 					}
 				);
 				if (status != engine::world::WorldStatus::Ok || !built) return false;
@@ -1294,6 +1261,13 @@ namespace server {
 		}
 
 		if (!LoadDataStore()) {
+			return false;
+		}
+
+		// **The snapshot comes before the scripts.** A replay runs their
+		// top-level code again, so a snapshot of the world they built would
+		// replay with every part built twice.
+		if (!BeginRecording() || !StartScripts()) {
 			return false;
 		}
 
@@ -1327,10 +1301,6 @@ namespace server {
 		}
 
 		if (!BeginListening()) {
-			return false;
-		}
-
-		if (!BeginRecording()) {
 			return false;
 		}
 
@@ -1737,9 +1707,6 @@ namespace server {
 		PrimaryWorld =
 			IsHost() ? Worlds().Find(engine::core::Name(Settings.HostWorlds.front())) : worlds.front();
 
-		engine::script::RuntimeLimits limits;
-		limits.Role = engine::script::HostRole::OfServer();
-
 		for (const engine::world::WorldId id : worlds) {
 			if (Worlds().IsRemote(id)) {
 				continue;
@@ -1748,15 +1715,9 @@ namespace server {
 			// Read before the borrow, so the settings lookup is not made from
 			// inside the world it is asking about.
 			const double physicsTickRate = Worlds().SettingsOf(id).PhysicsTickRate;
-			const double scriptTickRate = Worlds().SettingsOf(id).ScriptTickRate;
 
-			std::string failure;
-			bool selectedRuntime = false;
 			Worlds().Enter(
-				id,
-				[this, &limits, &failure, &selectedRuntime, id, physicsTickRate, scriptTickRate](
-					engine::ecs::Store &store, engine::ecs::Scheduler &systems
-				) {
+				id, [this, id, physicsTickRate](engine::ecs::Store &store, engine::ecs::Scheduler &systems) {
 					// A standalone world may intentionally omit the standard
 					// service roots. Furnish them before scripts ask for
 					// Workspace or any server-side service. Both calls are
@@ -1777,28 +1738,11 @@ namespace server {
 					// resolves a mesh collider through.** See `ContentShapes`.
 					InstallCollisionShapes(store);
 
-					// The same call the studio's Play makes. What "running a
-					// game" means is one function, or the two drift and the
-					// first thing to drift is the heartbeat's delta.
-					auto runtime = engine::game::StartWorldScripts(
-						store, systems, limits, failure, nullptr, scriptTickRate
-					);
-					if (!runtime) return;
-					selectedRuntime = true;
-					Runtimes.emplace_back(id, std::move(runtime));
-
 					if (id == PrimaryWorld && Settings.Chatter) {
 						store.SetResource(Chatter{engine::core::Name(CHATTER_TOPIC)});
 					}
 				}
 			);
-
-			if (!failure.empty()) {
-				// One broken script leaves the runtime hosting healthy scripts.
-				// A rejected world language has no runtime and refuses hosting below.
-				ENGINE_ERROR("world '{}': {}", Worlds().NameOf(id).Text(), failure);
-			}
-			if (!selectedRuntime) return false;
 		}
 
 		ENGINE_INFO(
@@ -1810,20 +1754,54 @@ namespace server {
 		return true;
 	}
 
-	bool Server::BuildWorld(
-		engine::world::WorldId id,
-		engine::ecs::Store &store,
-		engine::ecs::Scheduler &scheduler,
-		std::shared_ptr<engine::script::Runtime> *outRuntime
-	) {
+	bool Server::StartScripts() {
+		// A scene is one script, so its failure leaves nothing to serve. In a
+		// project one broken script leaves the healthy ones running.
+		const bool scene = HostedProject == nullptr && Replayer_ == nullptr;
+		engine::script::RuntimeLimits limits;
+		limits.Role = engine::script::HostRole::OfServer();
+
+		for (const engine::world::WorldId id : Worlds().Worlds()) {
+			if (Worlds().IsRemote(id)) {
+				continue;
+			}
+
+			const double scriptTickRate = Worlds().SettingsOf(id).ScriptTickRate;
+			std::string failure;
+			bool started = false;
+			Worlds().Enter(id, [&](engine::ecs::Store &store, engine::ecs::Scheduler &systems) {
+				// The same call the studio's Play makes. A replayed snapshot keeps
+				// its script cadence; a fresh world has none and gets its rate.
+				auto runtime = engine::game::StartWorldScripts(
+					store,
+					systems,
+					limits,
+					failure,
+					nullptr,
+					scriptTickRate,
+					engine::game::ScriptClockStart::Preserve
+				);
+				if (!runtime) return;
+				started = true;
+				Runtimes.emplace_back(id, std::move(runtime));
+			});
+
+			if (!failure.empty()) {
+				ENGINE_ERROR("world '{}': {}", Worlds().NameOf(id).Text(), failure);
+			}
+			// A rejected world language has no runtime and refuses hosting.
+			if (!started || (scene && !failure.empty())) return false;
+		}
+		return true;
+	}
+
+	bool Server::BuildWorld(engine::ecs::Store &store, engine::ecs::Scheduler &scheduler) {
 		RegisterServerDiagnostics(scheduler);
 		// Both the default Luau field and an explicit game use the server's
 		// physics and character systems. Prepare them before either script runs.
 		PrepareSimulation(store, scheduler, Settings.PhysicsTickRate);
 		InstallCollisionShapes(store);
-		engine::script::RuntimeLimits limits;
-		limits.Role = engine::script::HostRole::OfServer();
-		std::shared_ptr<engine::script::Runtime> runtime;
+		std::string error;
 		if (Settings.GamePath.empty()) {
 			// The default benchmark field is authored and moved by Luau. The host
 			// only passes the requested count through a serialized world attribute.
@@ -1839,31 +1817,22 @@ namespace server {
 				ENGINE_ERROR("the default scene could not receive its entity count");
 				return false;
 			}
-			std::string error;
 			const std::string path = engine::examples::ExamplePath("ServerDefault.luau");
-			if (!engine::examples::LoadScene(store, scheduler, path, error, &runtime, &limits)) {
+			if (!engine::examples::MountScene(store, path, error)) {
 				ENGINE_ERROR("default scene '{}' failed:\n{}", path, error);
 				return false;
 			}
-			// The replay path uses StartWorldScripts, whose scheduler reads this
-			// resource. Keep its initial snapshot equal on both paths.
-			engine::script::SetScriptTickRate(store, 0.0);
 		} else {
-			// The same loader the client calls, over the same file. A server that
+			// The same mount the client makes, over the same file. A server that
 			// authored the scene differently would disagree with its own replicas.
-			std::string error;
-			if (!engine::examples::LoadScene(store, scheduler, Settings.GamePath, error, &runtime, &limits)) {
+			if (!engine::examples::MountScene(store, Settings.GamePath, error)) {
 				ENGINE_ERROR("--game '{}' failed:\n{}", Settings.GamePath, error);
 				return false;
 			}
 		}
-		// Scene construction precedes the first tick. Begin recording and replay
-		// from the same clean change boundary, including observed physics rows.
-		store.ClearChanges();
-		if (outRuntime != nullptr)
-			*outRuntime = std::move(runtime);
-		else
-			Runtimes.emplace_back(id, std::move(runtime));
+		if (Settings.Chatter) {
+			store.SetResource(Chatter{engine::core::Name(CHATTER_TOPIC)});
+		}
 		return true;
 	}
 
@@ -4090,12 +4059,8 @@ namespace server {
 
 				bool built = false;
 				const auto status = Worlds().Enter(
-					id, [this, id, &built](engine::ecs::Store &store, engine::ecs::Scheduler &systems) {
-						built = BuildWorld(id, store, systems);
-						if (!built) return;
-						if (Settings.Chatter) {
-							store.SetResource(Chatter{engine::core::Name(CHATTER_TOPIC)});
-						}
+					id, [this, &built](engine::ecs::Store &store, engine::ecs::Scheduler &systems) {
+						built = BuildWorld(store, systems);
 					}
 				);
 				if (status != engine::world::WorldStatus::Ok || !built) return false;
@@ -4107,6 +4072,10 @@ namespace server {
 					PrimaryWorld = id;
 				}
 			}
+
+		if (!StartScripts()) {
+			return false;
+		}
 
 		if (!BeginListening()) {
 			return false;
@@ -4341,6 +4310,11 @@ namespace server {
 		}
 
 		if (Recorder_ && Recorder_->Recording_() && !Settings.RecordPath.empty()) {
+			// No end state for a server that listens: what its clients sent is
+			// not recorded, and serving them leaves rows a replay never has.
+			if (!Settings.Listening && (!Replayer_ || Replayer_->RecordedEnd())) {
+				Recorder_->End(Worlds());
+			}
 			engine::core::ByteWriter writer;
 			if (Recorder_->Write(writer) && WriteFile(Settings.RecordPath, writer.Bytes())) {
 				ENGINE_INFO("wrote {} barrier(s) to {}", Recorder_->Barriers(), Settings.RecordPath.string());
@@ -4592,6 +4566,11 @@ namespace server {
 				// replaying with a different one would run a different number
 				// of ticks and stop being the same run.
 				if (!Replayer_->Step(Worlds())) {
+					const auto recorded = Replayer_->RecordedEnd();
+					if (recorded && engine::world::FingerprintOf(Worlds()) != recorded) {
+						ENGINE_ERROR("the replay did not reach the state the recorded run ended in");
+						summary.Failed = true;
+					}
 					engine::core::FrameGraph::EndFrame();
 					break;
 				}
@@ -4730,7 +4709,8 @@ namespace server {
 			if (factoryPaused) {
 				engine::core::Metrics::Count("server.data-factory.presentation.skipped", 1);
 			} else {
-				Worlds().Present(PrimaryWorld, delta, 0.0f);
+				// A replay runs at the recorded rate, whatever this process was given.
+				Worlds().Present(PrimaryWorld, Replayer_ ? Replayer_->LastFrameSeconds() : delta, 0.0f);
 			}
 
 			// After presentation, because that is the phase this comment has

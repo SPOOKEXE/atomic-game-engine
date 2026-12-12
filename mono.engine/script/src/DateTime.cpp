@@ -5,6 +5,7 @@
 #include <engine/world/WallClock.hpp>
 
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -36,6 +37,22 @@ namespace engine::script {
 		if (clock.FollowsBeats()) return clock.BeatUtcOffsetSeconds();
 		const world::WallClock *anchor = store.Resource<world::WallClock>();
 		return anchor != nullptr ? anchor->UtcOffsetSeconds : 0;
+	}
+
+	uint32_t RandomSeedOf(const ecs::Store &store) {
+		// FNV-1a, as `HttpService` hashes a world's name.
+		uint32_t hash = 2166136261u;
+		const auto fold = [&hash](uint8_t byte) {
+			hash ^= byte;
+			hash *= 16777619u;
+		};
+		for (const char character : store.Name())
+			fold(static_cast<uint8_t>(character));
+		const world::WallClock *anchor = store.Resource<world::WallClock>();
+		const auto epoch = std::bit_cast<uint64_t>(anchor != nullptr ? anchor->UnixEpoch : 0.0);
+		for (uint32_t shift = 0; shift < 64; shift += 8)
+			fold(static_cast<uint8_t>(epoch >> shift));
+		return hash;
 	}
 
 	namespace datetime {

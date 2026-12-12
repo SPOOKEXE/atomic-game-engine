@@ -597,8 +597,8 @@ namespace server {
 	// What the run produced. Returned rather than logged only, so a test can
 	// assert on it.
 	struct RunSummary {
-		// A required host service could not start, so this run did not enter its
-		// normal loop. The executable returns failure for this case.
+		// A required host service could not start, or a replay ended in another
+		// state than its recording. The executable returns failure for both.
 		bool Failed = false;
 
 		// Ticks simulated, read from the world's own clock rather than counted
@@ -849,8 +849,8 @@ namespace server {
 	  private:
 		// The VM that owns one world's script callbacks, or null when it has no scripts.
 		engine::script::Runtime *RuntimeOf(engine::world::WorldId world);
-		// Builds one world, from a scene file when `--game` names one and from
-		// the default Luau scene otherwise.
+		// Furnishes one world, from a scene file when `--game` names one and from
+		// the default Luau scene otherwise. `StartScripts` runs what it mounted.
 		//
 		// One place rather than two separate scene loaders: locally and remotely
 		// hosted worlds authoring different scenes is a divergence nothing reports,
@@ -858,20 +858,22 @@ namespace server {
 		//
 		// @param store     The world to build into.
 		// @param scheduler The systems to install.
-		// @param runtime   Receives candidate ownership instead of publishing it to the host.
-		// @return `false` when a named scene could not be loaded.
-		bool BuildWorld(
-			engine::world::WorldId id,
-			engine::ecs::Store &store,
-			engine::ecs::Scheduler &scheduler,
-			std::shared_ptr<engine::script::Runtime> *runtime = nullptr
-		);
+		// @return `false` when a named scene could not be mounted.
+		bool BuildWorld(engine::ecs::Store &store, engine::ecs::Scheduler &scheduler);
+
+		// Starts the scripts of every local world, live or replayed.
+		//
+		// One path for a scene, a project and a replay, because a replay that
+		// starts its scripts another way is not the run that was recorded.
+		//
+		// @return `false` when a world has no runtime, or a scene script failed.
+		bool StartScripts();
 
 		// Expands `Worlds` into one balanced local partition and supervised
 		// remote partitions before the job pool or any world exists.
 		bool ConfigureWorldPlacement();
 
-		// Opens a game, universe folder, or Project ZIP and starts its worlds.
+		// Opens a game, universe folder, or Project ZIP and furnishes its worlds.
 		//
 		// @return `false` when the file would not load or holds no worlds.
 		bool HostProject();
@@ -929,7 +931,7 @@ namespace server {
 		//         away.
 		bool ServiceLink();
 
-		// Starts the recorder when `RecordPath` is set.
+		// Starts the recorder when `RecordPath` is set, before any script runs.
 		//
 		// Shared by the fresh-world and the replay path, because a replay that
 		// accepted `--record` and wrote nothing is how the recipe that checks

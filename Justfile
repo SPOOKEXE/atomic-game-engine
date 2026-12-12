@@ -1687,17 +1687,29 @@ determinism entities="512" ticks="200": (build "server")
 # Stronger than the above: it proves the *replay* path reproduces the run rather
 # than merely that two live runs agree. A snapshot carries state and never code,
 # so the replaying process registers the same systems - which it does by being
-# the same program.
+# the same program. The file ends with a fingerprint of the final state, which is
+# the part the replayed simulation has to earn: the traffic is injected.
+#
+# A `--game` script runs its top level again on replay, so one is checked too.
 [group('integration')]
 [doc("Check server replay behavior.")]
 replay-check entities="256" ticks="120": (build "server")
-    @rm -f .cache/replay-source.rec .cache/replay-again.rec
-    ./{{build}}/server/server --entities {{entities}} --ticks {{ticks}} --unpaced --wall-clock 0 --record .cache/replay-source.rec > /dev/null
-    ./{{build}}/server/server --replay .cache/replay-source.rec --wall-clock 0 --record .cache/replay-again.rec > /dev/null
-    @test -f .cache/replay-again.rec         || (echo "FAIL: replaying with --record wrote nothing" && exit 1)
-    @cmp .cache/replay-source.rec .cache/replay-again.rec         || (echo "FAIL: the replay did not reproduce the run it replayed" && exit 1)
-    @echo "replay ok - {{ticks}} barriers reproduced, byte-identical"
-    @rm -f .cache/replay-source.rec .cache/replay-again.rec
+    #!/usr/bin/env bash
+    set -euo pipefail
+    source=.cache/replay-source.rec
+    again=.cache/replay-again.rec
+    check() {
+        rm -f "$source" "$again"
+        ./{{build}}/server/server "${@:2}" --unpaced --wall-clock 0 --record "$source" > /dev/null
+        ./{{build}}/server/server --replay "$source" --wall-clock 0 --record "$again" > /dev/null \
+            || { echo "FAIL: $1: the replay ended in another state than the run"; exit 1; }
+        test -f "$again" || { echo "FAIL: $1: replaying with --record wrote nothing"; exit 1; }
+        cmp "$source" "$again" || { echo "FAIL: $1: the replay did not reproduce the run it replayed"; exit 1; }
+        rm -f "$source" "$again"
+    }
+    check "default scene" --entities {{entities}} --ticks {{ticks}}
+    check "JointChainStress" --game {{build}}/assets/examples/scripts/JointChainStress.luau --ticks 30
+    echo "replay ok - {{ticks}} barriers of the default scene and 30 of JointChainStress, byte-identical"
 
 # Stress and soak.
 
