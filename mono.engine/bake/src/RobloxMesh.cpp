@@ -3,6 +3,7 @@
 #include "RobloxMeshCursor.hpp"
 
 #include <engine/bake/RobloxMesh.hpp>
+#include <engine/core/Chars.hpp>
 
 #include <charconv>
 #include <string_view>
@@ -30,7 +31,7 @@ namespace engine::bake {
 				while (at < text.size() && text[at] == ' ')
 					++at;
 				const auto [end, error] =
-					std::from_chars(text.data() + at, text.data() + text.size(), out[i]);
+					core::FromChars(text.data() + at, text.data() + text.size(), out[i]);
 				if (error != std::errc()) return false;
 				at = static_cast<size_t>(end - text.data());
 				while (at < text.size() && text[at] == ' ')

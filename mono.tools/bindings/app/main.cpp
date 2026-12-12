@@ -1630,7 +1630,8 @@ declare DeformKernels: {
 	DualQuaternionSkin: (out: buffer, rest: buffer, bones: buffer, boneCount: number, offsets: buffer, influences: buffer, vertices: number, girth: number) -> boolean,
 }
 
--- Geometry-node kernels over f64 x, y, z position and u32 index buffers, in
+)LUAU"
+		R"LUAU(-- Geometry-node kernels over f64 x, y, z position and u32 index buffers, in
 -- the same arithmetic as plain Luau loops over the same numbers. False and
 -- nothing written when a buffer is too short. `script/GeometryKernels.hpp`
 -- gives every size.
@@ -2236,7 +2237,8 @@ declare NodeGraph: {
 	ImageKinds: () -> { NodeGraphImageKind },
 }
 
-declare extern type NodeGraphService with
+)LUAU"
+		R"LUAU(declare extern type NodeGraphService with
 	function CreateRegistry(self): NodeGraphHandle
 	function DefineType(self, registry: NodeGraphHandle, id: string, spec: any?): ()
 	function DefineNode(self, registry: NodeGraphHandle, spec: any, evaluate: any?): ()
@@ -2876,7 +2878,13 @@ declare Debris: Debris
 -- The world this script runs on. `game` is the universe above it.
 declare workspace: Workspace
 
--- The storage underneath the class tree.
+)LUAU";
+
+	// The rest of the service declarations, written straight after
+	// `LUAU_SERVICES`. A constant of its own because MSVC refuses adjacent
+	// literals whose joined length passes 65,535 bytes.
+	constexpr const char *LUAU_WORLD =
+		R"LUAU(-- The storage underneath the class tree.
 --
 -- **`workspace` is this world's scene and `World` is this world's storage**, and
 -- the two are the same world seen from either end: `Instance.new("Part")` is an
@@ -4127,6 +4135,7 @@ declare task: {
 
 		WriteBusStatus(out, true);
 		out << LUAU_SERVICES;
+		out << LUAU_WORLD;
 
 		// **A table of names to types, read with `index`, rather than one
 		// overload per class.** Both of these started as an intersection of
@@ -5280,7 +5289,8 @@ interface TriangleHit {
 	C: number;
 }
 
-// Triangle math, and trees over packed streams (f32 xyz positions, u32 ijk
+)TS"
+		R"TS(// Triangle math, and trees over packed streams (f32 xyz positions, u32 ijk
 // triangles). A tree is a self-contained ArrayBuffer: it copies the corners, so
 // it is rebuilt after the positions move. `script/Geometry.hpp` has the layout.
 declare const Triangle: {
@@ -5881,7 +5891,8 @@ declare interface AffordanceService {
 	GetClimbing(character: Instance): string | null;
 }
 
-// One chat message as a handler receives it. Status is "Success" for a
+)TS"
+		R"TS(// One chat message as a handler receives it. Status is "Success" for a
 // delivered message, "Sending" for this host's own queued send, or the reason
 // the authority refused it.
 interface ChatMessage {
@@ -6319,7 +6330,8 @@ declare const VRService: VRService;
 // The world this script runs on. `game` is the universe above it.
 declare const workspace: Workspace;
 
-// The storage underneath the class tree. See the Luau half for the whole
+)TS"
+		R"TS(// The storage underneath the class tree. See the Luau half for the whole
 // argument; the only difference here is that there is no colon call, so the
 // world object is not an argument.
 interface EngineWorld {

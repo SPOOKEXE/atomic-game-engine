@@ -4,6 +4,9 @@
 // They hold no state the service does not: a script object is a handle plus
 // the signal tables for its hooks, so both languages answer every question
 // through the same neutral rows.
+//
+// Each source is several adjacent literals, because MSVC refuses one over
+// 16,380 bytes (C2026). They join into the same bytes.
 
 #include <engine/script/NodeGraphService.hpp>
 
@@ -526,7 +529,8 @@ local function rounded(instance, radius)
 	corner.Parent = instance
 end
 
-local function openPalette(holder, key, canvas, screenX, screenY, matches, choose)
+)luau"
+		R"luau(local function openPalette(holder, key, canvas, screenX, screenY, matches, choose)
 	closePalette(holder, key)
 	local screen = canvas:FindFirstAncestorWhichIsA("LayerCollector")
 	if screen == nil then
@@ -1026,7 +1030,8 @@ function Manager:DefineType(id, spec)
 	self._types[id] = table.clone(spec or {})
 end
 
--- `DefineNode(spec)`: a node template. `Id`, `Title`, `Category`, `Icon`,
+)luau"
+		R"luau(-- `DefineNode(spec)`: a node template. `Id`, `Title`, `Category`, `Icon`,
 -- `Color` (accent), `Width`, `Subtitle`, `Footer`, `Collapsed`, then `Inputs` and
 -- `Outputs` as `{ Name, Type, Label, Shape, Edge, MaxConnections }` and
 -- `Widgets` as `{ Kind, Key, Caption, Value, Min, Max, Step, Precision,
@@ -1471,7 +1476,8 @@ local function place(node, at)
 	node.Position = UDim2.fromOffset(at.X, at.Y)
 end
 
--- `Group(nodes, title, color)`: a frame around the nodes that moves with them.
+)luau"
+		R"luau(-- `Group(nodes, title, color)`: a frame around the nodes that moves with them.
 -- It fits them with a margin each time the canvas refreshes its groups.
 function Manager:Group(nodes, title, color)
 	local group = Instance.new("NodeCanvasGroup")
@@ -1858,7 +1864,8 @@ function Manager:Compress(nodes, title, id)
 	return custom
 end
 
--- Puts a custom node's inner nodes and wires back, with the values its
+)luau"
+		R"luau(-- Puts a custom node's inner nodes and wires back, with the values its
 -- promoted widgets hold now, and moves its outside wires back onto them.
 -- Inner ids already taken on the canvas get fresh ones.
 function Manager:Expand(node)
@@ -2421,7 +2428,8 @@ return table.freeze({
 		corner.Parent = instance;
 	}
 
-	function openPalette(holder, key, canvas, screenX, screenY, matches, choose) {
+)js"
+		R"js(	function openPalette(holder, key, canvas, screenX, screenY, matches, choose) {
 		closePalette(holder, key);
 		const screen = canvas.FindFirstAncestorWhichIsA("LayerCollector");
 		if (!screen) return;
@@ -2768,7 +2776,8 @@ return table.freeze({
 		return spec;
 	}
 
-	class Manager {
+)js"
+		R"js(	class Manager {
 		constructor(canvas, options) {
 			if (!canvas || !canvas.IsA || !canvas.IsA("NodeCanvas")) {
 				throw new TypeError("NodeGraph.Manager takes a NodeCanvas");
@@ -3161,7 +3170,8 @@ return table.freeze({
 			node = this._nodeOf(node);
 			const from = this._nodes.get(link.FromNode);
 			const to = this._nodes.get(link.ToNode);
-			if (!from || !to) return false;
+)js"
+		R"js(			if (!from || !to) return false;
 			const output = portOf(from, link.FromPort, Enum.NodePortDirection.Output);
 			const input = portOf(to, link.ToPort, Enum.NodePortDirection.Input);
 			this._dropLink(link);
