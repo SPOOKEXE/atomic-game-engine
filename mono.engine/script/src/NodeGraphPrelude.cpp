@@ -530,7 +530,7 @@ local function rounded(instance, radius)
 end
 
 )luau"
-		R"luau(local function openPalette(holder, key, canvas, screenX, screenY, matches, choose)
+			   R"luau(local function openPalette(holder, key, canvas, screenX, screenY, matches, choose)
 	closePalette(holder, key)
 	local screen = canvas:FindFirstAncestorWhichIsA("LayerCollector")
 	if screen == nil then
@@ -1031,7 +1031,7 @@ function Manager:DefineType(id, spec)
 end
 
 )luau"
-		R"luau(-- `DefineNode(spec)`: a node template. `Id`, `Title`, `Category`, `Icon`,
+			   R"luau(-- `DefineNode(spec)`: a node template. `Id`, `Title`, `Category`, `Icon`,
 -- `Color` (accent), `Width`, `Subtitle`, `Footer`, `Collapsed`, then `Inputs` and
 -- `Outputs` as `{ Name, Type, Label, Shape, Edge, MaxConnections }` and
 -- `Widgets` as `{ Kind, Key, Caption, Value, Min, Max, Step, Precision,
@@ -1477,7 +1477,7 @@ local function place(node, at)
 end
 
 )luau"
-		R"luau(-- `Group(nodes, title, color)`: a frame around the nodes that moves with them.
+			   R"luau(-- `Group(nodes, title, color)`: a frame around the nodes that moves with them.
 -- It fits them with a margin each time the canvas refreshes its groups.
 function Manager:Group(nodes, title, color)
 	local group = Instance.new("NodeCanvasGroup")
@@ -1865,7 +1865,7 @@ function Manager:Compress(nodes, title, id)
 end
 
 )luau"
-		R"luau(-- Puts a custom node's inner nodes and wires back, with the values its
+			   R"luau(-- Puts a custom node's inner nodes and wires back, with the values its
 -- promoted widgets hold now, and moves its outside wires back onto them.
 -- Inner ids already taken on the canvas get fresh ones.
 function Manager:Expand(node)
@@ -2429,7 +2429,7 @@ return table.freeze({
 	}
 
 )js"
-		R"js(	function openPalette(holder, key, canvas, screenX, screenY, matches, choose) {
+			   R"js(	function openPalette(holder, key, canvas, screenX, screenY, matches, choose) {
 		closePalette(holder, key);
 		const screen = canvas.FindFirstAncestorWhichIsA("LayerCollector");
 		if (!screen) return;
@@ -2777,7 +2777,7 @@ return table.freeze({
 	}
 
 )js"
-		R"js(	class Manager {
+			   R"js(	class Manager {
 		constructor(canvas, options) {
 			if (!canvas || !canvas.IsA || !canvas.IsA("NodeCanvas")) {
 				throw new TypeError("NodeGraph.Manager takes a NodeCanvas");
@@ -3171,7 +3171,7 @@ return table.freeze({
 			const from = this._nodes.get(link.FromNode);
 			const to = this._nodes.get(link.ToNode);
 )js"
-		R"js(			if (!from || !to) return false;
+			   R"js(			if (!from || !to) return false;
 			const output = portOf(from, link.FromPort, Enum.NodePortDirection.Output);
 			const input = portOf(to, link.ToPort, Enum.NodePortDirection.Input);
 			this._dropLink(link);
