@@ -317,6 +317,17 @@ namespace engine::world {
 		// @return `true` when it is held by a host.
 		bool IsRemote(WorldId id) const;
 
+		// Records that another host holds a remote world now.
+		//
+		// The world keeps its handle, its subscriptions and its name, so nothing
+		// that addresses it has to learn it moved. Refused while ticking, because
+		// the barrier in progress has already decided which host to send to.
+		//
+		// @param id   A remote world.
+		// @param host The host that holds it from now on.
+		// @return `Busy` while ticking, `NoSuchWorld` for a world held here.
+		WorldStatus MoveRemote(WorldId id, core::Name host);
+
 		// Destroys a world and everything in it.
 		//
 		// Queued to the barrier when called from inside a tick.
@@ -779,6 +790,27 @@ namespace engine::world {
 		// @return `false` on a corrupt, truncated or wrong-version snapshot.
 		bool Load(core::ByteReader &reader);
 
+		// Writes one world this process holds, with its settings and its clock.
+		//
+		// What a host sends its driver so the world can be brought back somewhere
+		// else. The buses are not in it: the driver owns them, and they outlive
+		// the host.
+		//
+		// @param id     The world to write.
+		// @param writer The writer to append to.
+		// @return `false` while ticking, for a world held elsewhere, or when it
+		//         holds a component with no serialisation.
+		bool SaveWorld(WorldId id, core::ByteWriter &writer) const;
+
+		// Brings back a world `SaveWorld` wrote, beside the ones already here.
+		//
+		// The world comes back without systems, as `Load` leaves one.
+		//
+		// @param reader   The reader to consume.
+		// @param expected The name it must carry. Free in this universe.
+		// @return The world's handle, or an invalid handle with nothing added.
+		WorldId LoadWorld(core::ByteReader &reader, core::Name expected);
+
 		// Saves and loads a replacement while witnessing source mutations.
 		// The source must outlive the candidate until transfer or discard.
 		// @param live Universe whose unaffected worlds will be retained.
@@ -1077,6 +1109,13 @@ namespace engine::world {
 		bool LanesPay(std::span<const unsigned> lanes, float total, float heaviest) const;
 		WorldId Adopt(const WorldSettings &settings, core::Name host = {});
 		WorldId AdoptAt(const WorldSettings &settings, core::Name host, size_t index);
+		// One world as a snapshot carries it.
+		struct SavedWorld;
+		static bool WriteWorld(
+			core::ByteWriter &writer, const World &world, core::Name host, std::vector<std::byte> *storeCopy
+		);
+		static bool ReadWorld(core::ByteReader &reader, uint32_t version, SavedWorld &saved);
+		bool RestoreWorld(WorldId id, const SavedWorld &saved);
 		bool SaveInternal(
 			core::ByteWriter &writer, core::Name affected, std::vector<std::byte> *affectedStore
 		) const;

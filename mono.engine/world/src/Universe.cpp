@@ -311,6 +311,21 @@ namespace engine::world {
 		return HostOf(id).IsValid();
 	}
 
+	WorldStatus Universe::MoveRemote(WorldId id, core::Name host) {
+		RequireDriverThread("MoveRemote");
+		NoteGlobalMutation();
+		if (RetainedMutation(id) || Ticking || TickExchangeFrameOpen()) return WorldStatus::Busy;
+		if (!host.IsValid()) return WorldStatus::NoName;
+		if (!IsRemote(id)) return WorldStatus::NoSuchWorld;
+		if (Hosts[id.Index] == host) return WorldStatus::Ok;
+
+		// What the old host published for it is gone with the old host. The new
+		// one publishes its own when it has built the world.
+		PresentationMessages.RemoveWorld(NameOf(id));
+		Hosts[id.Index] = host;
+		return WorldStatus::Ok;
+	}
+
 	WorldStatus Universe::Destroy(WorldId id) {
 		RequireDriverThread("Destroy");
 		NoteGlobalMutation();
@@ -732,10 +747,59 @@ namespace engine::world {
 	namespace {
 		// Recognises a universe snapshot before anything else is read.
 		constexpr uint64_t UNIVERSE_MAGIC = 0x5649'4E55'4F4E'4F4Dull;
+
+		// Recognises one world saved on its own.
+		constexpr uint64_t WORLD_MAGIC = 0x444C'5257'4F4E'4F4Dull;
 	}
 
 	bool Universe::Save(core::ByteWriter &writer) const {
 		return SaveInternal(writer, {}, nullptr);
+	}
+
+	bool Universe::WriteWorld(
+		core::ByteWriter &writer, const World &world, core::Name host, std::vector<std::byte> *storeCopy
+	) {
+		writer.WriteName(world.Name());
+		writer.WriteDouble(world.Settings().TickRate);
+		writer.WriteDouble(world.Settings().IdleTickRate);
+		writer.WriteDouble(world.Settings().PhysicsTickRate);
+		writer.WriteDouble(world.Settings().ReplicationTickRate);
+		writer.WriteDouble(world.Settings().ScriptTickRate);
+		writer.WriteDouble(world.Settings().GlobalSimulatedNetworkLatency);
+		writer.WriteUInt8(static_cast<uint8_t>(world.Settings().IsolationLevel));
+		writer.WriteUInt32(world.Settings().FaultLimit);
+		writer.WriteName(world.Settings().RenderingProfile);
+		writer.WriteUInt8(static_cast<uint8_t>(world.State()));
+
+		writer.WriteName(host);
+
+		const auto clock = world.Timestep.Capture();
+		core::FixedTimestep checkedClock;
+		if (!checkedClock.Restore(clock) || !std::isfinite(world.ReplicationAccumulator) ||
+			world.ReplicationAccumulator < 0.0) {
+			return false;
+		}
+		writer.WriteDouble(clock.Rate);
+		writer.WriteDouble(clock.Accumulator);
+		writer.WriteUInt64(clock.Ticks);
+		writer.WriteUInt64(clock.DroppedTicks);
+		writer.WriteDouble(world.ReplicationAccumulator);
+		writer.WriteBool(world.ReplicationPending);
+		writer.WriteBool(world.HoldingChanges);
+		writer.WriteUInt64(world.Stats.ReplicationTicks);
+		writer.WriteUInt32(world.Stats.Faults);
+		writer.WriteUInt32(world.ConsecutiveFaults);
+
+		// Length-prefixed, so a reader that does not understand a world can
+		// skip it rather than losing its place in the stream.
+		core::ByteWriter storage(0, writer.Remaining());
+		if (!const_cast<World &>(world).Storage().Save(storage)) {
+			return false;
+		}
+		writer.WriteUInt32(static_cast<uint32_t>(storage.Size()));
+		writer.WriteRaw(storage.Bytes().data(), storage.Size());
+		if (storeCopy != nullptr) *storeCopy = storage.TakeBytes();
+		return true;
 	}
 
 	bool Universe::SaveInternal(
@@ -762,50 +826,15 @@ namespace engine::world {
 				continue;
 			}
 
-			writer.WriteName(world->Name());
-			writer.WriteDouble(world->Settings().TickRate);
-			writer.WriteDouble(world->Settings().IdleTickRate);
-			writer.WriteDouble(world->Settings().PhysicsTickRate);
-			writer.WriteDouble(world->Settings().ReplicationTickRate);
-			writer.WriteDouble(world->Settings().ScriptTickRate);
-			writer.WriteDouble(world->Settings().GlobalSimulatedNetworkLatency);
-			writer.WriteUInt8(static_cast<uint8_t>(world->Settings().IsolationLevel));
-			writer.WriteUInt32(world->Settings().FaultLimit);
-			writer.WriteName(world->Settings().RenderingProfile);
-			writer.WriteUInt8(static_cast<uint8_t>(world->State()));
-
 			// The host holding it, or an invalid Name for a world this process
 			// holds. Without it a restored driver would bring every remote
 			// world back as a local one - with an empty store, ticking, and
 			// answering for a world that is still running somewhere else.
-			writer.WriteName(index < Hosts.size() ? Hosts[index] : core::Name{});
-
-			const auto clock = world->Timestep.Capture();
-			core::FixedTimestep checkedClock;
-			if (!checkedClock.Restore(clock) || !std::isfinite(world->ReplicationAccumulator) ||
-				world->ReplicationAccumulator < 0.0) {
+			const core::Name host = index < Hosts.size() ? Hosts[index] : core::Name{};
+			const bool wanted = affectedStore != nullptr && world->Name() == affected;
+			if (!WriteWorld(writer, *world, host, wanted ? affectedStore : nullptr)) {
 				return false;
 			}
-			writer.WriteDouble(clock.Rate);
-			writer.WriteDouble(clock.Accumulator);
-			writer.WriteUInt64(clock.Ticks);
-			writer.WriteUInt64(clock.DroppedTicks);
-			writer.WriteDouble(world->ReplicationAccumulator);
-			writer.WriteBool(world->ReplicationPending);
-			writer.WriteBool(world->HoldingChanges);
-			writer.WriteUInt64(world->Stats.ReplicationTicks);
-			writer.WriteUInt32(world->Stats.Faults);
-			writer.WriteUInt32(world->ConsecutiveFaults);
-
-			// Length-prefixed, so a reader that does not understand a world can
-			// skip it rather than losing its place in the stream.
-			core::ByteWriter storage(0, writer.Remaining());
-			if (!const_cast<World *>(world.get())->Storage().Save(storage)) {
-				return false;
-			}
-			writer.WriteUInt32(static_cast<uint32_t>(storage.Size()));
-			writer.WriteRaw(storage.Bytes().data(), storage.Size());
-			if (affectedStore != nullptr && world->Name() == affected) *affectedStore = storage.TakeBytes();
 		}
 
 		// --- buses ---
@@ -871,6 +900,126 @@ namespace engine::world {
 		return true;
 	}
 
+	struct Universe::SavedWorld {
+		WorldSettings Settings;
+		WorldState State = WorldState::Active;
+		core::Name Host;
+
+		// Empty in a snapshot older than version 8, which did not carry one.
+		std::optional<core::FixedTimestep::State> Clock;
+		double ReplicationAccumulator = 0.0;
+		bool ReplicationPending = false;
+		bool HoldingChanges = false;
+		uint64_t ReplicationTicks = 0;
+		uint32_t Faults = 0;
+		uint32_t ConsecutiveFaults = 0;
+		std::vector<std::byte> Store;
+	};
+
+	bool Universe::ReadWorld(core::ByteReader &reader, uint32_t version, SavedWorld &saved) {
+		saved.Settings.Name = reader.ReadName();
+		saved.Settings.TickRate = reader.ReadDouble();
+		saved.Settings.IdleTickRate = reader.ReadDouble();
+		saved.Settings.PhysicsTickRate = reader.ReadDouble();
+		saved.Settings.ReplicationTickRate = reader.ReadDouble();
+		if (version >= 7) saved.Settings.ScriptTickRate = reader.ReadDouble();
+		saved.Settings.GlobalSimulatedNetworkLatency = reader.ReadDouble();
+		saved.Settings.IsolationLevel = static_cast<Isolation>(reader.ReadUInt8());
+		saved.Settings.FaultLimit = reader.ReadUInt32();
+		saved.Settings.RenderingProfile = reader.ReadName();
+
+		saved.State = static_cast<WorldState>(reader.ReadUInt8());
+		saved.Host = reader.ReadName();
+		if (version >= 8) {
+			core::FixedTimestep::State clock;
+			clock.Rate = reader.ReadDouble();
+			clock.Accumulator = reader.ReadDouble();
+			clock.Ticks = reader.ReadUInt64();
+			clock.DroppedTicks = reader.ReadUInt64();
+			saved.Clock = clock;
+			saved.ReplicationAccumulator = reader.ReadDouble();
+			const uint8_t replicationPending = reader.ReadUInt8();
+			const uint8_t holdingChanges = reader.ReadUInt8();
+			saved.ReplicationTicks = reader.ReadUInt64();
+			saved.Faults = reader.ReadUInt32();
+			saved.ConsecutiveFaults = reader.ReadUInt32();
+			if (!std::isfinite(saved.ReplicationAccumulator) || saved.ReplicationAccumulator < 0.0 ||
+				replicationPending > 1 || holdingChanges > 1) {
+				return false;
+			}
+			saved.ReplicationPending = replicationPending != 0;
+			saved.HoldingChanges = holdingChanges != 0;
+		}
+
+		// The other side of the length prefix `WriteWorld` wrote. Checked
+		// against what is left, because a length read out of a damaged buffer
+		// is not a length.
+		const uint32_t length = reader.ReadUInt32();
+		if (reader.Failed() || length > reader.Remaining()) return false;
+		saved.Store.resize(length);
+		if (length != 0) reader.ReadRaw(saved.Store.data(), length);
+		return !reader.Failed() && saved.Settings.Name.IsValid();
+	}
+
+	bool Universe::RestoreWorld(WorldId id, const SavedWorld &saved) {
+		World *world = Reach(id);
+		core::ByteReader reader(saved.Store);
+		if (!world->Storage().Load(reader)) return false;
+		if (saved.Clock) {
+			if (!world->Timestep.Restore(*saved.Clock)) return false;
+			world->ReplicationAccumulator = saved.ReplicationAccumulator;
+			world->ReplicationPending = saved.ReplicationPending;
+			world->HoldingChanges = saved.HoldingChanges;
+			world->Stats.DroppedTicks = saved.Clock->DroppedTicks;
+			world->Stats.ReplicationTicks = saved.ReplicationTicks;
+			world->Stats.Faults = saved.Faults;
+			world->ConsecutiveFaults = saved.ConsecutiveFaults;
+		}
+		ApplyState(id, saved.State);
+		return true;
+	}
+
+	bool Universe::SaveWorld(WorldId id, core::ByteWriter &writer) const {
+		RequireDriverThread("SaveWorld");
+		const World *world = Reach(id);
+		if (Ticking || TickExchangeFrameOpen() || world == nullptr || IsRemote(id)) return false;
+		writer.WriteUInt64(WORLD_MAGIC);
+		writer.WriteUInt32(SNAPSHOT_VERSION);
+		return WriteWorld(writer, *world, {}, nullptr);
+	}
+
+	WorldId Universe::LoadWorld(core::ByteReader &reader, core::Name expected) {
+		RequireDriverThread("LoadWorld");
+		NoteGlobalMutation();
+		if (Ticking || TickExchangeFrameOpen()) return {};
+		if (reader.ReadUInt64() != WORLD_MAGIC || reader.ReadUInt32() != SNAPSHOT_VERSION) {
+			ENGINE_ERROR("universe: not a copy of a world this build can read.");
+			return {};
+		}
+
+		SavedWorld saved;
+		if (!ReadWorld(reader, SNAPSHOT_VERSION, saved) || saved.Settings.Name != expected ||
+			saved.Host.IsValid() || saved.State == WorldState::Remote || Find(expected).IsValid()) {
+			ENGINE_ERROR("universe: the copy of world '{}' is damaged or misplaced.", expected.Text());
+			return {};
+		}
+
+		const WorldId id = Adopt(saved.Settings);
+		if (!RestoreWorld(id, saved)) {
+			ENGINE_ERROR("universe: the copy of world '{}' would not load.", expected.Text());
+			Destroy(id);
+			return {};
+		}
+
+		// The host sent these to the buses before it died, and the buses are not
+		// what went back in time. Applying them again would write an old value
+		// over a newer one.
+		ecs::Store &store = Registry[id.Index]->Storage();
+		if (auto *outbox = store.ResourceMutable<Outbox>()) outbox->Pending.clear();
+		if (auto *inbox = store.ResourceMutable<Inbox>()) inbox->Arrived.clear();
+		return id;
+	}
+
 	bool Universe::LoadInternal(core::ByteReader &reader, const Universe *layout, core::Name affected) {
 		RequireDriverThread("Load");
 		if (Ticking) return false;
@@ -919,80 +1068,15 @@ namespace engine::world {
 
 		const uint32_t worlds = reader.ReadUInt32();
 		for (uint32_t index = 0; index < worlds && !reader.Failed(); index++) {
-			WorldSettings settings;
-			settings.Name = reader.ReadName();
-			settings.TickRate = reader.ReadDouble();
-			settings.IdleTickRate = reader.ReadDouble();
-			settings.PhysicsTickRate = reader.ReadDouble();
-			settings.ReplicationTickRate = reader.ReadDouble();
-			if (version >= 7) settings.ScriptTickRate = reader.ReadDouble();
-			settings.GlobalSimulatedNetworkLatency = reader.ReadDouble();
-			settings.IsolationLevel = static_cast<Isolation>(reader.ReadUInt8());
-			settings.FaultLimit = reader.ReadUInt32();
-			settings.RenderingProfile = reader.ReadName();
+			SavedWorld saved;
+			if (!ReadWorld(reader, version, saved)) return abandon();
 
-			const auto state = static_cast<WorldState>(reader.ReadUInt8());
-			const core::Name host = reader.ReadName();
-			core::FixedTimestep::State clock;
-			double replicationAccumulator = 0.0;
-			uint8_t replicationPending = 0;
-			uint8_t holdingChanges = 0;
-			uint64_t replicationTicks = 0;
-			uint32_t faults = 0;
-			uint32_t consecutiveFaults = 0;
-			if (version >= 8) {
-				clock.Rate = reader.ReadDouble();
-				clock.Accumulator = reader.ReadDouble();
-				clock.Ticks = reader.ReadUInt64();
-				clock.DroppedTicks = reader.ReadUInt64();
-				replicationAccumulator = reader.ReadDouble();
-				replicationPending = reader.ReadUInt8();
-				holdingChanges = reader.ReadUInt8();
-				replicationTicks = reader.ReadUInt64();
-				faults = reader.ReadUInt32();
-				consecutiveFaults = reader.ReadUInt32();
-				if (!std::isfinite(replicationAccumulator) || replicationAccumulator < 0.0 ||
-					replicationPending > 1 || holdingChanges > 1) {
-					return abandon();
-				}
-			}
-
-			// The other side of the length prefix Save wrote. Sized to nothing
-			// when the reader has already failed, because a length read out of
-			// a spent buffer is not a length.
-			const uint32_t length = reader.ReadUInt32();
-			std::vector<std::byte> storage(reader.Failed() ? 0 : length);
-			if (!storage.empty()) {
-				reader.ReadRaw(storage.data(), storage.size());
-			}
-
-			if (reader.Failed() || !settings.Name.IsValid()) {
+			const WorldId requested = layout == nullptr ? WorldId{} : layout->Find(saved.Settings.Name);
+			if (layout != nullptr && (!requested.IsValid() || layout->HostOf(requested) != saved.Host))
 				return abandon();
-			}
-
-			const WorldId requested = layout == nullptr ? WorldId{} : layout->Find(settings.Name);
-			if (layout != nullptr && (!requested.IsValid() || layout->HostOf(requested) != host))
-				return abandon();
-			const WorldId id =
-				layout == nullptr ? Adopt(settings, host) : AdoptAt(settings, host, requested.Index);
-			if (!id.IsValid()) return abandon();
-			World *world = Reach(id);
-
-			core::ByteReader worldReader(storage);
-			if (!world->Storage().Load(worldReader)) {
-				return abandon();
-			}
-			if (version >= 8) {
-				if (!world->Timestep.Restore(clock)) return abandon();
-				world->ReplicationAccumulator = replicationAccumulator;
-				world->ReplicationPending = replicationPending != 0;
-				world->HoldingChanges = holdingChanges != 0;
-				world->Stats.DroppedTicks = clock.DroppedTicks;
-				world->Stats.ReplicationTicks = replicationTicks;
-				world->Stats.Faults = faults;
-				world->ConsecutiveFaults = consecutiveFaults;
-			}
-			ApplyState(id, state);
+			const WorldId id = layout == nullptr ? Adopt(saved.Settings, saved.Host)
+												 : AdoptAt(saved.Settings, saved.Host, requested.Index);
+			if (!id.IsValid() || !RestoreWorld(id, saved)) return abandon();
 		}
 
 		// After the worlds, so a subscriber naming one resolves against the
