@@ -1589,7 +1589,10 @@ TEST_CASE("Explorer/Properties owns its panels and joins the View tab", "[studio
 
 	// A layout saved while Default Studio held the toggle still applies.
 	ToolbarPreferences saved;
-	saved.Items.push_back(ToolbarItemPreference{toolbar.Buttons[0].FormerKeys.front(), viewKey, false});
+	ToolbarItemPreference &renamed = saved.Items.emplace_back();
+	renamed.Key = toolbar.Buttons[0].FormerKeys.front();
+	renamed.Tab = viewKey;
+	renamed.Visible = false;
 	const auto hidden = ItemsOf(*TabWithId(ComposeToolbar(both, saved), viewKey));
 	CHECK(std::none_of(hidden.begin(), hidden.end(), [&](const auto &item) {
 		return item.Key == explorerKey;

@@ -114,7 +114,7 @@ TEST_CASE("a drawn root is read where it is drawn", "[scene][localintent]") {
 	CHECK((frame.Position - row.Position).Magnitude() == Approx(0.0f).margin(1e-4f));
 
 	const CFrame drawn = row * CFrame(Vector3{3.0f, 0.0f, 0.0f});
-	world.Store_.SetResource(RenderPose{root, drawn});
+	world.Store_.SetResource(RenderPose{.Root = root, .Frame = drawn, .TransitFrame = {}});
 	REQUIRE(RenderFrameOf(world.Store_, root, frame));
 	CHECK((frame.Position - drawn.Position).Magnitude() == Approx(0.0f).margin(1e-4f));
 }

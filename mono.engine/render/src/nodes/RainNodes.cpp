@@ -462,7 +462,7 @@ namespace engine::render {
 				elapsed, world.Rate, scene::WETNESS_DROP_RISE_PER_SECOND, entry.Reset ? 1.0f : 0.0f
 			};
 			step.Size = {entry.Width, entry.Height, static_cast<uint32_t>(State->FrameCounter), 0u};
-			const SDL_GPUStorageTextureReadWriteBinding state{entry.State, 0, 0, false};
+			const SDL_GPUStorageTextureReadWriteBinding state{entry.State, 0, 0, false, 0, 0, 0};
 			SDL_GPUComputePass *compute = SDL_BeginGPUComputePass(Command, &state, 1, nullptr, 0);
 			if (compute == nullptr) return false;
 			SDL_BindGPUComputePipeline(compute, rain->Update);
@@ -477,8 +477,8 @@ namespace engine::render {
 			if (entry.Layers >= 3 && entry.Uploaded != entry.DropsRevision && rain->Resolve != nullptr &&
 				UploadDrops(*rain, entry, Command)) {
 				const std::array<SDL_GPUStorageTextureReadWriteBinding, 2> layers{
-					SDL_GPUStorageTextureReadWriteBinding{entry.State, 0, 1, false},
-					SDL_GPUStorageTextureReadWriteBinding{entry.State, 0, 2, false}
+					SDL_GPUStorageTextureReadWriteBinding{entry.State, 0, 1, false, 0, 0, 0},
+					SDL_GPUStorageTextureReadWriteBinding{entry.State, 0, 2, false, 0, 0, 0}
 				};
 				SDL_GPUComputePass *resolve = SDL_BeginGPUComputePass(Command, layers.data(), 2, nullptr, 0);
 				if (resolve == nullptr) return false;

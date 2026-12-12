@@ -678,7 +678,6 @@ namespace studio {
 		// the tab somebody is looking at, and a column repeating it would be the
 		// same word on every row.
 		const bool showSource = tab.Origin == CatalogueOrigin::All;
-		const int columns = showSource ? 5 : 4;
 
 		// The filter leaves room for the kind picker beside it, which would
 		// otherwise sit past the panel's right edge.

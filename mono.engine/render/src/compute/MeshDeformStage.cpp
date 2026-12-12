@@ -676,7 +676,8 @@ namespace engine::render {
 			assets::Submesh{
 				0,
 				static_cast<uint32_t>(fine.Indices.size()),
-				source.Submeshes.empty() ? std::string() : source.Submeshes[0].Material
+				source.Submeshes.empty() ? std::string() : source.Submeshes[0].Material,
+				{}
 			}
 		);
 		if (!Host.Meshes.Add(entry.FineName, fine, owner))
@@ -722,7 +723,7 @@ namespace engine::render {
 			return t.Source == step.Source;
 		});
 		if (found == entry.Tensions.end()) {
-			entry.Tensions.push_back(TensionGpu{.Source = step.Source});
+			entry.Tensions.emplace_back().Source = step.Source;
 			found = entry.Tensions.end() - 1;
 		}
 		TensionGpu &tension = *found;
@@ -797,7 +798,7 @@ namespace engine::render {
 			return c.Source == step.Source;
 		});
 		if (found == entry.Contacts.end()) {
-			entry.Contacts.push_back(ContactGpu{.Source = step.Source});
+			entry.Contacts.emplace_back().Source = step.Source;
 			found = entry.Contacts.end() - 1;
 		}
 		ContactGpu &contact = *found;
@@ -1008,7 +1009,7 @@ namespace engine::render {
 			return p.Source == step.Source;
 		});
 		if (found == entry.Programs.end()) {
-			entry.Programs.push_back(ProgramGpu{.Source = step.Source});
+			entry.Programs.emplace_back().Source = step.Source;
 			found = entry.Programs.end() - 1;
 		}
 		ProgramGpu &program = *found;

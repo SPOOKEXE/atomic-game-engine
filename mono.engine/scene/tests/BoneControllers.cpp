@@ -391,7 +391,7 @@ namespace {
 			Store.SetParent(Model, root);
 			Rig = Store.CreateInstance(scene::PartClass());
 			Store.SetParent(Rig, Model);
-			Store.Set<scene::Skeleton>(Rig, scene::Skeleton{core::Name("hanging"), uint32_t(count)});
+			Store.Set<scene::Skeleton>(Rig, scene::Skeleton{core::Name("hanging"), uint16_t(count)});
 			ecs::Entity parent = Rig;
 			for (int i = 0; i < count; ++i) {
 				const ecs::Entity bone = Store.CreateInstance(scene::BoneClass());

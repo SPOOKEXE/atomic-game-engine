@@ -717,6 +717,7 @@ namespace {
 					held[i].Particle,
 					axis + Vector3(float(held[i].Side) * length / 2 * (0.95f - 0.3f * eased), 0, 0) + turned,
 					1.0f,
+					std::nullopt,
 				};
 				if (!last.empty()) anchor.From = last[i];
 				system.Anchors.push_back(anchor);

@@ -267,7 +267,9 @@ TEST_CASE("SurfaceWetness queues strokes and drops and reads back its grid", "[s
 	CHECK(store.Get<scene::SurfaceWetness>(wetness)->Resolution == 256);
 	REQUIRE(scene::AddWetnessStroke(store, wetness, {.Point = {1, 2, 3}, .Radius = 0.5f, .Amount = 1.0f}));
 	REQUIRE(
-		scene::AddWetnessStroke(store, wetness, {.Radius = 0.5f, .Kind = scene::WetnessStrokeKind::Wipe})
+		scene::AddWetnessStroke(
+			store, wetness, {.Point = {}, .Radius = 0.5f, .Kind = scene::WetnessStrokeKind::Wipe}
+		)
 	);
 	const auto *strokes = store.Get<scene::SurfaceWetnessStrokes>(wetness);
 	CHECK(strokes->Next == 3);

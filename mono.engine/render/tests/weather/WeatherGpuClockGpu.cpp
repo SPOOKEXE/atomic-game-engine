@@ -39,10 +39,10 @@ namespace {
 	struct ClockDevice {
 		test::FixtureDevice &Fixture;
 		SDL_GPUDevice *Device = nullptr;
-		WeatherGpuClock Clock;
+		WeatherGpuClock Clock{};
 		std::array<SDL_GPUComputePipeline *, 3> Pipelines{};
 		SDL_GPUTransferBuffer *Download = nullptr;
-		std::vector<SDL_GPUBuffer *> Buffers;
+		std::vector<SDL_GPUBuffer *> Buffers{};
 
 		~ClockDevice() {
 			ReleaseWeatherGpuClock(Device, Clock);

@@ -27,6 +27,24 @@
 
 namespace engine::render {
 
+	// Every compile one assembled `ShaderScript` needs, filled by `Refresh`.
+	struct CompiledAssembly {
+		ShaderCompilation Forward;
+		ShaderCompilation GBuffer;
+		ShaderCompilation Bake;
+		// `ContentPrograms[index]` lands at `Content[index - 1]`.
+		std::array<ShaderCompilation, CONTENT_PROGRAM_COUNT - 1> Content;
+		std::array<ShaderCompilation, 4> Vertex;
+	};
+
+	// One compile of one pending script; `Out` points into its `CompiledAssembly`.
+	struct CompileTask {
+		std::string_view Source;
+		ShaderStage Stage = ShaderStage::Fragment;
+		std::string_view Name;
+		ShaderCompilation *Out = nullptr;
+	};
+
 	namespace {
 		uint64_t ModuleKey(core::Name name, core::Name owner) {
 			return (uint64_t(owner.Id()) << 32) | name.Id();
@@ -71,24 +89,6 @@ namespace engine::render {
 			module.Optimizations = std::move(result.Optimizations);
 			return true;
 		}
-
-		// Every compile one assembled `ShaderScript` needs, filled by `Refresh`.
-		struct CompiledAssembly {
-			ShaderCompilation Forward;
-			ShaderCompilation GBuffer;
-			ShaderCompilation Bake;
-			// `ContentPrograms[index]` lands at `Content[index - 1]`.
-			std::array<ShaderCompilation, CONTENT_PROGRAM_COUNT - 1> Content;
-			std::array<ShaderCompilation, 4> Vertex;
-		};
-
-		// One compile of one pending script; `Out` points into its `CompiledAssembly`.
-		struct CompileTask {
-			std::string_view Source;
-			ShaderStage Stage = ShaderStage::Fragment;
-			std::string_view Name;
-			ShaderCompilation *Out = nullptr;
-		};
 
 		// Appends the compiles `assembled` needs. An assembly error needs none.
 		void PlanCompiles(

@@ -208,7 +208,9 @@ namespace engine::render {
 		for (uint32_t level = 0; level < reflections.LevelCount; ++level) {
 			const uint32_t destinationWidth = level == 0 ? width : std::max(sourceWidth / 2, 1u);
 			const uint32_t destinationHeight = level == 0 ? height : std::max(sourceHeight / 2, 1u);
-			const SDL_GPUStorageTextureReadWriteBinding destination{reflections.Levels[level], 0, 0, true};
+			const SDL_GPUStorageTextureReadWriteBinding destination{
+				reflections.Levels[level], 0, 0, true, 0, 0, 0
+			};
 			SDL_GPUComputePass *pass = SDL_BeginGPUComputePass(Command, &destination, 1, nullptr, 0);
 			if (pass == nullptr) return false;
 			SDL_BindGPUComputePipeline(pass, level == 0 ? reflections.Seed : reflections.Reduce);
@@ -274,7 +276,7 @@ namespace engine::render {
 				glm::vec4{0.0f, 0.0f, 1.0f / float(RAIN_MAP_RESOLUTION), rain->DepthUnitsPerMetre};
 		}
 		{
-			const SDL_GPUStorageTextureReadWriteBinding output{reflections.Reflection, 0, 0, true};
+			const SDL_GPUStorageTextureReadWriteBinding output{reflections.Reflection, 0, 0, true, 0, 0, 0};
 			SDL_GPUComputePass *pass = SDL_BeginGPUComputePass(Command, &output, 1, nullptr, 0);
 			if (pass == nullptr) return false;
 			SDL_BindGPUComputePipeline(pass, reflections.Trace);
