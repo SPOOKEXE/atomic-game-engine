@@ -172,6 +172,13 @@ namespace engine::ui {
 			io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;
 		}
 
+		// **A panel takes focus from a click, not from the window manager.** By
+		// default imgui focuses a detached panel whenever the desktop focuses
+		// its window, and a focus-follows-mouse desktop does that on hover. The
+		// panel under the pointer would then take the keyboard and, in Studio,
+		// the inspectors.
+		io.ConfigViewportsPlatformFocusSetsImGuiFocus = false;
+
 		if (settings.LayoutPath.empty()) {
 			// Null rather than the default "imgui.ini", so a program that said
 			// nothing writes nothing rather than dropping a file wherever it

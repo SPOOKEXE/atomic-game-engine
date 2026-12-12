@@ -302,6 +302,7 @@ TEST_CASE("detached interface windows render and close without closing the host"
 		SKIP("SDL display backend does not support desktop platform windows");
 	}
 	bool open = true;
+	bool detachedFocused = false;
 	const auto frame = [&] {
 		SDL_Event event;
 		while (SDL_PollEvent(&event))
@@ -313,6 +314,7 @@ TEST_CASE("detached interface windows render and close without closing the host"
 			ImGui::SetNextWindowSize(ImVec2(240.0f, 160.0f));
 			ImGui::Begin("Detached panel", &open, ImGuiWindowFlags_NoSavedSettings);
 			ImGui::TextUnformatted("Detached contents");
+			detachedFocused = ImGui::IsWindowFocused();
 			ImGui::End();
 		}
 		interface.End();
@@ -327,6 +329,26 @@ TEST_CASE("detached interface windows render and close without closing the host"
 	const auto detachedId = static_cast<SDL_WindowID>(reinterpret_cast<intptr_t>(detached->PlatformHandle));
 	REQUIRE(SDL_GetWindowFromID(detachedId) != nullptr);
 	CHECK(detached->RendererUserData != nullptr);
+
+	// A desktop that focuses the window under the pointer leaves imgui's focus
+	// where the last click put it.
+	ImGuiPlatformIO &platform = ImGui::GetPlatformIO();
+	const auto windowFocus = platform.Platform_GetWindowFocus;
+	platform.Platform_GetWindowFocus = [](ImGuiViewport *viewport) {
+		return viewport == ImGui::GetMainViewport();
+	};
+	frame();
+	ImGui::SetWindowFocus(nullptr);
+	frame();
+	REQUIRE_FALSE(detachedFocused);
+	platform.Platform_GetWindowFocus = [](ImGuiViewport *viewport) {
+		return viewport != ImGui::GetMainViewport();
+	};
+	frame();
+	frame();
+	CHECK_FALSE(detachedFocused);
+	platform.Platform_GetWindowFocus = windowFocus;
+
 	SDL_Event close{};
 	close.type = SDL_EVENT_WINDOW_CLOSE_REQUESTED;
 	close.window.windowID = detachedId;
