@@ -3298,6 +3298,14 @@ replication-attributes-bench samples="5" build_preset="bench":
     cmake --build --preset {{build_preset}} --target bench_replication
     ./.cache/build/{{build_preset}}/bench/bench_replication --suite engine.replication.bench.attributes --samples {{samples}}
 
+# One publish against how many rows changed, at a fixed world size, with time per phase.
+[group('bench-network')]
+[doc("Measure publish cost against changed rows.")]
+changed-rows-bench samples="5":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_replication
+    ./.cache/build/bench/bench/bench_replication --suite engine.replication.bench.changed-rows --samples {{samples}}
+
 # Recovery-row re-offer work with acknowledgements withheld after the initial join.
 [group('bench-network')]
 [doc("Measure recovery-row re-offer work.")]

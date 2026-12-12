@@ -595,6 +595,11 @@ acknowledgement, so counting it as a tick that streamed is the same bug one step
 along. So is a tick whose every message the byte budget refused: nothing went
 out, and `Statistics::Deferred` is the number that says what is happening.
 
+**The count starts at the first value sent since the client last had everything**
+(`Client::BehindSince`). Counted from the acknowledged tick alone, the first
+change after a long quiet spell was already overdue before its acknowledgement
+could arrive, and cost the client a whole snapshot.
+
 ## Priority decides the order, and only the order
 
 `Replicate` and the interest predicate decide what a client may be sent.
@@ -614,15 +619,23 @@ connection. A value that has waited `StarvationTicks` jumps every score there
 is, so the longest anything waits is that deadline plus the ticks it takes to
 drain what was already waiting - a bound rather than a hope.
 
-**Nothing is ranked on a tick that fits.** The delta is packed in the order the
-dirty bits handed it over, and only re-packed by score when that did not fit.
-A scheme that ranked every entity every tick would be a tax on every server that
-was never over budget.
+**A publish costs the rows that moved or are unconfirmed, never the rows in
+view.** The survey builds each component's changed rows once for every client
+(`Crossing::Rows`: ascending, located in `Bearing`, pointing at the store's
+column), and a client's publish filters that list by `Lane::Accepted`. A settled
+world offers nothing, and `Statistics::Offered`, `Ranked` and `Refined` are the
+counts that say so. `tests/ChangedRows.cpp` pins them.
+
+**Nothing is ranked on a tick that fits.** The delta is packed component by
+component in entity order. A tick whose rows alone come to more than the budget
+goes straight to the ranked pass, and any other is re-packed by score only when
+its first pass did not fit.
 
 **A score has two halves and the expensive one is asked about the rows in
 contention.** `SetPriority` is asked about every entity for every client;
-`SetPriorityRefinement` is asked about a window derived from what the tick's
-byte budget really reaches, widened by `PriorityRefinementFactor`. The split
+`SetPriorityRefinement` is asked about a row only once it has reached the front
+of the order, and never past a window derived from what the tick's byte budget
+really reaches, widened by `PriorityRefinementFactor`. The split
 exists because the two cost different amounts by orders of magnitude - a
 distance is a subtraction and `mono.server`'s occlusion test is a raycast, and
 asking the second about everything was measured at 51% of a two-hundred-client
@@ -632,7 +645,8 @@ tick, every answer of it thrown away.
 what makes an unrefined score an upper bound, and an upper bound is what lets
 rows outside the window keep theirs and still be correctly ranked below the
 window. A refinement that raised one would let a row nothing looked at be
-overtaken invisibly.
+overtaken invisibly. It is also what lets the questions stop early: a refined row
+that still beats the next unrefined one beats everything behind it.
 
 **It is an ordering within a tick and never a filter.** A row just outside the
 window that would have overtaken a heavily demoted row inside it waits a tick.
@@ -640,14 +654,12 @@ The rotation below is what bounds that, and it is the same argument: nothing
 here can starve anything, because a value that has waited its deadline outranks
 every score, refined or not.
 
-**Do not derive the window from the sort's own bound.** `Prioritise` bounds the
-sort by assuming every row is as short as the shortest row in the tick, which is
-what a bound has to assume and is nowhere near what a tick sends - at the
-default budget it covers every candidate in a two-thousand-entity world. The
-first version of the window used it and moved the whole occlusion cost from one
-profile frame to another without removing any of it. The window adds up what the
-ordered rows actually encode to, which is a walk of a prefix over lengths
-`BuildComponents` has already measured.
+**The order is drawn, not sorted.** `Prioritise` partitions and sorts ranks a
+chunk at a time and stops when the rows drawn fill the budget, adding up the
+lengths `BuildComponents` measured. Do not bound it by the shortest row in the
+tick instead: at the default budget that covers every candidate in a
+two-thousand-entity world. A rank is one integer key (`Authority::Rank`), so a
+new ordering rule goes into `RankKey` and not into the comparison.
 
 **The recovery walk is bounded and rotates.** `RecoveryRowsPerTick` caps how
 many unacknowledged rows one component re-offers to one client in a tick, and
@@ -689,8 +701,9 @@ host's. An `Authority` that reached for a `net::Link` would be an `Authority`
 that knows what a socket is.
 
 **Nothing in the ordering may read a clock, a pointer or an unordered
-container.** The comparator is a total order - score, then wait, then entity
-handle, then component - because `std::sort` is not stable and two runs of one
+container.** The comparator is a total order - deadline, first value, score,
+wait, then entity handle and component, with the component first between first
+values - because `std::sort` is not stable and two runs of one
 server must produce the same bytes. The recovery walk needs the same property
 and that one is not hypothetical: the unconfirmed set was an `unordered_map`
 walked in place, and the only way to see it is to build the same set of entries
@@ -700,9 +713,16 @@ through two different sequences of insertions.
 speed.** It used to be a hash map whose keys were copied into a scratch vector
 and sorted once per component per client per tick to get that order back. Held
 sorted, the walk is a pass over contiguous memory and the sort does not exist -
-which is why `OutstandingSet` has no `find` returning an iterator anybody may
-keep: offering a row inserts into the set, and an insert moves everything after
-it. Take ids, then offer.
+which is why rows go in by `EmplaceSorted`, a slot's worth in one merge. It hands
+back a seat per row, good until the next insertion or erasure, so a slot merges
+first, offers by seat, and erases what it is finished with last.
+
+**A row is confirmed by any publication that carried the value it has now.** It is
+sent again every tick until then, and an acknowledgement is always a round trip
+late, so `Outstanding` remembers the newest publication and the 64 before it.
+Comparing with the newest alone left every quiet row unconfirmed, and re-sent,
+for as long as it kept being sent. A change, a removal or a re-creation calls
+`Forget`; a message the transport refused takes back only its own send.
 
 ## What an instance *is* crosses whole, and it is three components
 
@@ -847,7 +867,7 @@ merges rather than sweeping everything it does not mention.
 
 Three things about it, and each was reached by getting it wrong first:
 
-- **The unconfirmed entry is erased when the row is turned away.** The recovery
+- **The unconfirmed entry is dropped when the row is turned away.** The recovery
   walk keeps offering a value until the client acknowledges a tick it was in, so
   an entry for a row no message can hold is one it re-offers every tick for ever.
 - **A full re-snapshot is what this replaced, and it was not affordable.** It

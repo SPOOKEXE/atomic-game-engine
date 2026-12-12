@@ -427,6 +427,13 @@ namespace engine::replication {
 	// @since v0.3
 	void WriteMessage(core::ByteWriter &writer, const Delta &delta);
 
+	// Sets `Delta::Final` in a delta `WriteMessage` has already encoded, for a
+	// sender that learns which part is the last one only after writing it.
+	//
+	// @param message An encoded delta.
+	// @since v0.27
+	void MarkFinal(std::span<std::byte> message);
+
 	// Writes a structural change.
 	//
 	// @param writer    Where the bytes go.

@@ -54,6 +54,30 @@ TEST_CASE("a replication message refuses a trailing byte", "[replication][protoc
 	CheckSentinel(message);
 }
 
+TEST_CASE("marking an encoded delta final is encoding it final", "[replication][protocol]") {
+	engine::replication::Delta delta;
+	delta.Tick = 7;
+	delta.Part = 3;
+	delta.Components.emplace_back().Values = {std::byte{0}, std::byte{0}};
+	ByteWriter open;
+	WriteMessage(open, delta);
+	delta.Final = true;
+	ByteWriter last;
+	WriteMessage(last, delta);
+
+	std::vector<std::byte> marked = open.TakeBytes();
+	engine::replication::MarkFinal(marked);
+	CHECK(marked == last.TakeBytes());
+
+	// Anything else is left alone.
+	ByteWriter other;
+	WriteMessage(other, User{.Bytes = std::vector<std::byte>(64)});
+	std::vector<std::byte> untouched = other.TakeBytes();
+	const std::vector<std::byte> before = untouched;
+	engine::replication::MarkFinal(untouched);
+	CHECK(untouched == before);
+}
+
 TEST_CASE("entity lists retain the scalar little endian wire", "[replication][protocol]") {
 	for (const size_t count : {size_t{0}, size_t{1}, size_t{257}, size_t{4096}}) {
 		CAPTURE(count);

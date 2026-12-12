@@ -87,6 +87,7 @@ CATALOG: list[Entry] = [
     Entry("engine.replication.bench.survey", "replication", "Per-tick survey before any client is visited."),
     Entry("engine.replication.bench.publish", "replication", "Authority::Publish per client and parallel crossover."),
     Entry("engine.replication.bench.priority-refinement", "replication", "Scored and refined multi-row publish under a byte budget."),
+    Entry("engine.replication.bench.changed-rows", "replication", "One publish against changed rows at 10,000 entities."),
     Entry("engine.replication.bench.recovery-rows", "replication", "Recovery row re-offer with acknowledgements withheld."),
     Entry("engine.replication.bench.protocol", "replication", "Tick traffic encode and parse."),
     Entry("engine.replication.bench.interpolation", "replication", "Client smoothing per frame and per received tick."),

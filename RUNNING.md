@@ -351,6 +351,7 @@ the backend submission call separately from engine submission bookkeeping.
 | `simulation-sweep [samples]` | Measure simulation configurations. Default: `5`. |
 | `simulation-publish-sweep [samples]` | Measure simulation publication. Default: `3`. |
 | `priority-refinement-bench [samples]` | Measure refined multi-row replication publishing. Default: `5`. |
+| `changed-rows-bench [samples]` | Measure publish cost against changed rows. Default: `5`. |
 | `recovery-rows-bench [samples]` | Measure recovery-row re-offer work. Default: `5`. |
 | `bench-mesh-lod [samples]` | Measure mesh LOD generation. Default: `5`. |
 | `ang-bench [samples] [build_preset]` | Measure node graph runner hooks and the size where `Parallel` waves pay off. Defaults: `51`, `bench`. |

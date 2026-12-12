@@ -121,6 +121,14 @@ namespace engine::replication {
 		WriteBytes(writer, chunk.Bytes);
 	}
 
+	void MarkFinal(std::span<std::byte> message) {
+		// The front, four ticks and revisions, and the part number.
+		constexpr size_t FINAL_AT =
+			sizeof(uint16_t) + sizeof(uint8_t) + 4 * sizeof(uint64_t) + sizeof(uint16_t);
+		if (PeekMessageKind(message) == MessageKind::Delta && message.size() > FINAL_AT)
+			message[FINAL_AT] = std::byte{1};
+	}
+
 	void WriteMessage(core::ByteWriter &writer, const Delta &delta) {
 		WriteFront(writer, MessageKind::Delta);
 		writer.WriteUInt64(delta.Tick);

@@ -281,9 +281,11 @@ TEST_CASE("a wider factor asks about more rows", "[replication][priority]") {
 
 		std::set<uint64_t> asked;
 		pair.Authority_.SetPriority(ByHandle(made));
+		// Sent behind everything, so no answer settles the front early and the
+		// window is all that stops the questions.
 		pair.Authority_.SetPriorityRefinement([&asked](ClientId, Entity entity, float hint) {
 			asked.insert(entity.Id);
-			return hint;
+			return hint - 2.0f;
 		});
 
 		for (const Entity entity : made) {
@@ -361,10 +363,11 @@ TEST_CASE(
 	pair.ChangeOther(made, 0.0f);
 	REQUIRE(pair.Join());
 
+	// Lowered, so the next row in front is asked about as well.
 	std::map<uint64_t, size_t> asked;
 	pair.Authority_.SetPriorityRefinement([&asked](ClientId, Entity entity, float hint) {
 		asked[entity.Id]++;
-		return hint;
+		return hint - 1.0f;
 	});
 
 	for (const Entity entity : made) {
